@@ -12,16 +12,25 @@ argument with an invalid value.
 __all__ = [
     "GridMismatchError",
     "InvalidGridError",
+    "InvalidLatitudeError",
+    "InvalidLongitudeError",
     "InvalidPhysicalInputError",
     "InvalidResponseError",
     "InvalidSpectrumError",
+    "InvalidTimeError",
+    "InvalidVectorError",
+    "NaiveDatetimeError",
+    "NonFiniteInputError",
+    "NonUtcTimezoneError",
     "OrssError",
     "QuantityMismatchError",
     "ResponseOutsideGridError",
     "ResponseTruncatedError",
     "ResponseUndersampledError",
+    "SolarPositionError",
     "SpectralError",
     "SpectrumShapeError",
+    "YearOutOfRangeError",
 ]
 
 
@@ -81,3 +90,40 @@ class ResponseUndersampledError(SpectralError):
 
 class InvalidPhysicalInputError(SpectralError):
     """A wavelength, wavenumber or temperature is non-finite or not strictly positive."""
+
+
+class SolarPositionError(OrssError, ValueError):
+    """Base class for invalid values given to the solar position functions
+    (:mod:`orss.atmosphere.solar_position`)."""
+
+
+class InvalidTimeError(SolarPositionError):
+    """A time argument is not a ``datetime`` (or a sequence or array of them)."""
+
+
+class NaiveDatetimeError(SolarPositionError):
+    """A datetime has no timezone; attach UTC explicitly."""
+
+
+class NonUtcTimezoneError(SolarPositionError):
+    """A datetime has a UTC offset other than zero; ORSS rejects it rather than converting."""
+
+
+class YearOutOfRangeError(SolarPositionError):
+    """A year lies outside the validity of the solar position algorithm."""
+
+
+class InvalidLatitudeError(SolarPositionError):
+    """A latitude is outside [-90, 90] degrees."""
+
+
+class InvalidLongitudeError(SolarPositionError):
+    """A longitude is outside [-180, 360] degrees."""
+
+
+class NonFiniteInputError(SolarPositionError):
+    """A numeric input is NaN, infinite or not a real number."""
+
+
+class InvalidVectorError(SolarPositionError):
+    """A direction vector does not have shape (..., 3) or has zero length."""
