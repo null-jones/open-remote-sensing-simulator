@@ -1,0 +1,212 @@
+"""Tests for orss.core.radiometry: Planck and photon conversion (WP-1.1 AC8).
+
+Oracles use CODATA 2018 values typed in here (h, c, k, e are exact in the 2019 SI; the
+Stefan-Boltzmann and Wien constants are quoted to 10 significant figures), so the tests
+are independent of both the implementation and scipy.constants.
+"""
+
+import math
+
+import numpy as np
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+from scipy.integrate import quad
+from scipy.optimize import minimize_scalar
+
+from orss.core import (
+    photon_radiance_to_radiance,
+    planck_spectral_radiance,
+    radiance_to_photon_radiance,
+)
+from orss.errors import InvalidPhysicalInputError
+
+HYPOTHESIS = settings(max_examples=60, deadline=None, database=None, derandomize=True)
+
+# CODATA 2018 (Tiesinga et al., Rev. Mod. Phys. 93, 025010, 2021).
+H = 6.62607015e-34  # J s, exact
+C = 299792458.0  # m s^-1, exact
+K = 1.380649e-23  # J K^-1, exact
+E_CHARGE = 1.602176634e-19  # C, exact
+STEFAN_BOLTZMANN = 5.670374419e-8  # W m^-2 K^-4, 10 significant figures
+WIEN_B = 2.897771955e-3  # m K, 10 significant figures
+HC_EV_NM = 1239.841984  # eV nm, 10 significant figures
+
+
+def planck_from_frequency_form(wavelength_nm: float, temperature_k: float) -> float:
+    """Independent oracle: B_nu = 2 h nu^3 / c^2 / (e^(h nu / k T) - 1) per Hz, converted to
+    per nm with |d nu / d lambda| = c / lambda^2 and 1e-9 m per nm."""
+    lam_m = wavelength_nm * 1e-9
+    nu = C / lam_m
+    b_nu = 2.0 * H * nu**3 / C**2 / math.expm1(H * nu / (K * temperature_k))
+    return b_nu * C / lam_m**2 * 1e-9
+
+
+@pytest.mark.parametrize("temperature_k", [300.0, 5772.0])
+def test_wien_displacement_peak(temperature_k: float) -> None:
+    """WP-1.1 AC8: the peak of B(λ) is at b / T (Wien), within 0.1 % (AC) and in fact 1e-6.
+
+    The peak is located numerically from B values by a bounded scalar minimiser; locating
+    a quadratic maximum from function values is limited to ~sqrt(eps) ≈ 1.5e-8 relative, so
+    1e-6 is a safe bound that still catches any wrong exponent or constant.
+    """
+    expected_nm = WIEN_B / temperature_k * 1e9
+    result = minimize_scalar(
+        lambda lam: -float(planck_spectral_radiance(lam, temperature_k)) / 1e3,
+        bounds=(0.5 * expected_nm, 2.0 * expected_nm),
+        method="bounded",
+        options={"xatol": 1e-9 * expected_nm},
+    )
+    assert result.x == pytest.approx(expected_nm, rel=1e-3)
+    assert result.x == pytest.approx(expected_nm, rel=1e-6)
+
+
+@pytest.mark.parametrize("temperature_k", [300.0, 5772.0])
+def test_stefan_boltzmann_integral(temperature_k: float) -> None:
+    """WP-1.1 AC8: π ∫ B dλ = sigma T^4 within 0.1 % (AC) and in fact 1e-6.
+
+    quad over ln λ from λ_peak/30 to 3000 λ_peak. Truncation: below, x > 149 so the tail is
+    < e^-140; above, the Rayleigh-Jeans tail fraction is (15/π^4) x^3/3 ≈ 1e-7 at x = 0.0017.
+    quad's relative accuracy is set to 1e-10. Bound 1e-6 covers the tail and the 10-digit sigma.
+    """
+    peak_nm = WIEN_B / temperature_k * 1e9
+
+    def integrand(log_lam: float) -> float:
+        lam = math.exp(log_lam)
+        return float(planck_spectral_radiance(lam, temperature_k)) * lam
+
+    integral, _ = quad(
+        integrand, math.log(peak_nm / 30), math.log(peak_nm * 3000), epsrel=1e-10, limit=200
+    )
+    expected = STEFAN_BOLTZMANN * temperature_k**4
+    assert math.pi * integral == pytest.approx(expected, rel=1e-3)
+    assert math.pi * integral == pytest.approx(expected, rel=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("wavelength_nm", "temperature_k"),
+    [(400.0, 5772.0), (550.0, 5772.0), (1000.0, 3000.0), (2500.0, 300.0), (10000.0, 300.0)],
+)
+def test_planck_matches_frequency_form(wavelength_nm: float, temperature_k: float) -> None:
+    """WP-1.1 AC8: equals the frequency-form Planck law converted to per nm (independent
+    formula and constants). Tolerance 1e-12 relative: a few roundings in each evaluation."""
+    got = planck_spectral_radiance(wavelength_nm, temperature_k)
+    assert got == pytest.approx(planck_from_frequency_form(wavelength_nm, temperature_k), rel=1e-12)
+
+
+def test_planck_reference_magnitude_at_500_nm_5772_k() -> None:
+    """WP-1.1 AC8: unit sanity: the 5772 K blackbody at 500 nm is 2.624e13 W m^-2 sr^-1 m^-1
+    (hand evaluation: x = 4.985, 2hc^2/λ^5 = 3.811e15, e^x - 1 = 145.3), i.e. 2.624e4 per
+    nm. 1 % tolerance: a check of the per-nm scaling, not a precision test."""
+    assert planck_spectral_radiance(500.0, 5772.0) == pytest.approx(2.624e4, rel=1e-2)
+
+
+def test_rayleigh_jeans_limit_is_accurate() -> None:
+    """WP-1.1 AC8: at 1 km wavelength (x ≈ 4.8e-8) B = (2 c k T / λ^4)(1 - x/2 + x^2/12)
+    to O(x^4). Tolerance 1e-12: catches exp(x) - 1 in place of expm1, which loses ~eps/x ≈
+    5e-9 relative there."""
+    lam_nm, temp_k = 1e12, 300.0
+    lam_m = lam_nm * 1e-9
+    x = H * C / (lam_m * K * temp_k)
+    expected = 2 * C * K * temp_k / lam_m**4 * (1 - x / 2 + x * x / 12) * 1e-9
+    assert planck_spectral_radiance(lam_nm, temp_k) == pytest.approx(expected, rel=1e-12)
+
+
+@pytest.mark.parametrize("x_target", [650.0, 699.9, 700.1, 720.0])
+def test_wien_limit_on_both_sides_of_the_branch(x_target: float) -> None:
+    """WP-1.1 AC8: near and beyond x = 700 (the switch to log form) B equals the Wien form
+    2 h c^2 λ^-5 e^-x (exact to < e^-650). Tolerance 1e-10 relative: log-form rounding on
+    exponents of ~700 (700 eps ≈ 1.6e-13) with margin."""
+    lam_nm = 100.0
+    lam_m = lam_nm * 1e-9
+    temp_k = H * C / (lam_m * K * x_target)
+    x = H * C / (lam_m * K * temp_k)
+    expected = 2 * H * C**2 / lam_m**5 * math.exp(-x) * 1e-9
+    assert planck_spectral_radiance(lam_nm, temp_k) == pytest.approx(expected, rel=1e-10)
+
+
+def test_planck_broadcasts_and_has_no_warnings_at_extremes() -> None:
+    """WP-1.1 AC8: (k, 1) temperatures by (n,) wavelengths give (k, n); extreme but valid
+    inputs produce finite non-negative values (or inf only for absurd T) without warnings
+    (the suite turns warnings into errors)."""
+    wavelengths = np.array([1e-300, 1e-3, 1.0, 500.0, 1e6, 1e12, 1e300])
+    temperatures = np.array([1e-300, 1e-3, 1.0, 300.0, 5772.0, 1e8])[:, None]
+    values = planck_spectral_radiance(wavelengths, temperatures)
+    assert values.shape == (6, 7)
+    assert values.dtype == np.float64
+    assert np.all(np.isfinite(values))
+    assert np.all(values >= 0.0)
+    assert np.isinf(planck_spectral_radiance(500.0, 1e300))
+
+
+@HYPOTHESIS
+@given(
+    wavelength_nm=st.floats(100.0, 1e5),
+    t_low=st.floats(50.0, 6000.0),
+    factor=st.floats(1.001, 10.0),
+)
+def test_planck_increases_with_temperature(
+    wavelength_nm: float, t_low: float, factor: float
+) -> None:
+    """WP-1.1 AC8: ∂B/∂T > 0 at every wavelength (a property of Planck's law)."""
+    low = planck_spectral_radiance(wavelength_nm, t_low)
+    high = planck_spectral_radiance(wavelength_nm, t_low * factor)
+    assert high > low or (low == 0.0 and high >= 0.0)
+
+
+@pytest.mark.parametrize(
+    ("wavelength", "temperature", "match"),
+    [
+        (500.0, 0.0, "temperature_k"),
+        (500.0, -10.0, "temperature_k"),
+        (500.0, math.nan, "temperature_k"),
+        (500.0, math.inf, "temperature_k"),
+        (0.0, 300.0, "wavelength_nm"),
+        (-500.0, 300.0, "wavelength_nm"),
+        ([500.0, math.nan], 300.0, "wavelength_nm"),
+        ("500", 300.0, "real numbers"),
+    ],
+)
+def test_planck_rejects_invalid_input(wavelength: object, temperature: object, match: str) -> None:
+    """WP-1.1 AC8: non-positive or non-finite wavelength or temperature raises."""
+    with pytest.raises(InvalidPhysicalInputError, match=match):
+        planck_spectral_radiance(wavelength, temperature)  # type: ignore[arg-type]
+
+
+# ------------------------------------------------------------------ photons
+
+
+def test_photon_radiance_against_photon_energy_in_ev() -> None:
+    """WP-1.1 AC8: 1 W m^-2 sr^-1 nm^-1 at 1000 nm is 1 / E_photon photons per second, with
+    E_photon = 1239.841984 eV nm / 1000 nm (CODATA, 10 digits, so 1e-9 relative)."""
+    photon_energy_j = HC_EV_NM / 1000.0 * E_CHARGE
+    assert radiance_to_photon_radiance(1.0, 1000.0) == pytest.approx(1 / photon_energy_j, rel=1e-9)
+    assert photon_radiance_to_radiance(1 / photon_energy_j, 1000.0) == pytest.approx(1.0, rel=1e-9)
+
+
+@HYPOTHESIS
+@given(seed=st.integers(0, 2**32 - 1), n=st.integers(1, 20))
+def test_photon_round_trip_and_broadcasting(seed: int, n: int) -> None:
+    """WP-1.1 AC8: (..., n) radiance with (n,) wavelengths; the round trip is the identity to
+    4 eps; the factor is linear in λ (independent check: ratio of two wavelengths)."""
+    rng = np.random.default_rng(seed)
+    wl = np.sort(rng.uniform(300.0, 3000.0, n))
+    radiance = rng.uniform(0.0, 100.0, (3, n))
+    photons = radiance_to_photon_radiance(radiance, wl)
+    assert photons.shape == (3, n)
+    np.testing.assert_allclose(photon_radiance_to_radiance(photons, wl), radiance, rtol=4e-16 * 4)
+    per_watt = radiance_to_photon_radiance(np.ones(n), wl)
+    np.testing.assert_allclose(per_watt / per_watt[0], wl / wl[0], rtol=1e-15)
+
+
+def test_photon_conversion_propagates_nan_and_rejects_bad_wavelengths() -> None:
+    """WP-1.1 AC8: NaN radiance stays NaN; invalid wavelengths raise."""
+    out = radiance_to_photon_radiance([1.0, np.nan], [500.0, 600.0])
+    assert np.isfinite(out[0])
+    assert np.isnan(out[1])
+    with pytest.raises(InvalidPhysicalInputError):
+        radiance_to_photon_radiance(1.0, 0.0)
+    with pytest.raises(InvalidPhysicalInputError):
+        photon_radiance_to_radiance(1.0, -1.0)
+    with pytest.raises(InvalidPhysicalInputError):
+        photon_radiance_to_radiance(1.0, np.inf)

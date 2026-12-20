@@ -35,8 +35,10 @@ def planck_spectral_radiance(wavelength_nm: ArrayLike, temperature_k: ArrayLike)
         B(λ, T) = 2 h c^2 / λ^5 / (exp(h c / (λ k T)) - 1)      [W m^-2 sr^-1 m^-1]
 
     returned per nm, i.e. multiplied by 1e-9 m/nm. Evaluated with ``expm1`` (accurate in
-    the Rayleigh-Jeans limit) and in log form where the exponent exceeds 700 (Wien limit),
-    so it neither overflows nor loses precision for any positive finite input.
+    the Rayleigh-Jeans limit) and in log form where the exponent exceeds 700 (Wien limit)
+    or where ``λ^5`` leaves the float64 range, so it raises no floating-point warnings for
+    any positive finite input. The result underflows to 0 deep in the Wien tail and
+    overflows to ``inf`` only where B itself exceeds 1.8e308 (e.g. T > 1e290 K).
 
     Args:
         wavelength_nm: wavelength, nm, finite, > 0.
@@ -58,13 +60,20 @@ def planck_spectral_radiance(wavelength_nm: ArrayLike, temperature_k: ArrayLike)
     lam_m = positive_finite(wavelength_nm, "wavelength_nm") * _M_PER_NM
     temp_k = positive_finite(temperature_k, "temperature_k")
     lam_m, temp_k = np.broadcast_arrays(lam_m, temp_k)
-    x = _PLANCK_H * _SPEED_OF_LIGHT / (lam_m * _BOLTZMANN_K * temp_k)
     two_hc2 = 2.0 * _PLANCK_H * _SPEED_OF_LIGHT**2
     with np.errstate(over="ignore", under="ignore", divide="ignore", invalid="ignore"):
+        # x = h c / (λ k T), formed in log space so that it cannot overflow for extreme input.
+        log_x = np.log(_PLANCK_H * _SPEED_OF_LIGHT / _BOLTZMANN_K) - np.log(lam_m) - np.log(temp_k)
+        x = np.exp(log_x)
         direct = two_hc2 / lam_m**5 / np.expm1(np.minimum(x, _MAX_DIRECT_EXPONENT))
-        # Wien limit: 1/(e^x - 1) = e^-x / (1 - e^-x) ~ e^-x for x > 700 (error < e^-700).
-        log_form = np.exp(np.log(two_hc2) - 5.0 * np.log(lam_m) - x)
-    per_m: FloatArray = np.where(x <= _MAX_DIRECT_EXPONENT, direct, log_form)
+        # Log form for the extremes: log(e^x - 1) is x in the Wien limit (x > 700, error
+        # < e^-700) and log x when x underflows to 0 (Rayleigh-Jeans limit).
+        log_expm1 = np.where(
+            x > _MAX_DIRECT_EXPONENT, x, np.where(x > 0.0, np.log(np.expm1(x)), log_x)
+        )
+        log_form = np.exp(np.log(two_hc2) - 5.0 * np.log(lam_m) - log_expm1)
+    use_direct = (x <= _MAX_DIRECT_EXPONENT) & (x > 0.0) & np.isfinite(direct)
+    per_m: FloatArray = np.where(use_direct, direct, log_form)
     return np.asarray(per_m * _M_PER_NM, dtype=np.float64)
 
 
