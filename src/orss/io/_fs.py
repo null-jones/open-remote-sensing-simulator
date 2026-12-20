@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import io
 import os
 import re
 import secrets
@@ -281,7 +282,7 @@ def untrusted_directory(path: str | os.PathLike[str], what: str) -> Path:
     return candidate.absolute()
 
 
-def open_untrusted(path: Path, what: str) -> tuple[BinaryIO, int]:
+def open_untrusted(path: Path, what: str) -> tuple[io.BufferedReader, int]:
     """Open a regular file for reading without following a final symlink.
 
     Returns the open binary file and its size in bytes (from ``fstat`` on the open file, so
