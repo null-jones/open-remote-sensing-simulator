@@ -151,5 +151,19 @@
       0.0
     ],
     "note": "SWIR-only radiance (2000-2400 nm, L=1). Any nonzero value would mean hdrfilm sees SWIR."
+  },
+  "M4_srf_normalisation": {
+    "expected_if_integral_R_L": [
+      100.0,
+      25.0
+    ],
+    "expected_if_normalised": [
+      1.0,
+      1.0
+    ],
+    "rendered": [
+      100.0,
+      25.0
+    ]
   }
 }

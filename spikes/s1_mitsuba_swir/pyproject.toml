@@ -23,3 +23,12 @@ markers = [
     "slow: long-running test (Monte Carlo renders); excluded from the default run",
 ]
 addopts = "-m 'not slow'"
+
+[tool.ruff]
+line-length = 140
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "BLE", "SIM", "RUF"]
+# Long f-string report lines that the formatter cannot split; spike code only.
+ignore = ["E501"]

@@ -51,10 +51,12 @@ def expected_film(bands: s1lib.BandSet, incidence_deg: float) -> np.ndarray:
     return np.array([s1lib.integrate_product(srf, [rho, e]) for srf in bands.srfs]) * cos_t / math.pi
 
 
-def build_scene(bands: s1lib.BandSet, size_px: int, sampler_type: str = "independent"):  # noqa: ANN201
+def build_scene(bands: s1lib.BandSet, size_px: int, sampler_type: str = "independent"):
     rho = s1lib.plate_reflectance_spectrum()
     e = s1lib.solar_like_irradiance_spectrum()
-    return mi.load_dict(s1lib.plate_scene_dict(bands, rho.to_mitsuba(), e.to_mitsuba(), INCIDENCE_DEG, size_px, size_px, sampler_type=sampler_type))
+    return mi.load_dict(
+        s1lib.plate_scene_dict(bands, rho.to_mitsuba(), e.to_mitsuba(), INCIDENCE_DEG, size_px, size_px, sampler_type=sampler_type)
+    )
 
 
 def main(argv: list[str]) -> None:
@@ -81,21 +83,53 @@ def main(argv: list[str]) -> None:
     z = (mean - expected) / se
 
     header = [
-        "band", "centre_nm", "fwhm_nm", "srf_integral_nm", "expected_film_W_m2_sr", "rendered_film_W_m2_sr",
-        "standard_error_W_m2_sr", "expected_band_avg_W_m2_sr_nm", "rendered_band_avg_W_m2_sr_nm",
-        "relative_error", "relative_standard_error", "z_score", "within_1pct",
+        "band",
+        "centre_nm",
+        "fwhm_nm",
+        "srf_integral_nm",
+        "expected_film_W_m2_sr",
+        "rendered_film_W_m2_sr",
+        "standard_error_W_m2_sr",
+        "expected_band_avg_W_m2_sr_nm",
+        "rendered_band_avg_W_m2_sr_nm",
+        "relative_error",
+        "relative_standard_error",
+        "z_score",
+        "within_1pct",
     ]
     rows = []
     for j in range(len(bands)):
-        rows.append([
-            bands.names[j], float(bands.centres_nm[j]), float(bands.fwhm_nm[j]), srf_int[j], expected[j], mean[j], se[j],
-            expected[j] / srf_int[j], mean[j] / srf_int[j], rel_err[j], rel_se[j], z[j], bool(abs(rel_err[j]) < 0.01),
-        ])
+        rows.append(
+            [
+                bands.names[j],
+                float(bands.centres_nm[j]),
+                float(bands.fwhm_nm[j]),
+                srf_int[j],
+                expected[j],
+                mean[j],
+                se[j],
+                expected[j] / srf_int[j],
+                mean[j] / srf_int[j],
+                rel_err[j],
+                rel_se[j],
+                z[j],
+                bool(abs(rel_err[j]) < 0.01),
+            ]
+        )
     csv_path = s1lib.write_csv(f"04a_lambertian_{variant}.csv", header, rows)
 
     summary = {
         "environment": s1lib.environment_info(),
-        "config": {"n_bands": N_BANDS, "fwhm_nm": FWHM_NM, "incidence_deg": INCIDENCE_DEG, "size_px": SIZE_PX, "spp": spp, "n_seeds": n_seeds, "sampler": "independent", "seeds": f"0..{n_seeds - 1}"},
+        "config": {
+            "n_bands": N_BANDS,
+            "fwhm_nm": FWHM_NM,
+            "incidence_deg": INCIDENCE_DEG,
+            "size_px": SIZE_PX,
+            "spp": spp,
+            "n_seeds": n_seeds,
+            "sampler": "independent",
+            "seeds": f"0..{n_seeds - 1}",
+        },
         "max_abs_relative_error": float(np.max(np.abs(rel_err))),
         "max_abs_z": float(np.max(np.abs(z))),
         "chi2_sum_z2": float(np.sum(z**2)),
@@ -111,7 +145,9 @@ def main(argv: list[str]) -> None:
 
     print(f"{'band':9s} {'centre':>7s} {'expected':>12s} {'rendered':>12s} {'rel_err':>9s} {'rel_SE':>9s} {'z':>6s}")
     for j in range(len(bands)):
-        print(f"{bands.names[j]:9s} {bands.centres_nm[j]:7.1f} {expected[j]:12.6g} {mean[j]:12.6g} {rel_err[j]:9.2e} {rel_se[j]:9.2e} {z[j]:6.2f}")
+        print(
+            f"{bands.names[j]:9s} {bands.centres_nm[j]:7.1f} {expected[j]:12.6g} {mean[j]:12.6g} {rel_err[j]:9.2e} {rel_se[j]:9.2e} {z[j]:6.2f}"
+        )
     print({k: v for k, v in summary.items() if k != "environment"})
     print(f"wrote {csv_path}")
 

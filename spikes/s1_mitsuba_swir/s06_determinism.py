@@ -61,8 +61,23 @@ print("RESULT_JSON " + json.dumps({"hashes": hashes, "threads": dr.thread_count(
 
 def run(variant: str, kind: str, rfilter: str, seed: int, threads: int = 0, repeats: int = 1, block: int = 0, spp: int = 64) -> dict:
     proc = subprocess.run(
-        [sys.executable, "-c", CHILD, str(s1lib.SPIKE_DIR), variant, kind, rfilter, str(seed), str(threads), str(repeats), str(block), str(spp)],
-        capture_output=True, text=True, timeout=900,
+        [
+            sys.executable,
+            "-c",
+            CHILD,
+            str(s1lib.SPIKE_DIR),
+            variant,
+            kind,
+            rfilter,
+            str(seed),
+            str(threads),
+            str(repeats),
+            str(block),
+            str(spp),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=900,
     )
     line = next((ln for ln in proc.stdout.splitlines() if ln.startswith("RESULT_JSON ")), None)
     if line is None:
@@ -79,7 +94,9 @@ def main() -> None:
                 other_process = run(variant, kind, rfilter, seed=7, repeats=1)
                 other_seed = run(variant, kind, rfilter, seed=8, repeats=1)
                 entry = {
-                    "variant": variant, "scene": kind, "rfilter": rfilter,
+                    "variant": variant,
+                    "scene": kind,
+                    "rfilter": rfilter,
                     "seed7_same_process_x3": in_process["hashes"],
                     "seed7_same_process_max_pixel_diff_rel_to_band_mean": in_process["max_rel_diff"],
                     "seed7_new_process": other_process["hashes"][0],
@@ -98,7 +115,9 @@ def main() -> None:
                 entry["block16_spp1024_max_pixel_diff_rel_to_band_mean"] = high_run["max_rel_diff"]
                 entry["spp1024_identical"] = len(set(high)) == 1
                 ref = in_process["hashes"][0]
-                same = [*in_process["hashes"], other_process["hashes"][0]] + [entry[k] for k in ("seed7_threads_1", "seed7_threads_3") if k in entry]
+                same = [*in_process["hashes"], other_process["hashes"][0]] + [
+                    entry[k] for k in ("seed7_threads_1", "seed7_threads_3") if k in entry
+                ]
                 entry["all_seed7_identical"] = all(h == ref for h in same)
                 entry["seed8_differs"] = other_seed["hashes"][0] != ref
                 results.append(entry)

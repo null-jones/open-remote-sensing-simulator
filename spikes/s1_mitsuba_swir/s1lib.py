@@ -204,7 +204,9 @@ class BandSet:
         return {name: srf.to_mitsuba() for name, srf in zip(self.names, self.srfs, strict=True)}
 
 
-def even_bandset(n_bands: int, first_centre_nm: float, last_centre_nm: float, fwhm_nm: float | None = None, step_nm: float = 1.0) -> BandSet:
+def even_bandset(
+    n_bands: int, first_centre_nm: float, last_centre_nm: float, fwhm_nm: float | None = None, step_nm: float = 1.0
+) -> BandSet:
     """``n_bands`` Gaussian bands with evenly spaced centres; FWHM defaults to the centre spacing.
 
     Band names are ``band_000``, ``band_001``, ... so alphabetical order equals

@@ -47,15 +47,30 @@ def tiling_bandset(n_bands: int) -> s1lib.BandSet:
     return s1lib.even_bandset(n_bands, 400.0 + spacing / 2, 2500.0 - spacing / 2, fwhm_nm=spacing, step_nm=1.0)
 
 
-def build(scene_kind: str, bands: s1lib.BandSet, sampler: str):  # noqa: ANN201
+def build(scene_kind: str, bands: s1lib.BandSet, sampler: str):
     if scene_kind == "plate":
-        d = s1lib.plate_scene_dict(bands, s1lib.plate_reflectance_spectrum().to_mitsuba(), s1lib.solar_like_irradiance_spectrum().to_mitsuba(), INCIDENCE_DEG, SIZE_PX, SIZE_PX, sampler_type=sampler)
+        d = s1lib.plate_scene_dict(
+            bands,
+            s1lib.plate_reflectance_spectrum().to_mitsuba(),
+            s1lib.solar_like_irradiance_spectrum().to_mitsuba(),
+            INCIDENCE_DEG,
+            SIZE_PX,
+            SIZE_PX,
+            sampler_type=sampler,
+        )
     else:
-        d = s1lib.furnace_scene_dict(bands, s1lib.furnace_reflectance_spectrum().to_mitsuba(), s1lib.furnace_emission_spectrum().to_mitsuba(), SIZE_PX, SIZE_PX, sampler_type=sampler)
+        d = s1lib.furnace_scene_dict(
+            bands,
+            s1lib.furnace_reflectance_spectrum().to_mitsuba(),
+            s1lib.furnace_emission_spectrum().to_mitsuba(),
+            SIZE_PX,
+            SIZE_PX,
+            sampler_type=sampler,
+        )
     return mi.load_dict(d)
 
 
-def measure(scene, spp: int, seed: int = 0) -> tuple[float, float, int]:  # noqa: ANN001
+def measure(scene, spp: int, seed: int = 0) -> tuple[float, float, int]:
     """(median per-pixel relative noise over bands, render wall time in s, spp actually used)."""
     if JIT:
         s1lib.render_band_images(scene, spp, seed + 1000)  # warm-up / kernel compile
@@ -78,7 +93,9 @@ def main() -> None:
         samples = used * SIZE_PX * SIZE_PX
         c = noise / math.sqrt(n / used)  # noise model: rel = c * sqrt(N / spp)
         rows.append([exp, kind, n, sampler, used, noise, secs, samples / secs, c])
-        print(f"{exp} {kind:7s} N={n:4d} {sampler:12s} spp={used:5d} noise={noise:.4f} time={secs:7.3f}s  {samples / secs / 1e6:6.2f} Msamples/s  c={c:.3f}")
+        print(
+            f"{exp} {kind:7s} N={n:4d} {sampler:12s} spp={used:5d} noise={noise:.4f} time={secs:7.3f}s  {samples / secs / 1e6:6.2f} Msamples/s  c={c:.3f}"
+        )
 
     spp_list = [4, 16, 64, 256, 1024]
     for kind in ["plate", "furnace"]:
@@ -110,9 +127,25 @@ def main() -> None:
             mean, se = s1lib.seed_statistics(per_seed)
             rel_err = mean / expected - 1.0
             z = (mean - expected) / se
-            accuracy_rows.append([n, sampler, float(np.max(np.abs(rel_err))), float(np.median(np.abs(rel_err))), float(np.median(se / expected)), float(np.max(np.abs(z))), float(np.mean(rel_err))])
-            print(f"D N={n:4d} {sampler:12s} max|rel_err|={np.max(np.abs(rel_err)):.2e} median rel SE={np.median(se / expected):.2e} max|z|={np.max(np.abs(z)):.2f} mean rel_err={np.mean(rel_err):+.2e}")
-    s1lib.write_csv(f"05_cost_accuracy_{VARIANT}.csv", ["n_bands", "sampler", "max_abs_rel_err", "median_abs_rel_err", "median_rel_se", "max_abs_z", "mean_rel_err"], accuracy_rows)
+            accuracy_rows.append(
+                [
+                    n,
+                    sampler,
+                    float(np.max(np.abs(rel_err))),
+                    float(np.median(np.abs(rel_err))),
+                    float(np.median(se / expected)),
+                    float(np.max(np.abs(z))),
+                    float(np.mean(rel_err)),
+                ]
+            )
+            print(
+                f"D N={n:4d} {sampler:12s} max|rel_err|={np.max(np.abs(rel_err)):.2e} median rel SE={np.median(se / expected):.2e} max|z|={np.max(np.abs(z)):.2f} mean rel_err={np.mean(rel_err):+.2e}"
+            )
+    s1lib.write_csv(
+        f"05_cost_accuracy_{VARIANT}.csv",
+        ["n_bands", "sampler", "max_abs_rel_err", "median_abs_rel_err", "median_rel_se", "max_abs_z", "mean_rel_err"],
+        accuracy_rows,
+    )
 
     # E: noise vs spp at N = 200 for three samplers, both scenes.
     e_rows = []
@@ -148,9 +181,13 @@ def main() -> None:
                 "throughput_samples_per_s": tput,
                 "wall_time_h_estimate": spp_needed * 512 * 512 / tput / 3600.0,
             }
-    payload = {"environment": s1lib.environment_info(), "size_px": SIZE_PX, "noise_model": "independent sampler: median_pixel_rel_noise = c * sqrt(N_bands / spp)",
-               "projection_512x512_200_bands_1pct": projection,
-               "projection_caveat": "plate = spectral-sampling noise only (lower bound); furnace = heavy multi-bounce case (rho up to 0.75), pessimistic for outdoor scenes. Extrapolated with the local log-log slope of the two highest-spp points."}
+    payload = {
+        "environment": s1lib.environment_info(),
+        "size_px": SIZE_PX,
+        "noise_model": "independent sampler: median_pixel_rel_noise = c * sqrt(N_bands / spp)",
+        "projection_512x512_200_bands_1pct": projection,
+        "projection_caveat": "plate = spectral-sampling noise only (lower bound); furnace = heavy multi-bounce case (rho up to 0.75), pessimistic for outdoor scenes. Extrapolated with the local log-log slope of the two highest-spp points.",
+    }
     s1lib.write_json(f"05_cost_{VARIANT}.json", payload)
     print(projection)
     print(f"wrote {csv_path}")

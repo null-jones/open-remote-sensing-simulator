@@ -32,8 +32,8 @@ import pytest
 
 mi = pytest.importorskip("mitsuba")
 
-import s1lib  # noqa: E402
 import s04a_lambertian_plate as case4a  # noqa: E402
+import s1lib  # noqa: E402
 
 VARIANT = "scalar_spectral"
 SEEDS = tuple(range(8))
@@ -85,7 +85,9 @@ def test_wp02_ac7_negative_control_d65_irradiance_is_detected() -> None:
     film = s1lib.render_band_images(mi.load_dict(scene_dict), 64, seed=0).mean(axis=(0, 1))
     flat_one = s1lib.TabulatedSpectrum(np.array([300.0, 2600.0]), np.ones(2))
     cos_t = math.cos(math.radians(case4a.INCIDENCE_DEG))
-    expected_if_e_is_one = np.array([s1lib.integrate_product(s, [s1lib.plate_reflectance_spectrum(), flat_one]) for s in bands.srfs]) * cos_t / math.pi
+    expected_if_e_is_one = (
+        np.array([s1lib.integrate_product(s, [s1lib.plate_reflectance_spectrum(), flat_one]) for s in bands.srfs]) * cos_t / math.pi
+    )
     rel_err = film / expected_if_e_is_one - 1.0
     beyond = bands.centres_nm > 830.0
     assert np.all(rel_err[beyond] == -1.0)  # exactly zero radiance: the silent failure mode

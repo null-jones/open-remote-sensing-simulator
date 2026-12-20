@@ -92,7 +92,11 @@ def main() -> None:
     p3_green = implied_rho(plate(bands, {"type": "rgb", "value": [0.05, 0.30, 0.04]}, e.to_mitsuba()))
     p3_soil = implied_rho(plate(bands, {"type": "rgb", "value": [0.35, 0.25, 0.15]}, e.to_mitsuba()))
     p4 = implied_rho(plate(bands, 0.5, e.to_mitsuba()))
-    out["P3_rgb_reflectance_implied_rho"] = {"grey_0.5": p3_grey, "green_vegetation_rgb_0.05_0.30_0.04": p3_green, "soil_rgb_0.35_0.25_0.15": p3_soil}
+    out["P3_rgb_reflectance_implied_rho"] = {
+        "grey_0.5": p3_grey,
+        "green_vegetation_rgb_0.05_0.30_0.04": p3_green,
+        "soil_rgb_0.35_0.25_0.15": p3_soil,
+    }
     out["P4_float_reflectance_0.5_implied_rho"] = p4
 
     # P5: 'uniform' SRF without a range. Constant environment radiance 1 everywhere;
@@ -100,7 +104,14 @@ def main() -> None:
     def env(film_bands: dict, radiance: dict) -> np.ndarray:
         film = {"type": "specfilm", "width": 4, "height": 4, "component_format": "float32", "rfilter": {"type": "box"}}
         film.update(film_bands)
-        scene = mi.load_dict({"type": "scene", "integrator": {"type": "path"}, "sensor": {"type": "perspective", "film": film}, "emitter": {"type": "constant", "radiance": radiance}})
+        scene = mi.load_dict(
+            {
+                "type": "scene",
+                "integrator": {"type": "path"},
+                "sensor": {"type": "perspective", "film": film},
+                "emitter": {"type": "constant", "radiance": radiance},
+            }
+        )
         return s1lib.render_band_images(scene, 64, seed=0).mean(axis=(0, 1))
 
     swir_radiance = s1lib.TabulatedSpectrum(np.array([1000.0, 2500.0]), np.array([1.0, 1.0])).to_mitsuba()
@@ -122,7 +133,12 @@ def main() -> None:
     # P6: irradiance table ending at 2400 nm; band at 2450 nm (FWHM 20) lies beyond it.
     e_short = s1lib.TabulatedSpectrum(e.wavelength_nm[e.wavelength_nm <= 2400.0], e.values[e.wavelength_nm <= 2400.0])
     p6 = plate(bands, rho.to_mitsuba(), e_short.to_mitsuba())
-    out["P6_short_irradiance_table"] = {"table_max_nm": 2400.0, "rendered": p6, "reference": out["reference"]["expected"], "ratio": p6 / out["reference"]["expected"]}
+    out["P6_short_irradiance_table"] = {
+        "table_max_nm": 2400.0,
+        "rendered": p6,
+        "reference": out["reference"]["expected"],
+        "ratio": p6 / out["reference"]["expected"],
+    }
 
     # P7: blackbody emitter (constant environment) at 1500 K, default range vs explicit range.
     def bb_env(props: dict) -> np.ndarray:
@@ -133,8 +149,27 @@ def main() -> None:
 
     bb_default = bb_env({"type": "blackbody", "temperature": 1500.0})
     bb_ranged = bb_env({"type": "blackbody", "temperature": 1500.0, "wavelength_min": 400.0, "wavelength_max": 2500.0})
-    planck = np.array([s1lib.integrate_product(s, [s1lib.TabulatedSpectrum(s1lib.regular_grid_nm(300, 2600, 0.5), s1lib.planck_spectral_radiance_w_m2_sr_nm(s1lib.regular_grid_nm(300, 2600, 0.5), 1500.0))]) / s1lib.srf_integral_nm(s) for s in bands.srfs])
-    out["P7_blackbody_1500K"] = {"default_range": bb_default, "range_400_2500": bb_ranged, "planck_expected": planck, "ratio_ranged": bb_ranged / planck}
+    planck = np.array(
+        [
+            s1lib.integrate_product(
+                s,
+                [
+                    s1lib.TabulatedSpectrum(
+                        s1lib.regular_grid_nm(300, 2600, 0.5),
+                        s1lib.planck_spectral_radiance_w_m2_sr_nm(s1lib.regular_grid_nm(300, 2600, 0.5), 1500.0),
+                    )
+                ],
+            )
+            / s1lib.srf_integral_nm(s)
+            for s in bands.srfs
+        ]
+    )
+    out["P7_blackbody_1500K"] = {
+        "default_range": bb_default,
+        "range_400_2500": bb_ranged,
+        "planck_expected": planck,
+        "ratio_ranged": bb_ranged / planck,
+    }
 
     # P8: channel order. Boxes with distinct widths under L = 1 give film = width.
     order_bands = {
@@ -145,7 +180,14 @@ def main() -> None:
     }
     film = {"type": "specfilm", "width": 2, "height": 2, "component_format": "float32", "rfilter": {"type": "box"}}
     film.update(order_bands)
-    scene = mi.load_dict({"type": "scene", "integrator": {"type": "path"}, "sensor": {"type": "perspective", "film": film}, "emitter": {"type": "constant", "radiance": {"type": "uniform", "value": 1.0}}})
+    scene = mi.load_dict(
+        {
+            "type": "scene",
+            "integrator": {"type": "path"},
+            "sensor": {"type": "perspective", "film": film},
+            "emitter": {"type": "constant", "radiance": {"type": "uniform", "value": 1.0}},
+        }
+    )
     img = s1lib.render_band_images(scene, 4096, seed=0).mean(axis=(0, 1))
     bitmap = scene.sensors()[0].film().bitmap()
     out["P8_channel_order"] = {
@@ -196,7 +238,12 @@ def main() -> None:
 
     for key, value in out.items():
         if key != "environment":
-            print(key, value if not isinstance(value, dict) else {k: (np.round(v, 4) if isinstance(v, np.ndarray) else v) for k, v in value.items()})
+            print(
+                key,
+                value
+                if not isinstance(value, dict)
+                else {k: (np.round(v, 4) if isinstance(v, np.ndarray) else v) for k, v in value.items()},
+            )
     print("cos(theta)/pi =", cos_t / math.pi)
     path = s1lib.write_json("03_pitfalls.json", out)
     print(f"wrote {path}")

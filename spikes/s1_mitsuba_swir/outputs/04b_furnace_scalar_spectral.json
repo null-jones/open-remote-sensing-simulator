@@ -26,5 +26,5 @@
   "min_abs_coarse_gap": 0.16060682446341534,
   "min_abs_z_vs_coarse": 471.47179780235547,
   "median_pixel_relative_std_single_seed": 0.07530723545600204,
-  "wall_time_s": 43.7657828329975
+  "wall_time_s": 41.62957724998705
 }

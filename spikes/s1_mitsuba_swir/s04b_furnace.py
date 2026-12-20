@@ -84,19 +84,55 @@ def main() -> None:
     z_coarse = (mean - coarse) / se
 
     header = [
-        "band", "centre_nm", "fwhm_nm", "expected_film_W_m2_sr", "coarse_film_W_m2_sr", "rendered_film_W_m2_sr", "standard_error_W_m2_sr",
-        "expected_band_avg_W_m2_sr_nm", "rendered_band_avg_W_m2_sr_nm", "relative_error", "relative_standard_error", "z_score",
-        "coarse_relative_gap", "z_vs_coarse", "within_1pct",
+        "band",
+        "centre_nm",
+        "fwhm_nm",
+        "expected_film_W_m2_sr",
+        "coarse_film_W_m2_sr",
+        "rendered_film_W_m2_sr",
+        "standard_error_W_m2_sr",
+        "expected_band_avg_W_m2_sr_nm",
+        "rendered_band_avg_W_m2_sr_nm",
+        "relative_error",
+        "relative_standard_error",
+        "z_score",
+        "coarse_relative_gap",
+        "z_vs_coarse",
+        "within_1pct",
     ]
     rows = [
-        [bands.names[j], float(bands.centres_nm[j]), FWHM_NM, expected[j], coarse[j], mean[j], se[j], expected[j] / srf_int[j], mean[j] / srf_int[j],
-         rel_err[j], se[j] / expected[j], z[j], coarse_gap[j], z_coarse[j], bool(abs(rel_err[j]) < 0.01)]
+        [
+            bands.names[j],
+            float(bands.centres_nm[j]),
+            FWHM_NM,
+            expected[j],
+            coarse[j],
+            mean[j],
+            se[j],
+            expected[j] / srf_int[j],
+            mean[j] / srf_int[j],
+            rel_err[j],
+            se[j] / expected[j],
+            z[j],
+            coarse_gap[j],
+            z_coarse[j],
+            bool(abs(rel_err[j]) < 0.01),
+        ]
         for j in range(len(bands))
     ]
     csv_path = s1lib.write_csv(f"04b_furnace_{VARIANT}{SUFFIX}.csv", header, rows)
     summary = {
         "environment": s1lib.environment_info(),
-        "config": {"n_bands": N_BANDS, "fwhm_nm": FWHM_NM, "size_px": SIZE_PX, "spp": SPP, "n_seeds": N_SEEDS, "seeds": f"0..{N_SEEDS - 1}", "integrator": "path, max_depth=-1, rr_depth=5 (default)", "enclosure": ENCLOSURE},
+        "config": {
+            "n_bands": N_BANDS,
+            "fwhm_nm": FWHM_NM,
+            "size_px": SIZE_PX,
+            "spp": SPP,
+            "n_seeds": N_SEEDS,
+            "seeds": f"0..{N_SEEDS - 1}",
+            "integrator": "path, max_depth=-1, rr_depth=5 (default)",
+            "enclosure": ENCLOSURE,
+        },
         "max_abs_relative_error": float(np.max(np.abs(rel_err))),
         "max_abs_z": float(np.max(np.abs(z))),
         "chi2_sum_z2": float(np.sum(z**2)),
@@ -108,9 +144,13 @@ def main() -> None:
         "wall_time_s": timer.elapsed_s,
     }
     s1lib.write_json(f"04b_furnace_{VARIANT}{SUFFIX}.json", summary)
-    print(f"{'band':9s} {'centre':>7s} {'expected':>10s} {'coarse':>10s} {'rendered':>10s} {'rel_err':>9s} {'rel_SE':>9s} {'z':>6s} {'coarse_gap':>10s}")
+    print(
+        f"{'band':9s} {'centre':>7s} {'expected':>10s} {'coarse':>10s} {'rendered':>10s} {'rel_err':>9s} {'rel_SE':>9s} {'z':>6s} {'coarse_gap':>10s}"
+    )
     for j in range(len(bands)):
-        print(f"{bands.names[j]:9s} {bands.centres_nm[j]:7.1f} {expected[j]:10.5g} {coarse[j]:10.5g} {mean[j]:10.5g} {rel_err[j]:9.2e} {se[j] / expected[j]:9.2e} {z[j]:6.2f} {coarse_gap[j]:10.3f}")
+        print(
+            f"{bands.names[j]:9s} {bands.centres_nm[j]:7.1f} {expected[j]:10.5g} {coarse[j]:10.5g} {mean[j]:10.5g} {rel_err[j]:9.2e} {se[j] / expected[j]:9.2e} {z[j]:6.2f} {coarse_gap[j]:10.3f}"
+        )
     print({k: v for k, v in summary.items() if k != "environment"})
     print(f"wrote {csv_path}")
 

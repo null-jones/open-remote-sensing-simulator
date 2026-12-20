@@ -14,6 +14,10 @@ M2  A custom integrator written in Python that returns L(lambda) = lambda, i.e. 
     integrators work, (b) the wavelengths the integrator actually receives are the
     SWIR wavelengths requested by the SRFs, and it records the min/max wavelength seen.
 
+M4  Radiometric normalisation: two box SRFs over the same 2000-2100 nm range with peak
+    heights 1.0 and 0.25 under L = 1. If the film stores integral R L (not normalised by
+    integral R), the values are 100 and 25; if normalised, both are 1.
+
 M3  The same SWIR-only scene with the default film (hdrfilm), with and without a
     sensor-level ``srf``: shows that the RGB/XYZ development discards everything
     outside 360-830 nm, so hdrfilm cannot be used (pitfall, see s03).
@@ -24,6 +28,7 @@ Run:    uv run --project spikes/s1_mitsuba_swir python spikes/s1_mitsuba_swir/s0
 
 from __future__ import annotations
 
+import itertools
 import sys
 
 import mitsuba as mi
@@ -57,7 +62,7 @@ class WavelengthIntegrator(mi.SamplingIntegrator):
         self.max_seen_nm = -np.inf
         self.count = 0
 
-    def sample(self, scene, sampler, ray, medium=None, active=True):  # noqa: ANN001
+    def sample(self, scene, sampler, ray, medium=None, active=True):
         wl = np.array(ray.wavelengths, dtype=np.float64)
         self.min_seen_nm = min(self.min_seen_nm, float(wl.min()))
         self.max_seen_nm = max(self.max_seen_nm, float(wl.max()))
@@ -67,7 +72,7 @@ class WavelengthIntegrator(mi.SamplingIntegrator):
 
 def main() -> None:
     edges_nm = np.arange(400.0, 2501.0, 100.0)
-    boxes = [box_srf(lo, hi) for lo, hi in zip(edges_nm[:-1], edges_nm[1:], strict=True)]
+    boxes = [box_srf(lo, hi) for lo, hi in itertools.pairwise(edges_nm)]
     names = tuple(f"band_{i:03d}" for i in range(len(boxes)))
     bands = s1lib.BandSet(names, 0.5 * (edges_nm[:-1] + edges_nm[1:]), np.full(len(boxes), 100.0), tuple(boxes))
     film = {"type": "specfilm", "width": 4, "height": 4, "component_format": "float32", "rfilter": {"type": "box"}}
@@ -99,7 +104,13 @@ def main() -> None:
         per_seed = np.array([s1lib.render_band_images(scene, spp=64, seed=seed).mean(axis=(0, 1)) for seed in range(n_seeds)])
         integrator = scene.integrator()
         film_mean, film_se = s1lib.seed_statistics(per_seed)
-        centroid_expected = np.array([s1lib.integrate_product(s, [s1lib.TabulatedSpectrum(np.array([0.0, 3000.0]), np.array([0.0, 3000.0]))]) / s1lib.srf_integral_nm(s) for s in gbands.srfs])
+        centroid_expected = np.array(
+            [
+                s1lib.integrate_product(s, [s1lib.TabulatedSpectrum(np.array([0.0, 3000.0]), np.array([0.0, 3000.0]))])
+                / s1lib.srf_integral_nm(s)
+                for s in gbands.srfs
+            ]
+        )
         centroid_rendered = film_mean / np.array([s1lib.srf_integral_nm(s) for s in gbands.srfs])
         m2 = {
             "description": "Python-registered integrator returning L(lambda)=lambda; film_j / int R_j = SRF centroid",
@@ -118,6 +129,20 @@ def main() -> None:
         print("M2 rel err / rel SE:", np.round((centroid_rendered / centroid_expected - 1) / (film_se / film_mean), 2))
         print("M2 seen range:", integrator.min_seen_nm, integrator.max_seen_nm)
 
+    # M4: is the film value normalised by the SRF integral?
+    film4 = {
+        "type": "specfilm",
+        "width": 4,
+        "height": 4,
+        "component_format": "float32",
+        "rfilter": {"type": "box"},
+        "band_a_peak_1": s1lib.TabulatedSpectrum(np.array([2000.0, 2100.0]), np.array([1.0, 1.0])).to_mitsuba(),
+        "band_b_peak_0p25": s1lib.TabulatedSpectrum(np.array([2000.0, 2100.0]), np.array([0.25, 0.25])).to_mitsuba(),
+    }
+    img = s1lib.render_band_images(mi.load_dict(env_scene(film4, {"type": "uniform", "value": 1.0})), spp=16, seed=0)
+    m4 = {"expected_if_integral_R_L": [100.0, 25.0], "expected_if_normalised": [1.0, 1.0], "rendered": img.mean(axis=(0, 1)).tolist()}
+    print("M4:", m4)
+
     # M3: hdrfilm in a spectral variant with radiance only in 2000-2400 nm
     swir_only = s1lib.TabulatedSpectrum(np.array([2000.0, 2400.0]), np.array([1.0, 1.0])).to_mitsuba()
     m3 = {}
@@ -131,7 +156,13 @@ def main() -> None:
     m3["note"] = "SWIR-only radiance (2000-2400 nm, L=1). Any nonzero value would mean hdrfilm sees SWIR."
     print("M3:", m3)
 
-    payload = {"environment": s1lib.environment_info(), "M1_specfilm_box_tiling": m1, "M2_python_integrator_wavelengths": m2, "M3_hdrfilm": m3}
+    payload = {
+        "environment": s1lib.environment_info(),
+        "M1_specfilm_box_tiling": m1,
+        "M2_python_integrator_wavelengths": m2,
+        "M3_hdrfilm": m3,
+        "M4_srf_normalisation": m4,
+    }
     path = s1lib.write_json(f"02_mechanism_{VARIANT}.json", payload)
     print(f"wrote {path}")
 
