@@ -53,6 +53,20 @@ WP-2.x interfaces               (need 1.8)       → M2
 6. Recommendation for WP-1.5: the exact mechanism to use, with a minimal code sample.
 7. One pytest test (marked `slow`) reproduces criterion 2 at low sample count.
 
+### WP-0.3 Spike S1b: spectral sky and spatially varying spectral materials · `science`
+
+**Scope.** Added after S1, which showed stock Mitsuba has no direction-dependent spectral sky emitter (`envmap` is RGB) and no spectral textures. Find the mechanisms the render backend should use for both. Self-contained experiment.
+
+**Paths.** `spikes/s1b_spectral_sky_texture/` only.
+
+**Acceptance criteria.**
+1. Sky: at least three candidate mechanisms compared (uniform `constant` emitter, a dome of area emitters or a quadrature of directional emitters, a Python-registered emitter), each with correctness, variance, cost and limits.
+2. Closed-form sky checks per band, at least 12 bands spanning 400–2500 nm: uniform sky on a Lambertian plate (L = ρ·L_sky); a zenith- and wavelength-dependent sky with an analytic irradiance; an occluded sky with a known view factor; sun plus sky without double counting.
+3. Materials: at least three candidate mechanisms for per-point spectra compared (blended BSDFs with weight textures, geometry split by material, a Python-registered BSDF or texture reading an index map).
+4. Material checks per band: K ≥ 4 distinct tabulated spectra each matching ρ_k·E·cos θ / π; pixels straddling regions give the area-weighted mean (linear sub-pixel mixing); a scalar brightness texture combined with a material index; time and memory against K.
+5. A recommendation for WP-1.5 with a working code sample of each chosen mechanism, the guard rails needed, and what stock Mitsuba cannot do.
+6. One or two `slow` pytest tests reproducing the varying-sky and sub-pixel-mixing checks.
+
 ---
 
 ## Phase 1: radiometric core
