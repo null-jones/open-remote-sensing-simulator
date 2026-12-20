@@ -23,11 +23,14 @@ classifiers = [
 ]
 dependencies = [
     "numpy>=2.0",
+    "pillow>=11",
+    "pyarrow>=18",
     "pydantic>=2.9",
     "pyyaml>=6.0",
     "rich>=15.0.0",
     "scipy>=1.14",
     "typer>=0.29.5",
+    "zarr>=3",
 ]
 
 [project.scripts]
@@ -41,10 +44,12 @@ dev = [
     "hatchling>=1.27",
     "hypothesis>=6.177.1",
     "mypy>=2.5.0",
+    "pvlib>=0.16.2",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "pyyaml>=6.0.5",
     "scipy-stubs>=1.18.1.1",
+    "spectral>=0.26",
     "types-pyyaml>=6.0.12.20261220",
 ]
 
@@ -100,6 +105,12 @@ python_version = "3.12"
 files = ["src"]
 strict = true
 warn_unreachable = true
+
+# Libraries that ship no type information. Missing stubs only: errors in our
+# own code are never ignored.
+[[tool.mypy.overrides]]
+module = ["pyarrow", "pyarrow.*"]
+ignore_missing_imports = true
 
 # ---------------------------------------------------------------- pytest
 
