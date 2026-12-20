@@ -4,5 +4,4 @@ schema_version: 0
 scene: {path: "https://example.com/scene.yaml"}
 sensor: {preset: sentinel2a_msi}
 atmosphere: {preset: none}
-spectral_grid: {type: regular, start_nm: 400, stop_nm: 2500, step_nm: 1}
 seed: 1

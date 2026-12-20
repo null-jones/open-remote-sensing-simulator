@@ -1,6 +1,7 @@
 """JSON Schema export (WP-1.2 AC8)."""
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -8,9 +9,11 @@ import pytest
 from typer.testing import CliRunner
 
 from orss.cli.main import build_app
+from orss.errors import SchemaExportError
 from orss.services.specs.documents import SPEC_MODELS
 from orss.services.specs.schema_export import (
     JSON_SCHEMA_DIALECT,
+    check_json_schemas,
     export_json_schemas,
     json_schema,
     render_json_schemas,
@@ -37,7 +40,7 @@ def walk(node: object) -> list[dict[str, Any]]:
 
 def test_committed_schemas_are_current() -> None:
     """WP-1.2 AC8: committed schemas/ match the models; run `orss schema export` if not."""
-    assert stale_json_schemas(COMMITTED) == []
+    assert check_json_schemas(COMMITTED).ok
     assert sorted(p.name for p in COMMITTED.glob("*.json")) == sorted(render_json_schemas())
 
 
@@ -55,13 +58,78 @@ def test_export_is_deterministic(tmp_path: Path) -> None:
     assert all(text.endswith(b"\n") for text in first.values())
 
 
-def test_stale_detection(tmp_path: Path) -> None:
-    """WP-1.2 AC8: a missing or edited schema file is reported as stale."""
+def test_stale_and_extra_detection(tmp_path: Path) -> None:
+    """WP-1.2 AC8: missing, edited and extra schema files are reported."""
     export_json_schemas(tmp_path)
-    assert stale_json_schemas(tmp_path) == []
+    assert check_json_schemas(tmp_path).ok
     (tmp_path / "run.schema.json").write_text("{}\n", encoding="utf-8")
     (tmp_path / "scene.schema.json").unlink()
+    (tmp_path / "old.schema.json").write_text("{}", encoding="utf-8")
+    result = check_json_schemas(tmp_path)
+    assert result.stale == ("scene.schema.json", "run.schema.json")
+    assert result.extra == ("old.schema.json",)
     assert stale_json_schemas(tmp_path) == ["scene.schema.json", "run.schema.json"]
+    assert check_json_schemas(tmp_path / "missing").stale == tuple(render_json_schemas())
+
+
+def test_export_failures_are_clean(tmp_path: Path) -> None:
+    """WP-1.2 AC8: a file as --out, a directory named like a schema and symlinks are refused."""
+    file_out = tmp_path / "file"
+    file_out.write_text("x", encoding="utf-8")
+    with pytest.raises(SchemaExportError, match="not a directory"):
+        export_json_schemas(file_out)
+    with pytest.raises(SchemaExportError, match="not a directory"):
+        check_json_schemas(file_out)
+    out = tmp_path / "out"
+    (out / "scene.schema.json").mkdir(parents=True)
+    with pytest.raises(SchemaExportError, match="not a regular file"):
+        export_json_schemas(out)
+    planted = tmp_path / "planted"
+    planted.mkdir()
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep", encoding="utf-8")
+    (planted / "sensor.schema.json").symlink_to(victim)
+    with pytest.raises(SchemaExportError, match="symbolic link"):
+        export_json_schemas(planted)
+    assert victim.read_text("utf-8") == "keep"
+    link_dir = tmp_path / "linkdir"
+    link_dir.symlink_to(tmp_path / "out", target_is_directory=True)
+    with pytest.raises(SchemaExportError, match="symbolic link"):
+        export_json_schemas(link_dir)
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs POSIX permissions as non-root",
+)
+def test_read_only_directory(tmp_path: Path) -> None:
+    """WP-1.2 AC8: an unwritable directory is a clean error and leaves no temporary files."""
+    out = tmp_path / "ro"
+    out.mkdir()
+    out.chmod(0o500)
+    try:
+        with pytest.raises(SchemaExportError, match="cannot write"):
+            export_json_schemas(out)
+        with pytest.raises(SchemaExportError, match="cannot create"):
+            export_json_schemas(out / "sub")
+    finally:
+        out.chmod(0o700)
+    assert list(out.iterdir()) == []
+
+
+def test_export_is_atomic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """WP-1.2 AC8: a failure while writing leaves the previous file intact and no temporary file."""
+    export_json_schemas(tmp_path)
+    before = (tmp_path / "scene.schema.json").read_bytes()
+
+    def broken_replace(self: Path, target: Path) -> Path:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Path, "replace", broken_replace)
+    with pytest.raises(SchemaExportError, match="No space left"):
+        export_json_schemas(tmp_path)
+    assert (tmp_path / "scene.schema.json").read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(render_json_schemas())
 
 
 @pytest.mark.parametrize("kind", list(SPEC_MODELS))
@@ -92,10 +160,16 @@ def test_specific_schema_content() -> None:
     assert sun["discriminator"]["propertyName"] == "type"
     assert set(sun["discriminator"]["mapping"]) == {"angles", "time"}
     angles = scene["$defs"]["SunAngles"]["properties"]
-    assert (angles["solar_zenith_deg"]["minimum"], angles["solar_zenith_deg"]["maximum"]) == (0, 90)
+    assert (
+        angles["solar_zenith_deg"]["minimum"],
+        angles["solar_zenith_deg"]["exclusiveMaximum"],
+    ) == (0, 90)
     assert angles["solar_azimuth_deg"]["exclusiveMaximum"] == 360
     assert "clockwise from north" in angles["solar_azimuth_deg"]["description"]
     assert scene["properties"]["materials"]["propertyNames"]["pattern"] == "^[a-z][a-z0-9_-]{0,63}$"
+    assert scene["properties"]["objects"]["propertyNames"]["pattern"] == "^[a-z][a-z0-9_-]{0,63}$"
+    assert scene["then"] == {"required": ["origin"]}
+    assert scene["$defs"]["Material"]["properties"]["brdf"]["title"] == "BRDF"
     atmosphere = json_schema("atmosphere")
     profile = atmosphere["$defs"]["StandardProfileAtmosphere"]["properties"]["profile"]
     assert "midlatitude_summer" in profile["enum"]
@@ -137,7 +211,49 @@ def test_cli_schema_export(tmp_path: Path) -> None:
     assert (out / "sensor.schema.json").read_text("utf-8") == "{}"  # --check writes nothing
 
 
+def test_cli_schema_export_errors(tmp_path: Path) -> None:
+    """WP-1.2 AC8: unusable output directories give one-line errors and exit code 2."""
+    runner = CliRunner()
+    file_out = tmp_path / "file"
+    file_out.write_text("x", encoding="utf-8")
+    result = runner.invoke(build_app(), ["schema", "export", "--out", str(file_out)])
+    assert result.exit_code == 2
+    assert "error:" in result.output
+    assert "Traceback" not in result.output
+    out = tmp_path / "out"
+    runner.invoke(build_app(), ["schema", "export", "--out", str(out)])
+    (out / "extra.schema.json").write_text("{}", encoding="utf-8")
+    result = runner.invoke(build_app(), ["schema", "export", "--out", str(out), "--check"])
+    assert result.exit_code == 1
+    assert "extra.schema.json" in result.output
+
+
 def test_cli_schema_help() -> None:
     """WP-1.2 AC8: `orss schema` lists the export command."""
     result = CliRunner().invoke(build_app(), ["schema"])
     assert "export" in result.output
+
+
+@pytest.mark.parametrize(
+    ("args", "allowed"),
+    [(["--version"], set()), (["doctor", "--json"], {"pydantic", "pydantic_core"})],
+)
+def test_other_commands_do_not_load_the_spec_models(args: list[str], allowed: set[str]) -> None:
+    """WP-1.2: `orss --version` and `orss doctor` import no spec module (typer itself imports
+    pydantic when running a command, so pydantic is allowed for doctor only)."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys\nfrom orss.cli.main import main\n"
+        f"sys.argv = ['orss', *{args!r}]\n"
+        "try:\n    main()\nexcept SystemExit:\n    pass\n"
+        "loaded = {m for m in sys.modules if m.startswith(('orss.specs', 'orss.services.specs'))}\n"
+        "roots = ('pydantic', 'pydantic_core', 'yaml')\n"
+        "loaded |= {m.split('.')[0] for m in sys.modules if m.split('.')[0] in roots}\n"
+        "print('LOADED=' + ','.join(sorted(loaded)), file=sys.stderr)\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    line = next(x for x in out.stderr.splitlines() if x.startswith("LOADED="))
+    loaded = set(filter(None, line.removeprefix("LOADED=").split(",")))
+    assert loaded <= allowed

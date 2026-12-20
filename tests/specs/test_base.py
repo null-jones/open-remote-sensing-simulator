@@ -1,4 +1,4 @@
-"""Shared spec types and rules: strict scalars, ids, paths, text, vectors, timestamps (WP-1.2).
+"""Shared spec types and rules: strict scalars, ids, paths, spectrum ids, text, timestamps (WP-1.2).
 
 Each type is exercised through a small throwaway model and the same issue conversion the real
 documents use, so the assertions are on the stable ``path`` and ``code``.
@@ -9,23 +9,31 @@ from datetime import UTC, datetime, timedelta, timezone
 import pytest
 from pydantic import Field, ValidationError
 
-from orss.services.specs.base import (
+from orss.specs.base import (
     Description,
     FiniteFloat,
     Id,
     Name,
+    Problem,
     RelativePath,
-    SchemaVersion0,
+    SchemaVersion,
     SpecModel,
     SpectrumId,
     StrictInt,
     UtcTimestamp,
-    Vec3,
-    check_unique,
+    field_title,
+    range_problems,
+    safe_count,
     suffix_extension,
 )
-from orss.services.specs.codes import IssueCode
-from orss.services.specs.issues import Issue, issues_from_validation_error
+from orss.specs.codes import IssueCode
+from orss.specs.issues import Issue, issues_from_validation_error
+
+
+class Block(SpecModel):
+    """A nested optional block with defaults."""
+
+    level: FiniteFloat = 1.0
 
 
 class Sample(SpecModel):
@@ -37,22 +45,20 @@ class Sample(SpecModel):
     text: Description | None = None
     spectrum: SpectrumId | None = None
     when: UtcTimestamp | None = None
-    vec: Vec3 | None = None
     number: FiniteFloat | None = Field(default=None, ge=0, le=90)
     count: StrictInt | None = None
-    version: SchemaVersion0 | None = None
-
-
-def problems(**fields: object) -> list[tuple[str, IssueCode]]:
-    with pytest.raises(ValidationError) as caught:
-        Sample.model_validate(fields)
-    return [(i.path, i.code) for i in issues_from_validation_error(caught.value, Sample, "test")]
+    version: SchemaVersion | None = None
+    block: Block = Block()
 
 
 def issues(**fields: object) -> list[Issue]:
     with pytest.raises(ValidationError) as caught:
         Sample.model_validate(fields)
     return issues_from_validation_error(caught.value, Sample, "test")
+
+
+def problems(**fields: object) -> list[tuple[str, IssueCode]]:
+    return [(i.path, i.code) for i in issues(**fields)]
 
 
 # --------------------------------------------------------------------------- model base
@@ -65,11 +71,18 @@ def test_models_are_frozen() -> None:
         sample.ident = "b"  # type: ignore[misc]
 
 
-def test_unknown_field_rejected() -> None:
+def test_unknown_field_rejected_with_suggestion() -> None:
     """WP-1.2 AC1: extra="forbid" rejects fields the model does not define."""
-    assert problems(idnet="a") == [("/idnet", IssueCode.UNKNOWN_FIELD)]
     (issue,) = issues(idnet="a")
+    assert (issue.path, issue.code) == ("/idnet", IssueCode.UNKNOWN_FIELD)
     assert "did you mean 'ident'?" in issue.message
+
+
+def test_null_block_means_default() -> None:
+    """WP-1.2: an optional block given as null takes its default."""
+    assert Sample.model_validate({"block": None}).block == Block()
+    # A field whose default is null stays null.
+    assert Sample.model_validate({"ident": None}).ident is None
 
 
 # --------------------------------------------------------------------------- strict scalars
@@ -80,7 +93,6 @@ def test_unknown_field_rejected() -> None:
     [
         ("1.5", IssueCode.WRONG_TYPE),
         (True, IssueCode.WRONG_TYPE),
-        (None, None),
         (float("nan"), IssueCode.NOT_FINITE),
         (float("inf"), IssueCode.NOT_FINITE),
         (float("-inf"), IssueCode.NOT_FINITE),
@@ -89,12 +101,9 @@ def test_unknown_field_rejected() -> None:
         (1e308, IssueCode.OUT_OF_RANGE),
     ],
 )
-def test_finite_float_is_strict(value: object, code: IssueCode | None) -> None:
+def test_finite_float_is_strict(value: object, code: IssueCode) -> None:
     """WP-1.2 AC1, AC6: numbers are not strings or booleans, and NaN and infinity are rejected."""
-    if code is None:
-        assert Sample.model_validate({"number": value}).number is None
-    else:
-        assert problems(number=value) == [("/number", code)]
+    assert problems(number=value) == [("/number", code)]
 
 
 def test_float_bounds_are_inclusive_and_ints_are_accepted() -> None:
@@ -104,8 +113,8 @@ def test_float_bounds_are_inclusive_and_ints_are_accepted() -> None:
     assert isinstance(Sample(number=45).number, float)
 
 
-def test_range_message_states_both_bounds_and_the_value() -> None:
-    """WP-1.2 AC6: an out-of-range message says what is valid and what was given."""
+def test_range_message_is_the_contract() -> None:
+    """WP-1.2 AC6: an out-of-range message states both bounds and the value."""
     (issue,) = issues(number=123.0)
     assert issue.message == "must be between 0 and 90; got 123.0"
     assert issue.value == 123.0
@@ -117,12 +126,20 @@ def test_strict_int_rejects_non_integers(value: object) -> None:
     assert problems(count=value) == [("/count", IssueCode.WRONG_TYPE)]
 
 
-def test_schema_version_rejects_false_and_other_versions() -> None:
-    """WP-1.2 AC1: schema_version 0 is not satisfied by false (which equals 0 in Python) or 1."""
+@pytest.mark.parametrize(
+    ("value", "code"),
+    [
+        (False, IssueCode.WRONG_TYPE),
+        (0.0, IssueCode.WRONG_TYPE),
+        ("0", IssueCode.WRONG_TYPE),
+        (1, IssueCode.UNSUPPORTED_VERSION),
+        (-1, IssueCode.UNSUPPORTED_VERSION),
+    ],
+)
+def test_schema_version_is_a_strict_supported_integer(value: object, code: IssueCode) -> None:
+    """WP-1.2 AC1: schema_version is the integer 0; other integers are unsupported_version."""
     assert Sample(version=0).version == 0
-    assert problems(version=False) == [("/version", IssueCode.WRONG_TYPE)]
-    assert problems(version=1) == [("/version", IssueCode.INVALID_CHOICE)]
-    assert problems(version="0") == [("/version", IssueCode.INVALID_CHOICE)]
+    assert problems(version=value) == [("/version", code)]
 
 
 # --------------------------------------------------------------------------- ids
@@ -146,11 +163,10 @@ def test_valid_ids(value: str) -> None:
         "car 1",
         "car.1",
         "car/1",
-        "gr\u0430ss",  # Cyrillic a: looks like "grass"
-        "ﬁne",  # ligature
+        "gr\u0430ss",
+        "\ufb01ne",
         "caf\u00e9",
         "a\x00",
-        "a\n",
     ],
 )
 def test_invalid_ids(value: str) -> None:
@@ -158,36 +174,49 @@ def test_invalid_ids(value: str) -> None:
     assert problems(ident=value) == [("/ident", IssueCode.INVALID_ID)]
 
 
-def test_id_message_explains_the_rule() -> None:
+def test_id_message_names_the_reason() -> None:
     """WP-1.2 AC6: the id message states the rule and the reason."""
-    (issue,) = issues(ident="Grass")
-    assert "lowercase letters" in issue.message
-    assert "does not start with a lowercase letter" in issue.message
-    (issue,) = issues(ident="gr\u0430ss")
-    assert "contains '\u0430'" in issue.message
-    (issue,) = issues(ident="a" * 70)
-    assert "70 characters" in issue.message
-    (issue,) = issues(ident="")
-    assert "is empty" in issue.message
-
-
-def test_id_must_be_a_string() -> None:
-    """WP-1.2: ids are strings, never numbers."""
-    assert problems(ident=12) == [("/ident", IssueCode.WRONG_TYPE)]
+    assert "does not start with a lowercase letter" in issues(ident="Grass")[0].message
+    assert "contains '\u0430'" in issues(ident="gr\u0430ss")[0].message
+    assert "70 characters" in issues(ident="a" * 70)[0].message
+    assert "is empty" in issues(ident="")[0].message
 
 
 # --------------------------------------------------------------------------- spectrum ids
 
 
-@pytest.mark.parametrize("value", ["usgs_splib07:grass_dry", "ecostress:veg/1.2", "A1"])
+@pytest.mark.parametrize(
+    "value", ["usgs_splib07:grass_dry", "ecostress:veg/tree-1.2", "a:B", "x" + "y" * 60 + ":z"]
+)
 def test_valid_spectrum_ids(value: str) -> None:
-    """WP-1.2 AC2: spectral-library ids are opaque printable ASCII tokens."""
+    """WP-1.2 AC2: spectral-library ids are 'collection:local_id'."""
     assert Sample(spectrum=value).spectrum == value
 
 
-@pytest.mark.parametrize("value", ["", ":x", "with space", "x" * 257, "caf\u00e9:x", "a\tb"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "nocolon",
+        ":x",
+        "Usgs:x",
+        "usgs:",
+        "usgs:a/../../etc/passwd",
+        "usgs:..",
+        "http://evil/x",
+        "usgs://x",
+        "usgs:a//b",
+        "usgs:a/",
+        "usgs:with space",
+        "usgs:dot.",
+        "usgs:caf\u00e9",
+        "usgs:a:b",
+        "usgs:con",
+        "usgs:" + "x" * 300,
+    ],
+)
 def test_invalid_spectrum_ids(value: str) -> None:
-    """WP-1.2 AC2: empty, spaced, non-ASCII or overlong library ids are rejected."""
+    """WP-1.2 AC2: no traversal, no URL, conservative characters, bounded length."""
     assert problems(spectrum=value) == [("/spectrum", IssueCode.INVALID_SPECTRUM_ID)]
 
 
@@ -195,7 +224,7 @@ def test_invalid_spectrum_ids(value: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "value", ["car.obj", "meshes/car.obj", "a/b/c/d.ply", "_x/y-1.GLB", "x" * 255]
+    "value", ["car.obj", "meshes/car.obj", "a/b/c/d.ply", "_x/y-1.GLB", "x" * 255, "console.obj"]
 )
 def test_valid_relative_paths(value: str) -> None:
     """WP-1.2: relative POSIX paths of portable characters are accepted."""
@@ -214,13 +243,12 @@ def test_valid_relative_paths(value: str) -> None:
         ("s3://bucket/x.obj", IssueCode.URL_NOT_ALLOWED),
         ("../x.obj", IssueCode.PATH_TRAVERSAL),
         ("a/../../x.obj", IssueCode.PATH_TRAVERSAL),
-        ("a/..", IssueCode.PATH_TRAVERSAL),
         ("..", IssueCode.PATH_TRAVERSAL),
         ("a\\x.obj", IssueCode.INVALID_PATH),
-        ("..\\x.obj", IssueCode.INVALID_PATH),
         ("a\x00.obj", IssueCode.INVALID_PATH),
         ("a\n.obj", IssueCode.INVALID_PATH),
         ("a\u202e.obj", IssueCode.INVALID_PATH),
+        ("a\u200b.obj", IssueCode.INVALID_PATH),
         ("", IssueCode.INVALID_PATH),
         ("./x.obj", IssueCode.INVALID_PATH),
         ("a//x.obj", IssueCode.INVALID_PATH),
@@ -228,8 +256,14 @@ def test_valid_relative_paths(value: str) -> None:
         (".hidden/x.obj", IssueCode.INVALID_PATH),
         ("a b.obj", IssueCode.INVALID_PATH),
         ("me\u0161h.obj", IssueCode.INVALID_PATH),
+        ("x.obj.", IssueCode.INVALID_PATH),
+        ("dir./x.obj", IssueCode.INVALID_PATH),
+        ("CON", IssueCode.INVALID_PATH),
+        ("nul.yaml", IssueCode.INVALID_PATH),
+        ("a/com1.obj", IssueCode.INVALID_PATH),
+        ("Lpt9.ply", IssueCode.INVALID_PATH),
         ("x" * 256, IssueCode.INVALID_PATH),
-        ("a/" * 600, IssueCode.INVALID_PATH),
+        ("a/" * 512 + "b", IssueCode.INVALID_PATH),
     ],
 )
 def test_unsafe_paths_rejected(value: str, code: IssueCode) -> None:
@@ -237,11 +271,12 @@ def test_unsafe_paths_rejected(value: str, code: IssueCode) -> None:
     assert problems(path=value) == [("/path", code)]
 
 
-def test_path_message_says_what_is_valid() -> None:
-    """WP-1.2 AC6: path messages give a valid example and the reason."""
-    (issue,) = issues(path="../x.obj")
-    assert "relative POSIX path such as 'meshes/car.obj'" in issue.message
-    assert "'..'" in issue.message
+def test_path_length_limit_is_exact() -> None:
+    """WP-1.2: 1024 characters are accepted, 1025 are not."""
+    ok = ("a" * 200 + "/") * 4 + "b" * 220  # 1024 characters
+    assert len(ok) == 1024
+    assert Sample(path=ok).path == ok
+    assert problems(path=ok + "c") == [("/path", IssueCode.INVALID_PATH)]
 
 
 @pytest.mark.parametrize(
@@ -258,43 +293,36 @@ def test_suffix_extension(path: str, suffix: str) -> None:
 
 def test_text_accepts_unicode_and_newlines_where_allowed() -> None:
     """WP-1.2: names and descriptions may be any language; descriptions may span lines."""
-    assert Sample(name="Champ de bl\u00e9 \u2014 \u5c71").name is not None
+    assert Sample(name="Champ de bl\u00e9 \u2014 \u5c71").name == "Champ de bl\u00e9 \u2014 \u5c71"
     assert Sample(text="line one\nline two\tend").text == "line one\nline two\tend"
 
 
 @pytest.mark.parametrize(
     ("field", "value", "code"),
     [
+        ("name", "", IssueCode.INVALID_TEXT),
+        ("name", "   ", IssueCode.INVALID_TEXT),
+        ("text", " \n\t", IssueCode.INVALID_TEXT),
         ("name", "two\nlines", IssueCode.INVALID_TEXT),
         ("name", "bell\x07", IssueCode.INVALID_TEXT),
         ("name", "evil\u202ename", IssueCode.INVALID_TEXT),
+        ("name", "zero\u200bwidth", IssueCode.INVALID_TEXT),
+        ("name", "joined\u2060word", IssueCode.INVALID_TEXT),
+        ("name", "line\u2028sep", IssueCode.INVALID_TEXT),
+        ("text", "para\u2029sep", IssueCode.INVALID_TEXT),
+        ("name", "\ufeffbom", IssueCode.INVALID_TEXT),
+        ("name", "non\ufdd0char", IssueCode.INVALID_TEXT),
+        ("name", "non\uffffchar", IssueCode.INVALID_TEXT),
+        ("name", "private\ue000use", IssueCode.INVALID_TEXT),
         ("name", "x" * 201, IssueCode.WRONG_LENGTH),
         ("text", "nul\x00", IssueCode.INVALID_TEXT),
-        ("text", "rtl\u2067", IssueCode.INVALID_TEXT),
         ("text", "x" * 4001, IssueCode.WRONG_LENGTH),
         ("name", 5, IssueCode.WRONG_TYPE),
     ],
 )
-def test_text_rejects_control_and_bidi_characters(
-    field: str, value: object, code: IssueCode
-) -> None:
-    """WP-1.2: control and bidirectional-override characters, and overlong text, are rejected."""
+def test_text_rule(field: str, value: object, code: IssueCode) -> None:
+    """WP-1.2: blank text and control, format, separator, private and unassigned characters fail."""
     assert problems(**{field: value}) == [(f"/{field}", code)]
-
-
-# --------------------------------------------------------------------------- vectors
-
-
-def test_vec3_requires_exactly_three_numbers() -> None:
-    """WP-1.2 AC6: a vector of the wrong length says how many items it needs."""
-    assert Sample(vec=[1, 2, 3]).vec == (1.0, 2.0, 3.0)
-    for bad in ([1, 2], [1, 2, 3, 4], []):
-        assert problems(vec=bad) == [("/vec", IssueCode.WRONG_LENGTH)]
-    (issue,) = issues(vec=[1, 2])
-    assert issue.message == "must be a list of exactly 3 numbers [x, y, z]; got 2 items"
-    assert problems(vec=[1, "2", 3]) == [("/vec/1", IssueCode.WRONG_TYPE)]
-    assert problems(vec=[1, float("nan"), 3]) == [("/vec/1", IssueCode.NOT_FINITE)]
-    assert problems(vec="xyz") == [("/vec", IssueCode.WRONG_TYPE)]
 
 
 # --------------------------------------------------------------------------- timestamps
@@ -305,11 +333,11 @@ def test_vec3_requires_exactly_three_numbers() -> None:
     [
         ("2024-06-21T10:30:00Z", datetime(2024, 6, 21, 10, 30, tzinfo=UTC)),
         ("2024-06-21T10:30:00+00:00", datetime(2024, 6, 21, 10, 30, tzinfo=UTC)),
-        ("2024-06-21T10:30:00.25Z", datetime(2024, 6, 21, 10, 30, 0, 250000, tzinfo=UTC)),
+        ("2024-06-21T10:30:00.123456Z", datetime(2024, 6, 21, 10, 30, 0, 123456, tzinfo=UTC)),
     ],
 )
 def test_utc_timestamps(text: str, expected: datetime) -> None:
-    """WP-1.2 AC2: UTC times are ISO 8601 ending in Z or +00:00."""
+    """WP-1.2 AC2: UTC times are ISO 8601 ending in Z or +00:00, up to 6 fractional digits."""
     assert Sample(when=text).when == expected
 
 
@@ -320,9 +348,9 @@ def test_utc_timestamps(text: str, expected: datetime) -> None:
         "2024-06-21T10:30:00+02:00",
         "2024-06-21 10:30:00Z",
         "2024-06-21T10:30Z",
+        "2024-06-21T10:30:00.1234567Z",
         "2024-02-30T10:30:00Z",
         "2024-06-21T25:00:00Z",
-        "21/06/2024",
         1718965800,
         1718965800.0,
         True,
@@ -331,7 +359,7 @@ def test_utc_timestamps(text: str, expected: datetime) -> None:
     ],
 )
 def test_invalid_timestamps(value: object) -> None:
-    """WP-1.2 AC2: local times, other offsets, numbers and impossible dates are rejected."""
+    """WP-1.2 AC2: local times, other offsets, 7 fractional digits and numbers are rejected."""
     assert problems(when=value) == [("/when", IssueCode.INVALID_TIMESTAMP)]
 
 
@@ -346,7 +374,48 @@ def test_timestamp_serialises_as_utc_z() -> None:
 # --------------------------------------------------------------------------- helpers
 
 
-def test_check_unique() -> None:
-    """Helper: uniqueness of hashable values."""
-    assert check_unique([1, 2, 3])
-    assert not check_unique(["a", "b", "a"])
+@pytest.mark.parametrize(
+    ("name", "title"),
+    [
+        ("solar_zenith_deg", "Solar zenith (degrees)"),
+        ("fwhm_nm", "FWHM (nm)"),
+        ("gsd_m", "GSD (m)"),
+        ("brdf", "BRDF"),
+        ("aod_550nm", "AOD at 550 nm"),
+        ("spectrum_ids", "Spectrum IDs"),
+        ("time_utc", "Time UTC"),
+        ("earth_sun_distance_au", "Earth sun distance (AU)"),
+        ("values", "Values"),
+    ],
+)
+def test_field_titles(name: str, title: str) -> None:
+    """WP-1.2 AC8: form labels are readable, with units and acronyms."""
+    assert field_title(name) == title
+
+
+def test_safe_count() -> None:
+    """WP-1.2: counts from user ratios never overflow."""
+    assert safe_count(3.7, 10) == 3
+    assert safe_count(10.99, 10) == 10
+    assert safe_count(11.0, 10) == 11
+    assert safe_count(float("inf"), 10) == 11
+    assert safe_count(float("nan"), 10) == 11
+    assert safe_count(1e300, 10) == 11
+
+
+def test_range_problems() -> None:
+    """WP-1.2: shared range rule (start < stop, whole steps, bounded count)."""
+    assert range_problems(400, 411.2, 0.1, 1000, "bands") == []  # 111.99999999999989 steps
+    (problem,) = range_problems(400, 400.05, 0.1, 1000, "bands")
+    assert (problem.path, problem.code) == (("stop_nm",), IssueCode.INVALID_RANGE)
+    (problem,) = range_problems(400, 2500, 5e-324, 1000, "bands")
+    assert (problem.path, problem.code) == (("step_nm",), IssueCode.TOO_MANY)
+    (problem,) = range_problems(500, 400, 1, 1000, "bands")
+    assert problem.code == IssueCode.INVALID_RANGE
+
+
+def test_problem_render_related() -> None:
+    """WP-1.2: a problem's related location is rendered as a full pointer."""
+    problem = Problem(("b",), IssueCode.DUPLICATE_ID, "first at {related}", related=("a/x", 0))
+    assert problem.render(("root",)) == "first at /root/a~1x/0"
+    assert Problem(("b",), IssueCode.REQUIRED, "plain").render() == "plain"

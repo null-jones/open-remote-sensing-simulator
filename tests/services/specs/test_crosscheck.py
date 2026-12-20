@@ -1,4 +1,4 @@
-"""Cross-document validation and run bundles (WP-1.2 AC6).
+"""Cross-document validation and run bundles (WP-1.2 AC5, AC6).
 
 Builds small documents in memory and on disk under tmp_path.
 """
@@ -13,16 +13,12 @@ from orss.atmosphere.spec import AtmosphereSpec
 from orss.errors import SpecLoadError, SpecValidationError
 from orss.instrument.spec import SensorSpec
 from orss.scene.spec import SceneSpec
-from orss.services.specs.codes import IssueCode
-from orss.services.specs.crosscheck import (
-    GAUSSIAN_SUPPORT_FWHM,
-    band_support_nm,
-    load_run_bundle,
-    resolve_relative,
-    validate_run_documents,
-)
+from orss.services.specs.crosscheck import effective_grid, load_run_bundle, validate_run_documents
 from orss.services.specs.documents import dump_text
 from orss.services.specs.run import RunSpec
+from orss.specs.codes import IssueCode, Severity
+
+E, W = Severity.ERROR, Severity.WARNING
 
 SCENE: dict[str, Any] = {
     "kind": "scene",
@@ -30,15 +26,8 @@ SCENE: dict[str, Any] = {
     "sun": {"type": "angles", "solar_zenith_deg": 30, "solar_azimuth_deg": 0},
     "ground": {"material": "soil"},
     "materials": {
-        "soil": {"reflectance": {"type": "constant", "reflectance": 0.2}},
-        "leaf": {
-            "reflectance": {
-                "type": "tabulated",
-                "wavelength_nm": [350, 2600],
-                "reflectance": [0.1, 0.4],
-            }
-        },
-        "lib": {"reflectance": {"type": "library", "spectrum_id": "lib:x"}},
+        "soil": {"reflectance": {"type": "constant", "value": 0.2}},
+        "lib": {"reflectance": {"type": "library", "spectrum_ids": ["lib:x"]}},
     },
 }
 SENSOR: dict[str, Any] = {
@@ -57,44 +46,53 @@ SENSOR: dict[str, Any] = {
 ATMOSPHERE: dict[str, Any] = {"kind": "atmosphere", "schema_version": 0, "model": {"type": "none"}}
 
 
-def make_run(start: float = 400, stop: float = 1000, step: float = 1) -> RunSpec:
-    return RunSpec.model_validate(
-        {
-            "kind": "run",
-            "schema_version": 0,
-            "scene": {"path": "scene.yaml"},
-            "sensor": {"path": "sensor.yaml"},
-            "atmosphere": {"path": "atmosphere.yaml"},
-            "spectral_grid": {
-                "type": "regular",
-                "start_nm": start,
-                "stop_nm": stop,
-                "step_nm": step,
-            },
-            "seed": 1,
-        }
-    )
+def make_run(grid: tuple[float, float, float] | None = (400, 1000, 1), **changes: Any) -> RunSpec:
+    doc: dict[str, Any] = {
+        "kind": "run",
+        "schema_version": 0,
+        "scene": {"path": "scene.yaml"},
+        "sensor": {"path": "sensor.yaml"},
+        "atmosphere": {"path": "atmosphere.yaml"},
+        "seed": 1,
+        **changes,
+    }
+    if grid is not None:
+        doc["spectral_grid"] = {"start_nm": grid[0], "stop_nm": grid[1], "step_nm": grid[2]}
+    return RunSpec.model_validate(doc)
 
 
 def check(
-    run: RunSpec, scene: dict[str, Any] = SCENE, sensor: dict[str, Any] = SENSOR
-) -> list[tuple[str, str, IssueCode]]:
+    run: RunSpec,
+    scene: dict[str, Any] = SCENE,
+    sensor: dict[str, Any] = SENSOR,
+    atmosphere: dict[str, Any] = ATMOSPHERE,
+    **options: Any,
+) -> list[tuple[str, str, IssueCode, Severity]]:
     issues = validate_run_documents(
         run,
         SceneSpec.model_validate(scene),
         SensorSpec.model_validate(sensor),
-        AtmosphereSpec.model_validate(ATMOSPHERE),
+        AtmosphereSpec.model_validate(atmosphere),
+        **options,
     )
-    return [(i.document, i.path, i.code) for i in issues]
+    return [(i.document, i.path, i.code, i.severity) for i in issues]
 
 
 def with_bands(bands: dict[str, Any]) -> dict[str, Any]:
     return {**SENSOR, "bands": bands}
 
 
-def without_leaf() -> dict[str, Any]:
-    materials = {k: v for k, v in SCENE["materials"].items() if k != "leaf"}
+def with_table(low: float, high: float) -> dict[str, Any]:
+    materials = {
+        **SCENE["materials"],
+        "leaf": {
+            "reflectance": {"type": "tabulated", "wavelength_nm": [low, high], "values": [0.1, 0.4]}
+        },
+    }
     return {**SCENE, "materials": materials}
+
+
+# --------------------------------------------------------------------------- spectral grid
 
 
 def test_consistent_documents_have_no_issues() -> None:
@@ -102,73 +100,185 @@ def test_consistent_documents_have_no_issues() -> None:
     assert check(make_run()) == []
 
 
-def test_band_support() -> None:
-    """WP-1.2 AC6: a Gaussian band's support is centre ± 1.5 FWHM."""
-    assert GAUSSIAN_SUPPORT_FWHM == 1.5
-    assert band_support_nm(500, 20) == (470, 530)
+def test_derived_grid() -> None:
+    """WP-1.2 AC5: an omitted grid spans the full band supports at min(1 nm, FWHM/3)."""
+    sensor = SensorSpec.model_validate(SENSOR)
+    grid = effective_grid(make_run(grid=None), sensor)
+    assert (grid.start_nm, grid.stop_nm, grid.step_nm) == (470.0, 860.0, 1.0)
+    narrow = SensorSpec.model_validate(
+        with_bands({"type": "list", "items": [{"id": "n", "center_nm": 600, "fwhm_nm": 1.5}]})
+    )
+    grid = effective_grid(make_run(grid=None), narrow)
+    assert grid.step_nm == 0.5
+    assert (grid.start_nm, grid.stop_nm) == (597.5, 602.5)
+    assert check(make_run(grid=None)) == []
+    explicit = make_run(grid=(400, 900, 2))
+    assert effective_grid(explicit, sensor) is explicit.spectral_grid
 
 
-def test_band_outside_grid_exact_edges() -> None:
-    """WP-1.2 AC6: bands outside the run's spectral grid; the support edge itself is inside."""
-    assert check(make_run(start=470, stop=1000)) == []  # band a needs exactly 470 nm
-    assert check(make_run(start=471, stop=1000)) == [
-        ("sensor", "/bands/items/0", IssueCode.BAND_OUTSIDE_GRID)
+def test_derived_grid_failure_is_an_issue() -> None:
+    """WP-1.2: if no grid can be derived (bands beyond 100 000 nm), the run says so."""
+    far = with_bands(
+        {
+            "type": "list",
+            "items": [
+                {"id": "x", "center_nm": 100_000, "fwhm_nm": 10_000},
+                {"id": "y", "center_nm": 100, "fwhm_nm": 0.001},
+            ],
+        }
+    )
+    assert check(make_run(grid=None), sensor=far) == [
+        ("run", "/spectral_grid", IssueCode.INVALID_RANGE, E)
     ]
-    assert check(make_run(start=400, stop=860)) == []  # band b needs exactly 860 nm
-    assert check(make_run(start=400, stop=859)) == [
-        ("sensor", "/bands/items/1", IssueCode.BAND_OUTSIDE_GRID)
+
+
+@pytest.mark.parametrize(
+    ("grid", "expected"),
+    [
+        ((470, 1000, 1), []),  # band a needs exactly 470 nm (full support)
+        ((471, 1000, 1), [("sensor", "/bands/items/0", IssueCode.BAND_OUTSIDE_GRID, W)]),
+        (
+            (480, 1000, 1),
+            [("sensor", "/bands/items/0", IssueCode.BAND_OUTSIDE_GRID, W)],
+        ),  # core edge
+        ((481, 1000, 1), [("sensor", "/bands/items/0", IssueCode.BAND_OUTSIDE_GRID, E)]),
+        ((400, 860, 1), []),
+        ((400, 859, 1), [("sensor", "/bands/items/1", IssueCode.BAND_OUTSIDE_GRID, W)]),
+        ((400, 839, 1), [("sensor", "/bands/items/1", IssueCode.BAND_OUTSIDE_GRID, E)]),
+    ],
+)
+def test_band_coverage_thresholds(grid: tuple[float, float, float], expected: list[Any]) -> None:
+    """WP-1.2 AC6: core support (±1 FWHM Gaussian) uncovered is an error, full support a warning."""
+    assert check(make_run(grid=grid)) == expected
+
+
+def test_band_coverage_follows_shape() -> None:
+    """WP-1.2: an order-8 super-Gaussian needs ±0.66 FWHM, not ±1.5 FWHM."""
+    bands = {
+        "type": "list",
+        "shape": {"type": "super_gaussian", "order": 8},
+        "items": [{"id": "a", "center_nm": 500, "fwhm_nm": 100}],
+    }
+    assert check(make_run(grid=(434.1, 565.9, 0.1)), sensor=with_bands(bands)) == []  # ±65.80 nm
+    assert check(make_run(grid=(434.3, 565.9, 0.1)), sensor=with_bands(bands)) == [
+        ("sensor", "/bands/items/0", IssueCode.BAND_OUTSIDE_GRID, W)
     ]
 
 
 def test_band_outside_grid_message() -> None:
-    """WP-1.2 AC6: the message gives the band, the support needed and the grid range."""
+    """WP-1.2 AC6: the message gives the band, the range needed and the grid range."""
     (issue,) = validate_run_documents(
-        make_run(start=480, stop=1000),
-        SceneSpec.model_validate(without_leaf()),
+        make_run(grid=(490, 1000, 1)),
+        SceneSpec.model_validate(SCENE),
         SensorSpec.model_validate(SENSOR),
         AtmosphereSpec.model_validate(ATMOSPHERE),
     )
     assert issue.value == "a"
-    assert "needs 470 to 530 nm" in issue.message
-    assert "covers 480 to 1000 nm" in issue.message
+    assert "covered from 480 to 520 nm" in issue.message
+    assert "covers 490 to 1000 nm" in issue.message
 
 
-def test_regular_bands_outside_grid() -> None:
-    """WP-1.2 AC6: generated bands are checked at both ends."""
+def test_regular_bands_reported_once() -> None:
+    """WP-1.2 AC6: generated bands are reported once, at the generator."""
     bands = {"type": "regular", "start_nm": 500, "stop_nm": 900, "step_nm": 10, "fwhm_nm": 10}
-    sensor = with_bands(bands)
-    assert check(make_run(start=485, stop=915), sensor=sensor) == []
-    assert check(make_run(start=486, stop=914), sensor=sensor) == [
-        ("sensor", "/bands/start_nm", IssueCode.BAND_OUTSIDE_GRID),
-        ("sensor", "/bands/stop_nm", IssueCode.BAND_OUTSIDE_GRID),
-    ]
-    # The last generated centre (not stop_nm) decides the upper edge.
-    bands = {**bands, "stop_nm": 905}
-    assert check(make_run(start=485, stop=915), sensor=with_bands(bands)) == []
-
-
-def test_grid_too_coarse() -> None:
-    """WP-1.2 AC6: the grid step must be at most half the narrowest FWHM."""
-    assert check(make_run(start=400, stop=1000, step=10)) == []  # FWHM 20 / 2
-    assert check(make_run(start=400, stop=1000, step=12)) == [
-        ("run", "/spectral_grid/step_nm", IssueCode.GRID_TOO_COARSE)
+    assert check(make_run(grid=(485, 915, 1)), sensor=with_bands(bands)) == []
+    assert check(make_run(grid=(491, 909, 1)), sensor=with_bands(bands)) == [
+        ("sensor", "/bands", IssueCode.BAND_OUTSIDE_GRID, E)
     ]
 
 
-def test_response_file_bands_are_not_checked() -> None:
-    """WP-1.2 AC6: bands in a response file cannot be checked until the file is read."""
-    sensor = with_bands({"type": "response_file", "path": "srf.csv"})
-    assert check(make_run(start=600, stop=700, step=50), sensor=sensor) == []
-
-
-def test_tabulated_material_must_cover_grid() -> None:
-    """WP-1.2 AC6: inline tabulated spectra cover the run's spectral grid (no extrapolation)."""
-    assert check(make_run(start=350, stop=2600)) == []  # exactly the table's range
-    assert check(make_run(start=349, stop=1000)) == [
-        ("scene", "/materials/leaf/reflectance/wavelength_nm", IssueCode.SPECTRUM_OUTSIDE_GRID)
+def test_preset_sensor_gets_a_run_level_issue() -> None:
+    """WP-1.2 AC6: a preset cannot be edited, so the run's grid is told the range needed."""
+    found = check(make_run(grid=(481, 1000, 1)), sensor_is_preset=True)
+    assert found == [
+        ("run", "/spectral_grid", IssueCode.BAND_OUTSIDE_GRID, E),
+        ("sensor", "/bands/items/0", IssueCode.BAND_OUTSIDE_GRID, E),
     ]
-    assert check(make_run(start=400, stop=2601)) == [
-        ("scene", "/materials/leaf/reflectance/wavelength_nm", IssueCode.SPECTRUM_OUTSIDE_GRID)
+    warn_only = check(make_run(grid=(471, 1000, 1)), sensor_is_preset=True)
+    assert warn_only[0] == ("run", "/spectral_grid", IssueCode.BAND_OUTSIDE_GRID, W)
+
+
+@pytest.mark.parametrize(
+    ("step", "expected"),
+    [
+        (6, []),  # FWHM 20 / 3 = 6.67
+        (8, [("run", "/spectral_grid/step_nm", IssueCode.GRID_TOO_COARSE, W)]),
+        (10, [("run", "/spectral_grid/step_nm", IssueCode.GRID_TOO_COARSE, W)]),  # FWHM / 2 exactly
+        (12, [("run", "/spectral_grid/step_nm", IssueCode.GRID_TOO_COARSE, E)]),
+    ],
+)
+def test_grid_resolution_thresholds(step: float, expected: list[Any]) -> None:
+    """WP-1.2 AC6: step above FWHM/2 of the narrowest band is an error, above FWHM/3 a warning."""
+    assert check(make_run(grid=(400, 1000, step), transfer_step_nm=12)) == expected
+
+
+# ------------------------------------------------------------ materials, outputs, elevation
+
+
+@pytest.mark.parametrize(
+    ("table", "expected"),
+    [
+        ((400, 1000), []),  # covers the grid
+        (
+            (480, 840),
+            [
+                (
+                    "scene",
+                    "/materials/leaf/reflectance/wavelength_nm",
+                    IssueCode.SPECTRUM_OUTSIDE_GRID,
+                    W,
+                )
+            ],
+        ),
+        (
+            (481, 840),
+            [
+                (
+                    "scene",
+                    "/materials/leaf/reflectance/wavelength_nm",
+                    IssueCode.SPECTRUM_OUTSIDE_GRID,
+                    E,
+                )
+            ],
+        ),
+        (
+            (480, 839),
+            [
+                (
+                    "scene",
+                    "/materials/leaf/reflectance/wavelength_nm",
+                    IssueCode.SPECTRUM_OUTSIDE_GRID,
+                    E,
+                )
+            ],
+        ),
+    ],
+)
+def test_tabulated_material_coverage(table: tuple[float, float], expected: list[Any]) -> None:
+    """WP-1.2 AC6: a table must cover the bands' core supports (error) and should cover the grid."""
+    assert check(make_run(), scene=with_table(*table)) == expected
+
+
+def test_dn_needs_an_aperture() -> None:
+    """WP-1.2: 'dn' with no optics.aperture_diameter_mm is an error at the output."""
+    assert check(make_run(outputs=["radiance", "dn"])) == [
+        ("run", "/outputs/1", IssueCode.MISSING_DEPENDENCY, E)
+    ]
+    with_aperture = {**SENSOR, "optics": {"aperture_diameter_mm": 10}}
+    assert check(make_run(outputs=["dn"]), sensor=with_aperture) == []
+
+
+def test_elevation_mismatch_is_a_warning() -> None:
+    """WP-1.2: scene origin height and atmosphere surface elevation more than 200 m apart."""
+    scene = {**SCENE, "origin": {"latitude_deg": 0, "longitude_deg": 0, "height_m": 1500}}
+    atmosphere = {
+        **ATMOSPHERE,
+        "model": {"type": "standard_profile", "profile": "tropical", "surface_elevation_m": 1300},
+    }
+    assert check(make_run(), scene=scene, atmosphere=atmosphere) == []
+    atmosphere["model"]["surface_elevation_m"] = 1299
+    assert check(make_run(), scene=scene, atmosphere=atmosphere) == [
+        ("atmosphere", "/model/surface_elevation_m", IssueCode.ELEVATION_MISMATCH, W)
     ]
 
 
@@ -186,14 +296,14 @@ schema_version: 0
 scene: {path: docs/scene.yaml}
 sensor: {path: docs/sensor.yaml}
 atmosphere: {path: docs/atmosphere.yaml}
-spectral_grid: {type: regular, start_nm: 400, stop_nm: 1000, step_nm: 1}
+spectral_grid: {start_nm: 400, stop_nm: 1000, step_nm: 1}
 seed: 3
 """
 
 
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
-    write(tmp_path / "docs" / "scene.yaml", without_leaf(), SceneSpec)
+    write(tmp_path / "docs" / "scene.yaml", SCENE, SceneSpec)
     write(tmp_path / "docs" / "sensor.yaml", SENSOR, SensorSpec)
     write(tmp_path / "docs" / "atmosphere.yaml", ATMOSPHERE, AtmosphereSpec)
     (tmp_path / "run.yaml").write_text(RUN_YAML, encoding="utf-8")
@@ -206,67 +316,98 @@ def bundle_issues(run_path: Path) -> list[tuple[str, str, IssueCode]]:
     return [(i.document, i.path, i.code) for i in caught.value.issues]
 
 
+def set_run(project: Path, old: str, new: str) -> Path:
+    path = project / "run.yaml"
+    path.write_text(RUN_YAML.replace(old, new), encoding="utf-8")
+    return path
+
+
 def test_load_run_bundle(project: Path) -> None:
-    """WP-1.2 AC5: a run is loaded with the documents it references."""
+    """WP-1.2 AC5: a run is loaded with the documents it references and its grid."""
     bundle = load_run_bundle(project / "run.yaml")
-    assert bundle.run.seed == 3
-    assert bundle.sensor.platform.altitude_m == 100
-    assert bundle.scene.ground.material == "soil"
-
-
-def test_bundle_with_presets(project: Path) -> None:
-    """WP-1.2 AC5: sensor and atmosphere may be presets."""
-    text = RUN_YAML.replace("{path: docs/sensor.yaml}", "{preset: landsat8_oli}").replace(
-        "{path: docs/atmosphere.yaml}", "{preset: midlatitude_summer_clear}"
+    assert (bundle.run.seed, bundle.sensor.platform.altitude_m, bundle.scene.ground.material) == (
+        3,
+        100,
+        "soil",
     )
-    # The panchromatic band (589.5 nm, FWHM 172.4 nm) needs 330.9 nm as a Gaussian.
-    text = text.replace("start_nm: 400", "start_nm: 300").replace("stop_nm: 1000", "stop_nm: 2500")
-    (project / "run.yaml").write_text(text, encoding="utf-8")
-    bundle = load_run_bundle(project / "run.yaml")
-    assert bundle.sensor.metadata.name == "Landsat 8 OLI (nominal Gaussian bands)"
+    assert bundle.spectral_grid.stop_nm == 1000
+    assert bundle.warnings == ()
+
+
+def test_bundle_with_presets_and_derived_grid(project: Path) -> None:
+    """WP-1.2 AC5: sensor and atmosphere may be presets; the grid may be derived."""
+    path = project / "run.yaml"
+    path.write_text(
+        RUN_YAML.replace("{path: docs/sensor.yaml}", "{preset: landsat8_oli}")
+        .replace("{path: docs/atmosphere.yaml}", "{preset: midlatitude_summer_clear}")
+        .replace("spectral_grid: {start_nm: 400, stop_nm: 1000, step_nm: 1}\n", ""),
+        encoding="utf-8",
+    )
+    bundle = load_run_bundle(path)
+    assert bundle.sensor.metadata.name == "Landsat 8 OLI (nominal super-Gaussian bands)"
+    assert bundle.spectral_grid.start_nm < 435  # coastal band b01: 443 - 0.66 * 16
+
+
+def test_bundle_returns_warnings_with_sources(project: Path) -> None:
+    """WP-1.2: warnings do not stop a bundle; each issue names its source."""
+    path = set_run(project, "start_nm: 400", "start_nm: 471")
+    bundle = load_run_bundle(path)
+    (warning,) = bundle.warnings
+    assert (warning.document, warning.path, warning.severity) == ("sensor", "/bands/items/0", W)
+    assert warning.source == str(project / "docs" / "sensor.yaml")
+
+
+def test_missing_preset_reported_in_the_run(project: Path) -> None:
+    """WP-1.2: an unknown preset is reported at run:/<kind>/preset with the available presets."""
+    path = set_run(project, "{path: docs/atmosphere.yaml}", "{preset: no_such_preset}")
+    with pytest.raises(SpecValidationError) as caught:
+        load_run_bundle(path)
+    (issue,) = caught.value.issues
+    assert (issue.document, issue.path, issue.code) == (
+        "run",
+        "/atmosphere/preset",
+        IssueCode.REFERENCE_NOT_FOUND,
+    )
+    assert "'midlatitude_summer_clear'" in issue.message
+    assert issue.source == str(path)
 
 
 def test_bundle_reports_missing_documents_together(project: Path) -> None:
-    """WP-1.2 AC6: every missing reference is reported at once."""
+    """WP-1.2 AC6: every missing reference is reported at once at the referencing path."""
     (project / "docs" / "scene.yaml").unlink()
-    text = RUN_YAML.replace("docs/sensor.yaml", "docs/nope.yaml").replace(
-        "{path: docs/atmosphere.yaml}", "{preset: no_such_preset}"
-    )
-    (project / "run.yaml").write_text(text, encoding="utf-8")
-    assert bundle_issues(project / "run.yaml") == [
-        ("atmosphere", "", IssueCode.REFERENCE_NOT_FOUND),
+    path = set_run(project, "docs/sensor.yaml", "docs/nope.yaml")
+    assert bundle_issues(path) == [
         ("run", "/scene/path", IssueCode.REFERENCE_NOT_FOUND),
         ("run", "/sensor/path", IssueCode.REFERENCE_NOT_FOUND),
     ]
 
 
-def test_bundle_reports_invalid_and_wrong_kind_documents(project: Path) -> None:
-    """WP-1.2 AC6: issues inside referenced documents keep their document and path."""
-    (project / "docs" / "sensor.yaml").write_text(
-        (project / "docs" / "sensor.yaml")
-        .read_text("utf-8")
-        .replace("altitude_m: 100.0", "altitude_m: -5"),
+def test_bundle_reports_invalid_documents_with_sources(project: Path) -> None:
+    """WP-1.2 AC6: issues inside referenced documents keep their document, path and source."""
+    sensor_path = project / "docs" / "sensor.yaml"
+    sensor_path.write_text(
+        sensor_path.read_text("utf-8").replace("altitude_m: 100.0", "altitude_m: -5"),
         encoding="utf-8",
     )
     (project / "docs" / "atmosphere.yaml").write_text(
         (project / "docs" / "scene.yaml").read_text("utf-8"), encoding="utf-8"
     )
     (project / "docs" / "scene.yaml").write_text("kind: [", encoding="utf-8")
-    assert bundle_issues(project / "run.yaml") == [
+    with pytest.raises(SpecValidationError) as caught:
+        load_run_bundle(project / "run.yaml")
+    assert [(i.document, i.path, i.code) for i in caught.value.issues] == [
         ("atmosphere", "/kind", IssueCode.WRONG_KIND),
         ("scene", "", IssueCode.SYNTAX_ERROR),
         ("sensor", "/platform/altitude_m", IssueCode.OUT_OF_RANGE),
     ]
+    sources = {i.document: i.source for i in caught.value.issues}
+    assert sources["sensor"] == str(sensor_path)
 
 
 def test_bundle_runs_cross_checks(project: Path) -> None:
     """WP-1.2 AC6: once all documents load, the cross-document rules run."""
-    (project / "run.yaml").write_text(
-        RUN_YAML.replace("start_nm: 400", "start_nm: 480"), encoding="utf-8"
-    )
-    assert bundle_issues(project / "run.yaml") == [
-        ("sensor", "/bands/items/0", IssueCode.BAND_OUTSIDE_GRID)
-    ]
+    path = set_run(project, "start_nm: 400", "start_nm: 490")
+    assert bundle_issues(path) == [("sensor", "/bands/items/0", IssueCode.BAND_OUTSIDE_GRID)]
 
 
 def test_bundle_run_itself_invalid(project: Path) -> None:
@@ -275,29 +416,83 @@ def test_bundle_run_itself_invalid(project: Path) -> None:
     with pytest.raises(SpecValidationError):
         load_run_bundle(project / "run.yaml")
     (project / "run.yaml").write_text("{", encoding="utf-8")
-    with pytest.raises(SpecLoadError):
+    with pytest.raises(SpecLoadError) as caught:
         load_run_bundle(project / "run.yaml")
+    assert caught.value.issues[0].source == str(project / "run.yaml")
+
+
+# --------------------------------------------------------------------------- hostile references
+
+
+def reference_issue(project: Path, relative: str) -> tuple[str, str, IssueCode]:
+    path = set_run(project, "docs/sensor.yaml", relative)
+    (found,) = bundle_issues(path)
+    return found
 
 
 @pytest.mark.skipif(os.name == "nt", reason="symbolic links need privileges on Windows")
-def test_bundle_refuses_symlink_escape(
+def test_symlinks_are_never_followed(
     project: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    """WP-1.2: a reference that escapes the run's directory through a symbolic link is refused."""
+    """WP-1.2: a final or intermediate symbolic link is refused, inside or outside the directory."""
     outside = tmp_path_factory.mktemp("outside")
     write(outside / "sensor.yaml", SENSOR, SensorSpec)
-    (project / "docs" / "sensor.yaml").unlink()
-    (project / "docs" / "sensor.yaml").symlink_to(outside / "sensor.yaml")
-    assert bundle_issues(project / "run.yaml") == [("run", "/sensor/path", IssueCode.INVALID_PATH)]
-    # A link that stays inside is fine.
-    (project / "docs" / "sensor.yaml").unlink()
-    write(project / "docs" / "real_sensor.yaml", SENSOR, SensorSpec)
-    (project / "docs" / "sensor.yaml").symlink_to(project / "docs" / "real_sensor.yaml")
-    load_run_bundle(project / "run.yaml")
+    (project / "docs" / "escape.yaml").symlink_to(outside / "sensor.yaml")
+    assert reference_issue(project, "docs/escape.yaml") == (
+        "run",
+        "/sensor/path",
+        IssueCode.INVALID_PATH,
+    )
+    (project / "docs" / "inside.yaml").symlink_to(project / "docs" / "sensor.yaml")
+    assert reference_issue(project, "docs/inside.yaml") == (
+        "run",
+        "/sensor/path",
+        IssueCode.INVALID_PATH,
+    )
+    (project / "linked").symlink_to(outside, target_is_directory=True)
+    assert reference_issue(project, "linked/sensor.yaml") == (
+        "run",
+        "/sensor/path",
+        IssueCode.INVALID_PATH,
+    )
 
 
-def test_resolve_relative(tmp_path: Path) -> None:
-    """WP-1.2: resolution stays inside the base directory."""
-    assert resolve_relative(tmp_path, "a/b.yaml") == (tmp_path / "a" / "b.yaml").resolve()
-    with pytest.raises(ValueError, match="outside"):
-        resolve_relative(tmp_path / "x", "../y.yaml")
+@pytest.mark.skipif(os.name == "nt", reason="symbolic links need privileges on Windows")
+def test_symlink_loop(project: Path) -> None:
+    """WP-1.2: a symbolic-link loop is an issue, not a RuntimeError."""
+    (project / "docs" / "loop.yaml").symlink_to(project / "docs" / "loop.yaml")
+    assert reference_issue(project, "docs/loop.yaml") == (
+        "run",
+        "/sensor/path",
+        IssueCode.INVALID_PATH,
+    )
+
+
+def test_long_and_odd_references(project: Path) -> None:
+    """WP-1.2: a ~1019-character reference, a directory and an unsupported extension are issues."""
+    long = "/".join(["d" * 250] * 4) + "/x.yaml"
+    assert len(long) == 1010
+    assert reference_issue(project, long)[1:] == ("/sensor/path", IssueCode.REFERENCE_NOT_FOUND)
+    (project / "docs" / "folder.yaml").mkdir()
+    assert reference_issue(project, "docs/folder.yaml") == (
+        "run",
+        "/sensor/path",
+        IssueCode.INVALID_PATH,
+    )
+    (project / "docs" / "sensor.txt").write_text("x", encoding="utf-8")
+    assert reference_issue(project, "docs/sensor.txt") == (
+        "run",
+        "/sensor/path",
+        IssueCode.UNSUPPORTED_FILE_TYPE,
+    )
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
+def test_fifo_reference_does_not_block(project: Path) -> None:
+    """WP-1.2: a FIFO named as a referenced document is refused immediately."""
+    os.mkfifo(project / "docs" / "pipe.yaml")
+    assert reference_issue(project, "docs/pipe.yaml") == (
+        "run",
+        "/sensor/path",
+        IssueCode.INVALID_PATH,
+    )

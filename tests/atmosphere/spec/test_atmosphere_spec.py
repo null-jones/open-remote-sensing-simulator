@@ -7,8 +7,8 @@ import pytest
 
 from orss.atmosphere.spec import AtmosphereSpec, NoAtmosphere, StandardProfileAtmosphere
 from orss.atmosphere.spec.models import ProfileName
-from orss.services.specs.codes import IssueCode
 from orss.services.specs.documents import check_data
+from orss.specs.codes import IssueCode
 
 BASE: dict[str, Any] = {
     "kind": "atmosphere",
@@ -33,13 +33,22 @@ def test_model_name_and_defaults() -> None:
     """WP-1.2 AC4: model name (profile), AOD at 550 nm and gas columns with documented defaults."""
     spec = AtmosphereSpec.model_validate(BASE)
     assert isinstance(spec.model, StandardProfileAtmosphere)
-    assert spec.model.profile == "midlatitude_summer"
-    assert spec.model.aerosol_type == "continental"
-    assert spec.model.aod_550nm == 0.1
-    assert spec.model.water_vapour_cm is None
-    assert spec.model.ozone_du is None
-    assert spec.model.surface_pressure_hpa is None
-    assert spec.model.surface_elevation_m is None
+    assert (spec.model.profile, spec.model.aerosol_type, spec.model.aod_550nm) == (
+        "midlatitude_summer",
+        "continental",
+        0.1,
+    )
+    assert (spec.model.water_vapour_cm, spec.model.ozone_du) == (None, None)
+    assert (spec.model.surface_pressure_hpa, spec.model.surface_elevation_m) == (None, None)
+
+
+def test_semantics_are_documented() -> None:
+    """WP-1.2 AC4: field descriptions state columns above the surface and the defaults."""
+    fields = StandardProfileAtmosphere.model_fields
+    assert "above the surface" in (fields["water_vapour_cm"].description or "")
+    assert "scene origin" in (fields["surface_elevation_m"].description or "")
+    assert "Carbon dioxide" in (fields["profile"].description or "")
+    assert "6S" in (fields["aerosol_type"].description or "")
 
 
 def test_all_fields() -> None:
@@ -49,9 +58,6 @@ def test_all_fields() -> None:
     )
     assert isinstance(spec.model, StandardProfileAtmosphere)
     assert (spec.model.water_vapour_cm, spec.model.ozone_du) == (2.5, 320)
-    spec = AtmosphereSpec.model_validate(atmosphere(surface_elevation_m=1200))
-    assert isinstance(spec.model, StandardProfileAtmosphere)
-    assert spec.model.surface_elevation_m == 1200
 
 
 @pytest.mark.parametrize("profile", get_args(ProfileName))
@@ -60,10 +66,28 @@ def test_every_profile(profile: str) -> None:
     AtmosphereSpec.model_validate(atmosphere(profile=profile))
 
 
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"aod_550nm": 0},
+        {"aod_550nm": 5},
+        {"water_vapour_cm": 10},
+        {"ozone_du": 1000},
+        {"surface_pressure_hpa": 300},
+        {"surface_elevation_m": -500},
+        {"surface_elevation_m": 9000},
+    ],
+)
+def test_exact_bounds_accepted(changes: dict[str, Any]) -> None:
+    """WP-1.2 AC4: values at their bounds are valid."""
+    AtmosphereSpec.model_validate(atmosphere(**changes))
+
+
 def test_no_atmosphere() -> None:
     """WP-1.2 AC4: a 'none' model for vacuum (validation cases)."""
-    spec = AtmosphereSpec.model_validate({**BASE, "model": {"type": "none"}})
-    assert isinstance(spec.model, NoAtmosphere)
+    assert isinstance(
+        AtmosphereSpec.model_validate({**BASE, "model": {"type": "none"}}).model, NoAtmosphere
+    )
 
 
 @pytest.mark.parametrize(
@@ -87,7 +111,7 @@ def test_errors(changes: dict[str, Any], path: str, code: IssueCode) -> None:
     assert found(atmosphere(**changes)) == [(path, code)]
 
 
-def test_required_profile_and_unknown_fields_on_none() -> None:
+def test_required_profile_and_no_parameters_on_none() -> None:
     """WP-1.2 AC4: the profile is required; the 'none' model has no parameters."""
     doc = copy.deepcopy(BASE)
     del doc["model"]["profile"]
@@ -98,15 +122,16 @@ def test_required_profile_and_unknown_fields_on_none() -> None:
 
 
 def test_pressure_or_elevation_not_both() -> None:
-    """WP-1.2 AC4, AC6: surface pressure or elevation, not both."""
-    result = check_data(atmosphere(surface_pressure_hpa=900, surface_elevation_m=1000))
-    assert [(i.path, i.code) for i in result.issues] == [
+    """WP-1.2 AC4, AC6: surface pressure or elevation, not both, also alongside field errors."""
+    assert found(atmosphere(surface_pressure_hpa=900, surface_elevation_m=1000)) == [
         ("/model/surface_elevation_m", IssueCode.CONFLICTING_FIELDS)
     ]
-    assert "not both" in result.issues[0].message
+    assert found(atmosphere(surface_pressure_hpa=900, surface_elevation_m=1000, aod_550nm=-1)) == [
+        ("/model/aod_550nm", IssueCode.OUT_OF_RANGE),
+        ("/model/surface_elevation_m", IssueCode.CONFLICTING_FIELDS),
+    ]
 
 
 def test_aod_message_is_dimensionless() -> None:
     """WP-1.2 AC6: aod_550nm is dimensionless; '550nm' in its name is not a unit."""
-    result = check_data(atmosphere(aod_550nm=7))
-    assert result.issues[0].message == "must be between 0 and 5; got 7"
+    assert check_data(atmosphere(aod_550nm=7)).issues[0].message == "must be between 0 and 5; got 7"

@@ -4,6 +4,8 @@ Walks every model reachable from the four documents, so a new model or field tha
 convention fails here.
 """
 
+import subprocess
+import sys
 import types
 import typing
 from typing import Annotated, Any, get_args, get_origin
@@ -11,16 +13,18 @@ from typing import Annotated, Any, get_args, get_origin
 import pytest
 from pydantic import BaseModel
 
-from orss.services.specs.base import SpecModel
 from orss.services.specs.documents import SPEC_MODELS
+from orss.specs.base import SpecModel
 
 # Numeric fields whose quantity has no unit. Everything else numeric must end in a unit suffix.
 DIMENSIONLESS = {
-    "reflectance",  # fraction 0-1
+    "value",  # fraction 0-1
+    "values",  # fractions 0-1
     "quantum_efficiency",  # fraction 0-1
     "transmission",  # fraction 0-1
     "aod_550nm",  # optical depth
     "scale",  # ratio
+    "order",  # super-Gaussian exponent
     "bit_depth",
     "columns",
     "rows",
@@ -39,6 +43,7 @@ UNIT_SUFFIXES = (
     "_s",
     "_du",
     "_hpa",
+    "_au",
     "_electrons",
     "_electrons_per_s",
     "_electrons_per_dn",
@@ -74,7 +79,21 @@ def all_models() -> set[type[BaseModel]]:
     return seen
 
 
+def union_members() -> set[type[BaseModel]]:
+    """Models that are a member of a union with at least two models."""
+    members: set[type[BaseModel]] = set()
+    for model in all_models():
+        for field in model.model_fields.values():
+            for tp in [field.annotation, *get_args(field.annotation)]:
+                inner = get_args(tp) if get_origin(tp) in (typing.Union, types.UnionType) else ()
+                models = [m for m in inner if isinstance(m, type) and issubclass(m, BaseModel)]
+                if len(models) >= 2:
+                    members.update(models)
+    return members
+
+
 MODELS = sorted(all_models(), key=lambda m: m.__name__)
+UNION_MEMBERS = union_members()
 
 
 def test_walk_finds_the_models() -> None:
@@ -83,11 +102,19 @@ def test_walk_finds_the_models() -> None:
     assert {
         "SceneSpec",
         "Transform",
-        "GaussianBand",
+        "ListedBand",
         "Detector",
         "StandardProfileAtmosphere",
         "RegularGrid",
+        "SuperGaussianShape",
     } <= names
+    assert {m.__name__ for m in UNION_MEMBERS} >= {
+        "SunAngles",
+        "Box",
+        "GaussianShape",
+        "BandList",
+        "NoAtmosphere",
+    }
 
 
 @pytest.mark.parametrize("model", MODELS, ids=lambda m: m.__name__)
@@ -105,8 +132,7 @@ def test_fields_have_descriptions_and_units(model: type[BaseModel]) -> None:
     """WP-1.2 AC1: every field is described, and numeric field names carry their unit."""
     for name, field in model.model_fields.items():
         assert field.description, f"{model.__name__}.{name} has no description"
-        types_ = leaves(field.annotation)
-        numeric = any(t in (int, float) for t in types_)
+        numeric = any(t in (int, float) for t in leaves(field.annotation))
         if numeric and name not in DIMENSIONLESS:
             assert name.endswith(UNIT_SUFFIXES), f"{model.__name__}.{name} has no unit suffix"
 
@@ -122,9 +148,26 @@ def test_documents_have_kind_and_schema_version(kind: str, model: type[BaseModel
 
 
 @pytest.mark.parametrize("model", MODELS, ids=lambda m: m.__name__)
-def test_union_variants_have_a_type_tag(model: type[BaseModel]) -> None:
-    """WP-1.2 AC1: variant models carry a required literal 'type' so unions can grow additively."""
-    if "type" in model.model_fields:
-        field = model.model_fields["type"]
-        assert field.is_required()
-        assert get_origin(field.annotation) is typing.Literal
+def test_type_tags(model: type[BaseModel]) -> None:
+    """WP-1.2 AC1: a 'type' tag is required in multi-variant unions and defaulted elsewhere."""
+    if "type" not in model.model_fields:
+        return
+    field = model.model_fields["type"]
+    assert get_origin(field.annotation) is typing.Literal
+    if model in UNION_MEMBERS:
+        assert field.is_required(), f"{model.__name__}.type must be required in its union"
+    else:
+        assert not field.is_required(), f"{model.__name__}.type should default (single variant)"
+
+
+def test_spec_foundation_imports_nothing_heavy() -> None:
+    """WP-1.2: orss.specs imports pydantic but no service, YAML, numpy or scipy module."""
+    code = (
+        "import sys, orss.specs.base, orss.specs.issues, orss.scene.spec, orss.instrument.spec, "
+        "orss.atmosphere.spec\n"
+        "bad = sorted(m for m in sys.modules if m.split('.')[0] in ('numpy', 'scipy', 'yaml') "
+        "or m.startswith('orss.services'))\n"
+        "print(','.join(bad))"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == ""

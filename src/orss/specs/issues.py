@@ -168,7 +168,10 @@ def _json_text(value: object) -> str:
     try:
         return json.dumps(value, ensure_ascii=False, default=default)
     except (RecursionError, ValueError, TypeError):
-        return _repr.repr(value)
+        try:
+            return _repr.repr(value)
+        except ValueError:  # an integer too large to print, nested in a container
+            return f"<{type(value).__name__} too large to show>"
 
 
 def _truncate(text: str) -> str:
@@ -507,13 +510,6 @@ def _convert(error: Mapping[str, Any], root: type[BaseModel], document: str) -> 
                 IssueCode.NOT_FINITE,
                 f"must be a finite number{' in ' + unit if unit else ''}; "
                 f"got {summarize_value(value)}",
-            )
-        ]
-    if kind == "string_unicode":
-        return [
-            issue(
-                IssueCode.INVALID_UNICODE,
-                "must be valid Unicode text; it has an unpaired surrogate",
             )
         ]
     if kind in ("too_short", "too_long"):

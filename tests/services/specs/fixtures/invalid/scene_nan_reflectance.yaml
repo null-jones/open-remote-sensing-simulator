@@ -1,7 +1,8 @@
-# expect: scene /materials/soil/reflectance/reflectance not_finite
+# expect: scene /materials/leaf/reflectance/value not_finite
 kind: scene
 schema_version: 0
 sun: {type: angles, solar_zenith_deg: 30, solar_azimuth_deg: 10}
 ground: {material: soil}
 materials:
-  soil: {reflectance: {type: constant, reflectance: .nan}}
+  soil: {reflectance: {type: constant, value: 0.2}}
+  leaf: {reflectance: {type: constant, value: .nan}}

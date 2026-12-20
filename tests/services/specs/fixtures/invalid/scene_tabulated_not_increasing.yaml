@@ -2,7 +2,7 @@
 kind: scene
 schema_version: 0
 sun: {type: angles, solar_zenith_deg: 30, solar_azimuth_deg: 10}
-ground: {material: leaf}
+ground: {material: soil}
 materials:
-  leaf:
-    reflectance: {type: tabulated, wavelength_nm: [400, 700, 650], reflectance: [0.1, 0.5, 0.4]}
+  soil: {reflectance: {type: constant, value: 0.2}}
+  leaf: {reflectance: {type: tabulated, wavelength_nm: [400, 700, 650], values: [0.1, 0.5, 0.4]}}

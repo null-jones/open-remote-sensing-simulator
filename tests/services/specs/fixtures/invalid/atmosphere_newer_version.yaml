@@ -1,0 +1,4 @@
+# expect: atmosphere /schema_version unsupported_version
+kind: atmosphere
+schema_version: 1
+model: {type: none}

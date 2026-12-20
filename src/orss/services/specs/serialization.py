@@ -201,6 +201,8 @@ def _prepass(text: str, document: str) -> None:
     """Walk parser events once: bound depth and value count; reject anchors, aliases, tags."""
     depth = 0
     nodes = 0
+    # One entry per open collection: [is_mapping, next_node_is_a_key]. Keys are not values.
+    open_collections: list[list[bool]] = []
     for event in yaml.parse(text, Loader=_CoreLoader):
         if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None) is not None:
             raise _fail(
@@ -220,15 +222,22 @@ def _prepass(text: str, document: str) -> None:
                 document=document,
             )
         if isinstance(event, yaml.ScalarEvent | yaml.CollectionStartEvent):
-            nodes += 1
-            if nodes > MAX_NODES:
-                raise _too_large_nodes(document, _line(event))
+            is_key = False
+            if open_collections and open_collections[-1][0]:
+                is_key = open_collections[-1][1]
+                open_collections[-1][1] = not is_key
+            if not is_key:
+                nodes += 1
+                if nodes > MAX_NODES:
+                    raise _too_large_nodes(document, _line(event))
         if isinstance(event, yaml.CollectionStartEvent):
             depth += 1
             if depth > MAX_DEPTH:
                 raise _too_deep(_line(event), document)
+            open_collections.append([isinstance(event, yaml.MappingStartEvent), True])
         elif isinstance(event, yaml.CollectionEndEvent):
             depth -= 1
+            open_collections.pop()
 
 
 _SPECIAL_FLOATS = {
@@ -314,6 +323,8 @@ def parse_yaml(source: str | bytes, *, document: str = "") -> ParsedText:
         problem = exc.problem or exc.context or "invalid YAML"
         if "nesting depth" in problem:  # libyaml's own limit, met while scanning ahead
             raise _too_deep(line, document) from None
+        if "invalid Unicode character escape" in problem:  # libyaml: an escaped surrogate
+            raise _surrogate_error(document, line=line) from None
         if "expected a single document" in str(exc):
             raise _fail(
                 IssueCode.NOT_A_DOCUMENT,
@@ -510,7 +521,7 @@ def check_structure(data: object, *, document: str = "") -> list[Issue]:
                     if _SURROGATE_RE.search(key) is not None:
                         return issue(
                             IssueCode.INVALID_UNICODE,
-                            path,
+                            [*path, key],
                             "a key contains an unpaired UTF-16 surrogate",
                         )
                     stack.append((value, depth + 1, [*path, key]))

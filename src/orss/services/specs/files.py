@@ -54,6 +54,20 @@ def _explain(exc: OSError, name: str) -> FileProblem:
     )
 
 
+def _is_symlink(directory: int, name: str) -> bool:
+    try:
+        return stat.S_ISLNK(os.stat(name, dir_fd=directory, follow_symlinks=False).st_mode)
+    except OSError:
+        return False
+
+
+def _explain_at(exc: OSError, directory: int, part: str, relative: str) -> FileProblem:
+    """Explain a failure to open ``part`` in ``directory``, recognising symbolic links."""
+    if _is_symlink(directory, part):
+        return _explain(OSError(errno.ELOOP, "symbolic link"), relative)
+    return _explain(exc, relative)
+
+
 def _read_fd(fd: int, name: str, limit: int) -> bytes:
     info = os.fstat(fd)
     if not stat.S_ISREG(info.st_mode):
@@ -109,13 +123,13 @@ def read_relative_file(base_dir: Path, relative: str, limit: int) -> bytes:
             try:
                 child = os.open(part, _BASE_FLAGS | _DIRECTORY | _NOFOLLOW, dir_fd=directory)
             except OSError as exc:
-                raise _explain(exc, relative) from None
+                raise _explain_at(exc, directory, part, relative) from None
             os.close(directory)
             directory = child
         try:
             fd = os.open(parts[-1], _BASE_FLAGS | _NOFOLLOW | _NONBLOCK, dir_fd=directory)
         except OSError as exc:
-            raise _explain(exc, relative) from None
+            raise _explain_at(exc, directory, parts[-1], relative) from None
         try:
             return _read_fd(fd, relative, limit)
         finally:

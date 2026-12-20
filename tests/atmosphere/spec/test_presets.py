@@ -31,6 +31,7 @@ def test_standard_profile_presets(preset_id: str) -> None:
         preset_id
     ]
     assert any("AFGL-TR-86-0110" in ref for ref in spec.metadata.references)
+    assert any("6S User Guide" in ref for ref in spec.metadata.references)
     text = (
         resources.files("orss.atmosphere.spec")
         .joinpath("presets", f"{preset_id}.yaml")

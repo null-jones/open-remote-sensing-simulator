@@ -9,9 +9,9 @@ from importlib import resources
 import pytest
 
 from orss.errors import SpecValidationError
-from orss.instrument.spec import Band, BandList, SensorSpec
-from orss.services.specs.codes import IssueCode
+from orss.instrument.spec import BandList, SensorSpec, SuperGaussianShape
 from orss.services.specs.presets import list_presets, load_preset
+from orss.specs.codes import IssueCode
 
 # ESA SentiWiki, S2 Mission, Spectral Resolution, Table 3 (S2A, S2B) and Table 4 (S2C):
 # (equivalent wavelength nm, bandwidth nm) for bands 1, 2, 3, 4, 5, 6, 7, 8, 8a, 9, 10, 11, 12.
@@ -78,17 +78,18 @@ SENTINEL2_IDS = [
     "b12",
 ]
 
-# Barsi et al. (2014), Remote Sensing 6(10):10232, Table 4: lower and upper FWHM band edges (nm).
-OLI_EDGES = {
-    "b01": (435.0, 451.0),
-    "b02": (452.0, 512.1),
-    "b03": (532.7, 590.1),
-    "b04": (635.9, 673.3),
-    "b05": (850.5, 878.8),
-    "b06": (1566.5, 1651.2),
-    "b07": (2107.4, 2294.1),
-    "b08": (503.3, 675.7),
-    "b09": (1363.2, 1383.6),
+# Barsi et al. (2014), Remote Sensing 6(10):10232, Table 4: "Center Wavelength (nm)" and
+# "Bandwidth (nm)" columns, read from the paper, not derived from the band edges.
+OLI_TABLE4 = {
+    "b01": (443.0, 16.0),
+    "b02": (482.0, 60.0),
+    "b03": (561.4, 57.3),
+    "b04": (654.6, 37.5),
+    "b05": (864.7, 28.3),
+    "b06": (1608.9, 84.7),
+    "b07": (2200.7, 186.7),
+    "b08": (589.5, 172.4),
+    "b09": (1373.4, 20.4),
 }
 
 EXPECTED = {
@@ -136,31 +137,47 @@ def test_sentinel2_bands_match_esa_table(preset_id: str) -> None:
     got = [(b.id, b.center_nm, b.fwhm_nm) for b in spec.bands.items]
     expected = [(i, c, w) for i, (c, w) in zip(SENTINEL2_IDS, SENTINEL2[preset_id], strict=True)]
     assert got == expected
+    assert spec.bands.shape == SuperGaussianShape(type="super_gaussian", order=8)
     assert spec.detector.bit_depth == 12
     assert spec.platform.altitude_m == 786_000
+    assert spec.optics.aperture_diameter_mm is None
 
 
-def test_landsat_bands_match_barsi_edges() -> None:
-    """WP-1.2 AC10: Landsat 8 OLI Gaussian centre = FWHM-edge midpoint, FWHM = edge width."""
+def test_landsat_bands_match_barsi_table_4() -> None:
+    """WP-1.2 AC10: Landsat 8 OLI centres and bandwidths are Barsi et al. Table 4's columns."""
     spec = load_preset("sensor", "landsat8_oli")
     assert isinstance(spec, SensorSpec)
     assert isinstance(spec.bands, BandList)
-    assert [b.id for b in spec.bands.items] == list(OLI_EDGES)
-    for band in spec.bands.items:
-        low, high = OLI_EDGES[band.id]
-        assert band.center_nm == pytest.approx((low + high) / 2, abs=1e-9)
-        assert band.fwhm_nm == pytest.approx(high - low, abs=1e-9)
+    assert {b.id: (b.center_nm, b.fwhm_nm) for b in spec.bands.items} == OLI_TABLE4
+    assert spec.bands.shape == SuperGaussianShape(type="super_gaussian", order=8)
+    assert spec.detector.bit_depth == 12
     assert spec.platform.altitude_m == 705_000
 
 
+def test_presets_state_the_gaussian_bias() -> None:
+    """WP-1.2 AC10: each real-sensor preset quantifies the bias of the Gaussian alternative."""
+    for preset_id in ("sentinel2a_msi", "landsat8_oli"):
+        spec = load_preset("sensor", preset_id)
+        assert "%" in (spec.metadata.description or "")
+    assert "+17%" in (load_preset("sensor", "landsat8_oli").metadata.description or "")
+    assert "COPE-GSEG-EOPG-TN-15-0007" in preset_text("sentinel2a_msi")
+    assert "118, 105 or 106" in preset_text("sentinel2b_msi")
+
+
 def test_generic_spectrometer() -> None:
-    """WP-1.2 AC10: 10 nm bands with 10 nm FWHM covering 400 to 2500 nm."""
+    """WP-1.2 AC10: 10 nm Gaussian bands from 400 to 2500 nm; a detector that does not saturate."""
     spec = load_preset("sensor", "generic_vnir_swir_10nm")
     assert isinstance(spec, SensorSpec)
     table = spec.band_table()
-    assert table is not None
     assert len(table) == 211
-    assert (table[0], table[-1]) == (Band("b001", 400.0, 10.0), Band("b211", 2500.0, 10.0))
+    assert (table[0].id, table[0].center_nm, table[-1].center_nm, table[0].order) == (
+        "b001",
+        400.0,
+        2500.0,
+        2.0,
+    )
+    assert spec.detector.full_well_electrons >= 1e6
+    assert "illustrative" in (spec.metadata.description or "")
 
 
 def test_unknown_preset() -> None:

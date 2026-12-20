@@ -1,9 +1,9 @@
-# expect: scene /objects/0/material unknown_reference
+# expect: scene /objects/car/material unknown_reference
 kind: scene
 schema_version: 0
 sun: {type: angles, solar_zenith_deg: 30, solar_azimuth_deg: 10}
 ground: {material: soil}
 objects:
-  - {id: car, geometry: {type: box, size_m: [4, 2, 1]}, material: paint, semantic_class: vehicle, instance_id: 1}
+  car: {geometry: {type: box, size_m: [4, 2, 1]}, material: paint, semantic_class: vehicle, instance_id: 1}
 materials:
-  soil: {reflectance: {type: constant, reflectance: 0.2}}
+  soil: {reflectance: {type: constant, value: 0.2}}

@@ -238,7 +238,7 @@ def safe_count(quotient: float, limit: int) -> int:
     Used wherever a count is a ratio of user values, so that a tiny divisor gives
     a "too many" issue instead of an ``OverflowError``.
     """
-    if not math.isfinite(quotient) or quotient > limit:
+    if not math.isfinite(quotient) or quotient >= limit + 1:
         return limit + 1
     return math.floor(quotient)
 

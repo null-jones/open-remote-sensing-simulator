@@ -1,0 +1,10 @@
+# expect:  /objects/car duplicate_key
+kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 30, solar_azimuth_deg: 10}
+ground: {material: soil}
+objects:
+  car: {geometry: {type: box, size_m: [4, 2, 1]}, material: soil, semantic_class: vehicle, instance_id: 1}
+  car: {geometry: {type: box, size_m: [4, 2, 1]}, material: soil, semantic_class: vehicle, instance_id: 2}
+materials:
+  soil: {reflectance: {type: constant, value: 0.2}}

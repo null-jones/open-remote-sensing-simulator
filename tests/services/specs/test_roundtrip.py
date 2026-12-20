@@ -1,7 +1,8 @@
 """Property tests: lossless YAML and JSON round trips and canonical dumps (WP-1.2 AC7, AC8).
 
-Hypothesis generates valid documents of every kind. Runs are derandomized and use no example
-database, so the suite is deterministic.
+Hypothesis generates valid documents of every kind, and arbitrary text for the reader. Runs are
+derandomized and use no example database; Hypothesis's own cache directory is moved to a
+temporary directory by this folder's conftest, so nothing is written to the working tree.
 """
 
 from datetime import UTC, datetime
@@ -10,26 +11,30 @@ from typing import Any
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from orss.services.specs.documents import AnySpec, check_data, dump_text, load_text
+from orss.services.specs.documents import AnySpec, check_data, check_text, dump_text, load_text
+from orss.services.specs.preset_catalog import list_presets
 from orss.services.specs.schema_export import render_json_schemas
 
 SETTINGS = settings(max_examples=60, derandomize=True, database=None, deadline=None)
 
-BIDI = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
 
+BANNED = ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
 ids = st.from_regex(r"\A[a-z][a-z0-9_-]{0,12}\Z")
-names = st.text(
-    alphabet=st.characters(exclude_categories=("Cc", "Cs"), exclude_characters=BIDI), max_size=40
+names = st.text(alphabet=st.characters(exclude_categories=BANNED), min_size=1, max_size=40).filter(
+    str.strip
 )
 descriptions = st.text(
-    alphabet=st.characters(exclude_categories=("Cs",), exclude_characters=BIDI).filter(
-        lambda c: c in "\n\t" or not (ord(c) < 32 or 0x7F <= ord(c) < 0xA0)
-    ),
+    alphabet=st.one_of(st.characters(exclude_categories=BANNED), st.sampled_from("\n\t")),
+    min_size=1,
     max_size=80,
+).filter(str.strip)
+component = st.from_regex(r"\A[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,7}[A-Za-z0-9_-])?\Z").filter(
+    lambda c: (
+        c.split(".", 1)[0].lower() not in {"con", "prn", "aux", "nul"}
+        and not c.lower().startswith(("com", "lpt"))
+    )
 )
-paths = st.lists(st.from_regex(r"\A[A-Za-z0-9_][A-Za-z0-9._-]{0,8}\Z"), min_size=1, max_size=3).map(
-    "/".join
-)
+paths = st.lists(component, min_size=1, max_size=3).map("/".join)
 
 
 def floats(
@@ -61,19 +66,22 @@ metadata = st.fixed_dictionaries(
 def tabulated(draw: st.DrawFn) -> dict[str, Any]:
     wavelengths = sorted(draw(st.sets(floats(1, 100_000), min_size=2, max_size=8)))
     values = draw(st.lists(floats(0, 1), min_size=len(wavelengths), max_size=len(wavelengths)))
-    return {"type": "tabulated", "wavelength_nm": wavelengths, "reflectance": values}
+    return {"type": "tabulated", "wavelength_nm": wavelengths, "values": values}
 
 
-reflectances = st.one_of(
-    st.builds(lambda r: {"type": "constant", "reflectance": r}, numbers(0, 1)),
+spectrum_ids = st.builds(
+    lambda c, local: f"{c}:{local}", st.from_regex(r"\A[a-z][a-z0-9_]{0,10}\Z"), paths
+)
+spectra = st.one_of(
+    st.builds(lambda v: {"type": "constant", "value": v}, numbers(0, 1)),
     st.builds(
-        lambda s: {"type": "library", "spectrum_id": s},
-        st.from_regex(r"\A[A-Za-z0-9][!-~]{0,30}\Z"),
+        lambda s: {"type": "library", "spectrum_ids": sorted(s)},
+        st.sets(spectrum_ids, min_size=1, max_size=4),
     ),
     tabulated(),
 )
 materials_st = st.fixed_dictionaries(
-    {"reflectance": reflectances}, optional={"brdf": st.just({"type": "lambertian"})}
+    {"reflectance": spectra}, optional={"brdf": st.sampled_from([{}, {"type": "lambertian"}])}
 )
 lengths = numbers(0, 1e6, exclude_low=True)
 geometries = st.one_of(
@@ -103,9 +111,8 @@ times = st.datetimes(
 @st.composite
 def scenes(draw: st.DrawFn) -> dict[str, Any]:
     material_ids = draw(st.lists(ids, min_size=1, max_size=4, unique=True))
-    materials = {m: draw(materials_st) for m in material_ids}
     object_ids = draw(st.lists(ids, max_size=4, unique=True))
-    instance_ids = draw(
+    instances = draw(
         st.lists(
             st.integers(1, 2**31 - 1),
             min_size=len(object_ids),
@@ -113,10 +120,9 @@ def scenes(draw: st.DrawFn) -> dict[str, Any]:
             unique=True,
         )
     )
-    objects = []
-    for object_id, instance in zip(object_ids, instance_ids, strict=True):
+    objects = {}
+    for object_id, instance in zip(object_ids, instances, strict=True):
         item = {
-            "id": object_id,
             "geometry": draw(geometries),
             "material": draw(st.sampled_from(material_ids)),
             "semantic_class": draw(ids),
@@ -124,21 +130,26 @@ def scenes(draw: st.DrawFn) -> dict[str, Any]:
         }
         if draw(st.booleans()):
             item["transform"] = draw(transforms)
-        objects.append(item)
+        objects[object_id] = item
+    ground: dict[str, Any] = {"material": draw(st.sampled_from(material_ids))}
+    if draw(st.booleans()):
+        ground["type"] = "flat"
     doc: dict[str, Any] = {
         "kind": "scene",
         "schema_version": 0,
         "metadata": draw(metadata),
-        "ground": {"material": draw(st.sampled_from(material_ids))},
+        "ground": ground,
         "objects": objects,
-        "materials": materials,
+        "materials": {m: draw(materials_st) for m in material_ids},
     }
     if draw(st.booleans()):
         doc["sun"] = {
             "type": "angles",
-            "solar_zenith_deg": draw(numbers(0, 90)),
+            "solar_zenith_deg": draw(numbers(0, 90, exclude_high=True)),
             "solar_azimuth_deg": draw(numbers(0, 360, exclude_high=True)),
         }
+        if draw(st.booleans()):
+            doc["sun"]["earth_sun_distance_au"] = draw(floats(0.97, 1.03))
     else:
         doc["sun"] = {"type": "time", "time_utc": draw(times)}
     if doc["sun"]["type"] == "time" or draw(st.booleans()):
@@ -152,37 +163,42 @@ def scenes(draw: st.DrawFn) -> dict[str, Any]:
 
 # --------------------------------------------------------------------------- sensors
 
+shapes = st.one_of(
+    st.just({"type": "gaussian"}),
+    st.builds(lambda n: {"type": "super_gaussian", "order": n}, numbers(2, 32)),
+)
+
 
 @st.composite
 def sensors(draw: st.DrawFn) -> dict[str, Any]:
-    kind = draw(st.sampled_from(["list", "regular", "response_file"]))
-    if kind == "list":
+    if draw(st.booleans()):
         band_ids = draw(st.lists(ids, min_size=1, max_size=6, unique=True))
-        bands: dict[str, Any] = {
-            "type": "list",
-            "items": [
-                {
-                    "id": b,
-                    "center_nm": draw(numbers(100, 100_000)),
-                    "fwhm_nm": draw(numbers(0, 10_000, exclude_low=True)),
-                }
-                | ({"name": draw(names)} if draw(st.booleans()) else {})
-                for b in band_ids
-            ],
-        }
-    elif kind == "regular":
-        start = draw(floats(100, 2000))
-        step = draw(floats(1, 50))
-        count = draw(st.integers(1, 200))
+        items = []
+        for b in band_ids:
+            item = {
+                "id": b,
+                "center_nm": draw(numbers(100, 100_000)),
+                "fwhm_nm": draw(numbers(0.001, 10_000)),
+            }
+            if draw(st.booleans()):
+                item["name"] = draw(names)
+            if draw(st.booleans()):
+                item["shape"] = draw(shapes)
+            items.append(item)
+        bands: dict[str, Any] = {"type": "list", "items": items}
+    else:
+        start = draw(st.integers(100, 2000))
+        step = draw(st.sampled_from([0.5, 1, 2, 5, 10]))
         bands = {
             "type": "regular",
             "start_nm": start,
-            "stop_nm": start + step * count,
+            "stop_nm": start + step * draw(st.integers(1, 200)),
             "step_nm": step,
             "fwhm_nm": draw(floats(0.5, 100)),
         }
-    else:
-        bands = {"type": "response_file", "path": draw(paths)}
+    if draw(st.booleans()):
+        bands["shape"] = draw(shapes)
+    optics: dict[str, Any] = {}
     if draw(st.booleans()):
         focal = draw(floats(1, 1000))
         camera: dict[str, Any] = {
@@ -199,8 +215,6 @@ def sensors(draw: st.DrawFn) -> dict[str, Any]:
     else:
         gsd = draw(floats(0.1, 100))
         camera = {"type": "gsd", "gsd_m": gsd, "swath_m": gsd * draw(st.integers(1, 5000))}
-        optics = {}
-    full_well = draw(floats(1000, 1e6))
     detector = draw(
         st.fixed_dictionaries(
             {},
@@ -222,11 +236,11 @@ def sensors(draw: st.DrawFn) -> dict[str, Any]:
         "camera": camera,
         "platform": {
             "altitude_m": draw(floats(1, 4e7)),
-            "view_zenith_deg": draw(floats(0, 89)),
+            "view_zenith_deg": draw(floats(0, 90, exclude_high=True)),
             "view_azimuth_deg": draw(floats(0, 360, exclude_high=True)),
         },
-        "detector": {"full_well_electrons": full_well, **detector},
-        "optics": optics,
+        "detector": {"full_well_electrons": draw(floats(1000, 1e6)), **detector},
+        "optics": optics or None,
     }
 
 
@@ -267,50 +281,53 @@ atmospheres = st.builds(
     ),
 )
 
-refs = st.one_of(
-    st.builds(lambda p: {"path": p + ".yaml"}, paths), st.builds(lambda i: {"preset": i}, ids)
-)
+
+def refs(kind: str) -> st.SearchStrategy[dict[str, str]]:
+    return st.one_of(
+        st.builds(lambda p: {"path": p + ".yaml"}, paths),
+        st.builds(lambda i: {"preset": i}, st.sampled_from(list_presets(kind))),  # type: ignore[arg-type]
+    )
 
 
 @st.composite
 def runs(draw: st.DrawFn) -> dict[str, Any]:
-    start = draw(st.integers(100, 2000))
-    step = draw(st.sampled_from([0.1, 0.25, 0.5, 1, 2, 5, 10]))
-    count = draw(st.integers(1, 5000))
-    outputs = draw(
-        st.lists(
-            st.sampled_from(
-                [
-                    "radiance",
-                    "dn",
-                    "toa_reflectance",
-                    "surface_reflectance",
-                    "material_id",
-                    "class_mask",
-                    "instance_mask",
-                ]
-            ),
-            min_size=1,
-            unique=True,
-        )
-    )
-    return {
+    doc: dict[str, Any] = {
         "kind": "run",
         "schema_version": 0,
         "metadata": draw(metadata),
         "scene": {"path": draw(paths) + ".yaml"},
-        "sensor": draw(refs),
-        "atmosphere": draw(refs),
-        "spectral_grid": {
-            "type": "regular",
-            "start_nm": start,
-            "stop_nm": start + step * count,
-            "step_nm": step,
-        },
+        "sensor": draw(refs("sensor")),
+        "atmosphere": draw(refs("atmosphere")),
         "samples_per_pixel": draw(st.integers(1, 65_536)),
         "seed": draw(st.integers(0, 2**63 - 1)),
-        "outputs": outputs,
+        "outputs": draw(
+            st.lists(
+                st.sampled_from(
+                    [
+                        "radiance",
+                        "dn",
+                        "toa_reflectance",
+                        "surface_reflectance",
+                        "material_id",
+                        "class_mask",
+                        "instance_mask",
+                    ]
+                ),
+                min_size=1,
+                unique=True,
+            )
+        ),
     }
+    if draw(st.booleans()):
+        start = draw(st.integers(100, 2000))
+        step = draw(st.sampled_from([0.1, 0.25, 0.5, 1, 2, 5, 10]))
+        doc["spectral_grid"] = {
+            "start_nm": start,
+            "stop_nm": start + step * draw(st.integers(1, 5000)),
+            "step_nm": step,
+        }
+        doc["transfer_step_nm"] = draw(floats(max(step, 0.001), 100))
+    return doc
 
 
 documents = st.one_of(scenes(), sensors(), atmospheres, runs())
@@ -347,8 +364,7 @@ def test_canonical_dump_is_idempotent(doc: dict[str, Any], fmt: str) -> None:
     """WP-1.2 AC7: dump, reload, dump again gives identical text; YAML and JSON agree."""
     spec = validated(doc)
     first = dump_text(spec, fmt)  # type: ignore[arg-type]
-    second = dump_text(load_text(first, text_format=fmt), fmt)  # type: ignore[arg-type]
-    assert first == second
+    assert dump_text(load_text(first, text_format=fmt), fmt) == first  # type: ignore[arg-type]
     assert load_text(dump_text(spec, "yaml")) == load_text(
         dump_text(spec, "json"), text_format="json"
     )
@@ -358,7 +374,6 @@ def test_canonical_dump_is_idempotent(doc: dict[str, Any], fmt: str) -> None:
 @given(documents)
 def test_reordered_input_dumps_identically(doc: dict[str, Any]) -> None:
     """WP-1.2 AC7: key order in the input does not change the canonical dump."""
-    spec = validated(doc)
 
     def reverse(node: object) -> object:
         if isinstance(node, dict):
@@ -367,7 +382,16 @@ def test_reordered_input_dumps_identically(doc: dict[str, Any]) -> None:
             return [reverse(v) for v in node]
         return node
 
-    assert dump_text(validated(reverse(doc))) == dump_text(spec)  # type: ignore[arg-type]
+    assert dump_text(validated(reverse(doc))) == dump_text(validated(doc))  # type: ignore[arg-type]
+
+
+@settings(max_examples=300, derandomize=True, database=None, deadline=None)
+@given(st.one_of(st.text(max_size=200), st.binary(max_size=200)), st.sampled_from(["yaml", "json"]))
+def test_reading_arbitrary_text_never_raises(text: str | bytes, fmt: str) -> None:
+    """WP-1.2: any text gives a result, never an exception, and its issues serialise."""
+    result = check_text(text, text_format=fmt)  # type: ignore[arg-type]
+    for issue in result.issues:
+        issue.to_dict()
 
 
 def test_schema_export_is_deterministic() -> None:

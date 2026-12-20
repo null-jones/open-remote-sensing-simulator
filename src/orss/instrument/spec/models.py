@@ -373,7 +373,7 @@ class Detector(SpecModel):
             )
         max_dn = 2**self.bit_depth - 1
         if self.gain_electrons_per_dn is not None and (
-            self.full_well_electrons / self.gain_electrons_per_dn > max_dn
+            self.full_well_electrons / self.gain_electrons_per_dn > max_dn * (1 + 1e-9)
         ):
             problems.append(
                 Problem(

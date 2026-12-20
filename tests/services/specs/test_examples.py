@@ -12,9 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from orss.services.specs.codes import IssueCode
 from orss.services.specs.crosscheck import load_run_bundle
 from orss.services.specs.documents import check_text, format_for_path, kind_of, load_file
+from orss.specs.codes import IssueCode
 
 REPO = Path(__file__).resolve().parents[3]
 EXAMPLES = REPO / "examples"
@@ -26,8 +26,9 @@ INVALID_FILES = sorted(INVALID.iterdir())
 
 JSON_EXPECTATIONS: dict[str, list[tuple[str, str, IssueCode]]] = {
     "run_backslash_path.json": [("run", "/scene/path", IssueCode.INVALID_PATH)],
-    "run_json_nan_seed.json": [("run", "/spectral_grid/start_nm", IssueCode.NOT_FINITE)],
+    "run_json_nan_start.json": [("run", "/spectral_grid/start_nm", IssueCode.NOT_FINITE)],
     "run_json_duplicate_key.json": [("", "/seed", IssueCode.DUPLICATE_KEY)],
+    "scene_json_surrogate_key.json": [("", "/\\ud800x", IssueCode.INVALID_UNICODE)],
 }
 
 
@@ -63,11 +64,12 @@ def test_example_runs_are_coherent(path: Path) -> None:
     every cross-document check."""
     bundle = load_run_bundle(path)
     assert bundle.run.seed >= 0
+    assert bundle.warnings == ()
 
 
 def test_at_least_ten_invalid_fixtures() -> None:
     """WP-1.2 AC9: at least ten invalid fixtures."""
-    assert len(INVALID_FILES) >= 10
+    assert len(INVALID_FILES) >= 40
     assert {p.name for p in INVALID_FILES if p.suffix == ".json"} == set(JSON_EXPECTATIONS)
 
 
@@ -77,7 +79,7 @@ def test_invalid_fixture_reports_exact_issues(path: Path) -> None:
     result = check_text(path.read_bytes(), text_format=format_for_path(path))
     assert result.spec is None
     assert [(i.document, i.path, i.code) for i in result.issues] == expectations(path)
-    assert all(issue.message for issue in result.issues)
+    assert all(issue.message and issue.is_error for issue in result.issues)
 
 
 def test_documentation_examples_are_valid() -> None:
@@ -91,3 +93,18 @@ def test_documentation_examples_are_valid() -> None:
         assert result.ok, (heading, [str(i) for i in result.issues])
         checked += 1
     assert checked == 4
+
+
+def test_documented_issue_output_is_current() -> None:
+    """WP-1.2 AC6: the issue JSON shown in docs/specs.md is what ORSS produces for its example."""
+    import json
+
+    text = (REPO / "docs" / "specs.md").read_text("utf-8")
+    section = text.split("A scene with four mistakes:\n\n```yaml\n", 1)[1]
+    document, rest = section.split("```", 1)
+    shown = rest.split("```json\n", 1)[1].split("```", 1)[0].strip().splitlines()
+    produced = [
+        json.dumps(i.to_dict(), ensure_ascii=False)
+        for i in check_text(document, source="scene.yaml").issues
+    ]
+    assert shown == produced
