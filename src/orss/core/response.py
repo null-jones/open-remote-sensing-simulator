@@ -34,6 +34,7 @@ See ``docs/physics/spectral.md``.
 from __future__ import annotations
 
 import math
+import numbers
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -159,8 +160,15 @@ class SpectralResponse(ABC):
         return result
 
 
-def _positive_finite(name: str, value: float) -> float:
-    number = float(value)
+def _real(name: str, value: object) -> float:
+    """A real number (int, float or NumPy real; not bool or str) as float, else an error."""
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        raise InvalidResponseError(f"{name} must be a real number, got {value!r}")
+    return float(value)
+
+
+def _positive_finite(name: str, value: object) -> float:
+    number = _real(name, value)
     if not math.isfinite(number) or number <= 0.0:
         raise InvalidResponseError(f"{name} must be finite and > 0, got {value!r}")
     return number
@@ -197,11 +205,11 @@ class GaussianResponse(SpectralResponse):
     truncation_sigma: float = DEFAULT_TRUNCATION_SIGMA
 
     def __post_init__(self) -> None:
-        centre = float(self.centre_nm)
+        centre = _real("centre_nm", self.centre_nm)
         if not math.isfinite(centre):
             raise InvalidResponseError(f"centre_nm must be finite, got {self.centre_nm!r}")
         fwhm = _positive_finite("fwhm_nm", self.fwhm_nm)
-        k = float(self.truncation_sigma)
+        k = _real("truncation_sigma", self.truncation_sigma)
         if not math.isfinite(k) or k < _MIN_TRUNCATION_SIGMA:
             raise InvalidResponseError(
                 f"truncation_sigma must be finite and >= {_MIN_TRUNCATION_SIGMA}, got "
@@ -244,7 +252,7 @@ class GaussianResponse(SpectralResponse):
 
     def shifted(self, shift_nm: float) -> GaussianResponse:
         return GaussianResponse(
-            self.centre_nm + float(shift_nm), self.fwhm_nm, self.truncation_sigma
+            self.centre_nm + _real("shift_nm", shift_nm), self.fwhm_nm, self.truncation_sigma
         )
 
 
@@ -358,7 +366,9 @@ class TabulatedResponse(SpectralResponse):
         return float(right - left)
 
     def shifted(self, shift_nm: float) -> TabulatedResponse:
-        return TabulatedResponse.from_arrays(self.wavelength_nm + float(shift_nm), self.response)
+        return TabulatedResponse.from_arrays(
+            self.wavelength_nm + _real("shift_nm", shift_nm), self.response
+        )
 
 
 class BandSet:

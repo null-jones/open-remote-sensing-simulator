@@ -95,12 +95,16 @@ def test_gaussian_integral_matches_quad() -> None:
         ((500.0, 10.0, 2.9), "truncation_sigma"),
         ((500.0, 10.0, math.inf), "truncation_sigma"),
         ((500.0, 10.0, math.nan), "truncation_sigma"),
+        (("500", 10.0), "real number"),
+        ((500.0, True), "real number"),
+        ((500.0, None), "real number"),
+        ((500.0, 10.0, "6"), "real number"),
     ],
 )
-def test_invalid_gaussian_raises(args: tuple[float, ...], match: str) -> None:
-    """WP-1.1 AC5: FWHM zero or negative, non-finite centre or truncation raise."""
+def test_invalid_gaussian_raises(args: tuple[object, ...], match: str) -> None:
+    """WP-1.1 AC5: FWHM zero or negative, non-finite or non-numeric arguments raise."""
     with pytest.raises(InvalidResponseError, match=match):
-        GaussianResponse(*args)
+        GaussianResponse(*args)  # type: ignore[arg-type]
 
 
 def test_gaussian_is_an_immutable_value() -> None:
@@ -564,6 +568,10 @@ def test_gaussian_shift_keeps_width_and_truncation() -> None:
     """WP-1.1 AC6: shifting moves only the centre."""
     moved = GaussianResponse(500.0, 10.0, truncation_sigma=4.0).shifted(-2.5)
     assert moved == GaussianResponse(497.5, 10.0, truncation_sigma=4.0)
+    with pytest.raises(InvalidResponseError, match="shift_nm"):
+        GaussianResponse(500.0, 10.0).shifted("1")  # type: ignore[arg-type]
+    with pytest.raises(InvalidResponseError, match="shift_nm"):
+        TabulatedResponse.from_arrays([1.0, 2.0], [1.0, 1.0]).shifted(None)  # type: ignore[arg-type]
 
 
 def test_tabulated_shift_moves_the_table() -> None:
