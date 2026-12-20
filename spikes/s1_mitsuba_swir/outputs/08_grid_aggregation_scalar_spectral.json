@@ -1,0 +1,48 @@
+{
+  "environment": {
+    "mitsuba_version": "3.9.1",
+    "drjit_version": "1.5.0",
+    "variant": "scalar_spectral",
+    "python": "3.12.10",
+    "machine": "arm64",
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "processor": "arm"
+  },
+  "spp": 1024,
+  "size_px": 64,
+  "aggregation": [
+    {
+      "n_bands": 30,
+      "box_width_nm": 5.0,
+      "n_boxes": 462,
+      "noise_direct": 0.06252643965360913,
+      "noise_aggregated": 0.06660883248183642,
+      "noise_single_box_median": 0.3339067282655861,
+      "max_abs_rel_err_direct": 0.0015094278036429376,
+      "max_abs_rel_err_aggregated": 0.0035915430455770725,
+      "seeds": [
+        154507443,
+        846815848
+      ]
+    },
+    {
+      "n_bands": 200,
+      "box_width_nm": 2.5,
+      "n_boxes": 854,
+      "noise_direct": 0.1766230030457957,
+      "noise_aggregated": 0.17728987951430858,
+      "noise_single_box_median": 0.45531692734267876,
+      "max_abs_rel_err_direct": 0.008863820971954928,
+      "max_abs_rel_err_aggregated": 0.010738812869916736,
+      "seeds": [
+        3079489347,
+        4144855740
+      ]
+    }
+  ],
+  "channel_limit": {
+    "1022": "ok: tensor shape [2, 2, 1022]",
+    "1023": "RuntimeError: Struct::validate(): field \"W\" exceeds the maximum supported record size (4095 bytes)!",
+    "2100": "RuntimeError: Struct::validate(): field \"box_1023\" exceeds the maximum supported record size (4095 bytes)!"
+  }
+}

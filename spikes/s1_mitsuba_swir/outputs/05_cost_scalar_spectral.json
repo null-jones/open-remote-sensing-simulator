@@ -1,0 +1,58 @@
+{
+  "environment": {
+    "mitsuba_version": "3.9.1",
+    "drjit_version": "1.5.0",
+    "variant": "scalar_spectral",
+    "python": "3.12.10",
+    "machine": "arm64",
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "processor": "arm"
+  },
+  "size_px": 64,
+  "noise_model": "independent sampler: median_pixel_rel_noise = c * sqrt(N_bands / spp)",
+  "projection_512x512_200_bands_1pct": {
+    "plate_independent": {
+      "loglog_slope": -0.4977084040903379,
+      "spp_needed_for_1pct": 327197.5895372257,
+      "samples_total": 85772884911.6465,
+      "throughput_samples_per_s": 1810948.7943720855,
+      "wall_time_h_estimate": 13.156529570791882
+    },
+    "plate_stratified": {
+      "loglog_slope": -1.4043982725778905,
+      "spp_needed_for_1pct": 1471.7435350158546,
+      "samples_total": 385808737.2431962,
+      "throughput_samples_per_s": 1832136.8327765958,
+      "wall_time_h_estimate": 0.058494044637622006
+    },
+    "plate_ldsampler": {
+      "loglog_slope": -0.7852756263719401,
+      "spp_needed_for_1pct": 530.637348739012,
+      "samples_total": 139103397.14783958,
+      "throughput_samples_per_s": 1503756.3173527021,
+      "wall_time_h_estimate": 0.025695541288957176
+    },
+    "furnace_independent": {
+      "loglog_slope": -0.5001382622668258,
+      "spp_needed_for_1pct": 331234.883436581,
+      "samples_total": 86831237283.59909,
+      "throughput_samples_per_s": 890177.5180176673,
+      "wall_time_h_estimate": 27.095481121614192
+    },
+    "furnace_stratified": {
+      "loglog_slope": -0.5640281496253897,
+      "spp_needed_for_1pct": 16580.444059348065,
+      "samples_total": 4346463927.493739,
+      "throughput_samples_per_s": 828391.7047172689,
+      "wall_time_h_estimate": 1.457464004160391
+    },
+    "furnace_ldsampler": {
+      "loglog_slope": -0.4603205913460562,
+      "spp_needed_for_1pct": 33030.91646269364,
+      "samples_total": 8658856565.196362,
+      "throughput_samples_per_s": 676138.6667464362,
+      "wall_time_h_estimate": 3.5573145762402807
+    }
+  },
+  "projection_caveat": "plate = spectral-sampling noise only (lower bound); furnace = heavy multi-bounce case (rho up to 0.75), pessimistic for outdoor scenes. Extrapolated with the local log-log slope of the two highest-spp points."
+}

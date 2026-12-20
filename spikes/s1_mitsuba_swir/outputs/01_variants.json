@@ -1,0 +1,156 @@
+{
+  "mitsuba_version": "3.9.1",
+  "drjit_version": "1.5.0",
+  "python": "3.12.10 | packaged by conda-forge | (main, Apr 10 2025, 22:19:24) [Clang 18.1.8 ]",
+  "installed_variants": [
+    "scalar_rgb",
+    "scalar_spectral",
+    "scalar_spectral_polarized",
+    "llvm_ad_rgb",
+    "llvm_ad_mono",
+    "llvm_ad_mono_polarized",
+    "llvm_ad_spectral",
+    "llvm_ad_spectral_polarized",
+    "metal_ad_rgb",
+    "metal_ad_mono",
+    "metal_ad_mono_polarized",
+    "metal_ad_spectral",
+    "metal_ad_spectral_polarized"
+  ],
+  "probes": [
+    {
+      "variant": "scalar_rgb",
+      "ok": true,
+      "mean": 1.0,
+      "shape": [
+        8,
+        8,
+        3
+      ],
+      "seconds": 0.3157554580102442,
+      "stderr_tail": "jitc_llvm_init(): LLVM API initialization failed .."
+    },
+    {
+      "variant": "scalar_spectral",
+      "ok": true,
+      "mean": 400.0,
+      "shape": [
+        8,
+        8,
+        1
+      ],
+      "seconds": 0.42121862500789575,
+      "stderr_tail": "jitc_llvm_init(): LLVM API initialization failed .."
+    },
+    {
+      "variant": "scalar_spectral_polarized",
+      "ok": true,
+      "mean": 400.0,
+      "shape": [
+        8,
+        8,
+        1
+      ],
+      "seconds": 0.15326949999143835,
+      "stderr_tail": "jitc_llvm_init(): LLVM API initialization failed .."
+    },
+    {
+      "variant": "llvm_ad_rgb",
+      "ok": false,
+      "error": "ImportError: jit_init_thread_state(): the LLVM backend is inactive because the LLVM shared library (\"libLLVM.dylib\") could not be found! Set the DRJIT_LIBLLVM_PATH environment variable to specify its path.",
+      "stderr_tail": "jitc_llvm_init(): LLVM API initialization failed .."
+    },
+    {
+      "variant": "llvm_ad_mono",
+      "ok": false,
+      "error": "ImportError: jit_init_thread_state(): the LLVM backend is inactive because the LLVM shared library (\"libLLVM.dylib\") could not be found! Set the DRJIT_LIBLLVM_PATH environment variable to specify its path.",
+      "stderr_tail": "jitc_llvm_init(): LLVM API initialization failed .."
+    },
+    {
+      "variant": "llvm_ad_mono_polarized",
+      "ok": false,
+      "error": "ImportError: jit_init_thread_state(): the LLVM backend is inactive because the LLVM shared library (\"libLLVM.dylib\") could not be found! Set the DRJIT_LIBLLVM_PATH environment variable to specify its path.",
+      "stderr_tail": "jitc_llvm_init(): LLVM API initialization failed .."
+    },
+    {
+      "variant": "llvm_ad_spectral",
+      "ok": false,
+      "error": "ImportError: jit_init_thread_state(): the LLVM backend is inactive because the LLVM shared library (\"libLLVM.dylib\") could not be found! Set the DRJIT_LIBLLVM_PATH environment variable to specify its path.",
+      "stderr_tail": "jitc_llvm_init(): LLVM API initialization failed .."
+    },
+    {
+      "variant": "llvm_ad_spectral_polarized",
+      "ok": false,
+      "error": "ImportError: jit_init_thread_state(): the LLVM backend is inactive because the LLVM shared library (\"libLLVM.dylib\") could not be found! Set the DRJIT_LIBLLVM_PATH environment variable to specify its path.",
+      "stderr_tail": "jitc_llvm_init(): LLVM API initialization failed .."
+    },
+    {
+      "variant": "metal_ad_rgb",
+      "ok": true,
+      "mean": 1.0,
+      "shape": [
+        8,
+        8,
+        3
+      ],
+      "seconds": 0.22590812500857282,
+      "stderr_tail": "jitc_llvm_init(): LLVM API initialization failed .."
+    },
+    {
+      "variant": "metal_ad_mono",
+      "ok": true,
+      "mean": 1.0,
+      "shape": [
+        8,
+        8,
+        1
+      ],
+      "seconds": 0.2573956249980256,
+      "stderr_tail": "jitc_llvm_init(): LLVM API initialization failed .."
+    },
+    {
+      "variant": "metal_ad_mono_polarized",
+      "ok": true,
+      "mean": 1.0,
+      "shape": [
+        8,
+        8,
+        1
+      ],
+      "seconds": 0.2214537090039812,
+      "stderr_tail": "jitc_llvm_init(): LLVM API initialization failed .."
+    },
+    {
+      "variant": "metal_ad_spectral",
+      "ok": true,
+      "mean": 400.0,
+      "shape": [
+        8,
+        8,
+        1
+      ],
+      "seconds": 0.2302990000025602,
+      "stderr_tail": "jitc_llvm_init(): LLVM API initialization failed ..\nThe Metal backend does not support double precision (Float64) variables and demotes them to single precision (Float32). This warning is only shown once."
+    },
+    {
+      "variant": "metal_ad_spectral_polarized",
+      "ok": true,
+      "mean": 400.0,
+      "shape": [
+        8,
+        8,
+        1
+      ],
+      "seconds": 0.24832049998803996,
+      "stderr_tail": "jitc_llvm_init(): LLVM API initialization failed ..\nThe Metal backend does not support double precision (Float64) variables and demotes them to single precision (Float32). This warning is only shown once."
+    }
+  ],
+  "llvm": {
+    "DRJIT_LIBLLVM_PATH": null,
+    "searched_default": [
+      "libLLVM.dylib",
+      "/opt/homebrew/Cellar/llvm/*/lib/libLLVM.dylib"
+    ],
+    "how_determined": "strings libdrjit-core.dylib | grep -i libLLVM, plus the ImportError text of the llvm_* probe"
+  }
+}

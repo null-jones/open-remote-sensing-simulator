@@ -1,0 +1,290 @@
+{
+  "environment": {
+    "mitsuba_version": "3.9.1",
+    "drjit_version": "1.5.0",
+    "variant": "scalar_spectral",
+    "python": "3.12.10",
+    "machine": "arm64",
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "processor": "arm"
+  },
+  "n_seeds": 32,
+  "seeds": [
+    3751132213,
+    738433904,
+    1929539610,
+    3356419105,
+    903900080,
+    4247481368,
+    3404701223,
+    3238685669,
+    1171203279,
+    970349029,
+    3606769666,
+    1628608189,
+    2249006013,
+    1703325173,
+    2607007435,
+    1536768502,
+    2898965418,
+    4189459141,
+    3226456599,
+    853912010,
+    1351263130,
+    384469977,
+    201717517,
+    434633736,
+    3301430791,
+    3990338020,
+    3702550920,
+    3199818774,
+    3717855977,
+    2321601811,
+    311524985,
+    2226785749
+  ],
+  "spp": 256,
+  "rho": 0.5,
+  "rows": [
+    {
+      "variant": "scalar_rgb",
+      "enclosure": "sphere",
+      "case": "path max_depth=2",
+      "expected": 1.5,
+      "rendered": 1.50960617569217,
+      "standard_error": 2.661072315841478e-05,
+      "relative_error": 0.006404117128113285,
+      "z": 360.98890041371476
+    },
+    {
+      "variant": "scalar_rgb",
+      "enclosure": "sphere",
+      "case": "path max_depth=3",
+      "expected": 1.75,
+      "rendered": 1.763373196226894,
+      "standard_error": 4.6090947661446414e-05,
+      "relative_error": 0.007641826415367925,
+      "z": 290.1479988028142
+    },
+    {
+      "variant": "scalar_rgb",
+      "enclosure": "sphere",
+      "case": "path unbounded",
+      "expected": 2.0,
+      "rendered": 2.017219888846739,
+      "standard_error": 0.00020660461754478865,
+      "relative_error": 0.008609944423369598,
+      "z": 83.34706673729687
+    },
+    {
+      "variant": "scalar_rgb",
+      "enclosure": "sphere",
+      "case": "direct, MIS",
+      "expected": 1.5,
+      "rendered": 1.5096141542016994,
+      "standard_error": 2.944674797951443e-05,
+      "relative_error": 0.0064094361344662065,
+      "z": 326.49290197979803
+    },
+    {
+      "variant": "scalar_rgb",
+      "enclosure": "sphere",
+      "case": "direct, emitter sampling only",
+      "expected": 1.5,
+      "rendered": 1.4999999997235136,
+      "standard_error": 1.2694139880443482e-10,
+      "relative_error": -1.843242225518793e-10,
+      "z": -2.1780632003663634
+    },
+    {
+      "variant": "scalar_rgb",
+      "enclosure": "sphere",
+      "case": "direct, BSDF sampling only",
+      "expected": 1.5,
+      "rendered": 1.4999995231628418,
+      "standard_error": 3.3169190580380076e-07,
+      "relative_error": -3.1789143883909077e-07,
+      "z": -1.4375905768565218
+    },
+    {
+      "variant": "scalar_rgb",
+      "enclosure": "cube",
+      "case": "path max_depth=2",
+      "expected": 1.5,
+      "rendered": 1.5001213851646753,
+      "standard_error": 9.810387464673208e-05,
+      "relative_error": 8.092344311694255e-05,
+      "z": 1.2373126455239987
+    },
+    {
+      "variant": "scalar_rgb",
+      "enclosure": "cube",
+      "case": "path max_depth=3",
+      "expected": 1.75,
+      "rendered": 1.7497803016449325,
+      "standard_error": 0.00011062335171815256,
+      "relative_error": -0.00012554191718139318,
+      "z": -1.9860034220195328
+    },
+    {
+      "variant": "scalar_rgb",
+      "enclosure": "cube",
+      "case": "path unbounded",
+      "expected": 2.0,
+      "rendered": 1.99989955338242,
+      "standard_error": 0.0002694059954260369,
+      "relative_error": -5.022330879000947e-05,
+      "z": -0.3728447743754674
+    },
+    {
+      "variant": "scalar_rgb",
+      "enclosure": "cube",
+      "case": "direct, MIS",
+      "expected": 1.5,
+      "rendered": 1.4998733998072566,
+      "standard_error": 9.481726749917656e-05,
+      "relative_error": -8.440012849553202e-05,
+      "z": -1.3352018686306584
+    },
+    {
+      "variant": "scalar_rgb",
+      "enclosure": "cube",
+      "case": "direct, emitter sampling only",
+      "expected": 1.5,
+      "rendered": 1.5000450346124126,
+      "standard_error": 0.00037837637258074077,
+      "relative_error": 3.0023074941709638e-05,
+      "z": 0.1190206780233209
+    },
+    {
+      "variant": "scalar_rgb",
+      "enclosure": "cube",
+      "case": "direct, BSDF sampling only",
+      "expected": 1.5,
+      "rendered": 1.4999995231628418,
+      "standard_error": 3.3169190580380076e-07,
+      "relative_error": -3.1789143883909077e-07,
+      "z": -1.4375905768565218
+    },
+    {
+      "variant": "scalar_spectral",
+      "enclosure": "sphere",
+      "case": "path max_depth=2",
+      "expected": 1.5,
+      "rendered": 1.5096465273387731,
+      "standard_error": 3.074691776720232e-05,
+      "relative_error": 0.006431018225848684,
+      "z": 313.73965389997784
+    },
+    {
+      "variant": "scalar_spectral",
+      "enclosure": "sphere",
+      "case": "path max_depth=3",
+      "expected": 1.75,
+      "rendered": 1.7634494245052337,
+      "standard_error": 3.0870894483434385e-05,
+      "relative_error": 0.007685385431562164,
+      "z": 435.66682243207316
+    },
+    {
+      "variant": "scalar_spectral",
+      "enclosure": "sphere",
+      "case": "path unbounded",
+      "expected": 2.0,
+      "rendered": 2.017020534928888,
+      "standard_error": 0.00024334445221764378,
+      "relative_error": 0.008510267464443944,
+      "z": 69.94420778356174
+    },
+    {
+      "variant": "scalar_spectral",
+      "enclosure": "sphere",
+      "case": "direct, MIS",
+      "expected": 1.5,
+      "rendered": 1.509605514779687,
+      "standard_error": 3.298489678742327e-05,
+      "relative_error": 0.006403676519791235,
+      "z": 291.2094841948824
+    },
+    {
+      "variant": "scalar_spectral",
+      "enclosure": "sphere",
+      "case": "direct, emitter sampling only",
+      "expected": 1.5,
+      "rendered": 1.4999999993108215,
+      "standard_error": 3.9886204530193133e-10,
+      "relative_error": -4.5945236504252307e-10,
+      "z": -1.7278618012674978
+    },
+    {
+      "variant": "scalar_spectral",
+      "enclosure": "sphere",
+      "case": "direct, BSDF sampling only",
+      "expected": 1.5,
+      "rendered": 1.5,
+      "standard_error": 0.0,
+      "relative_error": 0.0,
+      "z": 0.0
+    },
+    {
+      "variant": "scalar_spectral",
+      "enclosure": "cube",
+      "case": "path max_depth=2",
+      "expected": 1.5,
+      "rendered": 1.4999994155205787,
+      "standard_error": 9.517226979287234e-05,
+      "relative_error": -3.896529475744259e-07,
+      "z": -0.006141278573876155
+    },
+    {
+      "variant": "scalar_spectral",
+      "enclosure": "cube",
+      "case": "path max_depth=3",
+      "expected": 1.75,
+      "rendered": 1.7500210416316988,
+      "standard_error": 0.00012316784696478136,
+      "relative_error": 1.202378954223704e-05,
+      "z": 0.1708370505560631
+    },
+    {
+      "variant": "scalar_spectral",
+      "enclosure": "cube",
+      "case": "path unbounded",
+      "expected": 2.0,
+      "rendered": 1.999954794999212,
+      "standard_error": 0.0002850367748793867,
+      "relative_error": -2.2602500393986702e-05,
+      "z": -0.15859357378395086
+    },
+    {
+      "variant": "scalar_spectral",
+      "enclosure": "cube",
+      "case": "direct, MIS",
+      "expected": 1.5,
+      "rendered": 1.499859558045864,
+      "standard_error": 0.0001127111099720463,
+      "relative_error": -9.362796942402607e-05,
+      "z": -1.246034700313171
+    },
+    {
+      "variant": "scalar_spectral",
+      "enclosure": "cube",
+      "case": "direct, emitter sampling only",
+      "expected": 1.5,
+      "rendered": 1.499758666269481,
+      "standard_error": 0.0004072769431646932,
+      "relative_error": -0.0001608891536792889,
+      "z": -0.5925543652033936
+    },
+    {
+      "variant": "scalar_spectral",
+      "enclosure": "cube",
+      "case": "direct, BSDF sampling only",
+      "expected": 1.5,
+      "rendered": 1.5,
+      "standard_error": 0.0,
+      "relative_error": 0.0,
+      "z": 0.0
+    }
+  ]
+}
