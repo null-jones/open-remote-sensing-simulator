@@ -22,7 +22,11 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
+    "numpy>=2.0",
+    "pydantic>=2.9",
+    "pyyaml>=6.0",
     "rich>=15.0.0",
+    "scipy>=1.14",
     "typer>=0.29.5",
 ]
 
@@ -35,10 +39,13 @@ Repository = "https://github.com/null-jones/open-remote-sensing-simulator"
 [dependency-groups]
 dev = [
     "hatchling>=1.27",
+    "hypothesis>=6.177.1",
     "mypy>=2.5.0",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "pyyaml>=6.0.5",
+    "scipy-stubs>=1.18.1.1",
+    "types-pyyaml>=6.0.12.20261220",
 ]
 
 # ---------------------------------------------------------------- build
