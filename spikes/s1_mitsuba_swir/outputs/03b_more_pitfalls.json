@@ -1,0 +1,281 @@
+{
+  "environment": {
+    "mitsuba_version": "3.9.1",
+    "drjit_version": "1.5.0",
+    "variant": "scalar_spectral",
+    "python": "3.12.10",
+    "machine": "arm64",
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "processor": "arm"
+  },
+  "band_centres_nm": [
+    450.0,
+    650.0,
+    800.0,
+    900.0,
+    1200.0,
+    1600.0,
+    2100.0,
+    2450.0
+  ],
+  "Q1_sunsky_band_avg_radiance": {
+    "bands_nm": [
+      450.0,
+      650.0,
+      800.0,
+      900.0,
+      1200.0,
+      1600.0,
+      2100.0,
+      2450.0
+    ],
+    "values": [
+      0.35403708970301495,
+      0.3039334443884162,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "fine_bands_nm": [
+      650.0,
+      670.0,
+      690.0,
+      710.0,
+      730.0,
+      750.0,
+      770.0,
+      790.0,
+      810.0,
+      830.0,
+      850.0,
+      870.0
+    ],
+    "fine_values": [
+      0.30530007528213227,
+      0.29224080103335204,
+      0.2905125447095504,
+      0.2722829369949045,
+      0.0024826290277914034,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "Q2_table_values": {
+    "negative_value": "RuntimeError: [parser.cpp:1720] At dictionary node \"plate.bsdf.reflectance\": failed to instantiate texture plugin of type \"regular\": [distr_1d.h:576] ContinuousDistribution: entries must be non-negative!",
+    "all_zero": "RuntimeError: [parser.cpp:1720] At dictionary node \"plate.bsdf.reflectance\": failed to instantiate texture plugin of type \"regular\": [distr_1d.h:586] ContinuousDistribution: no probability mass found!"
+  },
+  "Q3_one_nan_knot_band_values": [
+    3.5591098330914974,
+    3.6149645261466503,
+    1.8123360015451908,
+    1.089241337031126,
+    1.4273154363036156,
+    0.2623443950433284,
+    0.22998734330758452,
+    0.06091868772637099
+  ],
+  "Q4_percent_reflectance_implied_rho_over_true": [
+    99.62785262998557,
+    100.36749393673325,
+    99.58190720529132,
+    100.3501488560325,
+    99.61117751614533,
+    100.34319886991892,
+    99.6046982233038,
+    100.38480640075022
+  ],
+  "Q5_micrometre_table_implied_rho": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "Q6_truncated_response": {
+    "analytic_gaussian_integral_nm": 21.289340388624524,
+    "film_support_2fwhm": 21.289297103881836,
+    "film_support_0p5fwhm": 16.188961029052734,
+    "signal_ratio_cut_over_analytic": 0.7604256747054003
+  },
+  "Q7_noise_share_and_rescaling": {
+    "height_1.0": {
+      "band_avg_mean": [
+        0.046408294937573376,
+        0.010281897619715893
+      ],
+      "per_seed_rel_std": [
+        0.0044767418606271574,
+        0.007165032353919907
+      ],
+      "share_of_summed_area": [
+        0.5,
+        0.5
+      ]
+    },
+    "height_0.1": {
+      "band_avg_mean": [
+        0.046421783212572336,
+        0.010207428536341467
+      ],
+      "per_seed_rel_std": [
+        0.0029618718162739413,
+        0.03340460356222893
+      ],
+      "share_of_summed_area": [
+        0.9090909090909091,
+        0.09090909090909091
+      ]
+    }
+  },
+  "Q8_plugins": {
+    "all": [
+      "aov",
+      "area",
+      "batch",
+      "bitmap",
+      "blackbody",
+      "blendbsdf",
+      "blender",
+      "blendphase",
+      "box",
+      "bsplinecurve",
+      "bumpmap",
+      "catmullrom",
+      "checkerboard",
+      "circular",
+      "conductor",
+      "constant",
+      "constvolume",
+      "cube",
+      "cylinder",
+      "d65",
+      "depth",
+      "dielectric",
+      "diffuse",
+      "direct",
+      "directional",
+      "directionalarea",
+      "disk",
+      "distant",
+      "ellipsoids",
+      "ellipsoidsmesh",
+      "envmap",
+      "gaussian",
+      "gridvolume",
+      "hair",
+      "hdrfilm",
+      "heterogeneous",
+      "hg",
+      "homogeneous",
+      "independent",
+      "instance",
+      "irradiancemeter",
+      "irregular",
+      "isotropic",
+      "lanczos",
+      "ldsampler",
+      "linearcurve",
+      "mask",
+      "measured",
+      "measured_polarized",
+      "merge",
+      "mesh_attribute",
+      "mitchell",
+      "moment",
+      "multijitter",
+      "normalmap",
+      "null",
+      "obj",
+      "orthogonal",
+      "orthographic",
+      "path",
+      "perspective",
+      "plastic",
+      "ply",
+      "point",
+      "polarizer",
+      "pplastic",
+      "principled",
+      "principledthin",
+      "projector",
+      "ptracer",
+      "radiancemeter",
+      "rawconstant",
+      "rayleigh",
+      "rectangle",
+      "regular",
+      "retarder",
+      "roughconductor",
+      "roughdielectric",
+      "roughplastic",
+      "sdfgrid",
+      "serialized",
+      "sggx",
+      "shapegroup",
+      "specfilm",
+      "sphere",
+      "spot",
+      "srgb",
+      "stokes",
+      "stratified",
+      "sunsky",
+      "tabphase",
+      "tent",
+      "thindielectric",
+      "thinlens",
+      "timed_sunsky",
+      "twosided",
+      "uniform",
+      "volpath",
+      "volpathmis",
+      "volume"
+    ],
+    "has_rpv": false,
+    "has_hapke": false,
+    "bsdfs_present": [
+      "blendbsdf",
+      "bumpmap",
+      "conductor",
+      "dielectric",
+      "diffuse",
+      "hair",
+      "mask",
+      "measured",
+      "measured_polarized",
+      "normalmap",
+      "null",
+      "plastic",
+      "polarizer",
+      "pplastic",
+      "principled",
+      "principledthin",
+      "retarder",
+      "roughconductor",
+      "roughdielectric",
+      "roughplastic",
+      "thindielectric",
+      "twosided"
+    ],
+    "has_difftrans": false
+  },
+  "Q9_dielectric_spectral_ior": "RuntimeError: [parser.cpp:1720] At dictionary node \"root\": failed to instantiate bsdf plugin of type \"dielectric\": [properties.cpp:574] The property \"int_ior\" has the wrong type (expected string, got object)",
+  "Q10_float32_wavelength_spacing_nm": {
+    "400.0": 3.0517578125e-05,
+    "1000.0": 6.103515625e-05,
+    "2500.0": 0.000244140625
+  },
+  "Q11_versions": {
+    "mitsuba": "3.9.1"
+  }
+}

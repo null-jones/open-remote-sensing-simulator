@@ -38,6 +38,14 @@ SPP = 256
 SIZE_PX = 8
 INCIDENCE_DEG = 35.0
 BASE_SEED = 302
+# Known Mitsuba 3 BSDF plugin names, plus names that would provide what the plan needs
+# (diffuse transmission, RPV, Hapke), to check which ones the wheel ships.
+BSDF_NAMES = {
+    "diffuse", "roughconductor", "conductor", "dielectric", "roughdielectric", "thindielectric",
+    "plastic", "roughplastic", "principled", "principledthin", "twosided", "blendbsdf", "mask",
+    "bumpmap", "normalmap", "measured", "hair", "null", "polarizer", "retarder", "pplastic",
+    "measured_polarized", "difftrans", "rpv", "hapke",
+}  # fmt: skip
 
 
 def bandset() -> s1lib.BandSet:
@@ -104,9 +112,9 @@ def main(argv: list[str]) -> int:
             q2[name] = err(exc)
     out["Q2_table_values"] = q2
 
-    # Q3 one NaN knot at 1500 nm.
+    # Q3 one NaN knot at 1200 nm (inside the 1200 nm band).
     values = rho.values.copy()
-    values[np.argmin(np.abs(rho.wavelength_nm - 1500.0))] = np.nan
+    values[np.argmin(np.abs(rho.wavelength_nm - 1200.0))] = np.nan
     nan_spec = {"type": "regular", "wavelength_min": rho.min_nm, "wavelength_max": rho.max_nm, "values": ", ".join(f"{v:.17g}" for v in values)}
     try:
         out["Q3_one_nan_knot_band_values"] = plate_film(bands, nan_spec, e, seeds[3]).tolist()
@@ -173,7 +181,7 @@ def main(argv: list[str]) -> int:
         "all": plugins,
         "has_rpv": "rpv" in plugins,
         "has_hapke": "hapke" in plugins,
-        "bsdfs_present": [p for p in plugins if p in {"diffuse", "roughconductor", "conductor", "dielectric", "roughdielectric", "thindielectric", "plastic", "roughplastic", "principled", "principledthin", "twosided", "blendbsdf", "mask", "bumpmap", "normalmap", "measured", "hair", "null", "polarizer", "retarder", "pplastic", "measured_polarized", "difftrans"]],
+        "bsdfs_present": [p for p in plugins if p in BSDF_NAMES],
         "has_difftrans": "difftrans" in plugins,
     }
 

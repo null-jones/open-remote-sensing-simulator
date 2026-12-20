@@ -60,9 +60,9 @@ def evaluate(
     se_ratio_bounds: tuple[float, float] = (0.3, 2.5),
 ) -> BandCheck:
     seeds_ok = len(seeds) >= MIN_SEEDS and len(set(seeds)) == len(seeds) and len(seeds) == per_seed_band_means.shape[0]
-    cmp = s1lib.compare_bands(per_seed_band_means, expected)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        z = cmp["z"]
+    with np.errstate(divide="ignore", invalid="ignore"):  # SE = 0 gives |z| = inf, which fails
+        cmp = s1lib.compare_bands(per_seed_band_means, expected)
+    z = cmp["z"]
     rel_ok = np.abs(cmp["rel_err"]) < rel_tol
     z_ok = np.isfinite(z) & (np.abs(z) < z_limit)
     if model_rel_sigma_of_mean is None:
