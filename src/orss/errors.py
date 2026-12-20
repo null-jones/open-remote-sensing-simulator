@@ -33,6 +33,7 @@ __all__ = [
     "UnknownMaterialClassError",
     "UnknownSpectrumError",
     "UnsupportedFormatVersionError",
+    "UnusableAxisError",
 ]
 
 
@@ -119,6 +120,11 @@ class UnsupportedFormatVersionError(CollectionFormatError):
 
 class DuplicateCollectionError(MaterialError, ValueError):
     """Two input files hold the same OpenSpecLib collection id (one collection is one file)."""
+
+
+class UnusableAxisError(MaterialError, ValueError):
+    """A spectrum's wavelength axis is not strictly monotonic, is too short, or does not match
+    its values (:func:`orss.materials.processing.axis_to_nm`)."""
 
 
 class InvalidSelectionError(MaterialError, ValueError):
