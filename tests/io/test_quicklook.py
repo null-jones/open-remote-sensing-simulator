@@ -280,7 +280,8 @@ def test_all_nan_image_is_all_nodata() -> None:
     result = quicklook(np.full((2, 2), np.nan))
     _, pixels = decode(result.png)
     assert (pixels == MAGENTA).all()
-    assert np.isnan(result.stretch[0][0]) and np.isnan(result.stretch[0][1])
+    assert np.isnan(result.stretch[0][0])
+    assert np.isnan(result.stretch[0][1])
 
 
 def test_percentiles_zero_to_hundred_use_min_and_max() -> None:
@@ -289,7 +290,8 @@ def test_percentiles_zero_to_hundred_use_min_and_max() -> None:
     result = quicklook(array, percentiles=(0, 100))
     assert result.stretch[0] == (5.0, 100.0)
     _, pixels = decode(result.png)
-    assert pixels[0, 0, 0] == 0 and pixels[0, 3, 0] == 255
+    assert pixels[0, 0, 0] == 0
+    assert pixels[0, 3, 0] == 255
     assert pixels[0, 1, 0] == 3  # (6-5)/95*255 = 2.68 + .5 = 3.18 -> 3
 
 
@@ -550,7 +552,8 @@ def test_transparent_nodata_is_distinct_from_a_real_magenta_pixel() -> None:
     cube[0, :, 2] = [0.0, 1.0, 1.0]  # B: 0, 255, 255
     result = quicklook(cube, bands=(0, 1, 2), percentiles=FULL, transparent_nodata=True)
     mode, pixels = decode(result.png)
-    assert mode == "RGBA" and result.mode == "RGBA"
+    assert mode == "RGBA"
+    assert result.mode == "RGBA"
     assert pixels[0, 1].tolist() == [255, 0, 255, 255]  # a real magenta pixel, opaque
     assert pixels[0, 2].tolist() == [0, 0, 0, 0]  # NaN in R: transparent
     assert pixels[0, 0].tolist() == [0, 255, 0, 255]
@@ -729,7 +732,8 @@ def test_png_has_only_image_chunks() -> None:
         result = quicklook(perm_cube(), bands=(0, 1, 2), **kwargs)
         listing = chunks(result.png)
         types = [t for t, _ in listing]
-        assert types[0] == "IHDR" and types[-1] == "IEND"
+        assert types[0] == "IHDR"
+        assert types[-1] == "IEND"
         assert set(types[1:-1]) == {"IDAT"}
         width, height, depth, colour, comp, filt, interlace = struct.unpack(
             ">IIBBBBB", listing[0][1]
@@ -900,7 +904,8 @@ def test_property_output_shape_determinism_and_monotonicity(
         order = np.argsort(values, kind="stable")
         assert (np.diff(out[order]) >= 0).all()
         assert out[np.argmin(values)] <= out[np.argmax(values)]
-        assert out.min() >= 0 and out.max() <= 255
+        assert out.min() >= 0
+        assert out.max() <= 255
 
 
 # ------------------------------------------------------------------ AC9: documentation
@@ -930,7 +935,8 @@ def test_doc_examples_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
 def test_doc_states_quicklook_defaults() -> None:
     """WP-1.7 AC9: the page states the quick-look's actual defaults (kept in step with code)."""
     text = PRODUCTS_DOC.read_text(encoding="utf-8")
-    assert f"{ql.DEFAULT_PERCENTILES[0]:g}" in text and "98" in text
+    assert f"{ql.DEFAULT_PERCENTILES[0]:g}" in text
+    assert "98" in text
     assert str(ql.DEFAULT_MAX_DIM) in text
     assert "per channel" in text.lower()
     assert "255, 0, 255" in text

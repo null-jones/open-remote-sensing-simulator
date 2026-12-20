@@ -1,0 +1,311 @@
+# Products: layers, files and quick-looks
+
+This page describes what ORSS writes (`orss.io`), how to read it with other tools, and what
+is and is not guaranteed. Every Python example on the page is run by the test suite
+(`tests/io/test_quicklook.py::test_doc_examples_run`), in order, in one session, so the
+examples below share variables.
+
+## 1. What a product is
+
+A **product** is an ordered set of named **layers** that share the same image size, plus a
+mandatory **provenance** block. One simulation run produces one product: radiance cubes,
+reflectance truth, label masks and so on.
+
+**Array conventions.**
+
+* A layer is `(rows, cols)` or `(rows, cols, bands)`. Axis order is **rows, columns, bands**.
+  Row 0 is the top image line; column 0 is the left-most sample.
+* All layers of a product have the same `(rows, cols)`. Their band counts may differ.
+* Arrays are stored read-only in memory and keep their dtype. Allowed dtypes: bool, int8,
+  uint8, int16, uint16, int32, uint32, int64, uint64, float32, float64 (either byte order).
+* **Missing values** are NaN in float layers and a stated integer `nodata` in integer
+  layers. There are no float sentinels such as -9999.
+* Wavelengths are in **nm**, float64. Layer names are lower-case: a letter first, then
+  letters, digits or `_`, at most 63 characters (they become file and directory names).
+
+**Kinds and units.** Each layer has a kind and a unit; the kind limits which units, dtypes
+and shapes are allowed.
+
+| Kind | Meaning | Unit | dtype | Band table |
+|---|---|---|---|---|
+| `radiance` | spectral radiance | `W m-2 sr-1 nm-1` | float | required |
+| `reflectance` | reflectance factor, 0 to 1 | `1` | float | required |
+| `transfer` | renderer scene-transfer cube | `sr-1` or `1` | float | required |
+| `digital_number` | quantised sensor output | `DN` | integer | required |
+| `mask` | labels, ids, validity flags | `1` | integer or bool | no |
+| `truth` | other ground truth (abundances, heights, ...) | any listed unit | any | optional |
+| `other` | anything else, including third-party files | any, including `unknown` | any | optional |
+
+The unit vocabulary is `orss.io.UNITS` (`W m-2 sr-1 nm-1`, `W m-2 nm-1`, `sr-1`, `1`, `DN`,
+`e-`, `m`, `deg`, `K`, `unknown`). Unit strings must match exactly.
+
+**Band tables.** A spectral layer carries a `BandTable`: band centres in nm (required),
+full width at half maximum in nm (optional) and band names (optional, printable ASCII
+without `{ } , ;`). Centres need not be increasing. The table length must equal the layer's
+band count. 2-D layers have no band table.
+
+```python
+import numpy as np
+from orss.io import (
+    BandTable, Layer, LayerKind, Product, Provenance, SpectrumSource,
+    read_envi, read_zarr, write_envi, write_zarr,
+)
+
+rows, cols, n_bands = 8, 10, 4
+rng = np.random.default_rng(1234)
+centres_nm = np.array([450.0, 550.0, 650.0, 750.0])
+bands = BandTable(tuple(centres_nm), (10.0,) * n_bands, tuple(f"b{i}" for i in range(n_bands)))
+radiance = rng.uniform(0.0, 100.0, (rows, cols, n_bands)).astype(np.float32)
+radiance[0, 0, :] = np.nan  # a missing pixel
+labels = rng.integers(0, 3, (rows, cols), dtype=np.int32)
+
+product = Product(
+    (
+        Layer("radiance", radiance, LayerKind.RADIANCE, "W m-2 sr-1 nm-1", bands),
+        Layer("labels", labels, LayerKind.MASK, "1", nodata=-1),
+    ),
+    Provenance(
+        renderer_name="analytic",
+        renderer_version="0.1",
+        input_documents_hash="sha256:" + "ab" * 32,
+        seed=1234,
+        spectra=(SpectrumSource("usgs:grass_1", "CC0-1.0", "Kokaly et al. (2017), USGS splib07"),),
+        extra={"spp": 64},
+    ),
+)
+assert product.names == ("radiance", "labels")
+assert product["radiance"].shape == (rows, cols, n_bands)
+```
+
+## 2. Provenance
+
+Every writer refuses a product without provenance (`MissingProvenanceError`): a simulated
+image is only useful as training or test data if you can say exactly how it was made. The
+block is typed and canonical JSON (sorted keys, no whitespace, ASCII, shortest round-trip
+floats), so equal provenance gives equal bytes. No field is filled from the clock, the host
+or the file system: it holds a timestamp or a path only if the caller puts one in `extra`.
+
+| Field | Content |
+|---|---|
+| `schema_version` | version of this block's layout (currently 1) |
+| `software_name` | writing software, default `orss` |
+| `software_version` | its version, default the installed ORSS version |
+| `renderer_name` | renderer or backend that produced the data (`mitsuba`, `analytic`) |
+| `renderer_version` | the renderer's version string |
+| `input_documents_hash` | content hash of the input documents (scene, sensor, atmosphere, run), as supplied by the caller; 1 to 256 printable ASCII characters without spaces; `sha256:<hex>` recommended |
+| `seed` | the run's seed, an integer from 0 to 2**128 - 1 |
+| `spectra` | the library spectra used, each with `id`, `license` (SPDX expression) and `citation`; stored sorted by id, ids unique |
+| `extra` | anything else that is JSON (strings, numbers, booleans, null, lists, objects) |
+
+```python
+provenance = product.provenance
+assert provenance is not None
+text = provenance.to_json()
+assert Provenance.from_json(text) == provenance
+assert '"seed":1234' in text
+assert provenance.spectra[0].license == "CC0-1.0"
+```
+
+## 3. Zarr layout (layout as implemented; under test by another work package)
+
+`write_zarr(product, directory, name)` writes a Zarr **v3** group at `directory/name`
+(atomically; it refuses to overwrite unless `overwrite=True`):
+
+```
+<name>/zarr.json              group; attributes: orss_product, provenance, georeference
+<name>/<layer>/zarr.json      one array per layer; attributes: orss_layer
+<name>/<layer>/c/<i>/<j>[/0]  chunks
+```
+
+* `orss_product` holds `format` (`orss.product`), `format_version` (1) and the ordered list
+  of layer names.
+* `provenance` (group attribute) is the provenance block as JSON.
+* `georeference` is reserved for later work packages (`null` unless given).
+* Each array's `orss_layer` attribute holds `kind`, `unit`, `nodata` (`"NaN"` for float
+  layers, an integer, or null), `description`, `source_dtype` and `bands`
+  (`{"centre_nm": [...], "fwhm_nm": [...] | null, "names": [...] | null}` or null).
+* Dimension names are `row`, `col`, `band`.
+* **Dtype.** Float layers are stored as float32 unless `keep_dtype=True`; integer and bool
+  layers always keep their dtype. A finite value beyond the float32 range is an error,
+  never `inf`.
+* **Chunking.** Chunks are `side x side` pixels with all bands, `side` starting at 256 and
+  halved (not below 16) until a chunk is at most 16 MiB; never larger than the array.
+  `chunk_side=` overrides this. Every chunk is written, including empty ones.
+* **Compression.** Codec chain `bytes` (little-endian), `zstd` level 3, `crc32c`.
+
+```python
+import json
+import zarr
+
+from pathlib import Path
+
+workdir = Path("products_demo")  # any existing directory
+workdir.mkdir()
+store_path = write_zarr(product, workdir, "run.zarr", keep_dtype=True)
+
+# Plain zarr, without ORSS:
+group = zarr.open_group(store_path, mode="r")
+array = group["radiance"]
+assert array.shape == (rows, cols, n_bands)
+layer_info = dict(array.attrs)["orss_layer"]
+assert layer_info["unit"] == "W m-2 sr-1 nm-1"
+assert layer_info["bands"]["centre_nm"] == [450.0, 550.0, 650.0, 750.0]
+assert group.attrs["provenance"]["seed"] == 1234
+assert json.loads((store_path / "zarr.json").read_text())["zarr_format"] == 3
+
+# With ORSS: the same, as an untrusted input, read lazily.
+opened = read_zarr(store_path)
+assert opened.provenance == product.provenance
+assert np.array_equal(opened["radiance"][...], radiance, equal_nan=True)
+assert opened.load()["labels"].nodata == -1
+```
+
+## 4. ENVI layout
+
+ENVI holds **one 3-D layer** per file set. `write_envi(product, layer, directory, name)`
+writes a bundle directory `directory/name` containing:
+
+```
+<layer>.img               raw samples, no header bytes
+<layer>.hdr               ENVI text header
+<layer>.provenance.json   the provenance block (canonical JSON)
+```
+
+The header has `samples` (columns), `lines` (rows), `bands`, `header offset = 0`,
+`file type = ENVI Standard`, `data type`, `interleave`, `byte order`,
+`wavelength units = Nanometers`, `wavelength`, `fwhm` and `band names` (when the layer has
+them), `data ignore value` (integer layers with a nodata value), a `description` naming the
+provenance file, and `orss ...` keys: format version, layer name, kind, unit, description,
+nodata, and the provenance file name with its SHA-256 (the reader checks it).
+
+* **Data types:** 1 uint8, 2 int16, 3 int32, 4 float32, 5 float64, 12 uint16. Layers of any
+  other dtype are refused (`InvalidProductError`).
+* **Interleaves:** `bsq` (default), `bil`, `bip`. **Byte orders:** `little` (default),
+  `big`. The data type is written unchanged.
+* `read_envi` reads these bundles back exactly, and third-party ENVI files (kind `other`,
+  unit `unknown`, no provenance; wavelengths in micrometres are converted to nm).
+
+```python
+bundle = write_envi(product, "radiance", workdir, "radiance.envi", interleave="bil")
+assert sorted(p.name for p in bundle.iterdir()) == [
+    "radiance.hdr", "radiance.img", "radiance.provenance.json",
+]
+header_text = (bundle / "radiance.hdr").read_text()
+assert "interleave = bil" in header_text and "data type = 4" in header_text
+
+# The `spectral` package (a test-only dependency of ORSS) reads it directly:
+import spectral.io.envi as spectral_envi
+
+image = spectral_envi.open(str(bundle / "radiance.hdr"), str(bundle / "radiance.img"))
+assert image.shape == (rows, cols, n_bands)
+assert image.metadata["wavelength"] == ["450.0", "550.0", "650.0", "750.0"]
+assert np.array_equal(np.asarray(image.open_memmap()), radiance, equal_nan=True)
+
+# With ORSS: the layer name, kind, unit and provenance come back too.
+again = read_envi(bundle, mmap=False)
+assert again["radiance"].unit == "W m-2 sr-1 nm-1"
+assert again.provenance == product.provenance
+```
+
+## 5. Quick-looks
+
+A quick-look is an 8-bit PNG for people and for language models to look at: three bands as
+RGB, or one band as grey. `quicklook(source, ...)` returns a `Quicklook` (the PNG bytes plus
+what was shown: size, bands, wavelengths, the stretch limits used, the downsample factor);
+`write_quicklook(result, directory, name)` writes the bytes. The source is a `Layer`, a
+lazily read `ZarrLayer` or a NumPy array `(rows, cols[, bands])`.
+
+* **Band selection.** `bands=i` (grey) or `bands=(r, g, b)`, 0-based indices; negative or
+  out-of-range indices are rejected, duplicates are allowed. Or `wavelength_nm=w` /
+  `(wr, wg, wb)`: each wavelength picks the band with the nearest centre, a tie going to
+  the lower index, and a wavelength outside the span picks the end band. Choosing by
+  wavelength needs a band table (a layer has one; for a plain array pass `band_table=`).
+  Default: a 2-D or one-band layer is grey; a layer with a band table and at least three
+  bands uses the bands nearest 640, 550 and 460 nm; otherwise you must choose.
+* **Stretch.** Per channel (each band has its own limits, not joint across the three), the
+  2nd and 98th percentiles (`percentiles=(2, 98)`, NumPy's linear method) of the channel's
+  finite pixels are mapped to 0 and 255, values outside are clipped. `percentiles=(0, 100)`
+  gives min and max. Percentiles must satisfy 0 <= low < high <= 100. NaN and infinite pixels
+  never affect the limits. If a channel is constant (`hi == lo`), its pixels are mid grey
+  (128). The pixel value is `floor(255 t + 0.5)` (round half up). `gamma` (default 1)
+  applies `t ** (1 / gamma)` before that.
+* **No-data.** A pixel is no-data when any of its channels is NaN, infinite, or equal to an
+  integer layer's `nodata`. It is drawn opaque magenta `(255, 0, 255)` (`nodata_rgb=` changes
+  the colour). A real pixel can also have that colour, so for an unambiguous mask use
+  `transparent_nodata=True`: the PNG becomes RGBA, no-data has alpha 0 and every real pixel
+  alpha 255. Grey images are written as three equal channels so magenta stays distinct.
+* **Size limit.** The output is at most `max_dim` (default 1024, at most 8192) pixels on
+  each side. A larger image is reduced by block averaging with an integer factor
+  `ceil(max(rows, cols) / max_dim)`: each output pixel is the mean of the valid samples in
+  its block, and the aspect ratio is kept (a 5000 x 3000 image becomes 1000 x 600). An image
+  within the limit is not resampled.
+* **Memory.** Bands are read in row blocks and reduced as they are read, so a quick-look of
+  a large or memory-mapped cube needs memory of the order of the output image.
+
+```python
+from io import BytesIO
+
+from PIL import Image
+
+from orss.io import quicklook, write_quicklook
+
+result = quicklook(product["radiance"], wavelength_nm=(640.0, 550.0, 460.0))
+assert result.band_indices == (2, 1, 0)  # nearest to 640, 550, 460 nm
+assert result.percentiles == (2.0, 98.0) and result.downsample_factor == 1
+path = write_quicklook(result, workdir, "radiance.png")
+assert path.read_bytes() == result.png
+
+picture = Image.open(path)  # any image viewer or library opens it
+assert picture.size == (cols, rows) and picture.mode == "RGB"
+assert tuple(np.asarray(picture)[0, 0]) == (255, 0, 255)  # the all-NaN pixel is magenta
+
+transparent = quicklook(product["radiance"], bands=0, transparent_nodata=True)
+rgba = Image.open(BytesIO(transparent.png))
+assert rgba.mode == "RGBA" and np.asarray(rgba)[0, 0, 3] == 0
+assert quicklook(product["radiance"], bands=0).png == quicklook(product["radiance"], bands=0).png
+```
+
+## 6. Determinism and its limits
+
+* **Provenance** is canonical JSON: equal content gives equal bytes. No clock, host name or
+  path is recorded unless you put it in `extra`.
+* **ENVI** bundles contain no timestamps; the same product and options give the same bytes
+  (header, data and provenance files).
+* **Zarr** stores contain no timestamps; two writes of the same product with the same
+  options gave identical files in the repository's tests of the current Zarr and zstd
+  versions. The guaranteed property is that reading gives back the same arrays and
+  metadata; byte-for-byte equality of chunk files across different Zarr or zstd versions is
+  not promised.
+* **PNG** quick-looks contain only the `IHDR`, `IDAT` and `IEND` chunks: no `tIME`, `tEXt`,
+  `iTXt`, `zTXt`, `eXIf` or software tag. The same input and options give the same bytes
+  with the same NumPy, Pillow and zlib builds. The *decoded pixels* do not depend on the
+  zlib build; the compressed bytes can (zlib, zlib-ng and libdeflate produce different but
+  valid streams), so compare decoded pixels when comparing across machines.
+* Float32 narrowing (Zarr default) is a documented, deterministic conversion; use
+  `keep_dtype=True` for exact float64 round trips.
+* Writers never write outside the target directory, refuse to overwrite unless asked,
+  refuse symlinks, build the output in a hidden temporary sibling and rename it into place;
+  a failed write leaves no partial output.
+
+## 7. Read limits: untrusted files
+
+Every file or store given to a reader is treated as untrusted, because a hostile or damaged
+file can declare absurd sizes. Before anything is allocated or memory-mapped, readers check
+the declared sizes against `ReadLimits` and raise `LimitExceededError`; sizes in the header
+must also match the file's real size (`CorruptProductError`). Symlinks and special files are
+refused (`UnsafePathError`). Defaults (`orss.io.DEFAULT_READ_LIMITS`): 65 536 rows and
+columns, 4 096 bands, 32 GiB per layer, 256 layers, 1 MiB per ENVI header, 16 MiB per JSON
+metadata file, 256 MiB per Zarr chunk, 1 000 000 files per Zarr store. Pass
+`limits=ReadLimits(...)` to tighten or loosen them.
+
+```python
+from orss.errors import LimitExceededError
+from orss.io import ReadLimits
+
+try:
+    read_zarr(store_path, limits=ReadLimits(max_rows=4))
+except LimitExceededError as error:
+    assert "rows" in str(error)
+else:
+    raise AssertionError("the limit should have been enforced")
+```
