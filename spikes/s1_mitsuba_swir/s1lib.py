@@ -314,13 +314,35 @@ def plate_scene_dict(
     }
 
 
-def furnace_scene_dict(bands: BandSet, reflectance: dict, radiance: dict, width_px: int, height_px: int, sampler_type: str = "independent") -> dict:
-    """Closed sphere (radius 1 m, inward normals), diffuse walls of reflectance rho that also emit
-    radiance L_e; camera at the centre. Closed form: L = L_e / (1 - rho) everywhere."""
+def furnace_scene_dict(
+    bands: BandSet,
+    reflectance: dict,
+    radiance: dict,
+    width_px: int,
+    height_px: int,
+    sampler_type: str = "independent",
+    enclosure: str = "cube",
+) -> dict:
+    """Closed enclosure with inward normals whose diffuse walls (reflectance rho) also emit
+    radiance L_e; camera at the centre. Closed form for any closed enclosure:
+    L = L_e / (1 - rho) everywhere.
+
+    ``enclosure`` is "cube" (Mitsuba's 2 m triangle-mesh cube, the default) or "sphere"
+    (Mitsuba's analytic sphere, radius 1 m). The analytic sphere is biased when used
+    as an inward-facing area emitter with MIS; see s04b_sphere_emitter_bias.py.
+    """
     import mitsuba as mi
 
     film: dict = {"type": "specfilm", "width": width_px, "height": height_px, "rfilter": {"type": "box"}, "component_format": "float32"}
     film.update(bands.specfilm_entries())
+    walls: dict = {
+        "type": enclosure,
+        "flip_normals": True,
+        "bsdf": {"type": "diffuse", "reflectance": reflectance},
+        "emitter": {"type": "area", "radiance": radiance},
+    }
+    if enclosure == "sphere":
+        walls["radius"] = 1.0
     return {
         "type": "scene",
         "integrator": {"type": "path", "max_depth": -1},
@@ -331,13 +353,7 @@ def furnace_scene_dict(bands: BandSet, reflectance: dict, radiance: dict, width_
             "sampler": {"type": sampler_type, "sample_count": 1},
             "film": film,
         },
-        "furnace": {
-            "type": "sphere",
-            "radius": 1.0,
-            "flip_normals": True,
-            "bsdf": {"type": "diffuse", "reflectance": reflectance},
-            "emitter": {"type": "area", "radiance": radiance},
-        },
+        "furnace": walls,
     }
 
 
