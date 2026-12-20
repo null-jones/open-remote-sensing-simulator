@@ -1,6 +1,6 @@
 """Q2: by what mechanism does stock Mitsuba sample wavelengths beyond 830 nm?
 
-Three probes, each with a closed-form answer:
+Four probes, each with a closed-form answer:
 
 M1  specfilm + box SRFs tiling 400-2500 nm, constant environment radiance L = 1
     (a ``uniform`` spectrum, which evaluates to its value at every wavelength).
@@ -10,9 +10,10 @@ M1  specfilm + box SRFs tiling 400-2500 nm, constant environment radiance L = 1
 
 M2  A custom integrator written in Python that returns L(lambda) = lambda, i.e. the
     sampled wavelength itself. Expected film_j = integral R_j lambda d lambda, so
-    film_j / integral R_j is the SRF centroid. This proves (a) Python-registered
+    film_j / integral R_j is the SRF centroid. This shows (a) Python-registered
     integrators work, (b) the wavelengths the integrator actually receives are the
     SWIR wavelengths requested by the SRFs, and it records the min/max wavelength seen.
+    (The per-seed values are not independent in this set-up, so no z-scores are given.)
 
 M4  Radiometric normalisation: two box SRFs over the same 2000-2100 nm range with peak
     heights 1.0 and 0.25 under L = 1. If the film stores integral R L (not normalised by
@@ -22,7 +23,7 @@ M3  The same SWIR-only scene with the default film (hdrfilm), with and without a
     sensor-level ``srf``: shows that the RGB/XYZ development discards everything
     outside 360-830 nm, so hdrfilm cannot be used (pitfall, see s03).
 
-Output: outputs/02_mechanism.json
+Output: outputs/02_mechanism_<variant>.json
 Run:    uv run --project spikes/s1_mitsuba_swir python spikes/s1_mitsuba_swir/s02_mechanism.py [variant]
 """
 
@@ -47,7 +48,7 @@ def box_srf(lo_nm: float, hi_nm: float) -> s1lib.TabulatedSpectrum:
 def env_scene(film: dict, radiance: dict) -> dict:
     return {
         "type": "scene",
-        "integrator": {"type": "path"},
+        "integrator": {"type": "path", "block_size": s1lib.BLOCK_SIZE_PX},
         "sensor": {"type": "perspective", "sampler": {"type": "independent"}, "film": film},
         "emitter": {"type": "constant", "radiance": radiance},
     }
@@ -98,12 +99,13 @@ def main() -> None:
         gfilm = {"type": "specfilm", "width": 8, "height": 8, "component_format": "float32", "rfilter": {"type": "box"}}
         gfilm.update(gbands.specfilm_entries())
         scene_dict = env_scene(gfilm, {"type": "uniform", "value": 1.0})
-        scene_dict["integrator"] = {"type": "wavelength_probe"}
+        scene_dict["integrator"] = {"type": "wavelength_probe", "block_size": s1lib.BLOCK_SIZE_PX}
         scene = mi.load_dict(scene_dict)
         n_seeds = 8
-        per_seed = np.array([s1lib.render_band_images(scene, spp=64, seed=seed).mean(axis=(0, 1)) for seed in range(n_seeds)])
+        m2_seeds = s1lib.derive_seeds(201, n_seeds)
+        per_seed = np.array([s1lib.render_band_images(scene, spp=1024, seed=seed).mean(axis=(0, 1)) for seed in m2_seeds])
         integrator = scene.integrator()
-        film_mean, film_se = s1lib.seed_statistics(per_seed)
+        film_mean = per_seed.mean(axis=0)
         centroid_expected = np.array(
             [
                 s1lib.integrate_product(s, [s1lib.TabulatedSpectrum(np.array([0.0, 3000.0]), np.array([0.0, 3000.0]))])
@@ -118,15 +120,14 @@ def main() -> None:
             "centroid_expected_nm": centroid_expected.tolist(),
             "centroid_rendered_nm": centroid_rendered.tolist(),
             "relative_error": (centroid_rendered / centroid_expected - 1).tolist(),
-            "relative_standard_error": (film_se / film_mean).tolist(),
             "n_seeds": n_seeds,
-            "spp_per_seed": 64,
+            "seeds": m2_seeds,
+            "spp_per_seed": 1024,
             "min_wavelength_seen_nm": integrator.min_seen_nm,
             "max_wavelength_seen_nm": integrator.max_seen_nm,
             "wavelengths_seen": integrator.count,
         }
         print("M2 centroids rendered:", np.round(centroid_rendered, 3))
-        print("M2 rel err / rel SE:", np.round((centroid_rendered / centroid_expected - 1) / (film_se / film_mean), 2))
         print("M2 seen range:", integrator.min_seen_nm, integrator.max_seen_nm)
 
     # M4: is the film value normalised by the SRF integral?

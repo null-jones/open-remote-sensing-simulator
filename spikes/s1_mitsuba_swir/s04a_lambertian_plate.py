@@ -15,11 +15,15 @@ the integral is computed exactly by s1lib.integrate_product.
 Noise: the only Monte Carlo noise is from wavelength sampling (the directional light
 is sampled deterministically and every pixel sees the same flat plate). The estimate
 is the mean over K independent seeds of the per-seed image mean; the standard error
-is the sample standard deviation over seeds / sqrt(K).
+is the sample standard deviation over seeds / sqrt(K). Render seeds are derived from
+BASE_SEED with numpy SeedSequence (s1lib.derive_seeds) and recorded in the JSON.
+
+The script exits with status 1 if any band has |z| > 5 (Z_LIMIT).
 
 Outputs: outputs/04a_lambertian_<variant>.csv and .json
 Run:     uv run --project spikes/s1_mitsuba_swir python spikes/s1_mitsuba_swir/s04a_lambertian_plate.py [variant] [n_seeds] [spp]
-         (defaults: scalar_spectral 32 4096; the committed Metal output used 256 seeds)
+         Defaults reproduce the committed outputs: scalar_spectral -> 32 seeds x 4096 spp,
+         metal_ad_spectral -> 256 seeds x 4096 spp (see run_all.sh).
 """
 
 from __future__ import annotations
@@ -34,6 +38,9 @@ import s1lib
 
 SIZE_PX = 32
 INCIDENCE_DEG = 35.0
+BASE_SEED = 401
+Z_LIMIT = 5.0
+DEFAULT_SEEDS_SPP = {"scalar_spectral": (32, 4096), "metal_ad_spectral": (256, 4096)}
 N_BANDS = 24
 FWHM_NM = 20.0
 
@@ -54,15 +61,15 @@ def expected_film(bands: s1lib.BandSet, incidence_deg: float) -> np.ndarray:
 def build_scene(bands: s1lib.BandSet, size_px: int, sampler_type: str = "independent"):
     rho = s1lib.plate_reflectance_spectrum()
     e = s1lib.solar_like_irradiance_spectrum()
-    return mi.load_dict(
-        s1lib.plate_scene_dict(bands, rho.to_mitsuba(), e.to_mitsuba(), INCIDENCE_DEG, size_px, size_px, sampler_type=sampler_type)
-    )
+    return mi.load_dict(s1lib.plate_scene_dict(bands, rho, e, INCIDENCE_DEG, size_px, size_px, sampler_type=sampler_type))
 
 
-def main(argv: list[str]) -> None:
+def main(argv: list[str]) -> int:
     variant = argv[1] if len(argv) > 1 else "scalar_spectral"
-    n_seeds = int(argv[2]) if len(argv) > 2 else 32
-    spp = int(argv[3]) if len(argv) > 3 else 4096
+    default_seeds, default_spp = DEFAULT_SEEDS_SPP.get(variant, (32, 4096))
+    n_seeds = int(argv[2]) if len(argv) > 2 else default_seeds
+    spp = int(argv[3]) if len(argv) > 3 else default_spp
+    seeds = s1lib.derive_seeds(BASE_SEED, n_seeds)
     mi.set_variant(variant)
     bands = plate_bandset()
     scene = build_scene(bands, SIZE_PX)
@@ -72,15 +79,17 @@ def main(argv: list[str]) -> None:
     per_seed = []
     pixel_rel_std = []
     with s1lib.Timer() as timer:
-        for seed in range(n_seeds):
+        for seed in seeds:
             img = s1lib.render_band_images(scene, spp, seed)
             per_seed.append(img.mean(axis=(0, 1)))
             pixel_rel_std.append(img.std(axis=(0, 1), ddof=1) / img.mean(axis=(0, 1)))
     per_seed_arr = np.array(per_seed)
-    mean, se = s1lib.seed_statistics(per_seed_arr)
-    rel_err = mean / expected - 1.0
-    rel_se = se / expected
-    z = (mean - expected) / se
+    cmp = s1lib.compare_bands(per_seed_arr, expected)
+    mean, se, rel_err, rel_se, z = cmp["mean"], cmp["se"], cmp["rel_err"], cmp["rel_se"], cmp["z"]
+    dof = s1lib.effective_dof(per_seed_arr)
+    corr = np.corrcoef(per_seed_arr, rowvar=False)
+    group = len(bands) // 4  # the 4 shifted wavelengths of a sample land in bands j, j+6, j+12, j+18
+    within_group_corr = float(np.mean([corr[j, j + group] for j in range(len(bands) - group)]))
 
     header = [
         "band",
@@ -128,12 +137,16 @@ def main(argv: list[str]) -> None:
             "spp": spp,
             "n_seeds": n_seeds,
             "sampler": "independent",
-            "seeds": f"0..{n_seeds - 1}",
+            "base_seed": BASE_SEED,
+            "seeds": seeds,
+            "rfilter": "box",
+            "block_size_px": s1lib.BLOCK_SIZE_PX,
         },
         "max_abs_relative_error": float(np.max(np.abs(rel_err))),
         "max_abs_z": float(np.max(np.abs(z))),
-        "chi2_sum_z2": float(np.sum(z**2)),
-        "chi2_dof": len(bands),
+        "z_limit": Z_LIMIT,
+        "mean_within_group_correlation_j_j_plus_6": within_group_corr,
+        "effective_dof_correlation_rank": dof,
         "all_within_1pct": bool(np.all(np.abs(rel_err) < 0.01)),
         "bands_beyond_830nm": int(np.sum(bands.centres_nm > 830.0)),
         "bands_beyond_2000nm": int(np.sum(bands.centres_nm > 2000.0)),
@@ -148,9 +161,13 @@ def main(argv: list[str]) -> None:
         print(
             f"{bands.names[j]:9s} {bands.centres_nm[j]:7.1f} {expected[j]:12.6g} {mean[j]:12.6g} {rel_err[j]:9.2e} {rel_se[j]:9.2e} {z[j]:6.2f}"
         )
-    print({k: v for k, v in summary.items() if k != "environment"})
+    print({k: v for k, v in summary.items() if k not in ("environment", "config")})
     print(f"wrote {csv_path}")
+    if np.max(np.abs(z)) > Z_LIMIT:
+        print(f"FAIL: max |z| = {np.max(np.abs(z)):.2f} exceeds {Z_LIMIT}", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main(sys.argv)
+    sys.exit(main(sys.argv))

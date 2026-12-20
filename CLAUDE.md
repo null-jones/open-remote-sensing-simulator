@@ -9,9 +9,10 @@ mise run setup     # install tools and dependencies
 mise run check     # lint + format check + types + tests; must pass before you report done
 mise run test      # tests only
 mise run fmt       # apply formatting
+mise run doctor    # report which optional components (Mitsuba, libRadtran, CUDA) are available
 ```
 
-Use `uv run <cmd>` for anything else. Never `pip install`. Add dependencies with `uv add` and list every new one in your report.
+Tool versions (Python, uv, ruff) are pinned by mise. For anything that has no task, use `mise exec -- uv run <cmd>`, which works whether or not your shell has mise activated; a bare `uv` or `ruff` may be a different version. Never `pip install`. Add dependencies with `mise exec -- uv add` and list every new one in your report.
 
 ## Layout
 
@@ -41,7 +42,9 @@ Use `uv run <cmd>` for anything else. Never `pip install`. Add dependencies with
 - Unit tests use no network, no GPU and no files outside the repo or `tmp_path`.
 - Markers: `slow`, `gpu`, `network`, `external` (needs a non-Python tool such as libRadtran). The default run excludes all four.
 - Physics is tested against an independent oracle (a closed-form result, a published number with its citation, or another code), never against the implementation's own earlier output alone.
-- State the tolerance and why. Monte Carlo tests use a fixed seed and a tolerance tied to the estimated standard error.
+- State the tolerance and why. A fixed percentage alone is not a Monte Carlo test: assert a z-score bound (|z| < 5) against a standard error estimated from independent renders, alongside any absolute acceptance tolerance. Derive the seeds of independent renders with `numpy.random.SeedSequence`, not consecutive integers, and record them.
+- Compare relative quantities with `pytest.approx(..., rel=..., abs=0)`; the default absolute tolerance silently passes small expected values.
+- No assertion may turn on rounding. Tests are developed on macOS and run in CI on Ubuntu, where the last bit can differ: compare with an explicit tolerance, and when asserting that one quantity exceeds another, leave a margin you can justify. Check that a test input does not make the property trivially true (for example a spectrum antisymmetric about a band centre gives every symmetric response the same average).
 - New code needs at least 90% line coverage.
 
 **Configs and schemas.** Pydantic v2 models with `extra="forbid"` and a `schema_version`. Validation errors must name the field path and say what would be valid; LLMs read them.

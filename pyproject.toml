@@ -1,0 +1,153 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "orss"
+dynamic = ["version"]
+description = "Open Remote Sensing Simulator: physically based spectral imagery of 3D scenes for sensor design and ML training data"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+authors = [{ name = "ORSS contributors" }]
+keywords = ["remote sensing", "hyperspectral", "multispectral", "simulation", "radiative transfer"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Science/Research",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Physics",
+  "Typing :: Typed",
+]
+dependencies = [
+    "numpy>=2.0",
+    "pillow>=11",
+    "pyarrow>=18",
+    "pydantic>=2.9",
+    "pyyaml>=6.0",
+    "rich>=15.0.0",
+    "scipy>=1.14",
+    "typer>=0.29.5",
+    "zarr>=3",
+]
+
+[project.scripts]
+orss = "orss.cli.main:main"
+
+[project.urls]
+Repository = "https://github.com/null-jones/open-remote-sensing-simulator"
+
+[dependency-groups]
+dev = [
+    "hatchling>=1.27",
+    "hypothesis>=6.177.1",
+    "mypy>=2.5.0",
+    "pvlib>=0.16.2",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "pyyaml>=6.0.5",
+    "scipy-stubs>=1.18.1.1",
+    "spectral>=0.26",
+    "types-pyyaml>=6.0.12.20261220",
+]
+
+# ---------------------------------------------------------------- build
+
+[tool.hatch.version]
+path = "src/orss/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/orss"]
+
+[tool.hatch.build.targets.sdist]
+# Source only: the test suite needs repository files (mise.toml, CI workflow, docs) that an
+# sdist does not carry, so tests run from a git checkout, not from an extracted sdist.
+include = ["src/orss", "README.md", "LICENSE", "pyproject.toml"]
+
+# ---------------------------------------------------------------- ruff
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+  "E",   # pycodestyle errors
+  "W",   # pycodestyle warnings
+  "F",   # pyflakes
+  "I",   # isort
+  "N",   # pep8-naming
+  "B",   # bugbear
+  "UP",  # pyupgrade
+  "SIM", # simplify
+  "C4",  # comprehensions
+  "PT",  # pytest style
+  "PTH", # use pathlib
+  "RUF", # ruff-specific
+  "S",   # bandit (security)
+  "T20", # no print
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests use assert and run fixed, trusted subprocesses.
+"tests/**" = ["S101", "S603", "S607"]
+
+[tool.ruff.format]
+docstring-code-format = true
+
+# ---------------------------------------------------------------- mypy
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src"]
+strict = true
+warn_unreachable = true
+
+# Libraries that ship no type information. Missing stubs only: errors in our
+# own code are never ignored.
+[[tool.mypy.overrides]]
+module = ["pyarrow", "pyarrow.*"]
+ignore_missing_imports = true
+
+# ---------------------------------------------------------------- pytest
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = [
+  "-ra",
+  "--strict-markers",
+  "--strict-config",
+  "--import-mode=importlib",
+  "-m", "not slow and not gpu and not network and not external",
+  "--cov",
+  "--cov-report=term-missing",
+]
+markers = [
+  "slow: takes more than a few seconds; run with -m slow",
+  "gpu: needs an NVIDIA GPU; run with -m gpu",
+  "network: needs network access; run with -m network",
+  "external: needs a non-Python tool such as libRadtran uvspec; run with -m external",
+]
+xfail_strict = true
+filterwarnings = ["error"]
+
+# ---------------------------------------------------------------- coverage
+
+[tool.coverage.run]
+source = ["orss"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+skip_covered = false
+exclude_also = [
+  "if TYPE_CHECKING:",
+  "if __name__ == .__main__.:",
+  "raise NotImplementedError",
+  "@overload",
+]

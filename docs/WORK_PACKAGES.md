@@ -53,6 +53,20 @@ WP-2.x interfaces               (need 1.8)       → M2
 6. Recommendation for WP-1.5: the exact mechanism to use, with a minimal code sample.
 7. One pytest test (marked `slow`) reproduces criterion 2 at low sample count.
 
+### WP-0.3 Spike S1b: spectral sky and spatially varying spectral materials · `science`
+
+**Scope.** Added after S1, which showed stock Mitsuba has no direction-dependent spectral sky emitter (`envmap` is RGB) and no spectral textures. Find the mechanisms the render backend should use for both. Self-contained experiment.
+
+**Paths.** `spikes/s1b_spectral_sky_texture/` only.
+
+**Acceptance criteria.**
+1. Sky: at least three candidate mechanisms compared (uniform `constant` emitter, a dome of area emitters or a quadrature of directional emitters, a Python-registered emitter), each with correctness, variance, cost and limits.
+2. Closed-form sky checks per band, at least 12 bands spanning 400–2500 nm: uniform sky on a Lambertian plate (L = ρ·L_sky); a zenith- and wavelength-dependent sky with an analytic irradiance; an occluded sky with a known view factor; sun plus sky without double counting.
+3. Materials: at least three candidate mechanisms for per-point spectra compared (blended BSDFs with weight textures, geometry split by material, a Python-registered BSDF or texture reading an index map).
+4. Material checks per band: K ≥ 4 distinct tabulated spectra each matching ρ_k·E·cos θ / π; pixels straddling regions give the area-weighted mean (linear sub-pixel mixing); a scalar brightness texture combined with a material index; time and memory against K.
+5. A recommendation for WP-1.5 with a working code sample of each chosen mechanism, the guard rails needed, and what stock Mitsuba cannot do.
+6. One or two `slow` pytest tests reproducing the varying-sky and sub-pixel-mixing checks.
+
 ---
 
 ## Phase 1: radiometric core
@@ -94,15 +108,58 @@ WP-2.x interfaces               (need 1.8)       → M2
 
 ### WP-1.3 Material packs · `science`
 
-**Scope.** `orss.materials`: build a material pack from OpenSpecLib Format v1 collection files, filtered by quantity, geometry, coverage and licence, resampled to a spectral grid, with provenance.
+**Scope.** `orss.materials`: build a *material pack* from OpenSpecLib Format v1 collection files: spectra selected by quantity, geometry, coverage and licence, brought onto one spectral grid, grouped into material classes, with full provenance. No rendering.
 
-**Outline criteria.** Reads plain Parquet with pyarrow (no dependency on the `openspeclib` package); unit conversion of the wavelength axis; licence allowlist on the per-row SPDX field with a default commercial-safe list; NaN-gap policy (fill short gaps, reject long ones, record what was done); physical-range checks; many spectra per material class; pack format with full provenance and citations; tests on small synthetic collection files plus an optional integration test against a real release.
+**Paths.** `src/orss/materials/`, `tests/materials/`, `docs/physics/materials.md`. Additions to `src/orss/errors.py`.
+
+**Acceptance criteria.**
+1. Reads OpenSpecLib Format v1 collection files with pyarrow only (no dependency on the `openspeclib` package), following the normative specification; validates `format_version` and the required columns, and refuses a non-conformant file with a specific error.
+2. Selection by `quantity` (default reflectance), an allowlist of `geometry` values, a required wavelength coverage, and optional category and name patterns.
+3. Licence policy on the per-row `license` field: named policies, with a default that admits only licences permitting commercial use and redistribution without share-alike. `NOASSERTION`, non-commercial, share-alike and unrecognised `LicenseRef-` identifiers are excluded by default. The policy and every excluded licence are recorded.
+4. Wavelength axes in nm, µm and cm⁻¹ are converted with `orss.core` (reflectance is a point sample, not a density) and sorted ascending.
+5. Missing values: NaN gaps no wider than a configurable limit are filled by linear interpolation and recorded per spectrum; wider gaps exclude the spectrum unless explicitly allowed, in which case the NaNs are kept.
+6. Physical range: small excursions outside [0, 1] within a configurable tolerance are clipped and recorded; larger ones exclude the spectrum. Percent-scaled data (values far above 1) is refused with a message naming the likely cause.
+7. Resampling to the pack grid uses `interpolate` when the source is no finer than the grid and `rebin` when it is much finer, by a documented rule; spectra that do not cover the pack grid are excluded, never extrapolated.
+8. Classes: each spectrum is assigned a material class, by default its `material_category`, overridable by ordered user rules on category and name. A class holds many spectra. `sample(class, rng)` draws one with an explicit `numpy.random.Generator`; the same seed gives the same draw.
+9. The pack records, per spectrum: source id, class, name, category, geometry, licence, dataset citation, and what was done to it (gap fill, clipping, resampling method). Per pack: the grid, the selection, the policy, source file checksums and software version. Licence definitions and citations from the source footers travel with it.
+10. Save and load round-trip exactly. Building twice from the same inputs gives identical content. A render-ready view guarantees values in [0, 1] and no NaN.
+11. An exclusion report lists every rejected spectrum with a reason code, and totals by reason.
+12. Tests use small synthetic collection files written in the tests; an optional integration test marked `external` runs against a real release directory when one is supplied by environment variable.
 
 ### WP-1.4 Atmosphere interface, solar model, analytic backend · `science`
 
-**Scope.** `orss.atmosphere`: the backend protocol and the table data model; solar position; extraterrestrial solar irradiance; an analytic clear-sky backend for tests and previews; the table cache.
+**Scope.** `orss.atmosphere`: the backend protocol and table data model that [ADR-0001](adr/0001-render-decomposition.md) requires; solar position and Earth–Sun distance; extraterrestrial solar irradiance; an analytic clear-sky backend with no gas line structure, for tests, previews and the L1 suite; the table cache. The config-document adapter and the libRadtran backend are later packages.
 
-**Outline criteria.** Solar position checked against an independent ephemeris; Earth–Sun distance correction; a blackbody solar model by default and a pluggable measured spectrum; Rayleigh optical depth from a published formula; Beer–Lambert direct transmittance; a simple documented aerosol term; sky irradiance from a documented approximation with its validity limits; cache keyed by a content hash of the atmosphere state and geometry.
+**Paths.** `src/orss/atmosphere/` (not `spec/`), `tests/atmosphere/`, `docs/physics/atmosphere.md`. Additions to `src/orss/errors.py`.
+
+**Acceptance criteria.**
+1. Solar position (zenith and azimuth, azimuth clockwise from north, geometric and unrefracted) from UTC time, latitude, longitude and height, implemented from a published algorithm with its reference; within 0.01° of an independent implementation (NREL SPA via `pvlib`, a test-only dependency) over 2000–2050 for sites spanning both hemispheres and all seasons, excluding azimuth within 1° of the zenith.
+2. Earth–Sun distance in AU within 1e-4 of the same independent implementation; irradiance scales as 1/d².
+3. Extraterrestrial solar spectral irradiance: a default synthetic spectrum (5772 K Planck shape scaled so its integral is a stated total solar irradiance) and a loader for a user-supplied measured spectrum; no measured spectrum is bundled.
+4. A frozen `AtmosphereState` (surface pressure, aerosol optical depth at 550 nm, Ångström exponent, single-scattering albedo, asymmetry parameter) and a geometry (solar and view zenith and azimuth, Earth–Sun distance), validated, with units in names.
+5. `AtmosphereTables` on a `SpectralGrid`, holding what the ADR's assembly equation needs: direct solar irradiance at the surface on a plane normal to the beam; the sky as coefficients `E_sky,j(λ)` over a named set of angular basis functions (the analytic backend supplies an isotropic sky only); upward transmittance for the view geometry; path radiance for the sun–view geometry; spherical albedo; and the two-way products `T_up·E_dir` and `T_up·E_sky,j`, supplied by the backend so that a line-resolving backend can form them at its own resolution.
+6. A backend protocol: `compute(state, geometry, grid) -> AtmosphereTables`, with a name and version used in cache keys and provenance.
+7. Analytic backend: Rayleigh optical depth from a published formula with pressure scaling; aerosol optical depth by the Ångström law; direct transmittance by Beer–Lambert with a stated air-mass formula; diffuse sky irradiance and path radiance from stated single-scattering expressions with Rayleigh and Henyey–Greenstein phase functions. Every approximation's validity range is documented, and the backend refuses or warns by a documented rule outside it.
+8. Tests against independent oracles: Rayleigh optical depth against published tabulated values; direct transmittance against the closed form; limiting cases (no atmosphere gives the extraterrestrial beam, zero sky and zero path radiance; zero aerosol; symmetry in azimuth); energy bounds (direct plus diffuse downward irradiance never exceeds the extraterrestrial horizontal irradiance); phase functions integrate to one; path radiance against direct numerical integration of the single-scattering source function.
+9. A table cache keyed by a content hash of backend name and version, state, geometry and grid; a hit returns identical tables; a corrupted or mismatched entry is recomputed, not trusted.
+10. `docs/physics/atmosphere.md`: every equation, units, validity limits, what the analytic backend omits (gas absorption, multiple scattering, adjacency, polarisation) and the size of those omissions where a published estimate exists.
+
+### WP-1.7 Product I/O · `code`
+
+**Scope.** `orss.io`: the in-memory product container and its writers and readers. No rendering, no instrument physics.
+
+**Paths.** `src/orss/io/`, `tests/io/`, `docs/products.md`. Additions to `src/orss/errors.py`.
+
+**Acceptance criteria.**
+1. A `Product` container: named arrays, each `(rows, cols, bands)` or `(rows, cols)`, with units, a kind (radiance, reflectance, digital number, transfer, mask, truth), and per-band metadata (centre and FWHM in nm, names); validated for consistent shapes.
+2. A provenance block: content hash of the input documents, seed, software and renderer versions, and the spectrum ids used with their licences and citations; required on every product that is written.
+3. Zarr writer and reader (v3, chunked, compressed, float32 by default with dtype preserved on request); round trip is exact.
+4. ENVI writer and reader for cubes (BSQ, BIL and BIP; header with wavelengths, FWHM, band names, data type, byte order, interleave); output is read back correctly by an independent reader (`spectral`, a test-only dependency).
+5. Quick-look PNG: three chosen bands or one, percentile stretch with stated percentiles, NaN shown distinctly; deterministic bytes for the same input.
+6. Writes are atomic (temporary sibling then rename), refuse to overwrite unless asked, and never write outside the target directory; partial outputs are removed on failure.
+7. Outputs contain no wall-clock timestamps unless one is supplied, so identical inputs give identical files where the format allows; where it does not, content equality is tested.
+8. Large products: a 1024 × 1024 × 200 float32 cube writes and reads in bounded memory (chunked), verified by a test marked `slow`.
+9. `docs/products.md` describes each format, the array conventions and the provenance fields.
 
 ### WP-1.5 Render interface and Mitsuba backend · `science`
 
@@ -111,10 +168,6 @@ WP-2.x interfaces               (need 1.8)       → M2
 ### WP-1.6 Instrument model v0 · `science`
 
 **Outline.** Band integration with the sensor's responses; radiance to electrons; shot, read and dark noise; PRNU and DSNU; saturation; gain and quantisation; analytic SNR; photon-transfer and SNR tests. Spatial effects (PSF, smile, keystone, pushbroom) are WP-3.x.
-
-### WP-1.7 Product I/O · `code`
-
-**Outline.** Zarr and ENVI writers and readers for cubes; quick-look PNG composites; provenance block (config hash, seed, versions, spectrum ids and licences); round-trip tests.
 
 ### WP-1.8 Services, project store, jobs · `code`
 
