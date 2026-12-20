@@ -18,6 +18,7 @@ __all__ = [
     "OrssError",
     "QuantityMismatchError",
     "ResponseOutsideGridError",
+    "ResponseTruncatedError",
     "ResponseUndersampledError",
     "SpectralError",
     "SpectrumShapeError",
@@ -67,9 +68,15 @@ class ResponseOutsideGridError(SpectralError):
     """A spectral response function has no part inside the wavelength grid's span."""
 
 
+class ResponseTruncatedError(SpectralError):
+    """A spectral response is cut by an end of the grid so that less than the required
+    fraction (``min_coverage``) of its integral lies on the grid."""
+
+
 class ResponseUndersampledError(SpectralError):
-    """A spectral response overlaps the grid, but no grid wavelength falls where the response
-    is positive, so the grid is too coarse to represent it."""
+    """The grid does not resolve a spectral response: no grid wavelength falls where it is
+    positive, or the band's realised centre or width on the grid differs from the
+    response's by more than the guard tolerances."""
 
 
 class InvalidPhysicalInputError(SpectralError):

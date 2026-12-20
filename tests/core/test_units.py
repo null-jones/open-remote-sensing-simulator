@@ -176,3 +176,65 @@ def test_spectrum_from_um() -> None:
         spectrum_from_um([1.0, 2.0], [1.0], Quantity.RADIANCE)
     with pytest.raises(InvalidSpectrumError, match="valid quantities"):
         spectrum_from_um([1.0, 2.0], [1.0, 1.0], "photons")
+
+
+# ------------------------------------------------------------------ hygiene (items 5, 16)
+
+
+@pytest.mark.parametrize(
+    ("function", "value"),
+    [
+        (um_to_nm, 1e306),
+        (wavenumber_cm1_to_nm, 1e-310),
+        (nm_to_wavenumber_cm1, 1e-310),
+        (nm_to_um, 5e-324),
+    ],
+)
+def test_coordinate_overflow_raises(function: object, value: float) -> None:
+    """WP-1.1 AC8 (item 16): conversions that leave the float64 range raise instead of
+    returning inf (or 0)."""
+    with pytest.raises(InvalidPhysicalInputError, match="float64 range"):
+        function(value)  # type: ignore[operator]
+
+
+@pytest.mark.parametrize(
+    "function", [um_to_nm, nm_to_um, wavenumber_cm1_to_nm, nm_to_wavenumber_cm1]
+)
+def test_masked_coordinates_are_refused(function: object) -> None:
+    """WP-1.1 AC8 (item 5): a masked axis cannot be silently unmasked."""
+    with pytest.raises(InvalidPhysicalInputError, match="masked"):
+        function(np.ma.masked_array([1.0, 2.0], mask=[False, True]))  # type: ignore[operator]
+
+
+def test_density_conversions_handle_masks_shapes_and_overflow() -> None:
+    """WP-1.1 AC8 (items 5, 16): masked values become NaN; non-broadcasting shapes and
+    overflow raise specific errors."""
+    masked = np.ma.masked_array([1000.0, -9999.0], mask=[False, True])
+    out = density_per_um_to_per_nm(masked)
+    assert out[0] == 1.0
+    assert np.isnan(out[1])
+    out = density_per_cm1_to_per_nm(masked, [1e4, 1e4])
+    assert np.isnan(out[1])
+    with pytest.raises(SpectrumShapeError, match="broadcast"):
+        density_per_cm1_to_per_nm(np.ones((2, 3)), [1e4, 2e4])
+    with pytest.raises(InvalidSpectrumError, match="overflows"):
+        density_per_cm1_to_per_nm(1e300, 1e10)
+
+
+def test_errors_are_reported_in_the_callers_units() -> None:
+    """WP-1.1 AC8 (item 16): spectrum_from_um and spectrum_from_wavenumber_cm1 name the
+    argument the caller passed and quote its values in µm or cm^-1, not converted nm."""
+    with pytest.raises(InvalidGridError, match=r"wavelength_um\[1\] = 2\.0 um") as info:
+        spectrum_from_um([1.0, 2.0, 1.5], [1.0, 1.0, 1.0], Quantity.RADIANCE)
+    assert "2000" not in str(info.value)
+    with pytest.raises(InvalidGridError, match=r"wavenumber_cm1\[1\] = 6000\.0 cm\^-1"):
+        spectrum_from_wavenumber_cm1([4000.0, 6000.0, 5000.0], [1, 1, 1], Quantity.RADIANCE)
+    with pytest.raises(InvalidGridError, match="wavenumber_cm1 must be 1-D"):
+        spectrum_from_wavenumber_cm1([[4000.0, 5000.0]], [1.0, 2.0], Quantity.RADIANCE)
+    with pytest.raises(InvalidPhysicalInputError, match="wavelength_um"):
+        spectrum_from_um([0.0, 1.0], [1.0, 1.0], Quantity.RADIANCE)
+    masked = np.ma.masked_array([1.0, -9999.0], mask=[False, True])
+    assert np.isnan(spectrum_from_um([1.0, 2.0], masked, Quantity.REFLECTANCE).values[1])
+    # Distinct in µm but one nm-ulp apart after conversion: said in the caller's terms.
+    with pytest.raises(InvalidGridError, match="wavelength_um, after conversion to nm"):
+        spectrum_from_um([3.0, np.nextafter(3.0, 4.0)], [1.0, 1.0], Quantity.REFLECTANCE)

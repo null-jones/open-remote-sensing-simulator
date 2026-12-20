@@ -23,10 +23,21 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import ArrayLike
 
-from orss.core._arrays import FloatArray, as_float_array, positive_finite, spectral_values
+from orss.core._arrays import (
+    FloatArray,
+    as_float_array,
+    finite_result,
+    positive_finite,
+    spectral_values,
+)
 from orss.core.grid import SpectralGrid
 from orss.core.spectrum import Quantity, Spectrum, as_quantity
-from orss.errors import InvalidGridError
+from orss.errors import (
+    InvalidGridError,
+    InvalidPhysicalInputError,
+    InvalidSpectrumError,
+    SpectrumShapeError,
+)
 
 __all__ = [
     "density_per_cm1_to_per_nm",
@@ -43,22 +54,38 @@ _NM_PER_UM = 1e3  # definition
 _NM_PER_CM = 1e7  # definition: λ[nm] = 1e7 / nu[cm^-1]
 
 
+def _coordinate(result: FloatArray, name: str) -> FloatArray:
+    """A converted coordinate must stay finite and > 0 (no overflow or underflow to 0)."""
+    if not (np.isfinite(result).all() and (result > 0.0).all()):
+        raise InvalidPhysicalInputError(
+            f"converting {name} leaves the float64 range (overflow to inf or underflow to 0); "
+            "check the values and their unit"
+        )
+    return result
+
+
 def um_to_nm(wavelength_um: ArrayLike) -> FloatArray:
     """Wavelength in micrometres to nanometres: ``λ_nm = 1000 λ_µm``.
 
     Raises:
-        InvalidPhysicalInputError: non-finite or non-positive input.
+        InvalidPhysicalInputError: non-finite, non-positive or masked input, or a result
+            beyond the float64 range.
     """
-    return positive_finite(wavelength_um, "wavelength_um") * _NM_PER_UM
+    with np.errstate(over="ignore"):
+        result = positive_finite(wavelength_um, "wavelength_um") * _NM_PER_UM
+    return _coordinate(result, "wavelength_um")
 
 
 def nm_to_um(wavelength_nm: ArrayLike) -> FloatArray:
     """Wavelength in nanometres to micrometres: ``λ_µm = λ_nm / 1000``.
 
     Raises:
-        InvalidPhysicalInputError: non-finite or non-positive input.
+        InvalidPhysicalInputError: non-finite, non-positive or masked input, or a result
+            that underflows to 0.
     """
-    return positive_finite(wavelength_nm, "wavelength_nm") / _NM_PER_UM
+    return _coordinate(
+        positive_finite(wavelength_nm, "wavelength_nm") / _NM_PER_UM, "wavelength_nm"
+    )
 
 
 def wavenumber_cm1_to_nm(wavenumber_cm1: ArrayLike) -> FloatArray:
@@ -68,18 +95,24 @@ def wavenumber_cm1_to_nm(wavenumber_cm1: ArrayLike) -> FloatArray:
     wavelengths.
 
     Raises:
-        InvalidPhysicalInputError: non-finite or non-positive input.
+        InvalidPhysicalInputError: non-finite, non-positive or masked input, or a result
+            beyond the float64 range.
     """
-    return _NM_PER_CM / positive_finite(wavenumber_cm1, "wavenumber_cm1")
+    with np.errstate(over="ignore", divide="ignore"):
+        result = _NM_PER_CM / positive_finite(wavenumber_cm1, "wavenumber_cm1")
+    return _coordinate(result, "wavenumber_cm1")
 
 
 def nm_to_wavenumber_cm1(wavelength_nm: ArrayLike) -> FloatArray:
     """Vacuum wavelength in nm to wavenumber in cm^-1: ``nu_cm^-1 = 1e7 / λ_nm``.
 
     Raises:
-        InvalidPhysicalInputError: non-finite or non-positive input.
+        InvalidPhysicalInputError: non-finite, non-positive or masked input, or a result
+            beyond the float64 range.
     """
-    return _NM_PER_CM / positive_finite(wavelength_nm, "wavelength_nm")
+    with np.errstate(over="ignore", divide="ignore"):
+        result = _NM_PER_CM / positive_finite(wavelength_nm, "wavelength_nm")
+    return _coordinate(result, "wavelength_nm")
 
 
 def density_per_um_to_per_nm(values_per_um: ArrayLike) -> FloatArray:
@@ -89,12 +122,14 @@ def density_per_um_to_per_nm(values_per_um: ArrayLike) -> FloatArray:
     point-sampled quantities such as reflectance.
 
     Args:
-        values_per_um: any shape; NaN propagates.
+        values_per_um: any shape; NaN and masked elements propagate as NaN.
 
     Returns:
         Values per nm, same shape.
     """
-    return as_float_array(values_per_um, name="values_per_um") / _NM_PER_UM
+    values = as_float_array(values_per_um, name="values_per_um", masked_as_nan=True)
+    result: FloatArray = values / _NM_PER_UM
+    return result
 
 
 def density_per_cm1_to_per_nm(values_per_cm1: ArrayLike, wavenumber_cm1: ArrayLike) -> FloatArray:
@@ -104,25 +139,62 @@ def density_per_cm1_to_per_nm(values_per_cm1: ArrayLike, wavenumber_cm1: ArrayLi
 
         X_λ = X_nu |dnu/dλ| = X_nu * 1e7 / λ^2 = X_nu * nu^2 / 1e7     [per nm]
 
-    so that ``∫ X_nu dnu = ∫ X_λ dλ`` over corresponding intervals. Element-wise: the order is
-    not changed (see :func:`spectrum_from_wavenumber_cm1` to also reorder).
+    so that ``∫ X_nu dnu = ∫ X_λ dλ`` over corresponding intervals. The factor is largest
+    at short wavelengths (62.5 at 400 nm, 1.6 at 2500 nm). Element-wise: the order is not
+    changed (see :func:`spectrum_from_wavenumber_cm1` to also reorder).
 
     Args:
         values_per_cm1: spectral density per cm^-1, shape broadcasting against
-            ``wavenumber_cm1``; NaN propagates.
+            ``wavenumber_cm1``; NaN and masked elements propagate as NaN.
         wavenumber_cm1: the wavenumber of each value, cm^-1, finite, > 0.
 
     Returns:
         Spectral density per nm.
 
     Raises:
-        InvalidPhysicalInputError: non-finite or non-positive wavenumber.
+        InvalidPhysicalInputError: non-finite, non-positive or masked wavenumber.
+        SpectrumShapeError: shapes that do not broadcast.
+        InvalidSpectrumError: a result beyond the float64 range.
 
-    Reference: Bohren & Clothiaux, *Fundamentals of Atmospheric Radiation* (2006), sec. 1.3.
+    Reference: C. F. Bohren and E. E. Clothiaux, *Fundamentals of Atmospheric Radiation*
+    (Wiley-VCH, 2006).
     """
     nu = positive_finite(wavenumber_cm1, "wavenumber_cm1")
-    values = as_float_array(values_per_cm1, name="values_per_cm1")
-    return np.asarray(values * (nu * nu / _NM_PER_CM), dtype=np.float64)
+    values = as_float_array(values_per_cm1, name="values_per_cm1", masked_as_nan=True)
+    try:
+        values, nu = np.broadcast_arrays(values, nu)
+    except ValueError as exc:
+        raise SpectrumShapeError(
+            f"values_per_cm1 with shape {values.shape} and wavenumber_cm1 with shape "
+            f"{nu.shape} do not broadcast together"
+        ) from exc
+    with np.errstate(over="ignore"):
+        result = np.asarray(values * (nu * nu / _NM_PER_CM), dtype=np.float64)
+    return finite_result(result, "the converted density", InvalidSpectrumError)
+
+
+def _check_axis(axis: FloatArray, name: str, unit: str, *, either_order: bool) -> None:
+    """Report axis problems in the caller's own argument name and unit."""
+    if axis.ndim != 1 or axis.size < 2:
+        raise InvalidGridError(f"{name} must be 1-D with at least 2 values, got shape {axis.shape}")
+    steps = np.diff(axis)
+    direction = 1.0 if not either_order or steps[0] >= 0.0 else -1.0
+    wrong = direction * steps <= 0.0
+    if not wrong.any():
+        return
+    first_bad = int(np.argmax(wrong))
+    order = "strictly monotonic" if either_order else "strictly increasing"
+    raise InvalidGridError(
+        f"{name} must be {order}; {name}[{first_bad}] = {float(axis[first_bad])!r} {unit} is "
+        f"followed by {float(axis[first_bad + 1])!r} {unit}"
+    )
+
+
+def _grid_from(wavelength_nm: FloatArray, name: str) -> SpectralGrid:
+    try:
+        return SpectralGrid(wavelength_nm)
+    except InvalidGridError as exc:
+        raise InvalidGridError(f"{name}, after conversion to nm: {exc}") from exc
 
 
 def spectrum_from_um(
@@ -135,14 +207,17 @@ def spectrum_from_um(
 
     Args:
         wavelength_um: strictly increasing wavelengths, µm.
-        values: shape ``(..., n)``; densities per µm.
+        values: shape ``(..., n)``; densities per µm. NaN or masked elements are missing.
         quantity: what the values are.
 
     Raises:
-        InvalidPhysicalInputError, InvalidGridError, SpectrumShapeError, InvalidSpectrumError.
+        InvalidPhysicalInputError, InvalidGridError, SpectrumShapeError, InvalidSpectrumError,
+        with messages in terms of ``wavelength_um``.
     """
     q = as_quantity(quantity)
-    grid = SpectralGrid(um_to_nm(wavelength_um))
+    um = positive_finite(wavelength_um, "wavelength_um")
+    _check_axis(um, "wavelength_um", "um", either_order=False)
+    grid = _grid_from(um_to_nm(um), "wavelength_um")
     data = spectral_values(values, grid.size, name="values")
     if q.is_spectral_density:
         data = density_per_um_to_per_nm(data)
@@ -161,24 +236,23 @@ def spectrum_from_wavenumber_cm1(
 
     Args:
         wavenumber_cm1: strictly monotonic wavenumbers, cm^-1, finite, > 0.
-        values: shape ``(..., n)``, aligned with ``wavenumber_cm1``.
+        values: shape ``(..., n)``, aligned with ``wavenumber_cm1``. NaN or masked elements
+            are missing.
         quantity: what the values are.
 
     Raises:
         InvalidPhysicalInputError, InvalidGridError (not strictly monotonic),
-        SpectrumShapeError, InvalidSpectrumError.
+        SpectrumShapeError, InvalidSpectrumError, with messages in terms of
+        ``wavenumber_cm1``.
     """
     q = as_quantity(quantity)
     nu = positive_finite(wavenumber_cm1, "wavenumber_cm1")
-    wavelength_nm = _NM_PER_CM / nu
-    if wavelength_nm.ndim != 1 or wavelength_nm.size < 2:
-        raise InvalidGridError(
-            f"wavenumber_cm1 must be 1-D with at least 2 values, got shape {wavelength_nm.shape}"
-        )
-    data = spectral_values(values, wavelength_nm.size, name="values")
+    _check_axis(nu, "wavenumber_cm1", "cm^-1", either_order=True)
+    data = spectral_values(values, nu.size, name="values")
     if q.is_spectral_density:
         data = density_per_cm1_to_per_nm(data, nu)
+    wavelength_nm = wavenumber_cm1_to_nm(nu)
     if wavelength_nm[0] > wavelength_nm[-1]:
         wavelength_nm = wavelength_nm[::-1]
         data = data[..., ::-1]
-    return Spectrum(SpectralGrid(wavelength_nm), data, q)
+    return Spectrum(_grid_from(wavelength_nm, "wavenumber_cm1"), data, q)

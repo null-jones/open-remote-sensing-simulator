@@ -1,5 +1,6 @@
 """Tests for orss.core.grid.SpectralGrid (WP-1.1 AC1)."""
 
+import copy
 import pickle
 
 import numpy as np
@@ -98,6 +99,56 @@ def test_regular_rejects_bad_arguments(start: float, stop: float, step: float, m
         SpectralGrid.regular(start, stop, step)
 
 
+def test_regular_accepts_inexact_whole_step_counts() -> None:
+    """WP-1.1 AC1: (900 - 350) / 1.1 is 499.99999999999994 in float64, yet 550 nm is a whole
+    number of 1.1 nm steps; regular() accepts it and gives 501 exact-ended points."""
+    assert (900.0 - 350.0) / 1.1 != 500.0
+    grid = SpectralGrid.regular(350, 900, 1.1)
+    assert grid.size == 501
+    assert grid.start_nm == 350.0
+    assert grid.stop_nm == 900.0
+    np.testing.assert_allclose(np.diff(grid.wavelength_nm), 1.1, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("args", "name"),
+    [
+        (("400", 500.0, 1.0), "start_nm"),
+        ((400.0, np.array([500.0]), 1.0), "stop_nm"),
+        ((400.0, 500.0, None), "step_nm"),
+        ((400.0, 500.0, True), "step_nm"),
+        ((400.0, 10**400, 1.0), "stop_nm"),
+    ],
+)
+def test_regular_rejects_non_numeric_arguments(args: tuple[object, ...], name: str) -> None:
+    """WP-1.1 AC1: strings, arrays, None, bool and out-of-range ints raise InvalidGridError
+    naming the argument (not a bare TypeError or OverflowError)."""
+    with pytest.raises(InvalidGridError, match=name):
+        SpectralGrid.regular(*args)  # type: ignore[arg-type]
+
+
+def test_error_messages_show_plain_floats() -> None:
+    """WP-1.1 AC1: values in messages read 2600.0, not np.float64(2600.0)."""
+    with pytest.raises(InvalidGridError) as info:
+        SpectralGrid([2500.0, 2600.0, 2550.0])
+    assert "np.float64" not in str(info.value)
+    assert "2600.0" in str(info.value)
+
+
+def test_grids_near_the_float64_limit_have_finite_bins() -> None:
+    """WP-1.1 AC1: midpoints of huge wavelengths do not overflow (λ_i + λ_{i+1} would)."""
+    grid = SpectralGrid([1.0e308, 1.5e308, 1.7e308])
+    assert np.isfinite(grid.bin_edges_nm).all()
+    np.testing.assert_allclose(grid.bin_edges_nm, [1.0e308, 1.25e308, 1.6e308, 1.7e308])
+
+
+def test_copy_returns_the_same_immutable_object() -> None:
+    """WP-1.1 AC1: copying an immutable grid is free."""
+    grid = SpectralGrid.regular(400, 500, 1)
+    assert copy.copy(grid) is grid
+    assert copy.deepcopy(grid) is grid
+
+
 def test_regular_size_limit_is_exclusive() -> None:
     """WP-1.1 AC1: the size guard is documented as MAX_REGULAR_GRID_SIZE points."""
     assert MAX_REGULAR_GRID_SIZE == 10_000_000
@@ -124,7 +175,8 @@ def test_regular_size_limit_is_exclusive() -> None:
         ([400 + 1j, 500 + 0j], "real numbers"),
         ([True, False], "real numbers"),
         (["400", "500"], "real numbers"),
-        ([[400.0], [500.0, 600.0]], "array of numbers"),
+        ([[400.0], [500.0, 600.0]], "real numbers"),
+        (np.ma.masked_array([400.0, 500.0], mask=[False, True]), "masked"),
     ],
 )
 def test_invalid_grids_raise(values: object, match: str) -> None:

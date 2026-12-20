@@ -9,7 +9,23 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from scipy.integrate import quad
 
-from orss.core import Quantity, SpectralGrid, Spectrum, integrate, interpolate, rebin
+from orss.core import (
+    Quantity,
+    SpectralGrid,
+    Spectrum,
+    _arrays,
+    integrate,
+    interpolate,
+    interpolate_array,
+    rebin,
+    rebin_array,
+)
+from orss.errors import (
+    GridMismatchError,
+    InvalidGridError,
+    InvalidSpectrumError,
+    SpectrumShapeError,
+)
 
 HYPOTHESIS = settings(max_examples=60, deadline=None, database=None, derandomize=True)
 EPS = np.finfo(np.float64).eps
@@ -75,23 +91,21 @@ def test_constant_is_unchanged_by_both_methods(
 @HYPOTHESIS
 @given(
     source=grids(),
-    fractions=st.lists(st.floats(0.0, 1.0), min_size=2, max_size=30, unique=True),
+    positions=st.lists(st.integers(0, 10**6), min_size=2, max_size=30, unique=True),
     slope=st.floats(-10.0, 10.0),
     offset=st.floats(-1e3, 1e3),
 )
 def test_interpolate_is_exact_for_linear_functions(
-    source: SpectralGrid, fractions: list[float], slope: float, offset: float
+    source: SpectralGrid, positions: list[int], slope: float, offset: float
 ) -> None:
     """WP-1.1 AC4: interpolate reproduces a + bλ at any in-range wavelength.
 
-    Oracle: the linear function itself. Tolerance: rounding of a·1 + b·λ evaluated via
+    Targets are distinct millionths of the source span (always a valid grid, so no example
+    is skipped). Oracle: the linear function itself. Tolerance: rounding of
     (1-t) f_k + t f_{k+1}, bounded by 16 eps (|a| + |b| λ_max).
     """
-    target_wl = np.sort(source.start_nm + np.array(fractions) * (source.stop_nm - source.start_nm))
-    target_wl = target_wl[np.concatenate(([True], np.diff(target_wl) > 1e-9 * target_wl[1:]))]
-    if target_wl.size < 2:
-        return
-    target = SpectralGrid(target_wl)
+    fractions = np.sort(np.array(positions, dtype=np.float64)) / 1e6
+    target = SpectralGrid(source.start_nm + fractions * (source.stop_nm - source.start_nm))
     s = Spectrum(source, offset + slope * source.wavelength_nm, Quantity.REFLECTANCE)
     out = interpolate(s, target).values
     expected = offset + slope * target.wavelength_nm
@@ -298,13 +312,33 @@ def test_rebin_target_bin_partially_outside_is_nan() -> None:
     np.testing.assert_allclose(partial[1:], [1.0, 1.0], rtol=1e-15)
 
 
-def test_completely_disjoint_target_is_all_nan() -> None:
-    """WP-1.1 AC3: a target grid wholly outside the source gives only NaN."""
+def test_disjoint_target_raises_instead_of_all_nan() -> None:
+    """WP-1.1 AC3: a target grid with no overlap at all (micrometres passed as nanometres)
+    raises GridMismatchError for both methods and both entry points; grids touching at one
+    end point also count as disjoint."""
     source = SpectralGrid.regular(500.0, 600.0, 1.0)
     s = Spectrum(source, np.ones(source.size), Quantity.RADIANCE)
-    far = SpectralGrid([1000.0, 2000.0])
-    assert np.isnan(interpolate(s, far).values).all()
-    assert np.isnan(rebin(s, far).values).all()
+    for far in (
+        SpectralGrid([0.4, 2.5]),
+        SpectralGrid([1000.0, 2000.0]),
+        SpectralGrid([600.0, 700.0]),
+    ):
+        for method in (interpolate, rebin):
+            with pytest.raises(GridMismatchError, match="does not overlap"):
+                method(s, far)
+        for array_method in (interpolate_array, rebin_array):
+            with pytest.raises(GridMismatchError, match="micrometres"):
+                array_method(s.values, source, far)
+
+
+def test_non_grid_arguments_raise_invalid_grid_error() -> None:
+    """WP-1.1 AC3: a list or array where a SpectralGrid is needed raises InvalidGridError."""
+    source = SpectralGrid.regular(500.0, 600.0, 1.0)
+    s = Spectrum(source, np.ones(source.size), Quantity.RADIANCE)
+    with pytest.raises(InvalidGridError, match="target grid"):
+        interpolate(s, [500.0, 550.0])  # type: ignore[arg-type]
+    with pytest.raises(InvalidGridError, match="source grid"):
+        rebin_array(s.values, source.wavelength_nm, source)  # type: ignore[arg-type]
 
 
 # ------------------------------------------------------------------ AC3: NaN rules
@@ -437,3 +471,147 @@ def test_rebin_end_bins_are_half_bins() -> None:
     assert out[0] == pytest.approx(402.5, abs=0.0625)
     assert out[-1] == pytest.approx(497.5, abs=0.0625)
     assert math.isclose(out[5], 450.0, rel_tol=1e-12)
+
+
+# ------------------------------------------------------------------ array-level resampling
+
+
+@HYPOTHESIS
+@given(pair=grid_pairs_same_span(), seed=st.integers(0, 2**32 - 1))
+def test_array_functions_equal_the_spectrum_functions(
+    pair: tuple[SpectralGrid, SpectralGrid], seed: int
+) -> None:
+    """WP-1.1 AC3 (item 12): interpolate_array and rebin_array give bit-identical results to
+    the Spectrum versions, for float32, int, Fortran-ordered and NaN-containing input."""
+    source, target = pair
+    rng = np.random.default_rng(seed)
+    values = rng.uniform(-5.0, 5.0, (3, 2, source.size))
+    values[0, 1, rng.integers(0, source.size)] = np.nan
+    inputs = [
+        values,
+        np.asfortranarray(values),
+        values.astype(np.float32),
+        rng.integers(-100, 100, (2, source.size)),
+    ]
+    for array in inputs:
+        for spectrum_method, array_method in (
+            (interpolate, interpolate_array),
+            (rebin, rebin_array),
+        ):
+            expected = spectrum_method(
+                Spectrum(source, np.asarray(array, dtype=np.float64), Quantity.RADIANCE), target
+            ).values
+            got = array_method(array, source, target)
+            assert got.dtype == np.float64
+            np.testing.assert_array_equal(got, expected)
+
+
+def test_array_functions_work_in_bounded_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """WP-1.1 AC3 (item 12): forcing many tiny chunks changes nothing (bit-exact)."""
+    source = SpectralGrid.regular(400.0, 700.0, 1.0)
+    target = SpectralGrid.regular(400.0, 700.0, 10.0)
+    values = np.random.default_rng(7).uniform(0, 1, (17, 5, source.size))
+    whole = rebin_array(values, source, target)
+    monkeypatch.setattr(_arrays, "CHUNK_BYTES", 3 * source.size * 8)
+    np.testing.assert_array_equal(rebin_array(values, source, target), whole)
+    np.testing.assert_array_equal(
+        interpolate_array(values, source, target),
+        interpolate(Spectrum(source, values, Quantity.RADIANCE), target).values,
+    )
+
+
+def test_array_functions_treat_masked_elements_as_missing() -> None:
+    """WP-1.1 AC3 (item 5): a masked element is NaN for the NaN rule, never its fill value."""
+    source = SpectralGrid.regular(400.0, 500.0, 1.0)
+    target = SpectralGrid.regular(400.0, 500.0, 10.0)
+    data = np.ones(source.size)
+    data[25] = -9999.0
+    masked = np.ma.masked_array(data, mask=np.arange(source.size) == 25)
+    for method in (interpolate_array, rebin_array):
+        out = method(masked, source, target)
+        assert not (out < 0).any()
+    out = rebin_array(masked, source, target)
+    # 425 nm lies in the target bins [415, 425] and [425, 435] (its own bin straddles 425).
+    assert np.isnan(out[2])
+    assert np.isnan(out[3])
+    assert np.isfinite(out[[0, 1, 4]]).all()
+    s = Spectrum(source, masked, Quantity.RADIANCE)
+    np.testing.assert_array_equal(rebin(s, target).values, out)
+
+
+def test_array_functions_reject_bad_values() -> None:
+    """WP-1.1 AC3: wrong trailing size, infinities and non-numeric data raise."""
+    source = SpectralGrid.regular(400.0, 500.0, 1.0)
+    target = SpectralGrid.regular(400.0, 500.0, 10.0)
+    with pytest.raises(SpectrumShapeError):
+        rebin_array(np.ones(source.size + 1), source, target)
+    with pytest.raises(SpectrumShapeError):
+        interpolate_array(1.0, source, target)
+    with pytest.raises(InvalidSpectrumError, match="infinities"):
+        rebin_array(np.full(source.size, np.inf), source, target)
+    with pytest.raises(InvalidSpectrumError, match="real numbers"):
+        interpolate_array(np.full(source.size, "x"), source, target)
+
+
+# ------------------------------------------------------------------ documented limitations
+
+
+def _absorption_line() -> tuple[SpectralGrid, SpectralGrid, np.ndarray]:
+    """The docs section 4.3 example: depth 0.8, FWHM 1 nm at 760.3 nm, 0.1 nm grid."""
+    fine = SpectralGrid.regular(700.0, 820.0, 0.1)
+    coarse = SpectralGrid.regular(700.0, 820.0, 10.0)
+    sigma = 1.0 / math.sqrt(8 * math.log(2))
+    line = 1.0 - 0.8 * np.exp(-0.5 * ((fine.wavelength_nm - 760.3) / sigma) ** 2)
+    return fine, coarse, line
+
+
+def test_rebinning_does_not_commute_with_multiplication() -> None:
+    """WP-1.1 AC3 (item 22): the two-way transmittance must be formed on the fine grid; the
+    product of rebinned one-way values is 4.7 % low (10.7 % at air mass 3), as documented.
+    Tolerance 0.05 percentage points: the documented figures are rounded to 0.1 %."""
+    fine, coarse, t = _absorption_line()
+
+    def binned(v: np.ndarray) -> float:
+        return float(rebin(Spectrum(fine, v, Quantity.TRANSMITTANCE), coarse).values[6])
+
+    for air_mass, documented in ((2, -0.047), (3, -0.107)):
+        error = binned(t) ** air_mass / binned(t**air_mass) - 1.0
+        assert error == pytest.approx(documented, abs=5e-4)
+
+
+def test_rebin_between_similar_non_nested_grids_is_not_exact_for_lines() -> None:
+    """WP-1.1 AC3 (item 22): 10 nm to 13 nm on f = 0.01 λ gives interior errors up to 0.0069
+    (an apparent 0.69 nm shift), as documented; use rebin only for much coarser or nested
+    targets. Tolerance 1e-6: rounding of the documented value."""
+    source = SpectralGrid.regular(400.0, 920.0, 10.0)
+    target = SpectralGrid.regular(400.0, 920.0, 13.0)
+    out = rebin(Spectrum(source, 0.01 * source.wavelength_nm, Quantity.REFLECTANCE), target)
+    error = np.abs(out.values - 0.01 * target.wavelength_nm)[1:-1]
+    assert float(error.max()) == pytest.approx(0.0069231, abs=1e-6)
+
+
+def test_end_bin_remedy_widen_the_target_and_drop_its_ends() -> None:
+    """WP-1.1 AC3 (item 22): the end values of a rebinned sloped spectrum are biased by a
+    quarter step times the slope; a target one step wider at each end, with its end samples
+    dropped, gives unbiased values at the wanted wavelengths (exact for linear f on nested
+    uniform grids, 1e-10 relative)."""
+    fine = SpectralGrid.regular(380.0, 520.0, 0.5)
+    s = Spectrum(fine, fine.wavelength_nm.copy(), Quantity.RADIANCE)
+    wanted = SpectralGrid.regular(400.0, 500.0, 10.0)
+    biased = rebin(s, wanted).values
+    assert biased[0] - 400.0 == pytest.approx(10.0 / 4, abs=0.0625)
+    widened = SpectralGrid.regular(390.0, 510.0, 10.0)
+    fixed = rebin(s, widened).values[1:-1]
+    np.testing.assert_allclose(fixed, wanted.wavelength_nm, rtol=1e-10)
+
+
+def test_a_gap_left_out_of_a_grid_is_bridged_linearly() -> None:
+    """WP-1.1 AC3 (item 22): samples missing from the grid (rather than stored as NaN) are
+    bridged by a straight line without warning, so gaps must be stored as NaN."""
+    with_gap = SpectralGrid([1300.0, 1350.0, 1500.0, 1550.0])  # 1350-1500 not measured
+    s = Spectrum(with_gap, [0.4, 0.4, 0.2, 0.2], Quantity.REFLECTANCE)
+    bridged = interpolate(s, SpectralGrid([1300.0, 1425.0, 1550.0])).values
+    assert bridged[1] == pytest.approx(0.3, rel=1e-14, abs=0)
+    stored = SpectralGrid.regular(1300.0, 1550.0, 50.0)
+    nan_gap = Spectrum(stored, [0.4, 0.4, np.nan, np.nan, 0.2, 0.2], Quantity.REFLECTANCE)
+    assert np.isnan(interpolate(nan_gap, SpectralGrid([1300.0, 1425.0, 1550.0])).values[1])

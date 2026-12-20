@@ -1,8 +1,9 @@
 """Tests for orss.core.radiometry: Planck and photon conversion (WP-1.1 AC8).
 
-Oracles use CODATA 2018 values typed in here (h, c, k, e are exact in the 2019 SI; the
-Stefan-Boltzmann and Wien constants are quoted to 10 significant figures), so the tests
-are independent of both the implementation and scipy.constants.
+Oracles use CODATA values typed in here (h, c, k, e are exact in the 2019 SI, so CODATA
+2018 and 2022 agree; the Stefan-Boltzmann and Wien constants are quoted to 10 significant
+figures), so the tests are independent of both the implementation and scipy.constants
+(which carries CODATA 2022 in the installed SciPy).
 """
 
 import math
@@ -15,15 +16,18 @@ from scipy.integrate import quad
 from scipy.optimize import minimize_scalar
 
 from orss.core import (
+    Quantity,
+    SpectralGrid,
+    Spectrum,
     photon_radiance_to_radiance,
     planck_spectral_radiance,
     radiance_to_photon_radiance,
 )
-from orss.errors import InvalidPhysicalInputError
+from orss.errors import InvalidPhysicalInputError, InvalidSpectrumError, SpectrumShapeError
 
 HYPOTHESIS = settings(max_examples=60, deadline=None, database=None, derandomize=True)
 
-# CODATA 2018 (Tiesinga et al., Rev. Mod. Phys. 93, 025010, 2021).
+# CODATA 2018 (Tiesinga et al., Rev. Mod. Phys. 93, 025010, 2021); unchanged in CODATA 2022.
 H = 6.62607015e-34  # J s, exact
 C = 299792458.0  # m s^-1, exact
 K = 1.380649e-23  # J K^-1, exact
@@ -63,11 +67,12 @@ def test_wien_displacement_peak(temperature_k: float) -> None:
 
 @pytest.mark.parametrize("temperature_k", [300.0, 5772.0])
 def test_stefan_boltzmann_integral(temperature_k: float) -> None:
-    """WP-1.1 AC8: π ∫ B dλ = sigma T^4 within 0.1 % (AC) and in fact 1e-6.
+    """WP-1.1 AC8: π ∫ B dλ = sigma T^4 within 0.1 % (AC) and in fact 1e-9.
 
     quad over ln λ from λ_peak/30 to 3000 λ_peak. Truncation: below, x > 149 so the tail is
-    < e^-140; above, the Rayleigh-Jeans tail fraction is (15/π^4) x^3/3 ≈ 1e-7 at x = 0.0017.
-    quad's relative accuracy is set to 1e-10. Bound 1e-6 covers the tail and the 10-digit sigma.
+    < e^-140; above, the Rayleigh-Jeans tail fraction is (15/π^4) x^3/3 = 2.3e-10 at
+    x = 4.965/3000. quad's relative accuracy is set to 1e-12, and sigma is quoted to 10
+    digits (relative rounding up to 1e-10), so 1e-9 bounds the sum with margin.
     """
     peak_nm = WIEN_B / temperature_k * 1e9
 
@@ -76,11 +81,11 @@ def test_stefan_boltzmann_integral(temperature_k: float) -> None:
         return float(planck_spectral_radiance(lam, temperature_k)) * lam
 
     integral, _ = quad(
-        integrand, math.log(peak_nm / 30), math.log(peak_nm * 3000), epsrel=1e-10, limit=200
+        integrand, math.log(peak_nm / 30), math.log(peak_nm * 3000), epsrel=1e-12, limit=200
     )
     expected = STEFAN_BOLTZMANN * temperature_k**4
     assert math.pi * integral == pytest.approx(expected, rel=1e-3, abs=0)
-    assert math.pi * integral == pytest.approx(expected, rel=1e-6, abs=0)
+    assert math.pi * integral == pytest.approx(expected, rel=1e-9, abs=0)
 
 
 @pytest.mark.parametrize(
@@ -134,9 +139,10 @@ def test_wien_limit_on_both_sides_of_the_branch(x_target: float) -> None:
 
 
 def test_planck_broadcasts_and_has_no_warnings_at_extremes() -> None:
-    """WP-1.1 AC8: (k, 1) temperatures by (n,) wavelengths give (k, n); extreme but valid
-    inputs produce finite non-negative values (or inf only for absurd T) without warnings
-    (the suite turns warnings into errors)."""
+    """WP-1.1 AC8 (item 16): (k, 1) temperatures by (n,) wavelengths give (k, n); extreme but
+    valid inputs produce finite non-negative values without warnings (the suite turns
+    warnings into errors); a radiance beyond float64 raises instead of returning inf;
+    shapes that do not broadcast raise SpectrumShapeError."""
     wavelengths = np.array([1e-300, 1e-3, 1.0, 500.0, 1e6, 1e12, 1e300])
     temperatures = np.array([1e-300, 1e-3, 1.0, 300.0, 5772.0, 1e8])[:, None]
     values = planck_spectral_radiance(wavelengths, temperatures)
@@ -144,7 +150,28 @@ def test_planck_broadcasts_and_has_no_warnings_at_extremes() -> None:
     assert values.dtype == np.float64
     assert np.all(np.isfinite(values))
     assert np.all(values >= 0.0)
-    assert np.isinf(planck_spectral_radiance(500.0, 1e300))
+    with pytest.raises(InvalidPhysicalInputError, match="overflows"):
+        planck_spectral_radiance(500.0, 1e300)
+    with pytest.raises(SpectrumShapeError, match="broadcast"):
+        planck_spectral_radiance([500.0, 600.0, 700.0], [300.0, 400.0])
+    with pytest.raises(InvalidPhysicalInputError, match="masked"):
+        planck_spectral_radiance(np.ma.masked_array([500.0]), 300.0)
+
+
+@pytest.mark.parametrize(
+    ("wavelength_nm", "temperature_k"),
+    [(1e23, 1e308), (1e21, 1e306), (1e20, 1e300)],
+)
+def test_rayleigh_jeans_branch_at_extreme_arguments(
+    wavelength_nm: float, temperature_k: float
+) -> None:
+    """WP-1.1 AC8 (item 18): where x = hc/(λkT) underflows to 0 or to a subnormal (λT above
+    ~1e321 nm K), B is the Rayleigh-Jeans value 2 c k T / λ^4 (closed form, exact to O(x)),
+    not inf or NaN. Tolerance 1e-11: the log form's rounding on exponents near 500."""
+    lam_m = wavelength_nm * 1e-9
+    expected = 2 * C * K * temperature_k / lam_m**4 * 1e-9
+    got = planck_spectral_radiance(wavelength_nm, temperature_k)
+    assert got == pytest.approx(expected, rel=1e-11, abs=0)
 
 
 @HYPOTHESIS
@@ -188,12 +215,12 @@ def test_photon_radiance_against_photon_energy_in_ev() -> None:
     """WP-1.1 AC8: 1 W m^-2 sr^-1 nm^-1 at 1000 nm is 1 / E_photon photons per second, with
     E_photon = 1239.841984 eV nm / 1000 nm (CODATA, 10 digits, so 1e-9 relative)."""
     photon_energy_j = HC_EV_NM / 1000.0 * E_CHARGE
-    assert radiance_to_photon_radiance(1.0, 1000.0) == pytest.approx(
+    assert radiance_to_photon_radiance(radiance=1.0, wavelength_nm=1000.0) == pytest.approx(
         1 / photon_energy_j, rel=1e-9, abs=0
     )
-    assert photon_radiance_to_radiance(1 / photon_energy_j, 1000.0) == pytest.approx(
-        1.0, rel=1e-9, abs=0
-    )
+    assert photon_radiance_to_radiance(
+        photon_radiance=1 / photon_energy_j, wavelength_nm=1000.0
+    ) == pytest.approx(1.0, rel=1e-9, abs=0)
 
 
 @HYPOTHESIS
@@ -204,21 +231,49 @@ def test_photon_round_trip_and_broadcasting(seed: int, n: int) -> None:
     rng = np.random.default_rng(seed)
     wl = np.sort(rng.uniform(300.0, 3000.0, n))
     radiance = rng.uniform(0.0, 100.0, (3, n))
-    photons = radiance_to_photon_radiance(radiance, wl)
+    photons = radiance_to_photon_radiance(radiance=radiance, wavelength_nm=wl)
     assert photons.shape == (3, n)
-    np.testing.assert_allclose(photon_radiance_to_radiance(photons, wl), radiance, rtol=4e-16 * 4)
-    per_watt = radiance_to_photon_radiance(np.ones(n), wl)
+    np.testing.assert_allclose(
+        photon_radiance_to_radiance(photon_radiance=photons, wavelength_nm=wl),
+        radiance,
+        rtol=4e-16 * 4,
+    )
+    per_watt = radiance_to_photon_radiance(radiance=np.ones(n), wavelength_nm=wl)
     np.testing.assert_allclose(per_watt / per_watt[0], wl / wl[0], rtol=1e-15)
 
 
-def test_photon_conversion_propagates_nan_and_rejects_bad_wavelengths() -> None:
-    """WP-1.1 AC8: NaN radiance stays NaN; invalid wavelengths raise."""
-    out = radiance_to_photon_radiance([1.0, np.nan], [500.0, 600.0])
+def test_photon_conversion_propagates_nan_and_rejects_bad_input() -> None:
+    """WP-1.1 AC8 (items 6, 14, 16): NaN and masked values stay missing; invalid
+    wavelengths, Spectrum arguments, positional calls, non-broadcasting shapes, infinities
+    and overflow raise specific errors."""
+    out = radiance_to_photon_radiance(radiance=[1.0, np.nan], wavelength_nm=[500.0, 600.0])
     assert np.isfinite(out[0])
     assert np.isnan(out[1])
+    masked = np.ma.masked_array([1.0, -9999.0], mask=[False, True])
+    assert np.isnan(radiance_to_photon_radiance(radiance=masked, wavelength_nm=500.0)[1])
+    with pytest.raises(TypeError):
+        radiance_to_photon_radiance(1.0, 500.0)  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        photon_radiance_to_radiance(1.0, 500.0)  # type: ignore[misc]
     with pytest.raises(InvalidPhysicalInputError):
-        radiance_to_photon_radiance(1.0, 0.0)
+        radiance_to_photon_radiance(radiance=1.0, wavelength_nm=0.0)
     with pytest.raises(InvalidPhysicalInputError):
-        photon_radiance_to_radiance(1.0, -1.0)
+        photon_radiance_to_radiance(photon_radiance=1.0, wavelength_nm=-1.0)
     with pytest.raises(InvalidPhysicalInputError):
-        photon_radiance_to_radiance(1.0, np.inf)
+        photon_radiance_to_radiance(photon_radiance=1.0, wavelength_nm=np.inf)
+    with pytest.raises(InvalidPhysicalInputError, match="masked"):
+        radiance_to_photon_radiance(radiance=1.0, wavelength_nm=np.ma.masked_array([500.0]))
+    grid = SpectralGrid([500.0, 600.0])
+    spectrum = Spectrum(grid, [1.0, 2.0], Quantity.RADIANCE)
+    with pytest.raises(InvalidSpectrumError, match=r"spectrum\.values"):
+        radiance_to_photon_radiance(radiance=spectrum, wavelength_nm=grid.wavelength_nm)  # type: ignore[arg-type]
+    with pytest.raises(InvalidSpectrumError, match=r"spectrum\.values"):
+        photon_radiance_to_radiance(photon_radiance=[1.0, 2.0], wavelength_nm=spectrum)  # type: ignore[arg-type]
+    with pytest.raises(SpectrumShapeError, match="broadcast"):
+        radiance_to_photon_radiance(radiance=np.ones((2, 3)), wavelength_nm=[500.0, 600.0])
+    with pytest.raises(InvalidSpectrumError, match="infinities"):
+        radiance_to_photon_radiance(radiance=[np.inf], wavelength_nm=500.0)
+    with pytest.raises(InvalidSpectrumError, match="overflows"):
+        radiance_to_photon_radiance(radiance=1e300, wavelength_nm=1e6)
+    with pytest.raises(InvalidSpectrumError, match="overflows"):
+        photon_radiance_to_radiance(photon_radiance=1e308, wavelength_nm=1e-20)

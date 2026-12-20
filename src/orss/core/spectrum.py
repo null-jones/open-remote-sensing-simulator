@@ -2,16 +2,25 @@
 
 from __future__ import annotations
 
+import math
 import numbers
+from collections.abc import Callable
 from enum import StrEnum
-from typing import Any, TypeGuard
+from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike
 
-from orss.core._arrays import FloatArray, frozen, spectral_values
+from orss.core._arrays import FloatArray, finite_result, frozen, spectral_values
 from orss.core.grid import SpectralGrid
-from orss.errors import GridMismatchError, InvalidSpectrumError, QuantityMismatchError
+from orss.errors import (
+    GridMismatchError,
+    InvalidGridError,
+    InvalidSpectrumError,
+    QuantityMismatchError,
+    SpectralError,
+    SpectrumShapeError,
+)
 
 __all__ = ["Quantity", "Spectrum", "integrate"]
 
@@ -68,9 +77,20 @@ def as_quantity(quantity: Quantity | str) -> Quantity:
         ) from exc
 
 
-def _is_real_scalar(value: object) -> TypeGuard[float]:
-    """True for int, float and NumPy real scalars; False for bool and everything else."""
-    return isinstance(value, numbers.Real) and not isinstance(value, bool)
+def _scalar(value: object) -> float | None:
+    """The value as a finite float if it is a real scalar (int, float, NumPy real; not bool),
+    else None. Raises InvalidSpectrumError for real scalars that are not finite floats."""
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        return None
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise InvalidSpectrumError(
+            f"scalar {value!r} is outside the float64 range (about ±1.8e308)"
+        ) from exc
+    if not math.isfinite(number):
+        raise InvalidSpectrumError(f"scalar operand must be finite, got {number!r}")
+    return number
 
 
 class Spectrum:
@@ -78,23 +98,34 @@ class Spectrum:
 
     The last axis is wavelength; leading axes (pixels, materials, Monte Carlo draws) are
     free. NaN marks a missing value (for example, a water-vapour band dropped from a field
-    spectrum); infinities are refused. Values are stored as a read-only float64 copy.
+    spectrum); masked elements of a NumPy masked array become NaN; infinities are refused.
+    Values are stored as an immutable float64 copy.
+
+    **Scope.** A Spectrum is for single spectra and small stacks (library spectra, solar
+    irradiance, atmosphere tables, a few hundred draws). Image cubes stay plain NumPy
+    arrays: use :func:`~orss.core.interpolate_array`, :func:`~orss.core.rebin_array` and
+    :meth:`~orss.core.BandSet.apply` on them, which work in bounded chunks without copying
+    the cube into an immutable store.
 
     **Arithmetic** is defined only between spectra on equal grids (else
-    :class:`~orss.errors.GridMismatchError`; ORSS never resamples implicitly), and with real
-    scalars for ``*`` and ``/``. Leading axes broadcast with NumPy rules. Quantities:
+    :class:`~orss.errors.GridMismatchError`; ORSS never resamples implicitly), and with
+    finite real scalars for ``*`` and ``/``. Leading axes broadcast with NumPy rules.
+    Quantities:
 
     * ``a + b``, ``a - b``: both must have the same quantity; the result keeps it.
-    * ``a * b``: at least one must be dimensionless (see :attr:`Quantity.is_dimensionless`);
-      the result takes the other's quantity (the left one's if both are dimensionless).
-      Example: ``irradiance * transmittance -> irradiance``.
-    * ``a / b``: ``b`` must be dimensionless; the result takes ``a``'s quantity.
-    * ``spectrum * scalar``, ``scalar * spectrum``, ``spectrum / scalar``: quantity kept.
+    * ``-a``, ``a * scalar``, ``scalar * a``, ``a / scalar``: quantity kept.
+    * ``density * dimensionless`` (either order) and ``density / dimensionless``: the
+      density's quantity. Example: ``irradiance * transmittance -> irradiance``.
+    * ``x * x`` and ``x / x`` for the *same* dimensionless quantity: that quantity
+      (e.g. a two-way transmittance ``t * t``).
 
-    Anything else raises :class:`~orss.errors.QuantityMismatchError` (or ``TypeError`` for an
-    unsupported operand type, including NumPy arrays). Division by zero raises
-    :class:`~orss.errors.InvalidSpectrumError`. To relabel a result, construct a new spectrum:
-    ``Spectrum(s.grid, s.values, Quantity.REFLECTANCE)``. NaN propagates element-wise.
+    Anything else raises :class:`~orss.errors.QuantityMismatchError`: two densities, a
+    dimensionless quantity divided by a density, or two *different* dimensionless
+    quantities (``reflectance * transmittance`` has no unambiguous label; relabel
+    explicitly with :meth:`with_quantity`). Non-numeric operands, including NumPy arrays,
+    raise ``TypeError``. Division by zero, overflow beyond float64, and leading axes that do
+    not broadcast raise :class:`~orss.errors.InvalidSpectrumError` or
+    :class:`~orss.errors.SpectrumShapeError`. NaN propagates element-wise.
 
     Equality and hashing are by value: equal grids, equal quantities, equal shapes and
     equal values, with NaN equal to NaN.
@@ -105,6 +136,7 @@ class Spectrum:
         quantity: what the values are (a :class:`Quantity` or its string value).
 
     Raises:
+        InvalidGridError: ``grid`` is not a SpectralGrid.
         SpectrumShapeError: zero-dimensional values, or trailing dimension not ``grid.size``.
         InvalidSpectrumError: non-real or infinite values, or an unknown quantity.
     """
@@ -119,13 +151,34 @@ class Spectrum:
 
     def __init__(self, grid: SpectralGrid, values: ArrayLike, quantity: Quantity | str) -> None:
         if not isinstance(grid, SpectralGrid):
-            raise TypeError(f"grid must be a SpectralGrid, got {type(grid).__name__}")
+            raise InvalidGridError(
+                f"grid must be a SpectralGrid, got {type(grid).__name__}; build one with "
+                "SpectralGrid(wavelength_nm)"
+            )
         quantity_enum = as_quantity(quantity)
         array = spectral_values(values, grid.size, name="values")
+        self._set(grid, array, quantity_enum)
+
+    def _set(self, grid: SpectralGrid, array: FloatArray, quantity: Quantity) -> None:
         object.__setattr__(self, "_grid", grid)
         object.__setattr__(self, "_values", frozen(array))
-        object.__setattr__(self, "_quantity", quantity_enum)
+        object.__setattr__(self, "_quantity", quantity)
         object.__setattr__(self, "_hash", None)
+
+    @classmethod
+    def _trusted(cls, grid: SpectralGrid, array: FloatArray, quantity: Quantity) -> Spectrum:
+        """Build from an array already known to be valid float64 (n trailing, no inf)."""
+        spectrum = cls.__new__(cls)
+        spectrum._set(grid, array, quantity)
+        return spectrum
+
+    def with_quantity(self, quantity: Quantity | str) -> Spectrum:
+        """The same values relabelled as ``quantity`` (an explicit, deliberate relabel).
+
+        Example: ``(rho * tau).with_quantity("reflectance")`` is refused as ``rho * tau``
+        alone; ``(np.pi * L / E)`` style results are built the same way.
+        """
+        return Spectrum._trusted(self._grid, self._values, as_quantity(quantity))
 
     @property
     def grid(self) -> SpectralGrid:
@@ -175,6 +228,12 @@ class Spectrum:
             return digest
         return self._hash
 
+    def __copy__(self) -> Spectrum:
+        return self
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> Spectrum:
+        return self
+
     def __setattr__(self, name: str, value: Any) -> None:
         raise AttributeError(f"Spectrum is immutable; cannot set {name!r}")
 
@@ -198,66 +257,91 @@ class Spectrum:
                 "resample one with orss.core.interpolate or orss.core.rebin first"
             )
 
-    def _check_same_quantity(self, other: Spectrum, op: str) -> None:
+    def _result(self, compute: Callable[[], FloatArray], quantity: Quantity, op: str) -> Spectrum:
+        """Evaluate ``compute`` with overflow and broadcasting turned into ORSS errors."""
+        try:
+            with np.errstate(over="ignore"):
+                result = compute()
+        except SpectralError:
+            raise
+        except ValueError as exc:
+            raise SpectrumShapeError(
+                f"cannot {op} spectra whose leading axes do not broadcast: {exc}"
+            ) from exc
+        finite_result(result, f"the result of {op}", InvalidSpectrumError)
+        return Spectrum._trusted(self._grid, result, quantity)
+
+    def _additive(self, other: Spectrum, op: str, sign: float) -> Spectrum:
+        self._check_grid(other, op)
         if self._quantity is not other._quantity:
             raise QuantityMismatchError(
                 f"cannot {op} {self._quantity.value} and {other._quantity.value}; "
                 "both spectra must have the same quantity"
             )
+        a, b = self._values, other._values
+        if sign > 0:
+            return self._result(lambda: np.add(a, b), self._quantity, op)
+        return self._result(lambda: np.subtract(a, b), self._quantity, op)
 
     def __add__(self, other: object) -> Spectrum:
         if not isinstance(other, Spectrum):
             return NotImplemented
-        self._check_grid(other, "add")
-        self._check_same_quantity(other, "add")
-        return Spectrum(self._grid, self._values + other._values, self._quantity)
+        return self._additive(other, "add", 1.0)
 
     def __sub__(self, other: object) -> Spectrum:
         if not isinstance(other, Spectrum):
             return NotImplemented
-        self._check_grid(other, "subtract")
-        self._check_same_quantity(other, "subtract")
-        return Spectrum(self._grid, self._values - other._values, self._quantity)
+        return self._additive(other, "subtract", -1.0)
 
     def __neg__(self) -> Spectrum:
-        return Spectrum(self._grid, -self._values, self._quantity)
+        return Spectrum._trusted(self._grid, np.negative(self._values), self._quantity)
+
+    def _product_quantity(self, other: Spectrum, op: str) -> Quantity:
+        mine, theirs = self._quantity, other._quantity
+        if op == "multiply" and mine.is_dimensionless and theirs.is_spectral_density:
+            return theirs
+        if mine.is_spectral_density and theirs.is_dimensionless:
+            return mine
+        if mine.is_dimensionless and mine is theirs:
+            return mine
+        if mine.is_spectral_density and theirs.is_spectral_density:
+            reason = "both are spectral densities"
+        elif mine.is_dimensionless and theirs.is_dimensionless:
+            reason = (
+                "they are different dimensionless quantities, so the result has no "
+                "unambiguous label; relabel explicitly with .with_quantity(...)"
+            )
+        else:
+            reason = "a dimensionless quantity cannot be divided by a spectral density"
+        raise QuantityMismatchError(f"cannot {op} {mine.value} by {theirs.value}: {reason}")
 
     def __mul__(self, other: object) -> Spectrum:
-        if _is_real_scalar(other):
-            return Spectrum(self._grid, self._values * float(other), self._quantity)
+        scalar = _scalar(other)
+        if scalar is not None:
+            return self._result(lambda: self._values * scalar, self._quantity, "multiply")
         if not isinstance(other, Spectrum):
             return NotImplemented
         self._check_grid(other, "multiply")
-        if other._quantity.is_dimensionless:
-            quantity = self._quantity
-        elif self._quantity.is_dimensionless:
-            quantity = other._quantity
-        else:
-            raise QuantityMismatchError(
-                f"cannot multiply {self._quantity.value} by {other._quantity.value}: "
-                "at least one factor must be dimensionless (reflectance, transmittance, "
-                "emissivity or response)"
-            )
-        return Spectrum(self._grid, self._values * other._values, quantity)
+        quantity = self._product_quantity(other, "multiply")
+        b = other._values
+        return self._result(lambda: self._values * b, quantity, "multiply")
 
     def __rmul__(self, other: object) -> Spectrum:
-        if _is_real_scalar(other):
-            return Spectrum(self._grid, float(other) * self._values, self._quantity)
+        scalar = _scalar(other)
+        if scalar is not None:
+            return self._result(lambda: scalar * self._values, self._quantity, "multiply")
         return NotImplemented
 
     def __truediv__(self, other: object) -> Spectrum:
-        if _is_real_scalar(other):
-            return Spectrum(self._grid, _divide(self._values, float(other)), self._quantity)
+        scalar = _scalar(other)
+        if scalar is not None:
+            return self._result(lambda: _divide(self._values, scalar), self._quantity, "divide")
         if not isinstance(other, Spectrum):
             return NotImplemented
         self._check_grid(other, "divide")
-        if not other._quantity.is_dimensionless:
-            raise QuantityMismatchError(
-                f"cannot divide {self._quantity.value} by {other._quantity.value}: the divisor "
-                "must be dimensionless; build the result explicitly with Spectrum(grid, values, "
-                "quantity) if you know what it is"
-            )
-        return Spectrum(self._grid, _divide(self._values, other._values), self._quantity)
+        quantity = self._product_quantity(other, "divide")
+        b = other._values
+        return self._result(lambda: _divide(self._values, b), quantity, "divide")
 
 
 def _divide(numerator: FloatArray, denominator: FloatArray | float) -> FloatArray:
@@ -291,7 +375,13 @@ def integrate(spectrum: Spectrum) -> FloatArray:
         Shape ``(...)``: the integral over ``[λ_0, λ_{n-1}]``, in the spectrum's unit times
         nm (for radiance, W m^-2 sr^-1). NaN wherever any input value is NaN.
 
-    Reference: Press et al., *Numerical Recipes*, 3rd ed. (2007), section 4.1.
+    Raises:
+        InvalidSpectrumError: the integral overflows the float64 range.
+
+    Reference: Press et al., *Numerical Recipes*, 3rd ed. (2007).
     """
-    result: FloatArray = np.asarray(spectrum.values @ spectrum.grid.bin_widths_nm, dtype=np.float64)
-    return result
+    with np.errstate(over="ignore", invalid="ignore"):
+        result: FloatArray = np.asarray(
+            spectrum.values @ spectrum.grid.bin_widths_nm, dtype=np.float64
+        )
+    return finite_result(result, "the integral", InvalidSpectrumError)

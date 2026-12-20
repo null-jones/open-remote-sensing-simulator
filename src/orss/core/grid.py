@@ -3,18 +3,38 @@
 from __future__ import annotations
 
 import math
+import numbers
 from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike
 
-from orss.core._arrays import FloatArray, frozen
+from orss.core._arrays import FloatArray, as_float_array, frozen
 from orss.errors import InvalidGridError
 
 __all__ = ["SpectralGrid"]
 
-# A whole number of steps may be computed as, e.g., 2099.9999999999995 for (2500 - 400) / 1.
-# Accept a step count within this relative distance of an integer.
+
+def midpoints(array: FloatArray) -> FloatArray:
+    """Midpoints of neighbouring values, formed so that they cannot overflow near 1.8e308."""
+    result: FloatArray = array[:-1] + 0.5 * (array[1:] - array[:-1])
+    return result
+
+
+def _real_argument(name: str, value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        raise InvalidGridError(f"{name} must be a real number in nm, got {value!r}")
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise InvalidGridError(f"{name} is outside the float64 range: {value!r}") from exc
+    if not math.isfinite(number):
+        raise InvalidGridError(f"{name} must be finite, got {number!r}")
+    return number
+
+
+# A whole number of steps is not always exact in float64: (900 - 350) / 1.1 is
+# 499.99999999999994. Accept a step count within this relative distance of an integer.
 _STEP_COUNT_RTOL = 1e-9
 # Refuse to allocate absurd grids from a typo such as step_nm=1e-9 (2.1e12 points, 17 TB).
 MAX_REGULAR_GRID_SIZE = 10_000_000
@@ -58,15 +78,7 @@ class SpectralGrid:
     _hash: int
 
     def __init__(self, wavelength_nm: ArrayLike) -> None:
-        try:
-            raw = np.asarray(wavelength_nm)
-        except (TypeError, ValueError) as exc:
-            raise InvalidGridError(f"wavelength_nm must be an array of numbers: {exc}") from exc
-        if raw.dtype.kind not in "iuf":
-            raise InvalidGridError(
-                f"wavelength_nm must be real numbers in nm, got dtype {raw.dtype}"
-            )
-        array = np.asarray(raw, dtype=np.float64)
+        array = as_float_array(wavelength_nm, name="wavelength_nm", error=InvalidGridError)
         if array.ndim != 1:
             raise InvalidGridError(f"wavelength_nm must be 1-D, got shape {array.shape}")
         if array.size < 2:
@@ -77,24 +89,25 @@ class SpectralGrid:
             raise InvalidGridError("wavelength_nm must be finite (found NaN or infinity)")
         if not (array > 0.0).all():
             raise InvalidGridError(
-                f"wavelength_nm must be > 0 nm, smallest value is {array.min()!r}"
+                f"wavelength_nm must be > 0 nm, smallest value is {float(array.min())!r}"
             )
         steps = np.diff(array)
         if not (steps > 0.0).all():
             first_bad = int(np.argmax(steps <= 0.0))
             raise InvalidGridError(
                 "wavelength_nm must be strictly increasing; "
-                f"wavelength_nm[{first_bad}] = {array[first_bad]!r} is followed by "
-                f"{array[first_bad + 1]!r}"
+                f"wavelength_nm[{first_bad}] = {float(array[first_bad])!r} is followed by "
+                f"{float(array[first_bad + 1])!r}"
             )
-        midpoints = 0.5 * (array[:-1] + array[1:])
-        if not ((midpoints > array[:-1]) & (midpoints < array[1:])).all():
-            first_bad = int(np.argmax(~((midpoints > array[:-1]) & (midpoints < array[1:]))))
+        mids = midpoints(array)
+        inside = (mids > array[:-1]) & (mids < array[1:])
+        if not inside.all():
+            first_bad = int(np.argmax(~inside))
             raise InvalidGridError(
-                f"wavelength_nm[{first_bad}] = {array[first_bad]!r} and "
-                f"wavelength_nm[{first_bad + 1}] = {array[first_bad + 1]!r} are too close: "
-                "their midpoint is not representable between them in float64, so the bin "
-                "between them would have zero width"
+                f"wavelength_nm[{first_bad}] = {float(array[first_bad])!r} and "
+                f"wavelength_nm[{first_bad + 1}] = {float(array[first_bad + 1])!r} are too "
+                "close: their midpoint is not representable between them in float64, so the "
+                "bin between them would have zero width"
             )
         object.__setattr__(self, "_wavelength_nm", frozen(array))
         object.__setattr__(self, "_hash", hash(self._wavelength_nm.tobytes()))
@@ -104,22 +117,23 @@ class SpectralGrid:
         """A uniform grid from ``start_nm`` to ``stop_nm`` inclusive, ``step_nm`` apart.
 
         ``stop_nm - start_nm`` must be a whole multiple of ``step_nm`` (to a relative
-        tolerance of 1e-9 on the step count). Both end points are exact; interior points
-        are ``start_nm + i * (stop_nm - start_nm) / (n - 1)`` (``numpy.linspace``).
+        tolerance of 1e-9 on the step count, so ``regular(350, 900, 1.1)`` works although
+        ``550 / 1.1`` is 499.99999999999994 in float64). Both end points are exact; interior
+        points are ``start_nm + i * (stop_nm - start_nm) / (n - 1)`` (``numpy.linspace``).
 
         Args:
-            start_nm: first wavelength, nm, finite, > 0.
+            start_nm: first wavelength, nm, a real number, finite, > 0.
             stop_nm: last wavelength, nm, finite, > ``start_nm``.
             step_nm: spacing, nm, finite, > 0.
 
         Raises:
-            InvalidGridError: on non-finite or non-positive arguments, ``stop_nm <=
-                start_nm``, a span that is not a whole number of steps, or a grid of
-                ``MAX_REGULAR_GRID_SIZE`` points or more.
+            InvalidGridError: on non-numeric, non-finite or non-positive arguments,
+                ``stop_nm <= start_nm``, a span that is not a whole number of steps, or a
+                grid of ``MAX_REGULAR_GRID_SIZE`` points or more.
         """
-        for name, value in (("start_nm", start_nm), ("stop_nm", stop_nm), ("step_nm", step_nm)):
-            if not math.isfinite(value):
-                raise InvalidGridError(f"{name} must be finite, got {value!r}")
+        start_nm = _real_argument("start_nm", start_nm)
+        stop_nm = _real_argument("stop_nm", stop_nm)
+        step_nm = _real_argument("step_nm", step_nm)
         if step_nm <= 0.0:
             raise InvalidGridError(f"step_nm must be > 0, got {step_nm!r}")
         if stop_nm <= start_nm:
@@ -170,7 +184,7 @@ class SpectralGrid:
         wl = self._wavelength_nm
         edges = np.empty(wl.size + 1, dtype=np.float64)
         edges[0] = wl[0]
-        edges[1:-1] = 0.5 * (wl[:-1] + wl[1:])
+        edges[1:-1] = midpoints(wl)
         edges[-1] = wl[-1]
         edges.flags.writeable = False
         return edges
@@ -182,6 +196,12 @@ class SpectralGrid:
         widths = np.diff(self.bin_edges_nm)
         widths.flags.writeable = False
         return widths
+
+    def __copy__(self) -> SpectralGrid:
+        return self
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> SpectralGrid:
+        return self
 
     def __reduce__(self) -> tuple[type[SpectralGrid], tuple[FloatArray]]:
         return (SpectralGrid, (np.array(self._wavelength_nm),))
@@ -204,3 +224,13 @@ class SpectralGrid:
 
     def __repr__(self) -> str:
         return f"SpectralGrid(n={self.size}, start_nm={self.start_nm!r}, stop_nm={self.stop_nm!r})"
+
+
+def require_grid(name: str, grid: object) -> SpectralGrid:
+    """Return ``grid`` if it is a SpectralGrid, else raise InvalidGridError naming ``name``."""
+    if not isinstance(grid, SpectralGrid):
+        raise InvalidGridError(
+            f"{name} must be a SpectralGrid, got {type(grid).__name__}; build one with "
+            "SpectralGrid(wavelength_nm)"
+        )
+    return grid

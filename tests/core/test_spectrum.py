@@ -1,5 +1,7 @@
 """Tests for orss.core.spectrum: Quantity, Spectrum, integrate (WP-1.1 AC2)."""
 
+import copy
+import math
 import operator
 import pickle
 from collections.abc import Callable
@@ -13,6 +15,7 @@ from scipy.integrate import trapezoid
 from orss.core import Quantity, SpectralGrid, Spectrum, integrate
 from orss.errors import (
     GridMismatchError,
+    InvalidGridError,
     InvalidSpectrumError,
     QuantityMismatchError,
     SpectrumShapeError,
@@ -110,7 +113,7 @@ def test_unknown_quantity_and_wrong_grid_type_raise() -> None:
     """WP-1.1 AC2: the quantity must be a Quantity; the grid must be a SpectralGrid."""
     with pytest.raises(InvalidSpectrumError, match="valid quantities are"):
         Spectrum(GRID, [1, 2, 3, 4], "albedo")
-    with pytest.raises(TypeError, match="SpectralGrid"):
+    with pytest.raises(InvalidGridError, match="SpectralGrid"):
         Spectrum([400, 500], [1, 2], "radiance")  # type: ignore[arg-type]
 
 
@@ -137,27 +140,120 @@ def test_arithmetic_values_on_matching_grids() -> None:
 
 
 def test_arithmetic_quantity_rules() -> None:
-    """WP-1.1 AC2: quantities combine only in dimensionally meaningful ways."""
+    """WP-1.1 AC2: quantities combine only in dimensionally unambiguous ways (item 15)."""
     rad = spec([1, 2, 3, 4], Quantity.RADIANCE)
     irr = spec([1, 2, 3, 4], Quantity.IRRADIANCE)
     refl = spec([0.1, 0.2, 0.3, 0.4], Quantity.REFLECTANCE)
     trans = spec([0.5, 0.5, 0.5, 0.5], Quantity.TRANSMITTANCE)
+    # density x dimensionless, either order, and density / dimensionless: the density.
     assert (irr * trans).quantity is Quantity.IRRADIANCE
     assert (trans * irr).quantity is Quantity.IRRADIANCE
-    assert (refl * trans).quantity is Quantity.REFLECTANCE
-    assert (trans * refl).quantity is Quantity.TRANSMITTANCE
     assert (rad / trans).quantity is Quantity.RADIANCE
+    # the same dimensionless quantity: kept (two-way transmittance, a ratio of two).
+    assert (trans * trans).quantity is Quantity.TRANSMITTANCE
+    assert (trans / trans).quantity is Quantity.TRANSMITTANCE
     assert (rad + rad).quantity is Quantity.RADIANCE
+    assert (-refl).quantity is Quantity.REFLECTANCE
     with pytest.raises(QuantityMismatchError, match="same quantity"):
         _ = rad + irr
     with pytest.raises(QuantityMismatchError, match="same quantity"):
         _ = refl - trans
-    with pytest.raises(QuantityMismatchError, match="dimensionless"):
+    with pytest.raises(QuantityMismatchError, match="both are spectral densities"):
         _ = rad * irr
-    with pytest.raises(QuantityMismatchError, match="dimensionless"):
+    with pytest.raises(QuantityMismatchError, match="both are spectral densities"):
         _ = rad / irr
-    with pytest.raises(QuantityMismatchError, match="dimensionless"):
+    with pytest.raises(QuantityMismatchError, match="cannot be divided by a spectral density"):
         _ = trans / irr
+    for a, b in ((refl, trans), (trans, refl)):
+        with pytest.raises(QuantityMismatchError, match="with_quantity"):
+            _ = a * b
+        with pytest.raises(QuantityMismatchError, match="with_quantity"):
+            _ = a / b
+
+
+def test_with_quantity_relabels_explicitly() -> None:
+    """WP-1.1 AC2: with_quantity keeps grid and values and changes only the label."""
+    refl = spec([0.1, 0.2, 0.3, 0.4], Quantity.REFLECTANCE)
+    trans = spec([0.5, 0.5, 0.5, 0.5], Quantity.TRANSMITTANCE)
+    product = (refl.with_quantity("transmittance") * trans).with_quantity(Quantity.REFLECTANCE)
+    assert product.quantity is Quantity.REFLECTANCE
+    np.testing.assert_array_equal(product.values, refl.values * trans.values)
+    with pytest.raises(InvalidSpectrumError, match="valid quantities"):
+        refl.with_quantity("albedo")
+
+
+def test_negative_scalars_and_unary_minus() -> None:
+    """WP-1.1 AC2: negative scalars scale with their sign; unary minus keeps the quantity."""
+    s = spec([1.0, -2.0, 3.0, 0.5], Quantity.IRRADIANCE)
+    np.testing.assert_array_equal((s * -2.0).values, [-2.0, 4.0, -6.0, -1.0])
+    np.testing.assert_array_equal((-3 * s).values, [-3.0, 6.0, -9.0, -1.5])
+    np.testing.assert_array_equal((s / -4.0).values, [-0.25, 0.5, -0.75, -0.125])
+    negated = -s
+    np.testing.assert_array_equal(negated.values, [-1.0, 2.0, -3.0, -0.5])
+    assert negated.quantity is Quantity.IRRADIANCE
+    assert negated.grid == s.grid
+
+
+@pytest.mark.parametrize("scalar", [10**400, -(10**400), math.inf, -math.inf, math.nan])
+def test_out_of_range_scalars_raise(scalar: float) -> None:
+    """WP-1.1 AC2: scalars that are not finite float64 values raise InvalidSpectrumError."""
+    s = spec([1.0, 2.0, 3.0, 4.0])
+    with pytest.raises(InvalidSpectrumError, match="scalar"):
+        _ = s * scalar
+    with pytest.raises(InvalidSpectrumError, match="scalar"):
+        _ = scalar * s
+    with pytest.raises(InvalidSpectrumError, match="scalar"):
+        _ = s / scalar
+
+
+def test_overflow_raises_instead_of_warning() -> None:
+    """WP-1.1 AC2: results beyond float64 raise InvalidSpectrumError (no RuntimeWarning, which
+    the suite turns into an error)."""
+    big = spec([1e300, 1.0, 1.0, 1.0], Quantity.RADIANCE)
+    t = spec([1e300, 1.0, 1.0, 1.0], Quantity.TRANSMITTANCE)
+    with pytest.raises(InvalidSpectrumError, match="overflows"):
+        _ = big * t
+    with pytest.raises(InvalidSpectrumError, match="overflows"):
+        _ = big * 1e10
+    with pytest.raises(InvalidSpectrumError, match="overflows"):
+        _ = spec([1.7e308, 1.0, 1.0, 1.0]) + spec([1.7e308, 1.0, 1.0, 1.0])
+    with pytest.raises(InvalidSpectrumError, match="overflows"):
+        _ = big / 1e-10
+    with pytest.raises(InvalidSpectrumError, match="overflows"):
+        integrate(spec([1e308, 1e308, 1e308, 1e308]))
+
+
+def test_leading_axes_that_do_not_broadcast_raise() -> None:
+    """WP-1.1 AC2: (2, n) + (3, n) raises SpectrumShapeError, not a bare ValueError."""
+    a = spec(np.ones((2, 4)))
+    b = spec(np.ones((3, 4)))
+    for op in (operator.add, operator.sub):
+        with pytest.raises(SpectrumShapeError, match="broadcast"):
+            op(a, b)
+    t = spec(np.ones((3, 4)), Quantity.TRANSMITTANCE)
+    with pytest.raises(SpectrumShapeError, match="broadcast"):
+        _ = a * t
+    with pytest.raises(SpectrumShapeError, match="broadcast"):
+        _ = a / t
+
+
+def test_masked_values_become_missing() -> None:
+    """WP-1.1 AC2: a masked element is missing (NaN), never its hidden fill value."""
+    masked = np.ma.masked_array([1.0, -9999.0, 3.0, 4.0], mask=[False, True, False, False])
+    s = spec(masked)
+    assert np.isnan(s.values[1])
+    np.testing.assert_array_equal(s.values[[0, 2, 3]], [1.0, 3.0, 4.0])
+    as_int = np.ma.masked_array([1, -9999, 3, 4], mask=[False, True, False, False])
+    assert np.isnan(spec(as_int).values[1])
+    with pytest.raises(InvalidSpectrumError, match="real numbers"):
+        spec(np.ma.masked_array(["a", "b", "c", "d"]))
+
+
+def test_copy_returns_self() -> None:
+    """WP-1.1 AC2: copying an immutable spectrum is free."""
+    s = spec([1.0, 2.0, 3.0, 4.0])
+    assert copy.copy(s) is s
+    assert copy.deepcopy(s) is s
 
 
 @pytest.mark.parametrize("op", [operator.add, operator.sub, operator.mul, operator.truediv])

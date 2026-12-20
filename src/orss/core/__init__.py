@@ -8,7 +8,11 @@ Every other ORSS subpackage builds on these types and conventions:
   0-1 (:class:`Quantity`);
 * NaN marks a missing spectral value and never becomes a number silently;
 * nothing is resampled implicitly: :func:`interpolate` (point values) and :func:`rebin`
-  (bin averages) are explicit, and out-of-range targets give NaN, never extrapolation.
+  (bin averages) are explicit, and out-of-range targets give NaN, never extrapolation;
+* :class:`Spectrum` is for spectra and small stacks; image cubes stay plain arrays and use
+  :func:`interpolate_array`, :func:`rebin_array` and :meth:`BandSet.apply`;
+* band integration refuses, rather than silently mis-computes, bands that the grid does not
+  resolve or that a grid end cuts off.
 
 The equations, quadrature rule, NaN rules and references are in
 ``docs/physics/spectral.md``.
@@ -20,13 +24,16 @@ from orss.core.radiometry import (
     planck_spectral_radiance,
     radiance_to_photon_radiance,
 )
-from orss.core.resample import interpolate, rebin
+from orss.core.resample import interpolate, interpolate_array, rebin, rebin_array
 from orss.core.response import (
+    DEFAULT_MIN_COVERAGE,
     DEFAULT_TRUNCATION_SIGMA,
     FWHM_PER_SIGMA,
     BandSet,
     GaussianResponse,
+    Quadrature,
     SpectralResponse,
+    SuperGaussianResponse,
     TabulatedResponse,
 )
 from orss.core.spectrum import Quantity, Spectrum, integrate
@@ -42,25 +49,30 @@ from orss.core.units import (
 )
 
 __all__ = [
+    "DEFAULT_MIN_COVERAGE",
     "DEFAULT_TRUNCATION_SIGMA",
     "FWHM_PER_SIGMA",
     "BandSet",
     "GaussianResponse",
+    "Quadrature",
     "Quantity",
     "SpectralGrid",
     "SpectralResponse",
     "Spectrum",
+    "SuperGaussianResponse",
     "TabulatedResponse",
     "density_per_cm1_to_per_nm",
     "density_per_um_to_per_nm",
     "integrate",
     "interpolate",
+    "interpolate_array",
     "nm_to_um",
     "nm_to_wavenumber_cm1",
     "photon_radiance_to_radiance",
     "planck_spectral_radiance",
     "radiance_to_photon_radiance",
     "rebin",
+    "rebin_array",
     "spectrum_from_um",
     "spectrum_from_wavenumber_cm1",
     "um_to_nm",

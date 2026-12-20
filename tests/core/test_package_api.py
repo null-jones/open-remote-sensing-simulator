@@ -1,11 +1,13 @@
 """The public surface of orss.core and its error types (WP-1.1 AC1-AC8)."""
 
+import inspect
+
 import numpy as np
 import pytest
 
 import orss.core
 from orss import errors
-from orss.core._arrays import SparseWeights, as_float_array, frozen
+from orss.core._arrays import DenseWeights, SparseWeights, as_float_array, frozen
 from orss.errors import InvalidSpectrumError, OrssError, SpectralError
 
 
@@ -35,19 +37,39 @@ def test_public_api_is_flat_and_complete() -> None:
         "density_per_cm1_to_per_nm",
         "spectrum_from_um",
         "spectrum_from_wavenumber_cm1",
+        "SuperGaussianResponse",
+        "interpolate_array",
+        "rebin_array",
+        "DEFAULT_MIN_COVERAGE",
+        "Quadrature",
     }
     assert set(orss.core.__all__) == expected
     for name in expected:
         obj = getattr(orss.core, name)
-        if callable(obj):
+        if inspect.isfunction(obj) or inspect.isclass(obj):
             assert obj.__doc__, name
 
 
+SPECTRAL_ERRORS = {
+    "InvalidGridError",
+    "GridMismatchError",
+    "SpectrumShapeError",
+    "InvalidSpectrumError",
+    "QuantityMismatchError",
+    "InvalidResponseError",
+    "ResponseOutsideGridError",
+    "ResponseTruncatedError",
+    "ResponseUndersampledError",
+    "InvalidPhysicalInputError",
+}
+
+
 def test_core_errors_are_specific_value_errors() -> None:
-    """WP-1.1: every core error derives from SpectralError, OrssError and ValueError."""
-    names = [n for n in errors.__all__ if n not in {"OrssError", "SpectralError"}]
-    assert len(names) == 9
-    for name in names:
+    """WP-1.1: each spectral-core error exists, is exported, and derives from SpectralError,
+    OrssError and ValueError. (Asserted on this explicit set, so other packages can add
+    their own errors to orss.errors.)"""
+    assert set(errors.__all__) >= SPECTRAL_ERRORS | {"SpectralError", "OrssError"}
+    for name in SPECTRAL_ERRORS:
         cls = getattr(errors, name)
         assert issubclass(cls, SpectralError)
         assert issubclass(cls, OrssError)
@@ -77,6 +99,19 @@ def test_as_float_array_rejects_ragged_input() -> None:
     """WP-1.1 AC2: ragged nested lists are refused with a specific error."""
     with pytest.raises(InvalidSpectrumError, match="real numbers"):
         as_float_array([[1.0], [1.0, 2.0]], name="values")
+
+
+def test_dense_weights_nan_rule_and_dtype() -> None:
+    """WP-1.1 AC6 (item 11): NaN poisons only outputs with positive weight on it; float32 in
+    gives float32 out; other dtypes give float64."""
+    weights = DenseWeights(np.array([[0.5, 0.5, 0.0], [0.0, 0.0, 1.0]]))
+    out = weights.apply(np.array([1.0, np.nan, 3.0]))
+    assert np.isnan(out[0])
+    assert out[1] == 3.0
+    assert weights.apply(np.ones(3, dtype=np.float32)).dtype == np.float32
+    assert weights.apply(np.ones(3, dtype=np.int16)).dtype == np.float64
+    assert weights.apply(np.ones(3, dtype=np.float16)).dtype == np.float64
+    assert not weights.matrix.flags.writeable
 
 
 def test_sparse_weights_drop_explicit_zeros_and_mark_undefined_rows() -> None:
