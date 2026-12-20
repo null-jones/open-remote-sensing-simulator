@@ -10,18 +10,27 @@ argument with an invalid value.
 """
 
 __all__ = [
+    "AtmosphereError",
     "GridMismatchError",
+    "InvalidAtmosphereStateError",
+    "InvalidGeometryError",
     "InvalidGridError",
     "InvalidPhysicalInputError",
     "InvalidResponseError",
+    "InvalidSolarSpectrumError",
     "InvalidSpectrumError",
     "OrssError",
     "QuantityMismatchError",
     "ResponseOutsideGridError",
     "ResponseTruncatedError",
     "ResponseUndersampledError",
+    "SolarSpectrumFileError",
+    "SolarSpectrumFileNotFoundError",
     "SpectralError",
     "SpectrumShapeError",
+    "TableConsistencyError",
+    "TableShapeError",
+    "TableValueError",
 ]
 
 
@@ -81,3 +90,42 @@ class ResponseUndersampledError(SpectralError):
 
 class InvalidPhysicalInputError(SpectralError):
     """A wavelength, wavenumber or temperature is non-finite or not strictly positive."""
+
+
+class AtmosphereError(OrssError, ValueError):
+    """Base class for invalid values given to the atmosphere data model
+    (:mod:`orss.atmosphere`)."""
+
+
+class InvalidAtmosphereStateError(AtmosphereError):
+    """An ``AtmosphereState`` field is non-finite, not a real number, or outside its range."""
+
+
+class InvalidGeometryError(AtmosphereError):
+    """A ``SunViewGeometry`` field is non-finite, not a real number, or outside its range."""
+
+
+class TableShapeError(AtmosphereError):
+    """An ``AtmosphereTables`` array does not have the required shape, or the number of
+    coefficient rows differs from the number of sky bases."""
+
+
+class TableValueError(AtmosphereError):
+    """An ``AtmosphereTables`` array holds non-finite, negative or out-of-range values."""
+
+
+class TableConsistencyError(AtmosphereError):
+    """Two ``AtmosphereTables`` fields contradict each other: direct irradiance above the
+    top-of-atmosphere value, or a two-way product above its un-attenuated counterpart."""
+
+
+class InvalidSolarSpectrumError(AtmosphereError):
+    """A solar irradiance spectrum, or the arguments that build one, is invalid."""
+
+
+class SolarSpectrumFileError(InvalidSolarSpectrumError):
+    """A solar irradiance text file is too large, has a malformed line, or has too few rows."""
+
+
+class SolarSpectrumFileNotFoundError(SolarSpectrumFileError):
+    """A solar irradiance text file does not exist or is not a regular file."""
