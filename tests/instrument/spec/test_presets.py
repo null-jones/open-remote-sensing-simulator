@@ -101,11 +101,9 @@ EXPECTED = {
 
 
 def preset_text(preset_id: str) -> str:
-    return (
-        resources.files("orss.instrument.spec")
-        .joinpath("presets", f"{preset_id}.yaml")
-        .read_text("utf-8")
-    )
+    """The preset file with comment markers removed and whitespace collapsed."""
+    path = resources.files("orss.instrument.spec").joinpath("presets", f"{preset_id}.yaml")
+    return " ".join(path.read_text("utf-8").replace("#", " ").split())
 
 
 def test_required_presets_exist() -> None:
