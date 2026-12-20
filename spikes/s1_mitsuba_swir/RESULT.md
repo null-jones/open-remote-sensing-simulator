@@ -1,287 +1,386 @@
 # Spike S1 (WP-0.2): Mitsuba 3 across 400–2500 nm
 
-**Verdict.** Stock Mitsuba 3.9.1 from PyPI renders spectrally correct radiance from 400 to 2500 nm on this Apple M2 CPU, with no custom build. The mechanism is the `specfilm` film with user-supplied spectral response functions (SRFs) as tabulated `regular` or `irregular` spectra. The film importance-samples wavelengths from the sum of the SRFs, which may lie anywhere; the compile-time 360–830 nm CIE range is not involved. Every scene spectrum must also be an explicit tabulated spectrum covering the full SRF range, because floats, RGB values and default illuminants silently become D65 or sRGB-upsampled curves that are zero or meaningless beyond 830 nm.
+## Verdict
 
-Accuracy against closed forms:
-- **Lambertian plate (4a):** 24 bands from 420 to 2480 nm, 19 of them beyond 830 nm and 6 beyond 2000 nm. Every band agrees within 0.031% (largest |z| 1.3).
-- **Spectral closed furnace (4b):** 21 bands; multi-bounce transport is per wavelength. Every band agrees within 0.076%, and the result lies about 470 standard errors from the band-averaged ("RGB-like") prediction.
+**Stock Mitsuba 3.9.1 from PyPI renders spectrally correct radiance from 400 to 2500 nm on this Apple M2 CPU. No custom build is needed.**
 
-The 1% target is met in every band on both CPU and the Metal GPU variant.
+**Mechanism.** The `specfilm` film with user-supplied spectral response functions (SRFs) as tabulated `regular` or `irregular` spectra. The film importance-samples wavelengths from the sum of the SRFs, which may lie anywhere; the compile-time 360–830 nm CIE range is not involved. Every scene spectrum must also be an explicit tabulated spectrum whose table covers every response's full support. Floats, RGB values, default illuminants and short tables silently become D65, sRGB-upsampled curves or zeros beyond 830 nm or beyond the table end.
 
-Two costs dominate the decision for WP-1.5:
-- **Band count.** Per-band noise grows as √N for N bands, and per-sample film cost grows linearly in N. With the default independent sampler a 512 × 512, 200-band image at 1% per-band noise needs about 3 × 10⁵ spp, roughly 10 to 20 CPU-hours even for trivial scenes. The `stratified` sampler cuts this to about 1.5 × 10³ spp (minutes) when only spectral noise matters, and to about 1.7 × 10⁴ spp (about an hour) in a strongly inter-reflecting scene.
-- **Determinism.** Bit-identical output needs a box reconstruction filter and a fixed `block_size` on the CPU. The Metal backend is not bit-reproducible above about 1000 spp.
+**Accuracy against closed forms (CPU):**
+- **Lambertian plate (4a):** 24 bands from 420 to 2480 nm, 19 of them beyond 830 nm and 6 beyond 2000 nm. Every band agrees within 0.042%. A per-band bias above about 0.09% (|error| + 3 standard errors) is excluded.
+- **Spectral closed furnace (4b):** 21 bands; multi-bounce transport is per wavelength. Every band agrees within 0.039%, a per-band bias above about 0.09% is excluded, and the result lies at least 1020 standard errors from the band-averaged ("RGB-like") prediction.
 
-All numbers below come from the scripts and committed outputs in this directory. Machine: Apple M2 (4 performance and 4 efficiency cores, 24 GB), macOS, Python 3.12, `mitsuba==3.9.1`, `drjit==1.5.0` (pinned in `uv.lock`).
+The Metal GPU variant agrees as well (worst band 0.010% on the plate, 0.027% on the furnace). The 1% target is met in every band.
+
+**What the spike does not settle:**
+- **Spatially varying spectral materials.** Mitsuba has no per-texel spectral texture: 3-channel bitmaps are RGB-upsampled and 1-channel bitmaps are spectrally flat (P12). This is the subject of spike S1b (`spikes/s1b_spectral_sky_texture/`, in progress on another branch).
+- **Where atmospheric terms enter.** The spike validates ∫R·L for tabulated scene spectra only.
+- **Film-channel design** is left to a project decision record.
+
+**Cost.**
+- **Two scalings with band count N.** Per-band noise grows as √N with the default independent sampler, and per-sample film cost grows linearly in N.
+- **Independent sampler.** A 512 × 512, 200-band image at 1% per-pixel, per-band noise needs about 3 × 10⁵ spp: roughly 13 CPU-hours even for a trivial scene.
+- **Stratified sampler.** It removes the wavelength-selection part of the noise, which cuts the spectrally uniform case to about 1.5 × 10³ spp (minutes). It does **not** help pixels with sub-pixel contrast: for 50/50 mixed pixels about 1.6 × 10⁵ spp (about 10 CPU-hours) are still needed. That residual noise is uncorrelated between bands, so a mixed pixel's spectrum also picks up band-to-band jitter that is not a physical mixture.
+
+**Determinism.** Bit-identical output on the CPU needs a box reconstruction filter and a fixed integrator `block_size` (both now set by the spike's scene builders). The Metal backend gives identical results at 64 spp but differs at 1024 spp.
+
+## How to reproduce
+
+**Environment.** Apple M2 (4 performance and 4 efficiency cores, 24 GB), macOS, Python 3.12, `mitsuba==3.9.1`, `drjit==1.5.0` (pinned in this directory's `uv.lock`).
+
+**Commands.** Every committed output is regenerated by `run_all.sh`, which lists the exact command for each output, Metal runs included. Each script's defaults equal the committed configuration.
 
 ```bash
-uv run --project spikes/s1_mitsuba_swir python spikes/s1_mitsuba_swir/<script>.py [args]
+bash spikes/s1_mitsuba_swir/run_all.sh                                    # everything, then the slow tests
 uv run --project spikes/s1_mitsuba_swir pytest spikes/s1_mitsuba_swir/tests -m slow
 ```
 
+**Determinism of the outputs.** Render seeds are derived from a base seed per script with `numpy.random.SeedSequence` (`s1lib.derive_seeds`) and recorded in the outputs. Scene builders use a box filter and `block_size = 16`. CPU outputs therefore regenerate bit-identically on any thread count; wall-time fields are the exception.
+
 | Script | Question | Output |
 |---|---|---|
+| `s00_quadrature_check.py` | accuracy of the expected values | `outputs/00_quadrature_check.json` |
 | `s01_variants.py` | Q1 variants | `outputs/01_variants.json` |
 | `s02_mechanism.py` | Q2 mechanism, film semantics | `outputs/02_mechanism_scalar_spectral.json` |
-| `s03_pitfalls.py` | Q3 naive failure modes | `outputs/03_pitfalls.json` |
+| `s03_pitfalls.py`, `s03b_more_pitfalls.py` | Q3 naive failure modes | `outputs/03_pitfalls.json`, `outputs/03b_more_pitfalls.json` |
 | `s04a_lambertian_plate.py` | Q4a plate | `outputs/04a_lambertian_{scalar,metal_ad}_spectral.{csv,json}` |
+| `s04a_test_margin.py` | basis of the plate test's tolerances | `outputs/04a_test_margin.json` |
 | `s04b_furnace.py` | Q4b furnace | `outputs/04b_furnace_{scalar,metal_ad}_spectral.{csv,json}` |
-| `s04b_sphere_emitter_bias.py` | side finding (analytic sphere bias) | `outputs/04b_sphere_emitter_bias.json` |
-| `s05_cost.py` | Q5 cost | `outputs/05_cost_{scalar,metal_ad}_spectral.{csv,json}`, `outputs/05_cost_accuracy_*.csv` |
+| `s04b_sphere_emitter_bias.py` | analytic sphere side finding | `outputs/04b_sphere_emitter_bias.json` |
+| `s05_cost.py`, `s05b_stratified_bias_check.py` | Q5 cost, sampler accuracy | `outputs/05_cost_*`, `outputs/05b_stratified_bias_check.json` |
 | `s06_determinism.py` | Q6 determinism | `outputs/06_determinism.json` |
-| `tests/test_lambertian_slow.py` | criterion 7 | pytest (3 tests, `slow`) |
-| `s1lib.py` | shared spectra, quadrature, scene builders | n/a |
+| `s07_mixed_pixel.py` | Q5 mixed pixels | `outputs/07_mixed_pixel_scalar_spectral.{csv,json}` |
+| `s08_grid_aggregation.py` | Q5 box channels, channel cap | `outputs/08_grid_aggregation_scalar_spectral.json` |
+| `s09_roulette.py` | pitfall P13 (roulette) | `outputs/09_roulette.json` |
+| `tests/` | criteria 5 and 7 | pytest `-m slow` (8 tests) |
+| `s1lib.py` | shared spectra, quadrature, scene builders, seeds | n/a |
 
 ---
 
 ## Q1. Which variants run here
 
-Evidence: `s01_variants.py` → `outputs/01_variants.json`. Each variant renders a tiny scene with a 2000–2400 nm band in a fresh subprocess.
+Evidence: `s01_variants.py` → `outputs/01_variants.json`.
 
 | Variant | Runs? | Note |
 |---|---|---|
 | `scalar_rgb`, `scalar_spectral`, `scalar_spectral_polarized` | yes | CPU, multithreaded over image blocks. **Primary path.** |
-| `llvm_ad_*` (rgb, mono, spectral, polarized) | **no** | `ImportError: ... the LLVM shared library ("libLLVM.dylib") could not be found! Set the DRJIT_LIBLLVM_PATH environment variable` |
-| `metal_ad_*` (rgb, mono, spectral, polarized) | **yes** (bonus) | Apple GPU. All Q4 to Q6 checks were repeated on `metal_ad_spectral`. Logs "Metal backend does not support double precision (Float64) ... demotes them to Float32". |
+| `llvm_ad_*` | **no** | `ImportError: ... the LLVM shared library ("libLLVM.dylib") could not be found! Set the DRJIT_LIBLLVM_PATH environment variable` |
+| `metal_ad_*` | **yes** (bonus) | Apple GPU; Q4 to Q6 were repeated on `metal_ad_spectral`. Logs that Float64 is demoted to Float32. |
 
-What the LLVM variants need: a `libLLVM.dylib` shared library. `strings libdrjit-core.dylib` shows Dr.Jit searching for `libLLVM.dylib` on the default dyld path and `/opt/homebrew/Cellar/llvm/*/lib/libLLVM.dylib`, or the path in `DRJIT_LIBLLVM_PATH`. None exists on this machine (searched `/opt/homebrew`, the CommandLineTools SDKs contain only `.tbd` stubs). Homebrew's `llvm` formula would provide it; per the brief I did not install it. On Ubuntu CI, the distribution's `libllvm` package should satisfy it (unverified).
+The LLVM variants need a `libLLVM.dylib`. Dr.Jit looks for `libLLVM.dylib` on the dyld path and `/opt/homebrew/Cellar/llvm/*/lib/libLLVM.dylib` (from `strings libdrjit-core.dylib`), or the path in `DRJIT_LIBLLVM_PATH`. None exists on this machine, and none was installed.
 
-This confirms two claims from plan section 13: the PyPI wheels do ship Metal variants (`metal_ad_*`, macOS arm64), and Mitsuba and Dr.Jit are BSD-3-Clause (`licenses/LICENSE` in both dist-infos, with the three-clause "Neither the name ..." text).
+This confirms two claims from plan section 13: the PyPI wheels ship Metal variants, and Mitsuba and Dr.Jit are BSD-3-Clause (`licenses/LICENSE` in both dist-infos).
 
 ## Q2. How wavelengths beyond 830 nm are sampled
 
-**Mechanism: `specfilm` + tabulated SRFs. It works on the first try with stock PyPI Mitsuba.**
+**Mechanism: `specfilm` plus tabulated SRFs, stock PyPI Mitsuba.** From the v3.9.1 source:
+1. `SpecFilm::compute_srf_sampling()` tabulates S(λ) = Σⱼ Rⱼ(λ) on a regular grid, at least as fine as the finest SRF, over the SRFs' combined range. It stores the result as a `regular` spectrum that the sensor uses (`Sensor` constructor: `m_srf = m_film->sensor_response_function()`).
+2. `Sensor::sample_wavelengths()` draws 4 wavelengths (`Spectrum::Size` = 4, stratified by shifts of ¼) from S/∫S, with no reference to `MI_CIE_MIN`/`MI_CIE_MAX`. Without an SRF it falls back to `sample_rgb_spectrum()`, which covers 360–830 nm only.
+3. `regular` and `irregular` evaluate by linear interpolation and return 0 outside their table. `uniform` returns its value at every wavelength.
 
-From the source (v3.9.1, read from GitHub; the wheel ships headers but not plugin sources):
-1. `SpecFilm::compute_srf_sampling()` (`src/films/specfilm.cpp`) evaluates the sum S(λ) = Σⱼ Rⱼ(λ) on a regular grid over [min λ, max λ] of all SRFs. The grid spacing is at most the finest SRF resolution. It stores the result as a `regular` spectrum and hands it to the sensor (`Sensor` constructor, `src/render/sensor.cpp`: `m_srf = m_film->sensor_response_function()`).
-2. `Sensor::sample_wavelengths()` then calls `m_srf->sample_spectrum(..., math::sample_shifted<Wavelength>(u))`. That draws 4 wavelengths (`Spectrum::Size` = 4, stratified by shifts of ¼) from the piecewise-linear density S/∫S, with no reference to `MI_CIE_MIN`/`MI_CIE_MAX`. Without an SRF it falls back to `sample_rgb_spectrum()`, which only covers 360–830 nm (`include/mitsuba/core/spectrum.h`).
-3. `regular`, `irregular` and `uniform` spectra carry their own range. `regular` and `irregular` evaluate by linear interpolation and return 0 outside their table. `uniform` returns its value at every wavelength; its `wavelength_min/max` (default 360/830) only affect its own sampling.
-
-Numerical confirmation (`outputs/02_mechanism_scalar_spectral.json`):
-- **M1.** 21 box SRFs tiling 400–2500 nm under a uniform L = 1. Every band is ≈ 100 (= box width), mean over bands 100.1; the scatter is wavelength-selection noise.
-- **M2.** A **Python-registered integrator** (`mi.register_integrator`) returns the sampled wavelength itself as radiance. The integrator received wavelengths from 381 to 2512 nm, the support of the Gaussian SRFs. The film-derived SRF centroids match theory within 0.1 standard error (8 seeds). This also verifies that custom integrators can be registered from Python. `mi.register_{film,sensor,emitter,texture,bsdf,...}` exist too, but only the integrator was exercised. Python integrators in `scalar_*` log "terrible performance" warnings.
-- **M3.** `hdrfilm` in a spectral variant, with radiance only in 2000–2400 nm, gives exactly 0 in R, G and B, with or without a sensor-level `srf`. Its XYZ development uses CIE curves that are zero beyond 830 nm. `hdrfilm` cannot be used.
+Evidence, `outputs/02_mechanism_scalar_spectral.json`:
+- **M1.** 21 box SRFs tiling 400–2500 nm under a uniform L = 1. Every band is ≈ 100 nm (the box width); the mean over bands is 100.1.
+- **M2.** A **Python-registered integrator** (`mi.register_integrator`) returns the sampled wavelength as radiance. It received wavelengths from 373 to 2519 nm (the SRFs' support). The film-derived SRF centroids match the exact centroids within 0.11% (8 hashed seeds × 1024 spp). In this set-up the four wavelengths of a sample always fall into alternating band groups, so the per-band errors are one shared random variable and no z-scores are given.
+- **M3.** `hdrfilm` in a spectral variant gives exactly 0 for radiance confined to 2000–2400 nm, with or without a sensor `srf`.
 - **M4.** See "Film semantics" below.
 
-The alternatives listed in the brief were not needed: wavelength windows, a custom film, or a custom build. Rendering in windows is simply several `specfilm`s with subsets of the bands; it is valid but gives no accuracy benefit.
+### Film semantics
 
-### Film semantics (what a `specfilm` channel means radiometrically)
-
-Derivation, following the code path above. Write S_d for the discretised sum of SRFs. Each camera sample draws λₖ with pdf p(λ) = S_d(λ)/∫S_d. The `regular` plugin returns the importance weight w = ∫S_d (`regular.cpp`: `return { m_distr.sample(...), m_distr.integral() }`), so the path integrator returns w·L̂(λₖ), with L̂ an unbiased estimate of the spectral radiance L(λₖ) arriving along the ray. `SpecFilm::prepare_sample` divides by S_d(λₖ) and accumulates, per band j,
-
-  aovⱼ = ¼ Σₖ Rⱼ(λₖ) · w · L̂(λₖ) / S_d(λₖ).
-
-The image block also accumulates the sample weight (1 per sample for a box filter), and `develop()` divides by it, giving a per-pixel mean over samples. Taking expectations:
+Write S_d for the discretised sum of SRFs. Each camera sample draws λₖ with pdf p(λ) = S_d(λ)/∫S_d. The importance weight w = ∫S_d comes from `regular.cpp`: `return { m_distr.sample(...), m_distr.integral() }`. `SpecFilm::prepare_sample` divides by S_d(λₖ) and accumulates aovⱼ = ¼ Σₖ Rⱼ(λₖ) · w · L̂(λₖ) / S_d(λₖ). `develop()` divides by the accumulated sample weight. Hence
 
   E[aovⱼ] = ∫ p(λ) Rⱼ(λ) (∫S_d) L(λ) / S_d(λ) dλ = ∫ Rⱼ(λ) L(λ) dλ,
 
-which is exact wherever S_d > 0 on the support of Rⱼ. That holds by construction: the grid is at least as fine as every SRF. The discretisation of S_d only changes the variance, never the mean.
+which is exact wherever S_d > 0 on the support of Rⱼ. That holds by construction. **So `film_j = ∫ Rⱼ L dλ`, in W m⁻² sr⁻¹: band-integrated and not normalised by ∫Rⱼ.** The band-averaged radiance is film_j / ∫Rⱼ dλ. M4 confirms this: two boxes over 2000–2100 nm with heights 1 and 0.25 under L = 1 give exactly **100.0 and 25.0**.
 
-**So `film_j = ∫ Rⱼ(λ) L(λ) dλ`, the band-integrated radiance weighted by the raw (un-normalised) response.** With L in W m⁻² sr⁻¹ nm⁻¹ and dimensionless R, the unit is W m⁻² sr⁻¹. The band-averaged spectral radiance is `film_j / ∫Rⱼ dλ`, in W m⁻² sr⁻¹ nm⁻¹. Confirmed by M4: two boxes over 2000–2100 nm with heights 1.0 and 0.25 under L = 1 give exactly **100.0 and 25.0**, not 1 and 1. The 2000–2400 box in Q1 gives exactly 400.0.
+A corollary, used in P21: film_j / ∫Rⱼ does not depend on the height of Rⱼ. Rescaling responses therefore changes only how samples are allocated between bands, not the answer.
 
 ## Q3. What silently goes wrong when done naively
 
-Evidence: `s03_pitfalls.py` → `outputs/03_pitfalls.json`, plus M3 above. Plate of case 4a, bands at 450, 650, 800, 900, 1200, 1600, 2100 and 2450 nm (FWHM 20). The ±1% alternation in the "correct" cases is Monte Carlo noise of a single 256-spp render.
+Evidence: `s03_pitfalls.py` → `outputs/03_pitfalls.json` (P1–P12); `s03b_more_pitfalls.py` → `outputs/03b_more_pitfalls.json` (P15–P25); `s08` (P14); `s09` (P13).
 
-| # | Naive input | What Mitsuba does | Effect |
+**Setup for P1–P12 and P15–P25:**
+- **Scene:** the plate of case 4a.
+- **Bands:** 450, 650, 800, 900, 1200, 1600, 2100 and 2450 nm, FWHM 20 nm.
+
+The ±1% alternation in "correct" cases is Monte Carlo noise of a single render.
+
+| # | Naive input or situation | What Mitsuba 3.9.1 does | Evidence |
 |---|---|---|---|
-| P1 | emitter `irradiance: 1.0` (a float) | becomes `d65` (`Properties::get_texture_impl`, emitter branch) | ratio to intended: 1.15, 0.81, 0.60 in the VNIR, then **exactly 0 beyond 830 nm**. No warning. |
-| P2 | emitter `irradiance: {"type": "rgb", ...}` | `d65` × sRGB upsampling | identical to P1: zero beyond 830 nm |
-| P3 | reflectance `{"type": "rgb", "value": [...]}` | sRGB sigmoid-polynomial upsampling, evaluated at any λ | grey 0.5 stays 0.5 (fine). "Vegetation green" [0.05, 0.30, 0.04] gives ρ = 0.0011 at 800 nm and ≈ 0 beyond (real leaves ≈ 0.5 in the NIR). "Soil" [0.35, 0.25, 0.15] gives 0.41 at 800 nm and 0.002 at 2100 nm. Arbitrary extrapolation, no warning. |
-| P4 | reflectance `0.5` (a float) | `uniform`, constant at every λ | correct (0.50 in all bands): safe |
-| P5 | SRF given as `uniform` | `std::bad_alloc` while building `specfilm` (loud) | use tabulated SRFs |
-| P6 | irradiance table ending at 2400 nm, band at 2450 | `regular` returns 0 beyond its table | 2450 nm band is **exactly 0**, no warning. A band straddling the end would be biased low. |
-| P7 | `blackbody` emitter, default range | `wavelength_min/max` default to 360/830 and it returns 0 outside | **0 beyond 830 nm.** With `wavelength_min=400, wavelength_max=2500` it matches Planck within MC noise (±1.8% at 64 spp). Matters for Phase 6 (thermal). |
-| P8 | relying on channel order | the docs say channels appear in alphabetical order; v3.9.1 returns them **in definition order** in both the tensor and the bitmap | name bands `band_000`, `band_001`, ... so both orders agree, and map channels by name |
-| P9 | `Film.write()` with the default `component_format` | `float16` in the EXR | 4.7 × 10⁻⁴ relative quantisation; `mi.render()` tensors are float32. Set `component_format="float32"`. |
-| P10 | sensor `srf` together with `specfilm` | error: "Spectral response function defined previously in sensor, but another was found in film." | loud, good |
-| P11 | `{"type": "spectrum", "value": [(λ, v), ...]}` | becomes `irregular` (or `regular` if evenly spaced) | correct to 2500 nm: safe |
-| P12 | `bitmap` textures as reflectance | 1 channel: spectrally flat. 3 channels from a file or `mi.Bitmap`: sRGB upsampling (as P3). 3-channel **`data` tensor without `raw=true`**: values read as upsampling coefficients, giving **ρ ≈ 1.0 at all wavelengths** (docs require `raw=true` but nothing enforces it). With `raw=true`: error when queried as a spectrum. | Mitsuba has no spectral (per-texel) texture: spatially varying spectra need another route (see Limitations) |
-| M3 | `hdrfilm` in a spectral variant | CIE XYZ development | **0 for all SWIR radiance** |
+| P1 | emitter `irradiance: 1.0` (a float) | becomes `d65` | intended-to-rendered ratio 1.15, 0.81, 0.60 in the VNIR, **exactly 0 beyond 830 nm**; no warning |
+| P2 | emitter `irradiance` as `rgb` | `d65` × sRGB upsampling | same as P1 |
+| P3 | reflectance as `rgb` | sRGB sigmoid upsampling extrapolated to any λ | grey 0.5 stays 0.5. Green [0.05, 0.30, 0.04] gives ρ = 0.0011 at 800 nm and about 0 beyond. Soil [0.35, 0.25, 0.15] gives 0.002 at 2100 nm. |
+| P4 | reflectance `0.5` (a float) | `uniform`, constant at every λ | correct: safe |
+| P5 | SRF given as `uniform` | `std::bad_alloc` building `specfilm` | loud |
+| P6 | irradiance table ending at 2400 nm | 0 beyond the table, no warning | 2450 nm band exactly 0. A band that straddles a table end is biased low: the 4a end bands were about 1% low until the tables were extended (item 6 of the review). |
+| P7 | `blackbody` with default range | 0 outside 360–830 nm | 0 beyond 830 nm; matches Planck once `wavelength_min/max` are set |
+| P8 | channel order | **definition order**, although the plugin docs say alphabetical | `bitmap_channel_names` keep definition order; read channels by name |
+| P9 | `Film.write()` default format | float16 EXR | 4.7 × 10⁻⁴ relative quantisation |
+| P10 | sensor `srf` plus `specfilm` | error | loud, good |
+| P11 | `{"type": "spectrum", "value": [(λ, v), ...]}` | `irregular` or `regular` | correct: safe |
+| P12 | `bitmap` textures | 1 channel: spectrally flat. 3 channels: sRGB upsampling. A 3-channel `data` tensor without `raw=true` gives **ρ ≈ 1 at all λ**. | no per-texel spectra (S1b) |
+| P13 | closed scene with wall reflectance > ≈ 0.975 | Russian roulette caps survival at 0.95, so surviving weight grows by ρ/0.95 per bounce. The second moment, Σ(ρ²/0.95)ᵏ, diverges. | ρ = 0.99, 512 seeds: mean −3.7%, median −14.5%, max 6.4× the truth, excess kurtosis 70. Capping depth at 100 without roulette agrees with the truncated series within 3 × 10⁻⁵. ρ = 0.9 is fine (`09_roulette.json`). |
+| P14 | many `specfilm` channels in `scalar_spectral` | `Struct::validate(): field "W" exceeds the maximum supported record size (4095 bytes)` | 1022 channels work, 1023 fail, 2100 fail (`08_grid_aggregation_scalar_spectral.json`). The cap is about 1022 float32 channels plus the weight channel. |
+| P15 | `sunsky` emitter | **exactly zero from about 750 nm upward** | band-averaged sky+sun radiance 0.27 at 710 nm, 0.0025 at 730 nm, 0 from 750 nm |
+| P16 | `regular` with a negative value, or an all-zero table | load errors: "entries must be non-negative", "no probability mass found" | loud |
+| P17 | one NaN knot (1200 nm) in a reflectance table | **every band NaN**: one NaN wavelength contaminates all bands of that sample | all 8 bands NaN |
+| P18 | reflectance > 1 (a percent-valued library) | not clamped | 99.6–100.4× too bright |
+| P19 | table wavelengths in micrometres | treated as nm, so 0 for every band | all bands 0 |
+| P20 | response truncated short of its support | signal lost silently | cutting a FWHM-20 Gaussian at ±0.5 FWHM keeps 76% of its integral |
+| P21 | a band's share of the summed response area | per-band noise grows as the share shrinks | Two equal-width bands: lowering one to height 0.1 (share 9%) raises its per-seed relative SD from 0.72% to 3.3%, with the same band average. Raising a band's height buys it samples. |
+| P22 | BSDFs available | **no diffuse-transmitting BSDF, no `rpv`, no `hapke`** in the wheel | plugin inventory in `03b_more_pitfalls.json` |
+| P23 | `dielectric` with a spectral IOR | error: `int_ior` "expected string, got object"; only scalar or named IORs | loud |
+| P24 | float32 wavelengths | representable spacing 3.1 × 10⁻⁵ nm at 400 nm and 2.4 × 10⁻⁴ nm at 2500 nm; tables finer than about 10⁻³ nm are not meaningful | `Q10` in `03b` |
+| P25 | upgrading Mitsuba | Open upstream pull request #1710 (per the review) would move the response weighting between sensor and film, which would change the film semantics derived in Q2. | Pin the version (`03b` records 3.9.1) and keep the 4a and 4b checks as an upgrade gate. |
 
 ## Q4. Absolute radiometric correctness
 
+**Expected values** are computed exactly. ρ, E, L_e and Rⱼ are piecewise-linear tables, exactly what `regular` evaluates. The plate integrand is a cubic between knots, integrated by 5-point Gauss–Legendre. The furnace's rational integrand uses 16 subdivisions per knot interval. `s00_quadrature_check.py` compares this with brute-force trapezoid rules (2 × 10⁶ points per band for the plate, 4 × 10⁶ for the furnace): largest relative differences are **1.9 × 10⁻¹⁴** and **2.2 × 10⁻¹³**.
+
+**Table coverage.** The scene tables now span 250–2650 nm, and the builders refuse a table that does not cover every response's support (`s1lib.assert_covers`).
+
 ### Q4a. Lambertian plate under a directional emitter
 
-Script: `s04a_lambertian_plate.py` (defaults: `scalar_spectral 32 4096`). Output: `outputs/04a_lambertian_scalar_spectral.csv` and `.json`.
+Script: `s04a_lambertian_plate.py` (32 hashed seeds × 4096 spp, 32 × 32 px; exits non-zero if any |z| > 5). Output: `outputs/04a_lambertian_scalar_spectral.csv` and `.json`.
 
 **Setup:**
-- **Plate:** Lambertian (`diffuse`), normal +z, 20 m × 20 m.
-- **Reflectance** ρ(λ) = 0.32 + 0.12 sin(2π(λ−400)/730) + 0.18 G(1250, 120) − 0.14 G(1450, 40) − 0.16 G(1940, 55) + 0.10 G(2200, 90), where G(c, s) is a unit-height Gaussian. Tabulated at 5 nm; range 0.20–0.61.
-- **Irradiance** E(λ) = π B(λ, 5778 K) (R_sun/AU)² (1 − 0.7 G(1380, 25)) (1 − 0.8 G(1870, 35)), in W m⁻² nm⁻¹ on a surface normal to the beam (the `directional` emitter's documented meaning). Tabulated at 5 nm; 1.79 at 500 nm and 0.049 at 2500 nm.
-- **Geometry and sensor:** incidence θ = 35°. Orthographic nadir camera that sees only the plate, 32 × 32 px, box filter, `path` integrator.
-- **Bands:** 24 Gaussian SRFs, FWHM 20 nm, centres evenly spaced from 420 to 2480 nm, tabulated at 1 nm and truncated at ±2 FWHM.
-
-**Expected value.** L(λ) = ρ(λ) E(λ) cos θ / π, so expected filmⱼ = (cos θ/π) ∫ Rⱼ ρ E dλ. ρ, E and Rⱼ are piecewise-linear tables, exactly what the `regular` plugin evaluates. Between knots of their union grid the integrand is a cubic, and `s1lib.integrate_product` integrates it with 5-point Gauss–Legendre, which is exact. It was checked against a 2 × 10⁶-point trapezoid (agreement 1.4 × 10⁻¹⁴). cos(35°)/π = 0.260744.
-
-**Noise model.** The sun is a delta light sampled deterministically and every pixel sees the same flat plate, so the only Monte Carlo noise is wavelength selection. Estimate = mean over K = 32 independent seeds of the per-seed image mean (4096 spp each, 1.3 × 10⁸ samples in total). Standard error SE = sample standard deviation over seeds / √K.
+- **Reflectance** ρ = 0.32 + 0.12 sin(2π(λ−400)/730) + 0.18 G(1250, 120) − 0.14 G(1450, 40) − 0.16 G(1940, 55) + 0.10 G(2200, 90).
+- **Irradiance** E = π B(λ, 5778 K)(R_sun/AU)² (1 − 0.7 G(1380, 25))(1 − 0.8 G(1870, 35)), in W m⁻² nm⁻¹ on a surface normal to the beam.
+- Both are tabulated at 5 nm over 250–2650 nm.
+- **Geometry:** incidence θ = 35°; orthographic nadir camera; box filter; `path` integrator.
+- **Bands:** 24 Gaussian SRFs, FWHM 20 nm, centres 420–2480 nm, tabulated at 1 nm over ±2 FWHM.
+- **Expected value:** filmⱼ = (cos θ/π) ∫Rⱼ ρ E dλ.
+- **Noise:** the only Monte Carlo noise is wavelength selection; SE is the spread over seeds / √32.
 
 | Band | Centre (nm) | Expected filmⱼ (W m⁻² sr⁻¹) | Rendered | SE | Expected band-avg L (W m⁻² sr⁻¹ nm⁻¹) | Rel. error | Rel. SE | z | < 1% |
 |---|---|---|---|---|---|---|---|---|---|
-| 00 | 420.0 | 3.09542 | 3.09531 | 0.00062 | 0.1454 | −3.5e−05 | 2.0e−04 | −0.18 | yes |
-| 01 | 509.6 | 4.14134 | 4.14054 | 0.00062 | 0.19453 | −1.9e−04 | 1.5e−04 | −1.29 | yes |
-| 02 | 599.1 | 4.05969 | 4.05980 | 0.00070 | 0.19069 | +2.7e−05 | 1.7e−04 | +0.15 | yes |
-| 03 | 688.7 | 3.15105 | 3.15077 | 0.00050 | 0.14801 | −9.0e−05 | 1.6e−04 | −0.57 | yes |
-| 04 | 778.3 | 2.05107 | 2.05109 | 0.00029 | 0.096343 | +9.2e−06 | 1.4e−04 | +0.07 | yes |
-| 05 | 867.8 | 1.25530 | 1.25566 | 0.00030 | 0.058964 | +2.8e−04 | 2.4e−04 | +1.17 | yes |
-| 06 | 957.4 | 0.940464 | 0.940422 | 0.00018 | 0.044175 | −4.5e−05 | 2.0e−04 | −0.23 | yes |
-| 07 | 1047.0 | 1.03847 | 1.03827 | 0.00016 | 0.048779 | −1.9e−04 | 1.5e−04 | −1.29 | yes |
-| 08 | 1136.5 | 1.31679 | 1.31682 | 0.00023 | 0.061852 | +2.1e−05 | 1.7e−04 | +0.12 | yes |
-| 09 | 1226.1 | 1.43004 | 1.42993 | 0.00023 | 0.067172 | −8.0e−05 | 1.6e−04 | −0.50 | yes |
-| 10 | 1315.7 | 1.16017 | 1.16019 | 0.00016 | 0.054495 | +1.5e−05 | 1.4e−04 | +0.11 | yes |
-| 11 | 1405.2 | 0.388268 | 0.388374 | 9.4e−05 | 0.018238 | +2.7e−04 | 2.4e−04 | +1.14 | yes |
-| 12 | 1494.8 | 0.375509 | 0.375491 | 7.3e−05 | 0.017638 | −4.6e−05 | 2.0e−04 | −0.24 | yes |
-| 13 | 1584.3 | 0.283195 | 0.283141 | 4.2e−05 | 0.013302 | −1.9e−04 | 1.5e−04 | −1.27 | yes |
-| 14 | 1673.9 | 0.200305 | 0.200312 | 3.5e−05 | 0.0094087 | +3.2e−05 | 1.7e−04 | +0.19 | yes |
-| 15 | 1763.5 | 0.193677 | 0.193662 | 3.1e−05 | 0.0090974 | −8.1e−05 | 1.6e−04 | −0.51 | yes |
-| 16 | 1853.0 | 0.0592794 | 0.0592781 | 9.0e−06 | 0.0027845 | −2.2e−05 | 1.5e−04 | −0.14 | yes |
-| 17 | 1942.6 | 0.135552 | 0.135590 | 3.3e−05 | 0.0063672 | +2.8e−04 | 2.4e−04 | +1.15 | yes |
-| 18 | 2032.2 | 0.224513 | 0.224503 | 4.4e−05 | 0.010546 | −4.4e−05 | 2.0e−04 | −0.22 | yes |
-| 19 | 2121.7 | 0.224784 | 0.224741 | 3.4e−05 | 0.010559 | −1.9e−04 | 1.5e−04 | −1.28 | yes |
-| 20 | 2211.3 | 0.176560 | 0.176565 | 3.0e−05 | 0.0082934 | +3.0e−05 | 1.7e−04 | +0.17 | yes |
-| 21 | 2300.9 | 0.107423 | 0.107413 | 1.7e−05 | 0.0050459 | −1.0e−04 | 1.6e−04 | −0.63 | yes |
-| 22 | 2390.4 | 0.0666915 | 0.0666919 | 9.3e−06 | 0.0031326 | +5.0e−06 | 1.4e−04 | +0.04 | yes |
-| 23 | 2480.0 | 0.0613356 | 0.0613546 | 1.4e−05 | 0.0028811 | +3.1e−04 | 2.4e−04 | +1.31 | yes |
+| 00 | 420.0 | 3.12092 | 3.12194 | 0.0006 | 0.1466 | +3.3e−4 | 1.9e−4 | +1.70 | yes |
+| 01 | 509.6 | 4.14134 | 4.14103 | 0.00062 | 0.19453 | −7.3e−5 | 1.5e−4 | −0.49 | yes |
+| 02 | 599.1 | 4.05969 | 4.06007 | 0.00077 | 0.19069 | +9.4e−5 | 1.9e−4 | +0.50 | yes |
+| 03 | 688.7 | 3.15105 | 3.15105 | 0.00055 | 0.14801 | −1.9e−6 | 1.7e−4 | −0.01 | yes |
+| 04 | 778.3 | 2.05107 | 2.05123 | 0.0004 | 0.096343 | +7.4e−5 | 2.0e−4 | +0.38 | yes |
+| 05 | 867.8 | 1.2553 | 1.25478 | 0.00018 | 0.058964 | −4.2e−4 | 1.4e−4 | −2.90 | yes |
+| 06 | 957.4 | 0.940464 | 0.940755 | 0.00018 | 0.044175 | +3.1e−4 | 1.9e−4 | +1.64 | yes |
+| 07 | 1047.0 | 1.03847 | 1.0384 | 0.00015 | 0.048779 | −7.0e−5 | 1.5e−4 | −0.47 | yes |
+| 08 | 1136.5 | 1.31679 | 1.31692 | 0.00025 | 0.061852 | +9.7e−5 | 1.9e−4 | +0.51 | yes |
+| 09 | 1226.1 | 1.43004 | 1.43003 | 0.00025 | 0.067172 | −4.1e−6 | 1.7e−4 | −0.02 | yes |
+| 10 | 1315.7 | 1.16017 | 1.16025 | 0.00023 | 0.054495 | +6.8e−5 | 2.0e−4 | +0.34 | yes |
+| 11 | 1405.2 | 0.388268 | 0.388116 | 6.1e−5 | 0.018238 | −3.9e−4 | 1.6e−4 | −2.51 | yes |
+| 12 | 1494.8 | 0.375509 | 0.375625 | 7.1e−5 | 0.017638 | +3.1e−4 | 1.9e−4 | +1.63 | yes |
+| 13 | 1584.3 | 0.283195 | 0.28317 | 4.2e−5 | 0.013302 | −8.8e−5 | 1.5e−4 | −0.60 | yes |
+| 14 | 1673.9 | 0.200305 | 0.200325 | 3.8e−5 | 0.0094087 | +9.7e−5 | 1.9e−4 | +0.51 | yes |
+| 15 | 1763.5 | 0.193677 | 0.193676 | 3.3e−5 | 0.0090974 | −7.7e−6 | 1.7e−4 | −0.04 | yes |
+| 16 | 1853.0 | 0.0592794 | 0.0592812 | 1.2e−5 | 0.0027845 | +3.1e−5 | 2.0e−4 | +0.16 | yes |
+| 17 | 1942.6 | 0.135552 | 0.135498 | 2.0e−5 | 0.0063672 | −4.0e−4 | 1.5e−4 | −2.66 | yes |
+| 18 | 2032.2 | 0.224513 | 0.224584 | 4.3e−5 | 0.010546 | +3.2e−4 | 1.9e−4 | +1.66 | yes |
+| 19 | 2121.7 | 0.224784 | 0.224766 | 3.3e−5 | 0.010559 | −8.0e−5 | 1.5e−4 | −0.54 | yes |
+| 20 | 2211.3 | 0.17656 | 0.176577 | 3.4e−5 | 0.0082934 | +9.2e−5 | 1.9e−4 | +0.48 | yes |
+| 21 | 2300.9 | 0.107423 | 0.107423 | 1.9e−5 | 0.0050459 | −4.1e−6 | 1.7e−4 | −0.02 | yes |
+| 22 | 2390.4 | 0.0666915 | 0.0666966 | 1.3e−5 | 0.0031326 | +7.6e−5 | 2.0e−4 | +0.39 | yes |
+| 23 | 2480.0 | 0.0619331 | 0.0619076 | 9.1e−6 | 0.0029091 | −4.1e−4 | 1.5e−4 | −2.81 | yes |
 
-∫Rⱼ dλ = 21.289 nm for every band.
+∫Rⱼ dλ = 21.289 nm for every band. Bands 00 and 23 changed by about +1% from the previous revision, because about 0.93% of their response previously lay outside the 400–2500 nm tables.
 
-**1% agreement is reached in every band, including all 19 beyond 830 nm and all 6 beyond 2000 nm.** The worst |relative error| is 3.1 × 10⁻⁴ and the worst |z| is 1.31.
+**Result.** Every band, including all 19 beyond 830 nm, is within 0.042% (worst band 05: −4.2 × 10⁻⁴). The largest |error| + 3 SE over bands is 9.0 × 10⁻⁴, so a per-band bias above about 0.09% is excluded.
 
-**Bias versus noise.** The z-scores repeat with period 6 (24 bands ÷ 4 shifted wavelengths). The four wavelengths of one sample always land in bands j, j+6, j+12 and j+18, so those four errors are one random variable, and there are about 6 independent z values, not 24. The Σz² values quoted in the JSON overstate the degrees of freedom and should not be read as a χ² test. No bias is detectable. A per-band bias larger than about 3 SE ≈ 7 × 10⁻⁴ would have shown.
+**Statistics.** The 24 z-scores are not independent. The four wavelengths of a sample land in bands j, j+6, j+12 and j+18. The six groups' shares are multinomial and sum to one, so the across-seed correlation matrix has **rank 5** (eigenvalues 6.7, 6.2, 4.7, 3.8, 2.6, then ≤ 0.05; mean correlation between bands j and j+6 is 0.994). There are about 5 independent tests, and the largest |z| of 2.9 is unremarkable.
 
-Metal (`metal_ad_spectral`, 256 seeds × 4096 spp, `outputs/04a_lambertian_metal_ad_spectral.csv`): worst |relative error| 1.45 × 10⁻⁴, worst |z| 2.24 (the same period-6 grouping, so about 6 independent draws). SE is about 7 × 10⁻⁵, so any bias is below about 2 × 10⁻⁴. Wall time 14.6 s for 1.07 × 10⁹ samples, against 20.8 s for 1.3 × 10⁸ on the CPU.
+**Metal** (256 seeds × 4096 spp, 1.07 × 10⁹ samples): worst band 9.6 × 10⁻⁵, largest |z| 1.47, |error| + 3 SE ≤ 2.9 × 10⁻⁴, rank 5. The review's tighter reruns put the plate within 2 × 10⁻⁵.
 
 ### Q4b. Multi-bounce: spectral closed furnace
 
-Script: `s04b_furnace.py scalar_spectral 64 1024`. Output: `outputs/04b_furnace_scalar_spectral.csv` and `.json`.
+Script: `s04b_furnace.py` (256 hashed seeds × 1024 spp, 32 × 32 px; exits non-zero if any |z| > 5). Output: `outputs/04b_furnace_scalar_spectral.csv` and `.json`.
 
 **Setup:**
-- **Enclosure:** Mitsuba's 2 m `cube` mesh with `flip_normals`. Its walls are diffuse with reflectance ρ(λ) and are also `area` emitters with radiance L_e(λ). The camera sits at the centre, 32 × 32 px.
-- **Integrator:** `path` with unlimited depth and Russian roulette from depth 5 (unbiased).
-- **Reflectance** ρ(λ) = 0.45 + 0.30 sin(2πλ/50 nm), tabulated at 1 nm, range 0.15–0.75.
-- **Emission** L_e(λ) = 0.02 + 0.08 (λ/2500)² (1 + 0.5 cos(2πλ/700)), in W m⁻² sr⁻¹ nm⁻¹.
-- **Bands:** 21 Gaussian SRFs, FWHM 60 nm, centres 450, 550, ..., 2450 nm.
-
-**Expected value.** For any closed enclosure with uniform walls, L = L_e + ρL everywhere, so L = L_e/(1−ρ) and expected filmⱼ = ∫ Rⱼ L_e/(1−ρ) dλ. This is computed by Gauss–Legendre on 16 sub-intervals per knot interval, with agreement 2 × 10⁻¹³ against a 4 × 10⁶-point trapezoid.
-
-**Why the test discriminates.** The 50 nm period of ρ is shorter than the 60 nm FWHM, so ρ swings over its whole range inside every band. A transport that used band-averaged inputs, or any RGB-like approximation, would give the "coarse" value ∫Rⱼ L_e / (1 − ρ̄ⱼ), which is 16–18% lower.
+- **Enclosure:** cube mesh, inward normals. Walls are diffuse with ρ = 0.45 + 0.30 sin(2πλ/50 nm) (range 0.15–0.75, 1 nm table) and emit L_e = 0.02 + 0.08(λ/2500)²(1 + 0.5 cos(2πλ/700)).
+- **Integrator:** `path` with unlimited depth and Russian roulette from depth 5 (unbiased for ρ ≤ 0.75; see P13).
+- **Bands:** 21 Gaussian SRFs, FWHM 60 nm, centres 450–2450 nm.
+- **Expected value:** filmⱼ = ∫Rⱼ L_e/(1 − ρ) dλ.
+- **Coarse comparison:** the band-averaged ("coarse") prediction is ∫Rⱼ L_e dλ / (1 − ρ̄ⱼ).
 
 | Band | Centre (nm) | Expected (per-λ) | Coarse (band-mean ρ) | Rendered | SE | Rel. error | Rel. SE | z | Coarse gap | z vs coarse | < 1% |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 00 | 450 | 2.97471 | 2.4424 | 2.97583 | 0.0010 | +3.8e−04 | 3.4e−04 | +1.10 | −17.9% | +523 | yes |
-| 01 | 550 | 3.37175 | 2.8264 | 3.37117 | 0.0010 | −1.7e−04 | 3.0e−04 | −0.57 | −16.2% | +536 | yes |
-| 02 | 650 | 3.85283 | 3.2298 | 3.85112 | 0.0012 | −4.4e−04 | 3.0e−04 | −1.48 | −16.2% | +536 | yes |
-| 03 | 750 | 4.20282 | 3.5240 | 4.20042 | 0.0012 | −5.7e−04 | 2.8e−04 | −2.06 | −16.2% | +581 | yes |
-| 04 | 850 | 4.18097 | 3.5068 | 4.18058 | 0.0012 | −9.2e−05 | 2.8e−04 | −0.33 | −16.1% | +584 | yes |
-| 05 | 950 | 3.87555 | 3.2510 | 3.87684 | 0.0011 | +3.3e−04 | 2.8e−04 | +1.18 | −16.1% | +569 | yes |
-| 06 | 1050 | 3.77294 | 3.1636 | 3.77502 | 0.0012 | +5.5e−04 | 3.3e−04 | +1.68 | −16.1% | +493 | yes |
-| 07 | 1150 | 4.41489 | 3.6996 | 4.41464 | 0.0011 | −5.9e−05 | 2.5e−04 | −0.24 | −16.2% | +655 | yes |
-| 08 | 1250 | 5.85774 | 4.9080 | 5.85619 | 0.0018 | −2.6e−04 | 3.0e−04 | −0.88 | −16.2% | +537 | yes |
-| 09 | 1350 | 7.42868 | 6.2264 | 7.43011 | 0.0021 | +1.9e−04 | 2.8e−04 | +0.69 | −16.2% | +579 | yes |
-| 10 | 1450 | 8.12645 | 6.8148 | 8.12572 | 0.0026 | −9.1e−05 | 3.2e−04 | −0.28 | −16.1% | +502 | yes |
-| 11 | 1550 | 7.47128 | 6.2687 | 7.47401 | 0.0026 | +3.7e−04 | 3.4e−04 | +1.07 | −16.1% | +471 | yes |
-| 12 | 1650 | 6.11333 | 5.1301 | 6.11197 | 0.0016 | −2.2e−04 | 2.7e−04 | −0.83 | −16.1% | +601 | yes |
-| 13 | 1750 | 5.55535 | 4.6581 | 5.55420 | 0.0015 | −2.1e−04 | 2.7e−04 | −0.75 | −16.2% | +587 | yes |
-| 14 | 1850 | 7.01679 | 5.8779 | 7.01647 | 0.0018 | −4.6e−05 | 2.6e−04 | −0.17 | −16.2% | +620 | yes |
-| 15 | 1950 | 10.2713 | 8.6041 | 10.2790 | 0.0029 | +7.6e−04 | 2.9e−04 | +2.63 | −16.2% | +568 | yes |
-| 16 | 2050 | 13.5047 | 11.319 | 13.5085 | 0.0043 | +2.8e−04 | 3.2e−04 | +0.89 | −16.2% | +509 | yes |
-| 17 | 2150 | 14.5482 | 12.201 | 14.5444 | 0.0042 | −2.6e−04 | 2.9e−04 | −0.92 | −16.1% | +561 | yes |
-| 18 | 2250 | 12.6845 | 10.645 | 12.6764 | 0.0037 | −6.4e−04 | 2.9e−04 | −2.16 | −16.1% | +543 | yes |
-| 19 | 2350 | 9.55882 | 8.0236 | 9.55765 | 0.0026 | −1.2e−04 | 2.7e−04 | −0.46 | −16.1% | +597 | yes |
-| 20 | 2450 | 7.93845 | 6.5303 | 7.93911 | 0.0028 | +8.4e−05 | 3.5e−04 | +0.24 | −17.7% | +510 | yes |
+| 00 | 450 | 3.02442 | 2.5357 | 3.02559 | 0.00048 | +3.8e−4 | 1.6e−4 | +2.44 | −16.2% | +1027 | yes |
+| 01 | 550 | 3.37175 | 2.8264 | 3.37127 | 0.00049 | −1.4e−4 | 1.4e−4 | −0.99 | −16.2% | +1122 | yes |
+| 02 | 650 | 3.85283 | 3.2298 | 3.85281 | 0.00061 | −4.3e−6 | 1.6e−4 | −0.03 | −16.2% | +1028 | yes |
+| 03 | 750 | 4.20282 | 3.524 | 4.20264 | 0.00058 | −4.4e−5 | 1.4e−4 | −0.32 | −16.2% | +1180 | yes |
+| 04 | 850 | 4.18097 | 3.5068 | 4.181 | 0.00065 | +6.9e−6 | 1.5e−4 | +0.04 | −16.1% | +1045 | yes |
+| 05 | 950 | 3.87555 | 3.251 | 3.87535 | 0.00058 | −5.3e−5 | 1.5e−4 | −0.35 | −16.1% | +1075 | yes |
+| 06 | 1050 | 3.77294 | 3.1636 | 3.77286 | 0.00058 | −2.1e−5 | 1.5e−4 | −0.14 | −16.1% | +1052 | yes |
+| 07 | 1150 | 4.41489 | 3.6996 | 4.41593 | 0.00068 | +2.4e−4 | 1.5e−4 | +1.52 | −16.2% | +1050 | yes |
+| 08 | 1250 | 5.85774 | 4.908 | 5.85692 | 0.00086 | −1.4e−4 | 1.5e−4 | −0.94 | −16.2% | +1097 | yes |
+| 09 | 1350 | 7.42868 | 6.2264 | 7.42854 | 0.0011 | −1.8e−5 | 1.5e−4 | −0.12 | −16.2% | +1090 | yes |
+| 10 | 1450 | 8.12645 | 6.8148 | 8.12677 | 0.0011 | +3.9e−5 | 1.4e−4 | +0.28 | −16.1% | +1159 | yes |
+| 11 | 1550 | 7.47128 | 6.2687 | 7.47188 | 0.0011 | +8.0e−5 | 1.5e−4 | +0.54 | −16.1% | +1077 | yes |
+| 12 | 1650 | 6.11333 | 5.1301 | 6.11295 | 0.00089 | −6.3e−5 | 1.5e−4 | −0.43 | −16.1% | +1099 | yes |
+| 13 | 1750 | 5.55535 | 4.6581 | 5.55501 | 0.00079 | −6.1e−5 | 1.4e−4 | −0.43 | −16.2% | +1129 | yes |
+| 14 | 1850 | 7.01679 | 5.8779 | 7.01746 | 0.001 | +9.6e−5 | 1.5e−4 | +0.66 | −16.2% | +1116 | yes |
+| 15 | 1950 | 10.2713 | 8.6041 | 10.2725 | 0.0015 | +1.2e−4 | 1.5e−4 | +0.78 | −16.2% | +1106 | yes |
+| 16 | 2050 | 13.5047 | 11.319 | 13.5051 | 0.002 | +2.9e−5 | 1.5e−4 | +0.19 | −16.2% | +1073 | yes |
+| 17 | 2150 | 14.5482 | 12.201 | 14.5455 | 0.0021 | −1.9e−4 | 1.5e−4 | −1.28 | −16.1% | +1100 | yes |
+| 18 | 2250 | 12.6845 | 10.645 | 12.6827 | 0.0019 | −1.5e−4 | 1.5e−4 | −0.95 | −16.1% | +1052 | yes |
+| 19 | 2350 | 9.55882 | 8.0236 | 9.55791 | 0.0014 | −9.5e−5 | 1.4e−4 | −0.67 | −16.1% | +1123 | yes |
+| 20 | 2450 | 8.22882 | 6.8999 | 8.22786 | 0.0013 | −1.2e−4 | 1.6e−4 | −0.74 | −16.1% | +1022 | yes |
 
-Values are filmⱼ in W m⁻² sr⁻¹.
+Values are filmⱼ in W m⁻² sr⁻¹. The end bands changed by about 2.5% from the previous revision because of the table extension.
 
-**1% agreement in every band.** The worst |relative error| is 7.6 × 10⁻⁴ and the worst |z| is 2.6 among 21 correlated bands. The rendered values sit at least **471 standard errors** from the coarse prediction, so inter-reflection is transported per wavelength, with the same wavelengths carried along the whole path. There is no evidence of bias at the 3 × 10⁻⁴ (1 SE) level. Russian-roulette paths are heavy-tailed; 64 seeds keep the SE estimate stable. A 16-seed run gave |z| up to 3.4 with the same mean errors, which I attribute to an underestimated SE. Metal (`outputs/04b_furnace_metal_ad_spectral.csv`, 64 × 1024): worst |relative error| 8.9 × 10⁻⁴, worst |z| 3.7, |z| vs coarse ≥ 480.
+**Result.** Every band is within 0.039% (worst band 00, z = 2.4). The largest |error| + 3 SE is 8.6 × 10⁻⁴, so **agreement within 0.1% is supported by this run alone.** The rendered values lie at least **1022 standard errors** from the coarse prediction, so inter-reflection is transported per wavelength. The furnace's band estimates are only weakly correlated (correlation rank 21).
 
-**Side finding: the analytic `sphere` is biased as an inward-facing emitter.** I first built the furnace from Mitsuba's analytic `sphere` with `flip_normals`. It renders **+0.65% high per bounce** (+0.83% at unbounded depth for ρ = 0.5, z ≈ 70) in **both `scalar_rgb` and `scalar_spectral`**, so it is not a spectral problem. With emitter-only or BSDF-only sampling (the `direct` integrator) it is exact; only MIS is biased, and the cube mesh is unbiased in every mode. Evidence: `s04b_sphere_emitter_bias.py` → `outputs/04b_sphere_emitter_bias.json`.
+**Metal** (same configuration): worst band 2.7 × 10⁻⁴, largest |z| 1.78, |z| vs coarse ≥ 1043. The review's reruns put the furnace within 3 × 10⁻⁴ on CPU and 9 × 10⁻⁵ on Metal.
 
-Hypothesis from reading `src/shapes/sphere.cpp`: `sample_direction()` treats a point on the sphere as *inside*, using the threshold radius·(1 + RayEpsilon) when `flip_normals` is set, and returns the area-sampling pdf (= cos/π here). `pdf_direction()`, used for the MIS weight of BSDF-sampled hits, tests `sin_alpha < OneMinusEpsilon` and can classify the same point as *outside*, returning the uniform-cone pdf with cos α ≈ 0, which is 1/(2π). The MIS weights then no longer sum to one. This is not confirmed with a patched build. **Implication for WP-1.5: do not model a sky dome or enclosure with an analytic sphere area emitter.** Use `constant` or `envmap`-style emitters or meshes, and keep a furnace test in the suite.
+A previous revision reported Metal furnace |z| up to 3.7 and attributed it to heavy-tailed roulette. Reruns showed those were fluctuations; the explanation is withdrawn. The real roulette effect is P13.
+
+**Side finding: analytic sphere as a combined emitter and reflector (3.9.1).** An analytic `sphere` that is both an area emitter and a diffuse reflector renders high under MIS. Evidence: `s04b_sphere_emitter_bias.py` → `outputs/04b_sphere_emitter_bias.json`, r = 1 at the origin, ρ = 0.5:
+- **Biased:** +0.64% for `direct` with MIS, +0.85% unbounded, in both `scalar_rgb` and `scalar_spectral`.
+- **Unbiased:** emitter-only and BSDF-only sampling; the cube.
+
+**Mechanism.** For reference points on the sphere's own surface, `Sphere::sample_direction` and `pdf_direction` disagree, so the MIS weights do not sum to one. The review confirmed this through the Python API.
+
+**Size depends on radius and centre** (review measurements):
+
+| Sphere | Bias |
+|---|---|
+| r = 10 | −0.007% |
+| r = 0.37 | +0.30% |
+| r = 1 at the origin | +0.64% |
+| r = 1 centred at (3, −2, 5) | +1.22% |
+
+A receiver strictly inside an emitting sphere is unaffected. Per the review it is fixed upstream in mitsuba3 pull request #1965 (merged after 3.9.1), so no upstream report is needed.
 
 ## Q5. Cost
 
-Script: `s05_cost.py [variant]`. Outputs: `outputs/05_cost_scalar_spectral.{csv,json}`, `outputs/05_cost_metal_ad_spectral.{csv,json}` and `outputs/05_cost_accuracy_*.csv`.
+Script: `s05_cost.py [variant]` → `outputs/05_cost_{scalar,metal_ad}_spectral.{csv,json}`, `outputs/05_cost_accuracy*_*.csv`.
 
 **Setup:**
-- **Bands:** N contiguous Gaussian bands tiling 400–2500 nm, FWHM = spacing = 2100/N nm (70 nm for N = 30, 7 nm for N = 300).
+- **Bands:** N contiguous Gaussian bands tiling 400–2500 nm, FWHM = spacing = 2100/N nm.
 - **Image:** 64 × 64 px.
-- **Metric:** per-pixel relative noise of a band = standard deviation over pixels / mean. Pixels are statistically identical in both scenes. The median over bands is reported.
-- **Scenes:** "plate" is pure wavelength-selection noise; "furnace" adds heavy multi-bounce path noise.
-- **Timing:** wall time of `mi.render()` only, after a warm-up render on JIT variants. Run-to-run timing scatter is about ±20%.
+- **Metric:** per-pixel relative noise of a band (standard deviation over pixels / mean; pixels are statistically identical), median over bands.
+- **Scenes:** "plate" is spectrally and spatially uniform, so noise is wavelength selection only; "furnace" adds multi-bounce path noise.
+- **Timing:** wall time of `mi.render()` after a warm-up on JIT variants. Timings of renders shorter than about 0.5 s scatter by up to 3×; per-band costs below use the longer renders.
 
-**Noise versus spp, independent sampler** (experiment A). Noise follows rel ≈ c √(N/spp) exactly across 4–1024 spp. Fitted c:
+**Noise versus spp, independent sampler.** rel ≈ c √(N/spp) from 4 to 1024 spp:
 
-| Scene | N = 30 | N = 300 |
+| Scene | c at N = 30 | c at N = 300 |
 |---|---|---|
-| plate (CPU and Metal) | 0.365 | 0.400 |
-| furnace (CPU and Metal) | 0.447 | 0.408 |
+| plate | 0.364 | 0.400 |
+| furnace | 0.447 | 0.407 |
 
-For example, plate N = 30: 1.00 at 4 spp, 0.063 at 1024 spp. Plate N = 300: 3.45 at 4 spp, 0.216 at 1024 spp. A pure Bernoulli band selection with 4 wavelengths per sample would give c = 0.5; overlapping Gaussian SRFs lower it. At N = 300 the furnace (multi-bounce) is barely noisier than the flat plate: **with many bands, wavelength-selection noise dominates everything else.**
+For example, plate N = 300: 3.46 at 4 spp, 0.217 at 1024 spp. With many bands, wavelength-selection noise dominates even the multi-bounce scene.
 
-**Noise versus number of bands at fixed spp** (experiment B, plate, 64 spp). Per-band noise ∝ √N: c = 0.28, 0.36, 0.39, 0.40, 0.40, 0.39 for N = 10, 30, 100, 200, 300, 1000. To hold per-band noise fixed, samples must grow ∝ N.
+**Noise versus N at fixed spp** (plate, 64 spp): c = 0.364, 0.393, 0.399, 0.400 and 0.388 for N = 30, 100, 200, 300 and 1000, so per-band noise ∝ √N. N = 10 is not run: its 210 nm wide responses would run past the scene tables, and the coverage check refuses it.
 
-**Cost per sample grows linearly with N** (experiment B, µs per sample):
+**Cost per sample grows with N** (from the 1024-spp experiment-A renders):
 
-| N | 10 | 30 | 100 | 200 | 300 | 1000 |
-|---|---|---|---|---|---|---|
-| CPU `scalar_spectral` | 0.15 | 0.18 | 0.26 | 0.40 | 0.66 | 1.76 |
-| GPU `metal_ad_spectral` | 0.018 | 0.031 | 0.096 | 0.28 | 0.42 | 2.0 |
+| N | CPU (µs per sample) | Metal (µs per sample) |
+|---|---|---|
+| 30 | 0.22 | 0.016 |
+| 300 | 0.82 | 0.42 (256 spp) |
 
-That is ≈ 0.14 µs + 1.6 ns × N on the CPU and ≈ 2 ns × N on Metal: `specfilm::prepare_sample` evaluates every SRF at 4 wavelengths per sample and splats N channels. Metal is 6–11× faster than the CPU at N ≤ 30, but **only 1.4–1.6× faster at N = 200–300 and slower at N = 1000**. Together, the total cost of a fixed per-band noise level is O(N²) for large N with the independent sampler.
+On the CPU that is roughly 0.15 µs + 2 ns × N: `specfilm` evaluates every SRF at 4 wavelengths per sample and splats N channels. Metal is about 14× faster than the CPU at N = 30, but only about 2× faster at N = 300, because the per-band film work dominates on both.
 
-**Samplers** (experiments C and D, 256 spp). Stratified samplers stratify the 1D wavelength dimension per pixel:
+**Samplers** (256 spp; stratified samplers stratify the wavelength dimension per pixel):
 
 | Case | independent | stratified | multijitter | ldsampler |
 |---|---|---|---|---|
-| plate, N = 30 | 0.126 | 0.0080 | 0.0079 | 0.0000* |
+| plate, N = 30 | 0.124 | 0.0079 | 0.0079 | 0.0000 |
 | plate, N = 300 | 0.43 | 0.21 | 0.21 | 0.072 |
-| furnace, N = 30 | 0.154 | 0.066 | 0.067 | 0.067 |
+| furnace, N = 30 | 0.153 | 0.067 | 0.067 | 0.066 |
 | furnace, N = 300 | 0.44 | 0.25 | 0.25 | 0.12 |
 
-Stratification helps strongly once spp ≫ N. Accuracy (experiment D, plate, 8 seeds): `stratified` and `multijitter` are unbiased (mean relative error ≤ 3 × 10⁻⁶ across bands; max |z| 2.4 and 3.0 among 30 bands; 3.0 and 3.7 among 300).
+**Per-band accuracy of the samplers** (experiment D, plate, 16 hashed seeds, every band; `05_cost_accuracy_bands_scalar_spectral.csv`):
+- **N = 30:** `stratified` and `multijitter` are within 5.4 × 10⁻⁵ in every band, max |z| 1.7 and 2.3.
+- **N = 300:** experiment D found one correlated group of four bands (j = 45, 120, 195, 270) at z ≈ −4.8 for `stratified`. A rerun with 64 fresh seeds (`s05b_stratified_bias_check.py`) puts the same group at z ≈ −0.86 and every band within |z| ≤ 2.25. It was a fluctuation, and no per-band bias is detected.
+- **`ldsampler`:** its scrambling does depend on the seed (results differ between seeds). But it is a near-zero-variance estimator on this smooth 1D problem: relative SE about 2 × 10⁻⁸ at N = 30. Its residual errors (median 1 × 10⁻⁷, a float32 floor) are therefore resolved as large z-scores (max 54). The previous revision's "not randomised by seed" diagnosis was wrong. Prefer `stratified` or `multijitter` anyway, because seed-to-seed error bars on `ldsampler` reflect float32 rounding rather than estimator noise.
 
-\* `ldsampler` gives results that are nearly identical across seeds (relative SE 2 × 10⁻⁸, max |z| = 15 at N = 30, while the actual error is about 1 × 10⁻⁴). Its randomisation does not depend on the render seed in a way that makes seed-to-seed scatter a valid error estimate, so **seed-based error bars are invalid with `ldsampler`.** Use `stratified` or `multijitter`.
+### Mixed pixels: stratification does not remove per-band noise
 
-**Projection: 512 × 512 px, 200 bands, 1% per-pixel per-band noise** (`projection_512x512_200_bands_1pct` in the JSON). Uses the asymptotic local log-log slope from the two highest-spp points (experiment E) and measured throughput at N = 200.
+Evidence: `s07_mixed_pixel.py` → `outputs/07_mixed_pixel_scalar_spectral.{csv,json}`.
 
-| Scene / sampler | spp needed | samples | CPU (scalar) | Metal |
+**Setup:**
+- **Scene:** case-4a geometry with spectrally flat illumination.
+- **Uniform:** ρ = 0.35 everywhere.
+- **Mixed:** every pixel an exact 50/50 checkerboard of ρ = 0.1 and 0.6, with the period equal to one pixel and aligned to the pixel grid.
+- **Truth:** identical for both, the same band-averaged radiance in every band and pixel.
+
+Per-pixel relative noise (median over bands); in brackets, the mean across-pixel correlation of errors in adjacent bands:
+
+| N, spp | uniform, independent | uniform, stratified | mixed, independent | mixed, stratified |
 |---|---|---|---|---|
-| plate, independent | 3.2 × 10⁵ | 8.3 × 10¹⁰ | ≈ 9.6 h | ≈ 7.8 h |
-| furnace, independent | 3.3 × 10⁵ | 8.8 × 10¹⁰ | ≈ 21 h | ≈ 6.3 h |
-| plate, stratified | 1.5 × 10³ | 3.9 × 10⁸ | ≈ 3 min | ≈ 2 min |
-| furnace, stratified | 1.7 × 10⁴ | 4.4 × 10⁹ | ≈ 1.1 h | ≈ 0.3 h† |
+| 30, 1024 | 0.0625 (+0.07) | 0.0010 (−0.47) | 0.0795 (+0.13) | **0.0443 (+0.06)** |
+| 200, 1024 | 0.176 (+0.23) | 0.0167 (−0.46) | 0.219 (+0.24) | **0.127 (+0.22)** |
+| 200, 4096 | 0.088 | 0.0024 | 0.109 | **0.063** |
 
-† The Metal run was capped at 1024 spp, so its own fit (0.13 h) uses a steeper pre-asymptotic slope. Applying the CPU's asymptotic slope (−0.56) to the Metal 1024-spp point gives about 0.3 h.
+For a uniform pixel, stratification gives each band its fair share of wavelengths and the noise falls faster than 1/√spp. For a mixed pixel, the samples landing in a band are a random subset of sub-pixel positions, so each band sees a different random mix of 0.1 and 0.6:
+- **Noise returns to the 1/√spp law.** The local slope is −0.51.
+- **It is uncorrelated between bands.** Adjacent-band correlation is about +0.06 at N = 30, against −0.47 for the uniform pixel.
 
-The plate rows are a lower bound: spectral noise only, trivial geometry. The furnace is pessimistic for outdoor scenes (ρ up to 0.75, unbounded bounces). Real scenes will also spend more time per sample on geometry, which dilutes the O(N) film overhead.
+**Consequence:** a mixed pixel's spectrum acquires band-to-band jitter that is not a physical mixture. This matters for training data, where mixed pixels are common.
+
+### Projection: 512 × 512 px, 200 bands, 1% per-pixel per-band noise
+
+This uses the local log-log slope of the two highest-spp points and the throughput measured at N = 200. Sources: `projection_*` entries in `05_cost_*.json` and `07_mixed_pixel_scalar_spectral.json`.
+
+| Case | spp needed | CPU | Metal |
+|---|---|---|---|
+| uniform pixels, independent | 3.3 × 10⁵ | ≈ 13 h | ≈ 6.3 h |
+| uniform pixels, stratified | 1.5 × 10³ | ≈ 3.5 min | ≈ 2 min |
+| **50/50 mixed pixels, stratified** | **1.6 × 10⁵** | **≈ 10 h** | not run |
+| furnace, independent | 3.3 × 10⁵ | ≈ 27 h | ≈ 6.8 h |
+| furnace, stratified | 1.7 × 10⁴ | ≈ 1.5 h | ≈ 0.1 h† |
+
+† The Metal run stops at 1024 spp, so its slope (−0.83) is pre-asymptotic and optimistic; the CPU's asymptotic slope (−0.56) applied to the Metal 1024-spp point gives about 0.3 h.
+
+**The uniform-pixel stratified row applies only to spatially uniform pixels.** Any sub-pixel contrast (edges, texture, mixed materials) brings the per-band noise back to about √(N/spp). Real scenes will also cost more per sample in geometry.
+
+### Box channels with responses applied afterwards
+
+Evidence: `s08_grid_aggregation.py` → `outputs/08_grid_aggregation_scalar_spectral.json`.
+
+The previous revision argued that rendering a fine grid of narrow channels and applying responses afterwards is noisier. That is wrong: the response-weighted sum of box channels spends the same samples on Rⱼ's support as rendering Rⱼ directly.
+
+| Target | Box channels | Noise, direct | Noise, aggregated |
+|---|---|---|---|
+| N = 30 | 462 boxes of 5 nm | 0.0625 | 0.0666 |
+| N = 200 | 854 boxes of 2.5 nm | 0.1766 | 0.1773 |
+
+The review measured 0.1261 against 0.1247 and 0.3535 against 0.3506. A single box channel alone is much noisier (0.33 and 0.46), but that is irrelevant once responses are applied.
+
+**The real constraints of a fine channel grid:**
+1. **Per-sample film cost** grows linearly with the number of channels (above).
+2. **Memory** grows with the number of channels.
+3. **A hard cap of about 1022 channels** per `specfilm` in `scalar_spectral` (P14): a 1 nm grid over 400–2500 nm (2100 channels) does not run.
 
 ## Q6. Determinism
 
-Script: `s06_determinism.py` → `outputs/06_determinism.json`. 64 × 64 px, 64 spp unless stated. SHA-256 of the float32 tensor.
+Script: `s06_determinism.py` → `outputs/06_determinism.json`. 64 × 64 px; hashed seeds; 64 spp unless stated.
 
-| Configuration | Same seed, repeated / new process | Across thread counts (1, 3, 7, default) | 1024 spp |
+| Configuration | Same seed, repeated / new process | Across thread counts | 1024 spp |
 |---|---|---|---|
-| CPU, `box` filter, automatic block size | identical / identical | **different** (threads 1 and 3 vs default) | n/a |
-| CPU, `box` filter, `block_size: 16` | identical | **identical** | identical |
-| CPU, `gaussian` filter (Mitsuba's default) | **differs** (max pixel diff 3.5 × 10⁻⁷ of band mean) | differs | differs |
-| Metal, `box` | identical at 64 spp | n/a | **differs** (5.6 × 10⁻⁷) |
-| Metal, `gaussian` | differs (6 × 10⁻⁷) | n/a | differs (1.6 × 10⁻⁶) |
+| CPU, `box`, automatic block size | identical / identical | **differs** (threads 1 and 3 vs default) | n/a |
+| CPU, `box`, `block_size: 16` | identical | **identical** (default, 1, 3, 7) | identical |
+| CPU, `gaussian` (Mitsuba's default filter) | **differs** (3.6 × 10⁻⁷ of band mean) | differs | differs |
+| Metal, `box` | identical at 64 spp | n/a | **differs** (5.4 × 10⁻⁷) |
+| Metal, `gaussian` | differs (6 × 10⁻⁷) | n/a | differs (1.3 × 10⁻⁶) |
 
-A different seed always gives a different hash. Causes:
-- With no `block_size`, the scalar renderer picks a block size from the thread count (`integrator.cpp`: halve the block until there are at least as many blocks as threads), and each pixel's RNG seed depends on block id and size.
-- Filters with a footprint wider than a pixel make neighbouring blocks overlap, and the order of their float additions depends on thread scheduling.
-- Metal accumulates with atomics in arbitrary order.
+**Causes:**
+- **Automatic block size.** The CPU picks the block size from the thread count, and per-pixel RNG streams depend on block id and size.
+- **Gaussian filter.** Its footprint makes neighbouring blocks overlap, and the order of float additions depends on scheduling.
+- **Metal.** It accumulates with atomics in arbitrary order.
 
-**Recipe for bit-reproducible CPU output: box reconstruction filter plus an explicit integrator `block_size`.** It was confirmed again by reruns: `s04b_furnace.py` produced byte-identical numbers in two separate runs, and `s03` re-produced identical values. GPU results are reproducible only to float32 rounding (about 10⁻⁶ relative). ORSS's determinism rule ("same inputs and seed give the same output") is achievable on the CPU and must be relaxed to a tolerance on the GPU.
+**Recipe** (now used by every spike scene builder): box filter plus an explicit integrator `block_size`. GPU output is reproducible only to about 10⁻⁶ relative.
 
 ---
 
 ## Recommendation for WP-1.5
 
-Use `specfilm` with the sensor's (or an intermediate grid's) SRFs as tabulated spectra, every scene spectrum as an explicit tabulated spectrum covering the SRF range, the `stratified` sampler, a box filter and a fixed block size. Divide by ∫Rⱼ to get band-averaged spectral radiance.
+**Approach.** Use `specfilm` with the response functions as tabulated spectra, and every scene spectrum as an explicit tabulated spectrum covering all response supports. Use the `stratified` sampler, a box filter and a fixed `block_size`. Divide by ∫Rⱼ to get band-averaged spectral radiance.
+
+**Scope.** This spike validates exactly one thing: Mitsuba's film value equals ∫Rⱼ L dλ for tabulated scene spectra, including multi-bounce transport. It does not address where atmospheric terms enter. Applying a band-averaged upward transmittance to a band value that already contains downward transmittance is biased by several percent in gas absorption bands, whatever the channel width, so that physics is handled outside the renderer. **How many film channels to render, and on what grid, is decided in a project decision record, not here.**
+
+**Example** (copy-paste runnable):
 
 ```python
 import math
+
 import mitsuba as mi
 import numpy as np
 
@@ -290,55 +389,88 @@ mi.set_variant("scalar_spectral")  # "metal_ad_spectral" on Apple GPU; "llvm_ad_
 
 def tabulated(wavelength_nm: np.ndarray, values: np.ndarray) -> dict:
     """Regular grid, linear interpolation, ZERO outside [wavelength_nm[0], wavelength_nm[-1]]."""
-    return {"type": "regular", "wavelength_min": float(wavelength_nm[0]), "wavelength_max": float(wavelength_nm[-1]),
-            "values": ", ".join(f"{v:.17g}" for v in values)}
+    return {
+        "type": "regular",
+        "wavelength_min": float(wavelength_nm[0]),
+        "wavelength_max": float(wavelength_nm[-1]),
+        "values": ", ".join(f"{v:.17g}" for v in values),
+    }
 
 
-wl_nm = np.linspace(400.0, 2500.0, 421)                            # 5 nm grid for scene spectra
-srf_wl_nm = [np.arange(c - 40.0, c + 41.0) for c in (550.0, 1650.0, 2200.0)]
-srfs = [np.exp(-0.5 * ((w - w.mean()) / 8.5) ** 2) for w in srf_wl_nm]  # FWHM 20 nm
+# Band responses: Gaussians, FWHM 20 nm, tabulated at 1 nm over +/- 2 FWHM.
+centres_nm = [550.0, 1650.0, 2200.0]
+srf_wl_nm = [np.arange(c - 40.0, c + 41.0) for c in centres_nm]
+srfs = [np.exp(-0.5 * ((w - c) / (20.0 / 2.3548)) ** 2) for w, c in zip(srf_wl_nm, centres_nm)]
+
+# Scene spectra on a 5 nm grid that covers every response's support (here 510-2240 nm).
+wl_nm = np.linspace(300.0, 2600.0, 461)
+rho = 0.3 + 0.1 * np.sin(wl_nm / 200.0)  # reflectance (0-1), stand-in for a library spectrum
+e_w_m2_nm = np.full_like(wl_nm, 1.5)  # irradiance on a surface normal to the beam, W m^-2 nm^-1
+assert all(wl_nm[0] <= w[0] and w[-1] <= wl_nm[-1] for w in srf_wl_nm)
+
 film = {"type": "specfilm", "width": 64, "height": 64, "component_format": "float32", "rfilter": {"type": "box"}}
-film |= {f"band_{j:03d}": tabulated(w, r) for j, (w, r) in enumerate(zip(srf_wl_nm, srfs))}  # zero-padded names
+film |= {f"band_{j:03d}": tabulated(w, r) for j, (w, r) in enumerate(zip(srf_wl_nm, srfs))}
 
-incidence_rad = math.radians(35.0)
-scene = mi.load_dict({
-    "type": "scene",
-    "integrator": {"type": "path", "max_depth": -1, "block_size": 16},  # fixed block size: reproducible
-    "sensor": {"type": "orthographic",
-               "to_world": mi.ScalarTransform4f().look_at(origin=[0, 0, 5], target=[0, 0, 0], up=[0, 1, 0]),
-               "sampler": {"type": "stratified", "sample_count": 1024},
-               "film": film},
-    "ground": {"type": "rectangle", "to_world": mi.ScalarTransform4f().scale([10, 10, 1]),
-               "bsdf": {"type": "diffuse", "reflectance": tabulated(wl_nm, rho)}},        # rho: your spectrum
-    "sun": {"type": "directional", "direction": [math.sin(incidence_rad), 0.0, -math.cos(incidence_rad)],
-            "irradiance": tabulated(wl_nm, e_w_m2_nm)},                                    # W m^-2 nm^-1, normal to beam
-})
-band_integrated = np.array(mi.render(scene, seed=0))                        # (H, W, N): ∫ R_j L dλ, W m^-2 sr^-1
+incidence_deg = 35.0
+scene = mi.load_dict(
+    {
+        "type": "scene",
+        "integrator": {"type": "path", "max_depth": -1, "block_size": 16},  # fixed block size: reproducible
+        "sensor": {
+            "type": "orthographic",
+            "to_world": mi.ScalarTransform4f().look_at(origin=[0, 0, 5], target=[0, 0, 0], up=[0, 1, 0]),
+            "sampler": {"type": "stratified", "sample_count": 1024},
+            "film": film,
+        },
+        "ground": {
+            "type": "rectangle",
+            "to_world": mi.ScalarTransform4f().scale([10, 10, 1]),
+            "bsdf": {"type": "diffuse", "reflectance": tabulated(wl_nm, rho)},
+        },
+        "sun": {
+            "type": "directional",
+            "direction": [math.sin(math.radians(incidence_deg)), 0.0, -math.cos(math.radians(incidence_deg))],
+            "irradiance": tabulated(wl_nm, e_w_m2_nm),
+        },
+    }
+)
+band_integrated = np.array(mi.render(scene, seed=12345))  # (H, W, N): integral R_j L d(lambda), W m^-2 sr^-1
 srf_integral_nm = np.array([np.trapezoid(r, w) for w, r in zip(srf_wl_nm, srfs)])
-band_avg_radiance_w_m2_sr_nm = band_integrated / srf_integral_nm           # W m^-2 sr^-1 nm^-1
+band_avg_radiance = band_integrated / srf_integral_nm  # W m^-2 sr^-1 nm^-1
+expected = [
+    np.trapezoid(np.interp(w, wl_nm, rho) * np.interp(w, wl_nm, e_w_m2_nm) * r, w)
+    / np.trapezoid(r, w)
+    * math.cos(math.radians(incidence_deg))
+    / math.pi
+    for w, r in zip(srf_wl_nm, srfs)
+]
+print(band_avg_radiance.mean(axis=(0, 1)), expected)
 ```
 
-Guards the backend must implement. Each one corresponds to a finding above, and each deserves a unit test:
-1. **Reject non-tabulated spectra** for every emitter, BSDF parameter and SRF: floats on emitters (become D65), `rgb` values, 3-channel bitmaps, `d65`, `blackbody` without an explicit range, and `uniform` SRFs (P1–P5, P7, P12, M3). Build all spectra from the material pack as `regular` or `irregular`.
-2. **Check coverage:** each spectrum's table must cover [min SRF λ, max SRF λ], because Mitsuba returns 0 outside a table without warning (P6).
-3. Use `specfilm` only (never `hdrfilm`) and read channels **by name** (P8). Set `component_format = "float32"` (P9).
-4. **Reproducibility:** box filter and a fixed `block_size` on the CPU. Treat GPU output as reproducible to about 10⁻⁶ only (Q6).
-5. **Sampler:** default to `stratified` (or `multijitter`), never `ldsampler` when error bars come from seed scatter (Q5 D).
-6. **No analytic `sphere` area emitter seen from inside** (Q4b side finding). Keep the cube furnace as a regression test.
-7. Keep the case 4a and 4b oracles from this spike as L1 validation tests.
+The trapezoid "expected" in the sample is only approximate at 1 nm resolution; the exact oracle is `s1lib.integrate_product`.
 
-**On the simulation grid** (plan 6.3: "nominally 1 nm ... SRFs applied afterwards"): with Mitsuba that would mean a 2100-channel `specfilm`. Per-band noise would grow as √2100 and per-sample film cost would be about 3.5 µs. **Not viable.** Render directly with the sensor's SRFs. Where post-hoc resampling is needed (smile, keystone, several sensors from one render), render a modest intermediate grid, for example 50–100 box or triangular bands, and resample from that. Decide this together with WP-1.6.
+**Guards the backend must implement** (each with a unit test):
+1. **Reject non-tabulated spectra** for emitters, BSDF parameters and SRFs: floats on emitters, `rgb`, 3-channel bitmaps, `d65`, `sunsky`, `blackbody` without an explicit range, `uniform` SRFs (P1–P5, P7, P12, P15).
+2. **Validate tables before loading:**
+   - coverage of [min SRF λ, max SRF λ] (P6, P20);
+   - finite values (P17);
+   - 0 ≤ reflectance ≤ 1 (P18);
+   - wavelength units plausible, nm (P19);
+   - non-negative, not all zero (P16).
+3. **Film handling:** use `specfilm` only and read channels by name (P8). Use `component_format = "float32"` (P9). Stay under the channel cap (P14).
+4. **Reproducibility:** box filter and fixed `block_size` on the CPU; treat GPU output as reproducible to about 10⁻⁶ (Q6).
+5. **Sampler:** `stratified` or `multijitter` by default; do not take seed-based error bars from `ldsampler` (Q5).
+6. **No analytic `sphere` as a combined emitter and reflector on 3.9.1.** Receivers strictly inside an emitting sphere are unaffected. Keep the cube furnace as a regression test (Q4b).
+7. **Roulette:** for closed or highly reflective scenes (wall albedo above about 0.95), cap depth or raise `rr_depth` instead of relying on roulette (P13).
+8. **Version pin:** pin `mitsuba==3.9.1` and run the 4a and 4b checks (the slow tests here) as an upgrade gate (P25).
 
 ## Limitations and unknowns
 
-- **Untested variants:** `llvm_ad_*` (no libLLVM; brief says do not install) and CUDA/OptiX (no NVIDIA GPU). The code paths are the same as Metal and scalar, so LLVM should agree, but it is unverified. LLVM is the vectorised CPU path and the only CPU path where Python plugins are fast; its determinism (likely atomics, like Metal) is unknown.
-- **Spatially varying spectral materials are unsolved.** Mitsuba has no per-texel spectral texture: 3-channel bitmaps are RGB-upsampled and 1-channel bitmaps are spectrally flat (P12). Untested options: one BSDF per material id (split meshes), `blendbsdf` between spectral end-members with a scalar weight map, a Python `register_texture` plugin (slow in scalar), or a custom C++ plugin (a custom build). This affects WP-1.3 and 1.5 directly and probably deserves its own spike.
-- **Spectral sky illumination is untested.** `envmap` is RGB-based, so a spectral sky dome needs `constant` or `directional` emitters with tabulated spectra, a mesh dome with spectral area emitters, or a custom emitter. Combined with the sphere finding, the sky-dome design needs its own check.
-- **Only two scenes**, flat and trivial geometry. Timing and noise projections for real scenes, with textures, BVH depth and shadows, are extrapolations.
-- **Only the directional emitter, `diffuse` BSDF, `area` emitter and `path` integrator** were exercised beyond smoke tests. Rough BSDFs and media (`volpath`) are not checked across 400–2500 nm.
-- **Python plugins:** only a Python integrator was run. Python films, emitters and sensors exist (`mi.register_*`) but are untested.
-- **Floating-point floor:** Mitsuba works in float32, both the wavelength CDF and the accumulation. No bias is visible at about 1 × 10⁻⁴ (Metal) or 7 × 10⁻⁴ (CPU, 3 SE). Behaviour at 10⁵+ spp per pixel, where float32 accumulation could start to matter, is untested.
-- **The sphere-emitter root cause is a hypothesis** from reading the source, not verified with a patched build. It has not been reported upstream: that would be an outward-facing action for the orchestrator or user to decide.
-- **`d65` source oddity:** `d65.cpp` has `spectral_resolution() { return (MI_CIE_MAX - MI_CIE_MAX) / ... }`, which always returns 0. It had no observable effect here; noted only.
-- **The 0.65% sphere bias was a surprise**, as were the definition-order channels (contradicting the docs), the silently accepted 3-channel `data` tensor, and Metal's lack of speed-up at many bands.
-- **Packaging:** WP-0.2 lists "a `spike` optional dependency group" at the repo root. Per the brief the spike has its own `pyproject.toml` and `uv.lock` instead, and nothing at the root was touched.
+- **Untested variants:** `llvm_ad_*` (no libLLVM; not installed per the brief) and CUDA/OptiX (no NVIDIA GPU).
+- **Spatially varying spectral materials and spectral sky** are not solved here; see spike S1b (`spikes/s1b_spectral_sky_texture/`). Note P15: `sunsky` is zero beyond about 750 nm.
+- **Small CPU energy deficit (unresolved).** The review saw about −3 × 10⁻⁵ at 3.8σ (combined over three runs) in unbounded-depth cube furnaces on the scalar CPU path, but not on Metal. Leaks, lost bounces and false occlusion were ruled out. This spike's own 4b run has an SE of about 1.5 × 10⁻⁴ and cannot resolve it. **Do not set a CPU furnace tolerance tighter than about 10⁻⁴.**
+- **Only two physics scenes**, plus the mixed-pixel variant. Timing and noise for real scenes, with textures, BVH depth and shadows, are extrapolations. The mixed-pixel row shows how far the uniform-pixel numbers can mislead.
+- **Exercised plugins:** only `directional`, `area`, `diffuse`, `path`, `checkerboard`, `constant` and `sunsky`. P22: no diffuse transmission, RPV or Hapke in the wheel.
+- **Python plugins:** only a Python integrator was run.
+- **Floating-point floor:** Mitsuba works in float32. No bias is visible down to about 3 × 10⁻⁴ (Metal plate, |error| + 3 SE) or 9 × 10⁻⁴ (CPU). Behaviour at 10⁵+ spp per pixel is untested.
+- **Unverified review statements:** the upstream pull requests #1965 (sphere fix) and #1710 (response weighting) are cited from the review, not checked here.
