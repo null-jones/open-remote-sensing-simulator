@@ -57,8 +57,8 @@ def test_wien_displacement_peak(temperature_k: float) -> None:
         method="bounded",
         options={"xatol": 1e-9 * expected_nm},
     )
-    assert result.x == pytest.approx(expected_nm, rel=1e-3)
-    assert result.x == pytest.approx(expected_nm, rel=1e-6)
+    assert result.x == pytest.approx(expected_nm, rel=1e-3, abs=0)
+    assert result.x == pytest.approx(expected_nm, rel=1e-6, abs=0)
 
 
 @pytest.mark.parametrize("temperature_k", [300.0, 5772.0])
@@ -79,8 +79,8 @@ def test_stefan_boltzmann_integral(temperature_k: float) -> None:
         integrand, math.log(peak_nm / 30), math.log(peak_nm * 3000), epsrel=1e-10, limit=200
     )
     expected = STEFAN_BOLTZMANN * temperature_k**4
-    assert math.pi * integral == pytest.approx(expected, rel=1e-3)
-    assert math.pi * integral == pytest.approx(expected, rel=1e-6)
+    assert math.pi * integral == pytest.approx(expected, rel=1e-3, abs=0)
+    assert math.pi * integral == pytest.approx(expected, rel=1e-6, abs=0)
 
 
 @pytest.mark.parametrize(
@@ -91,25 +91,33 @@ def test_planck_matches_frequency_form(wavelength_nm: float, temperature_k: floa
     """WP-1.1 AC8: equals the frequency-form Planck law converted to per nm (independent
     formula and constants). Tolerance 1e-12 relative: a few roundings in each evaluation."""
     got = planck_spectral_radiance(wavelength_nm, temperature_k)
-    assert got == pytest.approx(planck_from_frequency_form(wavelength_nm, temperature_k), rel=1e-12)
+    assert got == pytest.approx(
+        planck_from_frequency_form(wavelength_nm, temperature_k), rel=1e-12, abs=0
+    )
 
 
 def test_planck_reference_magnitude_at_500_nm_5772_k() -> None:
     """WP-1.1 AC8: unit sanity: the 5772 K blackbody at 500 nm is 2.624e13 W m^-2 sr^-1 m^-1
     (hand evaluation: x = 4.985, 2hc^2/λ^5 = 3.811e15, e^x - 1 = 145.3), i.e. 2.624e4 per
     nm. 1 % tolerance: a check of the per-nm scaling, not a precision test."""
-    assert planck_spectral_radiance(500.0, 5772.0) == pytest.approx(2.624e4, rel=1e-2)
+    assert planck_spectral_radiance(500.0, 5772.0) == pytest.approx(2.624e4, rel=1e-2, abs=0)
 
 
-def test_rayleigh_jeans_limit_is_accurate() -> None:
-    """WP-1.1 AC8: at 1 km wavelength (x ≈ 4.8e-8) B = (2 c k T / λ^4)(1 - x/2 + x^2/12)
-    to O(x^4). Tolerance 1e-12: catches exp(x) - 1 in place of expm1, which loses ~eps/x ≈
-    5e-9 relative there."""
-    lam_nm, temp_k = 1e12, 300.0
-    lam_m = lam_nm * 1e-9
+@pytest.mark.parametrize("wavelength_nm", [1e9, 1e10, 1e11, 1e12, 1e13])
+def test_rayleigh_jeans_limit_is_accurate(wavelength_nm: float) -> None:
+    """WP-1.1 AC8: for x = hc/(λkT) << 1, B = (2 c k T / λ^4)(1 - x/2 + x^2/12) to O(x^4).
+
+    Wavelengths 1 m to 10 km at 300 K give x from 4.8e-5 to 4.8e-9. Tolerance 1e-11
+    relative: the series truncation is < x^4/720 and rounding is ~1e-15; computing e^x - 1
+    instead of expm1 loses ~eps/x, i.e. 5e-12 to 5e-8 here, and fails.
+    """
+    temp_k = 300.0
+    lam_m = wavelength_nm * 1e-9
     x = H * C / (lam_m * K * temp_k)
     expected = 2 * C * K * temp_k / lam_m**4 * (1 - x / 2 + x * x / 12) * 1e-9
-    assert planck_spectral_radiance(lam_nm, temp_k) == pytest.approx(expected, rel=1e-12)
+    assert planck_spectral_radiance(wavelength_nm, temp_k) == pytest.approx(
+        expected, rel=1e-11, abs=0
+    )
 
 
 @pytest.mark.parametrize("x_target", [650.0, 699.9, 700.1, 720.0])
@@ -122,7 +130,7 @@ def test_wien_limit_on_both_sides_of_the_branch(x_target: float) -> None:
     temp_k = H * C / (lam_m * K * x_target)
     x = H * C / (lam_m * K * temp_k)
     expected = 2 * H * C**2 / lam_m**5 * math.exp(-x) * 1e-9
-    assert planck_spectral_radiance(lam_nm, temp_k) == pytest.approx(expected, rel=1e-10)
+    assert planck_spectral_radiance(lam_nm, temp_k) == pytest.approx(expected, rel=1e-10, abs=0)
 
 
 def test_planck_broadcasts_and_has_no_warnings_at_extremes() -> None:
@@ -180,8 +188,12 @@ def test_photon_radiance_against_photon_energy_in_ev() -> None:
     """WP-1.1 AC8: 1 W m^-2 sr^-1 nm^-1 at 1000 nm is 1 / E_photon photons per second, with
     E_photon = 1239.841984 eV nm / 1000 nm (CODATA, 10 digits, so 1e-9 relative)."""
     photon_energy_j = HC_EV_NM / 1000.0 * E_CHARGE
-    assert radiance_to_photon_radiance(1.0, 1000.0) == pytest.approx(1 / photon_energy_j, rel=1e-9)
-    assert photon_radiance_to_radiance(1 / photon_energy_j, 1000.0) == pytest.approx(1.0, rel=1e-9)
+    assert radiance_to_photon_radiance(1.0, 1000.0) == pytest.approx(
+        1 / photon_energy_j, rel=1e-9, abs=0
+    )
+    assert photon_radiance_to_radiance(1 / photon_energy_j, 1000.0) == pytest.approx(
+        1.0, rel=1e-9, abs=0
+    )
 
 
 @HYPOTHESIS

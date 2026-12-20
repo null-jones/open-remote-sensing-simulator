@@ -198,7 +198,7 @@ def test_rebin_onto_a_sub_span_integrates_the_source_histogram(
     expected = sum(
         v * max(0.0, min(hi, edges[i + 1]) - max(lo, edges[i])) for i, v in enumerate(values)
     )
-    assert integrate(rebin(s, target)) == pytest.approx(expected, rel=1e-10)
+    assert integrate(rebin(s, target)) == pytest.approx(expected, rel=1e-10, abs=0)
 
 
 @HYPOTHESIS
@@ -321,7 +321,7 @@ def test_interpolate_nan_rules() -> None:
     assert out[4] == 3.0
     # 15, 20, 25 give the NaN sample positive weight.
     assert np.isnan(out[[1, 2, 3]]).all()
-    assert out[5] == pytest.approx(3.5, rel=1e-15)
+    assert out[5] == pytest.approx(3.5, rel=1e-15, abs=0)
 
 
 def test_rebin_nan_rules() -> None:
@@ -333,14 +333,14 @@ def test_rebin_nan_rules() -> None:
     # Target 10, 15, 16 has bins [10, 12.5], [12.5, 15.5], [15.5, 16]: the first only touches
     # the NaN bin at 12.5, the second contains it.
     out = rebin(s, SpectralGrid([10.0, 15.0, 16.0])).values
-    assert out[0] == pytest.approx(1.0, rel=1e-15)
+    assert out[0] == pytest.approx(1.0, rel=1e-15, abs=0)
     assert np.isnan(out[1])
-    assert out[2] == pytest.approx(1.0, rel=1e-15)
+    assert out[2] == pytest.approx(1.0, rel=1e-15, abs=0)
     # Target 10, 15.2, 16 has first bin [10, 12.6]: overlaps the NaN bin by 0.1 nm -> NaN.
     out = rebin(s, SpectralGrid([10.0, 15.2, 16.0])).values
     assert np.isnan(out[0])
     assert np.isnan(out[1])
-    assert out[2] == pytest.approx(1.0, rel=1e-15)
+    assert out[2] == pytest.approx(1.0, rel=1e-15, abs=0)
 
 
 def test_resampling_keeps_quantity_and_leading_shape() -> None:

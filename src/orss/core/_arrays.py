@@ -114,8 +114,6 @@ class SparseWeights:
         matrix: Any = sp.csr_array(
             (weights[keep], (rows[keep], cols[keep])), shape=shape, dtype=np.float64
         )
-        matrix.sum_duplicates()
-        matrix.eliminate_zeros()
         self._matrix = matrix
         defined_copy = np.array(defined, dtype=bool, copy=True)
         defined_copy.flags.writeable = False

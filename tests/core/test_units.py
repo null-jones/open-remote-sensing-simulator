@@ -91,7 +91,7 @@ def test_density_jacobian_converts_planck_per_wavenumber_to_per_nm(
     per_cm1 = per_m1 * 100.0
     converted = density_per_cm1_to_per_nm(per_cm1, nu_cm1)
     assert converted == pytest.approx(
-        planck_spectral_radiance(wavelength_nm, temperature_k), rel=1e-12
+        planck_spectral_radiance(wavelength_nm, temperature_k), rel=1e-12, abs=0
     )
 
 
@@ -107,13 +107,13 @@ def test_density_jacobian_conserves_the_integral_of_a_line() -> None:
     per_cm1 = amplitude * np.exp(-0.5 * ((nu - centre_cm1) / s_cm1) ** 2)
     spectrum = spectrum_from_wavenumber_cm1(nu, per_cm1, Quantity.RADIANCE)
     area_nm = trapezoid(spectrum.values, spectrum.wavelength_nm)
-    assert area_nm == pytest.approx(amplitude * s_cm1 * math.sqrt(2 * math.pi), rel=1e-7)
+    assert area_nm == pytest.approx(amplitude * s_cm1 * math.sqrt(2 * math.pi), rel=1e-7, abs=0)
 
 
 def test_jacobian_rejects_bad_wavenumbers_and_propagates_nan() -> None:
     """WP-1.1 AC8: NaN values stay NaN; wavenumbers must be valid."""
     out = density_per_cm1_to_per_nm([1.0, np.nan], [1e4, 1e4])
-    assert out[0] == pytest.approx(1e4 * 1e4 / 1e7, rel=1e-15)
+    assert out[0] == pytest.approx(1e4 * 1e4 / 1e7, rel=1e-15, abs=0)
     assert np.isnan(out[1])
     with pytest.raises(InvalidPhysicalInputError):
         density_per_cm1_to_per_nm(1.0, 0.0)

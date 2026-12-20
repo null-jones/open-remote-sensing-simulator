@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from scipy.integrate import quad
+from scipy.integrate import quad, trapezoid
 from scipy.special import erf
 
 from orss.core import (
@@ -48,9 +48,9 @@ def radiance(grid: SpectralGrid, values: np.ndarray) -> Spectrum:
 
 def test_fwhm_sigma_relation() -> None:
     """WP-1.1 AC5: sigma = FWHM / (2 sqrt(2 ln 2)) and R(c ± FWHM/2) = 1/2 exactly (to rounding)."""
-    assert pytest.approx(2.3548200450309493, rel=1e-15) == FWHM_PER_SIGMA
+    assert pytest.approx(2.3548200450309493, rel=1e-15, abs=0) == FWHM_PER_SIGMA
     r = GaussianResponse(1000.0, 12.0)
-    assert r.sigma_nm == pytest.approx(12.0 / SQRT_8_LN2, rel=1e-15)
+    assert r.sigma_nm == pytest.approx(12.0 / SQRT_8_LN2, rel=1e-15, abs=0)
     np.testing.assert_allclose(r.evaluate([994.0, 1006.0]), [0.5, 0.5], rtol=4 * EPS)
     assert r.evaluate(1000.0) == 1.0
     assert r.centroid_nm == 1000.0
@@ -58,13 +58,13 @@ def test_fwhm_sigma_relation() -> None:
 
 
 def test_gaussian_truncation_and_support() -> None:
-    """WP-1.1 AC5: R is zero beyond ±ksigma and the support is [c - ksigma, c + ksigma]."""
+    """WP-1.1 AC5: R is zero beyond ± k sigma and the support is [c - k sigma, c + k sigma]."""
     r = GaussianResponse(1000.0, 10.0)
     assert r.truncation_sigma == DEFAULT_TRUNCATION_SIGMA == 6.0
     half = 6.0 * 10.0 / SQRT_8_LN2
     lo, hi = r.support_nm
-    assert lo == pytest.approx(1000.0 - half, rel=1e-15)
-    assert hi == pytest.approx(1000.0 + half, rel=1e-15)
+    assert lo == pytest.approx(1000.0 - half, rel=1e-15, abs=0)
+    assert hi == pytest.approx(1000.0 + half, rel=1e-15, abs=0)
     inside = r.evaluate([lo + 1e-9, hi - 1e-9])
     np.testing.assert_allclose(inside, math.exp(-18.0), rtol=1e-6)
     np.testing.assert_array_equal(r.evaluate([lo - 1e-9, hi + 1e-9, 0.0, 1e6]), 0.0)
@@ -78,7 +78,7 @@ def test_gaussian_integral_matches_quad() -> None:
     for lo, hi in [(0.0, 2000.0), (790.0, 805.0), (800.0, 900.0), (700.0, 795.0)]:
         points = [p for p in breaks if lo < p < hi]
         expected = quad(lambda x: float(r.evaluate(x)), lo, hi, points=points, limit=200)[0]
-        assert r.integral_nm(lo, hi) == pytest.approx(expected, rel=1e-10)
+        assert r.integral_nm(lo, hi) == pytest.approx(expected, rel=1e-10, abs=0)
     assert r.integral_nm(900.0, 1000.0) == 0.0
     assert r.integral_nm(805.0, 790.0) == 0.0
 
@@ -121,24 +121,24 @@ def test_tabulated_triangle_centroid_and_fwhm_closed_form() -> None:
     """WP-1.1 AC5: for a triangle with vertices a, b, c the centroid is (a + b + c) / 3 and
     the FWHM is (c - a) / 2 (half-height crossings at the side midpoints)."""
     r = TabulatedResponse.from_arrays([500.0, 510.0, 540.0], [0.0, 2.0, 0.0])
-    assert r.centroid_nm == pytest.approx((500 + 510 + 540) / 3, rel=1e-15)
-    assert r.fwhm_nm == pytest.approx(20.0, rel=1e-14)
+    assert r.centroid_nm == pytest.approx((500 + 510 + 540) / 3, rel=1e-15, abs=0)
+    assert r.fwhm_nm == pytest.approx(20.0, rel=1e-14, abs=0)
     # Same triangle padded with zeros and finer breakpoints: same answers.
     r2 = TabulatedResponse.from_arrays(
         [480.0, 500.0, 505.0, 510.0, 525.0, 540.0, 560.0], [0.0, 0.0, 1.0, 2.0, 1.0, 0.0, 0.0]
     )
-    assert r2.centroid_nm == pytest.approx(r.centroid_nm, rel=1e-15)
-    assert r2.fwhm_nm == pytest.approx(20.0, rel=1e-14)
+    assert r2.centroid_nm == pytest.approx(r.centroid_nm, rel=1e-15, abs=0)
+    assert r2.fwhm_nm == pytest.approx(20.0, rel=1e-14, abs=0)
 
 
 def test_tabulated_boxcar_centroid_fwhm_and_integral() -> None:
     """WP-1.1 AC5: a trapezoidal 'boxcar' with 1 nm ramps: FWHM = plateau + 1, area known."""
     r = TabulatedResponse.from_arrays([600.0, 601.0, 621.0, 622.0], [0.0, 1.0, 1.0, 0.0])
-    assert r.centroid_nm == pytest.approx(611.0, rel=1e-15)
-    assert r.fwhm_nm == pytest.approx(21.0, rel=1e-14)
-    assert r.integral_nm(0.0, 1e4) == pytest.approx(21.0, rel=1e-15)
-    assert r.integral_nm(600.0, 601.0) == pytest.approx(0.5, rel=1e-15)
-    assert r.integral_nm(600.5, 610.0) == pytest.approx(9.0 + 0.5 - 0.125, rel=1e-15)
+    assert r.centroid_nm == pytest.approx(611.0, rel=1e-15, abs=0)
+    assert r.fwhm_nm == pytest.approx(21.0, rel=1e-14, abs=0)
+    assert r.integral_nm(0.0, 1e4) == pytest.approx(21.0, rel=1e-15, abs=0)
+    assert r.integral_nm(600.0, 601.0) == pytest.approx(0.5, rel=1e-15, abs=0)
+    assert r.integral_nm(600.5, 610.0) == pytest.approx(9.0 + 0.5 - 0.125, rel=1e-15, abs=0)
     assert r.integral_nm(700.0, 800.0) == 0.0
 
 
@@ -220,7 +220,7 @@ def test_tabulated_copy_of_gaussian_matches_analytic(
     table = TabulatedResponse.from_arrays(wl, np.exp(-0.5 * ((wl - centre) / sigma) ** 2))
     analytic = GaussianResponse(centre, fwhm)
     assert table.centroid_nm == pytest.approx(centre, abs=1e-6)
-    assert table.fwhm_nm == pytest.approx(fwhm, rel=1e-4)
+    assert table.fwhm_nm == pytest.approx(fwhm, rel=1e-4, abs=0)
     wl_grid = GRID_1NM.wavelength_nm
     spectra = np.stack(
         [
@@ -254,8 +254,8 @@ def test_symmetric_gaussian_on_linear_spectrum_gives_value_at_centre(
     for any centre (on or between nodes) on a uniform 1 nm grid.
 
     Tolerance 1e-9 relative to the spectrum's scale. Error sources: the trapezoid rule is
-    spectrally accurate for a Gaussian with h <= FWHM/3, and the hard ±6sigma truncation drops
-    asymmetric end weights of ~R(6sigma)·h ≈ 1.5e-8 h, shifting the centroid by < 1e-8 h nm.
+    spectrally accurate for a Gaussian with h <= FWHM/3, and the hard ±6 sigma truncation drops
+    asymmetric end weights of ~R(6 sigma)·h ≈ 1.5e-8 h, shifting the centroid by < 1e-8 h nm.
     """
     r = GaussianResponse(centre, fwhm)
     wl = GRID_1NM.wavelength_nm
@@ -271,7 +271,28 @@ def test_symmetric_tabulated_on_linear_spectrum_is_exact() -> None:
     r = TabulatedResponse.from_arrays([700.0, 715.0, 730.0], [0.0, 1.0, 0.0])
     wl = GRID_1NM.wavelength_nm
     value = r.band_average(radiance(GRID_1NM, 2.0 + 0.003 * wl))
-    assert value == pytest.approx(2.0 + 0.003 * 715.0, rel=64 * EPS)
+    assert value == pytest.approx(2.0 + 0.003 * 715.0, rel=64 * EPS, abs=0)
+
+
+@HYPOTHESIS
+@given(
+    steps=st.lists(st.floats(0.05, 30.0), min_size=1, max_size=30),
+    seed=st.integers(0, 2**32 - 1),
+)
+def test_band_average_is_exact_trapezoid_on_non_uniform_grids(
+    steps: list[float], seed: int
+) -> None:
+    """WP-1.1 AC5: with R = 1 over the whole grid, L·R is piecewise linear on the grid, so the
+    band average must equal the exact integral of the interpolant over the span divided by
+    the span (scipy's trapezoid, an independent implementation), on any non-uniform grid.
+    Tolerance: 1e-12 relative (summation order and width rounding)."""
+    wl = 600.0 + np.concatenate(([0.0], np.cumsum(steps)))
+    grid = SpectralGrid(wl)
+    boxcar = TabulatedResponse.from_arrays(wl, np.ones(wl.size))
+    values = np.random.default_rng(seed).uniform(0.5, 2.0, wl.size)
+    expected = trapezoid(values, wl) / (wl[-1] - wl[0])
+    assert boxcar.band_average(radiance(grid, values)) == pytest.approx(expected, rel=1e-12, abs=0)
+    assert boxcar.coverage(grid) == 1.0
 
 
 @pytest.mark.parametrize("centre", [550.0, 550.03, 1234.567, 2000.01])
@@ -285,7 +306,7 @@ def test_gaussian_response_on_gaussian_line_matches_analytic_convolution(
     Oracle: ∫ L R / ∫ R with L = exp(-(λ-mu)^2/(2 s^2)), R of width sigma, is
         s / sqrt(s^2 + sigma^2) · exp(-(c - mu)^2 / (2 (s^2 + sigma^2)))
     (Gaussian convolution, closed form). The tolerance is the AC's; the observed error
-    (~6e-9) is dominated by the response's ±6sigma truncation, erfc(6/√2) ≈ 2e-9.
+    (~6e-9) is dominated by the response's ±6 sigma truncation, erfc(6/√2) ≈ 2e-9.
     """
     sigma = fwhm / SQRT_8_LN2
     total = math.sqrt(line_sigma**2 + sigma**2)
@@ -294,7 +315,7 @@ def test_gaussian_response_on_gaussian_line_matches_analytic_convolution(
     line = np.exp(-0.5 * ((wl - mu) / line_sigma) ** 2)
     expected = line_sigma / total * math.exp(-((centre - mu) ** 2) / (2 * total**2))
     got = GaussianResponse(centre, fwhm).band_average(radiance(GRID_01NM, line))
-    assert got == pytest.approx(expected, rel=1e-6)
+    assert got == pytest.approx(expected, rel=1e-6, abs=0)
 
 
 # ------------------------------------------------------------------ AC5: coverage
@@ -304,20 +325,20 @@ def test_partial_overlap_is_truncated_renormalised_and_reported() -> None:
     """WP-1.1 AC5: a response sticking out of the grid is cut at the grid end, renormalised,
     and its coverage (fraction of its integral inside) is reported.
 
-    Oracle for coverage: the Gaussian CDF via scipy.special.erf (truncated at ±6sigma).
+    Oracle for coverage: the Gaussian CDF via scipy.special.erf (truncated at ±6 sigma).
     """
     grid = SpectralGrid.regular(400.0, 1000.0, 0.5)
     r = GaussianResponse(1001.0, 20.0)
     sigma = 20.0 / SQRT_8_LN2
     z = (1000.0 - 1001.0) / (sigma * math.sqrt(2))
     expected = (erf(z) + erf(6 / math.sqrt(2))) / (2 * erf(6 / math.sqrt(2)))
-    assert r.coverage(grid) == pytest.approx(expected, rel=1e-12)
+    assert r.coverage(grid) == pytest.approx(expected, rel=1e-12, abs=0)
     weights = r.weights(grid)
-    assert weights.sum() == pytest.approx(1.0, rel=1e-14)
+    assert weights.sum() == pytest.approx(1.0, rel=1e-14, abs=0)
     # The band's effective centre on this grid moves inside the grid.
     bands = BandSet([r], grid)
     assert bands.centroid_nm[0] < 1000.0
-    assert bands.coverage[0] == pytest.approx(expected, rel=1e-12)
+    assert bands.coverage[0] == pytest.approx(expected, rel=1e-12, abs=0)
     assert GaussianResponse(700.0, 20.0).coverage(grid) == 1.0
 
 
@@ -330,7 +351,7 @@ def test_tabulated_coverage_matches_quad() -> None:
     grid = SpectralGrid.regular(900.0, 1000.0, 1.0)
     inside = quad(lambda x: np.interp(x, wl, resp), 990.0, 1000.0, points=[995.0])[0]
     total = quad(lambda x: np.interp(x, wl, resp), 990.0, 1012.0, points=[995.0, 1005.0])[0]
-    assert r.coverage(grid) == pytest.approx(inside / total, rel=1e-9)
+    assert r.coverage(grid) == pytest.approx(inside / total, rel=1e-9, abs=0)
 
 
 def test_response_wholly_outside_grid_raises() -> None:
@@ -366,12 +387,26 @@ def test_band_average_nan_rules() -> None:
     values = np.ones((3, grid.size))
     values[0, 100] = np.nan  # 500 nm: far outside the band
     values[1, 300] = np.nan  # 700 nm: band centre
-    values[2, 300 + 25] = np.nan  # 725 nm: inside the ±6sigma support
+    values[2, 300 + 25] = np.nan  # 725 nm: inside the ±6 sigma support
     out = r.band_average(radiance(grid, values))
     assert out.shape == (3,)
-    assert out[0] == pytest.approx(1.0, rel=1e-14)
+    assert out[0] == pytest.approx(1.0, rel=1e-14, abs=0)
     assert np.isnan(out[1])
     assert np.isnan(out[2])
+
+
+def test_nan_just_beyond_the_truncation_is_ignored() -> None:
+    """WP-1.1 AC5: a NaN 8 sigma from the centre, where an untruncated Gaussian would still
+    be e^-32 ≈ 1e-14 (not zero), does not affect the band; with truncation_sigma = 9 it does."""
+    grid = SpectralGrid.regular(400.0, 1000.0, 0.5)
+    sigma = 10.0 / SQRT_8_LN2
+    values = np.ones(grid.size)
+    values[np.argmin(np.abs(grid.wavelength_nm - (700.0 + 8 * sigma)))] = np.nan
+    spectrum = radiance(grid, values)
+    assert GaussianResponse(700.0, 10.0).band_average(spectrum) == pytest.approx(
+        1.0, rel=1e-14, abs=0
+    )
+    assert np.isnan(GaussianResponse(700.0, 10.0, truncation_sigma=9.0).band_average(spectrum))
 
 
 def test_nan_at_zero_tabulated_weight_is_ignored() -> None:
@@ -381,7 +416,7 @@ def test_nan_at_zero_tabulated_weight_is_ignored() -> None:
     values = np.full(grid.size, 3.0)
     values[5] = np.nan  # 505 nm, R = 0
     values[15] = np.nan  # 515 nm, R = 0
-    assert r.band_average(radiance(grid, values)) == pytest.approx(3.0, rel=1e-14)
+    assert r.band_average(radiance(grid, values)) == pytest.approx(3.0, rel=1e-14, abs=0)
 
 
 # ------------------------------------------------------------------ AC6: BandSet
@@ -525,13 +560,19 @@ def test_per_band_shift_moves_each_band_centre() -> None:
     np.testing.assert_allclose(bands.centroid_nm, centres, atol=1e-8)
 
 
+def test_gaussian_shift_keeps_width_and_truncation() -> None:
+    """WP-1.1 AC6: shifting moves only the centre."""
+    moved = GaussianResponse(500.0, 10.0, truncation_sigma=4.0).shifted(-2.5)
+    assert moved == GaussianResponse(497.5, 10.0, truncation_sigma=4.0)
+
+
 def test_tabulated_shift_moves_the_table() -> None:
     """WP-1.1 AC6: a shifted tabulated response is the same table moved along λ."""
     r = TabulatedResponse.from_arrays([500.0, 510.0, 540.0], [0.0, 2.0, 0.0])
     moved = r.shifted(3.5)
     np.testing.assert_allclose(moved.wavelength_nm, [503.5, 513.5, 543.5], rtol=1e-15)
     np.testing.assert_array_equal(moved.response, r.response)
-    assert moved.centroid_nm == pytest.approx(r.centroid_nm + 3.5, rel=1e-14)
+    assert moved.centroid_nm == pytest.approx(r.centroid_nm + 3.5, rel=1e-14, abs=0)
     with pytest.raises(InvalidResponseError, match="> 0"):
         r.shifted(-600.0)
 

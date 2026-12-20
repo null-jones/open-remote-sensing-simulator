@@ -62,8 +62,9 @@ def _rebin_weights(source: SpectralGrid, target: SpectralGrid) -> SparseWeights:
     cols = np.repeat(first, counts) + offsets
     row_a = np.repeat(a, counts)
     row_b = np.repeat(b, counts)
+    # Every candidate satisfies e[i] < b and e[i+1] > a, so its overlap is strictly positive.
     overlap = np.minimum(row_b, e[cols + 1]) - np.maximum(row_a, e[cols])
-    weights = np.where(overlap > 0.0, overlap, 0.0) / (row_b - row_a)
+    weights = overlap / (row_b - row_a)
     return SparseWeights(rows, cols, weights, (m, n), inside)
 
 
