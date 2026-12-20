@@ -183,6 +183,26 @@ WP-2.x interfaces               (need 1.8)       → M2
 
 ---
 
+## Sub-packages (from 2026-12-20)
+
+Development moved to smaller packages built by Sonnet agents. A package above is now an *integration branch*; each sub-package below is one agent's scope and merges into that branch. The three reviewers review the assembled package once, against the package's acceptance criteria (AC).
+
+| Sub-package | Scope | Covers | Needs |
+|---|---|---|---|
+| **WP-1.3a** | Reader, licence policy, selection: make `collection.py`, `_spdx.py`, `licence.py`, `selection.py` pass lint and types; a synthetic collection-file factory for tests; tests; fix what the tests find | AC 1–3, class rules of AC 8 | saved implementation |
+| **WP-1.3b** | Per-spectrum processing (`processing.py`): unit conversion, gap fill, range check, resampling; tests against independent oracles; fixes | AC 4–7 | saved implementation |
+| **WP-1.3c** | Pack, build, exclusion report: tests, public API, determinism, optional integration test, `docs/physics/materials.md`, throughput | AC 8–12 | 1.3a, 1.3b |
+| **WP-1.4a** | Solar position, Earth–Sun distance, direction vectors | AC 1–2 | — |
+| **WP-1.4b** | Solar irradiance; `AtmosphereState`, geometry, `AtmosphereTables`, sky basis, backend protocol | AC 3–6 | — |
+| **WP-1.4c** | Analytic clear-sky backend and `docs/physics/atmosphere.md` | AC 7, 8, 10 | 1.4b |
+| **WP-1.4d** | Table cache | AC 9 | 1.4b |
+| **WP-1.7a** | Product container, provenance, canonical JSON, read limits, safe-write helpers: tests and fixes | AC 1, 2, 6 | saved implementation |
+| **WP-1.7b** | Zarr store: tests and fixes, large-cube memory test | AC 3, 7, 8 | saved implementation |
+| **WP-1.7c** | ENVI writer and reader: tests against an independent reader, hostile inputs, fixes | AC 4 | saved implementation |
+| **WP-1.7d** | Quick-look PNG: tests and fixes; `docs/products.md` | AC 5, 9 | saved implementation |
+
+"Saved implementation" means code written by the first development agent before re-scoping: complete or nearly so, untested and unreviewed. Sub-package agents test it against the acceptance criteria and fix what they find; they do not redesign it.
+
 ## Phase 2: interfaces (LLM-first and interactive)
 
 | ID | Package | Tag |

@@ -16,11 +16,11 @@ Live state of the work packages in [WORK_PACKAGES.md](WORK_PACKAGES.md). Updated
 | WP-0.3 | Spike S1b: spectral sky and textures | In development | `wp/0.3-spectral-sky-texture-spike` | pending | Added after S1 found no spectral sky emitter or spectral textures in stock Mitsuba |
 | WP-1.1 | Spectral core | **Merged** 2026-12-20 (26 fixes verified: 554 tests, 100% coverage; delta re-review of the new quadrature and guard code in progress) | `wp/1.1-spectral-core` | Scientific: sound with required corrections (5 major). Code: approve with fixes (2 major). Adversarial: no blockers (2 major; 89 of 108 mutants caught, 8 equivalent) | All equations verified (Planck to 4e-13 against a 60-digit reference). Fixes: undersampled and truncated bands raise instead of returning wrong values; masked arrays; projected quadrature; super-Gaussian response; dense `BandSet.apply`; documentation errors |
 | WP-1.2 | Config schemas | Fix round after review (26 items, 1 blocker) | `wp/1.2-config-schemas` | Scientific (presets and bounds): no blocker, 7 major. Code: approve with fixes (6 major). Adversarial: **1 blocker** (quadratic regex hangs the JSON loader), 5 major | All 39 Sentinel-2 bands match ESA's table. Document shape changes before v0: objects keyed by id, spectrum id sets, band shape, issue severity, optional auto spectral grid. Re-review of the blocker and the new shape to follow |
-| WP-1.3 | Material packs | In development | `wp/1.3-material-packs` | pending | |
-| WP-1.4 | Atmosphere interface + analytic backend | In development | `wp/1.4-atmosphere` | pending | Specified to ADR-0001 |
+| WP-1.3 | Material packs | Split into sub-packages 1.3a–c (Sonnet) | `wp/1.3-material-packs` (integration) | pending | Implementation saved from the first agent (about 3,000 lines, untested). 1.3a and 1.3b in development |
+| WP-1.4 | Atmosphere interface + analytic backend | Split into sub-packages 1.4a–d (Sonnet) | `wp/1.4-atmosphere` (integration) | pending | Restarted from scratch; nothing was saved. 1.4a in development |
 | WP-1.5 | Render interface + Mitsuba backend | Blocked on 0.2, 1.1–1.4 | | | |
 | WP-1.6 | Instrument model v0 | Blocked on 1.1, 1.2 | | | |
-| WP-1.7 | Product I/O | In development | `wp/1.7-product-io` | pending | |
+| WP-1.7 | Product I/O | Split into sub-packages 1.7a–d (Sonnet) | `wp/1.7-product-io` (integration) | pending | Implementation saved from the first agent (about 3,000 lines, lint and types clean, tests begun). 1.7c in development |
 | WP-1.8 | Services, project store, jobs | Blocked on 1.2 | | | |
 | WP-1.9 | libRadtran backend | Blocked on 1.4 | | | |
 | WP-1.10 | End-to-end pipeline + L1 suite | Blocked on 1.5–1.8 | | | |
@@ -45,3 +45,4 @@ Live state of the work packages in [WORK_PACKAGES.md](WORK_PACKAGES.md). Updated
 | 2026-12-20 | Repository is private under `null-jones`. Licence Apache-2.0. |
 | 2026-12-20 | CPU-only development until a GPU is available. |
 | 2026-12-20 | Tooling: mise, uv, ruff. No runtime units library; unit suffixes in names. |
+| 2026-12-20 | Development agents changed from Opus 5.5 High to Sonnet, with smaller scopes (owner's instruction after the usage limit was reached). Review stays at package level. In-flight Opus work on WP-1.2 and WP-0.3 finishes as started. |
