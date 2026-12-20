@@ -124,6 +124,8 @@ def build_scene_dict(mechanism: str, case: Case, bs: s1lib.BandSet, width_px: in
 
     rho = s1lib.plate_reflectance_spectrum()
     l0, a = sky_tables(case)
+    for spec, what in ((rho, "reflectance"), (l0, "L0"), (a, "a"), (s1lib.solar_like_irradiance_spectrum(), "sun")):
+        s1lib.assert_covers(spec, bs, what)  # Mitsuba returns 0 beyond a table (S1 P6)
     view_half_m = 0.005 if case.geometry == "well" else 1.0
     film = {"type": "specfilm", "width": width_px, "height": width_px, "rfilter": {"type": "box"}, "component_format": "float32"}
     film.update(bs.specfilm_entries())
@@ -133,7 +135,7 @@ def build_scene_dict(mechanism: str, case: Case, bs: s1lib.BandSet, width_px: in
         plate_to_world = mi.ScalarTransform4f().rotate([0.0, 1.0, 0.0], TILT_DEG) @ plate_to_world
     d: dict = {
         "type": "scene",
-        "integrator": {"type": "path", "max_depth": -1},
+        "integrator": {"type": "path", "max_depth": -1, "block_size": s1lib.BLOCK_SIZE_PX},
         "sensor": {
             "type": "orthographic",
             "to_world": mi.ScalarTransform4f().look_at(origin=(5.0 * n).tolist(), target=[0, 0, 0], up=[0, 1, 0])
@@ -223,6 +225,9 @@ def expected(mechanism: str, case: Case, bs: s1lib.BandSet, info: dict) -> tuple
     return cont, disc
 
 
+BASE_SEED = 20261220  # numpy SeedSequence base; render seeds = s1lib.derive_seeds(BASE_SEED + seed_offset, n_seeds)
+
+
 def run(mechanism: str, variant: str, n_seeds: int, spp: int, case_names: list[str], width_px: int = 16, seed_offset: int = 0) -> dict:
     import drjit as dr
     import mitsuba as mi
@@ -244,11 +249,11 @@ def run(mechanism: str, variant: str, n_seeds: int, spp: int, case_names: list[s
         build_s = time.perf_counter() - t0
         cont, disc = expected(mechanism, case, bs, info)
         if variant.startswith("metal"):
-            mi.render(scene, spp=4, seed=10_000)  # warm-up / kernel compilation
+            mi.render(scene, spp=4, seed=s1lib.derive_seeds(BASE_SEED + 999_999, 1)[0])  # warm-up / kernel compilation
         per_seed = []
         cpu0 = resource.getrusage(resource.RUSAGE_SELF)
         t1 = time.perf_counter()
-        for seed in range(seed_offset, seed_offset + n_seeds):
+        for seed in s1lib.derive_seeds(BASE_SEED + seed_offset, n_seeds):
             img = s1lib.render_band_images(scene, spp, seed)
             per_seed.append(img.reshape(-1, len(bs)).mean(axis=0))
         render_s = time.perf_counter() - t1
@@ -303,7 +308,9 @@ def main() -> None:
     ap.add_argument("n_seeds", type=int, nargs="?", default=16)
     ap.add_argument("spp", type=int, nargs="?", default=256)
     ap.add_argument("--cases", default=None, help="comma-separated subset of " + ",".join(CASES))
-    ap.add_argument("--seed-offset", type=int, default=0, help="use seeds offset..offset+n_seeds-1 (outputs get a _seedsN suffix)")
+    ap.add_argument(
+        "--seed-offset", type=int, default=0, help="hash seeds from base BASE_SEED + offset instead (outputs get a _seedsN suffix)"
+    )
     args = ap.parse_args()
     names = args.cases.split(",") if args.cases else SUPPORTED[args.mechanism]
     bad = [n for n in names if n not in SUPPORTED[args.mechanism]]
@@ -311,7 +318,20 @@ def main() -> None:
         sys.exit(f"cases {bad} are not supported by mechanism {args.mechanism}; supported: {SUPPORTED[args.mechanism]}")
     results = run(args.mechanism, args.variant, args.n_seeds, args.spp, names, seed_offset=args.seed_offset)
     stem = f"a_{args.mechanism}_{args.variant}" + (f"_seeds{args.seed_offset}" if args.seed_offset else "")
-    header = ["case", "band", "centre_nm", "expected_continuous", "expected_discretised", "rendered", "se", "rel_err_continuous", "rel_err_discretised", "rel_se", "z_continuous", "z_discretised"]
+    header = [
+        "case",
+        "band",
+        "centre_nm",
+        "expected_continuous",
+        "expected_discretised",
+        "rendered",
+        "se",
+        "rel_err_continuous",
+        "rel_err_discretised",
+        "rel_se",
+        "z_continuous",
+        "z_discretised",
+    ]
     rows = [[name] + [r[h] for h in header[1:]] for name, res in results.items() for r in res["bands"]]
     s1lib.write_csv(stem + ".csv", header, rows)
     s1lib.write_json(
@@ -319,7 +339,8 @@ def main() -> None:
         {
             "script": "a_sky_checks.py",
             "args": vars(args),
-            "seeds": list(range(args.seed_offset, args.seed_offset + args.n_seeds)),
+            "seed_base": BASE_SEED + args.seed_offset,
+            "seeds": s1lib.derive_seeds(BASE_SEED + args.seed_offset, args.n_seeds),
             "environment": s1lib.environment_info(),
             "discretisation": {
                 "pyemitter_n_mu_n_phi": [PY_N_MU, PY_N_PHI],

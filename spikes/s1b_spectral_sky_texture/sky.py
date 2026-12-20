@@ -23,7 +23,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from s1lib import TabulatedSpectrum, gaussian, regular_grid_nm
+from s1lib import TABLE_MAX_NM, TABLE_MIN_NM, TabulatedSpectrum, gaussian, regular_grid_nm
 
 # ---------------------------------------------------------------------------
 # Test sky spectra (pure functions; a reviewer can re-evaluate them by hand)
@@ -31,7 +31,7 @@ from s1lib import TabulatedSpectrum, gaussian, regular_grid_nm
 
 
 def sky_base_radiance_spectrum() -> TabulatedSpectrum:
-    """L0(lambda) in W m^-2 sr^-1 nm^-1 on a 5 nm grid, 400-2500 nm.
+    """L0(lambda) in W m^-2 sr^-1 nm^-1 on a 5 nm grid, 250-2650 nm (S1's table range, which covers every band's support).
 
     L0 = 0.08 * (450 / lambda)^3 + 0.004 - 0.003 G(1380, 30) - 0.0035 G(1870, 40)
 
@@ -40,21 +40,22 @@ def sky_base_radiance_spectrum() -> TabulatedSpectrum:
     and still non-zero in the SWIR. Not a physical sky; what matters is that it is
     known exactly and varies by more than an order of magnitude across bands.
     """
-    wl = regular_grid_nm(400.0, 2500.0, 5.0)
+    wl = regular_grid_nm(TABLE_MIN_NM, TABLE_MAX_NM, 5.0)
     l0 = 0.08 * (450.0 / wl) ** 3 + 0.004 - 0.003 * gaussian(wl, 1380.0, 30.0) - 0.0035 * gaussian(wl, 1870.0, 40.0)
     return TabulatedSpectrum(wl, l0)
 
 
 def sky_anisotropy_spectrum(kind: str) -> TabulatedSpectrum:
-    """a(lambda), dimensionless, on a 5 nm grid.
+    """a(lambda), dimensionless, on a 5 nm grid, 250-2650 nm.
 
     ``separable``:      a = 1.5 at every wavelength (zenith 2.5x brighter than the horizon).
     ``non_separable``:  a = 2.0 - 2.6 * (lambda - 400) / 2100, i.e. +2.0 at 400 nm (zenith-bright)
-                        to -0.6 at 2500 nm (horizon-bright), crossing 0 at about 1015 nm.
+                        to -0.6 at 2500 nm (horizon-bright), crossing 0 at about 1015 nm
+                        (+2.19 at 250 nm and -0.79 at 2650 nm, the table ends).
     ``uniform``:        a = 0.
-    1 + a mu stays >= 0.4 > 0 for every mu in [0, 1].
+    1 + a mu stays >= 0.21 > 0 for every mu in [0, 1] over the table.
     """
-    wl = regular_grid_nm(400.0, 2500.0, 5.0)
+    wl = regular_grid_nm(TABLE_MIN_NM, TABLE_MAX_NM, 5.0)
     if kind == "separable":
         a = np.full_like(wl, 1.5)
     elif kind == "non_separable":
@@ -154,7 +155,6 @@ class TabulatedSky:
         plus 1e-3 of the mean, so that the pdf is positive wherever L can be positive.
         """
         lum = self.radiance.sum(axis=2)  # (n_mu, n_phi)
-        n_mu, n_phi = lum.shape
         nxt = np.roll(lum, -1, axis=1)
         corner_max = np.maximum.reduce([lum[:-1], lum[1:], nxt[:-1], nxt[1:]])
         dmu = np.diff(self.mu_knots)[:, None]
@@ -528,7 +528,9 @@ def quadrature_emitters(nodes: list[QuadratureNode], radiance_for_mu, power_prox
 # ---------------------------------------------------------------------------
 
 
-def azimuthal_sky(l0: TabulatedSpectrum, a: TabulatedSpectrum, n_mu: int = 17, n_phi: int = 24, sun_azimuth_deg: float = 30.0) -> TabulatedSky:
+def azimuthal_sky(
+    l0: TabulatedSpectrum, a: TabulatedSpectrum, n_mu: int = 17, n_phi: int = 24, sun_azimuth_deg: float = 30.0
+) -> TabulatedSky:
     """L = L0 (1 + a mu) (1 + c(lambda) sin(theta) cos(phi - phi_s)), tabulated on knots.
 
     c(lambda) = 0.8 - 0.6 (lambda - 400) / 2100 (0.8 at 400 nm, 0.2 at 2500 nm): a circumsolar-like
@@ -560,7 +562,10 @@ def knot_weights_tilted_plate(sky: TabulatedSky, normal: np.ndarray, n_mu_fine: 
     dmu, dphi = 1.0 / n_mu_fine, 2.0 * math.pi / n_phi_fine
     sin_t = np.sqrt(1.0 - mu_f**2)
     cos_term = np.maximum(
-        0.0, normal[0] * sin_t[:, None] * np.cos(phi_f)[None, :] + normal[1] * sin_t[:, None] * np.sin(phi_f)[None, :] + normal[2] * mu_f[:, None]
+        0.0,
+        normal[0] * sin_t[:, None] * np.cos(phi_f)[None, :]
+        + normal[1] * sin_t[:, None] * np.sin(phi_f)[None, :]
+        + normal[2] * mu_f[:, None],
     )
     n_mu, n_phi = len(sky.mu_knots), len(sky.phi_knots_deg)
     # hat functions in mu

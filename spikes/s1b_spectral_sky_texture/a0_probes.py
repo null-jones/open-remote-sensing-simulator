@@ -25,6 +25,7 @@ import numpy as np
 import s1lib
 import sky as S
 
+SEED = s1lib.derive_seeds(20261221, 1)[0]  # hashed render seed for every probe
 PROBE_BANDS_NM = [450.0, 550.0, 700.0, 800.0, 900.0, 1650.0, 2200.0]
 RHO = 0.5
 
@@ -38,20 +39,24 @@ def _plate_scene(sky_emitter: dict | None, extra: dict | None = None, width_px: 
     import mitsuba as mi
 
     bs = _bands()
-    wl = s1lib.regular_grid_nm(400.0, 2500.0, 5.0)
+    wl = s1lib.regular_grid_nm(s1lib.TABLE_MIN_NM, s1lib.TABLE_MAX_NM, 5.0)
     rho = s1lib.TabulatedSpectrum(wl, np.full_like(wl, RHO))
     film = {"type": "specfilm", "width": width_px, "height": width_px, "rfilter": {"type": "box"}, "component_format": "float32"}
     film.update(bs.specfilm_entries())
     d = {
         "type": "scene",
-        "integrator": {"type": "path", "max_depth": -1},
+        "integrator": {"type": "path", "max_depth": -1, "block_size": s1lib.BLOCK_SIZE_PX},
         "sensor": {
             "type": "orthographic",
             "to_world": mi.ScalarTransform4f().look_at(origin=[0, 0, 5], target=[0, 0, 0], up=[0, 1, 0]),
             "sampler": {"type": "independent", "sample_count": 1},
             "film": film,
         },
-        "plate": {"type": "rectangle", "to_world": mi.ScalarTransform4f().scale([10.0, 10.0, 1.0]), "bsdf": {"type": "diffuse", "reflectance": rho.to_mitsuba()}},
+        "plate": {
+            "type": "rectangle",
+            "to_world": mi.ScalarTransform4f().scale([10.0, 10.0, 1.0]),
+            "bsdf": {"type": "diffuse", "reflectance": rho.to_mitsuba()},
+        },
     }
     if sky_emitter is not None:
         d["sky"] = sky_emitter
@@ -72,9 +77,11 @@ def probe_envmap(spp: int) -> dict:
     out = {}
     bmp = mi.Bitmap(np.ones((16, 32, 3), dtype=np.float32))
     scene = mi.load_dict(_plate_scene({"type": "envmap", "bitmap": bmp}))
-    out["white_rgb_bitmap_ratio_per_band"] = dict(zip(map(str, PROBE_BANDS_NM), _white_ratio(np.array(mi.render(scene, spp=spp, seed=0))), strict=True))
+    out["white_rgb_bitmap_ratio_per_band"] = dict(
+        zip(map(str, PROBE_BANDS_NM), _white_ratio(np.array(mi.render(scene, spp=spp, seed=SEED))), strict=True)
+    )
     params = mi.traverse(scene)
-    key = next(k for k in params.keys() if k.endswith("data"))
+    key = next(k for k in params if k.endswith("data"))
     t = np.array(params[key])
     out["spectral_data_tensor_shape"] = list(t.shape)
     t[..., 0:2] = 0.0
@@ -82,7 +89,9 @@ def probe_envmap(spp: int) -> dict:
     t[..., 3] = 1.0
     params[key] = mi.TensorXf(t)
     params.update()
-    out["flat_coefficients_ratio_per_band"] = dict(zip(map(str, PROBE_BANDS_NM), _white_ratio(np.array(mi.render(scene, spp=spp, seed=0))), strict=True))
+    out["flat_coefficients_ratio_per_band"] = dict(
+        zip(map(str, PROBE_BANDS_NM), _white_ratio(np.array(mi.render(scene, spp=spp, seed=SEED))), strict=True)
+    )
     out["note"] = "spectral envmap = srgb_model(coefficients) * scale * D65; D65 is 0 beyond 830 nm"
     return out
 
@@ -91,11 +100,13 @@ def probe_sunsky(spp: int) -> dict:
     import mitsuba as mi
 
     scene = mi.load_dict(_plate_scene({"type": "sunsky", "sun_direction": [0.5, 0.0, 0.866]}))
-    img = np.array(mi.render(scene, spp=spp, seed=0))
+    img = np.array(mi.render(scene, spp=spp, seed=SEED))
     bs = _bands()
     return {
         "film_per_band_W_m2_sr": {str(c): float(img[..., j].mean()) for j, c in enumerate(PROBE_BANDS_NM)},
-        "band_avg_radiance_W_m2_sr_nm": {str(c): float(img[..., j].mean() / s1lib.srf_integral_nm(bs.srfs[j])) for j, c in enumerate(PROBE_BANDS_NM)},
+        "band_avg_radiance_W_m2_sr_nm": {
+            str(c): float(img[..., j].mean() / s1lib.srf_integral_nm(bs.srfs[j])) for j, c in enumerate(PROBE_BANDS_NM)
+        },
         "note": "sunsky tabulates 11 wavelengths 320-720 nm (include/mitsuba/render/sunsky.h) and returns 0 outside",
     }
 
@@ -103,17 +114,21 @@ def probe_sunsky(spp: int) -> dict:
 def probe_constant(spp: int) -> dict:
     import mitsuba as mi
 
-    wl = s1lib.regular_grid_nm(400.0, 2500.0, 5.0)
+    wl = s1lib.regular_grid_nm(s1lib.TABLE_MIN_NM, s1lib.TABLE_MAX_NM, 5.0)
     white = s1lib.TabulatedSpectrum(wl, np.ones_like(wl))
     scene = mi.load_dict(_plate_scene({"type": "constant", "radiance": white.to_mitsuba()}))
-    return {"white_tabulated_ratio_per_band": dict(zip(map(str, PROBE_BANDS_NM), _white_ratio(np.array(mi.render(scene, spp=spp, seed=0))), strict=True))}
+    return {
+        "white_tabulated_ratio_per_band": dict(
+            zip(map(str, PROBE_BANDS_NM), _white_ratio(np.array(mi.render(scene, spp=spp, seed=SEED))), strict=True)
+        )
+    }
 
 
 def probe_two_environments() -> dict:
     import mitsuba as mi
 
     S.register_tabulated_sky_emitter()
-    wl = s1lib.regular_grid_nm(400.0, 2500.0, 5.0)
+    wl = s1lib.regular_grid_nm(s1lib.TABLE_MIN_NM, s1lib.TABLE_MAX_NM, 5.0)
     white = s1lib.TabulatedSpectrum(wl, np.ones_like(wl))
     sky_tab = S.TabulatedSky.from_separable_model(white, S.sky_anisotropy_spectrum("uniform"))
     try:
@@ -126,19 +141,23 @@ def probe_two_environments() -> dict:
 def probe_zero_regular() -> dict:
     import mitsuba as mi
 
-    wl = s1lib.regular_grid_nm(400.0, 2500.0, 5.0)
+    wl = s1lib.regular_grid_nm(s1lib.TABLE_MIN_NM, s1lib.TABLE_MAX_NM, 5.0)
     try:
         mi.load_dict({"type": "diffuse", "reflectance": s1lib.TabulatedSpectrum(wl, np.zeros_like(wl)).to_mitsuba()})
         return {"loads": True}
     except Exception as e:  # noqa: BLE001
-        return {"loads": False, "error": str(e).splitlines()[-1][:300], "workaround": "{'type': 'uniform', 'value': 0.0} is exactly 0 at every wavelength"}
+        return {
+            "loads": False,
+            "error": str(e).splitlines()[-1][:300],
+            "workaround": "{'type': 'uniform', 'value': 0.0} is exactly 0 at every wavelength",
+        }
 
 
 def probe_dome_default_bsdf(spp: int) -> dict:
     """A dome mesh without an explicit BSDF gets diffuse(0.5) and reflects the plate's light back."""
     import mitsuba as mi
 
-    wl = s1lib.regular_grid_nm(400.0, 2500.0, 5.0)
+    wl = s1lib.regular_grid_nm(s1lib.TABLE_MIN_NM, s1lib.TABLE_MAX_NM, 5.0)
     white = s1lib.TabulatedSpectrum(wl, np.ones_like(wl))
     patches = S.dome_patches(8, 16, 1000.0)
     psa = sum(p.projected_solid_angle_sr for p in patches)
@@ -157,7 +176,7 @@ def probe_dome_default_bsdf(spp: int) -> dict:
             prm.update()
             meshes[f"d{i}"] = m
         scene = mi.load_dict(_plate_scene(None, meshes))
-        ratio = _white_ratio(np.array(mi.render(scene, spp=spp, seed=0)))
+        ratio = _white_ratio(np.array(mi.render(scene, spp=spp, seed=SEED)))
         # expected ratio for the black dome: PSA / pi (the flat patches subtend slightly less than pi)
         out[label] = {"ratio_per_band": dict(zip(map(str, PROBE_BANDS_NM), ratio, strict=True)), "expected_black_ratio": psa / math.pi}
     return out
@@ -177,14 +196,13 @@ def probe_python_plugin_determinism() -> dict:
 
     S.register_tabulated_sky_emitter()
     M.register_spectral_index_texture()
-    wl = s1lib.regular_grid_nm(400.0, 2500.0, 5.0)
+    wl = s1lib.regular_grid_nm(s1lib.TABLE_MIN_NM, s1lib.TABLE_MAX_NM, 5.0)
     l0 = S.sky_base_radiance_spectrum()
     sky_tab = S.TabulatedSky.from_separable_model(l0, S.sky_anisotropy_spectrum("non_separable"), 9, 4)
     rng = np.random.default_rng(5)
     spectra = tuple(s1lib.TabulatedSpectrum(wl, np.full_like(wl, v)) for v in (0.1, 0.3, 0.5, 0.7))
     tex = M.install_map("det", M.IndexedSpectralMap(rng.integers(0, 4, (32, 32)), np.ones((32, 32)), spectra))
     d = _plate_scene(S.install_sky("det", sky_tab), width_px=32)
-    d["integrator"]["block_size"] = 16
     d["plate"]["bsdf"] = {"type": "diffuse", "reflectance": tex}
     d["plate"]["to_world"] = mi.ScalarTransform4f().scale([1.0, 1.0, 1.0])
     import drjit as dr
@@ -194,7 +212,7 @@ def probe_python_plugin_determinism() -> dict:
         if threads is not None:
             dr.set_thread_count(threads)
         scene = mi.load_dict(d)
-        img = np.array(mi.render(scene, spp=16, seed=3), dtype=np.float32)
+        img = np.array(mi.render(scene, spp=16, seed=SEED), dtype=np.float32)
         hashes[label] = hashlib.sha256(img.tobytes()).hexdigest()[:16]
     # Control: without a fixed block_size S1 found that the thread count changes the result. If the
     # thread-count change above took effect, these two hashes differ.
@@ -202,7 +220,7 @@ def probe_python_plugin_determinism() -> dict:
     control = {}
     for label, threads in (("no_block_size_threads_1", 1), ("no_block_size_threads_8", 8)):
         dr.set_thread_count(threads)
-        img = np.array(mi.render(mi.load_dict(d), spp=16, seed=3), dtype=np.float32)
+        img = np.array(mi.render(mi.load_dict(d), spp=16, seed=SEED), dtype=np.float32)
         control[label] = hashlib.sha256(img.tobytes()).hexdigest()[:16]
     dr.set_thread_count(8)
     return {
@@ -225,14 +243,18 @@ def metal_python_emitter(direction_sampler: str, integrator: str, symbolic_loops
     mi.set_variant("metal_ad_spectral")
     dr.set_flag(dr.JitFlag.SymbolicLoops, symbolic_loops)
     S.register_tabulated_sky_emitter(direction_sampler=direction_sampler)
-    wl = s1lib.regular_grid_nm(400.0, 2500.0, 5.0)
+    wl = s1lib.regular_grid_nm(s1lib.TABLE_MIN_NM, s1lib.TABLE_MAX_NM, 5.0)
     white = s1lib.TabulatedSpectrum(wl, np.ones_like(wl))
     sky_tab = S.TabulatedSky.from_separable_model(white, S.sky_anisotropy_spectrum("uniform"), 9, 4)
     d = _plate_scene(S.install_sky("m", sky_tab))
-    d["integrator"] = {"type": integrator} if integrator == "direct" else {"type": "path", "max_depth": -1}
+    d["integrator"] = (
+        {"type": integrator, "block_size": s1lib.BLOCK_SIZE_PX}
+        if integrator == "direct"
+        else {"type": "path", "max_depth": -1, "block_size": s1lib.BLOCK_SIZE_PX}
+    )
     scene = mi.load_dict(d)
     t = time.perf_counter()
-    img = np.array(mi.render(scene, spp=64, seed=0))
+    img = np.array(mi.render(scene, spp=64, seed=SEED))
     return {"first_render_s_incl_compile": time.perf_counter() - t, "white_ratio_per_band": _white_ratio(img)}
 
 
@@ -258,7 +280,7 @@ def main() -> None:
 
     mi.set_variant("scalar_spectral")
     spp = 256
-    out: dict = {"script": "a0_probes.py", "environment": s1lib.environment_info(), "rho": RHO, "spp": spp, "seed": 0}
+    out: dict = {"script": "a0_probes.py", "environment": s1lib.environment_info(), "rho": RHO, "spp": spp, "seed": SEED}
     out["constant_tabulated"] = probe_constant(spp)
     out["envmap"] = probe_envmap(spp)
     out["sunsky"] = probe_sunsky(spp)

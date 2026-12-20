@@ -25,6 +25,8 @@ import material as M
 import s1lib
 import sky as S
 
+BASE_SEED = 20261250  # numpy SeedSequence base for render seeds
+
 
 def _film(bs: s1lib.BandSet, width_px: int) -> dict:
     film = {"type": "specfilm", "width": width_px, "height": width_px, "rfilter": {"type": "box"}, "component_format": "float32"}
@@ -46,25 +48,31 @@ def sky_sample(n_seeds: int = 8, spp: int = 256) -> dict:
     scene = mi.load_dict(
         {
             "type": "scene",
-            "integrator": {"type": "path", "max_depth": -1, "block_size": 16},
+            "integrator": {"type": "path", "max_depth": -1, "block_size": s1lib.BLOCK_SIZE_PX},
             "sensor": {
                 "type": "orthographic",
                 "to_world": mi.ScalarTransform4f().look_at(origin=[0, 0, 5], target=[0, 0, 0], up=[0, 1, 0]),
                 "sampler": {"type": "independent", "sample_count": spp},
                 "film": _film(bs, 16),
             },
-            "ground": {"type": "rectangle", "to_world": mi.ScalarTransform4f().scale([10.0, 10.0, 1.0]), "bsdf": {"type": "diffuse", "reflectance": rho.to_mitsuba()}},
+            "ground": {
+                "type": "rectangle",
+                "to_world": mi.ScalarTransform4f().scale([10.0, 10.0, 1.0]),
+                "bsdf": {"type": "diffuse", "reflectance": rho.to_mitsuba()},
+            },
             "sun": {"type": "directional", "direction": s1lib.directional_direction(sun_zenith_deg), "irradiance": sun.to_mitsuba()},
             "sky": S.install_sky("c_sample", sky_table),
         }
     )
     t = time.perf_counter()
-    per_seed = np.array([s1lib.render_band_images(scene, spp, seed).mean(axis=(0, 1)) for seed in range(n_seeds)])
+    per_seed = np.array([s1lib.render_band_images(scene, spp, seed).mean(axis=(0, 1)) for seed in s1lib.derive_seeds(BASE_SEED, n_seeds)])
     render_s = time.perf_counter() - t
     mean, se = s1lib.seed_statistics(per_seed)
     f = S.horizontal_irradiance_factor(a)
     cos_s = math.cos(math.radians(sun_zenith_deg))
-    exp = np.array([s1lib.integrate_product(srf, [rho, l0, f]) + cos_s / math.pi * s1lib.integrate_product(srf, [rho, sun]) for srf in bs.srfs])
+    exp = np.array(
+        [s1lib.integrate_product(srf, [rho, l0, f]) + cos_s / math.pi * s1lib.integrate_product(srf, [rho, sun]) for srf in bs.srfs]
+    )
     return {
         "centre_nm": bs.centres_nm.tolist(),
         "expected": exp.tolist(),
@@ -90,27 +98,36 @@ def material_sample(n_seeds: int = 8, spp: int = 256) -> dict:
     shapes = {}
     for k, rho_k in enumerate(spectra):
         # rho(x) = s(x) rho_k: blend(weight = s from the face attribute, black, rho_k)
-        bsdf = {"type": "blendbsdf", "weight": {"type": "mesh_attribute", "name": "face_brightness"}, "bsdf_0": M.BLACK_DIFFUSE, "bsdf_1": M._diffuse(rho_k)}
+        bsdf = {
+            "type": "blendbsdf",
+            "weight": {"type": "mesh_attribute", "name": "face_brightness"},
+            "bsdf_0": M.BLACK_DIFFUSE,
+            "bsdf_1": M._diffuse(rho_k),
+        }
         mesh = M.texel_quads_mesh(f"material_{k:03d}", index_map, k, 1.0, bsdf, brightness)
         if mesh is not None:
             shapes[f"material_{k:03d}"] = mesh
     scene = mi.load_dict(
         {
             "type": "scene",
-            "integrator": {"type": "path", "max_depth": -1, "block_size": 16},
+            "integrator": {"type": "path", "max_depth": -1, "block_size": s1lib.BLOCK_SIZE_PX},
             "sensor": {
                 "type": "orthographic",
                 "to_world": mi.ScalarTransform4f().look_at(origin=[0, 0, 5], target=[0, 0, 0], up=[0, 1, 0]),
                 "sampler": {"type": "independent", "sample_count": spp},
                 "film": _film(bs, 16),
             },
-            "sun": {"type": "directional", "direction": s1lib.directional_direction(B.SUN_ZENITH_DEG), "irradiance": s1lib.solar_like_irradiance_spectrum().to_mitsuba()},
+            "sun": {
+                "type": "directional",
+                "direction": s1lib.directional_direction(B.SUN_ZENITH_DEG),
+                "irradiance": s1lib.solar_like_irradiance_spectrum().to_mitsuba(),
+            },
             **shapes,
         }
     )
     case = B.MapCase("c_sample", index_map, brightness, 8)
     t = time.perf_counter()
-    imgs = np.array([s1lib.render_band_images(scene, spp, seed) for seed in range(n_seeds)])
+    imgs = np.array([s1lib.render_band_images(scene, spp, seed) for seed in s1lib.derive_seeds(BASE_SEED + 1, n_seeds)])
     render_s = time.perf_counter() - t
     exp = B.expected_image(case, bs, spectra)
     mean = imgs.mean(axis=0)
@@ -130,11 +147,22 @@ def main() -> None:
     import mitsuba as mi
 
     mi.set_variant("scalar_spectral")
-    out = {"script": "c_recommended.py", "environment": s1lib.environment_info(), "seeds": list(range(8))}
+    out = {
+        "script": "c_recommended.py",
+        "environment": s1lib.environment_info(),
+        "seed_base": BASE_SEED,
+        "seeds_sky": s1lib.derive_seeds(BASE_SEED, 8),
+        "seeds_material": s1lib.derive_seeds(BASE_SEED + 1, 8),
+    }
     out["sky_sample"] = sky_sample()
     print("sky sample rel err per band:", np.round(out["sky_sample"]["rel_err"], 5), "z:", np.round(out["sky_sample"]["z"], 2))
     out["material_sample"] = material_sample()
-    print("material sample image-mean rel err:", np.round(out["material_sample"]["image_mean_rel_err"], 5), "pixel z rms", round(out["material_sample"]["pixel_z_rms"], 3))
+    print(
+        "material sample image-mean rel err:",
+        np.round(out["material_sample"]["image_mean_rel_err"], 5),
+        "pixel z rms",
+        round(out["material_sample"]["pixel_z_rms"], 3),
+    )
     s1lib.write_json("c_recommended.json", out)
 
 

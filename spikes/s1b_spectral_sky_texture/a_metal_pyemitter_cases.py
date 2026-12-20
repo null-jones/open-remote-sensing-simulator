@@ -53,9 +53,25 @@ def main() -> None:
         print(f"{name:18s} {status[name]:60s} wall {time.perf_counter() - t:6.1f} s", flush=True)
         if name in results:
             r = results[name]
-            print(f"    max|rel err| {r['max_abs_rel_err_continuous']:.2e}  max|z| {r['max_abs_z_continuous']:.2f}  {r['us_per_sample']:.3f} us/sample", flush=True)
+            print(
+                f"    max|rel err| {r['max_abs_rel_err_continuous']:.2e}  max|z| {r['max_abs_z_continuous']:.2f}  {r['us_per_sample']:.3f} us/sample",
+                flush=True,
+            )
     stem = "a_pyemitter_metal_ad_spectral"
-    header = ["case", "band", "centre_nm", "expected_continuous", "expected_discretised", "rendered", "se", "rel_err_continuous", "rel_err_discretised", "rel_se", "z_continuous", "z_discretised"]
+    header = [
+        "case",
+        "band",
+        "centre_nm",
+        "expected_continuous",
+        "expected_discretised",
+        "rendered",
+        "se",
+        "rel_err_continuous",
+        "rel_err_discretised",
+        "rel_se",
+        "z_continuous",
+        "z_discretised",
+    ]
     rows = [[name] + [b[h] for h in header[1:]] for name, res in results.items() for b in res["bands"]]
     s1lib.write_csv(stem + ".csv", header, rows)
     s1lib.write_json(
@@ -63,7 +79,7 @@ def main() -> None:
         {
             "script": "a_metal_pyemitter_cases.py",
             "args": vars(args),
-            "seeds": list(range(args.n_seeds)),
+            "seeds": s1lib.derive_seeds(A.BASE_SEED, args.n_seeds),
             "environment": {"variant": "metal_ad_spectral", "symbolic_loops": False},
             "status": status,
             "results": {k: {kk: vv for kk, vv in v.items() if kk != "bands"} for k, v in results.items()},

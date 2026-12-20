@@ -40,6 +40,7 @@ import material as M  # noqa: E402
 import s1lib  # noqa: E402
 
 N_SEEDS = 16
+TEST_BASE_SEED = 777  # numpy SeedSequence base; independent of every committed run's seeds
 SPP = 512
 REF_IMAGE_MEAN_REL_SE = 1.14e-3  # worst band, outputs/b_geometry_scalar_spectral.csv case B2 (16 x 1024 spp)
 
@@ -52,7 +53,7 @@ def _render(mechanism: str) -> dict:
     bs = s1lib.even_bandset(14, 420.0, 2480.0, fwhm_nm=20.0)
     spectra = M.material_library(case.n_materials)
     scene = B.build_scene(mechanism, case, bs, spectra)
-    imgs = np.array([s1lib.render_band_images(scene, SPP, seed) for seed in range(N_SEEDS)])
+    imgs = np.array([s1lib.render_band_images(scene, SPP, seed) for seed in s1lib.derive_seeds(TEST_BASE_SEED, N_SEEDS)])
     return {"imgs": imgs, "expected": B.expected_image(case, bs, spectra), "case": case, "bands": bs, "spectra": spectra}
 
 

@@ -36,6 +36,7 @@ MAP_TEXELS = 256
 IMAGE_PX = 64
 SPP = 16
 N_SEEDS = 4
+BASE_SEED = 20261240  # numpy SeedSequence base for render seeds
 
 
 def one(mechanism: str, k: int, variant: str) -> dict:
@@ -62,12 +63,12 @@ def one(mechanism: str, k: int, variant: str) -> dict:
     first_s = None
     if variant.startswith("metal"):
         t = time.perf_counter()
-        mi.render(scene, spp=SPP, seed=10_000)
+        mi.render(scene, spp=SPP, seed=s1lib.derive_seeds(BASE_SEED + 1, 1)[0])
         first_s = time.perf_counter() - t
     imgs = []
     cpu0 = resource.getrusage(resource.RUSAGE_SELF)
     t1 = time.perf_counter()
-    for seed in range(N_SEEDS):
+    for seed in s1lib.derive_seeds(BASE_SEED, N_SEEDS):
         imgs.append(s1lib.render_band_images(scene, SPP, seed))
     render_s = (time.perf_counter() - t1) / N_SEEDS
     cpu1 = resource.getrusage(resource.RUSAGE_SELF)
@@ -132,7 +133,19 @@ def main() -> None:
             "rows": rows,
         },
     )
-    keys = ["mechanism", "n_spectra", "status", "load_s", "first_render_s_incl_compile", "render_s_per_frame", "us_per_sample", "cpu_s_per_wall_s", "peak_rss_mb_end", "pixel_median_abs_z", "image_mean_rel_err_max"]
+    keys = [
+        "mechanism",
+        "n_spectra",
+        "status",
+        "load_s",
+        "first_render_s_incl_compile",
+        "render_s_per_frame",
+        "us_per_sample",
+        "cpu_s_per_wall_s",
+        "peak_rss_mb_end",
+        "pixel_median_abs_z",
+        "image_mean_rel_err_max",
+    ]
     s1lib.write_csv(f"b4_scaling_{args.variant}.csv", keys, [[r.get(k_, "") for k_ in keys] for r in rows])
 
 

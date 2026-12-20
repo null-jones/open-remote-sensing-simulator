@@ -106,18 +106,21 @@ def expected_image(case: MapCase, bs: s1lib.BandSet, spectra: list[s1lib.Tabulat
     return material_fractions(case) @ per_material  # (H, W, N)
 
 
-def build_scene(mechanism: str, case: MapCase, bs: s1lib.BandSet, spectra: list[s1lib.TabulatedSpectrum]):
+def build_scene(mechanism: str, case: MapCase, bs: s1lib.BandSet, spectra: list[s1lib.TabulatedSpectrum], sampler: str = "independent"):
     import mitsuba as mi
+
+    for k, spec in enumerate([*spectra, s1lib.solar_like_irradiance_spectrum()]):
+        s1lib.assert_covers(spec, bs, f"spectrum {k}")  # Mitsuba returns 0 beyond a table (S1 P6)
 
     film = {"type": "specfilm", "width": IMAGE_PX, "height": IMAGE_PX, "rfilter": {"type": "box"}, "component_format": "float32"}
     film.update(bs.specfilm_entries())
     d: dict = {
         "type": "scene",
-        "integrator": {"type": "path", "max_depth": -1},
+        "integrator": {"type": "path", "max_depth": -1, "block_size": s1lib.BLOCK_SIZE_PX},
         "sensor": {
             "type": "orthographic",
             "to_world": mi.ScalarTransform4f().look_at(origin=[0, 0, 5], target=[0, 0, 0], up=[0, 1, 0]),
-            "sampler": {"type": "independent", "sample_count": 1},
+            "sampler": {"type": sampler, "sample_count": 1},
             "film": film,
         },
         "sun": {
@@ -145,7 +148,12 @@ def build_scene(mechanism: str, case: MapCase, bs: s1lib.BandSet, spectra: list[
             bsdf = M._diffuse(spectra[k])
             if case.brightness is not None:
                 # per-face brightness: blend(weight = face attribute, black, rho_k)
-                bsdf = {"type": "blendbsdf", "weight": {"type": "mesh_attribute", "name": "face_brightness"}, "bsdf_0": M.BLACK_DIFFUSE, "bsdf_1": bsdf}
+                bsdf = {
+                    "type": "blendbsdf",
+                    "weight": {"type": "mesh_attribute", "name": "face_brightness"},
+                    "bsdf_0": M.BLACK_DIFFUSE,
+                    "bsdf_1": bsdf,
+                }
             mesh = M.texel_quads_mesh(f"mat_{k:03d}", case.index_map, k, 1.0, bsdf, case.brightness)
             if mesh is not None:
                 d[f"mat_{k:03d}"] = mesh
@@ -160,6 +168,9 @@ SUPPORTED = {
     "geometry": ["B1", "B2", "B3"],
     "pytexture": ["B1", "B2", "B3"],
 }
+
+
+BASE_SEED = 20261230  # numpy SeedSequence base for render seeds
 
 
 def run(mechanism: str, variant: str, n_seeds: int, spp: int, names: list[str]) -> dict:
@@ -179,11 +190,11 @@ def run(mechanism: str, variant: str, n_seeds: int, spp: int, names: list[str]) 
         build_s = time.perf_counter() - t0
         exp = expected_image(case, bs, spectra)
         if variant.startswith("metal"):
-            mi.render(scene, spp=4, seed=10_000)
+            mi.render(scene, spp=4, seed=s1lib.derive_seeds(BASE_SEED + 999_999, 1)[0])
         imgs = []
         cpu0 = resource.getrusage(resource.RUSAGE_SELF)
         t1 = time.perf_counter()
-        for seed in range(n_seeds):
+        for seed in s1lib.derive_seeds(BASE_SEED, n_seeds):
             imgs.append(s1lib.render_band_images(scene, spp, seed))
         render_s = time.perf_counter() - t1
         cpu1 = resource.getrusage(resource.RUSAGE_SELF)
@@ -267,7 +278,8 @@ def main() -> None:
         {
             "script": "b_material_checks.py",
             "args": vars(args),
-            "seeds": list(range(args.n_seeds)),
+            "seed_base": BASE_SEED,
+            "seeds": s1lib.derive_seeds(BASE_SEED, args.n_seeds),
             "map_seed": MAP_SEED,
             "material_library_seed": 20261220,
             "environment": s1lib.environment_info(),

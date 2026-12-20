@@ -24,7 +24,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from s1lib import TabulatedSpectrum, gaussian, regular_grid_nm
+from s1lib import TABLE_MAX_NM, TABLE_MIN_NM, TabulatedSpectrum, gaussian, regular_grid_nm
 
 # ---------------------------------------------------------------------------
 # Test material library
@@ -32,7 +32,7 @@ from s1lib import TabulatedSpectrum, gaussian, regular_grid_nm
 
 
 def material_library(n_materials: int, seed: int = 20261220) -> list[TabulatedSpectrum]:
-    """K distinct, smooth, made-up reflectance spectra on a 5 nm grid, 400-2500 nm.
+    """K distinct, smooth, made-up reflectance spectra on a 5 nm grid, 250-2650 nm (S1's table range).
 
     rho_k = clip(b_k + s_k (lambda - 400)/2100 + sum_{i<4} h_ki G(c_ki, w_ki), 0.02, 0.95)
     with b in [0.05, 0.5], s in [-0.2, 0.3], h in [-0.25, 0.35], c in [450, 2450], w in [30, 250] nm,
@@ -40,7 +40,7 @@ def material_library(n_materials: int, seed: int = 20261220) -> list[TabulatedSp
     four spectra for a fixed seed. Not real materials; they only need to be known and distinct.
     """
     rng = np.random.default_rng(seed)
-    wl = regular_grid_nm(400.0, 2500.0, 5.0)
+    wl = regular_grid_nm(TABLE_MIN_NM, TABLE_MAX_NM, 5.0)
     out = []
     for _ in range(n_materials):
         rho = rng.uniform(0.05, 0.5) + rng.uniform(-0.2, 0.3) * (wl - 400.0) / 2100.0
@@ -108,7 +108,12 @@ def blend_bitplane_bsdf(index_map: np.ndarray, spectra: list[TabulatedSpectrum],
         if depth == n_bits:
             return leaves[min(prefix, k - 1)]
         bit = n_bits - 1 - depth
-        return {"type": "blendbsdf", "weight": planes[bit], "bsdf_0": build(depth + 1, prefix), "bsdf_1": build(depth + 1, prefix | (1 << bit))}
+        return {
+            "type": "blendbsdf",
+            "weight": planes[bit],
+            "bsdf_0": build(depth + 1, prefix),
+            "bsdf_1": build(depth + 1, prefix | (1 << bit)),
+        }
 
     return build(0, 0)
 

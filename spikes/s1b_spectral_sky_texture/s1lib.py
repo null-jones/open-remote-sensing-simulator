@@ -32,6 +32,14 @@ OUTPUT_DIR = SPIKE_DIR / "outputs"
 
 WAVELENGTH_MIN_NM = 400.0
 WAVELENGTH_MAX_NM = 2500.0
+# Scene test spectra are tabulated wider than 400-2500 nm so that every band's response
+# support (Gaussian SRFs truncated at +/- 2 FWHM) lies inside every scene table; the scene
+# builders assert this (see assert_covers).
+TABLE_MIN_NM = 250.0
+TABLE_MAX_NM = 2650.0
+# Fixed integrator block size: the scalar renderer otherwise picks it from the thread count,
+# which changes the per-pixel RNG streams (RESULT.md, Q6).
+BLOCK_SIZE_PX = 16
 
 # Physical constants (CODATA 2018, exact SI values)
 PLANCK_H_J_S = 6.62607015e-34
@@ -118,11 +126,11 @@ def plate_reflectance_spectrum() -> TabulatedSpectrum:
 
     rho = 0.32 + 0.12 sin(2 pi (lambda - 400) / 730) + 0.18 G(1250, 120)
           - 0.14 G(1450, 40) - 0.16 G(1940, 55) + 0.10 G(2200, 90)
-    on a 5 nm grid from 400 to 2500 nm, G(c, s) a unit-height Gaussian.
+    on a 5 nm grid from 250 to 2650 nm, G(c, s) a unit-height Gaussian.
     The shape is arbitrary (not a real material); what matters is that it is
     known exactly and differs strongly between bands. Range is about 0.20-0.61.
     """
-    wl = regular_grid_nm(WAVELENGTH_MIN_NM, WAVELENGTH_MAX_NM, 5.0)
+    wl = regular_grid_nm(TABLE_MIN_NM, TABLE_MAX_NM, 5.0)
     rho = (
         0.32
         + 0.12 * np.sin(2.0 * np.pi * (wl - 400.0) / 730.0)
@@ -138,10 +146,10 @@ def solar_like_irradiance_spectrum() -> TabulatedSpectrum:
     """Known, spectrally varying irradiance E(lambda) in W m^-2 nm^-1 (case 4a).
 
     E = pi * B(lambda, 5778 K) * (R_sun / AU)^2 * (1 - 0.7 G(1380, 25)) * (1 - 0.8 G(1870, 35))
-    on a 5 nm grid from 400 to 2500 nm. This is a blackbody Sun at 1 AU with two
+    on a 5 nm grid from 250 to 2650 nm. This is a blackbody Sun at 1 AU with two
     synthetic absorption dips; about 1.79 W m^-2 nm^-1 at 500 nm and 0.049 at 2500 nm.
     """
-    wl = regular_grid_nm(WAVELENGTH_MIN_NM, WAVELENGTH_MAX_NM, 5.0)
+    wl = regular_grid_nm(TABLE_MIN_NM, TABLE_MAX_NM, 5.0)
     e = (
         math.pi
         * planck_spectral_radiance_w_m2_sr_nm(wl, 5778.0)
@@ -155,22 +163,23 @@ def solar_like_irradiance_spectrum() -> TabulatedSpectrum:
 def furnace_reflectance_spectrum() -> TabulatedSpectrum:
     """Fast-oscillating wall reflectance for the closed furnace (case 4b).
 
-    rho = 0.45 + 0.30 sin(2 pi lambda / 50 nm) on a 1 nm grid (400-2500 nm),
+    rho = 0.45 + 0.30 sin(2 pi lambda / 50 nm) on a 1 nm grid (250-2650 nm),
     range 0.15-0.75. The 50 nm period is shorter than the 60 nm FWHM of the
     furnace bands, so within one band rho swings over its whole range and
     L_e / (1 - rho) cannot be predicted from the band-mean rho: only a
     per-wavelength transport gets the right answer.
     """
-    wl = regular_grid_nm(WAVELENGTH_MIN_NM, WAVELENGTH_MAX_NM, 1.0)
+    wl = regular_grid_nm(TABLE_MIN_NM, TABLE_MAX_NM, 1.0)
     return TabulatedSpectrum(wl, 0.45 + 0.30 * np.sin(2.0 * np.pi * wl / 50.0))
 
 
 def furnace_emission_spectrum() -> TabulatedSpectrum:
     """Wall emitted radiance L_e(lambda) in W m^-2 sr^-1 nm^-1 for the closed furnace (case 4b).
 
-    L_e = 0.02 + 0.08 * (lambda / 2500)^2 * (1 + 0.5 cos(2 pi lambda / 700)) on a 5 nm grid.
+    L_e = 0.02 + 0.08 * (lambda / 2500)^2 * (1 + 0.5 cos(2 pi lambda / 700)) on a 5 nm grid
+    from 250 to 2650 nm.
     """
-    wl = regular_grid_nm(WAVELENGTH_MIN_NM, WAVELENGTH_MAX_NM, 5.0)
+    wl = regular_grid_nm(TABLE_MIN_NM, TABLE_MAX_NM, 5.0)
     le = 0.02 + 0.08 * (wl / 2500.0) ** 2 * (1.0 + 0.5 * np.cos(2.0 * np.pi * wl / 700.0))
     return TabulatedSpectrum(wl, le)
 
@@ -218,6 +227,17 @@ def even_bandset(
     srfs = tuple(gaussian_srf(float(c), fwhm, step_nm=step_nm) for c in centres)
     names = tuple(f"band_{i:03d}" for i in range(n_bands))
     return BandSet(names, centres, np.full(n_bands, fwhm), srfs)
+
+
+def tiling_bandset(n_bands: int, step_nm: float = 1.0) -> BandSet:
+    """N contiguous Gaussian bands tiling 400-2500 nm: FWHM = centre spacing = 2100/N nm."""
+    spacing = 2100.0 / n_bands
+    return even_bandset(n_bands, 400.0 + spacing / 2, 2500.0 - spacing / 2, fwhm_nm=spacing, step_nm=step_nm)
+
+
+def flat_spectrum(value: float) -> TabulatedSpectrum:
+    """Spectrally flat table over the full scene-table range."""
+    return TabulatedSpectrum(np.array([TABLE_MIN_NM, TABLE_MAX_NM]), np.array([value, value]))
 
 
 # ---------------------------------------------------------------------------
@@ -271,6 +291,30 @@ def srf_integral_nm(srf: TabulatedSpectrum) -> float:
 # ---------------------------------------------------------------------------
 
 
+def assert_covers(spectrum: TabulatedSpectrum, bands: BandSet, what: str) -> None:
+    """Raise ValueError unless ``spectrum``'s table covers the support of every band's response.
+
+    Mitsuba returns 0 outside a table without warning (RESULT.md pitfall P6), so a band that
+    runs off a scene table is silently biased low.
+    """
+    lo = min(srf.min_nm for srf in bands.srfs)
+    hi = max(srf.max_nm for srf in bands.srfs)
+    if spectrum.min_nm > lo or spectrum.max_nm < hi:
+        raise ValueError(
+            f"{what}: table covers {spectrum.min_nm:g}-{spectrum.max_nm:g} nm but the band responses "
+            f"span {lo:g}-{hi:g} nm; extend the table"
+        )
+
+
+def _scene_spectrum(value: TabulatedSpectrum | dict | float, bands: BandSet, what: str) -> dict | float:
+    """Tabulated spectra are coverage-checked and converted; raw dicts/floats pass through
+    unchecked (only the pitfall probes use those, deliberately)."""
+    if isinstance(value, TabulatedSpectrum):
+        assert_covers(value, bands, what)
+        return value.to_mitsuba()
+    return value
+
+
 def directional_direction(incidence_deg: float) -> list[float]:
     """Propagation direction of a directional emitter making ``incidence_deg`` with the plate normal +z."""
     incidence_rad = math.radians(incidence_deg)
@@ -279,17 +323,21 @@ def directional_direction(incidence_deg: float) -> list[float]:
 
 def plate_scene_dict(
     bands: BandSet,
-    reflectance: dict | float,
-    irradiance: dict | float,
+    reflectance: TabulatedSpectrum | dict | float,
+    irradiance: TabulatedSpectrum | dict | float,
     incidence_deg: float,
     width_px: int,
     height_px: int,
     sampler_type: str = "independent",
     film_type: str = "specfilm",
     rfilter: str = "box",
+    block_size_px: int = BLOCK_SIZE_PX,
 ) -> dict:
     """Lambertian plate (normal +z, 20 m x 20 m) under a directional emitter, seen by an
-    orthographic camera looking straight down that only sees the plate."""
+    orthographic camera looking straight down that only sees the plate.
+
+    Box reconstruction filter and a fixed integrator block size by default, so the output is
+    bit-identical for a given seed regardless of thread count (RESULT.md, Q6)."""
     import mitsuba as mi
 
     film: dict = {"type": film_type, "width": width_px, "height": height_px, "rfilter": {"type": rfilter}}
@@ -300,7 +348,7 @@ def plate_scene_dict(
         film["pixel_format"] = "rgb"
     return {
         "type": "scene",
-        "integrator": {"type": "path", "max_depth": -1},
+        "integrator": {"type": "path", "max_depth": -1, "block_size": block_size_px},
         "sensor": {
             "type": "orthographic",
             "to_world": mi.ScalarTransform4f().look_at(origin=[0, 0, 5], target=[0, 0, 0], up=[0, 1, 0]),
@@ -310,28 +358,36 @@ def plate_scene_dict(
         "plate": {
             "type": "rectangle",
             "to_world": mi.ScalarTransform4f().scale([10.0, 10.0, 1.0]),
-            "bsdf": {"type": "diffuse", "reflectance": reflectance},
+            "bsdf": {"type": "diffuse", "reflectance": _scene_spectrum(reflectance, bands, "reflectance")},
         },
-        "sun": {"type": "directional", "direction": directional_direction(incidence_deg), "irradiance": irradiance},
+        "sun": {
+            "type": "directional",
+            "direction": directional_direction(incidence_deg),
+            "irradiance": _scene_spectrum(irradiance, bands, "irradiance"),
+        },
     }
 
 
 def furnace_scene_dict(
     bands: BandSet,
-    reflectance: dict,
-    radiance: dict,
+    reflectance: TabulatedSpectrum | dict | float,
+    radiance: TabulatedSpectrum | dict | float,
     width_px: int,
     height_px: int,
     sampler_type: str = "independent",
     enclosure: str = "cube",
+    block_size_px: int = BLOCK_SIZE_PX,
+    max_depth: int = -1,
+    rr_depth: int = 5,
 ) -> dict:
     """Closed enclosure with inward normals whose diffuse walls (reflectance rho) also emit
     radiance L_e; camera at the centre. Closed form for any closed enclosure:
     L = L_e / (1 - rho) everywhere.
 
     ``enclosure`` is "cube" (Mitsuba's 2 m triangle-mesh cube, the default) or "sphere"
-    (Mitsuba's analytic sphere, radius 1 m). The analytic sphere is biased when used
-    as an inward-facing area emitter with MIS; see s04b_sphere_emitter_bias.py.
+    (Mitsuba's analytic sphere, radius 1 m). In Mitsuba 3.9.1 the analytic sphere is biased
+    when it is both emitter and reflector (MIS pdf mismatch for reference points on its own
+    surface); see s04b_sphere_emitter_bias.py.
     """
     import mitsuba as mi
 
@@ -340,14 +396,14 @@ def furnace_scene_dict(
     walls: dict = {
         "type": enclosure,
         "flip_normals": True,
-        "bsdf": {"type": "diffuse", "reflectance": reflectance},
-        "emitter": {"type": "area", "radiance": radiance},
+        "bsdf": {"type": "diffuse", "reflectance": _scene_spectrum(reflectance, bands, "reflectance")},
+        "emitter": {"type": "area", "radiance": _scene_spectrum(radiance, bands, "radiance")},
     }
     if enclosure == "sphere":
         walls["radius"] = 1.0
     return {
         "type": "scene",
-        "integrator": {"type": "path", "max_depth": -1},
+        "integrator": {"type": "path", "max_depth": max_depth, "rr_depth": rr_depth, "block_size": block_size_px},
         "sensor": {
             "type": "perspective",
             "fov": 60.0,
@@ -365,6 +421,39 @@ def render_band_images(scene, spp: int, seed: int) -> np.ndarray:
 
     image = mi.render(scene, spp=spp, seed=seed)
     return np.array(image, dtype=np.float64)
+
+
+def derive_seeds(base_seed: int, n: int) -> list[int]:
+    """``n`` well-mixed 32-bit render seeds from one base seed (numpy SeedSequence hashing).
+
+    Consecutive integers are avoided on purpose: Mitsuba's scalar renderer derives per-pixel
+    RNG seeds as seed * n_pixels + offset, and hashed seeds keep runs that use different base
+    seeds or counts from sharing streams.
+    """
+    return [int(x) for x in np.random.SeedSequence(base_seed).generate_state(n, dtype=np.uint32)]
+
+
+def compare_bands(per_seed_band_means: np.ndarray, expected: np.ndarray) -> dict:
+    """Mean over seeds, standard error, relative error and z-score per band."""
+    mean, se = seed_statistics(per_seed_band_means)
+    return {
+        "mean": mean,
+        "se": se,
+        "rel_err": mean / expected - 1.0,
+        "rel_se": se / expected,
+        "z": (mean - expected) / se,
+    }
+
+
+def effective_dof(per_seed_band_means: np.ndarray, rel_tol: float = 0.05) -> dict:
+    """Numerical rank of the across-seed correlation matrix (eigenvalues above rel_tol x the largest).
+
+    Bands whose errors are driven by the same random choices are strongly correlated, so the
+    number of independent z-scores is the rank, not the band count.
+    """
+    corr = np.corrcoef(per_seed_band_means, rowvar=False)
+    eig = np.sort(np.linalg.eigvalsh(corr))[::-1]
+    return {"eigenvalues_top8": eig[:8].tolist(), "rank": int(np.sum(eig > rel_tol * eig[0]))}
 
 
 def seed_statistics(per_seed_band_means: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

@@ -48,7 +48,8 @@ REL_TOLERANCE = 0.01
 
 @pytest.fixture(scope="module", params=["A2_sep", "A2_nonsep"])
 def a2_result(request: pytest.FixtureRequest) -> dict:
-    res = A.run("pyemitter", "scalar_spectral", N_SEEDS, SPP, [request.param])[request.param]
+    # seed_offset: hashed seeds from base A.BASE_SEED + 777, independent of the committed runs
+    res = A.run("pyemitter", "scalar_spectral", N_SEEDS, SPP, [request.param], seed_offset=777)[request.param]
     return {"case": request.param, **res}
 
 
