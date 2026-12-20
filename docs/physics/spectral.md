@@ -162,9 +162,10 @@ Take a 0.1 nm transmittance with one absorption line of depth 0.8 and FWHM 1 nm
   integral, and therefore the energy reaching a broad-band detector, is preserved.
 - `interpolate` gives the transmittance *at* 760 nm:
   1 − 0.8 exp(−0.3²/(2σ²)) = **0.377**, a dip seven times too deep. Had the line been at
-  765.3 nm instead, between the coarse samples' neighbours, the sampled value at 760 would be
-  1.000 and the line would vanish. Small shifts of the line, or of the grid, change the
-  answer by tens of per cent: sampling aliases fine structure.
+  765.3 nm, about 5 nm from the nearest coarse samples, `interpolate` would return 1.000 at
+  both 760 and 770 nm and the line would vanish, while `rebin` would still remove its
+  0.852 nm equivalent width from the 770 nm bin. Small shifts of the line, or of the grid,
+  change the interpolated answer by tens of per cent: sampling aliases fine structure.
 
 The reverse mistake is milder but real: `rebin` of a smooth library reflectance onto a finer
 grid produces a staircase with jumps at the coarse bin edges, which then shows up as spurious
@@ -215,9 +216,9 @@ with wᵢ the bin widths of section 2. Properties:
 - The weights qᵢ are non-negative and sum to 1, so **a band value always lies between the
   minimum and maximum of L over the grid wavelengths where R > 0**, and a constant spectrum
   is returned exactly.
-- Rule of thumb for the grid: step ≤ FWHM / 3. At FWHM / 2 a Gaussian band's centroid error
-  rises to ~1e-8 relative; well below FWHM / 2 the grid starts to miss narrow tabulated
-  responses altogether.
+- Rule of thumb for the grid: step ≤ FWHM / 3 (measured centroid error ~1e-10 relative).
+  At FWHM / 2 the error rises to ~5e-8; much coarser grids start to miss narrow tabulated
+  responses altogether (`ResponseUndersampledError`).
 
 A finer alternative, integrating the product of the two piecewise-linear interpolants exactly
 (a "mass matrix"), was rejected: it is exact for linear L but only second-order accurate for a
