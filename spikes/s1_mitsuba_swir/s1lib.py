@@ -229,6 +229,17 @@ def even_bandset(
     return BandSet(names, centres, np.full(n_bands, fwhm), srfs)
 
 
+def tiling_bandset(n_bands: int, step_nm: float = 1.0) -> BandSet:
+    """N contiguous Gaussian bands tiling 400-2500 nm: FWHM = centre spacing = 2100/N nm."""
+    spacing = 2100.0 / n_bands
+    return even_bandset(n_bands, 400.0 + spacing / 2, 2500.0 - spacing / 2, fwhm_nm=spacing, step_nm=step_nm)
+
+
+def flat_spectrum(value: float) -> TabulatedSpectrum:
+    """Spectrally flat table over the full scene-table range."""
+    return TabulatedSpectrum(np.array([TABLE_MIN_NM, TABLE_MAX_NM]), np.array([value, value]))
+
+
 # ---------------------------------------------------------------------------
 # Exact quadrature of products of piecewise-linear spectra
 # ---------------------------------------------------------------------------

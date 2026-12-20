@@ -17,11 +17,15 @@ Experiments
   A  noise and time vs spp for N = 30 and N = 300 (independent sampler)
   B  noise and time vs N at fixed spp (independent sampler)
   C  sampler comparison (independent, stratified, multijitter, ldsampler) at N = 30 and 300
-  D  accuracy of each sampler against the exact plate answer (8 seeds): stratified and
-     low-discrepancy samplers must stay unbiased, and the pixel scatter must not hide error
+  D  accuracy of each sampler against the exact plate answer (16 hashed seeds, 256 spp):
+     per-band relative error, relative SE and z for every band (05_cost_accuracy_bands_*.csv),
+     plus whether different seeds give different results
   E  noise vs spp for N = 200 with independent, stratified and ldsampler, for the projection
 
-Outputs: outputs/05_cost_<variant>.csv and .json
+Seeds: derived from base seeds 501 (noise renders) and 502 (experiment D) with s1lib.derive_seeds.
+
+Outputs: outputs/05_cost_<variant>.csv and .json, outputs/05_cost_accuracy_<variant>.csv,
+         outputs/05_cost_accuracy_bands_<variant>.csv
 Run:     uv run --project spikes/s1_mitsuba_swir python spikes/s1_mitsuba_swir/s05_cost.py [variant]
 """
 
@@ -40,19 +44,17 @@ mi.set_variant(VARIANT)
 SIZE_PX = 64
 INCIDENCE_DEG = 35.0
 JIT = not VARIANT.startswith("scalar")
-
-
-def tiling_bandset(n_bands: int) -> s1lib.BandSet:
-    spacing = 2100.0 / n_bands
-    return s1lib.even_bandset(n_bands, 400.0 + spacing / 2, 2500.0 - spacing / 2, fwhm_nm=spacing, step_nm=1.0)
+NOISE_SEED, WARMUP_SEED = s1lib.derive_seeds(501, 2)
+ACCURACY_SEEDS = s1lib.derive_seeds(502, 16)
+tiling_bandset = s1lib.tiling_bandset
 
 
 def build(scene_kind: str, bands: s1lib.BandSet, sampler: str):
     if scene_kind == "plate":
         d = s1lib.plate_scene_dict(
             bands,
-            s1lib.plate_reflectance_spectrum().to_mitsuba(),
-            s1lib.solar_like_irradiance_spectrum().to_mitsuba(),
+            s1lib.plate_reflectance_spectrum(),
+            s1lib.solar_like_irradiance_spectrum(),
             INCIDENCE_DEG,
             SIZE_PX,
             SIZE_PX,
@@ -61,8 +63,8 @@ def build(scene_kind: str, bands: s1lib.BandSet, sampler: str):
     else:
         d = s1lib.furnace_scene_dict(
             bands,
-            s1lib.furnace_reflectance_spectrum().to_mitsuba(),
-            s1lib.furnace_emission_spectrum().to_mitsuba(),
+            s1lib.furnace_reflectance_spectrum(),
+            s1lib.furnace_emission_spectrum(),
             SIZE_PX,
             SIZE_PX,
             sampler_type=sampler,
@@ -70,10 +72,10 @@ def build(scene_kind: str, bands: s1lib.BandSet, sampler: str):
     return mi.load_dict(d)
 
 
-def measure(scene, spp: int, seed: int = 0) -> tuple[float, float, int]:
+def measure(scene, spp: int, seed: int = NOISE_SEED) -> tuple[float, float, int]:
     """(median per-pixel relative noise over bands, render wall time in s, spp actually used)."""
     if JIT:
-        s1lib.render_band_images(scene, spp, seed + 1000)  # warm-up / kernel compile
+        s1lib.render_band_images(scene, spp, WARMUP_SEED)  # warm-up / kernel compile
     with s1lib.Timer() as t:
         img = s1lib.render_band_images(scene, spp, seed)
     mean = img.mean(axis=(0, 1))
@@ -115,6 +117,7 @@ def main() -> None:
 
     # D: accuracy per sampler (plate; exact expected values as in case 4a).
     accuracy_rows = []
+    band_rows = []
     rho = s1lib.plate_reflectance_spectrum()
     e = s1lib.solar_like_irradiance_spectrum()
     cos_t = math.cos(math.radians(INCIDENCE_DEG))
@@ -123,10 +126,13 @@ def main() -> None:
         expected = np.array([s1lib.integrate_product(s, [rho, e]) for s in bands.srfs]) * cos_t / math.pi
         for sampler in ["independent", "stratified", "multijitter", "ldsampler"]:
             scene = build("plate", bands, sampler)
-            per_seed = np.array([s1lib.render_band_images(scene, 256, seed).mean(axis=(0, 1)) for seed in range(8)])
+            per_seed = np.array([s1lib.render_band_images(scene, 256, seed).mean(axis=(0, 1)) for seed in ACCURACY_SEEDS])
             mean, se = s1lib.seed_statistics(per_seed)
             rel_err = mean / expected - 1.0
             z = (mean - expected) / se
+            seeds_change_result = bool(np.any(per_seed.std(axis=0) > 0))
+            for j in range(n):
+                band_rows.append([n, sampler, j, float(bands.centres_nm[j]), rel_err[j], se[j] / expected[j], z[j]])
             accuracy_rows.append(
                 [
                     n,
@@ -136,6 +142,8 @@ def main() -> None:
                     float(np.median(se / expected)),
                     float(np.max(np.abs(z))),
                     float(np.mean(rel_err)),
+                    float(np.mean(np.abs(z) < 3.0)),
+                    seeds_change_result,
                 ]
             )
             print(
@@ -143,8 +151,23 @@ def main() -> None:
             )
     s1lib.write_csv(
         f"05_cost_accuracy_{VARIANT}.csv",
-        ["n_bands", "sampler", "max_abs_rel_err", "median_abs_rel_err", "median_rel_se", "max_abs_z", "mean_rel_err"],
+        [
+            "n_bands",
+            "sampler",
+            "max_abs_rel_err",
+            "median_abs_rel_err",
+            "median_rel_se",
+            "max_abs_z",
+            "mean_rel_err",
+            "fraction_bands_abs_z_below_3",
+            "seeds_change_result",
+        ],
         accuracy_rows,
+    )
+    s1lib.write_csv(
+        f"05_cost_accuracy_bands_{VARIANT}.csv",
+        ["n_bands", "sampler", "band", "centre_nm", "rel_err", "rel_se", "z"],
+        band_rows,
     )
 
     # E: noise vs spp at N = 200 for three samplers, both scenes.
