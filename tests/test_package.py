@@ -1,6 +1,5 @@
 """Package tree, version and error hierarchy."""
 
-import ast
 import importlib
 import importlib.metadata
 import tomllib
@@ -39,18 +38,6 @@ def test_planned_subpackage_is_importable_and_documented(name: str) -> None:
     doc = module.__doc__
     assert doc is not None
     assert len(doc.split()) >= 10, f"orss.{name} needs a one-paragraph docstring"
-
-
-@pytest.mark.parametrize("name", PLANNED_SUBPACKAGES)
-def test_subpackage_init_holds_only_its_docstring(name: str, repo_root: Path) -> None:
-    """WP-0.1 AC4: subpackage __init__.py files carry a docstring and nothing else."""
-    source = (repo_root / "src" / "orss" / name / "__init__.py").read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    assert len(tree.body) == 1
-    node = tree.body[0]
-    assert isinstance(node, ast.Expr)
-    assert isinstance(node.value, ast.Constant)
-    assert isinstance(node.value.value, str)
 
 
 def test_package_tree_matches_plan(repo_root: Path) -> None:

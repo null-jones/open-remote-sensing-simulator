@@ -12,6 +12,8 @@ ruff = "0.17.8"
 # Make uv use the mise-pinned interpreter instead of downloading its own.
 UV_PYTHON_PREFERENCE = "only-system"
 UV_PYTHON_DOWNLOADS = "never"
+# Coverage settings live in pyproject.toml; find them even when pytest runs from a subdirectory.
+COVERAGE_RCFILE = "{{config_root}}/pyproject.toml"
 
 [tasks.setup]
 description = "Install pinned tools and the locked Python environment"
@@ -19,7 +21,7 @@ run = ["mise install", "uv sync --locked"]
 
 [tasks.fmt]
 description = "Apply formatting and autofixable lint fixes"
-run = ["ruff format .", "ruff check --fix ."]
+run = ["ruff check --fix .", "ruff format ."]
 
 [tasks.lint]
 description = "Lint with ruff"
@@ -45,6 +47,10 @@ run = [
   { task = "typecheck" },
   { task = "test" },
 ]
+
+[tasks.doctor]
+description = "Report Python, platform and optional components (Mitsuba, libRadtran, CUDA)"
+run = "uv run --locked orss doctor"
 
 [tasks.clean]
 description = "Remove caches, coverage and build outputs (keeps .venv)"

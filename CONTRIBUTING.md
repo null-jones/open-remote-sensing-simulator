@@ -12,11 +12,21 @@ cd open-remote-sensing-simulator
 mise trust          # allow this repository's mise.toml (once per clone)
 mise run setup      # install pinned tools and the locked environment into .venv
 mise run check      # lint, format check, type check and tests
+mise run doctor     # Python, platform and optional components
 ```
 
 `mise run setup` runs `mise install` and `uv sync --locked`, so your environment matches `uv.lock` exactly. If `mise run check` passes on your machine it should pass in CI, which runs the same two commands.
 
-Run anything else in the project environment with `uv run`, for example `uv run orss doctor` or `uv run python`.
+### Running ad hoc commands
+
+Tool versions are pinned by mise, not by whatever `uv` or `python` happens to be on your PATH. Run anything outside the tasks through mise:
+
+```bash
+mise exec -- uv run orss doctor
+mise exec -- uv run python
+```
+
+Alternatively, [activate mise](https://mise.jdx.dev/getting-started.html#activate-mise) in your shell (`eval "$(mise activate zsh)"` or the bash equivalent); plain `uv run ...` then uses the pinned versions. The examples below assume an activated shell; otherwise prefix them with `mise exec --`.
 
 ## Tasks
 
@@ -29,6 +39,7 @@ Run anything else in the project environment with `uv run`, for example `uv run 
 | `mise run typecheck` | mypy in strict mode on `src/` |
 | `mise run test` | The default test suite with coverage (fails under 90%) |
 | `mise run check` | `lint`, `fmt-check`, `typecheck` and `test`, in that order. Must pass before you open a pull request |
+| `mise run doctor` | `orss doctor`: Python, platform and optional components (Mitsuba, libRadtran, CUDA) |
 | `mise run clean` | Remove caches, coverage and build outputs (keeps `.venv`) |
 
 `mise tasks` lists them with descriptions.
@@ -66,7 +77,7 @@ uv run pytest -m ""                       # every test, whatever its markers
 uv run pytest -m "not gpu"                # everything except GPU tests
 ```
 
-Markers are strict: a typo in a marker name is an error. Coverage is measured on every run; when you run a subset, add `--no-cov` to skip the 90% threshold.
+Markers are strict: a typo in a marker name is an error. Coverage is measured on every run; when you run a subset, add `--no-cov` to skip the 90% threshold. Under mise, `COVERAGE_RCFILE` points coverage at the root `pyproject.toml`, so its settings apply even when you run pytest from a subdirectory.
 
 ## Branches and commits
 
