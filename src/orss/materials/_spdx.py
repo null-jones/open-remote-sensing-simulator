@@ -89,7 +89,7 @@ def _words(text: str) -> list[str]:
         char = text[i]
         if char == " ":
             if previous_space:
-                raise LicenceSyntaxError(f"{text!r}: words must be separated by single spaces")
+                raise LicenceSyntaxError(f"{text!r}: tokens must be separated by single spaces")
             previous_space = True
             i += 1
             continue
