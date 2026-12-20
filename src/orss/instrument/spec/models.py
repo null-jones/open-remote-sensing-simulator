@@ -14,6 +14,7 @@ azimuth clockwise from north, both in degrees. ``altitude_m`` with
 ``view_zenith_deg`` is flat-Earth geometry in v0.
 """
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, Self
@@ -83,7 +84,9 @@ def support_half_width_nm(fwhm_nm: float, order: float, log2_level: float) -> fl
 
     For R = exp(-ln 2 · |2x/FWHM|ⁿ): R = 2^-L at |x| = (FWHM/2) · L^(1/n).
     """
-    return float(fwhm_nm / 2.0 * log2_level ** (1.0 / order))
+    # sqrt is correctly rounded everywhere; pow need not be, so the Gaussian case avoids it.
+    root = math.sqrt(log2_level) if order == 2 else log2_level ** (1.0 / order)
+    return float(fwhm_nm / 2.0 * root)
 
 
 @dataclass(frozen=True, slots=True)

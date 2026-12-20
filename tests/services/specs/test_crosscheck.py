@@ -19,6 +19,8 @@ from orss.services.specs.run import RunSpec
 from orss.specs.codes import IssueCode, Severity
 
 E, W = Severity.ERROR, Severity.WARNING
+BAND, SPECTRUM = IssueCode.BAND_OUTSIDE_GRID, IssueCode.SPECTRUM_OUTSIDE_GRID
+LEAF = "/materials/leaf/reflectance/wavelength_nm"
 
 SCENE: dict[str, Any] = {
     "kind": "scene",
@@ -104,13 +106,16 @@ def test_derived_grid() -> None:
     """WP-1.2 AC5: an omitted grid spans the full band supports at min(1 nm, FWHM/3)."""
     sensor = SensorSpec.model_validate(SENSOR)
     grid = effective_grid(make_run(grid=None), sensor)
-    assert (grid.start_nm, grid.stop_nm, grid.step_nm) == (470.0, 860.0, 1.0)
+    # Supports span 470 to 860 nm; the derived ends are multiples of the 1 nm step around them.
+    assert grid.step_nm == 1.0
+    assert 469 <= grid.start_nm <= 470 + 1e-9
+    assert 860 - 1e-9 <= grid.stop_nm <= 861
     narrow = SensorSpec.model_validate(
         with_bands({"type": "list", "items": [{"id": "n", "center_nm": 600, "fwhm_nm": 1.5}]})
     )
     grid = effective_grid(make_run(grid=None), narrow)
     assert grid.step_nm == 0.5
-    assert (grid.start_nm, grid.stop_nm) == (597.5, 602.5)
+    assert (grid.start_nm, grid.stop_nm) == (597.5, 602.5)  # supports 597.75-602.25
     assert check(make_run(grid=None)) == []
     explicit = make_run(grid=(400, 900, 2))
     assert effective_grid(explicit, sensor) is explicit.spectral_grid
@@ -135,16 +140,15 @@ def test_derived_grid_failure_is_an_issue() -> None:
 @pytest.mark.parametrize(
     ("grid", "expected"),
     [
-        ((470, 1000, 1), []),  # band a needs exactly 470 nm (full support)
-        ((471, 1000, 1), [("sensor", "/bands/items/0", IssueCode.BAND_OUTSIDE_GRID, W)]),
-        (
-            (480, 1000, 1),
-            [("sensor", "/bands/items/0", IssueCode.BAND_OUTSIDE_GRID, W)],
-        ),  # core edge
-        ((481, 1000, 1), [("sensor", "/bands/items/0", IssueCode.BAND_OUTSIDE_GRID, E)]),
-        ((400, 860, 1), []),
-        ((400, 859, 1), [("sensor", "/bands/items/1", IssueCode.BAND_OUTSIDE_GRID, W)]),
-        ((400, 839, 1), [("sensor", "/bands/items/1", IssueCode.BAND_OUTSIDE_GRID, E)]),
+        # Band a needs 480 nm (core, ±1 FWHM) and 470 nm (full, ±1.5 FWHM); band b needs 840
+        # and 860 nm. Each case is 0.5 nm from a threshold, so no outcome turns on rounding.
+        ((469.5, 1000, 0.5), []),
+        ((470.5, 1000, 0.5), [("sensor", "/bands/items/0", BAND, W)]),
+        ((479.5, 1000, 0.5), [("sensor", "/bands/items/0", BAND, W)]),
+        ((480.5, 1000, 0.5), [("sensor", "/bands/items/0", BAND, E)]),
+        ((400, 860.5, 0.5), []),
+        ((400, 859.5, 0.5), [("sensor", "/bands/items/1", BAND, W)]),
+        ((400, 839.5, 0.5), [("sensor", "/bands/items/1", BAND, E)]),
     ],
 )
 def test_band_coverage_thresholds(grid: tuple[float, float, float], expected: list[Any]) -> None:
@@ -181,7 +185,9 @@ def test_band_outside_grid_message() -> None:
 def test_regular_bands_reported_once() -> None:
     """WP-1.2 AC6: generated bands are reported once, at the generator."""
     bands = {"type": "regular", "start_nm": 500, "stop_nm": 900, "step_nm": 10, "fwhm_nm": 10}
-    assert check(make_run(grid=(485, 915, 1)), sensor=with_bands(bands)) == []
+    assert (
+        check(make_run(grid=(484.5, 915.5, 0.5)), sensor=with_bands(bands)) == []
+    )  # needs 485-915
     assert check(make_run(grid=(491, 909, 1)), sensor=with_bands(bands)) == [
         ("sensor", "/bands", IssueCode.BAND_OUTSIDE_GRID, E)
     ]
@@ -201,15 +207,17 @@ def test_preset_sensor_gets_a_run_level_issue() -> None:
 @pytest.mark.parametrize(
     ("step", "expected"),
     [
-        (6, []),  # FWHM 20 / 3 = 6.67
+        # Narrowest FWHM 20 nm: warning above 6.67 nm, error above 10 nm; steps keep a margin.
+        (6, []),
         (8, [("run", "/spectral_grid/step_nm", IssueCode.GRID_TOO_COARSE, W)]),
-        (10, [("run", "/spectral_grid/step_nm", IssueCode.GRID_TOO_COARSE, W)]),  # FWHM / 2 exactly
+        (9.5, [("run", "/spectral_grid/step_nm", IssueCode.GRID_TOO_COARSE, W)]),
         (12, [("run", "/spectral_grid/step_nm", IssueCode.GRID_TOO_COARSE, E)]),
     ],
 )
 def test_grid_resolution_thresholds(step: float, expected: list[Any]) -> None:
     """WP-1.2 AC6: step above FWHM/2 of the narrowest band is an error, above FWHM/3 a warning."""
-    assert check(make_run(grid=(400, 1000, step), transfer_step_nm=12)) == expected
+    stop = 400 + step * 80  # a whole number of steps, past 860 nm
+    assert check(make_run(grid=(400, stop, step), transfer_step_nm=12)) == expected
 
 
 # ------------------------------------------------------------ materials, outputs, elevation
@@ -218,40 +226,11 @@ def test_grid_resolution_thresholds(step: float, expected: list[Any]) -> None:
 @pytest.mark.parametrize(
     ("table", "expected"),
     [
+        # The bands' core supports span 480 to 840 nm; each case is 0.5 nm from an edge.
         ((400, 1000), []),  # covers the grid
-        (
-            (480, 840),
-            [
-                (
-                    "scene",
-                    "/materials/leaf/reflectance/wavelength_nm",
-                    IssueCode.SPECTRUM_OUTSIDE_GRID,
-                    W,
-                )
-            ],
-        ),
-        (
-            (481, 840),
-            [
-                (
-                    "scene",
-                    "/materials/leaf/reflectance/wavelength_nm",
-                    IssueCode.SPECTRUM_OUTSIDE_GRID,
-                    E,
-                )
-            ],
-        ),
-        (
-            (480, 839),
-            [
-                (
-                    "scene",
-                    "/materials/leaf/reflectance/wavelength_nm",
-                    IssueCode.SPECTRUM_OUTSIDE_GRID,
-                    E,
-                )
-            ],
-        ),
+        ((479.5, 840.5), [("scene", LEAF, SPECTRUM, W)]),
+        ((480.5, 840.5), [("scene", LEAF, SPECTRUM, E)]),
+        ((479.5, 839.5), [("scene", LEAF, SPECTRUM, E)]),
     ],
 )
 def test_tabulated_material_coverage(table: tuple[float, float], expected: list[Any]) -> None:

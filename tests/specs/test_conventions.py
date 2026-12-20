@@ -161,12 +161,12 @@ def test_type_tags(model: type[BaseModel]) -> None:
 
 
 def test_spec_foundation_imports_nothing_heavy() -> None:
-    """WP-1.2: orss.specs imports pydantic but no service, YAML, numpy or scipy module."""
+    """WP-1.2: orss.specs imports pydantic but no service, core, YAML, numpy or scipy module."""
     code = (
         "import sys, orss.specs.base, orss.specs.issues, orss.scene.spec, orss.instrument.spec, "
         "orss.atmosphere.spec\n"
         "bad = sorted(m for m in sys.modules if m.split('.')[0] in ('numpy', 'scipy', 'yaml') "
-        "or m.startswith('orss.services'))\n"
+        "or m.startswith(('orss.services', 'orss.core')))\n"
         "print(','.join(bad))"
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
