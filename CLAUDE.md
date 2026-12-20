@@ -9,9 +9,10 @@ mise run setup     # install tools and dependencies
 mise run check     # lint + format check + types + tests; must pass before you report done
 mise run test      # tests only
 mise run fmt       # apply formatting
+mise run doctor    # report which optional components (Mitsuba, libRadtran, CUDA) are available
 ```
 
-Use `uv run <cmd>` for anything else. Never `pip install`. Add dependencies with `uv add` and list every new one in your report.
+Tool versions (Python, uv, ruff) are pinned by mise. For anything that has no task, use `mise exec -- uv run <cmd>`, which works whether or not your shell has mise activated; a bare `uv` or `ruff` may be a different version. Never `pip install`. Add dependencies with `mise exec -- uv add` and list every new one in your report.
 
 ## Layout
 

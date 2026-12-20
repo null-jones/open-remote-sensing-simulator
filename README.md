@@ -43,7 +43,29 @@ No game engine renders spectrally, so the radiometric core is independent of any
 ## Getting started
 
 <!-- getting-started:begin -->
-Setup instructions arrive with the repository scaffold (work package WP-0.1).
+You need [mise](https://mise.jdx.dev) and git. mise installs the pinned Python, [uv](https://docs.astral.sh/uv/) and [ruff](https://docs.astral.sh/ruff/) for you; no system Python is needed.
+
+```bash
+git clone https://github.com/null-jones/open-remote-sensing-simulator.git
+cd open-remote-sensing-simulator
+mise trust          # allow this repository's mise.toml (once per clone)
+mise run setup      # install pinned tools and the locked environment into .venv
+mise run check      # lint, format check, type check and tests
+mise run doctor     # Python, platform and optional components
+```
+
+`orss doctor` exits 0 when everything required is present. Mitsuba 3, libRadtran (`uvspec`) and an NVIDIA CUDA device are optional: they are reported when found and never cause a failure when absent.
+
+Tool versions (Python, uv, ruff) are pinned by mise, so run ad hoc commands through it:
+
+```bash
+mise exec -- uv run orss --version
+mise exec -- uv run orss doctor --json   # the doctor report for scripts
+```
+
+or [activate mise](https://mise.jdx.dev/getting-started.html#activate-mise) in your shell once, after which plain `uv run ...` uses the pinned versions.
+
+Day-to-day tasks are `mise run fmt`, `lint`, `typecheck`, `test`, `check`, `doctor` and `clean`; `mise tasks` lists them. Tests marked `slow`, `gpu`, `network` or `external` are skipped by default; run them with, for example, `mise exec -- uv run pytest -m slow`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow.
 <!-- getting-started:end -->
 
 ## Documentation

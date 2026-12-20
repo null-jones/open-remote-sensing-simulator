@@ -1,15 +1,35 @@
+# OS and editors
 .DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Python
 __pycache__/
 *.py[cod]
 .venv/
 .mypy_cache/
+.dmypy.json
 .ruff_cache/
 .pytest_cache/
+.hypothesis/
 .coverage
+.coverage.*
+coverage.xml
 htmlcov/
 dist/
 build/
 *.egg-info/
+
+# Node (Web Studio)
 node_modules/
+
+# Local configuration and secrets
+.env
+.env.*
+mise.local.toml
+.mise.local.toml
+
+# Claude Code
 .claude/worktrees/
 .claude/settings.local.json
