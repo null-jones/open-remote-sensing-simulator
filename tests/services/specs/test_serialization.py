@@ -570,3 +570,13 @@ def test_pure_python_dumper_matches_libyaml(monkeypatch: pytest.MonkeyPatch) -> 
     assert pure._CanonicalDumper.__mro__[1] is yaml.SafeDumper
     plain = parse_yaml(GOLDEN).data
     assert pure.dump_yaml(plain) == dump_yaml(plain) == GOLDEN
+
+
+def test_json_prescan_depth_limit_is_exact() -> None:
+    """WP-1.2: the pre-scan itself (before parsing) stops at MAX_DEPTH + 1 levels."""
+    serialization._json_prescan("[" * MAX_DEPTH + "]" * MAX_DEPTH, "")
+    with pytest.raises(SpecLoadError) as caught:
+        serialization._json_prescan("[" * (MAX_DEPTH + 1), "")
+    assert caught.value.issues[0].code == IssueCode.TOO_DEEP
+    # Brackets inside strings, including after escaped quotes, are not counted.
+    serialization._json_prescan('["' + '\\\\\\"[' * 100 + '"]', "")
