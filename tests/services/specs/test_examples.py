@@ -78,3 +78,16 @@ def test_invalid_fixture_reports_exact_issues(path: Path) -> None:
     assert result.spec is None
     assert [(i.document, i.path, i.code) for i in result.issues] == expectations(path)
     assert all(issue.message for issue in result.issues)
+
+
+def test_documentation_examples_are_valid() -> None:
+    """WP-1.2: the first YAML example under each document heading in docs/specs.md validates."""
+    text = (REPO / "docs" / "specs.md").read_text("utf-8")
+    checked = 0
+    for heading in ("## Scene", "## Sensor", "## Atmosphere", "## Run"):
+        section = text.split(f"\n{heading}\n", 1)[1]
+        block = section.split("```yaml\n", 1)[1].split("```", 1)[0]
+        result = check_text(block)
+        assert result.ok, (heading, [str(i) for i in result.issues])
+        checked += 1
+    assert checked == 4
