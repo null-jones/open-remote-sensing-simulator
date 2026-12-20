@@ -20,9 +20,17 @@ __all__ = ["app", "build_app", "main", "render_report"]
 type ReportCollector = Callable[[], EnvironmentReport]
 
 
+def _encodable(console: Console, text: str) -> str:
+    """Replace characters the console's encoding cannot represent (for example on ASCII stdout)."""
+    try:
+        return text.encode(console.encoding, errors="replace").decode(console.encoding)
+    except LookupError:
+        return text.encode("ascii", errors="replace").decode("ascii")
+
+
 def _print_plain(console: Console, text: str) -> None:
-    """Print host-derived text literally: no markup parsing, highlighting or hard wrapping."""
-    console.print(text, markup=False, highlight=False, soft_wrap=True)
+    """Print host-derived text literally: no markup, highlighting, hard wrapping or bad bytes."""
+    console.print(_encodable(console, text), markup=False, highlight=False, soft_wrap=True)
 
 
 def render_report(report: EnvironmentReport, console: Console) -> None:
@@ -46,11 +54,11 @@ def render_report(report: EnvironmentReport, console: Console) -> None:
         else:
             status = Text("not found", style="yellow")
         table.add_row(
-            Text(component.name),
+            Text(_encodable(console, component.name)),
             "yes" if component.required else "no",
             status,
-            Text(component.version or "-"),
-            Text(component.detail),
+            Text(_encodable(console, component.version or "-")),
+            Text(_encodable(console, component.detail)),
         )
     console.print(table)
 

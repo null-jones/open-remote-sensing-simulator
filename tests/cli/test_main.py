@@ -5,7 +5,9 @@ real command in a child interpreter with a controlled PATH and PYTHONPATH that h
 uvspec and nvidia-smi, so they do not depend on what this machine has installed.
 """
 
+import io
 import json
+import re
 import runpy
 import shutil
 import subprocess
@@ -14,10 +16,12 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from rich.console import Console
 from typer.testing import CliRunner, Result
 
 import orss
 from orss.cli.main import app, build_app, main, render_report
+from orss.services import environment
 from orss.services.environment import ComponentStatus, EnvironmentReport, HostInfo
 
 HOST = HostInfo(
@@ -146,8 +150,6 @@ def test_doctor_table_prints_details_literally() -> None:
 
 def test_render_report_writes_to_given_console() -> None:
     """WP-0.1 AC5: the table renderer writes to the console it is given."""
-    from rich.console import Console
-
     console = Console(record=True, width=200, color_system=None, force_terminal=False)
     render_report(make_report()(), console)
     text = console.export_text()
@@ -155,8 +157,64 @@ def test_render_report_writes_to_given_console() -> None:
     assert "All required components are present." in text
 
 
-def test_default_app_doctor_uses_real_collector() -> None:
-    """WP-0.1 AC5: the default `orss doctor` runs on this host and exits 0 without extras."""
+def _table_row(text: str, component: str) -> list[str]:
+    """The cells of the table row whose first cell is ``component``."""
+    for line in text.splitlines():
+        cells = [cell.strip() for cell in re.split(r"[│|]", line)[1:-1]]
+        if cells and cells[0] == component:
+            return cells
+    raise AssertionError(f"no row for {component!r} in:\n{text}")
+
+
+def test_required_column_reflects_each_component() -> None:
+    """WP-0.1 AC5: the Required column says yes only for required components."""
+    console = Console(record=True, width=200, color_system=None, force_terminal=False)
+    report = make_report()()
+    render_report(report, console)
+    text = console.export_text()
+    for component in report.components:
+        row = _table_row(text, component.name)
+        assert row[1] == ("yes" if component.required else "no"), row
+    assert _table_row(text, "Python")[1] == "yes"
+    assert _table_row(text, "Mitsuba 3")[1] == "no"
+
+
+def test_table_survives_a_console_that_cannot_encode_the_detail() -> None:
+    """WP-0.1 AC5: on an ASCII-only stream, non-ASCII details are replaced, not raised."""
+    buffer = io.BytesIO()
+    stream = io.TextIOWrapper(buffer, encoding="ascii", errors="strict")
+    console = Console(file=stream, width=200, color_system=None, force_terminal=False)
+    render_report(make_report(detail="GPU \u00fc \u2603")(), console)
+    stream.flush()
+    text = buffer.getvalue().decode("ascii")
+    assert "GPU ? ?" in text
+    assert "All required components are present." in text
+
+
+class _UnknownEncodingStream(io.StringIO):
+    """A text stream reporting an encoding Python does not know."""
+
+    @property
+    def encoding(self) -> str:  # type: ignore[override]
+        return "x-no-such-codec"
+
+
+def test_table_falls_back_to_ascii_for_an_unknown_encoding() -> None:
+    """WP-0.1 AC5: a stream with an unknown encoding name gets ASCII-safe text, not a crash."""
+    stream = _UnknownEncodingStream()
+    console = Console(file=stream, width=200, color_system=None, force_terminal=False)
+    render_report(make_report(detail="GPU \u00fc")(), console)
+    assert "GPU ?" in stream.getvalue()
+
+
+def test_default_app_doctor_uses_the_default_collector(monkeypatch: pytest.MonkeyPatch) -> None:
+    """WP-0.1 AC5: the default `orss doctor` is wired to collect_report and its probes.
+
+    The module-level probes are replaced by fakes that find nothing, so the result does not
+    depend on, or wait for, software installed on this host.
+    """
+    monkeypatch.setattr(environment, "module_is_findable", lambda name: False)
+    monkeypatch.setattr(environment.shutil, "which", lambda name: None)
     result = invoke(["doctor", "--json"])
     assert result.exit_code == 0, result.output
     data = json.loads(result.output)
@@ -167,6 +225,7 @@ def test_default_app_doctor_uses_real_collector() -> None:
         "libRadtran (uvspec)",
         "CUDA device",
     ]
+    assert [c["available"] for c in data["components"]] == [True, False, False, False]
 
 
 # --------------------------------------------------------------------------- entry points
@@ -321,6 +380,92 @@ def test_doctor_end_to_end_broken_nvidia_smi(
     cuda = _by_name(data)["CUDA device"]
     assert cuda["available"] is False
     assert cuda["detail"] == "nvidia-smi failed (exit code 9: NVIDIA-SMI has failed)"
+
+
+def _console_script() -> str:
+    script = shutil.which("orss", path=str(Path(sys.executable).parent))
+    assert script is not None, "console script 'orss' is not installed next to the interpreter"
+    return script
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="fake executables are POSIX shell scripts")
+def test_doctor_ignores_modules_planted_in_the_working_directory(
+    tmp_path: Path, clean_subprocess_env: dict[str, str]
+) -> None:
+    """WP-0.1 AC5: a json.py or mitsuba/ in the cwd is neither executed nor used by the probe.
+
+    The installed command is used (as a user would run it); the real fake Mitsuba is on
+    PYTHONPATH and must win over the planted one.
+    """
+    site = tmp_path / "site"
+    (site / "mitsuba").mkdir(parents=True)
+    (site / "mitsuba" / "__init__.py").write_text(
+        "__version__ = '9.9.9'\ndef variants():\n    return ['scalar_spectral']\n",
+        encoding="utf-8",
+    )
+    work = tmp_path / "work"
+    (work / "mitsuba").mkdir(parents=True)
+    markers = tmp_path / "markers"
+    markers.mkdir()
+    (work / "json.py").write_text(
+        f"open({str(markers / 'json-used')!r}, 'w').close()\nraise SystemExit(97)\n",
+        encoding="utf-8",
+    )
+    (work / "mitsuba" / "__init__.py").write_text(
+        f"open({str(markers / 'mitsuba-used')!r}, 'w').close()\n"
+        "__version__ = 'planted'\ndef variants():\n    return ['planted']\n",
+        encoding="utf-8",
+    )
+    empty_bin = tmp_path / "bin"
+    empty_bin.mkdir()
+    env = {**clean_subprocess_env, "PATH": str(empty_bin), "PYTHONPATH": str(site)}
+    completed = subprocess.run(
+        [_console_script(), "doctor", "--json"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=work,
+        env=env,
+        timeout=120,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    mitsuba = _by_name(json.loads(completed.stdout))["Mitsuba 3"]
+    assert mitsuba["available"] is True
+    assert mitsuba["version"] == "9.9.9"
+    assert sorted(p.name for p in markers.iterdir()) == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="fake executables are POSIX shell scripts")
+def test_doctor_table_on_ascii_stdout_goes_to_stdout(
+    tmp_path: Path, clean_subprocess_env: dict[str, str]
+) -> None:
+    """WP-0.1 AC5: with ASCII-only stdout, a non-ASCII GPU name prints as '?' on stdout."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write_executable(bin_dir / "nvidia-smi", "printf 'GPU \\303\\274, 550.54.14\\n'")
+    env = {
+        **clean_subprocess_env,
+        "PATH": str(bin_dir),
+        "PYTHONIOENCODING": "ascii",
+        "COLUMNS": "200",
+    }
+    completed = subprocess.run(
+        [_console_script(), "doctor"],
+        capture_output=True,
+        cwd=tmp_path,
+        env=env,
+        timeout=120,
+        check=False,
+    )
+    stderr = completed.stderr.decode("utf-8", "replace")
+    assert completed.returncode == 0, stderr
+    stdout = completed.stdout.decode("ascii")
+    row = _table_row(stdout, "CUDA device")
+    assert row[2] == "available"
+    assert row[4] == "GPU ?"
+    assert "All required components are present." in stdout
+    assert "Components" not in stderr
 
 
 def test_cli_start_up_imports_no_heavy_library(clean_subprocess_env: dict[str, str]) -> None:
