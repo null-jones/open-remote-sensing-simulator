@@ -27,11 +27,16 @@ def test_product_holds_named_typed_layers_in_order(product: Product) -> None:
     """WP-1.7 AC1: named arrays with units, kinds and band metadata, in order."""
     assert product.names == ("radiance", "dn", "labels")
     assert (product.rows, product.cols) == (6, 5)
-    assert len(product) == 3 and "dn" in product and "nope" not in product
+    assert len(product) == 3
+    assert "dn" in product
+    assert "nope" not in product
     radiance = product["radiance"]
-    assert radiance.kind is LayerKind.RADIANCE and radiance.unit == RAD
-    assert radiance.bands is not None and radiance.bands.centre_nm == (450.0, 550.0, 650.0, 750.0)
-    assert radiance.n_bands == 4 and product["labels"].n_bands is None
+    assert radiance.kind is LayerKind.RADIANCE
+    assert radiance.unit == RAD
+    assert radiance.bands is not None
+    assert radiance.bands.centre_nm == (450.0, 550.0, 650.0, 750.0)
+    assert radiance.n_bands == 4
+    assert product["labels"].n_bands is None
     assert [layer.name for layer in product] == list(product.names)
     with pytest.raises(KeyError, match="layers are"):
         product["nope"]
@@ -90,7 +95,9 @@ def test_band_table_length_must_match_bands() -> None:
         ("truth", "1", [[1.0]], "numpy.ndarray"),
     ],
 )
-def test_kind_constrains_unit_dtype_and_shape(kind: str, unit: str, data: Any, message: str) -> None:
+def test_kind_constrains_unit_dtype_and_shape(
+    kind: str, unit: str, data: Any, message: str
+) -> None:
     """WP-1.7 AC1: the kind constrains the unit (from a documented vocabulary), dtype and shape."""
     bands = table(data.shape[2]) if isinstance(data, np.ndarray) and data.ndim == 3 else None
     with pytest.raises(InvalidProductError, match=message):
@@ -119,19 +126,35 @@ def test_arrays_are_read_only_and_copied_at_most_once() -> None:
     source = cube()
     copied = Layer("a", source, "radiance", RAD, table())
     shared = Layer("b", source, "radiance", RAD, table(), copy=False)
-    assert not copied.data.flags.writeable and not shared.data.flags.writeable
+    assert not copied.data.flags.writeable
+    assert not shared.data.flags.writeable
     assert not np.shares_memory(copied.data, source)
     assert np.shares_memory(shared.data, source)
     source[0, 0, 0] = 99.0
-    assert copied.data[0, 0, 0] == 0.0 and shared.data[0, 0, 0] == 99.0
+    assert copied.data[0, 0, 0] == 0.0
+    assert shared.data[0, 0, 0] == 99.0
     with pytest.raises(ValueError, match="read-only"):
         copied.data[0, 0, 0] = 1.0
     assert source.flags.writeable  # the caller's array is untouched
 
 
 @pytest.mark.parametrize(
-    "dtype", ["bool", "uint8", "int8", "uint16", "int16", "uint32", "int32", "uint64", "int64",
-              "float32", "float64", ">f4", ">i2"]
+    "dtype",
+    [
+        "bool",
+        "uint8",
+        "int8",
+        "uint16",
+        "int16",
+        "uint32",
+        "int32",
+        "uint64",
+        "int64",
+        "float32",
+        "float64",
+        ">f4",
+        ">i2",
+    ],
 )
 def test_dtype_is_never_changed(dtype: str) -> None:
     """WP-1.7 AC1: the container never changes dtype (including byte order)."""
@@ -143,7 +166,8 @@ def test_dtype_is_never_changed(dtype: str) -> None:
 def test_nodata_rules() -> None:
     """WP-1.7 AC1: nodata is NaN for floats and a stated in-range integer for integers."""
     floats = Layer("f", np.zeros((1, 1)), "truth", "1", nodata=float("nan"))
-    assert isinstance(floats.nodata, float) and math.isnan(floats.nodata)
+    assert isinstance(floats.nodata, float)
+    assert math.isnan(floats.nodata)
     assert Layer("m", np.zeros((1, 1), np.uint8), "mask", "1", nodata=255).nodata == 255
     assert Layer("m", np.zeros((1, 1), np.int8), "mask", "1", nodata=np.int64(-128)).nodata == -128
     bad = [
@@ -173,7 +197,8 @@ def test_band_table_validation_and_nearest() -> None:
     assert t.nearest_band(549.0) == 1
     assert t.nearest_band(600.0) == 1  # equidistant: the lower index
     assert t.nearest_band(601.0) == 2
-    assert t.nearest_band(10_000) == 2 and t.nearest_band(1.0) == 0
+    assert t.nearest_band(10_000) == 2
+    assert t.nearest_band(1.0) == 0
     for value in (math.nan, -5.0, True, "550"):
         with pytest.raises(InvalidProductError):
             t.nearest_band(value)  # type: ignore[arg-type]
@@ -197,9 +222,12 @@ def test_band_table_validation_and_nearest() -> None:
     for centre, fwhm, names in cases:
         with pytest.raises(InvalidProductError):
             BandTable(centre, fwhm, names)
-    for bad in ([], {"centre_nm": None, "fwhm_nm": None, "names": None},
-                {"centre_nm": "x", "fwhm_nm": None, "names": None},
-                {"centre_nm": [True], "fwhm_nm": None, "names": None}):
+    for bad in (
+        [],
+        {"centre_nm": None, "fwhm_nm": None, "names": None},
+        {"centre_nm": "x", "fwhm_nm": None, "names": None},
+        {"centre_nm": [True], "fwhm_nm": None, "names": None},
+    ):
         with pytest.raises(InvalidProductError):
             BandTable.from_dict(bad)
 
@@ -230,9 +258,11 @@ def test_band_table_from_band_set_without_defined_fwhm() -> None:
 def test_with_provenance_keeps_layers(product: Product, provenance: Any) -> None:
     """WP-1.7 AC1: replacing provenance does not copy layers."""
     bare = Product(product.layers)
-    assert bare.provenance is None and bare.georeference is None
+    assert bare.provenance is None
+    assert bare.georeference is None
     again = bare.with_provenance(provenance)
-    assert again.layers[0] is bare.layers[0] and again.provenance == provenance
+    assert again.layers[0] is bare.layers[0]
+    assert again.provenance == provenance
 
 
 def test_errors_are_orss_errors() -> None:
