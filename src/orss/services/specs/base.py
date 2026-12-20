@@ -119,9 +119,7 @@ def custom_error(code: IssueCode, message: str, **context: Any) -> PydanticCusto
     ``message`` is passed through a context variable, so braces in user values are
     never interpreted as a template.
     """
-    return PydanticCustomError(
-        code.value, "{message}", {"message": message, **context}
-    )
+    return PydanticCustomError(code.value, "{message}", {"message": message, **context})
 
 
 @dataclass(frozen=True, slots=True)

@@ -21,7 +21,7 @@ import math
 import reprlib
 import types
 import typing
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence, Sized
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal, get_args, get_origin
 
@@ -439,13 +439,17 @@ def _convert(error: Mapping[str, Any], root: type[BaseModel], document: str) -> 
         ]
     if kind in ("too_short", "too_long"):
         bound = ctx.get("min_length") if kind == "too_short" else ctx.get("max_length")
+        length = len(value) if isinstance(value, Sized) else ctx.get("actual_length")
+        if kind == "too_short" and isinstance(length, int) and isinstance(bound, int):
+            if length >= bound:
+                # Pydantic also reports a list as too short "after validation" when some of its
+                # items failed; those items already have their own issues.
+                return []
         rule = "at least" if kind == "too_short" else "at most"
         noun = "item" if bound == 1 else "items"
         return [
             issue(
-                IssueCode.WRONG_LENGTH,
-                f"must have {rule} {bound} {noun}; got {ctx.get('actual_length')}",
-                val=ctx.get("actual_length"),
+                IssueCode.WRONG_LENGTH, f"must have {rule} {bound} {noun}; got {length}", val=length
             )
         ]
     if kind.endswith(_TYPE_ERRORS_SUFFIXES) or kind in ("int_from_float", "model_attributes_type"):
