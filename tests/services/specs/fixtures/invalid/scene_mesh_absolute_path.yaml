@@ -1,0 +1,9 @@
+# expect: scene /objects/0/geometry/path absolute_path
+kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 30, solar_azimuth_deg: 10}
+ground: {material: soil}
+objects:
+  - {id: x, geometry: {type: mesh, path: /home/user/car.obj}, material: soil, semantic_class: thing, instance_id: 1}
+materials:
+  soil: {reflectance: {type: constant, reflectance: 0.2}}

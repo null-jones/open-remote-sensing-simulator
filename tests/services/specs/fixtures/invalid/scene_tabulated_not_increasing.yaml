@@ -1,0 +1,8 @@
+# expect: scene /materials/leaf/reflectance/wavelength_nm/2 not_increasing
+kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 30, solar_azimuth_deg: 10}
+ground: {material: leaf}
+materials:
+  leaf:
+    reflectance: {type: tabulated, wavelength_nm: [400, 700, 650], reflectance: [0.1, 0.5, 0.4]}

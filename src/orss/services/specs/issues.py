@@ -29,7 +29,7 @@ import annotated_types
 from pydantic import BaseModel, ValidationError
 from pydantic.fields import FieldInfo
 
-from orss.services.specs.base import CROSS_FIELD_ERROR_TYPE, Problem
+from orss.services.specs.base import CROSS_FIELD_ERROR_TYPE, Problem, unit_of
 from orss.services.specs.codes import IssueCode
 
 __all__ = [
@@ -40,6 +40,7 @@ __all__ = [
     "json_pointer",
     "sort_issues",
     "summarize_value",
+    "unit_of",
 ]
 
 type JsonScalar = str | int | float | bool | None
@@ -153,32 +154,6 @@ def sort_issues(issues: Iterable[Issue]) -> list[Issue]:
 
 
 # --------------------------------------------------------------------------- walking model types
-
-_UNITS = (
-    ("_electrons_per_s", "electrons/s"),
-    ("_electrons_per_dn", "electrons/DN"),
-    ("_electrons", "electrons"),
-    ("_deg", "degrees"),
-    ("_hpa", "hPa"),
-    ("_du", "DU"),
-    ("_nm", "nm"),
-    ("_um", "µm"),
-    ("_mm", "mm"),
-    ("_cm", "cm"),
-    ("_m", "m"),
-    ("_s", "s"),
-)
-_DIMENSIONLESS = frozenset({"aod_550nm"})
-
-
-def unit_of(field_name: str | None) -> str:
-    """The unit a field's name declares (``solar_zenith_deg`` gives ``degrees``), or ``""``."""
-    if field_name is None or field_name in _DIMENSIONLESS:
-        return ""
-    for suffix, unit in _UNITS:
-        if field_name.endswith(suffix):
-            return unit
-    return ""
 
 
 @dataclass
@@ -440,11 +415,15 @@ def _convert(error: Mapping[str, Any], root: type[BaseModel], document: str) -> 
     if kind in ("too_short", "too_long"):
         bound = ctx.get("min_length") if kind == "too_short" else ctx.get("max_length")
         length = len(value) if isinstance(value, Sized) else ctx.get("actual_length")
-        if kind == "too_short" and isinstance(length, int) and isinstance(bound, int):
-            if length >= bound:
-                # Pydantic also reports a list as too short "after validation" when some of its
-                # items failed; those items already have their own issues.
-                return []
+        if (
+            kind == "too_short"
+            and isinstance(length, int)
+            and isinstance(bound, int)
+            and length >= bound
+        ):
+            # Pydantic also reports a list as too short "after validation" when some of its
+            # items failed; those items already have their own issues.
+            return []
         rule = "at least" if kind == "too_short" else "at most"
         noun = "item" if bound == 1 else "items"
         return [

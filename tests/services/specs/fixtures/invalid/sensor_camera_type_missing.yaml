@@ -1,0 +1,6 @@
+# expect: sensor /camera/type required
+kind: sensor
+schema_version: 0
+bands: {type: regular, start_nm: 400, stop_nm: 1000, step_nm: 10, fwhm_nm: 10}
+camera: {gsd_m: 10, swath_m: 1000}
+platform: {altitude_m: 1000}

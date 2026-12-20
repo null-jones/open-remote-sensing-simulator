@@ -1,0 +1,7 @@
+# expect: sensor /optics/aperture_diameter_mm physically_impossible
+kind: sensor
+schema_version: 0
+bands: {type: regular, start_nm: 400, stop_nm: 1000, step_nm: 10, fwhm_nm: 10}
+camera: {type: framing, focal_length_mm: 50, pixel_pitch_um: 5, columns: 100, rows: 100}
+platform: {altitude_m: 1000}
+optics: {aperture_diameter_mm: 150}

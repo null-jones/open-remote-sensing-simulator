@@ -102,21 +102,21 @@
           "description": "First wavelength in nm.",
           "maximum": 100000,
           "minimum": 100,
-          "title": "Start Nm",
+          "title": "Start (nm)",
           "type": "number"
         },
         "stop_nm": {
           "description": "Last wavelength in nm; > start_nm.",
           "maximum": 100000,
           "minimum": 100,
-          "title": "Stop Nm",
+          "title": "Stop (nm)",
           "type": "number"
         },
         "step_nm": {
           "description": "Spacing in nm, > 0; (stop_nm - start_nm) must be a whole number of steps.",
           "exclusiveMinimum": 0,
           "maximum": 1000,
-          "title": "Step Nm",
+          "title": "Step (nm)",
           "type": "number"
         }
       },
@@ -160,7 +160,7 @@
     "schema_version": {
       "const": 0,
       "description": "Version of the run spec; 0.",
-      "title": "Schema Version",
+      "title": "Schema version",
       "type": "integer"
     },
     "metadata": {
@@ -170,30 +170,35 @@
         "description": null,
         "references": []
       },
-      "description": "Name, description and references."
+      "description": "Name, description and references.",
+      "title": "Metadata"
     },
     "scene": {
       "$ref": "#/$defs/SceneRef",
-      "description": "The scene document."
+      "description": "The scene document.",
+      "title": "Scene"
     },
     "sensor": {
       "$ref": "#/$defs/DocumentRef",
-      "description": "The sensor document or preset."
+      "description": "The sensor document or preset.",
+      "title": "Sensor"
     },
     "atmosphere": {
       "$ref": "#/$defs/DocumentRef",
-      "description": "The atmosphere document or preset."
+      "description": "The atmosphere document or preset.",
+      "title": "Atmosphere"
     },
     "spectral_grid": {
       "$ref": "#/$defs/RegularGrid",
-      "description": "Wavelengths at which radiance is simulated before band integration. Must cover every sensor band (see the cross-document checks)."
+      "description": "Wavelengths at which radiance is simulated before band integration. Must cover every sensor band (see the cross-document checks).",
+      "title": "Spectral grid"
     },
     "samples_per_pixel": {
       "default": 64,
       "description": "Monte Carlo samples per pixel.",
       "maximum": 65536,
       "minimum": 1,
-      "title": "Samples Per Pixel",
+      "title": "Samples per pixel",
       "type": "integer"
     },
     "seed": {

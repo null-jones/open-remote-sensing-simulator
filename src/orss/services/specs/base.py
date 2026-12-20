@@ -71,9 +71,11 @@ __all__ = [
     "check_unique",
     "custom_error",
     "duplicate_problems",
+    "field_title",
     "fixed_length",
     "raise_problems",
     "suffix_extension",
+    "unit_of",
 ]
 
 # --------------------------------------------------------------------------- limits
@@ -214,6 +216,52 @@ def check_unique(values: Iterable[object]) -> bool:
     return True
 
 
+# --------------------------------------------------------------------------- units and titles
+
+_UNITS = (
+    ("_electrons_per_s", "electrons/s"),
+    ("_electrons_per_dn", "electrons/DN"),
+    ("_electrons", "electrons"),
+    ("_deg", "degrees"),
+    ("_hpa", "hPa"),
+    ("_du", "DU"),
+    ("_nm", "nm"),
+    ("_um", "µm"),
+    ("_mm", "mm"),
+    ("_cm", "cm"),
+    ("_m", "m"),
+    ("_s", "s"),
+)
+_DIMENSIONLESS = frozenset({"aod_550nm"})
+
+
+def unit_of(field_name: str | None) -> str:
+    """The unit a field's name declares (``solar_zenith_deg`` gives ``degrees``), or ``""``."""
+    if field_name is None or field_name in _DIMENSIONLESS:
+        return ""
+    for suffix, unit in _UNITS:
+        if field_name.endswith(suffix):
+            return unit
+    return ""
+
+
+def field_title(field_name: str, _info: object = None) -> str:
+    """Form label for a field: words from its name with the unit in brackets.
+
+    ``solar_zenith_deg`` becomes ``Solar zenith (degrees)``; ``aod_550nm`` becomes
+    ``Aod 550nm``.
+    """
+    base, unit = field_name, ""
+    if field_name not in _DIMENSIONLESS:
+        for suffix, label in _UNITS:
+            if field_name.endswith(suffix):
+                base, unit = field_name[: -len(suffix)], label
+                break
+    words = base.replace("_", " ").strip()
+    words = words[:1].upper() + words[1:]
+    return f"{words} ({unit})" if unit else words
+
+
 # --------------------------------------------------------------------------- the base model
 
 
@@ -228,6 +276,7 @@ class SpecModel(BaseModel):
         str_strip_whitespace=False,
         use_enum_values=False,
         regex_engine="python-re",
+        field_title_generator=field_title,
     )
 
 

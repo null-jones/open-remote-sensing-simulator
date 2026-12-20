@@ -33,7 +33,7 @@
               "type": "number"
             }
           ],
-          "title": "Size M",
+          "title": "Size (m)",
           "type": "array"
         }
       },
@@ -83,14 +83,14 @@
           "description": "Radius in metres, > 0.",
           "exclusiveMinimum": 0,
           "maximum": 1000000.0,
-          "title": "Radius M",
+          "title": "Radius (m)",
           "type": "number"
         },
         "height_m": {
           "description": "Length along the axis in metres, > 0.",
           "exclusiveMinimum": 0,
           "maximum": 1000000.0,
-          "title": "Height M",
+          "title": "Height (m)",
           "type": "number"
         }
       },
@@ -110,14 +110,14 @@
           "description": "Geodetic latitude in degrees, north positive.",
           "maximum": 90,
           "minimum": -90,
-          "title": "Latitude Deg",
+          "title": "Latitude (degrees)",
           "type": "number"
         },
         "longitude_deg": {
           "description": "Geodetic longitude in degrees, east positive.",
           "maximum": 180,
           "minimum": -180,
-          "title": "Longitude Deg",
+          "title": "Longitude (degrees)",
           "type": "number"
         },
         "height_m": {
@@ -125,7 +125,7 @@
           "description": "Height of the ground plane above the WGS 84 ellipsoid in metres.",
           "maximum": 10000,
           "minimum": -1000,
-          "title": "Height M",
+          "title": "Height (m)",
           "type": "number"
         }
       },
@@ -154,7 +154,7 @@
           "maxLength": 64,
           "minLength": 1,
           "pattern": "^[a-z][a-z0-9_-]{0,63}$",
-          "title": "Semantic Class",
+          "title": "Semantic class",
           "type": "string"
         }
       },
@@ -196,7 +196,7 @@
           "maxLength": 256,
           "minLength": 1,
           "pattern": "^[A-Za-z0-9][\\x21-\\x7e]{0,255}$",
-          "title": "Spectrum Id",
+          "title": "Spectrum id",
           "type": "string"
         }
       },
@@ -239,7 +239,8 @@
           "default": {
             "type": "lambertian"
           },
-          "description": "Angular reflectance model. Defaults to Lambertian."
+          "description": "Angular reflectance model. Defaults to Lambertian.",
+          "title": "Brdf"
         }
       },
       "required": [
@@ -346,7 +347,7 @@
               "type": "number"
             }
           ],
-          "title": "Size M",
+          "title": "Size (m)",
           "type": "array"
         }
       },
@@ -419,7 +420,8 @@
               1.0
             ]
           },
-          "description": "Placement; defaults to the identity."
+          "description": "Placement; defaults to the identity.",
+          "title": "Transform"
         },
         "material": {
           "description": "Id of an entry in the scene's materials table.",
@@ -434,14 +436,14 @@
           "maxLength": 64,
           "minLength": 1,
           "pattern": "^[a-z][a-z0-9_-]{0,63}$",
-          "title": "Semantic Class",
+          "title": "Semantic class",
           "type": "string"
         },
         "instance_id": {
           "description": "Value written to the instance mask; unique per scene. 0 is reserved for the ground.",
           "maximum": 2147483647,
           "minimum": 1,
-          "title": "Instance Id",
+          "title": "Instance id",
           "type": "integer"
         }
       },
@@ -469,7 +471,7 @@
           "description": "Radius in metres, > 0.",
           "exclusiveMinimum": 0,
           "maximum": 1000000.0,
-          "title": "Radius M",
+          "title": "Radius (m)",
           "type": "number"
         }
       },
@@ -494,14 +496,14 @@
           "description": "Angle between the local vertical (+z) and the direction to the sun, in degrees. 0 is overhead, 90 is on the horizon.",
           "maximum": 90,
           "minimum": 0,
-          "title": "Solar Zenith Deg",
+          "title": "Solar zenith (degrees)",
           "type": "number"
         },
         "solar_azimuth_deg": {
           "description": "Direction to the sun in degrees clockwise from north in the local east-north-up frame: 0 north, 90 east, 180 south, 270 west.",
           "exclusiveMaximum": 360,
           "minimum": 0,
-          "title": "Solar Azimuth Deg",
+          "title": "Solar azimuth (degrees)",
           "type": "number"
         }
       },
@@ -527,7 +529,7 @@
           "description": "Acquisition instant in UTC, ISO 8601, for example '2024-06-21T10:30:00Z'. Solar zenith and azimuth (clockwise from north) are computed from it and the scene origin.",
           "format": "date-time",
           "pattern": "^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(\\.\\d{1,6})?(Z|\\+00:00)$",
-          "title": "Time Utc",
+          "title": "Time utc",
           "type": "string"
         }
       },
@@ -557,7 +559,7 @@
           },
           "maxItems": 10000,
           "minItems": 2,
-          "title": "Wavelength Nm",
+          "title": "Wavelength (nm)",
           "type": "array"
         },
         "reflectance": {
@@ -611,7 +613,7 @@
               "type": "number"
             }
           ],
-          "title": "Translation M",
+          "title": "Translation (m)",
           "type": "array"
         },
         "rotation_deg": {
@@ -640,7 +642,7 @@
               "type": "number"
             }
           ],
-          "title": "Rotation Deg",
+          "title": "Rotation (degrees)",
           "type": "array"
         },
         "scale": {
@@ -689,7 +691,7 @@
     "schema_version": {
       "const": 0,
       "description": "Version of the scene spec; 0.",
-      "title": "Schema Version",
+      "title": "Schema version",
       "type": "integer"
     },
     "metadata": {
@@ -699,7 +701,8 @@
         "description": null,
         "references": []
       },
-      "description": "Name, description and references."
+      "description": "Name, description and references.",
+      "title": "Metadata"
     },
     "origin": {
       "anyOf": [
@@ -711,7 +714,8 @@
         }
       ],
       "default": null,
-      "description": "Geodetic position of the local frame's origin. Required when the sun is given by time."
+      "description": "Geodetic position of the local frame's origin. Required when the sun is given by time.",
+      "title": "Origin"
     },
     "sun": {
       "description": "Sun position: explicit angles, or a UTC time with the origin.",
@@ -734,7 +738,8 @@
     },
     "ground": {
       "$ref": "#/$defs/Ground",
-      "description": "The ground plane z = 0."
+      "description": "The ground plane z = 0.",
+      "title": "Ground"
     },
     "objects": {
       "default": [],
@@ -747,17 +752,16 @@
       "type": "array"
     },
     "materials": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Material"
+      },
       "description": "Named materials, keyed by material id (id rule). Kept sorted by id.",
       "maxProperties": 1000,
       "minProperties": 1,
-      "patternProperties": {
-        "^[a-z][a-z0-9_-]{0,63}$": {
-          "$ref": "#/$defs/Material"
-        }
-      },
       "propertyNames": {
         "maxLength": 64,
-        "minLength": 1
+        "minLength": 1,
+        "pattern": "^[a-z][a-z0-9_-]{0,63}$"
       },
       "title": "Materials",
       "type": "object"

@@ -11,7 +11,7 @@ translates.
 """
 
 import difflib
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import AllowInfNan, BeforeValidator, Field, Strict, field_validator, model_validator
 
@@ -346,6 +346,15 @@ class Ground(SpecModel):
 # --------------------------------------------------------------------------- the document
 
 
+def _table_schema(schema: dict[str, Any]) -> None:
+    """Publish an id-keyed table as additionalProperties plus a key pattern (form friendly)."""
+    patterns = schema.pop("patternProperties", None)
+    if patterns:
+        ((pattern, value),) = patterns.items()
+        schema["additionalProperties"] = value
+        schema["propertyNames"] = {**schema.get("propertyNames", {}), "pattern": pattern}
+
+
 def _suggest(name: str, choices: list[str]) -> str:
     match = difflib.get_close_matches(name, choices, n=1)
     return f"; did you mean {match[0]!r}?" if match else ""
@@ -371,6 +380,7 @@ class SceneSpec(SpecModel):
         min_length=1,
         max_length=MAX_MATERIALS,
         description="Named materials, keyed by material id (id rule). Kept sorted by id.",
+        json_schema_extra=_table_schema,
     )
 
     @field_validator("materials")

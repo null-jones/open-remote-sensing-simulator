@@ -30,7 +30,7 @@ class Other(SpecModel):
 
 class Root(SpecModel):
     items: tuple[Leaf, ...] = ()
-    table: dict[str, Leaf] = {}
+    table: dict[str, Leaf] = Field(default_factory=dict)
     choice: Annotated[Leaf | Other, Field(discriminator="type")] | None = None
     flag: Annotated[bool, Strict()] = False
     note: str = ""
@@ -77,8 +77,8 @@ def test_unknown_field_names_valid_fields() -> None:
     (issue,) = convert({"choice": {"type": "leaf", "weight": 2}})
     assert (issue.path, issue.code) == ("/choice/weight", IssueCode.UNKNOWN_FIELD)
     assert (
-        issue.message
-        == "'weight' is not a field here; valid fields are type, weight_kg; did you mean 'weight_kg'?"
+        issue.message == "'weight' is not a field here; valid fields are type, weight_kg; "
+        "did you mean 'weight_kg'?"
     )
     assert issue.value == 2
     (issue,) = convert({"zzz": 1})

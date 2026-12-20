@@ -39,7 +39,7 @@
           "description": "Electrons per incident photon, 0 to 1 (flat in v0).",
           "exclusiveMinimum": 0,
           "maximum": 1,
-          "title": "Quantum Efficiency",
+          "title": "Quantum efficiency",
           "type": "number"
         },
         "integration_time_s": {
@@ -47,7 +47,7 @@
           "description": "Exposure (integration) time in seconds.",
           "exclusiveMinimum": 0,
           "maximum": 3600,
-          "title": "Integration Time S",
+          "title": "Integration time (s)",
           "type": "number"
         },
         "full_well_electrons": {
@@ -55,7 +55,7 @@
           "description": "Full-well capacity in electrons.",
           "exclusiveMinimum": 0,
           "maximum": 1000000000.0,
-          "title": "Full Well Electrons",
+          "title": "Full well (electrons)",
           "type": "number"
         },
         "read_noise_electrons": {
@@ -63,7 +63,7 @@
           "description": "Read noise in electrons RMS.",
           "maximum": 1000000.0,
           "minimum": 0,
-          "title": "Read Noise Electrons",
+          "title": "Read noise (electrons)",
           "type": "number"
         },
         "dark_current_electrons_per_s": {
@@ -71,7 +71,7 @@
           "description": "Dark current in electrons per second.",
           "maximum": 1000000000.0,
           "minimum": 0,
-          "title": "Dark Current Electrons Per S",
+          "title": "Dark current (electrons/s)",
           "type": "number"
         },
         "bit_depth": {
@@ -79,7 +79,7 @@
           "description": "Bits per digital number (DN).",
           "maximum": 32,
           "minimum": 1,
-          "title": "Bit Depth",
+          "title": "Bit depth",
           "type": "integer"
         },
         "gain_electrons_per_dn": {
@@ -95,7 +95,7 @@
           ],
           "default": null,
           "description": "Electrons per DN. Defaults to full_well_electrons / (2**bit_depth - 1), so a full well maps to the largest DN.",
-          "title": "Gain Electrons Per Dn"
+          "title": "Gain (electrons/DN)"
         }
       },
       "title": "Detector",
@@ -115,14 +115,14 @@
           "description": "Effective focal length in mm.",
           "exclusiveMinimum": 0,
           "maximum": 100000,
-          "title": "Focal Length Mm",
+          "title": "Focal length (mm)",
           "type": "number"
         },
         "pixel_pitch_um": {
           "description": "Detector pixel pitch (centre-to-centre spacing) in µm.",
           "exclusiveMinimum": 0,
           "maximum": 1000,
-          "title": "Pixel Pitch Um",
+          "title": "Pixel pitch (µm)",
           "type": "number"
         },
         "columns": {
@@ -180,14 +180,14 @@
           "description": "Centre wavelength in nm.",
           "maximum": 100000,
           "minimum": 100,
-          "title": "Center Nm",
+          "title": "Center (nm)",
           "type": "number"
         },
         "fwhm_nm": {
           "description": "Full width at half maximum in nm, > 0.",
           "exclusiveMinimum": 0,
           "maximum": 10000,
-          "title": "Fwhm Nm",
+          "title": "Fwhm (nm)",
           "type": "number"
         }
       },
@@ -213,14 +213,14 @@
           "description": "Ground sampling distance at nadir in metres.",
           "exclusiveMinimum": 0,
           "maximum": 100000,
-          "title": "Gsd M",
+          "title": "Gsd (m)",
           "type": "number"
         },
         "swath_m": {
           "description": "Image width across track in metres.",
           "exclusiveMinimum": 0,
           "maximum": 10000000.0,
-          "title": "Swath M",
+          "title": "Swath (m)",
           "type": "number"
         },
         "along_track_m": {
@@ -236,7 +236,7 @@
           ],
           "default": null,
           "description": "Image length along track in metres. Defaults to swath_m (a square image).",
-          "title": "Along Track M"
+          "title": "Along track (m)"
         }
       },
       "required": [
@@ -311,7 +311,7 @@
           ],
           "default": null,
           "description": "Entrance pupil diameter in mm. Needed to convert radiance to electrons; when omitted, only radiance products can be produced.",
-          "title": "Aperture Diameter Mm"
+          "title": "Aperture diameter (mm)"
         },
         "transmission": {
           "default": 0.9,
@@ -333,7 +333,7 @@
           "description": "Height of the sensor above the scene's ground plane (z = 0) in metres.",
           "exclusiveMinimum": 0,
           "maximum": 40000000.0,
-          "title": "Altitude M",
+          "title": "Altitude (m)",
           "type": "number"
         },
         "view_zenith_deg": {
@@ -341,7 +341,7 @@
           "description": "Angle between the local vertical at the scene centre and the line of sight to the sensor, in degrees; 0 is nadir viewing.",
           "maximum": 89,
           "minimum": 0,
-          "title": "View Zenith Deg",
+          "title": "View zenith (degrees)",
           "type": "number"
         },
         "view_azimuth_deg": {
@@ -349,7 +349,7 @@
           "description": "Direction from the scene centre to the sensor, in degrees clockwise from north. Ignored when view_zenith_deg is 0.",
           "exclusiveMaximum": 360,
           "minimum": 0,
-          "title": "View Azimuth Deg",
+          "title": "View azimuth (degrees)",
           "type": "number"
         }
       },
@@ -373,28 +373,28 @@
           "description": "Centre of the first band in nm.",
           "maximum": 100000,
           "minimum": 100,
-          "title": "Start Nm",
+          "title": "Start (nm)",
           "type": "number"
         },
         "stop_nm": {
           "description": "Largest allowed band centre in nm; > start_nm.",
           "maximum": 100000,
           "minimum": 100,
-          "title": "Stop Nm",
+          "title": "Stop (nm)",
           "type": "number"
         },
         "step_nm": {
           "description": "Spacing between band centres in nm, > 0.",
           "exclusiveMinimum": 0,
           "maximum": 10000,
-          "title": "Step Nm",
+          "title": "Step (nm)",
           "type": "number"
         },
         "fwhm_nm": {
           "description": "FWHM of every band in nm, > 0.",
           "exclusiveMinimum": 0,
           "maximum": 10000,
-          "title": "Fwhm Nm",
+          "title": "Fwhm (nm)",
           "type": "number"
         }
       },
@@ -446,7 +446,7 @@
     "schema_version": {
       "const": 0,
       "description": "Version of the sensor spec; 0.",
-      "title": "Schema Version",
+      "title": "Schema version",
       "type": "integer"
     },
     "metadata": {
@@ -456,7 +456,8 @@
         "description": null,
         "references": []
       },
-      "description": "Name, description and references."
+      "description": "Name, description and references.",
+      "title": "Metadata"
     },
     "bands": {
       "description": "The spectral bands.",
@@ -502,7 +503,8 @@
     },
     "platform": {
       "$ref": "#/$defs/Platform",
-      "description": "Sensor height and viewing direction."
+      "description": "Sensor height and viewing direction.",
+      "title": "Platform"
     },
     "detector": {
       "$ref": "#/$defs/Detector",
@@ -515,7 +517,8 @@
         "bit_depth": 12,
         "gain_electrons_per_dn": null
       },
-      "description": "Detector radiometry."
+      "description": "Detector radiometry.",
+      "title": "Detector"
     },
     "optics": {
       "$ref": "#/$defs/Optics",
@@ -523,7 +526,8 @@
         "aperture_diameter_mm": null,
         "transmission": 0.9
       },
-      "description": "Optics radiometry."
+      "description": "Optics radiometry.",
+      "title": "Optics"
     }
   },
   "required": [

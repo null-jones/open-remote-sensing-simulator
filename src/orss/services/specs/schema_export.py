@@ -16,6 +16,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from orss.services.specs.base import field_title
 from orss.services.specs.documents import SPEC_MODELS
 
 __all__ = [
@@ -42,6 +43,10 @@ def json_schema(kind: str) -> dict[str, Any]:
     """The JSON Schema of one document kind."""
     model = SPEC_MODELS[kind]
     schema = model.model_json_schema(mode="validation")
+    for definition in [schema, *schema.get("$defs", {}).values()]:
+        for name, prop in definition.get("properties", {}).items():
+            # Pydantic leaves the title off fields that are a bare $ref to another model.
+            prop.setdefault("title", field_title(name))
     return {
         "$schema": JSON_SCHEMA_DIALECT,
         "$id": SCHEMA_ID_BASE + schema_file_name(kind),

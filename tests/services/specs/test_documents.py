@@ -1,4 +1,4 @@
-"""Document-level services: kind selection, check versus load, files, line numbers (WP-1.2 AC6, AC7)."""
+"""Document services: kind selection, check versus load, files, line numbers (WP-1.2 AC6, AC7)."""
 
 import json
 from pathlib import Path
@@ -95,7 +95,8 @@ def test_issues_carry_yaml_lines() -> None:
         5,
     )
     assert str(issue) == (
-        "scene:/sun/solar_zenith_deg (line 5): must be between 0 and 90 degrees; got 123.0 [out_of_range]"
+        "scene:/sun/solar_zenith_deg (line 5): "
+        "must be between 0 and 90 degrees; got 123.0 [out_of_range]"
     )
     # A missing field points at the line of its parent.
     result = check_text(SCENE_YAML.replace("  solar_azimuth_deg: 0\n", ""))
@@ -207,7 +208,8 @@ def test_load_file_reads_bounded_bytes(tmp_path: Path, monkeypatch: pytest.Monke
 def test_dump_omits_defaults_and_keeps_order() -> None:
     """WP-1.2 AC7: the canonical dump keeps model field order and omits default values."""
     spec = load_text(
-        "kind: scene\nschema_version: 0\nmaterials: {b: {reflectance: {type: constant, reflectance: 1}},"
+        "kind: scene\nschema_version: 0\n"
+        "materials: {b: {reflectance: {type: constant, reflectance: 1}},"
         " a: {reflectance: {type: constant, reflectance: 0}, brdf: {type: lambertian}}}\n"
         "ground: {material: a, semantic_class: ground}\n"
         "sun: {type: angles, solar_zenith_deg: 0, solar_azimuth_deg: 0}\n"

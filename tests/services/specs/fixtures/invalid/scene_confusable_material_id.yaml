@@ -1,0 +1,8 @@
+# The key below is "gr<CYRILLIC SMALL LETTER A>ss", which prints like "grass".
+# expect: scene /materials/grаss invalid_id
+kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 30, solar_azimuth_deg: 10}
+ground: {material: grass}
+materials:
+  grаss: {reflectance: {type: constant, reflectance: 0.2}}

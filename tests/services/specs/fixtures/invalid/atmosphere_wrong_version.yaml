@@ -1,0 +1,4 @@
+# expect: atmosphere /schema_version invalid_choice
+kind: atmosphere
+schema_version: 1
+model: {type: none}
