@@ -1,0 +1,226 @@
+{
+  "spp_default": 64,
+  "size_px": 64,
+  "results": [
+    {
+      "variant": "scalar_spectral",
+      "scene": "plate",
+      "rfilter": "box",
+      "seed7_same_process_x3": [
+        "d92bab8cc7072e49",
+        "d92bab8cc7072e49",
+        "d92bab8cc7072e49"
+      ],
+      "seed7_same_process_max_pixel_diff_rel_to_band_mean": 0.0,
+      "seed7_new_process": "d92bab8cc7072e49",
+      "seed8": "f004c658854e83cb",
+      "threads_default": 4,
+      "seed7_threads_1": "dcf125ead7c24ddc",
+      "seed7_threads_3": "dcf125ead7c24ddc",
+      "block16_seed7_threads_default_1_3_7": [
+        "d92bab8cc7072e49",
+        "d92bab8cc7072e49",
+        "d92bab8cc7072e49",
+        "d92bab8cc7072e49"
+      ],
+      "block16_identical_across_thread_counts": true,
+      "block16_spp1024_seed7_same_process_x3": [
+        "98a8a311dd29f3ef",
+        "98a8a311dd29f3ef",
+        "98a8a311dd29f3ef"
+      ],
+      "block16_spp1024_max_pixel_diff_rel_to_band_mean": 0.0,
+      "spp1024_identical": true,
+      "all_seed7_identical": false,
+      "seed8_differs": true
+    },
+    {
+      "variant": "scalar_spectral",
+      "scene": "plate",
+      "rfilter": "gaussian",
+      "seed7_same_process_x3": [
+        "508b817ac65f0cc5",
+        "701e3034451b9118",
+        "b5a60abb236a6ab6"
+      ],
+      "seed7_same_process_max_pixel_diff_rel_to_band_mean": 3.4756311298521974e-07,
+      "seed7_new_process": "d7b9a7d20f840969",
+      "seed8": "3c77ec1a5d5fe8a6",
+      "threads_default": 4,
+      "seed7_threads_1": "648e2afa39ac24dd",
+      "seed7_threads_3": "648e2afa39ac24dd",
+      "block16_seed7_threads_default_1_3_7": [
+        "77719121b7f5c7b5",
+        "69e1a65f93dd43a9",
+        "8136b6f4d2c6075d",
+        "d52db5e406144818"
+      ],
+      "block16_identical_across_thread_counts": false,
+      "block16_spp1024_seed7_same_process_x3": [
+        "d3523795c94703d3",
+        "000bb34fb9f45f06",
+        "4189ff2f0eac8057"
+      ],
+      "block16_spp1024_max_pixel_diff_rel_to_band_mean": 3.0849548871337134e-07,
+      "spp1024_identical": false,
+      "all_seed7_identical": false,
+      "seed8_differs": true
+    },
+    {
+      "variant": "scalar_spectral",
+      "scene": "furnace",
+      "rfilter": "box",
+      "seed7_same_process_x3": [
+        "13ea2406ac2fe12b",
+        "13ea2406ac2fe12b",
+        "13ea2406ac2fe12b"
+      ],
+      "seed7_same_process_max_pixel_diff_rel_to_band_mean": 0.0,
+      "seed7_new_process": "13ea2406ac2fe12b",
+      "seed8": "7e1c56ae1355c96d",
+      "threads_default": 4,
+      "seed7_threads_1": "11fd3df01c1a5bc8",
+      "seed7_threads_3": "11fd3df01c1a5bc8",
+      "block16_seed7_threads_default_1_3_7": [
+        "13ea2406ac2fe12b",
+        "13ea2406ac2fe12b",
+        "13ea2406ac2fe12b",
+        "13ea2406ac2fe12b"
+      ],
+      "block16_identical_across_thread_counts": true,
+      "block16_spp1024_seed7_same_process_x3": [
+        "b9edff780d30940f",
+        "b9edff780d30940f",
+        "b9edff780d30940f"
+      ],
+      "block16_spp1024_max_pixel_diff_rel_to_band_mean": 0.0,
+      "spp1024_identical": true,
+      "all_seed7_identical": false,
+      "seed8_differs": true
+    },
+    {
+      "variant": "scalar_spectral",
+      "scene": "furnace",
+      "rfilter": "gaussian",
+      "seed7_same_process_x3": [
+        "9f7f7a9f00994949",
+        "972f1fdd8cabde55",
+        "31b770553cffb55a"
+      ],
+      "seed7_same_process_max_pixel_diff_rel_to_band_mean": 3.811246876765338e-07,
+      "seed7_new_process": "5064bdfbaccf3595",
+      "seed8": "898f4e44e0a4e647",
+      "threads_default": 4,
+      "seed7_threads_1": "6d6adb446f68af44",
+      "seed7_threads_3": "1661fdc9c5be252f",
+      "block16_seed7_threads_default_1_3_7": [
+        "fdaff9cb78cf4110",
+        "2dd3c34ef24d9622",
+        "59a441b520ed9f10",
+        "7f7a9d7003b404d1"
+      ],
+      "block16_identical_across_thread_counts": false,
+      "block16_spp1024_seed7_same_process_x3": [
+        "c518799c6cb11eed",
+        "0d620813c6d74e33",
+        "c63725a98f2c6e23"
+      ],
+      "block16_spp1024_max_pixel_diff_rel_to_band_mean": 2.58045021980847e-07,
+      "spp1024_identical": false,
+      "all_seed7_identical": false,
+      "seed8_differs": true
+    },
+    {
+      "variant": "metal_ad_spectral",
+      "scene": "plate",
+      "rfilter": "box",
+      "seed7_same_process_x3": [
+        "3993e88713ba1dc9",
+        "3993e88713ba1dc9",
+        "3993e88713ba1dc9"
+      ],
+      "seed7_same_process_max_pixel_diff_rel_to_band_mean": 0.0,
+      "seed7_new_process": "3993e88713ba1dc9",
+      "seed8": "415594f690985d3a",
+      "threads_default": 4,
+      "block16_spp1024_seed7_same_process_x3": [
+        "4ceb4d4f6ba6a886",
+        "5c3642e5954dc568",
+        "d211667e67e4ee48"
+      ],
+      "block16_spp1024_max_pixel_diff_rel_to_band_mean": 5.58264658141091e-07,
+      "spp1024_identical": false,
+      "all_seed7_identical": true,
+      "seed8_differs": true
+    },
+    {
+      "variant": "metal_ad_spectral",
+      "scene": "plate",
+      "rfilter": "gaussian",
+      "seed7_same_process_x3": [
+        "00befa20a8f0ace5",
+        "868cfa4d6ff71024",
+        "4e7d4753ef68d644"
+      ],
+      "seed7_same_process_max_pixel_diff_rel_to_band_mean": 6.093721207525278e-07,
+      "seed7_new_process": "d346de32da1434de",
+      "seed8": "7154ef8ba266807d",
+      "threads_default": 4,
+      "block16_spp1024_seed7_same_process_x3": [
+        "51df6907d5205d35",
+        "53d0ac06f054f5a6",
+        "624ea89697757472"
+      ],
+      "block16_spp1024_max_pixel_diff_rel_to_band_mean": 1.616374045350337e-06,
+      "spp1024_identical": false,
+      "all_seed7_identical": false,
+      "seed8_differs": true
+    },
+    {
+      "variant": "metal_ad_spectral",
+      "scene": "furnace",
+      "rfilter": "box",
+      "seed7_same_process_x3": [
+        "b790b48573ea5a72",
+        "b790b48573ea5a72",
+        "b790b48573ea5a72"
+      ],
+      "seed7_same_process_max_pixel_diff_rel_to_band_mean": 0.0,
+      "seed7_new_process": "b790b48573ea5a72",
+      "seed8": "032daa0e54315b8f",
+      "threads_default": 4,
+      "block16_spp1024_seed7_same_process_x3": [
+        "6061482631640fd4",
+        "fbd90050a85534f9",
+        "04c20ed7533419d9"
+      ],
+      "block16_spp1024_max_pixel_diff_rel_to_band_mean": 4.695675484416877e-07,
+      "spp1024_identical": false,
+      "all_seed7_identical": true,
+      "seed8_differs": true
+    },
+    {
+      "variant": "metal_ad_spectral",
+      "scene": "furnace",
+      "rfilter": "gaussian",
+      "seed7_same_process_x3": [
+        "1e50bfff5f6cd584",
+        "4bb3b1394b69d5dc",
+        "3f19d67ecbad44ec"
+      ],
+      "seed7_same_process_max_pixel_diff_rel_to_band_mean": 6.257579906805521e-07,
+      "seed7_new_process": "b8f17af01cc8cf72",
+      "seed8": "42dfc4d54446aeb8",
+      "threads_default": 4,
+      "block16_spp1024_seed7_same_process_x3": [
+        "cb167fe0c858a032",
+        "5ec698fa22cc6d42",
+        "5656d90952977dc3"
+      ],
+      "block16_spp1024_max_pixel_diff_rel_to_band_mean": 1.286535859230839e-06,
+      "spp1024_identical": false,
+      "all_seed7_identical": false,
+      "seed8_differs": true
+    }
+  ]
+}

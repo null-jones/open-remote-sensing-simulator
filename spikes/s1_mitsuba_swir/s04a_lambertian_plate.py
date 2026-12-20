@@ -19,6 +19,7 @@ is the sample standard deviation over seeds / sqrt(K).
 
 Outputs: outputs/04a_lambertian_<variant>.csv and .json
 Run:     uv run --project spikes/s1_mitsuba_swir python spikes/s1_mitsuba_swir/s04a_lambertian_plate.py [variant] [n_seeds] [spp]
+         (defaults: scalar_spectral 32 4096; the committed Metal output used 256 seeds)
 """
 
 from __future__ import annotations
@@ -31,9 +32,6 @@ import numpy as np
 
 import s1lib
 
-VARIANT = sys.argv[1] if len(sys.argv) > 1 else "scalar_spectral"
-N_SEEDS = int(sys.argv[2]) if len(sys.argv) > 2 else 16
-SPP = int(sys.argv[3]) if len(sys.argv) > 3 else 1024
 SIZE_PX = 32
 INCIDENCE_DEG = 35.0
 N_BANDS = 24
@@ -59,8 +57,11 @@ def build_scene(bands: s1lib.BandSet, size_px: int, sampler_type: str = "indepen
     return mi.load_dict(s1lib.plate_scene_dict(bands, rho.to_mitsuba(), e.to_mitsuba(), INCIDENCE_DEG, size_px, size_px, sampler_type=sampler_type))
 
 
-def main() -> None:
-    mi.set_variant(VARIANT)
+def main(argv: list[str]) -> None:
+    variant = argv[1] if len(argv) > 1 else "scalar_spectral"
+    n_seeds = int(argv[2]) if len(argv) > 2 else 32
+    spp = int(argv[3]) if len(argv) > 3 else 4096
+    mi.set_variant(variant)
     bands = plate_bandset()
     scene = build_scene(bands, SIZE_PX)
     expected = expected_film(bands, INCIDENCE_DEG)
@@ -69,8 +70,8 @@ def main() -> None:
     per_seed = []
     pixel_rel_std = []
     with s1lib.Timer() as timer:
-        for seed in range(N_SEEDS):
-            img = s1lib.render_band_images(scene, SPP, seed)
+        for seed in range(n_seeds):
+            img = s1lib.render_band_images(scene, spp, seed)
             per_seed.append(img.mean(axis=(0, 1)))
             pixel_rel_std.append(img.std(axis=(0, 1), ddof=1) / img.mean(axis=(0, 1)))
     per_seed_arr = np.array(per_seed)
@@ -90,11 +91,11 @@ def main() -> None:
             bands.names[j], float(bands.centres_nm[j]), float(bands.fwhm_nm[j]), srf_int[j], expected[j], mean[j], se[j],
             expected[j] / srf_int[j], mean[j] / srf_int[j], rel_err[j], rel_se[j], z[j], bool(abs(rel_err[j]) < 0.01),
         ])
-    csv_path = s1lib.write_csv(f"04a_lambertian_{VARIANT}.csv", header, rows)
+    csv_path = s1lib.write_csv(f"04a_lambertian_{variant}.csv", header, rows)
 
     summary = {
         "environment": s1lib.environment_info(),
-        "config": {"n_bands": N_BANDS, "fwhm_nm": FWHM_NM, "incidence_deg": INCIDENCE_DEG, "size_px": SIZE_PX, "spp": SPP, "n_seeds": N_SEEDS, "sampler": "independent", "seeds": f"0..{N_SEEDS - 1}"},
+        "config": {"n_bands": N_BANDS, "fwhm_nm": FWHM_NM, "incidence_deg": INCIDENCE_DEG, "size_px": SIZE_PX, "spp": spp, "n_seeds": n_seeds, "sampler": "independent", "seeds": f"0..{n_seeds - 1}"},
         "max_abs_relative_error": float(np.max(np.abs(rel_err))),
         "max_abs_z": float(np.max(np.abs(z))),
         "chi2_sum_z2": float(np.sum(z**2)),
@@ -104,9 +105,9 @@ def main() -> None:
         "bands_beyond_2000nm": int(np.sum(bands.centres_nm > 2000.0)),
         "median_pixel_relative_std_single_seed": float(np.median(np.array(pixel_rel_std))),
         "wall_time_s": timer.elapsed_s,
-        "samples_total": N_SEEDS * SPP * SIZE_PX * SIZE_PX,
+        "samples_total": n_seeds * spp * SIZE_PX * SIZE_PX,
     }
-    s1lib.write_json(f"04a_lambertian_{VARIANT}.json", summary)
+    s1lib.write_json(f"04a_lambertian_{variant}.json", summary)
 
     print(f"{'band':9s} {'centre':>7s} {'expected':>12s} {'rendered':>12s} {'rel_err':>9s} {'rel_SE':>9s} {'z':>6s}")
     for j in range(len(bands)):
@@ -116,4 +117,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv)

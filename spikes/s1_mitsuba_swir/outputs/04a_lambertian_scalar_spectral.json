@@ -26,6 +26,6 @@
   "bands_beyond_830nm": 19,
   "bands_beyond_2000nm": 6,
   "median_pixel_relative_std_single_seed": 0.035112008829413954,
-  "wall_time_s": 22.120111084004748,
+  "wall_time_s": 20.922622792000766,
   "samples_total": 134217728
 }
