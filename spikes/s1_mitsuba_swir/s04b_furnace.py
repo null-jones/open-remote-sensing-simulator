@@ -11,7 +11,7 @@ in every direction, L = L_e + rho L, so
 and film_j = integral R_j L_e / (1 - rho) d lambda.
 
 rho(lambda) = 0.45 + 0.30 sin(2 pi lambda / 50 nm) swings between 0.15 and 0.75 inside every
-60 nm wide band. Because 1/(1 - rho) is convex, the per-wavelength answer is about 20-30%
+60 nm wide band. Because 1/(1 - rho) is convex, the per-wavelength answer is about 19-22%
 higher than the answer from band-averaged inputs, film_j_coarse = integral R_j L_e d lambda /
 (1 - rho_bar_j). An RGB-like or band-averaged transport would land on the coarse value; a
 per-wavelength one on the exact value. This is the discriminating test.

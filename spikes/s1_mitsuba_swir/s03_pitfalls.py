@@ -15,6 +15,9 @@ what Mitsuba does. None of these raise an error or a warning unless stated.
   P9  specfilm component_format default        -> float16 when written to EXR
   P10 sensor 'srf' together with specfilm      -> error (good)
   P11 'spectrum' dict with (lambda, value) pairs -> 'regular'/'irregular' plugin (safe)
+  P12 bitmap textures                          -> 1 channel: spectrally flat; 3 channels: sRGB
+                                                  upsampling; 3-channel 'data' tensor without
+                                                  raw=true: reflectance ~1 at all wavelengths
 
 Output: outputs/03_pitfalls.json
 Run:    uv run --project spikes/s1_mitsuba_swir python spikes/s1_mitsuba_swir/s03_pitfalls.py
@@ -235,6 +238,27 @@ def main() -> None:
     rho_irregular_on_grid = s1lib.TabulatedSpectrum(grid, np.interp(grid, wl_p, v_p))
     exp11 = expected_plate(bands, rho_irregular_on_grid, e)
     out["P11_spectrum_pairs"] = {"rendered": p11, "expected": exp11, "ratio": p11 / exp11}
+
+    # P12: bitmap textures as reflectance (4x4 constant images), implied rho per band.
+    def bitmap_case(tex: dict) -> object:
+        try:
+            return implied_rho(plate(bands, tex, e.to_mitsuba()))
+        except Exception as exc:  # noqa: BLE001 - recording the exact error is the point
+            return f"{type(exc).__name__}: ...{str(exc).strip()[-160:]}"
+
+    grey1 = np.full((4, 4, 1), 0.4, dtype=np.float32)
+    grey3 = np.full((4, 4, 3), 0.4, dtype=np.float32)
+    green3 = np.tile(np.array([0.05, 0.30, 0.04], dtype=np.float32), (4, 4, 1))
+    nearest = {"type": "bitmap", "filter_type": "nearest"}
+    out["P12_bitmap_reflectance_implied_rho"] = {
+        "bitmap_1ch_0.4": bitmap_case({**nearest, "bitmap": mi.Bitmap(grey1)}),
+        "bitmap_3ch_grey_0.4": bitmap_case({**nearest, "bitmap": mi.Bitmap(grey3)}),
+        "bitmap_3ch_green_0.05_0.30_0.04": bitmap_case({**nearest, "bitmap": mi.Bitmap(green3)}),
+        "data_tensor_1ch_0.4": bitmap_case({**nearest, "data": mi.TensorXf(grey1)}),
+        "data_tensor_3ch_grey_0.4_raw_false": bitmap_case({**nearest, "data": mi.TensorXf(grey3)}),
+        "data_tensor_3ch_green_raw_false": bitmap_case({**nearest, "data": mi.TensorXf(green3)}),
+        "data_tensor_3ch_grey_0.4_raw_true": bitmap_case({**nearest, "data": mi.TensorXf(grey3), "raw": True}),
+    }
 
     for key, value in out.items():
         if key != "environment":
