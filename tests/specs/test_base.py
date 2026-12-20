@@ -419,3 +419,14 @@ def test_problem_render_related() -> None:
     problem = Problem(("b",), IssueCode.DUPLICATE_ID, "first at {related}", related=("a/x", 0))
     assert problem.render(("root",)) == "first at /root/a~1x/0"
     assert Problem(("b",), IssueCode.REQUIRED, "plain").render() == "plain"
+
+
+def test_reference_count_limit() -> None:
+    """WP-1.2: metadata holds at most 50 references."""
+    from orss.specs.base import Metadata
+
+    assert len(Metadata(references=["r"] * 50).references) == 50
+    with pytest.raises(ValidationError) as caught:
+        Metadata.model_validate({"references": ["r"] * 51})
+    (issue,) = issues_from_validation_error(caught.value, Metadata, "test")
+    assert (issue.path, issue.code) == ("/references", IssueCode.WRONG_LENGTH)
