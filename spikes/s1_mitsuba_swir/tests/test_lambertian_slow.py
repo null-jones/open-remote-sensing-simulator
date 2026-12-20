@@ -11,9 +11,10 @@ the noise model scaled from the committed 4a run. The predicted relative SE of a
 about 4-6e-4 (outputs/04a_lambertian_scalar_spectral.csv scaled by sqrt(8)), so a uniform
 0.62 % error (a 0.5 deg incidence error) is about 11-15 SE and a 1 % error in one band is
 about 20 SE. With 31 degrees of freedom and 5 independent band groups (RESULT.md, Q4a) the
-probability that a correct renderer fails |z| < 5 is about 1e-4 per seed set; the margin
+probability that a correct renderer fails |z| < 5 is about 1e-4 per seed set. The margin
 study s04a_test_margin.py (outputs/04a_test_margin.json) runs this exact configuration over
-50 disjoint seed sets.
+50 disjoint seed sets: all 50 pass; worst relative error 0.16 %, worst |z| 3.1, SE-to-model
+ratio 0.56-1.72.
 
 Negative controls go through the same comparison and must be rejected.
 
@@ -24,12 +25,11 @@ from __future__ import annotations
 
 import math
 
+import bandcheck
+import mitsuba as mi
 import numpy as np
 import pytest
 
-mi = pytest.importorskip("mitsuba")
-
-import bandcheck
 import s04a_lambertian_plate as case4a
 import s1lib
 

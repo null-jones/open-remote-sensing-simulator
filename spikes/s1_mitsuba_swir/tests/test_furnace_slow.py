@@ -14,12 +14,11 @@ Run: uv run --project spikes/s1_mitsuba_swir pytest spikes/s1_mitsuba_swir/tests
 
 from __future__ import annotations
 
+import bandcheck
+import mitsuba as mi
 import numpy as np
 import pytest
 
-mi = pytest.importorskip("mitsuba")
-
-import bandcheck
 import s04b_furnace as case4b
 import s1lib
 
