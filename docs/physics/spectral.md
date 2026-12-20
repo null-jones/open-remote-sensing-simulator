@@ -11,29 +11,47 @@ Contents:
 3. [Integration](#3-integration)
 4. [Resampling: `interpolate` and `rebin`](#4-resampling-interpolate-and-rebin)
 5. [Spectral response functions and band averages](#5-spectral-response-functions-and-band-averages)
-6. [Missing values (NaN)](#6-missing-values-nan)
-7. [Radiometry](#7-radiometry)
-8. [Changing the spectral variable: point samples and densities](#8-changing-the-spectral-variable-point-samples-and-densities)
-9. [How the implementation is tested](#9-how-the-implementation-is-tested)
-10. [References](#10-references)
+6. [Minimum sampling rules](#6-minimum-sampling-rules)
+7. [Missing values (NaN)](#7-missing-values-nan)
+8. [Radiometry](#8-radiometry)
+9. [Changing the spectral variable: point samples and densities](#9-changing-the-spectral-variable-point-samples-and-densities)
+10. [How the implementation is tested](#10-how-the-implementation-is-tested)
+11. [References](#11-references)
 
 ## 1. Conventions
 
 | Quantity | Unit inside ORSS |
 |---|---|
-| Wavelength | nm (vacuum), float64, strictly increasing, finite, > 0 |
+| Wavelength | nm **in vacuum**, float64, strictly increasing, finite, > 0 |
 | Spectral radiance | W m⁻² sr⁻¹ nm⁻¹ |
 | Spectral irradiance | W m⁻² nm⁻¹ |
 | Reflectance, transmittance, emissivity | fraction |
-| Spectral response | relative, dimensionless (scale irrelevant) |
-| Missing value | NaN |
+| Spectral response | relative energy response, dimensionless (scale irrelevant) |
+| Missing value | NaN (masked elements of a NumPy masked array are read as NaN) |
 
 A `Spectrum` carries a `Quantity` saying which of these its values are. Radiance and
 irradiance are *spectral densities* (per nm); the others are *point samples*. The
-distinction matters only when the spectral variable changes (section 8).
+distinction matters when the spectral variable changes (section 9) and for arithmetic:
+`+` and `−` need equal quantities; a density times or divided by a dimensionless quantity
+stays that density; the same dimensionless quantity multiplied or divided by itself keeps
+its label; anything else (two densities, two *different* dimensionless quantities such as
+reflectance × transmittance) is refused and must be relabelled explicitly with
+`Spectrum.with_quantity`.
 
 ORSS never resamples implicitly. Arithmetic between spectra on different grids raises
 `GridMismatchError`; the caller chooses `interpolate` or `rebin`.
+
+**Scope of `Spectrum`.** It is an immutable value for spectra and small stacks (library
+spectra, solar irradiance, atmosphere tables, a few hundred Monte Carlo draws). Its values are
+copied once into immutable storage. Image cubes stay plain NumPy arrays and use
+`interpolate_array`, `rebin_array` and `BandSet.apply`, which work in chunks of at most
+64 MiB with the same rules.
+
+**Vacuum wavelengths.** Library spectra and laboratory response functions are sometimes
+tabulated in air wavelengths. λ_air = λ_vac / n_air with n_air − 1 ≈ 2.7 × 10⁻⁴ in standard
+air, a shift of about 0.14 nm at 500 nm and 0.68 nm at 2500 nm, which matters for narrow
+bands and absorption lines. Convert air wavelengths to vacuum (for example with the Ciddor
+1996 refractive index) before building a grid.
 
 ## 2. Grids and bins
 
@@ -45,8 +63,8 @@ the grid's span. With *n* samples there are *n* + 1 edges:
 
 ```
 e_0 = λ_0
-e_i = (λ_{i-1} + λ_i) / 2        i = 1 … n-1
-e_n = λ_{n-1}
+e_i = (λ_{i-1} + λ_i) / 2        i = 1 … n-1     (computed as λ_{i-1} + (λ_i − λ_{i-1})/2,
+e_n = λ_{n-1}                                     which cannot overflow)
 ```
 
 and the bin widths are `w_i = e_{i+1} - e_i`:
@@ -64,20 +82,16 @@ Consequences, all deliberate:
   so no operation ever needs a value outside the grid.
 - **On a non-uniform grid a sample is not at the middle of its bin.** For λ = 1, 2, 4, 8 the
   edges are 1, 1.5, 3, 6, 8: sample 4 sits in the bin [3, 6].
-- **The widths are exactly the trapezoid-rule weights** (section 3). This is what ties the
-  three operations together: integration, `rebin` and band averaging all use the same
-  weights, so they agree with one another to rounding.
+- **The widths are exactly the trapezoid-rule weights** (section 3). This is what ties
+  integration, `rebin` and nodal band averaging together.
 
-The alternative, extending the end bins symmetrically beyond the end samples, was rejected:
-it makes the histogram integral differ from the trapezoid integral at the ends, and it makes
-`rebin` onto the same grid need values outside the grid.
-
-A grid is refused (`InvalidGridError`) if it is empty or has one point, is not 1-D, contains
-NaN, ±∞ or a value ≤ 0, is not strictly increasing (unsorted or duplicated), or has two
-neighbours so close that their float64 midpoint rounds onto one of them (a zero-width bin).
-`SpectralGrid.regular(start_nm, stop_nm, step_nm)` requires `stop − start` to be a whole
-multiple of `step` (relative tolerance 1e-9 on the step count), produces both end points
-exactly (`numpy.linspace`), and refuses grids of 10⁷ points or more.
+A grid is refused (`InvalidGridError`) if it is empty or has one point, is not 1-D, is masked,
+contains NaN, ±∞ or a value ≤ 0, is not strictly increasing, or has two neighbours so close
+that their float64 midpoint rounds onto one of them (a zero-width bin).
+`SpectralGrid.regular(start_nm, stop_nm, step_nm)` takes real numbers, requires
+`stop − start` to be a whole multiple of `step` (relative tolerance 1e-9 on the step count,
+so `regular(350, 900, 1.1)` works although 550/1.1 is 499.99999999999994 in float64),
+produces both end points exactly, and refuses grids of 10⁷ points or more.
 
 ## 3. Integration
 
@@ -87,22 +101,23 @@ exactly (`numpy.linspace`), and refuses grids of 10⁷ points or more.
 I = Σ_i f_i w_i = Σ_{i=0}^{n-2} (f_i + f_{i+1}) / 2 · (λ_{i+1} - λ_i)
 ```
 
-This single number has two readings:
-
-1. the exact integral of the **piecewise-linear interpolant** through the samples (the
-   trapezoid rule), and
-2. the exact integral of the **histogram** that gives each bin the value of its sample.
+This single number is both the exact integral of the **piecewise-linear interpolant** through
+the samples (the trapezoid rule) and the exact integral of the **histogram** that gives each
+bin the value of its sample.
 
 **Accuracy.** Exact for functions linear between samples. For smooth *f* on a uniform grid of
-step *h* the error is `−(b − a) h² f''(ξ) / 12` (Press et al. 2007, §4.1). For example
-∫₄₀₀⁴¹⁰ λ² dλ on a 1 nm grid is over-estimated by exactly 10 · 1 · 2 / 12 = 5/3; a test
-checks this. For smooth integrands that decay to zero inside the grid (a Gaussian response
-several steps wide) the trapezoid rule on a uniform grid converges faster than any power of
-*h* (Trefethen & Weideman 2014): the error is of order exp(−2π²σ²/h²).
+step *h* the error is `−(b − a) h² f''(ξ) / 12` (Press et al. 2007). For example ∫₄₀₀⁴¹⁰ λ² dλ
+on a 1 nm grid is over-estimated by exactly 10 · 1 · 2 / 12 = 5/3; a test checks this. For
+smooth integrands that decay to zero inside the grid (a Gaussian response several steps wide)
+the trapezoid rule on a uniform grid converges faster than any power of *h* (Trefethen &
+Weideman 2014): the error is of order exp(−2π²σ²/h²). An integral beyond the float64 range
+raises.
 
 ## 4. Resampling: `interpolate` and `rebin`
 
-The two functions answer different questions.
+The two functions answer different questions. Both have array-level twins,
+`interpolate_array(values, source_grid, target_grid)` and `rebin_array(...)`, with identical
+results.
 
 ### 4.1 `interpolate`: the value at a wavelength
 
@@ -126,7 +141,9 @@ of that histogram over the target bin [Eⱼ, Eⱼ₊₁]:
 F_j = Σ_i f_i · |[e_i, e_{i+1}] ∩ [E_j, E_{j+1}]| / (E_{j+1} - E_j)
 ```
 
-This is the bin-overlap scheme of SpectRes (Carnall 2017). Properties, each tested:
+This is the bin-overlap scheme of SpectRes (Carnall 2017), except at the ends: SpectRes gives
+the end samples full-width bins that extend beyond them, ORSS half bins that stop at them.
+Properties, each tested:
 
 - a constant is unchanged;
 - rebinning onto the source grid is the identity (each target bin is exactly one source bin);
@@ -137,19 +154,32 @@ This is the bin-overlap scheme of SpectRes (Carnall 2017). Properties, each test
 - on nested grids (every target edge is a source edge) it is idempotent: rebinning in two
   steps equals rebinning once.
 
-**Use it** to move a quantity to a *coarser* grid when its fine structure must be averaged,
-not sampled: a line-by-line or REPTRAN transmittance, a solar spectrum, path radiance in gas
-absorption bands.
+**Use it** to move a quantity to a grid **much coarser than, or nested in,** the source, when
+its fine structure must be averaged rather than sampled: a line-by-line or REPTRAN
+transmittance, a solar spectrum, path radiance in gas absorption bands.
 
-**End bins.** Because the target's end bins are half bins, the first and last target values
-average over [λ₀, (λ₀ + λ₁)/2] and [(λₘ₋₂ + λₘ₋₁)/2, λₘ₋₁]. On a sloped spectrum they are
-biased by about a quarter of a target step times the slope (e.g. on f = λ, a 10 nm grid
-starting at 400 nm gives 402.5 at 400 nm). If that matters, choose a target grid whose end
-samples lie half a step inside the source span.
+**Not for similar, non-nested grids.** Each target value is a histogram average, which is not
+exact even for linear spectra when the bins do not nest: rebinning f = 0.01 λ from a 10 nm
+to a 13 nm grid gives interior errors up to 0.0069 (an apparent shift of 0.69 nm on a 1 %/nm
+slope). Use `interpolate` between grids of similar spacing.
 
-Rebinning onto a *finer* grid gives a staircase. That is correct for "the mean over this
-smaller bin, given only the coarse bin means", but it is rarely what is wanted; use
-`interpolate`.
+**Products must be formed on the fine grid.** Bin averaging does not commute with
+multiplication: the average of a product of structured spectra is not the product of their
+averages. With the absorption line of section 4.3, the two-way transmittance formed from
+rebinned one-way values is 4.7 % too low, and 10.7 % too low at air mass 3. Multiply
+transmittances, irradiance × transmittance and the like on the fine grid, then rebin the
+product, or use a band model built for that purpose.
+
+**End bins.** The first and last bins of the *target* grid are always half bins, so its end
+values average over [λ₀, (λ₀ + λ₁)/2] and [(λₘ₋₂ + λₘ₋₁)/2, λₘ₋₁]. On a sloped spectrum they
+are biased by a quarter of a target step times the slope (on f = λ, a 10 nm target starting
+at 400 nm gives about 402.5 at 400 nm, a bias of 2.5). Moving the target grid does not help:
+its own end bins are always half bins. The working remedy is to rebin onto a target one step
+wider at each end and drop its first and last samples; the remaining values are full-bin
+averages (tested: exact for a linear spectrum on nested grids).
+
+Rebinning onto a *finer* grid gives a staircase: correct for "the mean over this smaller bin,
+given only the coarse bin means", but rarely what is wanted; use `interpolate`.
 
 ### 4.3 Worked example: what goes wrong with the wrong method
 
@@ -162,10 +192,11 @@ Take a 0.1 nm transmittance with one absorption line of depth 0.8 and FWHM 1 nm
   integral, and therefore the energy reaching a broad-band detector, is preserved.
 - `interpolate` gives the transmittance *at* 760 nm:
   1 − 0.8 exp(−0.3²/(2σ²)) = **0.377**, a dip seven times too deep. Had the line been at
-  765.3 nm, about 5 nm from the nearest coarse samples, `interpolate` would return 1.000 at
-  both 760 and 770 nm and the line would vanish, while `rebin` would still remove its
-  0.852 nm equivalent width from the 770 nm bin. Small shifts of the line, or of the grid,
-  change the interpolated answer by tens of per cent: sampling aliases fine structure.
+  765.3 nm, 5 nm from both neighbouring coarse samples, `interpolate` would return 1.000 at
+  760 and at 770 nm and the line would vanish, while `rebin` would still remove its 0.852 nm
+  equivalent width, shared between the 760 and 770 nm bins. Small shifts of the line, or of
+  the grid, change the interpolated answer by tens of per cent: sampling aliases fine
+  structure.
 
 The reverse mistake is milder but real: `rebin` of a smooth library reflectance onto a finer
 grid produces a staircase with jumps at the coarse bin edges, which then shows up as spurious
@@ -178,13 +209,23 @@ Neither method extrapolates.
 - `interpolate`: a target outside [λ₀, λₙ₋₁] is NaN. The end points themselves are in range.
 - `rebin`: a target bin not wholly inside [λ₀, λₙ₋₁] is NaN, because its mean would need
   values outside the source. A bin ending exactly at λₙ₋₁ is in range.
+- A target grid whose span does not overlap the source's at all (or touches it at one point)
+  raises `GridMismatchError` instead of returning all NaN: it is almost always a units mistake,
+  such as micrometres passed as nanometres. Partial overlap still gives NaN where uncovered.
 
 The comparisons are exact, with no tolerance: grids built with `SpectralGrid.regular` have
 exact end points, so the common case of equal spans works as expected.
 
+### 4.5 Gaps must be stored as NaN
+
+A gap *left out of a grid* (no samples between 1350 and 1450 nm, say) is indistinguishable
+from a smooth stretch: `interpolate` bridges it with a straight line and `rebin` with the two
+neighbouring bins, without any warning. Store unmeasured wavelengths as NaN samples on the
+grid instead; the NaN rule (section 7) then marks every result that depends on them.
+
 ## 5. Spectral response functions and band averages
 
-### 5.1 The band average
+### 5.1 The band average and what R means
 
 A band with relative response R(λ) ≥ 0 measures the normalised average
 
@@ -192,144 +233,244 @@ A band with relative response R(λ) ≥ 0 measures the normalised average
 L_band = ∫ L(λ) R(λ) dλ / ∫ R(λ) dλ
 ```
 
-(Schott 2007, ch. 7). The scale of R does not matter.
+(Schott 2007). The scale of R does not matter. Three conventions are built into this:
 
-### 5.2 Quadrature on the grid
+- **The measure is dλ.** An average over wavenumber, ∫ L R dν̃ / ∫ R dν̃, is a different
+  number, because dν̃ = 10⁷ λ⁻² dλ weights the short-wavelength side of the band more. To
+  reproduce a per-wavenumber average, pass R(λ) · λ⁻² as the response.
+- **R is an energy response.** A detector that counts photons has a per-photon (quantum
+  efficiency) response R_q; the energy-equivalent response is R_E(λ) = λ · R_q(λ), because
+  the photon rate per unit energy is λ/(hc). Multiply a QE curve by λ before using it here.
+- **R is on vacuum wavelengths** (section 1).
 
-R is evaluated at the grid wavelengths and both integrals use the trapezoid rule on the
-products:
+### 5.2 Quadrature: nodal and projected
+
+Band weights qᵢ on the grid are non-negative and sum to 1, so `L_band = Σ_i q_i L_i` lies
+between the minimum and maximum of L over the wavelengths where qᵢ > 0, and a constant
+spectrum is returned exactly. Two rules, chosen explicitly with `quadrature=`:
+
+**Nodal** (default): R is evaluated at the grid wavelengths and both integrals use the
+trapezoid rule on the products,
 
 ```
-L_band = Σ_i q_i L_i,      q_i = w_i R(λ_i) / Σ_k w_k R(λ_k)
+q_i = w_i R(λ_i) / Σ_k w_k R(λ_k)
 ```
 
-with wᵢ the bin widths of section 2. Properties:
+with wᵢ the bin widths of section 2. Exact whenever L·R is linear between grid wavelengths.
+On a **uniform** grid, for a smooth response a few steps wide, its error falls faster than any
+power of the step. On **non-uniform** grids it is only second order: inside a band where the
+step doubles abruptly (FWHM/step ≈ 3) the reviewer measured a 0.33 nm centroid error and a
+2.1 % band value error; such bands are now refused by the guard (5.3).
 
-- **Exact whenever L·R is linear between grid wavelengths**, on uniform and non-uniform grids
-  alike (tested with a boxcar response on random non-uniform grids against
-  `scipy.integrate.trapezoid`).
-- For a smooth spectrum and a Gaussian response on a uniform grid the error decreases faster
-  than any power of the step (section 3). Measured errors: a Gaussian response on a linear
-  spectrum returns the value at its centre to 4e-12 relative on a 0.1 nm grid and 5e-11 on a
-  1 nm grid (FWHM 10–30 nm); a Gaussian response on a Gaussian line matches the analytic
-  convolution to < 1e-8 on a 0.1 nm grid (the AC asks for 1e-6).
-- The weights qᵢ are non-negative and sum to 1, so **a band value always lies between the
-  minimum and maximum of L over the grid wavelengths where R > 0**, and a constant spectrum
-  is returned exactly.
-- Rule of thumb for the grid: step ≤ FWHM / 3 (measured centroid error ~1e-10 relative).
-  At FWHM / 2 the error rises to ~5e-8; much coarser grids start to miss narrow tabulated
-  responses altogether (`ResponseUndersampledError`).
+**Projected**: qᵢ is the exact integral of the response against the grid's hat function φᵢ
+(1 at λᵢ, 0 at its neighbours, linear between),
 
-A finer alternative, integrating the product of the two piecewise-linear interpolants exactly
-(a "mass matrix"), was rejected: it is exact for linear L but only second-order accurate for a
-Gaussian R, about 3e-5 relative on the AC7 test, while the rule above is spectrally accurate
-there.
+```
+q_i = ∫ φ_i(λ) R(λ) dλ / ∫ R(λ) dλ
+```
 
-### 5.3 Gaussian responses
+computed from closed forms (section 5.4–5.6), not by sampling. It integrates the
+piecewise-linear interpolant of the spectrum exactly against the true response. Its centroid
+Σ qᵢ λᵢ equals the response's exactly on any grid (measured 1e-13 nm). But because it
+linearly interpolates the spectrum, the effective response is wider: Σ qᵢ λᵢ² exceeds ∫ λ² R
+by ∫ (λ − λₖ)(λₖ₊₁ − λ) R, about h²/6 in variance on a uniform grid. Use it for steep-edged
+responses, non-uniform grids, and FWHM/step below about 1.5.
+
+**Trade-off, measured.** Gaussian band of FWHM 10 nm at 710 nm on a red-edge-like spectrum
+(0.05 + 0.45 / (1 + exp(−(λ − 715 nm)/12 nm))), worst case over 20 grid offsets per step,
+truth from `scipy.integrate.quad`:
+
+| FWHM/step | nodal: band error | nodal: centroid error (nm) | nodal guard | projected: band error | projected guard |
+|---|---|---|---|---|---|
+| 0.5 | 2.5e-1 | 6.3 | refuses 20/20 | 3.0e-2 | accepts |
+| 1 | 2.6e-2 | 0.65 | refuses 20/20 | 5.2e-3 | accepts |
+| 1.5 | 5.0e-4 | 1.1e-2 | refuses 6/20 | 2.2e-3 | accepts |
+| 2 | 1.5e-6 | 3.0e-5 | accepts | 1.2e-3 | accepts |
+| 3 | 3.7e-9 | 1.2e-7 | accepts | 5.5e-4 | accepts |
+| 5 | 1.9e-9 | 5.7e-8 | accepts | 2.0e-4 | accepts |
+| 10 | 9.5e-10 | 3.2e-8 | accepts | 5.0e-5 | accepts |
+
+Band errors are relative to the band value; centroid errors are in nm (FWHM is 10 nm). On a
+uniform grid with a resolved spectrum, nodal is far more accurate; the projected errors are
+the linear-interpolation error of the spectrum itself (at FWHM/step 0.5 the 20 nm step no
+longer resolves the 12 nm-wide edge, see section 6). A third scheme, integrating the product
+of the two piecewise-linear interpolants exactly (a "mass matrix"), was rejected: it is only
+second-order accurate for a Gaussian R, with errors up to 3.9e-3 on the AC7 test where the
+nodal rule reaches 1e-8.
+
+### 5.3 The resolution guard
+
+Every band's weights are checked before use. The realised centroid Σ qᵢ λᵢ and rms width
+of the weights are compared with the response's own exact values over the grid's span
+(for projected weights, the expected variance includes the exact interpolation term above).
+A band is refused with `ResponseUndersampledError`, whose message gives the local step and
+suggests a finer grid or `quadrature="projected"`, if
+
+- the centroid differs by more than **10⁻³ FWHM**, or
+- the rms width differs by more than **5 %**.
+
+The width tolerance sits between two measured regimes: a Gaussian at FWHM/step 2 is realised
+to 2 × 10⁻⁵ and at FWHM/step 1 is off by up to 20 %. It must also tolerate a property of
+tabulated responses: a table is a piecewise-linear model, and sampled on a grid aligned with
+its own table it is realised narrower by h_table²/6 in variance (1.8 % in rms for a 5 nm
+Gaussian tabulated every 1 nm). For a band cut by a grid end and accepted with a lowered
+`min_coverage`, the nodal rule is second order at the cut, so the tolerances are relaxed to
+0.05 FWHM and 15 % (which still refuse FWHM/step 1.5 and below).
+
+### 5.4 Gaussian responses
 
 ```
 R(λ) = exp(-(λ - c)² / (2σ²))   for |λ - c| ≤ kσ,   else 0
 σ = FWHM / (2 √(2 ln 2)) ≈ FWHM / 2.354820
 ```
 
-R(c ± FWHM/2) = 1/2 exactly. The truncation at ±kσ (default k = 6, minimum 3) removes
+R(c ± FWHM/2) = 1/2 exactly. The truncation at ±kσ (default k = 6, **minimum 4**) removes
 erfc(k/√2) of the area, 2.0 × 10⁻⁹ for k = 6. It exists so that band integration is local: a
 NaN or a feature 7σ away from a band cannot affect it, whereas exp(−z²/2) only underflows to
-exactly zero beyond about 38σ. The effective centre (centroid) is c and the effective FWHM is
-the given FWHM.
+exactly zero beyond about 38σ. At k = 3 the cut would discard 0.27 % of the area and make a
+0.34 % jump in the band value whenever a node crosses the cut, visible as striping under smile.
+Moments are closed forms; the rms width of the truncated Gaussian is
+σ (1 − 2kφ(k)/(2Φ(k) − 1))^½ and its equivalent width (∫R / max R) is σ√(2π) erf(k/√2).
 
-### 5.4 Tabulated responses
+### 5.5 Super-Gaussian (flat-topped) responses
+
+Real multispectral bands are flat-topped. A Gaussian of the published width can bias wide-band
+averages by up to 17 %. `SuperGaussianResponse(centre_nm, fwhm_nm, order)` is
+
+```
+R(λ) = exp(-ln 2 · |2 (λ - c) / FWHM|^p)       where R ≥ exp(-k²/2), else 0
+```
+
+so R(c ± FWHM/2) = 1/2 for every order p; p = 2 is exactly the Gaussian of that FWHM with the
+same truncation, and higher orders have flatter tops and steeper edges. An order-8 band stays
+within 0.3 % of the boxcar of the same FWHM on a sloped, curved spectrum (tested). Orders 2 to
+100 are accepted. Integrals and moments are exact closed forms in the regularised incomplete
+gamma function P (`scipy.special.gammainc`, accurate to about 1e-15):
+
+```
+∫_0^y t^m R(c + t) dt = (FWHM/2)^(m+1) Γ(s) P(s, ln2 (2y/FWHM)^p) / (p (ln 2)^s),   s = (m+1)/p
+```
+
+with the complementary function used in the tails so that differences of nearly equal values
+keep their precision. Steeper edges need finer grids; the guard enforces it.
+
+### 5.6 Tabulated responses
 
 R is the piecewise-linear interpolant of the table on [λ₀, λₙ₋₁] and zero outside, so a table
 that does not end in zeros is cut off at its ends. Values must be finite, non-negative and
-positive somewhere. Effective values are computed exactly for that piecewise-linear R:
-
-- centroid `∫ λ R dλ / ∫ R dλ`, using the exact segment integral
-  `∫_a^b λ R dλ = (b − a)/6 · [R_a (2a + b) + R_b (a + 2b)]`;
-- FWHM: the distance between the outermost points where R crosses half its maximum, located
-  by linear interpolation; NaN if R is still at or above half maximum at an end of the table.
+positive somewhere. Moments are exact for that piecewise-linear R: Simpson's rule on each table
+interval is exact for the cubic λ²R. The centroid is ∫ λ R dλ / ∫ R dλ; the FWHM is the
+distance between the outermost points where R crosses half its maximum, located by linear
+interpolation, and NaN if R is at or above half maximum at an end of the table.
 
 A tabulated copy of a Gaussian reproduces the analytic band values to 1e-7 when its nodes
 include the grid's, and to ~5e-6 when they are offset (the linear-interpolation bias
 h²R''/12 of the table itself); both are tested.
 
-### 5.5 Responses that leave the grid
+### 5.7 Responses cut by the grid
 
-The integrals run over the grid's span only.
+The integrals run over the grid's span only. `SpectralResponse.coverage(grid)` and
+`BandSet.coverage` report the fraction of the response's own integral inside the span,
+computed exactly from its definition.
 
-- **Partly outside:** the response is truncated at the grid end and renormalised.
-  `SpectralResponse.coverage(grid)` and `BandSet.coverage` report the fraction of the
-  response's own integral that lies inside the span, computed from its definition (erf for
-  a Gaussian, the exact piecewise-linear integral for a table), not by sampling. A value
-  below 1 means the band was truncated; `BandSet.centroid_nm` then shows where the band's
-  effective centre moved to on this grid.
-- **Wholly outside** (coverage 0, including a table that only touches the grid end):
-  `ResponseOutsideGridError`.
-- **Overlapping but unresolved** (no grid wavelength falls where R > 0, e.g. a 4 nm tabulated
-  band between two samples of a 10 nm grid): `ResponseUndersampledError`.
+- **Below `min_coverage`** (default 0.999): `ResponseTruncatedError`, stating the coverage and
+  how far the grid must extend (computed by bisection on the exact integral). A 10 nm Gaussian
+  band centred on the grid start has coverage 0.5, and renormalising it moves its effective
+  centre 3.4 nm inwards (σ√(2/π)), a 3.4 % bias on a 1 %/nm slope;
+  this is the same no-silent-renormalisation rule as for NaN and for partly covered `rebin`
+  bins. A caller who accepts truncation passes a lower `min_coverage`; the band is then
+  truncated at the grid end and renormalised, and `BandSet.centroid_nm` shows where its
+  effective centre moved.
+- **Wholly outside** (coverage 0): `ResponseOutsideGridError`, saying whether the support
+  misses the grid or overlaps it only where R is zero or negligible.
+- **Unresolved**: `ResponseUndersampledError` (5.3).
 
-### 5.6 BandSet and smile
+### 5.8 BandSet and smile
 
-`BandSet(responses, grid)` stores the weights of all bands as one sparse matrix Q of shape
-(n_bands, n), rows summing to 1. `apply(values)` on an array of shape (…, n) (any real dtype,
-any memory order) returns (…, n_bands) with one sparse matrix product; results are bit-identical
-for float32 or integer input and their float64 conversion, for C and Fortran order, and for a
-stack versus a loop over its rows. `BandSet.weights` gives Q as a dense array.
+`BandSet(responses, grid, *, quadrature="nodal", min_coverage=0.999)` and
+`BandSet.from_gaussians(grid, *, centre_nm, fwhm_nm, order=2, ...)` compile all bands into a
+dense weight matrix Q of shape (n_bands, n), rows summing to 1, and are immutable.
+`apply(values)` on an array of shape (…, n) (any real dtype or memory order, masked elements
+as NaN) is a dense matrix product over chunks of at most 64 MiB. float32 input is computed and
+returned in float32, anything else in float64. The NaN rule (section 7) is kept exactly: NaN
+inputs are zeroed for the product and a second product of the NaN mask with the
+positive-weight pattern marks the affected bands. A (512, 512, 2101) float32 cube through 200
+bands takes 0.63 s with a peak of 0.4 GiB above the input (the previous sparse implementation
+took 12.9 s and peaked 6.6 GiB above it). `BandSet` also exposes per-band `coverage`,
+`centroid_nm`, `fwhm_nm` and `equivalent_width_nm`, all read-only.
 
 Spectral smile is modelled by `BandSet.shifted(shift_nm)`, which returns a new band set with
-band *b* moved by `shift_nm[b]` nm (or by one scalar for all bands). The instrument model
-builds one shifted band set per detector column.
+band *b* moved by `shift_nm[b]` nm (or one scalar for all bands), keeping the quadrature and
+coverage threshold. A shift that moves a band off the grid raises `ResponseOutsideGridError`
+or `ResponseTruncatedError`.
 
-## 6. Missing values (NaN)
+## 6. Minimum sampling rules
+
+| Situation | Rule |
+|---|---|
+| Gaussian band, uniform grid, nodal | FWHM/step ≥ 2, 3 recommended; refused below about 1.5 |
+| Below that | use `quadrature="projected"` or a finer grid |
+| Spectral features (lines, edges) | at least 2 steps per feature FWHM, or compute on a finer grid and `rebin` first; neither quadrature can recover structure the grid does not resolve |
+| Tabulated or steep-edged responses (nodal) | step no larger than the narrowest edge (rise or fall) of the response |
+| Non-uniform grids | the nodal rule is second order; prefer projected, or a uniform grid |
+| Grid ends | extend the grid at least 1.3 FWHM beyond the outermost band centres (coverage 0.999 for a Gaussian, at 3.09σ), preferably 2.55 FWHM (the full ±6σ support) |
+| Simulation grid | the plan's 1 nm grid from 400 to 2500 nm (section 6.3) resolves Gaussian bands of FWHM ≥ 3 nm (≥ 2 nm at the minimum); it must be extended for bands centred within 1.3 FWHM of its ends (13 nm for a 10 nm band) |
+
+## 7. Missing values (NaN)
 
 NaN means "missing" (for example a water-vapour band removed from a field spectrum). One rule
 covers every linear operation in the core: **an output is NaN if and only if a NaN input
-contributes to it with positive weight.** Inputs with zero weight are never multiplied, so
-they cannot poison the result (NaN × 0 is NaN in IEEE arithmetic, so the weights are stored
-sparsely and zero weights are not stored at all). There is no silent renormalisation over the
-valid inputs.
+contributes to it with positive weight.** Inputs with zero weight never take part (NaN × 0 is
+NaN in IEEE arithmetic, so resampling stores only positive weights and band integration zeroes
+NaN inputs and marks affected bands by a separate product). There is no silent
+renormalisation over the valid inputs.
 
 | Operation | Output is NaN when |
 |---|---|
 | `interpolate` | a bracketing sample with non-zero weight is NaN. A target exactly on a sample uses that sample alone. Targets out of range are NaN. |
 | `rebin` | a source bin overlapping the target bin by a positive length is NaN. A bin that only touches at an edge does not count. Target bins not wholly in range are NaN. |
-| band average / `BandSet.apply` | the spectrum is NaN at a grid wavelength where R > 0. NaN beyond a Gaussian's ±kσ, or where a table is exactly 0, is ignored. |
+| band average / `BandSet.apply` | the spectrum is NaN at a grid wavelength where the band weight is positive. NaN beyond a peaked response's truncation, or where a table is exactly 0, is ignored. With projected weights, the nodes adjacent to the support also carry weight. |
 | `integrate` | any sample is NaN. |
 | arithmetic | element-wise IEEE propagation. |
 
-Infinities are not missing values: `Spectrum` and `BandSet.apply` refuse them
-(`InvalidSpectrumError`), and division by zero raises instead of creating one.
+Masked elements of NumPy masked arrays are treated as NaN wherever values are expected, and
+refused where coordinates are expected (wavelengths, wavenumbers, temperatures, shifts),
+because silently dropping a mask would let its hidden fill values through. Infinities are not
+missing values: they are refused, and division by zero or overflow beyond float64 raises
+instead of creating one. Filling gaps is a materials-pack decision (plan section 4.3, rule 5),
+not something the core does.
 
-Filling gaps is a materials-pack decision (plan §4.3, rule 5), not something the core does.
+## 8. Radiometry
 
-## 7. Radiometry
+Constants come from `scipy.constants` (the installed SciPy carries CODATA 2022; h, c and k
+are exact in the 2019 SI, so CODATA 2018 and 2022 give the same values). Tests compare
+against CODATA values typed into the tests, not against scipy.
 
-Constants come from `scipy.constants` (CODATA; h, c and k are exact in the 2019 SI). Tests
-compare against CODATA 2018 values typed into the tests, not against scipy.
-
-### 7.1 Planck's law per nanometre
+### 8.1 Planck's law per nanometre
 
 ```
 B(λ, T) = 2hc² / λ⁵ · 1 / (exp(hc / (λkT)) − 1)      [W m⁻² sr⁻¹ m⁻¹],  λ in m
 ```
 
 returned per nm (× 10⁻⁹ m nm⁻¹). The denominator uses `expm1`, accurate in the
-Rayleigh–Jeans limit x = hc/(λkT) ≪ 1 where exp(x) − 1 loses about ε/x relative; the
-exponent is formed in log space and a log form is used for x > 700 (Wien limit, where
-1/(eˣ − 1) = e⁻ˣ to within e⁻⁷⁰⁰) and where λ⁵ leaves the float64 range. No floating-point
-warnings are raised for any finite positive input; B underflows to 0 deep in the Wien tail
-and overflows only where it exceeds 1.8 × 10³⁰⁸.
+Rayleigh–Jeans limit x = hc/(λkT) ≪ 1 where exp(x) − 1 loses about ε/x relative. The exponent
+is formed in log space, and a log form is used for x > 700 (Wien limit, where 1/(eˣ − 1) = e⁻ˣ
+to within e⁻⁷⁰⁰), for x below the normal float64 range (where log(eˣ − 1) = log x + x/2 is
+computed from the exact log x) and where λ⁵ leaves the float64 range. No floating-point
+warnings are raised for any finite positive input; B underflows to 0 deep in the Wien tail,
+and an input whose radiance exceeds 1.8 × 10³⁰⁸ raises.
 
 Checks (WP-1.1 AC8), each passing far inside the 0.1 % required:
 
 - Wien's displacement law: the maximum of B(λ) is at b/T, b = 2.897771955 × 10⁻³ m K
   (9.659 µm at 300 K; 502.0 nm at 5772 K), found numerically to 1e-6.
-- Stefan–Boltzmann: π ∫ B dλ = σT⁴, σ = 5.670374419 × 10⁻⁸ W m⁻² K⁻⁴, to 1e-6.
+- Stefan–Boltzmann: π ∫ B dλ = σT⁴, σ = 5.670374419 × 10⁻⁸ W m⁻² K⁻⁴, to 1e-9 (the
+  Rayleigh–Jeans tail beyond the 3000 λ_peak integration limit is 2.3 × 10⁻¹⁰).
 - Agreement with the frequency form B_ν converted with |dν/dλ| = c/λ² to 1e-12.
 - The Rayleigh–Jeans series 2ckT/λ⁴ · (1 − x/2 + x²/12) for x from 5e-5 to 5e-9 to 1e-11,
-  and the Wien form either side of x = 700 to 1e-10.
+  the bare Rayleigh–Jeans form where x underflows, and the Wien form either side of x = 700.
 
-### 7.2 Energy and photon units
+### 8.2 Energy and photon units
 
 A photon of wavelength λ carries hc/λ, so
 
@@ -338,8 +479,10 @@ L_photon [photons s⁻¹ m⁻² sr⁻¹ nm⁻¹] = L [W m⁻² sr⁻¹ nm⁻¹] 
 ```
 
 The same factor converts irradiance. At 1000 nm one photon carries 1.239841984 eV.
+`radiance_to_photon_radiance(*, radiance, wavelength_nm)` and its inverse take keyword
+arguments only and plain arrays only (there is no photon quantity for a `Spectrum`).
 
-## 8. Changing the spectral variable: point samples and densities
+## 9. Changing the spectral variable: point samples and densities
 
 Data from other codes arrives in µm or in wavenumber ν̃ (cm⁻¹). Two separate things change.
 
@@ -358,17 +501,18 @@ X_λ = X_ν̃ · |dν̃/dλ| = X_ν̃ · 10⁷ / λ²  = X_ν̃ · ν̃² / 10�
 X_nm = X_µm / 1000
 ```
 
-Applying the Jacobian to a reflectance, or forgetting it for a radiance, are both silent
-errors that grow towards the long-wavelength end (at 2500 nm, 1 W m⁻² sr⁻¹ (cm⁻¹)⁻¹ is
-0.0016 W m⁻² sr⁻¹ nm⁻¹; at 400 nm it is 0.0625).
+The wavenumber Jacobian 10⁷/λ² is largest at the short-wavelength end: 62.5 cm⁻¹ per nm at
+400 nm and 1.6 at 2500 nm, so 1 W m⁻² sr⁻¹ (cm⁻¹)⁻¹ is 62.5 W m⁻² sr⁻¹ nm⁻¹ at 400 nm and
+1.6 W m⁻² sr⁻¹ nm⁻¹ at 2500 nm. Applying the Jacobian to a reflectance, or forgetting it for
+a radiance, are both silent errors of up to a factor of 62.5 across the optical range.
 
 The API keeps the two apart:
 
 | Function | Does |
 |---|---|
-| `um_to_nm`, `nm_to_um`, `wavenumber_cm1_to_nm`, `nm_to_wavenumber_cm1` | axis only, element-wise, order unchanged |
+| `um_to_nm`, `nm_to_um`, `wavenumber_cm1_to_nm`, `nm_to_wavenumber_cm1` | axis only, element-wise, order unchanged; refuse results beyond float64 |
 | `density_per_um_to_per_nm`, `density_per_cm1_to_per_nm` | values of a density only, element-wise |
-| `spectrum_from_um`, `spectrum_from_wavenumber_cm1` | both, choosing the value rule from the `Quantity`, and reversing a wavenumber axis that increases |
+| `spectrum_from_um`, `spectrum_from_wavenumber_cm1` | both, choosing the value rule from the `Quantity`, reversing a wavenumber axis that increases, and reporting errors in the caller's argument and unit |
 
 These change only the spectral denominator; converting W cm⁻² to W m⁻² is the caller's job.
 
@@ -376,28 +520,32 @@ Tests: Planck's law written per cm⁻¹ and converted with the Jacobian equals t
 function to 1e-12; a Gaussian line in wavenumber keeps its analytic area after conversion
 to a per-nm density.
 
-## 9. How the implementation is tested
+## 10. How the implementation is tested
 
-Tests live in `tests/core/` and name the acceptance criterion they prove. Oracles are
-independent of the implementation: closed forms (integrals of polynomials, the Gaussian
-convolution, triangle centroid (a + b + c)/3, Wien, Stefan–Boltzmann, the Rayleigh–Jeans
-series), CODATA values typed into the tests, or another implementation (`scipy.integrate.quad`,
-`scipy.integrate.trapezoid`, the frequency form of Planck's law). Every tolerance carries a
-comment saying where it comes from. Property tests (hypothesis, derandomised and without an
-example database) cover constants, linear exactness, integral conservation, weight
-non-negativity and normalisation, boundedness, dtype and memory-order invariance and
-broadcasting. Before review, 40+ deliberate mutations of the implementation (dropped factors
-of 2, π and 10⁻⁹, λ⁴ for λ⁵, a wrong FWHM–σ constant, shifted bin edges, `interpolate` and
-`rebin` swapped, extrapolation allowed, NaN weights stored) were each confirmed to fail at
-least one test.
+Tests live in `tests/core/` and name the acceptance criterion they prove (AC9, this document,
+is a documentation criterion and has no test). Oracles are independent of the implementation:
+closed forms (integrals of polynomials, the Gaussian convolution, triangle centroid
+(a + b + c)/3, truncated-Gaussian moments, super-Gaussian equivalent width, Wien,
+Stefan–Boltzmann, the Rayleigh–Jeans series), CODATA values typed into the tests, or another
+implementation (`scipy.integrate.quad` for every response moment, coverage and projected
+weight, `scipy.integrate.trapezoid`, the frequency form of Planck's law). Every tolerance
+carries a comment saying where it comes from. Property tests (hypothesis, derandomised and
+without an example database) cover constants, linear exactness, integral conservation, weight
+non-negativity and normalisation, boundedness, the NaN rule, dtype and memory-order invariance,
+broadcasting, and band values against quad for Gaussian, super-Gaussian and tabulated
+responses with FWHM/step from 0.1 to 10 on uniform and jittered grids, partly covered or not.
+Deliberate mutations of the implementation (dropped factors of 2, π and 10⁻⁹, λ⁴ for λ⁵, a
+wrong FWHM–σ constant, shifted bin edges, `interpolate` and `rebin` swapped, extrapolation,
+NaN weights, guard and coverage checks removed) are each confirmed to fail at least one test.
 
-## 10. References
+## 11. References
 
 - A. C. Carnall, "SpectRes: A fast spectral resampling tool in Python", arXiv:1705.05165
-  (2017). Bin-overlap resampling.
+  (2017). Bin-overlap resampling (with full-width end bins, unlike ORSS).
+- P. E. Ciddor, "Refractive index of air: new equations for the visible and near infrared",
+  Applied Optics 35(9), 1566–1573 (1996).
 - W. H. Press, S. A. Teukolsky, W. T. Vetterling, B. P. Flannery, *Numerical Recipes*, 3rd ed.,
-  Cambridge University Press (2007), §3.1 (interpolation), §4.1 (trapezoid rule and its
-  error).
+  Cambridge University Press (2007). Interpolation; the trapezoid rule and its error.
 - L. N. Trefethen, J. A. C. Weideman, "The exponentially convergent trapezoidal rule", SIAM
   Review 56(3), 385–458 (2014).
 - J. R. Schott, *Remote Sensing: The Image Chain Approach*, 2nd ed., Oxford University Press
@@ -405,6 +553,7 @@ least one test.
 - M. Planck, "Ueber das Gesetz der Energieverteilung im Normalspectrum", Annalen der Physik
   309(3), 553–563 (1901).
 - E. Tiesinga, P. J. Mohr, D. B. Newell, B. N. Taylor, "CODATA recommended values of the
-  fundamental physical constants: 2018", Rev. Mod. Phys. 93, 025010 (2021).
-- C. F. Bohren, E. E. Clothiaux, *Fundamentals of Atmospheric Radiation*, Wiley-VCH (2006),
-  ch. 1. Spectral densities under a change of variable.
+  fundamental physical constants: 2018", Rev. Mod. Phys. 93, 025010 (2021). (The 2022
+  adjustment carried by SciPy leaves h, c, k and e unchanged.)
+- C. F. Bohren, E. E. Clothiaux, *Fundamentals of Atmospheric Radiation*, Wiley-VCH (2006).
+  Spectral densities under a change of variable.
