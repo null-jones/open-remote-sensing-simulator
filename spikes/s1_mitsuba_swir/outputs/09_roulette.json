@@ -1,0 +1,67 @@
+{
+  "environment": {
+    "mitsuba_version": "3.9.1",
+    "drjit_version": "1.5.0",
+    "variant": "scalar_spectral",
+    "python": "3.12.10",
+    "machine": "arm64",
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "processor": "arm"
+  },
+  "config": {
+    "size_px": 16,
+    "spp": 16,
+    "n_seeds": 512,
+    "base_seed": 901,
+    "band_nm": [
+      900,
+      1100
+    ]
+  },
+  "results": {
+    "rho_0.9": {
+      "unbounded_rr5": {
+        "expected": 10.000000000000002,
+        "mean": 9.999450345931109,
+        "standard_error": 0.005652567543723618,
+        "relative_error": -5.496540688931795e-05,
+        "z": -0.09723971710927169,
+        "excess_kurtosis_of_per_seed_means": -0.10340213632895567,
+        "median_per_seed": 9.999958255290984,
+        "max_per_seed": 10.39261840581894
+      },
+      "capped_depth_100_no_rr": {
+        "expected": 9.999734386011127,
+        "mean": 9.99964553990867,
+        "standard_error": 0.00047174307347655134,
+        "relative_error": -8.884846239620714e-06,
+        "z": -0.1883357858389677,
+        "excess_kurtosis_of_per_seed_means": -0.0948489842163327,
+        "median_per_seed": 9.999697141647339,
+        "max_per_seed": 10.036476907730103
+      }
+    },
+    "rho_0.99": {
+      "unbounded_rr5": {
+        "expected": 99.99999999999991,
+        "mean": 96.32873463511467,
+        "standard_error": 2.0681216216843987,
+        "relative_error": -0.036712653648852456,
+        "z": -1.7751689873515037,
+        "excess_kurtosis_of_per_seed_means": 69.57041431610499,
+        "median_per_seed": 85.53624381303787,
+        "max_per_seed": 642.6046047306061
+      },
+      "capped_depth_100_no_rr": {
+        "expected": 63.39676587267703,
+        "mean": 63.39472409743816,
+        "standard_error": 0.0015698712047532645,
+        "relative_error": -3.220629965527966e-05,
+        "z": -1.3006004777272757,
+        "excess_kurtosis_of_per_seed_means": 0.3570408912748082,
+        "median_per_seed": 63.39438402175904,
+        "max_per_seed": 63.52619430541992
+      }
+    }
+  }
+}
