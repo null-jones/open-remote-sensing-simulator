@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from tests.io.conftest import make_provenance, peak_allocation, tree_bytes
 
 import orss.io.envi as envi
 from orss.errors import (
@@ -29,7 +30,6 @@ from orss.errors import (
 )
 from orss.io import BandTable, Layer, LayerKind, Product, ReadLimits
 from orss.io.envi import parse_envi_header, read_envi, write_envi
-from tests.io.conftest import make_provenance, peak_allocation, tree_bytes
 
 DTYPES = ["uint8", "int16", "uint16", "int32", "float32", "float64"]
 ENVI_CODE = {"uint8": 1, "int16": 2, "int32": 3, "float32": 4, "float64": 5, "uint16": 12}
@@ -97,8 +97,11 @@ def test_round_trip_all_types(tmp_path: Path, dtype: str, il: str, order: str) -
             assert back.shape == original.shape
             assert back.dtype.newbyteorder("=") == original.dtype
             assert np.array_equal(back.data, original.data)
+            if not mmap:  # documented: a loaded array is in native byte order
+                assert back.data.dtype.isnative
             assert back.bands == original.bands
-            assert back.bands is not None and back.bands.names == original.bands.names  # type: ignore[union-attr]
+            assert back.bands is not None
+            assert back.bands.names == original.bands.names
 
 
 def test_round_trip_restores_layer_metadata(tmp_path: Path) -> None:
@@ -116,9 +119,12 @@ def test_round_trip_without_fwhm_or_names(tmp_path: Path) -> None:
     product = make_layer_product(make_cube((2, 3, 4), "float32"), names=False, fwhm=False)
     out = write_envi(product, "cube", tmp_path, "b.envi")
     text = (out / "cube.hdr").read_text()
-    assert "fwhm" not in text and "band names" not in text
+    assert "fwhm" not in text
+    assert "band names" not in text
     bands = read_envi(out)["cube"].bands
-    assert bands is not None and bands.fwhm_nm is None and bands.names is None
+    assert bands is not None
+    assert bands.fwhm_nm is None
+    assert bands.names is None
 
 
 # ------------------------------------------------------------------ task 2: independent reader
@@ -245,16 +251,21 @@ def test_header_text_known_case(tmp_path: Path) -> None:
     text = (out / "cube.hdr").read_text(encoding="ascii")
     lines = text.splitlines()
     assert lines[0] == "ENVI"
-    assert "samples = 3\n" in text and "lines = 2\n" in text and "bands = 4\n" in text
+    assert "samples = 3\n" in text
+    assert "lines = 2\n" in text
+    assert "bands = 4\n" in text
     assert "wavelength units = Nanometers\n" in text
-    assert "data type = 12\n" in text and "interleave = bil\n" in text
-    assert "byte order = 1\n" in text and "header offset = 0\n" in text
+    assert "data type = 12\n" in text
+    assert "interleave = bil\n" in text
+    assert "byte order = 1\n" in text
+    assert "header offset = 0\n" in text
     fields = parse_envi_header(text.encode()).fields
     assert fields["wavelength"] == ("400.1", "412.6", "425.1", "437.6")
     assert fields["fwhm"] == ("5.0", "5.25", "5.5", "5.75")
     assert fields["band names"] == tuple(f"band {i}-x_y" for i in range(4))
     description = fields["description"]
-    assert isinstance(description, str) and "cube.provenance.json" in description
+    assert isinstance(description, str)
+    assert "cube.provenance.json" in description
     sidecar = json.loads((out / "cube.provenance.json").read_bytes())
     assert sidecar == json.loads(product.provenance.to_json_bytes())  # type: ignore[union-attr]
     assert (out / "cube.img").stat().st_size == 2 * 3 * 4 * 2
@@ -344,7 +355,8 @@ def test_nan_nodata_round_trips(tmp_path: Path) -> None:
     product = make_layer_product(make_cube((2, 2, 2), "float32"), nodata=float("nan"))
     out = write_envi(product, "cube", tmp_path, "b.envi")
     nodata = read_envi(out)["cube"].nodata
-    assert isinstance(nodata, float) and np.isnan(nodata)
+    assert isinstance(nodata, float)
+    assert np.isnan(nodata)
 
 
 # ------------------------------------------------------------------ task 6: hostile input
@@ -464,9 +476,8 @@ def test_hostile_headers_raise_specific_errors(
 ) -> None:
     """WP-1.7 AC4/AC6: malformed headers raise the specific orss error and allocate nothing big."""
     header = put(tmp_path, text)
-    with peak_allocation() as peak:
-        with pytest.raises(error):
-            read_envi(header)
+    with peak_allocation() as peak, pytest.raises(error):
+        read_envi(header)
     assert peak() < 5_000_000
 
 
@@ -489,9 +500,8 @@ def test_small_file_with_large_declared_size(tmp_path: Path, mmap: bool) -> None
     """WP-1.7 AC4: dimensions inside the limits (3.6 GB declared) with a 12-byte data file give
     CorruptProductError from the size check, before anything is mapped or allocated."""
     text = header_text(samples="60000", lines="60000", bands="1")
-    with peak_allocation() as peak:
-        with pytest.raises(CorruptProductError):
-            read_envi(put(tmp_path, text), mmap=mmap)
+    with peak_allocation() as peak, pytest.raises(CorruptProductError):
+        read_envi(put(tmp_path, text), mmap=mmap)
     assert peak() < 5_000_000
 
 
@@ -535,7 +545,7 @@ def test_missing_header(tmp_path: Path) -> None:
 
 
 def test_large_header_rejected(tmp_path: Path) -> None:
-    """WP-1.7 AC4: a multi-megabyte header raises LimitExceededError (even if it is all comments)."""
+    """WP-1.7 AC4: a multi-megabyte header raises LimitExceededError (even if it is comments)."""
     big = header_text() + "; " + "x" * (4 * 2**20) + "\n"
     with pytest.raises(LimitExceededError):
         read_envi(put(tmp_path, big))
@@ -615,7 +625,7 @@ def test_provenance_pointer_cannot_escape(tmp_path: Path, pointer: str) -> None:
 
 
 def test_provenance_tampering_detected(tmp_path: Path, product: Product) -> None:
-    """WP-1.7 AC6: a sidecar that no longer matches the recorded SHA-256 raises CorruptProductError."""
+    """WP-1.7 AC6: a sidecar not matching the recorded SHA-256 raises CorruptProductError."""
     out = write_envi(product, "dn", tmp_path, "b.envi")
     sidecar = out / "dn.provenance.json"
     sidecar.write_bytes(sidecar.read_bytes() + b" ")
@@ -796,7 +806,8 @@ def test_symlinked_directory_argument_resolved_once(tmp_path: Path) -> None:
     link = tmp_path / "link"
     link.symlink_to(real, target_is_directory=True)
     out = write_envi(make_layer_product(make_cube((2, 2, 2), "uint8")), "cube", link, "b.envi")
-    assert out == real.resolve() / "b.envi" and out.is_dir()
+    assert out == real.resolve() / "b.envi"
+    assert out.is_dir()
 
 
 @pytest.mark.parametrize(
@@ -808,7 +819,8 @@ def test_bundle_name_cannot_escape(tmp_path: Path, bad: str) -> None:
     inner.mkdir()
     with pytest.raises(UnsafePathError):
         write_envi(make_layer_product(make_cube((2, 2, 2), "uint8")), "cube", inner, bad)
-    assert list(inner.iterdir()) == [] and sorted(p.name for p in tmp_path.iterdir()) == ["inner"]
+    assert list(inner.iterdir()) == []
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["inner"]
 
 
 @pytest.mark.parametrize("bad", ["../x", "a/b", "A", "", "x.y"])
@@ -884,7 +896,9 @@ def test_identical_bytes_and_no_timestamps(tmp_path: Path, product: Product) -> 
         if relative.endswith(".hdr"):
             text = content.decode("ascii")
             assert not re.search(r"\d{4}-\d{2}-\d{2}|\d{2}:\d{2}:\d{2}", text)
-            assert str(tmp_path) not in text and "/Users" not in text and "/tmp" not in text
+            assert str(tmp_path) not in text
+            assert "/Users" not in text
+            assert "/var/folders" not in text and "/private" not in text  # noqa: PT018
             import socket
 
             assert socket.gethostname() not in text
