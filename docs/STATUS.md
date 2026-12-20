@@ -27,6 +27,9 @@ Live state of the work packages in [WORK_PACKAGES.md](WORK_PACKAGES.md). Updated
 
 ## Unverified or deferred
 
+- **Interruption, 2026-12-20:** the account usage limit stopped all agents at about 15:18. Work in progress was saved in each worktree and resumed at 17:35: the WP-1.2 fix round, WP-0.3, WP-1.3, WP-1.4, WP-1.7 and the two delta re-reviews of WP-1.1.
+- **CI failure on `main`, 2026-12-20:** the WP-1.1 merge passed on macOS but failed on Ubuntu. One test (`test_super_gaussian_is_flat_topped_and_close_to_a_boxcar`) used a spectrum antisymmetric about the band centre, so every symmetric response averaged to exactly 0.5 and the final comparison turned on rounding. The test was vacuous as well as fragile; it now uses an off-centre edge with wide margins (order 8 within 0.23% of a boxcar, Gaussian 9.2% off). Process change: a merge is not complete until CI on `main` is green.
+
 - **GPU rendering paths:** no NVIDIA GPU is available yet. All rendering is developed and tested on CPU. GPU variants are untested until a GPU is provided.
 - **Third-party facts** listed in section 13 of the development plan are still to be confirmed.
 

@@ -21,7 +21,7 @@ ORSS is developed by AI agents under an orchestrator, with the project owner ver
 4. **Review.** Reviewers run in parallel on the branch diff and do not see each other's findings. Scientific review applies to work packages tagged `science`; code and adversarial review apply to all.
 5. **Triage.** The orchestrator classifies every finding and decides what blocks the merge.
 6. **Fix.** Blocking findings go back to the development agent. The reviewer who raised a blocker re-checks the fix.
-7. **Merge.** The orchestrator merges to `main`, pushes, and updates STATUS.md.
+7. **Merge.** The orchestrator merges to `main`, pushes, and updates STATUS.md. The merge is complete only when CI on `main` is green: development and review run on macOS, CI runs on Ubuntu, and results can differ in the last bit.
 
 ## Severity
 

@@ -247,7 +247,10 @@ def test_super_gaussian_definition_and_order_two_is_the_gaussian() -> None:
 def test_super_gaussian_is_flat_topped_and_close_to_a_boxcar() -> None:
     """WP-1.1 AC5 (item 9): higher orders approach the FWHM-wide boxcar: equivalent width
     FWHM Γ(1 + 1/p) / (ln 2)^(1/p) (closed form) tends to FWHM, and an order-8 band on a
-    sloped, curved spectrum is within 0.3 % of the boxcar average (quad oracle)."""
+    sloped, curved spectrum is within 0.3 % of the boxcar average (quad oracle), where a
+    Gaussian of the same FWHM is off by about 9 %. The spectrum's edge is deliberately NOT
+    centred on the band: a spectrum antisymmetric about the band centre averages to the
+    same value for every symmetric response, which would make this test vacuous."""
     for order in (4.0, 8.0, 16.0):
         r = SuperGaussianResponse(1000.0, 40.0, order)
         expected = 40.0 * math.gamma(1 + 1 / order) / math.log(2) ** (1 / order)
@@ -255,7 +258,7 @@ def test_super_gaussian_is_flat_topped_and_close_to_a_boxcar() -> None:
     wl = GRID_01NM.wavelength_nm
 
     def spectrum(x: np.ndarray | float) -> np.ndarray | float:
-        return 0.1 + 0.4 * (1 + np.tanh((np.asarray(x) - 1000.0) / 15.0))
+        return 0.1 + 0.4 * (1 + np.tanh((np.asarray(x) - 1012.0) / 15.0))
 
     boxcar = quad(spectrum, 980.0, 1020.0)[0] / 40.0
     band = SuperGaussianResponse(1000.0, 40.0, 8.0).band_average(
@@ -265,7 +268,13 @@ def test_super_gaussian_is_flat_topped_and_close_to_a_boxcar() -> None:
     gaussian = GaussianResponse(1000.0, 40.0).band_average(
         radiance(GRID_01NM, np.asarray(spectrum(wl)))
     )
-    assert abs(float(gaussian) / boxcar - 1.0) > abs(float(band) / boxcar - 1.0)
+    # Measured: order 8 differs from the boxcar by 0.23 %, the Gaussian by 9.2 %. The bounds
+    # leave a wide margin on both sides, so the comparison cannot turn on rounding.
+    band_error = abs(float(band) / boxcar - 1.0)
+    gaussian_error = abs(float(gaussian) / boxcar - 1.0)
+    assert band_error > 1e-4
+    assert gaussian_error > 0.05
+    assert gaussian_error > 10 * band_error
 
 
 @pytest.mark.parametrize("order", [1.9, 100.5, math.nan, "8"])
