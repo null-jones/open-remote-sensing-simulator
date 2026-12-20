@@ -1,0 +1,62 @@
+# ORSS: conventions for agents and contributors
+
+Open Remote Sensing Simulator: a physically based simulator that turns a 3D scene, an atmosphere and a sensor definition into labelled spectral imagery. Read [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md) for the design and [docs/ORCHESTRATION.md](docs/ORCHESTRATION.md) for how work is assigned and reviewed.
+
+## Commands
+
+```bash
+mise run setup     # install tools and dependencies
+mise run check     # lint + format check + types + tests; must pass before you report done
+mise run test      # tests only
+mise run fmt       # apply formatting
+```
+
+Use `uv run <cmd>` for anything else. Never `pip install`. Add dependencies with `uv add` and list every new one in your report.
+
+## Layout
+
+- `src/orss/<subpackage>/`: library code. Subpackages are listed in the plan, section 10.
+- `tests/<subpackage>/`: tests mirror the source tree.
+- `validation/`: physics validation cases (levels L1–L6 in the plan), separate from unit tests.
+- `studio/`: Web Studio (React + TypeScript).
+- `docs/`: plan, decision records (`docs/adr/`), physics notes (`docs/physics/`).
+- `spikes/`: time-boxed experiments with a written `RESULT.md`. Not imported by library code.
+
+## Rules that are easy to get wrong
+
+**Units.** No runtime units library. Every numeric name carries its unit: `wavelength_nm`, `solar_zenith_deg`, `altitude_m`, `integration_time_s`. Internal conventions:
+
+| Quantity | Unit |
+|---|---|
+| Wavelength | nm, float64, strictly increasing |
+| Spectral radiance | W m⁻² sr⁻¹ nm⁻¹ |
+| Spectral irradiance | W m⁻² nm⁻¹ |
+| Reflectance, transmittance, emissivity | fraction, 0–1 |
+| Angles | degrees in configs and public APIs; radians only inside a function, named `_rad` |
+| Missing spectral values | NaN, never a sentinel |
+
+**Determinism.** All randomness comes from a `numpy.random.Generator` passed in explicitly. No global seeds, no `np.random.*` module functions, no time- or PID-derived seeds. Same inputs and seed give the same output.
+
+**Tests.**
+- Unit tests use no network, no GPU and no files outside the repo or `tmp_path`.
+- Markers: `slow`, `gpu`, `network`, `external` (needs a non-Python tool such as libRadtran). The default run excludes all four.
+- Physics is tested against an independent oracle (a closed-form result, a published number with its citation, or another code), never against the implementation's own earlier output alone.
+- State the tolerance and why. Monte Carlo tests use a fixed seed and a tolerance tied to the estimated standard error.
+- New code needs at least 90% line coverage.
+
+**Configs and schemas.** Pydantic v2 models with `extra="forbid"` and a `schema_version`. Validation errors must name the field path and say what would be valid; LLMs read them.
+
+**Service layer.** Behaviour lives in `orss.services`. The CLI, HTTP API, MCP server and Studio only adapt it. No logic in an adapter.
+
+**Licences.** Project code is Apache-2.0. Do not import, vendor or link GPL or LGPL code. GPL tools (libRadtran) are run as external processes behind an optional backend. Do not commit third-party data unless its licence allows redistribution and you record it.
+
+**Physics code.** Each public function's docstring gives the equation, the units of every argument and return value, the validity range and a reference. Longer derivations go in `docs/physics/`.
+
+**Style.** Python 3.12, full type hints, ruff for lint and format, mypy strict on `src/`. Prefer small pure functions and frozen dataclasses or pydantic models over mutable state. Raise specific exceptions from `orss.errors`.
+
+## Working on a work package
+
+1. Your brief names one work package from [docs/WORK_PACKAGES.md](docs/WORK_PACKAGES.md). Stay inside its scope and its listed paths. If something outside is broken or missing, report it; do not fix it.
+2. Work on the branch you were given. Commit in small steps with Conventional Commit messages (`feat(core): ...`, `test(core): ...`).
+3. Before reporting: `mise run check` passes, every acceptance criterion has a test that names it, and docs are updated.
+4. Report: what you built, each acceptance criterion with the test that proves it, anything you could not do or verify, new dependencies, and open questions. Say plainly if something is unverified.
