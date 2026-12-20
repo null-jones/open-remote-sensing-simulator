@@ -1,0 +1,298 @@
+{
+  "script": "a_sky_checks.py",
+  "args": {
+    "mechanism": "directional",
+    "variant": "metal_ad_spectral",
+    "n_seeds": 64,
+    "spp": 1024,
+    "cases": null
+  },
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    39,
+    40,
+    41,
+    42,
+    43,
+    44,
+    45,
+    46,
+    47,
+    48,
+    49,
+    50,
+    51,
+    52,
+    53,
+    54,
+    55,
+    56,
+    57,
+    58,
+    59,
+    60,
+    61,
+    62,
+    63
+  ],
+  "environment": {
+    "mitsuba_version": "3.9.1",
+    "drjit_version": "1.5.0",
+    "variant": "metal_ad_spectral",
+    "python": "3.12.10",
+    "machine": "arm64",
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "processor": "arm"
+  },
+  "discretisation": {
+    "pyemitter_n_mu_n_phi": [
+      9,
+      4
+    ],
+    "directional_n_mu_n_phi": [
+      4,
+      8
+    ],
+    "dome_rings_sectors_radius_m": [
+      8,
+      16,
+      1000.0
+    ],
+    "well_radius_depth_alpha_deg": [
+      1.0,
+      1.0,
+      45.0
+    ],
+    "tilt_deg": 40.0
+  },
+  "results": {
+    "A1": {
+      "case": {
+        "name": "A1",
+        "sky_kind": "uniform",
+        "geometry": "open",
+        "sun_zenith_deg": null,
+        "sun_visible": true
+      },
+      "build_s": 0.3349782500008587,
+      "render_s": 0.6658540420030477,
+      "samples": 16777216,
+      "us_per_sample": 0.039687993645849684,
+      "cpu_s_per_wall_s": 0.17212631112852117,
+      "max_abs_rel_err_continuous": 0.0007806180562999199,
+      "max_abs_rel_err_discretised": 0.0007806180563000309,
+      "max_abs_z_discretised": 2.142857091367066,
+      "max_abs_z_continuous": 2.142857091368861,
+      "all_within_1pct_continuous": true
+    },
+    "A2_sep": {
+      "case": {
+        "name": "A2_sep",
+        "sky_kind": "separable",
+        "geometry": "open",
+        "sun_zenith_deg": null,
+        "sun_visible": true
+      },
+      "build_s": 0.32617029099492356,
+      "render_s": 0.6141257909912383,
+      "samples": 16777216,
+      "us_per_sample": 0.03660474961943855,
+      "cpu_s_per_wall_s": 0.3219600982412103,
+      "max_abs_rel_err_continuous": 0.0007806413213597985,
+      "max_abs_rel_err_discretised": 0.0007806413213600205,
+      "max_abs_z_discretised": 2.1429231317642077,
+      "max_abs_z_continuous": 2.1429231317645665,
+      "all_within_1pct_continuous": true
+    },
+    "A2_nonsep": {
+      "case": {
+        "name": "A2_nonsep",
+        "sky_kind": "non_separable",
+        "geometry": "open",
+        "sun_zenith_deg": null,
+        "sun_visible": true
+      },
+      "build_s": 0.3807681659964146,
+      "render_s": 0.6282200420100708,
+      "samples": 16777216,
+      "us_per_sample": 0.03744483244479124,
+      "cpu_s_per_wall_s": 0.359501424496705,
+      "max_abs_rel_err_continuous": 0.000750125149002856,
+      "max_abs_rel_err_discretised": 0.000750125149002745,
+      "max_abs_z_discretised": 2.085348092657578,
+      "max_abs_z_continuous": 2.0853480926580517,
+      "all_within_1pct_continuous": true
+    },
+    "A3_uniform": {
+      "case": {
+        "name": "A3_uniform",
+        "sky_kind": "uniform",
+        "geometry": "well",
+        "sun_zenith_deg": null,
+        "sun_visible": true
+      },
+      "build_s": 0.3319923749950249,
+      "render_s": 0.6862272500002291,
+      "samples": 16777216,
+      "us_per_sample": 0.04090233147145683,
+      "cpu_s_per_wall_s": 0.3201913068883909,
+      "max_abs_rel_err_continuous": 0.3533286308511475,
+      "max_abs_rel_err_discretised": 0.0011336242059658552,
+      "max_abs_z_discretised": 1.537771024007569,
+      "max_abs_z_continuous": 835.0911156686584,
+      "all_within_1pct_continuous": false
+    },
+    "A3": {
+      "case": {
+        "name": "A3",
+        "sky_kind": "non_separable",
+        "geometry": "well",
+        "sun_zenith_deg": null,
+        "sun_visible": true
+      },
+      "build_s": 0.27914737499668263,
+      "render_s": 0.5741746249987045,
+      "samples": 16777216,
+      "us_per_sample": 0.034223474562090905,
+      "cpu_s_per_wall_s": 0.250169536837899,
+      "max_abs_rel_err_continuous": 0.4031880783117362,
+      "max_abs_rel_err_discretised": 0.0016601562580439433,
+      "max_abs_z_discretised": 2.4245046730172333,
+      "max_abs_z_continuous": 1049.865763127232,
+      "all_within_1pct_continuous": false
+    },
+    "A4_open": {
+      "case": {
+        "name": "A4_open",
+        "sky_kind": "non_separable",
+        "geometry": "open",
+        "sun_zenith_deg": 35.0,
+        "sun_visible": true
+      },
+      "build_s": 0.29181712500576396,
+      "render_s": 0.6864083330001449,
+      "samples": 16777216,
+      "us_per_sample": 0.040913124859341676,
+      "cpu_s_per_wall_s": 0.23200038860828773,
+      "max_abs_rel_err_continuous": 0.000832501830750676,
+      "max_abs_rel_err_discretised": 0.000832501830750676,
+      "max_abs_z_discretised": 2.0785671236155463,
+      "max_abs_z_continuous": 2.0785671236155463,
+      "all_within_1pct_continuous": true
+    },
+    "A4_lit": {
+      "case": {
+        "name": "A4_lit",
+        "sky_kind": "non_separable",
+        "geometry": "well",
+        "sun_zenith_deg": 30.0,
+        "sun_visible": true
+      },
+      "build_s": 0.2851416669873288,
+      "render_s": 0.6181287079962203,
+      "samples": 16777216,
+      "us_per_sample": 0.03684334206558587,
+      "cpu_s_per_wall_s": 0.3195240690895199,
+      "max_abs_rel_err_continuous": 0.07437879415092308,
+      "max_abs_rel_err_discretised": 0.0007761001120264455,
+      "max_abs_z_discretised": 1.8966996466044428,
+      "max_abs_z_continuous": 169.0255016207437,
+      "all_within_1pct_continuous": false
+    },
+    "A4_shadow": {
+      "case": {
+        "name": "A4_shadow",
+        "sky_kind": "non_separable",
+        "geometry": "well",
+        "sun_zenith_deg": 60.0,
+        "sun_visible": false
+      },
+      "build_s": 0.32466887499322183,
+      "render_s": 0.7112117910000961,
+      "samples": 16777216,
+      "us_per_sample": 0.04239152616263009,
+      "cpu_s_per_wall_s": 0.3037519944603539,
+      "max_abs_rel_err_continuous": 0.4026904564332672,
+      "max_abs_rel_err_discretised": 0.00181315784496483,
+      "max_abs_z_discretised": 1.369365931394881,
+      "max_abs_z_continuous": 456.3716399098356,
+      "all_within_1pct_continuous": false
+    },
+    "A4_open_uniform": {
+      "case": {
+        "name": "A4_open_uniform",
+        "sky_kind": "uniform",
+        "geometry": "open",
+        "sun_zenith_deg": 35.0,
+        "sun_visible": true
+      },
+      "build_s": 0.3433991670026444,
+      "render_s": 0.6845851660036715,
+      "samples": 16777216,
+      "us_per_sample": 0.04080445563815066,
+      "cpu_s_per_wall_s": 0.24231608898038892,
+      "max_abs_rel_err_continuous": 0.0007755782223448637,
+      "max_abs_rel_err_discretised": 0.0007755782223448637,
+      "max_abs_z_discretised": 2.1473650626852065,
+      "max_abs_z_continuous": 2.1473650626852065,
+      "all_within_1pct_continuous": true
+    },
+    "A4_shadow_uniform": {
+      "case": {
+        "name": "A4_shadow_uniform",
+        "sky_kind": "uniform",
+        "geometry": "well",
+        "sun_zenith_deg": 60.0,
+        "sun_visible": false
+      },
+      "build_s": 0.2914361250004731,
+      "render_s": 0.550999375001993,
+      "samples": 16777216,
+      "us_per_sample": 0.032842122018456044,
+      "cpu_s_per_wall_s": 0.2594521999221553,
+      "max_abs_rel_err_continuous": 0.3545538558328999,
+      "max_abs_rel_err_discretised": 0.003026140398025179,
+      "max_abs_z_discretised": 1.3550674782946242,
+      "max_abs_z_continuous": 290.9899250847029,
+      "all_within_1pct_continuous": false
+    }
+  }
+}

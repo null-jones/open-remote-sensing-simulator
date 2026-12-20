@@ -1,0 +1,89 @@
+{
+  "script": "b_material_checks.py",
+  "args": {
+    "mechanism": "pytexture",
+    "variant": "scalar_spectral",
+    "n_seeds": 16,
+    "spp": 256,
+    "cases": null
+  },
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15
+  ],
+  "map_seed": 7,
+  "material_library_seed": 20261220,
+  "environment": {
+    "mitsuba_version": "3.9.1",
+    "drjit_version": "1.5.0",
+    "variant": "scalar_spectral",
+    "python": "3.12.10",
+    "machine": "arm64",
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "processor": "arm"
+  },
+  "results": {
+    "B1": {
+      "build_s": 0.02347316600207705,
+      "render_s": 23.895372917002533,
+      "samples": 1048576,
+      "us_per_sample": 22.78840343189481,
+      "cpu_s_per_wall_s": 1.319804805287637,
+      "n_pixels": 256,
+      "n_mixed_pixels": 0,
+      "pixel_z_rms_all_bands": 1.1037813470639812,
+      "pixel_z_max_all_bands": 4.865000080768701,
+      "fraction_pixels_abs_z_gt_3": 0.010044642857142858,
+      "pixel_rel_err_max_all_bands": 0.08949470165599771,
+      "pixel_rel_se_median": 0.024494981085272913,
+      "image_mean_rel_err_max": 0.003468464977061547,
+      "image_mean_z_max": 1.7805790228548284
+    },
+    "B2": {
+      "build_s": 0.0037957499880576506,
+      "render_s": 24.313915790989995,
+      "samples": 1048576,
+      "us_per_sample": 23.18755702113151,
+      "cpu_s_per_wall_s": 1.3062810726592053,
+      "n_pixels": 256,
+      "n_mixed_pixels": 256,
+      "pixel_z_rms_all_bands": 1.0851598813541403,
+      "pixel_z_max_all_bands": 4.515493161834215,
+      "fraction_pixels_abs_z_gt_3": 0.010323660714285714,
+      "pixel_rel_err_max_all_bands": 0.11866232715689984,
+      "pixel_rel_se_median": 0.029480659279939606,
+      "image_mean_rel_err_max": 0.004805261182780907,
+      "image_mean_z_max": 2.7885639345035296
+    },
+    "B3": {
+      "build_s": 0.002357999997911975,
+      "render_s": 25.759713915991597,
+      "samples": 1048576,
+      "us_per_sample": 24.56637755965385,
+      "cpu_s_per_wall_s": 1.260385037888345,
+      "n_pixels": 256,
+      "n_mixed_pixels": 256,
+      "pixel_z_rms_all_bands": 1.0856477594651184,
+      "pixel_z_max_all_bands": 4.363825913626903,
+      "fraction_pixels_abs_z_gt_3": 0.010323660714285714,
+      "pixel_rel_err_max_all_bands": 0.1392413081471795,
+      "pixel_rel_se_median": 0.03173275133303724,
+      "image_mean_rel_err_max": 0.0056731333138453355,
+      "image_mean_z_max": 3.3069725836593094
+    }
+  }
+}

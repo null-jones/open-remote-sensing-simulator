@@ -163,6 +163,56 @@ def probe_dome_default_bsdf(spp: int) -> dict:
     return out
 
 
+def probe_python_plugin_determinism() -> dict:
+    """Python sky emitter + Python texture in scalar_spectral: same seed twice, different thread counts.
+
+    S1's recipe for bit-identical CPU output is a box filter and a fixed integrator block_size.
+    Python plugins run under the GIL, so check that their call order does not leak into results.
+    """
+    import hashlib
+
+    import mitsuba as mi
+
+    import material as M
+
+    S.register_tabulated_sky_emitter()
+    M.register_spectral_index_texture()
+    wl = s1lib.regular_grid_nm(400.0, 2500.0, 5.0)
+    l0 = S.sky_base_radiance_spectrum()
+    sky_tab = S.TabulatedSky.from_separable_model(l0, S.sky_anisotropy_spectrum("non_separable"), 9, 4)
+    rng = np.random.default_rng(5)
+    spectra = tuple(s1lib.TabulatedSpectrum(wl, np.full_like(wl, v)) for v in (0.1, 0.3, 0.5, 0.7))
+    tex = M.install_map("det", M.IndexedSpectralMap(rng.integers(0, 4, (32, 32)), np.ones((32, 32)), spectra))
+    d = _plate_scene(S.install_sky("det", sky_tab), width_px=32)
+    d["integrator"]["block_size"] = 16
+    d["plate"]["bsdf"] = {"type": "diffuse", "reflectance": tex}
+    d["plate"]["to_world"] = mi.ScalarTransform4f().scale([1.0, 1.0, 1.0])
+    import drjit as dr
+
+    hashes = {}
+    for label, threads in (("threads_default", None), ("threads_1", 1), ("threads_3", 3), ("threads_3_repeat", 3)):
+        if threads is not None:
+            dr.set_thread_count(threads)
+        scene = mi.load_dict(d)
+        img = np.array(mi.render(scene, spp=16, seed=3), dtype=np.float32)
+        hashes[label] = hashlib.sha256(img.tobytes()).hexdigest()[:16]
+    # Control: without a fixed block_size S1 found that the thread count changes the result. If the
+    # thread-count change above took effect, these two hashes differ.
+    del d["integrator"]["block_size"]
+    control = {}
+    for label, threads in (("no_block_size_threads_1", 1), ("no_block_size_threads_8", 8)):
+        dr.set_thread_count(threads)
+        img = np.array(mi.render(mi.load_dict(d), spp=16, seed=3), dtype=np.float32)
+        control[label] = hashlib.sha256(img.tobytes()).hexdigest()[:16]
+    dr.set_thread_count(8)
+    return {
+        "sha256_prefix": hashes,
+        "all_identical": len(set(hashes.values())) == 1,
+        "control_without_block_size": control,
+        "control_differs": len(set(control.values())) == 2,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Metal (JIT) probes for the Python emitter, each in a subprocess with a timeout
 # ---------------------------------------------------------------------------
@@ -215,6 +265,7 @@ def main() -> None:
     out["two_environment_emitters"] = probe_two_environments()
     out["zero_regular_spectrum"] = probe_zero_regular()
     out["dome_default_bsdf"] = probe_dome_default_bsdf(spp)
+    out["python_plugin_determinism"] = probe_python_plugin_determinism()
     metal = []
     for sampler, integ, sym in METAL_CONFIGS:
         cmd = [sys.executable, str(Path(__file__).resolve()), "--metal-one", sampler, integ, "1" if sym else "0"]

@@ -8,12 +8,12 @@ Sky: L(theta, lambda) = L0(lambda) (1 + a(lambda) cos theta).
 Closed form: E = pi L0 (1 + 2a/3); a Lambertian plate of reflectance rho reflects
 L_r = rho E / pi, so film_j = integral R_j rho L0 (1 + 2a/3) d lambda (exact quadrature).
 
-Tolerance. The test renders 16 seeds x 128 spp x 16 x 16 px (524 288 samples per case). The full
+Tolerance. The test renders 16 seeds x 256 spp x 16 x 16 px (1 048 576 samples per case). The full
 run (outputs/a_pyemitter_scalar_spectral.csv, 32 seeds x 256 spp, 2 097 152 samples) measured a
-worst-band relative standard error of REF_WORST_REL_SE (A2 cases); scaled by sqrt(4) to this test's
-sample count the worst band has a relative SD of the mean of about EXPECTED_WORST_REL_SE.
-- Main assertion: every band within 1 % of the closed form. 1 % is > 4 x EXPECTED_WORST_REL_SE, so
-  a correct emitter fails with probability < 1e-4 per band, while a 1 % bias fails.
+worst-band relative standard error of 1.32e-3 over both A2 cases; scaled by sqrt(2) to this test's
+sample count the worst band has a relative SD of the mean of about 1.87e-3.
+- Main assertion: every band within 1 % of the closed form. 1 % is 5.3 x 1.87e-3, so a correct
+  emitter fails with probability < 1e-7 per band, while a 1 % bias fails.
 - Each band also within 5 measured standard errors (z-test; with 16 seeds the SE estimate has 15
   degrees of freedom, P(|t_15| > 5) = 1.6e-4 per band).
 - Noise guard: the measured relative SE must stay below 2.5 x EXPECTED_WORST_REL_SE, so the
@@ -40,9 +40,9 @@ import s1lib  # noqa: E402
 import sky as S  # noqa: E402
 
 N_SEEDS = 16
-SPP = 128
-REF_WORST_REL_SE = 1.6e-3  # filled from outputs/a_pyemitter_scalar_spectral.csv (A2_sep, A2_nonsep)
-EXPECTED_WORST_REL_SE = REF_WORST_REL_SE * 2.0  # sqrt(2 097 152 / 524 288)
+SPP = 256
+REF_WORST_REL_SE = 1.32e-3  # outputs/a_pyemitter_scalar_spectral.csv, worst band of A2_sep and A2_nonsep
+EXPECTED_WORST_REL_SE = REF_WORST_REL_SE * 2.0**0.5  # sqrt(2 097 152 / 1 048 576)
 REL_TOLERANCE = 0.01
 
 

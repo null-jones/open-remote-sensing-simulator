@@ -11,6 +11,7 @@ what="${1:-all}"
 if [[ "$what" == cpu || "$what" == all ]]; then
   for m in constant directional dome; do $RUN/a_sky_checks.py "$m" scalar_spectral 32 1024; done
   $RUN/a_sky_checks.py pyemitter scalar_spectral 32 256
+  $RUN/a_sky_checks.py pyemitter scalar_spectral 32 256 --cases A2_nonsep,A3,A4_open --seed-offset 1000
   for m in chain bitplane geometry; do $RUN/b_material_checks.py "$m" scalar_spectral 16 1024; done
   $RUN/b_material_checks.py pytexture scalar_spectral 16 256
   $RUN/b4_scaling.py scalar_spectral --timeout-s 900
@@ -28,6 +29,7 @@ fi
 if [[ "$what" == probes || "$what" == all ]]; then
   $RUN/a0_probes.py --metal-timeout-s 120
   $RUN/c_recommended.py
+  $RUN/summarize.py
 fi
 
 # Slow tests (A2 and B2 at low sample counts), about 3 minutes:
