@@ -42,7 +42,8 @@ Tool versions (Python, uv, ruff) are pinned by mise. For anything that has no ta
 - Unit tests use no network, no GPU and no files outside the repo or `tmp_path`.
 - Markers: `slow`, `gpu`, `network`, `external` (needs a non-Python tool such as libRadtran). The default run excludes all four.
 - Physics is tested against an independent oracle (a closed-form result, a published number with its citation, or another code), never against the implementation's own earlier output alone.
-- State the tolerance and why. Monte Carlo tests use a fixed seed and a tolerance tied to the estimated standard error.
+- State the tolerance and why. A fixed percentage alone is not a Monte Carlo test: assert a z-score bound (|z| < 5) against a standard error estimated from independent renders, alongside any absolute acceptance tolerance. Derive the seeds of independent renders with `numpy.random.SeedSequence`, not consecutive integers, and record them.
+- Compare relative quantities with `pytest.approx(..., rel=..., abs=0)`; the default absolute tolerance silently passes small expected values.
 - New code needs at least 90% line coverage.
 
 **Configs and schemas.** Pydantic v2 models with `extra="forbid"` and a `schema_version`. Validation errors must name the field path and say what would be valid; LLMs read them.
