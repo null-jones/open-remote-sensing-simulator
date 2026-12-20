@@ -18,6 +18,7 @@ import orss
 from orss.services import environment as env
 from orss.services.environment import (
     CommandResult,
+    ComponentStatus,
     EnvironmentReport,
     HostInfo,
     Probes,
@@ -73,6 +74,11 @@ def ok(stdout: str) -> CommandResult:
     return CommandResult(0, stdout, "")
 
 
+def probe_line(payload: object) -> str:
+    """One line as the Mitsuba child prints it."""
+    return env.PROBE_SENTINEL + json.dumps(payload) + "\n"
+
+
 # --------------------------------------------------------------------------- Python
 
 
@@ -116,7 +122,15 @@ def test_mitsuba_absent_is_reported_without_running_anything() -> None:
 def test_mitsuba_present_runs_import_probe_in_child_interpreter() -> None:
     """WP-0.1 AC5: Mitsuba's import is tried in a child interpreter, never in this process."""
     runner = FakeRunner(
-        ok(json.dumps({"version": "3.7.1", "variants": ["scalar_rgb", "scalar_spectral"]}))
+        ok(
+            probe_line(
+                {
+                    "installed": True,
+                    "version": "3.7.1",
+                    "variants": ["scalar_rgb", "scalar_spectral"],
+                }
+            )
+        )
     )
     status = check_mitsuba(make_probes(modules=frozenset({"mitsuba"}), run=runner), "/py")
     assert status.available is True
@@ -125,19 +139,34 @@ def test_mitsuba_present_runs_import_probe_in_child_interpreter() -> None:
     assert status.detail == "variants: scalar_rgb, scalar_spectral"
     assert len(runner.calls) == 1
     args, timeout_s = runner.calls[0]
-    assert args[:2] == ["/py", "-c"]
-    assert "import json, mitsuba" in args[2]
+    # -P keeps the working directory off sys.path, so a local json.py or mitsuba/ is not used.
+    assert args[:3] == ["/py", "-P", "-c"]
+    assert "import mitsuba" in args[3]
+    assert env.PROBE_SENTINEL in args[3]
     assert timeout_s == env.MITSUBA_PROBE_TIMEOUT_S
     assert "mitsuba" not in sys.modules
 
 
-def test_mitsuba_probe_uses_last_stdout_line() -> None:
-    """WP-0.1 AC5: chatter printed by Mitsuba's import before the JSON line is ignored."""
-    runner = FakeRunner(ok('warning: something\n{"version": "3.6.0", "variants": []}\n'))
-    status = check_mitsuba(make_probes(modules=frozenset({"mitsuba"}), run=runner), "/py")
+def test_mitsuba_probe_reads_the_sentinel_line_among_other_output() -> None:
+    """WP-0.1 AC5: output before and after the sentinel line (e.g. atexit prints) is ignored."""
+    stdout = (
+        'warning: {"version": "0.0.0", "variants": []}\n'
+        + probe_line({"installed": True, "version": "3.6.0", "variants": []})
+        + "goodbye from an atexit hook\n"
+    )
+    probes = make_probes(modules=frozenset({"mitsuba"}), run=FakeRunner(ok(stdout)))
+    status = check_mitsuba(probes, "/py")
     assert status.available is True
     assert status.version == "3.6.0"
     assert status.detail == "no variants reported"
+
+
+def test_mitsuba_found_here_but_not_by_the_child_is_not_installed() -> None:
+    """WP-0.1 AC5: a `mitsuba` visible only via this process's cwd counts as not installed."""
+    runner = FakeRunner(ok(probe_line({"installed": False})))
+    status = check_mitsuba(make_probes(modules=frozenset({"mitsuba"}), run=runner), "/py")
+    assert status.available is False
+    assert status.detail == "Python package 'mitsuba' is not installed"
 
 
 @pytest.mark.parametrize(
@@ -168,10 +197,14 @@ def test_mitsuba_broken_install_is_unavailable_with_reason(
     [
         "",
         "not json",
-        '{"variants": []}',
-        '{"version": "3"}',
-        '["a"]',
-        '{"version": "3", "variants": 5}',
+        '{"installed": true, "version": "3.7.1", "variants": []}',  # no sentinel
+        env.PROBE_SENTINEL + "not json",
+        env.PROBE_SENTINEL,
+        probe_line({"variants": []}),
+        probe_line({"version": "3"}),
+        probe_line(["a"]),
+        probe_line({"version": "3", "variants": 5}),
+        probe_line({"version": None, "variants": []}),
     ],
 )
 def test_mitsuba_unparseable_probe_output_is_unavailable(stdout: str) -> None:
@@ -212,10 +245,13 @@ def test_cuda_absent_without_nvidia_smi() -> None:
     assert "nvidia-smi" in status.detail
 
 
-def test_cuda_lists_every_gpu_and_the_driver() -> None:
-    """WP-0.1 AC5: a working nvidia-smi listing GPUs means a CUDA device is available."""
+def test_cuda_lists_every_gpu_and_the_first_driver() -> None:
+    """WP-0.1 AC5: a working nvidia-smi listing GPUs means a CUDA device is available.
+
+    The reported driver is the first GPU's (the drivers differ here to tell first from last).
+    """
     runner = FakeRunner(
-        ok("NVIDIA GeForce RTX 4090, 550.54.14\nNVIDIA A100-SXM4-80GB, 550.54.14\n")
+        ok("NVIDIA GeForce RTX 4090, 550.54.14\nNVIDIA A100-SXM4-80GB, 535.104.05\n")
     )
     probes = make_probes(executables={"nvidia-smi": "/usr/bin/nvidia-smi"}, run=runner)
     status = check_cuda(probes)
@@ -228,15 +264,47 @@ def test_cuda_lists_every_gpu_and_the_driver() -> None:
     assert timeout_s == env.NVIDIA_SMI_TIMEOUT_S
 
 
-def test_cuda_line_without_driver_field() -> None:
-    """WP-0.1 AC5: a GPU line with no driver column still counts; the version is unknown."""
-    probes = make_probes(
-        executables={"nvidia-smi": "/x/nvidia-smi"}, run=FakeRunner(ok("Tesla T4\n"))
-    )
+@pytest.mark.parametrize(
+    "stdout",
+    [
+        "name, driver_version\n",  # a CSV header
+        "Failed to initialize NVML: Driver/library version mismatch\n",
+        "NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver.\n",
+        "No devices were found\n",
+        "Tesla T4\n",  # no driver field
+        "Tesla T4, \n",  # empty driver
+        ", 550.54.14\n",  # empty name
+        "Tesla T4, 550\n",  # driver without a dotted version
+        "Tesla T4, 550.54.14, extra\n",  # three fields
+        "Error: something, went wrong\n",
+    ],
+)
+def test_cuda_ignores_lines_that_are_not_gpus(stdout: str) -> None:
+    """WP-0.1 AC5: only `name, <dotted numeric driver>` lines are GPUs, even with exit 0."""
+    probes = make_probes(executables={"nvidia-smi": "/x/nvidia-smi"}, run=FakeRunner(ok(stdout)))
     status = check_cuda(probes)
+    assert status.available is False
+    assert status.detail == "nvidia-smi listed no GPUs"
+
+
+def test_cuda_skips_a_header_and_keeps_real_gpus() -> None:
+    """WP-0.1 AC5: a header line before real GPU lines is not counted as a GPU."""
+    runner = FakeRunner(ok("name, driver_version\nTesla T4, 535.104.05\n"))
+    status = check_cuda(make_probes(executables={"nvidia-smi": "/x/nvidia-smi"}, run=runner))
     assert status.available is True
     assert status.detail == "Tesla T4"
-    assert status.version is None
+    assert status.version == "535.104.05"
+
+
+def test_cuda_huge_output_gives_a_bounded_detail() -> None:
+    """WP-0.1 AC5: thousands of GPU lines do not produce an unbounded detail."""
+    stdout = "".join(f"GPU {i}, 550.54.14\n" for i in range(100_000))
+    probes = make_probes(executables={"nvidia-smi": "/x/nvidia-smi"}, run=FakeRunner(ok(stdout)))
+    status = check_cuda(probes)
+    assert status.available is True
+    assert len(status.detail) == env.MAX_DETAIL_CHARS
+    assert status.detail.startswith("GPU 0; GPU 1; ")
+    assert status.detail.endswith("\u2026")
 
 
 @pytest.mark.parametrize(
@@ -288,7 +356,11 @@ def test_collect_report_with_everything_installed() -> None:
 
     def run(args: Sequence[str], timeout_s: float) -> CommandResult:
         if args[0] == "/py":
-            return ok('{"version": "3.7.1", "variants": ["cuda_ad_spectral"]}')
+            return ok(
+                probe_line(
+                    {"installed": True, "version": "3.7.1", "variants": ["cuda_ad_spectral"]}
+                )
+            )
         return ok("NVIDIA L4, 560.1\n")
 
     probes = Probes(
@@ -338,6 +410,18 @@ def test_report_to_dict_layout_is_stable_and_json_serialisable() -> None:
     }
 
 
+def test_component_status_bounds_detail_and_version() -> None:
+    """WP-0.1 AC5: details and versions from tools are truncated, never unbounded."""
+    status = ComponentStatus("x", False, True, "d" * 10_000, version="v" * 10_000)
+    assert len(status.detail) == env.MAX_DETAIL_CHARS
+    assert status.detail.endswith("\u2026")
+    assert status.version is not None
+    assert len(status.version) == env.MAX_VERSION_CHARS
+    short = ComponentStatus("x", False, True, "d" * env.MAX_DETAIL_CHARS, version="1.2")
+    assert short.detail == "d" * env.MAX_DETAIL_CHARS
+    assert short.version == "1.2"
+
+
 def test_empty_report_is_ok() -> None:
     """WP-0.1 AC5: with no components at all, nothing required is missing."""
     report = EnvironmentReport(orss_version="0", host=FAKE_HOST)
@@ -362,12 +446,28 @@ def test_default_probes_are_the_real_implementations() -> None:
     assert probes.run is run_command
 
 
-def test_collect_report_defaults_run_against_this_machine() -> None:
-    """WP-0.1 AC5: the default report runs on any host and always includes all four checks.
+def test_collect_report_defaults_are_wired_to_the_module_probes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """WP-0.1 AC5: `collect_report()` with no arguments uses the module's real probes.
 
-    Availability of optional components is deliberately not asserted: it depends on the host.
+    The probes are replaced by host-neutral fakes at their module-level names, so the default
+    wiring is proven without running anything installed on this machine.
     """
+    looked_up: list[str] = []
+
+    def find_nothing(name: str) -> bool:
+        looked_up.append(f"module:{name}")
+        return False
+
+    def which_nothing(name: str) -> None:
+        looked_up.append(f"exe:{name}")
+
+    monkeypatch.setattr(env, "module_is_findable", find_nothing)
+    monkeypatch.setattr(env.shutil, "which", which_nothing)
+    monkeypatch.setattr(env, "run_command", _never_run)
     report = collect_report()
+    assert looked_up == ["module:mitsuba", "exe:uvspec", "exe:nvidia-smi"]
     assert [c.name for c in report.components] == [
         "Python",
         "Mitsuba 3",
@@ -411,6 +511,37 @@ def test_run_command_missing_executable_does_not_raise(tmp_path: Path) -> None:
     result = run_command([f"{tmp_path}/definitely-not-a-program"], 5.0)
     assert result.returncode is None
     assert result.stderr
+
+
+def test_run_command_non_executable_file_does_not_raise(tmp_path: Path) -> None:
+    """WP-0.1 AC5: a file without execute permission (PermissionError) is reported, not raised."""
+    script = tmp_path / "not-executable"
+    script.write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
+    script.chmod(0o644)
+    result = run_command([str(script)], 5.0)
+    assert result.returncode is None
+    assert result.stderr
+
+
+def test_run_command_path_through_a_file_does_not_raise(tmp_path: Path) -> None:
+    """WP-0.1 AC5: a path whose parent is a file (NotADirectoryError) is reported, not raised."""
+    regular = tmp_path / "regular-file"
+    regular.write_text("", encoding="utf-8")
+    result = run_command([str(regular / "child")], 5.0)
+    assert result.returncode is None
+    assert result.stderr
+
+
+def test_run_command_bounds_captured_output() -> None:
+    """WP-0.1 AC5: 20 MB of output is cut to its head and tail, not kept whole."""
+    result = run_command(
+        [sys.executable, "-c", "import sys; sys.stdout.write('H' + 'x' * 20_000_000 + 'T')"], 60.0
+    )
+    assert result.returncode == 0
+    assert len(result.stdout) < env.MAX_CAPTURED_CHARS + 100
+    assert result.stdout.startswith("Hxxx")
+    assert result.stdout.endswith("xxxT")
+    assert "characters omitted" in result.stdout
 
 
 def test_run_command_empty_argument_list_does_not_raise() -> None:

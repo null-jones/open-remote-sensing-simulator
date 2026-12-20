@@ -8,12 +8,18 @@ do not depend on what the host has installed.
 Heavy optional libraries are never imported into this process. Mitsuba is
 located with :func:`importlib.util.find_spec`, which does not execute the
 package, and its import is then tried in a child interpreter so that a broken
-installation cannot crash or slow down the caller beyond the probe timeout.
+installation cannot crash or slow down the caller beyond the probe timeout. The
+child runs with ``-P`` so modules in the working directory are never imported.
+
+Output from external commands is bounded: at most :data:`MAX_CAPTURED_CHARS`
+characters of each stream are kept, and every detail and version string is
+truncated, so a misbehaving tool cannot flood the report.
 """
 
 import importlib.util
 import json
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -23,7 +29,11 @@ from dataclasses import dataclass, field
 from orss import __version__
 
 __all__ = [
+    "MAX_CAPTURED_CHARS",
+    "MAX_DETAIL_CHARS",
+    "MAX_VERSION_CHARS",
     "MINIMUM_PYTHON",
+    "PROBE_SENTINEL",
     "REPORT_SCHEMA_VERSION",
     "CommandResult",
     "ComponentStatus",
@@ -48,12 +58,35 @@ REPORT_SCHEMA_VERSION = 1
 MITSUBA_PROBE_TIMEOUT_S = 60.0
 NVIDIA_SMI_TIMEOUT_S = 15.0
 
-# Run in a child interpreter: imports Mitsuba and prints its version and variants as JSON.
-_MITSUBA_PROBE = (
-    "import json, mitsuba; "
-    "print(json.dumps({'version': str(mitsuba.__version__), "
-    "'variants': [str(v) for v in mitsuba.variants()]}))"
-)
+MAX_CAPTURED_CHARS = 64_000
+"""Characters kept from each captured stream: the first and last halves."""
+
+MAX_DETAIL_CHARS = 200
+"""Longest ``ComponentStatus.detail`` kept; longer text is truncated with an ellipsis."""
+
+MAX_VERSION_CHARS = 64
+"""Longest ``ComponentStatus.version`` kept."""
+
+PROBE_SENTINEL = "ORSS_PROBE:"
+"""Prefix of the one stdout line the Mitsuba probe's result is read from."""
+
+# Run in a child interpreter (with -P, so the working directory is not on sys.path). Prints one
+# sentinel-prefixed JSON line, so other output from Mitsuba's import or atexit hooks is ignored.
+_MITSUBA_PROBE = f"""\
+import importlib.util, json
+if importlib.util.find_spec('mitsuba') is None:
+    result = {{'installed': False}}
+else:
+    import mitsuba
+    result = {{
+        'installed': True,
+        'version': str(mitsuba.__version__),
+        'variants': [str(v) for v in mitsuba.variants()],
+    }}
+print({PROBE_SENTINEL!r} + json.dumps(result), flush=True)
+"""
+
+_DRIVER_VERSION = re.compile(r"\d+(\.\d+)+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +100,18 @@ class CommandResult:
     returncode: int | None
     stdout: str
     stderr: str
+
+
+def _bound_stream(text: str, limit: int = MAX_CAPTURED_CHARS) -> str:
+    """Keep the first and last ``limit // 2`` characters of ``text``."""
+    if len(text) <= limit:
+        return text
+    half = limit // 2
+    return f"{text[:half]}\n[... {len(text) - 2 * half} characters omitted ...]\n{text[-half:]}"
+
+
+def _truncate(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "\u2026"
 
 
 type ModuleFinder = Callable[[str], bool]
@@ -97,7 +142,9 @@ def run_command(args: Sequence[str], timeout_s: float) -> CommandResult:
         return CommandResult(None, "", f"timed out after {timeout_s:g} s")
     except (OSError, ValueError) as exc:
         return CommandResult(None, "", str(exc) or type(exc).__name__)
-    return CommandResult(completed.returncode, completed.stdout, completed.stderr)
+    return CommandResult(
+        completed.returncode, _bound_stream(completed.stdout), _bound_stream(completed.stderr)
+    )
 
 
 def module_is_findable(name: str) -> bool:
@@ -112,9 +159,10 @@ def module_is_findable(name: str) -> bool:
 class Probes:
     """The side-effecting operations the checks use; replace them in tests."""
 
-    find_module: ModuleFinder = module_is_findable
-    which: ExecutableFinder = shutil.which
-    run: CommandRunner = run_command
+    # Factories look the defaults up when a Probes is created, so tests can patch the module.
+    find_module: ModuleFinder = field(default_factory=lambda: module_is_findable)
+    which: ExecutableFinder = field(default_factory=lambda: shutil.which)
+    run: CommandRunner = field(default_factory=lambda: run_command)
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,13 +190,22 @@ class HostInfo:
 
 @dataclass(frozen=True, slots=True)
 class ComponentStatus:
-    """Whether one component is available, and a one-line human-readable detail."""
+    """Whether one component is available, and a one-line human-readable detail.
+
+    ``detail`` and ``version`` are truncated to :data:`MAX_DETAIL_CHARS` and
+    :data:`MAX_VERSION_CHARS` on construction.
+    """
 
     name: str
     required: bool
     available: bool
     detail: str
     version: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "detail", _truncate(self.detail, MAX_DETAIL_CHARS))
+        if self.version is not None:
+            object.__setattr__(self, "version", _truncate(self.version, MAX_VERSION_CHARS))
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,28 +283,44 @@ def check_python(
     )
 
 
+def _probe_payload(stdout: str) -> object:
+    """Decode the last sentinel-prefixed line of ``stdout``; ``None`` if there is none."""
+    for line in reversed(stdout.splitlines()):
+        if line.startswith(PROBE_SENTINEL):
+            try:
+                return json.loads(line.removeprefix(PROBE_SENTINEL))
+            except ValueError:
+                return None
+    return None
+
+
 def check_mitsuba(probes: Probes, python_executable: str) -> ComponentStatus:
     """Check that Mitsuba 3 is installed and importable (optional component).
 
-    The import is attempted in a child interpreter (``python_executable``) so
-    this process never loads Mitsuba.
+    The import is attempted in a child interpreter (``python_executable -P``) so
+    this process never loads Mitsuba and modules in the working directory are
+    never used in its place.
     """
     name = "Mitsuba 3"
+    not_installed = ComponentStatus(name, False, False, "Python package 'mitsuba' is not installed")
     if not probes.find_module("mitsuba"):
-        return ComponentStatus(name, False, False, "Python package 'mitsuba' is not installed")
-    result = probes.run([python_executable, "-c", _MITSUBA_PROBE], MITSUBA_PROBE_TIMEOUT_S)
+        return not_installed
+    result = probes.run([python_executable, "-P", "-c", _MITSUBA_PROBE], MITSUBA_PROBE_TIMEOUT_S)
     if result.returncode != 0:
         return ComponentStatus(
             name, False, False, f"installed but import failed ({_failure_reason(result)})"
         )
-    try:
-        payload = json.loads(_last_line(result.stdout))
-        version = str(payload["version"])
-        variants = [str(v) for v in payload["variants"]]
-    except (ValueError, KeyError, TypeError):
+    payload = _probe_payload(result.stdout)
+    if not isinstance(payload, dict):
         return ComponentStatus(name, False, False, "installed but the import probe gave no version")
+    if payload.get("installed") is False:
+        return not_installed
+    version, variants = payload.get("version"), payload.get("variants")
+    if version is None or not isinstance(variants, list):
+        return ComponentStatus(name, False, False, "installed but the import probe gave no version")
+    variants = [str(v) for v in variants]
     detail = f"variants: {', '.join(variants)}" if variants else "no variants reported"
-    return ComponentStatus(name, False, True, detail, version=version)
+    return ComponentStatus(name, False, True, detail, version=str(version))
 
 
 def check_libradtran(probes: Probes) -> ComponentStatus:
@@ -258,10 +331,27 @@ def check_libradtran(probes: Probes) -> ComponentStatus:
     return ComponentStatus("libRadtran (uvspec)", False, True, path)
 
 
+def _parse_gpu_line(line: str) -> tuple[str, str] | None:
+    """Return ``(name, driver)`` for a ``name, driver_version`` CSV line, else ``None``.
+
+    Headers, error messages and anything without a numeric dotted driver version
+    are not GPUs.
+    """
+    fields = [part.strip() for part in line.split(",")]
+    if len(fields) != 2:
+        return None
+    gpu_name, driver = fields
+    if not gpu_name or _DRIVER_VERSION.fullmatch(driver) is None:
+        return None
+    return gpu_name, driver
+
+
 def check_cuda(probes: Probes) -> ComponentStatus:
     """Check for an NVIDIA CUDA device via ``nvidia-smi`` (optional component).
 
-    Available means ``nvidia-smi`` is on PATH, exits 0 and lists at least one GPU.
+    Available means ``nvidia-smi`` is on PATH, exits 0 and prints at least one
+    ``name, driver_version`` line with a numeric driver version. The reported
+    version is the first GPU's driver.
     """
     name = "CUDA device"
     path = probes.which("nvidia-smi")
@@ -272,16 +362,11 @@ def check_cuda(probes: Probes) -> ComponentStatus:
     )
     if result.returncode != 0:
         return ComponentStatus(name, False, False, f"nvidia-smi failed ({_failure_reason(result)})")
-    gpus: list[str] = []
-    driver: str | None = None
-    for line in result.stdout.splitlines():
-        gpu_name, _, gpu_driver = (part.strip() for part in line.partition(","))
-        if gpu_name:
-            gpus.append(gpu_name)
-            driver = driver or gpu_driver or None
+    gpus = [gpu for gpu in map(_parse_gpu_line, result.stdout.splitlines()) if gpu is not None]
     if not gpus:
         return ComponentStatus(name, False, False, "nvidia-smi listed no GPUs")
-    return ComponentStatus(name, False, True, "; ".join(gpus), version=driver)
+    names = "; ".join(gpu_name for gpu_name, _ in gpus)
+    return ComponentStatus(name, False, True, names, version=gpus[0][1])
 
 
 def collect_report(probes: Probes | None = None, host: HostInfo | None = None) -> EnvironmentReport:
