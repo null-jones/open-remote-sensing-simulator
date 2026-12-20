@@ -330,3 +330,47 @@ def test_dump_layout() -> None:
     dumped = dump_yaml({"z": [1.0, 2.0], "a": {"name": "bl\u00e9"}, "l": [{"k": 1}]})
     assert dumped == "z: [1.0, 2.0]\na:\n  name: bl\u00e9\nl:\n- k: 1\n"
     assert dump_json({"b": 1, "a": "\u00e9"}) == '{\n  "b": 1,\n  "a": "\u00e9"\n}\n'
+
+
+# --------------------------------------------------------------------------- parser backends
+
+BACKEND_CASES = [
+    "a: 1\nb: [1.5, no, ~, '1e3', 012]\nc: {d: true}\n",
+    "a: &x 1\nb: *x\n",
+    "a: !!binary aGVsbG8=\n",
+    "a: 1\na: 2\n",
+    "a: [1, 2\n",
+    "[" * 100_000,
+    "[" * (MAX_DEPTH + 1) + "]" * (MAX_DEPTH + 1),
+    "a: 1\n---\nb: 2\n",
+    "",
+    "? [1]\n: x\n",
+    f"a: {'9' * 40}\n",
+]
+
+
+def test_pure_python_parser_matches_libyaml(monkeypatch: pytest.MonkeyPatch) -> None:
+    """WP-1.2: without libyaml, the pure-Python parser gives the same data and issue codes."""
+    import importlib.util
+
+    import yaml
+
+    if not hasattr(yaml, "CSafeLoader"):  # pragma: no cover - libyaml is normally present
+        pytest.skip("libyaml is not available, so only the pure-Python parser exists")
+    monkeypatch.delattr(yaml, "CSafeLoader")
+    spec = importlib.util.spec_from_file_location(
+        "_orss_pure_serialization", serialization.__file__
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    pure = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pure)
+    assert pure._CoreLoader.__mro__[1] is yaml.SafeLoader
+    for text in BACKEND_CASES:
+        outcomes = []
+        for module in (serialization, pure):
+            try:
+                outcomes.append(("ok", module.parse_yaml(text).data))
+            except SpecLoadError as exc:
+                outcomes.append(("error", [(i.path, i.code) for i in exc.issues]))
+        assert outcomes[0] == outcomes[1], text[:40]

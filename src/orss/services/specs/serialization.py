@@ -139,8 +139,13 @@ _CORE_RESOLVERS: tuple[tuple[str, str, str], ...] = (
 )
 
 
-class _CoreLoader(yaml.SafeLoader):
-    """PyYAML's safe parser with the YAML 1.2 core schema's implicit types."""
+# libyaml's parser is about ten times faster than PyYAML's pure-Python one; both apply the
+# Python resolvers below, so the result is the same. Only syntax-error wording may differ.
+_SafeLoaderBase: type[yaml.SafeLoader] = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class _CoreLoader(_SafeLoaderBase):  # type: ignore[valid-type,misc]
+    """A safe YAML loader with the YAML 1.2 core schema's implicit types."""
 
     yaml_implicit_resolvers: dict[str, list[tuple[str, re.Pattern[str]]]] = {}  # noqa: RUF012
 
@@ -271,6 +276,8 @@ def parse_yaml(source: str | bytes, *, document: str = "") -> ParsedText:
         line = None if mark is None else mark.line + 1
         where = "" if mark is None else f"line {mark.line + 1}, column {mark.column + 1}: "
         problem = exc.problem or exc.context or "invalid YAML"
+        if "nesting depth" in problem:  # libyaml's own limit, met while scanning ahead
+            raise _too_deep(line, document) from None
         if "expected a single document" in str(exc):
             raise _fail(
                 IssueCode.NOT_A_DOCUMENT,

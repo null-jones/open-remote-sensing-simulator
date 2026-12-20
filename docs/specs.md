@@ -404,7 +404,8 @@ Across documents:
 
 ## Reading and writing
 
-**YAML is read with the YAML 1.2 core schema** on PyYAML's safe parser, so values mean what
+**YAML is read with the YAML 1.2 core schema** on PyYAML's safe parser (libyaml when it is
+installed, which is about ten times faster; both give the same results), so values mean what
 they look like: `no`, `yes`, `on` and `off` are strings; `1e3` is the number 1000.0; `012` is 12;
 `0x1F` and `1_000` are strings; dates and timestamps are strings (the models parse them). The
 reader refuses, each with its own code:
