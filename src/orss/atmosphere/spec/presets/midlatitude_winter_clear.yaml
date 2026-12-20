@@ -1,0 +1,20 @@
+# ORSS atmosphere preset: Mid-latitude winter, clear.
+#
+# The profile is one of the six standard atmospheres of Anderson et al. (1986).
+# The aerosol type and the aerosol optical depth at 550 nm are nominal scenario
+# choices made by ORSS, not measurements. Water vapour and ozone columns are left
+# to the profile's own values.
+kind: atmosphere
+schema_version: 0
+metadata:
+  name: Mid-latitude winter, clear
+  description: |-
+    Very clear continental conditions in mid-latitude winter. Profile 'midlatitude_winter'; aerosol type 'continental' with a nominal AOD of 0.05 at 550 nm
+    (a scenario choice, not a measurement); gas columns from the profile.
+  references:
+    - "Anderson, G.P.; Clough, S.A.; Kneizys, F.X.; Chetwynd, J.H.; Shettle, E.P. AFGL Atmospheric Constituent Profiles (0-120 km). AFGL-TR-86-0110, Air Force Geophysics Laboratory, 1986 (profile definitions)."
+model:
+  type: standard_profile
+  profile: midlatitude_winter
+  aerosol_type: continental
+  aod_550nm: 0.05

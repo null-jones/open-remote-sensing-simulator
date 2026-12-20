@@ -1,0 +1,49 @@
+# Sentinel-2C MultiSpectral Instrument (MSI): ORSS sensor preset.
+#
+# Band centres and bandwidths are copied from ESA SentiWiki, "S2 Mission",
+# section "Spectral Resolution", Table 4
+# (https://sentiwiki.copernicus.eu/web/s2-mission, accessed 2026-12-20). The
+# centre is ESA's "equivalent wavelength" (barycentre of the measured spectral
+# response, not solar-weighted); the width is ESA's listed bandwidth, used here
+# as the FWHM of a Gaussian. These are nominal approximations, NOT the measured
+# spectral response functions (see ESA's S2-SRF document for those).
+kind: sensor
+schema_version: 0
+metadata:
+  name: Sentinel-2C MSI (nominal Gaussian bands)
+  description: |-
+    Sentinel-2C MSI with its 13 bands approximated as Gaussian responses from the
+    published centres and bandwidths (bandwidth used as FWHM). These are not the
+    measured spectral response functions.
+    All bands are simulated at the camera's 10 m GSD; native GSDs are 10 m (b02, b03,
+    b04, b08), 20 m (b05, b06, b07, b8a, b11, b12) and 60 m (b01, b09, b10).
+    The camera covers a 2560 m (256 pixel) chip for training-data generation; the real
+    swath is 290 km. Orbit: 786 km mean altitude. Detector and optics blocks other than
+    the 12-bit quantisation are ORSS generic defaults, not MSI values.
+  references:
+    - "ESA SentiWiki, S2 Mission: Spectral Resolution, Table 4 (equivalent wavelength and bandwidth per band), https://sentiwiki.copernicus.eu/web/s2-mission (accessed 2026-12-20)"
+    - "ESA SentiWiki, S2 Mission: orbit (786 km mean altitude), 290 km swath, 12-bit radiometric resolution, https://sentiwiki.copernicus.eu/web/s2-mission (accessed 2026-12-20)"
+bands:
+  type: list
+  items:
+    - {id: b01, name: Coastal aerosol, center_nm: 444.2, fwhm_nm: 20}
+    - {id: b02, name: Blue, center_nm: 489.1, fwhm_nm: 65}
+    - {id: b03, name: Green, center_nm: 560.6, fwhm_nm: 35}
+    - {id: b04, name: Red, center_nm: 666.5, fwhm_nm: 31}
+    - {id: b05, name: Vegetation red edge 1, center_nm: 707.1, fwhm_nm: 16}
+    - {id: b06, name: Vegetation red edge 2, center_nm: 741.1, fwhm_nm: 16}
+    - {id: b07, name: Vegetation red edge 3, center_nm: 784.7, fwhm_nm: 20}
+    - {id: b08, name: NIR, center_nm: 834.6, fwhm_nm: 114}
+    - {id: b8a, name: Narrow NIR, center_nm: 865.6, fwhm_nm: 20}
+    - {id: b09, name: Water vapour, center_nm: 947.2, fwhm_nm: 20}
+    - {id: b10, name: SWIR cirrus, center_nm: 1372.2, fwhm_nm: 33}
+    - {id: b11, name: SWIR 1, center_nm: 1612.0, fwhm_nm: 90}
+    - {id: b12, name: SWIR 2, center_nm: 2191.3, fwhm_nm: 181}
+camera:
+  type: gsd
+  gsd_m: 10
+  swath_m: 2560
+platform:
+  altitude_m: 786000
+detector:
+  bit_depth: 12

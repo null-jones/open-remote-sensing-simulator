@@ -1,0 +1,54 @@
+# Landsat 8 Operational Land Imager (OLI): ORSS sensor preset.
+#
+# Band edges are the lower and upper full-width-at-half-maximum (FWHM) edges of
+# the band-average spectral response measured before launch, from Barsi et al.
+# (2014), Table 4. Each band here is a Gaussian centred at the midpoint of its
+# edges with FWHM = upper edge - lower edge. These are nominal approximations, NOT
+# the measured spectral response functions.
+kind: sensor
+schema_version: 0
+metadata:
+  name: Landsat 8 OLI (nominal Gaussian bands)
+  description: |-
+    Landsat 8 OLI with its 9 reflective bands approximated as Gaussian responses from
+    the measured FWHM band edges (centre = midpoint, FWHM = edge-to-edge width). Not
+    the measured spectral response functions. Landsat 9 OLI-2 has the same band
+    designations (USGS) but its own measured responses, so this preset is only an
+    approximation for OLI-2.
+    All bands are simulated at the camera's 30 m GSD; the panchromatic band b08 is
+    natively 15 m. The camera covers a 7680 m (256 pixel) chip for training-data
+    generation; the real swath is 185 km. Orbit altitude 705 km, 12-bit quantisation.
+    Other detector and optics values are ORSS generic defaults, not OLI values.
+  references:
+    - "Barsi, J.A.; Lee, K.; Kvaran, G.; Markham, B.L.; Pedelty, J.A. The Spectral Response of the Landsat-8 Operational Land Imager. Remote Sensing 2014, 6(10), 10232-10251, Table 4. https://doi.org/10.3390/rs61010232"
+    - "USGS, What are the band designations for the Landsat satellites? https://www.usgs.gov/faqs/what-are-band-designations-landsat-satellites (accessed 2026-12-20)"
+    - "USGS, Landsat 8 (705 km altitude, 185 km swath, OLI 12-bit), https://www.usgs.gov/landsat-missions/landsat-8 (accessed 2026-12-20)"
+bands:
+  type: list
+  items:
+    # FWHM edges 435.0 to 451.0 nm
+    - {id: b01, name: Coastal aerosol, center_nm: 443.0, fwhm_nm: 16.0}
+    # FWHM edges 452.0 to 512.1 nm
+    - {id: b02, name: Blue, center_nm: 482.05, fwhm_nm: 60.1}
+    # FWHM edges 532.7 to 590.1 nm
+    - {id: b03, name: Green, center_nm: 561.4, fwhm_nm: 57.4}
+    # FWHM edges 635.9 to 673.3 nm
+    - {id: b04, name: Red, center_nm: 654.6, fwhm_nm: 37.4}
+    # FWHM edges 850.5 to 878.8 nm
+    - {id: b05, name: NIR, center_nm: 864.65, fwhm_nm: 28.3}
+    # FWHM edges 1566.5 to 1651.2 nm
+    - {id: b06, name: SWIR 1, center_nm: 1608.85, fwhm_nm: 84.7}
+    # FWHM edges 2107.4 to 2294.1 nm
+    - {id: b07, name: SWIR 2, center_nm: 2200.75, fwhm_nm: 186.7}
+    # FWHM edges 503.3 to 675.7 nm
+    - {id: b08, name: Panchromatic, center_nm: 589.5, fwhm_nm: 172.4}
+    # FWHM edges 1363.2 to 1383.6 nm
+    - {id: b09, name: Cirrus, center_nm: 1373.4, fwhm_nm: 20.4}
+camera:
+  type: gsd
+  gsd_m: 30
+  swath_m: 7680
+platform:
+  altitude_m: 705000
+detector:
+  bit_depth: 12

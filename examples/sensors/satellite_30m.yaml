@@ -1,0 +1,21 @@
+# A generic 30 m satellite imager given directly by GSD and swath, viewing off nadir.
+kind: sensor
+schema_version: 0
+metadata:
+  name: Generic 30 m four-band satellite imager
+bands:
+  type: list
+  items:
+    - {id: b1, center_nm: 490, fwhm_nm: 60}
+    - {id: b2, center_nm: 560, fwhm_nm: 50}
+    - {id: b3, center_nm: 665, fwhm_nm: 40}
+    - {id: b4, center_nm: 865, fwhm_nm: 40}
+camera:
+  type: gsd
+  gsd_m: 30
+  swath_m: 3000
+  along_track_m: 1500
+platform:
+  altitude_m: 600000
+  view_zenith_deg: 15
+  view_azimuth_deg: 270

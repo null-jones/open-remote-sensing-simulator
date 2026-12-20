@@ -1,0 +1,10 @@
+# Clear mid-latitude summer with continental aerosol; gas columns from the profile.
+kind: atmosphere
+schema_version: 0
+metadata:
+  name: Clear continental summer
+model:
+  type: standard_profile
+  profile: midlatitude_summer
+  aerosol_type: continental
+  aod_550nm: 0.08

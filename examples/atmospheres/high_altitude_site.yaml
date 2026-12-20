@@ -1,0 +1,13 @@
+# A dry, high site: surface elevation instead of pressure, explicit gas columns.
+kind: atmosphere
+schema_version: 0
+metadata:
+  name: High desert site
+model:
+  type: standard_profile
+  profile: us_standard_1976
+  aerosol_type: desert
+  aod_550nm: 0.05
+  water_vapour_cm: 0.6
+  ozone_du: 290
+  surface_elevation_m: 1500

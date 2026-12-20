@@ -1,0 +1,57 @@
+# Vehicles and a shed on asphalt: every geometry type, rotations and a mesh file.
+kind: scene
+schema_version: 0
+metadata:
+  name: Car park
+  description: A small car park with box vehicles, a fuel tank, a buoy and a shed mesh.
+sun:
+  type: angles
+  solar_zenith_deg: 50
+  solar_azimuth_deg: 220
+ground:
+  material: asphalt
+  semantic_class: road
+objects:
+  - id: car_1
+    geometry: {type: box, size_m: [4.5, 1.8, 1.5]}
+    transform:
+      translation_m: [10, 5, 0.75]    # boxes are centred on the origin, so z = height / 2
+      rotation_deg: [0, 0, 30]        # 30 degrees counter-clockwise seen from above
+    material: red_paint
+    semantic_class: vehicle
+    instance_id: 1
+  - id: car_2
+    geometry: {type: box, size_m: [4.5, 1.8, 1.5]}
+    transform: {translation_m: [10, 9, 0.75], rotation_deg: [0, 0, 30]}
+    material: white_paint
+    semantic_class: vehicle
+    instance_id: 2
+  - id: fuel_tank
+    geometry: {type: cylinder, radius_m: 2, height_m: 6}
+    transform: {translation_m: [-15, -10, 2], rotation_deg: [90, 0, 0]}   # lying on its side
+    material: white_paint
+    semantic_class: tank
+    instance_id: 3
+  - id: buoy
+    geometry: {type: sphere, radius_m: 0.5}
+    transform: {translation_m: [0, -20, 0.5]}
+    material: red_paint
+    semantic_class: marker
+    instance_id: 4
+  - id: shed
+    geometry: {type: mesh, path: meshes/shed.obj}
+    transform: {translation_m: [-20, 15, 0], scale: [2, 2, 2]}
+    material: white_paint
+    semantic_class: building
+    instance_id: 5
+materials:
+  asphalt:
+    reflectance: {type: constant, reflectance: 0.08}
+  red_paint:
+    # Illustrative red paint: dark below 600 nm, bright above.
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350, 550, 600, 650, 1100]
+      reflectance: [0.05, 0.06, 0.25, 0.55, 0.60]
+  white_paint:
+    reflectance: {type: constant, reflectance: 0.75}

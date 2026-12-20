@@ -1,0 +1,11 @@
+# Hazy urban air with more water vapour than the profile default.
+kind: atmosphere
+schema_version: 0
+metadata:
+  name: Hazy urban summer
+model:
+  type: standard_profile
+  profile: midlatitude_summer
+  aerosol_type: urban
+  aod_550nm: 0.6
+  water_vapour_cm: 3.5
