@@ -3,7 +3,7 @@ filling, and the choice of resampling method.
 
 The steps and their justification are in ``docs/physics/materials.md`` section 4. In order:
 
-1. **Axis to nm, ascending** (:func:`axis_to_nm`): ``λ = 1000 λ_µm`` or ``λ = 10⁷ / ν̃``
+1. **Axis to nm, ascending** (:func:`axis_to_nm`): ``λ = 1000 λ_µm`` or ``λ = 10⁷ / wavenumber``
    with :mod:`orss.core`; values are point samples (fractions), so they are not rescaled;
    a descending axis is reversed together with its values.
 2. **Coverage**: the *measured* range (first to last non-NaN sample) must reach the
@@ -35,7 +35,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orss.core import Quantity, SpectralGrid, um_to_nm, wavenumber_cm1_to_nm
-from orss.errors import InvalidGridError
+from orss.errors import InvalidGridError, InvalidPhysicalInputError, UnusableAxisError
 from orss.materials.report import ReasonCode
 from orss.materials.selection import ProcessingOptions
 
@@ -96,11 +96,23 @@ def axis_to_nm(
 
     Raises:
         ValueError: for a unit other than nm, um, cm-1, or a spectral-density quantity.
+        InvalidPhysicalInputError: a wavelength or wavenumber that is non-finite or not > 0.
+        UnusableAxisError: fewer than 2 samples, ``values`` of another length, or an axis that
+            is not strictly monotonic (duplicates or an unsorted axis).
     """
     if Quantity(quantity).is_spectral_density:
         raise ValueError(f"{quantity} is a spectral density; material packs hold fractions")
+    if np.shape(wavelengths) != np.shape(values) or np.ndim(wavelengths) != 1:
+        raise UnusableAxisError("wavelengths and values must be 1-D arrays of the same length")
+    if len(wavelengths) < 2:
+        raise UnusableAxisError(f"the axis has {len(wavelengths)} sample(s), at least 2 needed")
+    steps = np.diff(np.asarray(wavelengths, dtype=np.float64))
+    if not (np.all(steps > 0.0) or np.all(steps < 0.0)):
+        raise UnusableAxisError("the axis is not strictly monotonic (duplicate or unsorted)")
     if unit == "nm":
         axis = np.array(wavelengths, dtype=np.float64)
+        if not (np.all(np.isfinite(axis)) and np.all(axis > 0.0)):
+            raise InvalidPhysicalInputError("wavelength_nm must be finite and > 0")
     elif unit == "um":
         axis = um_to_nm(wavelengths)
     elif unit == "cm-1":
@@ -188,7 +200,7 @@ def prepare(
             ReasonCode.SCALE_SUSPECT, _scale_message(median, peak, options.scale_median_limit)
         )
     excursion = max(peak - 1.0, -trough, 0.0)
-    if excursion > options.clip_tolerance:
+    if excursion > options.clip_tolerance * (1.0 + SNAP_RTOL):
         return Rejected(
             ReasonCode.OUT_OF_RANGE,
             f"values span [{trough:.6g}, {peak:.6g}] in the grid span, {excursion:.4g} outside "
