@@ -23,16 +23,16 @@ FloatArray = NDArray[np.float64]
 
 
 def frozen(array: FloatArray) -> FloatArray:
-    """Return a read-only view of a private copy of ``array``.
+    """Return an immutable float64 copy of ``array``.
 
-    The view's base is also read-only, so ``view.flags.writeable = True`` raises instead of
-    re-enabling writes.
+    The copy is backed by a ``bytes`` object, so neither the array nor anything reachable
+    from it (``.base``) can be made writeable again.
     """
-    base = np.array(array, dtype=np.float64, copy=True, order="C")
-    base.flags.writeable = False
-    view = base.view()
-    view.flags.writeable = False
-    return view
+    contiguous = np.ascontiguousarray(array, dtype=np.float64)
+    immutable: FloatArray = np.frombuffer(contiguous.tobytes(), dtype=np.float64).reshape(
+        contiguous.shape
+    )
+    return immutable
 
 
 def as_float_array(values: ArrayLike, *, name: str) -> FloatArray:
