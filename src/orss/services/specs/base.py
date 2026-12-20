@@ -127,13 +127,29 @@ class Problem:
     """One cross-field problem found by a model validator.
 
     ``path`` is relative to the model that found the problem: field names and list
-    indices, exactly as they appear in the document.
+    indices, exactly as they appear in the document. ``related`` is another
+    location, relative to the same model, that the message mentions through the
+    placeholder ``{related}`` (for example the first of two duplicates); the
+    placeholder is replaced by that location's full JSON Pointer.
     """
 
     path: tuple[str | int, ...]
     code: IssueCode
     message: str
     value: object = None
+    related: tuple[str | int, ...] | None = None
+
+    def render(self, prefix: Sequence[str | int] = ()) -> str:
+        """The message with ``{related}`` replaced by its pointer below ``prefix``."""
+        if self.related is None:
+            return self.message
+        pointer = "".join(
+            "/" + str(p).replace("~", "~0").replace("/", "~1") for p in (*prefix, *self.related)
+        )
+        return self.message.replace(RELATED_PLACEHOLDER, pointer)
+
+
+RELATED_PLACEHOLDER = "{related}"
 
 
 CROSS_FIELD_ERROR_TYPE = "cross_field"
@@ -149,7 +165,7 @@ def raise_problems(problems: Sequence[Problem]) -> None:
     if not problems:
         return
     summary = "; ".join(
-        f"{'/'.join(str(p) for p in problem.path) or '(document)'}: {problem.message}"
+        f"{'/'.join(str(p) for p in problem.path) or '(document)'}: {problem.render()}"
         for problem in problems
     )
     raise PydanticCustomError(
@@ -173,14 +189,14 @@ def duplicate_problems(
     problems: list[Problem] = []
     for index, value in enumerate(values):
         if value in first_seen:
-            first = first_seen[value]
-            first_path = "/" + "/".join(str(p) for p in path(first))
             problems.append(
                 Problem(
                     path(index),
                     code,
-                    f"{what} {value!r} is already used at {first_path}; each {what} must be unique",
+                    f"{what} {value!r} is already used at {RELATED_PLACEHOLDER}; "
+                    f"each {what} must be unique",
                     value,
+                    related=path(first_seen[value]),
                 )
             )
         else:

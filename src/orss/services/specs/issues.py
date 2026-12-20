@@ -379,7 +379,7 @@ def _convert(error: Mapping[str, Any], root: type[BaseModel], document: str) -> 
                 document,
                 json_pointer([*where.parts, *p.path]),
                 p.code,
-                p.message,
+                p.render(where.parts),
                 summarize_value(p.value),
             )
             for p in problems
