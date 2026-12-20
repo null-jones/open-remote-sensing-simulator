@@ -473,7 +473,13 @@ def test_integer_nodata_layer() -> None:
     assert result.stretch[0] == (100.0, 500.0)
     # band 0 is 0..5 across (0,0),(0,1),(0,2),(1,0),(1,1),(1,2); values 100,200,300,400,500
     # at pixels 1..5: t = 0, .25, .5, .75, 1 -> 0, 64, 128, 191, 255
-    assert [pixels[0, 1, 0], pixels[0, 2, 0], pixels[1, 0, 0], pixels[1, 1, 0], pixels[1, 2, 0]] == [
+    assert [
+        pixels[0, 1, 0],
+        pixels[0, 2, 0],
+        pixels[1, 0, 0],
+        pixels[1, 1, 0],
+        pixels[1, 2, 0],
+    ] == [
         0,
         64,
         128,
@@ -725,7 +731,9 @@ def test_png_has_only_image_chunks() -> None:
         types = [t for t, _ in listing]
         assert types[0] == "IHDR" and types[-1] == "IEND"
         assert set(types[1:-1]) == {"IDAT"}
-        width, height, depth, colour, comp, filt, interlace = struct.unpack(">IIBBBBB", listing[0][1])
+        width, height, depth, colour, comp, filt, interlace = struct.unpack(
+            ">IIBBBBB", listing[0][1]
+        )
         assert (width, height, depth, comp, filt, interlace) == (3, 2, 8, 0, 0, 0)
         assert colour == (6 if kwargs else 2)  # RGBA or RGB
         for needle in [b"tIME", b"tEXt", b"iTXt", b"zTXt", b"eXIf", b"Software", b"Pillow"]:
@@ -747,10 +755,10 @@ def test_rendering_is_deterministic() -> None:
 
 # Raw SHA-256 of one small fixed input's PNG. It guards against an accidental change of
 # encoder settings (compression level, filter, optimise flag, added chunks).
-FIXED_INPUT_PNG_SHA256 = "PLACEHOLDER_PNG"
+FIXED_INPUT_PNG_SHA256 = "6f66d652d2669e52d59a5b302ae7a8c5180e97e73761bee4d90fc00d90ffd4d2"
 # SHA-256 of the same image's decompressed scanline data (filter bytes + pixels). This does
 # not depend on the zlib implementation, only on Pillow's filter choice and the pixels.
-FIXED_INPUT_SCANLINES_SHA256 = "PLACEHOLDER_SCAN"
+FIXED_INPUT_SCANLINES_SHA256 = "a93ee4a96f12be66c1205309a5c8f60dcdcec7831d9cbc29137881a0a05863e9"
 
 
 def fixed_input_png() -> bytes:
@@ -822,8 +830,16 @@ def test_other_numeric_dtypes_render() -> None:
     """WP-1.7 AC5: every real dtype works and gives the same pixels as its float64 copy."""
     base = np.array([[0, 1, 2], [3, 4, 5]])
     reference = quicklook(base.astype(np.float64), percentiles=FULL).png
-    for dtype in [np.uint8, np.int8, np.uint16, np.int16, np.int32, np.uint64, np.float32,
-                  np.float16]:
+    for dtype in [
+        np.uint8,
+        np.int8,
+        np.uint16,
+        np.int16,
+        np.int32,
+        np.uint64,
+        np.float32,
+        np.float16,
+    ]:
         assert quicklook(base.astype(dtype), percentiles=FULL).png == reference, dtype
     big_endian = quicklook(base.astype(">f8"), percentiles=FULL).png
     assert big_endian == reference
