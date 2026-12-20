@@ -80,6 +80,8 @@ def run_command(args: Sequence[str], timeout_s: float) -> CommandResult:
     Never raises for a missing executable, a non-zero exit or a timeout; those
     are reported in the returned :class:`CommandResult`.
     """
+    if not args:
+        return CommandResult(None, "", "empty command")
     try:
         completed = subprocess.run(  # noqa: S603 - fixed argument lists, no shell
             list(args),
