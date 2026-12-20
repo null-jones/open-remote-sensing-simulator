@@ -23,7 +23,10 @@ from orss.io._json import (
 )
 
 PROFILE = settings(
-    derandomize=True, database=None, max_examples=100, deadline=None,
+    derandomize=True,
+    database=None,
+    max_examples=100,
+    deadline=None,
     suppress_health_check=[HealthCheck.too_slow],
 )
 
@@ -59,7 +62,8 @@ def test_integral_floats_stay_floats_and_ints_stay_ints() -> None:
     """WP-1.7 AC2: 400.0 is written `400.0` and 400 as `400`: the types do not mix."""
     assert canonical_dumps([400.0, 400, True, None]) == "[400.0,400,true,null]"
     loaded = strict_loads("[400.0,400]", "t")
-    assert isinstance(loaded[0], float) and isinstance(loaded[1], int)
+    assert isinstance(loaded[0], float)
+    assert isinstance(loaded[1], int)
 
 
 def test_keys_sorted_compact_and_ascii() -> None:
@@ -159,9 +163,23 @@ class StrSub(str):
 
 @pytest.mark.parametrize(
     "value",
-    [{1, 2}, b"bytes", bytearray(b"x"), np.int64(3), np.bool_(True),
-     np.array([1]), complex(1, 2), object(), range(3), {"a": {1, 2}}, [b"x"], {1: "a"},
-     {("a",): 1}, float, lambda: 1],
+    [
+        {1, 2},
+        b"bytes",
+        bytearray(b"x"),
+        np.int64(3),
+        np.bool_(True),
+        np.array([1]),
+        complex(1, 2),
+        object(),
+        range(3),
+        {"a": {1, 2}},
+        [b"x"],
+        {1: "a"},
+        {("a",): 1},
+        float,
+        lambda: 1,
+    ],
 )
 def test_freeze_rejects_non_json_values(value: Any) -> None:
     """WP-1.7 AC2: sets, bytes, numpy scalars/arrays, complex, objects and non-str keys are
@@ -174,7 +192,8 @@ def test_numpy_float64_is_converted_to_plain_float() -> None:
     """WP-1.7 AC2: np.float64 is a float subclass and is converted to a plain float (the one
     documented numpy conversion); other numpy scalars are rejected."""
     frozen: Any = freeze_json([np.float64(0.1)], "p")
-    assert type(frozen[0]) is float and frozen[0] == 0.1
+    assert type(frozen[0]) is float
+    assert frozen[0] == 0.1
 
 
 def test_freeze_error_names_the_path() -> None:
@@ -189,7 +208,8 @@ def test_freeze_makes_immutable_copy() -> None:
     frozen: Any = freeze_json(source, "p")
     source["b"].append(3)
     source["a"]["x"] = 99
-    assert frozen["b"] == (1, 2) and frozen["a"]["x"] == 1
+    assert frozen["b"] == (1, 2)
+    assert frozen["a"]["x"] == 1
     assert list(frozen) == ["a", "b"]
     with pytest.raises(TypeError):
         frozen["c"] = 1
@@ -207,6 +227,7 @@ def test_freeze_preserves_bool_int_float_types() -> None:
 
 def test_str_subclass_and_int_subclass_become_plain() -> None:
     """WP-1.7 AC2: subclasses of str/int are normalised to the builtin type."""
+
     class MyInt(int):
         pass
 
@@ -272,13 +293,16 @@ def test_large_document_round_trips() -> None:
 
 
 leaf = st.one_of(
-    st.none(), st.booleans(), st.integers(-MAX_JSON_INT, MAX_JSON_INT),
+    st.none(),
+    st.booleans(),
+    st.integers(-MAX_JSON_INT, MAX_JSON_INT),
     st.floats(allow_nan=False, allow_infinity=False),
     st.text(st.characters(codec="utf-8"), max_size=20),
 )
 keys = st.text(st.characters(codec="utf-8", categories=["L", "N"]), min_size=1, max_size=8)
 values = st.recursive(
-    leaf, lambda c: st.one_of(st.lists(c, max_size=4), st.dictionaries(keys, c, max_size=4)),
+    leaf,
+    lambda c: st.one_of(st.lists(c, max_size=4), st.dictionaries(keys, c, max_size=4)),
     max_leaves=15,
 )
 

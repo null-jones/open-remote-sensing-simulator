@@ -24,7 +24,10 @@ from orss.io.provenance import MAX_SEED
 from orss.io.zarr_io import require_provenance
 
 PROFILE = settings(
-    derandomize=True, database=None, max_examples=100, deadline=None,
+    derandomize=True,
+    database=None,
+    max_examples=100,
+    deadline=None,
     suppress_health_check=[HealthCheck.too_slow],
 )
 
@@ -33,7 +36,8 @@ PROFILE = settings(
 GOLDEN = (
     '{"extra":{"grid_nm":[400.0,2500.0,5.0],"note":"test","spp":64},'
     '"input_documents_hash":"sha256:'
-    + "ab" * 32
+    + "ab"
+    * 32
     + '","renderer_name":"analytic","renderer_version":"0.1","schema_version":1,"seed":7,'
     '"software_name":"orss","software_version":"VERSION","spectra":['
     '{"citation":"Meerdink et al. (2019)","id":"ecostress:0001","license":"CC-BY-4.0"},'
@@ -58,7 +62,8 @@ def test_construction_and_defaults() -> None:
     p = Provenance(**fields())
     assert p.schema_version == PROVENANCE_SCHEMA_VERSION == 1
     assert (p.software_name, p.software_version) == ("orss", __version__)
-    assert p.spectra == () and dict(p.extra) == {}
+    assert p.spectra == ()
+    assert dict(p.extra) == {}
     assert (p.renderer_name, p.renderer_version) == ("analytic", "0.1")
 
 
@@ -102,9 +107,7 @@ def test_text_field_length_boundary(name: str) -> None:
     assert getattr(Provenance(**fields(**{name: "x" * 128})), name) == "x" * 128
 
 
-@pytest.mark.parametrize(
-    "bad", ["", " ", "a b", "a\n", "é", None, 5, "x" * 257, "\x7f", "tab\tx"]
-)
+@pytest.mark.parametrize("bad", ["", " ", "a b", "a\n", "é", None, 5, "x" * 257, "\x7f", "tab\tx"])
 def test_hash_validated(bad: Any) -> None:
     """WP-1.7 AC2: the content hash is 1-256 printable ASCII characters without spaces."""
     with pytest.raises(InvalidProductError, match="input_documents_hash"):
@@ -131,8 +134,20 @@ def test_schema_version_must_match(version: Any) -> None:
 
 @pytest.mark.parametrize(
     "extra",
-    [{"s": {1, 2}}, {"b": b"x"}, {"n": float("nan")}, {"i": float("inf")}, {"np": np.int32(1)},
-     {"arr": np.zeros(2)}, {1: "a"}, {"deep": {"x": object()}}, [1, 2], "text", 3, {"": 1}],
+    [
+        {"s": {1, 2}},
+        {"b": b"x"},
+        {"n": float("nan")},
+        {"i": float("inf")},
+        {"np": np.int32(1)},
+        {"arr": np.zeros(2)},
+        {1: "a"},
+        {"deep": {"x": object()}},
+        [1, 2],
+        "text",
+        3,
+        {"": 1},
+    ],
 )
 def test_extra_rejects_non_json_values(extra: Any) -> None:
     """WP-1.7 AC2: a set, bytes, NaN, infinity, numpy scalar/array, non-str key, a non-mapping
@@ -181,7 +196,8 @@ def test_spectra_sorted_unique_and_validated() -> None:
     a, b = SpectrumSource("a", "MIT", "A"), SpectrumSource("b", "MIT", "B")
     source = [b, a]
     p = Provenance(**fields(spectra=source))
-    assert p.spectra == (a, b) and isinstance(p.spectra, tuple)
+    assert p.spectra == (a, b)
+    assert isinstance(p.spectra, tuple)
     source.append(SpectrumSource("c", "MIT", "C"))
     assert len(p.spectra) == 2
     for bad in ([a, a], [a, "b"], "ab", {"a": 1}, 5, [{"id": "a"}]):
@@ -200,7 +216,7 @@ def test_spectrum_source_fields_validated(field: str, bad: Any) -> None:
 
 
 def test_spectrum_source_length_boundaries() -> None:
-    """WP-1.7 AC2: id 256, licence 128 and citation 4096 characters are accepted, one more is not."""
+    """WP-1.7 AC2: id 256, licence 128, citation 4096 characters are accepted, one more is not."""
     SpectrumSource("i" * 256, "l" * 128, "c" * 4096)
     for kwargs in (
         {"id": "i" * 257, "license": "l", "citation": "c"},
@@ -226,10 +242,9 @@ def test_equal_provenance_gives_identical_bytes_regardless_of_key_order() -> Non
     mappings it was built from and the order of the spectra."""
     spectra = [SpectrumSource("b", "MIT", "B"), SpectrumSource("a", "MIT", "A")]
     one = Provenance(**fields(spectra=spectra, extra={"x": 1, "y": {"p": 1, "q": 2}, "z": 3}))
-    two = Provenance(
-        **fields(spectra=spectra[::-1], extra={"z": 3, "y": {"q": 2, "p": 1}, "x": 1})
-    )
-    assert one == two and hash(one) == hash(two)
+    two = Provenance(**fields(spectra=spectra[::-1], extra={"z": 3, "y": {"q": 2, "p": 1}, "x": 1}))
+    assert one == two
+    assert hash(one) == hash(two)
     assert one.to_json_bytes() == two.to_json_bytes()
     assert one.to_json() == two.to_json()
 
@@ -243,7 +258,9 @@ def test_round_trip_is_byte_identical() -> None:
     assert loaded.to_json_bytes() == first
     assert Provenance.from_json(first.decode()) == p
     assert Provenance.from_dict(p.to_dict()) == p
-    assert first.endswith(b"\n") and first.isascii() and first.count(b"\n") == 1
+    assert first.endswith(b"\n")
+    assert first.isascii()
+    assert first.count(b"\n") == 1
 
 
 def test_loading_accepts_any_key_order_and_whitespace() -> None:
@@ -260,7 +277,9 @@ def test_non_ascii_round_trip() -> None:
     raw = p.to_json_bytes()
     assert raw.isascii()
     back = Provenance.from_json(raw)
-    assert back == p and back.renderer_name == "mitsuba é" and back.extra["ключ"] == "値😀"
+    assert back == p
+    assert back.renderer_name == "mitsuba é"
+    assert back.extra["ключ"] == "値😀"
 
 
 def test_equality_distinguishes_json_types_and_other_objects() -> None:
@@ -268,8 +287,10 @@ def test_equality_distinguishes_json_types_and_other_objects() -> None:
     another type is NotImplemented-False."""
     values = [Provenance(**fields(extra={"v": v})) for v in (1, 1.0, True)]
     assert len({p.to_json() for p in values}) == 3
-    assert values[0] != values[1] and values[0] != values[2]
-    assert values[0] != "x" and (values[0] == 1) is False
+    assert values[0] != values[1]
+    assert values[0] != values[2]
+    assert values[0] != "x"
+    assert (values[0] == 1) is False
     assert len({make_provenance(), make_provenance()}) == 1
 
 
@@ -277,9 +298,14 @@ def test_changing_any_field_changes_equality() -> None:
     """WP-1.7 AC2: provenance equality looks at every field."""
     base = make_provenance()
     for change in (
-        {"seed": 8}, {"renderer_name": "other"}, {"renderer_version": "9"},
-        {"input_documents_hash": "sha256:00"}, {"software_name": "x"}, {"software_version": "9"},
-        {"extra": {}}, {"spectra": ()},
+        {"seed": 8},
+        {"renderer_name": "other"},
+        {"renderer_version": "9"},
+        {"input_documents_hash": "sha256:00"},
+        {"software_name": "x"},
+        {"software_version": "9"},
+        {"extra": {}},
+        {"spectra": ()},
     ):
         assert dataclasses.replace(base, **change) != base
 
@@ -292,7 +318,7 @@ def test_loading_rejects_unknown_and_missing_fields() -> None:
     """WP-1.7 AC2: unknown and missing top-level and spectrum fields each give InvalidProductError
     naming them."""
     data = good_dict()
-    with pytest.raises(InvalidProductError, match="unknown keys.*surprise"):
+    with pytest.raises(InvalidProductError, match=r"unknown keys.*surprise"):
         Provenance.from_dict({**data, "surprise": 1})
     for key in list(data):
         trimmed = {k: v for k, v in data.items() if k != key}
@@ -343,8 +369,13 @@ def test_loading_rejects_bad_value_types() -> None:
     NaN in extra) are InvalidProductError."""
     data = good_dict()
     for change in (
-        {"spectra": {}}, {"spectra": ["x"]}, {"seed": 1.5}, {"seed": -1}, {"extra": []},
-        {"extra": {"x": [{"y": float("nan")}]}}, {"renderer_name": 3},
+        {"spectra": {}},
+        {"spectra": ["x"]},
+        {"seed": 1.5},
+        {"seed": -1},
+        {"extra": []},
+        {"extra": {"x": [{"y": float("nan")}]}},
+        {"renderer_name": 3},
     ):
         with pytest.raises(InvalidProductError):
             Provenance.from_dict({**data, **change})
@@ -374,7 +405,9 @@ def test_writers_refuse_a_product_without_provenance(product: Product) -> None:
 
 text = st.text(st.characters(codec="utf-8", exclude_categories=["C", "Z"]), min_size=1, max_size=12)
 json_leaf = st.one_of(
-    st.none(), st.booleans(), st.integers(-(2**128), 2**128),
+    st.none(),
+    st.booleans(),
+    st.integers(-(2**128), 2**128),
     st.floats(allow_nan=False, allow_infinity=False),
     st.text(st.characters(codec="utf-8"), max_size=10),
 )
@@ -390,8 +423,9 @@ provenances = st.builds(
     Provenance,
     renderer_name=text,
     renderer_version=text,
-    input_documents_hash=st.text(st.characters(min_codepoint=33, max_codepoint=126), min_size=1,
-                                 max_size=40),
+    input_documents_hash=st.text(
+        st.characters(min_codepoint=33, max_codepoint=126), min_size=1, max_size=40
+    ),
     seed=st.integers(0, MAX_SEED),
     spectra=sources,
     extra=st.dictionaries(text, json_values, max_size=4),

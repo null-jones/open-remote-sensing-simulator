@@ -19,8 +19,10 @@ def test_defaults_are_the_documented_values() -> None:
     d = DEFAULT_READ_LIMITS
     assert (d.max_rows, d.max_cols, d.max_bands, d.max_layers) == (65_536, 65_536, 4_096, 256)
     assert d.max_layer_bytes == 32 * 2**30
-    assert d.max_header_bytes == 2**20 and d.max_metadata_bytes == 16 * 2**20
-    assert d.max_chunk_bytes == 256 * 2**20 and d.max_files == 1_000_000
+    assert d.max_header_bytes == 2**20
+    assert d.max_metadata_bytes == 16 * 2**20
+    assert d.max_chunk_bytes == 256 * 2**20
+    assert d.max_files == 1_000_000
     assert ReadLimits() == DEFAULT_READ_LIMITS
 
 

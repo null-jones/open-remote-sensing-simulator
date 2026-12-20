@@ -59,8 +59,8 @@ def deadline(seconds: int) -> Iterator[None]:
 
 def open_fd_count() -> int:
     for root in ("/dev/fd", "/proc/self/fd"):
-        if os.path.isdir(root):
-            return len(os.listdir(root))
+        if Path(root).is_dir():
+            return len(list(Path(root).iterdir()))
     pytest.skip("cannot count descriptors")
 
 
@@ -128,7 +128,9 @@ def test_file_written_via_temporary_sibling_and_renamed(tmp_path: Path) -> None:
     with atomic_file(tmp_path, "out.bin", overwrite=False) as handle:
         handle.write(b"abc")
         inside = names(tmp_path)
-        assert len(inside) == 1 and inside[0].startswith(".out.bin.") and inside[0].endswith(".tmp")
+        assert len(inside) == 1
+        assert inside[0].startswith(".out.bin.")
+        assert inside[0].endswith(".tmp")
         assert not (tmp_path / "out.bin").exists()
     assert names(tmp_path) == ["out.bin"]
     assert (tmp_path / "out.bin").read_bytes() == b"abc"
@@ -150,7 +152,7 @@ def test_existing_file_refused_without_overwrite_and_unchanged(tmp_path: Path) -
 def test_commit_race_without_overwrite_loses_cleanly(tmp_path: Path) -> None:
     """WP-1.7 AC6: if the target appears while writing, the commit is refused (not replaced)
     and the temporary file is removed."""
-    with pytest.raises(TargetExistsError), atomic_file(tmp_path, "t.bin", overwrite=False) as h:
+    with pytest.raises(TargetExistsError), atomic_file(tmp_path, "t.bin", overwrite=False) as h:  # noqa: PT012
         h.write(b"mine")
         (tmp_path / "t.bin").write_bytes(b"theirs")
     assert (tmp_path / "t.bin").read_bytes() == b"theirs"
@@ -166,7 +168,7 @@ def test_failure_midway_leaves_nothing_partial(
     write_file(tmp_path, "t.bin", b"original")
     before = names(tmp_path)
     expected: Any = exc_type if exc_type is KeyboardInterrupt else ProductWriteError
-    with pytest.raises(expected), atomic_file(tmp_path, "t.bin", overwrite=True) as handle:
+    with pytest.raises(expected), atomic_file(tmp_path, "t.bin", overwrite=True) as handle:  # noqa: PT012
         handle.write(b"partial")
         handle.flush()
         raise exc_type("boom")
@@ -176,7 +178,7 @@ def test_failure_midway_leaves_nothing_partial(
 
 def test_failure_leaves_no_new_target(tmp_path: Path) -> None:
     """WP-1.7 AC6: a failed write to a fresh name leaves the directory empty."""
-    with pytest.raises(ProductWriteError), atomic_file(tmp_path, "n.bin", overwrite=False) as h:
+    with pytest.raises(ProductWriteError), atomic_file(tmp_path, "n.bin", overwrite=False) as h:  # noqa: PT012
         h.write(b"x")
         raise ValueError("boom")
     assert names(tmp_path) == []
@@ -252,9 +254,11 @@ def test_missing_and_non_directory_parent(tmp_path: Path) -> None:
     (tmp_path / "f").write_bytes(b"x")
     with pytest.raises(ProductWriteError, match="not a directory"):
         write_file(tmp_path / "f", "t.bin", b"x")
-    with pytest.raises(ProductWriteError):
-        with atomic_directory(tmp_path / "missing", "t", overwrite=False):
-            pass
+    with (
+        pytest.raises(ProductWriteError),
+        atomic_directory(tmp_path / "missing", "t", overwrite=False),
+    ):
+        pass
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
@@ -266,9 +270,11 @@ def test_read_only_parent_gives_specific_error(tmp_path: Path) -> None:
     try:
         with pytest.raises(ProductWriteError, match="temporary"):
             write_file(parent, "t.bin", b"x")
-        with pytest.raises(ProductWriteError, match="temporary"):
-            with atomic_directory(parent, "t", overwrite=False):
-                pass
+        with (
+            pytest.raises(ProductWriteError, match="temporary"),
+            atomic_directory(parent, "t", overwrite=False),
+        ):
+            pass
         assert names(parent) == []
     finally:
         parent.chmod(0o755)
@@ -287,7 +293,7 @@ def test_concurrent_writers_do_not_collide(tmp_path: Path) -> None:
                 write_file(tmp_path, f"f{index}_{round_}.bin", bytes([index]) * 1000)
                 with atomic_directory(tmp_path, f"d{index}_{round_}", overwrite=False) as tmp:
                     (tmp / "x").write_bytes(b"y")
-        except BaseException as exc:  # noqa: BLE001 - collected and re-raised below
+        except BaseException as exc:
             errors.append(exc)
 
     threads = [threading.Thread(target=work, args=(i,)) for i in range(8)]
@@ -320,7 +326,8 @@ def test_same_target_race_has_exactly_one_winner(tmp_path: Path) -> None:
         t.start()
     for t in threads:
         t.join()
-    assert results.count("ok") == 1 and results.count("exists") == 5
+    assert results.count("ok") == 1
+    assert results.count("exists") == 5
     assert names(tmp_path) == ["same.bin"]
     assert len(set((tmp_path / "same.bin").read_bytes())) == 1
 
@@ -332,15 +339,18 @@ def test_directory_commit_and_overwrite(tmp_path: Path) -> None:
     """WP-1.7 AC6: a directory is built in a temporary sibling then renamed; an existing one is
     refused (unchanged) without overwrite and replaced with it."""
     with atomic_directory(tmp_path, "d", overwrite=False) as tmp:
-        assert tmp.parent == tmp_path.resolve() and tmp.name.startswith(".d.")
+        assert tmp.parent == tmp_path.resolve()
+        assert tmp.name.startswith(".d.")
         (tmp / "a").write_bytes(b"1")
     assert names(tmp_path) == ["d"]
     with pytest.raises(TargetExistsError), atomic_directory(tmp_path, "d", overwrite=False) as tmp:
         (tmp / "a").write_bytes(b"2")
-    assert (tmp_path / "d" / "a").read_bytes() == b"1" and names(tmp_path) == ["d"]
+    assert (tmp_path / "d" / "a").read_bytes() == b"1"
+    assert names(tmp_path) == ["d"]
     with atomic_directory(tmp_path, "d", overwrite=True) as tmp:
         (tmp / "b").write_bytes(b"3")
-    assert names(tmp_path / "d") == ["b"] and names(tmp_path) == ["d"]
+    assert names(tmp_path / "d") == ["b"]
+    assert names(tmp_path) == ["d"]
 
 
 @pytest.mark.parametrize("exc_type", [RuntimeError, KeyboardInterrupt])
@@ -352,11 +362,12 @@ def test_directory_failure_leaves_nothing_and_keeps_existing(
     with atomic_directory(tmp_path, "d", overwrite=False) as tmp:
         (tmp / "a").write_bytes(b"1")
     expected: Any = exc_type if exc_type is KeyboardInterrupt else ProductWriteError
-    with pytest.raises(expected), atomic_directory(tmp_path, "d", overwrite=True) as tmp:
+    with pytest.raises(expected), atomic_directory(tmp_path, "d", overwrite=True) as tmp:  # noqa: PT012
         (tmp / "sub").mkdir()
         (tmp / "sub" / "partial").write_bytes(b"x")
         raise exc_type("boom")
-    assert names(tmp_path) == ["d"] and (tmp_path / "d" / "a").read_bytes() == b"1"
+    assert names(tmp_path) == ["d"]
+    assert (tmp_path / "d" / "a").read_bytes() == b"1"
 
 
 def test_directory_commit_failure_restores_backup(
@@ -376,16 +387,18 @@ def test_directory_commit_failure_restores_backup(
     with pytest.raises(ProductWriteError), atomic_directory(tmp_path, "d", overwrite=True) as tmp:
         (tmp / "b").write_bytes(b"2")
     monkeypatch.undo()
-    assert names(tmp_path) == ["d"] and names(tmp_path / "d") == ["a"]
+    assert names(tmp_path) == ["d"]
+    assert names(tmp_path / "d") == ["a"]
 
 
 def test_directory_exists_after_wrong_race_is_reinspected(tmp_path: Path) -> None:
     """WP-1.7 AC6: a target created during the fill is refused without overwrite."""
-    with pytest.raises(TargetExistsError), atomic_directory(tmp_path, "d", overwrite=False) as tmp:
+    with pytest.raises(TargetExistsError), atomic_directory(tmp_path, "d", overwrite=False) as tmp:  # noqa: PT012
         (tmp / "x").write_bytes(b"1")
         (tmp_path / "d").mkdir()
         (tmp_path / "d" / "theirs").write_bytes(b"t")
-    assert names(tmp_path) == ["d"] and names(tmp_path / "d") == ["theirs"]
+    assert names(tmp_path) == ["d"]
+    assert names(tmp_path / "d") == ["theirs"]
 
 
 # ---------------------------------------------------------------------- readers
@@ -410,7 +423,8 @@ def test_open_untrusted_regular_file(tmp_path: Path) -> None:
     (tmp_path / "f").write_bytes(b"12345")
     handle, size = open_untrusted(tmp_path / "f", "thing")
     with handle:
-        assert size == 5 and handle.read() == b"12345"
+        assert size == 5
+        assert handle.read() == b"12345"
     with pytest.raises(ProductNotFoundError):
         open_untrusted(tmp_path / "missing", "thing")
 

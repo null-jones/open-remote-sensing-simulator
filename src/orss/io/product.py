@@ -405,7 +405,14 @@ class Layer:
         )
         if "{" in self.description or "}" in self.description:
             raise InvalidProductError(f"layer {name!r}: description must not contain braces")
-        stored = data.copy() if copy else data.view()
+        if copy:
+            # A view of a read-only private copy: NumPy refuses to make such a view writeable
+            # again (a plain read-only copy could be re-enabled with ``flags.writeable = True``).
+            private = data.copy()
+            private.flags.writeable = False
+            stored = private.view()
+        else:
+            stored = data.view()
         stored.flags.writeable = False
         object.__setattr__(self, "data", stored)
 
