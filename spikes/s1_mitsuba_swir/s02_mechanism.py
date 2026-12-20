@@ -103,7 +103,7 @@ def main() -> None:
         scene = mi.load_dict(scene_dict)
         n_seeds = 8
         m2_seeds = s1lib.derive_seeds(201, n_seeds)
-        per_seed = np.array([s1lib.render_band_images(scene, spp=64, seed=seed).mean(axis=(0, 1)) for seed in m2_seeds])
+        per_seed = np.array([s1lib.render_band_images(scene, spp=1024, seed=seed).mean(axis=(0, 1)) for seed in m2_seeds])
         integrator = scene.integrator()
         film_mean = per_seed.mean(axis=0)
         centroid_expected = np.array(
@@ -122,7 +122,7 @@ def main() -> None:
             "relative_error": (centroid_rendered / centroid_expected - 1).tolist(),
             "n_seeds": n_seeds,
             "seeds": m2_seeds,
-            "spp_per_seed": 64,
+            "spp_per_seed": 1024,
             "min_wavelength_seen_nm": integrator.min_seen_nm,
             "max_wavelength_seen_nm": integrator.max_seen_nm,
             "wavelengths_seen": integrator.count,

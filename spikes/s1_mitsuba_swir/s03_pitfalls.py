@@ -9,9 +9,11 @@ what Mitsuba does. None of these raise an error or a warning unless stated.
   P3  reflectance given as RGB                 -> sRGB sigmoid upsampling extrapolated into the SWIR
   P4  reflectance given as a float             -> 'uniform', constant at every wavelength (safe)
   P5  SRF given as 'uniform'                   -> specfilm construction fails (std::bad_alloc)
-  P6  spectrum table shorter than the band     -> zero outside the table, no warning
+  P6  spectrum table shorter than the band     -> zero outside the table, no warning (a band
+                                                  straddling the table end is biased low; the
+                                                  ~1 % end-band shortfall fixed in s1lib shows it)
   P7  blackbody emitter with default range     -> zero outside 360-830 nm
-  P8  specfilm channel order                   -> alphabetical by name, not definition order
+  P8  specfilm channel order                   -> definition order (the plugin docs say alphabetical)
   P9  specfilm component_format default        -> float16 when written to EXR
   P10 sensor 'srf' together with specfilm      -> error (good)
   P11 'spectrum' dict with (lambda, value) pairs -> 'regular'/'irregular' plugin (safe)
@@ -226,15 +228,15 @@ def main() -> None:
     except Exception as exc:  # noqa: BLE001 - recording the exact error is the point
         out["P10_sensor_srf_with_specfilm"] = f"{type(exc).__name__}: {str(exc).strip().splitlines()[-1][:300]}"
 
-    # P11: 'spectrum' dict with wavelength/value pairs, irregular spacing, out to 2500 nm.
+    # P11: 'spectrum' dict with wavelength/value pairs, irregular spacing, over the whole table.
     pairs = [(float(w), float(v)) for w, v in zip(rho.wavelength_nm[::7], rho.values[::7], strict=True)]
-    if pairs[-1][0] != 2500.0:
-        pairs.append((2500.0, float(rho.values[-1])))
+    if pairs[-1][0] != rho.max_nm:
+        pairs.append((rho.max_nm, float(rho.values[-1])))
     p11 = plate(bands, {"type": "spectrum", "value": pairs}, e.to_mitsuba())
-    rho_pairs = s1lib.TabulatedSpectrum  # noqa: F841 - expected value below uses np.interp on the pairs directly
+    # expected value: np.interp on the pairs, tabulated finely enough to be exact at these knots
     wl_p = np.array([p[0] for p in pairs])
     v_p = np.array([p[1] for p in pairs])
-    grid = s1lib.regular_grid_nm(400.0, 2500.0, 0.25)
+    grid = s1lib.regular_grid_nm(rho.min_nm, rho.max_nm, 0.25)
     rho_irregular_on_grid = s1lib.TabulatedSpectrum(grid, np.interp(grid, wl_p, v_p))
     exp11 = expected_plate(bands, rho_irregular_on_grid, e)
     out["P11_spectrum_pairs"] = {"rendered": p11, "expected": exp11, "ratio": p11 / exp11}

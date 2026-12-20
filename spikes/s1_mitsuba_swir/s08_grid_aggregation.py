@@ -22,6 +22,7 @@ Run:    uv run --project spikes/s1_mitsuba_swir python spikes/s1_mitsuba_swir/s0
 
 from __future__ import annotations
 
+import itertools
 import math
 import sys
 
@@ -38,7 +39,7 @@ BASE_SEED = 801
 
 def box_bandset(lo_nm: float, hi_nm: float, width_nm: float) -> s1lib.BandSet:
     edges = s1lib.regular_grid_nm(lo_nm, hi_nm, width_nm)
-    srfs = tuple(s1lib.TabulatedSpectrum(np.array([a, b]), np.ones(2)) for a, b in zip(edges[:-1], edges[1:], strict=True))
+    srfs = tuple(s1lib.TabulatedSpectrum(np.array([a, b]), np.ones(2)) for a, b in itertools.pairwise(edges))
     names = tuple(f"box_{i:04d}" for i in range(len(srfs)))
     return s1lib.BandSet(names, 0.5 * (edges[:-1] + edges[1:]), np.full(len(srfs), width_nm), srfs)
 

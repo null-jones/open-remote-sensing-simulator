@@ -21,7 +21,7 @@ import s04a_lambertian_plate as case4a
 import s1lib
 
 sys.path.insert(0, str(s1lib.SPIKE_DIR / "tests"))
-import bandcheck  # noqa: E402
+import bandcheck
 
 N_SEEDS = 32
 SPP = 512

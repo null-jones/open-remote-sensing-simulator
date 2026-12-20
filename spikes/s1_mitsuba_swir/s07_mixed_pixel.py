@@ -97,14 +97,42 @@ def main(argv: list[str]) -> int:
                 used = sc.sensors()[0].sampler().sample_count()
                 rec = {"n_bands": n, "spp": used, "pixels": kind, "sampler": sampler, "seed": seed, "wall_time_s": t.elapsed_s, **m}
                 records.append(rec)
-                rows.append([n, used, kind, sampler, seed, m["noise"], m["adj_band_corr"], m["spectral_jitter"], m["max_abs_rel_err_of_image_mean"], t.elapsed_s])
+                rows.append(
+                    [
+                        n,
+                        used,
+                        kind,
+                        sampler,
+                        seed,
+                        m["noise"],
+                        m["adj_band_corr"],
+                        m["spectral_jitter"],
+                        m["max_abs_rel_err_of_image_mean"],
+                        t.elapsed_s,
+                    ]
+                )
                 print(rec)
-    header = ["n_bands", "spp", "pixels", "sampler", "seed", "median_pixel_rel_noise", "adjacent_band_error_corr", "median_spectral_jitter", "max_abs_rel_err_of_image_mean", "wall_time_s"]
+    header = [
+        "n_bands",
+        "spp",
+        "pixels",
+        "sampler",
+        "seed",
+        "median_pixel_rel_noise",
+        "adjacent_band_error_corr",
+        "median_spectral_jitter",
+        "max_abs_rel_err_of_image_mean",
+        "wall_time_s",
+    ]
     s1lib.write_csv(f"07_mixed_pixel_{variant}.csv", header, rows)
 
     # Projection row for 512 x 512 px, 200 bands, 1 % per-pixel per-band noise, mixed pixels,
     # stratified sampler: local log-log slope between 1024 and 4096 spp.
-    pts = [(r["spp"], r["noise"], r["wall_time_s"]) for r in records if r["n_bands"] == 200 and r["pixels"] == "mixed" and r["sampler"] == "stratified"]
+    pts = [
+        (r["spp"], r["noise"], r["wall_time_s"])
+        for r in records
+        if r["n_bands"] == 200 and r["pixels"] == "mixed" and r["sampler"] == "stratified"
+    ]
     (s1, n1, _), (s2, n2, t2) = pts[-2], pts[-1]
     slope = math.log(n2 / n1) / math.log(s2 / s1)
     spp_needed = s2 * (0.01 / n2) ** (1.0 / slope)

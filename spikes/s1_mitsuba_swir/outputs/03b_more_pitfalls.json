@@ -73,14 +73,14 @@
     "all_zero": "RuntimeError: [parser.cpp:1720] At dictionary node \"plate.bsdf.reflectance\": failed to instantiate texture plugin of type \"regular\": [distr_1d.h:586] ContinuousDistribution: no probability mass found!"
   },
   "Q3_one_nan_knot_band_values": [
-    3.5591098330914974,
-    3.6149645261466503,
-    1.8123360015451908,
-    1.089241337031126,
-    1.4273154363036156,
-    0.2623443950433284,
-    0.22998734330758452,
-    0.06091868772637099
+    NaN,
+    NaN,
+    NaN,
+    NaN,
+    NaN,
+    NaN,
+    NaN,
+    NaN
   ],
   "Q4_percent_reflectance_implied_rho_over_true": [
     99.62785262998557,

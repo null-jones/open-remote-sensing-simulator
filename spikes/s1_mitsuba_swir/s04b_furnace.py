@@ -53,9 +53,7 @@ def expected_film(bands: s1lib.BandSet) -> tuple[np.ndarray, np.ndarray]:
     """(exact per-wavelength film_j, coarse band-averaged-input film_j), W m^-2 sr^-1."""
     rho = s1lib.furnace_reflectance_spectrum()
     le = s1lib.furnace_emission_spectrum()
-    exact = np.array(
-        [s1lib.integrate_product(s, [le, rho], transform=lambda v: v[0] / (1.0 - v[1]), subdivisions=16) for s in bands.srfs]
-    )
+    exact = np.array([s1lib.integrate_product(s, [le, rho], transform=lambda v: v[0] / (1.0 - v[1]), subdivisions=16) for s in bands.srfs])
     coarse = []
     for s in bands.srfs:
         r_int = s1lib.srf_integral_nm(s)

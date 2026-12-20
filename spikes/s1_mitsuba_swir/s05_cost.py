@@ -106,7 +106,8 @@ def main() -> None:
                 if JIT and n == 300 and spp > 256:
                     continue  # keep GPU memory bounded on this laptop
                 record("A", kind, n, "independent", spp)
-    for n in [10, 30, 100, 200, 300, 1000]:
+    # N = 10 is omitted: its 210 nm wide responses run past the 250-2650 nm scene tables.
+    for n in [30, 100, 200, 300, 1000]:
         record("B", "plate", n, "independent", 64)
     for kind in ["plate", "furnace"]:
         for n in [30, 300]:

@@ -115,7 +115,12 @@ def main(argv: list[str]) -> int:
     # Q3 one NaN knot at 1200 nm (inside the 1200 nm band).
     values = rho.values.copy()
     values[np.argmin(np.abs(rho.wavelength_nm - 1200.0))] = np.nan
-    nan_spec = {"type": "regular", "wavelength_min": rho.min_nm, "wavelength_max": rho.max_nm, "values": ", ".join(f"{v:.17g}" for v in values)}
+    nan_spec = {
+        "type": "regular",
+        "wavelength_min": rho.min_nm,
+        "wavelength_max": rho.max_nm,
+        "values": ", ".join(f"{v:.17g}" for v in values),
+    }
     try:
         out["Q3_one_nan_knot_band_values"] = plate_film(bands, nan_spec, e, seeds[3]).tolist()
     except Exception as exc:  # noqa: BLE001
@@ -124,7 +129,8 @@ def main(argv: list[str]) -> int:
     # Q4 reflectance in percent.
     pct = s1lib.TabulatedSpectrum(rho.wavelength_nm, 100.0 * rho.values)
     out["Q4_percent_reflectance_implied_rho_over_true"] = (
-        implied_rho(plate_film(bands, pct, e, seeds[4]), bands, e) / np.array([s1lib.integrate_product(s, [rho, e]) / s1lib.integrate_product(s, [e]) for s in bands.srfs])
+        implied_rho(plate_film(bands, pct, e, seeds[4]), bands, e)
+        / np.array([s1lib.integrate_product(s, [rho, e]) / s1lib.integrate_product(s, [e]) for s in bands.srfs])
     ).tolist()
 
     # Q5 wavelengths in micrometres.
@@ -134,7 +140,14 @@ def main(argv: list[str]) -> int:
     # Q6 truncated response: Gaussian FWHM 20 nm at 1200 nm, cut at +/-0.5 FWHM versus +/-2 FWHM,
     # constant radiance L = 1: film = integral R, i.e. the signal the band actually collects.
     def env_film(srf: s1lib.TabulatedSpectrum) -> float:
-        film_d = {"type": "specfilm", "width": 2, "height": 2, "component_format": "float32", "rfilter": {"type": "box"}, "band_000": srf.to_mitsuba()}
+        film_d = {
+            "type": "specfilm",
+            "width": 2,
+            "height": 2,
+            "component_format": "float32",
+            "rfilter": {"type": "box"},
+            "band_000": srf.to_mitsuba(),
+        }
         sc = mi.load_dict(
             {
                 "type": "scene",

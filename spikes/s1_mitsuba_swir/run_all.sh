@@ -20,6 +20,7 @@ run $S/s04a_test_margin.py 50                                   # outputs/04a_te
 run $S/s04b_furnace.py scalar_spectral 256 1024 cube            # outputs/04b_furnace_scalar_spectral.{csv,json}
 run $S/s04b_sphere_emitter_bias.py                              # outputs/04b_sphere_emitter_bias.json
 run $S/s05_cost.py scalar_spectral                              # outputs/05_cost_*scalar_spectral*
+run $S/s05b_stratified_bias_check.py scalar_spectral            # outputs/05b_stratified_bias_check.json
 run $S/s06_determinism.py                                       # outputs/06_determinism.json (also runs Metal)
 run $S/s07_mixed_pixel.py scalar_spectral                       # outputs/07_mixed_pixel_scalar_spectral.{csv,json}
 run $S/s08_grid_aggregation.py scalar_spectral                  # outputs/08_grid_aggregation_scalar_spectral.json
