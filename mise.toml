@@ -1,0 +1,51 @@
+# Tool versions and project tasks. `mise run setup` then `mise run check`.
+# CI runs exactly these tasks (see .github/workflows/ci.yml).
+
+min_version = "2026.12.4"
+
+[tools]
+python = "3.12.16"
+uv = "0.14.0"
+ruff = "0.17.8"
+
+[env]
+# Make uv use the mise-pinned interpreter instead of downloading its own.
+UV_PYTHON_PREFERENCE = "only-system"
+UV_PYTHON_DOWNLOADS = "never"
+
+[tasks.setup]
+description = "Install pinned tools and the locked Python environment"
+run = ["mise install", "uv sync --locked"]
+
+[tasks.fmt]
+description = "Apply formatting and autofixable lint fixes"
+run = ["ruff format .", "ruff check --fix ."]
+
+[tasks.lint]
+description = "Lint with ruff"
+run = "ruff check ."
+
+[tasks.fmt-check]
+description = "Check formatting without changing files"
+run = "ruff format --check ."
+
+[tasks.typecheck]
+description = "Type-check src/ with mypy (strict)"
+run = "uv run --locked mypy"
+
+[tasks.test]
+description = "Run the default test suite (excludes slow, gpu, network, external)"
+run = "uv run --locked pytest"
+
+[tasks.check]
+description = "Everything CI runs: lint, format check, typecheck, tests"
+run = [
+  { task = "lint" },
+  { task = "fmt-check" },
+  { task = "typecheck" },
+  { task = "test" },
+]
+
+[tasks.clean]
+description = "Remove caches, coverage and build outputs (keeps .venv)"
+run = "rm -rf .mypy_cache .ruff_cache .pytest_cache .coverage .coverage.* coverage.xml htmlcov dist build"
