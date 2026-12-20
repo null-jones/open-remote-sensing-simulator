@@ -38,7 +38,9 @@ from numpy.typing import NDArray
 from orss.errors import (
     CorruptProductError,
     InvalidProductError,
+    LimitExceededError,
     ProductNotFoundError,
+    UnsafePathError,
     UnsupportedProductError,
 )
 from orss.io._fs import (
@@ -107,6 +109,7 @@ _WAVELENGTH_SCALE = {
     "um": 1000.0,
 }
 _INT_PATTERN = re.compile(r"[0-9]{1,15}")
+_LONG_INT_PATTERN = re.compile(r"[0-9]{16,}")
 _SIGNED_INT_PATTERN = re.compile(r"[-+]?[0-9]{1,20}")
 _THIRD_PARTY_DATA_SUFFIXES = ("", ".img", ".dat", ".raw", ".bin")
 
@@ -257,11 +260,23 @@ def write_envi(
         provenance_file=provenance_file,
         provenance_sha256=hashlib.sha256(provenance_bytes).hexdigest(),
     )
+    if selected.description != selected.description.strip():
+        raise InvalidProductError(
+            f"layer {layer!r}: description has leading or trailing spaces, which an ENVI header "
+            "cannot keep; remove them"
+        )
+    try:
+        header_bytes = header.encode("ascii")
+    except UnicodeEncodeError as exc:
+        raise InvalidProductError(
+            f"layer {layer!r}: the description must be ASCII to be written to an ENVI header "
+            f"({exc.reason} at position {exc.start})"
+        ) from exc
     with atomic_directory(directory, name, overwrite=overwrite) as tmp:
         with (tmp / (selected.name + DATA_SUFFIX)).open("xb") as handle:
             _write_data(handle, selected.data, file_dtype, interleave)
         (tmp / provenance_file).write_bytes(provenance_bytes)
-        (tmp / (selected.name + HEADER_SUFFIX)).write_bytes(header.encode("ascii"))
+        (tmp / (selected.name + HEADER_SUFFIX)).write_bytes(header_bytes)
     return Path(directory).resolve() / name
 
 
@@ -344,6 +359,10 @@ def _int_field(
         if default is None:
             raise CorruptProductError(f"ENVI header is missing the required field {key!r}")
         return default
+    if _LONG_INT_PATTERN.fullmatch(value) and not _INT_PATTERN.fullmatch(value):
+        raise LimitExceededError(
+            f"ENVI header field {key!r} is a number with {len(value)} digits, far beyond any limit"
+        )
     if not _INT_PATTERN.fullmatch(value):
         raise CorruptProductError(
             f"ENVI header field {key!r} must be a non-negative integer, got {value[:40]!r}"
@@ -577,7 +596,10 @@ def read_envi(
     provenance = _read_provenance(header_path, header.fields, limits)
     is_orss = "orss provenance file" in header.fields
     data_path = _data_path(header_path, is_orss)
-    handle, size = open_untrusted(data_path, "ENVI data file")
+    try:
+        handle, size = open_untrusted(data_path, "ENVI data file")
+    except IsADirectoryError as exc:  # open_untrusted leaks this for a directory (see report)
+        raise UnsafePathError(f"ENVI data path {str(data_path)!r} is a directory") from exc
     with handle:
         expected = header.header_offset + nbytes
         if size != expected:

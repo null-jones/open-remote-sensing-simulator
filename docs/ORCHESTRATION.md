@@ -8,7 +8,7 @@ ORSS is developed by AI agents under an orchestrator, with the project owner ver
 |---|---|
 | Owner | Sets goals, answers feature questions, verifies each milestone |
 | Orchestrator | Owns scope. Breaks the plan into work packages, briefs agents, triages review findings, merges, keeps status and docs current, tells the owner when to verify |
-| Development agent | Builds exactly one work package on its own branch and reports against its acceptance criteria |
+| Development agent | Builds exactly one work package, or one sub-package of it, on its own branch and reports against its acceptance criteria. From 2026-12-20 development agents are Sonnet with deliberately small scopes: typically one module or one group of related acceptance criteria |
 | Scientific reviewer | Checks physics, mathematics and numerical method against published sources |
 | Code reviewer | Checks structure, clarity, conventions, tests and coverage |
 | Adversarial reviewer | Tries to break the code and the tests |
@@ -18,7 +18,7 @@ ORSS is developed by AI agents under an orchestrator, with the project owner ver
 1. **Brief.** The orchestrator writes a scope, the paths the agent may touch, numbered acceptance criteria that can each be tested, and what is out of scope.
 2. **Build.** One development agent works in an isolated git worktree on branch `wp/<id>-<slug>`.
 3. **Self-check.** `mise run check` passes; each acceptance criterion maps to a named test.
-4. **Review.** Reviewers run in parallel on the branch diff and do not see each other's findings. Scientific review applies to work packages tagged `science`; code and adversarial review apply to all.
+4. **Review.** Reviewers run in parallel on the branch diff and do not see each other's findings. Where a package is built as sub-packages, the orchestrator checks each sub-package (full check, spot checks) as it merges into the package's integration branch, and the reviewers review the assembled package once. Scientific review applies to work packages tagged `science`; code and adversarial review apply to all.
 5. **Triage.** The orchestrator classifies every finding and decides what blocks the merge.
 6. **Fix.** Blocking findings go back to the development agent. The reviewer who raised a blocker re-checks the fix.
 7. **Merge.** The orchestrator merges to `main`, pushes, and updates STATUS.md. The merge is complete only when CI on `main` is green: development and review run on macOS, CI runs on Ubuntu, and results can differ in the last bit.
