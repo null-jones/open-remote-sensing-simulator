@@ -192,13 +192,19 @@ def alias_table(weights: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray
 # ---------------------------------------------------------------------------
 
 
-def register_tabulated_sky_emitter() -> None:
+def register_tabulated_sky_emitter(plugin_name: str = "orss_tabulated_sky", direction_sampler: str = "alias") -> None:
     """Register the plugin ``orss_tabulated_sky`` for the active variant.
 
     Must be called after ``mi.set_variant``. The emitter takes one string property,
     ``sky_key``, naming a :class:`TabulatedSky` previously put in a module-level registry
     by :func:`install_sky` (plugin properties cannot carry arbitrary Python objects).
+
+    ``direction_sampler``: "alias" (default, O(1), loop-free) or "discrete_distribution"
+    (``mi.DiscreteDistribution``, a binary search). The latter exists only to reproduce the
+    Metal compile stall recorded by a0_probes.py.
     """
+    if direction_sampler not in ("alias", "discrete_distribution"):
+        raise ValueError("direction_sampler must be 'alias' or 'discrete_distribution'")
     import drjit as dr
     import mitsuba as mi
 
@@ -245,6 +251,7 @@ def register_tabulated_sky_emitter() -> None:
             weights = sky.cell_sampling_weights()
             prob, alias, pmf = alias_table(weights)
             self.n_cells = len(weights)
+            self.distr = mi.DiscreteDistribution(weights.astype(np.float32)) if direction_sampler == "discrete_distribution" else None
             if is_jit:
                 self.alias_prob, self.alias_idx, self.cell_pmf = mi.Float(prob), mi.UInt32(alias), mi.Float(pmf)
             else:
@@ -307,7 +314,10 @@ def register_tabulated_sky_emitter() -> None:
         def sample_direction(self, it, sample, active=True):
             # Walker alias method: O(1), no loop. A binary search (mi.DiscreteDistribution)
             # puts a symbolic loop inside the emitter's symbolic call, which the Metal
-            # backend did not finish compiling in > 5 min (see a0_mechanisms.py).
+            # backend did not finish compiling in > 5 min (see a0_probes.py).
+            if self.distr is not None:
+                idx, u, _ = self.distr.sample_reuse_pmf(sample.x, active)
+                return self._finish_sample(it, sample, idx, u, active)
             scaled = sample.x * self.n_cells
             i = dr.minimum(mi.UInt32(scaled), self.n_cells - 1)
             u0 = scaled - mi.Float(i)
@@ -316,6 +326,9 @@ def register_tabulated_sky_emitter() -> None:
             idx = dr.select(keep, i, gather_u(self.alias_idx, i, active))
             u = dr.select(keep, u0 / dr.maximum(p_keep, 1e-30), (u0 - p_keep) / dr.maximum(1.0 - p_keep, 1e-30))
             u = dr.clip(u, 0.0, 0.99999994)
+            return self._finish_sample(it, sample, idx, u, active)
+
+        def _finish_sample(self, it, sample, idx, u, active):
             i_mu = idx // self.n_phi
             i_phi = idx - i_mu * self.n_phi
             mu = (mi.Float(i_mu) + u) * self.dmu
@@ -335,7 +348,8 @@ def register_tabulated_sky_emitter() -> None:
             ds.dist = dist
             ds.emitter = mi.EmitterPtr(self) if is_jit else self
             value = self._lookup(d, it.wavelengths, active)
-            weight = dr.select(ds.pdf > 0.0, value / ds.pdf, 0.0)
+            # scalar variants evaluate both select() branches eagerly: never divide by a zero pdf
+            weight = value * dr.select(ds.pdf > 0.0, 1.0 / dr.maximum(ds.pdf, 1e-30), 0.0)
             return ds, weight
 
         def pdf_direction(self, it, ds, active=True):
@@ -365,16 +379,16 @@ def register_tabulated_sky_emitter() -> None:
         def to_string(self):
             return f"TabulatedSkyEmitter[n_mu={self.n_mu}, n_phi={self.n_phi}, n_wl={self.n_wl}]"
 
-    mi.register_emitter("orss_tabulated_sky", lambda props: TabulatedSkyEmitter(props))
+    mi.register_emitter(plugin_name, lambda props: TabulatedSkyEmitter(props))
 
 
 _SKY_REGISTRY: dict[str, TabulatedSky] = {}
 
 
-def install_sky(key: str, sky: TabulatedSky) -> dict:
+def install_sky(key: str, sky: TabulatedSky, plugin_name: str = "orss_tabulated_sky") -> dict:
     """Make ``sky`` available to the plugin and return the emitter dict for ``mi.load_dict``."""
     _SKY_REGISTRY[key] = sky
-    return {"type": "orss_tabulated_sky", "sky_key": key}
+    return {"type": plugin_name, "sky_key": key}
 
 
 # ---------------------------------------------------------------------------

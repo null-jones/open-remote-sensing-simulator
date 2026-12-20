@@ -90,27 +90,25 @@ def blend_chain_bsdf(index_map: np.ndarray, spectra: list[TabulatedSpectrum], fi
 
 
 def blend_bitplane_bsdf(index_map: np.ndarray, spectra: list[TabulatedSpectrum], filter_type: str = "nearest") -> dict:
-    """Balanced binary blend tree: node at depth d chooses on bit (L-1-d) of the index.
+    """Balanced binary blend tree: node at depth d chooses on bit (L-1-d) of the index, L = ceil(log2 K).
 
-    All nodes at one depth share the same bit-plane texture (one Mitsuba object referenced
-    many times would be ideal; here each node gets its own dict, which load_dict turns into
-    separate bitmap objects -- this is what B4 measures). Leaves beyond K-1 repeat the last
+    All nodes at one depth share one bit-plane bitmap *object* (loaded once, referenced by
+    every node), and every spectrum is one shared ``diffuse`` object, so memory is L maps + K
+    spectra; the tree itself still has 2^L - 1 blend nodes. Leaves beyond K-1 reuse the last
     spectrum (never selected for a valid index map).
     """
+    import mitsuba as mi
+
     k = len(spectra)
     n_bits = max(1, math.ceil(math.log2(k)))
-    planes = [((index_map >> b) & 1).astype(np.float32) for b in range(n_bits)]
+    planes = [mi.load_dict(_bitmap(((index_map >> b) & 1).astype(np.float32), filter_type)) for b in range(n_bits)]
+    leaves = [mi.load_dict(_diffuse(s)) for s in spectra]
 
-    def build(depth: int, prefix: int) -> dict:
+    def build(depth: int, prefix: int):
         if depth == n_bits:
-            return _diffuse(spectra[min(prefix, k - 1)])
+            return leaves[min(prefix, k - 1)]
         bit = n_bits - 1 - depth
-        return {
-            "type": "blendbsdf",
-            "weight": _bitmap(planes[bit], filter_type),
-            "bsdf_0": build(depth + 1, prefix),
-            "bsdf_1": build(depth + 1, prefix | (1 << bit)),
-        }
+        return {"type": "blendbsdf", "weight": planes[bit], "bsdf_0": build(depth + 1, prefix), "bsdf_1": build(depth + 1, prefix | (1 << bit))}
 
     return build(0, 0)
 

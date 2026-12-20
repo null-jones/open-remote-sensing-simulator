@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import resource
 import sys
 import time
 from dataclasses import dataclass
@@ -229,7 +230,7 @@ def run(mechanism: str, variant: str, n_seeds: int, spp: int, case_names: list[s
     mi.set_variant(variant)
     if variant.startswith("metal") and mechanism == "pyemitter":
         # A Python emitter inside the symbolic path loop did not finish compiling on Metal in
-        # > 5 min (a0_mechanisms.py); wavefront (evaluated) loops work.
+        # > 5 min (a0_probes.py); wavefront (evaluated) loops work.
         dr.set_flag(dr.JitFlag.SymbolicLoops, False)
     if mechanism == "pyemitter":
         S.register_tabulated_sky_emitter()
@@ -245,11 +246,14 @@ def run(mechanism: str, variant: str, n_seeds: int, spp: int, case_names: list[s
         if variant.startswith("metal"):
             mi.render(scene, spp=4, seed=10_000)  # warm-up / kernel compilation
         per_seed = []
+        cpu0 = resource.getrusage(resource.RUSAGE_SELF)
         t1 = time.perf_counter()
         for seed in range(n_seeds):
             img = s1lib.render_band_images(scene, spp, seed)
             per_seed.append(img.reshape(-1, len(bs)).mean(axis=0))
         render_s = time.perf_counter() - t1
+        cpu1 = resource.getrusage(resource.RUSAGE_SELF)
+        cpu_s = (cpu1.ru_utime - cpu0.ru_utime) + (cpu1.ru_stime - cpu0.ru_stime)
         mean, se = s1lib.seed_statistics(np.array(per_seed))
         rows = []
         for j in range(len(bs)):
@@ -275,6 +279,7 @@ def run(mechanism: str, variant: str, n_seeds: int, spp: int, case_names: list[s
             "render_s": render_s,
             "samples": n_samples,
             "us_per_sample": 1e6 * render_s / n_samples,
+            "cpu_s_per_wall_s": cpu_s / render_s,
             "max_abs_rel_err_continuous": max(abs(r["rel_err_continuous"]) for r in rows),
             "max_abs_rel_err_discretised": max(abs(r["rel_err_discretised"]) for r in rows),
             "max_abs_z_discretised": max(abs(r["z_discretised"]) for r in rows),
