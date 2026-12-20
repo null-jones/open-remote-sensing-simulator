@@ -51,6 +51,8 @@ Tool versions (Python, uv, ruff) are pinned by mise. For anything that has no ta
 
 **Service layer.** Behaviour lives in `orss.services`. The CLI, HTTP API, MCP server and Studio only adapt it. No logic in an adapter.
 
+**User interfaces.** A UI change is verified by running the app and using it, not by reading code. Each acceptance criterion needs a Playwright end-to-end test against the real backend and a screenshot in your report. See "User-interface work is verified by using the app" in `docs/ORCHESTRATION.md`.
+
 **Licences.** Project code is Apache-2.0. Do not import, vendor or link GPL or LGPL code. GPL tools (libRadtran) are run as external processes behind an optional backend. Do not commit third-party data unless its licence allows redistribution and you record it.
 
 **Physics code.** Each public function's docstring gives the equation, the units of every argument and return value, the validity range and a reference. Longer derivations go in `docs/physics/`.

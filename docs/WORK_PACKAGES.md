@@ -214,6 +214,8 @@ Development moved to smaller packages built by Sonnet agents. A package above is
 | WP-2.5 | Web Studio 3D viewport: scene preview, selection, placement, sun and view gizmos | `ui` |
 | WP-2.6 | User documentation: tutorials, LLM usage guide, tool reference, `llms.txt` | `code` |
 
+Every package in this phase is verified by using the running app or, for the MCP server, by a real model session completing a task with the tools (see ORCHESTRATION.md). Each gets end-to-end tests against the real backend and a usability review.
+
 **Milestone M2.**
 
 ## Later phases (outline)
