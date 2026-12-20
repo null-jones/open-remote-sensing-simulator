@@ -593,6 +593,33 @@ def test_guard_refuses_steep_tabulated_edges_on_a_coarse_grid(offset: float) -> 
     r.weights(grid, quadrature="projected")
 
 
+@pytest.mark.parametrize("offset", [0.25, 0.75])
+def test_guard_refuses_on_centroid_alone(offset: float) -> None:
+    """WP-1.1 AC5 (item 1): at FWHM/step 1.5 the rms width is realised within 0.5 % (inside
+    the 5 % tolerance) but at these grid offsets the centroid is off by 1.1e-2 nm, above
+    1e-3 FWHM = 1e-2 nm: the centroid check alone refuses the band."""
+    step = 10.0 / 1.5
+    grid = SpectralGrid(500.0 + offset * step + step * np.arange(60))
+    with pytest.raises(ResponseUndersampledError, match="realised band centre"):
+        GaussianResponse(710.0, 10.0).weights(grid)
+
+
+def test_far_tail_integrals_keep_relative_precision() -> None:
+    """WP-1.1 AC5 (item 2): an interval deep in a Gaussian's tail (5.5 to 6 sigma, 1e-8 of
+    the area) is integrated to 1e-12 relative against the erfc closed form; differencing the
+    lower incomplete gamma P ≈ 1 there would lose ~1e-8 relative."""
+    r = GaussianResponse(1000.0, 10.0)
+    sigma = r.sigma_nm
+    a, b = 1000.0 + 5.5 * sigma, 1000.0 + 5.9 * sigma
+    exact = (
+        sigma
+        * math.sqrt(math.pi / 2)
+        * (math.erfc(5.5 / math.sqrt(2)) - math.erfc(5.9 / math.sqrt(2)))
+    )
+    assert r.integral_nm(a, b) == pytest.approx(exact, rel=1e-12, abs=0)
+    assert r.integral_nm(2000.0 - b, 2000.0 - a) == pytest.approx(exact, rel=1e-12, abs=0)
+
+
 def test_guard_tolerances_are_documented_values() -> None:
     """WP-1.1 AC5 (item 1): the tolerances named in the documentation."""
     assert CENTROID_TOLERANCE_FWHM == 1e-3
