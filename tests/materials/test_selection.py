@@ -8,15 +8,11 @@ exclusion report.
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
-
-sys.path.insert(0, str(Path(__file__).parent))
-
 from synthetic import make_row, write_collection
 
 from orss.core import SpectralGrid

@@ -2,14 +2,10 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).parent))
-
 from synthetic import make_footer, make_row, write_collection
 
 from orss.errors import CollectionFormatError, InvalidSelectionError

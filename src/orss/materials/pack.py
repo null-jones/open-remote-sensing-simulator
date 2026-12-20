@@ -11,6 +11,7 @@ report, the software version and a SHA-256 of the whole content, checked on load
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 import tempfile
@@ -179,6 +180,9 @@ class MaterialPack:
     grid: SpectralGrid
     values: NDArray[np.float32]
     records: tuple[SpectrumRecord, ...]
+    _metadata_json: str
+    _classes: dict[str, tuple[int, ...]]
+    _index: dict[str, int]
 
     def __init__(
         self,
@@ -194,7 +198,7 @@ class MaterialPack:
                 f"values must have shape ({len(records)}, {grid.size}), got {array.shape}"
             )
         ids = [r.spectrum_id for r in records]
-        if any(a >= b for a, b in zip(ids, ids[1:], strict=False)):
+        if any(a >= b for a, b in itertools.pairwise(ids)):
             raise MaterialPackFormatError("spectra must be sorted by id with no duplicates")
         missing = np.isnan(array).any(axis=1)
         finite = np.where(np.isnan(array), 0.5, array)
@@ -416,7 +420,7 @@ class MaterialPack:
                 column_encoding={"values.list.element": "BYTE_STREAM_SPLIT"},
                 write_statistics=["spectrum_id"],
             )
-            os.replace(temporary, target)
+            Path(temporary).replace(target)
         except BaseException:
             Path(temporary).unlink(missing_ok=True)
             raise
