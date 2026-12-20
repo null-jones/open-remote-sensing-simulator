@@ -246,7 +246,8 @@ def read_bounded(path: Path, document: str = "") -> bytes:
 
 def load_file(path: Path, kind: DocumentKind | None = None) -> AnySpec:
     """Read and validate a ``.yaml``, ``.yml`` or ``.json`` spec file."""
-    return load_text(read_bounded(path, kind or ""), text_format=format_for_path(path), kind=kind)
+    text_format = format_for_path(path)
+    return load_text(read_bounded(path, kind or ""), text_format=text_format, kind=kind)
 
 
 def dump_text(spec: AnySpec, text_format: TextFormat = "yaml") -> str:
