@@ -2,12 +2,12 @@
 
 from orss.scene.spec.models import (
     Box,
-    ConstantReflectance,
+    ConstantSpectrum,
     Cylinder,
+    FlatGround,
     GeodeticOrigin,
-    Ground,
     LambertianBrdf,
-    LibraryReflectance,
+    LibrarySpectrum,
     Material,
     Mesh,
     Plane,
@@ -16,18 +16,18 @@ from orss.scene.spec.models import (
     Sphere,
     SunAngles,
     SunFromTime,
-    TabulatedReflectance,
+    TabulatedSpectrum,
     Transform,
 )
 
 __all__ = [
     "Box",
-    "ConstantReflectance",
+    "ConstantSpectrum",
     "Cylinder",
+    "FlatGround",
     "GeodeticOrigin",
-    "Ground",
     "LambertianBrdf",
-    "LibraryReflectance",
+    "LibrarySpectrum",
     "Material",
     "Mesh",
     "Plane",
@@ -36,6 +36,6 @@ __all__ = [
     "Sphere",
     "SunAngles",
     "SunFromTime",
-    "TabulatedReflectance",
+    "TabulatedSpectrum",
     "Transform",
 ]

@@ -146,18 +146,29 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
     ) -> None:
         """Write one JSON Schema file per spec document (scene, sensor, atmosphere, run)."""
         # Imported here so that commands such as `orss doctor` do not load the models.
-        from orss.services.specs.schema_export import export_json_schemas, stale_json_schemas
+        from orss.errors import SchemaExportError
+        from orss.services.specs.schema_export import check_json_schemas, export_json_schemas
 
-        if check:
-            stale = stale_json_schemas(out)
-            if stale:
-                typer.echo(f"Stale or missing in {out}: {', '.join(stale)}", err=True)
-                typer.echo("Run `orss schema export` to update them.", err=True)
-                raise typer.Exit(code=1)
-            typer.echo(f"Schemas in {out} are up to date.")
-            return
-        for path in export_json_schemas(out):
-            typer.echo(f"wrote {path}")
+        try:
+            if check:
+                result = check_json_schemas(out)
+                if result.stale:
+                    typer.echo(f"Stale or missing in {out}: {', '.join(result.stale)}", err=True)
+                if result.extra:
+                    typer.echo(
+                        f"Not produced by any document in {out}: {', '.join(result.extra)}",
+                        err=True,
+                    )
+                if not result.ok:
+                    typer.echo("Run `orss schema export` to update them.", err=True)
+                    raise typer.Exit(code=1)
+                typer.echo(f"Schemas in {out} are up to date.")
+                return
+            for path in export_json_schemas(out):
+                typer.echo(f"wrote {path}")
+        except SchemaExportError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=2) from None
 
     return app
 

@@ -2,29 +2,39 @@
 #
 # Band centres and bandwidths are copied from ESA SentiWiki, "S2 Mission",
 # section "Spectral Resolution", Table 3
-# (https://sentiwiki.copernicus.eu/web/s2-mission, accessed 2026-12-20). The
-# centre is ESA's "equivalent wavelength" (barycentre of the measured spectral
-# response, not solar-weighted); the width is ESA's listed bandwidth, used here
-# as the FWHM of a Gaussian. These are nominal approximations, NOT the measured
-# spectral response functions (see ESA's S2-SRF document for those).
+# (https://sentiwiki.copernicus.eu/web/s2-mission, accessed 2026-12-20). That page
+# links the spectral response functions document COPE-GSEG-EOPG-TN-15-0007,
+# "Sentinel-2 Spectral Response Functions 2024", issue 4.0, which the table is
+# taken to reflect. The centre is ESA's "equivalent wavelength": the barycentre of
+# the measured response, not solar-weighted (Landsat presets use FWHM midpoints
+# instead). The width is ESA's bandwidth, used as the FWHM of an order-8
+# super-Gaussian. ESA's published bandwidths for B8 and B12 differ between its
+# tables (118, 105 or 106 nm for B8 and 180, 174 or 175 nm for B12 on S2A).
+# These are nominal approximations, NOT the measured spectral response functions.
 kind: sensor
 schema_version: 0
 metadata:
-  name: Sentinel-2B MSI (nominal Gaussian bands)
+  name: Sentinel-2B MSI (nominal super-Gaussian bands)
   description: |-
-    Sentinel-2B MSI with its 13 bands approximated as Gaussian responses from the
-    published centres and bandwidths (bandwidth used as FWHM). These are not the
-    measured spectral response functions.
+    Sentinel-2B MSI with its 13 bands approximated as order-8 super-Gaussian responses
+    from the published centres (response barycentres) and bandwidths (used as FWHM). This
+    is an approximation, not the measured spectral response functions. A Gaussian of the
+    same FWHM instead biases band averages over vegetation against a flat-topped band by
+    about -5 to -7% for B12 and +7% for B02 (ORSS WP-1.2 scientific review); order 8 stays
+    within 0.3%.
     All bands are simulated at the camera's 10 m GSD; native GSDs are 10 m (b02, b03,
     b04, b08), 20 m (b05, b06, b07, b8a, b11, b12) and 60 m (b01, b09, b10).
     The camera covers a 2560 m (256 pixel) chip for training-data generation; the real
-    swath is 290 km. Orbit: 786 km mean altitude. Detector and optics blocks other than
-    the 12-bit quantisation are ORSS generic defaults, not MSI values.
+    swath is 290 km. Orbit: 786 km mean altitude. 12-bit quantisation. There is no
+    aperture, so this preset gives radiance but not DN; the other detector values are
+    ORSS generic silicon defaults, not MSI values.
   references:
     - "ESA SentiWiki, S2 Mission: Spectral Resolution, Table 3 (equivalent wavelength and bandwidth per band), https://sentiwiki.copernicus.eu/web/s2-mission (accessed 2026-12-20)"
+    - "ESA, Sentinel-2 Spectral Response Functions, COPE-GSEG-EOPG-TN-15-0007, issue 4.0 (2024), linked from https://sentiwiki.copernicus.eu/web/s2-mission"
     - "ESA SentiWiki, S2 Mission: orbit (786 km mean altitude), 290 km swath, 12-bit radiometric resolution, https://sentiwiki.copernicus.eu/web/s2-mission (accessed 2026-12-20)"
 bands:
   type: list
+  shape: {type: super_gaussian, order: 8}
   items:
     - {id: b01, name: Coastal aerosol, center_nm: 442.3, fwhm_nm: 20}
     - {id: b02, name: Blue, center_nm: 492.3, fwhm_nm: 65}

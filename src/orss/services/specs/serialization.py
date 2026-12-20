@@ -1,16 +1,19 @@
 """Safe YAML and JSON reading, and canonical dumping, for spec documents.
 
 Reading
-    Text is bounded before it is parsed (:data:`MAX_DOCUMENT_BYTES`) and its
-    nesting is bounded before any recursive step (:data:`MAX_DEPTH`). YAML is read
-    with the YAML 1.2 core schema on top of PyYAML's safe parser, so there are no
-    "implicit type surprises": ``no``, ``on`` and ``yes`` stay strings, ``1e3`` is
-    the number 1000.0, ``012`` is the integer 12, and timestamps stay strings for
-    the models to parse. Anchors, aliases, merge keys and tags (other than
-    ``!!str``) are rejected, as are duplicate keys, non-scalar keys and integers
-    with more than :data:`MAX_INT_DIGITS` digits. JSON gets the same duplicate-key,
-    size, depth and integer checks. Every failure is a
-    :class:`~orss.errors.SpecLoadError` carrying structured issues.
+    Text is bounded before it is parsed: at most :data:`MAX_DOCUMENT_BYTES`, and
+    a single linear pre-scan bounds nesting (:data:`MAX_DEPTH`) and the number of
+    values (:data:`MAX_NODES`) before any recursive or allocating step. YAML is
+    read with PyYAML's safe parser (libyaml when installed) and the YAML 1.2 core
+    schema's ``null``, ``bool`` and ``float`` forms with *decimal* integers only:
+    ``no``, ``on`` and ``yes`` stay strings, ``1e3`` is the number 1000.0, ``012``
+    is the integer 12, and ``0x10``, ``0o17``, ``1_000`` and timestamps stay
+    strings (the safe direction; the models then reject or parse them). Anchors,
+    aliases, merge keys and tags other than ``!!str`` on a scalar are rejected,
+    as are duplicate keys, non-scalar keys, integers with more than
+    :data:`MAX_INT_DIGITS` digits and unpaired UTF-16 surrogates. JSON gets the
+    same checks. Every failure is a :class:`~orss.errors.SpecLoadError` carrying
+    structured issues.
 
 Dumping
     :func:`to_plain` gives the canonical plain form of a model: fields in model
@@ -29,13 +32,15 @@ import yaml
 from pydantic import BaseModel
 
 from orss.errors import SpecLoadError
-from orss.services.specs.codes import IssueCode
-from orss.services.specs.issues import Issue, json_pointer
+from orss.specs.base import MAX_INT_DIGITS
+from orss.specs.codes import IssueCode
+from orss.specs.issues import Issue, json_pointer
 
 __all__ = [
     "MAX_DEPTH",
     "MAX_DOCUMENT_BYTES",
     "MAX_INT_DIGITS",
+    "MAX_NODES",
     "ParsedText",
     "check_structure",
     "dump_json",
@@ -51,11 +56,11 @@ MAX_DOCUMENT_BYTES = 4 * 1024 * 1024
 MAX_DEPTH = 32
 """Deepest nesting of mappings and lists accepted (the top-level mapping is depth 1)."""
 
-MAX_INT_DIGITS = 30
-"""Most digits in an integer literal."""
+MAX_NODES = 200_000
+"""Most values (scalars, lists and mappings) in one document."""
 
-MAX_NODES = 2_000_000
-"""Most values (scalars, lists and mappings) in a document given as Python data."""
+_SURROGATE_RE = re.compile("[\ud800-\udfff]")
+_INT_LIMIT = 10**MAX_INT_DIGITS
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +75,35 @@ def _fail(
     code: IssueCode, message: str, *, path: str = "", line: int | None = None, document: str = ""
 ) -> SpecLoadError:
     return SpecLoadError([Issue(document, path, code, message, None, line)])
+
+
+def _too_large_nodes(document: str, line: int | None = None) -> SpecLoadError:
+    return _fail(
+        IssueCode.TOO_LARGE,
+        f"document has more than {MAX_NODES} values; split it or use fewer, larger entries",
+        line=line,
+        document=document,
+    )
+
+
+def _too_deep(line: int | None, document: str, path: str = "") -> SpecLoadError:
+    return _fail(
+        IssueCode.TOO_DEEP,
+        f"document nests mappings and lists more than {MAX_DEPTH} levels deep",
+        path=path,
+        line=line,
+        document=document,
+    )
+
+
+def _surrogate_error(document: str, path: str = "", line: int | None = None) -> SpecLoadError:
+    return _fail(
+        IssueCode.INVALID_UNICODE,
+        "text contains an unpaired UTF-16 surrogate (U+D800 to U+DFFF), which is not a character",
+        path=path,
+        line=line,
+        document=document,
+    )
 
 
 def _as_text(source: str | bytes, document: str) -> str:
@@ -91,19 +125,13 @@ def _as_text(source: str | bytes, document: str) -> str:
                 f"document must be UTF-8 text; byte {exc.start} is not valid UTF-8",
                 document=document,
             ) from None
+    match = _SURROGATE_RE.search(source)
+    if match is not None:
+        raise _surrogate_error(document, line=source.count("\n", 0, match.start()) + 1)
     return source.removeprefix("\ufeff")
 
 
-def _too_deep(line: int | None, document: str) -> SpecLoadError:
-    return _fail(
-        IssueCode.TOO_DEEP,
-        f"document nests mappings and lists more than {MAX_DEPTH} levels deep",
-        line=line,
-        document=document,
-    )
-
-
-def _check_int_literal(text: str, path: str, line: int | None, document: str) -> int:
+def _check_int(text: str, path: str, line: int | None, document: str) -> int:
     digits = text.lstrip("+-")
     if len(digits) > MAX_INT_DIGITS:
         raise _fail(
@@ -116,6 +144,12 @@ def _check_int_literal(text: str, path: str, line: int | None, document: str) ->
     return int(text, 10)
 
 
+def _check_string(value: str, path: str, line: int | None, document: str) -> str:
+    if _SURROGATE_RE.search(value) is not None:
+        raise _surrogate_error(document, path, line)
+    return value
+
+
 # --------------------------------------------------------------------------- YAML
 
 _STR = "tag:yaml.org,2002:str"
@@ -124,7 +158,6 @@ _FLOAT = "tag:yaml.org,2002:float"
 _BOOL = "tag:yaml.org,2002:bool"
 _NULL = "tag:yaml.org,2002:null"
 _SEQ = "tag:yaml.org,2002:seq"
-_MAP = "tag:yaml.org,2002:map"
 
 _CORE_RESOLVERS: tuple[tuple[str, str, str], ...] = (
     (_NULL, r"^(?:~|null|Null|NULL|)$", "~nN"),
@@ -139,21 +172,24 @@ _CORE_RESOLVERS: tuple[tuple[str, str, str], ...] = (
 )
 
 
+def _first_chars(tag: str, first: str) -> list[str | None]:
+    return [*first, ""] if tag == _NULL else list(first)
+
+
 # libyaml's parser is about ten times faster than PyYAML's pure-Python one; both apply the
 # Python resolvers below, so the result is the same. Only syntax-error wording may differ.
-_SafeLoaderBase: type[yaml.SafeLoader] = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_LoaderBase: type[yaml.SafeLoader] = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_DumperBase: type[yaml.SafeDumper] = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
 
 
-class _CoreLoader(_SafeLoaderBase):  # type: ignore[valid-type,misc]
-    """A safe YAML loader with the YAML 1.2 core schema's implicit types."""
+class _CoreLoader(_LoaderBase):  # type: ignore[valid-type,misc]
+    """A safe YAML loader with the core schema's implicit types and decimal integers."""
 
     yaml_implicit_resolvers: dict[str, list[tuple[str, re.Pattern[str]]]] = {}  # noqa: RUF012
 
 
 for _tag, _pattern, _first in _CORE_RESOLVERS:
-    _CoreLoader.add_implicit_resolver(
-        _tag, re.compile(_pattern), [*_first, ""] if _tag == _NULL else list(_first)
-    )
+    _CoreLoader.add_implicit_resolver(_tag, re.compile(_pattern), _first_chars(_tag, _first))
 
 
 def _line(node_or_event: Any) -> int | None:
@@ -162,8 +198,9 @@ def _line(node_or_event: Any) -> int | None:
 
 
 def _prepass(text: str, document: str) -> None:
-    """Walk parser events: bound depth and reject anchors, aliases and tags before composing."""
+    """Walk parser events once: bound depth and value count; reject anchors, aliases, tags."""
     depth = 0
+    nodes = 0
     for event in yaml.parse(text, Loader=_CoreLoader):
         if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None) is not None:
             raise _fail(
@@ -177,10 +214,15 @@ def _prepass(text: str, document: str) -> None:
         if tag is not None and (tag != _STR or isinstance(event, yaml.CollectionStartEvent)):
             raise _fail(
                 IssueCode.TAG_NOT_ALLOWED,
-                f"YAML tag {tag!r} is not supported; only plain values (and !!str) are allowed",
+                f"YAML tag {tag[:80]!r} is not supported; only plain values (and !!str on a "
+                "scalar) are allowed",
                 line=_line(event),
                 document=document,
             )
+        if isinstance(event, yaml.ScalarEvent | yaml.CollectionStartEvent):
+            nodes += 1
+            if nodes > MAX_NODES:
+                raise _too_large_nodes(document, _line(event))
         if isinstance(event, yaml.CollectionStartEvent):
             depth += 1
             if depth > MAX_DEPTH:
@@ -200,28 +242,25 @@ _SPECIAL_FLOATS = {
 def _scalar(node: yaml.ScalarNode, path: list[str | int], document: str) -> object:
     value: str = node.value
     if node.tag == _STR:
-        return value
+        return _check_string(value, json_pointer(path), _line(node), document)
     if node.tag == _NULL:
         return None
     if node.tag == _BOOL:
         return value.lower() == "true"
     if node.tag == _INT:
-        return _check_int_literal(value, json_pointer(path), _line(node), document)
+        return _check_int(value, json_pointer(path), _line(node), document)
     if node.tag == _FLOAT:
         special = _SPECIAL_FLOATS.get(value.lower())
         return special if special is not None else float(value)
     raise _fail(  # pragma: no cover - the prepass rejects every other tag
-        IssueCode.TAG_NOT_ALLOWED,
-        f"YAML tag {node.tag!r} is not supported",
-        line=_line(node),
-        document=document,
+        IssueCode.TAG_NOT_ALLOWED, f"YAML tag {node.tag!r} is not supported", document=document
     )
 
 
 def _construct(
     node: yaml.Node, path: list[str | int], lines: dict[str, int], document: str
 ) -> object:
-    """Turn a composed node into plain data (depth already bounded by the prepass)."""
+    """Turn a composed node into plain data (depth and size already bounded by the prepass)."""
     if isinstance(node, yaml.ScalarNode):
         return _scalar(node, path, document)
     if isinstance(node, yaml.SequenceNode):
@@ -243,14 +282,14 @@ def _construct(
                     line=_line(key_node),
                     document=document,
                 )
-            key = str(key_node.value)
+            key = _check_string(str(key_node.value), json_pointer(path), _line(key_node), document)
             child_path = [*path, key]
             pointer = json_pointer(child_path)
             if key in mapping:
                 raise _fail(
                     IssueCode.DUPLICATE_KEY,
-                    f"key {key!r} appears twice in the same mapping (lines {first_line[key]} and "
-                    f"{_line(key_node)}); each key may appear only once",
+                    f"key {key[:80]!r} appears twice in the same mapping (lines {first_line[key]} "
+                    f"and {_line(key_node)}); each key may appear only once",
                     path=pointer,
                     line=_line(key_node),
                     document=document,
@@ -263,10 +302,7 @@ def _construct(
 
 
 def parse_yaml(source: str | bytes, *, document: str = "") -> ParsedText:
-    """Read one YAML document into plain data, safely. Raises :class:`SpecLoadError`.
-
-    ``document`` names the document kind in any issue raised.
-    """
+    """Read one YAML document into plain data, safely. Raises :class:`SpecLoadError`."""
     text = _as_text(source, document)
     try:
         _prepass(text, document)
@@ -289,7 +325,9 @@ def parse_yaml(source: str | bytes, *, document: str = "") -> ParsedText:
             IssueCode.SYNTAX_ERROR, f"{where}{problem}", line=line, document=document
         ) from None
     except yaml.YAMLError as exc:
-        raise _fail(IssueCode.SYNTAX_ERROR, f"invalid YAML: {exc}", document=document) from None
+        raise _fail(
+            IssueCode.SYNTAX_ERROR, f"invalid YAML: {exc}"[:300], document=document
+        ) from None
     if node is None:
         raise _fail(
             IssueCode.NOT_A_DOCUMENT, "the document is empty; expected a mapping", document=document
@@ -299,7 +337,7 @@ def parse_yaml(source: str | bytes, *, document: str = "") -> ParsedText:
     return ParsedText(data, lines)
 
 
-class _CanonicalDumper(yaml.SafeDumper):
+class _CanonicalDumper(_DumperBase):  # type: ignore[valid-type,misc]
     """Safe dumper: never writes anchors; quotes anything a YAML 1.1 or 1.2 reader would retype."""
 
     def ignore_aliases(self, data: object) -> bool:
@@ -307,9 +345,7 @@ class _CanonicalDumper(yaml.SafeDumper):
 
 
 for _tag, _pattern, _first in _CORE_RESOLVERS:
-    _CanonicalDumper.add_implicit_resolver(
-        _tag, re.compile(_pattern), [*_first, ""] if _tag == _NULL else list(_first)
-    )
+    _CanonicalDumper.add_implicit_resolver(_tag, re.compile(_pattern), _first_chars(_tag, _first))
 
 
 def _represent_list(dumper: yaml.SafeDumper, data: list[object]) -> yaml.SequenceNode:
@@ -335,19 +371,28 @@ def dump_yaml(plain: object) -> str:
 
 # --------------------------------------------------------------------------- JSON
 
-_JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"', re.DOTALL)
-_JSON_BRACKET = re.compile(r"[\[\]{}]")
+# One token per match: a complete or unterminated string (possessive, so never backtracks), or
+# a structural character. Every string start matches to its end, so the scan is linear.
+_JSON_TOKEN = re.compile(r'"(?:[^"\\]++|\\.)*+(?:"|\\?\Z)|[\[\]{},]', re.DOTALL)
 
 
-def _json_depth_check(text: str, document: str) -> None:
+def _json_prescan(text: str, document: str) -> None:
+    """Bound nesting depth and value count in one linear pass, before parsing."""
     depth = 0
-    for match in _JSON_BRACKET.finditer(_JSON_STRING.sub('""', text)):
-        if match.group() in "[{":
+    nodes = 1
+    for match in _JSON_TOKEN.finditer(text):
+        char = match.group()[0]
+        if char in "[{":
             depth += 1
+            nodes += 1
             if depth > MAX_DEPTH:
                 raise _too_deep(None, document)
-        else:
+        elif char in "]}":
             depth -= 1
+        elif char == ",":
+            nodes += 1
+        if nodes > MAX_NODES:
+            raise _too_large_nodes(document)
 
 
 def parse_json(source: str | bytes, *, document: str = "") -> ParsedText:
@@ -357,7 +402,7 @@ def parse_json(source: str | bytes, *, document: str = "") -> ParsedText:
     them at their path.
     """
     text = _as_text(source, document)
-    _json_depth_check(text, document)
+    _json_prescan(text, document)
     duplicates: list[tuple[int, str]] = []
 
     def pairs_hook(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -369,7 +414,7 @@ def parse_json(source: str | bytes, *, document: str = "") -> ParsedText:
         return result
 
     def parse_int(literal: str) -> int:
-        return _check_int_literal(literal, "", None, document)
+        return _check_int(literal, "", None, document)
 
     try:
         data = json.loads(text, object_pairs_hook=pairs_hook, parse_int=parse_int)
@@ -380,15 +425,20 @@ def parse_json(source: str | bytes, *, document: str = "") -> ParsedText:
             line=exc.lineno,
             document=document,
         ) from None
+    except RecursionError:  # pragma: no cover - the prescan bounds depth far below the limit
+        raise _too_deep(None, document) from None
     if duplicates:
         owner, key = duplicates[0]
         path = _find_container(data, owner) or []
         raise _fail(
             IssueCode.DUPLICATE_KEY,
-            f"key {key!r} appears twice in the same object; each key may appear only once",
+            f"key {key[:80]!r} appears twice in the same object; each key may appear only once",
             path=json_pointer([*path, key]),
             document=document,
         )
+    problems = check_structure(data, document=document)
+    if problems:
+        raise SpecLoadError(problems)
     return ParsedText(data)
 
 
@@ -415,46 +465,57 @@ def dump_json(plain: object) -> str:
 
 
 def check_structure(data: object, *, document: str = "") -> list[Issue]:
-    """Check plain Python data for depth, size and key types before validation.
+    """Check plain data for depth, size, key types, huge integers and unpaired surrogates.
 
-    Data from YAML or JSON text already passed these checks; this covers data
-    handed over directly (for example by the MCP server). Iterative, so it is safe
-    for any depth.
+    Iterative, so it is safe for any depth; it stops at the first problem.
     """
     stack: list[tuple[object, int, list[str | int]]] = [(data, 1, [])]
     nodes = 0
+
+    def issue(code: IssueCode, path: list[str | int], message: str) -> list[Issue]:
+        return [Issue(document, json_pointer(path), code, message)]
+
     while stack:
         node, depth, path = stack.pop()
         nodes += 1
         if nodes > MAX_NODES:
-            return [
-                Issue(
-                    document, "", IssueCode.TOO_LARGE, f"document has more than {MAX_NODES} values"
+            return issue(IssueCode.TOO_LARGE, [], f"document has more than {MAX_NODES} values")
+        if isinstance(node, str):
+            if _SURROGATE_RE.search(node) is not None:
+                return issue(
+                    IssueCode.INVALID_UNICODE, path, "text contains an unpaired UTF-16 surrogate"
                 )
-            ]
-        if isinstance(node, dict | list | tuple) and depth > MAX_DEPTH:
-            return [
-                Issue(
-                    document,
-                    json_pointer(path),
+        elif isinstance(node, int) and not isinstance(node, bool):
+            if abs(node) >= _INT_LIMIT:
+                return issue(
+                    IssueCode.NUMBER_TOO_LONG,
+                    path,
+                    f"integer has more than {MAX_INT_DIGITS} digits",
+                )
+        elif isinstance(node, dict | list | tuple):
+            if depth > MAX_DEPTH:
+                return issue(
                     IssueCode.TOO_DEEP,
+                    path,
                     f"document nests mappings and lists more than {MAX_DEPTH} levels deep",
                 )
-            ]
-        if isinstance(node, dict):
-            for key, value in node.items():
-                if not isinstance(key, str):
-                    return [
-                        Issue(
-                            document,
-                            json_pointer(path),
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    if not isinstance(key, str):
+                        return issue(
                             IssueCode.INVALID_KEY,
-                            f"mapping keys must be strings; got {type(key).__name__} {key!r:.80}",
+                            path,
+                            f"mapping keys must be strings; got {type(key).__name__}",
                         )
-                    ]
-                stack.append((value, depth + 1, [*path, key]))
-        elif isinstance(node, list | tuple):
-            stack.extend((value, depth + 1, [*path, i]) for i, value in enumerate(node))
+                    if _SURROGATE_RE.search(key) is not None:
+                        return issue(
+                            IssueCode.INVALID_UNICODE,
+                            path,
+                            "a key contains an unpaired UTF-16 surrogate",
+                        )
+                    stack.append((value, depth + 1, [*path, key]))
+            else:
+                stack.extend((value, depth + 1, [*path, i]) for i, value in enumerate(node))
     return []
 
 

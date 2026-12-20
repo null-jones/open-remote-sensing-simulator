@@ -1,5 +1,6 @@
 # The flat calibration site seen by Sentinel-2A through a clear summer atmosphere.
 # Paths are relative to this file; sensor and atmosphere come from presets.
+# Presets have no aperture, so this run asks for radiance and truth layers but not DN.
 kind: run
 schema_version: 0
 metadata:
@@ -7,7 +8,7 @@ metadata:
 scene: {path: scenes/flat_site.yaml}
 sensor: {preset: sentinel2a_msi}
 atmosphere: {preset: midlatitude_summer_clear}
-spectral_grid: {type: regular, start_nm: 380, stop_nm: 2520, step_nm: 1}
+# spectral_grid is omitted: it is derived from the sensor's band supports.
 samples_per_pixel: 64
 seed: 20241221
 outputs: [radiance, surface_reflectance, class_mask]

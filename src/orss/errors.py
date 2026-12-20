@@ -9,9 +9,9 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from orss.services.specs.issues import Issue
+    from orss.specs.issues import Issue
 
-__all__ = ["OrssError", "SpecError", "SpecLoadError", "SpecValidationError"]
+__all__ = ["OrssError", "SchemaExportError", "SpecError", "SpecLoadError", "SpecValidationError"]
 
 
 class OrssError(Exception):
@@ -37,3 +37,7 @@ class SpecLoadError(SpecError):
 
 class SpecValidationError(SpecError):
     """A spec document was read but does not satisfy its schema or its cross-document rules."""
+
+
+class SchemaExportError(OrssError):
+    """JSON Schema files could not be written or checked (for example an unusable directory)."""

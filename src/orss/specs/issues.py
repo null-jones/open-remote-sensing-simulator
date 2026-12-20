@@ -4,11 +4,16 @@ Every problem with a document, whether it is unreadable text, a bad field or an
 inconsistency between documents, becomes an :class:`Issue` with:
 
 - ``document``: which document it is in (``scene``, ``sensor``, ``atmosphere``, ``run``).
+- ``source``: where that document came from (a file path or ``preset:<id>``), if known.
 - ``path``: a JSON Pointer (RFC 6901) to the offending value, ``""`` for the whole document.
-- ``code``: a stable :class:`~orss.services.specs.codes.IssueCode`.
-- ``message``: one sentence saying what is valid and what was found.
-- ``value``: the offending value, as a JSON scalar, truncated.
 - ``line``: the 1-based source line, when the document was read from YAML.
+- ``severity``: ``error`` or ``warning``; a document with only warnings is valid.
+- ``code``: a stable :class:`~orss.specs.codes.IssueCode`.
+- ``message``: one sentence saying what is valid and what was found.
+- ``value``: the offending value as a JSON scalar, truncated.
+
+Every text field of an issue is guaranteed to encode as UTF-8 (unpaired
+surrogates are escaped), so issues can always be serialised.
 
 :func:`issues_from_validation_error` converts a pydantic ``ValidationError``.
 It walks the model types along each error's location so that it can drop the
@@ -17,6 +22,7 @@ both bounds of a range.
 """
 
 import difflib
+import json
 import math
 import reprlib
 import types
@@ -29,18 +35,20 @@ import annotated_types
 from pydantic import BaseModel, ValidationError
 from pydantic.fields import FieldInfo
 
-from orss.services.specs.base import CROSS_FIELD_ERROR_TYPE, Problem, unit_of
-from orss.services.specs.codes import IssueCode
+from orss.specs.base import CROSS_FIELD_ERROR_TYPE, Problem, pointer_of, unit_of
+from orss.specs.codes import IssueCode, Severity
 
 __all__ = [
+    "MAX_ISSUES",
     "MAX_VALUE_CHARS",
     "Issue",
     "JsonScalar",
+    "cap_issues",
+    "issues_from_problems",
     "issues_from_validation_error",
     "json_pointer",
     "sort_issues",
     "summarize_value",
-    "unit_of",
 ]
 
 type JsonScalar = str | int | float | bool | None
@@ -48,7 +56,22 @@ type JsonScalar = str | int | float | bool | None
 MAX_VALUE_CHARS = 120
 """Longest text kept in :attr:`Issue.value`."""
 
+MAX_ISSUES = 1000
+"""Most issues returned for one check; the last one then says how many were left out."""
+
 _LARGEST_EXACT_INT = 2**53
+
+json_pointer = pointer_of
+"""Join path parts into an RFC 6901 JSON Pointer (``""`` for no parts)."""
+
+
+def _utf8_safe(text: str) -> str:
+    """``text`` with unpaired surrogates escaped, so it always encodes as UTF-8."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return text.encode("utf-8", "backslashreplace").decode("utf-8")
+    return text
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,31 +84,41 @@ class Issue:
     message: str
     value: JsonScalar = None
     line: int | None = None
+    severity: Severity = Severity.ERROR
+    source: str = ""
+
+    def __post_init__(self) -> None:
+        for name in ("document", "path", "message", "source"):
+            object.__setattr__(self, name, _utf8_safe(getattr(self, name)))
+        if isinstance(self.value, str):
+            object.__setattr__(self, "value", _utf8_safe(self.value))
+
+    @property
+    def is_error(self) -> bool:
+        """True for an error, False for a warning."""
+        return self.severity is Severity.ERROR
 
     def to_dict(self) -> dict[str, JsonScalar]:
         """A JSON-serialisable dictionary with keys in a fixed order."""
         return {
             "document": self.document,
+            "source": self.source,
             "path": self.path,
+            "line": self.line,
+            "severity": str(self.severity),
             "code": str(self.code),
             "message": self.message,
             "value": self.value,
-            "line": self.line,
         }
 
     def __str__(self) -> str:
         where = f"{self.document}:{self.path or '/'}"
         if self.line is not None:
             where += f" (line {self.line})"
-        return f"{where}: {self.message} [{self.code}]"
+        return f"{where}: {self.severity}: {self.message} [{self.code}]"
 
 
-# --------------------------------------------------------------------------- helpers
-
-
-def json_pointer(parts: Iterable[str | int]) -> str:
-    """Join path parts into an RFC 6901 JSON Pointer (``""`` for no parts)."""
-    return "".join("/" + str(p).replace("~", "~0").replace("/", "~1") for p in parts)
+# --------------------------------------------------------------------------- values
 
 
 _repr = reprlib.Repr()
@@ -95,22 +128,47 @@ _repr.maxother = MAX_VALUE_CHARS
 _repr.maxlong = 40
 
 
+def _int_text(value: int) -> str | None:
+    """A placeholder for integers too large to format cheaply, else ``None``."""
+    if abs(value) >= 10**40:
+        digits = math.floor(value.bit_length() * math.log10(2)) + 1
+        return f"<integer of about {digits} digits>"
+    return None
+
+
 def summarize_value(value: object) -> JsonScalar:
-    """Return ``value`` as a short JSON scalar for :attr:`Issue.value`.
+    """``value`` as a short JSON scalar for :attr:`Issue.value`.
 
     Strings are cut to :data:`MAX_VALUE_CHARS`; NaN and infinities become the
-    strings ``"nan"``, ``"inf"`` and ``"-inf"``; integers beyond 2**53 and every
-    container become a truncated ``repr``. Safe for deeply nested input.
+    strings ``"nan"``, ``"inf"`` and ``"-inf"``; integers beyond 2**53 become
+    strings; lists and mappings become truncated JSON text. Safe for deeply
+    nested input and for integers too large to print.
     """
     if value is None or isinstance(value, bool):
         return value
     if isinstance(value, int):
-        return value if abs(value) <= _LARGEST_EXACT_INT else _truncate(_repr.repr(value))
+        if abs(value) <= _LARGEST_EXACT_INT:
+            return value
+        return _int_text(value) or _truncate(str(value))
     if isinstance(value, float):
         return value if math.isfinite(value) else repr(value)
     if isinstance(value, str):
-        return _truncate(value)
-    return _truncate(_repr.repr(value))
+        return _truncate(_utf8_safe(value))
+    return _truncate(_utf8_safe(_json_text(value)))
+
+
+def _json_text(value: object) -> str:
+    def default(item: object) -> object:
+        if isinstance(item, int) and (big := _int_text(item)) is not None:
+            return big
+        if isinstance(item, tuple | set | frozenset):
+            return list(item)
+        return str(item)
+
+    try:
+        return json.dumps(value, ensure_ascii=False, default=default)
+    except (RecursionError, ValueError, TypeError):
+        return _repr.repr(value)
 
 
 def _truncate(text: str) -> str:
@@ -118,19 +176,17 @@ def _truncate(text: str) -> str:
 
 
 def _show(value: object) -> str:
-    """A short description of an input value for a message: its type and value."""
+    """A short description of an input value for a message: its kind and JSON value."""
     if value is None:
         return "null"
     if isinstance(value, bool):
         return f"boolean {str(value).lower()}"
-    if isinstance(value, int | float):
-        return (
-            f"number {summarize_value(value)!r}"
-            if isinstance(value, float)
-            else f"integer {summarize_value(value)}"
-        )
+    if isinstance(value, int):
+        return f"integer {summarize_value(value)}"
+    if isinstance(value, float):
+        return f"number {summarize_value(value)}"
     if isinstance(value, str):
-        return f"string {_truncate(value)!r}"
+        return f"string {json.dumps(_truncate(_utf8_safe(value)), ensure_ascii=False)}"
     if isinstance(value, Mapping):
         return "a mapping"
     if isinstance(value, list | tuple):
@@ -144,13 +200,66 @@ def _number(value: object) -> str:
     return str(value)
 
 
+# --------------------------------------------------------------------------- ordering and capping
+
+
 def _natural_key(path: str) -> tuple[tuple[int, int, str], ...]:
-    return tuple((0, int(part), "") if part.isdigit() else (1, 0, part) for part in path.split("/"))
+    return tuple(
+        (0, int(part), "") if part.isdigit() and len(part) < 20 else (1, 0, part)
+        for part in path.split("/")
+    )
 
 
 def sort_issues(issues: Iterable[Issue]) -> list[Issue]:
-    """Sort issues by document, then path (list indices numerically), then code and message."""
-    return sorted(issues, key=lambda i: (i.document, _natural_key(i.path), str(i.code), i.message))
+    """Sort by document, then path (list indices numerically), then severity, code, message."""
+    return sorted(
+        issues,
+        key=lambda i: (
+            i.document,
+            _natural_key(i.path),
+            i.severity != Severity.ERROR,
+            str(i.code),
+            i.message,
+        ),
+    )
+
+
+def cap_issues(issues: Sequence[Issue], limit: int = MAX_ISSUES) -> list[Issue]:
+    """At most ``limit`` issues; the last one then says how many more there were."""
+    if len(issues) <= limit:
+        return list(issues)
+    kept = list(issues[: limit - 1])
+    rest = issues[limit - 1 :]
+    errors = sum(1 for i in rest if i.is_error)
+    return [
+        *kept,
+        Issue(
+            "",
+            "",
+            IssueCode.TOO_MANY_ISSUES,
+            f"{len(rest)} more issues are not shown ({errors} errors, {len(rest) - errors} "
+            "warnings); fix the ones above and check again",
+            len(rest),
+            severity=Severity.ERROR if errors else Severity.WARNING,
+        ),
+    ]
+
+
+def issues_from_problems(
+    problems: Iterable[Problem], document: str, prefix: Sequence[str | int] = ()
+) -> list[Issue]:
+    """Issues for model-rule problems whose paths are relative to ``prefix``."""
+    return [
+        Issue(
+            document,
+            pointer_of([*prefix, *p.path]),
+            p.code,
+            p.render(prefix),
+            summarize_value(p.value),
+            severity=p.severity,
+        )
+        for p in problems
+    ]
 
 
 # --------------------------------------------------------------------------- walking model types
@@ -159,10 +268,10 @@ def sort_issues(issues: Iterable[Issue]) -> list[Issue]:
 @dataclass
 class _Location:
     parts: list[str | int] = field(default_factory=list)
-    model: type[BaseModel] | None = None  # model whose field the location names (or is inside)
+    model: type[BaseModel] | None = None
     field_name: str | None = None
     field_info: FieldInfo | None = None
-    leaf: Any = None  # type at the location, after unwrapping
+    leaf: Any = None
     constraints: list[Any] = field(default_factory=list)
 
 
@@ -229,9 +338,7 @@ def _walk(root: type[BaseModel], loc: Sequence[str | int]) -> _Location:
             where.parts.append(key)
             args = [a for a in get_args(tp) if a is not Ellipsis]
             where.constraints = []
-            if not args:
-                tp = None
-            elif len(args) == 1 or get_args(tp)[-1] is Ellipsis:
+            if len(args) == 1 or get_args(tp)[-1] is Ellipsis:
                 tp = args[0]
             else:
                 tp = args[key] if key < len(args) else None
@@ -272,7 +379,7 @@ def _expected(where: _Location) -> str:
     if _union_variants(leaf) is not None:
         return "a mapping with a 'type' field"
     if origin is Literal:
-        return "one of " + ", ".join(repr(a) for a in get_args(leaf))
+        return "one of " + ", ".join(json.dumps(a) for a in get_args(leaf))
     return "a value of the right type"
 
 
@@ -308,17 +415,16 @@ def _range_message(where: _Location, value: object) -> str:
         if upper is not None:
             pieces.append(f"{'at most' if upper[1] else 'less than'} {_number(upper[0])}")
         rule = " and ".join(pieces) + suffix
-    shown = (
-        repr(value)
-        if isinstance(value, int | float) and not isinstance(value, bool)
-        else _show(value)
-    )
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        shown = str(summarize_value(value)) if isinstance(value, int) else repr(value)
+    else:
+        shown = _show(value)
     return f"must be {rule}; got {shown}"
 
 
 # --------------------------------------------------------------------------- conversion
 
-_TYPE_ERRORS_SUFFIXES = ("_type", "_parsing")
+_TYPE_ERROR_SUFFIXES = ("_type", "_parsing")
 _RANGE_ERRORS = frozenset({"greater_than", "greater_than_equal", "less_than", "less_than_equal"})
 _CUSTOM_CODES = frozenset(str(code) for code in IssueCode)
 
@@ -344,35 +450,26 @@ def _convert(error: Mapping[str, Any], root: type[BaseModel], document: str) -> 
         parts: Sequence[str | int] | None = None,
         val: object = value,
     ) -> Issue:
-        pointer = json_pointer(where.parts if parts is None else parts)
+        pointer = pointer_of(where.parts if parts is None else parts)
         return Issue(document, pointer, code, message, summarize_value(val))
 
     if kind == CROSS_FIELD_ERROR_TYPE:
-        problems: Sequence[Problem] = ctx["problems"]
-        return [
-            Issue(
-                document,
-                json_pointer([*where.parts, *p.path]),
-                p.code,
-                p.render(where.parts),
-                summarize_value(p.value),
-            )
-            for p in problems
-        ]
+        return issues_from_problems(ctx["problems"], document, where.parts)
     if kind in _CUSTOM_CODES:
         return [issue(IssueCode(kind), str(ctx.get("message", error["msg"])))]
     if kind == "missing":
         return [issue(IssueCode.REQUIRED, f"is required{_field_help(where)}", val=None)]
     if kind == "extra_forbidden":
         name = str(loc[-1]) if loc else ""
-        if where.model is not None:
-            valid = list(where.model.model_fields)
-            close = difflib.get_close_matches(name, valid, n=1)
-            hint = f"; did you mean {close[0]!r}?" if close else ""
-            message = f"{name!r} is not a field here; valid fields are {', '.join(valid)}{hint}"
-        else:  # pragma: no cover - every extra field sits in a model
-            message = f"{name!r} is not a field here"
-        return [issue(IssueCode.UNKNOWN_FIELD, message)]
+        valid = list(where.model.model_fields) if where.model is not None else []
+        close = difflib.get_close_matches(name, valid, n=1)
+        hint = f"; did you mean {close[0]!r}?" if close else ""
+        return [
+            issue(
+                IssueCode.UNKNOWN_FIELD,
+                f"{name[:80]!r} is not a field here; valid fields are {', '.join(valid)}{hint}",
+            )
+        ]
     if kind in ("union_tag_invalid", "union_tag_not_found"):
         variants = _union_variants(where.leaf) or {}
         choices = ", ".join(repr(t) for t in variants)
@@ -412,6 +509,13 @@ def _convert(error: Mapping[str, Any], root: type[BaseModel], document: str) -> 
                 f"got {summarize_value(value)}",
             )
         ]
+    if kind == "string_unicode":
+        return [
+            issue(
+                IssueCode.INVALID_UNICODE,
+                "must be valid Unicode text; it has an unpaired surrogate",
+            )
+        ]
     if kind in ("too_short", "too_long"):
         bound = ctx.get("min_length") if kind == "too_short" else ctx.get("max_length")
         length = len(value) if isinstance(value, Sized) else ctx.get("actual_length")
@@ -431,7 +535,7 @@ def _convert(error: Mapping[str, Any], root: type[BaseModel], document: str) -> 
                 IssueCode.WRONG_LENGTH, f"must have {rule} {bound} {noun}; got {length}", val=length
             )
         ]
-    if kind.endswith(_TYPE_ERRORS_SUFFIXES) or kind in ("int_from_float", "model_attributes_type"):
+    if kind.endswith(_TYPE_ERROR_SUFFIXES) or kind in ("int_from_float", "model_attributes_type"):
         return [issue(IssueCode.WRONG_TYPE, f"must be {_expected(where)}; got {_show(value)}")]
     return [issue(IssueCode.INVALID_VALUE, str(error["msg"]))]
 
@@ -439,10 +543,7 @@ def _convert(error: Mapping[str, Any], root: type[BaseModel], document: str) -> 
 def issues_from_validation_error(
     error: ValidationError, model: type[BaseModel], document: str
 ) -> list[Issue]:
-    """Convert a pydantic error raised while validating ``model`` into sorted issues.
-
-    ``document`` names the document kind for :attr:`Issue.document`.
-    """
+    """Convert a pydantic error raised while validating ``model`` into sorted issues."""
     issues: list[Issue] = []
     for item in error.errors(include_url=False):
         issues.extend(_convert(item, model, document))

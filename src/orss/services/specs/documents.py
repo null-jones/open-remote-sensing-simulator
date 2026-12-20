@@ -3,16 +3,20 @@
 These are the service functions behind every interface. Two styles:
 
 - ``check_*`` functions never raise for a bad document; they return a
-  :class:`CheckResult` with the model (or ``None``) and every issue found.
-  This is what the MCP server and the Studio use.
-- ``load_*`` and :func:`validate_data` return the model or raise
-  :class:`~orss.errors.SpecLoadError` / :class:`~orss.errors.SpecValidationError`.
+  :class:`CheckResult` with the model (or ``None``) and every issue found,
+  errors and warnings. This is what the MCP server and the Studio use.
+- ``load_*`` and :func:`validate_data` return the model (warnings are dropped)
+  or raise :class:`~orss.errors.SpecLoadError` / :class:`~orss.errors.SpecValidationError`.
 
-The document's ``kind`` field selects the model. When the caller expects a
-particular kind, a document of another kind is reported as ``wrong_kind``.
+Validation order: structure limits (for data not read from text), migration of
+older schema versions, ``kind`` selection, the model's field rules, and the
+document's cross-field rules. Cross-field rules also run on the raw data when
+fields are invalid, so a bad angle does not hide an unknown material. Warnings
+are computed for valid documents. At most :data:`~orss.specs.issues.MAX_ISSUES`
+issues are returned.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal, get_args
@@ -23,13 +27,8 @@ from orss.atmosphere.spec.models import AtmosphereSpec
 from orss.errors import SpecLoadError, SpecValidationError
 from orss.instrument.spec.models import SensorSpec
 from orss.scene.spec.models import SceneSpec
-from orss.services.specs.codes import IssueCode
-from orss.services.specs.issues import (
-    Issue,
-    issues_from_validation_error,
-    sort_issues,
-    summarize_value,
-)
+from orss.services.specs.files import FileProblem, read_regular_file
+from orss.services.specs.migrations import migrate
 from orss.services.specs.run import RunSpec
 from orss.services.specs.serialization import (
     MAX_DOCUMENT_BYTES,
@@ -41,6 +40,15 @@ from orss.services.specs.serialization import (
     parse_yaml,
     to_plain,
 )
+from orss.specs.codes import IssueCode
+from orss.specs.issues import (
+    Issue,
+    cap_issues,
+    issues_from_problems,
+    issues_from_validation_error,
+    sort_issues,
+    summarize_value,
+)
 
 __all__ = [
     "SPEC_MODELS",
@@ -49,14 +57,17 @@ __all__ = [
     "DocumentKind",
     "TextFormat",
     "check_data",
+    "check_file",
     "check_text",
     "dump_text",
     "format_for_path",
     "kind_of",
     "load_file",
     "load_text",
+    "parse_text",
     "read_bounded",
     "validate_data",
+    "with_source",
 ]
 
 type AnySpec = SceneSpec | SensorSpec | AtmosphereSpec | RunSpec
@@ -84,8 +95,18 @@ class CheckResult:
 
     @property
     def ok(self) -> bool:
-        """True when the document is valid."""
-        return self.spec is not None and not self.issues
+        """True when the document is valid: it may have warnings but no errors."""
+        return self.spec is not None and not any(i.is_error for i in self.issues)
+
+    @property
+    def errors(self) -> tuple[Issue, ...]:
+        """The error-severity issues."""
+        return tuple(i for i in self.issues if i.is_error)
+
+    @property
+    def warnings(self) -> tuple[Issue, ...]:
+        """The warning-severity issues."""
+        return tuple(i for i in self.issues if not i.is_error)
 
 
 def kind_of(spec: AnySpec) -> DocumentKind:
@@ -93,9 +114,12 @@ def kind_of(spec: AnySpec) -> DocumentKind:
     return spec.kind
 
 
-def _with_lines(issues: list[Issue], lines: Mapping[str, int]) -> list[Issue]:
-    if not lines:
-        return issues
+def with_source(issues: Iterable[Issue], source: str) -> list[Issue]:
+    """The issues with ``source`` filled in where it is empty."""
+    return [replace(i, source=source) if source and not i.source else i for i in issues]
+
+
+def _with_lines(issues: Iterable[Issue], lines: Mapping[str, int]) -> list[Issue]:
     result = []
     for issue in issues:
         pointer = issue.path
@@ -142,30 +166,56 @@ def _select_model(
     return None, [Issue("", "/kind", IssueCode.UNKNOWN_KIND, message, summarize_value(kind))]
 
 
+def _finish(
+    spec: AnySpec | None, issues: Iterable[Issue], lines: Mapping[str, int], source: str
+) -> CheckResult:
+    found = cap_issues(sort_issues(with_source(_with_lines(issues, lines), source)))
+    return CheckResult(spec, tuple(found))
+
+
 def check_data(
-    data: object, kind: DocumentKind | None = None, *, lines: Mapping[str, int] | None = None
+    data: object,
+    kind: DocumentKind | None = None,
+    *,
+    lines: Mapping[str, int] | None = None,
+    source: str = "",
+    _from_text: bool = False,
 ) -> CheckResult:
     """Validate plain data (for example parsed JSON) as a spec document.
 
-    ``kind`` is the expected document kind, or ``None`` to accept any kind.
-    ``lines`` maps JSON pointers to source lines for the issues (from YAML).
+    ``kind`` is the expected kind, or ``None`` to accept any. ``lines`` maps JSON
+    pointers to source lines (from YAML); ``source`` names where the document came
+    from (a path or ``preset:<id>``) and is copied into every issue.
     """
-    structural = check_structure(data, document=kind or "")
-    if structural:
-        return CheckResult(None, tuple(structural))
+    lines = lines or {}
+    if not _from_text:
+        structural = check_structure(data, document=kind or "")
+        if structural:
+            return _finish(None, structural, lines, source)
+    data = migrate(data)
     model, issues = _select_model(data, kind)
     if model is None:
-        return CheckResult(None, tuple(_with_lines(issues, lines or {})))
+        return _finish(None, issues, lines, source)
     document = _KIND_OF_MODEL[model]
     try:
         spec = model.model_validate(data)
     except ValidationError as exc:
         found = issues_from_validation_error(exc, model, document)
-        return CheckResult(None, tuple(sort_issues(_with_lines(found, lines or {}))))
-    return CheckResult(spec)
+        if isinstance(data, Mapping):
+            taken = {issue.path for issue in found}
+            found += [
+                issue
+                for issue in issues_from_problems(model.raw_problems(data), document)
+                if issue.path not in taken
+            ]
+        return _finish(None, found, lines, source)
+    return _finish(spec, issues_from_problems(spec.spec_warnings(), document), lines, source)
 
 
-def _parse(source: str | bytes, text_format: TextFormat, kind: DocumentKind | None) -> ParsedText:
+def parse_text(
+    source: str | bytes, text_format: TextFormat, kind: DocumentKind | None = None
+) -> ParsedText:
+    """Read text into plain data without validating it. Raises :class:`SpecLoadError`."""
     if text_format == "yaml":
         return parse_yaml(source, document=kind or "")
     if text_format == "json":
@@ -174,19 +224,23 @@ def _parse(source: str | bytes, text_format: TextFormat, kind: DocumentKind | No
 
 
 def check_text(
-    source: str | bytes, *, text_format: TextFormat = "yaml", kind: DocumentKind | None = None
+    text: str | bytes,
+    *,
+    text_format: TextFormat = "yaml",
+    kind: DocumentKind | None = None,
+    source: str = "",
 ) -> CheckResult:
     """Read and validate document text; never raises for a bad document."""
     try:
-        parsed = _parse(source, text_format, kind)
+        parsed = parse_text(text, text_format, kind)
     except SpecLoadError as exc:
-        return CheckResult(None, exc.issues)
-    return check_data(parsed.data, kind, lines=parsed.lines)
+        return CheckResult(None, tuple(with_source(exc.issues, source)))
+    return check_data(parsed.data, kind, lines=parsed.lines, source=source, _from_text=True)
 
 
 def _raise_if_invalid(result: CheckResult) -> AnySpec:
-    if result.spec is None:
-        raise SpecValidationError(result.issues)
+    if not result.ok or result.spec is None:
+        raise SpecValidationError(result.errors)
     return result.spec
 
 
@@ -196,14 +250,23 @@ def validate_data(data: object, kind: DocumentKind | None = None) -> AnySpec:
 
 
 def load_text(
-    source: str | bytes, *, text_format: TextFormat = "yaml", kind: DocumentKind | None = None
+    text: str | bytes,
+    *,
+    text_format: TextFormat = "yaml",
+    kind: DocumentKind | None = None,
+    source: str = "",
 ) -> AnySpec:
     """Read and validate document text.
 
     Raises :class:`SpecLoadError` or :class:`SpecValidationError`.
     """
-    parsed = _parse(source, text_format, kind)
-    return _raise_if_invalid(check_data(parsed.data, kind, lines=parsed.lines))
+    try:
+        parsed = parse_text(text, text_format, kind)
+    except SpecLoadError as exc:
+        raise SpecLoadError(with_source(exc.issues, source)) from None
+    return _raise_if_invalid(
+        check_data(parsed.data, kind, lines=parsed.lines, source=source, _from_text=True)
+    )
 
 
 def format_for_path(path: Path) -> TextFormat:
@@ -219,35 +282,42 @@ def format_for_path(path: Path) -> TextFormat:
                 "",
                 "",
                 IssueCode.UNSUPPORTED_FILE_TYPE,
-                f"spec files must end in .yaml, .yml or .json; got {path.name!r}",
+                f"spec files must end in .yaml, .yml or .json; got {path.name[:120]!r}",
+                source=str(path),
             )
         ]
     )
 
 
 def read_bounded(path: Path, document: str = "") -> bytes:
-    """Read at most :data:`MAX_DOCUMENT_BYTES` (+1, to detect excess) from ``path``."""
+    """Read at most :data:`MAX_DOCUMENT_BYTES` + 1 bytes of a regular file.
+
+    A missing file, a directory, a FIFO or a device raises :class:`SpecLoadError`.
+    """
     try:
-        with path.open("rb") as handle:
-            data = handle.read(MAX_DOCUMENT_BYTES + 1)
-    except OSError as exc:
+        return read_regular_file(path, MAX_DOCUMENT_BYTES + 1)
+    except FileProblem as problem:
         raise SpecLoadError(
-            [
-                Issue(
-                    document,
-                    "",
-                    IssueCode.REFERENCE_NOT_FOUND,
-                    f"cannot read {path.name!r}: {exc.strerror or type(exc).__name__}",
-                )
-            ]
+            [Issue(document, "", problem.code, problem.message, source=str(path))]
         ) from None
-    return data
+
+
+def check_file(path: Path, kind: DocumentKind | None = None) -> CheckResult:
+    """Read and validate a ``.yaml``, ``.yml`` or ``.json`` spec file; never raises."""
+    try:
+        text_format = format_for_path(path)
+        data = read_bounded(path, kind or "")
+    except SpecLoadError as exc:
+        return CheckResult(None, exc.issues)
+    return check_text(data, text_format=text_format, kind=kind, source=str(path))
 
 
 def load_file(path: Path, kind: DocumentKind | None = None) -> AnySpec:
-    """Read and validate a ``.yaml``, ``.yml`` or ``.json`` spec file."""
+    """Read and validate a ``.yaml``, ``.yml`` or ``.json`` spec file, or raise."""
     text_format = format_for_path(path)
-    return load_text(read_bounded(path, kind or ""), text_format=text_format, kind=kind)
+    return load_text(
+        read_bounded(path, kind or ""), text_format=text_format, kind=kind, source=str(path)
+    )
 
 
 def dump_text(spec: AnySpec, text_format: TextFormat = "yaml") -> str:

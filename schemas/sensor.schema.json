@@ -12,10 +12,32 @@
           "title": "Type",
           "type": "string"
         },
+        "shape": {
+          "default": {
+            "type": "gaussian"
+          },
+          "description": "Response shape of every band that does not give its own.",
+          "discriminator": {
+            "mapping": {
+              "gaussian": "#/$defs/GaussianShape",
+              "super_gaussian": "#/$defs/SuperGaussianShape"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/GaussianShape"
+            },
+            {
+              "$ref": "#/$defs/SuperGaussianShape"
+            }
+          ],
+          "title": "Shape"
+        },
         "items": {
           "description": "The bands, each with a unique id.",
           "items": {
-            "$ref": "#/$defs/GaussianBand"
+            "$ref": "#/$defs/ListedBand"
           },
           "maxItems": 4096,
           "minItems": 1,
@@ -32,7 +54,7 @@
     },
     "Detector": {
       "additionalProperties": false,
-      "description": "Detector radiometry. Defaults are generic values, not those of any real instrument.",
+      "description": "Detector radiometry.\n\nThe defaults describe a generic silicon VNIR area-array detector class; they are\nnot appropriate beyond about 1000 nm, where silicon stops responding, and are\nnot the values of any real instrument.",
       "properties": {
         "quantum_efficiency": {
           "default": 0.7,
@@ -45,16 +67,16 @@
         "integration_time_s": {
           "default": 0.001,
           "description": "Exposure (integration) time in seconds.",
-          "exclusiveMinimum": 0,
           "maximum": 3600,
+          "minimum": 1e-07,
           "title": "Integration time (s)",
           "type": "number"
         },
         "full_well_electrons": {
           "default": 100000.0,
           "description": "Full-well capacity in electrons.",
-          "exclusiveMinimum": 0,
           "maximum": 1000000000.0,
+          "minimum": 1,
           "title": "Full well (electrons)",
           "type": "number"
         },
@@ -85,8 +107,8 @@
         "gain_electrons_per_dn": {
           "anyOf": [
             {
-              "exclusiveMinimum": 0,
               "maximum": 1000000000.0,
+              "minimum": 1e-06,
               "type": "number"
             },
             {
@@ -113,15 +135,15 @@
         },
         "focal_length_mm": {
           "description": "Effective focal length in mm.",
-          "exclusiveMinimum": 0,
           "maximum": 100000,
+          "minimum": 0.01,
           "title": "Focal length (mm)",
           "type": "number"
         },
         "pixel_pitch_um": {
           "description": "Detector pixel pitch (centre-to-centre spacing) in µm.",
-          "exclusiveMinimum": 0,
           "maximum": 1000,
+          "minimum": 0.1,
           "title": "Pixel pitch (µm)",
           "type": "number"
         },
@@ -150,53 +172,21 @@
       "title": "FramingCamera",
       "type": "object"
     },
-    "GaussianBand": {
+    "GaussianShape": {
       "additionalProperties": false,
-      "description": "A band with a Gaussian response given by its centre and FWHM.",
+      "description": "R(λ) = exp(-ln 2 · (2 (λ - centre) / FWHM)²).",
       "properties": {
-        "id": {
-          "description": "Unique band id (id rule), for example 'b04'.",
-          "maxLength": 64,
-          "minLength": 1,
-          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
-          "title": "Id",
+        "type": {
+          "const": "gaussian",
+          "description": "Selects a Gaussian response.",
+          "title": "Type",
           "type": "string"
-        },
-        "name": {
-          "anyOf": [
-            {
-              "maxLength": 200,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Optional label, for example 'Red'.",
-          "title": "Name"
-        },
-        "center_nm": {
-          "description": "Centre wavelength in nm.",
-          "maximum": 100000,
-          "minimum": 100,
-          "title": "Center (nm)",
-          "type": "number"
-        },
-        "fwhm_nm": {
-          "description": "Full width at half maximum in nm, > 0.",
-          "exclusiveMinimum": 0,
-          "maximum": 10000,
-          "title": "Fwhm (nm)",
-          "type": "number"
         }
       },
       "required": [
-        "id",
-        "center_nm",
-        "fwhm_nm"
+        "type"
       ],
-      "title": "GaussianBand",
+      "title": "GaussianShape",
       "type": "object"
     },
     "GsdCamera": {
@@ -211,9 +201,9 @@
         },
         "gsd_m": {
           "description": "Ground sampling distance at nadir in metres.",
-          "exclusiveMinimum": 0,
           "maximum": 100000,
-          "title": "Gsd (m)",
+          "minimum": 0.001,
+          "title": "GSD (m)",
           "type": "number"
         },
         "swath_m": {
@@ -247,6 +237,83 @@
       "title": "GsdCamera",
       "type": "object"
     },
+    "ListedBand": {
+      "additionalProperties": false,
+      "description": "One band given by its centre, FWHM and (optionally) its own shape.",
+      "properties": {
+        "id": {
+          "description": "Unique band id (id rule), for example 'b04'.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "ID",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional label, for example 'Red'.",
+          "title": "Name"
+        },
+        "center_nm": {
+          "description": "Centre wavelength in nm.",
+          "maximum": 100000,
+          "minimum": 100,
+          "title": "Center (nm)",
+          "type": "number"
+        },
+        "fwhm_nm": {
+          "description": "Full width at half maximum in nm, at least 0.001.",
+          "maximum": 10000,
+          "minimum": 0.001,
+          "title": "FWHM (nm)",
+          "type": "number"
+        },
+        "shape": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "gaussian": "#/$defs/GaussianShape",
+                  "super_gaussian": "#/$defs/SuperGaussianShape"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/GaussianShape"
+                },
+                {
+                  "$ref": "#/$defs/SuperGaussianShape"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Response shape of this band; defaults to the list's shape.",
+          "title": "Shape"
+        }
+      },
+      "required": [
+        "id",
+        "center_nm",
+        "fwhm_nm"
+      ],
+      "title": "ListedBand",
+      "type": "object"
+    },
     "Metadata": {
       "additionalProperties": false,
       "description": "Human-facing description of a document. Has no effect on the simulation.",
@@ -255,6 +322,7 @@
           "anyOf": [
             {
               "maxLength": 200,
+              "minLength": 1,
               "type": "string"
             },
             {
@@ -269,6 +337,7 @@
           "anyOf": [
             {
               "maxLength": 4000,
+              "minLength": 1,
               "type": "string"
             },
             {
@@ -284,6 +353,7 @@
           "description": "Sources for the values in this document, one per entry, each with a title and a URL or DOI. Required in practice for presets.",
           "items": {
             "maxLength": 4000,
+            "minLength": 1,
             "type": "string"
           },
           "maxItems": 50,
@@ -310,7 +380,7 @@
             }
           ],
           "default": null,
-          "description": "Entrance pupil diameter in mm. Needed to convert radiance to electrons; when omitted, only radiance products can be produced.",
+          "description": "Entrance pupil diameter in mm. Needed to convert radiance to electrons and DN: a run asking for 'dn' without it is an error.",
           "title": "Aperture diameter (mm)"
         },
         "transmission": {
@@ -327,19 +397,26 @@
     },
     "Platform": {
       "additionalProperties": false,
-      "description": "Where the sensor is and where it looks.",
+      "description": "Where the sensor is and where it looks (flat-Earth geometry in v0).",
       "properties": {
+        "type": {
+          "const": "fixed",
+          "default": "fixed",
+          "description": "Platform model. Only 'fixed' (one position for the whole image) exists in v0; orbits and trajectories will be added.",
+          "title": "Type",
+          "type": "string"
+        },
         "altitude_m": {
-          "description": "Height of the sensor above the scene's ground plane (z = 0) in metres.",
-          "exclusiveMinimum": 0,
+          "description": "Height of the sensor above the scene's ground plane (z = 0) in metres. With view_zenith_deg this is flat-Earth geometry in v0.",
           "maximum": 40000000.0,
+          "minimum": 0.1,
           "title": "Altitude (m)",
           "type": "number"
         },
         "view_zenith_deg": {
           "default": 0.0,
-          "description": "Angle between the local vertical at the scene centre and the line of sight to the sensor, in degrees; 0 is nadir viewing.",
-          "maximum": 89,
+          "description": "Geometric angle between the local vertical at the scene centre and the line of sight to the sensor, in degrees, below 90; 0 is nadir viewing. Above 80 degrees a warning is given.",
+          "exclusiveMaximum": 90,
           "minimum": 0,
           "title": "View zenith (degrees)",
           "type": "number"
@@ -361,7 +438,7 @@
     },
     "RegularBands": {
       "additionalProperties": false,
-      "description": "Evenly spaced bands of equal width, as in an imaging spectrometer.\n\nCentres are ``start_nm + k * step_nm`` for k = 0, 1, ... up to and including\n``stop_nm`` (to within 1e-9 of a step). Band ids are ``b001``, ``b002``, ...",
+      "description": "Evenly spaced bands of equal width, as in an imaging spectrometer.\n\nCentres are ``start_nm + k * step_nm`` for k = 0 ... (stop_nm - start_nm) /\nstep_nm, which must be a whole number (within 1e-6 of a step): ``stop_nm`` is\nthe last centre, with the same meaning as in the run's spectral grid. Band ids\nare ``b001``, ``b002``, ...",
       "properties": {
         "type": {
           "const": "regular",
@@ -377,25 +454,47 @@
           "type": "number"
         },
         "stop_nm": {
-          "description": "Largest allowed band centre in nm; > start_nm.",
+          "description": "Centre of the last band in nm; start_nm plus a whole number of steps.",
           "maximum": 100000,
           "minimum": 100,
           "title": "Stop (nm)",
           "type": "number"
         },
         "step_nm": {
-          "description": "Spacing between band centres in nm, > 0.",
-          "exclusiveMinimum": 0,
+          "description": "Spacing between band centres in nm, at least 0.001.",
           "maximum": 10000,
+          "minimum": 0.001,
           "title": "Step (nm)",
           "type": "number"
         },
         "fwhm_nm": {
-          "description": "FWHM of every band in nm, > 0.",
-          "exclusiveMinimum": 0,
+          "description": "FWHM of every band in nm, at least 0.001.",
           "maximum": 10000,
-          "title": "Fwhm (nm)",
+          "minimum": 0.001,
+          "title": "FWHM (nm)",
           "type": "number"
+        },
+        "shape": {
+          "default": {
+            "type": "gaussian"
+          },
+          "description": "Response shape of every band.",
+          "discriminator": {
+            "mapping": {
+              "gaussian": "#/$defs/GaussianShape",
+              "super_gaussian": "#/$defs/SuperGaussianShape"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/GaussianShape"
+            },
+            {
+              "$ref": "#/$defs/SuperGaussianShape"
+            }
+          ],
+          "title": "Shape"
         }
       },
       "required": [
@@ -408,29 +507,29 @@
       "title": "RegularBands",
       "type": "object"
     },
-    "ResponseFileBands": {
+    "SuperGaussianShape": {
       "additionalProperties": false,
-      "description": "Bands given by tabulated response functions in a file (read by a later stage).",
+      "description": "R(λ) = exp(-ln 2 · |2 (λ - centre) / FWHM|^order): flat-topped for large orders.",
       "properties": {
         "type": {
-          "const": "response_file",
-          "description": "Selects a tabulated response file.",
+          "const": "super_gaussian",
+          "description": "Selects a super-Gaussian response.",
           "title": "Type",
           "type": "string"
         },
-        "path": {
-          "description": "Relative POSIX path to the response file, resolved against the sensor document's directory. Not read during validation.",
-          "maxLength": 1024,
-          "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,254}(/[A-Za-z0-9_][A-Za-z0-9._-]{0,254})*$",
-          "title": "Path",
-          "type": "string"
+        "order": {
+          "description": "Exponent n; 2 is a Gaussian, 8 approximates a filter band's flat top.",
+          "maximum": 32,
+          "minimum": 2,
+          "title": "Order",
+          "type": "number"
         }
       },
       "required": [
         "type",
-        "path"
+        "order"
       ],
-      "title": "ResponseFileBands",
+      "title": "SuperGaussianShape",
       "type": "object"
     }
   },
@@ -464,8 +563,7 @@
       "discriminator": {
         "mapping": {
           "list": "#/$defs/BandList",
-          "regular": "#/$defs/RegularBands",
-          "response_file": "#/$defs/ResponseFileBands"
+          "regular": "#/$defs/RegularBands"
         },
         "propertyName": "type"
       },
@@ -475,9 +573,6 @@
         },
         {
           "$ref": "#/$defs/RegularBands"
-        },
-        {
-          "$ref": "#/$defs/ResponseFileBands"
         }
       ],
       "title": "Bands"

@@ -5,29 +5,31 @@ with :func:`orss.services.specs.presets.load_preset`.
 """
 
 from orss.instrument.spec.models import (
-    Band,
     BandList,
     Detector,
     FramingCamera,
-    GaussianBand,
+    GaussianShape,
     GsdCamera,
+    ListedBand,
     Optics,
     Platform,
     RegularBands,
-    ResponseFileBands,
+    ResolvedBand,
     SensorSpec,
+    SuperGaussianShape,
 )
 
 __all__ = [
-    "Band",
     "BandList",
     "Detector",
     "FramingCamera",
-    "GaussianBand",
+    "GaussianShape",
     "GsdCamera",
+    "ListedBand",
     "Optics",
     "Platform",
     "RegularBands",
-    "ResponseFileBands",
+    "ResolvedBand",
     "SensorSpec",
+    "SuperGaussianShape",
 ]

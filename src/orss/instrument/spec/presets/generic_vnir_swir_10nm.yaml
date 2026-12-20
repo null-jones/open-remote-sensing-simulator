@@ -11,8 +11,10 @@ metadata:
   description: |-
     Synthetic imaging spectrometer for experiments: 211 Gaussian bands, centres 400 to
     2500 nm every 10 nm, 10 nm FWHM. Airborne framing camera at 3000 m giving 1 m GSD
-    over 256 x 256 pixels. Detector and optics are ORSS generic defaults plus a 45 mm
-    aperture (f/2). Not a model of any real instrument.
+    over 256 x 256 pixels, 45 mm aperture (f/2). The detector values are illustrative,
+    chosen for a VNIR-SWIR (for example HgCdTe) array that does not saturate: at 550 nm a
+    30% reflector under a high sun gives about 1e5 electrons in the 0.2 ms integration,
+    well below the 1e6 electron full well. Not a model of any real instrument.
   references:
     - "Synthetic ORSS preset; values chosen for illustration, no external source."
 bands:
@@ -30,6 +32,11 @@ camera:
 platform:
   altitude_m: 3000
 detector:
+  quantum_efficiency: 0.6
+  integration_time_s: 0.0002
+  full_well_electrons: 1000000
+  read_noise_electrons: 50
+  dark_current_electrons_per_s: 10000
   bit_depth: 14
 optics:
   aperture_diameter_mm: 45

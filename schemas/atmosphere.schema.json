@@ -10,6 +10,7 @@
           "anyOf": [
             {
               "maxLength": 200,
+              "minLength": 1,
               "type": "string"
             },
             {
@@ -24,6 +25,7 @@
           "anyOf": [
             {
               "maxLength": 4000,
+              "minLength": 1,
               "type": "string"
             },
             {
@@ -39,6 +41,7 @@
           "description": "Sources for the values in this document, one per entry, each with a title and a URL or DOI. Required in practice for presets.",
           "items": {
             "maxLength": 4000,
+            "minLength": 1,
             "type": "string"
           },
           "maxItems": 50,
@@ -69,6 +72,12 @@
     "StandardProfileAtmosphere": {
       "additionalProperties": false,
       "description": "A plane-parallel atmosphere on a standard profile with optional overrides.",
+      "not": {
+        "required": [
+          "surface_pressure_hpa",
+          "surface_elevation_m"
+        ]
+      },
       "properties": {
         "type": {
           "const": "standard_profile",
@@ -77,7 +86,7 @@
           "type": "string"
         },
         "profile": {
-          "description": "Standard profile for temperature, pressure and gas concentrations.",
+          "description": "Standard profile (Anderson et al. 1986) for temperature, pressure and gas concentrations. Carbon dioxide and other well-mixed gases take the profile's values in v0.",
           "enum": [
             "tropical",
             "midlatitude_summer",
@@ -91,7 +100,7 @@
         },
         "aerosol_type": {
           "default": "continental",
-          "description": "Aerosol type (size distribution and composition).",
+          "description": "Aerosol model: the 6S continental, maritime, urban or desert model.",
           "enum": [
             "continental",
             "maritime",
@@ -103,10 +112,10 @@
         },
         "aod_550nm": {
           "default": 0.1,
-          "description": "Aerosol optical depth at 550 nm, vertical column, dimensionless.",
+          "description": "Aerosol optical depth at 550 nm of the vertical column above the surface, dimensionless.",
           "maximum": 5,
           "minimum": 0,
-          "title": "Aod 550nm",
+          "title": "AOD at 550 nm",
           "type": "number"
         },
         "water_vapour_cm": {
@@ -121,7 +130,7 @@
             }
           ],
           "default": null,
-          "description": "Total column water vapour as precipitable water in cm (equal to g cm^-2). Defaults to the profile's value.",
+          "description": "Total column water vapour above the surface, as precipitable water in cm (equal to g cm^-2). Defaults to the profile's column above the surface.",
           "title": "Water vapour (cm)"
         },
         "ozone_du": {
@@ -136,7 +145,7 @@
             }
           ],
           "default": null,
-          "description": "Total column ozone in Dobson units. Defaults to the profile's value.",
+          "description": "Total column ozone above the surface in Dobson units. Defaults to the profile's column.",
           "title": "Ozone (DU)"
         },
         "surface_pressure_hpa": {
@@ -151,7 +160,7 @@
             }
           ],
           "default": null,
-          "description": "Surface pressure in hPa. Give this or surface_elevation_m, not both. If neither is given, the surface is at sea level on the profile.",
+          "description": "Surface pressure in hPa. Give this or surface_elevation_m, not both.",
           "title": "Surface pressure (hPa)"
         },
         "surface_elevation_m": {
@@ -166,7 +175,7 @@
             }
           ],
           "default": null,
-          "description": "Surface elevation above mean sea level in metres; the pressure follows from the profile. Give this or surface_pressure_hpa, not both.",
+          "description": "Ground height above mean sea level in metres; the pressure follows from the profile. Give this or surface_pressure_hpa, not both. If neither is given it defaults to the scene origin's height when a scene is present, else to sea level.",
           "title": "Surface elevation (m)"
         }
       },

@@ -1,6 +1,6 @@
-"""Spec documents: the versioned, declarative files that describe a simulation.
+"""Spec services: loading, validating and dumping spec documents, presets and schemas.
 
-There are four top-level documents, each a pydantic model with a ``kind`` and a
+The four top-level documents are pydantic models with a ``kind`` and a
 ``schema_version``:
 
 - :class:`orss.scene.spec.SceneSpec`: what is on the ground and where the sun is.
@@ -9,16 +9,16 @@ There are four top-level documents, each a pydantic model with a ``kind`` and a
 - :class:`orss.services.specs.run.RunSpec`: which scene, sensor and atmosphere to
   simulate, on what spectral grid, with which seed and outputs.
 
-Modules in this package:
+The model base, the id/path/text rules and the issue types live one layer down
+in :mod:`orss.specs`. Modules here:
 
-- :mod:`.base`: the shared model base, constrained types and the id and path rules.
-- :mod:`.issues`: structured validation issues (path, code, value, message).
-- :mod:`.serialization`: safe YAML and JSON loading and canonical dumping.
+- :mod:`.serialization`: safe YAML and JSON reading and canonical dumping.
+- :mod:`.migrations`: upgrades from older schema versions (none yet).
 - :mod:`.documents`: load, validate and dump any document by ``kind``.
 - :mod:`.crosscheck`: validation across a run's documents, and loading a run bundle.
+- :mod:`.files`: reading referenced files safely.
+- :mod:`.preset_catalog` and :mod:`.presets`: the presets shipped with ORSS.
 - :mod:`.schema_export`: JSON Schema generation and export.
-- :mod:`.presets`: the sensor and atmosphere presets shipped with ORSS.
 
-This ``__init__`` imports nothing so that domain packages can import
-:mod:`.base` without import cycles. Import from the submodules.
+This ``__init__`` imports nothing; import from the submodules.
 """
