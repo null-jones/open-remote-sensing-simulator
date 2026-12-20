@@ -7,21 +7,38 @@ packages add specific subclasses here.
 The spectral core (:mod:`orss.core`) raises subclasses of :class:`SpectralError`,
 which also derives from :class:`ValueError` because every one of them reports an
 argument with an invalid value.
+
+Product I/O (:mod:`orss.io`) raises subclasses of :class:`ProductError`: invalid
+containers and options (:class:`InvalidProductError`, also a ``ValueError``), unsafe
+or occupied write targets, failed writes, and files that a reader refuses
+(:class:`ProductReadError` and its subclasses). Readers never let a bare library
+exception escape.
 """
 
 __all__ = [
+    "CorruptProductError",
     "GridMismatchError",
     "InvalidGridError",
     "InvalidPhysicalInputError",
+    "InvalidProductError",
     "InvalidResponseError",
     "InvalidSpectrumError",
+    "LimitExceededError",
+    "MissingProvenanceError",
     "OrssError",
+    "ProductError",
+    "ProductNotFoundError",
+    "ProductReadError",
+    "ProductWriteError",
     "QuantityMismatchError",
     "ResponseOutsideGridError",
     "ResponseTruncatedError",
     "ResponseUndersampledError",
     "SpectralError",
     "SpectrumShapeError",
+    "TargetExistsError",
+    "UnsafePathError",
+    "UnsupportedProductError",
 ]
 
 
@@ -81,3 +98,57 @@ class ResponseUndersampledError(SpectralError):
 
 class InvalidPhysicalInputError(SpectralError):
     """A wavelength, wavenumber or temperature is non-finite or not strictly positive."""
+
+
+# ---------------------------------------------------------------------- product I/O
+
+
+class ProductError(OrssError):
+    """Base class for errors raised by product I/O (:mod:`orss.io`)."""
+
+
+class InvalidProductError(ProductError, ValueError):
+    """A product, layer, band table, provenance block or writer/quick-look option has an
+    invalid value (the message names the field and what would be valid)."""
+
+
+class MissingProvenanceError(InvalidProductError):
+    """A writer was given a product without provenance; every written product needs one."""
+
+
+class UnsafePathError(ProductError):
+    """A path is refused for safety: a symlink, a name that is not a single plain file name,
+    a location outside the given directory, or a non-regular file where a file is needed."""
+
+
+class TargetExistsError(ProductError):
+    """The write target already exists and ``overwrite`` was not requested, or it exists as
+    a different kind of object (a file where a directory is needed, or the reverse)."""
+
+
+class ProductWriteError(ProductError):
+    """Writing failed for an operating-system reason (permissions, disk full, ...). The
+    partial output has been removed and any existing target left untouched."""
+
+
+class ProductReadError(ProductError):
+    """Base class for files and stores that a reader refuses."""
+
+
+class ProductNotFoundError(ProductReadError):
+    """The file or store to read does not exist."""
+
+
+class CorruptProductError(ProductReadError):
+    """A file or store is malformed or inconsistent: a header that does not parse, a size
+    that does not match the header, missing or damaged chunks, invalid metadata."""
+
+
+class LimitExceededError(ProductReadError):
+    """A file declares dimensions or sizes beyond the reader's limits (``orss.io.ReadLimits``);
+    nothing was allocated."""
+
+
+class UnsupportedProductError(ProductReadError):
+    """A well-formed file uses a feature this reader does not support (a data type, a
+    wavelength unit, a newer format version)."""
