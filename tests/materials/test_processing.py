@@ -862,3 +862,26 @@ def test_unit_of_the_axis_does_not_change_the_outcome(
         assert isinstance(other, Prepared)
         np.testing.assert_array_equal(other.values, reference.values)
         assert other.method == reference.method
+
+
+class TestDefensivePaths:
+    """prepare() called directly, bypassing axis_to_nm's checks."""
+
+    @staticmethod
+    def direct(axis: NDArray, grid: SpectralGrid = GRID) -> Prepared | Rejected:
+        return prepare(
+            axis,
+            np.full(axis.size, 0.5),
+            grid=grid,
+            coverage_nm=(grid.start_nm, grid.stop_nm),
+            options=ProcessingOptions(),
+            grid_min_step_nm=10.0,
+        )
+
+    def test_duplicate_wavelength_in_the_window_is_rejected_not_raised(self) -> None:
+        """WP-1.3 AC4: a duplicate that reaches prepare() gives AXIS_UNUSABLE, no exception."""
+        axis = np.concatenate([source_axis(5.0), [500.0]])
+        axis.sort()
+        result = self.direct(axis)
+        assert isinstance(result, Rejected)
+        assert result.reason is ReasonCode.AXIS_UNUSABLE
