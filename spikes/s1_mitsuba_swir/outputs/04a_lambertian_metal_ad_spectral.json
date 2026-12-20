@@ -1,0 +1,31 @@
+{
+  "environment": {
+    "mitsuba_version": "3.9.1",
+    "drjit_version": "1.5.0",
+    "variant": "metal_ad_spectral",
+    "python": "3.12.10",
+    "machine": "arm64",
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "processor": "arm"
+  },
+  "config": {
+    "n_bands": 24,
+    "fwhm_nm": 20.0,
+    "incidence_deg": 35.0,
+    "size_px": 32,
+    "spp": 4096,
+    "n_seeds": 256,
+    "sampler": "independent",
+    "seeds": "0..255"
+  },
+  "max_abs_relative_error": 0.00014488629264497455,
+  "max_abs_z": 2.238905747303335,
+  "chi2_sum_z2": 32.54959220556398,
+  "chi2_dof": 24,
+  "all_within_1pct": true,
+  "bands_beyond_830nm": 19,
+  "bands_beyond_2000nm": 6,
+  "median_pixel_relative_std_single_seed": 0.035058176237195385,
+  "wall_time_s": 14.571317583002383,
+  "samples_total": 1073741824
+}
