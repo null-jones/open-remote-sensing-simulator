@@ -1,0 +1,538 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/null-jones/open-remote-sensing-simulator/schemas/sensor.schema.json",
+  "$defs": {
+    "BandList": {
+      "additionalProperties": false,
+      "description": "Bands listed one by one. Order is free; bands may overlap and differ in width.",
+      "properties": {
+        "type": {
+          "const": "list",
+          "description": "Selects an explicit list of bands.",
+          "title": "Type",
+          "type": "string"
+        },
+        "items": {
+          "description": "The bands, each with a unique id.",
+          "items": {
+            "$ref": "#/$defs/GaussianBand"
+          },
+          "maxItems": 4096,
+          "minItems": 1,
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "items"
+      ],
+      "title": "BandList",
+      "type": "object"
+    },
+    "Detector": {
+      "additionalProperties": false,
+      "description": "Detector radiometry. Defaults are generic values, not those of any real instrument.",
+      "properties": {
+        "quantum_efficiency": {
+          "default": 0.7,
+          "description": "Electrons per incident photon, 0 to 1 (flat in v0).",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Quantum Efficiency",
+          "type": "number"
+        },
+        "integration_time_s": {
+          "default": 0.001,
+          "description": "Exposure (integration) time in seconds.",
+          "exclusiveMinimum": 0,
+          "maximum": 3600,
+          "title": "Integration Time S",
+          "type": "number"
+        },
+        "full_well_electrons": {
+          "default": 100000.0,
+          "description": "Full-well capacity in electrons.",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000000.0,
+          "title": "Full Well Electrons",
+          "type": "number"
+        },
+        "read_noise_electrons": {
+          "default": 10.0,
+          "description": "Read noise in electrons RMS.",
+          "maximum": 1000000.0,
+          "minimum": 0,
+          "title": "Read Noise Electrons",
+          "type": "number"
+        },
+        "dark_current_electrons_per_s": {
+          "default": 10.0,
+          "description": "Dark current in electrons per second.",
+          "maximum": 1000000000.0,
+          "minimum": 0,
+          "title": "Dark Current Electrons Per S",
+          "type": "number"
+        },
+        "bit_depth": {
+          "default": 12,
+          "description": "Bits per digital number (DN).",
+          "maximum": 32,
+          "minimum": 1,
+          "title": "Bit Depth",
+          "type": "integer"
+        },
+        "gain_electrons_per_dn": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000000.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Electrons per DN. Defaults to full_well_electrons / (2**bit_depth - 1), so a full well maps to the largest DN.",
+          "title": "Gain Electrons Per Dn"
+        }
+      },
+      "title": "Detector",
+      "type": "object"
+    },
+    "FramingCamera": {
+      "additionalProperties": false,
+      "description": "A frame camera: a 2D detector array behind a lens, imaging in one exposure.",
+      "properties": {
+        "type": {
+          "const": "framing",
+          "description": "Selects a framing camera from its optics.",
+          "title": "Type",
+          "type": "string"
+        },
+        "focal_length_mm": {
+          "description": "Effective focal length in mm.",
+          "exclusiveMinimum": 0,
+          "maximum": 100000,
+          "title": "Focal Length Mm",
+          "type": "number"
+        },
+        "pixel_pitch_um": {
+          "description": "Detector pixel pitch (centre-to-centre spacing) in µm.",
+          "exclusiveMinimum": 0,
+          "maximum": 1000,
+          "title": "Pixel Pitch Um",
+          "type": "number"
+        },
+        "columns": {
+          "description": "Detector columns (across track).",
+          "maximum": 65536,
+          "minimum": 1,
+          "title": "Columns",
+          "type": "integer"
+        },
+        "rows": {
+          "description": "Detector rows (along track).",
+          "maximum": 65536,
+          "minimum": 1,
+          "title": "Rows",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "type",
+        "focal_length_mm",
+        "pixel_pitch_um",
+        "columns",
+        "rows"
+      ],
+      "title": "FramingCamera",
+      "type": "object"
+    },
+    "GaussianBand": {
+      "additionalProperties": false,
+      "description": "A band with a Gaussian response given by its centre and FWHM.",
+      "properties": {
+        "id": {
+          "description": "Unique band id (id rule), for example 'b04'.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional label, for example 'Red'.",
+          "title": "Name"
+        },
+        "center_nm": {
+          "description": "Centre wavelength in nm.",
+          "maximum": 100000,
+          "minimum": 100,
+          "title": "Center Nm",
+          "type": "number"
+        },
+        "fwhm_nm": {
+          "description": "Full width at half maximum in nm, > 0.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Fwhm Nm",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "center_nm",
+        "fwhm_nm"
+      ],
+      "title": "GaussianBand",
+      "type": "object"
+    },
+    "GsdCamera": {
+      "additionalProperties": false,
+      "description": "An ideal camera given directly by its ground sampling distance and swath.\n\nThe image has ``round(swath_m / gsd_m)`` columns and\n``round(along_track_m / gsd_m)`` rows (halves round up).",
+      "properties": {
+        "type": {
+          "const": "gsd",
+          "description": "Selects a camera given by GSD and swath.",
+          "title": "Type",
+          "type": "string"
+        },
+        "gsd_m": {
+          "description": "Ground sampling distance at nadir in metres.",
+          "exclusiveMinimum": 0,
+          "maximum": 100000,
+          "title": "Gsd M",
+          "type": "number"
+        },
+        "swath_m": {
+          "description": "Image width across track in metres.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000000.0,
+          "title": "Swath M",
+          "type": "number"
+        },
+        "along_track_m": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 10000000.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Image length along track in metres. Defaults to swath_m (a square image).",
+          "title": "Along Track M"
+        }
+      },
+      "required": [
+        "type",
+        "gsd_m",
+        "swath_m"
+      ],
+      "title": "GsdCamera",
+      "type": "object"
+    },
+    "Metadata": {
+      "additionalProperties": false,
+      "description": "Human-facing description of a document. Has no effect on the simulation.",
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Short human-readable name.",
+          "title": "Name"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "maxLength": 4000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Longer free-text description; may span lines.",
+          "title": "Description"
+        },
+        "references": {
+          "default": [],
+          "description": "Sources for the values in this document, one per entry, each with a title and a URL or DOI. Required in practice for presets.",
+          "items": {
+            "maxLength": 4000,
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "References",
+          "type": "array"
+        }
+      },
+      "title": "Metadata",
+      "type": "object"
+    },
+    "Optics": {
+      "additionalProperties": false,
+      "description": "Fore-optics radiometry.",
+      "properties": {
+        "aperture_diameter_mm": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 100000,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Entrance pupil diameter in mm. Needed to convert radiance to electrons; when omitted, only radiance products can be produced.",
+          "title": "Aperture Diameter Mm"
+        },
+        "transmission": {
+          "default": 0.9,
+          "description": "Optical transmission, 0 to 1 (flat in v0).",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Transmission",
+          "type": "number"
+        }
+      },
+      "title": "Optics",
+      "type": "object"
+    },
+    "Platform": {
+      "additionalProperties": false,
+      "description": "Where the sensor is and where it looks.",
+      "properties": {
+        "altitude_m": {
+          "description": "Height of the sensor above the scene's ground plane (z = 0) in metres.",
+          "exclusiveMinimum": 0,
+          "maximum": 40000000.0,
+          "title": "Altitude M",
+          "type": "number"
+        },
+        "view_zenith_deg": {
+          "default": 0.0,
+          "description": "Angle between the local vertical at the scene centre and the line of sight to the sensor, in degrees; 0 is nadir viewing.",
+          "maximum": 89,
+          "minimum": 0,
+          "title": "View Zenith Deg",
+          "type": "number"
+        },
+        "view_azimuth_deg": {
+          "default": 0.0,
+          "description": "Direction from the scene centre to the sensor, in degrees clockwise from north. Ignored when view_zenith_deg is 0.",
+          "exclusiveMaximum": 360,
+          "minimum": 0,
+          "title": "View Azimuth Deg",
+          "type": "number"
+        }
+      },
+      "required": [
+        "altitude_m"
+      ],
+      "title": "Platform",
+      "type": "object"
+    },
+    "RegularBands": {
+      "additionalProperties": false,
+      "description": "Evenly spaced bands of equal width, as in an imaging spectrometer.\n\nCentres are ``start_nm + k * step_nm`` for k = 0, 1, ... up to and including\n``stop_nm`` (to within 1e-9 of a step). Band ids are ``b001``, ``b002``, ...",
+      "properties": {
+        "type": {
+          "const": "regular",
+          "description": "Selects evenly spaced bands.",
+          "title": "Type",
+          "type": "string"
+        },
+        "start_nm": {
+          "description": "Centre of the first band in nm.",
+          "maximum": 100000,
+          "minimum": 100,
+          "title": "Start Nm",
+          "type": "number"
+        },
+        "stop_nm": {
+          "description": "Largest allowed band centre in nm; > start_nm.",
+          "maximum": 100000,
+          "minimum": 100,
+          "title": "Stop Nm",
+          "type": "number"
+        },
+        "step_nm": {
+          "description": "Spacing between band centres in nm, > 0.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Step Nm",
+          "type": "number"
+        },
+        "fwhm_nm": {
+          "description": "FWHM of every band in nm, > 0.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Fwhm Nm",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "start_nm",
+        "stop_nm",
+        "step_nm",
+        "fwhm_nm"
+      ],
+      "title": "RegularBands",
+      "type": "object"
+    },
+    "ResponseFileBands": {
+      "additionalProperties": false,
+      "description": "Bands given by tabulated response functions in a file (read by a later stage).",
+      "properties": {
+        "type": {
+          "const": "response_file",
+          "description": "Selects a tabulated response file.",
+          "title": "Type",
+          "type": "string"
+        },
+        "path": {
+          "description": "Relative POSIX path to the response file, resolved against the sensor document's directory. Not read during validation.",
+          "maxLength": 1024,
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,254}(/[A-Za-z0-9_][A-Za-z0-9._-]{0,254})*$",
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "path"
+      ],
+      "title": "ResponseFileBands",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Sensor spec v0: what the instrument measures and how.",
+  "properties": {
+    "kind": {
+      "const": "sensor",
+      "description": "Document kind; always 'sensor'.",
+      "title": "Kind",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 0,
+      "description": "Version of the sensor spec; 0.",
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "metadata": {
+      "$ref": "#/$defs/Metadata",
+      "default": {
+        "name": null,
+        "description": null,
+        "references": []
+      },
+      "description": "Name, description and references."
+    },
+    "bands": {
+      "description": "The spectral bands.",
+      "discriminator": {
+        "mapping": {
+          "list": "#/$defs/BandList",
+          "regular": "#/$defs/RegularBands",
+          "response_file": "#/$defs/ResponseFileBands"
+        },
+        "propertyName": "type"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/BandList"
+        },
+        {
+          "$ref": "#/$defs/RegularBands"
+        },
+        {
+          "$ref": "#/$defs/ResponseFileBands"
+        }
+      ],
+      "title": "Bands"
+    },
+    "camera": {
+      "description": "Image geometry.",
+      "discriminator": {
+        "mapping": {
+          "framing": "#/$defs/FramingCamera",
+          "gsd": "#/$defs/GsdCamera"
+        },
+        "propertyName": "type"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/FramingCamera"
+        },
+        {
+          "$ref": "#/$defs/GsdCamera"
+        }
+      ],
+      "title": "Camera"
+    },
+    "platform": {
+      "$ref": "#/$defs/Platform",
+      "description": "Sensor height and viewing direction."
+    },
+    "detector": {
+      "$ref": "#/$defs/Detector",
+      "default": {
+        "quantum_efficiency": 0.7,
+        "integration_time_s": 0.001,
+        "full_well_electrons": 100000.0,
+        "read_noise_electrons": 10.0,
+        "dark_current_electrons_per_s": 10.0,
+        "bit_depth": 12,
+        "gain_electrons_per_dn": null
+      },
+      "description": "Detector radiometry."
+    },
+    "optics": {
+      "$ref": "#/$defs/Optics",
+      "default": {
+        "aperture_diameter_mm": null,
+        "transmission": 0.9
+      },
+      "description": "Optics radiometry."
+    }
+  },
+  "required": [
+    "kind",
+    "schema_version",
+    "bands",
+    "camera",
+    "platform"
+  ],
+  "title": "SensorSpec",
+  "type": "object"
+}

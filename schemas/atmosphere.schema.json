@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/null-jones/open-remote-sensing-simulator/schemas/atmosphere.schema.json",
+  "$defs": {
+    "Metadata": {
+      "additionalProperties": false,
+      "description": "Human-facing description of a document. Has no effect on the simulation.",
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Short human-readable name.",
+          "title": "Name"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "maxLength": 4000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Longer free-text description; may span lines.",
+          "title": "Description"
+        },
+        "references": {
+          "default": [],
+          "description": "Sources for the values in this document, one per entry, each with a title and a URL or DOI. Required in practice for presets.",
+          "items": {
+            "maxLength": 4000,
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "References",
+          "type": "array"
+        }
+      },
+      "title": "Metadata",
+      "type": "object"
+    },
+    "NoAtmosphere": {
+      "additionalProperties": false,
+      "description": "No atmosphere: unattenuated sun, no sky light, no path radiance.",
+      "properties": {
+        "type": {
+          "const": "none",
+          "description": "Selects no atmosphere (vacuum).",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "NoAtmosphere",
+      "type": "object"
+    },
+    "StandardProfileAtmosphere": {
+      "additionalProperties": false,
+      "description": "A plane-parallel atmosphere on a standard profile with optional overrides.",
+      "properties": {
+        "type": {
+          "const": "standard_profile",
+          "description": "Selects a standard-profile plane-parallel atmosphere.",
+          "title": "Type",
+          "type": "string"
+        },
+        "profile": {
+          "description": "Standard profile for temperature, pressure and gas concentrations.",
+          "enum": [
+            "tropical",
+            "midlatitude_summer",
+            "midlatitude_winter",
+            "subarctic_summer",
+            "subarctic_winter",
+            "us_standard_1976"
+          ],
+          "title": "Profile",
+          "type": "string"
+        },
+        "aerosol_type": {
+          "default": "continental",
+          "description": "Aerosol type (size distribution and composition).",
+          "enum": [
+            "continental",
+            "maritime",
+            "urban",
+            "desert"
+          ],
+          "title": "Aerosol Type",
+          "type": "string"
+        },
+        "aod_550nm": {
+          "default": 0.1,
+          "description": "Aerosol optical depth at 550 nm, vertical column, dimensionless.",
+          "maximum": 5,
+          "minimum": 0,
+          "title": "Aod 550Nm",
+          "type": "number"
+        },
+        "water_vapour_cm": {
+          "anyOf": [
+            {
+              "maximum": 10,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Total column water vapour as precipitable water in cm (equal to g cm^-2). Defaults to the profile's value.",
+          "title": "Water Vapour Cm"
+        },
+        "ozone_du": {
+          "anyOf": [
+            {
+              "maximum": 1000,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Total column ozone in Dobson units. Defaults to the profile's value.",
+          "title": "Ozone Du"
+        },
+        "surface_pressure_hpa": {
+          "anyOf": [
+            {
+              "maximum": 1100,
+              "minimum": 300,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Surface pressure in hPa. Give this or surface_elevation_m, not both. If neither is given, the surface is at sea level on the profile.",
+          "title": "Surface Pressure Hpa"
+        },
+        "surface_elevation_m": {
+          "anyOf": [
+            {
+              "maximum": 9000,
+              "minimum": -500,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Surface elevation above mean sea level in metres; the pressure follows from the profile. Give this or surface_pressure_hpa, not both.",
+          "title": "Surface Elevation M"
+        }
+      },
+      "required": [
+        "type",
+        "profile"
+      ],
+      "title": "StandardProfileAtmosphere",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Atmosphere spec v0: the atmospheric state for a simulation.",
+  "properties": {
+    "kind": {
+      "const": "atmosphere",
+      "description": "Document kind; always 'atmosphere'.",
+      "title": "Kind",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 0,
+      "description": "Version of the atmosphere spec; 0.",
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "metadata": {
+      "$ref": "#/$defs/Metadata",
+      "default": {
+        "name": null,
+        "description": null,
+        "references": []
+      },
+      "description": "Name, description and references."
+    },
+    "model": {
+      "description": "The atmosphere model and its parameters.",
+      "discriminator": {
+        "mapping": {
+          "none": "#/$defs/NoAtmosphere",
+          "standard_profile": "#/$defs/StandardProfileAtmosphere"
+        },
+        "propertyName": "type"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/NoAtmosphere"
+        },
+        {
+          "$ref": "#/$defs/StandardProfileAtmosphere"
+        }
+      ],
+      "title": "Model"
+    }
+  },
+  "required": [
+    "kind",
+    "schema_version",
+    "model"
+  ],
+  "title": "AtmosphereSpec",
+  "type": "object"
+}

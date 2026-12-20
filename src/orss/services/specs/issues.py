@@ -1,0 +1,466 @@
+"""Structured validation issues: what the MCP server, the HTTP API and the Studio show.
+
+Every problem with a document, whether it is unreadable text, a bad field or an
+inconsistency between documents, becomes an :class:`Issue` with:
+
+- ``document``: which document it is in (``scene``, ``sensor``, ``atmosphere``, ``run``).
+- ``path``: a JSON Pointer (RFC 6901) to the offending value, ``""`` for the whole document.
+- ``code``: a stable :class:`~orss.services.specs.codes.IssueCode`.
+- ``message``: one sentence saying what is valid and what was found.
+- ``value``: the offending value, as a JSON scalar, truncated.
+- ``line``: the 1-based source line, when the document was read from YAML.
+
+:func:`issues_from_validation_error` converts a pydantic ``ValidationError``.
+It walks the model types along each error's location so that it can drop the
+union tags pydantic inserts, name the valid fields for an unknown one, and state
+both bounds of a range.
+"""
+
+import difflib
+import math
+import reprlib
+import types
+import typing
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Annotated, Any, Literal, get_args, get_origin
+
+import annotated_types
+from pydantic import BaseModel, ValidationError
+from pydantic.fields import FieldInfo
+
+from orss.services.specs.base import CROSS_FIELD_ERROR_TYPE, Problem
+from orss.services.specs.codes import IssueCode
+
+__all__ = [
+    "MAX_VALUE_CHARS",
+    "Issue",
+    "JsonScalar",
+    "issues_from_validation_error",
+    "json_pointer",
+    "sort_issues",
+    "summarize_value",
+]
+
+type JsonScalar = str | int | float | bool | None
+
+MAX_VALUE_CHARS = 120
+"""Longest text kept in :attr:`Issue.value`."""
+
+_LARGEST_EXACT_INT = 2**53
+
+
+@dataclass(frozen=True, slots=True)
+class Issue:
+    """One problem with a document. See the module docstring for the fields."""
+
+    document: str
+    path: str
+    code: IssueCode
+    message: str
+    value: JsonScalar = None
+    line: int | None = None
+
+    def to_dict(self) -> dict[str, JsonScalar]:
+        """A JSON-serialisable dictionary with keys in a fixed order."""
+        return {
+            "document": self.document,
+            "path": self.path,
+            "code": str(self.code),
+            "message": self.message,
+            "value": self.value,
+            "line": self.line,
+        }
+
+    def __str__(self) -> str:
+        where = f"{self.document}:{self.path or '/'}"
+        if self.line is not None:
+            where += f" (line {self.line})"
+        return f"{where}: {self.message} [{self.code}]"
+
+
+# --------------------------------------------------------------------------- helpers
+
+
+def json_pointer(parts: Iterable[str | int]) -> str:
+    """Join path parts into an RFC 6901 JSON Pointer (``""`` for no parts)."""
+    return "".join("/" + str(p).replace("~", "~0").replace("/", "~1") for p in parts)
+
+
+_repr = reprlib.Repr()
+_repr.maxlevel = 3
+_repr.maxstring = MAX_VALUE_CHARS
+_repr.maxother = MAX_VALUE_CHARS
+_repr.maxlong = 40
+
+
+def summarize_value(value: object) -> JsonScalar:
+    """Return ``value`` as a short JSON scalar for :attr:`Issue.value`.
+
+    Strings are cut to :data:`MAX_VALUE_CHARS`; NaN and infinities become the
+    strings ``"nan"``, ``"inf"`` and ``"-inf"``; integers beyond 2**53 and every
+    container become a truncated ``repr``. Safe for deeply nested input.
+    """
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value if abs(value) <= _LARGEST_EXACT_INT else _truncate(_repr.repr(value))
+    if isinstance(value, float):
+        return value if math.isfinite(value) else repr(value)
+    if isinstance(value, str):
+        return _truncate(value)
+    return _truncate(_repr.repr(value))
+
+
+def _truncate(text: str) -> str:
+    return text if len(text) <= MAX_VALUE_CHARS else text[: MAX_VALUE_CHARS - 1] + "\u2026"
+
+
+def _show(value: object) -> str:
+    """A short description of an input value for a message: its type and value."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return f"boolean {str(value).lower()}"
+    if isinstance(value, int | float):
+        return (
+            f"number {summarize_value(value)!r}"
+            if isinstance(value, float)
+            else f"integer {summarize_value(value)}"
+        )
+    if isinstance(value, str):
+        return f"string {_truncate(value)!r}"
+    if isinstance(value, Mapping):
+        return "a mapping"
+    if isinstance(value, list | tuple):
+        return f"a list of {len(value)} items"
+    return type(value).__name__
+
+
+def _number(value: object) -> str:
+    if isinstance(value, float) and value.is_integer() and abs(value) < 1e15:
+        return str(int(value))
+    return str(value)
+
+
+def _natural_key(path: str) -> tuple[tuple[int, int, str], ...]:
+    return tuple((0, int(part), "") if part.isdigit() else (1, 0, part) for part in path.split("/"))
+
+
+def sort_issues(issues: Iterable[Issue]) -> list[Issue]:
+    """Sort issues by document, then path (list indices numerically), then code and message."""
+    return sorted(issues, key=lambda i: (i.document, _natural_key(i.path), str(i.code), i.message))
+
+
+# --------------------------------------------------------------------------- walking model types
+
+_UNITS = (
+    ("_electrons_per_s", "electrons/s"),
+    ("_electrons_per_dn", "electrons/DN"),
+    ("_electrons", "electrons"),
+    ("_deg", "degrees"),
+    ("_hpa", "hPa"),
+    ("_du", "DU"),
+    ("_nm", "nm"),
+    ("_um", "µm"),
+    ("_mm", "mm"),
+    ("_cm", "cm"),
+    ("_m", "m"),
+    ("_s", "s"),
+)
+_DIMENSIONLESS = frozenset({"aod_550nm"})
+
+
+def unit_of(field_name: str | None) -> str:
+    """The unit a field's name declares (``solar_zenith_deg`` gives ``degrees``), or ``""``."""
+    if field_name is None or field_name in _DIMENSIONLESS:
+        return ""
+    for suffix, unit in _UNITS:
+        if field_name.endswith(suffix):
+            return unit
+    return ""
+
+
+@dataclass
+class _Location:
+    parts: list[str | int] = field(default_factory=list)
+    model: type[BaseModel] | None = None  # model whose field the location names (or is inside)
+    field_name: str | None = None
+    field_info: FieldInfo | None = None
+    leaf: Any = None  # type at the location, after unwrapping
+    constraints: list[Any] = field(default_factory=list)
+
+
+def _is_model(tp: object) -> typing.TypeGuard[type[BaseModel]]:
+    return isinstance(tp, type) and issubclass(tp, BaseModel)
+
+
+def _unwrap(tp: Any, constraints: list[Any]) -> Any:
+    """Strip ``Annotated`` (collecting bounds) and ``X | None``; return the core type."""
+    while True:
+        origin = get_origin(tp)
+        if origin is Annotated:
+            base, *metadata = get_args(tp)
+            for item in metadata:
+                if isinstance(item, FieldInfo):
+                    constraints.extend(item.metadata)
+                else:
+                    constraints.append(item)
+            tp = base
+            continue
+        if origin in (typing.Union, types.UnionType):
+            members = [a for a in get_args(tp) if a is not type(None)]
+            if len(members) == 1:
+                tp = members[0]
+                continue
+        return tp
+
+
+def _union_variants(tp: Any) -> dict[str, type[BaseModel]] | None:
+    """For a tagged union of models, map each ``type`` tag to its model."""
+    if get_origin(tp) not in (typing.Union, types.UnionType):
+        return None
+    variants: dict[str, type[BaseModel]] = {}
+    for member in get_args(tp):
+        member = _unwrap(member, [])
+        if not _is_model(member) or "type" not in member.model_fields:
+            return None
+        for tag in get_args(member.model_fields["type"].annotation):
+            variants[str(tag)] = member
+    return variants
+
+
+def _walk(root: type[BaseModel], loc: Sequence[str | int]) -> _Location:
+    """Follow ``loc`` through the model types, dropping union tags from the path."""
+    where = _Location(leaf=root)
+    tp: Any = root
+    index = 0
+    while index < len(loc):
+        key = loc[index]
+        tp = _unwrap(tp, where.constraints)
+        origin = get_origin(tp)
+        variants = _union_variants(tp)
+        if _is_model(tp):
+            where.parts.append(key)
+            where.model = tp
+            info = tp.model_fields.get(key) if isinstance(key, str) else None
+            where.field_name = key if isinstance(key, str) and info is not None else None
+            where.field_info = info
+            where.constraints = list(info.metadata) if info is not None else []
+            tp = info.annotation if info is not None else None
+        elif variants is not None and isinstance(key, str) and key in variants:
+            tp = variants[key]  # a union tag: not part of the document path
+        elif origin in (tuple, list) and isinstance(key, int):
+            where.parts.append(key)
+            args = [a for a in get_args(tp) if a is not Ellipsis]
+            where.constraints = []
+            if not args:
+                tp = None
+            elif len(args) == 1 or get_args(tp)[-1] is Ellipsis:
+                tp = args[0]
+            else:
+                tp = args[key] if key < len(args) else None
+        elif origin is dict:
+            where.parts.append(key)
+            key_type, value_type = get_args(tp)
+            where.constraints = []
+            if index + 1 < len(loc) and loc[index + 1] == "[key]":
+                index += 1
+                tp = key_type
+            else:
+                tp = value_type
+        else:
+            where.parts.append(key)
+            tp = None
+        index += 1
+    where.leaf = _unwrap(tp, where.constraints) if tp is not None else None
+    return where
+
+
+def _expected(where: _Location) -> str:
+    leaf = where.leaf
+    origin = get_origin(leaf)
+    if leaf is float:
+        return "a number"
+    if leaf is int:
+        return "an integer"
+    if leaf is str:
+        return "a string"
+    if leaf is bool:
+        return "true or false"
+    if origin in (tuple, list):
+        return "a list"
+    if origin is dict:
+        return "a mapping of ids to entries"
+    if _is_model(leaf):
+        return f"a mapping with fields {', '.join(leaf.model_fields)}"
+    if _union_variants(leaf) is not None:
+        return "a mapping with a 'type' field"
+    if origin is Literal:
+        return "one of " + ", ".join(repr(a) for a in get_args(leaf))
+    return "a value of the right type"
+
+
+type _Bound = tuple[object, bool] | None
+
+
+def _bounds(constraints: Iterable[Any]) -> tuple[_Bound, _Bound]:
+    """The (value, inclusive) lower and upper bounds among pydantic's constraint objects."""
+    lower: _Bound = None
+    upper: _Bound = None
+    for item in constraints:
+        if isinstance(item, annotated_types.Gt):
+            lower = (item.gt, False)
+        elif isinstance(item, annotated_types.Ge):
+            lower = (item.ge, True)
+        elif isinstance(item, annotated_types.Lt):
+            upper = (item.lt, False)
+        elif isinstance(item, annotated_types.Le):
+            upper = (item.le, True)
+    return lower, upper
+
+
+def _range_message(where: _Location, value: object) -> str:
+    unit = unit_of(where.field_name)
+    suffix = f" {unit}" if unit else ""
+    lower, upper = _bounds(where.constraints)
+    if lower is not None and upper is not None and lower[1] and upper[1]:
+        rule = f"between {_number(lower[0])} and {_number(upper[0])}{suffix}"
+    else:
+        pieces = []
+        if lower is not None:
+            pieces.append(f"{'at least' if lower[1] else 'greater than'} {_number(lower[0])}")
+        if upper is not None:
+            pieces.append(f"{'at most' if upper[1] else 'less than'} {_number(upper[0])}")
+        rule = " and ".join(pieces) + suffix
+    shown = (
+        repr(value)
+        if isinstance(value, int | float) and not isinstance(value, bool)
+        else _show(value)
+    )
+    return f"must be {rule}; got {shown}"
+
+
+# --------------------------------------------------------------------------- conversion
+
+_TYPE_ERRORS_SUFFIXES = ("_type", "_parsing")
+_RANGE_ERRORS = frozenset({"greater_than", "greater_than_equal", "less_than", "less_than_equal"})
+_CUSTOM_CODES = frozenset(str(code) for code in IssueCode)
+
+
+def _field_help(where: _Location) -> str:
+    if where.field_info is None or not where.field_info.description:
+        return ""
+    text = where.field_info.description
+    return f" ({text if len(text) <= 160 else text[:159] + chr(0x2026)})"
+
+
+def _convert(error: Mapping[str, Any], root: type[BaseModel], document: str) -> list[Issue]:
+    kind: str = error["type"]
+    loc: tuple[str | int, ...] = tuple(error["loc"])
+    ctx: Mapping[str, Any] = error.get("ctx") or {}
+    value = error.get("input")
+    where = _walk(root, loc)
+
+    def issue(
+        code: IssueCode,
+        message: str,
+        *,
+        parts: Sequence[str | int] | None = None,
+        val: object = value,
+    ) -> Issue:
+        pointer = json_pointer(where.parts if parts is None else parts)
+        return Issue(document, pointer, code, message, summarize_value(val))
+
+    if kind == CROSS_FIELD_ERROR_TYPE:
+        problems: Sequence[Problem] = ctx["problems"]
+        return [
+            Issue(
+                document,
+                json_pointer([*where.parts, *p.path]),
+                p.code,
+                p.message,
+                summarize_value(p.value),
+            )
+            for p in problems
+        ]
+    if kind in _CUSTOM_CODES:
+        return [issue(IssueCode(kind), str(ctx.get("message", error["msg"])))]
+    if kind == "missing":
+        return [issue(IssueCode.REQUIRED, f"is required{_field_help(where)}", val=None)]
+    if kind == "extra_forbidden":
+        name = str(loc[-1]) if loc else ""
+        if where.model is not None:
+            valid = list(where.model.model_fields)
+            close = difflib.get_close_matches(name, valid, n=1)
+            hint = f"; did you mean {close[0]!r}?" if close else ""
+            message = f"{name!r} is not a field here; valid fields are {', '.join(valid)}{hint}"
+        else:  # pragma: no cover - every extra field sits in a model
+            message = f"{name!r} is not a field here"
+        return [issue(IssueCode.UNKNOWN_FIELD, message)]
+    if kind in ("union_tag_invalid", "union_tag_not_found"):
+        variants = _union_variants(where.leaf) or {}
+        choices = ", ".join(repr(t) for t in variants)
+        if kind == "union_tag_invalid":
+            tag = ctx.get("tag")
+            return [
+                issue(
+                    IssueCode.INVALID_CHOICE,
+                    f"type must be one of {choices}; got {tag!r}",
+                    parts=[*where.parts, "type"],
+                    val=tag,
+                )
+            ]
+        return [
+            issue(
+                IssueCode.REQUIRED,
+                f"is required here and must be one of {choices}",
+                parts=[*where.parts, "type"],
+                val=None,
+            )
+        ]
+    if kind in ("literal_error", "enum"):
+        return [
+            issue(
+                IssueCode.INVALID_CHOICE,
+                f"must be one of {ctx.get('expected')}; got {_show(value)}",
+            )
+        ]
+    if kind in _RANGE_ERRORS:
+        return [issue(IssueCode.OUT_OF_RANGE, _range_message(where, value))]
+    if kind == "finite_number":
+        unit = unit_of(where.field_name)
+        return [
+            issue(
+                IssueCode.NOT_FINITE,
+                f"must be a finite number{' in ' + unit if unit else ''}; "
+                f"got {summarize_value(value)}",
+            )
+        ]
+    if kind in ("too_short", "too_long"):
+        bound = ctx.get("min_length") if kind == "too_short" else ctx.get("max_length")
+        rule = "at least" if kind == "too_short" else "at most"
+        noun = "item" if bound == 1 else "items"
+        return [
+            issue(
+                IssueCode.WRONG_LENGTH,
+                f"must have {rule} {bound} {noun}; got {ctx.get('actual_length')}",
+                val=ctx.get("actual_length"),
+            )
+        ]
+    if kind.endswith(_TYPE_ERRORS_SUFFIXES) or kind in ("int_from_float", "model_attributes_type"):
+        return [issue(IssueCode.WRONG_TYPE, f"must be {_expected(where)}; got {_show(value)}")]
+    return [issue(IssueCode.INVALID_VALUE, str(error["msg"]))]
+
+
+def issues_from_validation_error(
+    error: ValidationError, model: type[BaseModel], document: str
+) -> list[Issue]:
+    """Convert a pydantic error raised while validating ``model`` into sorted issues.
+
+    ``document`` names the document kind for :attr:`Issue.document`.
+    """
+    issues: list[Issue] = []
+    for item in error.errors(include_url=False):
+        issues.extend(_convert(item, model, document))
+    return sort_issues(issues)

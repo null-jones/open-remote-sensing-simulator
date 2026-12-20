@@ -5,6 +5,7 @@ Commands only parse arguments, call a service function and format its result.
 
 import json
 from collections.abc import Callable
+from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -121,6 +122,42 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
             render_report(report, Console())
         if not report.ok:
             raise typer.Exit(code=1)
+
+    schema_app = typer.Typer(
+        name="schema",
+        help="JSON Schemas of the spec documents.",
+        no_args_is_help=True,
+        add_completion=False,
+        pretty_exceptions_enable=False,
+    )
+    app.add_typer(schema_app)
+
+    @schema_app.command("export")
+    def schema_export(
+        out: Annotated[
+            Path, typer.Option("--out", help="Directory to write the schema files into.")
+        ] = Path("schemas"),
+        check: Annotated[
+            bool,
+            typer.Option(
+                "--check", help="Write nothing; exit 1 if any file in --out is missing or stale."
+            ),
+        ] = False,
+    ) -> None:
+        """Write one JSON Schema file per spec document (scene, sensor, atmosphere, run)."""
+        # Imported here so that commands such as `orss doctor` do not load the models.
+        from orss.services.specs.schema_export import export_json_schemas, stale_json_schemas
+
+        if check:
+            stale = stale_json_schemas(out)
+            if stale:
+                typer.echo(f"Stale or missing in {out}: {', '.join(stale)}", err=True)
+                typer.echo("Run `orss schema export` to update them.", err=True)
+                raise typer.Exit(code=1)
+            typer.echo(f"Schemas in {out} are up to date.")
+            return
+        for path in export_json_schemas(out):
+            typer.echo(f"wrote {path}")
 
     return app
 

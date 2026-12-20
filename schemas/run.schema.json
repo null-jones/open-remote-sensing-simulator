@@ -1,0 +1,240 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/null-jones/open-remote-sensing-simulator/schemas/run.schema.json",
+  "$defs": {
+    "DocumentRef": {
+      "additionalProperties": false,
+      "description": "Where to find a sensor or atmosphere document: a file or a preset, exactly one.",
+      "properties": {
+        "path": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,254}(/[A-Za-z0-9_][A-Za-z0-9._-]{0,254})*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Relative POSIX path to the document, resolved against the run document's directory. Give this or preset.",
+          "title": "Path"
+        },
+        "preset": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Id of a preset shipped with ORSS. Give this or path.",
+          "title": "Preset"
+        }
+      },
+      "title": "DocumentRef",
+      "type": "object"
+    },
+    "Metadata": {
+      "additionalProperties": false,
+      "description": "Human-facing description of a document. Has no effect on the simulation.",
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Short human-readable name.",
+          "title": "Name"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "maxLength": 4000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Longer free-text description; may span lines.",
+          "title": "Description"
+        },
+        "references": {
+          "default": [],
+          "description": "Sources for the values in this document, one per entry, each with a title and a URL or DOI. Required in practice for presets.",
+          "items": {
+            "maxLength": 4000,
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "References",
+          "type": "array"
+        }
+      },
+      "title": "Metadata",
+      "type": "object"
+    },
+    "RegularGrid": {
+      "additionalProperties": false,
+      "description": "Evenly spaced simulation wavelengths from ``start_nm`` to ``stop_nm`` inclusive.",
+      "properties": {
+        "type": {
+          "const": "regular",
+          "description": "Selects an evenly spaced grid.",
+          "title": "Type",
+          "type": "string"
+        },
+        "start_nm": {
+          "description": "First wavelength in nm.",
+          "maximum": 100000,
+          "minimum": 100,
+          "title": "Start Nm",
+          "type": "number"
+        },
+        "stop_nm": {
+          "description": "Last wavelength in nm; > start_nm.",
+          "maximum": 100000,
+          "minimum": 100,
+          "title": "Stop Nm",
+          "type": "number"
+        },
+        "step_nm": {
+          "description": "Spacing in nm, > 0; (stop_nm - start_nm) must be a whole number of steps.",
+          "exclusiveMinimum": 0,
+          "maximum": 1000,
+          "title": "Step Nm",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "start_nm",
+        "stop_nm",
+        "step_nm"
+      ],
+      "title": "RegularGrid",
+      "type": "object"
+    },
+    "SceneRef": {
+      "additionalProperties": false,
+      "description": "Where to find the scene document.",
+      "properties": {
+        "path": {
+          "description": "Relative POSIX path to the scene document, resolved against the run document's directory.",
+          "maxLength": 1024,
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,254}(/[A-Za-z0-9_][A-Za-z0-9._-]{0,254})*$",
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "SceneRef",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Run spec v0: one simulation of a scene by a sensor through an atmosphere.",
+  "properties": {
+    "kind": {
+      "const": "run",
+      "description": "Document kind; always 'run'.",
+      "title": "Kind",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 0,
+      "description": "Version of the run spec; 0.",
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "metadata": {
+      "$ref": "#/$defs/Metadata",
+      "default": {
+        "name": null,
+        "description": null,
+        "references": []
+      },
+      "description": "Name, description and references."
+    },
+    "scene": {
+      "$ref": "#/$defs/SceneRef",
+      "description": "The scene document."
+    },
+    "sensor": {
+      "$ref": "#/$defs/DocumentRef",
+      "description": "The sensor document or preset."
+    },
+    "atmosphere": {
+      "$ref": "#/$defs/DocumentRef",
+      "description": "The atmosphere document or preset."
+    },
+    "spectral_grid": {
+      "$ref": "#/$defs/RegularGrid",
+      "description": "Wavelengths at which radiance is simulated before band integration. Must cover every sensor band (see the cross-document checks)."
+    },
+    "samples_per_pixel": {
+      "default": 64,
+      "description": "Monte Carlo samples per pixel.",
+      "maximum": 65536,
+      "minimum": 1,
+      "title": "Samples Per Pixel",
+      "type": "integer"
+    },
+    "seed": {
+      "description": "Seed for every random choice in the run; the same seed reproduces the run.",
+      "maximum": 9223372036854775807,
+      "minimum": 0,
+      "title": "Seed",
+      "type": "integer"
+    },
+    "outputs": {
+      "default": [
+        "radiance"
+      ],
+      "description": "Products to write, each at most once.",
+      "items": {
+        "enum": [
+          "radiance",
+          "dn",
+          "toa_reflectance",
+          "surface_reflectance",
+          "material_id",
+          "class_mask",
+          "instance_mask"
+        ],
+        "type": "string"
+      },
+      "maxItems": 64,
+      "minItems": 1,
+      "title": "Outputs",
+      "type": "array"
+    }
+  },
+  "required": [
+    "kind",
+    "schema_version",
+    "scene",
+    "sensor",
+    "atmosphere",
+    "spectral_grid",
+    "seed"
+  ],
+  "title": "RunSpec",
+  "type": "object"
+}
