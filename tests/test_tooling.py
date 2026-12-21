@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 import yaml
 
-DEFAULT_DESELECTED_MARKERS = ("slow", "gpu", "network", "external")
+DEFAULT_DESELECTED_MARKERS = ("slow", "gpu", "network", "external", "nightly")
 REQUIRED_TASKS = ("setup", "fmt", "lint", "typecheck", "test", "check", "clean")
 EXACT_VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 # Characters that would let a task command chain, background, redirect or mask another command.
@@ -54,11 +54,22 @@ def pyproject(repo_root: Path) -> dict[str, Any]:
     return _toml(repo_root / "pyproject.toml")
 
 
-@pytest.fixture(scope="module")
-def workflow(repo_root: Path) -> dict[Any, Any]:
-    data = yaml.safe_load((repo_root / ".github" / "workflows" / "ci.yml").read_text("utf-8"))
+def _workflow(repo_root: Path, name: str) -> dict[Any, Any]:
+    data = yaml.safe_load((repo_root / ".github" / "workflows" / name).read_text("utf-8"))
     assert isinstance(data, dict)
     return data
+
+
+@pytest.fixture(scope="module")
+def workflow(repo_root: Path) -> dict[Any, Any]:
+    return _workflow(repo_root, "ci.yml")
+
+
+@pytest.fixture(scope="module")
+def all_workflows(repo_root: Path) -> dict[str, dict[Any, Any]]:
+    files = sorted((repo_root / ".github" / "workflows").glob("*.y*ml"))
+    assert {f.name for f in files} >= {"ci.yml", "nightly.yml"}
+    return {f.name: _workflow(repo_root, f.name) for f in files}
 
 
 # --------------------------------------------------------------------------- AC1 mise
@@ -119,6 +130,21 @@ def test_test_task_runs_pytest_with_configured_defaults(mise: dict[str, Any]) ->
     extra = words[4:]
     assert all(word.startswith("-") for word in extra), f"no positional targets: {extra}"
     assert not {"-m", "--no-cov", "-k", "--lf", "-x"} & set(extra)
+
+
+def test_test_task_runs_in_parallel_with_a_capped_worker_count(mise: dict[str, Any]) -> None:
+    """WP-0.5 item 1: one worker per core up to four, half of an 8-core laptop."""
+    extra = _single_command(mise["tasks"]["test"])[4:]
+    assert extra == ["--numprocesses=auto", "--maxprocesses=4", "--dist=worksteal"]
+
+
+def test_nightly_task_excludes_only_gpu_network_and_external(mise: dict[str, Any]) -> None:
+    """WP-0.5 item 2: the nightly run adds back the `slow` and `nightly` tests."""
+    words = _single_command(mise["tasks"]["test-nightly"])
+    assert words[:4] == ["uv", "run", "--locked", "pytest"]
+    assert words[words.index("-m") + 1] == "not gpu and not network and not external"
+    assert "--numprocesses=auto" in words
+    assert "--no-cov" not in words
 
 
 def test_fmt_task_fixes_before_formatting(mise: dict[str, Any]) -> None:
@@ -270,7 +296,7 @@ def test_lockfile_is_committed_and_covers_the_project(repo_root: Path) -> None:
 
 
 def test_four_markers_are_registered(pyproject: dict[str, Any]) -> None:
-    """WP-0.1 AC6: slow, gpu, network and external are registered and markers are strict."""
+    """WP-0.1 AC6: the deselected markers are registered and markers are strict."""
     ini = pyproject["tool"]["pytest"]["ini_options"]
     registered = {line.split(":", 1)[0].strip() for line in ini["markers"]}
     assert set(DEFAULT_DESELECTED_MARKERS) <= registered
@@ -333,6 +359,10 @@ MARKED_TESTS = textwrap.dedent(
     def test_external():
         pass
 
+    @pytest.mark.nightly
+    def test_nightly():
+        pass
+
     @pytest.mark.slow
     @pytest.mark.external
     def test_slow_external():
@@ -345,18 +375,19 @@ ALL_MARKED = {
     "test_gpu",
     "test_network",
     "test_external",
+    "test_nightly",
     "test_slow_external",
 }
 
 
-def test_default_run_deselects_the_four_markers(
+def test_default_run_deselects_the_marked_tests(
     repo_root: Path, tmp_path: Path, clean_subprocess_env: dict[str, str]
 ) -> None:
-    """WP-0.1 AC6: the default pytest run deselects slow, gpu, network and external tests."""
+    """WP-0.1 AC6: the default pytest run deselects slow, gpu, network, external, nightly tests."""
     (tmp_path / "test_markers.py").write_text(MARKED_TESTS, encoding="utf-8")
     selected, output = _collect(repo_root, tmp_path, clean_subprocess_env)
     assert selected == {"test_plain"}, output
-    assert "5 deselected" in output
+    assert "6 deselected" in output
 
 
 @pytest.mark.parametrize(
@@ -364,6 +395,10 @@ def test_default_run_deselects_the_four_markers(
     [
         ("slow", {"test_slow", "test_slow_external"}),
         ("external", {"test_external", "test_slow_external"}),
+        (
+            "not gpu and not network and not external",
+            {"test_plain", "test_slow", "test_nightly"},
+        ),
         ("slow or gpu", {"test_slow", "test_gpu", "test_slow_external"}),
         ("", ALL_MARKED),
     ],
@@ -382,11 +417,11 @@ def test_explicit_marker_expression_overrides_default(
 
 
 def test_default_marker_expression_is_configured(pyproject: dict[str, Any]) -> None:
-    """WP-0.1 AC6: addopts carries the expression that excludes exactly the four markers."""
+    """WP-0.1 AC6: addopts carries the expression that excludes exactly the five markers."""
     addopts = pyproject["tool"]["pytest"]["ini_options"]["addopts"]
     assert addopts.count("-m") == 1
     expression = addopts[addopts.index("-m") + 1]
-    assert expression == "not slow and not gpu and not network and not external"
+    assert expression == " and ".join(f"not {name}" for name in DEFAULT_DESELECTED_MARKERS)
 
 
 # --------------------------------------------------------------------------- AC7 CI
@@ -435,15 +470,75 @@ def test_ci_runs_on_push_to_main_and_every_pull_request(workflow: dict[Any, Any]
     assert "workflow_dispatch" in triggers
 
 
+CHECK_SCRIPT = """\
+if [ "$(mise run changes)" = docs ]; then
+  mise run check-docs
+else
+  mise run check
+fi
+"""
+RENDER_SCRIPT = """\
+if [ "$(mise run changes)" = docs ]; then
+  echo "Documentation-only change: nothing to render."
+else
+  mise run test-render
+fi
+"""
+CHANGE_ENV = {
+    "EVENT_NAME": "${{ github.event_name }}",
+    "BASE_SHA": "${{ github.event.pull_request.base.sha || github.event.before }}",
+}
+
+
+def _check_job(workflow: dict[Any, Any], runner_prefix: str) -> dict[str, Any]:
+    (job,) = [j for j in _jobs_on(workflow, runner_prefix) if str(j["name"]).startswith("check (")]
+    return job
+
+
+def _step(job: dict[str, Any], name: str) -> dict[str, Any]:
+    (step,) = [s for s in job["steps"] if s.get("name") == name]
+    return step
+
+
 def test_ci_ubuntu_job_runs_check_on_every_event(workflow: dict[Any, Any]) -> None:
-    """WP-0.1 AC7: an unconditional Ubuntu job runs `mise run check` after `mise run setup`."""
-    ubuntu = _jobs_on(workflow, "ubuntu")
-    assert len(ubuntu) == 1
-    assert "if" not in ubuntu[0]
-    commands = _commands(ubuntu[0])
-    assert "mise run setup" in commands
-    assert "mise run check" in commands
-    assert commands.index("mise run check") > commands.index("mise run setup")
+    """WP-0.1 AC7: an unconditional Ubuntu job runs `mise run check` after `mise run setup`.
+
+    WP-0.5 item 3: the job always runs (so a required check reports), and only the exact answer
+    `docs` from `mise run changes` swaps `check` for `check-docs`.
+    """
+    job = _check_job(workflow, "ubuntu")
+    assert "if" not in job
+    assert "needs" not in job, "a skipped or failed dependency would skip a required check"
+    commands = _commands(job)
+    assert commands == ["mise run setup", CHECK_SCRIPT]
+    assert _step(job, "Check")["env"] == CHANGE_ENV
+
+
+def test_ci_checks_out_history_to_find_the_changed_files(workflow: dict[Any, Any]) -> None:
+    """WP-0.5 item 3: the diff against the base commit needs full history."""
+    for job in workflow["jobs"].values():
+        (checkout,) = [s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout@")]
+        assert checkout["with"]["fetch-depth"] == 0
+
+
+def test_ci_render_job_installs_llvm_and_renders(
+    workflow: dict[Any, Any], mise: dict[str, Any], pyproject: dict[str, Any]
+) -> None:
+    """WP-0.5 item 4: an Ubuntu job installs LLVM, then runs the render test with the extra."""
+    (job,) = [j for j in workflow["jobs"].values() if j["name"] == "render (ubuntu)"]
+    assert "if" not in job
+    assert job["runs-on"].startswith("ubuntu")
+    setup, llvm, render = _commands(job)
+    assert setup == "mise run setup"
+    assert "libllvm" in llvm
+    assert "DRJIT_LIBLLVM_PATH=" in llvm
+    assert render == RENDER_SCRIPT
+    assert _step(job, "Render test")["env"] == CHANGE_ENV
+    words = _single_command(mise["tasks"]["test-render"])
+    assert words[:6] == ["uv", "run", "--locked", "--extra", "render", "pytest"]
+    assert words[-1] == "tests/render"
+    assert mise["tasks"]["test-render"]["env"] == {"ORSS_REQUIRE_RENDER": "1"}
+    assert pyproject["project"]["optional-dependencies"]["render"] == ["mitsuba==3.9.1"]
 
 
 def test_ci_macos_job_is_manual_only(workflow: dict[Any, Any]) -> None:
@@ -451,60 +546,72 @@ def test_ci_macos_job_is_manual_only(workflow: dict[Any, Any]) -> None:
     macos = _jobs_on(workflow, "macos")
     assert len(macos) == 1
     assert macos[0]["if"].replace(" ", "") == MACOS_CONDITION.replace(" ", "")
-    (ubuntu,) = _jobs_on(workflow, "ubuntu")
-    assert macos[0]["steps"] == ubuntu["steps"]
+    assert macos[0]["steps"] == _check_job(workflow, "ubuntu")["steps"]
 
 
-def test_ci_cannot_be_silently_disabled(workflow: dict[Any, Any]) -> None:
+def test_ci_cannot_be_silently_disabled(all_workflows: dict[str, dict[Any, Any]]) -> None:
     """WP-0.1 AC7: no continue-on-error, and no `if:` except the macOS dispatch condition."""
-    entries = _walk(workflow)
-    assert not [path for path, key, _ in entries if key == "continue-on-error"]
-    conditions = [(path, value) for path, key, value in entries if key == "if"]
-    assert len(conditions) == 1, conditions
-    path, value = conditions[0]
-    (macos,) = _jobs_on(workflow, "macos")
-    macos_id = next(name for name, job in workflow["jobs"].items() if job is macos)
-    assert path == f"/jobs/{macos_id}"
-    assert value.replace(" ", "") == MACOS_CONDITION.replace(" ", "")
+    for name, workflow in all_workflows.items():
+        entries = _walk(workflow)
+        assert not [path for path, key, _ in entries if key == "continue-on-error"]
+        conditions = [(path, value) for path, key, value in entries if key == "if"]
+        if name != "ci.yml":
+            assert conditions == []
+            continue
+        assert len(conditions) == 1, conditions
+        path, value = conditions[0]
+        (macos,) = _jobs_on(workflow, "macos")
+        macos_id = next(key for key, job in workflow["jobs"].items() if job is macos)
+        assert path == f"/jobs/{macos_id}"
+        assert value.replace(" ", "") == MACOS_CONDITION.replace(" ", "")
 
 
-def test_ci_uses_the_official_mise_action_with_install(workflow: dict[Any, Any]) -> None:
+def _jobs(all_workflows: dict[str, dict[Any, Any]]) -> list[dict[str, Any]]:
+    return [job for workflow in all_workflows.values() for job in workflow["jobs"].values()]
+
+
+def test_ci_uses_the_official_mise_action_with_install(
+    all_workflows: dict[str, dict[Any, Any]],
+) -> None:
     """WP-0.1 AC7: every job installs tools through jdx/mise-action, so CI matches mise.toml."""
-    for job in workflow["jobs"].values():
+    for job in _jobs(all_workflows):
         steps = [s for s in job["steps"] if s.get("uses", "").startswith("jdx/mise-action@")]
         assert len(steps) == 1
         assert steps[0].get("with", {}).get("install", True) is not False
 
 
 def test_ci_pins_mise_to_the_project_minimum(
-    workflow: dict[Any, Any], mise: dict[str, Any]
+    all_workflows: dict[str, dict[Any, Any]], mise: dict[str, Any]
 ) -> None:
     """WP-0.1 AC7: CI uses the same mise version that mise.toml requires."""
-    for job in workflow["jobs"].values():
+    for job in _jobs(all_workflows):
         step = next(s for s in job["steps"] if s.get("uses", "").startswith("jdx/mise-action@"))
         assert str(step["with"]["version"]) == mise["min_version"]
 
 
-def test_ci_actions_are_pinned_to_commit_shas(workflow: dict[Any, Any]) -> None:
+def test_ci_actions_are_pinned_to_commit_shas(all_workflows: dict[str, dict[Any, Any]]) -> None:
     """WP-0.1 AC7: every action is pinned to a full 40-hex commit SHA, not a movable tag."""
-    uses = [value for _, key, value in _walk(workflow) if key == "uses"]
+    uses = [value for _, key, value in _walk(all_workflows) if key == "uses"]
     assert uses
     for value in uses:
         assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", value), value
 
 
-def test_ci_checkout_does_not_persist_credentials(workflow: dict[Any, Any]) -> None:
+def test_ci_checkout_does_not_persist_credentials(
+    all_workflows: dict[str, dict[Any, Any]],
+) -> None:
     """WP-0.1 AC7: actions/checkout never leaves the token in the git config."""
-    for job in workflow["jobs"].values():
+    for job in _jobs(all_workflows):
         checkouts = [s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout@")]
         assert len(checkouts) == 1
         assert checkouts[0]["with"]["persist-credentials"] is False
 
 
-def test_ci_has_read_only_token(workflow: dict[Any, Any]) -> None:
+def test_ci_has_read_only_token(all_workflows: dict[str, dict[Any, Any]]) -> None:
     """WP-0.1 AC7: the token is read-only and no job widens it."""
-    assert workflow["permissions"] == {"contents": "read"}
-    for job in workflow["jobs"].values():
+    for workflow in all_workflows.values():
+        assert workflow["permissions"] == {"contents": "read"}
+    for job in _jobs(all_workflows):
         permissions = job.get("permissions")
         if permissions is None:
             continue
@@ -516,6 +623,143 @@ def test_ci_cancels_superseded_runs_only_on_pull_requests(workflow: dict[Any, An
     """WP-0.1 AC7: pushes to main always finish; only superseded PR runs are cancelled."""
     cancel = workflow["concurrency"]["cancel-in-progress"]
     assert str(cancel).replace(" ", "") == "${{github.event_name=='pull_request'}}"
+
+
+def test_nightly_workflow_runs_the_nightly_task(all_workflows: dict[str, dict[Any, Any]]) -> None:
+    """WP-0.5 item 2: a scheduled (and manually startable) workflow runs `test-nightly`."""
+    nightly = all_workflows["nightly.yml"]
+    triggers = _triggers(nightly)
+    assert set(triggers) == {"schedule", "workflow_dispatch"}
+    (entry,) = triggers["schedule"]
+    assert len(entry["cron"].split()) == 5
+    (job,) = nightly["jobs"].values()
+    assert _commands(job) == ["mise run setup", "mise run test-nightly"]
+
+
+# --------------------------------------------------------------------- WP-0.5 changed files
+
+
+def _git(repo: Path, *args: str) -> str:
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    quiet = ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+    return subprocess.run(
+        ["git", *identity, *quiet, *args], cwd=repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def _changes(mise: dict[str, Any], repo: Path, event: str, base: str, env: dict[str, str]) -> str:
+    """Run the script of the `changes` task itself in ``repo``."""
+    completed = subprocess.run(
+        ["bash", "-c", mise["tasks"]["changes"]["run"]],
+        cwd=repo,
+        env=env | {"EVENT_NAME": event, "BASE_SHA": base},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    return completed.stdout.strip()
+
+
+@pytest.mark.parametrize(
+    ("paths", "expected"),
+    [
+        (["README.md"], "docs"),
+        (["docs/physics/spectral.md", "spikes/s1/RESULT.md", "docs/figure.png"], "docs"),
+        (["src/orss/core/grid.py"], "code"),
+        (["README.md", "src/orss/core/grid.py"], "code"),
+        (["tests/fixtures/readme.md"], "code"),
+        (["src/orss/README.md"], "code"),
+        (["docs/conf.py"], "code"),
+        (["pyproject.toml"], "code"),
+        ([".github/workflows/ci.yml"], "code"),
+        (["mise.toml"], "code"),
+        (["docs/a.md\nx.py"], "code"),
+    ],
+)
+def test_only_documentation_paths_are_classed_as_docs(
+    mise: dict[str, Any],
+    tmp_path: Path,
+    clean_subprocess_env: dict[str, str],
+    paths: list[str],
+    expected: str,
+) -> None:
+    """WP-0.5 item 3: a change is `docs` only if every changed file is documentation."""
+    _git(tmp_path, "init", "--quiet")
+    _git(tmp_path, "commit", "--quiet", "--allow-empty", "-m", "base")
+    base = _git(tmp_path, "rev-parse", "HEAD")
+    for name in paths:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x", encoding="utf-8")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "--quiet", "-m", "change")
+    for event in ("push", "pull_request"):
+        assert _changes(mise, tmp_path, event, base, clean_subprocess_env) == expected
+
+
+def test_doubtful_changes_are_classed_as_code(
+    mise: dict[str, Any], tmp_path: Path, clean_subprocess_env: dict[str, str]
+) -> None:
+    """WP-0.5 item 3: unknown base, empty diff, other events and code moved into docs run all."""
+    _git(tmp_path, "init", "--quiet")
+    (tmp_path / "tool.py").write_text("print()\n", encoding="utf-8")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "--quiet", "-m", "base")
+    base = _git(tmp_path, "rev-parse", "HEAD")
+    env = clean_subprocess_env
+    assert _changes(mise, tmp_path, "push", base, env) == "code"  # nothing changed
+    (tmp_path / "docs").mkdir()
+    _git(tmp_path, "mv", "tool.py", "docs/tool.md")
+    _git(tmp_path, "commit", "--quiet", "-m", "move code into docs")
+    assert _changes(mise, tmp_path, "push", base, env) == "code"
+    moved = _git(tmp_path, "rev-parse", "HEAD")
+    (tmp_path / "NOTES.md").write_text("x", encoding="utf-8")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "--quiet", "-m", "docs")
+    assert _changes(mise, tmp_path, "push", moved, env) == "docs"  # control
+    assert _changes(mise, tmp_path, "workflow_dispatch", moved, env) == "code"
+    assert _changes(mise, tmp_path, "schedule", moved, env) == "code"
+    for unknown in ("", "0" * 40, "f" * 40):
+        assert _changes(mise, tmp_path, "push", unknown, env) == "code", unknown
+
+
+def test_check_docs_runs_every_test_file_that_reads_documentation(
+    mise: dict[str, Any], repo_root: Path
+) -> None:
+    """WP-0.5 item 3: the documentation-only run covers each test that reads a Markdown file."""
+    steps = [step["task"] for step in mise["tasks"]["check-docs"]["run"]]
+    assert steps == ["lint", "fmt-check", "test-docs"]
+    words = _single_command(mise["tasks"]["test-docs"])
+    listed = {word for word in words if word.startswith("tests/")}
+    reads_docs = re.compile(r'"docs" / .*\.md"|/ "(README|CONTRIBUTING|CLAUDE)\.md"')
+    reading = {
+        path.relative_to(repo_root).as_posix()
+        for path in (repo_root / "tests").rglob("test_*.py")
+        if reads_docs.search(path.read_text(encoding="utf-8"))
+    }
+    assert reading, "the pattern no longer finds any test"
+    assert reading <= listed, f"add to the test-docs task: {sorted(reading - listed)}"
+    for name in listed:
+        assert (repo_root / name).is_file(), name
+
+
+def test_release_task_runs_the_release_tests_with_at_most_three_workers(
+    mise: dict[str, Any], tmp_path: Path, clean_subprocess_env: dict[str, str]
+) -> None:
+    """WP-0.5 item 5: `test-release` fails loudly, before running anything, without the data."""
+    script = mise["tasks"]["test-release"]["run"]
+    assert "--numprocesses=3 " in script
+    assert "tests/materials/test_*_external.py" in script
+    env = clean_subprocess_env | {
+        "MISE_PROJECT_ROOT": str(tmp_path),
+        "ORSS_OPENSPECLIB_DIR": str(tmp_path / "absent"),
+    }
+    completed = subprocess.run(
+        ["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60, check=False
+    )
+    assert completed.returncode == 1, completed.stdout + completed.stderr
+    assert "no OpenSpecLib release" in completed.stderr
 
 
 # --------------------------------------------------------------------------- AC8 housekeeping
@@ -553,7 +797,10 @@ def test_editorconfig(repo_root: Path) -> None:
     "needle",
     [
         "mise trust",
-        *[f"mise run {task}" for task in (*REQUIRED_TASKS, "doctor")],
+        *[
+            f"mise run {task}"
+            for task in (*REQUIRED_TASKS, "doctor", "test-nightly", "test-release", "test-render")
+        ],
         "mise exec --",
         "wp/",
         "conventionalcommits.org",
