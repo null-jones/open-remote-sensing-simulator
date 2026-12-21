@@ -163,7 +163,7 @@ albedos_only = build_pack(paths, grid, selection=Selection(geometries=ALBEDO_GEO
 print(albedos_only.metadata["selection"]["geometries"])
 ```
 
-### 2.x Building from JSON: the build request
+### Building from JSON: the build request
 
 A service that builds packs from JSON (HTTP, MCP, the web app) passes a `BuildRequest` instead of
 Python objects: `build_pack(paths, grid, request={...})` takes the model, a mapping or a JSON
