@@ -211,6 +211,7 @@ class _Builder:
             coverage_nm=self.coverage,
             options=self.processing,
             sunlit=is_sunlit(row.measurement_light_source, row.geometry),
+            simulated=row.simulated is True,
         )
         if isinstance(result, Rejected):
             self.exclude(row, source, result.reason, result.detail)
