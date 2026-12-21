@@ -420,3 +420,24 @@ def test_realistic_size_build_time_and_memory(tmp_path: Path) -> None:
     assert measured["excluded"] == info["refused"] == 1200
     assert measured["seconds"] < 180.0
     assert peak_bytes < 2.5e9
+
+
+def test_flushing_in_small_groups_gives_the_same_pack(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-1.3 AC10 (scale): spectra are resampled in groups as they are read (512 at a time);
+    the group size does not change the result. Forced to 2 with a mix of source axes."""
+    fine = [400.0 + 5.0 * i for i in range(421)]
+    rows = [row("aa", i, 0.1 + 0.05 * i) for i in range(4)] + [
+        make_row(
+            i, id=f"aa:s{i}", collection="aa", wavelengths=fine, values=[0.1 * (i - 3)] * len(fine)
+        )
+        for i in range(4, 8)
+    ]
+    path = collection(tmp_path, "aa", rows)
+    reference = build_pack([path], GRID)
+    monkeypatch.setattr("orss.materials.build._FLUSH_ROWS", 2)
+    small = build_pack([path], GRID)
+    assert len(reference) == 8
+    assert small == reference
+    assert {r.resampling for r in small.records} == {"interpolate", "rebin"}
