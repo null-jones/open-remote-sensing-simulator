@@ -327,7 +327,8 @@ def _aerosol_profile_issues(sensor: SensorSpec, atmosphere: AtmosphereSpec) -> l
             f"the sensor is at {_g(sensor.platform.altitude_m)} m, inside an aerosol of optical "
             f"depth {_g(model.aod_550nm)}: the assumed scale height "
             f"({_g(model.aerosol_scale_height_m)} m) can change the radiance at the sensor by up "
-            "to 14 %; give the scale height you mean (stating the default also removes this warning)",
+            "to 14 %; give the scale height you mean (stating the default also removes this "
+            "warning)",
             model.aerosol_scale_height_m,
             severity=Severity.WARNING,
         )

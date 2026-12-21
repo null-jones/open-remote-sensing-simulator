@@ -38,7 +38,7 @@ EXPECTED = {
     # backend and cache
     "AnalyticBackend",
     "DiscreteOrdinatesBackend",
-    "SunSkyShape",
+    "TabulatedSky",
     "default_backend",
     "TableCache",
     "cache_key",

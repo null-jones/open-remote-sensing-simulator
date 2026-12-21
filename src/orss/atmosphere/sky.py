@@ -1,160 +1,168 @@
-"""Sun-relative sky shapes: the angular basis of the multiple-scattering backend.
+"""Tabulated sky shapes: the angular basis of the multiple-scattering backend.
 
-Each shape is ``radial(mu) * angular(Psi)`` with ``mu = cos(zenith)`` of the direction the light
-comes from and ``Psi`` the angle between that direction and the sun::
+**Table format** (the render backend relies on it). A shape is a table ``radiance[i][k]`` of
+13 zenith by 36 azimuth bins, dimensionless and >= 0, constant within a bin:
 
-    cos(Psi) = mu mu0 + sin(z) sin(z0) cos(a - a0)
+* zenith bin ``i`` covers ``[SKY_ZENITH_EDGES_DEG[i], SKY_ZENITH_EDGES_DEG[i + 1])`` degrees of
+  the direction the light comes *from* (the last bin includes 90); the bins narrow towards the
+  horizon;
+* azimuth bin ``k`` is centred ``10 k`` degrees clockwise from the sun's azimuth and is 10
+  degrees wide: it covers ``[10 k - 5, 10 k + 5)`` of ``azimuth - solar_azimuth_deg``, modulo
+  360, so bin 0 faces the sun and bin 18 faces away.
 
-========== ==================== ==========  =============================================
-radial     value                angular     value
-========== ==================== ==========  =============================================
-flat       1                    none        1
-horizon    1.25 / (mu + 0.25)   dipole      1 + cos(Psi)
-grazing    1.02 / (mu + 0.02)   aureole     Henyey-Greenstein ``P(Psi; g)``, normalised
-low        (1 - mu)^4                       to a mean of 1 over the sphere
-========== ==================== ==========  =============================================
-
-All shapes are dimensionless and non-negative, so non-negative coefficients always give a
-physical sky. ``docs/physics/atmosphere.md`` states how well six of them represent the sky.
+A renderer that accumulates, per pixel, the response ``H[i][k]`` to unit radiance from each bin
+(cosine weight and visibility included) gets the response to any shape as
+``sum_ik radiance[i][k] H[i][k]``; :func:`sky_bin_indices` gives the bin of a direction. Every
+shape a backend produces is scaled to ``horizontal_irradiance_factor = pi``, like the isotropic
+one, and is symmetric about the sun's vertical plane.
 """
 
 from __future__ import annotations
 
 import math
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orss.atmosphere._common import real_scalar
-from orss.atmosphere.analytic import _azimuth_mean_phases, _graded_gauss_legendre
 from orss.atmosphere.model import SkyBasis, register_sky_basis
 from orss.errors import InvalidGeometryError, InvalidSkyBasisSpecError
 
-__all__ = ["SunSkyShape"]
+__all__ = [
+    "SKY_AZIMUTH_BINS",
+    "SKY_ZENITH_EDGES_DEG",
+    "TabulatedSky",
+    "sky_bin_indices",
+    "sky_bin_irradiance_factors",
+]
 
 FloatArray = NDArray[np.float64]
 
-# radial name -> (offset a of (1 + a) / (mu + a)); "flat" and "low" are not of that form
-_OFFSETS = {"horizon": 0.25, "grazing": 0.02}
-RADIAL_NAMES = ("flat", "horizon", "grazing", "low")
-ANGULAR_NAMES = ("none", "dipole", "aureole")
+#: Edges of the zenith bins, degrees, narrow near the horizon.
+SKY_ZENITH_EDGES_DEG: tuple[float, ...] = (
+    0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 68.0, 74.0, 79.0, 83.0, 86.0, 88.0, 90.0,
+)  # fmt: skip
+#: Number of azimuth bins (each ``360 / SKY_AZIMUTH_BINS`` degrees wide).
+SKY_AZIMUTH_BINS = 36
+_SHAPE = (len(SKY_ZENITH_EDGES_DEG) - 1, SKY_AZIMUTH_BINS)
+_AZIMUTH_WIDTH_DEG = 360.0 / SKY_AZIMUTH_BINS
 
 
-def _radial(name: str, mu: FloatArray) -> FloatArray:
-    if name == "flat":
-        return np.ones_like(mu)
-    if name == "low":
-        result: FloatArray = (1.0 - mu) ** 4
-        return result
-    offset = _OFFSETS[name]
-    return (1.0 + offset) / (mu + offset)
+def sky_bin_indices(
+    zenith_deg: ArrayLike, azimuth_deg: ArrayLike, solar_azimuth_deg: float
+) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+    """The zenith and azimuth bin of each direction (arguments broadcast).
+
+    Args:
+        zenith_deg: zenith angle the light comes from, degrees, finite, in [0, 90].
+        azimuth_deg: its azimuth, degrees clockwise from north, finite.
+        solar_azimuth_deg: azimuth towards the sun, degrees.
+
+    Raises:
+        InvalidGeometryError: a zenith outside [0, 90] or a non-finite angle.
+    """
+    zenith = np.asarray(zenith_deg, dtype=np.float64)
+    azimuth = np.asarray(azimuth_deg, dtype=np.float64)
+    if not (np.isfinite(zenith).all() and np.isfinite(azimuth).all()):
+        raise InvalidGeometryError("zenith_deg and azimuth_deg must be finite")
+    if ((zenith < 0.0) | (zenith > 90.0)).any():
+        raise InvalidGeometryError("zenith_deg must be in [0, 90] for an upper-hemisphere basis")
+    zenith, azimuth = np.broadcast_arrays(zenith, azimuth)
+    i = np.clip(np.searchsorted(SKY_ZENITH_EDGES_DEG, zenith, side="right") - 1, 0, _SHAPE[0] - 1)
+    turned = np.mod(azimuth - solar_azimuth_deg + 0.5 * _AZIMUTH_WIDTH_DEG, 360.0)
+    k = np.floor(turned / _AZIMUTH_WIDTH_DEG).astype(np.int64) % SKY_AZIMUTH_BINS
+    return np.asarray(i, dtype=np.int64), np.asarray(k, dtype=np.int64)
+
+
+def sky_bin_irradiance_factors() -> FloatArray:
+    """``integral over each bin of cos(zenith) d(omega)``, sr, shape ``(13, 36)``; sums to pi."""
+    cos2 = np.cos(np.radians(SKY_ZENITH_EDGES_DEG)) ** 2
+    per_ring = 0.5 * (cos2[:-1] - cos2[1:]) * math.radians(_AZIMUTH_WIDTH_DEG)
+    return np.repeat(per_ring[:, np.newaxis], SKY_AZIMUTH_BINS, axis=1)
 
 
 @dataclass(frozen=True, slots=True)
-class SunSkyShape:
-    """One sun-relative sky shape (see the module docstring), registered as ``"sun-sky"``.
+class TabulatedSky:
+    """One tabulated sky shape (format in the module docstring), registered as
+    ``"tabulated-sky"``.
 
     Attributes:
-        radial: ``"flat"``, ``"horizon"``, ``"grazing"`` or ``"low"``.
-        angular: ``"none"``, ``"dipole"`` or ``"aureole"``.
-        solar_zenith_deg: ``z0``, degrees, in [0, 90).
-        solar_azimuth_deg: ``a0``, degrees clockwise from north, towards the sun, in [0, 360).
-        asymmetry: Henyey-Greenstein ``g`` of the aureole, in (-1, 1); unused (keep 0) for the
-            other angular shapes.
+        solar_azimuth_deg: azimuth towards the sun, degrees, in [0, 360): the origin of the
+            table's azimuth.
+        radiance: 13 rows (zenith) of 36 values (azimuth from the sun), finite and >= 0.
 
     Raises:
-        InvalidSkyBasisSpecError: an unknown name or a number outside its range.
+        InvalidSkyBasisSpecError: a table of the wrong shape or with a value out of range.
     """
 
-    radial: str
-    angular: str
-    solar_zenith_deg: float
     solar_azimuth_deg: float
-    asymmetry: float = 0.0
+    radiance: tuple[tuple[float, ...], ...]
 
     def __post_init__(self) -> None:
-        if self.radial not in RADIAL_NAMES or self.angular not in ANGULAR_NAMES:
+        azimuth = real_scalar(
+            "solar_azimuth_deg",
+            self.solar_azimuth_deg,
+            lo=0.0,
+            hi=360.0,
+            lo_inclusive=True,
+            hi_inclusive=False,
+            error=InvalidSkyBasisSpecError,
+        )
+        try:
+            table = np.array(self.radiance, dtype=np.float64)
+        except (TypeError, ValueError) as exc:
+            raise InvalidSkyBasisSpecError(f"radiance must be a table of numbers: {exc}") from exc
+        if table.shape != _SHAPE or not (np.isfinite(table).all() and (table >= 0.0).all()):
             raise InvalidSkyBasisSpecError(
-                f"radial must be one of {RADIAL_NAMES} and angular one of {ANGULAR_NAMES}, got "
-                f"{self.radial!r} and {self.angular!r}"
+                f"radiance must be {_SHAPE[0]} rows of {_SHAPE[1]} finite values >= 0"
             )
-        for name, lo, hi, lo_inclusive in (
-            ("solar_zenith_deg", 0.0, 90.0, True),
-            ("solar_azimuth_deg", 0.0, 360.0, True),
-            ("asymmetry", -1.0, 1.0, False),
-        ):
-            value = real_scalar(
-                name,
-                getattr(self, name),
-                lo=lo,
-                hi=hi,
-                lo_inclusive=lo_inclusive,
-                hi_inclusive=False,
-                error=InvalidSkyBasisSpecError,
-            )
-            object.__setattr__(self, name, value)
+        object.__setattr__(self, "solar_azimuth_deg", azimuth)
+        object.__setattr__(self, "radiance", tuple(tuple(row) for row in table.tolist()))
 
     @property
     def name(self) -> str:
-        """``"sun-sky"``."""
-        return "sun-sky"
+        """``"tabulated-sky"``."""
+        return "tabulated-sky"
 
-    def to_spec(self) -> dict[str, Any]:
-        """The five fields."""
-        return asdict(self)
-
-    def evaluate(self, zenith_deg: ArrayLike, azimuth_deg: ArrayLike) -> FloatArray:
-        """The shape in the given directions (degrees; zenith in [0, 90]); arguments broadcast.
-
-        Raises:
-            InvalidGeometryError: a zenith outside [0, 90] or a non-finite angle.
-        """
-        zenith = np.asarray(zenith_deg, dtype=np.float64)
-        azimuth = np.asarray(azimuth_deg, dtype=np.float64)
-        if not (np.isfinite(zenith).all() and np.isfinite(azimuth).all()):
-            raise InvalidGeometryError("zenith_deg and azimuth_deg must be finite")
-        if ((zenith < 0.0) | (zenith > 90.0)).any():
-            raise InvalidGeometryError(
-                "zenith_deg must be in [0, 90] for an upper-hemisphere basis"
-            )
-        zenith, azimuth = np.broadcast_arrays(zenith, azimuth)
-        mu = np.clip(np.cos(np.radians(zenith)), 0.0, 1.0)
-        z0 = math.radians(self.solar_zenith_deg)
-        cos_psi = mu * math.cos(z0) + np.sin(np.radians(zenith)) * math.sin(z0) * np.cos(
-            np.radians(azimuth - self.solar_azimuth_deg)
-        )
-        values = _radial(self.radial, mu)
-        if self.angular == "dipole":
-            values = values * np.maximum(1.0 + cos_psi, 0.0)
-        elif self.angular == "aureole":
-            g = self.asymmetry
-            values = values * (1.0 - g * g) / (1.0 + g * g - 2.0 * g * cos_psi) ** 1.5
-        result: FloatArray = np.asarray(values, dtype=np.float64)
-        return result
+    @property
+    def table(self) -> FloatArray:
+        """``radiance`` as an array, shape ``(13, 36)``."""
+        return np.array(self.radiance, dtype=np.float64)
 
     @property
     def horizontal_irradiance_factor(self) -> float:
-        """``integral over the upper hemisphere of shape * cos(zenith)``, sr.
+        """``integral over the upper hemisphere of shape * cos(zenith)``, sr (exact)."""
+        return float(np.sum(self.table * sky_bin_irradiance_factors()))
 
-        The azimuth integral is exact (an elliptic integral for the aureole); the zenith
-        integral is Gauss-Legendre on panels graded towards the horizon and the sun.
+    def to_spec(self) -> dict[str, Any]:
+        """``solar_azimuth_deg``, ``zenith_edges_deg`` and the ``radiance`` rows."""
+        return {
+            "solar_azimuth_deg": self.solar_azimuth_deg,
+            "zenith_edges_deg": list(SKY_ZENITH_EDGES_DEG),
+            "radiance": [list(row) for row in self.radiance],
+        }
+
+    def evaluate(self, zenith_deg: ArrayLike, azimuth_deg: ArrayLike) -> FloatArray:
+        """The value of the bin holding each direction (arguments broadcast).
+
+        Raises:
+            InvalidGeometryError: as :func:`sky_bin_indices`.
         """
-        z0 = math.radians(self.solar_zenith_deg)
-        mu, weights = _graded_gauss_legendre(math.cos(z0), 12, 20)
-        if self.angular == "aureole":
-            sin_mu = np.sqrt(np.clip(1.0 - mu * mu, 0.0, None))
-            _, mean = _azimuth_mean_phases(mu * math.cos(z0), sin_mu * math.sin(z0), self.asymmetry)
-        elif self.angular == "dipole":
-            mean = 1.0 + mu * math.cos(z0)
-        else:
-            mean = np.ones_like(mu)
-        return float(2.0 * math.pi * np.sum(weights * mu * _radial(self.radial, mu) * mean))
+        i, k = sky_bin_indices(zenith_deg, azimuth_deg, self.solar_azimuth_deg)
+        return np.asarray(self.table[i, k], dtype=np.float64)
 
 
 def _factory(spec: dict[str, Any]) -> SkyBasis:
-    return SunSkyShape(**spec)
+    if set(spec) != {"solar_azimuth_deg", "zenith_edges_deg", "radiance"} or spec[
+        "zenith_edges_deg"
+    ] != list(SKY_ZENITH_EDGES_DEG):
+        raise InvalidSkyBasisSpecError(
+            "a tabulated-sky spec has solar_azimuth_deg, radiance and zenith_edges_deg = "
+            f"{list(SKY_ZENITH_EDGES_DEG)}"
+        )
+    return TabulatedSky(spec["solar_azimuth_deg"], spec["radiance"])
 
 
-register_sky_basis("sun-sky", _factory)
+register_sky_basis("tabulated-sky", _factory)
