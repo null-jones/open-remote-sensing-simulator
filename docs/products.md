@@ -329,8 +329,25 @@ the declared sizes against `ReadLimits` and raise `LimitExceededError`; sizes in
 must also match the file's real size (`CorruptProductError`). Symlinks and special files are
 refused (`UnsafePathError`). Defaults (`orss.io.DEFAULT_READ_LIMITS`): 65 536 rows and
 columns, 4 096 bands, 32 GiB per layer, 256 layers, 1 MiB per ENVI header, 16 MiB per JSON
-metadata file, 256 MiB per Zarr chunk, 1 000 000 files per Zarr store. Pass
-`limits=ReadLimits(...)` to tighten or loosen them.
+metadata file (32 MiB for all `zarr.json` files of one Zarr store together), 256 MiB per Zarr
+chunk, 200 000 entries (and so chunks) per Zarr store. Pass `limits=ReadLimits(...)` to
+tighten or loosen them. `ReadLimits.untrusted()` is a tighter preset for input from people or
+services you do not control: 16 384 rows and columns, 512 bands, 2 GiB per layer, 32 layers,
+64 KiB per ENVI header, 1 MiB per metadata file (4 MiB per store), 32 MiB per chunk, 20 000
+entries per store. The reasons for each value are in the `ReadLimits` docstrings.
+
+**Zarr reads.** `read_zarr` accepts only what `write_zarr` produces. Every `zarr.json` is
+checked against an allow-list of keys and values, so a key such as `consolidated_metadata`
+raises `UnknownMetadataKeyError`, and any codec chain other than `bytes`, `zstd`, `crc32c`
+(sharding included) raises `UnsupportedCodecError`. A chunk must be exactly one zstd frame
+that declares the chunk's decoded size, so decoding never allocates more than the chunk
+(`CompressedChunkError`). A lazy layer re-checks on every read that the store is the one that
+was opened: a missing chunk is `MissingChunkError` (never the fill value), a symlinked chunk is
+`UnsafePathError`, and a store deleted, replaced (its directory inode changed) or edited
+(a `zarr.json` digest changed) is `StoreChangedError`. A chunk file edited in place keeps its
+inode and is caught only by the crc32c check. A path that is a file raises
+`CorruptProductError`; `name in product`, `len(product)` and iteration over layer names work
+on `ZarrProduct`.
 
 ```python
 from orss.errors import LimitExceededError

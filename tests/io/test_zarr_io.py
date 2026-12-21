@@ -800,13 +800,14 @@ def test_codec_tampering_is_reported_as_corrupt_or_unsupported(store: Path) -> N
 
 
 def test_store_path_problems(tmp_path: Path, store: Path) -> None:
-    """WP-1.7 hostile: a store path that is missing raises ProductNotFoundError; a file or a
-    symlink (to a real store) raises UnsafePathError."""
+    """WP-1.7 hostile: a store path that is missing raises ProductNotFoundError; a symlink (to
+    a real store) raises UnsafePathError; a plain file raises CorruptProductError saying a
+    directory was expected (code review: it used to be UnsafePathError)."""
     with pytest.raises(ProductNotFoundError):
         read_zarr(tmp_path / "missing.zarr")
     f = tmp_path / "file.zarr"
     f.write_bytes(b"x")
-    with pytest.raises(UnsafePathError):
+    with pytest.raises(CorruptProductError, match="not a directory"):
         read_zarr(f)
     link = tmp_path / "link.zarr"
     link.symlink_to(store)
