@@ -26,6 +26,8 @@ from pydantic import ValidationError
 from orss.atmosphere.spec.models import AtmosphereSpec
 from orss.errors import SpecLoadError, SpecValidationError
 from orss.instrument.spec.models import SensorSpec
+from orss.scene.catalog import MaterialCatalog, catalog_problems
+from orss.scene.scatter import scatter_problems
 from orss.scene.spec.models import SceneSpec
 from orss.services.specs.files import FileProblem, read_regular_file
 from orss.services.specs.migrations import migrate
@@ -59,6 +61,7 @@ __all__ = [
     "AnySpec",
     "CheckResult",
     "DocumentKind",
+    "MaterialCatalog",
     "TextFormat",
     "check_data",
     "check_file",
@@ -170,6 +173,15 @@ def _select_model(
     return None, [Issue("", "/kind", IssueCode.UNKNOWN_KIND, message, summarize_value(kind))]
 
 
+def _check_kind(kind: object) -> None:
+    """A wrong ``kind`` argument is a caller's mistake, not a problem with the document."""
+    if kind is not None and not (isinstance(kind, str) and kind in SPEC_MODELS):
+        got = repr(kind)[:60] if isinstance(kind, str) else f"a {type(kind).__name__}"
+        raise ValueError(
+            f"kind must be one of {_KINDS} (the expected document kind) or None; got {got}"
+        )
+
+
 def _finish(
     spec: AnySpec | None, issues: Iterable[Issue], lines: Mapping[str, int], source: str
 ) -> CheckResult:
@@ -191,6 +203,7 @@ def check_data(
     *,
     lines: Mapping[str, int] | None = None,
     source: str = "",
+    catalog: MaterialCatalog | None = None,
     _from_text: bool = False,
 ) -> CheckResult:
     """Validate plain data (for example parsed JSON) as a spec document.
@@ -198,7 +211,12 @@ def check_data(
     ``kind`` is the expected kind, or ``None`` to accept any. ``lines`` maps JSON
     pointers to source lines (from YAML); ``source`` names where the document came
     from (a path or ``preset:<id>``) and is copied into every issue.
+
+    ``catalog`` (from a taxonomy or material pack) makes unknown material classes and
+    spectrum ids errors. A scene's scatter entries are placed, so a region that is too
+    full is reported here.
     """
+    _check_kind(kind)
     lines = lines or {}
     if not _from_text:
         structural = check_structure(data, document=kind or "")
@@ -245,11 +263,18 @@ def check_data(
                     continue
                 for issue in issues_from_problems([problem], document):
                     sink.add(issue)
+            if model is SceneSpec and catalog is not None:
+                for issue in issues_from_problems(catalog_problems(data, catalog), document):
+                    sink.add(issue)
         return _finish_sink(None, sink, lines, source)
     if oversize:
         return _finish_sink(None, sink, lines, source)
     for issue in issues_from_problems(spec.spec_warnings(), document):
         sink.add(issue)
+    if isinstance(spec, SceneSpec) and isinstance(data, Mapping):
+        found = [*catalog_problems(data, catalog), *scatter_problems(spec)]
+        for issue in issues_from_problems(found, document):
+            sink.add(issue)
     return _finish_sink(spec, sink, lines, source)
 
 
@@ -270,13 +295,22 @@ def check_text(
     text_format: TextFormat = "yaml",
     kind: DocumentKind | None = None,
     source: str = "",
+    catalog: MaterialCatalog | None = None,
 ) -> CheckResult:
     """Read and validate document text; never raises for a bad document."""
+    _check_kind(kind)
     try:
         parsed = parse_text(text, text_format, kind)
     except SpecLoadError as exc:
         return CheckResult(None, tuple(with_source(exc.issues, source)))
-    return check_data(parsed.data, kind, lines=parsed.lines, source=source, _from_text=True)
+    return check_data(
+        parsed.data,
+        kind,
+        lines=parsed.lines,
+        source=source,
+        catalog=catalog,
+        _from_text=True,
+    )
 
 
 def _raise_if_invalid(result: CheckResult) -> AnySpec:
@@ -301,6 +335,7 @@ def load_text(
 
     Raises :class:`SpecLoadError` or :class:`SpecValidationError`.
     """
+    _check_kind(kind)
     try:
         parsed = parse_text(text, text_format, kind)
     except SpecLoadError as exc:
@@ -343,18 +378,22 @@ def read_bounded(path: Path, document: str = "") -> bytes:
         ) from None
 
 
-def check_file(path: Path, kind: DocumentKind | None = None) -> CheckResult:
+def check_file(
+    path: Path, kind: DocumentKind | None = None, *, catalog: MaterialCatalog | None = None
+) -> CheckResult:
     """Read and validate a ``.yaml``, ``.yml`` or ``.json`` spec file; never raises."""
+    _check_kind(kind)
     try:
         text_format = format_for_path(path)
         data = read_bounded(path, kind or "")
     except SpecLoadError as exc:
         return CheckResult(None, exc.issues)
-    return check_text(data, text_format=text_format, kind=kind, source=str(path))
+    return check_text(data, text_format=text_format, kind=kind, source=str(path), catalog=catalog)
 
 
 def load_file(path: Path, kind: DocumentKind | None = None) -> AnySpec:
     """Read and validate a ``.yaml``, ``.yml`` or ``.json`` spec file, or raise."""
+    _check_kind(kind)
     text_format = format_for_path(path)
     return load_text(
         read_bounded(path, kind or ""), text_format=text_format, kind=kind, source=str(path)

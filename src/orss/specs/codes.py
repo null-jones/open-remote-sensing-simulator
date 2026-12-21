@@ -139,6 +139,10 @@ class IssueCode(StrEnum):
     """The value was replaced or derived by a nominal or approximate rule (warning)."""
     UNSUPPORTED_BY_BACKEND = "unsupported_by_backend"
     """The chosen backend cannot produce a meaningful result for this value."""
+    UNVERIFIED_REFERENCE = "unverified_reference"
+    """A library spectrum id cannot be checked because no material pack was given (warning)."""
+    OVERLAP_POSSIBLE = "overlap_possible"
+    """A scatter's spacing is smaller than its objects, so copies may overlap (warning)."""
 
     # ------------------------------------------------------------ reporting
     TOO_MANY_ISSUES = "too_many_issues"
