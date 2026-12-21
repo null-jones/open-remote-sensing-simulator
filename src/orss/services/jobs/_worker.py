@@ -67,7 +67,17 @@ def supervise(
     try:
         with paths.worker_log.open("ab") as log:
             child = subprocess.Popen(  # noqa: S603 - fixed command, validated id
-                [sys.executable, "-P", "-m", "orss.services.jobs._child", str(store.root), job_id],
+                [
+                    sys.executable,
+                    "-P",
+                    "-m",
+                    "orss.services.jobs._child",
+                    str(store.root),
+                    job_id,
+                    str(
+                        lock_fd
+                    ),  # the child makes it close-on-exec: programs it starts never hold it
+                ],
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=subprocess.STDOUT,

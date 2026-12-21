@@ -15,6 +15,7 @@ from orss.errors import (
     UnknownJobError,
     UnknownOperationError,
 )
+from orss.services.errors_info import error_info
 from orss.services.jobs import (
     CostEstimate,
     JobErrorInfo,
@@ -26,7 +27,6 @@ from orss.services.jobs import (
     OperationRegistry,
     OperationSpec,
     WaitResult,
-    error_info,
 )
 from orss.services.jobs.builtin import SleepCountParameters
 
@@ -161,7 +161,7 @@ def test_error_info_carries_code_fields_and_valid_names() -> None:
     assert info.code == "invalid_parameters"
     assert info.field_errors[0].path == "parameters.steps"
     assert info.valid == ("steps",)
-    assert info.exception_type == "InvalidJobParametersError"
+    assert info.error_type == "InvalidJobParametersError"
     roundtrip(info)
 
 
@@ -220,17 +220,41 @@ def test_cost_estimate_before_submission(runner: JobRunner) -> None:
         runner.estimate("nope")
 
 
-def test_estimator_failure_is_reported_not_raised_raw(
+def test_estimator_failure_is_the_authors_bug_and_propagates(
     make_runner: Callable[..., JobRunner],
 ) -> None:
-    registry = OperationRegistry(
-        [
-            spec(name="bad.estimate", estimator="builtins:int"),
-        ]
+    """Decision: an estimator is the operation author's code. Whatever it raises is not a client
+    error, so it is not turned into an ``InvalidJobRequestError``; an adapter answers it as an
+    internal error. Nothing is written for a refused submit."""
+    runner = make_runner()
+    with pytest.raises(RuntimeError, match="broken on purpose"):
+        runner.estimate("test.stress", {"mode": "estimator_error"})
+    with pytest.raises(RuntimeError, match="broken on purpose"):
+        runner.submit("test.stress", {"mode": "estimator_error"})
+    assert list(runner.jobs_dir.glob("job-*")) == []
+
+
+def test_an_estimator_returning_the_wrong_type_is_a_programming_error(
+    make_runner: Callable[..., JobRunner],
+) -> None:
+    runner = make_runner(
+        registry=OperationRegistry([spec(name="bad.estimate", estimator="builtins:dict")])
     )
-    runner = make_runner(registry=registry)
-    with pytest.raises(InvalidJobRequestError, match=r"cost estimator of 'bad\.estimate' failed"):
+    with pytest.raises(TypeError, match="must return a CostEstimate"):
         runner.estimate("bad.estimate", {})
+
+
+def test_a_600_kb_estimator_basis_is_refused(make_runner: Callable[..., JobRunner]) -> None:
+    """The basis is bounded in the model, so a huge one never reaches the job record."""
+    from pydantic import ValidationError
+
+    runner = make_runner()
+    with pytest.raises(ValidationError, match="basis"):
+        runner.submit("test.stress", {"mode": "big_basis", "size_bytes": 600_000})
+    assert list(runner.jobs_dir.glob("job-*")) == []
+    ok = runner.estimate("test.stress", {"mode": "big_basis", "size_bytes": 2000})
+    assert ok is not None
+    assert len(ok.basis) == 2000
 
 
 @pytest.mark.parametrize(
@@ -252,10 +276,12 @@ def test_invalid_submit_arguments(
 
 
 def test_runner_arguments_validated(tmp_path: Path) -> None:
-    with pytest.raises(InvalidJobRequestError, match="max_concurrent must be an integer"):
-        JobRunner(tmp_path / "j", max_concurrent=0)
+    for bad in (0, 65, -1):
+        with pytest.raises(InvalidJobRequestError, match="at least 1 and at most 64"):
+            JobRunner(tmp_path / "j", max_concurrent=bad)
     with pytest.raises(InvalidJobRequestError, match="max_concurrent must be an integer"):
         JobRunner(tmp_path / "j", max_concurrent=True)
+    assert JobRunner(tmp_path / "j64", max_concurrent=64).max_concurrent == 64
     with pytest.raises(InvalidJobRequestError, match="default_cancel_grace_s"):
         JobRunner(tmp_path / "j", default_cancel_grace_s=0)
     blocker = tmp_path / "file"

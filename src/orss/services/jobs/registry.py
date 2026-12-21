@@ -61,6 +61,7 @@ BUILTIN_SPECS: tuple[OperationSpec, ...] = (
         function="orss.services.jobs.builtin:stress",
         parameters="orss.services.jobs.builtin:StressParameters",
         result="orss.services.jobs.builtin:StressResult",
+        estimator="orss.services.jobs.builtin:estimate_stress",
         description="Test operation: produces very large, non-finite, noisy or hostile output.",
     ),
 )

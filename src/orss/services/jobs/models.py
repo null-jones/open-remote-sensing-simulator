@@ -23,7 +23,8 @@ from pydantic import (
 )
 
 from orss.errors import JobError
-from orss.services.jobs._text import escape_text
+from orss.services._common import Problem
+from orss.services.jobs._text import escape_text, json_details
 
 __all__ = [
     "ACTIVE_STATES",
@@ -33,27 +34,28 @@ __all__ = [
     "TERMINAL_STATES",
     "CostEstimate",
     "FieldIssue",
+    "JobDetails",
     "JobErrorInfo",
     "JobInput",
     "JobListing",
     "JobOutcome",
-    "JobProblem",
     "JobProgress",
     "JobState",
     "JobStatus",
     "OperationInfo",
     "OperationSpec",
+    "Problem",
     "PruneResult",
     "UtcTime",
     "WaitResult",
-    "error_info",
     "utc_now",
 ]
 
-JOB_SCHEMA_VERSION: Final = 2
+JOB_SCHEMA_VERSION: Final = 3
 """Schema version of every model written to the jobs directory. Version 2 replaced epoch-second
 times by ``*_utc`` timestamps and added the ``starting`` state, projects, inputs and indexes;
-files of version 1 are refused with a message saying so."""
+version 3 added the project slug and ``project_id`` to the job record and ``details`` to a stored
+error. Files of an older version are refused with a message saying so."""
 
 type JobState = Literal["queued", "starting", "running", "succeeded", "failed", "cancelled"]
 
@@ -119,11 +121,17 @@ class JobInput(_Model):
 class JobErrorInfo(_Model):
     """A failure, in the form interfaces return.
 
+    This is the form of an error *stored in a job* (``JobStatus.error``). An adapter turns an
+    exception it catches into its response with ``orss.services.errors_info.error_info``, not
+    with this model.
+
     ``code`` is stable (``unknown_operation``, ``invalid_parameters``, ``operation_failed``,
     ``worker_crashed``, ...). ``message`` says what was wrong and what would be valid;
-    ``field_errors`` names the field paths; ``valid`` lists accepted names. For a failed job,
-    ``exception_type`` and ``detail`` (a bounded traceback or the end of the worker's output)
-    and, for a crashed worker, ``exit_code`` and ``signal`` say how it ended.
+    ``field_errors`` names the field paths; ``valid`` lists accepted names; ``details`` is the
+    structured data of a :class:`~orss.errors.JobError` raised in the job (``path`` for
+    ``unsafe_job_output``), as bounded JSON. For a failed job, ``exception_type`` and ``detail``
+    (a bounded traceback or the end of the worker's output) and, for a crashed worker,
+    ``exit_code`` and ``signal`` say how it ended.
     """
 
     schema_version: int = JOB_SCHEMA_VERSION
@@ -131,6 +139,7 @@ class JobErrorInfo(_Model):
     message: str
     field_errors: tuple[FieldIssue, ...] = ()
     valid: tuple[str, ...] = ()
+    details: dict[str, JsonValue] = {}
     exception_type: str | None = None
     detail: str | None = None
     exit_code: int | None = None
@@ -154,15 +163,17 @@ class JobErrorInfo(_Model):
         return None if value is None else escape_text(value, 200)
 
 
-def error_info(exc: JobError) -> JobErrorInfo:
-    """Convert a runner exception into its serialisable form (never raises). The message is
-    truncated to :data:`MAX_ERROR_MESSAGE_CHARS` and control and bidirectional characters are
-    escaped."""
+def _error_info(exc: JobError) -> JobErrorInfo:
+    """Convert a runner exception into the form stored in a job (never raises). The message is
+    truncated to :data:`MAX_ERROR_MESSAGE_CHARS`, control and bidirectional characters are
+    escaped and ``details`` is bounded JSON. Private: adapters use
+    ``orss.services.errors_info.error_info``."""
     return JobErrorInfo(
         code=exc.code,
         message=str(exc),
         field_errors=tuple(FieldIssue(path=p, message=m) for p, m in exc.field_errors),
         valid=exc.valid,
+        details=json_details(exc.details),
         exception_type=type(exc).__name__,
     )
 
@@ -173,13 +184,13 @@ class CostEstimate(_Model):
     ``time_s`` is wall-clock seconds, ``disk_bytes`` the output size; either may be ``None``
     when the operation cannot say. ``confidence`` is a stated grade: ``low`` (order of
     magnitude), ``medium`` (within a factor of about two), ``high`` (within about 20 %);
-    ``basis`` says what the figure rests on.
+    ``basis`` (at most 2000 characters) says what the figure rests on.
     """
 
     time_s: float | None = Field(default=None, ge=0)
     disk_bytes: int | None = Field(default=None, ge=0)
     confidence: Literal["low", "medium", "high"]
-    basis: str
+    basis: str = Field(max_length=2000)
 
     @field_validator("time_s")
     @classmethod
@@ -248,20 +259,29 @@ class JobProgress(_Model):
 
 
 class JobStatus(_Model):
-    """Everything known about a job at one moment.
+    """Everything an interface may show about a job at one moment.
 
     ``state`` is one of queued, starting, running, succeeded, failed, cancelled; ``starting`` is
     the brief state while the worker is being launched (treat it like ``running``).
     ``cancel_requested`` is true from the moment a cancel is accepted for a running job until it
     ends. ``outputs_partial`` is true when the job ended without succeeding and its output
     directory holds whatever it wrote before (a marker file ``ORSS-JOB-PARTIAL.json`` is placed
-    there). ``queue_position`` is 1 for the next job to start, ``None`` unless queued.
-    ``warnings`` lists unreadable advisory files (progress, log) instead of failing the call.
+    there, only in a directory the job itself prepared). ``queue_position`` is 1 for the next job
+    to start, ``None`` unless queued. ``warnings`` lists unreadable advisory files (progress,
+    log) instead of failing the call.
 
-    ``project_root`` and ``area`` are set for a job in a project; ``output_path`` is the output
-    directory relative to the project (``outputs/job-1a2b...``) and ``output_dir`` the absolute
-    one. ``inputs`` are the pinned document revisions. ``change_counter`` never decreases and
-    grows whenever the state, the progress or the log changes: an interface streaming updates
+    A job in a project names it by ``project`` (the workspace slug, ``None`` when the job was
+    given a project directory instead of a slug) and ``project_id`` (the manifest's id, which
+    tells a project from a later one created under the same slug); ``area`` and ``output_path``
+    (the output directory relative to the project, ``outputs/job-1a2b...``) say where its files
+    are. **This view holds no absolute server path and no process id**: the paths named in error
+    messages, warnings and log lines are shown as ``<project>``, ``<output>``, ``<jobs>`` and
+    ``<workspace>``. :class:`JobDetails` (``JobRunner.inspect``) is the view for code that runs
+    the server.
+
+    ``inputs`` are the pinned document revisions. ``change_counter`` never decreases (bar the
+    rare case in the runner documentation) and grows whenever the state, the progress, the log,
+    the cancel request or the queue position changes: an interface streaming updates
     (server-sent events) sends a new event when it differs from the last one it sent. Only its
     order is meaningful, not its size.
     """
@@ -274,9 +294,9 @@ class JobStatus(_Model):
     submitted_utc: UtcTime
     started_utc: UtcTime | None = None
     finished_utc: UtcTime | None = None
-    project_root: str | None = None
+    project: str | None = None
+    project_id: str | None = None
     area: Literal["outputs", "cache"] | None = None
-    output_dir: str | None = None
     output_path: str | None = None
     inputs: tuple[JobInput, ...] = ()
     idempotency_key: str | None = None
@@ -289,8 +309,6 @@ class JobStatus(_Model):
     error: JobErrorInfo | None = None
     cost_estimate: CostEstimate | None = None
     queue_position: int | None = None
-    supervisor_pid: int | None = None
-    worker_pid: int | None = None
     exit_code: int | None = None
     warnings: tuple[str, ...] = ()
 
@@ -300,9 +318,27 @@ class JobStatus(_Model):
         return self.state in TERMINAL_STATES
 
 
+class JobDetails(JobStatus):
+    """The internal view of a job: everything in :class:`JobStatus` plus the absolute
+    ``project_root`` and ``output_dir``, the process ids ``supervisor_pid`` and ``worker_pid``,
+    and error texts exactly as stored (no ``<project>`` placeholders).
+
+    Returned by ``JobRunner.inspect``, for the runner's own code, tests and operators. An
+    adapter must not return it to a client.
+    """
+
+    project_root: str | None = None
+    output_dir: str | None = None
+    supervisor_pid: int | None = None
+    worker_pid: int | None = None
+
+
 class JobOutcome(_Model):
     """The final result of a job: ``result`` (the operation's result model as JSON) when it
     succeeded, ``error`` when it failed, neither when it was cancelled.
+
+    The job's project and output are named as in :class:`JobStatus` (slug, project id and a
+    project-relative path; no absolute path).
 
     The result is JSON: integers beyond 2^53 survive exactly in Python but are rounded by
     JavaScript, so an operation returns such values (a 64-bit hash, a byte count past 9 PB) as
@@ -315,28 +351,28 @@ class JobOutcome(_Model):
     state: Literal["succeeded", "failed", "cancelled"]
     result: dict[str, JsonValue] | None = None
     error: JobErrorInfo | None = None
-    project_root: str | None = None
-    output_dir: str | None = None
+    project: str | None = None
+    project_id: str | None = None
+    area: Literal["outputs", "cache"] | None = None
     output_path: str | None = None
     outputs_partial: bool = False
 
 
-class JobProblem(_Model):
-    """A job directory that could not be read, reported by listings instead of failing them."""
-
-    job_id: str
-    error: JobErrorInfo
-
-
 class JobListing(_Model):
-    """One page of jobs, most recent first, plus the directories that could not be read.
+    """One page of jobs, most recent first, plus what could not be read.
 
-    ``next_cursor`` is ``None`` on the last page; pass it as ``before`` to get the next one.
+    ``next_cursor`` is an opaque string, ``None`` on the last page; pass it as ``cursor`` for
+    the next page. ``has_more`` is ``next_cursor is not None``. ``total`` is the number of jobs in
+    the directory, given only for an unfiltered listing (it comes from file names, so it is
+    cheap) and ``None`` otherwise. ``problems`` lists job directories and index entries that
+    could not be used.
     """
 
     jobs: tuple[JobStatus, ...]
-    problems: tuple[JobProblem, ...] = ()
+    problems: tuple[Problem, ...] = ()
     next_cursor: str | None = None
+    has_more: bool = False
+    total: int | None = None
 
 
 class PruneResult(_Model):
