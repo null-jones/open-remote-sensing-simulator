@@ -111,6 +111,10 @@ def simulate_dn_block(
 ) -> DnResult:
     """One block of rows (a tile) of at-aperture radiance to digital numbers.
 
+    Equation: ``N_e = K_b P_b`` (electrons; ``K_b`` the responsivity, ``P_b`` the band-mean
+    photon radiance, see :func:`~orss.instrument.signal_electrons`), then the detector chain
+    ``DN = clip(rint(E / gain + bias_dn), 0, 2**bits - 1)`` of
+    :func:`~orss.instrument.detect_block`.
     Band integration (:func:`~orss.instrument.band_photon_radiance` times
     :func:`~orss.instrument.band_responsivity_electrons`) and the detector chain
     (:func:`~orss.instrument.detect_block`) for rows ``row_start`` onward of an image. The
@@ -142,6 +146,9 @@ def simulate_dn_block(
 
     Raises:
         See :func:`~orss.instrument.signal_electrons` and :func:`~orss.instrument.detect_block`.
+
+    Validity: see :func:`~orss.instrument.signal_electrons` and
+    :func:`~orss.instrument.detect_block`.
 
     Thread safety: pure; safe to call from several threads at once (the determinism is tested).
 
@@ -209,6 +216,11 @@ def simulate_dn(
 ) -> DnResult:
     """At-aperture radiance cube to one exposure's digital numbers, streamed in row blocks.
 
+    Equation, per pixel and band: ``N_e = K_b P_b`` (electrons, from radiance in
+    W m^-2 sr^-1 nm^-1; see :func:`~orss.instrument.signal_electrons`) and then the detector chain
+    ``DN = clip(rint(E / gain + bias_dn), 0, 2**bits - 1)`` of
+    :func:`~orss.instrument.detect_block`.
+
     For each block of rows (at most ``max_chunk_bytes`` of radiance, at least one row): the band
     integral and responsivity (:func:`~orss.instrument.signal_electrons`' two pieces), then the
     detector chain (:func:`~orss.instrument.detect_block`: fixed pattern, shot noise, dark
@@ -252,6 +264,9 @@ def simulate_dn(
         InstrumentShapeError, InvalidInstrumentParameterError, GridMismatchError,
         BandCoverageError: see :func:`~orss.instrument.signal_electrons` and
         :func:`~orss.instrument.detect_block`.
+
+    Validity: see :func:`~orss.instrument.signal_electrons` and
+    :func:`~orss.instrument.detect_block`.
 
     Thread safety: pure; every call allocates its own output. Concurrent calls are safe.
 

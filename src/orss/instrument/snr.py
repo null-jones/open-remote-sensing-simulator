@@ -211,14 +211,17 @@ def _budget(
     signal: FloatArray, params: DetectorParameters, gain: float, include_fixed_pattern: bool
 ) -> SnrResult:
     """The noise budget; overflow is reported once, after the arrays are built."""
-    dark_mean = params.dark_electrons
+    # NumPy scalars: a Python float raises OverflowError on ``x ** 2`` instead of giving inf.
+    f64 = np.float64
+    gain = f64(gain)
+    dark_mean = f64(params.dark_electrons)
     shot = signal.copy()
     dark = np.full_like(signal, dark_mean)
-    read = np.full_like(signal, params.read_noise_electrons**2)
+    read = np.full_like(signal, f64(params.read_noise_electrons) ** 2)
     quant = np.full_like(signal, gain**2 / 12.0)
-    prnu = (params.prnu_relative_std * signal) ** 2
-    drnu = np.full_like(signal, (params.drnu_relative_std * dark_mean) ** 2)
-    offset = np.full_like(signal, params.offset_nonuniformity_electrons**2)
+    prnu = (f64(params.prnu_relative_std) * signal) ** 2
+    drnu = np.full_like(signal, (f64(params.drnu_relative_std) * dark_mean) ** 2)
+    offset = np.full_like(signal, f64(params.offset_nonuniformity_electrons) ** 2)
     temporal = shot + dark + read + quant
     spatial = prnu + drnu + offset
     total = temporal + spatial if include_fixed_pattern else temporal

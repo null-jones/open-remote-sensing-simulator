@@ -23,9 +23,12 @@ from orss.errors import (
 )
 from orss.instrument import (
     DetectorParameters,
+    band_photon_radiance,
     band_radiance,
+    band_responsivity_electrons,
     band_set_from_spec,
     detector_parameters_from_spec,
+    photon_band_weights,
     signal_electrons,
 )
 
@@ -312,3 +315,124 @@ def test_coverage_limit_is_one_minus_one_thousandth() -> None:
         else:
             with pytest.raises(BandCoverageError):
                 signal_electrons(cube, grid, bands, params)
+
+
+# ---------------------------------------------------------------- WP-1.6b item 5: responsivity
+
+
+def _gaussian_spec_case(fwhm_nm: float = 20.0) -> tuple[DetectorParameters, BandSet]:
+    spec = sensor_spec(camera="framing", centres_nm=(600.0,), fwhm_nm=fwhm_nm)
+    return detector_parameters_from_spec(spec), band_set_from_spec(spec, GRID)
+
+
+def test_responsivity_equals_the_closed_form_t_qe_tau_a_omega_weff() -> None:
+    """Item 5: K = t QE tau A Omega W_eff for the hand-computed case of AC2 (t = 2 ms, QE 0.8,
+    tau 0.9, A = pi (0.1/2)^2, Omega = (10e-6 / 0.5)^2, a Gaussian of FWHM 20 nm whose integral
+    is FWHM sqrt(pi / (4 ln 2)) = 21.2893 nm). Written out with explicit numbers, independent of
+    the implementation; tolerance 1e-8 as for the electrons themselves (nodal quadrature of a
+    Gaussian sampled at FWHM/20 is exact far below that)."""
+    params, bands = _gaussian_spec_case()
+    k = band_responsivity_electrons(bands, params)
+    w_eff = 20.0 * math.sqrt(math.pi / (4.0 * math.log(2.0)))
+    expected = 2e-3 * 0.8 * 0.9 * (math.pi * 0.05**2) * (10e-6 / 0.5) ** 2 * w_eff
+    assert k.shape == (1,)
+    assert k[0] == pytest.approx(expected, rel=1e-8, abs=0)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("integration_time_s", 1e-3),
+        ("quantum_efficiency", 0.4),
+        ("optics_transmission", 0.45),
+        ("aperture_area_m2", 3.9269908169872414e-3),
+        ("pixel_solid_angle_sr", 2e-10),
+    ],
+)
+def test_responsivity_is_proportional_to_each_of_its_factors(name: str, value: float) -> None:
+    """Item 5: halving any one factor halves the responsivity; a missing factor (or a squared
+    one) would break exactly one of these cases. Tolerance 1e-12: pure multiplication."""
+    base = make_params()
+    _, bands = _gaussian_spec_case()
+    halved = make_params(**{name: value})
+    ratio = band_responsivity_electrons(bands, halved) / band_responsivity_electrons(bands, base)
+    assert ratio == pytest.approx(0.5, rel=1e-12, abs=0)
+
+
+def test_responsivity_scales_with_the_band_width() -> None:
+    """Item 5: W_eff enters linearly: bands of FWHM 15, 30 and 60 nm have responsivities in the
+    ratio of their widths (Gaussian, all inside the grid; tolerance 1e-8 as above)."""
+    bands = BandSet.from_gaussians(
+        GRID, centre_nm=[550.0, 650.0, 750.0], fwhm_nm=[15.0, 30.0, 60.0]
+    )
+    k = band_responsivity_electrons(bands, make_params())
+    assert k[1] / k[0] == pytest.approx(2.0, rel=1e-8, abs=0)
+    assert k[2] / k[0] == pytest.approx(4.0, rel=1e-8, abs=0)
+
+
+def test_photon_weights_fold_lambda_over_hc_into_the_band_weights_once() -> None:
+    """Item 5: ``w[b, i] = q[b, i] lambda_i / (h c)``: dividing by lambda/(hc) (explicit SI
+    constants) returns the core's weights (rel 1e-14); each band's weights times hc/lambda sum to 1;
+    a second application of lambda/(hc) would change the weights by a factor of about 3e12."""
+    _, bands = _gaussian_spec_case()
+    w = photon_band_weights(GRID, bands)
+    assert w.shape == (1, GRID.size)
+    per_joule = GRID.wavelength_nm * 1e-9 / (H_J_S * C_M_S)
+    assert w / per_joule == pytest.approx(np.asarray(bands.weights), rel=1e-14, abs=1e-300)
+    assert (w / per_joule).sum() == pytest.approx(1.0, rel=1e-12, abs=0)
+
+
+def test_photon_radiance_of_flat_radiance_is_l_lambda_c_over_hc() -> None:
+    """Item 5: for flat L and a symmetric band the weighted mean wavelength is the centre, so
+    P = L lambda_c / (h c) with explicit SI constants; lambda/(hc) applied twice would give a
+    factor 600e-9 / (hc) = 3e12 more. Tolerance 1e-9 (symmetric grid and band)."""
+    _, bands = _gaussian_spec_case()
+    radiance = 0.05
+    photon = band_photon_radiance(np.full((2, 3, GRID.size), radiance), GRID, bands)
+    expected = radiance * 600e-9 / (H_J_S * C_M_S)
+    assert photon.shape == (2, 3, 1)
+    assert photon == pytest.approx(expected, rel=1e-9, abs=0)
+
+
+def test_signal_electrons_is_exactly_responsivity_times_photon_radiance() -> None:
+    """Item 5: the electrons are the product of the two public pieces (bit for bit), and equal the
+    independent value of AC2."""
+    spec = sensor_spec(camera="framing", centres_nm=(600.0,), fwhm_nm=20.0)
+    params = detector_parameters_from_spec(spec)
+    bands = band_set_from_spec(spec, GRID)
+    cube = np.full((2, 3, GRID.size), 0.05)
+    electrons = signal_electrons(cube, GRID, bands, params)
+    product = band_photon_radiance(cube, GRID, bands) * band_responsivity_electrons(bands, params)
+    assert np.array_equal(electrons, product)
+    assert electrons == pytest.approx(14545.179760906787, rel=1e-8, abs=0)
+
+
+def test_band_photon_radiance_matches_an_explicit_sum_for_random_spectra() -> None:
+    """Item 5: against ``sum_i q_i L_i lambda_i / (h c)`` written as a loop with explicit
+    constants and the core's weights; tolerance 1e-12 (summation order only)."""
+    rng = np.random.default_rng(SEEDS[4])
+    bands = BandSet.from_gaussians(GRID, centre_nm=[500.0, 700.0], fwhm_nm=30.0)
+    cube = rng.uniform(0.0, 1.0, (3, 4, GRID.size))
+    got = band_photon_radiance(cube, GRID, bands)
+    expected = np.zeros((3, 4, 2))
+    q = np.asarray(bands.weights)
+    for b in range(2):
+        for i in range(GRID.size):
+            expected[..., b] += (
+                q[b, i] * cube[..., i] * (GRID.wavelength_nm[i] * 1e-9) / (H_J_S * C_M_S)
+            )
+    assert got == pytest.approx(expected, rel=1e-12, abs=0)
+    tiny = band_photon_radiance(cube, GRID, bands, max_chunk_bytes=1)
+    assert tiny == pytest.approx(got, rel=1e-12, abs=0)
+
+
+def test_band_photon_radiance_nan_rule_and_one_dimensional_input() -> None:
+    """NaN at a wavelength with positive weight in a band gives NaN in that band only; a single
+    spectrum gives ``(n_bands,)``."""
+    bands = BandSet.from_gaussians(GRID, centre_nm=[500.0, 700.0], fwhm_nm=30.0)
+    spectrum = np.full(GRID.size, 0.2)
+    spectrum[int(np.flatnonzero(GRID.wavelength_nm == 500.0)[0])] = np.nan
+    one = band_photon_radiance(spectrum, GRID, bands)
+    assert one.shape == (2,)
+    assert np.isnan(one[0])
+    assert np.isfinite(one[1])

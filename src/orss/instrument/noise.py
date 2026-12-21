@@ -123,6 +123,8 @@ class DnResult:
 
 def _float_dtype(dtype: object) -> type[np.floating[Any]]:
     try:
+        if dtype is None:
+            raise TypeError("None")
         resolved = np.dtype(dtype)  # type: ignore[call-overload]
     except TypeError as exc:
         raise InvalidInstrumentParameterError(
@@ -153,9 +155,9 @@ class FixedPatternMap:
         seed: the root seed sequence.
         row_shape: shape of one row, normally ``(columns, n_bands)``.
         dtype: storage type of generated blocks, ``float32`` (default) or ``float64``. The
-            values are computed in float64 and rounded once, so float32 holds each to a
-            relative error of 6e-8, far below the pattern's own spread (at least 1e-4 of it for
-            the smallest accepted PRNU of 1e-3; a PRNU std of exactly 0 gives exactly 1).
+            values are computed in float64 and rounded once, so float32 holds each to a relative
+            error of at most 2^-24 = 6e-8: about 6e-5 of the spread of a PRNU of 0.1 % and far
+            below any larger pattern (a standard deviation of exactly 0 gives exactly 1 or 0).
     """
 
     kind: _MapKind
@@ -225,6 +227,9 @@ def prnu_pattern(
 ) -> FixedPatternMap:
     """A lazily generated PRNU gain map; see :func:`make_prnu_map` for the equation.
 
+    Equation ``g = 1 + s z`` (dimensionless gain, mean 1); validity and reference as for
+    :func:`make_prnu_map` (J. R. Janesick, *Photon Transfer*, 2007, chapter 4).
+
     Args:
         row_shape: shape of one detector row, normally ``(columns, n_bands)``.
         relative_std: ``s``, 0 to :data:`MAX_PRNU_RELATIVE_STD`.
@@ -242,7 +247,12 @@ def dark_current_pattern(
     seed: SeedLike,
     dtype: DTypeLike = np.float32,
 ) -> FixedPatternMap:
-    """A lazily generated dark-current factor map; see :func:`make_dark_current_map`."""
+    """A lazily generated dark-current factor map; see :func:`make_dark_current_map`.
+
+    Equation ``k = exp(-sigma^2/2 + sigma z)`` (dimensionless factor, mean 1); validity and
+    reference as for :func:`make_dark_current_map` (EMVA Standard 1288, Release 4.0 Linear,
+    section 3.1).
+    """
     s = finite_non_negative("relative_std", relative_std, maximum=MAX_DRNU_RELATIVE_STD)
     return _pattern("dark_current", s, seed, row_shape, dtype)
 
@@ -254,7 +264,11 @@ def offset_pattern(
     seed: SeedLike,
     dtype: DTypeLike = np.float32,
 ) -> FixedPatternMap:
-    """A lazily generated offset map; see :func:`make_offset_map`."""
+    """A lazily generated offset map; see :func:`make_offset_map`.
+
+    Equation ``o = s z`` (electrons, mean 0); validity and reference as for
+    :func:`make_offset_map` (EMVA Standard 1288, Release 4.0 Linear, sections 3.1 and 6.5).
+    """
     s = finite_non_negative("std_electrons", std_electrons)
     return _pattern("offset", s, seed, row_shape, dtype)
 
@@ -410,13 +424,23 @@ def _stream_args(
     )
 
 
-def _signal(name: str, value: object) -> FloatArray:
-    """A validated float64 signal of at least one dimension (NaN allowed, checked by caller)."""
+def _signal(
+    name: str, value: object, *, bytes_per_element: int = 0, max_output_bytes: object = None
+) -> FloatArray:
+    """A validated float64 signal of at least one dimension (NaN allowed, checked by caller).
+
+    With ``bytes_per_element`` the output-size guard runs on the raw array *before* the float64
+    conversion, so an oversized input is refused without being copied.
+    """
     array = as_real_array(name, value)
     if array.ndim == 0:
         raise InstrumentShapeError(
             f"{name} must have at least one dimension (axis 0 is the detector row axis); "
             "use shape (1,) for a single value"
+        )
+    if bytes_per_element:
+        check_output_bytes(
+            "the digital-number block", array.size, bytes_per_element, max_output_bytes
         )
     result: FloatArray = np.asarray(array, dtype=np.float64)
     return result
@@ -656,7 +680,9 @@ def add_offset_pattern(
     *,
     row_start: int = 0,
 ) -> FloatArray:
-    """Add the fixed per-pixel offset (offset non-uniformity): ``E' = E + o``, electrons.
+    """Add the fixed per-pixel offset (offset non-uniformity).
+
+    Equation: ``E' = E + o``, with ``E`` the reading and ``o`` the offset, both in electrons.
 
     The offset is electronic, so it is applied after read noise, is not Poisson-sampled and may
     be negative about the bias level; there is no floor.
@@ -674,6 +700,8 @@ def add_offset_pattern(
         InstrumentShapeError: the map does not broadcast to the shape of ``electrons``.
         InvalidInstrumentParameterError: the map is not finite or not real.
         InvalidSignalError: ``electrons`` is not real.
+
+    Validity: an additive electronic offset, independent of the signal and of the frame.
 
     Thread safety: pure; safe to call concurrently.
 
@@ -795,7 +823,9 @@ def detect_block(
 ) -> DnResult:
     """Mean signal electrons of a block of rows to digital numbers, with a validity mask.
 
-    The whole detector chain (:func:`collect_charge`, :func:`add_read_noise`,
+    Equations: those of the stages, ``Q = min(N_sig + N_dark, full_well)``, ``E = Q + sigma_read z
+    + o`` (electrons) and ``DN = clip(rint(E / gain + bias_dn), 0, 2**bits - 1)``. The chain is
+    (:func:`collect_charge`, :func:`add_read_noise`,
     :func:`add_offset_pattern`, :func:`electrons_to_dn`; the module docstring gives the order and
     reasons) on rows ``row_start`` onward of an image. **The result for a row depends only on
     the row's inputs, the seeds, ``frame`` and the absolute row index**, so any split of the
@@ -833,6 +863,8 @@ def detect_block(
         InstrumentShapeError, InvalidInstrumentParameterError: as for :func:`collect_charge`.
         InstrumentOutputTooLargeError: the block would exceed ``max_output_bytes``.
 
+    Validity: see :func:`collect_charge`, :func:`add_read_noise` and :func:`electrons_to_dn`.
+
     Thread safety: pure; safe to call concurrently on different or the same inputs. Output
     arrays passed as ``out_dn`` / ``out_valid`` must not be shared between concurrent calls.
 
@@ -842,13 +874,12 @@ def detect_block(
     root, row0, frame_no = _stream_args(noise_seed, row_start, frame)
     if invalid not in ("mask", "raise"):
         raise InvalidInstrumentParameterError(f"invalid must be 'mask' or 'raise', got {invalid!r}")
-    signal = _signal("mean_signal_electrons", mean_signal_electrons)
     dn_dtype = _dn_dtype(params.bit_depth)
-    check_output_bytes(
-        "the digital-number block",
-        signal.size,
-        int(np.dtype(dn_dtype).itemsize) + 1,
-        max_output_bytes,
+    signal = _signal(
+        "mean_signal_electrons",
+        mean_signal_electrons,
+        bytes_per_element=int(np.dtype(dn_dtype).itemsize) + 1,
+        max_output_bytes=max_output_bytes,
     )
     missing = np.isnan(signal)
     if np.isinf(signal).any() or (signal < 0).any():

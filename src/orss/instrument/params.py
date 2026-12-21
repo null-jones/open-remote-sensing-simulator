@@ -208,6 +208,11 @@ def detector_parameters_from_spec(spec: SensorSpec) -> DetectorParameters:
     ``H`` (flat-Earth, nadir; the instantaneous field of view is a property of the optics, so
     it does not change with ``platform.view_zenith_deg``).
 
+    Units of the result: ``aperture_area_m2`` in m^2, ``pixel_solid_angle_sr`` in sr,
+    ``integration_time_s`` in s, electrons for charges, DN for ``bias_dn``.
+
+    Validity: on-axis, small-angle, flat-Earth nadir geometry (see ``docs/physics/instrument.md``).
+
     Raises:
         MissingApertureError: ``optics.aperture_diameter_mm`` is not set.
 
