@@ -27,16 +27,21 @@ __all__ = [
     "CollectionFormatError",
     "CompressedChunkError",
     "CorruptProductError",
+    "CorruptRevisionError",
+    "DocumentNotFoundError",
     "DuplicateCollectionError",
     "GridMismatchError",
     "InstrumentError",
     "InstrumentOutputTooLargeError",
     "InstrumentShapeError",
     "InvalidBuildRequestError",
+    "InvalidDocumentNameError",
     "InvalidGridError",
     "InvalidInstrumentParameterError",
+    "InvalidPatchError",
     "InvalidPhysicalInputError",
     "InvalidProductError",
+    "InvalidProjectError",
     "InvalidResponseError",
     "InvalidRunRequestError",
     "InvalidSelectionError",
@@ -59,16 +64,24 @@ __all__ = [
     "PackNotFoundError",
     "PackVersionError",
     "PackWriteError",
+    "PatchError",
+    "PatchPathError",
+    "PatchTestFailedError",
     "ProductAccessError",
     "ProductClosedError",
     "ProductError",
     "ProductNotFoundError",
     "ProductReadError",
     "ProductWriteError",
+    "ProjectError",
+    "ProjectExistsError",
+    "ProjectNotFoundError",
     "QuantityMismatchError",
     "ResponseOutsideGridError",
     "ResponseTruncatedError",
     "ResponseUndersampledError",
+    "RevisionConflictError",
+    "RevisionNotFoundError",
     "SamplingError",
     "SchemaExportError",
     "SourceOverwriteError",
@@ -506,3 +519,70 @@ class MixedScaleError(SamplingError):
         super().__init__(message)
         self.class_name = class_name
         self.scales = scales
+# ---------------------------------------------------------------------- projects
+
+
+class ProjectError(OrssError):
+    """Base class for errors raised by the project store (:mod:`orss.services.projects`)."""
+
+
+class InvalidProjectError(ProjectError, ValueError):
+    """A project argument or a project's manifest or layout is invalid (the message names the
+    field or path and what would be valid)."""
+
+
+class ProjectNotFoundError(ProjectError):
+    """There is no project at the given directory (no ``project.yaml``)."""
+
+
+class ProjectExistsError(ProjectError):
+    """A project cannot be created because the directory is already a project or is not empty."""
+
+
+class InvalidDocumentNameError(ProjectError, ValueError):
+    """A document name is not a safe, portable name (lowercase ASCII letters, digits, ``_``
+    and ``-``; see :func:`orss.services.projects.check_document_name`)."""
+
+
+class DocumentNotFoundError(ProjectError):
+    """The project has no document of that kind and name; the message lists the ones it has."""
+
+
+class RevisionNotFoundError(ProjectError):
+    """The document has no revision matching the given number, id or id prefix."""
+
+
+class RevisionConflictError(ProjectError):
+    """A save was based on a revision that is no longer the document's current one (or named
+    no base for an existing document). Nothing was saved. ``current_revision_id`` and
+    ``current_number`` name the revision to re-read; retry with it as ``base_revision``."""
+
+    def __init__(
+        self, message: str, *, current_revision_id: str | None = None, current_number: int = 0
+    ) -> None:
+        super().__init__(message)
+        self.current_revision_id = current_revision_id
+        self.current_number = current_number
+
+
+class CorruptRevisionError(ProjectError):
+    """A revision record or content file does not match its hash, or a revision is missing
+    from the sequence. Nothing is repaired silently; the message names the file."""
+
+
+class PatchError(ProjectError, ValueError):
+    """A JSON Patch or merge patch could not be applied to the document."""
+
+
+class InvalidPatchError(PatchError):
+    """The patch itself is malformed (not a list of operations, an unknown ``op``, a missing
+    ``path`` or ``value``)."""
+
+
+class PatchPathError(PatchError):
+    """A patch operation addresses a path that does not exist; the message lists what exists
+    at the path's parent."""
+
+
+class PatchTestFailedError(PatchError):
+    """A JSON Patch ``test`` operation found a different value than expected."""
