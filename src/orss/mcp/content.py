@@ -35,7 +35,10 @@ INSTRUCTIONS = (
 
 _SHARED_NOTE = "Run examples refer to documents saved under the name 'main'."
 EXAMPLE_NOTES: dict[str, str] = {
-    "scene": _SHARED_NOTE,
+    "scene": _SHARED_NOTE
+    + " A material can instead name a measured class, {type: class, class: paint.automotive.red} "
+    "(an unknown class is refused with near matches), and a scatter block places many copies "
+    "(rows or random): see detail=json_schema.",
     "sensor": _SHARED_NOTE
     + " Hyperspectral sensors give evenly spaced bands with the regular form instead of a list: "
     "bands: {type: regular, start_nm: 400, stop_nm: 2500, step_nm: 10, fwhm_nm: 10} (stop_nm "
@@ -74,7 +77,9 @@ are inside the camera's view. Work that out yourself. The image covers about
 altitude_m * pixel_pitch_um / focal_length_mm / 1000 metres per pixel, times columns and rows.
 
 ## Where the camera looks
-At the scene origin (x = 0, y = 0 on the ground), from platform.altitude_m, tilted by
+At the scene origin (x = 0, y = 0 on the ground; a run's acquisition.scene_centre_offset_m
+moves it, and acquisition can override the sun, altitude and view), from
+platform.altitude_m, tilted by
 view_zenith_deg towards view_azimuth_deg (the direction from the scene to the sensor). Image
 row 0 is the top and columns run to the right; images are never mirrored. At nadir with no
 heading, north is up and east is right.

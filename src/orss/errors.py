@@ -88,6 +88,7 @@ __all__ = [
     "LimitExceededError",
     "MaterialError",
     "MaterialPackFormatError",
+    "MeshFormatError",
     "MissingApertureError",
     "MissingChunkError",
     "MissingDataError",
@@ -217,6 +218,12 @@ class SchemaExportError(OrssError):
     """JSON Schema files could not be written or checked (for example an unusable directory)."""
 
     code = "schema_export_error"
+
+
+class MeshFormatError(OrssError, ValueError):
+    """A mesh file cannot be read for its material names or its extent."""
+
+    code = "mesh_format"
 
 
 class SpectralError(OrssError, ValueError):
@@ -587,6 +594,11 @@ class PackExistsError(MaterialError, FileExistsError):
     """Saving a material pack would overwrite an existing file and ``overwrite`` is False."""
 
     code = "pack_exists"
+
+
+class StarterPackDataError(MaterialError, FileNotFoundError):
+    """The OpenSpecLib files the starter pack is built from are missing or not the release it
+    was defined against; the message says where to get them."""
 
 
 class PackNotFoundError(MaterialError, FileNotFoundError):

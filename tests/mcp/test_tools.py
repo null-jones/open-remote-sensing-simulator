@@ -557,3 +557,33 @@ def test_a_draft_of_an_existing_document_asks_for_and_accepts_the_revision(proje
     )
     assert fixed.data["saved"]
     assert fixed.data["revision"] == 2
+
+
+def test_references_that_cannot_work_are_named(project: Call) -> None:
+    library = project(
+        "patch_document",
+        project="demo",
+        kind="scene",
+        name="main",
+        patch={
+            "materials": {
+                "concrete": {
+                    "reflectance": {"type": "library", "spectrum_ids": ["a:b"], "value": None}
+                }
+            }
+        },
+    )
+    assert library.data["saved"], library.data
+    checked = project("check_documents", project="demo")
+    assert "unverified_reference" in {i["code"] for i in checked.data["runs"][0]["issues"]}
+    wrong = project(
+        "write_document",
+        project="demo",
+        kind="scene",
+        name="classes",
+        content=content.example("scene", "minimal").replace(
+            "{type: constant, value: 0.2}", "{type: class, class: paint.automotive.redd}"
+        ),
+    )
+    assert not wrong.data["valid"]
+    assert "paint.automotive.red" in wrong.data["issues"][0]["message"]

@@ -420,7 +420,7 @@ Verification asks whether we solved the equations correctly. Validation asks whe
 |---|---|---|---|
 | L0 | Are the building blocks numerically right? | Mathematics | Every commit |
 | L1 | Does the renderer reproduce closed-form radiometry? | Analytic solutions | Every commit |
-| L2 | Do our renderers agree with each other? | Mitsuba 3 as reference | Every commit (small), nightly (GPU) |
+| L2 | Do our renderers agree with each other? | Mitsuba 3 as reference | Every commit (small), on demand (GPU) |
 | L3 | Do we agree with the community's benchmarks? | RAMI/ROMC, Eradiate, 6SV, libRadtran | Every release |
 | L4 | Does the instrument model impose exactly what was configured? | Measurement standards applied to our own output | Every release |
 | L5 | Do simulations match real measurements? | RadCalNet, NEON, real satellite imagery | Per milestone |
@@ -594,7 +594,7 @@ docs/           this plan, decision records, physics notes
 ```
 
 - Python 3.12; mise pins tool versions and defines project tasks (`mise run setup`, `check`, `test`, `studio`); uv manages dependencies and the lockfile; ruff lints and formats; mypy; pytest with property-based tests where they fit.
-- CI on every PR: lint, types, L0–L1, small L2 on CPU. Nightly GPU job on a self-hosted NVIDIA runner for full L2. Release job for L3–L4 and the validation report.
+- CI on every PR: lint, types, L0–L1, small L2 on CPU. A GPU job on a self-hosted NVIDIA runner for full L2, started on demand. Release job for L3–L4 and the validation report.
 - Architecture decision records for every choice in sections 5 and 12.
 - Physics notes for each model: equations, assumptions, validity range, references.
 

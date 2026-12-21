@@ -79,6 +79,10 @@ issue's document, path and message). Failures set `isError` and carry
 `too_large`, `no_runs` and `internal_error` (a bug in ORSS, not in the request). Arguments over
 8 MiB are refused.
 
+**References** that cannot be checked or followed are named: `mesh_not_found` (no such file in the
+project), `unverified_reference` (a library spectrum id, with no material pack to check it) and an
+error for a material class that is not in the shipped taxonomy.
+
 **Hand edits** of `documents/*.yaml` are never overwritten: saving is refused until the edit is
 taken in or discarded ([projects.md](projects.md#hand-edits)).
 

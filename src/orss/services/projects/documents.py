@@ -28,6 +28,7 @@ from orss.errors import (
     SpecError,
     SpecValidationError,
 )
+from orss.scene.catalog import MaterialCatalog
 from orss.scene.spec.models import SceneSpec
 from orss.services._common import (
     BIDI_CHARACTERS,
@@ -155,14 +156,31 @@ def _who(author: str, message: str) -> tuple[str, str]:
 # ---------------------------------------------------------------------- validation
 
 
+def _catalog() -> MaterialCatalog:
+    """The material classes of the shipped taxonomy: a scene in a project that names another
+    class is wrong. Spectrum ids are not listed (no pack), so they warn as unverified."""
+    # Imported here: the materials package is heavy and most calls check no scene.
+    from orss.materials.taxonomy import load_taxonomy
+
+    return MaterialCatalog.of(classes=load_taxonomy().classes)
+
+
 def _mesh_issues(layout: Layout, scene: object, source: str) -> list[Issue]:
     """A warning for every mesh the scene names that is not a file under ``documents/scenes``."""
     if not isinstance(scene, SceneSpec):
         return []
     base = layout.documents_dir("scene")
     issues: list[Issue] = []
-    for key, obj in scene.objects.items():
-        mesh = getattr(obj.geometry, "path", None)
+    surfaces: list[tuple[tuple[str | int, ...], object]] = [
+        (("objects", key), obj.geometry) for key, obj in scene.objects.items()
+    ]
+    surfaces += [
+        (("scatter", key, "choices", index), choice.geometry)
+        for key, entry in scene.scatter.items()
+        for index, choice in enumerate(entry.choices)
+    ]
+    for where, geometry in surfaces:
+        mesh = getattr(geometry, "path", None)
         if mesh is None or len(issues) >= MAX_ISSUES:
             continue
         parts = PurePosixPath(mesh).parts
@@ -177,7 +195,7 @@ def _mesh_issues(layout: Layout, scene: object, source: str) -> list[Issue]:
             issues.append(
                 Issue(
                     "scene",
-                    json_pointer(["objects", key, "geometry", "path"]),
+                    json_pointer([*where, "geometry", "path"]),
                     IssueCode.MESH_NOT_FOUND,
                     f"there is no file documents/scenes/{escape_text(mesh, 200)} in the project; "
                     "nothing can be simulated until it is there. Use a box, plane, sphere or "
@@ -237,7 +255,7 @@ def _reference(
             ],
             path,
         )
-    result = check_text(read_text(layout, head), kind=which, source=path)
+    result = check_text(read_text(layout, head), kind=which, source=path, catalog=_catalog())
     issues = [*result.issues, *_mesh_issues(layout, result.spec, path)]
     return (result.spec if result.ok else None), issues, path
 
@@ -285,9 +303,11 @@ def _validated(
 ) -> tuple[AnySpec | None, list[Issue]]:
     source = f"{KIND_DIRECTORIES[kind]}/{name}.yaml"
     if isinstance(content, str | bytes):
-        result = check_text(content, text_format=text_format, kind=kind, source=source)
+        result = check_text(
+            content, text_format=text_format, kind=kind, source=source, catalog=_catalog()
+        )
     else:
-        result = check_data(content, kind, source=source)
+        result = check_data(content, kind, source=source, catalog=_catalog())
     issues = [*result.issues, *_mesh_issues(layout, result.spec, source)]
     if result.spec is not None and result.ok and isinstance(result.spec, RunSpec):
         issues += [
@@ -1077,7 +1097,9 @@ def _pinned_spec(
             return load_preset(which, preset), [], f"preset:{preset}"
         except SpecError as exc:  # pragma: no cover - the run model checks preset ids
             return None, list(exc.issues), f"preset:{preset}"
-    result = check_text(read_text(layout, pin.revision), kind=which, source=pin.reference)
+    result = check_text(
+        read_text(layout, pin.revision), kind=which, source=pin.reference, catalog=_catalog()
+    )
     issues = [*result.issues, *_mesh_issues(layout, result.spec, pin.reference)]
     return (result.spec if result.ok else None), issues, pin.reference
 
