@@ -100,6 +100,7 @@ def _event(name: str, data: str, event_id: int | None = None) -> str:
 async def _events(
     context: Context, job_id: str, first: JobStatus, last_id: str | None
 ) -> AsyncIterator[str]:
+    context.event_streams += 1
     try:
         yield "retry: 1000\n\n"
         status = first
@@ -113,8 +114,8 @@ async def _events(
             elif time.monotonic() - quiet_since >= _KEEPALIVE_S:
                 quiet_since = time.monotonic()
                 yield ": keep-alive\n\n"
-            if status.is_terminal:
-                return
+            if status.is_terminal or context.closing:
+                return  # EventSource reconnects if the job has not ended
             await asyncio.sleep(_POLL_S)
             try:
                 status = await run_in_threadpool(context.runner.status, job_id)
@@ -151,7 +152,6 @@ async def events(
         return Response(status_code=204)  # tells EventSource not to reconnect
     if context.event_streams >= MAX_EVENT_STREAMS:
         raise ApiError(503, "too_many_streams", "Too many open event streams; close some.")
-    context.event_streams += 1
     return StreamingResponse(
         _events(context, job_id, first, last_event_id), media_type="text/event-stream"
     )

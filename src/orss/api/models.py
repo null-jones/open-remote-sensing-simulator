@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, StrictInt, StrictStr
 
 from orss.services.jobs import JobInput
 
@@ -35,7 +35,7 @@ class ProjectCreate(_Body):
     )
 
 
-_Revision = int | str | None
+_Revision = StrictInt | StrictStr | None
 
 
 class DocumentWrite(_Body):
@@ -73,7 +73,7 @@ class DocumentPatch(_Body):
 
 
 class DocumentRestore(_Body):
-    revision: int | str
+    revision: StrictInt | StrictStr
     base_revision: _Revision = None
     author: str = "anonymous"
     message: str = ""
