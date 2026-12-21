@@ -1,0 +1,33 @@
+[project]
+name = "orss-spike-s1d-path-histories"
+version = "0.0.0"
+description = "WP-1.5a spike S1d: trace each light path once, apply spectra afterwards"
+requires-python = ">=3.12,<3.13"
+license = "Apache-2.0"
+dependencies = [
+    "mitsuba==3.9.1",
+    "numpy>=2.0",
+    "scipy>=1.14",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "slow: long-running test (Monte Carlo renders); excluded from the default run",
+]
+addopts = "-m 'not slow'"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "BLE", "SIM", "RUF"]

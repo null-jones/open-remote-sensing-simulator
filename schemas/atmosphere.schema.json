@@ -100,7 +100,7 @@
         },
         "aerosol_type": {
           "default": "continental",
-          "description": "Aerosol model: the 6S continental, maritime, urban or desert model.",
+          "description": "Aerosol class: continental, maritime, urban or desert. The backend chooses the optical properties and reports them.",
           "enum": [
             "continental",
             "maritime",

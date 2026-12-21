@@ -8,13 +8,11 @@ The ``model`` field selects how the atmosphere is described:
   standard profiles of Anderson et al. (1986), AFGL-TR-86-0110, with the aerosol
   load and gas columns optionally overridden.
 
-Aerosol types name the 6S tropospheric aerosol models: continental, maritime and
-urban are mixtures of the dust-like, water-soluble, oceanic and soot components
-of the WMO/IAMAP Radiation Commission (WCP-55, 1983; microphysics as in WCP-112,
-1986), and desert is the background desert model of Shettle (1984); see the 6S
-User Guide Version 2 (July 1997), Appendix III, subroutine AEROSO, pp. 88-91.
-Each backend maps these names to its nearest model. Which backend turns this
-state into transmittance and radiance tables is chosen elsewhere.
+Aerosol types (continental, maritime, urban, desert) name broad classes of
+tropospheric aerosol. A backend gives each the optical properties of its
+nearest model and says which in its warnings; no particular code's model (6S,
+OPAC) is promised. Which backend turns this state into transmittance and
+radiance tables is chosen elsewhere.
 """
 
 from collections.abc import Mapping
@@ -45,7 +43,7 @@ ProfileName = Literal[
 """The six standard atmospheric profiles of Anderson et al. (1986)."""
 
 AerosolType = Literal["continental", "maritime", "urban", "desert"]
-"""The 6S aerosol models of the same names (see the module docstring)."""
+"""Broad aerosol classes (see the module docstring)."""
 
 
 class NoAtmosphere(SpecModel):
@@ -86,7 +84,8 @@ class StandardProfileAtmosphere(SpecModel):
     )
     aerosol_type: AerosolType = Field(
         default="continental",
-        description="Aerosol model: the 6S continental, maritime, urban or desert model.",
+        description="Aerosol class: continental, maritime, urban or desert. The backend "
+        "chooses the optical properties and reports them.",
     )
     aod_550nm: FiniteFloat = Field(
         default=0.1,

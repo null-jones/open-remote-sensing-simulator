@@ -13,8 +13,10 @@ band_outside_grid      core support not covered by the grid       full support n
 grid_too_coarse        step > narrowest FWHM / 2                  step > narrowest FWHM / 3
 spectrum_outside_grid  tabulated material misses the bands' core  misses part of the grid
 missing_dependency     'dn' requested, sensor has no aperture
-elevation_mismatch                                                scene origin and atmosphere
-                                                                  surface differ by > 200 m
+elevation_mismatch     acquisition place and atmosphere surface   scene origin and atmosphere
+                       differ by > 200 m                          surface differ by > 200 m
+missing_dependency     acquisition time without any place
+conflicting_fields     earth_sun_distance_au with a timed sun
 aerosol_profile_sensitive                                         sensor below 3000 m and AOD
                                                                   above 0.3, scale height not
                                                                   stated
@@ -24,17 +26,18 @@ When the run omits ``spectral_grid`` it is derived from the sensor
 (:func:`effective_grid`), so the band coverage rules hold by construction. When a
 preset sensor's band is not covered, one more issue at the run's grid states the
 range needed, since a preset cannot be edited. Library spectra are checked when
-material packs are built.
+material packs are built, or here when a material catalog is given. Mesh files
+are opened only for objects that map material slots.
 """
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from pydantic import ValidationError
 
-from orss.atmosphere.spec.models import AtmosphereSpec, StandardProfileAtmosphere
+from orss.atmosphere.spec.models import AtmosphereSpec
 from orss.errors import SpecError, SpecLoadError, SpecValidationError
 from orss.instrument.spec.models import (
     CORE_SUPPORT_LOG2,
@@ -43,7 +46,21 @@ from orss.instrument.spec.models import (
     ResolvedBand,
     SensorSpec,
 )
-from orss.scene.spec.models import SceneSpec, TabulatedSpectrum
+from orss.scene.catalog import MaterialCatalog
+from orss.scene.mesh_slots import (
+    MeshFormatError,
+    read_mesh_bounds,
+    read_mesh_slots,
+    slot_problems,
+)
+from orss.scene.scatter import Bounds, expand_scatter
+from orss.scene.spec.models import Mesh, SceneSpec, TabulatedSpectrum
+from orss.services.specs.acquisition import (
+    ELEVATION_TOLERANCE_M,
+    EffectiveAcquisition,
+    acquisition_problems,
+    effective_acquisition,
+)
 from orss.services.specs.documents import (
     AnySpec,
     CheckResult,
@@ -60,25 +77,35 @@ from orss.services.specs.run import MAX_GRID_POINTS, RegularGrid, RunSpec
 from orss.services.specs.serialization import MAX_DOCUMENT_BYTES
 from orss.specs.base import DERIVED_GRID_SAMPLES, MIN_GRID_STEP_NM
 from orss.specs.codes import IssueCode, Severity
-from orss.specs.issues import MAX_ISSUES, Issue, cap_issues, json_pointer, sort_issues
+from orss.specs.issues import (
+    MAX_ISSUES,
+    Issue,
+    cap_issues,
+    issues_from_problems,
+    json_pointer,
+    sort_issues,
+)
 
 __all__ = [
     "ELEVATION_TOLERANCE_M",
+    "MAX_MESH_BYTES",
     "RunBundle",
+    "check_mesh_slots",
     "effective_grid",
+    "expand_scene",
     "load_run_bundle",
+    "read_mesh_extents",
     "validate_run_documents",
 ]
-
-ELEVATION_TOLERANCE_M = 200.0
-"""Largest accepted difference between the scene origin's height and the atmosphere's surface
-elevation. The first is ellipsoidal and the second above mean sea level; geoid undulation is
-within about ±100 m, so a larger difference means the two documents disagree."""
 
 GRID_ERROR_SAMPLES = 2.0
 """Fewest grid steps per narrowest FWHM before ``grid_too_coarse`` is an error."""
 GRID_WARNING_SAMPLES = DERIVED_GRID_SAMPLES
 """Fewest grid steps per narrowest FWHM before ``grid_too_coarse`` is a warning."""
+MAX_MESH_BYTES = 64 * 1024 * 1024
+"""Largest mesh file read for its material names."""
+MAX_TOTAL_MESH_BYTES = 256 * 1024 * 1024
+"""Most mesh bytes read for one scene."""
 DERIVED_MAX_STEP_NM = 1.0
 """Largest step of a derived spectral grid."""
 
@@ -283,30 +310,17 @@ def _output_issues(run: RunSpec, sensor: SensorSpec) -> list[Issue]:
             f"/outputs/{index}",
             IssueCode.MISSING_DEPENDENCY,
             "'dn' needs the sensor's optics.aperture_diameter_mm to convert radiance to electrons; "
-            "add it to the sensor (presets have none) or remove 'dn'",
+            "add it to the sensor or remove 'dn' (the real-sensor presets have none)",
             "dn",
         )
     ]
 
 
-def _elevation_issues(scene: SceneSpec, atmosphere: AtmosphereSpec) -> list[Issue]:
-    model = atmosphere.model
-    if scene.origin is None or not isinstance(model, StandardProfileAtmosphere):
-        return []
-    elevation = model.surface_elevation_m
-    if elevation is None or abs(elevation - scene.origin.height_m) <= ELEVATION_TOLERANCE_M:
-        return []
+def _acquisition_issues(run: RunSpec, scene: SceneSpec, atmosphere: AtmosphereSpec) -> list[Issue]:
     return [
-        Issue(
-            "atmosphere",
-            "/model/surface_elevation_m",
-            IssueCode.ELEVATION_MISMATCH,
-            f"is {_g(elevation)} m but the scene origin's height is {_g(scene.origin.height_m)} m; "
-            f"they should agree within {ELEVATION_TOLERANCE_M:g} m (origin height is above the "
-            "ellipsoid, surface elevation above mean sea level)",
-            elevation,
-            severity=Severity.WARNING,
-        )
+        issue
+        for document, problem in acquisition_problems(run.acquisition, scene, atmosphere)
+        for issue in issues_from_problems([problem], document)
     ]
 
 
@@ -357,7 +371,7 @@ def validate_run_documents(
             *_band_issues(run, sensor, grid, preset=preset),
             *_material_issues(scene, sensor, grid),
             *_output_issues(run, sensor),
-            *_elevation_issues(scene, atmosphere),
+            *_acquisition_issues(run, scene, atmosphere),
             *_aerosol_profile_issues(sensor, atmosphere),
         ]
     )
@@ -372,14 +386,124 @@ class RunBundle:
 
     run: RunSpec
     scene: SceneSpec
+    """The scene as written."""
     sensor: SensorSpec
     atmosphere: AtmosphereSpec
     spectral_grid: RegularGrid
+    acquisition: EffectiveAcquisition
+    """The sun, site and view this run uses: record these, not the documents' values."""
+    expanded_scene: SceneSpec
+    """The scene to render: scatter placed, copies kept out of every object."""
     warnings: tuple[Issue, ...] = ()
 
 
+def check_mesh_slots(scene: SceneSpec, base_dir: Path, scene_dir: str = "") -> list[Issue]:
+    """Unknown and unmapped material slots, reading each mesh whose slots are mapped.
+
+    Mesh paths are relative to ``base_dir / scene_dir`` and are opened without
+    following symbolic links below ``base_dir``.
+    """
+    surfaces: list[tuple[tuple[str | int, ...], object, Mapping[str, str] | None]] = [
+        (("objects", k), o.geometry, o.slots) for k, o in scene.objects.items()
+    ]
+    surfaces += [
+        (("scatter", k, "choices", i), c.geometry, c.slots)
+        for k, entry in scene.scatter.items()
+        for i, c in enumerate(entry.choices)
+    ]
+    wanted = [(where, g.path) for where, g, slots in surfaces if slots and isinstance(g, Mesh)]
+    meshes, issues = _read_meshes(wanted, read_mesh_slots, base_dir, scene_dir)
+    return [*issues, *issues_from_problems(slot_problems(scene, meshes), "scene")]
+
+
+def _read_meshes[T](
+    wanted: Sequence[tuple[tuple[str | int, ...], str]],
+    read: Callable[[bytes, str], T],
+    base_dir: Path,
+    scene_dir: str,
+) -> tuple[dict[str, T], list[Issue]]:
+    """``read`` applied to each mesh file once, within the byte limits."""
+    found: dict[str, T] = {}
+    failed: set[str] = set()
+    issues: list[Issue] = []
+    budget = MAX_TOTAL_MESH_BYTES
+    for where, path in wanted:
+        if path in found or path in failed or len(issues) > MAX_ISSUES:
+            continue
+        pointer = json_pointer((*where, "geometry", "path"))
+        limit = min(MAX_MESH_BYTES, budget)
+        try:
+            relative = f"{scene_dir}/{path}" if scene_dir else path
+            data = read_relative_file(base_dir, relative, limit + 1)
+            if len(data) > limit:
+                raise MeshFormatError(
+                    f"is larger than can be read ({MAX_MESH_BYTES} bytes a file, "
+                    f"{MAX_TOTAL_MESH_BYTES} a scene)"
+                )
+            budget -= len(data)
+            found[path] = read(data, path)
+        except FileProblem as problem:
+            failed.add(path)
+            issues.append(Issue("scene", pointer, problem.code, problem.message, path))
+        except MeshFormatError as exc:
+            failed.add(path)
+            issues.append(Issue("scene", pointer, IssueCode.INVALID_VALUE, f"the mesh {exc}", path))
+    return found, issues
+
+
+def read_mesh_extents(
+    scene: SceneSpec, base_dir: Path, scene_dir: str = ""
+) -> tuple[dict[str, Bounds], list[Issue]]:
+    """The extent of every mesh ``scene`` uses, by mesh path as written, and the files that
+    could not be read. Paths are relative to ``base_dir / scene_dir``, as for
+    :func:`check_mesh_slots`."""
+    wanted: list[tuple[tuple[str | int, ...], str]] = [
+        (("objects", k), o.geometry.path)
+        for k, o in scene.objects.items()
+        if isinstance(o.geometry, Mesh)
+    ]
+    wanted += [
+        (("scatter", k, "choices", i), c.geometry.path)
+        for k, entry in scene.scatter.items()
+        for i, c in enumerate(entry.choices)
+        if isinstance(c.geometry, Mesh)
+    ]
+    return _read_meshes(wanted, read_mesh_bounds, base_dir, scene_dir)
+
+
+def _expand(
+    scene: SceneSpec, base_dir: Path, scene_dir: str
+) -> tuple[SceneSpec | None, list[Issue]]:
+    """The scene with its scatter placed around the real extents of its meshes."""
+    if not scene.scatter:
+        return scene, []
+    bounds, issues = read_mesh_extents(scene, base_dir, scene_dir)
+    if issues:
+        return None, issues
+    try:
+        return expand_scatter(scene, bounds), []
+    except SpecValidationError as exc:
+        return None, list(exc.issues)
+
+
+def expand_scene(scene: SceneSpec, base_dir: Path, scene_dir: str = "") -> SceneSpec:
+    """``scene`` with its scatter expanded, reading the meshes it needs for their extents.
+
+    Mesh paths are relative to ``base_dir / scene_dir``, as for
+    :func:`check_mesh_slots`. Raises :class:`~orss.errors.SpecValidationError`.
+    """
+    expanded, issues = _expand(scene, base_dir, scene_dir)
+    if expanded is None:
+        raise SpecValidationError(issues)
+    return expanded
+
+
 def _load_path(
-    relative: str, kind: DocumentKind, base_dir: Path, run_source: str
+    relative: str,
+    kind: DocumentKind,
+    base_dir: Path,
+    run_source: str,
+    catalog: MaterialCatalog | None = None,
 ) -> tuple[AnySpec | None, list[Issue], str]:
     pointer = f"/{kind}/path"
     source = str(base_dir / relative)
@@ -403,7 +527,7 @@ def _load_path(
             )
         return None, with_source(exc.issues, source), source
     result: CheckResult = check_data(
-        parsed.data, kind, lines=parsed.lines, source=source, _from_text=True
+        parsed.data, kind, lines=parsed.lines, source=source, catalog=catalog, _from_text=True
     )
     return (result.spec if result.ok else None), list(result.issues), source
 
@@ -420,14 +544,15 @@ def _load_ref(
     return _load_path(path or "", kind, base_dir, run_source)
 
 
-def load_run_bundle(run_path: Path) -> RunBundle:
+def load_run_bundle(run_path: Path, *, catalog: MaterialCatalog | None = None) -> RunBundle:
     """Load a run file and every document it references, then check them together.
 
     Paths are resolved against the run file's directory without following any
     symbolic link; presets by id. Raises :class:`~orss.errors.SpecLoadError` if the
     run itself cannot be read, and :class:`~orss.errors.SpecValidationError`
     listing every issue (errors and warnings, each with its source) otherwise.
-    Warnings of a valid bundle are in :attr:`RunBundle.warnings`.
+    Warnings of a valid bundle are in :attr:`RunBundle.warnings`. ``catalog`` (from a
+    taxonomy or material pack) makes unknown material classes and spectrum ids errors.
     """
     run_source = str(run_path)
     raw = read_bounded(run_path, "run")
@@ -443,8 +568,14 @@ def load_run_bundle(run_path: Path) -> RunBundle:
     run = run_result.spec
     base_dir = run_path.parent
     issues: list[Issue] = list(run_result.issues)
-    scene, found, _ = _load_path(run.scene.path, "scene", base_dir, run_source)
+    scene, found, scene_source = _load_path(run.scene.path, "scene", base_dir, run_source, catalog)
     issues += found
+    expanded: SceneSpec | None = None
+    if isinstance(scene, SceneSpec):
+        scene_dir = run.scene.path.rpartition("/")[0]
+        issues += with_source(check_mesh_slots(scene, base_dir, scene_dir), scene_source)
+        expanded, found = _expand(scene, base_dir, scene_dir)
+        issues += with_source(found, scene_source)
     sensor, found, sensor_source = _load_ref(
         "sensor", run.sensor.path, run.sensor.preset, base_dir, run_source
     )
@@ -479,9 +610,16 @@ def load_run_bundle(run_path: Path) -> RunBundle:
             )
             for i in cross
         ]
-        if not any(i.is_error for i in issues):
+        if not any(i.is_error for i in issues) and expanded is not None:
             return RunBundle(
-                run, scene, sensor, atmosphere, effective_grid(run, sensor), tuple(_sorted(issues))
+                run,
+                scene,
+                sensor,
+                atmosphere,
+                effective_grid(run, sensor),
+                effective_acquisition(run.acquisition, scene, sensor),
+                expanded,
+                tuple(_sorted(issues)),
             )
     raise SpecValidationError(_sorted(issues))
 
