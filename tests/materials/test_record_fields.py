@@ -373,7 +373,7 @@ def test_a_pack_of_format_2_0_0_loads_as_the_current_format() -> None:
     The upgraded pack reads as the current version, with a content hash of its own."""
     expected = _expected_2_0()
     pack = MaterialPack.load(FIXTURES / "pack_2_0_0.parquet")
-    assert pack.metadata["pack_format_version"] == PACK_FORMAT_VERSION == "2.1.1"
+    assert pack.metadata["pack_format_version"] == PACK_FORMAT_VERSION == "2.2.0"
     assert list(pack.ids) == expected["ids"]
     assert {c: list(pack.members(c)) for c in pack.classes} == expected["classes"]
     assert pack.content_sha256 != expected["content_sha256"]  # the encoding has more columns
@@ -416,23 +416,23 @@ def test_a_format_2_0_0_file_is_still_checked_against_its_own_hash(tmp_path: Pat
 
 def test_a_greater_minor_than_this_reader_is_refused(tmp_path: Path) -> None:
     """WP-1.3h item 1: the version rule: a file of a greater minor version (2.2.0) is refused,
-    naming both versions, even with a valid hash; the current minor (2.1.x) is accepted."""
+    naming both versions, even with a valid hash; the current minor (2.2.x) is accepted."""
     pack = build_pack([collection(tmp_path, "fx", [row("fx", 0, 0.3)])], GRID)
     path = pack.save(tmp_path / "p.parquet")
     newer = forge(
         path,
         tmp_path / "n.parquet",
-        footer=lambda f: f.update(pack_format_version="2.2.0"),
+        footer=lambda f: f.update(pack_format_version="2.3.0"),
         rehash=True,
     )
-    with pytest.raises(PackVersionError, match="minor version 2") as caught:
+    with pytest.raises(PackVersionError, match="minor version 3") as caught:
         MaterialPack.load(newer)
-    assert caught.value.file_version == "2.2.0"
-    assert caught.value.reader_version == "2.1.1"
+    assert caught.value.file_version == "2.3.0"
+    assert caught.value.reader_version == "2.2.0"
     same = forge(
         path,
         tmp_path / "s.parquet",
-        footer=lambda f: f.update(pack_format_version="2.1.9"),
+        footer=lambda f: f.update(pack_format_version="2.2.9"),
         rehash=True,
     )
     assert MaterialPack.load(same).ids == pack.ids

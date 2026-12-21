@@ -72,6 +72,7 @@ from orss.materials._pack_verify import (
     verify_consistency,
 )
 from orss.materials._progress import ProgressCallback
+from orss.materials.attributions import required_attributions
 from orss.materials.licence import LicencePolicy
 from orss.materials.report import Exclusion, ExclusionReport, ReasonCode
 
@@ -446,6 +447,7 @@ class MaterialPack:
         *,
         leave_out_nm: Sequence[tuple[float, float]] = (),
         fill: FillPolicy | str | None = None,
+        include_geometry_assumed: bool = True,
         progress: ProgressCallback | None = None,
     ) -> RunView:
         """The spectra of this pack usable for one run, on the run's grid.
@@ -481,6 +483,10 @@ class MaterialPack:
                 values on each side of a gap, the end value held beyond the measured range) or
                 ``"nearest"`` / :attr:`FillPolicy.NEAREST` (the nearest measured value). Every
                 filled range is recorded (:attr:`ViewSpectrum.filled_ranges_nm`).
+            include_geometry_assumed: True (default) keeps spectra whose geometry was assumed
+                (laboratory spectra of unknown geometry admitted as reflectance factors,
+                ``SpectrumRecord.geometry_assumed``); False leaves them out and counts them in
+                :attr:`RunView.skipped` with reason ``geometry_assumed_excluded``.
             progress: optional ``progress(stage, done, total)`` called while the pack grid is
                 checked and while spectra are resampled (counts of spectra); for long jobs.
 
@@ -494,7 +500,13 @@ class MaterialPack:
         from orss.materials.runview import make_run_view
 
         return make_run_view(
-            self, grid, needed, leave_out_nm=leave_out_nm, fill=fill, progress=progress
+            self,
+            grid,
+            needed,
+            leave_out_nm=leave_out_nm,
+            fill=fill,
+            include_geometry_assumed=include_geometry_assumed,
+            progress=progress,
         )
 
     def render_ready(self) -> MaterialPack:
@@ -525,6 +537,10 @@ class MaterialPack:
         kept = [self.records[row] for row in keep]
         if "licences_included" in meta:  # the recorded counts must agree with the kept records
             meta["licences_included"] = dict(sorted(Counter(r.license for r in kept).items()))
+        if "sources" in meta:  # the attributions follow the kept spectra too
+            meta["attributions"] = required_attributions(
+                ((r.collection_id, r.license_basis) for r in kept), meta["sources"]
+            )
         return MaterialPack(self.grid, self.values[keep], kept, meta)
 
     # ------------------------------------------------------------------ storage

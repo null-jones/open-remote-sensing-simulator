@@ -80,10 +80,12 @@ def test_dlr_axis_holes_are_missing_not_bridged() -> None:
 
     * no pack value is finite at a grid point more than ``max_gap_nm`` (10 nm) away from a
       source sample (the old code bridged 310 nm with a straight line);
-    * the measured fraction is between 0.70 and 0.85 (measured 0.752 to 0.774: the holes are
-      61 + 310 = 371 nm of 2100, 0.823 by axis alone, less the bins touching them and the ends).
+    * the measured fraction follows from the holes. By axis alone 371 nm of 2100 are missing
+      (0.823); with the bins touching the holes and the ends, 0.75 to 0.78 for an ordinary
+      spectrum. The default rules then also blank 1340-1450 nm in sunlit spectra, about 0.036
+      more. The noise and spike rules lower a small tail, never below the 0.55 floor.
     """
-    from orss.materials import ANY_STATED
+    from orss.materials import ANY_STATED, ProcessingOptions
     from orss.materials.collection import open_collection
     from orss.materials.processing import axis_to_nm
 
@@ -98,8 +100,15 @@ def test_dlr_axis_holes_are_missing_not_bridged() -> None:
     pack = build_pack(dlr, grid, policy=ANY_STATED)
     assert len(pack) > 1000
     fractions = np.array([r.measured_fraction for r in pack.records])
-    assert fractions.min() > 0.70
-    assert fractions.max() < 0.85
+    unmasked = build_pack(
+        dlr, grid, policy=ANY_STATED, processing=ProcessingOptions(sunlit_water_bands_nm=())
+    )
+    by_axis = np.array([r.measured_fraction for r in unmasked.records])
+    assert 0.75 < np.median(by_axis) < 0.78
+    assert by_axis.max() < 0.80
+    assert 0.02 < np.median(by_axis) - np.median(fractions) < 0.05
+    assert fractions.min() >= 0.55
+    assert (fractions < 0.70).mean() < 0.15  # measured 0.079
 
     source_axes = {}
     for batch in open_collection(dlr[0]).rows():
@@ -127,20 +136,25 @@ def test_dlr_axis_holes_are_missing_not_bridged() -> None:
 # An oracle for the licence rule that shares no code with the package: a denylist written here,
 # applied to the licence of each admitted spectrum as read from the source files with pyarrow.
 
-#: The three LicenseRef- identifiers reviewed in WP-1.3d (the only ones a default pack may hold).
+#: The LicenseRef- identifiers the default policy pins (the only ones a default pack may hold):
+#: three reviewed in WP-1.3d and the ECOSTRESS terms admitted by the owner in WP-1.3k.
 REVIEWED_REFS = frozenset(
     {
         "LicenseRef-USGS-PublicDomain",
         "LicenseRef-NASA-EOSDIS-Open",
         "LicenseRef-EcoSIS-CC-BY",
+        "LicenseRef-ECOSTRESS-Terms",
     }
 )
 #: An SPDX token (split at '-', '.', '+' and spaces) that is a non-commercial, share-alike or
 #: no-derivatives marker, in any case (CC-BY-NC-4.0, CC-BY-SA-3.0, CC-BY-ND-4.0, GPL-style SA).
 MARKER_TOKENS = frozenset({"NC", "SA", "ND"})
 #: Whole-identifier substrings that are refused whatever the tokens: unknown, database-share-alike
-#: and weak-copyleft licences.
+#: and weak-copyleft licences. ``MPL-2.0`` itself is admitted since WP-1.3k (SLUM): see
+#: ``ADMITTED_COPYLEFT``.
 DENIED_SUBSTRINGS = ("NOASSERTION", "ODBL", "MPL")
+#: The one weak-copyleft licence the owner admitted (2026-12-21), exact text.
+ADMITTED_COPYLEFT = frozenset({"MPL-2.0"})
 
 
 def alternative_is_denied(alternative: str) -> bool:
@@ -149,6 +163,8 @@ def alternative_is_denied(alternative: str) -> bool:
     for part in re.split(r"\s+AND\s+", alternative.strip(" ()")):
         part = part.strip(" ()")
         upper = part.upper()
+        if part in ADMITTED_COPYLEFT:
+            continue
         if any(bad in upper for bad in DENIED_SUBSTRINGS):
             return True
         if upper.startswith("LICENSEREF-") and part not in REVIEWED_REFS:
@@ -174,10 +190,10 @@ def test_the_denylist_oracle_itself() -> None:
         "CC-BY-NC-SA-4.0",
         "NOASSERTION",
         "ODbL-1.0",
-        "MPL-2.0",
+        "MPL-1.1",
         "LicenseRef-EcoSIS-CC-NC",
         "CC0-1.0 AND CC-BY-NC-4.0",
-        "CC-BY-NC-4.0 OR MPL-2.0",
+        "CC-BY-NC-4.0 OR MPL-1.1",
     ):
         assert denied(bad), bad
     for good in (
@@ -190,6 +206,8 @@ def test_the_denylist_oracle_itself() -> None:
         "PDDL-1.0",
         "CDLA-Permissive-2.0",
         "LicenseRef-USGS-PublicDomain",
+        "LicenseRef-ECOSTRESS-Terms",
+        "MPL-2.0",
         "CC0-1.0 OR CC-BY-NC-4.0",
     ):
         assert not denied(good), good

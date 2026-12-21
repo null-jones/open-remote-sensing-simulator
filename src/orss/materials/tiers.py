@@ -35,10 +35,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final
 
+import numpy as np
+from numpy.typing import NDArray
+
 __all__ = [
+    "MAX_WATER_BAND_MISSING_FRACTION",
     "SCALES",
+    "SUNLIGHT_WATER_BANDS_NM",
     "TIERS",
     "ReflectanceTier",
+    "is_laboratory_measurement",
+    "lacks_water_bands",
     "measurement_scale",
     "reflectance_tier",
     "tier_info",
@@ -49,6 +56,22 @@ SCALES: Final = ("sample", "canopy", "unknown")
 
 _LABORATORY_INSTRUMENTS: Final = frozenset({"laboratory_spectrometer", "ftir"})
 _IMAGING_INSTRUMENTS: Final = frozenset({"imaging_spectrometer"})
+_FIELD_INSTRUMENT: Final = "field_spectrometer"
+#: ``measurement_venue`` values (OpenSpecLib v0.3.0 uses these eight) that say a spectrum was
+#: not measured in a laboratory, and the two that say it was. Compared case-insensitively.
+_NON_LABORATORY_VENUES: Final = frozenset(
+    {"outdoor", "outdoors", "field", "airborne", "spaceborne", "greenhouse"}
+)
+_LABORATORY_VENUES: Final = frozenset({"laboratory", "indoors"})
+#: Instruments that only fly: a spectrum they measured is never a laboratory one.
+_AIRBORNE_INSTRUMENT_PREFIXES: Final = ("aviris",)
+
+#: The two atmospheric water-vapour bands, nm, that sunlight does not reach the ground in. A
+#: spectrum measured with a portable spectrometer under the sky has no usable data in them; a
+#: lamp-lit one has.
+SUNLIGHT_WATER_BANDS_NM: Final = ((1360.0, 1410.0), (1820.0, 1930.0))
+#: A band counts as missing when more than this share of the samples in it are missing.
+MAX_WATER_BAND_MISSING_FRACTION: Final = 0.30
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,20 +151,27 @@ TIERS: Final = {
 _TIER_OF: Final = {g: t.tier for t in TIERS.values() for g in t.geometries}
 
 
-def reflectance_tier(geometry: str) -> str:
+def reflectance_tier(geometry: str, geometry_assumed: bool = False) -> str:
     """The tier of a spectrum from its measurement geometry.
 
     Mapping: ``directional_hemispherical`` and ``bihemispherical`` give ``"A"``;
     ``biconical`` ``"B"``; ``hemispherical_conical`` ``"C"``; ``hemispherical_directional``
-    ``"D"``; ``bidirectional``, ``directional`` and ``unknown`` give ``"unknown"``.
+    ``"D"``; ``bidirectional``, ``directional`` and ``unknown`` give ``"unknown"``. A
+    laboratory spectrum of unknown geometry that was admitted as a reflectance factor
+    (``geometry_assumed``) gives ``"B"``, the tier of the laboratory reflectance factor it was
+    taken to be; the record's ``geometry_assumed`` flag says that this was assumed.
 
     Args:
         geometry: an OpenSpecLib ``geometry`` value.
+        geometry_assumed: True for a laboratory spectrum of ``unknown`` geometry that was
+            admitted as a reflectance factor (``Selection.assume_laboratory_geometry``).
 
     Returns:
         ``"A"``, ``"B"``, ``"C"``, ``"D"`` or ``"unknown"``. Any string that is not an
         OpenSpecLib geometry gives ``"unknown"``.
     """
+    if geometry_assumed and geometry == "unknown":
+        return "B"
     return _TIER_OF.get(geometry, "unknown")
 
 
@@ -154,7 +184,88 @@ def tier_info(tier: str) -> ReflectanceTier:
     return TIERS[tier]
 
 
-def measurement_scale(geometry: str, instrument_type: str | None) -> str:
+def lacks_water_bands(wavelengths_nm: NDArray[np.float64], values: NDArray[np.float64]) -> bool:
+    """True if a spectrum has no data in **both** water-vapour bands, the signature of sunlight.
+
+    For each band of :data:`SUNLIGHT_WATER_BANDS_NM` (1360 to 1410 nm and 1820 to 1930 nm,
+    inclusive), more than :data:`MAX_WATER_BAND_MISSING_FRACTION` (30%) of the samples whose
+    wavelength lies in it are missing (NaN). A band that holds no sample (the spectrum does not
+    reach it, or its axis has none there) cannot be judged and counts as **not** missing, so a
+    spectrum is never refused for its range.
+
+    Args:
+        wavelengths_nm: sample wavelengths, nm, shape ``(n,)``.
+        values: sample values (any unit), shape ``(n,)``; NaN marks a missing one.
+    """
+    for low_nm, high_nm in SUNLIGHT_WATER_BANDS_NM:
+        inside = (wavelengths_nm >= low_nm) & (wavelengths_nm <= high_nm)
+        count = int(inside.sum())
+        if count == 0:
+            return False
+        missing = int((~np.isfinite(values[inside])).sum())
+        if missing <= MAX_WATER_BAND_MISSING_FRACTION * count:
+            return False
+    return True
+
+
+def is_laboratory_measurement(
+    instrument_type: str | None,
+    laboratory: str | None,
+    venue: str | None,
+    instrument: str | None = None,
+    water_bands_missing: bool = False,
+) -> bool:
+    """True if OpenSpecLib's metadata say a spectrum was measured in a laboratory.
+
+    A spectrum whose ``measurement_instrument`` starts with ``AVIRIS`` (an airborne imager) is
+    never one, whatever else it says. Otherwise, by the first matching rule:
+
+    1. ``measurement_venue`` is ``outdoor``, ``outdoors``, ``field``, ``airborne``,
+       ``spaceborne`` or ``greenhouse``: False.
+    2. ``measurement_venue`` is ``laboratory`` or ``indoors``: True.
+    3. ``measurement_instrument_type`` is ``imaging_spectrometer``: False (a pixel of an image).
+    4. ``measurement_instrument_type`` is ``laboratory_spectrometer`` or ``ftir``: True.
+    5. Otherwise True if ``measurement_laboratory`` names a laboratory (a non-blank string),
+       else False. A portable spectrometer (``field_spectrometer``) that a named laboratory
+       reports having used with no venue given is taken as measured there: the instrument type
+       says what the instrument is, not where it was used. Because a laboratory also names
+       itself for its field work (USGS does), this rule refuses a ``field_spectrometer``
+       spectrum that :func:`lacks_water_bands` (measured under the sky). The band test applies
+       to no other instrument type and to no other rule.
+
+    The decision uses no collection or dataset identity. It is what admits a spectrum of
+    unknown geometry (``Selection.assume_laboratory_geometry``); the record's
+    ``geometry_assumed`` flag marks the assumption.
+
+    Args:
+        instrument_type: the row's ``measurement_instrument_type`` or None.
+        laboratory: the row's ``measurement_laboratory`` or None.
+        venue: the row's ``measurement_venue`` or None.
+        instrument: the row's ``measurement_instrument`` or None.
+        water_bands_missing: :func:`lacks_water_bands` of the spectrum.
+    """
+    if instrument is not None and instrument.strip().casefold().startswith(
+        _AIRBORNE_INSTRUMENT_PREFIXES
+    ):
+        return False
+    where = venue.strip().casefold() if venue is not None else None
+    if where in _NON_LABORATORY_VENUES:
+        return False
+    if where in _LABORATORY_VENUES:
+        return True
+    kind = instrument_type.casefold() if instrument_type is not None else None
+    if kind in _IMAGING_INSTRUMENTS:
+        return False
+    if kind in _LABORATORY_INSTRUMENTS:
+        return True
+    if laboratory is None or not laboratory.strip():
+        return False
+    return not (kind == _FIELD_INSTRUMENT and water_bands_missing)
+
+
+def measurement_scale(
+    geometry: str, instrument_type: str | None, geometry_assumed: bool = False
+) -> str:
     """The scale at which a spectrum was measured, by the first matching rule.
 
     1. ``imaging_spectrometer`` instrument: ``"canopy"`` (a pixel of an image).
@@ -176,10 +287,16 @@ def measurement_scale(geometry: str, instrument_type: str | None) -> str:
     Args:
         geometry: an OpenSpecLib ``geometry`` value.
         instrument_type: the row's ``measurement_instrument_type`` or None.
+        geometry_assumed: True for a laboratory spectrum of unknown geometry admitted as a
+            reflectance factor: its scale is ``"sample"`` (a laboratory sample), whatever the
+            instrument type (an ASD spectrometer used in a laboratory is typed
+            ``field_spectrometer``).
 
     Returns:
         One of :data:`SCALES`.
     """
+    if geometry_assumed and geometry == "unknown":
+        return "sample"
     kind = instrument_type.casefold() if instrument_type is not None else None
     field_geometry = geometry in ("hemispherical_conical", "hemispherical_directional")
     if kind in _IMAGING_INSTRUMENTS:

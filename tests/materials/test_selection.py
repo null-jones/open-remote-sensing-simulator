@@ -27,6 +27,7 @@ from orss.materials.selection import (
     ClassRule,
     ProcessingOptions,
     Selection,
+    SpectrumFacts,
     assign_class,
     reflectance_kind,
 )
@@ -310,53 +311,58 @@ def test_processing_option_boundaries_are_accepted() -> None:
 
 def test_default_class_is_the_material_category() -> None:
     """WP-1.3 AC8: with no rules, the class is the material_category."""
-    assert assign_class((), "soil", "Brown loam") == "soil"
-    assert assign_class((), "npv", "Dry grass") == "npv"
+    assert assign_class((), SpectrumFacts("soil", "Brown loam")) == "soil"
+    assert assign_class((), SpectrumFacts("npv", "Dry grass")) == "npv"
 
 
 def test_unmatched_rules_fall_back_to_category() -> None:
     """WP-1.3 AC8: when no rule matches, the class is still the material_category."""
     rules = (ClassRule("Roads", name_patterns=("asphalt*",)),)
-    assert assign_class(rules, "man_made", "Concrete") == "man_made"
+    assert assign_class(rules, SpectrumFacts("man_made", "Concrete")) == "man_made"
 
 
 def test_rule_on_category_only() -> None:
     """WP-1.3 AC8: a category-only rule renames every spectrum of that category."""
     rules = (ClassRule("Bare", categories=frozenset({"soil", "rock"})),)
-    assert assign_class(rules, "soil", "x") == "Bare"
-    assert assign_class(rules, "rock", "y") == "Bare"
-    assert assign_class(rules, "water", "z") == "water"
+    assert assign_class(rules, SpectrumFacts("soil", "x")) == "Bare"
+    assert assign_class(rules, SpectrumFacts("rock", "y")) == "Bare"
+    assert assign_class(rules, SpectrumFacts("water", "z")) == "water"
 
 
 def test_rule_on_name_only() -> None:
     """WP-1.3 AC8: a name-only rule applies to any category, matching case-insensitively."""
     rules = (ClassRule("Roads", name_patterns=("asphalt*", "*bitumen*")),)
-    assert assign_class(rules, "man_made", "ASPHALT new") == "Roads"
-    assert assign_class(rules, "mineral", "Natural bitumen") == "Roads"
-    assert assign_class(rules, "man_made", "Concrete") == "man_made"
+    assert assign_class(rules, SpectrumFacts("man_made", "ASPHALT new")) == "Roads"
+    assert assign_class(rules, SpectrumFacts("mineral", "Natural bitumen")) == "Roads"
+    assert assign_class(rules, SpectrumFacts("man_made", "Concrete")) == "man_made"
 
 
 def test_rule_on_both_needs_both_to_match() -> None:
     """WP-1.3 AC8: a rule with category and name matches only when both criteria match."""
     rules = (ClassRule("Roofs", categories=frozenset({"man_made"}), name_patterns=("*roof*",)),)
-    assert assign_class(rules, "man_made", "Tile roof") == "Roofs"
-    assert assign_class(rules, "man_made", "Pavement") == "man_made"
-    assert assign_class(rules, "mineral", "Roof slate") == "mineral"
+    assert assign_class(rules, SpectrumFacts("man_made", "Tile roof")) == "Roofs"
+    assert assign_class(rules, SpectrumFacts("man_made", "Pavement")) == "man_made"
+    assert assign_class(rules, SpectrumFacts("mineral", "Roof slate")) == "mineral"
 
 
 def test_first_matching_rule_wins() -> None:
     """WP-1.3 AC8: ordered rules, first match wins; reversing the order changes the result."""
     specific = ClassRule("Asphalt", categories=frozenset({"man_made"}), name_patterns=("asphalt*",))
     general = ClassRule("Artificial", categories=frozenset({"man_made"}))
-    assert assign_class((specific, general), "man_made", "Asphalt fresh") == "Asphalt"
-    assert assign_class((general, specific), "man_made", "Asphalt fresh") == "Artificial"
-    assert assign_class((specific, general), "man_made", "Concrete") == "Artificial"
+    assert (
+        assign_class((specific, general), SpectrumFacts("man_made", "Asphalt fresh")) == "Asphalt"
+    )
+    assert (
+        assign_class((general, specific), SpectrumFacts("man_made", "Asphalt fresh"))
+        == "Artificial"
+    )
+    assert assign_class((specific, general), SpectrumFacts("man_made", "Concrete")) == "Artificial"
 
 
 def test_rule_may_name_an_existing_category_as_its_class() -> None:
     """WP-1.3 AC8: a rule's class name may equal a category name (merging categories)."""
     rules = (ClassRule("soil", categories=frozenset({"rock"})),)
-    assert assign_class(rules, "rock", "granite") == "soil"
+    assert assign_class(rules, SpectrumFacts("rock", "granite")) == "soil"
 
 
 @pytest.mark.parametrize(
