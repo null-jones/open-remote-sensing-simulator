@@ -322,9 +322,16 @@ def write_envi(
     Returns:
         The bundle's absolute path; the header is ``<path>/<layer>.hdr``.
 
+    As :func:`~orss.io.write_zarr`, a layer the reader would refuse (metadata, or sizes beyond
+    the default :class:`~orss.io.ReadLimits`) is refused first, naming the limit; every block a
+    source returns is checked against the requested shape and the layer's declared dtype (never
+    converted); and the bytes written are checked against ``lines x samples x bands x item size``
+    before the commit.
+
     Raises:
         MissingProvenanceError, InvalidProductError (including a georeference that would be
-        dropped, and a layer ENVI cannot hold), UnsafePathError, TargetExistsError,
+        dropped, a layer ENVI cannot hold, a source that lies about its shape or dtype, and a
+        bad ``directory``), UnsafePathError, TargetExistsError, UnreplaceableTargetError,
         ProductWriteError. Any :class:`~orss.errors.ProductReadError` that reading a lazy layer
         raises is passed on. On failure nothing partial remains and an existing bundle is
         unchanged.
@@ -917,10 +924,13 @@ def read_envi(
 
     For ORSS bundles, the layer's name, kind, unit, nodata and description and the product's
     provenance are restored (the provenance file must match its recorded SHA-256, written in
-    lower or upper case hex). When the header has an ``orss data sha256`` line and the data
-    is read into memory, the data file must match it (hashed while it is read, no second
-    pass): a replaced ``.img`` under an intact header is refused. A header without the line
-    (third-party files, older bundles) is read as before. For third-party files the layer is
+    lower or upper case hex). A header with any ``orss ...`` line must have the ``orss data
+    sha256`` line (``CorruptProductError`` otherwise: deleting it must not unbind the data);
+    when the data is read into memory the data file must match it (hashed while it is read, no
+    second pass): a replaced ``.img`` under an intact header is refused. A header with no
+    ``orss`` line (a third-party file) is read as before. The header itself is not
+    authenticated: the digests protect against mistakes, not forgery. Hidden entries
+    (``.DS_Store``) in a bundle directory are ignored. For third-party files the layer is
     kind ``other`` with unit ``unknown`` (or what ``orss`` keys say), named after the header
     file if that is a valid layer name, and the product has no provenance. A header may start
     with a UTF-8 byte-order mark. Wavelengths in micrometres are converted to nm.
@@ -932,7 +942,11 @@ def read_envi(
     value has its samples replaced by NaN (which needs ``mmap=False``).
 
     Raises:
-        ProductNotFoundError: missing header or data file.
+        InvalidProductError: ``path`` is not a path (an int, ``None``, bytes, a NUL character)
+            or ``limits`` is not a :class:`~orss.io.ReadLimits`.
+        ProductNotFoundError: missing header.
+        MissingDataError: missing data file (a :class:`~orss.errors.CorruptProductError`).
+        StoreChangedError: the bundle's directory was replaced while it was read.
         UnsafePathError: a symlink, a special file, or a provenance pointer that is not a
             plain file name in the header's directory.
         LimitExceededError: header or declared dimensions beyond ``limits``.

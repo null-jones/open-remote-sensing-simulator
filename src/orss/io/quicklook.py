@@ -583,7 +583,8 @@ def write_quicklook(
     """Write a rendered quick-look's PNG bytes to ``directory / name``, atomically.
 
     Raises:
-        InvalidProductError, UnsafePathError, TargetExistsError, ProductWriteError.
+        InvalidProductError (including a bad ``directory``), UnsafePathError,
+        TargetExistsError, ProductWriteError.
     """
     if not isinstance(image, Quicklook):
         raise InvalidProductError(f"expected a Quicklook, got {type(image).__name__}")

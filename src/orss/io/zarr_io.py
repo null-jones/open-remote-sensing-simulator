@@ -442,11 +442,21 @@ def write_zarr(
     Returns:
         The store's absolute path.
 
+    Everything a reader would refuse is refused first, before anything is read or written
+    (:class:`~orss.errors.InvalidProductError`): layer metadata (the function the reader uses),
+    and sizes beyond the default :class:`~orss.io.ReadLimits` (dimensions, layer bytes, chunk
+    bytes, entries in the store, number of layers), naming the limit. Every block a source
+    returns is checked against the requested shape and the layer's declared dtype (never
+    converted), and the number of samples written against the layer's shape.
+    ``overwrite=True`` replaces only a store the reader would read (see ``docs/products.md``).
+
     Raises:
-        MissingProvenanceError, InvalidProductError, UnsafePathError, TargetExistsError,
+        MissingProvenanceError, InvalidProductError (including a source that lies about its
+        shape or dtype and a bad ``directory``), UnsafePathError, TargetExistsError,
         SourceOverwriteError (``product`` is lazy and ``directory / name`` is its own store),
-        ProductWriteError. Any :class:`~orss.errors.ProductReadError` that reading a lazy layer
-        raises (a closed product, a store changed while it is copied) is passed on. On any
+        UnreplaceableTargetError, ProductWriteError (also: the new store is in place but the
+        old one could not be removed completely). Any :class:`~orss.errors.ProductReadError`
+        that reading a lazy layer raises (a closed product, a store changed while it is copied) is passed on. On any
         failure nothing partial remains and an existing store is unchanged.
     """
     directory = check_path_arg(directory, "directory")
@@ -1005,8 +1015,9 @@ class ZarrProduct:
     def close(self) -> None:
         """Release the store's directory handle now. Later layer reads raise
         :class:`~orss.errors.ProductClosedError`; layers already loaded into memory are
-        unaffected. Calling it again does nothing. A product that is never closed releases its
-        handle when it is garbage-collected."""
+        unaffected. A read running in another thread finishes first (the handle is released
+        when the last one ends) and returns its data. Calling it again does nothing. A product
+        that is never closed releases its handle when it is garbage-collected."""
         self._guard.close()
 
     def __enter__(self) -> ZarrProduct:
@@ -1405,14 +1416,21 @@ def read_zarr(
     product:``, or garbage collection).
 
     Raises:
+        InvalidProductError: ``path`` is not a path (an int, ``None``, bytes, a NUL character)
+            or ``limits`` is not a :class:`~orss.io.ReadLimits`.
         ProductNotFoundError: no such store.
-        UnsafePathError: a symlink or special file in or at the store.
+        UnsafePathError: a symlink or special file (a FIFO at the store's path too) in or at
+            the store, or a directory where a chunk file is expected.
         ProductAccessError: the operating system refused or failed an access (no permission to
             search a directory or read a file, a path longer than the system limit, an I/O
             error); the ``OSError`` is the ``__cause__`` and the path is in the message.
         LimitExceededError: declared sizes, file counts or metadata bytes beyond ``limits``.
-        CorruptProductError: malformed metadata, inconsistent layers, missing chunks, invalid
-            provenance, a path that is not a directory.
+        CorruptProductError: malformed metadata, inconsistent layers, invalid provenance, a
+            path that is a regular file, a file in the store that is not the product's (a hidden
+            regular file such as ``.DS_Store`` is ignored), names under ``c/`` that are not
+            chunk keys, a ``zarr.json`` below ``c/``.
+        MissingChunkError: a chunk is absent (a :class:`~orss.errors.MissingDataError`).
+        StoreChangedError: the store was replaced while it was being opened.
         TruncatedDataError: a chunk cut short (raised when the layer is read).
         UnknownMetadataKeyError: a metadata key outside the allow-list (for example
             ``consolidated_metadata``).
