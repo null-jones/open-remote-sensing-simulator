@@ -182,3 +182,31 @@ def test_every_patch_failure_is_an_orss_error(root: Path, scene_text: str) -> No
         fmt = "merge_patch" if isinstance(patch, dict) else "json_patch"
         with pytest.raises(OrssError):
             patch_document(root, "scene", "flat", patch, patch_format=fmt)  # type: ignore[arg-type]
+
+
+def test_many_individually_small_adds_stop_at_the_running_total() -> None:
+    """Item 3: each value is under the limit; only the running total of the document is over."""
+    ops = [{"op": "add", "path": f"/k{i}", "value": list(range(5000))} for i in range(60)]
+    with pytest.raises(InvalidPatchError, match="the patched document would have more than"):
+        apply_json_patch({}, ops)
+    assert len(apply_json_patch({}, ops[:30])) == 30  # 150,000 values: within the limit
+
+
+def test_an_oversized_copy_is_refused_before_it_is_copied(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Item 3: the check comes first, so the refused copy never allocates the duplicate."""
+    import copy
+
+    calls: list[int] = []
+    real = copy.deepcopy
+
+    def counting(value: object, *args: object) -> object:
+        calls.append(1)
+        return real(value, *args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("orss.services.projects.patching.copy.deepcopy", counting)
+    doc = {"x": list(range(150_000))}
+    with pytest.raises(InvalidPatchError, match="copying '/x'"):
+        apply_json_patch(doc, [{"op": "copy", "from": "/x", "path": "/y"}])
+    assert calls == [1]  # only the up-front copy of the input document

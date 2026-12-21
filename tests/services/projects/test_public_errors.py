@@ -251,3 +251,42 @@ def test_deeply_nested_record_is_listed_by_verify_project(root: Path, scene_text
     assert not result.ok
     assert "nested too deeply" in result.problems[0]
     assert list_documents(root).documents[0].problem is not None
+
+
+def test_the_boundary_converts_whatever_the_system_throws() -> None:
+    """The backstop in ``public``: OSError, RecursionError and a pydantic ValidationError."""
+    from pydantic import BaseModel
+
+    from orss.errors import OrssError as Base
+    from orss.services.projects._guard import public
+
+    class Strict(BaseModel):
+        number: int
+
+    @public
+    def recursion() -> None:
+        recursion()
+
+    @public
+    def validation() -> None:
+        Strict.model_validate({"number": "x"})
+
+    @public
+    def os_error() -> None:
+        raise FileNotFoundError(2, "No such file or directory", "/x")
+
+    @public
+    def own_error() -> None:
+        raise InvalidProjectError("kept as it is")
+
+    with pytest.raises(InvalidProjectError, match="nested too deeply"):
+        recursion()
+    with pytest.raises(InvalidProjectError, match="number"):
+        validation()
+    with pytest.raises(ProjectIOError, match=r"No such file.*'/x'|'/x'.*No such file") as info:
+        os_error()
+    assert isinstance(info.value.__cause__, FileNotFoundError)
+    with pytest.raises(InvalidProjectError, match="kept as it is"):
+        own_error()
+    assert issubclass(ProjectIOError, Base)
+    assert recursion.__name__ == "recursion"  # functools.wraps keeps the signature's identity
