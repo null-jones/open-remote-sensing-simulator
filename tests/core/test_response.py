@@ -264,11 +264,15 @@ def test_super_gaussian_definition_and_order_two_is_the_gaussian() -> None:
         # half-maximum crossings by Brent's root finder on R - 1/2. Tolerance 1e-9 relative:
         # quad at epsrel 1e-12 / brentq at xtol 1e-12 nm.
         lo, hi = r.support_nm
-        mass = quad(lambda x: float(r.evaluate(x)), lo, hi, points=[885.0, 900.0, 915.0])[0]
-        first = quad(lambda x: x * float(r.evaluate(x)), lo, hi, points=[885.0, 900.0, 915.0])[0]
+
+        def value(x: float, r: SuperGaussianResponse = r) -> float:
+            return float(r.evaluate(x))
+
+        mass = quad(value, lo, hi, points=[885.0, 900.0, 915.0])[0]
+        first = quad(lambda x: x * value(x), lo, hi, points=[885.0, 900.0, 915.0])[0]
         assert first / mass == pytest.approx(900.0, rel=1e-9, abs=0)
-        left = brentq(lambda x: float(r.evaluate(x)) - 0.5, lo, 900.0, xtol=1e-12)
-        right = brentq(lambda x: float(r.evaluate(x)) - 0.5, 900.0, hi, xtol=1e-12)
+        left = brentq(lambda x: value(x) - 0.5, lo, 900.0, xtol=1e-12)
+        right = brentq(lambda x: value(x) - 0.5, 900.0, hi, xtol=1e-12)
         assert right - left == pytest.approx(30.0, rel=1e-9, abs=0)
         assert 0.5 * (left + right) == pytest.approx(900.0, rel=1e-9, abs=0)
         assert r.fwhm_nm == pytest.approx(right - left, rel=1e-9, abs=0)
@@ -583,36 +587,75 @@ def test_projected_weights_are_hat_function_integrals(response: SpectralResponse
     assert float(got @ wl) == pytest.approx(response.centroid_nm, rel=1e-13, abs=0)
 
 
-@pytest.mark.parametrize("kind", ["jittered", "step-doubling"], ids=["jittered", "step-doubling"])
+def _smooth_spectrum(x: np.ndarray | float) -> np.ndarray | float:
+    return 1.0 + 0.5 * np.sin((np.asarray(x) - 990.0) / 15.0)
+
+
+def _non_uniform_grid(kind: str) -> SpectralGrid:
+    rng = np.random.default_rng(3)
+    if kind == "jittered":
+        return SpectralGrid(900.0 + np.cumsum(rng.uniform(1.0, 3.0, 120)))
+    wl = np.concatenate((np.arange(900.0, 1000.0, 1.0), np.arange(1000.0, 1100.0, 2.0)))
+    return SpectralGrid(wl)
+
+
+@pytest.mark.parametrize("kind", ["jittered", "step-doubling"])
 @pytest.mark.parametrize(
     "response",
     [GaussianResponse(1000.3, 6.0), SuperGaussianResponse(1000.3, 12.0, 6.0)],
     ids=["gauss", "supergauss"],
 )
-def test_non_uniform_grids_against_quad(kind: str, response: SpectralResponse) -> None:
-    """WP-1.1 AC5 (item 3): on jittered and abruptly changing grids at FWHM/step about 3, the
-    projected rule matches the true band average of a smooth spectrum (scipy quad) to the
-    spectrum's own interpolation error, ~h^2 max|L''| / 8 = 4^2 * 2e-4 / 8 = 4e-4 absolute
-    (tolerance 1e-3); the nodal rule, only second order there, either matches to 2e-3 or is
-    refused by the guard rather than returning a silently wrong value."""
-    rng = np.random.default_rng(3)
-    if kind == "jittered":
-        wl = 900.0 + np.cumsum(rng.uniform(1.0, 3.0, 120))
-    else:
-        wl = np.concatenate((np.arange(900.0, 1000.0, 1.0), np.arange(1000.0, 1100.0, 2.0)))
-    grid = SpectralGrid(wl)
+def test_projected_on_non_uniform_grids_against_quad(kind: str, response: SpectralResponse) -> None:
+    """WP-1.1b item 9 (AC5 item 3): on jittered and abruptly changing grids at FWHM/step about
+    3, the projected rule matches the true band average of a smooth spectrum (scipy quad) to
+    the spectrum's own interpolation error, ~h^2 max|L''| / 8 = 4^2 * 2e-4 / 8 = 4e-4 absolute
+    (tolerance 1e-3). Measured 2.6e-4."""
+    grid = _non_uniform_grid(kind)
+    truth = quad_integral(_smooth_spectrum, response) / quad_integral(lambda x: 1.0, response)
+    s = radiance(grid, np.asarray(_smooth_spectrum(grid.wavelength_nm)))
+    got = float(response.band_average(s, quadrature="projected"))
+    assert abs(got - truth) < 1e-3
 
-    def spectrum(x: np.ndarray | float) -> np.ndarray | float:
-        return 1.0 + 0.5 * np.sin((np.asarray(x) - 990.0) / 15.0)
 
-    truth = quad_integral(spectrum, response) / quad_integral(lambda x: 1.0, response)
-    s = radiance(grid, np.asarray(spectrum(wl)))
-    assert abs(float(response.band_average(s, quadrature="projected")) - truth) < 1e-3
-    try:
-        nodal = float(response.band_average(s))
-    except ResponseUndersampledError:
-        return
-    assert abs(nodal - truth) < 2e-3
+@pytest.mark.parametrize(
+    "response",
+    [
+        GaussianResponse(1000.3, 6.0),
+        GaussianResponse(1000.3, 12.0),
+        SuperGaussianResponse(1000.3, 12.0, 6.0),
+    ],
+    ids=["gauss6", "gauss12", "supergauss12"],
+)
+def test_nodal_on_a_smooth_geometric_grid_against_quad(response: SpectralResponse) -> None:
+    """WP-1.1b item 9: on a smooth geometric grid (steps grow by 0.5 % per node: 1 nm at 900 nm,
+    about 1.5 nm at the band, FWHM/step 4 to 8, inside the 2 to 10 asserted) the nodal rule is
+    accepted by the guard and
+    matches scipy quad of a smooth spectrum. Tolerance 1e-5 absolute: measured at most 9e-7
+    (second-order trapezoid error, small because the step varies slowly), 10x margin, and 25x
+    below the 2.5e-4 interpolation error of the projected rule, so a nodal request silently
+    served by the projected rule would fail."""
+    k = np.arange(400)
+    wl = 900.0 + (1.005**k - 1.0) / 0.005
+    grid = SpectralGrid(wl[wl < 1300.0])
+    step_at_band = float(np.interp(1000.3, grid.wavelength_nm[:-1], np.diff(grid.wavelength_nm)))
+    assert 2.0 < response.fwhm_nm / step_at_band < 10.0
+    truth = quad_integral(_smooth_spectrum, response) / quad_integral(lambda x: 1.0, response)
+    s = radiance(grid, np.asarray(_smooth_spectrum(grid.wavelength_nm)))
+    got = float(response.band_average(s, quadrature="nodal"))
+    assert abs(got - truth) < 1e-5
+
+
+@pytest.mark.parametrize(
+    "response",
+    [GaussianResponse(1000.3, 6.0), SuperGaussianResponse(1000.3, 12.0, 6.0)],
+    ids=["gauss", "supergauss"],
+)
+def test_nodal_is_refused_on_the_abrupt_step_doubling_grid(response: SpectralResponse) -> None:
+    """WP-1.1b item 9: a band straddling a step that doubles abruptly (1 nm to 2 nm, band
+    FWHM/step 3 to 6) is refused by the nodal guard (centroid errors 0.025 and 0.04 nm, 2 and 7
+    times the tolerance 1e-3 FWHM) instead of returning a wrong value."""
+    with pytest.raises(ResponseUndersampledError, match="realised band centre"):
+        response.weights(_non_uniform_grid("step-doubling"), quadrature="nodal")
 
 
 # ------------------------------------------------------------------ AC5: the guard
@@ -644,15 +687,53 @@ def test_guard_refuses_steep_tabulated_edges_on_a_coarse_grid(offset: float) -> 
     r.weights(grid)  # a table defaults to the projected rule
 
 
-@pytest.mark.parametrize("offset", [0.25, 0.75])
-def test_guard_refuses_on_centroid_alone(offset: float) -> None:
-    """WP-1.1 AC5 (item 1): at FWHM/step 1.5 the rms width is realised within 0.5 % (inside
-    the 5 % tolerance) but at these grid offsets the centroid is off by 1.1e-2 nm, above
-    1e-3 FWHM = 1e-2 nm: the centroid check alone refuses the band."""
-    step = 10.0 / 1.5
-    grid = SpectralGrid(500.0 + offset * step + step * np.arange(60))
+@pytest.mark.parametrize("fraction", [0.25, 0.75])
+def test_guard_refuses_on_centroid_alone(fraction: float) -> None:
+    """WP-1.1 AC5 (item 1; margin fixed in WP-1.1b item 9): at FWHM/step 1.3 the rms width of
+    the nodal weights is realised within 0.6 of its 5 % tolerance at every node phase, but at a
+    quarter-step offset the centroid is off by 7 times its tolerance (1e-3 FWHM): the centroid
+    check alone refuses the band. The realised moments are recomputed here independently
+    (trapezoid weights on a uniform grid are just R(λ_i), a Gaussian cut at 6 sigma)."""
+    fwhm, ratio = 10.0, 1.3
+    step = fwhm / ratio
+    sigma = fwhm / SQRT_8_LN2
+    d = (np.arange(-60, 61) - fraction) * step  # node offsets from the centre
+    r_nodes = np.exp(-0.5 * (d / sigma) ** 2)
+    q = r_nodes / r_nodes.sum()
+    mean = float(q @ d)
+    rms = math.sqrt(float(q @ (d - mean) ** 2))
+    centroid_ratio = abs(mean) / (CENTROID_TOLERANCE_FWHM * fwhm)
+    width_ratio = abs(rms - sigma) / sigma / RMS_WIDTH_TOLERANCE
+    assert centroid_ratio > 3.0  # measured 7.2 (at 0.25 and 0.75)
+    assert width_ratio < 1.0  # measured 0.59: the width alone would accept
+    grid = SpectralGrid(710.0 - fraction * step + step * np.arange(-60, 61))
     with pytest.raises(ResponseUndersampledError, match="realised band centre"):
-        GaussianResponse(710.0, 10.0).weights(grid)
+        GaussianResponse(710.0, fwhm).weights(grid)
+
+
+@pytest.mark.parametrize("centre", [700.0, 700.5])
+def test_guard_refuses_on_rms_width_alone(centre: float) -> None:
+    """WP-1.1b item 9: a symmetric trapezoidal table (plateau 2 nm, 1 nm ramps) on a 1 nm grid.
+    Its exact rms width is sqrt(5/6) = 0.9129 nm (closed form: area 3, ∫x²R = 5/2). The nodal
+    weights, recomputed here independently (R at the nodes at 16 sub-step offsets), are up to
+    10.6 % off in rms width (0.8165 nm with the vertices on nodes) while the realised centroid
+    is the centre by symmetry. The width check alone refuses the band, with that in the
+    message; the 5 % tolerance is exceeded by a factor of 2.1 (asserted above 1.9)."""
+    table = TabulatedResponse.from_arrays(
+        [centre - 2.0, centre - 1.0, centre + 1.0, centre + 2.0], [0.0, 1.0, 1.0, 0.0]
+    )
+    exact = math.sqrt(5.0 / 6.0)
+    assert table.rms_width_nm == pytest.approx(exact, rel=1e-12, abs=0)
+    worst = 0.0
+    for shift in np.arange(16) / 16:
+        x = np.arange(690.0, 711.0)
+        r = np.interp(x - shift, table.wavelength_nm, table.response, left=0.0, right=0.0)
+        q = r / r.sum()
+        realised = math.sqrt(float(q @ (x - float(q @ x)) ** 2))
+        worst = max(worst, abs(realised - exact) / exact)
+    assert worst > 1.9 * RMS_WIDTH_TOLERANCE
+    with pytest.raises(ResponseUndersampledError, match="realised rms width"):
+        table.weights(GRID_1NM, quadrature="nodal")
 
 
 def test_far_tail_integrals_keep_relative_precision() -> None:
@@ -874,68 +955,121 @@ def grids_for_bands(draw: st.DrawFn) -> SpectralGrid:
 
 
 @st.composite
-def responses(draw: st.DrawFn, grid: SpectralGrid) -> SpectralResponse:
+def responses(draw: st.DrawFn, grid: SpectralGrid) -> tuple[SpectralResponse, float]:
     """Gaussian, super-Gaussian or tabulated responses with FWHM/step from 0.1 to 10,
-    centred anywhere on the grid (some partly off it)."""
+    centred anywhere on the grid (some partly off it). Also returns FWHM/step."""
     step = float(np.median(np.diff(grid.wavelength_nm)))
-    fwhm = step * draw(st.floats(0.1, 10.0))
-    centre = draw(st.floats(grid.start_nm, grid.stop_nm))
+    ratio = draw(st.one_of(st.floats(0.1, 1.0), st.floats(1.0, 2.0), st.floats(2.0, 10.0)))
+    fwhm = step * ratio
+    # Half of the cases keep the whole ±6 sigma support (2.6 FWHM) on the grid when it fits.
+    margin = 2.6 * fwhm
+    if draw(st.booleans()) and grid.start_nm + margin < grid.stop_nm - margin:
+        centre = draw(st.floats(grid.start_nm + margin, grid.stop_nm - margin))
+    else:
+        centre = draw(st.floats(grid.start_nm, grid.stop_nm))
     kind = draw(st.sampled_from(["gauss", "super", "table"]))
     if kind == "gauss":
-        return GaussianResponse(centre, fwhm)
+        return GaussianResponse(centre, fwhm), ratio
     if kind == "super":
-        return SuperGaussianResponse(centre, fwhm, draw(st.floats(2.0, 12.0)))
+        return SuperGaussianResponse(centre, fwhm, draw(st.floats(2.0, 12.0))), ratio
     edge = fwhm * draw(st.floats(0.05, 0.5))
-    return TabulatedResponse.from_arrays(
+    table = TabulatedResponse.from_arrays(
         [centre - fwhm / 2 - edge, centre - fwhm / 2, centre + fwhm / 2, centre + fwhm / 2 + edge],
         [0.0, 1.0, 1.0, 0.0],
     )
+    return table, table.fwhm_nm / step
 
 
-@HYPOTHESIS
-@given(data=st.data())
-def test_band_properties_over_widened_space(data: st.DataObject) -> None:
-    """WP-1.1 AC5/AC6 (item 19): for Gaussian, super-Gaussian and tabulated responses with
-    FWHM/step 0.1-10 on uniform and jittered grids, partly covered or not, both quadratures:
-    either a specific Response* error, or weights >= 0 summing to 1 whose band value of a
-    smooth quadratic spectrum matches scipy quad to the guard's error bound.
+def test_band_properties_over_widened_space() -> None:
+    """WP-1.1b item 9: for Gaussian, super-Gaussian and tabulated responses with FWHM/step
+    0.1-10 on uniform and jittered grids, partly covered or not, both quadratures (derandomised
+    examples):
 
-    Bound for L = A + B(λ-c) + C(λ-c)^2: nodal band = A + B dμ' + C (var' + dμ'^2) with the
-    realised moments, so |error| <= |B| tol_c FWHM + |C| (|Δvar| + ...): with the guard
-    tolerances this is |B| 0.05 FWHM + |C| (0.33 var + 0.0025 FWHM^2) for truncated bands
-    (the looser case); projected adds the interpolation term C h^2/4. Plus 1e-9 for quad.
+    * an accepted band has weights >= 0 summing to 1 and a band value of the quadratic spectrum
+      L = 1 + B (λ-c) + C (λ-c)^2 within a bound derived from the *strict* guard tolerances.
+      Nodal: with the realised centroid within tc·F and rms width within tw of the exact
+      (truncated, renormalised) ones, the error is
+      |B| tc F + |C| ((2 tw + tw²) var + tc F (2 |μ-c| + tc F))
+      (μ the exact truncated centroid, F the FWHM or 2.355 rms width for a table). Projected:
+      the weights integrate the linear interpolant of L exactly, whose error is at most
+      |C| h²/4 for the largest step h. Plus 1e-9 for the quad oracle (epsrel 1e-12).
+    * every clearly under-sampled nodal case (FWHM/step <= 1) is refused;
+    * at least 80 % of the well-sampled cases (FWHM/step >= 2, uniform grid, fully covered,
+      Gaussian or super-Gaussian) are accepted: measured 100 % for the nodal rule at these
+      ratios, with margin for the steepest super-Gaussians the guard may refuse.
     """
-    grid = data.draw(grids_for_bands())
-    response = data.draw(responses(grid))
-    quadrature = data.draw(st.sampled_from(["nodal", "projected"]))
-    min_coverage = data.draw(st.sampled_from([DEFAULT_MIN_COVERAGE, 0.3]))
-    try:
-        weights = response.weights(grid, quadrature=quadrature, min_coverage=min_coverage)
-    except RESPONSE_ERRORS:
-        return
-    assert np.all(weights >= 0.0)
-    assert weights.sum() == pytest.approx(1.0, rel=0, abs=grid.size * EPS)
-    c = response.centroid_nm
-    b_coef, c_coef = 0.01, 2e-5
-    wl = grid.wavelength_nm
-    band = float(weights @ (1.0 + b_coef * (wl - c) + c_coef * (wl - c) ** 2))
-    lo, hi = max(response.support_nm[0], grid.start_nm), min(response.support_nm[1], grid.stop_nm)
-    m0 = quad_integral(lambda x: 1.0, response, lo, hi)
-    assume(m0 > 0.0)
-    truth = (
-        quad_integral(lambda x: 1.0 + b_coef * (x - c) + c_coef * (x - c) ** 2, response, lo, hi)
-        / m0
-    )
-    var = quad_integral(lambda x: (x - c) ** 2, response, lo, hi) / m0
-    fwhm = response.fwhm_nm if math.isfinite(response.fwhm_nm) else 2.4 * math.sqrt(var)
-    h = float(np.max(np.diff(wl)))
-    bound = (
-        b_coef * 0.05 * fwhm
-        + c_coef * (0.33 * var + 0.0025 * fwhm**2 + 2 * 0.05 * fwhm * abs(fwhm))
-        + (c_coef * h * h / 4 if quadrature == "projected" else 0.0)
-        + 1e-9
-    )
-    assert abs(band - truth) <= bound
+    tc, tw = CENTROID_TOLERANCE_FWHM, RMS_WIDTH_TOLERANCE
+    widened = settings(max_examples=250, deadline=None, database=None, derandomize=True)
+    stats = {"well": 0, "well_accepted": 0, "coarse": 0, "accepted": 0}
+
+    @widened
+    @given(data=st.data())
+    def run(data: st.DataObject) -> None:
+        uniform = data.draw(st.booleans())
+        step = data.draw(st.sampled_from([0.5, 1.0, 2.0, 5.0, 10.0, 20.0]))
+        if uniform:
+            grid = SpectralGrid.regular(400.0, 1000.0, step)
+        else:
+            seed = data.draw(st.integers(0, 2**32 - 1))
+            jitter = np.random.default_rng(seed).uniform(0.5, 1.5, int(600 / step) + 2) * step
+            wl = 400.0 + np.concatenate(([0.0], np.cumsum(jitter)))
+            grid = SpectralGrid(wl[wl <= 1000.0])
+        response, ratio = data.draw(responses(grid))
+        quadrature = data.draw(st.sampled_from(["nodal", "projected"]))
+        min_coverage = data.draw(st.sampled_from([DEFAULT_MIN_COVERAGE, 0.3]))
+        well = (
+            uniform
+            and ratio >= 2.0
+            and not isinstance(response, TabulatedResponse)
+            and response.coverage(grid) == 1.0
+            and min_coverage == DEFAULT_MIN_COVERAGE
+        )
+        try:
+            weights = response.weights(grid, quadrature=quadrature, min_coverage=min_coverage)
+        except RESPONSE_ERRORS:
+            stats["well"] += well
+            stats["coarse"] += ratio <= 1.0 and quadrature == "nodal"
+            return
+        stats["well"] += well
+        stats["well_accepted"] += well
+        stats["accepted"] += 1
+        assert not (ratio <= 1.0 and quadrature == "nodal"), "an under-sampled case was accepted"
+        assert np.all(weights >= 0.0)
+        assert weights.sum() == pytest.approx(1.0, rel=0, abs=grid.size * EPS)
+        c = response.centroid_nm
+        b_coef, c_coef = 0.01, 2e-5
+        wl = grid.wavelength_nm
+        band = float(weights @ (1.0 + b_coef * (wl - c) + c_coef * (wl - c) ** 2))
+        lo = max(response.support_nm[0], grid.start_nm)
+        hi = min(response.support_nm[1], grid.stop_nm)
+        m0 = quad_integral(lambda x: 1.0, response, lo, hi)
+        assume(m0 > 0.0)
+        mu = quad_integral(lambda x: x, response, lo, hi) / m0
+        var = quad_integral(lambda x: (x - mu) ** 2, response, lo, hi) / m0
+        truth = (
+            quad_integral(
+                lambda x: 1.0 + b_coef * (x - c) + c_coef * (x - c) ** 2, response, lo, hi
+            )
+            / m0
+        )
+        if quadrature == "nodal":
+            fwhm = response.fwhm_nm if math.isfinite(response.fwhm_nm) else 2.355 * math.sqrt(var)
+            bound = (
+                b_coef * tc * fwhm
+                + c_coef * ((2 * tw + tw**2) * var + tc * fwhm * (2 * abs(mu - c) + tc * fwhm))
+                + 1e-9
+            )
+        else:
+            bound = c_coef * float(np.max(np.diff(wl))) ** 2 / 4 + 1e-9
+        assert abs(band - truth) <= bound
+
+    run()
+    # Measured over these 250 examples: 103 accepted, 85 under-sampled nodal cases (all
+    # refused), 15 well-sampled cases (all accepted). The floors keep the checks non-vacuous.
+    assert stats["accepted"] >= 50
+    assert stats["coarse"] >= 30
+    assert stats["well"] >= 8
+    assert stats["well_accepted"] >= 0.8 * stats["well"]
 
 
 @st.composite
@@ -1239,3 +1373,535 @@ def test_apply_on_an_image_cube_is_fast() -> None:
     assert out.dtype == np.float32
     assert out.shape == (256, 256, 200)
     assert elapsed < 1.5
+
+
+# ================================================================== WP-1.1b
+# Item 1: truncated bands get the strict tolerances
+
+
+def _gaussian_start_for_coverage(centre: float, fwhm: float, coverage: float) -> float:
+    """Grid start at which a Gaussian (cut at 6 sigma) has the given coverage, from the closed
+    form (erf(z) + erf(k/√2)) / (2 erf(k/√2)), z = (c - start)/(sigma √2), by Brent's method."""
+    sigma = fwhm / SQRT_8_LN2
+    k = 6.0 / math.sqrt(2.0)
+
+    def error(start: float) -> float:
+        z = (centre - start) / (sigma * math.sqrt(2.0))
+        return (math.erf(z) + math.erf(k)) / (2.0 * math.erf(k)) - coverage
+
+    return float(brentq(error, centre - 6.0 * sigma, centre, xtol=1e-13, rtol=1e-15))
+
+
+@pytest.mark.parametrize("ratio", [1.1, 1.2, 1.3])
+def test_truncated_band_is_checked_with_the_strict_tolerances(ratio: float) -> None:
+    """WP-1.1b item 1: a Gaussian of FWHM 10 nm cut by the grid start with coverage 0.998 and
+    accepted with min_coverage 0.99 is still refused by the nodal guard at FWHM/step 1.1, 1.2
+    and 1.3, at 20 offsets of the band against the nodes (the band moves inwards from the
+    coverage 0.998 position over one step). Before the fix these truncated bands were
+    compared with tolerances 50 and 3 times looser and accepted (centroid error 0.023 FWHM at
+    FWHM/step 1.1); the fully covered band is refused at every ratio below 1.51."""
+    fwhm, step = 10.0, 10.0 / ratio
+    start = _gaussian_start_for_coverage(500.0, fwhm, 0.998)
+    nodes = start + step * np.arange(int(8 * ratio) + int(2.6 * ratio) + 20)
+    refused_while_truncated = 0
+    for j in range(20):
+        response = GaussianResponse(500.0 + step * j / 20, fwhm)
+        coverage = response.coverage(SpectralGrid(nodes))
+        assert coverage >= 0.998 - 1e-9
+        refused_while_truncated += coverage < DEFAULT_MIN_COVERAGE
+        with pytest.raises(ResponseUndersampledError):
+            response.weights(SpectralGrid(nodes), min_coverage=0.99)
+    assert refused_while_truncated >= 1  # offset 0 is the coverage-0.998 band itself
+    assert GaussianResponse(500.0, fwhm).coverage(SpectralGrid(nodes)) == pytest.approx(
+        0.998, abs=1e-9
+    )
+
+
+def test_well_sampled_truncated_band_nodal_refused_projected_exact() -> None:
+    """WP-1.1b item 1: FWHM 10 nm on a 2 nm grid (FWHM/step 5) with the band centred on the
+    grid start (coverage 0.5): the nodal rule is second order at the cut, its centroid is
+    off by 0.063 nm = 6 times the 1e-3 FWHM tolerance, so it is refused with a message that
+    names the cut and recommends projected (or a longer grid), not a finer step. The projected
+    rule is accepted and returns, for the linear spectrum 2 + 0.01 λ, the exact truncated
+    average computed by scipy quad (tolerance 1e-10 relative: quad at epsrel 1e-12)."""
+    response = GaussianResponse(500.0, 10.0)
+    grid = SpectralGrid(500.0 + 2.0 * np.arange(120))
+    assert response.coverage(grid) == pytest.approx(0.5, rel=1e-12, abs=0)
+    with pytest.raises(ResponseUndersampledError) as info:
+        response.weights(grid, min_coverage=0.4, quadrature="nodal")
+    message = str(info.value)
+    assert "cut by the grid end" in message
+    assert "quadrature='projected'" in message
+    assert "extend the grid" in message
+    assert "finer" not in message
+    assert "projected" in message
+    weights = response.weights(grid, min_coverage=0.4, quadrature="projected")
+    spectrum = radiance(grid, 2.0 + 0.01 * grid.wavelength_nm)
+    got = float(response.band_average(spectrum, min_coverage=0.4, quadrature="projected"))
+    lo = 500.0
+    expected = quad_integral(lambda x: 2.0 + 0.01 * x, response, lo=lo) / quad_integral(
+        lambda x: 1.0, response, lo=lo
+    )
+    assert got == pytest.approx(expected, rel=1e-10, abs=0)
+    assert weights.sum() == pytest.approx(1.0, rel=1e-14, abs=0)
+
+
+def test_relaxed_truncation_constants_are_gone() -> None:
+    """WP-1.1b item 1: no separate tolerances exist for truncated bands."""
+    assert not hasattr(response_module, "TRUNCATED_CENTROID_TOLERANCE_FWHM")
+    assert not hasattr(response_module, "TRUNCATED_RMS_WIDTH_TOLERANCE")
+
+
+# Item 2: acceptance independent of the node phase
+
+
+def _gaussian_on_offset_grid(
+    ratio: float, fraction: float
+) -> tuple[GaussianResponse, SpectralGrid]:
+    """A 10 nm Gaussian at 500 nm on a uniform grid of step 10/ratio whose nodes are
+    ``fraction`` of a step before the centre (0 is exactly on a node, 0.5 midway)."""
+    step = 10.0 / ratio
+    n = int(3 * ratio) + 5
+    nodes = 500.0 - fraction * step + step * np.arange(-n, n + 1)
+    return GaussianResponse(500.0, 10.0), SpectralGrid(nodes)
+
+
+def _worst_centroid_ratio(ratio: float) -> float:
+    """Independent oracle: the largest realised-centroid error over 64 node phases, in units
+    of the guard tolerance 1e-3 FWHM, of a Gaussian cut at 6 sigma on a uniform grid (trapezoid
+    weights are R(λ_i); the exact centroid is the centre by symmetry)."""
+    step = 10.0 / ratio
+    sigma = 10.0 / SQRT_8_LN2
+    worst = 0.0
+    for fraction in np.arange(64) / 64:
+        d = (np.arange(-80, 81) - fraction) * step
+        r = np.exp(-0.5 * (d / sigma) ** 2) * (np.abs(d) <= 6 * sigma)
+        worst = max(worst, abs(float(r @ d) / float(r.sum())) / (CENTROID_TOLERANCE_FWHM * 10.0))
+    return worst
+
+
+@pytest.mark.parametrize("ratio", [1.2, 1.3, 1.4, 1.45])
+def test_gaussian_below_the_nodal_threshold_is_refused_at_every_offset(ratio: float) -> None:
+    """WP-1.1b item 2: for FWHM/step 1.2, 1.3, 1.4, 1.45 the nodal Gaussian is refused at each
+    of 40 offsets across one step, including exactly on a node (0) and exactly midway (20/40).
+    The independent oracle says the worst-phase centroid error is above the tolerance
+    (measured 16, 7.2, 3.0 and 1.85 times it), so the refusal is physical, not an artefact; the
+    threshold itself is FWHM/step 1.51, so these ratios have margins of 4 to 25 %."""
+    assert _worst_centroid_ratio(ratio) > 1.5
+    for j in range(40):
+        response, grid = _gaussian_on_offset_grid(ratio, j / 40)
+        with pytest.raises(ResponseUndersampledError):
+            response.weights(grid)
+
+
+@pytest.mark.parametrize("ratio", [1.6, 2.0, 3.0])
+def test_gaussian_above_the_nodal_threshold_is_accepted_at_every_offset(ratio: float) -> None:
+    """WP-1.1b item 2: for FWHM/step 1.6, 2, 3 the nodal Gaussian is accepted at each of 40
+    offsets; the independent oracle's worst-phase centroid error is below half the tolerance."""
+    assert _worst_centroid_ratio(ratio) < 0.5
+    for j in range(40):
+        response, grid = _gaussian_on_offset_grid(ratio, j / 40)
+        assert response.weights(grid).sum() == pytest.approx(1.0, rel=1e-14, abs=0)
+
+
+def test_accepted_band_set_survives_every_smile_shift() -> None:
+    """WP-1.1b item 2: a BandSet of 1.6 nm FWHM bands on a 1 nm grid (FWHM/step 1.6, above the
+    1.51 threshold) can be shifted by each of 101 shifts between 0 and 1 nm without raising
+    (30 of 101 raised for 1.5 nm bands before the multi-offset guard)."""
+    bands = BandSet.from_gaussians(GRID_1NM, centre_nm=[450.0, 500.25, 777.7, 1500.0], fwhm_nm=1.6)
+    for shift in np.linspace(0.0, 1.0, 101):
+        shifted = bands.shifted(float(shift))
+        assert shifted.centroid_nm[0] == pytest.approx(450.0 + shift, abs=1e-3)
+
+
+def test_nodal_guard_checks_every_offset_not_only_the_given_one() -> None:
+    """WP-1.1b item 2: a band exactly on a node at FWHM/step 1.3 has zero centroid error by
+    symmetry as given (the old guard passed such bands on width alone) but is refused because of
+    the shifted offsets; the error message names the offset."""
+    response, grid = _gaussian_on_offset_grid(1.3, 0.0)
+    with pytest.raises(ResponseUndersampledError, match="band shifted by"):
+        response.weights(grid)
+
+
+# Item 3: tabulated responses default to the projected rule
+
+TWO_LOBES_X = [
+    680.0047157022669,
+    680.6034454659474,
+    681.2021752296279,
+    719.8001902657152,
+    720.3989200293956,
+    720.9976497930761,
+]
+TWO_LOBES_Y = [0.0, 1.0, 0.0, 0.0, 0.583642399896209, 0.0]
+
+
+def test_two_lobed_table_defaults_to_projected() -> None:
+    """WP-1.1b item 3: two 1.2 nm lobes 40 nm apart on a 1 nm grid, smooth spectrum
+    sin(2π(λ-c)/80 + 1.1781) (amplitude 1, c the response centroid). Truth by scipy quad:
+    0.012804 (nodal on the unshifted band gave 0.044101: the whole-band moments agree, errors
+    cancel between the lobes). The default (projected) matches the truth within 1e-3 of the
+    amplitude (measured 4e-6). An explicit nodal request is now refused, because the guard also
+    evaluates the band shifted by sub-step offsets and the lobes' realised moments change;
+    that refusal is the multi-offset rule at work, not the whole-band comparison at offset 0."""
+    table = TabulatedResponse.from_arrays(TWO_LOBES_X, TWO_LOBES_Y)
+    grid = SpectralGrid.regular(500.0, 900.0, 1.0)
+    c = table.centroid_nm
+
+    def spectrum(x: np.ndarray | float) -> np.ndarray | float:
+        return np.sin(2 * np.pi * (np.asarray(x) - c) / 80 + 1.1781)
+
+    truth = quad_integral(spectrum, table) / quad_integral(lambda x: 1.0, table)
+    assert truth == pytest.approx(0.012804, abs=2e-6)  # the value quoted in the report
+    values = radiance(grid, np.asarray(spectrum(grid.wavelength_nm)))
+    default = float(table.band_average(values))
+    assert abs(default - truth) < 1e-3  # amplitude 1
+    assert BandSet([table], grid).quadratures == ("projected",)
+    with pytest.raises(ResponseUndersampledError, match="band shifted by"):
+        table.band_average(values, quadrature="nodal")
+
+
+def test_auto_quadrature_resolves_per_response() -> None:
+    """WP-1.1b item 3: 'auto' is the default; Gaussian and super-Gaussian bands are nodal, a
+    table is projected, a BandSet may mix them, `.quadrature` is what was asked for and
+    `.quadratures` what each band used; from_gaussians uses nodal by default."""
+    grid = SpectralGrid.regular(400.0, 1000.0, 1.0)
+    table = TabulatedResponse.from_arrays([590.0, 600.0, 610.0], [0.0, 1.0, 0.0])
+    mixed = BandSet([GaussianResponse(500.0, 10.0), table, SuperGaussianResponse(700, 20, 4)], grid)
+    assert mixed.quadrature == "auto"
+    assert mixed.quadratures == ("nodal", "projected", "nodal")
+    forced = BandSet([GaussianResponse(500.0, 10.0), table], grid, quadrature="projected")
+    assert forced.quadrature == "projected"
+    assert forced.quadratures == ("projected", "projected")
+    gaussians = BandSet.from_gaussians(grid, centre_nm=[500.0, 600.0], fwhm_nm=10.0)
+    assert gaussians.quadrature == "auto"
+    assert gaussians.quadratures == ("nodal", "nodal")
+    # The weights are the nodal ones: identical to an explicit nodal request.
+    np.testing.assert_array_equal(
+        gaussians.weights,
+        BandSet.from_gaussians(
+            grid, centre_nm=[500.0, 600.0], fwhm_nm=10.0, quadrature="nodal"
+        ).weights,
+    )
+    assert mixed.shifted(0.5).quadratures == ("nodal", "projected", "nodal")
+    assert GaussianResponse(500.0, 10.0)._resolve("auto") == "nodal"
+    assert table._resolve("auto") == "projected"
+    with pytest.raises(InvalidResponseError, match="quadrature"):
+        GaussianResponse(500.0, 10.0).weights(grid, quadrature="AUTO")  # type: ignore[arg-type]
+
+
+def test_from_gaussians_order_two_gives_gaussians_and_higher_orders_super_gaussians() -> None:
+    """WP-1.1b item 9: from_gaussians builds GaussianResponse for order 2 and
+    SuperGaussianResponse otherwise."""
+    grid = SpectralGrid.regular(400.0, 1000.0, 1.0)
+    gaussians = BandSet.from_gaussians(grid, centre_nm=[500.0], fwhm_nm=10.0, order=2.0)
+    assert type(gaussians.responses[0]) is GaussianResponse
+    supers = BandSet.from_gaussians(grid, centre_nm=[500.0], fwhm_nm=10.0, order=2.5)
+    assert type(supers.responses[0]) is SuperGaussianResponse
+
+
+def test_options_are_keyword_only() -> None:
+    """WP-1.1b item 9: quadrature and min_coverage cannot be passed positionally."""
+    r = GaussianResponse(700.0, 10.0)
+    with pytest.raises(TypeError):
+        r.weights(GRID_1NM, "nodal")  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        r.weights(GRID_1NM, "nodal", 0.9)  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        BandSet([r], GRID_1NM, "nodal")  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        BandSet([r], GRID_1NM, "nodal", 0.9)  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        r.band_average(radiance(GRID_1NM, np.ones(GRID_1NM.size)), "nodal")  # type: ignore[misc]
+
+
+# Item 4: the guard does not protect the projected rule, and says so
+
+
+def test_projected_rule_is_exact_for_the_interpolated_spectrum_and_unguarded() -> None:
+    """WP-1.1b item 4: GaussianResponse(502.4, 1.0) on a 10 nm grid is accepted under the
+    projected rule (as the old guard also accepted it, whatever the grid: 20 000 of 20 000
+    random cases), and returns exactly the value of a spectrum that is linear between the
+    nodes: for L = λ the band value is the centre 502.4 (centroid exact on any grid; tolerance
+    1e-12 relative). It is the caller's job that the spectrum is resolved. The nodal rule is
+    still refused."""
+    grid = SpectralGrid.regular(400.0, 700.0, 10.0)
+    response = GaussianResponse(502.4, 1.0)
+    got = response.band_average(radiance(grid, grid.wavelength_nm), quadrature="projected")
+    assert float(got) == pytest.approx(502.4, rel=1e-12, abs=0)
+    with pytest.raises(ResponseUndersampledError):
+        response.weights(grid, quadrature="nodal")
+
+
+def test_no_message_under_the_projected_rule_recommends_projected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """WP-1.1b item 4: the only refusal reachable under the projected rule is a defensive one
+    (no weight at all: it cannot occur for coverage > 0, so it is forced here by replacing the
+    weights with zeros); its message must not tell the caller to switch to projected. The
+    nodal message does."""
+    monkeypatch.setattr(GaussianResponse, "_projected_raw", lambda self, grid: np.zeros(grid.size))
+    with pytest.raises(ResponseUndersampledError) as info:
+        GaussianResponse(500.0, 10.0).weights(GRID_1NM, quadrature="projected")
+    assert "projected" not in str(info.value)
+    narrow = TabulatedResponse.from_arrays([501.0, 505.0, 509.0], [0.0, 1.0, 0.0])
+    grid = SpectralGrid.regular(400.0, 1000.0, 10.0)
+    with pytest.raises(ResponseUndersampledError, match="projected"):
+        narrow.weights(grid, quadrature="nodal")
+
+
+# Item 5: pickling, equality, hash
+
+
+def _mixed_band_set() -> BandSet:
+    table = TabulatedResponse.from_arrays([590.0, 600.0, 610.0], [0.0, 1.0, 0.0])
+    return BandSet(
+        [GaussianResponse(500.0, 10.0), SuperGaussianResponse(700.0, 20.0, 4.0), table],
+        SpectralGrid.regular(400.0, 1000.0, 1.0),
+        min_coverage=0.9,
+    )
+
+
+def test_band_set_pickles_and_stays_immutable() -> None:
+    """WP-1.1b item 5: a pickle round trip (of a single Gaussian band and of a mixed set with
+    a table) gives equal weights, coverage, centroids, options and per-band rules; the
+    unpickled object is still immutable."""
+    single = BandSet.from_gaussians(GRID_1NM, centre_nm=[500.0], fwhm_nm=10.0)
+    for original in (single, _mixed_band_set()):
+        restored = pickle.loads(pickle.dumps(original))  # noqa: S301 - our own bytes
+        assert isinstance(restored, BandSet)
+        np.testing.assert_array_equal(restored.weights, original.weights)
+        np.testing.assert_array_equal(restored.coverage, original.coverage)
+        np.testing.assert_array_equal(restored.centroid_nm, original.centroid_nm)
+        assert restored.quadrature == original.quadrature
+        assert restored.quadratures == original.quadratures
+        assert restored.min_coverage == original.min_coverage
+        assert restored.responses == original.responses
+        assert restored.grid == original.grid
+        assert restored == original
+        with pytest.raises(AttributeError, match="immutable"):
+            restored._coverage = np.zeros(1)  # type: ignore[misc]
+        with pytest.raises(AttributeError, match="immutable"):
+            restored.anything = 1  # type: ignore[attr-defined]
+
+
+def test_band_set_equality_and_hash() -> None:
+    """WP-1.1b item 5: BandSets compare and hash by responses, grid, requested quadrature and
+    min_coverage."""
+    a, b = _mixed_band_set(), _mixed_band_set()
+    assert a is not b
+    assert a == b
+    assert hash(a) == hash(b)
+    assert len({a, b}) == 1
+    grid = a.grid
+    base = [GaussianResponse(500.0, 10.0)]
+    reference = BandSet(base, grid)
+    assert reference == BandSet(list(base), grid)
+    assert reference != BandSet([GaussianResponse(500.0, 12.0)], grid)
+    assert reference != BandSet(base, SpectralGrid.regular(400.0, 1000.0, 0.5))
+    assert reference != BandSet(base, grid, min_coverage=0.5)
+    assert reference != BandSet(base, grid, quadrature="nodal")  # requested "auto" vs "nodal"
+    assert reference != "BandSet"
+    assert reference.__eq__(3) is NotImplemented
+
+
+# Item 6: very high orders on very fine grids
+
+
+def test_super_gaussian_order_100_on_a_very_fine_grid() -> None:
+    (
+        """WP-1.1b item 6: SuperGaussianResponse(1000, 100, 100) on a 0.01 nm grid (FWHM/step
+    10^4): u = ln2 (2x/FWHM)^p underflows to 0 near the centre, and the incomplete-gamma form
+    used to return 0.5, 4.5, 0, 0, 0, 4.5, 0.5 times the right weight for the 7 nodes there.
+    The projected weights of the 7 central nodes, of 12 nodes on the falling edge and of 60
+    others spread over the support match scipy quad of hat times R: to 1e-13 relative at the
+    centre (series), and to 1e-8 relative elsewhere (measured worst 3.9e-9 at 40 nm from the
+    centre). That is the float64 limit of the hat-function formula
+    ((b - c) m0 - m1) / h, whose cancellation amplifies the 1e-12 accuracy of the incomplete
+    gamma differences by (b - c) / h = 4000; all weights are >= 0 and sum to 1."""
+        ""
+    )
+    response = SuperGaussianResponse(1000.0, 100.0, 100.0)
+    grid = SpectralGrid.regular(940.0, 1060.0, 0.01)
+    wl = grid.wavelength_nm
+    weights = response.weights(grid, quadrature="projected")
+    assert np.all(weights >= 0.0)
+    assert weights.sum() == pytest.approx(1.0, rel=1e-12, abs=0)
+    total = quad_integral(lambda x: 1.0, response)
+    centre = int(np.argmin(np.abs(wl - 1000.0)))
+    edge = int(np.argmin(np.abs(wl - 1050.0)))
+    others = [int(i) for i in np.linspace(response_first_node(wl, response), edge + 400, 60)]
+    nodes = [*range(centre - 3, centre + 4), *range(edge - 6, edge + 6), *others]
+    for i in nodes:
+        left, mid, right = wl[i - 1], wl[i], wl[i + 1]
+        rising = quad_integral(lambda x, a=left, b=mid: (x - a) / (b - a), response, left, mid)
+        falling = quad_integral(lambda x, b=mid, c=right: (c - x) / (c - b), response, mid, right)
+        tolerance = 1e-12 if abs(wl[i] - 1000.0) < 0.1 else 1e-8
+        assert weights[i] == pytest.approx((rising + falling) / total, rel=tolerance, abs=0)
+
+
+def response_first_node(wl: np.ndarray, response: SpectralResponse) -> int:
+    """Index of the first grid node inside the support, plus one (so that i - 1 is valid)."""
+    return int(np.searchsorted(wl, response.support_nm[0])) + 1
+
+
+# Item 7: truncation advice
+
+
+def _advised_edge(message: str, which: str) -> float:
+    found = re.search(rf"{which} at (\S+) nm", message)
+    assert found is not None, message
+    return float(found.group(1))
+
+
+def test_truncation_advice_is_sufficient() -> None:
+    """WP-1.1b item 7: for Gaussian and super-Gaussian bands of several widths, cut at either
+    end, a grid that extends exactly to the advised start or end (rounded outward at the 6 digits
+    printed) is accepted (24 of 42 such cases still raised when the advice was rounded to
+    nearest). The projected rule is used so that only the coverage rule can refuse."""
+    cases = 0
+    for fwhm in (7.3, 11.9, 17.77, 23.1):
+        for response in (
+            GaussianResponse(1000.0, fwhm),
+            SuperGaussianResponse(1000.0, fwhm, 6.0),
+            SuperGaussianResponse(1000.0, fwhm, 2.5),
+        ):
+            for cut in (0.0, 0.3 * fwhm):
+                # Cut at the high end: the grid stops at centre + cut.
+                high = np.linspace(1000.0 - 3 * fwhm, 1000.0 + cut, 500)
+                with pytest.raises(ResponseTruncatedError) as high_info:
+                    response.weights(SpectralGrid(high), quadrature="projected")
+                end = _advised_edge(str(high_info.value), "end")
+                extended = np.linspace(1000.0 - 3 * fwhm, end, 800)
+                assert extended[-1] == end
+                response.weights(SpectralGrid(extended), quadrature="projected")
+                # Cut at the low end.
+                low = np.linspace(1000.0 - cut, 1000.0 + 3 * fwhm, 500)
+                with pytest.raises(ResponseTruncatedError) as low_info:
+                    response.weights(SpectralGrid(low), quadrature="projected")
+                start = _advised_edge(str(low_info.value), "start")
+                extended = np.linspace(start, 1000.0 + 3 * fwhm, 800)
+                assert extended[0] == start
+                response.weights(SpectralGrid(extended), quadrature="projected")
+                assert float(f"{end:.6g}") == end
+                assert float(f"{start:.6g}") == start
+                cases += 2
+    assert cases == 48
+
+
+def test_truncation_message_shows_the_two_coverages_apart() -> None:
+    """WP-1.1b item 7: coverage 0.99899999 against min_coverage 0.999 prints two different
+    numbers (it used to print 'only 0.999 of ... (min_coverage 0.999)'). The grid start is
+    solved from the closed-form coverage; the printed coverage agrees with it to 1e-7."""
+    start = _gaussian_start_for_coverage(500.0, 10.0, 0.99899999)
+    grid = SpectralGrid(np.linspace(start, 560.0, 400))
+    with pytest.raises(ResponseTruncatedError) as info:
+        GaussianResponse(500.0, 10.0).weights(grid, quadrature="projected")
+    found = re.search(r"only (\S+) of the response .*min_coverage ([^);]+)\)", str(info.value))
+    assert found is not None, str(info.value)
+    shown, shown_min = found.groups()
+    assert shown != shown_min
+    assert float(shown) == pytest.approx(0.99899999, rel=1e-7, abs=0)
+    assert float(shown_min) == 0.999
+
+
+def test_coverage_threshold_boundary_and_zero_min_coverage() -> None:
+    """WP-1.1b item 9: a band whose coverage is 0.999 + 1e-9 is accepted and one with 0.999 -
+    1e-9 refused (grid starts solved from the closed-form coverage, to ~1e-13, so neither
+    input sits on the boundary), under both rules; min_coverage=0 accepts a band cut at its
+    centre (coverage 0.5) and min_coverage=1 refuses a band that is cut at all."""
+    for rule in ("nodal", "projected"):
+        for delta, accepted in ((1e-9, True), (-1e-9, False)):
+            start = _gaussian_start_for_coverage(500.0, 10.0, DEFAULT_MIN_COVERAGE + delta)
+            grid = SpectralGrid(start + 0.5 * np.arange(300))
+            response = GaussianResponse(500.0, 10.0)
+            assert (response.coverage(grid) > DEFAULT_MIN_COVERAGE) is accepted
+            if accepted:
+                response.weights(grid, quadrature=rule)
+            else:
+                with pytest.raises(ResponseTruncatedError):
+                    response.weights(grid, quadrature=rule)
+    cut = SpectralGrid(500.0 + 0.5 * np.arange(300))
+    GaussianResponse(500.0, 10.0).weights(cut, min_coverage=0.0, quadrature="projected")
+    with pytest.raises(ResponseTruncatedError):
+        GaussianResponse(500.0, 10.0).weights(cut, min_coverage=1.0, quadrature="projected")
+
+
+# Item 8: extreme inputs
+
+
+@pytest.mark.parametrize("fwhm", [1.5e12, 1e103, 1e150, 1e300])
+def test_huge_fwhm_is_refused_not_overflowed(fwhm: float) -> None:
+    """WP-1.1b item 8: a width beyond 1e12 nm raises InvalidResponseError (not OverflowError
+    from cubing it) at construction, through BandSet.from_gaussians, and through shifted()."""
+    with pytest.raises(InvalidResponseError, match="fwhm_nm must be between"):
+        GaussianResponse(500.0, fwhm)
+    with pytest.raises(InvalidResponseError, match="fwhm_nm must be between"):
+        SuperGaussianResponse(500.0, fwhm, 4.0)
+    with pytest.raises(InvalidResponseError, match="fwhm_nm must be between"):
+        BandSet.from_gaussians(GRID_1NM, centre_nm=[500.0], fwhm_nm=fwhm)
+
+
+@pytest.mark.parametrize("fwhm", [9e-7, 1e-7, 1e-103, 1e-200])
+def test_tiny_fwhm_is_refused_not_divided_by_zero(fwhm: float) -> None:
+    """WP-1.1b item 8: a width below 1e-6 nm raises InvalidResponseError (rms_width_nm used to
+    return 0.0 and a later division raised ZeroDivisionError)."""
+    with pytest.raises(InvalidResponseError, match="fwhm_nm must be between"):
+        GaussianResponse(500.0, fwhm)
+
+
+def test_range_boundaries_are_accepted_with_finite_properties() -> None:
+    """WP-1.1b item 8: widths of exactly 1e-6 nm and 1e12 nm, and truncation_sigma 40, are
+    accepted and have finite exact properties: rms width sigma (1 - 1e-8) and equivalent width
+    sigma sqrt(2π) for k = 6 (the truncation removes 2e-9 of the area): tolerance 1e-7 relative.
+    For k = 40 the cut is beyond float64 and rms width is sigma to 1e-12."""
+    for fwhm, centre in ((1e-6, 500.0), (1e12, 5e11)):
+        r = GaussianResponse(centre, fwhm)
+        sigma = fwhm / SQRT_8_LN2
+        assert r.rms_width_nm == pytest.approx(sigma, rel=1e-7, abs=0)
+        assert r.equivalent_width_nm == pytest.approx(
+            sigma * math.sqrt(2 * math.pi), rel=1e-7, abs=0
+        )
+        assert r.integral_nm(r.support_nm[0], r.support_nm[1]) > 0.0
+    wide = GaussianResponse(500.0, 10.0, MAX_TRUNCATION_SIGMA)
+    assert wide.rms_width_nm == pytest.approx(10.0 / SQRT_8_LN2, rel=1e-12, abs=0)
+
+
+@pytest.mark.parametrize("sigma", [40.0000001, 41.0, 1e6, 1e300])
+def test_large_truncation_sigma_is_refused(sigma: float) -> None:
+    """WP-1.1b item 8: truncation_sigma above 40 (1e300 used to give OverflowError)."""
+    with pytest.raises(InvalidResponseError, match="truncation_sigma"):
+        GaussianResponse(500.0, 10.0, sigma)
+    with pytest.raises(InvalidResponseError, match="truncation_sigma"):
+        SuperGaussianResponse(500.0, 10.0, 4.0, sigma)
+    with pytest.raises(InvalidResponseError, match="truncation_sigma"):
+        BandSet.from_gaussians(GRID_1NM, centre_nm=[500.0], fwhm_nm=10.0, truncation_sigma=sigma)
+
+
+@pytest.mark.parametrize("centre", [0.0, -5.0, 1e-7, 1.0000001e12, 1e300])
+def test_centre_outside_the_physical_range_is_refused(centre: float) -> None:
+    """WP-1.1b item 8: response centres must lie between 1e-6 and 1e12 nm."""
+    with pytest.raises(InvalidResponseError, match="centre_nm must be between"):
+        GaussianResponse(centre, 10.0)
+
+
+def test_tabulated_wavelengths_outside_the_physical_range_are_refused() -> None:
+    """WP-1.1b item 8: tables must lie between 1e-6 and 1e12 nm."""
+    with pytest.raises(InvalidResponseError, match="between"):
+        TabulatedResponse.from_arrays([1e-7, 1.0], [1.0, 1.0])
+    with pytest.raises(InvalidResponseError, match="between"):
+        TabulatedResponse.from_arrays([1.0, 2e12], [1.0, 1.0])
+
+
+@pytest.mark.parametrize(
+    "bad", [math.nan, math.inf, -math.inf, None, "800", True, [800.0], 10**400, 1 + 2j]
+)
+def test_integration_bounds_must_be_finite_reals(bad: object) -> None:
+    """WP-1.1b item 8: integral_nm(nan, 800) used to return 0.0 and integral_nm(None, 800)
+    raised TypeError; non-finite and non-numeric bounds raise InvalidResponseError naming the
+    bound, for either argument."""
+    r = GaussianResponse(800.0, 10.0)
+    with pytest.raises(InvalidResponseError, match="lo_nm"):
+        r.integral_nm(bad, 800.0)  # type: ignore[arg-type]
+    with pytest.raises(InvalidResponseError, match="hi_nm"):
+        r.integral_nm(700.0, bad)  # type: ignore[arg-type]

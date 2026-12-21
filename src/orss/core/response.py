@@ -19,9 +19,9 @@ converted to vacuum. See ``docs/physics/spectral.md`` section 5.
 * ``"nodal"``: ``q_i ∝ w_i R(λ_i)`` with trapezoid weights ``w_i``. Exact when ``L·R`` is
   linear between grid wavelengths; for a smooth response on a *uniform* grid the error falls
   faster than any power of the step. Second order on non-uniform grids and at a hard cut by
-  a grid end. Requested explicitly for a table, the guard cannot detect unresolved
-  sub-structure of the table (it compares whole-band moments, and errors can cancel between
-  parts of a band).
+  a grid end. Requested explicitly for a table, the guard can miss unresolved sub-structure
+  (it compares whole-band moments, and errors can cancel between parts of a band; the worst
+  accepted case among 160 random comb-like tables was 0.4 % of the spectrum amplitude).
 * ``"projected"``: ``q_i ∝ ∫ φ_i(λ) R(λ) dλ`` with ``φ_i`` the grid's hat functions,
   computed exactly from the response's definition. The band value is *exact for the linearly
   interpolated spectrum*: exact centroid on any grid, right for steep-edged responses,
@@ -184,9 +184,9 @@ def _distinct(a: float, b: float) -> tuple[str, str]:
     """Format two different numbers with enough digits (at least 6) to tell them apart."""
     for digits in range(6, 18):
         text_a, text_b = f"{a:.{digits}g}", f"{b:.{digits}g}"
-        if text_a != text_b:
+        if text_a != text_b or digits == 17:  # 17 significant digits tell any two doubles apart
             return text_a, text_b
-    return repr(a), repr(b)
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def _round_outward(value: float, *, up: bool) -> float:
@@ -337,7 +337,7 @@ class SpectralResponse(ABC):
                 band value is exact for the linearly interpolated spectrum and no guard
                 applies: that the spectrum is resolved by the grid is the caller's
                 responsibility. Requesting ``"nodal"`` for a tabulated response, the guard
-                cannot detect unresolved sub-structure of the table.
+                can miss unresolved sub-structure of the table.
             min_coverage: smallest acceptable :meth:`coverage`, 0 to 1.
 
         Raises:
@@ -827,8 +827,9 @@ class TabulatedResponse(SpectralResponse):
     between the outermost wavelengths where ``R`` crosses half its maximum (linear
     interpolation), or NaN if ``R`` is still at or above half maximum at an end of the
     table. The default quadrature for a table is ``"projected"`` (``"auto"``): the guard compares
-    whole-band moments and cannot see errors that cancel between parts of a band, so a table
-    requested explicitly with ``"nodal"`` is not protected against unresolved sub-structure;
+    whole-band moments and can miss errors that cancel between parts of a band, so a table
+    requested explicitly with ``"nodal"`` is not reliably protected against unresolved
+    sub-structure;
     for the nodal rule the grid step must be no larger than the table's narrowest edge.
 
     Args:
