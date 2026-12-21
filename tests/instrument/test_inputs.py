@@ -507,3 +507,56 @@ def test_analytic_snr_argument_types() -> None:
 
 def test_the_detector_parameters_type_is_exported() -> None:
     assert isinstance(PARAMS, DetectorParameters)
+
+
+# ------------------------------------------------------------------ remaining argument checks
+
+
+def test_a_huge_python_int_is_refused_not_overflowed() -> None:
+    with pytest.raises(InvalidInstrumentParameterError, match="float64 range"):
+        make_params(read_noise_electrons=10**400)
+
+
+def test_odd_seed_types_are_refused_with_the_argument_name() -> None:
+    for bad in ({1, 2}, object(), 1 + 2j):
+        with pytest.raises(InvalidInstrumentParameterError, match="noise_seed"):
+            collect_charge(np.ones(3), PARAMS, bad)  # type: ignore[arg-type]
+
+
+def test_detect_block_mask_and_charge_checks() -> None:
+    electrons = np.ones((2, 3))
+    with pytest.raises(InvalidInstrumentParameterError, match=r"valid.*boolean"):
+        detect_block(electrons, PARAMS, 1, valid=np.ones((2, 3)))
+    with pytest.raises(InstrumentShapeError, match="valid"):
+        detect_block(electrons, PARAMS, 1, valid=np.ones((3, 3), dtype=bool))
+    with pytest.raises(InstrumentShapeError, match="masked"):
+        detect_block(electrons, PARAMS, 1, valid=np.ma.masked_array(np.ones((2, 3), dtype=bool)))
+    with pytest.raises(InvalidSignalError, match="charge_electrons"):
+        add_read_noise(np.array([1.0, np.nan]), PARAMS, 1)
+
+
+def test_a_single_spectrum_runs_through_simulate_dn_as_one_row() -> None:
+    """A 1-D radiance (one spectrum) gives ``(n_bands,)`` DN; maps may be per-band vectors."""
+    spectrum = np.full(GRID.size, 0.03)
+    result = simulate_dn(
+        spectrum,
+        GRID,
+        BANDS,
+        PARAMS,
+        7,
+        prnu_gain=np.array([1.0, 1.01]),
+        valid=np.array([True, False]),
+    )
+    assert result.dn.shape == (2,)
+    assert result.valid.tolist() == [True, False]
+    assert result.dn[1] == 0
+    again = simulate_dn_block(spectrum, GRID, BANDS, PARAMS, 7, prnu_gain=np.array([1.0, 1.01]))
+    assert again.dn[0] == result.dn[0]
+
+
+def test_simulate_dn_refuses_maps_that_do_not_broadcast_to_the_output() -> None:
+    for name in ("prnu_gain", "dark_current_gain", "offset_electrons"):
+        with pytest.raises(InstrumentShapeError, match=name):
+            simulate_dn(GOOD, GRID, BANDS, PARAMS, 1, **{name: np.ones((5, 3, 2))})
+        with pytest.raises(InvalidInstrumentParameterError, match=name):
+            simulate_dn(GOOD, GRID, BANDS, PARAMS, 1, **{name: "map"})

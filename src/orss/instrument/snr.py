@@ -1,4 +1,8 @@
-"""Analytic signal-to-noise ratio and noise-equivalent radiance difference."""
+"""Analytic signal-to-noise ratio and noise-equivalent radiance difference.
+
+**Thread safety.** All functions are pure (no shared state), so they may be called from several
+threads at once; :class:`SnrResult` is a frozen dataclass.
+"""
 
 from __future__ import annotations
 

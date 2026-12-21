@@ -49,7 +49,7 @@ ROOT = np.random.SeedSequence(160_103)  # the one root of every seed in this mod
     S_QUANT,
     S_READ_AFTER_SAT,
     S_MISC,
-    S_REPRO,
+    S_DRNU_LIMIT,
 ) = ROOT.spawn(11)
 N_PIXELS = 100_000
 N_RENDERS = 10
@@ -209,7 +209,7 @@ def test_fixed_pattern_maps_statistics() -> None:
 
 
 def test_dark_current_map_cannot_be_negative_at_its_limit() -> None:
-    drnu = make_dark_current_map((200_000,), relative_std=MAX_DRNU_RELATIVE_STD, seed=S_MISC)
+    drnu = make_dark_current_map((200_000,), relative_std=MAX_DRNU_RELATIVE_STD, seed=S_DRNU_LIMIT)
     assert drnu.min() > 0
     assert np.isfinite(drnu).all()
 

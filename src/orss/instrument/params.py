@@ -4,6 +4,9 @@
 :mod:`orss.instrument` takes. :func:`detector_parameters_from_spec` fills it from a sensor
 document (:class:`~orss.instrument.spec.SensorSpec`) and :func:`band_set_from_spec` builds
 the matching :class:`~orss.core.BandSet`, so the core's resolution guard applies.
+
+**Thread safety.** :class:`DetectorParameters` is a frozen dataclass and the functions are pure,
+so all may be used from several threads at once.
 """
 
 from __future__ import annotations

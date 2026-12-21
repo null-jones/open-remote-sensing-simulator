@@ -2,8 +2,8 @@
 
 Oracles: the documented stream derivation written out independently with NumPy generators; the
 whole-image result for every split of the image into blocks; ``tracemalloc`` for memory.
-Seeds: one root ``SeedSequence(160_601)`` spawned once into ``SEEDS`` (named entries); the
-shuffle orders come from ``SeedSequence(160_602)`` entries of their own.
+Seeds: one root ``SeedSequence(160_601)`` spawned once into the named ``S_...`` entries; a
+entry needing several independent seeds spawns from itself once at import.
 """
 
 from __future__ import annotations
@@ -53,8 +53,14 @@ from orss.instrument.streams import (
     S_INDEPENDENCE,
     S_MEMORY,
     S_THREADS,
-) = np.random.SeedSequence(160_601).spawn(9)
-S_ORDER = np.random.SeedSequence(160_602).spawn(4)
+    S_BLOCKS,
+    S_ROOT_SEQUENCE,
+    S_FLOAT32,
+    *S_ORDER,  # four entries for the shuffles
+    S_WORKERS_ROOT,
+) = np.random.SeedSequence(160_601).spawn(17)
+MEM_SEEDS = S_MEMORY.spawn(5)  # 0: scene, 1-3: the maps, 4: noise
+S_WORKERS = S_WORKERS_ROOT.spawn(8)
 
 ROWS, COLS = 7, 5
 GRID = SpectralGrid.regular(400.0, 900.0, 2.0)
@@ -194,22 +200,27 @@ def test_frames_are_independent_and_reproducible() -> None:
 def test_results_do_not_depend_on_other_use_of_the_seed_sequence() -> None:
     """Item 1: the derivation uses no global spawn counter: spawning children from the same
     ``SeedSequence`` before, between or after the calls does not change the output."""
-    root = np.random.SeedSequence(1234)
+    root = S_ROOT_SEQUENCE
     first = collect_charge(np.full((3, 4), 100.0), PARAMS, root)
     root.spawn(7)
     second = collect_charge(np.full((3, 4), 100.0), PARAMS, root)
     assert np.array_equal(first, second)
-    fresh = collect_charge(np.full((3, 4), 100.0), PARAMS, np.random.SeedSequence(1234))
+    fresh = collect_charge(
+        np.full((3, 4), 100.0),
+        PARAMS,
+        np.random.SeedSequence(S_ROOT_SEQUENCE.entropy, spawn_key=S_ROOT_SEQUENCE.spawn_key),
+    )
     assert np.array_equal(first, fresh)
 
 
 def test_int_seed_and_seed_sequence_agree() -> None:
     """An int, a sequence of ints and the equivalent ``SeedSequence`` are the same seed."""
     x = np.full((2, 3), 300.0)
-    a = collect_charge(x, PARAMS, 99)
-    b = collect_charge(x, PARAMS, np.random.SeedSequence(99))
-    c = collect_charge(x, PARAMS, [99])
-    d = collect_charge(x, PARAMS, np.int64(99))
+    value = 160_611  # an int entropy; the same value in each accepted spelling
+    a = collect_charge(x, PARAMS, value)
+    b = collect_charge(x, PARAMS, np.random.SeedSequence(value))
+    c = collect_charge(x, PARAMS, [value])
+    d = collect_charge(x, PARAMS, np.int64(value))
     assert np.array_equal(a, b)
     assert np.array_equal(a, c)
     assert np.array_equal(a, d)
@@ -265,7 +276,7 @@ def test_map_blocks_equal_rows_of_the_whole_map_in_any_order(kind: str) -> None:
     """Item 1: whole-map and block generation agree bit for bit for blocks of 1, 2 and 3 rows
     generated in a shuffled order; the value of a pixel does not depend on its position in the
     block."""
-    seed = np.random.SeedSequence(4242)
+    seed = S_BLOCKS
     shape = (9, 5, 3)
     if kind == "prnu":
         whole = make_prnu_map(shape, relative_std=0.05, seed=seed)
@@ -295,8 +306,8 @@ def test_float32_storage_is_the_float64_value_rounded_once() -> None:
         (make_dark_current_map, {"relative_std": 1.0}),
         (make_offset_map, {"std_electrons": 3.0}),
     ):
-        f32 = factory((40, 40, 3), seed=77, **kwargs)  # type: ignore[operator]
-        f64 = factory((40, 40, 3), seed=77, dtype=np.float64, **kwargs)  # type: ignore[operator]
+        f32 = factory((40, 40, 3), seed=S_FLOAT32, **kwargs)  # type: ignore[operator]
+        f64 = factory((40, 40, 3), seed=S_FLOAT32, dtype=np.float64, **kwargs)  # type: ignore[operator]
         assert f32.dtype == np.float32
         assert f64.dtype == np.float64
         assert np.array_equal(f32, f64.astype(np.float32))
@@ -350,17 +361,19 @@ def _peak_extra_bytes(rows: int, cols: int, chunk_bytes: int, n_wavelengths: int
     spec = sensor_spec(centres_nm=centres, fwhm_nm=20.0, bit_depth=12)
     params = detector_parameters_from_spec(spec)
     bands = band_set_from_spec(spec, grid)
-    data = np.random.default_rng(S_MEMORY).uniform(0.01, 0.06, (rows, cols, n_wavelengths))
+    data = np.random.default_rng(MEM_SEEDS[0]).uniform(0.01, 0.06, (rows, cols, n_wavelengths))
     data = data.astype(np.float32)
     row = (cols, n_bands)
     maps = {
-        "prnu_gain": prnu_pattern(row, relative_std=0.01, seed=1),
-        "dark_current_gain": dark_current_pattern(row, relative_std=0.3, seed=2),
-        "offset_electrons": offset_pattern(row, std_electrons=2.0, seed=3),
+        "prnu_gain": prnu_pattern(row, relative_std=0.01, seed=MEM_SEEDS[1]),
+        "dark_current_gain": dark_current_pattern(row, relative_std=0.3, seed=MEM_SEEDS[2]),
+        "offset_electrons": offset_pattern(row, std_electrons=2.0, seed=MEM_SEEDS[3]),
     }
     tracemalloc.start()
     try:
-        result = simulate_dn(data, grid, bands, params, 5, max_chunk_bytes=chunk_bytes, **maps)
+        result = simulate_dn(
+            data, grid, bands, params, MEM_SEEDS[4], max_chunk_bytes=chunk_bytes, **maps
+        )
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
@@ -417,7 +430,7 @@ def test_simulate_dn_block_is_deterministic_when_called_from_several_threads() -
     whole = simulate_dn(data, GRID, BANDS, PARAMS, S_THREADS, **maps).dn
 
     def work(worker: int) -> np.ndarray:
-        rng = np.random.default_rng(np.random.SeedSequence(160_603, spawn_key=(worker,)))
+        rng = np.random.default_rng(S_WORKERS[worker])
         out = np.zeros_like(whole)
         for _ in range(3):  # repeat so that the threads overlap in time
             for row in rng.permutation(ROWS):

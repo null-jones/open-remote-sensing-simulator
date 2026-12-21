@@ -202,3 +202,12 @@ def test_every_public_name_has_a_docstring(name: str) -> None:
     obj = getattr(instrument, name)
     if inspect.isfunction(obj) or inspect.isclass(obj):
         assert (inspect.getdoc(obj) or "").strip(), name
+
+
+@pytest.mark.parametrize("name", [*PHYSICS_FUNCTIONS, "noise_equivalent_radiance"])
+def test_thread_safety_is_documented_for_every_public_function(name: str) -> None:
+    """Item 6: each public function's docstring, or its module's, states its thread safety."""
+    func = _public_callable(name)
+    module = sys.modules[func.__module__]
+    text = ((inspect.getdoc(func) or "") + (module.__doc__ or "")).lower()
+    assert "thread safety" in text, name

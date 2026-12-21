@@ -33,7 +33,7 @@ from orss.instrument import (
 )
 
 GRID = SpectralGrid.regular(400.0, 900.0, 1.0)
-SEEDS = np.random.SeedSequence(160_001).spawn(5)  # 0-3: random band sets; 4: chunking test
+SEEDS = np.random.SeedSequence(160_001).spawn(6)  # 0-3: random band sets; 4: chunking; 5: sums
 
 
 def test_hand_computed_electrons() -> None:
@@ -410,7 +410,7 @@ def test_signal_electrons_is_exactly_responsivity_times_photon_radiance() -> Non
 def test_band_photon_radiance_matches_an_explicit_sum_for_random_spectra() -> None:
     """Item 5: against ``sum_i q_i L_i lambda_i / (h c)`` written as a loop with explicit
     constants and the core's weights; tolerance 1e-12 (summation order only)."""
-    rng = np.random.default_rng(SEEDS[4])
+    rng = np.random.default_rng(SEEDS[5])
     bands = BandSet.from_gaussians(GRID, centre_nm=[500.0, 700.0], fwhm_nm=30.0)
     cube = rng.uniform(0.0, 1.0, (3, 4, GRID.size))
     got = band_photon_radiance(cube, GRID, bands)
