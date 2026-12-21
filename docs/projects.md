@@ -77,11 +77,14 @@ Every path is resolved inside the project root; nothing is created by resolving.
   case. At most 16 components and 1024 characters. The checks are done with `lstat` and every
   failure is an `OrssError`: `UnsafePathError` for a path problem, `ProjectIOError` when the file
   system refuses (permission denied); a raw `PermissionError` or `ENAMETOOLONG` never escapes.
-  (An earlier version of this page said a public function raised nothing else without that being
-  true of `resolve_in_project`; it is now.)
 * The project's own directories (`documents`, `revisions`, `outputs`, `cache`, the per-document
   revision directories, `revisions/objects`) and `project.yaml` must not be symbolic links.
   Opening a project whose layout contains one raises `UnsafePathError`.
+
+Each document's revision directory also holds `.ids/<revision id>` files (the revision's number),
+so a full id is found by reading one record. They are hints only: the record is read and its id
+compared, a missing or wrong hint falls back to reading the history, and `verify_project` ignores
+them.
 
 ## Documents
 
