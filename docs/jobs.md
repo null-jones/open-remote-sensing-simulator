@@ -17,12 +17,30 @@ runner.wait(job.job_id, 5.0)  # up to 5 s; .timed_out says whether it ended
 runner.cancel(job.job_id)
 runner.result(job.job_id)  # the typed result, once the job is final
 runner.list_jobs(project_root="project", states=["failed"], limit=20)  # newest first, paged
+runner.inspect(job.job_id)  # the internal view (paths, pids): for the server's own code
 runner.delete(job.job_id)  # a final job; its output files are kept
 runner.prune(older_than_s=7 * 86400)  # final jobs that ended a week ago
 ```
 
 The default registry is **empty**: a runner offers only the operations it is given (the test
 operations come from `OperationRegistry.with_builtins()`).
+
+## Two views of a job
+
+`status`, `list_jobs`, `wait` and `result` return the **client view** (`JobStatus`, `JobOutcome`),
+which an adapter may return as it is. It names the project by `project` (the workspace slug,
+`None` for a job given a directory) and `project_id` (the manifest's id: a project deleted and
+created again under the same slug has another one), and the output by `area` and `output_path`
+(`outputs/job-1a2b...`, relative to the project). It holds **no absolute path and no process
+id**; the paths a job knows (its output directory, its project, the jobs directory, the
+workspace) are written `<output>`, `<project>`, `<jobs>` and `<workspace>` in error messages and
+details, warnings and log lines. Two limits: the traceback in `error.detail` names source files
+of the server, and an exception raised to the adapter (`CorruptJobStateError` names the damaged
+file) is the adapter's to shorten.
+
+`inspect(job_id)` returns the **internal view** (`JobDetails`, a `JobStatus` with `project_root`,
+`output_dir`, `supervisor_pid`, `worker_pid` and the error texts as stored) for the runner's own
+code, tests and operators. Never return it to a client.
 
 ## States
 
@@ -77,14 +95,33 @@ submit(operation, parameters, *, project=None, project_root=None, area=None, out
 
 **Who calls what.** An HTTP or MCP adapter makes its runner with
 `JobRunner.for_workspace(workspace)` and submits with `project="<slug>"` only: the slug is
-resolved with `Workspace.path`, so no client-supplied path ever reaches the file system. The
-adapter must never pass `project_root` or `output_dir` from a client. Those two stay for library
-use (scripts, tests, a trusted caller), where a path is a normal thing to hold. A runner made
-with `for_workspace` keeps its jobs in `<workspace root>/.orss-jobs` (a name that starts with a
-dot, so it is not a project slug and `Workspace.list` never shows it). `for_workspace` accepts
-the other `JobRunner` arguments (`max_concurrent`, `registry`, ...). A slug that is invalid or
-unknown, or `project` on a runner without a workspace, is an `InvalidJobRequestError` with the
-field error `project`.
+resolved with `Workspace.path`, so no client-supplied path ever reaches the file system. Such a
+runner **refuses** `project_root` and `output_dir` (and `project_root` in `list_jobs`) with
+`InvalidJobRequestError`, so an adapter that forwards every argument it receives cannot be
+talked into a path; a test (`test_adapter_contract.py`) sends hostile values in every argument
+of `submit` and requires an ORSS error or an accepted job, nothing else, and nothing written
+outside the jobs directory and the project's outputs. `project_root` and `output_dir` stay for
+library use (scripts, tests, a trusted caller) on a runner made with `JobRunner(dir)`. A runner
+made with `for_workspace` keeps its jobs in `<workspace root>/.orss-jobs` (a name that starts
+with a dot, so it is not a project slug and `Workspace.list` never shows it). `for_workspace`
+accepts the other `JobRunner` arguments (`max_concurrent`, `registry`, ...). A slug that is
+invalid or unknown raises the project store's own error (`invalid_project`, or
+`project_not_found`, which an adapter maps to 404 like any project call); `project` on a runner
+without a workspace is an `InvalidJobRequestError`.
+
+**A project recreated under the same slug.** The job records the slug and the manifest's
+`project_id`. If the project is deleted and another one created under the slug while the job
+waits, the worker (and the partial-output marker) compare the ids and refuse:
+the job fails with `unsafe_job_output` (`details.project_id` names the id it expected), and
+nothing is written. The remaining window is the instant between that check and the creation of
+the output directory.
+
+**Deleting a project.** `runner.project_is_busy(slug)` is true while a job of the project is
+queued, starting or running. `delete_project(workspace, runner, slug, force=False)` calls
+`workspace.delete(slug, force=force, busy=runner.project_is_busy)`: the project store refuses to
+delete a busy project. An adapter's delete endpoint calls it instead of `Workspace.delete`.
+`force` must be exactly `True` or `False`. A job submitted while the delete is running is not
+seen by the check; its worker then finds the project gone (or another project) and fails.
 
 * **Parameters.** Validated against the operation's model before anything is written. NaN and
   infinite numbers are refused (`InvalidJobParametersError`, naming `parameters.<path>`): JSON
@@ -124,7 +161,13 @@ field error `project`.
 * **Idempotency.** `idempotency_key` (1 to 128 characters from `A-Z a-z 0-9 . _ : -`), scoped to
   the project. Submitting the same key with the same request returns the existing job; with a
   different operation, parameters, inputs or output location it raises
-  `IdempotencyConflictError` (`idempotency_conflict`). `delete` releases the key.
+  `IdempotencyConflictError` (`idempotency_conflict`). `delete` releases the key. The request
+  that is compared is the operation, parameters, pinned inputs, project and its id, area,
+  output directory, `label` and `cancel_grace_s` (the effective value). The key is looked up
+  *before* the output directory is checked for emptiness, so repeating the request of a finished
+  job that wrote into an `output_dir` returns that job. The key file is written before the job
+  directory appears, so a process killed at any step leaves either no job (a retry creates one)
+  or a job that holds its key (a retry returns it), never a second job.
 * **Label and grace.** `label` is plain text up to 200 characters and refuses control and
   bidirectional characters. `cancel_grace_s` must be a finite number above 0 and at most seven
   days; infinities, NaN, huge integers, booleans and text are refused.
@@ -179,8 +222,18 @@ def render(parameters: Parameters, context: JobContext) -> Result:
   `O_NOFOLLOW`, which cannot be redirected at all. A replaced directory raises
   `UnsafeJobOutputError` (`unsafe_job_output`) and fails the job. The runner itself writes only
   the partial-output marker, through the same descriptor-based walk (see Persistence).
+* **Directory products** (a Zarr store, a tile tree): `with context.output_subdir("cube.zarr") as
+  sub:` creates the subdirectory (or reopens an existing real directory) relative to the output
+  directory's descriptor with `O_NOFOLLOW` and returns an `OutputDirectory`: `sub.open(name)`,
+  `sub.mkdir(name)`, `sub.subdir(name)` work through its descriptor, and `sub.check()` raises
+  `UnsafeJobOutputError` if it is no longer the directory found at its path. A library that
+  insists on a path (zarr's `LocalStore`) takes `sub.path`, which is checked at the moment it is
+  read. That is as far as the runner can go; what stays the operation's responsibility is (1) to
+  take `path` as late as possible and use it once, (2) to let nothing else write into the store,
+  and (3) to call `sub.check()` again after a long write, before it reports success.
 * **Errors.** An exception becomes `failed` with `error.code="operation_failed"`, the exception
-  type, a message and the last 4000 characters of the traceback. Text copied into errors is
+  type, a message and the last 4000 characters of the traceback. A `JobError` raised in the job
+  keeps its own code, field errors, valid names and `details` (bounded JSON). Text copied into errors is
   bounded (messages 2000 characters, details 4000) and control and bidirectional characters are
   written as `\x1b` or `\u202e`; the same escaping applies to log lines and stage texts.
 * **Results.** The result model is stored as JSON in `outcome.json`, at most 4 MiB; a larger
@@ -224,7 +277,11 @@ kills its own process) and `test.stress` (oversized, non-finite, noisy or hostil
 ### Cost estimates
 
 An operation may provide `estimator(parameters) -> CostEstimate` (time in seconds and/or disk
-in bytes, `confidence` low/medium/high and a `basis` sentence). `runner.estimate(name,
+in bytes, `confidence` low/medium/high and a `basis` of at most 2000 characters). The estimator
+is the operation author's code: if it raises (or returns something that is not a `CostEstimate`,
+or a `CostEstimate` that is invalid) that is a bug in the operation, not a client error, so the
+exception propagates from `estimate` and `submit` and an adapter answers it as an internal error;
+nothing is written. `runner.estimate(name,
 parameters)` returns it before anything is submitted (or `None` if the operation has none), and
 the estimate is stored with the job.
 
@@ -245,22 +302,24 @@ directory with a `JobRunner` sees every job and can cancel it.
     progress.json             latest progress report (with a sequence number)
     log.txt                   log lines
     cancel_requested          marker holding the time of the request
+    output_prepared           marker: the worker created (or found empty) the output directory
     outcome.json              result or error written by the operation process (at most 4 MiB)
     worker.lock               liveness: held by the supervisor and the operation process
     supervisor.lock           liveness of the supervisor alone
     worker.log                stdout and stderr of the workers (bounded)
 ```
 
-Every JSON file carries `schema_version` (**2**) and is written with `orss._fsutil.atomic_write`
+Every JSON file carries `schema_version` (**3**) and is written with `orss._fsutil.atomic_write`
 (a temporary sibling, then a rename), so a reader sees the old or the new content, never half;
 state, record, outcome, sequence and idempotency files are also synced to disk (file and
 directory), progress reports are not (`durable=False`: they are disposable and frequent). A
 symbolic link or directory where one of these files belongs is refused, never followed; reads go
 through `read_untrusted` (bounded, no symbolic link). Times are ISO 8601 UTC strings
 in fields named `*_utc` (`submitted_utc`, `started_utc`, `finished_utc`, `updated_utc`,
-`requested_utc`), as in the project store. Files of schema 1 (epoch-second times) are refused:
-opening a jobs directory that holds version-1 jobs raises `CorruptJobStateError` saying so, and
-a single version-1 file does the same for that job. A job directory is created complete in
+`requested_utc`), as in the project store. Schema 3 added the project slug and `project_id` to
+`job.json` and `details` to a stored error. Files of an older schema are refused (schema 1 had
+epoch-second times): opening a jobs directory that holds version-1 jobs raises
+`CorruptJobStateError` saying so, and a single older file does the same for that job. A job directory is created complete in
 `.staging/` and renamed into place; all state transitions happen under a directory-wide `flock`,
 which the kernel releases if its holder dies. Job ids are `job-` and 12 hex digits unless an id
 factory is injected (1 to 64 **lower-case** characters from `a-z 0-9 _ -`; anything else is
@@ -270,7 +329,15 @@ refused, which blocks path traversal and case collisions).
 `state.json` and move in step with it (the state file is written first, so a crash leaves a
 mismatch that the next call repairs). They let the hot paths avoid reading every job: see
 Scaling. `rebuild_index()` rebuilds them from the job directories if somebody edits the
-directory by hand. An index entry whose job directory is gone is deleted when seen; an
+directory by hand. An index entry whose job directory is gone is deleted when seen (a directory or other file
+that cannot be unlinked is reported by `list_jobs` in `problems` as `index_entry_unusable`
+instead of failing every call, as is a name that is no index entry; `rebuild_index` removes
+anything in the index directories). `state.json` is the only truth: an entry in `final/` that
+names another state never makes `prune` delete a job, and `place_entry` removes entries that
+disagree. `delete` removes the job directory first, in one rename, then the entries and the key;
+an interrupted delete or prune leaves either the whole job (visible, key held) or none of it
+(stale entries are removed when seen, a key that points at nothing is free).
+ an
 interrupted submit leaves a `.staging` directory, removed once it is older than 60 s.
 
 **Configuration.** `max_concurrent` lives in `.config.json`, so every runner and every supervisor
@@ -303,11 +370,24 @@ looks at it, with an unknown exit status if the operation process died too.
 **Hard deadline without a supervisor.** If a cancel was requested, its grace period plus the
 2 s SIGTERM wait plus a 5 s margin have passed, the supervisor is dead (`supervisor.lock` free)
 and the worker lock is still held, the next `status`, `list_jobs` or `wait` call sends SIGTERM to
-the operation's process group (SIGKILL after 2 s), then finalises the job as `cancelled` with
-`cancel_mode="hard_deadline"`. It signals only the recorded worker pid and only if that process is
-still its own group leader (a reused pid is not signalled). It waits for the processes with the
-directory lock held, so that call can take up to about four seconds. A job whose workers are
-all gone and whose deadline has passed is `cancelled`, not `failed`.
+the operation's process group (SIGKILL once 2 s have passed), then finalises the job as
+`cancelled` with `cancel_mode="hard_deadline"`. It signals only the recorded worker pid and only
+if that process is still its own group leader (a reused pid is not signalled). The signals are
+sent under the directory lock but **the wait for the processes to exit happens with no lock
+held** (lock, signal, release, sleep, lock again and look), so one slow call never stalls the
+other threads; that call itself can take about four seconds. A job whose workers are all gone
+and whose deadline has passed is `cancelled`, not `failed`.
+
+**A stopped supervisor.** A supervisor that is alive holds the lock, so the path above does not
+apply to it. Decision: a supervisor that is still alive 60 s (`SUPERVISOR_STUCK_S`) after that
+deadline has not done its job (stopped with SIGSTOP, starved, deadlocked); the status call then
+kills it and the operation's process group (SIGKILL) and finalises the job as above.
+
+**A stray holder of the lock.** The operation process makes the lock descriptor close-on-exec,
+so programs it starts never hold it. A process that forks without starting a program inherits it
+anyway; if the supervisor is dead, the outcome file exists and the recorded worker pid is no
+longer a live process-group leader, the job is finalised from its outcome although the lock is
+still held.
 
 **Output safety.** Paths can be redirected while a job runs, so the runner never writes through a
 path it checked earlier. The worker opens the output directory one component at a time with
@@ -317,7 +397,9 @@ recorded one. The partial-output marker is written after the same walk (and the 
 `resolve_in_project` check), as a new file renamed over the old name relative to the descriptor, so
 neither a link planted at the output path, nor a link planted at the marker's own name, nor a
 replaced parent directory can send it elsewhere. `delete` and `prune` never touch output
-directories.
+directories. The marker is written only into a directory the job prepared (`output_prepared`
+exists, written by the worker after it created or verified the directory): a job refused at
+start (not empty, project replaced) never writes into a directory it did not create.
 
 **Queue.** At most `max_concurrent` jobs run at once; the rest wait in submission order (a sequence
 number allocated under the lock, so it holds across processes). A finishing supervisor starts the
@@ -385,14 +467,19 @@ Use the service, not the files. For all of these the typed models are JSON.
 * **Submit.** `submit(...)` returns a `JobStatus` immediately. Return its `job_id` to the caller.
   Validation errors (`UnknownOperationError` lists the registered operations,
   `InvalidJobParametersError` names each field path and lists the valid fields) are returned as
-  `error_info(exc)` (`JobErrorInfo`: `code`, `message`, `field_errors`, `valid`).
+  `orss.services.errors_info.error_info(exc)` (`code`, `message`, `field_errors`, `valid`,
+  `details`). The jobs package has no public `error_info`: adapters use that one.
+* **Change counter.** `change_counter` rises with every state change, progress report, log line,
+  cancel request, and every move up the queue. One rare exception: if a start fails and puts an
+  earlier job back in the queue, jobs behind it can move down and the counter of a queued job
+  falls; the next change is still a difference, so compare for inequality, not order.
 * **Poll.** `status(job_id)` is cheap (a few small file reads and one lock; see Scaling). Return
   `progress.fraction`, `progress.stage` and `log_tail`. For a model, poll no faster than about once
   per second and stop at `is_terminal`.
 * **Wait.** Prefer `wait(job_id, timeout_s)` with a timeout of a few seconds (an MCP tool call or an
   HTTP request must not outlive its own timeout). `timed_out=true` is a normal answer: say "still
   running at 40 %" and let the caller call again. For server-sent events, loop on `wait(job_id, 1.0)`
-  and emit an event whenever `status.change_counter` differs from the last one sent: it never
+  and emit an event whenever `status.change_counter` differs from the last one sent: it (almost) never
   decreases and moves with every state change, progress report and log line.
 * **Finish.** When `state` is `succeeded`, `result(job_id)` returns the operation's result model as
   JSON. For `failed`, `status.error` (or `result(...).error`) says what happened; for `cancelled`,
@@ -400,8 +487,10 @@ Use the service, not the files. For all of these the typed models are JSON.
   raises `JobNotFinishedError` (`code="job_not_finished"`).
 * **Cancel.** `cancel(job_id)` is safe to repeat and returns the new status; a running job shows
   `cancel_requested=true` until it ends.
-* **List.** `list_jobs(project_root=, states=, limit=, before=)` returns a page and `next_cursor`;
-  pass it as `before` for the next page. Unreadable jobs appear in `problems`.
+* **List.** `list_jobs(project=<slug>, states=, limit=50, cursor=None)` (keyword-only; `limit` 1
+  to 1000) returns a page with `next_cursor` (an opaque string, `None` on the last page),
+  `has_more` and, unfiltered, `total`; pass `next_cursor` as `cursor` for the next page.
+  Unreadable jobs and index entries appear in `problems`, each `Problem(code, message, path)`.
 * **Clean up.** `delete(job_id)` removes one final job, `prune(older_than_s, states)` the old ones.
 * **Errors.** Every public call raises only `JobError`s (operating-system errors become
   `JobStorageError`, wrong argument types `InvalidJobRequestError`), each with a stable `code`; map
@@ -410,14 +499,20 @@ Use the service, not the files. For all of these the typed models are JSON.
   `unsafe_job_output` 422, `job_storage_error` 503), never in the service. Three errors carry
   structured `details` (returned by `orss.services.errors_info.error_info(exc)`):
   `idempotency_conflict` has `existing_job_id` and `idempotency_key` (so a client can fetch the
-  job that holds the key), `job_storage_error` has `path` and `os_error`, `unsafe_job_output`
-  has `path` when known. The full error-code table is in [projects.md](projects.md#error-codes).
+  job that holds the key), `job_storage_error` has `os_error` only (the path is not given to
+  clients), `unsafe_job_output` has `path` when known (written `<output>` in client views). The full error-code table is in [projects.md](projects.md#error-codes).
   The `JobErrorInfo` stored in a failed job uses the same codes: a `JobError` raised inside an
   operation or by the worker (`unsafe_job_output` when the output directory is refused) is stored
-  with its own `code`; any other exception, including a project error such as `unsafe_path`, is
+  with its own `code` and `details`; any other exception, including a project error such as `unsafe_path`, is
   `operation_failed` and `exception_type` names the class. A test checks every job and project
   error class: `error_info(exc)` is strict JSON with the class's code and the runner's
   `JobErrorInfo` agrees.
+  Only `OSError` and the runner's own argument checks are turned into client errors: a
+  `TypeError`, `ValueError`, pydantic `ValidationError`, `OverflowError` or `RecursionError` raised
+  by the runner's code or an operation's estimator is a bug and propagates. Hostile input (nesting
+  deeper than 32, more than 100 000 values, integers over 256 bits, `wait` timeouts above 60 s,
+  `poll_interval_s` below 0.05, `max_concurrent` outside 1 to 64, a flag that is not exactly a
+  boolean) is refused where it is parsed.
 
 ## Worker start-up
 

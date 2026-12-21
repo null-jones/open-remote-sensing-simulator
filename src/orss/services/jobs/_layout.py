@@ -15,6 +15,7 @@
         progress.json           latest progress report (ProgressFile), written by the operation
         log.txt                 log lines appended by the operation
         cancel_requested        marker: its existence is the cancellation request
+        output_prepared         marker: the worker created (or verified empty) the output directory
         outcome.json            result or error written by the operation process (OutcomeFile)
         worker.lock             flock held by the supervisor and the operation process
         supervisor.lock         flock held by the supervisor only
@@ -94,6 +95,10 @@ class JobPaths:
         return self.directory / "cancel_requested"
 
     @property
+    def output_prepared(self) -> Path:
+        return self.directory / "output_prepared"
+
+    @property
     def outcome(self) -> Path:
         return self.directory / "outcome.json"
 
@@ -115,14 +120,21 @@ class _Persisted(BaseModel):
 
 
 class JobRecord(_Persisted):
-    """``job.json``: what was submitted. Never changes."""
+    """``job.json``: what was submitted. Never changes.
 
-    schema_version: Literal[2] = JOB_SCHEMA_VERSION
+    ``project`` is the workspace slug (``None`` for a job given a project directory),
+    ``project_id`` the manifest's id when the job was submitted; the worker refuses to write into
+    a project whose id is another one (a project deleted and created again under the slug).
+    """
+
+    schema_version: Literal[3] = JOB_SCHEMA_VERSION
     job_id: str
     seq: int
     operation: OperationSpec
     parameters: dict[str, JsonValue]
     label: str | None = None
+    project: str | None = None
+    project_id: str | None = None
     project_root: str | None = None
     area: Area | None = None
     output_dir: str | None = None
@@ -149,7 +161,7 @@ class StateFile(_Persisted):
     about the end of the job (for example that the partial-output marker could not be written).
     """
 
-    schema_version: Literal[2] = JOB_SCHEMA_VERSION
+    schema_version: Literal[3] = JOB_SCHEMA_VERSION
     state: JobState
     revision: int = 0
     start_attempts: int = 0
@@ -167,7 +179,7 @@ class StateFile(_Persisted):
 class ProgressFile(_Persisted):
     """``progress.json``; ``sequence`` counts the reports."""
 
-    schema_version: Literal[2] = JOB_SCHEMA_VERSION
+    schema_version: Literal[3] = JOB_SCHEMA_VERSION
     sequence: int = Field(default=0, ge=0)
     fraction: float = Field(ge=0, le=1)
     stage: str
@@ -177,7 +189,7 @@ class ProgressFile(_Persisted):
 class OutcomeFile(_Persisted):
     """``outcome.json``: how the operation process ended, written by that process itself."""
 
-    schema_version: Literal[2] = JOB_SCHEMA_VERSION
+    schema_version: Literal[3] = JOB_SCHEMA_VERSION
     kind: Literal["succeeded", "failed", "cancelled"]
     result: dict[str, JsonValue] | None = None
     error: JobErrorInfo | None = None
@@ -187,12 +199,12 @@ class OutcomeFile(_Persisted):
 class CancelFile(_Persisted):
     """``cancel_requested``: the request and when it was made."""
 
-    schema_version: Literal[2] = JOB_SCHEMA_VERSION
+    schema_version: Literal[3] = JOB_SCHEMA_VERSION
     requested_utc: UtcTime
 
 
 class ConfigFile(_Persisted):
     """``.config.json``: settings every runner and supervisor of the directory agrees on."""
 
-    schema_version: Literal[2] = JOB_SCHEMA_VERSION
+    schema_version: Literal[3] = JOB_SCHEMA_VERSION
     max_concurrent: int = Field(ge=1)

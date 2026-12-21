@@ -11,8 +11,22 @@ directory the job was given and then returns the path (a short window remains be
 and the write); or ``context.output_dir_fd`` with ``dir_fd=`` in ``os.open`` (``O_NOFOLLOW``),
 which cannot be redirected at all. Either way a replaced directory raises
 :class:`~orss.errors.UnsafeJobOutputError` and fails the job.
+
+**Directory products** (a Zarr store, a tile tree) are written into a subdirectory made with
+``context.output_subdir(name)``. It returns an :class:`OutputDirectory`: the subdirectory is
+created and opened relative to the output directory's descriptor with ``O_NOFOLLOW``, so it is
+a real directory inside the output directory whatever happens to the path afterwards, and its
+own descriptor serves ``open``/``mkdir``/``subdir`` the same way. A library that insists on a
+path (zarr's ``LocalStore``) gets ``OutputDirectory.path``, which is re-checked (both the
+subdirectory and the output directory) at the moment it is read. That is as far as the runner
+can go: a library that opens paths itself is exposed to a replacement between the check and its
+own ``open``. What stays the operation's responsibility is therefore (1) to take ``path`` as
+late as possible and use it once, (2) to write nothing the library does not need into the
+store from other processes, and (3) to call :meth:`OutputDirectory.check` again after a long
+write, before it reports success.
 """
 
+import contextlib
 import math
 import os
 import re
@@ -24,7 +38,7 @@ from pathlib import Path
 from orss.errors import InvalidProgressError, JobCancelledError, UnsafeJobOutputError
 from orss.services.jobs._files import write_text
 from orss.services.jobs._layout import ProgressFile
-from orss.services.jobs._safedir import same_directory
+from orss.services.jobs._safedir import open_subdirectory, same_directory
 from orss.services.jobs._text import escape_text
 from orss.services.jobs.models import JobInput, utc_now
 
@@ -34,6 +48,7 @@ __all__ = [
     "MAX_STAGE_CHARS",
     "CancellationToken",
     "JobContext",
+    "OutputDirectory",
     "ProgressReporter",
 ]
 
@@ -135,6 +150,87 @@ class ProgressReporter:
 _PLAIN_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}")
 
 
+def _check_plain_name(name: object) -> str:
+    if not isinstance(name, str) or not _PLAIN_NAME.fullmatch(name) or name.endswith("."):
+        raise UnsafeJobOutputError(
+            f"output name {name!r} is not a plain name; use 1-128 characters from "
+            "A-Z a-z 0-9 . _ - without '/'"
+        )
+    return name
+
+
+class OutputDirectory:
+    """A subdirectory of a job's output directory, held open by descriptor (see the module
+    docstring). Use it as a context manager or call :meth:`close`.
+
+    ``fd`` serves ``os.open(name, flags | os.O_NOFOLLOW, dir_fd=fd)``; :meth:`open`,
+    :meth:`mkdir` and :meth:`subdir` do that with the name checked.
+    """
+
+    def __init__(self, fd: int, path: Path, root: "JobContext") -> None:
+        self._fd: int | None = fd
+        self._path = path
+        self._context = root
+
+    @property
+    def fd(self) -> int:
+        """The directory descriptor.
+
+        Raises:
+            UnsafeJobOutputError: the directory was closed.
+        """
+        if self._fd is None:
+            raise UnsafeJobOutputError(f"the output directory {self._path.name!r} is closed")
+        return self._fd
+
+    def check(self) -> None:
+        """Raise :class:`~orss.errors.UnsafeJobOutputError` unless this is still the directory
+        found at its path inside the job's output directory (and that is still the output
+        directory the job was given)."""
+        self._context.check_output_dir()
+        if not same_directory(self._path, self.fd):
+            raise UnsafeJobOutputError(
+                f"the output subdirectory {self._path.name!r} is no longer the directory this "
+                "job created (it was replaced, moved or made a symbolic link while the job "
+                "ran); stopping so that nothing is written outside it"
+            )
+
+    @property
+    def path(self) -> Path:
+        """The path of the directory, after :meth:`check` (for a library that needs a path)."""
+        self.check()
+        return self._path
+
+    def open(self, name: str, flags: int = os.O_WRONLY | os.O_CREAT | os.O_EXCL) -> int:
+        """Open the plain file ``name`` in this directory (``O_NOFOLLOW`` added)."""
+        _check_plain_name(name)
+        return os.open(name, flags | os.O_NOFOLLOW, 0o644, dir_fd=self.fd)
+
+    def mkdir(self, name: str) -> None:
+        """Create the plain directory ``name`` here (existing is fine if it is a directory)."""
+        _check_plain_name(name)
+        child = open_subdirectory(self.fd, name)
+        os.close(child)
+
+    def subdir(self, name: str) -> "OutputDirectory":
+        """A nested :class:`OutputDirectory` ``name``, created if missing."""
+        _check_plain_name(name)
+        return OutputDirectory(open_subdirectory(self.fd, name), self._path / name, self._context)
+
+    def close(self) -> None:
+        """Close the descriptor (safe to call twice)."""
+        if self._fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(self._fd)
+            self._fd = None
+
+    def __enter__(self) -> "OutputDirectory":
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+
 @dataclass(frozen=True)
 class JobContext:
     """Passed to an operation: its job id, output directory (``None`` if the job has none; the
@@ -183,6 +279,25 @@ class JobContext:
             )
         self.check_output_dir()
         return self.output_dir / name
+
+    def output_subdir(self, name: str) -> OutputDirectory:
+        """Create (or open, if it is already a real directory) the subdirectory ``name`` of the
+        output directory and return it as an :class:`OutputDirectory`; the caller closes it.
+
+        Raises:
+            UnsafeJobOutputError: the job has no output directory or no descriptor, ``name`` is
+                not a plain name, the output directory was replaced, or ``name`` exists and is
+                a symbolic link or a file.
+        """
+        if self.output_dir is None or self.output_dir_fd is None:
+            raise UnsafeJobOutputError(
+                "this job has no output directory descriptor; output_subdir needs a job "
+                "with an output directory"
+            )
+        _check_plain_name(name)
+        self.check_output_dir()
+        fd = open_subdirectory(self.output_dir_fd, name)
+        return OutputDirectory(fd, self.output_dir / name, self)
 
     def open_output(self, name: str, flags: int = os.O_WRONLY | os.O_CREAT | os.O_EXCL) -> int:
         """Open the plain file ``name`` in the output directory through the held descriptor
