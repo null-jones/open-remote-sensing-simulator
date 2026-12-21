@@ -12,6 +12,7 @@ ORSS is developed by AI agents under an orchestrator, with the project owner ver
 | Scientific reviewer | Checks physics, mathematics and numerical method against published sources |
 | Code reviewer | Checks structure, clarity, conventions, tests and coverage |
 | Adversarial reviewer | Tries to break the code and the tests |
+| Usability reviewer | For user-interface packages only: uses the running app to complete user tasks without reading the code, and reports what failed or confused |
 
 ## Life of a work package
 
@@ -38,6 +39,18 @@ ORSS is developed by AI agents under an orchestrator, with the project owner ver
 - No open blocker or unexplained major finding.
 - Public behaviour is documented; physics has its equation and reference.
 - Anything unverified (for example GPU paths) is stated in STATUS.md, not hidden.
+
+## User-interface work is verified by using the app
+
+Required by the owner (2026-12-20) for the Web Studio and for any more advanced interface that follows it. Reading code and passing unit tests is not evidence that an interface works.
+
+- **Development.** A UI work package is not done until its developer has started the real application, carried out each acceptance criterion as a user would in a browser, and attached evidence: a screenshot or recording per criterion, and an automated end-to-end test (Playwright) that repeats the same steps against the running app with its real backend. Mocked-backend component tests do not count towards this.
+- **Review.** UI packages get a fourth reviewer, the **usability reviewer**, who does not read the code first. They receive only the user-facing task ("create a scene with three objects, assign materials, run a preview, read a spectrum from a pixel"), drive the running app, and report where they got stuck, what broke, what was slow, and what was confusing, with screenshots. They test at desktop and narrow widths, by keyboard alone, with an empty project and with a large one, and with the backend slow or failing.
+- **Adversarial review** of UI packages is also done through the app: invalid input in every field, rapid repeated actions, navigation mid-operation, reload during a running job, two tabs on one project.
+- **Orchestrator.** Before a UI milestone is announced, the orchestrator walks the milestone's user journeys in the app and includes the screenshots in the milestone notice.
+- **Owner.** Milestone verification for UI work is a list of journeys to try in the app, not a list of commands.
+
+The same rule applies to the MCP server: its packages are verified by a real model session using the tools to complete a task end to end, not only by tool-contract tests.
 
 ## Reviewer charters
 
