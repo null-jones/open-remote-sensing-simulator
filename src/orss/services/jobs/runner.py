@@ -913,8 +913,8 @@ class JobRunner:
                 raise InvalidJobRequestError(f"at most {MAX_INPUTS} inputs are allowed")
             if not isinstance(item, JobInput | Mapping):
                 raise InvalidJobRequestError(
-                    f"invalid input: inputs[{index}] must be a JobInput or a mapping with kind, name and "
-                    f"revision_id, got {type(item).__name__}",
+                    f"invalid input: inputs[{index}] must be a JobInput or a mapping with kind, "
+                    f"name and revision_id, got {type(item).__name__}",
                     field_errors=[(f"inputs[{index}]", "expected a mapping")],
                 )
             try:
