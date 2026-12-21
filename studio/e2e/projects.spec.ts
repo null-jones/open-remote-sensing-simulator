@@ -55,6 +55,7 @@ test('a project is created and a scene written by keyboard alone', async ({ page
   await tabTo('New scene');
   await page.keyboard.press('Enter');
   await page.keyboard.type('flat');
+  await expect(page.getByLabel('Start from')).toContainText('Example: flat_site');
   await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
   await expect(page.getByText('Not saved yet')).toBeVisible();

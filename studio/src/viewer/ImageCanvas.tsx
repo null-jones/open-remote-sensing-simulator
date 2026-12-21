@@ -66,6 +66,19 @@ export function ImageCanvas(props: Props) {
 
   // Follow the stage while the view is still the fitted one, so a resize keeps it centred.
   const fitted = useRef<View>(null);
+  const lastSize = useRef(size);
+  useEffect(() => {
+    // A view chosen by hand keeps the same place in the middle when the stage changes size.
+    const before = lastSize.current;
+    lastSize.current = size;
+    const { view: now } = latest.current;
+    if (!now || now === fitted.current || before.width === 0 || before === size) return;
+    onView({
+      ...now,
+      x: now.x + (size.width - before.width) / 2,
+      y: now.y + (size.height - before.height) / 2,
+    });
+  }, [size, onView]);
   useEffect(() => {
     if (size.width === 0 || (view && view !== fitted.current)) return;
     const next = fit(image, size);

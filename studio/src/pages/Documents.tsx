@@ -238,7 +238,12 @@ function NewDocument(props: { slug: string; kind: Kind; taken: string[]; onClose
           <button type="button" onClick={props.onClose}>
             Cancel
           </button>
-          <button type="submit" className="primary" disabled={taken}>
+          <button
+            type="submit"
+            className="primary"
+            // The offered starting point must have arrived, or the choice is not the one shown.
+            disabled={taken || examples.isPending || presets.isPending}
+          >
             Create
           </button>
         </footer>

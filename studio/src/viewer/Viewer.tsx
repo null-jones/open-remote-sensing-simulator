@@ -355,13 +355,13 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
                 ))}
               </div>
             )}
-            {mode === 'rgb' && presets.length > 0 && (
+            {presets.length > 0 && (
               <div className="presets">
                 {presets.map((p) => (
                   <button
                     key={p.id}
                     type="button"
-                    aria-pressed={p.bands.join() === rgb.join()}
+                    aria-pressed={mode === 'rgb' && p.bands.join() === rgb.join()}
                     onClick={() => set({ mode: 'rgb', rgb: p.bands })}
                   >
                     {p.label}

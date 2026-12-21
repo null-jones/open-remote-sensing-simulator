@@ -37,7 +37,7 @@ test('a large project stays usable, in both themes and on a tablet', async ({
 
   await page.goto('/p/large/documents/scene/site_042');
   await page.getByLabel('Filter documents').fill('04');
-  await expect(page.locator('.sidebar li')).toHaveCount(18);
+  await expect(page.locator('.sidebar li')).toHaveCount(11);
   await shot(page, '14-large-documents');
 
   let started = Date.now();

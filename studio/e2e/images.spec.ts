@@ -30,8 +30,7 @@ test('bands, contrast, spectra, area, labels and CSV', async ({ page, request })
   await page.getByRole('button', { name: 'Single band' }).click();
   await expect(shown).toHaveText(/^\d+(\.\d+)? nm$/);
   await page.getByRole('button', { name: 'True colour' }).click();
-  await expect(page.getByRole('button', { name: 'Single band' })).toBeVisible();
-  await page.getByRole('button', { name: 'Colour', exact: true }).click();
+  await expect(shown).toContainText(/^R /);
   await page.getByRole('button', { name: 'Reset contrast' }).click();
 
   const box = (await page.locator('.stage').boundingBox())!;

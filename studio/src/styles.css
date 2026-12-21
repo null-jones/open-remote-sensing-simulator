@@ -910,7 +910,8 @@ a.stretch::after {
   border-block: 1px solid var(--line);
   background: var(--panel);
   white-space: nowrap;
-  overflow: auto;
+  flex-wrap: wrap;
+  row-gap: 0;
   flex: none;
 }
 .spectra {

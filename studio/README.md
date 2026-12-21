@@ -1,7 +1,7 @@
 # ORSS Web Studio
 
 The browser interface of ORSS: projects, documents, runs and an image viewer. It only talks to
-the HTTP API (`docs/api.md`); all behaviour lives in `orss.services`.
+the HTTP API (`docs/http-api.md`); all behaviour lives in `orss.services`.
 
 ## Use it
 
@@ -24,7 +24,7 @@ Runs page.
 
 `mise exec -- pnpm dev` (in `studio/`) serves with hot reload and proxies `/api` to
 `http://127.0.0.1:8000` (`ORSS_API` changes it). `pnpm run api` regenerates the typed client from
-`schemas/openapi.json`. `mise run studio-check` and `mise run studio-e2e` are the checks.
+`docs/openapi.json`. `mise run studio-check` and `mise run studio-e2e` are the checks.
 
 ## Keys
 

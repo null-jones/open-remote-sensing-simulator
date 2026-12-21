@@ -50,7 +50,7 @@ export function SpectrumChart(props: {
   }, []);
 
   const left = 64;
-  const right = 12;
+  const right = 22;
   const top = 8;
   const bottom = 38;
   const all = curves.flatMap((c) =>

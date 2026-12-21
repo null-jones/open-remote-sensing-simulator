@@ -10,6 +10,7 @@ None of it is physics. Run from the repository root::
 """
 
 import argparse
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -126,7 +127,8 @@ def main() -> None:
     args = parser.parse_args()
     if not (args.project / "project.yaml").is_file():
         parser.error(f"{args.project} is not an ORSS project (no project.yaml)")
-    print(write(args.project, args.name, args.rows, args.cols, args.bands, args.seed))
+    path = write(args.project, args.name, args.rows, args.cols, args.bands, args.seed)
+    sys.stdout.write(f"{path}\n")
 
 
 if __name__ == "__main__":

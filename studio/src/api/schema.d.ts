@@ -655,7 +655,7 @@ export interface components {
              * Problems
              * @default []
              */
-            problems: components["schemas"]["orss__services___common__Problem"][];
+            problems: components["schemas"]["Problem"][];
             /** Total */
             total: number;
         };
@@ -989,7 +989,7 @@ export interface components {
              * Problems
              * @default []
              */
-            problems: components["schemas"]["orss__services__jobs__models__Problem"][];
+            problems: components["schemas"]["Problem"][];
             /** Total */
             total?: number | null;
         };
@@ -1345,6 +1345,21 @@ export interface components {
             /** Text */
             text: string;
         };
+        /**
+         * Problem
+         * @description One thing wrong with an entry of a listing: a damaged document, an unreadable project, a
+         *     stray file. ``code`` is stable and snake_case (a client switches on it), ``message`` says
+         *     what is wrong and what to do, ``path`` names the entry relative to the listed container (a
+         *     project-relative path, a slug or ``null``), never an absolute server path.
+         */
+        Problem: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Path */
+            path?: string | null;
+        };
         /** ProductDetails */
         ProductDetails: {
             /** Cols */
@@ -1500,7 +1515,7 @@ export interface components {
              * Problems
              * @default []
              */
-            problems: components["schemas"]["orss__services___common__Problem"][];
+            problems: components["schemas"]["Problem"][];
             /** Projects */
             projects: components["schemas"]["ProjectSummary"][];
             /** Total */
@@ -1766,35 +1781,6 @@ export interface components {
             values: (number | null)[];
             /** Wavelength Nm */
             wavelength_nm: number[] | null;
-        };
-        /**
-         * Problem
-         * @description One thing wrong with an entry of a listing: a damaged document, an unreadable project, a
-         *     stray file. ``code`` is stable and snake_case (a client switches on it), ``message`` says
-         *     what is wrong and what to do, ``path`` names the entry relative to the listed container (a
-         *     project-relative path, a slug or ``null``), never an absolute server path.
-         */
-        orss__services___common__Problem: {
-            /** Code */
-            code: string;
-            /** Message */
-            message: string;
-            /** Path */
-            path?: string | null;
-        };
-        /**
-         * Problem
-         * @description Something wrong that a listing reports instead of failing: ``code`` (stable, snake_case),
-         *     ``message`` (what is wrong and what to do) and ``path`` (where, relative to the jobs
-         *     directory: a job id such as ``job-1a2b...`` or an index entry such as ``running/<name>``).
-         */
-        orss__services__jobs__models__Problem: {
-            /** Code */
-            code: string;
-            /** Message */
-            message: string;
-            /** Path */
-            path: string;
         };
     };
     responses: never;
