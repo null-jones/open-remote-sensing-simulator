@@ -1,0 +1,31 @@
+{
+  "variant": "metal_ad_mono",
+  "spp": 32,
+  "base_seed": 20270502,
+  "rows": [
+    {
+      "seed": 1367308733,
+      "zero_vs_ref_rms_rel": 8.766087081642812e-07,
+      "positive_vs_ref_max_rel": 2.489690211149309e-05,
+      "noise_rms_rel_of_ref": 0.3425527061116832
+    },
+    {
+      "seed": 1417009454,
+      "zero_vs_ref_rms_rel": 9.062179636924013e-07,
+      "positive_vs_ref_max_rel": 2.9209794288886926e-05,
+      "noise_rms_rel_of_ref": 0.35215989763798317
+    },
+    {
+      "seed": 3089553117,
+      "zero_vs_ref_rms_rel": 8.994702310358073e-07,
+      "positive_vs_ref_max_rel": 2.196585430369602e-05,
+      "noise_rms_rel_of_ref": 0.35018521644890505
+    },
+    {
+      "seed": 3301368968,
+      "zero_vs_ref_rms_rel": 8.694072755291241e-07,
+      "positive_vs_ref_max_rel": 3.15857091299776e-05,
+      "noise_rms_rel_of_ref": 0.3371600524609596
+    }
+  ]
+}

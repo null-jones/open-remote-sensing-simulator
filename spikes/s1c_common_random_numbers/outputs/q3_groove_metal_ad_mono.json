@@ -1,0 +1,377 @@
+{
+  "variant": "metal_ad_mono",
+  "base_seed": 20270420,
+  "seeds": [
+    2408415332,
+    1494325632,
+    3180146703,
+    480669073,
+    1841293174,
+    3984019270,
+    2848359988,
+    3691180245,
+    1395437189,
+    3759691529,
+    3018702671,
+    3210569002,
+    915099138,
+    2977835471,
+    4192909816,
+    2949662151,
+    3464377623,
+    4254976012,
+    2623558946,
+    2568823594,
+    1563544440,
+    2484716328,
+    3718084911,
+    1545781749,
+    1274581713,
+    1755194511,
+    2907591212,
+    3109397026,
+    20563248,
+    3163779362,
+    334833703,
+    2599346681
+  ],
+  "oracle_rel_unc": 0.0005,
+  "rows": [
+    {
+      "emitter": "sun",
+      "rho_left": 0.22196572722431943,
+      "rho_right": 0.33482632154293396,
+      "max_abs_rel_err_column": 0.00042710517598409936,
+      "image_mean_rel_err": -1.2749030279257667e-05,
+      "max_abs_z": 0.7342077527067523,
+      "z_rms": 0.41761051447901854,
+      "wavelength_nm": 500.0,
+      "rr_depth": 5,
+      "spp": 512,
+      "n_seeds": 32
+    },
+    {
+      "emitter": "sun",
+      "rho_left": 0.14839675671768107,
+      "rho_right": 0.05816039283060173,
+      "max_abs_rel_err_column": 0.000309002641398215,
+      "image_mean_rel_err": -2.7699827890637074e-05,
+      "max_abs_z": 0.599744850929811,
+      "z_rms": 0.26462265527793494,
+      "wavelength_nm": 1000.0,
+      "rr_depth": 5,
+      "spp": 512,
+      "n_seeds": 32
+    },
+    {
+      "emitter": "sun",
+      "rho_left": 0.0709067627486549,
+      "rho_right": 0.3293669805253498,
+      "max_abs_rel_err_column": 0.0003599752571465942,
+      "image_mean_rel_err": -3.142344399154062e-05,
+      "max_abs_z": 0.7118835489227524,
+      "z_rms": 0.30003382453586286,
+      "wavelength_nm": 1650.0,
+      "rr_depth": 5,
+      "spp": 512,
+      "n_seeds": 32
+    },
+    {
+      "emitter": "sun",
+      "rho_left": 0.17522725662606053,
+      "rho_right": 0.5556648381200531,
+      "max_abs_rel_err_column": 0.0006450303605918251,
+      "image_mean_rel_err": -2.4610598967078623e-05,
+      "max_abs_z": 0.9604209112048471,
+      "z_rms": 0.46412187386927417,
+      "wavelength_nm": 2300.0,
+      "rr_depth": 5,
+      "spp": 512,
+      "n_seeds": 32
+    },
+    {
+      "emitter": "sun",
+      "rho_left": 0.9,
+      "rho_right": 0.9,
+      "max_abs_rel_err_column": 0.0026390311197730387,
+      "image_mean_rel_err": 3.573416609681246e-05,
+      "max_abs_z": 2.0790119874153197,
+      "z_rms": 0.7784568938968777,
+      "wavelength_nm": 0.0,
+      "rr_depth": 5,
+      "spp": 512,
+      "n_seeds": 32
+    },
+    {
+      "emitter": "sun",
+      "rho_left": 0.22196572722431943,
+      "rho_right": 0.33482632154293396,
+      "max_abs_rel_err_column": 0.0004110148343892117,
+      "image_mean_rel_err": -1.3834886560593063e-05,
+      "max_abs_z": 0.735836759478443,
+      "z_rms": 0.4086848478556901,
+      "wavelength_nm": 500.0,
+      "rr_depth": 100,
+      "spp": 512,
+      "n_seeds": 32
+    },
+    {
+      "emitter": "sun",
+      "rho_left": 0.14839675671768107,
+      "rho_right": 0.05816039283060173,
+      "max_abs_rel_err_column": 0.0003075178473953555,
+      "image_mean_rel_err": -2.7812568619389744e-05,
+      "max_abs_z": 0.5968631828762657,
+      "z_rms": 0.26330319415681275,
+      "wavelength_nm": 1000.0,
+      "rr_depth": 100,
+      "spp": 512,
+      "n_seeds": 32
+    },
+    {
+      "emitter": "sun",
+      "rho_left": 0.0709067627486549,
+      "rho_right": 0.3293669805253498,
+      "max_abs_rel_err_column": 0.00035663543008823684,
+      "image_mean_rel_err": -3.118615753050502e-05,
+      "max_abs_z": 0.705253477493029,
+      "z_rms": 0.3006411360129265,
+      "wavelength_nm": 1650.0,
+      "rr_depth": 100,
+      "spp": 512,
+      "n_seeds": 32
+    },
+    {
+      "emitter": "sun",
+      "rho_left": 0.17522725662606053,
+      "rho_right": 0.5556648381200531,
+      "max_abs_rel_err_column": 0.0006013687429280434,
+      "image_mean_rel_err": -2.1931433009547696e-05,
+      "max_abs_z": 0.9040773281714167,
+      "z_rms": 0.4630806886682323,
+      "wavelength_nm": 2300.0,
+      "rr_depth": 100,
+      "spp": 512,
+      "n_seeds": 32
+    },
+    {
+      "emitter": "sun",
+      "rho_left": 0.9,
+      "rho_right": 0.9,
+      "max_abs_rel_err_column": 0.002852563401566588,
+      "image_mean_rel_err": 0.00010077647244166599,
+      "max_abs_z": 2.2813439083013285,
+      "z_rms": 0.8653431848444302,
+      "wavelength_nm": 0.0,
+      "rr_depth": 100,
+      "spp": 512,
+      "n_seeds": 32
+    },
+    {
+      "emitter": "constant",
+      "rho_left": 0.22196572722431943,
+      "rho_right": 0.33482632154293396,
+      "max_abs_rel_err_column": 0.001804784336354448,
+      "image_mean_rel_err": -0.00031575654654225627,
+      "max_abs_z": 1.7469676864193904,
+      "z_rms": 0.8516555723198554,
+      "wavelength_nm": 500.0,
+      "rr_depth": 5,
+      "spp": 512,
+      "n_seeds": 32
+    },
+    {
+      "emitter": "constant",
+      "rho_left": 0.14839675671768107,
+      "rho_right": 0.05816039283060173,
+      "max_abs_rel_err_column": 0.002266822813040026,
+      "image_mean_rel_err": -0.0006561626009263799,
+      "max_abs_z": 1.8088228901797598,
+      "z_rms": 0.8653407898595326,
+      "wavelength_nm": 1000.0,
+      "rr_depth": 5,
+      "spp": 512,
+      "n_seeds": 32
+    },
+    {
+      "emitter": "constant",
+      "rho_left": 0.0709067627486549,
+      "rho_right": 0.3293669805253498,
+      "max_abs_rel_err_column": 0.0024663635217001545,
+      "image_mean_rel_err": -0.00012181792290910654,
+      "max_abs_z": 1.7773359722685174,
+      "z_rms": 0.8635996776760066,
+      "wavelength_nm": 1650.0,
+      "rr_depth": 5,
+      "spp": 512,
+      "n_seeds": 32
+    },
+    {
+      "emitter": "constant",
+      "rho_left": 0.17522725662606053,
+      "rho_right": 0.5556648381200531,
+      "max_abs_rel_err_column": 0.001812887458676804,
+      "image_mean_rel_err": -0.00020323289901269526,
+      "max_abs_z": 1.6041311304499526,
+      "z_rms": 0.8498887711006653,
+      "wavelength_nm": 2300.0,
+      "rr_depth": 5,
+      "spp": 512,
+      "n_seeds": 32
+    },
+    {
+      "emitter": "constant",
+      "rho_left": 0.9,
+      "rho_right": 0.9,
+      "max_abs_rel_err_column": 0.000941606714868759,
+      "image_mean_rel_err": -0.0003015328425008956,
+      "max_abs_z": 1.2134611052452475,
+      "z_rms": 0.623562741081272,
+      "wavelength_nm": 0.0,
+      "rr_depth": 5,
+      "spp": 512,
+      "n_seeds": 32
+    },
+    {
+      "emitter": "constant",
+      "rho_left": 0.22196572722431943,
+      "rho_right": 0.33482632154293396,
+      "max_abs_rel_err_column": 0.0018847002759465603,
+      "image_mean_rel_err": -0.00029757805949837124,
+      "max_abs_z": 1.7795864214121042,
+      "z_rms": 0.8602270268979467,
+      "wavelength_nm": 500.0,
+      "rr_depth": 100,
+      "spp": 512,
+      "n_seeds": 32
+    },
+    {
+      "emitter": "constant",
+      "rho_left": 0.14839675671768107,
+      "rho_right": 0.05816039283060173,
+      "max_abs_rel_err_column": 0.0022736436595318654,
+      "image_mean_rel_err": -0.000653693250159515,
+      "max_abs_z": 1.8076586711769458,
+      "z_rms": 0.8663576833341506,
+      "wavelength_nm": 1000.0,
+      "rr_depth": 100,
+      "spp": 512,
+      "n_seeds": 32
+    },
+    {
+      "emitter": "constant",
+      "rho_left": 0.0709067627486549,
+      "rho_right": 0.3293669805253498,
+      "max_abs_rel_err_column": 0.0024906357327107997,
+      "image_mean_rel_err": -0.00012081513099282404,
+      "max_abs_z": 1.7668556638838377,
+      "z_rms": 0.868518583589648,
+      "wavelength_nm": 1650.0,
+      "rr_depth": 100,
+      "spp": 512,
+      "n_seeds": 32
+    },
+    {
+      "emitter": "constant",
+      "rho_left": 0.17522725662606053,
+      "rho_right": 0.5556648381200531,
+      "max_abs_rel_err_column": 0.0019611011867208816,
+      "image_mean_rel_err": -0.0001628906260512375,
+      "max_abs_z": 1.6522626160479073,
+      "z_rms": 0.8451977355276343,
+      "wavelength_nm": 2300.0,
+      "rr_depth": 100,
+      "spp": 512,
+      "n_seeds": 32
+    },
+    {
+      "emitter": "constant",
+      "rho_left": 0.9,
+      "rho_right": 0.9,
+      "max_abs_rel_err_column": 0.0013460649079962694,
+      "image_mean_rel_err": -0.0002745667575847488,
+      "max_abs_z": 1.9481295399035834,
+      "z_rms": 0.7466079732154735,
+      "wavelength_nm": 0.0,
+      "rr_depth": 100,
+      "spp": 512,
+      "n_seeds": 32
+    }
+  ],
+  "length_effect": {
+    "sun": [
+      {
+        "half_length_m": 5.0,
+        "image_mean_rel_err": -0.004428417857171518,
+        "max_abs_z": 8.617822749833929
+      },
+      {
+        "half_length_m": 10.0,
+        "image_mean_rel_err": -0.000364768710554908,
+        "max_abs_z": 2.9430121195080523
+      },
+      {
+        "half_length_m": 25.0,
+        "image_mean_rel_err": 0.00010077643929240487,
+        "max_abs_z": 2.281345934220852
+      },
+      {
+        "half_length_m": 50.0,
+        "image_mean_rel_err": 0.00012459766009986772,
+        "max_abs_z": 2.271568663134187
+      },
+      {
+        "half_length_m": 100.0,
+        "image_mean_rel_err": -0.0018184297675143402,
+        "max_abs_z": 4.646958656899641
+      },
+      {
+        "half_length_m": 200.0,
+        "image_mean_rel_err": -0.022627445021134562,
+        "max_abs_z": 38.96568482478791
+      },
+      {
+        "half_length_m": 1000.0,
+        "image_mean_rel_err": -0.0831750381879569,
+        "max_abs_z": 126.8132296394486
+      }
+    ],
+    "constant": [
+      {
+        "half_length_m": 5.0,
+        "image_mean_rel_err": 0.0008449747075565117,
+        "max_abs_z": 2.537898004594551
+      },
+      {
+        "half_length_m": 10.0,
+        "image_mean_rel_err": -0.00015232575453816288,
+        "max_abs_z": 1.6890920155719291
+      },
+      {
+        "half_length_m": 25.0,
+        "image_mean_rel_err": -0.0002745668655800282,
+        "max_abs_z": 1.9481318611933682
+      },
+      {
+        "half_length_m": 50.0,
+        "image_mean_rel_err": -0.00027965115109940264,
+        "max_abs_z": 1.9191127984407526
+      },
+      {
+        "half_length_m": 100.0,
+        "image_mean_rel_err": -0.003066691923896414,
+        "max_abs_z": 9.284998174107402
+      },
+      {
+        "half_length_m": 200.0,
+        "image_mean_rel_err": -0.04196328376369751,
+        "max_abs_z": 80.19980098236141
+      },
+      {
+        "half_length_m": 1000.0,
+        "image_mean_rel_err": -0.16333971346454979,
+        "max_abs_z": 226.35753548842172
+      }
+    ]
+  }
+}

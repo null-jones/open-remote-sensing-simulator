@@ -1,0 +1,53 @@
+{
+  "n_seeds": 16,
+  "median_rel_sd_one_render": 0.03377619937666701,
+  "median_spectral_shape_jitter": 0.026458429092960176,
+  "mixture_residual_median": 1.7643761782333307e-08,
+  "mixture_residual_max": 3.0848809377822695e-08,
+  "corr_adjacent": 0.9851755563990754,
+  "corr_adjacent_ci95": [
+    0.9849722373686877,
+    0.9853811567040964
+  ],
+  "corr_lag7": 0.5428006894251703,
+  "corr_lag7_ci95": [
+    0.5396436318279753,
+    0.5458090648064712
+  ],
+  "corr_far_lag13": 0.17907098023921594,
+  "corr_far_lag13_ci95": [
+    0.17404588931996592,
+    0.18390824784390428
+  ],
+  "variant": "metal_ad_mono",
+  "map": "B2",
+  "sampler": "independent",
+  "spp": 256,
+  "n_nodes": 441,
+  "base_seed": 20270402,
+  "seeds": [
+    2673350814,
+    1020224779,
+    2441160418,
+    1928236561,
+    58157249,
+    3134076250,
+    3000679993,
+    2621595997,
+    4012594893,
+    1755188026,
+    1766839340,
+    1630532432,
+    291822258,
+    752062375,
+    1921035107,
+    2111485765
+  ],
+  "wall_s": 21.440080041997135,
+  "wavelength_image_mean_max_abs_rel_err": 0.0011597941573089354,
+  "wavelength_image_mean_max_abs_z": 1.6226267405911923,
+  "wavelength_image_mean_z_rms": 0.7926955605626781,
+  "band_image_mean_max_abs_rel_err": 0.0011453895928943414,
+  "band_image_mean_max_abs_z": 1.6151456489461182,
+  "pure_pixel_note": null
+}

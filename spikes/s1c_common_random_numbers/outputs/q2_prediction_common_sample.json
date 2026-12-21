@@ -1,0 +1,42 @@
+{
+  "scene": "B2",
+  "sampler": "independent (multinomial)",
+  "rows": [
+    {
+      "spp": 128,
+      "median_rel_sd_one_render": 0.049574434596539305,
+      "median_spectral_shape_jitter": 0.04396156899588004,
+      "corr_adjacent": 0.7369825247757298,
+      "corr_lag7": -0.19860193333186102,
+      "corr_far_lag13": 0.8415286280842406,
+      "n_bands": 14
+    },
+    {
+      "spp": 256,
+      "median_rel_sd_one_render": 0.03505441887670192,
+      "median_spectral_shape_jitter": 0.031085523548587055,
+      "corr_adjacent": 0.7369825247757297,
+      "corr_lag7": -0.19860193333186102,
+      "corr_far_lag13": 0.8415286280842404,
+      "n_bands": 14
+    },
+    {
+      "spp": 1024,
+      "median_rel_sd_one_render": 0.01752720943835096,
+      "median_spectral_shape_jitter": 0.015542761774293527,
+      "corr_adjacent": 0.7369825247757297,
+      "corr_lag7": -0.19860193333186102,
+      "corr_far_lag13": 0.8415286280842404,
+      "n_bands": 14
+    },
+    {
+      "spp": 256,
+      "median_rel_sd_one_render": 0.035478687859626795,
+      "median_spectral_shape_jitter": 0.03137369698732719,
+      "corr_adjacent": 0.9851644598692001,
+      "corr_lag7": 0.544206746319318,
+      "corr_far_lag13": 0.1843142705497735,
+      "n_bands": 64
+    }
+  ]
+}

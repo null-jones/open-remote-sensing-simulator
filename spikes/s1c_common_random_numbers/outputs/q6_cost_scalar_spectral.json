@@ -1,0 +1,54 @@
+{
+  "variant": "scalar_spectral",
+  "kind": "spectral",
+  "px64_bands14": {
+    "spp_measured": 16,
+    "render_s": 0.011650083994027227,
+    "us_per_sample": 0.17776617422526897
+  },
+  "px64_bands64": {
+    "spp_measured": 16,
+    "render_s": 0.019233750004786998,
+    "us_per_sample": 0.29348373420390317
+  },
+  "px64_bands128": {
+    "spp_measured": 16,
+    "render_s": 0.026284334002411924,
+    "us_per_sample": 0.4010671081910999
+  },
+  "px64_bands256": {
+    "spp_measured": 16,
+    "render_s": 0.038516667002113536,
+    "us_per_sample": 0.5877176971758047
+  },
+  "px64_bands421": {
+    "spp_measured": 16,
+    "render_s": 0.06172333299764432,
+    "us_per_sample": 0.9418233184455005
+  },
+  "px512_bands14": {
+    "spp_measured": 4,
+    "render_s": 0.24016891699284315,
+    "us_per_sample": 0.2290429277351791
+  },
+  "px512_bands64": {
+    "spp_measured": 4,
+    "render_s": 0.3336249999993015,
+    "us_per_sample": 0.318169593810369
+  },
+  "px512_bands128": {
+    "spp_measured": 4,
+    "render_s": 0.46318308399349917,
+    "us_per_sample": 0.441725810998439
+  },
+  "px512_bands256": {
+    "spp_measured": 4,
+    "render_s": 0.6545825420034816,
+    "us_per_sample": 0.6242585582766358
+  },
+  "px512_bands421": {
+    "spp_measured": 4,
+    "render_s": 1.0832853330066428,
+    "us_per_sample": 1.033101399428027
+  }
+}
