@@ -17,16 +17,17 @@ import json
 import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
-
-import numpy as np
-from numpy.typing import NDArray
+from typing import TYPE_CHECKING, Any
 
 from orss.errors import MeshFormatError
 from orss.scene.scatter import Bounds
 from orss.scene.spec.models import MAX_SLOTS, Mesh, SceneSpec
 from orss.specs.base import Problem, name_listing, suffix_extension
 from orss.specs.codes import IssueCode, Severity
+
+if TYPE_CHECKING:  # numpy is imported when an extent is read: the document checks stay light
+    import numpy as np
+    from numpy.typing import NDArray
 
 __all__ = ["MeshFormatError", "MeshSlots", "read_mesh_bounds", "read_mesh_slots", "slot_problems"]
 
@@ -111,7 +112,9 @@ def read_mesh_slots(data: bytes, path: str) -> MeshSlots:
     return MeshSlots((), unnamed=True)
 
 
-def _bounds_of(points: Iterable[Iterable[float]] | NDArray[np.float64]) -> Bounds:
+def _bounds_of(points: "Iterable[Iterable[float]] | NDArray[np.float64]") -> Bounds:
+    import numpy as np
+
     array = np.asarray(points, dtype=np.float64)
     if array.ndim != 2 or array.shape[0] == 0 or array.shape[1] != 3:
         raise MeshFormatError("has no vertices")
@@ -148,6 +151,8 @@ _PLY_TYPES = {
 
 
 def _ply_bounds(data: bytes) -> Bounds:
+    import numpy as np
+
     header, found, body = data.partition(b"end_header")
     body = body[body.find(b"\n") + 1 :]
     lines = [line.split() for line in header.decode("ascii", "replace").splitlines()]
@@ -186,7 +191,9 @@ def _ply_bounds(data: bytes) -> Bounds:
         raise MeshFormatError("is not a readable PLY file") from exc
 
 
-def _node_matrix(node: Mapping[str, Any]) -> NDArray[np.float64]:
+def _node_matrix(node: Mapping[str, Any]) -> "NDArray[np.float64]":
+    import numpy as np
+
     if "matrix" in node:
         return np.asarray(node["matrix"], dtype=np.float64).reshape(4, 4).T  # column major
     x, y, z, w = (float(v) for v in node.get("rotation", (0, 0, 0, 1)))
@@ -204,6 +211,8 @@ def _node_matrix(node: Mapping[str, Any]) -> NDArray[np.float64]:
 
 
 def _gltf_bounds(text: bytes) -> Bounds:
+    import numpy as np
+
     try:
         document = json.loads(text)
         nodes = document.get("nodes", [])
