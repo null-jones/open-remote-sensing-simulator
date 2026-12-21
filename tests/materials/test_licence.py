@@ -61,7 +61,10 @@ def test_default_allowlist_contains_no_restricted_identifier() -> None:
         assert "-NC" not in licence
         assert "-SA" not in licence
         assert "-ND" not in licence
-        assert not licence.startswith(("GPL", "LGPL", "AGPL", "ODbL", "MPL", "EPL"))
+        assert not licence.startswith(("GPL", "LGPL", "AGPL", "ODbL", "EPL"))
+        # WP-1.3k: the owner admitted MPL-2.0 (file-level copyleft, commercial use allowed) for
+        # SLUM and nothing else of the MPL family.
+        assert not licence.startswith("MPL") or licence == "MPL-2.0"
 
 
 @pytest.mark.parametrize("ref", sorted(COMMERCIAL_REDISTRIBUTABLE.allowed_refs))
@@ -115,7 +118,8 @@ def test_canonical_definition_hash_is_stable_and_exact() -> None:
         "GPL-3.0-only",
         "LGPL-2.1-or-later",
         "AGPL-3.0-only",
-        "MPL-2.0",
+        "MPL-1.1",  # only MPL-2.0 is admitted (WP-1.3k); other members of the family are not
+        "MPL-2.0+",  # the exact text is compared: "or later" is a different key
         "Unlicense-ish-1.0",
     ],
 )

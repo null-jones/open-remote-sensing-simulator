@@ -1,6 +1,6 @@
 # ruff: noqa: E501
-"""The three ``LicenseRef-`` definitions that the default licence policy pins, as they are in
-the OpenSpecLib v0.3.0 release (``usgs_splib07``, ``ghisa`` and ``ecosis`` footers).
+"""The four ``LicenseRef-`` definitions that the default licence policy pins, as they are in
+the OpenSpecLib v0.3.0 release (``usgs_splib07``, ``ghisa``, ``ecosis`` and ``ecostress`` footers).
 
 These are the test oracle for the policy's hashes: ``test_licence.py`` checks that each
 definition below hashes to the policy's pin, and (with ``ORSS_OPENSPECLIB_DIR`` set) that it is
@@ -28,5 +28,10 @@ REVIEWED_DEFINITIONS: Final[dict[str, dict[str, str]]] = {
     "LicenseRef-EcoSIS-CC-BY": {
         "name": "Creative Commons Attribution (version not stated)",
         "text": "EcoSIS licence label 'Creative Commons Attribution'; no version is given.",
+    },
+    "LicenseRef-ECOSTRESS-Terms": {
+        "name": "ECOSTRESS Spectral Library terms of use (NASA JPL)",
+        "text": "Distributed free of charge by NASA's Jet Propulsion Laboratory. No standard licence is attached; the provider's terms at https://speclib.jpl.nasa.gov apply. Cite Meerdink et al. (2019), doi:10.1016/j.rse.2019.05.015.",
+        "url": "https://speclib.jpl.nasa.gov",
     },
 }

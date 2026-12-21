@@ -81,10 +81,17 @@ class SkipReason(StrEnum):
     """Why a spectrum of the pack is not in a :class:`RunView`."""
 
     UNMEASURED_IN_NEEDED_RANGE = "unmeasured_in_needed_range"
+    GEOMETRY_ASSUMED_EXCLUDED = "geometry_assumed_excluded"
 
     @property
     def description(self) -> str:
         """A sentence for a person or a language model."""
+        if self is SkipReason.GEOMETRY_ASSUMED_EXCLUDED:
+            return (
+                "the spectrum's measurement geometry is unknown and was assumed to be a "
+                "laboratory reflectance factor, and the run asked to leave such spectra out "
+                "(include_geometry_assumed=False)"
+            )
         return "the spectrum is not measured over every wavelength the run needs"
 
 
@@ -539,6 +546,7 @@ def make_run_view(
     *,
     leave_out_nm: Sequence[tuple[float, float]] = (),
     fill: FillPolicy | str | None = None,
+    include_geometry_assumed: bool = True,
     progress: ProgressCallback | None = None,
 ) -> RunView:
     """Implementation of :meth:`MaterialPack.for_run`.
@@ -551,6 +559,10 @@ def make_run_view(
     if not isinstance(grid, SpectralGrid):
         raise InvalidRunRequestError(
             f"grid must be an orss.core.SpectralGrid, got {type(grid).__name__}"
+        )
+    if not isinstance(include_geometry_assumed, bool):
+        raise InvalidRunRequestError(
+            f"include_geometry_assumed must be True or False, got {include_geometry_assumed!r}"
         )
     policy: FillPolicy | None
     try:
@@ -595,10 +607,25 @@ def make_run_view(
         for k, mask in enumerate(pack_masks):
             pack_ok_by_range[k, begin : begin + len(part)] = np.isfinite(part[:, mask]).all(axis=1)
         report(progress, "checking the pack grid", min(begin + block_rows, n_rows), n_rows)
-    candidates = np.flatnonzero(pack_ok_by_range.all(axis=0))
+    # Spectra of assumed geometry are left out first if the run asks (the reason that wins).
+    if include_geometry_assumed:
+        keep = np.ones(n_rows, dtype=bool)
+    else:
+        keep = ~np.asarray(
+            pack._columns.column("geometry_assumed")
+            .combine_chunks()
+            .to_numpy(zero_copy_only=False),
+            dtype=bool,
+        )
+    candidates = np.flatnonzero(pack_ok_by_range.all(axis=0) & keep)
 
     skipped: dict[int, SkippedSpectrum] = {}
-    for failed_row in np.flatnonzero(~pack_ok_by_range.all(axis=0)).tolist():
+    for left_out_row in np.flatnonzero(~keep).tolist():
+        record = pack.records[left_out_row]
+        skipped[left_out_row] = SkippedSpectrum(
+            record.spectrum_id, record.class_name, SkipReason.GEOMETRY_ASSUMED_EXCLUDED, ()
+        )
+    for failed_row in np.flatnonzero(~pack_ok_by_range.all(axis=0) & keep).tolist():
         record = pack.records[failed_row]
         failed = tuple(
             effective[k] for k in range(len(effective)) if not pack_ok_by_range[k, failed_row]

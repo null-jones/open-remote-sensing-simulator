@@ -460,7 +460,9 @@ def valid_metadata(
         "licence_policy": policy.to_dict(),
         "processing": {},
         "class_rules": [],
+        "class_rule_matches": [],
         "licences_included": dict(sorted(Counter(r.license for r in records).items())),
+        "attributions": [],
         "sources": [
             {
                 "file_name": files[cid],

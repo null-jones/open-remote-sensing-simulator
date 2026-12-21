@@ -16,9 +16,9 @@ PACK_FOOTER_KEY: Final = b"orss_material_pack"
 #: ``MAJOR.MINOR.PATCH`` of the file format this ORSS writes. A reader accepts its own MAJOR
 #: with a MINOR not greater than its own (any PATCH); see ``docs/physics/materials.md``
 #: section 6 for the rule and for what each version added.
-PACK_FORMAT_VERSION: Final = "2.1.1"
+PACK_FORMAT_VERSION: Final = "2.2.0"
 READ_MAJOR: Final = 2
-READ_MINOR: Final = 1
+READ_MINOR: Final = 2
 VERSION_PATTERN: Final = re.compile(
     r"(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})"
 )
@@ -97,6 +97,7 @@ def _record_columns() -> tuple[tuple[str, pa.DataType, bool], ...]:
     columns.append(("has_missing", pa.bool_(), False))
     columns.append(("simulated", pa.bool_(), True))
     columns.append(("point_ranges_recorded", pa.bool_(), False))
+    columns.append(("geometry_assumed", pa.bool_(), False))
     return tuple(columns)
 
 
@@ -118,6 +119,10 @@ NEW_IN_2_1: Final = frozenset(
         "point_ranges_recorded",
     }
 )
+
+
+#: The record column that format 2.2.0 added to the 2.1 layout.
+NEW_IN_2_2: Final = frozenset({"geometry_assumed"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,7 +166,11 @@ def _leaf_kind(field: pa.Field) -> LeafKind:
 
 
 def layout_of(minor: int) -> Layout:
-    columns = tuple(c for c in RECORD_COLUMNS if minor >= 1 or c[0] not in NEW_IN_2_1)
+    columns = tuple(
+        c
+        for c in RECORD_COLUMNS
+        if (minor >= 1 or c[0] not in NEW_IN_2_1) and (minor >= 2 or c[0] not in NEW_IN_2_2)
+    )
     schema = pa.schema(
         [pa.field(name, kind) for name, kind, _ in columns]
         + [
@@ -187,7 +196,7 @@ def layout_of(minor: int) -> Layout:
     )
 
 
-LAYOUTS: Final = {0: layout_of(0), 1: layout_of(1)}
+LAYOUTS: Final = {0: layout_of(0), 1: layout_of(1), 2: layout_of(2)}
 #: The layout this ORSS writes.
 CURRENT: Final = LAYOUTS[READ_MINOR]
 
@@ -203,8 +212,12 @@ FOOTER_KEYS: Final = (
     "licence_policy",
     "processing",
     "class_rules",
+    "class_rule_matches",
     "licences_included",
+    "attributions",
 )
+#: The footer keys that format 2.2.0 added (a footer of an older minor has none).
+NEW_FOOTER_KEYS_2_2: Final = frozenset({"attributions", "class_rule_matches"})
 #: Metadata keys derived from the sources, never stored.
 DERIVED_KEYS: Final = ("licence_definitions", "citations")
 
@@ -241,8 +254,11 @@ def check_version(footer: Mapping[str, Any]) -> int:
     return minor
 
 
-def check_footer_keys(footer: Mapping[str, Any]) -> None:
+def check_footer_keys(footer: Mapping[str, Any], minor: int = READ_MINOR) -> None:
+    """The footer has exactly the keys of the minor version it declares."""
     expected = {*FOOTER_KEYS, "content_sha256"}
+    if minor < 2:
+        expected -= NEW_FOOTER_KEYS_2_2
     unknown = sorted(set(footer) - expected)
     if unknown:
         raise MaterialPackFormatError(
