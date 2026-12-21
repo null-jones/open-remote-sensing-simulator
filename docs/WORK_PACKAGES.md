@@ -20,6 +20,34 @@ WP-2.x interfaces               (need 1.8)       → M2
 
 ---
 
+## Current sequence (from 2026-12-21)
+
+A critical review of the whole project ([docs/reviews/2026-12-21-critical-review.md](reviews/2026-12-21-critical-review.md)) found the architecture sound but the order wrong: the riskiest part, rendering, waited behind parts it does not depend on. This table replaces the order below it. Tiers are defined in [ORCHESTRATION.md](ORCHESTRATION.md).
+
+**To M1, the first honest image**
+
+| Package | Testable outcome | Needs | Tier |
+|---|---|---|---|
+| WP-1.5a Spike S1d: path histories | Trace each path once, record its material sequence and weight, apply all spectra afterwards. Unbiased against Mitsuba's `path` and S1c, sun and sky; bounded memory; cost measured with 30 materials and dense geometry. Ends in an ADR-0001 amendment | nothing | A |
+| WP-1.12 Radiance assembly | `assemble_radiance(transfer, tables, spectra)` implements ADR-0001 Amendment 1; a uniform scene matches the closed form within 0.1%; an adapter from the atmosphere spec to an atmosphere state | 1.4 | A |
+| WP-1.4j Multiple-scattering atmosphere | A discrete-ordinates backend (PythonicDISORT, MIT) with angular sky radiance and levels inside the atmosphere for airborne sensors; agrees with published values | 1.4 | A |
+| WP-1.5b Render backend | Scene spec to transfer; sun and sky; abundance, instance and shadow truth from the same paths; plate, furnace, facing plates and mixed pixel pass; agrees with S1c, \|z\| < 5 | 1.5a | A |
+| WP-1.10a Walking skeleton | `orss run examples/...` writes a cube, a picture and labels; an asymmetric scene proves orientation from the sun direction to the written file | 1.12, 1.5b | A |
+| WP-1.10b L1 suite and report | One command produces the validation report. **M1: the owner looks at images** | 1.10a | A |
+
+**To M2, usable by people and by language models**
+
+| Package | Testable outcome | Needs | Tier |
+|---|---|---|---|
+| WP-2.0 Scene authoring | Materials bound by class with a draw rule; mesh material slots; a scatter operation; one `acquisition` block for sun, view and altitude; `reflectance: 0.05` accepted. One edit places 200 cars with sampled paints | 1.10a | B |
+| WP-1.9 Gas absorption (libRadtran) | Gas bands present, two-way terms resolved. Needs an install the owner must approve | 1.4j | A |
+| WP-2.1 MCP server | A real model session builds a scene, runs it, looks at it and corrects it | 1.8, 2.0 | B |
+| WP-2.2 and 2.3a HTTP and a minimal Studio | Project list, document editor, run button, image with click-for-spectrum | 1.8, 1.10a | B |
+| WP-2.7 Mini dataset | 100 labelled chips from one command, throughput measured, then a small train-on-synthetic pilot | 2.0 | A |
+| WP-2.8 First real comparison, 10 assets | A uniform Sentinel-2 site compared with the real product; ten assets seen through the renderer | 1.9, 2.0 | A |
+
+**Deferred until after M2:** 3D viewport, sensor designer and comparison views; OpenUSD (the YAML scene spec and glTF are enough until M3); asset breadth beyond ten. **Cut:** the engine comparison and Godot work, Pyxel integration, and the custom GPU renderer unless WP-1.5a fails.
+
 ## Phase 0: foundations
 
 ### WP-0.1 Repository scaffold · `code`

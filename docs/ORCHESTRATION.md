@@ -24,6 +24,24 @@ ORSS is developed by AI agents under an orchestrator, with the project owner ver
 6. **Fix.** Blocking findings go back to the development agent. The reviewer who raised a blocker re-checks the fix.
 7. **Merge.** The orchestrator merges to `main`, pushes, and updates STATUS.md. The merge is complete only when CI on `main` is green: development and review run on macOS, CI runs on Ubuntu, and results can differ in the last bit.
 
+## Review depth follows risk (from 2026-12-21)
+
+Review capacity is the bottleneck, and until now most of it went to plumbing. All three reviewer types stay; how much each package gets depends on what a mistake would cost.
+
+| Tier | Packages | Review |
+|---|---|---|
+| **A**: numbers in the image | Renderer, assembly, atmosphere, instrument, truth, geometry, material selection | Scientific, plus one combined code and adversarial review. Only blockers are re-reviewed |
+| **B**: interfaces and untrusted input | MCP, HTTP, Studio, scene authoring, asset import | One combined code and adversarial review, plus a session using the real app or tools |
+| **C**: plumbing | Product files, packs, projects, jobs, CLI, tooling | One code review |
+
+Every package gets one fix round and a check of its blockers. Remaining minor findings are logged, not fixed on the spot. The orchestrator re-runs the reproduction of every blocker before merging.
+
+### Trust model
+
+- **Trusted:** files ORSS itself wrote, the user's own projects, and the local machine. Damage by accident (a crash, a full disk, a cut-off file) must give a clear error. Deliberate forgery by someone with write access to the user's files is out of scope.
+- **Untrusted:** everything a client sends through MCP or HTTP, third-party assets, and downloaded data.
+- No new hardening without naming the user-visible failure it prevents.
+
 ## Severity
 
 | Level | Meaning | Effect |
