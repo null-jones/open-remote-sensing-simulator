@@ -46,6 +46,7 @@ from orss.errors import (
 
 __all__ = [
     "FILE_NAME_PATTERN",
+    "HIDDEN_FILE_NAME_PATTERN",
     "READ_PIECE_BYTES",
     "atomic_file",
     "atomic_write",
@@ -59,6 +60,10 @@ __all__ = [
 FILE_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 """File names the writers accept: 1-128 characters from ``A-Z a-z 0-9 . _ -``, starting with a
 letter or digit (so never ``.``, ``..``, hidden, or containing a separator)."""
+
+HIDDEN_FILE_NAME_PATTERN = re.compile(r"\.?[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+"""With ``allow_hidden``: the same, optionally preceded by one dot (``.config.json``). Still
+never ``.``, ``..`` or a name with a separator."""
 
 READ_PIECE_BYTES = 1 << 16
 """:func:`read_untrusted` reads in pieces of at most this many bytes."""
@@ -116,11 +121,17 @@ def fsync_path(path: Path, *, directory: bool) -> None:
             os.close(fd)
 
 
-def _check_name(name: object) -> str:
-    if not isinstance(name, str) or not FILE_NAME_PATTERN.fullmatch(name):
+def _check_name(name: object, *, allow_hidden: bool = False) -> str:
+    pattern = HIDDEN_FILE_NAME_PATTERN if allow_hidden else FILE_NAME_PATTERN
+    if not isinstance(name, str) or not pattern.fullmatch(name):
+        start = (
+            "a letter or digit (or one dot and then a letter or digit)"
+            if allow_hidden
+            else ("a letter or digit")
+        )
         raise UnsafePathError(
             f"invalid file name {name!r}: use 1-128 characters from A-Z a-z 0-9 . _ -, starting "
-            "with a letter or digit (a single file name, no path separators)"
+            f"with {start} (a single file name, no path separators)"
         )
     return name
 
@@ -144,7 +155,12 @@ def _check_target(target: Path, *, overwrite: bool) -> None:
 
 @contextlib.contextmanager
 def atomic_file(
-    directory: str | os.PathLike[str], name: str, *, overwrite: bool
+    directory: str | os.PathLike[str],
+    name: str,
+    *,
+    overwrite: bool,
+    durable: bool = True,
+    allow_hidden: bool = False,
 ) -> Iterator[BinaryIO]:
     """Yield a binary file object for a temporary sibling; on success it becomes
     ``directory / name`` (see the module docstring for the guarantees).
@@ -154,6 +170,11 @@ def atomic_file(
         name: a single plain file name (:data:`FILE_NAME_PATTERN`).
         overwrite: replace an existing regular file (``True``) or fail with
             :class:`TargetExistsError` if the name exists (``False``).
+        durable: ``fsync`` the file before the rename and the directory after it (the
+            default). ``False`` skips both: the replacement is still atomic (a reader sees the
+            old or the new content) but may be lost, or empty, after a power failure. For
+            frequent, disposable updates such as progress reports.
+        allow_hidden: also accept a name with one leading dot (:data:`HIDDEN_FILE_NAME_PATTERN`).
 
     Raises:
         UnsafePathError: the name is not a plain file name, or the target is a symbolic link.
@@ -164,7 +185,7 @@ def atomic_file(
         OSError: the operating system failed (permissions, disk full, ...); nothing is left
             behind.
     """
-    name = _check_name(name)
+    name = _check_name(name, allow_hidden=allow_hidden)
     parent = Path(directory)
     target = parent / name
     _check_target(target, overwrite=overwrite)
@@ -174,20 +195,30 @@ def atomic_file(
         with os.fdopen(fd, "wb") as handle:
             yield handle
             handle.flush()
-            os.fsync(handle.fileno())
+            if durable:
+                os.fsync(handle.fileno())
         _commit(tmp, target, overwrite=overwrite)
     except BaseException:
         with contextlib.suppress(OSError):
             tmp.unlink()
         raise
-    fsync_path(parent, directory=True)
+    if durable:
+        fsync_path(parent, directory=True)
 
 
 def atomic_write(
-    directory: str | os.PathLike[str], name: str, data: bytes, *, overwrite: bool
+    directory: str | os.PathLike[str],
+    name: str,
+    data: bytes,
+    *,
+    overwrite: bool,
+    durable: bool = True,
+    allow_hidden: bool = False,
 ) -> None:
     """Write ``data`` to ``directory / name`` atomically; see :func:`atomic_file`."""
-    with atomic_file(directory, name, overwrite=overwrite) as handle:
+    with atomic_file(
+        directory, name, overwrite=overwrite, durable=durable, allow_hidden=allow_hidden
+    ) as handle:
         handle.write(data)
 
 

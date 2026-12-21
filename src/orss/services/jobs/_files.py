@@ -1,44 +1,52 @@
-"""Small file helpers for the jobs directory: atomic replace, bounded reads, advisory locks.
+"""Small file helpers for the jobs directory: text writes and reads, line tails, advisory locks.
 
-The job runner has its own atomic write because importing ``orss.io`` (zarr, numpy) costs about
-0.8 s on a warm cache, paid by every worker process. (The orchestrator may switch it to the
-shared dependency-free module ``orss._fsutil`` once that lands.)
+Writes and bounded reads are :mod:`orss._fsutil` (dependency-free, so a worker pays nothing to
+import it); the helpers here only adapt it to text and to the jobs directory's file names.
 """
 
 import contextlib
 import fcntl
 import os
-import secrets
 from collections.abc import Iterator
 from pathlib import Path
 
-__all__ = ["file_lock", "lock_is_held", "read_bounded", "tail_lines", "write_atomic"]
+from orss._fsutil import atomic_write, read_untrusted
+
+__all__ = ["file_lock", "lock_is_held", "read_small_text", "tail_lines", "write_text"]
 
 
-def write_atomic(path: Path, text: str, *, durable: bool = True) -> None:
-    """Replace ``path`` with ``text`` atomically (temporary sibling, ``os.replace``).
+def write_text(path: Path, text: str, *, durable: bool = True) -> None:
+    """Replace ``path`` with ``text`` atomically (:func:`orss._fsutil.atomic_write`).
 
-    A reader sees the old or the new content, never a mixture. ``durable`` also fsyncs the file
-    before the rename (state files); progress updates skip that.
+    A reader sees the old or the new content, never a mixture, and a symbolic link or a
+    directory at ``path`` is refused. ``durable`` also syncs the file and its directory to disk
+    (state files); progress updates pass ``False``. ``path.name`` may have one leading dot
+    (``.config.json``).
+
+    Raises:
+        OSError: the operating system failed; nothing is left behind.
+        orss.errors.ProductError: ``path`` is a symbolic link or not a regular file.
     """
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
-    try:
-        with tmp.open("wb") as handle:
-            handle.write(text.encode("utf-8"))
-            handle.flush()
-            if durable:
-                os.fsync(handle.fileno())
-        tmp.replace(path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            tmp.unlink()
-        raise
+    atomic_write(
+        path.parent,
+        path.name,
+        text.encode("utf-8"),
+        overwrite=True,
+        durable=durable,
+        allow_hidden=True,
+    )
 
 
-def read_bounded(path: Path, max_bytes: int) -> str:
-    """Read at most ``max_bytes`` of ``path`` as UTF-8 (undecodable bytes replaced)."""
-    with path.open("rb") as handle:
-        return handle.read(max_bytes).decode("utf-8", errors="replace")
+def read_small_text(path: Path, max_bytes: int) -> str:
+    """Read ``path`` as UTF-8 (undecodable bytes replaced), refusing more than ``max_bytes`` and
+    never following a symbolic link (:func:`orss._fsutil.read_untrusted`).
+
+    Raises:
+        orss.errors.ProductError: it is missing (``ProductNotFoundError``), larger than
+            ``max_bytes`` (``LimitExceededError``), a symbolic link or not a regular file
+            (``UnsafePathError``) or unreadable (``ProductAccessError``).
+    """
+    return read_untrusted(path, "jobs directory file", max_bytes).decode("utf-8", errors="replace")
 
 
 def tail_lines(path: Path, max_lines: int, max_bytes: int = 1 << 16) -> list[str]:

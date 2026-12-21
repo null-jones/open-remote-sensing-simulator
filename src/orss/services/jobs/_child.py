@@ -17,7 +17,7 @@ from typing import Literal
 from pydantic import JsonValue, ValidationError
 
 from orss.errors import JobCancelledError, JobError, UnsafeJobOutputError
-from orss.services.jobs._files import write_atomic
+from orss.services.jobs._files import write_text
 from orss.services.jobs._layout import MAX_OUTCOME_BYTES, JobRecord, OutcomeFile
 from orss.services.jobs._safedir import check_free_output_dir, directory_is_empty, open_chain
 from orss.services.jobs._store import JobStore
@@ -146,7 +146,7 @@ def run_job(jobs_dir: str, job_id: str) -> int:
             ),
         )
         text = outcome.model_dump_json()
-    write_atomic(paths.outcome, text)
+    write_text(paths.outcome, text)
     return 0
 
 

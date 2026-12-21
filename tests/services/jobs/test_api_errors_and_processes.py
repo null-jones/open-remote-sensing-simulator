@@ -179,7 +179,7 @@ def test_a_full_disk_while_submitting_raises_a_job_error_and_leaves_no_job(
         raise OSError(errno.ENOSPC, "No space left on device")
 
     runner = make_runner()
-    monkeypatch.setattr(runner_module, "write_atomic", full)
+    monkeypatch.setattr(runner_module, "write_text", full)
     with pytest.raises(JobStorageError, match="No space left"):
         runner.submit("test.sleep_count", QUICK)
     monkeypatch.undo()

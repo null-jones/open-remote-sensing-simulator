@@ -44,10 +44,11 @@ from orss.errors import (
     JobNotFinishedError,
     JobStorageError,
     OrssError,
+    ProductError,
     UnknownJobError,
     UnsafeJobOutputError,
 )
-from orss.services.jobs._files import read_bounded, tail_lines, write_atomic
+from orss.services.jobs._files import read_small_text, tail_lines, write_text
 from orss.services.jobs._layout import (
     IDEMPOTENCY_KEY_PATTERN,
     MAX_RECORD_BYTES,
@@ -120,11 +121,15 @@ def _guarded[F: Callable[..., Any]](method: F) -> F:
             return method(self, *args, **kwargs)
         except JobError:
             raise
-        except OSError as exc:
+        except (OSError, ProductError) as exc:  # ProductError: a link or directory in the way
             raise JobStorageError(
                 f"{method.__name__}() could not use the jobs directory "
                 f"{str(self._store_root())!r}: {type(exc).__name__}: {exc}. Check that it "
-                "exists, is writable and has free space"
+                "exists, is writable and has free space",
+                details={
+                    "path": str(self._store_root()),
+                    "os_error": f"{type(exc).__name__}: {exc}",
+                },
             ) from exc
         except (TypeError, ValueError, OverflowError) as exc:
             raise InvalidJobRequestError(
@@ -261,7 +266,10 @@ class JobRunner:
             if max_concurrent is not None:
                 self._store.set_max_concurrent(max_concurrent)
         except OSError as exc:
-            raise JobStorageError(f"cannot use the jobs directory {jobs_dir!r}: {exc}") from exc
+            raise JobStorageError(
+                f"cannot use the jobs directory {jobs_dir!r}: {exc}",
+                details={"path": str(jobs_dir), "os_error": f"{type(exc).__name__}: {exc}"},
+            ) from exc
         self._registry = registry if registry is not None else DEFAULT_REGISTRY
         self._clock = clock
         self._id_factory = id_factory
@@ -556,8 +564,8 @@ class JobRunner:
             staging = self._store.root / ".staging" / f"new-{secrets.token_hex(6)}"
             staging.mkdir()
             try:
-                write_atomic(staging / "job.json", record_json)
-                write_atomic(staging / "state.json", StateFile(state="queued").model_dump_json())
+                write_text(staging / "job.json", record_json)
+                write_text(staging / "state.json", StateFile(state="queued").model_dump_json())
                 # The index entry first: a crash then leaves an entry without a job (removed
                 # when seen), never a job that no index knows.
                 self._store.place_entry(record, "queued")
@@ -568,8 +576,8 @@ class JobRunner:
                 shutil.rmtree(staging, ignore_errors=True)
                 raise
             if idempotency_key is not None:
-                with contextlib.suppress(OSError):
-                    write_atomic(self._store.idempotency_file(root, idempotency_key), job_id)
+                with contextlib.suppress(OSError, ProductError):
+                    write_text(self._store.idempotency_file(root, idempotency_key), job_id)
             with contextlib.suppress(OSError):
                 # Starting is best effort here: the job exists and stays queued if it fails
                 # (a full disk, say); any later status call tries again.
@@ -579,15 +587,22 @@ class JobRunner:
     def _idempotent_job(self, root: str | None, key: str, fingerprint: str) -> str | None:
         key_file = self._store.idempotency_file(root, key)
         try:
-            existing = read_bounded(key_file, 128).strip()
+            existing = read_small_text(key_file, 128).strip()
             record = self._store.read_record(existing)
-        except (OSError, UnknownJobError, CorruptJobStateError, InvalidJobRequestError):
+        except (
+            OSError,
+            ProductError,
+            UnknownJobError,
+            CorruptJobStateError,
+            InvalidJobRequestError,
+        ):
             return None
         if record.request_fingerprint != fingerprint:
             raise IdempotencyConflictError(
                 f"idempotency key {key!r} was already used by job {existing!r} for a different "
                 "request (operation, parameters, inputs or output location differ). Use a new "
-                "key for a new request, or repeat the original request to get that job"
+                "key for a new request, or repeat the original request to get that job",
+                details={"existing_job_id": existing, "idempotency_key": key},
             )
         return existing
 
@@ -678,7 +693,8 @@ class JobRunner:
         except OrssError as exc:
             raise UnsafeJobOutputError(
                 f"the output location for job {job_id!r} in project {root!r} is unsafe: "
-                f"{escape_text(exc, 500)}"
+                f"{escape_text(exc, 500)}",
+                details={"path": f"{root}/{area}/{job_id}"},
             ) from exc
 
     # ------------------------------------------------------------------ queries
@@ -916,7 +932,7 @@ class JobRunner:
                     record,
                 )
             elif state.state in ("starting", "running") and not paths.cancel_marker.exists():
-                write_atomic(
+                write_text(
                     paths.cancel_marker,
                     CancelFile(requested_utc=self._now()).model_dump_json(),
                     durable=False,

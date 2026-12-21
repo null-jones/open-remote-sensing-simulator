@@ -44,19 +44,23 @@ from typing import Final, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
+from orss._fsutil import read_untrusted
 from orss.errors import (
     CorruptJobStateError,
     InvalidJobRequestError,
     JobNotFinishedError,
     JobStorageError,
+    LimitExceededError,
+    ProductError,
+    ProductNotFoundError,
     UnknownJobError,
 )
 from orss.services.jobs._files import (
     file_lock,
     lock_is_held,
-    read_bounded,
+    read_small_text,
     tail_lines,
-    write_atomic,
+    write_text,
 )
 from orss.services.jobs._layout import (
     JOB_ID_PATTERN,
@@ -184,7 +188,8 @@ class JobStore:
                 (self.root / name).mkdir(exist_ok=True)
         except OSError as exc:
             raise JobStorageError(
-                f"cannot prepare the jobs directory {str(self.root)!r}: {exc}. It must be writable"
+                f"cannot prepare the jobs directory {str(self.root)!r}: {exc}. It must be writable",
+                details={"path": str(self.root), "os_error": f"{type(exc).__name__}: {exc}"},
             ) from exc
 
     def _refuse_legacy(self) -> None:
@@ -205,7 +210,7 @@ class JobStore:
             )
 
     def _write_config(self, max_concurrent: int) -> None:
-        write_atomic(
+        write_text(
             self.root / ".config.json", ConfigFile(max_concurrent=max_concurrent).model_dump_json()
         )
 
@@ -250,10 +255,10 @@ class JobStore:
         """Next queue sequence number (call under the lock)."""
         path = self.root / ".seq"
         try:
-            last = int(read_bounded(path, 32).strip())
-        except (OSError, ValueError):
+            last = int(read_small_text(path, 32).strip())
+        except (OSError, ProductError, ValueError):
             last = self._highest_seq()
-        write_atomic(path, str(last + 1))
+        write_text(path, str(last + 1))
         return last + 1
 
     def _highest_seq(self) -> int:
@@ -355,20 +360,19 @@ class JobStore:
 
     def _read_model(self, path: Path, model: type[_M], what: str, limit: int) -> _M:
         try:
-            with path.open("rb") as handle:
-                raw = handle.read(limit + 1)
-        except FileNotFoundError:
+            raw = read_untrusted(path, what, limit)
+        except ProductNotFoundError:
             raise CorruptJobStateError(
                 f"{what} file {str(path)!r} is missing; the job directory is damaged. Remove "
                 "the directory if the job is not needed"
             ) from None
-        except OSError as exc:
-            raise CorruptJobStateError(f"{what} file {str(path)!r} cannot be read: {exc}") from exc
-        if len(raw) > limit:
+        except LimitExceededError:
             raise CorruptJobStateError(
                 f"{what} file {str(path)!r} is larger than the limit of {limit} bytes and is "
                 "not read"
-            )
+            ) from None
+        except (OSError, ProductError) as exc:
+            raise CorruptJobStateError(f"{what} file {str(path)!r} cannot be read: {exc}") from exc
         text = raw.decode("utf-8", errors="replace")
         try:
             document = json.loads(text)
@@ -460,7 +464,7 @@ class JobStore:
                     f"job {job_id!r} is already {current.state}; a final state is never changed "
                     f"(refused to write {state.state!r})"
                 )
-        write_atomic(paths.state, state.model_copy(update={"revision": revision}).model_dump_json())
+        write_text(paths.state, state.model_copy(update={"revision": revision}).model_dump_json())
         self.place_entry(record or self.read_record(job_id), state.state)
 
     def read_outcome(self, job_id: str) -> OutcomeFile | None:
@@ -898,8 +902,8 @@ class JobStore:
             pass  # a damaged job may be deleted: that is how it is cleaned up
         if record.idempotency_key is not None:
             key_file = self.idempotency_file(record.project_root, record.idempotency_key)
-            with contextlib.suppress(OSError):
-                if read_bounded(key_file, 128).strip() == job_id:
+            with contextlib.suppress(OSError, ProductError):
+                if read_small_text(key_file, 128).strip() == job_id:
                     key_file.unlink()
         self.drop_entries(record)
         graveyard = self.root / ".staging" / f"del-{job_id}-{os.urandom(3).hex()}"

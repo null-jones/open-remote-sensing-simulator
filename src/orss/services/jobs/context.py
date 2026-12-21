@@ -22,7 +22,7 @@ from datetime import datetime
 from pathlib import Path
 
 from orss.errors import InvalidProgressError, JobCancelledError, UnsafeJobOutputError
-from orss.services.jobs._files import write_atomic
+from orss.services.jobs._files import write_text
 from orss.services.jobs._layout import ProgressFile
 from orss.services.jobs._safedir import same_directory
 from orss.services.jobs._text import escape_text
@@ -113,7 +113,7 @@ class ProgressReporter:
             stage=self._stage,
             updated_utc=self._clock(),
         )
-        write_atomic(self._progress_path, record.model_dump_json(), durable=False)
+        write_text(self._progress_path, record.model_dump_json(), durable=False)
 
     def log(self, message: str) -> None:
         """Append one line (truncated to :data:`MAX_LOG_LINE_CHARS`) to the job's log.
