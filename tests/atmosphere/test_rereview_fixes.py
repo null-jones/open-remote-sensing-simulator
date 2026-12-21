@@ -880,6 +880,21 @@ def test_item8_keys_and_len_count_only_current_format_entries(tmp_path: Path) ->
     assert CACHE_FORMAT_VERSION not in ("orss.atmosphere.cache.v2", "orss.atmosphere.cache.v1")
 
 
+def test_item8_an_entry_whose_stored_key_is_not_its_file_name_is_not_current(
+    tmp_path: Path,
+) -> None:
+    """WP-1.4h item 8: a current-format file renamed (or copied) to another key is not an
+    entry of this cache: it is not listed, and prune() removes it."""
+    cache = TableCache(tmp_path)
+    cache.put(base_tables(), BACKEND)
+    (path,) = tmp_path.glob("*.npz")
+    stray = tmp_path / f"{'f' * 64}.npz"
+    stray.write_bytes(path.read_bytes())
+    assert cache.keys() == (path.stem,)
+    assert cache.prune() == (stray.name,)
+    assert path.exists()
+
+
 def test_item8_prune_removes_old_and_unreadable_entries_and_reports_them(
     tmp_path: Path,
 ) -> None:

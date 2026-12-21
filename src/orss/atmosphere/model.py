@@ -490,7 +490,6 @@ _SKY_BASIS_FACTORIES: dict[str, SkyBasisFactory] = {}
 
 
 _MAX_SPEC_DEPTH = 64
-_MAX_SPEC_INT_BITS = 4096  # json.dumps refuses integers over 4300 decimal digits
 
 
 def _check_json(value: object, where: str, depth: int = 0) -> None:
@@ -509,14 +508,7 @@ def _check_json(value: object, where: str, depth: int = 0) -> None:
                 f"sky basis spec value {where} is text with a lone surrogate"
             ) from exc
         return
-    if isinstance(value, int) and not isinstance(value, bool):
-        if value.bit_length() > _MAX_SPEC_INT_BITS:
-            raise InvalidSkyBasisSpecError(
-                f"sky basis spec integer {where} is too large to encode "
-                f"({value.bit_length()} bits; at most {_MAX_SPEC_INT_BITS})"
-            )
-        return
-    if value is None or isinstance(value, bool):
+    if value is None or isinstance(value, bool | int):
         return
     if isinstance(value, float):
         if not math.isfinite(value):

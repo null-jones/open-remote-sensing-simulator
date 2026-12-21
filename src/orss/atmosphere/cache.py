@@ -514,7 +514,10 @@ class TableCache:
         key = cache_key(
             backend.name, backend.version, backend_class_name(backend), state, geometry, grid
         )
-        active: set[str] = self._computing.__dict__.setdefault("keys", set())
+        active: set[str] | None = getattr(self._computing, "keys", None)
+        if active is None:
+            active = set()
+            self._computing.keys = active
         if key in active:
             raise CacheReentryError(
                 f"backend {backend.name!r} asked the cache for the entry it is computing "
