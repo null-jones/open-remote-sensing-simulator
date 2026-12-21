@@ -90,7 +90,8 @@ _ANGSTROM_REFERENCE_NM = 550.0
 # Default quadrature: Gauss-Legendre panels graded geometrically towards the sun's cosine.
 _DEFAULT_NODES_PER_PANEL = 8
 _DEFAULT_REFINEMENTS = 20
-_DEFAULT_ALBEDO_NODES = 48
+_DEFAULT_ALBEDO_NODES = 6
+_DEFAULT_ALBEDO_REFINEMENTS = 14
 _ALBEDO_CHUNK = 128
 
 
@@ -547,7 +548,12 @@ def diffuse_horizontal_irradiance(
     return result
 
 
-def spherical_albedo(layer: LayerOptics, *, nodes: int = _DEFAULT_ALBEDO_NODES) -> FloatArray:
+def spherical_albedo(
+    layer: LayerOptics,
+    *,
+    nodes_per_panel: int = _DEFAULT_ALBEDO_NODES,
+    refinements: int = _DEFAULT_ALBEDO_REFINEMENTS,
+) -> FloatArray:
     """Single-scattering estimate of the layer's spherical albedo for light from below.
 
     Definition used: for radiance ``L0`` incident isotropically on the bottom of the layer from
@@ -563,7 +569,8 @@ def spherical_albedo(layer: LayerOptics, *, nodes: int = _DEFAULT_ALBEDO_NODES) 
 
     Args:
         layer: the layer's optics, ``n`` wavelengths.
-        nodes: Gauss-Legendre nodes per cosine axis, >= 1.
+        nodes_per_panel: Gauss-Legendre nodes per panel on each cosine axis, >= 1.
+        refinements: geometric panel refinements towards 0 and 1 on each axis.
 
     Returns:
         ``s``, shape ``(n,)``, dimensionless.
@@ -573,9 +580,7 @@ def spherical_albedo(layer: LayerOptics, *, nodes: int = _DEFAULT_ALBEDO_NODES) 
     surface-atmosphere coupling is ``1 / (1 - rho s)``. Not checked against a published
     value; checked against an independent quadrature and the thin limit.
     """
-    x, w = leggauss(nodes)
-    mu = 0.5 * (x + 1.0)
-    weight = 0.5 * w
+    mu, weight = _graded_gauss_legendre(1.0, nodes_per_panel, refinements)
     sin = np.sqrt(1.0 - mu * mu)
     mu_u = mu[:, np.newaxis]
     mu_d = mu[np.newaxis, :]
