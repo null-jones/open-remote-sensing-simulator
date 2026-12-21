@@ -83,8 +83,10 @@ READ_PIECE_BYTES = 1 << 16
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _O_BINARY = getattr(os, "O_BINARY", 0)
 _O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)  # opening a FIFO must not wait for a writer
-_COMMIT_ATTEMPTS = 8
+_COMMIT_ATTEMPTS = 16
 _EXISTS_ERRNOS = (errno.EEXIST, errno.ENOTEMPTY, errno.EISDIR, errno.ENOTDIR)
+_OCCUPIED_ERRNOS = (errno.EEXIST, errno.ENOTEMPTY)
+"""``rename`` onto a non-empty directory: at that instant a directory with content was there."""
 
 
 def check_file_name(name: object, *, error: type[OrssError] = UnsafePathError) -> str:
@@ -285,17 +287,20 @@ def atomic_directory(
 def _restore(backup: Path, target: Path, cause: BaseException, *, superseded_ok: bool) -> None:
     """Put the backup back as ``target``; delete it only if that loses nothing.
 
-    ``superseded_ok`` says the backup is a product this writer was about to delete anyway, so
-    if another writer has meanwhile put a new ``target`` in place, the backup can go. Otherwise
-    (or if the backup cannot be put back and no target exists) it is kept and named in the
-    error: it may be the only copy.
+    ``superseded_ok`` says the backup is a product this writer was about to delete anyway.
+    Then, if the rename back fails because a non-empty directory occupies ``target`` (another
+    writer committed), the backup is superseded and goes. The *error number* of that rename
+    decides, never a separate look at whether ``target`` exists: with concurrent writers the
+    target comes and goes, so a look can disagree with the rename that just failed and the
+    backup would be left behind. In every other failure the backup may be the only copy: it
+    is kept and named in the error.
     """
     try:
         backup.rename(target)
         return
     except OSError as exc:
         restore_error = exc
-    if superseded_ok and os.path.lexists(target):
+    if superseded_ok and (restore_error.errno in _OCCUPIED_ERRNOS or os.path.lexists(target)):
         shutil.rmtree(backup, ignore_errors=True)
         return
     raise ProductWriteError(
@@ -331,8 +336,11 @@ def _commit_directory(
         try:
             tmp.rename(target)
         except OSError as exc:
-            if exc.errno in _EXISTS_ERRNOS and os.path.lexists(target):
-                # another writer committed first: our backup is superseded; replace theirs
+            if exc.errno in _OCCUPIED_ERRNOS:
+                # A non-empty directory was at the target when we tried: another writer
+                # committed first. Our backup is the old product we were about to delete, and
+                # the target holds data, so nothing is lost. Do not look at the target again
+                # to decide: it may have moved on already. Replace theirs.
                 shutil.rmtree(backup, ignore_errors=True)
                 continue
             _restore(backup, target, exc, superseded_ok=True)

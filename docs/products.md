@@ -441,6 +441,12 @@ assert (
   `.<name>.<16 hex>.old` (the complete old product) next to the target, and, if the kill
   fell between the two renames, no target at all. Both hidden names are safe to delete; if
   the target is missing, rename the `.old` directory back to the target name first.
+  Concurrent `overwrite=True` writers, in threads or in different processes, need no lock: a
+  writer whose rename into place finds a non-empty directory there (another writer
+  committed first) deletes its own backup at once and retries, so when all writers have
+  finished the parent holds the target and nothing else. The one case that leaves a backup is
+  a writer that cannot put the old product back after an operating-system error and finds no
+  target: it keeps the backup and names it in the error.
 
 ## 8. Read limits and errors: untrusted files
 
