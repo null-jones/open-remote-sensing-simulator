@@ -1,0 +1,19 @@
+{
+  "box_abundance": {
+    "max_abs": 0.06874999999999964,
+    "max_z": 2.1999999999999886,
+    "mean": 7.682800292968167e-05
+  },
+  "shadow_fraction": {
+    "max_abs": 0.06874999999999964,
+    "max_z": 2.1999999999999886,
+    "mean": -3.3607482910154104e-05
+  },
+  "instance_wrong_pure_pixels": 0,
+  "abundance_sum_error_max": 0.0,
+  "mixed_pixel_abundance": {
+    "max_abs": 0.038012152777777475,
+    "max_z": 3.6214984153668786,
+    "mean": -7.973403476820481e-19
+  }
+}

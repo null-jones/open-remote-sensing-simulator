@@ -1,0 +1,134 @@
+{
+  "measurements": [
+    {
+      "materials": 6,
+      "materials_seen": 6,
+      "depth": 4,
+      "res": 128,
+      "spp": 64,
+      "records": 1964786,
+      "distinct_histories": 200,
+      "pairs": 152968,
+      "pairs_per_pixel": 9.33642578125,
+      "table_MB": 8.570208,
+      "peak_MB": 77.911504,
+      "dense_buffer_MB": 509.5424,
+      "cube_MB": 137.95328,
+      "trace_s": 1.6960969170031603,
+      "shade_s": 0.13987483299570158
+    },
+    {
+      "materials": 6,
+      "materials_seen": 6,
+      "depth": 8,
+      "res": 128,
+      "spp": 64,
+      "records": 2071002,
+      "distinct_histories": 2130,
+      "pairs": 224191,
+      "pairs_per_pixel": 13.68353271484375,
+      "table_MB": 12.614336,
+      "peak_MB": 95.57547,
+      "dense_buffer_MB": 660451.81952,
+      "cube_MB": 137.95328,
+      "trace_s": 2.2046202500059735,
+      "shade_s": 0.1976531250111293
+    },
+    {
+      "materials": 30,
+      "materials_seen": 30,
+      "depth": 4,
+      "res": 128,
+      "spp": 64,
+      "records": 1933239,
+      "distinct_histories": 9537,
+      "pairs": 188158,
+      "pairs_per_pixel": 11.4842529296875,
+      "table_MB": 10.727588,
+      "peak_MB": 82.283556,
+      "dense_buffer_MB": 274573.23008,
+      "cube_MB": 137.95328,
+      "trace_s": 1.6554708339972422,
+      "shade_s": 0.20282891602255404
+    },
+    {
+      "materials": 30,
+      "materials_seen": 30,
+      "depth": 8,
+      "res": 128,
+      "spp": 64,
+      "records": 2030534,
+      "distinct_histories": 43111,
+      "pairs": 259757,
+      "pairs_per_pixel": 15.85430908203125,
+      "table_MB": 15.7535,
+      "peak_MB": 101.859082,
+      "dense_buffer_MB": 222404325517.23007,
+      "cube_MB": 137.95328,
+      "trace_s": 1.7625474579981528,
+      "shade_s": 0.39422475002356805
+    },
+    {
+      "materials": 300,
+      "materials_seen": 276,
+      "depth": 4,
+      "res": 128,
+      "spp": 64,
+      "records": 1933239,
+      "distinct_histories": 46291,
+      "pairs": 209325,
+      "pairs_per_pixel": 12.77618408203125,
+      "table_MB": 12.64802,
+      "peak_MB": 87.00492,
+      "dense_buffer_MB": 2663084949.83168,
+      "cube_MB": 137.95328,
+      "trace_s": 1.7385209999920335,
+      "shade_s": 0.4590577080089133
+    },
+    {
+      "materials": 300,
+      "materials_seen": 276,
+      "depth": 8,
+      "res": 128,
+      "spp": 64,
+      "records": 2031564,
+      "distinct_histories": 103056,
+      "pairs": 283370,
+      "pairs_per_pixel": 17.2955322265625,
+      "table_MB": 18.754288,
+      "peak_MB": 109.277288,
+      "dense_buffer_MB": 2.1570988093645484e+19,
+      "cube_MB": 137.95328,
+      "trace_s": 3.50446137500694,
+      "shade_s": 0.6352472919970751
+    }
+  ],
+  "unbiased_300_materials": {
+    "n_seeds": [
+      16,
+      16
+    ],
+    "pixel_z_rms": 1.0349925881704718,
+    "pixel_z_max": 4.267009346305837,
+    "n_pixel_values": 12055,
+    "image_mean_rel_diff": [
+      -0.00017183808282073,
+      -6.747741989021616e-05,
+      -0.0003018698196859404
+    ],
+    "image_mean_rel_se": [
+      0.000375904813958427,
+      0.0002630671342875595,
+      0.00027314057170408436
+    ],
+    "image_mean_z": [
+      -0.457131902651741,
+      -0.2565026607104862,
+      -1.1051811812597971
+    ],
+    "one_render_noise": [
+      0.052000021307283706,
+      0.05179453610807407
+    ]
+  }
+}
