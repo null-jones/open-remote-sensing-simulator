@@ -1,11 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type PointerEvent,
-} from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 
 import {
   fit,
@@ -53,7 +46,8 @@ export function ImageCanvas(props: Props) {
   const [band, setBand] = useState<Rect>();
   const [cursor, setCursor] = useState<{ row: number; col: number }>();
   const [anchor, setAnchor] = useState<{ row: number; col: number }>();
-  const [focused, setFocused] = useState(false);
+  // The dashed pixel cursor belongs to the keyboard: a click has its own numbered mark.
+  const [keyboard, setKeyboard] = useState(false);
   const [space, setSpace] = useState(false);
   const drag = useRef<Drag>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
@@ -70,8 +64,14 @@ export function ImageCanvas(props: Props) {
     return () => observer.disconnect();
   }, []);
 
+  // Follow the stage while the view is still the fitted one, so a resize keeps it centred.
+  const fitted = useRef<View>(null);
   useEffect(() => {
-    if (!view && size.width > 0) onView(fit(image, size));
+    if (size.width === 0 || (view && view !== fitted.current)) return;
+    const next = fit(image, size);
+    if (view && next.scale === view.scale && next.x === view.x && next.y === view.y) return;
+    fitted.current = next;
+    onView(next);
   }, [view, size, image, onView]);
 
   useEffect(() => {
@@ -128,7 +128,7 @@ export function ImageCanvas(props: Props) {
         g.fillText(mark.label, corner.x + 7, corner.y + 4);
       }
       if (band) outline(band, '#fff', [5, 3]);
-      if (focused && cursor) {
+      if (keyboard && cursor) {
         const rect = anchor ? rectFrom(anchor, cursor, image) : { ...cursor, rows: 1, cols: 1 };
         outline(rect, '#fff', [3, 2]);
       }
@@ -165,6 +165,7 @@ export function ImageCanvas(props: Props) {
     event.currentTarget.setPointerCapture(event.pointerId);
     pointers.current.set(event.pointerId, p);
     stage.current!.focus({ preventScroll: true });
+    setKeyboard(false);
     if (pointers.current.size > 1) {
       drag.current = null;
       setBand(undefined);
@@ -276,8 +277,10 @@ export function ImageCanvas(props: Props) {
     } else if (event.key === '+' || event.key === '=')
       onView(zoomAt(view, 1.25, centre.x, centre.y));
     else if (event.key === '-' || event.key === '_') onView(zoomAt(view, 0.8, centre.x, centre.y));
-    else if (event.key === '0') onView(fit(image, size));
-    else if (event.key === '1') onView(zoomAt(view, 1 / view.scale, centre.x, centre.y));
+    else if (event.key === '0') {
+      fitted.current = fit(image, size);
+      onView(fitted.current);
+    } else if (event.key === '1') onView(zoomAt(view, 1 / view.scale, centre.x, centre.y));
     else if (event.key === 'r') setAnchor(anchor ? undefined : here);
     else if (event.key === 'Escape') setAnchor(undefined);
     else if (event.key === 'Enter') {
@@ -287,10 +290,10 @@ export function ImageCanvas(props: Props) {
       setAnchor(undefined);
     } else if (event.key === ' ') setSpace(true);
     else return;
+    setKeyboard(true);
     event.preventDefault();
   };
 
-  const onFocus = useCallback(() => setFocused(true), []);
   return (
     <div
       ref={stage}
@@ -314,9 +317,9 @@ export function ImageCanvas(props: Props) {
       }}
       onKeyDown={key}
       onKeyUp={(e) => e.key === ' ' && setSpace(false)}
-      onFocus={onFocus}
+      onFocus={(e) => setKeyboard(e.currentTarget.matches(':focus-visible'))}
       onBlur={() => {
-        setFocused(false);
+        setKeyboard(false);
         setSpace(false);
       }}
     >

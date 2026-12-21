@@ -137,7 +137,9 @@ function NewProject({ taken, onClose }: { taken: string[]; onClose: () => void }
           <small>Lowercase letters, digits, - and _. It appears in addresses.</small>
         </label>
         <label className="field">
-          Description <span className="muted">(optional)</span>
+          <span>
+            Description <span className="muted">(optional)</span>
+          </span>
           <textarea value={description} onChange={(e) => setDescription(e.target.value)} />
         </label>
         {create.error && <Failure error={create.error} />}

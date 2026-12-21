@@ -209,7 +209,8 @@ export function SpectrumChart(props: {
           </b>
           {curves.map((c) => (
             <div key={c.id}>
-              <span style={{ color: c.color }}>{c.name}</span> {format(c.values[band])}
+              <span className="swatch" style={{ background: c.color }} /> {c.name}{' '}
+              {format(c.values[band])}
               {c.std && c.values[band] !== null && (
                 <span className="muted"> ± {format(c.std[band], 2)}</span>
               )}

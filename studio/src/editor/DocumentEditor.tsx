@@ -143,7 +143,10 @@ export function DocumentEditor(props: {
   const problems: Problem[] = issues.map((i) => ({
     line: i.line,
     severity: i.severity,
-    message: i.path ? `${i.path.slice(1).replaceAll('/', ' › ')}: ${i.message}` : i.message,
+    // The line is already shown beside each problem.
+    message:
+      (i.path ? `${i.path.slice(1).replaceAll('/', ' › ')}: ` : '') +
+      i.message.replace(/^line \d+, column \d+: /, ''),
   }));
   const errors = problems.filter((p) => p.severity === 'error').length;
 

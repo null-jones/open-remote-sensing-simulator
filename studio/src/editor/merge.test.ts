@@ -17,4 +17,11 @@ describe('three-way merge', () => {
     expect(resolve(hunks, ['theirs'])).toContain('c: 31');
     expect(resolve(hunks, ['mine'])).toContain('c: 30');
   });
+
+  it('keeps their edit of a neighbouring line when only one line clashes', () => {
+    const mine = base.replace('b: 2', 'b: 20');
+    const theirs = base.replace('b: 2', 'b: 21').replace('c: 3', 'c: 31');
+    const hunks = merge(mine, base, theirs);
+    expect(resolve(hunks, ['mine'])).toBe('a: 1\nb: 20\nc: 31\nd: 4\ne: 5');
+  });
 });

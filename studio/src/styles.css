@@ -21,6 +21,15 @@
   --syn-key: #9cc7ea;
   --syn-string: #c9d99a;
   --syn-number: #e8b06a;
+  /* Okabe and Ito's colours, which stay apart under colour blindness. */
+  --series-0: #e69f00;
+  --series-1: #56b4e9;
+  --series-2: #009e73;
+  --series-3: #f0e442;
+  --series-4: #cc79a7;
+  --series-5: #d55e00;
+  --series-6: #4d9fd6;
+  --series-7: #999999;
 }
 [data-theme='light'] {
   color-scheme: light;
@@ -42,6 +51,14 @@
   --syn-key: #0a4f86;
   --syn-string: #3f6212;
   --syn-number: #8a4b00;
+  --series-0: #a86f00;
+  --series-1: #0672b0;
+  --series-2: #007a59;
+  --series-3: #6f6a00;
+  --series-4: #9c4478;
+  --series-5: #b34700;
+  --series-6: #1b1b1b;
+  --series-7: #6b6b6b;
 }
 
 * {
@@ -823,6 +840,7 @@ a.stretch::after {
   align-items: center;
 }
 .swatch {
+  display: inline-block;
   width: 12px;
   height: 12px;
   border: 1px solid var(--control-line);

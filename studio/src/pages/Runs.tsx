@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 
 import { api, connection, unwrap, type Schema } from '../api/client';
-import { Empty, Failure, Link, Loading, projectHref, when } from '../components/ui';
+import { Dialog, Empty, Failure, Link, Loading, projectHref, when } from '../components/ui';
 import { navigate } from '../lib/router';
 import { useDocuments } from './Documents';
 
@@ -115,6 +115,18 @@ function JobRow({ slug, job, open }: { slug: string; job: Job; open: boolean }) 
     const timer = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(timer);
   }, [active]);
+  const [confirming, setConfirming] = useState(false);
+  const products = useQuery({
+    queryKey: ['products', slug],
+    enabled: open && !active,
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/v1/projects/{slug}/products', {
+          params: { path: { slug }, query: { limit: 1000 } },
+        }),
+      ),
+  });
+  const made = products.data?.products.find((p) => p.path.startsWith(`${job.output_path}/`));
   const refresh = () => void client.invalidateQueries({ queryKey: ['jobs', slug] });
   const cancel = useMutation({
     mutationFn: () =>
@@ -210,22 +222,53 @@ function JobRow({ slug, job, open }: { slug: string; job: Job; open: boolean }) 
                 <dd>
                   <span className="mono">{job.output_path}</span>
                   {job.outputs_partial && <span className="caution"> (partial)</span>}{' '}
-                  <Link to={projectHref(slug, 'images')}>Open images</Link>
+                  {made && (
+                    <Link to={projectHref(slug, 'images', made.product_id)}>Open its image</Link>
+                  )}
                 </dd>
               </>
             )}
           </dl>
-          {job.error?.detail && <pre className="log">{job.error.detail}</pre>}
+          {job.error?.detail && (
+            <details>
+              <summary>Technical detail</summary>
+              <pre className="log">{job.error.detail}</pre>
+            </details>
+          )}
           <h3>Log</h3>
           <pre className="log" tabIndex={0}>
             {job.log_tail.join('\n') || 'Nothing was logged.'}
           </pre>
           {!active && (
-            <button type="button" disabled={remove.isPending} onClick={() => remove.mutate()}>
-              Remove from the list and delete its outputs
+            <button type="button" onClick={() => setConfirming(true)}>
+              Remove this run…
             </button>
           )}
         </div>
+      )}
+      {confirming && (
+        <Dialog title="Remove this run?" onClose={() => setConfirming(false)}>
+          <p>
+            The record of “{title}” and everything it wrote under{' '}
+            <code>{job.output_path ?? 'its output folder'}</code> are deleted for good.
+          </p>
+          <footer>
+            <button type="button" onClick={() => setConfirming(false)} autoFocus>
+              Keep it
+            </button>
+            <button
+              type="button"
+              className="danger"
+              disabled={remove.isPending}
+              onClick={() => {
+                setConfirming(false);
+                remove.mutate();
+              }}
+            >
+              Delete run and outputs
+            </button>
+          </footer>
+        </Dialog>
       )}
     </li>
   );
@@ -313,7 +356,10 @@ function StartJob({ slug }: { slug: string }) {
           },
         }),
       ),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ['jobs', slug] }),
+    onSuccess: () => {
+      setLabel('');
+      void client.invalidateQueries({ queryKey: ['jobs', slug] });
+    },
   });
   const send = (event: FormEvent) => {
     event.preventDefault();
@@ -377,7 +423,9 @@ function StartJob({ slug }: { slug: string }) {
       ))}
       {runs.length > 0 && (
         <label className="field">
-          Pin a run document <span className="muted">(optional)</span>
+          <span>
+            Pin a run document <span className="muted">(optional)</span>
+          </span>
           <select value={run} onChange={(e) => setRun(e.target.value)}>
             <option value="">None</option>
             {runs.map((r) => (
@@ -388,7 +436,9 @@ function StartJob({ slug }: { slug: string }) {
         </label>
       )}
       <label className="field">
-        Label <span className="muted">(optional)</span>
+        <span>
+          Label <span className="muted">(optional)</span>
+        </span>
         <input value={label} maxLength={100} onChange={(e) => setLabel(e.target.value)} />
       </label>
       {estimate.data?.time_s != null && (

@@ -7,16 +7,7 @@ import { navigate } from '../lib/router';
 import { toCsv } from './csv';
 import { ImageCanvas, type Mark, type Tool } from './ImageCanvas';
 import { fetchImage, imageUrl } from './layers';
-import {
-  fit,
-  format,
-  nearestBand,
-  presetsFor,
-  unitLabel,
-  zoomAt,
-  type Rect,
-  type View,
-} from './math';
+import { format, nearestBand, presetsFor, unitLabel, zoomAt, type Rect, type View } from './math';
 import { DASHES, SpectrumChart, type Curve } from './SpectrumChart';
 
 /** Okabe and Ito's colours, which stay apart under colour blindness. */
@@ -235,7 +226,15 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
   const curves: Curve[] = selections.flatMap((s, i) => {
     const data = spectra[i]?.data;
     return data
-      ? [{ id: String(s.slot), name: name(s), color: COLORS[s.slot]!, slot: s.slot, ...data }]
+      ? [
+          {
+            id: String(s.slot),
+            name: name(s),
+            color: `var(--series-${s.slot})`,
+            slot: s.slot,
+            ...data,
+          },
+        ]
       : [];
   });
   const waiting = spectra.some((s) => s.isLoading);
@@ -505,7 +504,7 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
               Pan
             </button>
           </div>
-          <button type="button" onClick={() => setView(fit(size, stageSize()))} title="Fit (0)">
+          <button type="button" onClick={() => setView(null)} title="Fit (0)">
             Fit
           </button>
           <button
@@ -592,7 +591,7 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
                       x2="26"
                       y1="4"
                       y2="4"
-                      stroke={COLORS[s.slot]}
+                      stroke={`var(--series-${s.slot})`}
                       strokeWidth="2.5"
                       strokeDasharray={DASHES[s.slot]}
                     />
