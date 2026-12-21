@@ -75,7 +75,8 @@ class TestAxisHoles:
         wl = axis(380.0, 2520.0, 5.0)
         keep = (wl <= 1000.0) | (wl >= 1150.0)
         out = pipeline(wl[keep], smooth(wl[keep]))
-        assert out.prepared is not None and out.prepared.method == INTERPOLATE
+        assert out.prepared is not None
+        assert out.prepared.method == INTERPOLATE
         assert ranges_of(out.prepared, "axis_hole") == [(1000.0, 1150.0)]
         pack = out.values
         for g, value in zip(GRID_5NM.wavelength_nm, pack, strict=True):
@@ -92,7 +93,8 @@ class TestAxisHoles:
         wl = axis(380.0, 2520.0, 1.0)
         keep = (wl <= 1000.0) | (wl >= 1150.0)
         out = pipeline(wl[keep], smooth(wl[keep]))
-        assert out.prepared is not None and out.prepared.method == REBIN
+        assert out.prepared is not None
+        assert out.prepared.method == REBIN
         for g, value in zip(GRID_5NM.wavelength_nm, out.values, strict=True):
             if 1005.0 <= g <= 1145.0:
                 assert math.isnan(value), g
@@ -255,13 +257,13 @@ class TestNoise:
         return wl, values
 
     def test_water_vapour_noise_is_marked_there_and_nowhere_else(self) -> None:
-        """Blocker B, R1: sd 0.02 noise in 1800-1950 nm: marked noisy there only (seed 20261220/0)."""
+        """Blocker B, R1: sd 0.02 noise in 1800-1950 nm is noisy there only (seed 20261220/0)."""
         wl, values = self.field_like(1.0, 0.02, 0)
         prepared = prepared_ok(wl, values)
         noisy = ranges_of(prepared, "noisy")
         assert noisy, "noise of 0.02 must be found"
         # every flagged range inside the band widened by one 25 nm segment ...
-        assert all(1775.0 <= lo and hi <= 1975.0 for lo, hi in noisy), noisy
+        assert all(lo >= 1775.0 and hi <= 1975.0 for lo, hi in noisy), noisy
         # ... and the band, less one segment at each end, is entirely flagged
         for g in np.arange(1830.0, 1921.0, 1.0):
             assert inside(noisy, float(g)), g
@@ -429,7 +431,8 @@ class TestFilling:
         values[wl <= 412.0] = np.nan
         values[wl >= 790.0] = np.nan
         out = pipeline(wl, values, grid=grid)
-        assert out.prepared is not None and out.prepared.filled_ranges_nm == ()
+        assert out.prepared is not None
+        assert out.prepared.filled_ranges_nm == ()
         g = grid.wavelength_nm
         got = out.values
         assert np.isnan(got[g <= 410.0]).all()
@@ -534,7 +537,8 @@ class TestPackRow:
         result = assess_pack_row(self.row(), self.GRID, in_gap)
         assert isinstance(result, Rejected)
         assert result.reason is ReasonCode.INSUFFICIENT_COVERAGE
-        assert "425" in result.detail and "440" in result.detail
+        assert "425" in result.detail
+        assert "440" in result.detail
         spanning = ProcessingOptions(required_ranges_nm=((410.0, 460.0),), **base)
         assert isinstance(assess_pack_row(self.row(), self.GRID, spanning), Rejected)
 
@@ -561,7 +565,9 @@ class TestPackRow:
         assert row.clipped_samples == 3
         assert row.clip_max_excursion == pytest.approx(0.012, rel=0, abs=1e-12)
         assert row.clip_ranges == ((420.0, 430.0, -1), (460.0, 460.0, 1))
-        assert row.values[2] == 0.0 and row.values[3] == 0.0 and row.values[6] == 1.0
+        assert row.values[2] == 0.0
+        assert row.values[3] == 0.0
+        assert row.values[6] == 1.0
         assert math.isnan(row.values[8])
         assert row.values[0] == 0.5
 
@@ -639,7 +645,8 @@ class TestRecord:
         assert prepared.source_valid_samples == int(
             np.sum((wl >= 400.0) & (wl <= 2500.0)) - 3 - 1 - 4
         )
-        assert prepared.source_min_nm == 350.0 and prepared.source_max_nm == 2500.0
+        assert prepared.source_min_nm == 350.0
+        assert prepared.source_max_nm == 2500.0
 
     def test_missing_ranges_are_clipped_to_the_pack_range(self) -> None:
         """R7: a mark below the grid start is recorded only inside the pack range."""
@@ -659,7 +666,8 @@ class TestRecord:
         assert out.row is not None
         ranges = out.row.measured_ranges_nm
         assert len(ranges) == 2
-        assert ranges[0][0] == 400.0 and ranges[-1][1] == 2500.0
+        assert ranges[0][0] == 400.0
+        assert ranges[-1][1] == 2500.0
         # last valid grid value 995 nm (bin to 997.5), first valid 1105 nm (bin from 1102.5)
         assert ranges[0][1] == 997.5
         assert ranges[1][0] == 1102.5

@@ -80,7 +80,7 @@ def test_end_to_end_as_a_user_would_write_it(tmp_path: Path) -> None:
             collection=collection_id,
             material_category=category,
             material_name=name,
-            values=[level] * len(axis),
+            values=[level + 1.0e-3 * (i % 2) for i in range(len(axis))],
         )
 
     soil_path = write_collection(
@@ -108,8 +108,10 @@ def test_end_to_end_as_a_user_would_write_it(tmp_path: Path) -> None:
     assert pack.members("vegetation") == ("plants:s0", "plants:s1", "plants:s2")
     spectrum_1 = pack.get("soils:s1")
     assert spectrum_1.record.class_name == "bare_ground"
-    # soils:s1 was written as the constant 0.25 (exact in float32).
-    assert np.all(spectrum_1.values == np.float32(0.25))
+    # soils:s1 was written as 0.25 plus a 1e-3 alternation (a constant spectrum is refused).
+    assert np.all(spectrum_1.values >= np.float32(0.25))
+    assert np.all(spectrum_1.values <= np.float32(0.251))
+    assert not spectrum_1.has_missing
     assert len(spectrum_1.values) == grid.size
 
     rng = np.random.default_rng(2026)
@@ -144,14 +146,16 @@ def test_every_python_example_in_the_materials_page_runs(tmp_path: Path) -> None
             id=f"soils:s{i}",
             collection="soils",
             material_category="soil",
-            values=[0.3] * len(AXIS),
+            values=[0.3 + 1.0e-3 * (j % 2) for j in range(len(AXIS))],
             license="CC-BY-NC-4.0" if i == 3 else "CC-BY-4.0",
         )
         for i in range(4)
     ]
     soils = write_collection(tmp_path / "soils.parquet", rows, footer=footer)
-    gappy = [0.4] * len(AXIS)
-    gappy[5] = float("nan")  # one missing 50 nm sample: a 100 nm gap, wider than the 20 nm limit
+    gappy = [0.4 + 1.0e-3 * (j % 2) for j in range(len(AXIS))]
+    gappy[5] = float(
+        "nan"
+    )  # one missing 50 nm sample: a 100 nm bracket, wider than the 10 nm limit
     plants = write_collection(
         tmp_path / "plants.parquet",
         [
@@ -160,7 +164,9 @@ def test_every_python_example_in_the_materials_page_runs(tmp_path: Path) -> None
                 id=f"plants:s{i}",
                 collection="plants",
                 material_category="vegetation",
-                values=gappy if i == 2 else [0.1 + 0.1 * i] * len(AXIS),
+                values=gappy
+                if i == 2
+                else [0.1 + 0.1 * i + 1.0e-3 * (j % 2) for j in range(len(AXIS))],
             )
             for i in range(3)
         ],
@@ -180,9 +186,9 @@ def test_every_python_example_in_the_materials_page_runs(tmp_path: Path) -> None
     pack = namespace["pack"]
     assert isinstance(pack, MaterialPack)
     assert pack.classes == ("bare_ground", "vegetation")
-    with_gaps = namespace["with_gaps"]
-    assert isinstance(with_gaps, MaterialPack)
-    assert not with_gaps.is_render_ready  # the kept-gap example really keeps one
+    partial = namespace["partial"]
+    assert isinstance(partial, MaterialPack)
+    assert not partial.is_render_ready  # the partly measured example really keeps one
 
 
 def test_licence_table_in_the_page_matches_the_default_policy() -> None:

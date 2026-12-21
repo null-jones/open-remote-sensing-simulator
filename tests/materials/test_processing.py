@@ -539,7 +539,7 @@ class TestRange:
         assert result.grid.start_nm > 100.0
 
     def test_marked_sample_is_filled_from_its_neighbours_not_from_itself(self) -> None:
-        """WP-1.3 order, R1, R2: a sample marked out of range is replaced by the neighbours' line."""
+        """WP-1.3 order, R1, R2: a marked out-of-range sample gets the neighbours' line."""
         axis, values = flat_case(0.5)
         values[24] = 1.5  # 500 nm
         result = run_ok(axis, values, options=ProcessingOptions(max_gap_nm=12.0))
@@ -883,7 +883,8 @@ def test_accepted_spectra_satisfy_the_output_contract(
         assert row.reason is ReasonCode.INSUFFICIENT_COVERAGE  # nothing measured at all
         return
     kept = row.values[~np.isnan(row.values)]
-    assert kept.min() >= 0.0 and kept.max() <= 1.0
+    assert kept.min() >= 0.0
+    assert kept.max() <= 1.0
     assert (row.measured_fraction < 1.0) or not np.isnan(row.values).any()
     assert bool(np.isnan(row.values).any()) == (row.measured_fraction < 1.0)
 

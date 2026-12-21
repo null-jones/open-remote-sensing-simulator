@@ -75,7 +75,7 @@ def rich_inputs(tmp_path: Path) -> tuple[Path, Path]:
 
     ``aa``: s0 mineral CC-BY-4.0; s1 vegetation under a footer-defined LicenseRef with a
     dataset citation; s2 vegetation with a dataset that has no citation of its own; s3 a 5 nm
-    spectrum with a 10 nm gap and two clipped values; s4 soil, directional-hemispherical.
+    spectrum with a 10 nm gap and two clipped pack values; s4 soil, directional-hemispherical.
     ``bb``: three vegetation and two water spectra.
     """
     footer_a = make_footer(
@@ -87,10 +87,12 @@ def rich_inputs(tmp_path: Path) -> tuple[Path, Path]:
         "dsa": {"title": "A", "citation": "Dataset A citation.", "spectra_included": 1},
         "dsb": {"title": "B", "spectra_included": 1},
     }
-    fine = [0.3] * len(FINE_AXIS)
+    fine = [0.3 + 1.0e-5 * (w - 400.0) for w in FINE_AXIS]  # a straight line
     fine[FINE_AXIS.index(1000.0)] = float("nan")
-    fine[FINE_AXIS.index(500.0)] = 1.015
-    fine[FINE_AXIS.index(600.0)] = -0.01
+    for w in range(470, 531, 5):  # a whole 50 nm pack bin above 1: clipped after averaging
+        fine[FINE_AXIS.index(float(w))] = 1.015
+    for w in range(570, 631, 5):  # and one below 0
+        fine[FINE_AXIS.index(float(w))] = -0.01
     rows_a = [
         row("aa", 0, 0.2),
         row(
@@ -352,20 +354,27 @@ def test_spectrum_provenance_fields(rich: tuple[MaterialPack, Path, Path]) -> No
 
 
 def test_processing_is_recorded_per_spectrum(rich: tuple[MaterialPack, Path, Path]) -> None:
-    """WP-1.3 AC9: gap fill with its width, clipping with its largest excursion, and the
-    resampling method, are recorded for the spectrum they happened to, and only for it."""
+    """WP-1.3 AC9, WP-1.3e R7: fills with their width, missing ranges with their reason, clipping
+    (count, largest excursion, ranges, sign) and the resampling method are recorded for the
+    spectrum they happened to, and only for it."""
     pack = rich[0]
     s3 = pack.get("aa:s3").record
-    assert s3.gaps_filled_nm == ((995.0, 1005.0),)  # bracketing measured samples: width 10 nm
-    assert s3.gaps_kept_nm == ()
+    assert s3.filled_ranges_nm == ((995.0, 1005.0),)  # bracketing measured samples: width 10 nm
+    assert s3.missing_ranges == ((1000.0, 1000.0, "not_finite"),)
     assert not s3.has_missing
-    assert s3.clipped_samples == 2
+    assert s3.measured_fraction == 1.0
+    assert s3.measured_ranges_nm == ((400.0, 2500.0),)  # the whole pack range
+    assert s3.clipped_samples == 2  # pack values, one per excursion, after averaging
+    assert s3.clip_ranges == ((500.0, 500.0, 1), (600.0, 600.0, -1))
     # The larger excursion is 1.015 - 1 = 0.015; float32 stores 1.015 within 6e-8 (2**-24).
     assert s3.clip_max_excursion == pytest.approx(0.015, abs=1e-6)
     assert (s3.resampling, s3.source_samples, s3.step_ratio) == ("rebin", len(FINE_AXIS), 10.0)
+    assert s3.source_max_step_nm == 5.0
+    assert s3.noise_sigma_median is None  # 5 nm steps are too coarse to separate noise (R1)
     s0 = pack.get("aa:s0").record
     assert (s0.resampling, s0.step_ratio) == ("interpolate", 1.0)
-    assert (s0.gaps_filled_nm, s0.clipped_samples, s0.clip_max_excursion) == ((), 0, 0.0)
+    assert (s0.filled_ranges_nm, s0.clipped_samples, s0.clip_max_excursion) == ((), 0, 0.0)
+    assert (s0.noise_sigma_median, s0.noise_sigma_max) == (None, None)  # 50 nm steps: no estimate
     # The clipped values are inside [0, 1] in the pack.
     assert pack.get("aa:s3").values.min() >= 0.0
     assert pack.get("aa:s3").values.max() <= 1.0
@@ -389,14 +398,11 @@ def test_pack_level_provenance(rich: tuple[MaterialPack, Path, Path]) -> None:
     assert meta["grid_wavelength_nm"] == GRID.wavelength_nm.tolist()
     assert meta["selection"]["quantity"] == "reflectance"
     assert meta["selection"]["coverage_nm"] is None
-    assert meta["required_coverage_nm"] == [
-        400.0,
-        2500.0,
-    ]
+    assert meta["required_coverage_nm"] is None  # WP-1.3e: no extent requirement by default
     assert meta["licence_policy"]["name"] == "commercial_redistributable"
     assert "CC-BY-4.0" in meta["licence_policy"]["allowed"]
     assert meta["licence_policy"]["allowed_refs"][USGS] == USGS_NAME
-    assert meta["processing"]["max_gap_nm"] == 20.0
+    assert meta["processing"]["max_gap_nm"] == 10.0
     assert meta["class_rules"] == []
     assert meta["software"] == {"name": "orss", "version": orss.__version__}
     assert meta["pack_format_version"] == PACK_FORMAT_VERSION
@@ -463,7 +469,9 @@ def test_save_then_load_gives_an_equal_pack(
     loaded = MaterialPack.load(pack.save(tmp_path / "pack.parquet"))
     assert_same_pack(loaded, pack)
     assert loaded.exclusions == pack.exclusions
-    assert [r.gaps_filled_nm for r in loaded.records] == [r.gaps_filled_nm for r in pack.records]
+    assert [r.filled_ranges_nm for r in loaded.records] == [
+        r.filled_ranges_nm for r in pack.records
+    ]
     assert loaded.get("aa:s1").record == pack.get("aa:s1").record
     assert repr(loaded) == repr(pack)
 
@@ -559,8 +567,8 @@ def test_lookup_and_iteration(rich: tuple[MaterialPack, Path, Path]) -> None:
     assert pack.ids == tuple(sorted(pack.ids))
     spectrum = pack.get("bb:s1")
     assert isinstance(spectrum, PackSpectrum)
-    # bb:s1 has constant level 0.2 written to the file; float32 has relative error 6e-8.
-    assert spectrum.values == pytest.approx(np.full(N, 0.2), abs=1e-7)
+    # bb:s1 is level 0.2 with the helper's 1e-3 ripple; float32 has relative error 6e-8.
+    assert spectrum.values == pytest.approx(np.array(flat(0.2)), abs=1e-7)
     assert [s.record.spectrum_id for s in pack] == list(pack.ids)
     with pytest.raises(UnknownSpectrumError, match="no spectrum 'zz:s9'"):
         pack.get("zz:s9")
@@ -572,20 +580,33 @@ def test_lookup_and_iteration(rich: tuple[MaterialPack, Path, Path]) -> None:
 
 
 def test_render_ready_view_guarantees_range_and_no_nan(tmp_path: Path) -> None:
-    """WP-1.3 AC10 (ADR 0001 decision 5): a pack built with kept gaps exposes the NaN in the
-    full view; the render-ready view leaves those spectra out, so its values are all finite
-    and in [0, 1], and says so in the exclusion report."""
-    gappy = flat(0.4)
-    gappy[AXIS.index(1000)] = float("nan")
-    rows = [row("aa", 0, 0.3), row("aa", 1, 0.5, values=gappy), row("aa", 2, 0.7)]
+    """WP-1.3 AC10 (ADR 0001 decision 5), R8: a pack with a partly measured spectrum exposes the
+    NaN in the full view; the render-ready view leaves that spectrum out, so its values are all
+    finite and in [0, 1], and says so in the exclusion report."""
+    levels = flat(0.4)
+    wavelengths = [w for w in AXIS if not 940.0 < w < 1060.0]  # a hole in the axis: step 200 nm
+    gappy_values = [v for w, v in zip(AXIS, levels, strict=True) if w in set(wavelengths)]
+    rows = [
+        row("aa", 0, 0.3),
+        row("aa", 1, 0.5, wavelengths=wavelengths, values=gappy_values),
+        row("aa", 2, 0.7),
+    ]
     path = collection(tmp_path, "aa", rows)
-    pack = build_pack([path], GRID, processing=ProcessingOptions(keep_wide_gaps=True))
+    pack = build_pack([path], GRID)
     assert pack.ids == ("aa:s0", "aa:s1", "aa:s2")
-    assert np.isnan(pack.get("aa:s1").values).sum() == 1  # exposed, exactly where it was
-    assert np.isnan(pack.get("aa:s1").values[AXIS.index(1000)])
+    gappy = pack.get("aa:s1")
+    assert np.isnan(gappy.values).sum() == 3  # exposed, exactly where it was
+    assert np.isnan(gappy.values[AXIS.index(1000)])
     assert not pack.is_render_ready
-    assert pack.get("aa:s1").record.has_missing
-    assert pack.get("aa:s1").record.gaps_kept_nm == ((950.0, 1050.0),)
+    assert gappy.record.has_missing
+    assert gappy.has_missing
+    assert gappy.record.missing_ranges == ((900.0, 1100.0, "axis_hole"),)
+    low, high = gappy.measured_ranges_nm
+    assert low[0] == 400.0
+    assert high[1] == 2500.0
+    assert 900.0 <= low[1] <= 925.0
+    assert 1075.0 <= high[0] <= 1100.0
+    assert not pack.get("aa:s0").has_missing
     ready = pack.render_ready()
     assert ready.ids == ("aa:s0", "aa:s2")
     assert ready.is_render_ready
@@ -594,7 +615,7 @@ def test_render_ready_view_guarantees_range_and_no_nan(tmp_path: Path) -> None:
     assert ready.values.max() <= 1.0
     (entry,) = ready.exclusions.entries
     assert (entry.spectrum_id, entry.reason) == ("aa:s1", ReasonCode.UNFILLED_GAP)
-    assert "950-1050 nm" in entry.detail
+    assert "axis_hole" in entry.detail
     # The original is unchanged and its report has no such entry.
     assert len(pack) == 3
     assert len(pack.exclusions) == 0
@@ -603,11 +624,11 @@ def test_render_ready_view_guarantees_range_and_no_nan(tmp_path: Path) -> None:
     assert_same_pack(MaterialPack.load(ready.save(tmp_path / "ready.parquet")), ready)
     # Class membership follows.
     assert ready.members("mineral") == ("aa:s0", "aa:s2")
-    # Without keeping gaps the builder refuses the spectrum instead.
-    refused = build_pack([path], GRID)
+    # With a floor above what the spectrum measures, the builder refuses it instead.
+    refused = build_pack([path], GRID, processing=ProcessingOptions(min_measured_fraction=0.99))
     assert refused.ids == ("aa:s0", "aa:s2")
     assert refused.is_render_ready
-    assert refused.exclusions.totals == {"gap_too_wide": 1}
+    assert refused.exclusions.totals == {"insufficient_coverage": 1}
     assert refused.render_ready() is refused
 
 
@@ -698,10 +719,16 @@ def _record(spectrum_id: str, *, has_missing: bool = False, **changes: Any) -> S
         "source_samples": 3,
         "resampling": "interpolate",
         "step_ratio": 1.0,
-        "gaps_filled_nm": (),
-        "gaps_kept_nm": (),
+        "source_max_step_nm": 5.0,
+        "measured_ranges_nm": ((400.0, 2500.0),),
+        "measured_fraction": 1.0,
+        "missing_ranges": (),
+        "filled_ranges_nm": (),
         "clipped_samples": 0,
         "clip_max_excursion": 0.0,
+        "clip_ranges": (),
+        "noise_sigma_median": None,
+        "noise_sigma_max": None,
         "has_missing": has_missing,
     }
     fields.update(changes)
@@ -975,7 +1002,7 @@ def test_class_membership_is_derived_so_it_cannot_dangle(tmp_path: Path, saved: 
 
 
 @pytest.mark.parametrize(
-    "column", ["spectrum_id", "values", "has_missing", "class_name", "gaps_filled_start_nm", "name"]
+    "column", ["spectrum_id", "values", "has_missing", "class_name", "measured_low_nm", "name"]
 )
 def test_load_refuses_a_missing_column(tmp_path: Path, saved: Any, column: str) -> None:
     """WP-1.3 AC10: a pack file lacking a required column raises MaterialPackFormatError."""
@@ -1108,7 +1135,7 @@ def test_properties_of_built_packs(
     the render-ready view has values in [0, 1] and no NaN; and the pack does not depend on the
     order of rows in the file."""
     rows, keep_gaps = data
-    options = ProcessingOptions(keep_wide_gaps=keep_gaps)
+    options = ProcessingOptions(max_gap_nm=20.0 if keep_gaps else 10.0)
     with tempfile.TemporaryDirectory() as name:
         directory = Path(name)
         (directory / "a").mkdir()
