@@ -23,6 +23,7 @@ from pydantic import (
 )
 
 from orss.errors import JobError
+from orss.services._common import Problem
 from orss.services.jobs._text import escape_text, json_details
 
 __all__ = [
@@ -355,26 +356,6 @@ class JobOutcome(_Model):
     area: Literal["outputs", "cache"] | None = None
     output_path: str | None = None
     outputs_partial: bool = False
-
-
-class Problem(_Model):
-    """Something wrong that a listing reports instead of failing: ``code`` (stable, snake_case),
-    ``message`` (what is wrong and what to do) and ``path`` (where, relative to the jobs
-    directory: a job id such as ``job-1a2b...`` or an index entry such as ``running/<name>``)."""
-
-    code: str
-    message: str
-    path: str
-
-    @field_validator("code", "path")
-    @classmethod
-    def _bounded_short(cls, value: str) -> str:
-        return escape_text(value, 300)
-
-    @field_validator("message")
-    @classmethod
-    def _bounded_message(cls, value: str) -> str:
-        return escape_text(value, MAX_ERROR_MESSAGE_CHARS)
 
 
 class JobListing(_Model):

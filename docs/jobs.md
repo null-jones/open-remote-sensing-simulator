@@ -117,11 +117,14 @@ nothing is written. The remaining window is the instant between that check and t
 the output directory.
 
 **Deleting a project.** `runner.project_is_busy(slug)` is true while a job of the project is
-queued, starting or running. `delete_project(workspace, runner, slug, force=False)` calls
-`workspace.delete(slug, force=force, busy=runner.project_is_busy)`: the project store refuses to
-delete a busy project. An adapter's delete endpoint calls it instead of `Workspace.delete`.
-`force` must be exactly `True` or `False`. A job submitted while the delete is running is not
-seen by the check; its worker then finds the project gone (or another project) and fails.
+queued, starting or running. `delete_project(workspace, runner, slug, force=False)` raises
+`ProjectBusyError` (`project_busy`, an adapter maps it to 409) for a busy project before
+anything is touched, also with `force=True`, and otherwise calls
+`workspace.delete(slug, force=force, busy=runner.project_is_busy)`. The first check matters:
+`Workspace.delete` renames the project out of sight while it counts and asks `busy`, and a
+running job must not see that for an ordinary refusal. An adapter's delete endpoint calls
+`delete_project`, not `Workspace.delete`. A job submitted during the delete is caught by the
+`busy` hook (the project is renamed back) or finds the project gone and fails.
 
 * **Parameters.** Validated against the operation's model before anything is written. NaN and
   infinite numbers are refused (`InvalidJobParametersError`, naming `parameters.<path>`): JSON
@@ -231,6 +234,16 @@ def render(parameters: Parameters, context: JobContext) -> Result:
   read. That is as far as the runner can go; what stays the operation's responsibility is (1) to
   take `path` as late as possible and use it once, (2) to let nothing else write into the store,
   and (3) to call `sub.check()` again after a long write, before it reports success.
+* **Zarr and other library-managed stores.** Take the subdirectory's path late and check after:
+
+  ```python
+  with context.output_subdir("cube.zarr") as sub:
+      array = zarr.open_array(store=sub.path, mode="w", shape=shape, chunks=chunks)
+      for index, chunk in chunks_of(cube):
+          context.cancel.raise_if_cancelled()
+          array[index] = chunk
+      sub.check()  # still the directory this job created
+  ```
 * **Errors.** An exception becomes `failed` with `error.code="operation_failed"`, the exception
   type, a message and the last 4000 characters of the traceback. A `JobError` raised in the job
   keeps its own code, field errors, valid names and `details` (bounded JSON). Text copied into errors is
@@ -495,7 +508,7 @@ Use the service, not the files. For all of these the typed models are JSON.
 * **Errors.** Every public call raises only `JobError`s (operating-system errors become
   `JobStorageError`, wrong argument types `InvalidJobRequestError`), each with a stable `code`; map
   them to HTTP statuses in the adapter (`unknown_job` 404, `invalid_parameters`/
-  `unknown_operation`/`invalid_request` 422, `job_not_finished` and `idempotency_conflict` 409,
+  `unknown_operation`/`invalid_request` 422, `job_not_finished`, `idempotency_conflict` and `project_busy` 409,
   `unsafe_job_output` 422, `job_storage_error` 503), never in the service. Three errors carry
   structured `details` (returned by `orss.services.errors_info.error_info(exc)`):
   `idempotency_conflict` has `existing_job_id` and `idempotency_key` (so a client can fetch the
