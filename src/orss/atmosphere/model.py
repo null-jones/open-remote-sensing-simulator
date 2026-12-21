@@ -22,6 +22,7 @@ numeric name.
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import math
 import struct
@@ -615,6 +616,10 @@ def sky_basis_from_spec(name: str, spec: Mapping[str, Any]) -> SkyBasis:
         InvalidSkyBasisSpecError: the spec is not a JSON-serialisable dict, or the factory
             rejected it.
     """
+    if isinstance(name, str) and name not in _SKY_BASIS_FACTORIES:
+        # The shapes of the multiple-scattering backend register themselves when imported; a
+        # process that only reads cached or pickled tables has not imported them.
+        importlib.import_module("orss.atmosphere.sky")
     factory = _SKY_BASIS_FACTORIES.get(name) if isinstance(name, str) else None
     if factory is None:
         raise UnsupportedSkyBasisError(
