@@ -594,10 +594,7 @@ class _StoreGuard:
     def __init__(self, root: Path, limits: ReadLimits) -> None:
         self.root = root
         self.limits = limits
-        try:
-            self._fd = os.open(root, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_BINARY)
-        except OSError as exc:
-            raise ProductAccessError(f"cannot open the Zarr store {str(root)!r}: {exc}") from exc
+        self._fd = os.open(root, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_BINARY)
         self._finalizer = weakref.finalize(self, os.close, self._fd)
         self.closed = False
         info = os.fstat(self._fd)
@@ -798,10 +795,6 @@ class ZarrLayer:
             return np.asarray(self._array[key])
         except OrssError:
             raise
-        except OSError as exc:
-            raise ProductAccessError(
-                f"layer {self.name!r}: cannot read the store {str(self._guard.root)!r}: {exc}"
-            ) from exc
         except (IndexError, TypeError) as exc:
             raise InvalidProductError(
                 f"layer {self.name!r}: invalid selection {key!r}: {exc}"
@@ -1301,8 +1294,6 @@ def _read_zarr(path: str | os.PathLike[str], limits: ReadLimits) -> ZarrProduct:
         for layer_name in names:
             check_layer_name(layer_name)
         provenance = Provenance.from_dict(attributes["provenance"])
-    except UnsupportedProductError:
-        raise
     except InvalidProductError as exc:
         raise _corrupt("invalid product metadata", exc) from exc
     if len(set(names)) != len(names):

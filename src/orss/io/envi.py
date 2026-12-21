@@ -45,7 +45,6 @@ from orss.errors import (
     ProductAccessError,
     ProductNotFoundError,
     TruncatedDataError,
-    UnsafePathError,
     UnsupportedProductError,
 )
 from orss.io._fs import (
@@ -120,10 +119,8 @@ _WAVELENGTH_SCALE = {
 }
 _INT_PATTERN = re.compile(r"[0-9]{1,15}")
 _LONG_INT_PATTERN = re.compile(r"[0-9]{16,}")
-_SIGNED_INT_PATTERN = re.compile(r"[-+]?[0-9]{1,20}")
 _THIRD_PARTY_DATA_SUFFIXES = ("", ".img", ".dat", ".raw", ".bin")
 _MAX_BUNDLE_ENTRIES = 8
-_UTF8_BOM = b"\xef\xbb\xbf"
 _INT_TEXT = re.compile(r"[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]{1,3})?")
 _FLOAT_TEXT = _INT_TEXT
 
@@ -704,8 +701,6 @@ def _read_provenance(
         )
     try:
         return Provenance.from_json(data)
-    except UnsupportedProductError:
-        raise
     except InvalidProductError as exc:
         raise CorruptProductError(f"provenance file {name!r}: {exc}") from exc
 
@@ -932,10 +927,7 @@ def _read_envi(
     )
     is_orss = "orss provenance file" in header.fields
     data_path = _data_path(header_path, is_orss)
-    try:
-        handle, size = open_untrusted(data_path, "ENVI data file")
-    except IsADirectoryError as exc:  # open_untrusted leaks this for a directory (see report)
-        raise UnsafePathError(f"ENVI data path {str(data_path)!r} is a directory") from exc
+    handle, size = open_untrusted(data_path, "ENVI data file")
     with handle:
         expected = header.header_offset + nbytes
         if size != expected:
@@ -991,7 +983,7 @@ def _read_envi(
                         marker = np.asarray(meta.ignore_sentinel).astype(raw.dtype)
                     raw[raw == marker] = np.nan
         except OSError as exc:
-            raise CorruptProductError(f"cannot read {str(data_path)!r}: {exc}") from exc
+            raise ProductAccessError(f"cannot read {str(data_path)!r}: {exc}") from exc
     axes = {"bsq": (1, 2, 0), "bil": (0, 2, 1), "bip": (0, 1, 2)}[header.interleave]
     cube = raw.view(np.ndarray).transpose(axes)
     try:

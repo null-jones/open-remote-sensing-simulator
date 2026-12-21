@@ -345,3 +345,80 @@ def test_same_defect_same_error_class(
         _load_envi(envi_path, envi_limits)
     assert type(from_zarr.value) is expected, (case, from_zarr.value)
     assert type(from_envi.value) is expected, (case, from_envi.value)
+
+
+@not_root
+def test_zarr_metadata_unreadable_after_open(tmp_path: Path) -> None:
+    """WP-1.7h item 3: a layer's zarr.json that becomes unreadable after the store was opened
+    (the per-read check re-reads it) is ProductAccessError, not CorruptProductError."""
+    store = write_zarr(make_product(), tmp_path, "p.zarr")
+    with read_zarr(store) as opened:
+        metadata = store / "labels" / "zarr.json"
+        metadata.chmod(0)
+        try:
+            with pytest.raises(ProductAccessError, match="labels") as caught:
+                opened["labels"][...]
+        finally:
+            metadata.chmod(0o644)
+    assert isinstance(caught.value.__cause__, PermissionError)
+
+
+@not_root
+def test_store_directory_without_read_permission(tmp_path: Path) -> None:
+    """WP-1.7h item 3: a store directory the process may not list is ProductAccessError."""
+    store = write_zarr(make_product(), tmp_path, "p.zarr")
+    store.chmod(0)
+    try:
+        with pytest.raises(ProductAccessError, match=r"p\.zarr") as caught:
+            read_zarr(store)
+    finally:
+        store.chmod(0o755)
+    assert isinstance(caught.value.__cause__, PermissionError)
+
+
+def test_envi_read_error_while_reading_the_data_is_access_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-1.7h item 3 (ENVI side): an I/O error while the data file is being read is
+    ProductAccessError with the OSError as cause (it was reported as CorruptProductError)."""
+    import orss.io.envi as envi_mod
+
+    bundle = _envi(tmp_path)
+    real_open = envi_mod.open_untrusted
+
+    class Failing:
+        def __init__(self, inner: Any) -> None:
+            self.inner = inner
+
+        def __enter__(self) -> Failing:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            self.inner.close()
+
+        def seek(self, *args: Any) -> int:
+            return int(self.inner.seek(*args))
+
+        def readinto(self, *args: Any) -> int:
+            raise OSError(5, "Input/output error")
+
+    def failing_open(path: Path, what: str) -> tuple[Any, int]:
+        handle, size = real_open(path, what)
+        return Failing(handle), size
+
+    monkeypatch.setattr(envi_mod, "open_untrusted", failing_open)
+    with pytest.raises(ProductAccessError, match=r"dn\.img") as caught:
+        read_envi(bundle)
+    assert isinstance(caught.value.__cause__, OSError)
+
+
+def test_too_short_chunk_is_truncated(tmp_path: Path) -> None:
+    """WP-1.7h item 4: a chunk file of 3 bytes (shorter than a zstd frame header) is
+    TruncatedDataError too, like a chunk cut anywhere else."""
+    store = write_zarr(make_product(), tmp_path, "p.zarr")
+    (store / "labels" / "c" / "0" / "0").write_bytes(b"\x01\x02\x03")
+    with read_zarr(store) as opened, pytest.raises(TruncatedDataError):
+        opened["labels"][...]
+    (store / "labels" / "c" / "0" / "0").write_bytes(b"\x01\x02\x03\x04\x05\x06\x07\x08")
+    with read_zarr(store) as opened, pytest.raises(CorruptProductError):
+        opened["labels"][...]
