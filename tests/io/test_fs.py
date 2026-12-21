@@ -521,3 +521,52 @@ def test_read_untrusted_file_that_grows_after_fstat(
     monkeypatch.setattr(fs, "open_untrusted", lying)
     with pytest.raises(LimitExceededError, match="larger than 10"):
         read_untrusted(tmp_path / "f", "thing", 10)
+
+
+# ------------------------------------------------- WP-1.7h item 3: missing vs. inaccessible
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_permission_denied_is_access_error_not_not_found(tmp_path: Path) -> None:
+    """WP-1.7h item 3: a path inside a directory that may not be searched is
+    ProductAccessError (PermissionError as cause, path in the message), for the directory and
+    the file opener alike; only a path that does not exist is ProductNotFoundError."""
+    from orss.errors import ProductAccessError, ProductNotFoundError
+
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    (locked / "inside").mkdir()
+    (locked / "file.bin").write_bytes(b"x")
+    locked.chmod(0)
+    try:
+        with pytest.raises(ProductAccessError, match="inside") as caught_dir:
+            untrusted_directory(locked / "inside", "store")
+        with pytest.raises(ProductAccessError, match=r"file\.bin") as caught_file:
+            open_untrusted(locked / "file.bin", "data file")
+    finally:
+        locked.chmod(0o755)
+    assert isinstance(caught_dir.value.__cause__, PermissionError)
+    assert isinstance(caught_file.value.__cause__, PermissionError)
+    with pytest.raises(ProductNotFoundError):
+        untrusted_directory(locked / "missing", "store")
+    with pytest.raises(ProductNotFoundError):
+        open_untrusted(locked / "missing", "data file")
+
+
+def test_component_that_is_a_file_is_not_found_and_long_name_is_access_error(
+    tmp_path: Path,
+) -> None:
+    """WP-1.7h item 3: ENOTDIR (a path component is a file) is ProductNotFoundError; a name
+    over the system limit (ENAMETOOLONG) is ProductAccessError."""
+    from orss.errors import ProductAccessError, ProductNotFoundError
+
+    (tmp_path / "plain").write_bytes(b"x")
+    with pytest.raises(ProductNotFoundError):
+        untrusted_directory(tmp_path / "plain" / "child", "store")
+    with pytest.raises(ProductNotFoundError):
+        open_untrusted(tmp_path / "plain" / "child", "data file")
+    long_name = tmp_path / ("a" * 5000)
+    with pytest.raises(ProductAccessError):
+        untrusted_directory(long_name, "store")
+    with pytest.raises(ProductAccessError):
+        open_untrusted(long_name, "data file")

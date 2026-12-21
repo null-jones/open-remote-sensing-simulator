@@ -634,10 +634,11 @@ def test_provenance_tampering_detected(tmp_path: Path, product: Product) -> None
 
 
 def test_missing_provenance_sidecar(tmp_path: Path, product: Product) -> None:
-    """WP-1.7 AC4: a missing sidecar raises ProductNotFoundError."""
+    """WP-1.7 AC4 / WP-1.7h item 4: a sidecar the header names but that is missing raises
+    CorruptProductError (the bundle is incomplete, as a Zarr store with no provenance is)."""
     out = write_envi(product, "dn", tmp_path, "b.envi")
     (out / "dn.provenance.json").unlink()
-    with pytest.raises(ProductNotFoundError):
+    with pytest.raises(CorruptProductError, match="incomplete"):
         read_envi(out)
 
 

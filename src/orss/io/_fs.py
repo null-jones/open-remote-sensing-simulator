@@ -411,19 +411,29 @@ def _commit_file(tmp: Path, target: Path, *, overwrite: bool) -> None:
 # ---------------------------------------------------------------------- readers
 
 
+def _access_error(
+    exc: OSError, what: str, path: object, *, verb: str = "access"
+) -> ProductNotFoundError | ProductAccessError:
+    """``ProductNotFoundError`` only if ``path`` does not exist (``ENOENT``, or ``ENOTDIR``: a
+    component is not a directory); any other ``OSError`` (permission, name too long, I/O) is
+    :class:`ProductAccessError`. The caller raises it ``from exc``."""
+    if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+        return ProductNotFoundError(f"{what} {str(path)!r} does not exist")
+    return ProductAccessError(f"cannot {verb} {what} {str(path)!r}: {exc}")
+
+
 def untrusted_directory(path: str | os.PathLike[str], what: str) -> Path:
     """Return the absolute path of an existing directory that is not itself a symlink.
 
     Raises:
         ProductNotFoundError, UnsafePathError.
+        ProductAccessError: the operating system refused or failed the access.
     """
     candidate = Path(path)
     try:
         info = os.lstat(candidate)
-    except FileNotFoundError as exc:
-        raise ProductNotFoundError(f"{what} {str(path)!r} does not exist") from exc
     except OSError as exc:
-        raise ProductNotFoundError(f"cannot access {what} {str(path)!r}: {exc}") from exc
+        raise _access_error(exc, what, path) from exc
     if stat.S_ISLNK(info.st_mode):
         raise UnsafePathError(f"refusing to read {what} through the symlink {str(path)!r}")
     if not stat.S_ISDIR(info.st_mode):
@@ -439,14 +449,13 @@ def open_untrusted(path: Path, what: str) -> tuple[io.BufferedReader, int]:
 
     Raises:
         ProductNotFoundError: it does not exist.
+        ProductAccessError: the operating system refused or failed the access.
         UnsafePathError: it is a symlink or not a regular file.
     """
     try:
         info = os.lstat(path)
-    except FileNotFoundError as exc:
-        raise ProductNotFoundError(f"{what} {str(path)!r} does not exist") from exc
     except OSError as exc:
-        raise ProductNotFoundError(f"cannot access {what} {str(path)!r}: {exc}") from exc
+        raise _access_error(exc, what, path) from exc
     if stat.S_ISLNK(info.st_mode):
         raise UnsafePathError(f"refusing to read {what} through the symlink {str(path)!r}")
     try:
@@ -454,7 +463,7 @@ def open_untrusted(path: Path, what: str) -> tuple[io.BufferedReader, int]:
     except OSError as exc:
         if exc.errno == errno.ELOOP:
             raise UnsafePathError(f"refusing to read {what} through a symlink") from exc
-        raise ProductNotFoundError(f"cannot open {what} {str(path)!r}: {exc}") from exc
+        raise _access_error(exc, what, path, verb="open") from exc
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):

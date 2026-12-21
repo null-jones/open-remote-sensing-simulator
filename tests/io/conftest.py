@@ -28,8 +28,12 @@ def make_provenance(seed: int = 7) -> Provenance:
     )
 
 
-def make_product(rows: int = 6, cols: int = 5, bands: int = 4) -> Product:
-    """A small product with a float32 radiance cube (with a NaN), a uint16 DN cube and a mask."""
+def make_product(
+    rows: int = 6, cols: int = 5, bands: int = 4, *, georeference: bool = False
+) -> Product:
+    """A small product with a float32 radiance cube (with a NaN), a uint16 DN cube and a mask.
+
+    It has no georeference unless asked: ``write_envi`` refuses a product that has one."""
     rng = np.random.default_rng(np.random.SeedSequence(20261220))
     radiance = rng.uniform(0.0, 120.0, (rows, cols, bands)).astype(np.float32)
     radiance[0, 0, 0] = np.nan
@@ -44,7 +48,7 @@ def make_product(rows: int = 6, cols: int = 5, bands: int = 4) -> Product:
             Layer("labels", labels, LayerKind.MASK, "1", nodata=-1),
         ),
         make_provenance(),
-        georeference={"note": "reserved for WP-3.x"},
+        georeference={"note": "reserved for WP-3.x"} if georeference else None,
     )
 
 
@@ -83,6 +87,14 @@ def peak_allocation() -> Iterator[Callable[[], int]]:
     finally:
         peak[0] = tracemalloc.get_traced_memory()[1]
         tracemalloc.stop()
+
+
+def open_fd_count() -> int:
+    """Number of open file descriptors of this process (skips the test where it cannot count)."""
+    for root in ("/dev/fd", "/proc/self/fd"):
+        if Path(root).is_dir():
+            return len(list(Path(root).iterdir()))
+    pytest.skip("cannot count descriptors")
 
 
 class Helpers:

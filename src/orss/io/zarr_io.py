@@ -35,7 +35,7 @@ import stat
 import weakref
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -53,10 +53,13 @@ from orss.errors import (
     InvalidProductError,
     LimitExceededError,
     MissingChunkError,
-    MissingProvenanceError,
     OrssError,
+    ProductAccessError,
+    ProductClosedError,
     ProductNotFoundError,
+    SourceOverwriteError,
     StoreChangedError,
+    TruncatedDataError,
     UnknownMetadataKeyError,
     UnsafePathError,
     UnsupportedCodecError,
@@ -75,8 +78,11 @@ from orss.io.product import (
     BandTable,
     Layer,
     LayerKind,
+    LayerSource,
     Product,
+    ProductSource,
     check_layer_name,
+    require_provenance,
 )
 from orss.io.provenance import Provenance
 
@@ -85,6 +91,7 @@ __all__ = [
     "MAX_DEFAULT_CHUNK_BYTES",
     "ZARR_FORMAT_NAME",
     "ZARR_FORMAT_VERSION",
+    "ZARR_WRITE_BLOCK_BYTES",
     "ZSTD_LEVEL",
     "ZarrLayer",
     "ZarrProduct",
@@ -101,6 +108,9 @@ chunk holds at most :data:`MAX_DEFAULT_CHUNK_BYTES`."""
 MIN_CHUNK_SIDE = 16
 MAX_DEFAULT_CHUNK_BYTES = 16 * 2**20
 ZSTD_LEVEL = 3
+ZARR_WRITE_BLOCK_BYTES = 16 * 2**20
+"""Most bytes (in the source dtype) that :func:`write_zarr` reads in one block; a block is never
+smaller than one chunk, so a chunk larger than this is read whole."""
 
 _PRODUCT_KEYS = frozenset({"format", "format_version", "layers"})
 _LAYER_KEYS = frozenset({"bands", "description", "kind", "nodata", "source_dtype", "unit"})
@@ -119,15 +129,7 @@ def default_chunk_shape(shape: tuple[int, ...], itemsize: int) -> tuple[int, ...
     return (min(side, shape[0]), min(side, shape[1]), *shape[2:])
 
 
-def _chunk_regions(
-    rows: int, cols: int, chunk_rows: int, chunk_cols: int
-) -> Iterator[tuple[slice, slice]]:
-    for r0 in range(0, rows, chunk_rows):
-        for c0 in range(0, cols, chunk_cols):
-            yield slice(r0, min(r0 + chunk_rows, rows)), slice(c0, min(c0 + chunk_cols, cols))
-
-
-def _stored_dtype(layer: Layer, keep_dtype: bool) -> np.dtype[Any]:
+def _stored_dtype(layer: LayerSource, keep_dtype: bool) -> np.dtype[Any]:
     native = layer.dtype.newbyteorder("=")
     if native.kind == "f" and not keep_dtype:
         return np.dtype(np.float32)
@@ -157,7 +159,7 @@ def _nodata_json(nodata: int | float | None) -> JSONValue:
     return nodata
 
 
-def _layer_attrs(layer: Layer) -> dict[str, Any]:
+def _layer_attrs(layer: LayerSource) -> dict[str, Any]:
     return {
         "orss_layer": {
             "bands": None if layer.bands is None else layer.bands.to_dict(),
@@ -170,29 +172,12 @@ def _layer_attrs(layer: Layer) -> dict[str, Any]:
     }
 
 
-def _fill_value(layer: Layer, dtype: np.dtype[Any]) -> Any:
+def _fill_value(layer: LayerSource, dtype: np.dtype[Any]) -> Any:
     if dtype.kind == "f":
         return float("nan")
     if dtype.kind == "b":
         return False
     return 0 if layer.nodata is None else int(layer.nodata)
-
-
-def require_provenance(product: Product) -> Provenance:
-    """Return the product's provenance.
-
-    Raises:
-        InvalidProductError: ``product`` is not a Product.
-        MissingProvenanceError: it has none.
-    """
-    if not isinstance(product, Product):
-        raise InvalidProductError(f"expected a Product, got {type(product).__name__}")
-    if product.provenance is None:
-        raise MissingProvenanceError(
-            "the product has no provenance; every written product needs one "
-            "(product.with_provenance(Provenance(...)))"
-        )
-    return product.provenance
 
 
 def _replaceable_store(path: Path) -> str | None:
@@ -229,8 +214,74 @@ def _replaceable_store(path: Path) -> str | None:
     return None
 
 
+def _read_steps(
+    shape: tuple[int, ...], chunks: tuple[int, ...], itemsize: int, budget: int
+) -> tuple[int, int]:
+    """Rows and columns per source read: one row of chunks, and as many whole chunk columns as
+    fit in ``budget`` bytes (all columns when the full width fits; never fewer than one chunk).
+    """
+    bands = math.prod(shape[2:])
+    one_chunk = chunks[0] * chunks[1] * bands * itemsize
+    full_width = chunks[0] * shape[1] * bands * itemsize
+    if full_width <= budget:
+        return chunks[0], shape[1]
+    return chunks[0], min(shape[1], max(1, budget // one_chunk) * chunks[1])
+
+
+def _copy_layer(
+    layer: LayerSource, array: Any, chunks: tuple[int, ...], dtype: np.dtype[Any]
+) -> None:
+    """Write ``layer`` into ``array`` block by block: each block is the rows of one chunk row
+    and a whole number of chunk columns, read once, converted and written chunk by chunk."""
+    rows_total, cols_total = layer.shape[0], layer.shape[1]
+    row_step, col_step = _read_steps(
+        layer.shape, chunks, layer.dtype.itemsize, ZARR_WRITE_BLOCK_BYTES
+    )
+    for r0 in range(0, rows_total, row_step):
+        rows = slice(r0, min(r0 + row_step, rows_total))
+        for g0 in range(0, cols_total, col_step):
+            group = slice(g0, min(g0 + col_step, cols_total))
+            block = layer.read_block(rows, group)
+            expected = (rows.stop - rows.start, group.stop - group.start, *layer.shape[2:])
+            if tuple(block.shape) != expected:
+                raise InvalidProductError(
+                    f"layer {layer.name!r}: reading rows {rows.start}:{rows.stop}, columns "
+                    f"{group.start}:{group.stop} returned shape {tuple(block.shape)}, "
+                    f"expected {expected}"
+                )
+            for c0 in range(g0, group.stop, chunks[1]):
+                cols = slice(c0, min(c0 + chunks[1], group.stop))
+                piece = block[:, c0 - g0 : cols.stop - g0]
+                array[rows, cols] = _convert_block(piece, dtype, layer.name)
+            del block
+
+
+def _refuse_source_overwrite(product: ProductSource, target: Path) -> None:
+    """Raise :class:`SourceOverwriteError` if ``target`` is the store ``product`` is read from
+    (compared by device and inode, so another path to the same directory is caught too)."""
+    identities = {
+        guard.identity
+        for guard in (getattr(layer, "_guard", None) for layer in product.layers)
+        if isinstance(guard, _StoreGuard)
+    }
+    if isinstance(product, ZarrProduct):
+        identities.add(product.store_identity)
+    if not identities:
+        return
+    try:
+        info = os.lstat(target)
+    except OSError:
+        return  # no such target: it cannot be the source
+    if (info.st_dev, info.st_ino) in identities:
+        raise SourceOverwriteError(
+            f"refusing to write the product over {str(target)!r}, the store it is being read "
+            "from: the source would be replaced while it is read. Nothing was written. Write "
+            "to another name and rename it afterwards"
+        )
+
+
 def write_zarr(
-    product: Product,
+    product: ProductSource,
     directory: str | os.PathLike[str],
     name: str,
     *,
@@ -241,23 +292,35 @@ def write_zarr(
     """Write ``product`` as a Zarr v3 store at ``directory / name``, atomically.
 
     Args:
-        product: must have provenance.
+        product: a :class:`~orss.io.Product` or a lazy :class:`ZarrProduct` (copy, re-chunk);
+            must have provenance. Its layers are read through
+            :meth:`~orss.io.product.LayerSource.read_block`.
         directory: an existing directory; resolved once.
         name: the store's directory name (a single plain name, recommended ``*.zarr``).
         overwrite: replace an existing store (never a file or a symlink).
         keep_dtype: store float64 layers as float64; by default floats are stored as
             float32 (a finite value beyond the float32 range is an error, never ``inf``).
+            A lazy layer is written in the dtype it reports (a layer stored as float32 stays
+            float32 whatever this says).
         chunk_side: rows and columns per chunk instead of :func:`default_chunk_shape`.
 
-    Memory: one chunk at a time is converted and written, so extra memory is a few chunks.
+    Memory: each layer is read in blocks of one chunk row (``chunks[0]`` rows) by as many whole
+    chunk columns as fit in :data:`ZARR_WRITE_BLOCK_BYTES` of source data, at least one chunk.
+    Peak extra memory is about ``max(ZARR_WRITE_BLOCK_BYTES, one chunk)`` for the block, plus a
+    converted copy of one chunk and Zarr's encoder buffers (a few chunks), whatever the size of
+    the layer. Each source row is read once when a chunk row spans the layer's full width
+    within the budget (``chunks[0] x cols x bands x itemsize <= ZARR_WRITE_BLOCK_BYTES``), and
+    otherwise once per group of chunk columns.
 
     Returns:
         The store's absolute path.
 
     Raises:
         MissingProvenanceError, InvalidProductError, UnsafePathError, TargetExistsError,
-        ProductWriteError. On any failure nothing partial remains and an existing store is
-        unchanged.
+        SourceOverwriteError (``product`` is lazy and ``directory / name`` is its own store),
+        ProductWriteError. Any :class:`~orss.errors.ProductReadError` that reading a lazy layer
+        raises (a closed product, a store changed while it is copied) is passed on. On any
+        failure nothing partial remains and an existing store is unchanged.
     """
     provenance = require_provenance(product)
     if chunk_side is not None and (type(chunk_side) is not int or chunk_side < 1):
@@ -272,6 +335,7 @@ def write_zarr(
         "provenance": provenance.to_dict(),
     }
     target = resolve_target(directory, name)  # before the commit: nothing can fail after it
+    _refuse_source_overwrite(product, target)
     with atomic_directory(
         target.parent, name, overwrite=overwrite, replaceable=_replaceable_store
     ) as tmp:
@@ -294,12 +358,10 @@ def write_zarr(
                 filters=(),
                 fill_value=_fill_value(layer, dtype),
                 attributes=_layer_attrs(layer),
-                dimension_names=("row", "col", "band")[: layer.data.ndim],
+                dimension_names=("row", "col", "band")[: len(layer.shape)],
                 config={"write_empty_chunks": True},
             )
-            rows_total, cols_total = layer.shape[0], layer.shape[1]
-            for rows, cols in _chunk_regions(rows_total, cols_total, chunks[0], chunks[1]):
-                array[rows, cols] = _convert_block(layer.data[rows, cols], dtype, layer.name)
+            _copy_layer(layer, array, chunks, dtype)
     return target
 
 
@@ -375,14 +437,21 @@ def check_zstd_frame(payload: bytes | memoryview, decoded_bytes: int, what: str)
         what: for messages.
 
     Raises:
-        CompressedChunkError: any of the above fails.
+        TruncatedDataError: the frame is cut short (the same class the ENVI reader raises for a
+            data file shorter than its header declares).
+        CompressedChunkError: any other of the above fails.
     """
     n = len(payload)
 
     def refuse(reason: str) -> CompressedChunkError:
         return CompressedChunkError(f"{what}: {reason}")
 
-    if n < 6 or int.from_bytes(payload[:4], "little") != _ZSTD_MAGIC:
+    def cut_short(reason: str) -> TruncatedDataError:
+        return TruncatedDataError(f"{what}: {reason}")
+
+    if n < 6:
+        raise cut_short("too short to be a zstd frame")
+    if int.from_bytes(payload[:4], "little") != _ZSTD_MAGIC:
         raise refuse("not a single zstd frame (bad magic number, or a skippable frame first)")
     descriptor = payload[4]
     size_flag, single_segment = descriptor >> 6, (descriptor >> 5) & 1
@@ -398,7 +467,7 @@ def check_zstd_frame(payload: bytes | memoryview, decoded_bytes: int, what: str)
         )
     pos = 5 + (0 if single_segment else 1)
     if n < pos + size_bytes:
-        raise refuse("truncated zstd frame header")
+        raise cut_short("truncated zstd frame header")
     declared = int.from_bytes(payload[pos : pos + size_bytes], "little")
     if size_flag == 1:
         declared += 256
@@ -412,7 +481,7 @@ def check_zstd_frame(payload: bytes | memoryview, decoded_bytes: int, what: str)
     known_bytes = 0
     while True:
         if pos + 3 > n:
-            raise refuse("truncated zstd frame (block header missing)")
+            raise cut_short("truncated zstd frame (block header missing)")
         header = int.from_bytes(payload[pos : pos + 3], "little")
         pos += 3
         blocks += 1
@@ -429,11 +498,13 @@ def check_zstd_frame(payload: bytes | memoryview, decoded_bytes: int, what: str)
                 raise refuse("the zstd blocks regenerate more than the declared size")
         pos += 1 if block_type == 1 else block_size
         if pos > n:
-            raise refuse("truncated zstd frame (block data missing)")
+            raise cut_short("truncated zstd frame (block data missing)")
         if header & 1:
             break
     if has_checksum:
         pos += 4
+        if pos > n:
+            raise cut_short("truncated zstd frame (content checksum missing)")
     if pos != n:
         raise refuse(
             f"{n - pos} bytes follow the first zstd frame (concatenated or trailing frames)"
@@ -523,11 +594,9 @@ class _StoreGuard:
     def __init__(self, root: Path, limits: ReadLimits) -> None:
         self.root = root
         self.limits = limits
-        try:
-            self._fd = os.open(root, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_BINARY)
-        except OSError as exc:
-            raise StoreChangedError(f"cannot open the store {str(root)!r}: {exc}") from exc
+        self._fd = os.open(root, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_BINARY)
         self._finalizer = weakref.finalize(self, os.close, self._fd)
+        self.closed = False
         info = os.fstat(self._fd)
         self.identity = (info.st_dev, info.st_ino)
         self.documents: dict[str, bytes] = {}
@@ -535,6 +604,18 @@ class _StoreGuard:
         self.chunk_specs: dict[str, _ChunkSpec] = {}
         self._metadata_total = 0
         self.check_identity()
+
+    def close(self) -> None:
+        """Release the directory handle now (also done when the guard is collected). Idempotent.
+        Later reads raise :class:`~orss.errors.ProductClosedError`."""
+        self.closed = True
+        self._finalizer()
+
+    def ensure_open(self) -> None:
+        if self.closed:
+            raise ProductClosedError(
+                f"the product at {str(self.root)!r} is closed; reopen it with read_zarr"
+            )
 
     def check_identity(self) -> None:
         try:
@@ -568,10 +649,13 @@ class _StoreGuard:
             return _read_beneath(self._fd, key.split("/"), self.limits.max_metadata_bytes, what)
         except FileNotFoundError as exc:
             raise ProductNotFoundError(f"{what} does not exist") from exc
+        except OSError as exc:
+            raise ProductAccessError(f"cannot read {what} in {str(self.root)!r}: {exc}") from exc
 
     def check_unchanged(self, layer: str) -> None:
         """Raise StoreChangedError unless the store and the group and layer metadata are the
         ones recorded at open."""
+        self.ensure_open()
         self.check_identity()
         for key in ("zarr.json", f"{layer}/zarr.json"):
             try:
@@ -585,6 +669,7 @@ class _StoreGuard:
 
     def read_chunk(self, key: str) -> bytes:
         """Return the validated stored bytes of chunk ``key`` (``<layer>/c/<i>/<j>[/<k>]``)."""
+        self.ensure_open()
         parts = key.split("/")
         spec = self.chunk_specs.get(parts[0])
         indices = parts[2:]
@@ -607,9 +692,11 @@ class _StoreGuard:
                 f"{what} is missing from {str(self.root)!r}; ORSS writes every chunk, so the "
                 "store is damaged or was changed after it was opened"
             ) from exc
+        except OSError as exc:
+            raise ProductAccessError(f"cannot read {what} in {str(self.root)!r}: {exc}") from exc
         self.check_identity()
         if len(data) <= _CRC32C_BYTES:
-            raise CompressedChunkError(f"{what} is too short to hold a zstd frame and a checksum")
+            raise TruncatedDataError(f"{what} is too short to hold a zstd frame and a checksum")
         check_zstd_frame(memoryview(data)[:-_CRC32C_BYTES], spec.decoded_bytes, what)
         return data
 
@@ -692,6 +779,16 @@ class ZarrLayer:
     def n_bands(self) -> int | None:
         return self.shape[2] if len(self.shape) == 3 else None
 
+    def read_block(
+        self, rows: slice, cols: slice = slice(None), bands: slice = slice(None)
+    ) -> NDArray[Any]:
+        """The :class:`~orss.io.product.LayerSource` read: ``layer[rows, cols, bands]``."""
+        if len(self.shape) == 2:
+            if bands != slice(None):
+                raise InvalidProductError(f"layer {self.name!r} is 2-D and has no bands to select")
+            return self[rows, cols]
+        return self[rows, cols, bands]
+
     def __getitem__(self, key: Any) -> NDArray[Any]:
         self._guard.check_unchanged(self.name)
         try:
@@ -731,6 +828,31 @@ class ZarrProduct:
     layers: tuple[ZarrLayer, ...]
     provenance: Provenance
     georeference: Mapping[str, JSONValue] | None
+    _guard: Any = field(default=None, repr=False)
+
+    @property
+    def store_identity(self) -> tuple[int, int]:
+        """``(st_dev, st_ino)`` of the store directory that was opened."""
+        identity: tuple[int, int] = self._guard.identity
+        return identity
+
+    @property
+    def closed(self) -> bool:
+        """Whether :meth:`close` has been called."""
+        return bool(self._guard.closed)
+
+    def close(self) -> None:
+        """Release the store's directory handle now. Later layer reads raise
+        :class:`~orss.errors.ProductClosedError`; layers already loaded into memory are
+        unaffected. Calling it again does nothing. A product that is never closed releases its
+        handle when it is garbage-collected."""
+        self._guard.close()
+
+    def __enter__(self) -> ZarrProduct:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -789,7 +911,7 @@ def _walk_store(root: Path, limits: ReadLimits) -> _WalkResult:
         try:
             entries = list(os.scandir(current))
         except OSError as exc:
-            raise CorruptProductError(f"cannot list {str(current)!r}: {exc}") from exc
+            raise ProductAccessError(f"cannot list {str(current)!r}: {exc}") from exc
         for entry in entries:
             count += 1
             if count > limits.max_files:
@@ -1082,31 +1204,56 @@ def read_zarr(
 
     Nothing is allocated for layer data until a layer is indexed or loaded. Metadata is read
     once through a directory handle and validated against an allow-list; Zarr is given only
-    those bytes (see :class:`ZarrLayer` for what every later read guarantees).
+    those bytes (see :class:`ZarrLayer` for what every later read guarantees). The product
+    holds a directory handle until :meth:`ZarrProduct.close` (or ``with read_zarr(p) as
+    product:``, or garbage collection).
 
     Raises:
         ProductNotFoundError: no such store.
         UnsafePathError: a symlink or special file in or at the store.
+        ProductAccessError: the operating system refused or failed an access (no permission to
+            search a directory or read a file, a path longer than the system limit, an I/O
+            error); the ``OSError`` is the ``__cause__`` and the path is in the message.
         LimitExceededError: declared sizes, file counts or metadata bytes beyond ``limits``.
-        CorruptProductError: malformed metadata, inconsistent layers, missing chunks, a
-            path that is a file rather than a directory.
+        CorruptProductError: malformed metadata, inconsistent layers, missing chunks, invalid
+            provenance, a path that is not a directory.
+        TruncatedDataError: a chunk cut short (raised when the layer is read).
         UnknownMetadataKeyError: a metadata key outside the allow-list (for example
             ``consolidated_metadata``).
         UnsupportedCodecError: a codec chain other than bytes, zstd, crc32c (for example
             sharding).
-        UnsupportedProductError: a newer format version or unsupported data type or grid.
+        UnsupportedProductError: a newer format version, a newer provenance schema, an
+            unsupported data type or grid, or a directory that is an ENVI bundle or a Zarr
+            v2 store.
     """
+    try:
+        return _read_zarr(path, limits)
+    except OSError as exc:
+        raise ProductAccessError(f"cannot read Zarr product {str(path)!r}: {exc}") from exc
+
+
+def _looks_like_envi_bundle(root: Path) -> bool:
+    with os.scandir(root) as scan:
+        return any(entry.name.endswith(".hdr") for entry in scan)
+
+
+def _read_zarr(path: str | os.PathLike[str], limits: ReadLimits) -> ZarrProduct:
     if not isinstance(limits, ReadLimits):
         raise InvalidProductError("limits must be a ReadLimits")
     try:
         mode = os.lstat(path).st_mode
-    except OSError:
-        mode = stat.S_IFDIR  # let untrusted_directory report not-found and the like
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        raise ProductNotFoundError(f"Zarr store {str(path)!r} does not exist") from exc
+    # any other OSError (permission, path too long, ...) propagates to read_zarr's wrapper
     if not stat.S_ISDIR(mode) and not stat.S_ISLNK(mode):
         raise CorruptProductError(
             f"{str(path)!r} is not a directory; a Zarr product is a directory (a .zarr store)"
         )
     root = untrusted_directory(path, "Zarr store")
+    if not (root / "zarr.json").exists() and _looks_like_envi_bundle(root):
+        raise UnsupportedProductError(
+            f"{str(root)!r} is an ENVI bundle, not a Zarr product; read it with read_envi"
+        )
     guard = _StoreGuard(root, limits)
     walk = _walk_store(root, limits)
     if not (root / "zarr.json").exists() and any(
@@ -1147,8 +1294,6 @@ def read_zarr(
         for layer_name in names:
             check_layer_name(layer_name)
         provenance = Provenance.from_dict(attributes["provenance"])
-    except UnsupportedProductError:
-        raise
     except InvalidProductError as exc:
         raise _corrupt("invalid product metadata", exc) from exc
     if len(set(names)) != len(names):
@@ -1191,4 +1336,4 @@ def read_zarr(
             raise _corrupt("invalid georeference", exc) from exc
         assert isinstance(value, Mapping)  # noqa: S101 - checked above
         frozen = value
-    return ZarrProduct(root, tuple(layers), provenance, frozen)
+    return ZarrProduct(root, tuple(layers), provenance, frozen, guard)
