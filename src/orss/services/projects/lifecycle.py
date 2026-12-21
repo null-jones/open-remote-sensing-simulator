@@ -142,17 +142,18 @@ def create_project(
             with atomic_file(path, MANIFEST_NAME, overwrite=False) as handle:
                 handle.write(data)
         except TargetExistsError:
+            created_root = False  # another creator won; its project must not be removed
             raise ProjectExistsError(
                 f"{str(path)!r} is already a project (it has {MANIFEST_NAME})"
             ) from None
     except OSError as exc:
-        if created_root:
+        if created_root and not (path / MANIFEST_NAME).exists():
             shutil.rmtree(path, ignore_errors=True)
         raise InvalidProjectError(
             f"cannot create the project at {str(path)!r}: {exc.strerror or exc}"
         ) from exc
     except BaseException:
-        if created_root:
+        if created_root and not (path / MANIFEST_NAME).exists():
             shutil.rmtree(path, ignore_errors=True)
         raise
     return _summary(open_layout(path))

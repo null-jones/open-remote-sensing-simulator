@@ -178,3 +178,23 @@ def test_a_symlinked_manifest_is_refused(tmp_path: Path, root: Path) -> None:
     (root / "project.yaml").symlink_to(real)
     with pytest.raises(InvalidProjectError, match="regular file"):
         open_project(root)
+
+
+def test_losing_a_creation_race_does_not_delete_the_winners_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another creator commits its manifest first: the loser must leave the project alone."""
+    from orss.errors import TargetExistsError
+    from orss.services.projects import lifecycle
+
+    target = tmp_path / "raced"
+
+    def winner_got_there_first(directory: Path, name: str, *, overwrite: bool) -> object:
+        (Path(directory) / name).write_text("winner's manifest")
+        raise TargetExistsError("exists")
+
+    monkeypatch.setattr(lifecycle, "atomic_file", winner_got_there_first)
+    with pytest.raises(ProjectExistsError, match="already a project"):
+        create_project(target, "Loser")
+    assert (target / "project.yaml").read_text() == "winner's manifest"
+    assert (target / "documents").is_dir()
