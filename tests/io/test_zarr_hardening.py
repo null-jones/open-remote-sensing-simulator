@@ -151,22 +151,28 @@ def test_b1_unknown_key_in_chunk_grid_is_refused(store: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "change",
+    ("change", "fragment"),
     [
-        lambda d: d.update(chunk_key_encoding={"name": "v2", "configuration": {"separator": "."}}),
-        lambda d: d.update(storage_transformers=[{"name": "x"}]),
-        lambda d: d.update(dimension_names=["a", "b"]),
-        lambda d: d.update(fill_value=5),
-        lambda d: d.update(fill_value=True),
+        (
+            lambda d: d.update(
+                chunk_key_encoding={"name": "v2", "configuration": {"separator": "."}}
+            ),
+            "chunk_key_encoding",
+        ),
+        (lambda d: d.update(storage_transformers=[{"name": "x"}]), "storage_transformers"),
+        (lambda d: d.update(dimension_names=["a", "b"]), "dimension_names"),
+        (lambda d: d.update(fill_value=5), "fill_value must be"),
+        (lambda d: d.update(fill_value=True), "fill_value must be"),
     ],
 )
 def test_b1_array_values_outside_the_allow_list_are_refused(
-    store: Path, change: Callable[[dict[str, Any]], None]
+    store: Path, change: Callable[[dict[str, Any]], None], fragment: str
 ) -> None:
     """B1: values (not only keys) of chunk_key_encoding, storage_transformers, dimension_names
-    and fill_value must be what the writer produces."""
+    and fill_value must be what the writer produces; the refusal comes from ORSS's own
+    validation (named in the message), not only from the later comparison with Zarr's view."""
     edit_json(store / "labels" / "zarr.json", change)
-    with pytest.raises((UnsupportedProductError, CorruptProductError)):
+    with pytest.raises((UnsupportedProductError, CorruptProductError), match=fragment):
         read_zarr(store)
 
 
@@ -476,9 +482,9 @@ READ_SCRIPT = textwrap.dedent(
     """
 )
 # The maximum a read may add to the process's peak resident set. A legitimate read of a
-# 120-byte chunk adds nothing measurable (asserted below); every attack below would add at
-# least 32 MiB if it succeeded (measured with the checks removed), so 12 MiB leaves a margin
-# of about 3x against the attack and far more than 10x against the legitimate read.
+# 120-byte chunk adds nothing measurable (asserted below); every attack below adds 48 to
+# 66 MiB if the frame check is removed (measured), so 12 MiB leaves a margin of 4x against the
+# attack and more than 10x against the legitimate read (which adds under 1 MiB).
 MAX_RSS_GROWTH = 12 * MIB
 
 
@@ -529,8 +535,8 @@ def test_b2_decoding_memory_is_bounded_by_the_declared_chunk_size(
     CompressedChunkError."""
     store = bomb_store(tmp_path, frame)
     outcome, growth = read_in_subprocess(store)
+    assert growth < MAX_RSS_GROWTH, f"{label}: peak grew by {growth / MIB:.0f} MiB ({outcome})"
     assert outcome == "CompressedChunkError", label
-    assert growth < MAX_RSS_GROWTH, label
 
 
 # ------------------------------------------------------------------ M1: store changes after open
@@ -871,7 +877,8 @@ def test_gap_chunk_symlink_inside_store_is_refused_at_open_as_a_symlink(
     target.write_bytes((store / "labels" / "c" / "0" / "0").read_bytes())
     (store / "labels" / "c" / "0" / "0").unlink()
     (store / "labels" / "c" / "0" / "0").symlink_to(target)
-    with pytest.raises(UnsafePathError, match="symlink"):
+    # "contains a symlink": the walk's own message (the test's path itself contains "symlink")
+    with pytest.raises(UnsafePathError, match="contains a symlink"):
         read_zarr(store)
 
 
@@ -885,3 +892,43 @@ def test_gap_max_layer_bytes_exact_boundary(store: Path) -> None:
     )
     with pytest.raises(LimitExceededError, match="per-layer limit"):
         read_zarr(store, limits=ReadLimits(max_layer_bytes=479))
+
+
+def test_m4_chunk_count_limit_exact_boundary(store: Path) -> None:
+    """M4: a declared grid of exactly max_files chunks passes the chunk-count check (it then
+    fails because the chunks are absent); one chunk more is LimitExceededError."""
+    entries = sum(1 for _ in store.rglob("*"))
+
+    def declare(chunks_along_rows: int) -> None:
+        for name in ("radiance", "dn", "labels"):
+
+            def change(d: dict[str, Any]) -> None:
+                d["shape"] = [4 * chunks_along_rows, 4, *d["shape"][2:]]
+                d["chunk_grid"]["configuration"]["chunk_shape"][:2] = [4, 4]
+
+            edit_json(store / name / "zarr.json", change)
+
+    declare(entries)
+    with pytest.raises(MissingChunkError):
+        read_zarr(store, limits=ReadLimits(max_files=entries))
+    declare(entries + 1)
+    with pytest.raises(LimitExceededError, match="chunks"):
+        read_zarr(store, limits=ReadLimits(max_files=entries))
+
+
+def test_m1_store_swapped_during_open_is_refused(
+    store: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M1: a store renamed away and replaced while it is being opened is refused at the end of
+    the open (the identity of the root is re-checked)."""
+    original = zio._open_array
+
+    def swap_then_open(guarded: Any, name: str) -> Any:
+        if name == "radiance":
+            store.rename(tmp_path / "old.zarr")
+            write_zarr(other_product(), tmp_path, "s.zarr", chunk_side=4)
+        return original(guarded, name)
+
+    monkeypatch.setattr(zio, "_open_array", swap_then_open)
+    with pytest.raises(StoreChangedError):
+        read_zarr(store)
