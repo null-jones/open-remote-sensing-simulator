@@ -91,6 +91,9 @@ def test_job_error_codes_are_unchanged() -> None:
         "OperationRegistrationError": "invalid_operation_registration",
         "InvalidProgressError": "invalid_progress",
         "JobCancelledError": "cancelled",
+        "JobStorageError": "job_storage_error",
+        "IdempotencyConflictError": "idempotency_conflict",
+        "UnsafeJobOutputError": "unsafe_job_output",
     }
     assert JobError.code == "job_error"
 

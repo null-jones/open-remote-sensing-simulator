@@ -378,7 +378,11 @@ Use the service, not the files. For all of these the typed models are JSON.
   `JobStorageError`, wrong argument types `InvalidJobRequestError`), each with a stable `code`; map
   them to HTTP statuses in the adapter (`unknown_job` 404, `invalid_parameters`/
   `unknown_operation`/`invalid_request` 422, `job_not_finished` and `idempotency_conflict` 409,
-  `unsafe_job_output` 422, `job_storage_error` 503), never in the service.
+  `unsafe_job_output` 422, `job_storage_error` 503), never in the service. Three errors carry
+  structured `details` (returned by `orss.services.errors_info.error_info(exc)`):
+  `idempotency_conflict` has `existing_job_id` and `idempotency_key` (so a client can fetch the
+  job that holds the key), `job_storage_error` has `path` and `os_error`, `unsafe_job_output`
+  has `path` when known. The full error-code table is in [projects.md](projects.md#error-codes).
 
 ## Limits
 

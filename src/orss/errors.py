@@ -16,7 +16,7 @@ exception escape.
 Material packs (:mod:`orss.materials`) raise subclasses of :class:`MaterialError`.
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -894,7 +894,8 @@ class JobError(OrssError):
     ``code`` is a stable machine-readable name, ``field_errors`` lists ``(field path, problem)``
     pairs when a field is at fault, and ``valid`` lists the accepted values or names when there
     is a closed set (for example the registered operations). The runner's models carry the same
-    three things in :class:`orss.services.jobs.JobErrorInfo`.
+    three things in :class:`orss.services.jobs.JobErrorInfo`. ``details`` carries structured data
+    for programs (see each subclass); :func:`orss.services.errors_info.error_info` returns it.
     """
 
     code: str = "job_error"
@@ -905,10 +906,17 @@ class JobError(OrssError):
         *,
         field_errors: Iterable[tuple[str, str]] = (),
         valid: Iterable[str] = (),
+        details: Mapping[str, object] | None = None,
     ) -> None:
         super().__init__(message)
         self.field_errors: tuple[tuple[str, str], ...] = tuple(field_errors)
         self.valid: tuple[str, ...] = tuple(valid)
+        self._details: dict[str, object] = dict(details or {})
+
+    @property
+    def details(self) -> dict[str, object]:
+        """Structured data about the failure (a copy); empty unless the subclass documents keys."""
+        return dict(self._details)
 
 
 class UnknownOperationError(JobError):
@@ -975,7 +983,9 @@ class JobCancelledError(JobError):
 
 class JobStorageError(JobError):
     """The jobs directory cannot be read or written (deleted, read-only, disk full, no
-    permission). The message names the path and the operating-system error."""
+    permission). The message names the path and the operating-system error.
+
+    ``details``: ``path`` (the jobs directory) and ``os_error`` (the error's text)."""
 
     code = "job_storage_error"
 
@@ -983,13 +993,17 @@ class JobStorageError(JobError):
 class IdempotencyConflictError(JobError):
     """An idempotency key was already used for a job with different operation, parameters,
     inputs or output location. Use a new key for a different request, or repeat the original
-    request unchanged to get the existing job."""
+    request unchanged to get the existing job.
+
+    ``details``: ``existing_job_id`` (the job that holds the key) and ``idempotency_key``."""
 
     code = "idempotency_conflict"
 
 
 class UnsafeJobOutputError(JobError):
     """A job's output location is not safe to write: it left its project, passes through a
-    symbolic link, or (without a project) is a protected or non-empty directory."""
+    symbolic link, or (without a project) is a protected or non-empty directory.
+
+    ``details``: ``path`` (the location refused) when known."""
 
     code = "unsafe_job_output"

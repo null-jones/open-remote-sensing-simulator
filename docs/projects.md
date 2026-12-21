@@ -396,10 +396,13 @@ changed once released) and may carry structured data in `details`.
 | `invalid_parameters` | `InvalidJobParametersError` | The parameters do not satisfy the operation's parameter model; `field_errors` names each offending field path. |
 | `invalid_progress` | `InvalidProgressError` | An operation reported a progress fraction outside 0 to 1 (or not a number). |
 | `invalid_request` | `InvalidJobRequestError` | A submit, list or wait argument other than the parameters is invalid (an output directory, a label, a timeout, a job-state name, a job id that already exists). |
-| `job_error` | `JobError` | Base class for errors raised by the job runner (`\2`). |
+| `idempotency_conflict` | `IdempotencyConflictError` | An idempotency key was already used for a job with a different operation, parameters, inputs or output location. `details`: `existing_job_id`, `idempotency_key`. |
+| `job_error` | `JobError` | Base class for errors raised by the job runner. |
+| `job_storage_error` | `JobStorageError` | The jobs directory cannot be read or written (deleted, read-only, disk full, no permission). `details`: `path`, `os_error`. |
 | `job_not_finished` | `JobNotFinishedError` | A result was asked for a job that has not reached a final state; poll its status or wait for it first. |
 | `unknown_job` | `UnknownJobError` | No job with this id exists in the jobs directory. |
 | `unknown_operation` | `UnknownOperationError` | No operation is registered under the given name; `valid` lists the registered names. |
+| `unsafe_job_output` | `UnsafeJobOutputError` | A job's output location is not safe to write: it left its project, passes through a symbolic link, or (without a project) is a protected or non-empty directory. `details`: `path` when known. |
 
 **Product I/O**
 
