@@ -494,13 +494,13 @@ sensor that needs only some wavelengths. `pack.for_run(grid, needed, leave_out_n
 returns a `RunView` of the spectra that can be used for that run.
 
 ```python
-from orss.materials import opaque_water_vapour_ranges_nm
+from orss.materials import OPAQUE_WATER_VAPOUR_NM
 
 run_grid = SpectralGrid.regular(400.0, 2500.0, 100.0)
 view = pack.for_run(
     run_grid,
     [(450.0, 900.0), (1500.0, 1700.0)],
-    leave_out_nm=opaque_water_vapour_ranges_nm(),
+    leave_out_nm=OPAQUE_WATER_VAPOUR_NM,
 )
 print(len(view), view.classes, view.skipped_by_class)
 print(view.composition["vegetation"])
@@ -509,7 +509,7 @@ print(view.composition["vegetation"])
 *Arguments.* `needed` is a list of `(low_nm, high_nm)` ranges, or a `BandSet`, whose needed
 ranges are each band's `support_nm` (the response's full support: for a Gaussian the truncation at
 6 sigma, not the FWHM, which is far narrower). `leave_out_nm` lists ranges to leave out of the
-need. The standard ones, `opaque_water_vapour_ranges_nm()`, are **1340 to 1460 nm and 1790 to
+need. The standard ones, `OPAQUE_WATER_VAPOUR_NM`, are **1340 to 1460 nm and 1790 to
 1960 nm**: the water-vapour absorption bands near 1.38 and 1.88 micrometres, where the atmosphere
 is nearly opaque, so almost no surface-reflected light reaches a sensor and a surface spectrum
 there is neither measured reliably nor visible in the data (B.-C. Gao et al., *Remote Sensing of

@@ -28,7 +28,6 @@ from orss.materials import (
     OPAQUE_WATER_VAPOUR_NM,
     FillPolicy,
     RunView,
-    opaque_water_vapour_ranges_nm,
 )
 
 #: Pack grid of most tests: 400 to 1000 nm at 5 nm (121 nodes); bin edges are the midpoints.
@@ -135,15 +134,15 @@ def test_a_spectrum_missing_only_in_a_left_out_range_is_kept() -> None:
 
 def test_the_standard_opaque_ranges_are_the_two_water_vapour_bands() -> None:
     """WP-1.3h item 2: the documented helper gives 1340-1460 nm and 1790-1960 nm."""
-    assert opaque_water_vapour_ranges_nm() == ((1340.0, 1460.0), (1790.0, 1960.0))
-    assert opaque_water_vapour_ranges_nm() == OPAQUE_WATER_VAPOUR_NM
+    assert OPAQUE_WATER_VAPOUR_NM == ((1340.0, 1460.0), (1790.0, 1960.0))
+    assert OPAQUE_WATER_VAPOUR_NM == OPAQUE_WATER_VAPOUR_NM
     wide = SpectralGrid.regular(400.0, 2500.0, 5.0)
     values = with_nan(smooth(wide), wide, 1345.0, 1455.0)
     values = with_nan(values, wide, 1795.0, 1955.0)
     pack = make_pack(wide, [Spec(values), Spec(smooth(wide))])
     needed = [(1200.0, 2100.0)]
     assert pack.for_run(wide, needed).members("vegetation") == ("c1:s0001",)
-    view = pack.for_run(wide, needed, leave_out_nm=opaque_water_vapour_ranges_nm())
+    view = pack.for_run(wide, needed, leave_out_nm=OPAQUE_WATER_VAPOUR_NM)
     assert view.members("vegetation") == ("c1:s0000", "c1:s0001")
     assert view.needed_ranges_nm == ((1200.0, 1340.0), (1460.0, 1790.0), (1960.0, 2100.0))
 
@@ -306,8 +305,8 @@ def test_fill_nearest_holds_the_nearest_measured_value_and_records_it() -> None:
 def test_fill_option_is_validated() -> None:
     """WP-1.3h item 2: an unknown fill name is refused with the valid names."""
     pack = make_pack(G5, [Spec(smooth(G5))])
-    with pytest.raises(InvalidRunRequestError, match="nearest"):
-        pack.for_run(G5, [(450.0, 500.0)], fill="linear")
+    with pytest.raises(InvalidRunRequestError, match=r"linear.*nearest"):
+        pack.for_run(G5, [(450.0, 500.0)], fill="cubic")
 
 
 # ------------------------------------------------------------------------------- composition

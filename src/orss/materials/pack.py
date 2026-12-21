@@ -446,6 +446,7 @@ class MaterialPack:
         *,
         leave_out_nm: Sequence[tuple[float, float]] = (),
         fill: FillPolicy | str | None = None,
+        progress: ProgressCallback | None = None,
     ) -> RunView:
         """The spectra of this pack usable for one run, on the run's grid.
 
@@ -473,10 +474,15 @@ class MaterialPack:
                 :class:`orss.core.BandSet`, whose needed ranges are each band's
                 ``support_nm`` (the response's full support, not its FWHM).
             leave_out_nm: ranges to leave out of ``needed``, for example the opaque
-                water-vapour bands (:func:`orss.materials.opaque_water_vapour_ranges_nm`).
+                water-vapour bands (:func:`orss.materials.OPAQUE_WATER_VAPOUR_NM`).
                 A spectrum missing only there is kept.
-            fill: None (default), or ``"nearest"`` / :attr:`FillPolicy.NEAREST`: hold the
-                nearest measured value at every NaN outside the needed ranges.
+            fill: None (default: NaN stays), ``"linear"`` / :attr:`FillPolicy.LINEAR` (the
+                recommended fill: the straight line in wavelength between the nearest measured
+                values on each side of a gap, the end value held beyond the measured range) or
+                ``"nearest"`` / :attr:`FillPolicy.NEAREST` (the nearest measured value). Every
+                filled range is recorded (:attr:`ViewSpectrum.filled_ranges_nm`).
+            progress: optional ``progress(stage, done, total)`` called while the pack grid is
+                checked and while spectra are resampled (counts of spectra); for long jobs.
 
         Returns:
             A :class:`RunView` (immutable).
@@ -487,7 +493,9 @@ class MaterialPack:
         """
         from orss.materials.runview import make_run_view
 
-        return make_run_view(self, grid, needed, leave_out_nm=leave_out_nm, fill=fill)
+        return make_run_view(
+            self, grid, needed, leave_out_nm=leave_out_nm, fill=fill, progress=progress
+        )
 
     def render_ready(self) -> MaterialPack:
         """The pack without spectra that contain NaN: every value finite and in [0, 1].

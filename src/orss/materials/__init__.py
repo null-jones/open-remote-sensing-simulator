@@ -21,7 +21,7 @@ Public API::
     pack.exclusions  # every rejected spectrum with a reason code
 
     # What a run uses: spectra measured over every wavelength the run needs, on its grid.
-    view = pack.for_run(run_grid, band_set, leave_out_nm=opaque_water_vapour_ranges_nm())
+    view = pack.for_run(run_grid, band_set, leave_out_nm=OPAQUE_WATER_VAPOUR_NM)
     view.skipped_by_class, view.composition  # what was skipped and why; class make-up by dataset
     sampler = view.sampler(numpy.random.SeedSequence(seed))  # hierarchical, one stream per class
     sampler.draw("vegetation", 10)
@@ -97,7 +97,8 @@ from orss.materials.runview import (
     FillPolicy,
     RunView,
     SkippedSpectrum,
-    opaque_water_vapour_ranges_nm,
+    SkipReason,
+    ViewSpectrum,
 )
 from orss.materials.sampling import (
     ClassSampler,
@@ -168,6 +169,7 @@ __all__ = [
     "SamplingMode",
     "SamplingOptions",
     "Selection",
+    "SkipReason",
     "SkippedSpectrum",
     "SourceRow",
     "SpectrumRecord",
@@ -175,10 +177,10 @@ __all__ = [
     "UnknownSpectrumError",
     "UnsupportedFormatVersionError",
     "UnusableAxisError",
+    "ViewSpectrum",
     "build_pack",
     "class_generator",
     "measurement_scale",
-    "opaque_water_vapour_ranges_nm",
     "open_collection",
     "reflectance_tier",
     "selection_probabilities",

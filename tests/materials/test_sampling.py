@@ -337,9 +337,8 @@ def test_weights_must_cover_the_class_and_not_sum_to_zero(view) -> None:
     partial = SamplingOptions(mode="weighted", weights={"c1:s0000": 1.0})
     with pytest.raises(SamplingError, match="weights lack 7 spectra"):
         view.probabilities("vegetation", partial)
-    zero = SamplingOptions(mode="weighted", weights=dict.fromkeys(HIER, 0.0))
-    with pytest.raises(SamplingError, match="sum to 0"):
-        view.probabilities("vegetation", zero)
+    with pytest.raises(SamplingError, match="finite number greater than 0"):  # WP-1.3j item 2
+        SamplingOptions(mode="weighted", weights=dict.fromkeys(HIER, 0.0))
 
 
 def test_sampler_arguments_are_checked(view) -> None:
@@ -350,5 +349,5 @@ def test_sampler_arguments_are_checked(view) -> None:
     with pytest.raises(UnknownMaterialClassError):
         sampler.draw("water")
     for bad in (0, -1, True, 2.5):
-        with pytest.raises(ValueError, match="positive integer"):
+        with pytest.raises(ValueError, match="integer from 1 to"):
             sampler.draw("vegetation", bad)  # type: ignore[arg-type]
