@@ -14,7 +14,7 @@ from orss.atmosphere.gas import (
     standard_profile,
 )
 from orss.atmosphere.gas_build import build, reduce, report, scenarios
-from orss.errors import GasBuildError
+from orss.errors import GasBuildError, GasFitError
 
 GREY_CM2 = 2e-22
 
@@ -124,6 +124,24 @@ def test_a_second_run_reuses_the_chunks(built) -> None:
     said: list[str] = []
     build.build_table(built[0], grid=small_grid(), jobs=1, make_engine=refuse, report=said.append)
     assert "1 already done" in said[0]
+
+
+def test_a_stalled_fit_is_retried_with_other_candidates(monkeypatch: pytest.MonkeyPatch) -> None:
+    tried: list[int] = []
+    real = reduce.fit_cell
+
+    def stalls_at_first(values, weight, *, tolerance, max_candidates):
+        tried.append(max_candidates)
+        if len(tried) == 1:
+            raise GasFitError("stalled")
+        return real(values, weight, tolerance=tolerance, max_candidates=max_candidates)
+
+    monkeypatch.setattr(reduce, "fit_cell", stalls_at_first)
+    values = np.exp(-np.outer([0.5, 1.0, 2.0], np.linspace(0.1, 3.0, 40)))
+    _, weight, error = reduce._fit(values, np.full(40, 1 / 40))
+    assert tried == [150, 100]
+    assert error <= 0.004
+    assert weight.sum() == pytest.approx(1)
 
 
 @pytest.mark.parametrize("jobs", [0, 4])

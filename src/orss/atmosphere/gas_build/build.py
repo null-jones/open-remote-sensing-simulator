@@ -31,7 +31,7 @@ __all__ = ["ABSENT", "MAX_JOBS", "TABLE_NAME", "build_table"]
 MAX_JOBS = 3
 TABLE_NAME = "gas_table.npz"
 #: Changed whenever the method changes, so that old chunk files are not reused.
-_METHOD = 1
+_METHOD = 2
 
 ABSENT = (
     "H2O continuum (MT_CKD terms forbid bundling)",

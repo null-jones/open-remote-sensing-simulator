@@ -33,7 +33,10 @@ FloatArray = NDArray[np.float64]
 #: O3 is not here: no line list of it covers this range (its bands need other data).
 GASES_BUILT = ("H2O", "CO2", "CH4", "N2O", "CO", "O2")
 #: Fit tolerances tried in turn (absolute error of a cell's mean transmittance).
-_TOLERANCES = (0.004, 0.008, 0.016, 0.04, 1.0)
+_TOLERANCES = (0.004, 0.008, 0.016, 0.04, 0.1, 1.0)
+#: ``fit_cell`` searches greedily and can stall (adding points stops lowering the error). A
+#: different number of candidates takes another route, so several are tried per tolerance.
+_CANDIDATES = (150, 100, 250)
 #: A cell whose transmittance never falls below 1 - this needs one point and no search.
 _CLEAR = 1e-4
 
@@ -190,11 +193,12 @@ def _fit(values: FloatArray, weight: FloatArray) -> tuple[NDArray[np.int64], Flo
         middle = values.shape[1] // 2
         return np.array([middle]), np.ones(1), float(1 - values.min())
     for tolerance in _TOLERANCES:
-        try:
-            fit = fit_cell(values, weight, tolerance=tolerance, max_candidates=150)
-        except GasFitError:
-            continue
-        return fit.index, fit.weight, fit.max_error
+        for candidates in _CANDIDATES:
+            try:
+                fit = fit_cell(values, weight, tolerance=tolerance, max_candidates=candidates)
+            except GasFitError:
+                continue
+            return fit.index, fit.weight, fit.max_error
     raise GasFitError("a cell could not be fitted at any tolerance")
 
 
