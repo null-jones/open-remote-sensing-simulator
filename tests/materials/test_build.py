@@ -8,6 +8,7 @@ output.
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path
@@ -21,6 +22,7 @@ from packkit import (
     REASONS_NAMES,
     N,
     collection,
+    curved,
     flat,
     reasons_collection,
     row,
@@ -48,8 +50,10 @@ def fine_axis_row(collection_id: str, values: list[float], axis: list[float]) ->
 
 
 def ramp(axis: list[float], level: float = 0.3) -> list[float]:
-    """A straight line from ``level`` rising 1e-5 per nm: not constant, no curvature."""
-    return [level + 1.0e-5 * (w - 400.0) for w in axis]
+    """Nearly a straight line from ``level`` rising 1e-5 per nm (ripple 1e-3, period 107 nm): not
+    constant, almost no curvature, and not exactly straight (WP-1.3i: a perfectly straight run
+    of more than 20 nm is a provider's interpolation and is marked)."""
+    return [level + 1.0e-5 * (w - 400.0) + 1.0e-3 * math.sin(w / 17.0) for w in axis]
 
 
 def test_missing_run_that_vanishes_in_resampling_is_not_missing(tmp_path: Path) -> None:
@@ -184,7 +188,11 @@ def test_reason_codes_outside_the_main_collection(tmp_path: Path) -> None:
     axis.sort()
     degenerate = write_collection(
         tmp_path / "degenerate.parquet",
-        [fine_axis_row("degenerate", [0.3 + 0.01 * i for i in range(len(axis))], axis)],
+        [
+            fine_axis_row(
+                "degenerate", [0.3 + 0.01 * i + 0.02 * (i % 2) for i in range(len(axis))], axis
+            )
+        ],
         footer=make_footer(id="degenerate"),
     )
     pack = build_pack([degenerate], GRID)
@@ -224,9 +232,14 @@ def test_accepted_spectra_carry_their_processing_record(tmp_path: Path) -> None:
     assert filled.filled_ranges_nm == ((995.0, 1005.0),)
     assert filled.missing_ranges == ((1000.0, 1000.0, "not_finite"),)
     assert not filled.has_missing
-    # a straight line (0.4 + 1e-5 per nm) with a gap interpolated linearly, then averaged over a
-    # symmetric 50 nm bin: 0.406 at 1000 nm (float32 rounding 3e-8, bin average 1e-7).
-    assert pack.get("reasons:s6").values[AXIS.index(1000)] == pytest.approx(0.406, abs=1e-6)
+    # the nearly straight line of ``packkit.curved`` with the missing 1000 nm sample interpolated
+    # linearly from its 5 nm neighbours, averaged over the symmetric 50 nm bin [975, 1025] nm: the
+    # trapezoid sum over the 11 nodes written out here (float32 rounding 3e-8).
+    nodes = np.arange(975.0, 1025.1, 5.0)
+    node_values = np.array([curved(0.4, w) for w in nodes])
+    node_values[5] = 0.5 * (node_values[4] + node_values[6])
+    oracle = float(np.sum(0.5 * (node_values[:-1] + node_values[1:]) * 5.0) / 50.0)
+    assert pack.get("reasons:s6").values[AXIS.index(1000)] == pytest.approx(oracle, rel=0, abs=1e-6)
     partly = pack.get("reasons:s7").record
     assert partly.has_missing
     assert partly.missing_ranges == ((1000.0, 1150.0, "axis_hole"),)

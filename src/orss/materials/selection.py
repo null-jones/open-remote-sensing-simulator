@@ -27,6 +27,7 @@ from orss.materials import _spec
 __all__ = [
     "ALBEDO_GEOMETRIES",
     "DEFAULT_GEOMETRIES",
+    "DEFAULT_SUNLIT_WATER_BANDS_NM",
     "REFLECTANCE_FACTOR_GEOMETRIES",
     "SELECTABLE_QUANTITIES",
     "ClassRule",
@@ -215,32 +216,55 @@ def _integer(value: object, name: str) -> int:
     return value
 
 
-def _ranges(value: object) -> tuple[tuple[float, float], ...]:
-    example = "required_ranges_nm=((1400.0, 1500.0),)"
+def _ranges(value: object, name: str = "required_ranges_nm") -> tuple[tuple[float, float], ...]:
+    example = f"{name}=((1400.0, 1500.0),)"
     if isinstance(value, str | bytes) or not isinstance(value, Iterable):
         raise InvalidSelectionError(
-            f"required_ranges_nm must be a sequence of (low_nm, high_nm) pairs such as "
-            f"{example}, got {value!r}"
+            f"{name} must be a sequence of (low_nm, high_nm) pairs such as {example}, got {value!r}"
         )
     result: list[tuple[float, float]] = []
     for item in value:
         if isinstance(item, str | bytes) or not isinstance(item, Iterable):
             raise InvalidSelectionError(
-                f"required_ranges_nm entries must be (low_nm, high_nm) pairs, got {item!r}"
+                f"{name} entries must be (low_nm, high_nm) pairs, got {item!r}"
             )
         pair = tuple(item)
         if len(pair) != 2:
             raise InvalidSelectionError(
-                f"required_ranges_nm entries must be (low_nm, high_nm) pairs, got {item!r}"
+                f"{name} entries must be (low_nm, high_nm) pairs, got {item!r}"
             )
-        low = _number(pair[0], "required_ranges_nm low")
-        high = _number(pair[1], "required_ranges_nm high")
+        low = _number(pair[0], f"{name} low")
+        high = _number(pair[1], f"{name} high")
         if not 0.0 < low < high:
             raise InvalidSelectionError(
-                f"required_ranges_nm entries must satisfy 0 < low_nm < high_nm, got {item!r}"
+                f"{name} entries must satisfy 0 < low_nm < high_nm, got {item!r}"
             )
         result.append((low, high))
     return tuple(result)
+
+
+#: Core water-vapour absorption bands, nm, marked missing in spectra measured under sunlight
+#: (``ProcessingOptions.sunlit_water_bands_nm``): the 1.38 um and 1.88 um bands, with the
+#: limits of the AVIRIS "bad band" convention (about 1340 to 1450 nm and 1790 to 1970 nm).
+#: A convention, not a measured quantity: Gao, B.-C., Montes, M. J., Davis, C. O., Goetz, A. F. H.
+#: (2009), Atmospheric correction algorithms for hyperspectral remote sensing data of land and
+#: ocean, Remote Sensing of Environment 113, S17-S24, doi:10.1016/j.rse.2007.12.015, discusses
+#: these bands (near 940, 1140, 1380 and 1880 nm); the reviewer who confirmed the paper could not
+#: verify the limits in it, and neither could the author of this module.
+DEFAULT_SUNLIT_WATER_BANDS_NM: Final = ((1340.0, 1450.0), (1790.0, 1970.0))
+
+#: Values of the options added after pack format 2.0 that say "this rule was not applied", used
+#: when a pack recorded before the option existed is loaded.
+_LEGACY_OPTIONS: Final[dict[str, Any]] = {
+    "sunlit_water_bands_nm": [],
+    "bridge_max_residual": 0.0,
+    "bridge_min_width_nm": 20.0,
+    "noise_relative_threshold": 0.0,
+    "coarse_noise_lag_nm": 0.0,
+    "spike_sigma": 0.0,
+    "spike_min_amplitude": 0.03,
+    "zero_pair_min_median": 0.0,
+}
 
 
 @dataclass(frozen=True)
@@ -270,7 +294,10 @@ class ProcessingOptions:
             are all at most this, nm; coarser sampling cannot separate noise from features.
             Default 2.
         min_measured_fraction: the share of the pack range, weighted by nanometres, that must
-            have a finite pack value for a spectrum to be kept. Default 0.6.
+            have a finite pack value for a spectrum to be kept. Default 0.55 (GHISA CONUS spectra
+            measure 0.605 of 400 to 2500 nm; see ``docs/physics/materials.md`` section 4.6). When
+            the pack range extends beyond 400 to 2500 nm the share is taken over the part of the
+            pack range inside 400 to 2500 nm.
         required_ranges_nm: ``(low_nm, high_nm)`` pairs that must be fully measured. Default
             none.
         min_source_samples: fewer valid source samples than this inside the pack range exclude
@@ -278,6 +305,38 @@ class ProcessingOptions:
         scale_median_limit: a spectrum whose median measured value exceeds this is refused as
             percent-scaled or scaled-integer data. Default 1.5, OpenSpecLib's hard upper
             bound for reflectance (quality rule Q1).
+        sunlit_water_bands_nm: ``(low_nm, high_nm)`` ranges marked missing, with reason
+            ``opaque_atmosphere``, in every spectrum measured under sunlight (light source
+            ``sun``; see ``processing.is_sunlit``), whatever the noise estimate says. Default
+            :data:`DEFAULT_SUNLIT_WATER_BANDS_NM`; ``()`` turns the rule off.
+        bridge_max_residual: a run of more than ``max_gap_nm`` and at least ``bridge_min_width_nm``
+            (and at least 3 interior samples) on one straight line, with every sample within this
+            of the chord between the bracketing samples (reflectance units), is a provider's
+            interpolation and is marked ``interpolated_by_provider``. Default 1e-6, about 10
+            float32 roundings: with 1e-4, 74 % of laboratory spectra of the release contain such a
+            line, because sources store four decimals. 0 turns the rule off.
+        bridge_min_width_nm: the narrowest bridge, nm (the width between the bracketing
+            samples). Default 20, so the 13 nm straight stretch that ASD software leaves at the
+            1000 nm detector overlap (about 8 % of the laboratory spectra of the release) is
+            filled by the gap rule, not marked.
+        noise_relative_threshold: a window is noisy only if its noise estimate also exceeds this
+            fraction of the window's median reflectance (a fixed 0.002 is noise only against a
+            small signal). Default 0.01; 0 turns the relative condition off.
+        coarse_noise_lag_nm: the second differences of the coarse noise screen use neighbours
+            this far on each side (data sampled more finely are compared at this lag, so data
+            interpolated from a coarser native step are screened too). A 150 nm window is ``noisy``
+            there when its estimate exceeds 6 times ``noise_threshold`` and 3 times
+            ``noise_relative_threshold`` of the reflectance and its roughness at twice the lag is
+            less than 1.5 times that at the lag (noise is as rough at every lag, a feature is 4
+            times rougher). Default 10 nm; 0 turns the coarse screen off.
+        spike_sigma, spike_min_amplitude: a sample that departs from the cubic through its four
+            neighbours by more than ``spike_sigma`` robust standard deviations of its window and
+            by more than ``spike_min_amplitude`` (and is the largest such departure within two
+            samples) is marked ``spike``. Defaults 8 and 0.03; ``spike_sigma`` 0 turns the rule
+            off.
+        zero_pair_min_median: a run of two exact zeros is a fill value (not a measurement) when
+            the median of the spectrum's non-zero finite values in the pack range exceeds this.
+            Default 0.1; 0 turns the pair rule off (three zeros are always a fill value).
     """
 
     max_gap_nm: float = 10.0
@@ -286,10 +345,18 @@ class ProcessingOptions:
     max_out_of_range_fraction: float = 0.05
     noise_threshold: float = 0.002
     noise_max_step_nm: float = 2.0
-    min_measured_fraction: float = 0.6
+    min_measured_fraction: float = 0.55
     required_ranges_nm: tuple[tuple[float, float], ...] = ()
     min_source_samples: int = 10
     scale_median_limit: float = 1.5
+    sunlit_water_bands_nm: tuple[tuple[float, float], ...] = DEFAULT_SUNLIT_WATER_BANDS_NM
+    bridge_max_residual: float = 1e-6
+    bridge_min_width_nm: float = 20.0
+    noise_relative_threshold: float = 0.01
+    coarse_noise_lag_nm: float = 10.0
+    spike_sigma: float = 8.0
+    spike_min_amplitude: float = 0.03
+    zero_pair_min_median: float = 0.1
 
     def __post_init__(self) -> None:
         gap = _number(self.max_gap_nm, "max_gap_nm")
@@ -312,6 +379,38 @@ class ProcessingOptions:
         noise_step = _number(self.noise_max_step_nm, "noise_max_step_nm")
         if noise_step <= 0.0:
             raise InvalidSelectionError(f"noise_max_step_nm must be > 0 nm, got {noise_step!r}")
+        bands = _ranges(self.sunlit_water_bands_nm, "sunlit_water_bands_nm")
+        bridge = _number(self.bridge_max_residual, "bridge_max_residual")
+        if not 0.0 <= bridge < 0.1:
+            raise InvalidSelectionError(f"bridge_max_residual must be in [0, 0.1), got {bridge!r}")
+        bridge_width = _number(self.bridge_min_width_nm, "bridge_min_width_nm")
+        if bridge_width < 0.0:
+            raise InvalidSelectionError(
+                f"bridge_min_width_nm must be >= 0 nm, got {bridge_width!r}"
+            )
+        relative = _number(self.noise_relative_threshold, "noise_relative_threshold")
+        if not 0.0 <= relative < 1.0:
+            raise InvalidSelectionError(
+                f"noise_relative_threshold must be in [0, 1), got {relative!r}"
+            )
+        lag = _number(self.coarse_noise_lag_nm, "coarse_noise_lag_nm")
+        if not 0.0 <= lag <= 100.0:
+            raise InvalidSelectionError(
+                f"coarse_noise_lag_nm must be in [0, 100] nm (0 turns the screen off), got {lag!r}"
+            )
+        spike_sigma = _number(self.spike_sigma, "spike_sigma")
+        if spike_sigma < 0.0:
+            raise InvalidSelectionError(
+                f"spike_sigma must be >= 0 (0 turns the rule off), got {spike_sigma!r}"
+            )
+        spike_amp = _number(self.spike_min_amplitude, "spike_min_amplitude")
+        if spike_amp < 0.0:
+            raise InvalidSelectionError(f"spike_min_amplitude must be >= 0, got {spike_amp!r}")
+        zero_pair = _number(self.zero_pair_min_median, "zero_pair_min_median")
+        if zero_pair < 0.0:
+            raise InvalidSelectionError(
+                f"zero_pair_min_median must be >= 0 (0 turns the rule off), got {zero_pair!r}"
+            )
         floor = _number(self.min_measured_fraction, "min_measured_fraction")
         if not 0.0 < floor <= 1.0:
             raise InvalidSelectionError(f"min_measured_fraction must be in (0, 1], got {floor!r}")
@@ -334,6 +433,14 @@ class ProcessingOptions:
         object.__setattr__(self, "required_ranges_nm", required)
         object.__setattr__(self, "min_source_samples", samples)
         object.__setattr__(self, "scale_median_limit", scale)
+        object.__setattr__(self, "sunlit_water_bands_nm", bands)
+        object.__setattr__(self, "bridge_max_residual", bridge)
+        object.__setattr__(self, "bridge_min_width_nm", bridge_width)
+        object.__setattr__(self, "noise_relative_threshold", relative)
+        object.__setattr__(self, "coarse_noise_lag_nm", lag)
+        object.__setattr__(self, "spike_sigma", spike_sigma)
+        object.__setattr__(self, "spike_min_amplitude", spike_amp)
+        object.__setattr__(self, "zero_pair_min_median", zero_pair)
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-ready form, as recorded in a pack."""
@@ -348,12 +455,23 @@ class ProcessingOptions:
             "required_ranges_nm": [list(pair) for pair in self.required_ranges_nm],
             "min_source_samples": self.min_source_samples,
             "scale_median_limit": self.scale_median_limit,
+            "sunlit_water_bands_nm": [list(pair) for pair in self.sunlit_water_bands_nm],
+            "bridge_max_residual": self.bridge_max_residual,
+            "bridge_min_width_nm": self.bridge_min_width_nm,
+            "noise_relative_threshold": self.noise_relative_threshold,
+            "coarse_noise_lag_nm": self.coarse_noise_lag_nm,
+            "spike_sigma": self.spike_sigma,
+            "spike_min_amplitude": self.spike_min_amplitude,
+            "zero_pair_min_median": self.zero_pair_min_median,
         }
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> ProcessingOptions:
-        """Inverse of :meth:`to_dict`."""
-        return cls(**{key: data[key] for key in cls().to_dict()})
+        """Inverse of :meth:`to_dict`. An option added after a pack was recorded takes the value
+        that turns its rule off, so the loaded options describe what was done."""
+        return cls(
+            **{key: data[key] if key in data else _LEGACY_OPTIONS[key] for key in cls().to_dict()}
+        )
 
 
 @dataclass(frozen=True)

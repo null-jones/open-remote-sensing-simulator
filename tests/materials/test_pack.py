@@ -305,15 +305,19 @@ def test_processing_is_recorded_per_spectrum(rich: tuple[MaterialPack, Path, Pat
     assert s3.measured_ranges_nm == ((400.0, 2500.0),)  # the whole pack range
     assert s3.clipped_samples == 2  # pack values, one per excursion, after averaging
     assert s3.clip_ranges == ((500.0, 500.0, 1), (600.0, 600.0, -1))
-    # The larger excursion is 1.015 - 1 = 0.015; float32 stores 1.015 within 6e-8 (2**-24).
-    assert s3.clip_max_excursion == pytest.approx(0.015, abs=1e-6)
+    # The larger excursion is the mean of the plateau, 1.015 and 1.0145 alternating (a flat plateau
+    # would be a provider's interpolation, WP-1.3i): 11 nodes, trapezoid weights, 0.01475.
+    assert s3.clip_max_excursion == pytest.approx(0.01475, abs=1e-6)
     # WP-1.3f: bin means at the 41 interior points (full 50 nm bins, 11 samples each), point
     # values at the two end points (the end bins reach 25 nm beyond the 400 to 2500 nm source):
     # ``step_ratio`` is the bin-mean share 41 / 43.
     assert (s3.resampling, s3.source_samples) == ("mixed", len(FINE_AXIS))
     assert s3.step_ratio == pytest.approx(41.0 / 43.0, rel=1e-12, abs=0)
     assert s3.source_max_step_nm == 5.0
-    assert s3.noise_sigma_median is None  # 5 nm steps are too coarse to separate noise (R1)
+    # 5 nm steps are too coarse for the fine estimate (R1); the coarse screen (WP-1.3i) measures
+    # the 1e-3 ripple of the test spectrum as a noise of about 1e-4, far below its thresholds
+    assert s3.noise_sigma_median is not None
+    assert s3.noise_sigma_median < 5e-4
     s0 = pack.get("aa:s0").record
     assert (s0.resampling, s0.step_ratio) == ("point_value", 0.0)  # one source sample per bin
     assert (s0.filled_ranges_nm, s0.clipped_samples, s0.clip_max_excursion) == ((), 0, 0.0)

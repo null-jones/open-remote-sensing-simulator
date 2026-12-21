@@ -591,7 +591,12 @@ class TestResampling:
         centre_nm = 760.3
 
         def line(x: float) -> float:
-            return 0.9 * (1.0 - 0.8 * math.exp(-((x - centre_nm) ** 2) / (2.0 * sigma_nm**2)))
+            # a ripple of 0.005 (period 44 nm) keeps the baseline off a perfectly straight line
+            # (WP-1.3i would mark that as a provider's interpolation); the oracle integrates it
+            ripple = 0.005 * math.sin(x / 7.0)
+            return (
+                0.9 * (1.0 - 0.8 * math.exp(-((x - centre_nm) ** 2) / (2.0 * sigma_nm**2))) + ripple
+            )
 
         axis = source_axis(0.1)
         values = np.array([line(x) for x in axis])

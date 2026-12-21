@@ -62,8 +62,16 @@ __all__ = [
     "Rejected",
     "assess_pack_row",
     "axis_to_nm",
+    "clip_limit",
+    "coarse_noisy_mask",
+    "coverage_span_nm",
+    "estimate_coarse_noise",
     "estimate_noise",
+    "estimate_noise_and_level",
     "find_axis_holes",
+    "find_provider_bridges",
+    "find_spikes",
+    "is_sunlit",
     "point_value_ranges_nm",
     "prepare",
     "resample_to_grid",
@@ -84,12 +92,41 @@ RULE_MISSING: Final = 0
 RULE_BIN_MEAN: Final = 1
 RULE_POINT_VALUE: Final = 2
 
-#: A source step is an axis hole only if it exceeds this multiple of the local median step.
+#: A source step is an axis hole only if it exceeds this multiple of the typical step beside it.
 HOLE_RATIO: Final = 2.5
-#: "Local" median step: the steps among this many before and this many after the step tested.
+#: "Typical" step: the median of the (up to) this many narrow steps on each side of a run of
+#: wide steps (see :func:`find_axis_holes`).
 HOLE_NEIGHBOURS: Final = 5
 #: Three or more consecutive exact zeros are a fill value, not a measurement.
 ZERO_RUN_MIN: Final = 3
+#: Two consecutive exact zeros are one too when the spectrum's other values are far from zero
+#: (``ProcessingOptions.zero_pair_min_median``).
+ZERO_PAIR_MIN: Final = 2
+#: A provider bridge needs at least this many interior samples on the line.
+BRIDGE_MIN_INTERIOR: Final = 3
+#: Width of the windows of the coarse noise screen, nm (segments are ``NOISE_SEGMENT_NM``).
+COARSE_WINDOW_NM: Final = 150.0
+#: A coarse window needs this many residuals at each of its two lags.
+COARSE_MIN_RESIDUALS: Final = 10
+#: The coarse screen's absolute threshold is this multiple of ``noise_threshold`` (0.012 by
+#: default), and its relative one this multiple of ``noise_relative_threshold`` (0.03): its
+#: windows are 3 times wider and its lag 5 times longer than the fine screen's, so curvature the
+#: fine screen's cubic removes remains in its second differences. Chosen by a grid over the
+#: factors on the release (``docs/physics/materials.md`` section 4.4): lower values flagged many
+#: more laboratory spectra (USGS 8.6 % to 32 % of its spectra at the first trial), and the extra
+#: windows at these values are mostly real instrument noise in the blue and at detector edges.
+COARSE_THRESHOLD_FACTOR: Final = 6.0
+COARSE_RELATIVE_FACTOR: Final = 3.0
+#: A coarse window is noise only if its roughness at twice the lag is below this multiple of
+#: its roughness at the lag, and (where the data have steps of at most half the lag) its
+#: roughness at the lag is below this multiple of that at half the lag: noise is as rough at
+#: every lag, a smooth feature's second difference grows with the square of the lag (4 times
+#: per doubling).
+COARSE_SCALE_RATIO: Final = 1.5
+#: Where the data are too coarse for the finer-lag test (``ratio_down`` is NaN: 10 nm data at a
+#: 10 nm lag) the up-ratio alone must say "noise": a 10 nm dickite doublet (USGS BECKb, 2160-2200
+#: nm) has an up-ratio of 1.36, 10 nm noise at most about 1.2 in the mean.
+COARSE_SCALE_RATIO_UNTESTED: Final = 1.25
 #: Noise is estimated in windows this wide, nm, one per segment of ``NOISE_SEGMENT_NM``
 #: (the window is the segment widened by half a segment on each side).
 NOISE_WINDOW_NM: Final = 50.0
@@ -100,6 +137,9 @@ NOISE_MIN_RESIDUALS: Final = 12
 FLANK_NM: Final = 5.0
 #: Width of the NaN margin, nm, inserted next to each side of an axis hole.
 HOLE_MARGIN_NM: Final = 1e-6
+#: The range of wavelengths over which a spectrum's measured fraction is judged when the pack
+#: range extends beyond it (the range of the library's reflectance spectra).
+COVERAGE_REFERENCE_NM: Final = (400.0, 2500.0)
 #: Resampled values can leave the clip tolerance only by rounding, at most this much.
 RESAMPLE_ROUNDING: Final = 1e-12
 
@@ -112,6 +152,9 @@ class MissingReason(StrEnum):
     OUT_OF_RANGE = "out_of_range"
     ZERO_RUN = "zero_run"
     NOISY = "noisy"
+    OPAQUE_ATMOSPHERE = "opaque_atmosphere"
+    INTERPOLATED_BY_PROVIDER = "interpolated_by_provider"
+    SPIKE = "spike"
 
 
 @dataclass(frozen=True, slots=True)
@@ -316,11 +359,21 @@ def _scale_message(median: float, peak: float, limit: float) -> str:
 def find_axis_holes(wavelength_nm: NDArray[np.float64], max_gap_nm: float) -> NDArray[np.intp]:
     """Indices ``k`` such that the interval between samples ``k`` and ``k + 1`` is an axis hole.
 
-    A step ``Δ_k = λ_{k+1} - λ_k`` is a hole when it exceeds ``max_gap_nm`` **and** exceeds
-    ``HOLE_RATIO`` (2.5) times the local median step: the median of the (up to 10) steps among
-    the 5 before and the 5 after step ``k``, step ``k`` itself left out. The second condition
-    keeps a coarsely sampled instrument segment (every step 15 nm, say) from being a hole,
-    while a 60 nm omission in a 15 nm axis is one (``docs/physics/materials.md`` section 4.4).
+    A step ``Δ_k = λ_{k+1} - λ_k`` is a candidate when it exceeds ``max_gap_nm``. A hole must
+    also exceed ``HOLE_RATIO`` (2.5) times the *typical step beside it*, so that a coarsely
+    sampled instrument segment (every step 15 nm, say) is not a hole while a 60 nm omission in
+    a 15 nm axis is (``docs/physics/materials.md`` section 4.4). The typical step depends on
+    where the candidate lies:
+
+    * A candidate in a run of consecutive candidates that has samples beyond it on both sides
+      (the run is interior): the larger of the medians of the (up to) 5 narrow steps (not
+      candidates) just before the run and just after it. The run's own steps never enter the
+      reference, so a run of any length, 6 or 60 steps of 30 nm in a 1 nm axis, is a hole run
+      (the earlier local median was itself wide in the middle of a run of 6 or more).
+    * A run that touches an end of the axis: the median of the (up to 10) steps among the 5
+      before and the 5 after the step tested, step itself left out. A coarse segment at an end
+      (ECOSTRESS: 2 nm to 800 nm, then 20 nm; 86 steps) is the instrument's sampling, not a
+      hole; only its first step, beside the fine steps, can be.
 
     Args:
         wavelength_nm: strictly increasing axis, nm.
@@ -330,21 +383,146 @@ def find_axis_holes(wavelength_nm: NDArray[np.float64], max_gap_nm: float) -> ND
         Sorted step indices (an index into ``np.diff(wavelength_nm)``).
     """
     steps = np.diff(wavelength_nm)
-    candidates = np.flatnonzero(steps > max_gap_nm * (1.0 + SNAP_RTOL))
+    wide = steps > max_gap_nm * (1.0 + SNAP_RTOL)
+    candidates = np.flatnonzero(wide)
     if candidates.size == 0:
         return candidates
-    offsets = np.concatenate([np.arange(-HOLE_NEIGHBOURS, 0), np.arange(1, HOLE_NEIGHBOURS + 1)])
-    index = candidates[:, None] + offsets[None, :]
-    inside = (index >= 0) & (index < steps.size)
-    neighbours = np.where(inside, steps[np.clip(index, 0, steps.size - 1)], np.nan)
-    has_neighbours = inside.any(axis=1)
-    local = np.full(candidates.size, np.inf)
-    if has_neighbours.any():
-        local[has_neighbours] = _row_medians(
-            neighbours[has_neighbours], inside[has_neighbours].sum(axis=1)
+    holes: list[int] = []
+    interior: list[tuple[int, int]] = []
+    edge_candidates: list[int] = []
+    for first, last in _runs(wide):
+        if first > 0 and last < steps.size - 1:
+            interior.append((first, last))
+        else:
+            edge_candidates.extend(range(first, last + 1))
+    for first, last in interior:
+        before = steps[max(first - HOLE_NEIGHBOURS, 0) : first]
+        after = steps[last + 1 : last + 1 + HOLE_NEIGHBOURS]
+        # The steps beside a run are narrow by construction; farther ones may be wide.
+        medians = [float(np.median(side)) for side in (before, after) if side.size]
+        reference = max(medians)
+        holes.extend(
+            first + int(i) for i in np.flatnonzero(steps[first : last + 1] > HOLE_RATIO * reference)
         )
-    holes: NDArray[np.intp] = candidates[has_neighbours & (steps[candidates] > HOLE_RATIO * local)]
-    return holes
+    if edge_candidates:
+        edge = np.asarray(edge_candidates, dtype=np.intp)
+        offsets = np.concatenate(
+            [np.arange(-HOLE_NEIGHBOURS, 0), np.arange(1, HOLE_NEIGHBOURS + 1)]
+        )
+        index = edge[:, None] + offsets[None, :]
+        inside = (index >= 0) & (index < steps.size)
+        neighbours = np.where(inside, steps[np.clip(index, 0, steps.size - 1)], np.nan)
+        has_neighbours = inside.any(axis=1)
+        local = np.full(edge.size, np.inf)
+        if has_neighbours.any():
+            local[has_neighbours] = _row_medians(
+                neighbours[has_neighbours], inside[has_neighbours].sum(axis=1)
+            )
+        holes.extend(edge[has_neighbours & (steps[edge] > HOLE_RATIO * local)].tolist())
+    return np.array(sorted(holes), dtype=np.intp)
+
+
+class _Residuals:
+    """Cubic residuals of the usable finite samples of one spectrum (see
+    :func:`estimate_noise`): ``position`` indexes the original arrays, ``centre`` the
+    wavelengths, ``raw`` the residuals, ``scaled`` the residuals divided by
+    ``sqrt(1 + sum w_j^2)`` (standard deviation sigma for independent noise), ``level`` the
+    values."""
+
+    __slots__ = ("centre", "level", "position", "raw", "scaled", "toward_next", "toward_previous")
+
+    def __init__(
+        self,
+        position: NDArray[np.intp],
+        centre: NDArray[np.float64],
+        raw: NDArray[np.float64],
+        scaled: NDArray[np.float64],
+        level: NDArray[np.float64],
+        toward_previous: NDArray[np.float64],
+        toward_next: NDArray[np.float64],
+    ) -> None:
+        self.toward_previous = toward_previous
+        self.toward_next = toward_next
+        self.position = position
+        self.centre = centre
+        self.raw = raw
+        self.scaled = scaled
+        self.level = level
+
+
+def _cubic_residuals(
+    wavelength_nm: NDArray[np.float64], values: NDArray[np.float64], max_step_nm: float
+) -> _Residuals | None:
+    """The residuals of :func:`estimate_noise` for every sample with a cubic fit, or None."""
+    finite_index = np.flatnonzero(np.isfinite(values))
+    x, y = wavelength_nm[finite_index], values[finite_index]
+    if x.size < 5:
+        return None
+    steps = np.diff(x)
+    widest = np.maximum.reduce([steps[:-3], steps[1:-2], steps[2:-1], steps[3:]])
+    usable = widest <= max_step_nm * (1.0 + 1e-6)
+    if not usable.any():
+        return None
+    # Only the usable samples are fitted (a coarsely sampled spectrum costs nothing here).
+    centre = x[2:-2][usable]
+    neighbours_x = tuple(a[usable] for a in (x[:-4], x[1:-3], x[3:-1], x[4:]))
+    neighbours_y = tuple(a[usable] for a in (y[:-4], y[1:-3], y[3:-1], y[4:]))
+    level = y[2:-2][usable]
+    residual = level.copy()
+    norm = np.ones_like(residual)
+    for j in range(4):
+        weight = np.ones_like(centre)
+        for k in range(4):
+            if k != j:
+                weight *= (centre - neighbours_x[k]) / (neighbours_x[j] - neighbours_x[k])
+        residual -= weight * neighbours_y[j]
+        norm += weight * weight
+    return _Residuals(
+        finite_index[2:-2][usable],
+        centre,
+        residual,
+        np.abs(residual) / np.sqrt(norm),
+        level,
+        level - y[1:-3][usable],
+        level - y[3:-1][usable],
+    )
+
+
+def _segment_axis(wavelength_nm: NDArray[np.float64]) -> NDArray[np.int64]:
+    return np.arange(
+        int(np.floor(wavelength_nm[0] / NOISE_SEGMENT_NM)),
+        int(np.floor(wavelength_nm[-1] / NOISE_SEGMENT_NM)) + 1,
+        dtype=np.int64,
+    )
+
+
+def _window_medians(
+    centre: NDArray[np.float64],
+    quantities: tuple[NDArray[np.float64], ...],
+    segments: NDArray[np.int64],
+    margin_nm: float,
+    min_count: int,
+) -> list[NDArray[np.float64]]:
+    """For each segment ``k`` the median of each of ``quantities`` over the samples with
+    ``centre`` in ``[25 k - margin, 25 (k + 1) + margin]`` (NaN where there are fewer than
+    ``min_count`` samples). ``centre`` is ascending."""
+    first = np.searchsorted(centre, segments * NOISE_SEGMENT_NM - margin_nm, side="left")
+    last = np.searchsorted(centre, (segments + 1) * NOISE_SEGMENT_NM + margin_nm, side="right")
+    counts = last - first
+    results = [np.full(segments.size, np.nan) for _ in quantities]
+    enough = np.flatnonzero(counts >= min_count)
+    if enough.size:
+        width = int(counts[enough].max())
+        chunk = max(1, _MEDIAN_BLOCK_ELEMENTS // width)
+        columns = np.arange(width)
+        for begin in range(0, enough.size, chunk):
+            w = enough[begin : begin + chunk]
+            index = np.minimum(first[w][:, None] + columns[None, :], centre.size - 1)
+            valid = columns[None, :] < counts[w][:, None]
+            for result, quantity in zip(results, quantities, strict=True):
+                block = np.where(valid, quantity[index], np.inf)
+                result[w] = _row_medians(block, counts[w])
+    return results
 
 
 def estimate_noise(
@@ -366,7 +544,8 @@ def estimate_noise(
 
     Only samples whose four neighbouring steps are all at most ``max_step_nm`` count: where
     the source is coarser, a feature's curvature term grows as ``h^4`` and cannot be told from
-    noise. A window needs ``NOISE_MIN_RESIDUALS`` (12) such samples.
+    noise (:func:`estimate_coarse_noise` screens those). A window needs ``NOISE_MIN_RESIDUALS``
+    (12) such samples.
 
     Segments are ``[25 k, 25 (k + 1))`` nm; segment ``k`` gets the estimate of the window
     ``[25 k - 12.5, 25 (k + 1) + 12.5]``.
@@ -380,50 +559,304 @@ def estimate_noise(
         ``(segments, sigma_hat)``: segment indices ``k`` and the estimate per segment
         (reflectance units, NaN where the window has too few usable samples).
     """
+    segments, sigma, _ = estimate_noise_and_level(wavelength_nm, values, max_step_nm)
+    return segments, sigma
+
+
+def estimate_noise_and_level(
+    wavelength_nm: NDArray[np.float64], values: NDArray[np.float64], max_step_nm: float
+) -> tuple[NDArray[np.int64], NDArray[np.float64], NDArray[np.float64]]:
+    """:func:`estimate_noise` and, per segment, the median reflectance of the samples in the
+    same window (the level the noise is compared with; NaN where there is no estimate)."""
+    ks = _segment_axis(wavelength_nm)
+    residuals = _cubic_residuals(wavelength_nm, values, max_step_nm)
+    if residuals is None:
+        return ks, np.full(ks.size, np.nan), np.full(ks.size, np.nan)
+    margin = 0.5 * (NOISE_WINDOW_NM - NOISE_SEGMENT_NM)
+    sigma, level = _window_medians(
+        residuals.centre, (residuals.scaled, residuals.level), ks, margin, NOISE_MIN_RESIDUALS
+    )
+    return ks, 1.4826 * sigma, level
+
+
+def estimate_coarse_noise(
+    wavelength_nm: NDArray[np.float64], values: NDArray[np.float64], lag_nm: float
+) -> tuple[
+    NDArray[np.int64],
+    NDArray[np.float64],
+    NDArray[np.float64],
+    NDArray[np.float64],
+    NDArray[np.float64],
+]:
+    """Noise estimate that also sees noise in coarsely sampled or provider-smoothed data.
+
+    The fine estimate (:func:`estimate_noise`) needs steps of at most 2 nm; at 10 nm a real
+    feature cannot be told from noise by a cubic, and data a provider interpolated from a
+    coarser native step to 1 nm look smooth at every 1 nm step although the noise of the native
+    samples is still there. This estimate works at the lag ``L = lag_nm`` instead:
+    ``d_i = y_i - (y(λ_i - L) + y(λ_i + L)) / 2`` with ``y`` the piecewise-linear interpolant of
+    the finite samples, for every sample whose two adjacent steps are at most ``L``. For
+    independent noise ``d_i`` has standard deviation ``sqrt(3/2) sigma`` at every lag; for a
+    smooth feature it grows as ``L^2``. So per window of 150 nm (segment ``k``:
+    ``[25 k - 62.5, 25 (k + 1) + 62.5]``) the function returns
+
+    * ``sigma_L = 1.4826 median |d_i| / sqrt(3/2)`` at the lag ``L``,
+    * ``ratio_up = sigma_2L / sigma_L``, the same at ``2 L``: about 1 for noise (about 1.2 for
+      noise correlated over one native step), about 4 for curvature (a feature),
+    * ``ratio_down = sigma_L / sigma_{L/2}``, the same toward the finer lag: about 1 for noise
+      and about 4 for a feature; NaN where the data are too coarse for lag ``L / 2`` (steps
+      above ``L / 2``: 10 nm data at ``L = 10`` nm have only the lags ``L`` and ``2 L``),
+    * ``level``: the median value of the samples in the window.
+
+    A window needs ``COARSE_MIN_RESIDUALS`` (10) residuals at each lag, else NaN (the finer
+    lag is only an extra test).
+
+    Args:
+        wavelength_nm: strictly increasing, nm.
+        values: reflectance (fraction); NaN are skipped.
+        lag_nm: ``L``, nm, above 0.
+
+    Returns:
+        ``(segments, sigma_L, ratio_up, ratio_down, level)``, one entry per segment.
+    """
+    ks = _segment_axis(wavelength_nm)
+    nan = np.full(ks.size, np.nan)
     finite = np.isfinite(values)
     x, y = wavelength_nm[finite], values[finite]
-    ks = np.arange(
-        int(np.floor(wavelength_nm[0] / NOISE_SEGMENT_NM)),
-        int(np.floor(wavelength_nm[-1] / NOISE_SEGMENT_NM)) + 1,
-        dtype=np.int64,
-    )
-    sigma = np.full(ks.size, np.nan)
     if x.size < 5:
-        return ks, sigma
-    steps = np.diff(x)
-    widest = np.maximum.reduce([steps[:-3], steps[1:-2], steps[2:-1], steps[3:]])
-    usable = widest <= max_step_nm * (1.0 + 1e-6)
-    if not usable.any():
-        return ks, sigma
-    # Only the usable samples are fitted (a coarsely sampled spectrum costs nothing here).
-    centre = x[2:-2][usable]
-    neighbours_x = tuple(a[usable] for a in (x[:-4], x[1:-3], x[3:-1], x[4:]))
-    neighbours_y = tuple(a[usable] for a in (y[:-4], y[1:-3], y[3:-1], y[4:]))
-    residual = y[2:-2][usable]
-    norm = np.ones_like(residual)
-    for j in range(4):
-        weight = np.ones_like(centre)
-        for k in range(4):
-            if k != j:
-                weight *= (centre - neighbours_x[k]) / (neighbours_x[j] - neighbours_x[k])
-        residual -= weight * neighbours_y[j]
-        norm += weight * weight
-    scaled = np.abs(residual) / np.sqrt(norm)
+        return ks, nan, nan.copy(), nan.copy(), nan.copy()
+    margin = 0.5 * (COARSE_WINDOW_NM - NOISE_SEGMENT_NM)
+
+    def at_lag(
+        lag: float,
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+        step_before = np.diff(x, prepend=-np.inf)
+        step_after = np.diff(x, append=np.inf)
+        ok = (
+            (x - lag >= x[0])
+            & (x + lag <= x[-1])
+            & (step_before <= max(lag, 0.0) * (1.0 + 1e-6))
+            & (step_after <= max(lag, 0.0) * (1.0 + 1e-6))
+        )
+        centre = x[ok]
+        d = y[ok] - 0.5 * (np.interp(centre - lag, x, y) + np.interp(centre + lag, x, y))
+        return centre, np.abs(d) / np.sqrt(1.5), y[ok]
+
+    centre1, scaled1, level1 = at_lag(lag_nm)
+    centre2, scaled2, _ = at_lag(2.0 * lag_nm)
+    if centre1.size == 0 or centre2.size == 0:
+        return ks, nan, nan.copy(), nan.copy(), nan.copy()
+    sigma1, level = _window_medians(centre1, (scaled1, level1), ks, margin, COARSE_MIN_RESIDUALS)
+    (sigma2,) = _window_medians(centre2, (scaled2,), ks, margin, COARSE_MIN_RESIDUALS)
+    sigma1 = 1.4826 * sigma1
+    sigma2 = 1.4826 * sigma2
+    sigma_half = nan.copy()
+    centre_half, scaled_half, _ = at_lag(0.5 * lag_nm)
+    if centre_half.size:
+        (found,) = _window_medians(centre_half, (scaled_half,), ks, margin, COARSE_MIN_RESIDUALS)
+        sigma_half = 1.4826 * found
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio_up = np.where(sigma1 > 0.0, sigma2 / sigma1, np.inf)
+        ratio_down = np.where(sigma_half > 0.0, sigma1 / sigma_half, np.inf)
+    ratio_up[~np.isfinite(sigma1) | ~np.isfinite(sigma2)] = np.nan
+    ratio_down[~np.isfinite(sigma1) | ~np.isfinite(sigma_half)] = np.nan
+    return ks, sigma1, ratio_up, ratio_down, level
+
+
+def find_spikes(
+    wavelength_nm: NDArray[np.float64],
+    values: NDArray[np.float64],
+    max_step_nm: float,
+    *,
+    sigma_factor: float,
+    min_amplitude: float,
+) -> NDArray[np.bool_]:
+    """Isolated outliers: samples that depart from the cubic through their four neighbours.
+
+    A sample (with a cubic fit, see :func:`estimate_noise`) is a spike when its scaled residual
+    exceeds ``sigma_factor`` times the robust noise estimate of its 25 nm segment, its raw
+    residual exceeds ``min_amplitude`` (reflectance units), it departs from both adjacent samples
+    in the same direction by more than half of ``min_amplitude`` (the edge of a step or a plateau
+    matches one neighbour and is not a spike), and its raw residual is the largest
+    in magnitude of the usable samples within two positions (a spike also bends the cubics of
+    its four neighbours, by up to 0.67 of its height, but not as much as its own). Segments
+    without a noise estimate are not tested. The robust scale ignores isolated spikes, which is
+    why the noise screen alone passes them (a spike of +0.25 on 5 % of the samples).
+
+    Returns:
+        A boolean mask over ``values``.
+    """
+    mask = np.zeros(values.size, dtype=bool)
+    residuals = _cubic_residuals(wavelength_nm, values, max_step_nm)
+    if residuals is None:
+        return mask
+    ks = _segment_axis(wavelength_nm)
     margin = 0.5 * (NOISE_WINDOW_NM - NOISE_SEGMENT_NM)
-    first = np.searchsorted(centre, ks * NOISE_SEGMENT_NM - margin, side="left")
-    last = np.searchsorted(centre, (ks + 1) * NOISE_SEGMENT_NM + margin, side="right")
-    counts = last - first
-    enough = np.flatnonzero(counts >= NOISE_MIN_RESIDUALS)
-    if enough.size:
-        width = int(counts[enough].max())
-        chunk = max(1, _MEDIAN_BLOCK_ELEMENTS // width)
-        columns = np.arange(width)
-        for begin in range(0, enough.size, chunk):
-            w = enough[begin : begin + chunk]
-            index = np.minimum(first[w][:, None] + columns[None, :], scaled.size - 1)
-            block = np.where(columns[None, :] < counts[w][:, None], scaled[index], np.inf)
-            sigma[w] = 1.4826 * _row_medians(block, counts[w])
-    return ks, sigma
+    (sigma,) = _window_medians(
+        residuals.centre, (residuals.scaled,), ks, margin, NOISE_MIN_RESIDUALS
+    )
+    sigma = 1.4826 * sigma
+    segment_of = np.floor(residuals.centre / NOISE_SEGMENT_NM).astype(np.int64) - ks[0]
+    local_sigma = sigma[segment_of]
+    magnitude = np.abs(residuals.raw)
+    candidate = (
+        np.isfinite(local_sigma)
+        & (residuals.scaled > sigma_factor * local_sigma)
+        & (magnitude > min_amplitude)
+        # isolated: it departs from both adjacent samples, in the same direction (the edge of
+        # a step or plateau matches one neighbour)
+        & (residuals.toward_previous * residuals.toward_next > 0.0)
+        & (
+            np.minimum(np.abs(residuals.toward_previous), np.abs(residuals.toward_next))
+            > 0.5 * min_amplitude
+        )
+    )
+    if not candidate.any():
+        return mask
+    # Largest within two positions *of the original samples* (not of the usable subset).
+    position = residuals.position
+    largest = candidate.copy()
+    for shift in (1, 2, 3, 4):
+        near = position[shift:] - position[:-shift] <= 2
+        larger_after = near & (magnitude[shift:] > magnitude[:-shift])
+        larger_before = near & (magnitude[:-shift] >= magnitude[shift:])
+        largest[:-shift] &= ~larger_after
+        largest[shift:] &= ~larger_before
+    mask[position[candidate & largest]] = True
+    return mask
+
+
+def find_provider_bridges(
+    wavelength_nm: NDArray[np.float64],
+    values: NDArray[np.float64],
+    max_gap_nm: float,
+    max_residual: float,
+    min_width_nm: float = 0.0,
+) -> NDArray[np.bool_]:
+    """Samples a data provider drew as a straight line across a gap.
+
+    A *bridge* is a maximal chain of consecutive finite samples ``a, a+1, ..., b`` (no missing
+    sample between them) such that every sample strictly between the anchors ``a`` and ``b``
+    lies within ``max_residual`` of the chord from ``(λ_a, y_a)`` to ``(λ_b, y_b)``, the
+    anchors are more than ``max_gap_nm`` and at least ``min_width_nm`` apart and at least
+    ``BRIDGE_MIN_INTERIOR`` (3) samples lie between them. The interior samples are marked; the
+    anchors are measured values and stay. A candidate chain is split at its farthest sample
+    until every piece lies within ``max_residual`` of its chord (Douglas and Peucker, 1973), so a
+    long straight line is one bridge. A measured spectrum is not straight over more than 10 nm
+    to within float32 rounding: the deviation of a smooth curve from its chord over a width ``W`` is
+    ``f'' W^2 / 8``, which reaches 1e-6 over 20 nm only for ``f'' = 2e-8`` per nm squared. A
+    tolerance of 1e-4 is not usable: many sources store four decimals, and 74 % of 2 141
+    laboratory spectra of the release then contain such a "line" (``docs/physics/materials.md``
+    section 4.4).
+
+    Args:
+        wavelength_nm: strictly increasing, nm.
+        values: reflectance (fraction); NaN are skipped (and end a chain).
+        max_gap_nm: the gap limit, nm.
+        max_residual: reflectance units; 0 or less marks nothing.
+        min_width_nm: the anchors must be at least this far apart (nm).
+
+    Returns:
+        A boolean mask over ``values``.
+    """
+    mask = np.zeros(values.size, dtype=bool)
+    if max_residual <= 0.0 or values.size < BRIDGE_MIN_INTERIOR + 2:
+        return mask
+    limit = max_gap_nm * (1.0 + SNAP_RTOL)
+    for first, last in _runs(np.isfinite(values)):
+        if last - first + 1 < BRIDGE_MIN_INTERIOR + 2:
+            continue
+        x = wavelength_nm[first : last + 1]
+        y = values[first : last + 1]
+        # Necessary condition for a chord deviation below ``max_residual``: each sample is
+        # within 2 ``max_residual`` of the line through its neighbours.
+        before, after = x[1:-1] - x[:-2], x[2:] - x[1:-1]
+        predicted = y[:-2] + (y[2:] - y[:-2]) * before / (before + after)
+        straight = np.abs(y[1:-1] - predicted) < 2.0 * max_residual
+        if int(straight.sum()) < BRIDGE_MIN_INTERIOR:
+            continue
+        for run_first, run_last in _runs(straight):
+            # Interior samples run_first + 1 .. run_last + 1 of x; the anchors are one beyond.
+            stack = [(run_first, run_last + 2)]
+            while stack:
+                lo, hi = stack.pop()
+                span = x[hi] - x[lo]
+                if hi - lo - 1 < BRIDGE_MIN_INTERIOR or span <= limit or span < min_width_nm:
+                    continue
+                chord = y[lo] + (y[hi] - y[lo]) * (x[lo + 1 : hi] - x[lo]) / (x[hi] - x[lo])
+                deviation = np.abs(y[lo + 1 : hi] - chord)
+                worst = int(np.argmax(deviation))
+                if deviation[worst] < max_residual:
+                    mask[first + lo + 1 : first + hi] = True
+                else:  # Douglas-Peucker: split at the farthest sample, which stays an anchor
+                    stack.append((lo, lo + 1 + worst))
+                    stack.append((lo + 1 + worst, hi))
+    return mask
+
+
+def is_sunlit(light_source: str | None, geometry: str) -> bool:
+    """True if a spectrum was measured under sunlight, so that the water-vapour absorption
+    bands carry no surface signal (``ProcessingOptions.sunlit_water_bands_nm``).
+
+    The rule: the row's ``measurement_light_source`` is ``sun`` (case-insensitive). If it
+    states none, the geometry decides: ``hemispherical_conical`` and
+    ``hemispherical_directional`` (a hemispherical illumination of a field target is the sky
+    and the sun) are sunlit; every other geometry is not (laboratory lamps, FTIR sources and
+    unknown illumination are not assumed to be the sun). In the OpenSpecLib v0.3.0 release every
+    row with either of those two geometries states ``sun``.
+    """
+    if light_source is not None:
+        return light_source.strip().casefold() == "sun"
+    return geometry in {"hemispherical_conical", "hemispherical_directional"}
+
+
+def clip_limit(options: ProcessingOptions) -> float:
+    """The largest excursion outside [0, 1] a source sample may have and not be marked
+    ``out_of_range``: ``clip_tolerance (1 + 1e-9)`` (the relative slack absorbs float32
+    rounding of values such as 1.02). :func:`assess_pack_row` accepts a resampled value up to
+    the same limit plus ``RESAMPLE_ROUNDING``, so a sample ``prepare`` admits cannot trip the
+    internal-error check."""
+    return float(options.clip_tolerance * (1.0 + SNAP_RTOL))
+
+
+def coarse_noisy_mask(
+    sigma: NDArray[np.float64],
+    ratio_up: NDArray[np.float64],
+    ratio_down: NDArray[np.float64],
+    level: NDArray[np.float64],
+    options: ProcessingOptions,
+) -> NDArray[np.bool_]:
+    """Which windows of :func:`estimate_coarse_noise` are noise (``docs/physics/materials.md``
+    section 4.4): ``sigma`` above ``COARSE_THRESHOLD_FACTOR * noise_threshold`` and
+    ``COARSE_RELATIVE_FACTOR * noise_relative_threshold * level``; ``ratio_up`` below
+    ``COARSE_SCALE_RATIO``, or below ``COARSE_SCALE_RATIO_UNTESTED`` where ``ratio_down`` does
+    not exist (NaN); and ``ratio_down``, where it exists, below ``COARSE_SCALE_RATIO``. A NaN
+    estimate is never noisy."""
+    estimate = np.nan_to_num(sigma, nan=0.0)
+    relative = (
+        COARSE_RELATIVE_FACTOR * options.noise_relative_threshold * np.nan_to_num(level, nan=0.0)
+    )
+    up_limit = np.where(np.isfinite(ratio_down), COARSE_SCALE_RATIO, COARSE_SCALE_RATIO_UNTESTED)
+    mask: NDArray[np.bool_] = (
+        (estimate > COARSE_THRESHOLD_FACTOR * options.noise_threshold)
+        & (estimate > relative)
+        & (np.nan_to_num(ratio_up, nan=np.inf) < up_limit)
+        & (np.nan_to_num(ratio_down, nan=0.0) < COARSE_SCALE_RATIO)
+    )
+    return mask
+
+
+def _noisy_segments(
+    segments: NDArray[np.int64],
+    sigma: NDArray[np.float64],
+    level: NDArray[np.float64],
+    options: ProcessingOptions,
+) -> NDArray[np.int64]:
+    """Segments whose estimate exceeds the absolute threshold and the relative one, that is
+    ``noise_relative_threshold`` times the window's median reflectance."""
+    estimate = np.nan_to_num(sigma, nan=0.0)
+    relative = options.noise_relative_threshold * np.nan_to_num(level, nan=0.0)
+    return segments[(estimate > options.noise_threshold) & (estimate > relative)]
 
 
 def _clip_range(low: float, high: float, g0: float, g1: float) -> tuple[float, float] | None:
@@ -489,6 +922,7 @@ def prepare(
     grid: SpectralGrid,
     coverage_nm: tuple[float, float] | None,
     options: ProcessingOptions,
+    sunlit: bool = False,
 ) -> Prepared | Rejected:
     """Rules R1, R2 and R6 for one spectrum on an ascending nm axis (module docstring).
 
@@ -499,6 +933,8 @@ def prepare(
         coverage_nm: if given, the first to last finite source sample must cover it
             (``Selection.coverage_nm``); None for no such requirement.
         options: thresholds.
+        sunlit: the spectrum was measured under sunlight (:func:`is_sunlit`): the water-vapour
+            bands of ``options.sunlit_water_bands_nm`` are marked ``opaque_atmosphere``.
 
     Returns:
         :class:`Prepared`, or :class:`Rejected` with the reason and the numbers behind it.
@@ -558,7 +994,7 @@ def prepare(
             ReasonCode.SCALE_SUSPECT,
             _scale_message(median, float(data[finite].max()), options.scale_median_limit),
         )
-    tolerance = options.clip_tolerance * (1.0 + SNAP_RTOL)
+    tolerance = clip_limit(options)
     excursion = np.where(finite, np.maximum(data - 1.0, -data), 0.0)
     out_of_range = finite & (excursion > tolerance)
     n_out = int((out_of_range & in_range).sum())
@@ -585,18 +1021,54 @@ def prepare(
         )
 
     zero = np.zeros(axis.size, dtype=bool)
+    nonzero_in = values_in[values_in != 0.0]
+    pairs_are_fill = (
+        options.zero_pair_min_median > 0.0
+        and nonzero_in.size > 0
+        and float(np.median(nonzero_in)) > options.zero_pair_min_median
+    )
+    zero_min = ZERO_PAIR_MIN if pairs_are_fill else ZERO_RUN_MIN
     for start, stop in _runs(finite & (data == 0.0)):
-        if stop - start + 1 >= ZERO_RUN_MIN:
+        if stop - start + 1 >= zero_min:
             zero[start : stop + 1] = True
-    segments, sigma = estimate_noise(axis, data, options.noise_max_step_nm)
-    noisy_segments = segments[np.nan_to_num(sigma, nan=0.0) > options.noise_threshold]
+    segments, sigma, level = estimate_noise_and_level(axis, data, options.noise_max_step_nm)
+    noisy_segments = _noisy_segments(segments, sigma, level, options)
+    estimated_sigma = sigma
+    if options.coarse_noise_lag_nm > 0.0:
+        coarse_k, coarse_sigma, coarse_up, coarse_down, coarse_level = estimate_coarse_noise(
+            axis, data, options.coarse_noise_lag_nm
+        )
+        coarse_bad = coarse_noisy_mask(coarse_sigma, coarse_up, coarse_down, coarse_level, options)
+        noisy_segments = np.union1d(noisy_segments, coarse_k[coarse_bad])
+        if not np.isfinite(sigma).any():
+            segments, estimated_sigma = coarse_k, coarse_sigma
     noisy = np.isin(np.floor(axis / NOISE_SEGMENT_NM).astype(np.int64), noisy_segments)
     pack_segments = (segments + 1) * NOISE_SEGMENT_NM > g0
     pack_segments &= segments * NOISE_SEGMENT_NM < g1
-    estimated = sigma[pack_segments & np.isfinite(sigma)]
+    estimated = estimated_sigma[pack_segments & np.isfinite(estimated_sigma)]
     holes = find_axis_holes(axis, options.max_gap_nm)
 
-    invalid = ~finite | out_of_range | zero | noisy
+    opaque = np.zeros(axis.size, dtype=bool)
+    if sunlit:
+        for low, high in options.sunlit_water_bands_nm:
+            opaque |= (axis >= low * (1.0 - SNAP_RTOL)) & (axis <= high * (1.0 + SNAP_RTOL))
+    bridge = find_provider_bridges(
+        axis, data, options.max_gap_nm, options.bridge_max_residual, options.bridge_min_width_nm
+    )
+    spike = np.zeros(axis.size, dtype=bool)
+    if options.spike_sigma > 0.0:
+        spike = find_spikes(
+            axis,
+            np.where(out_of_range, np.nan, data),  # already marked: not also a spike
+            options.noise_max_step_nm,
+            sigma_factor=options.spike_sigma,
+            min_amplitude=options.spike_min_amplitude,
+        )
+    opaque &= finite
+    bridge &= finite
+    spike &= finite
+
+    invalid = ~finite | out_of_range | zero | noisy | opaque | bridge | spike
     valid_in = int((~invalid & in_range).sum())
     if valid_in < options.min_source_samples:
         return Rejected(
@@ -611,6 +1083,9 @@ def prepare(
         (out_of_range, MissingReason.OUT_OF_RANGE),
         (zero, MissingReason.ZERO_RUN),
         (noisy, MissingReason.NOISY),
+        (opaque, MissingReason.OPAQUE_ATMOSPHERE),
+        (bridge, MissingReason.INTERPOLATED_BY_PROVIDER),
+        (spike, MissingReason.SPIKE),
     ):
         for start, stop in _runs(mask):
             marks.append((float(axis[start]), float(axis[stop]), str(reason)))
@@ -627,6 +1102,9 @@ def prepare(
         str(MissingReason.OUT_OF_RANGE): int(out_of_range.sum()),
         str(MissingReason.ZERO_RUN): int(zero.sum()),
         str(MissingReason.NOISY): int(noisy.sum()),
+        str(MissingReason.OPAQUE_ATMOSPHERE): int(opaque.sum()),
+        str(MissingReason.INTERPOLATED_BY_PROVIDER): int(bridge.sum()),
+        str(MissingReason.SPIKE): int(spike.sum()),
         str(MissingReason.AXIS_HOLE): int(holes.size),
     }
 
@@ -812,6 +1290,23 @@ def _grid_ranges(
     return tuple((float(edges[a]), float(edges[b + 1])) for a, b in _runs(mask))
 
 
+def coverage_span_nm(grid: SpectralGrid) -> tuple[float, float]:
+    """The wavelength range over which the measured fraction of a pack row is computed.
+
+    The pack range ``[grid.start_nm, grid.stop_nm]`` itself, unless it extends beyond
+    ``COVERAGE_REFERENCE_NM`` (400 to 2500 nm) on either side *and* overlaps it: then its
+    intersection with 400 to 2500 nm. Extending a pack below 400 nm or above 2500 nm, where the
+    library's spectra rarely reach, then does not dilute the fraction of a spectrum that is
+    well measured inside 400 to 2500 nm. A pack that does not overlap 400 to 2500 nm (thermal
+    infrared) uses its whole range.
+    """
+    ref_lo, ref_hi = COVERAGE_REFERENCE_NM
+    lo, hi = max(grid.start_nm, ref_lo), min(grid.stop_nm, ref_hi)
+    if lo < hi:
+        return lo, hi
+    return grid.start_nm, grid.stop_nm
+
+
 def assess_pack_row(
     resampled: NDArray[np.float64],
     grid: SpectralGrid,
@@ -833,10 +1328,7 @@ def assess_pack_row(
     low = np.where(finite, -values, 0.0)
     high = np.where(finite, values - 1.0, 0.0)
     excursion_all = np.maximum(low, high)
-    if (
-        excursion_all.size
-        and float(excursion_all.max()) > options.clip_tolerance + RESAMPLE_ROUNDING
-    ):
+    if excursion_all.size and float(excursion_all.max()) > clip_limit(options) + RESAMPLE_ROUNDING:
         raise MaterialError(
             f"internal error: a resampled value left [-{options.clip_tolerance:g}, "
             f"1 + {options.clip_tolerance:g}] ({float(excursion_all.max()):.6g} outside)"
@@ -855,12 +1347,18 @@ def assess_pack_row(
 
     edges = grid.bin_edges_nm
     ranges = _grid_ranges(edges, finite)
-    measured_nm = sum(b - a for a, b in ranges)
-    fraction = float(measured_nm / (grid.stop_nm - grid.start_nm))
+    span_lo, span_hi = coverage_span_nm(grid)
+    measured_nm = sum(max(0.0, min(b, span_hi) - max(a, span_lo)) for a, b in ranges)
+    fraction = float(measured_nm / (span_hi - span_lo))
     if fraction < options.min_measured_fraction * (1.0 - SNAP_RTOL):
+        where = (
+            "of the pack range"
+            if (span_lo, span_hi) == (grid.start_nm, grid.stop_nm)
+            else f"of the pack range inside [{span_lo:g}, {span_hi:g}] nm"
+        )
         return Rejected(
             ReasonCode.INSUFFICIENT_COVERAGE,
-            f"measured fraction of the pack range is {fraction:.3f}, below "
+            f"measured fraction {where} is {fraction:.3f}, below "
             f"min_measured_fraction={options.min_measured_fraction:g}",
         )
     for lo, hi in options.required_ranges_nm:

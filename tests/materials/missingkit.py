@@ -66,6 +66,7 @@ def pipeline(
     grid: SpectralGrid = GRID_5NM,
     options: ProcessingOptions | None = None,
     unit: str = "nm",
+    sunlit: bool = False,
 ) -> Outcome:
     """Prepare, resample onto ``grid`` and assess one spectrum (values stored as float32)."""
     options = options or ProcessingOptions()
@@ -81,6 +82,7 @@ def pipeline(
         grid=grid,
         coverage_nm=None,
         options=options,
+        sunlit=sunlit,
     )
     if isinstance(prepared, Rejected):
         return Outcome(None, None, prepared)

@@ -243,7 +243,7 @@ def test_processing_options_defaults_and_round_trip() -> None:
     assert options.max_out_of_range_fraction == 0.05
     assert options.noise_threshold == 0.002
     assert options.noise_max_step_nm == 2.0
-    assert options.min_measured_fraction == 0.6
+    assert options.min_measured_fraction == 0.55  # WP-1.3i item 2: was 0.6
     assert options.required_ranges_nm == ()
     assert options.min_source_samples == 10
     assert not hasattr(options, "keep_wide_gaps")  # removed by WP-1.3e (R5)
@@ -444,7 +444,7 @@ def test_geometry_allowlist_and_unknown(tmp_path: Path) -> None:
     [
         (500.0, 1000.0, True),  # the whole grid span
         (450.0, 1050.0, True),
-        (550.0, 1000.0, True),  # one step short: measured 0.9 of the range, above the 0.6 floor
+        (550.0, 1000.0, True),  # one step short: measured 0.9 of the range, above the 0.55 floor
         (500.0, 950.0, True),
         (501.0, 1000.0, True),
         (500.0, 999.0, True),
@@ -456,17 +456,17 @@ def test_default_coverage_is_a_floor_on_the_measured_fraction(
     tmp_path: Path, start: float, stop: float, kept: bool
 ) -> None:
     """WP-1.3 AC2 as changed by WP-1.3e (R5): there is no extent requirement by default; a
-    spectrum is kept when it measures at least 60% of the pack range (the old test asserted
-    the exclusion of any spectrum short of the grid ends)."""
+    spectrum is kept when it measures at least 55% of the pack range (WP-1.3i: was 60%; the old
+    test asserted the exclusion of any spectrum short of the grid ends)."""
     options = ProcessingOptions(min_source_samples=2)  # the 50 nm test axes have few samples
     pack = build(tmp_path, [spectrum_row(0, start, stop)], processing=options)
     assert (len(pack) == 1) is kept
     if kept:
-        assert pack.records[0].measured_fraction >= 0.6
+        assert pack.records[0].measured_fraction >= 0.55
     else:
         assert excluded(pack) == {"synth:s0": ReasonCode.INSUFFICIENT_COVERAGE}
         (entry,) = pack.exclusions.entries
-        assert "0.6" in entry.detail  # the floor is named
+        assert "0.55" in entry.detail  # the floor is named
 
 
 def test_coverage_counts_measured_values_not_just_axis(tmp_path: Path) -> None:

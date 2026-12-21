@@ -145,7 +145,7 @@ class TestAxisHoles:
             assert "equal" in result.detail
         # two distinct values anywhere are enough
         values = np.full(wl.size, 0.5)
-        values[100] = 0.5001
+        values[::2] = 0.5001  # (alternating: a perfectly straight run would be a provider bridge)
         assert pipeline(wl, values).rejected is None
 
 
@@ -215,10 +215,12 @@ class TestMarks:
         dark_percent[::7] = 6.0
         assert rejected(wl, dark_percent).reason is ReasonCode.OUT_OF_RANGE
 
-    def test_three_zeros_are_a_zero_run_and_two_are_not(self) -> None:
-        """Blocker B, R1 ``zero_run``: three consecutive exact zeros are marked, two are not."""
+    def test_three_zeros_are_a_zero_run_and_two_are_not_in_a_dark_spectrum(self) -> None:
+        """Blocker B, R1 ``zero_run``: three consecutive exact zeros are marked; two are kept
+        when the spectrum is dark (median 0.05, below ``zero_pair_min_median``; WP-1.3i item
+        4c)."""
         wl = axis(380.0, 2520.0, 1.0)
-        values = smooth(wl)
+        values = 0.05 + 0.02 * smooth(wl)
         values[(wl >= 1000.0) & (wl <= 1002.0)] = 0.0  # three
         values[(wl >= 1500.0) & (wl <= 1501.0)] = 0.0  # two
         prepared = prepared_ok(wl, values)
@@ -226,6 +228,33 @@ class TestMarks:
         assert prepared.marked_samples["zero_run"] == 3
         # the two zeros are kept as measured values: they reach the pack (here as part of a bin)
         assert ranges_of(prepared, "noisy") == []
+
+    def test_a_pair_of_zeros_is_a_fill_value_in_a_bright_spectrum(self) -> None:
+        """WP-1.3i item 4c: two consecutive exact zeros in a spectrum whose other values are far
+        from zero (median 0.3, above 0.1) are a fill value: pairs every 50 nm are all marked;
+        a single zero is kept; the option 0 turns the pair rule off."""
+        wl = axis(380.0, 2520.0, 1.0)
+        values = smooth(wl)
+        pairs = np.arange(400.0, 2500.0, 50.0)
+        for w in pairs:
+            values[(wl >= w) & (wl <= w + 1.0)] = 0.0
+        values[wl == 1234.0] = 0.0  # one zero
+        prepared = prepared_ok(wl, values)
+        marked = ranges_of(prepared, "zero_run")
+        assert marked == [(float(w), float(w) + 1.0) for w in pairs]
+        assert prepared.marked_samples["zero_run"] == 2 * pairs.size
+        off = prepared_ok(wl, values, options=ProcessingOptions(zero_pair_min_median=0.0))
+        assert ranges_of(off, "zero_run") == []
+
+    def test_the_pair_rule_uses_the_median_of_the_non_zero_values(self) -> None:
+        """WP-1.3i item 4c, boundary: the median of the spectrum's non-zero values is compared
+        with 0.1: a spectrum at 0.12 has its zero pairs marked, one at 0.08 does not."""
+        wl = axis(380.0, 2520.0, 1.0)
+        for level, marked in ((0.12, True), (0.08, False)):
+            values = level + 0.002 * smooth(wl)
+            values[(wl >= 1000.0) & (wl <= 1001.0)] = 0.0
+            prepared = prepared_ok(wl, values)
+            assert bool(ranges_of(prepared, "zero_run")) is marked, level
 
     def test_long_zero_fill_is_missing_in_the_pack(self) -> None:
         """Blocker B: a 120 nm run of exact zeros is NaN in the pack, not reflectance 0."""
@@ -299,13 +328,23 @@ class TestNoise:
         assert prepared.noise_sigma_max is not None
         assert prepared.noise_sigma_max < 0.5 * THRESHOLD  # 4e-4 measured; factor 2 margin
 
-    def test_noise_screen_applies_only_where_the_source_is_fine(self) -> None:
-        """R1: with 5 nm steps noise cannot be told from features: nothing flagged, no estimate."""
+    def test_fine_noise_estimate_needs_fine_steps_and_the_coarse_screen_takes_over(self) -> None:
+        """R1 and WP-1.3i item 1c: with 5 nm steps the fine (cubic) estimate does not exist; the
+        coarse screen finds the sd 0.02 noise of 1800-1950 nm there (and not with the screen
+        off), and supplies the noise estimate."""
         wl, values = self.field_like(5.0, 0.02, 1)
-        prepared = prepared_ok(wl, values)
-        assert ranges_of(prepared, "noisy") == []
-        assert prepared.noise_sigma_median is None
-        assert prepared.noise_sigma_max is None
+        _, sigma = estimate_noise(wl, values, 2.0)
+        assert np.isnan(sigma).all()
+        off = prepared_ok(wl, values, options=ProcessingOptions(coarse_noise_lag_nm=0.0))
+        assert ranges_of(off, "noisy") == []
+        assert off.noise_sigma_median is None
+        assert off.noise_sigma_max is None
+        on = prepared_ok(wl, values)
+        noisy = ranges_of(on, "noisy")
+        assert noisy
+        assert all(lo >= 1700.0 and hi <= 2050.0 for lo, hi in noisy), noisy
+        assert on.noise_sigma_max is not None
+        assert 0.01 < on.noise_sigma_max < 0.04
 
     def test_noise_estimate_recovers_white_noise_sd(self) -> None:
         """R1: the estimator returns sigma for white noise: 20 independent renders of 0.004."""
@@ -330,7 +369,7 @@ class TestNoise:
     def test_noise_threshold_is_an_option(self) -> None:
         """R1: raising noise_threshold above the noise leaves the band unmarked."""
         wl, values = self.field_like(1.0, 0.02, 2)
-        relaxed = ProcessingOptions(noise_threshold=0.1)
+        relaxed = ProcessingOptions(noise_threshold=0.1)  # (the coarse screen scales with it)
         assert ranges_of(prepared_ok(wl, values, options=relaxed), "noisy") == []
         assert ranges_of(prepared_ok(wl, values), "noisy") != []
 
@@ -528,9 +567,10 @@ class TestPackRow:
         )
         assert (not isinstance(result, Rejected)) is kept
 
-    def test_default_floor_is_0_6(self) -> None:
-        """R5: the default floor is 0.6 (a spectrum measuring 0.525 fails by default)."""
-        assert ProcessingOptions().min_measured_fraction == 0.6
+    def test_default_floor_is_0_55(self) -> None:
+        """WP-1.3i item 2: the default floor is 0.55 (GHISA CONUS measures 0.605 of 400 to
+        2500 nm, 0.603 at 1 nm); a spectrum measuring 0.525 still fails by default."""
+        assert ProcessingOptions().min_measured_fraction == 0.55
         assert isinstance(assess_pack_row(self.row(), self.GRID, ProcessingOptions()), Rejected)
 
     def test_required_ranges_must_be_fully_measured(self) -> None:
@@ -636,7 +676,7 @@ class TestRecord:
         wl = wl[keep]
         values = smooth(wl)
         values[(wl >= 600.0) & (wl <= 602.0)] = np.nan  # not_finite, filled
-        values[wl == 700.0] = 2.0  # out_of_range, filled
+        values[wl == 700.0] = 2.0  # out_of_range, filled (not also a spike)
         values[(wl >= 800.0) & (wl <= 803.0)] = 0.0  # zero_run, filled
         prepared = prepared_ok(wl, values)
         assert prepared.missing_ranges == (

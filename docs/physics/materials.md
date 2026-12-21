@@ -65,8 +65,9 @@ normative text is the OpenSpecLib specification (`docs/spec/format-v1.md` in the
 project, version 1.0.0, transcribed in `src/orss/materials/_spec.py`). The reader uses `pyarrow`
 only, checks every row of every file against the specification's conformance rules (whether or
 not the row is later selected) and refuses a non-conformant file with a `CollectionFormatError`
-naming the rule. Files are read in batches of 256 rows, so memory does not grow with the
-library.
+naming the rule. Files are read one row group at a time, in batches of at most 256 rows that
+never span two row groups, so memory is bounded by one row group's limits (below), not by the
+library or the file.
 
 **What the reader checks, and what it does not.** The reader is a *safe consumer*, not a
 validator: it checks what the pack needs, and everything it decodes, and it does not decode the
@@ -117,11 +118,18 @@ largest values in the OpenSpecLib v0.3.0 release (seven files, 47 552 spectra):
 | `MAX_LIST_EXPANSION_BYTES` | 64 MiB | 1 138 992 | 59 x | what a string-list column can expand to (elements x bytes if dictionary-encoded) |
 | `MAX_FOOTER_BYTES` | 8 MiB | 32 340 | 259 x | the `openspeclib` footer |
 | `MAX_ROW_GROUP_BYTES` | 2 GiB | 6 563 290 | 327 x | `total_byte_size` of a row group (the earlier limit) |
+| `MAX_PARQUET_FOOTER_BYTES` | 24 MiB | 645 694 (EcoSIS) | 39 x | the Parquet footer, from its length word in the last 8 bytes, before pyarrow parses it |
+| `MAX_ROWS_PER_FILE` | 250 000 | 23 761 (EcoSIS) | 10.5 x | rows in one file, from the metadata |
 
 The metadata is written by the file's producer; the batch checks bound the work after each
 decoded batch whatever the metadata says, but a producer that lies in its metadata can still make
-the reader decode one batch (at most 256 rows, and in practice one row group) before it is
-refused. Measured peak memory of a refused read: under 7 MB for the four hostile files of
+the reader decode one batch (at most 256 rows of one row group) before it is refused: the bound
+on peak memory is one row group's limits, because batches no longer span row groups (measured
+before: a batch of 256 rows over several row groups reached 1.06 GB from a 13 MB file although
+every group passed its limit). The Parquet footer is checked from its length word before it is
+parsed (a 30 MB footer used to cost 559 MB before refusal), and the row count from the metadata
+(300 000 one-sample rows used to cost 24 s and 401 MB, because every row is checked whether or
+not it is selected). Measured peak memory of a refused read: under 7 MB for the four hostile files of
 `tests/materials/test_collection_limits.py` (5 million constant wavelengths in a 5 kB file; a
 one-million-sample spectrum; a 30 MB name; 64 rows sharing a 1.2 MB name), against 71 to 253 MB
 for the reader before.
@@ -281,6 +289,11 @@ extent requirement); if given, the first to last finite sample must cover it.
   marked missing (`out_of_range`). If more than `max_out_of_range_fraction` (default **0.05**) of
   the finite samples in the pack range are out of range the whole spectrum is suspect (wrong
   units, sentinel values) and is excluded (`out_of_range`) instead.
+  One limit serves both places that test it (`processing.clip_limit`: `clip_tolerance` times
+  `1 + 1e-9`): `prepare` marks a sample out of range beyond it, and the pack-row check treats a
+  value up to it (plus the float32 rounding of the pack) as a value to clip. Before WP-1.3i the
+  pack-row check used `clip_tolerance + 1e-12`, so a sample between the two limits ended in an
+  internal error.
 * **Constant spectra.** If all finite values in the pack range are identical the spectrum is
   excluded as `constant_values`.
 * **Clipping** of small excursions within the tolerance happens on the **pack values**, after
@@ -295,10 +308,13 @@ A sample is marked **missing**, with a recorded range and reason, when it is:
 | Reason | Definition |
 |---|---|
 | `not_finite` | NaN or infinite. |
-| `axis_hole` | The interval between two consecutive source wavelengths whose spacing exceeds `max_gap_nm` **and** 2.5 times the median of the (up to 10) nearest other steps (5 before and 5 after). The second condition stops a coarsely sampled instrument segment being read as a hole. A source that omits wavelengths is therefore never bridged by a straight line. |
+| `axis_hole` | An interval between two consecutive source wavelengths whose spacing exceeds `max_gap_nm` **and** 2.5 times a reference step. The second condition stops a coarsely sampled instrument segment being read as a hole. For a run of consecutive wide steps that has samples on both sides, the reference is the larger of the medians of the (up to 5) steps just before the run and just after it, so the wide steps of the run itself never count (six or more wide steps in a row used to escape: their own median was wide: an absorption at 1000 nm read 0.35 against a true 0.10). A run that touches the first or last sample keeps the local median of the 10 nearest other steps (5 before, 5 after): the instrument's own coarse tail (ECOSTRESS: 86 steps of 20 nm from 800 nm; DLR: 17.8 nm above about 2300 nm) is sampling, not a hole. A source that omits wavelengths is therefore never bridged by a straight line. |
 | `out_of_range` | See 4.3. |
-| `zero_run` | Three or more consecutive exact zeros (fill values); two are kept. |
-| `noisy` | A 50 nm window whose noise estimate exceeds `noise_threshold` (default **0.002**), see below. |
+| `zero_run` | Three or more consecutive exact zeros (fill values). Two are also a run when the spectrum's other values are far from zero: the median of its non-zero finite values in the pack range exceeds `zero_pair_min_median` (default **0.1**; `0` = pairs always count, a very large value = never). In a dark spectrum (median below 0.1) real values can be 0 twice in a row. |
+| `noisy` | A window whose noise estimate exceeds `noise_threshold` (default **0.002**) **and** `noise_relative_threshold` (default **0.01**) times the window's median reflectance; fine screen and coarse screen, below. |
+| `opaque_atmosphere` | Sunlit spectra only: the water-vapour bands, below. |
+| `interpolated_by_provider` | A run of samples on one straight line, below. |
+| `spike` | An isolated sample far from its neighbours' local fit, below. |
 
 **Noise estimator.** For each sample, the residual from the cubic through its four nearest
 neighbours (two each side, Lagrange) is divided by `sqrt(1 + sum w_i^2)` so that it has the
@@ -312,6 +328,83 @@ Evidence on the OpenSpecLib v0.3.0 release is in the work package report: labora
 collections have noise 1e-5 to 1.5e-4, field spectra 4e-5 to 3e-4 in clean regions and 2e-3 to
 2e-2 in water-vapour bands; kaolinite and the vegetation red edge are not flagged except for
 0.27% of red-edge spectra whose measured noise really is above 0.002.
+
+**Relative threshold (WP-1.3i item 1d).** A window is noisy only if its estimate is above both
+`noise_threshold` (0.002) and `noise_relative_threshold` (0.01) times the median reflectance in
+the window: a fixed 0.002 is 0.3 % of a reflectance of 0.6, which laboratory spectrometers
+routinely show in their blue and detector edges. On the release (windows flagged by the fine
+screen, laboratory geometries) the relative condition removed 64 % of the USGS windows (1,786 to
+639; spectra 289 to 149), 37 % of the ECOSTRESS windows (1,036 to 650), 13 % of the EcoSIS
+laboratory windows (4,453 to 3,894) and 21 % of the MADLIB windows (387 to 306).
+
+**Coarse and resampled data (item 1c).** The fine screen has no estimate where the source steps
+exceed `noise_max_step_nm` (2 nm), and sees nothing in data that a provider interpolated to 1 nm
+from a coarser native step (its cubic residual of a linear interpolant is tiny). The coarse screen
+(`estimate_coarse_noise`, option `coarse_noise_lag_nm`, default **10 nm**, 0 turns it off) uses
+second differences at a lag `L`: `d_i = y_i - (y(x_i - L) + y(x_i + L)) / 2`, the two neighbours
+read from the piecewise-linear interpolant. For independent noise of standard deviation `s`,
+`d_i` has standard deviation `sqrt(3/2) s` at every lag; for a smooth feature it grows as `L^2`.
+Per window of 150 nm (one per 25 nm segment) it takes the robust scale `sigma_L = 1.4826
+median|d_i| / sqrt(3/2)` and the ratios `ratio_up = sigma_2L / sigma_L` and, where the data have
+steps of at most `L/2`, `ratio_down = sigma_L / sigma_(L/2)`; noise has both near 1, a feature
+near 4. A window is noisy if `sigma_L` exceeds 6 times `noise_threshold` (0.012) and 3 times
+`noise_relative_threshold` times its median reflectance (3 %), and both ratios are below 1.5.
+Where `ratio_down` does not exist (10 nm data at a 10 nm lag) `ratio_up` must be below **1.25**:
+at 1.5 a real 10 nm dickite doublet (USGS, BECKb, 2160 to 2200 nm: `ratio_up` 1.36) was flagged,
+found by the release test. The factors 6 and 3 and the ratio were chosen on a grid over the
+release: the first trial (0.004, 1 %, ratio below 2) flagged 32 % of USGS spectra (8.6 % before)
+and 18.6 % of MADLIB (6.4 %). Where the fine screen has no estimate the coarse `sigma_L` is the
+recorded `noise_sigma_*`. Validation: in the real data kaolinite, alunite, muscovite, dickite
+(2150 to 2230 nm) and the vegetation red edge (670 to 760 nm) carry no `noisy`, `spike` or
+`interpolated_by_provider` mark (`test_release_fixes_external.py`); synthetic doublets, a red edge
+and a 10 nm wide line are flagged at 1, 5 and 10 nm sampling by none
+(`test_preparation_fixes.py`).
+
+**Water-vapour bands of sunlit spectra (item 1a).** A spectrum measured under sunlight has no
+usable signal in the core water-vapour bands, whatever a noise estimate says: the values there are
+atmospheric-correction residue, interpolation or smoothing of the provider (EcoSIS c7b6affd: 10 nm,
+values in 1830 to 1950 nm jumping between 0.0 and 0.40; NGEE Arctic and UW-BNL: smooth but rising
+to 0.38 at 1890 nm). A spectrum is *sunlit* (`processing.is_sunlit`) when the source row's
+`measurement_light_source` is `sun` (case and spaces ignored); when the column is absent or null,
+when its geometry is `hemispherical_conical` or `hemispherical_directional` (field and image
+geometries: the sun is the only source); a stated other source (`lamp`, `laser`) is not sunlit
+whatever the geometry. In a sunlit spectrum the samples inside
+`sunlit_water_bands_nm` (default **1340 to 1450 nm and 1790 to 1970 nm**, ends included) are
+marked `opaque_atmosphere`, and are not filled. The limits are a *convention*: the bad-band
+ranges customary for airborne imaging spectrometer data (AVIRIS), after Gao, B.-C., Montes, M. J.,
+Davis, C. O. and Goetz, A. F. H., "Atmospheric correction algorithms for hyperspectral remote
+sensing data of land and ocean", *Remote Sensing of Environment* 113 (2009) S17-S24,
+doi:10.1016/j.rse.2007.12.015. The reviewer confirmed that the paper exists but could not verify
+the limits in it; they are not quoted from it. The option takes any list of `(low, high)` ranges
+in nm (empty: the rule is off). Every hemispherical-conical row of the v0.3.0 release has light
+source `sun`; the lamp rows of dd94f09c are untouched. Packs recorded before this version carry
+the option as empty.
+
+**Provider straight-line bridges (item 1b).** A run of samples on one straight line is a
+provider's interpolation across data it did not measure (Hawaii 2000, 060d2822: lines drawn over
+about 1800 to 1950 and 1350 to 1410 nm). `find_provider_bridges` finds chains of consecutive finite
+samples whose chord deviates by at most `bridge_max_residual` (default **1e-6**, reflectance;
+0 turns it off; Douglas-Peucker split at the sample furthest from the chord), whose anchors are
+more than `max(max_gap_nm, bridge_min_width_nm)` (default 20 nm) apart, with at least 3
+interior samples; the interior samples are marked `interpolated_by_provider` (the two anchors are
+measured). The tolerance of the first design, 1e-4, is unusable: many sources store four decimals
+and 74 % of the laboratory spectra of a sample (1,590 of 2,141) had a "straight" run; at 1e-6, 8 of
+2,141 are flagged (7 EcoSIS soybean spectra at 5 nm, 1 USGS). The 20 nm minimum width excludes the
+13 nm splice of ASD detectors near 1000 nm, a line in about 8 % of laboratory spectra. On the
+four field datasets: 241 of 844 spectra of 060d2822, 68 of 1,722 of c7b6affd, 66 of 506 of
+2074ef11, 0 of 2,384 of dd94f09c.
+
+**Spikes (item 4b).** `find_spikes`, option `spike_sigma` (default **8**; 0 = off) and
+`spike_min_amplitude` (default **0.03**): where source steps are at most `noise_max_step_nm`, a
+sample is a `spike` if its cubic residual exceeds both `spike_sigma` times the robust scale of its
+50 nm window (and `spike_min_amplitude`), it is the largest residual within two samples, and it
+departs from both adjacent samples in the same direction (so a step edge or a splice is not a
+spike). A sample already out of range is not marked twice. +0.25 on 5 % of the samples of a
+spectrum passed the noise screen unmarked (the robust scale ignores them); now each is marked and
+filled from its neighbours. On the release: 607 EcoSIS, 6 USGS and 1 MADLIB spectra have a spike.
+
+**Missing-data order in `prepare`:** zero runs, noise (fine then coarse), water bands (sunlit
+spectra), bridges and spikes (on finite, in-range samples), then holes and the others, then fills.
 
 **Filling.** A run of missing samples is filled by linear interpolation in wavelength only if
 (a) the distance between the bracketing valid samples is at most `max_gap_nm` (default **10 nm**:
@@ -388,10 +481,21 @@ NaN margin samples 1e-6 nm inside it so both rules give NaN across it.
 
 ### 4.6 Coverage floor and the record
 
-The **measured fraction** is the share of the pack range, weighted by nanometres (grid bin
-widths), that has a finite pack value. A spectrum is kept if it is at least `min_measured_fraction`
-(default **0.6**); otherwise it is excluded as `insufficient_coverage` with the fraction and the
-floor in the message. `required_ranges_nm` (default empty) lists `(low, high)` ranges that must
+The **measured fraction** is the share of the *coverage span*, weighted by nanometres (grid bin
+widths), that has a finite pack value. The coverage span is the pack range (first to last grid
+wavelength) cut to its intersection with **400 to 2500 nm** when the pack extends beyond that
+range and overlaps it (`processing.coverage_span_nm`); a pack that does not overlap 400 to 2500 nm
+(thermal infrared) uses its whole range. Extending a pack to 350 nm, where almost no library
+spectrum reaches, therefore does not dilute the fraction of a spectrum that is well measured
+inside 400 to 2500 nm: on a 350 to 2500 nm pack all 6,988 GHISA CONUS spectra used to drop out (0.591 against the
+floor 0.6, while they measure 0.605 of 400 to 2500 nm and 0.603 at 1 nm). The *measured ranges* of a record still cover the whole pack range;
+only the fraction and its floor use the span. A spectrum is kept if its fraction is at least
+`min_measured_fraction`, default **0.55** (was 0.6): GHISA CONUS, the largest collection of
+field vegetation spectra, measures 0.605 of the span: just above 0.6, so a small change of grid
+tips it under. 0.55 leaves a margin of 0.05 and still refuses a spectrum that misses nearly half
+the range. Otherwise it is excluded as
+`insufficient_coverage` with the fraction, the span (when cut) and the floor in the message.
+`required_ranges_nm` (default empty) lists `(low, high)` ranges that must
 lie fully inside one measured range. There is no longer a `keep_wide_gaps` option: wide gaps are
 always kept as missing, subject to the floor. A spectrum with fewer than `min_source_samples`
 (default **10**) valid source samples in the pack range is excluded as `too_few_samples`.
@@ -408,6 +512,48 @@ options = ProcessingOptions(min_measured_fraction=0.8, required_ranges_nm=((450.
 partial = build_pack(paths, grid, processing=options)
 print(partial.is_render_ready, len(partial.render_ready()))
 ```
+
+### 4.7 Effect of the WP-1.3i rules on the release, and known issues
+
+Default pack (400 to 2500 nm, 5 nm, default selection and policy) built from OpenSpecLib v0.3.0
+before and after WP-1.3i: **24,654 spectra before, 24,956 after** (2 lost, 304 gained; the two lost USGS spectra measured 0.406 and 0.511 and now fall below the
+floor 0.55 after the new marks removed samples).
+
+| Collection | Before | After | Class changes |
+|---|---|---|---|
+| dlr_german_urban | 5,102 | 5,102 | none |
+| ecosis | 7,719 | 7,719 | none |
+| ghisa | 8,240 | 8,245 | vegetation +5 |
+| madlib | 2,469 | 2,605 | man_made +136 |
+| usgs_splib07 | 1,124 | 1,285 | mineral +38, mixture +51, organic_compound +70, man_made +2 |
+
+The gains are spectra that the lower floor keeps (0.55) and that the coverage span (4.6) no
+longer dilutes. Spectra with at least one range marked, by reason and collection, before then
+after (reasons not listed were not recorded before):
+
+| Reason | Collection: before, after |
+|---|---|
+| `noisy` | ecosis 1,355, 2,301; madlib 132, 137; usgs 90, 143 |
+| `opaque_atmosphere` | dlr 5,102; ecosis 3,228; ghisa 1,257; madlib 555; usgs 71 (all new) |
+| `interpolated_by_provider` | dlr 580; ecosis 373; madlib 50; ghisa 6; usgs 1 (all new) |
+| `spike` | ecosis 607; usgs 6; madlib 1 (all new) |
+| `zero_run` | ecosis 667, 815; ghisa 28, 94; madlib 24, 26; dlr 1, 1 |
+| `out_of_range` | usgs 1, 11 (others unchanged) |
+
+The extra `noisy` EcoSIS spectra (946) are the coarse screen on the datasets of the review.
+Share of spectra with a noisy window, coarse screen on (off): c7b6affd 53.7 % (0 %: the fine
+screen sees nothing at 10 nm), 060d2822 99.3 % (99.3 %), 2074ef11 91.3 % (87.2 %), the sunlit
+part of dd94f09c 42.9 % (42.3 %), its lamp part 1.9 % (1.9 %). For the false positives of the
+laboratory data see 4.4 (relative threshold: USGS laboratory windows 1,786 to 639). USGS
+`out_of_range` rises from 1 to 11 spectra with the new marks; the cause was not investigated.
+
+**Known issues of the release (not acted on).**
+
+* EcoSIS dataset c7b6affd describes itself as processed to simulate a satellite spectrometer
+  (10 nm sampling) but its spectra are not flagged `simulated`, so `include_simulated=False` does
+  not exclude them. It should be reported to OpenSpecLib; ORSS does not special-case it.
+* The scale rule cannot separate leaf from canopy in 2074ef11 and 060d2822 (5.2).
+* Tier D spectra keep sensor noise (5.2).
 
 ## 5. Classes, the per-run view and sampling
 
@@ -449,18 +595,37 @@ of using the spectrum as a Lambertian reflectance (`orss.materials.TIERS`, `tier
 
 | Tier | Geometry | Measured how | Expected error as a Lambertian reflectance |
 |---|---|---|---|
-| A | `directional_hemispherical`, `bihemispherical` | albedo-like: integrating sphere, or bihemispherical | a few percent (taken as 3% in `nominal_fraction`) |
-| B | `biconical` | laboratory biconical: contact probe, leaf clip, lamp | about +14% for leaves against an integrating sphere, less for powders |
-| C | `hemispherical_conical` | field, sun and sky illumination, conical view | up to about 14% against other illumination conditions; tens of percent off nadir or at low sun |
-| D | `hemispherical_directional` | image-derived: airborne or spaceborne pixel | as C, plus residual atmosphere, mixed pixels and a 10 to 15 nm bandpass; not quantified |
+| A | `directional_hemispherical`, `bihemispherical` | albedo-like: integrating sphere, or bihemispherical | the albedo quantities differ among themselves by a few percent (taken as 3% in `nominal_fraction`); this is **not** the error of using an albedo as a Lambertian reflectance, which is the surface's anisotropy and can be tens of percent |
+| B | `biconical` | laboratory biconical: contact probe, leaf clip, lamp | about +14% for leaves against an integrating sphere (conditions below), less for powders (not covered by the source) |
+| C | `hemispherical_conical` | field, sun and sky illumination, conical view | up to about 14% is the effect of diffuse illumination at one view angle (below); larger errors off nadir or at low sun are expected from anisotropy but **unsourced** |
+| D | `hemispherical_directional` | image-derived: airborne or spaceborne pixel | as C, plus residual atmosphere, mixed pixels, a 10 to 15 nm bandpass and the sensor noise of the image (Hyperion SWIR about 0.007); not quantified |
 | `unknown` | `bidirectional`, `directional`, `unknown` | not in A to D | not known |
 
 Sources: G. Schaepman-Strub, M. E. Schaepman, T. H. Painter, S. Dangel and J. V. Martonchik,
 "Reflectance quantities in optical remote sensing: definitions and case studies", *Remote Sensing
 of Environment* 103 (2006) 27-42 (the quantities and the dependence on illumination and view
 geometry); A. Hovi et al., *Remote Sensing* 10 (2018) 25 (the laboratory-versus-field difference
-for leaves). The numbers are those of the WP-1.3 scientific review; they are typical sizes of the
-error, not corrections, and the pack does not change a value because of its tier.
+for leaves). What the numbers are (corrected in WP-1.3i against the papers, after the review read
+them):
+
+* Schaepman-Strub et al. 2006: "up to 14%" is the difference between the
+  hemispherical-directional and the bidirectional reflectance factor at **one MISR view angle**:
+  the effect of diffuse illumination on one quantity. The difference between bihemispherical and
+  directional-hemispherical reflectance (albedos) is **at most 2.7%** (5.1% in one case). The
+  paper does not give the error of using an albedo as a Lambertian reflectance, which is the
+  surface's anisotropy and can be tens of percent. No source was found for "tens of percent off
+  nadir or at low sun" in tier C; the statement is kept only as an expectation and marked
+  unsourced.
+* Hovi et al. 2018: the leaf-clip reflectance averaged **14% above** that of a single
+  integrating sphere, over **400 to 1500 nm**, for **two broadleaf species**; the range of the
+  difference was **-29% to +41%**. It holds for those conditions; it is not a property of every
+  leaf, nor of powders or minerals.
+
+The numbers are typical sizes of a quoted difference, not corrections or bounds, and the pack does
+not change a value because of its tier. **Tier D carries sensor noise**: image-derived spectra
+keep the noise of the sensor (Hyperion SWIR about 0.007), which the noise screen cannot see at
+10 nm sampling (4.4: it would need about 0.012 in 150 nm windows) and which is therefore in the
+pack value.
 
 **Measurement scale** (`scale`): `sample` (a laboratory leaf, powder or material sample),
 `canopy` (a field or image measurement of a surface at plot or pixel scale) or `unknown`. The
@@ -481,6 +646,16 @@ collection is of one scale. **Known limits.** A leaf measured outdoors in sunlig
 spectrometer is `hemispherical_conical` and so `canopy`, although it may be a leaf; the label says
 how the measurement was made. A `biconical` spectrum of a canopy made with a lens is `sample`. A
 pack read from format 2.0 has scale `unknown` throughout, since it did not record the instrument.
+
+**The scale rule cannot separate leaf from canopy where the metadata do not.** Two EcoSIS
+datasets, 2074ef11 (NGEE Arctic SVC) and 060d2822 (Hawaii 2000), mix leaf and canopy spectra
+under one geometry and instrument type: up to about 1,300 spectra are labelled `canopy` by the
+rule whether they are leaves or canopies. One USGS leaf spectrum is labelled `canopy`. Where the
+data do not say, the label is what the geometry gives, not what was measured. **Choosing the
+scale for a use.** A flat patch whose ground sampling distance is a metre or coarser is a mixture
+of leaves, stems, shadow and soil and needs `canopy` scale spectra; leaf-resolved 3D vegetation
+(each leaf a surface) needs `sample` scale spectra. A pack mixes both unless the request selects
+a scale.
 
 The record also holds `measurement_instrument_type` and `simulated` as the source states them
 (`None` where it does not) and `bandpass_fwhm_nm`, the median of the source's `bandpass_fwhm` over
@@ -1006,8 +1181,14 @@ for entry in report.by_reason("licence_not_allowed"):
   apart per spectrum only by `resampling` and the bin-mean share in `step_ratio`.
 * **Gap filling is linear**, only for gaps up to 10 nm that pass the curvature guard; no
   spectral-library-based or physics-based reconstruction.
-* **The noise screen is blind on coarse sampling.** Where source steps exceed `noise_max_step_nm`
-  noise cannot be told from features, so no window is flagged there.
+* **The fine noise screen is blind on coarse sampling**; the coarse screen (4.4) sees noise of
+  at least about 0.012 in 150 nm windows at a 10 nm lag and cannot see smaller noise, nor noise
+  in image-derived (tier D) spectra smaller than the screen's thresholds: a Hyperion SWIR spectrum
+  carries a sensor noise of about 0.007 that stays in the pack value.
+* **Water bands, bridges and the band limits are conventions.** The bands of 4.4 are the
+  customary bad-band ranges, not verified in the cited paper; only sunlit spectra get them. A
+  laboratory spectrum with a real water-vapour band is untouched. Provider bridges are found only
+  when the values are exactly on a line (1e-6).
 * **The noise threshold is a population statistic**: a few percent of genuinely noisy laboratory
   windows (low-signal detector noise) are flagged, and 0.27% of vegetation red-edge spectra.
 * **A pack file is not authenticated.** `load` checks that a file is intact and self-consistent
@@ -1015,8 +1196,8 @@ for entry in report.by_reason("licence_not_allowed"):
   is excluded by passing `policy=` to `load`, not by trusting the file.
 * **Licence handling is mechanical.** It matches identifiers against an allowlist; it does not
   read licence texts (see section 3).
-* **Coverage is a floor, not all or nothing.** Partly measured spectra (at least 60% of the pack
-  range by default) are kept with NaN where they are not measured; the per-run view (5.3) keeps
+* **Coverage is a floor, not all or nothing.** Partly measured spectra (at least 55% of the pack
+  range, or of its part inside 400 to 2500 nm, by default) are kept with NaN where they are not measured; the per-run view (5.3) keeps
   those measured over what the run needs.
 * **The tier is a label, not a correction.** A pack value is a Lambertian reflectance whatever its
   tier; the expected error of 5.2 is a typical size from the literature, not a property of the
