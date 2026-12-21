@@ -1260,3 +1260,16 @@ def test_large_cube_bounded_memory(tmp_path: Path) -> None:
         f"large cube: write {t_write:.1f}s peak {peak_w() / 1e6:.1f} MB; read+verify "
         f"{t_read:.1f}s peak {peak_r / 1e6:.1f} MB"
     )
+
+
+def test_layer_name_outside_naming_rule_refused_even_if_directory_matches(store: Path) -> None:
+    """WP-1.7 hostile: a layer directory renamed to a name that breaks the layer-name rule and
+    declared consistently in the metadata is still refused (CorruptProductError)."""
+    (store / "dn").rename(store / "DN")
+
+    def change(d: dict[str, Any]) -> None:
+        d["attributes"]["orss_product"]["layers"][1] = "DN"
+
+    edit_json(store / "zarr.json", change)
+    with pytest.raises(CorruptProductError):
+        read_zarr(store)
