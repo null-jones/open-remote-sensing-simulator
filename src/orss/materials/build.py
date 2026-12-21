@@ -42,6 +42,7 @@ from orss.materials.selection import (
     match_rule,
     reflectance_kind,
 )
+from orss.materials.taxonomy import load_taxonomy
 from orss.materials.tiers import (
     is_laboratory_measurement,
     lacks_water_bands,
@@ -211,6 +212,7 @@ class _Builder:
             coverage_nm=self.coverage,
             options=self.processing,
             sunlit=is_sunlit(row.measurement_light_source, row.geometry),
+            simulated=row.simulated is True,
         )
         if isinstance(result, Rejected):
             self.exclude(row, source, result.reason, result.detail)
@@ -370,6 +372,21 @@ def _source_entry(source: CollectionFile) -> dict[str, Any]:
     }
 
 
+def _refuse_physical_models(rules: tuple[ClassRule, ...]) -> None:
+    """Refuse a rule whose class the taxonomy marks as a physical model: a pack value is used as
+    a diffuse albedo, which water, glass and bare metals do not have."""
+    classes = load_taxonomy().classes
+    for rule in rules:
+        cls = classes.get(rule.class_name)
+        if cls is not None and cls.model != "reflectance":
+            raise InvalidSelectionError(
+                f"class {rule.class_name!r} is a physical {cls.model} model in the taxonomy; a "
+                "reflectance spectrum must not be used as its diffuse albedo. A metal needs "
+                "optical constants and a roughness, water and glass a Fresnel model; to inspect "
+                "measured spectra of it, give the rule another class name"
+            )
+
+
 def build_pack(
     paths: Sequence[str | os.PathLike[str]],
     grid: SpectralGrid,
@@ -427,6 +444,7 @@ def build_pack(
     rules = tuple(class_rules)
     if not all(isinstance(rule, ClassRule) for rule in rules):
         raise InvalidSelectionError("class_rules must be ClassRule instances")
+    _refuse_physical_models(rules)
     if created is not None and (
         not isinstance(created, str) or re.fullmatch(_spec.DATE_TIME_PATTERN, created) is None
     ):

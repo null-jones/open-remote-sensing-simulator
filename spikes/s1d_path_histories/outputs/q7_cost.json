@@ -1,0 +1,116 @@
+{
+  "spp": 64,
+  "tile": 128,
+  "wavelengths": 421,
+  "sky_bases": 4,
+  "histories": [
+    {
+      "scene": "boxes",
+      "px": 256,
+      "depth": 4,
+      "tiles_timed": 4,
+      "extrapolated": false,
+      "trace_s": 5.561346708011115,
+      "shade_s": 0.573566333972849,
+      "pairs_per_record": 0.0765595748170541,
+      "largest_tile_table_MB": 9.032032,
+      "peak_numpy_MB": 158.01187,
+      "process_max_rss_MB": 725.97504,
+      "output_cube_MB": 551.81312,
+      "load_average_1_min": 8.53125,
+      "total_s_each_repeat": [
+        6.574078831996303,
+        6.521018333995016,
+        6.134913041983964
+      ]
+    },
+    {
+      "scene": "boxes",
+      "px": 1024,
+      "depth": 4,
+      "tiles_timed": 64,
+      "extrapolated": false,
+      "trace_s": 92.51308924992918,
+      "shade_s": 7.903126002114732,
+      "pairs_per_record": 0.07559832010873543,
+      "largest_tile_table_MB": 14.346032,
+      "peak_numpy_MB": 169.0864,
+      "process_max_rss_MB": 851.902464,
+      "output_cube_MB": 8829.00992,
+      "load_average_1_min": 7.72509765625,
+      "total_s_each_repeat": [
+        100.41621525204391
+      ]
+    },
+    {
+      "scene": "canopy",
+      "px": 256,
+      "depth": 60,
+      "tiles_timed": 4,
+      "extrapolated": false,
+      "trace_s": 22.762218168005347,
+      "shade_s": 2.21298508203472,
+      "pairs_per_record": 0.3716091408983225,
+      "largest_tile_table_MB": 50.683744,
+      "peak_numpy_MB": 364.630093,
+      "process_max_rss_MB": 1123.20512,
+      "output_cube_MB": 551.81312,
+      "load_average_1_min": 6.8544921875,
+      "total_s_each_repeat": [
+        36.10845720799989,
+        25.931070499966154,
+        24.975203250040067
+      ]
+    },
+    {
+      "scene": "canopy",
+      "px": 1024,
+      "depth": 60,
+      "tiles_timed": 4,
+      "extrapolated": true,
+      "trace_s": 521.9288219842128,
+      "shade_s": 32.09102332824841,
+      "pairs_per_record": 0.36325479052317533,
+      "largest_tile_table_MB": 49.837168,
+      "peak_numpy_MB": 359.510094,
+      "process_max_rss_MB": 1259.814912,
+      "output_cube_MB": 8829.00992,
+      "load_average_1_min": 6.64990234375,
+      "total_s_each_repeat": [
+        554.0198453124613
+      ]
+    },
+    {
+      "scene": "canopy30",
+      "px": 256,
+      "depth": 60,
+      "tiles_timed": 4,
+      "extrapolated": false,
+      "trace_s": 31.35695116603165,
+      "shade_s": 28.240641584940022,
+      "pairs_per_record": 0.6760751611798167,
+      "largest_tile_table_MB": 234.634152,
+      "peak_numpy_MB": 1011.57705,
+      "process_max_rss_MB": 2085.158912,
+      "output_cube_MB": 551.81312,
+      "load_average_1_min": 5.39404296875,
+      "total_s_each_repeat": [
+        59.59759275097167,
+        79.88918512500823,
+        73.15606533296523
+      ]
+    }
+  ],
+  "mitsuba": {
+    "scene": "boxes",
+    "seconds_per_wavelength_channel": 0.16599200000055134
+  },
+  "cpu": {
+    "scalar_python_rays_per_s": 4649702.9948472455
+  },
+  "load_average_1_5_15_min_when_saved": [
+    6.52880859375,
+    8.134765625,
+    27.26025390625
+  ]
+}

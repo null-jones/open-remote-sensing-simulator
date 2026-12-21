@@ -1,0 +1,3 @@
+kind: atmosphere
+schema_version: 0
+model: {type: standard_profile, profile: midlatitude_summer}

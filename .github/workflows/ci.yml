@@ -1,6 +1,8 @@
 # Runs the same `mise run setup` + `mise run check` as a developer machine.
 # Tool versions come from mise.toml; Python dependencies from uv.lock.
-# The two jobs must keep identical steps (tests/test_tooling.py checks this).
+# The two check jobs must keep identical steps (tests/test_tooling.py checks this).
+# A documentation-only change runs `check-docs`; the jobs themselves always run, so a required
+# check always reports. `mise run changes` decides, and prints 'code' whenever unsure.
 name: CI
 
 on:
@@ -29,6 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.4
@@ -37,7 +40,15 @@ jobs:
       - name: Setup
         run: mise run setup
       - name: Check
-        run: mise run check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ "$(mise run changes)" = docs ]; then
+            mise run check-docs
+          else
+            mise run check
+          fi
 
   # macOS minutes are expensive on private repositories: manual dispatch only.
   check-macos:
@@ -49,6 +60,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.4
@@ -57,4 +69,47 @@ jobs:
       - name: Setup
         run: mise run setup
       - name: Check
-        run: mise run check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ "$(mise run changes)" = docs ]; then
+            mise run check-docs
+          else
+            mise run check
+          fi
+
+  # The optional Mitsuba renderer on the LLVM backend.
+  render-ubuntu:
+    name: render (ubuntu)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.4
+          install: true
+          cache: true
+      - name: Setup
+        run: mise run setup
+      - name: Install LLVM
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libllvm18
+          library="$(find /usr/lib/llvm-18/lib /usr/lib/x86_64-linux-gnu -name 'libLLVM*.so*' | head -n 1)"
+          test -n "$library"
+          echo "DRJIT_LIBLLVM_PATH=$library" >> "$GITHUB_ENV"
+      - name: Render test
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ "$(mise run changes)" = docs ]; then
+            echo "Documentation-only change: nothing to render."
+          else
+            mise run test-render
+          fi
