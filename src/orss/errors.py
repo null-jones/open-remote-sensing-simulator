@@ -89,6 +89,7 @@ __all__ = [
     "MaterialError",
     "MaterialPackFormatError",
     "MeshFormatError",
+    "RunOutputError",
     "MissingApertureError",
     "MissingChunkError",
     "MissingDataError",
@@ -1370,3 +1371,9 @@ class UnphysicalEnvironmentError(AssemblyError):
     surface-atmosphere coupling series does not converge."""
 
     code = "unphysical_environment"
+
+
+class RunOutputError(OrssError):
+    """A run's output cannot be written where asked: it exists, or there is not enough room."""
+
+    code = "run_output"
