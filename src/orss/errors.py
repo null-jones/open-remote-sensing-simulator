@@ -16,11 +16,17 @@ if TYPE_CHECKING:
     from orss.specs.issues import Issue
 
 __all__ = [
+    "BandCoverageError",
     "GridMismatchError",
+    "InstrumentError",
+    "InstrumentShapeError",
     "InvalidGridError",
+    "InvalidInstrumentParameterError",
     "InvalidPhysicalInputError",
     "InvalidResponseError",
+    "InvalidSignalError",
     "InvalidSpectrumError",
+    "MissingApertureError",
     "OrssError",
     "OutputTooLargeError",
     "QuantityMismatchError",
@@ -122,3 +128,34 @@ class OutputTooLargeError(SpectralError):
 
 class InvalidPhysicalInputError(SpectralError):
     """A wavelength, wavenumber or temperature is non-finite or not strictly positive."""
+
+
+class InstrumentError(OrssError):
+    """Base class for errors raised by the instrument model (:mod:`orss.instrument`)."""
+
+
+class BandCoverageError(InstrumentError, ValueError):
+    """A band is cut by the edge of the wavelength grid, so the radiance beyond the grid, which
+    the band integral needs, is unknown. Extend the grid to cover the whole band."""
+
+
+class MissingApertureError(InstrumentError):
+    """Radiance cannot be converted to electrons because ``optics.aperture_diameter_mm`` is
+    not set in the sensor document; the entrance-pupil area is part of the radiometric
+    equation."""
+
+
+class InvalidInstrumentParameterError(InstrumentError, ValueError):
+    """A detector, optics or noise parameter given to the instrument model has an invalid
+    value (non-finite, out of its physical range, or of the wrong type)."""
+
+
+class InstrumentShapeError(InstrumentError, ValueError):
+    """An array given to the instrument model has the wrong shape: a radiance cube whose
+    last axis is not the grid's, or a fixed-pattern map that does not broadcast to the
+    signal."""
+
+
+class InvalidSignalError(InstrumentError, ValueError):
+    """A signal given to the noise stage is not finite and non-negative (NaN marks a missing
+    value and cannot be given a Poisson distribution), or is too large to sample."""

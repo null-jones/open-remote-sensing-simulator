@@ -26,6 +26,8 @@ DIMENSIONLESS = {
     "scale",  # ratio
     "order",  # super-Gaussian exponent
     "bit_depth",
+    "prnu_relative_std",  # relative standard deviation of a gain (WP-1.6a)
+    "drnu_relative_std",  # relative standard deviation of a rate factor (WP-1.6a)
     "columns",
     "rows",
     "instance_id",
@@ -47,6 +49,7 @@ UNIT_SUFFIXES = (
     "_electrons",
     "_electrons_per_s",
     "_electrons_per_dn",
+    "_dn",  # digital numbers (WP-1.6a: bias_dn)
 )
 
 
