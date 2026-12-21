@@ -45,6 +45,9 @@ _LICENCE_REASON: Final = {
 }
 
 
+_RELEASED: Final = np.empty(0, dtype=np.float32)
+
+
 @dataclass(frozen=True, slots=True)
 class _Pending:
     record: dict[str, Any]
@@ -216,6 +219,7 @@ class _Builder:
         values = np.empty((len(order), self.grid.size), dtype=np.float32)
         for position, index in enumerate(order):
             values[position] = self.blocks[index]
+            self.blocks[index] = _RELEASED  # peak memory: the blocks are freed as they are copied
         self.blocks.clear()
         return values, [self.records[i] for i in order]
 

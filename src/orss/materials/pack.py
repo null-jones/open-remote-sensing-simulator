@@ -156,7 +156,8 @@ def _content_sha256(
     digest.update(_canonical_json({k: v for k, v in metadata.items() if k != "content_sha256"}))
     digest.update(_canonical_json([_record_json(r) for r in records]))
     digest.update(np.ascontiguousarray(grid.wavelength_nm, dtype="<f8").tobytes())
-    digest.update(np.ascontiguousarray(values, dtype="<f4").tobytes())
+    # The buffer itself, not .tobytes(): no copy of a possibly very large array.
+    digest.update(np.ascontiguousarray(values, dtype="<f4").reshape(-1).view(np.uint8))
     return digest.hexdigest()
 
 
@@ -201,9 +202,12 @@ class MaterialPack:
         if any(a >= b for a, b in itertools.pairwise(ids)):
             raise MaterialPackFormatError("spectra must be sorted by id with no duplicates")
         missing = np.isnan(array).any(axis=1)
-        finite = np.where(np.isnan(array), 0.5, array)
-        if array.size and not ((finite >= 0.0).all() and (finite <= 1.0).all()):
-            raise MaterialPackFormatError("pack values must lie in [0, 1] (or be NaN)")
+        if array.size:
+            # fmin/fmax ignore NaN and need no temporary copy of the array (a pack can be
+            # hundreds of megabytes); an all-NaN array gives NaN and passes, as it should.
+            low, high = np.fmin.reduce(array, axis=None), np.fmax.reduce(array, axis=None)
+            if not (np.isnan(low) or (low >= 0.0 and high <= 1.0)):
+                raise MaterialPackFormatError("pack values must lie in [0, 1] (or be NaN)")
         flags = np.array([r.has_missing for r in records], dtype=bool)
         if not np.array_equal(missing, flags):
             raise MaterialPackFormatError("has_missing does not match the NaN in the values")

@@ -7,6 +7,9 @@ output.
 
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -21,6 +24,7 @@ from packkit import (
     flat,
     reasons_collection,
     row,
+    write_large_collection,
 )
 from synthetic import make_footer, make_row, write_collection
 
@@ -347,3 +351,81 @@ def test_flat_helper_matches_axis() -> None:
     """Guard the helper: the synthetic axis and the pack grid agree (so tests are exact)."""
     assert len(flat(0.5)) == N == GRID.size
     assert np.array_equal(GRID.wavelength_nm, np.array(AXIS))
+
+
+# ---------------------------------------------------------------- scale and streaming
+
+_SCALE_SCRIPT = """
+import json, resource, sys, time
+from pathlib import Path
+from orss.core import SpectralGrid
+from orss.materials import build_pack
+before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+start = time.perf_counter()
+pack = build_pack([Path(sys.argv[1])], SpectralGrid.regular(400.0, 2500.0, 1.0))
+seconds = time.perf_counter() - start
+after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+print(json.dumps({
+    "seconds": seconds, "peak_delta": after - before, "accepted": len(pack),
+    "excluded": len(pack.exclusions), "values_bytes": int(pack.values.nbytes),
+}))
+"""
+
+
+def test_reader_streams_row_groups_instead_of_retaining_the_file(tmp_path: Path) -> None:
+    """WP-1.3 AC10 (scale): the builder reads the file in batches: while every row of a ~90 MB
+    file is read, pyarrow's allocated buffers stay at a few row groups, well under the file size.
+
+    Regression: with pyarrow's default read-ahead (``pre_buffer=True``) the allocation grew
+    with the file (measured 1.4 times its size at 45 MB), so memory scaled with the library, not
+    with a row group. Now it is about 22 MB whatever the file size (measured at 45 MB and 90
+    MB). The bound, 40% of the file (36 MB here), sits between the two.
+    """
+    import pyarrow as pa
+
+    path = tmp_path / "stream.parquet"
+    info = write_large_collection(path, "stream", 6000)
+    file_bytes = path.stat().st_size
+    peak = 0
+    count = 0
+    for _ in open_collection(path).rows():
+        count += 1
+        if count % 100 == 0:
+            peak = max(peak, pa.total_allocated_bytes())
+    assert count == info["rows"]
+    assert peak < 0.4 * file_bytes, (peak, file_bytes)
+
+
+@pytest.mark.slow
+def test_realistic_size_build_time_and_memory(tmp_path: Path) -> None:
+    """WP-1.3 scale: about 20,000 spectra of 500 to 5000 samples in row groups of 250 are built
+    onto a 400 to 2500 nm 1 nm grid in a fresh process; the numbers are printed (run with ``-s``)
+    and bounded generously.
+
+    Bounds: 180 s (measured about 7 to 15 s) and 2.5 GB additional peak RSS (measured 0.8 to 1.2
+    GB for a 158 MB result). They exist to catch an order-of-magnitude regression, for example
+    holding every source spectrum at once (20,000 x 2,750 x 8 bytes = 440 MB for the values
+    alone, plus Python objects), not to benchmark.
+    """
+    path = tmp_path / "scale.parquet"
+    info = write_large_collection(path, "scale", 20000)
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", _SCALE_SCRIPT, str(path)],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=600,
+    )
+    measured = json.loads(result.stdout)
+    # ru_maxrss is bytes on macOS and kilobytes on Linux.
+    peak_bytes = measured["peak_delta"] * (1 if sys.platform == "darwin" else 1024)
+    print(  # noqa: T201
+        f"\nscale: {info['rows']} spectra, file {path.stat().st_size / 1e6:.0f} MB, "
+        f"build {measured['seconds']:.1f} s, peak additional RSS {peak_bytes / 1e6:.0f} MB, "
+        f"result {measured['values_bytes'] / 1e6:.0f} MB"
+    )
+    assert measured["accepted"] + measured["excluded"] == info["rows"]
+    # every 20th is non-commercial, every 50th percent-scaled: 1000 + 400 - 200 overlap = 1200
+    assert measured["excluded"] == info["refused"] == 1200
+    assert measured["seconds"] < 180.0
+    assert peak_bytes < 2.5e9

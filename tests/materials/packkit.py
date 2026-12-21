@@ -11,6 +11,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from synthetic import DEFAULT_AXIS_NM, make_footer, make_row, write_collection
 
 from orss.core import SpectralGrid
@@ -153,3 +154,76 @@ def reasons_collection(tmp_path: Path, collection_id: str = "reasons") -> tuple[
         expected[f"{collection_id}:s{index}"] = reason
     path = collection(tmp_path, collection_id, rows, footer=footer)
     return path, expected
+
+
+def write_large_collection(
+    path: Path,
+    collection_id: str,
+    n_spectra: int,
+    *,
+    row_group: int = 250,
+    seed: int = 0,
+) -> dict[str, int]:
+    """Write a collection of ``n_spectra`` realistic spectra directly with pyarrow, one row
+    group at a time (so the test itself never holds the whole file): 350 to 2500 nm with 500,
+    1000, 2151 or 5000 samples each, smooth values in 0.1 to 0.5, every 20th spectrum under a
+    non-commercial licence and every 50th a percent-scaled one (both refused by the default
+    rules). Returns ``{"rows": n, "refused": number the default policy and rules refuse}``.
+    """
+    import json
+
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from synthetic import CORE_COLUMN_TYPES
+
+    rng = np.random.default_rng(seed)
+    sample_counts = (500, 1000, 2151, 5000)
+    categories = ("mineral", "soil", "vegetation", "rock", "water")
+    schema = pa.schema(list(CORE_COLUMN_TYPES.items()))
+    footer = make_footer(id=collection_id)
+    refused = 0
+    with pq.ParquetWriter(path, schema) as writer:
+        writer.add_key_value_metadata({"openspeclib": json.dumps(footer)})
+        for first in range(0, n_spectra, row_group):
+            indices = range(first, min(first + row_group, n_spectra))
+            columns: dict[str, list[Any]] = {name: [] for name in CORE_COLUMN_TYPES}
+            for index in indices:
+                n = sample_counts[index % len(sample_counts)]
+                axis = np.linspace(350.0, 2500.0, n)
+                phase = rng.uniform(0.0, 6.28)
+                values = 0.3 + 0.2 * np.sin(axis / 200.0 + phase) + rng.normal(0, 0.002, n)
+                licence = "CC-BY-4.0"
+                if index % 20 == 0:
+                    licence = "CC-BY-NC-4.0"
+                if index % 50 == 0:
+                    values = values * 100.0  # percent-scaled: refused (or already refused)
+                refused += index % 20 == 0 or index % 50 == 0
+                row_values = {
+                    "id": f"{collection_id}:s{index}",
+                    "collection": collection_id,
+                    "original_id": f"o{index}",
+                    "name": f"Sample {index}",
+                    "material_name": f"Material {index % 97}",
+                    "material_category": categories[index % len(categories)],
+                    "quantity": "reflectance",
+                    "geometry": "biconical",
+                    "wavelength_unit": "nm",
+                    "wavelengths": axis,
+                    "values": values.astype(np.float32),
+                    "wavelength_min_nm": 350.0,
+                    "wavelength_max_nm": 2500.0,
+                    "license": licence,
+                    "dataset_id": None,
+                }
+                for name in columns:
+                    columns[name].append(row_values[name])
+            writer.write_table(
+                pa.table(
+                    {
+                        name: pa.array(columns[name], type=CORE_COLUMN_TYPES[name])
+                        for name in columns
+                    },
+                    schema=schema,
+                )
+            )
+    return {"rows": n_spectra, "refused": refused}

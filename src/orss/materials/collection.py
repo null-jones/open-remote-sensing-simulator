@@ -360,7 +360,11 @@ class CollectionFile:
             raise self._check.fail("F1", "not a file")
         self.sha256 = _sha256(path)
         try:
-            self._parquet = pq.ParquetFile(path)
+            # pre_buffer=False: with the default, iter_batches reads ahead and pyarrow
+            # retains memory of the order of the whole file while streaming (measured:
+            # 460 MB of retained buffers for a 300 MB file); without it, memory stays at a
+            # few row groups, which is what "streams in batches" promises.
+            self._parquet = pq.ParquetFile(path, pre_buffer=False)
             metadata = self._parquet.metadata.metadata or {}
             schema = self._parquet.schema_arrow
         except (pa.ArrowException, OSError) as exc:
