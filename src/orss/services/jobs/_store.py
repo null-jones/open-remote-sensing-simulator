@@ -188,18 +188,21 @@ class JobStore:
             ) from exc
 
     def _refuse_legacy(self) -> None:
-        for entry in os.scandir(self.root):
-            if (
-                entry.is_dir(follow_symlinks=False)
-                and JOB_ID_PATTERN.fullmatch(entry.name)
-                and (Path(entry.path) / "job.json").exists()
-            ):
-                raise CorruptJobStateError(
-                    f"{str(self.root)!r} holds jobs written by an older version of ORSS (schema "
-                    f"version 1, no .config.json); this version reads schema version "
-                    f"{JOB_SCHEMA_VERSION} and cannot use them. Use a new jobs directory, or "
-                    "remove the old one if its jobs are not needed"
-                )
+        with os.scandir(self.root) as entries:
+            legacy = [
+                e.name
+                for e in entries
+                if e.is_dir(follow_symlinks=False)
+                and JOB_ID_PATTERN.fullmatch(e.name)
+                and (Path(e.path) / "job.json").exists()
+            ]
+        if legacy:
+            raise CorruptJobStateError(
+                f"{str(self.root)!r} holds jobs written by an older version of ORSS (schema "
+                f"version 1, no .config.json); this version reads schema version "
+                f"{JOB_SCHEMA_VERSION} and cannot use them. Use a new jobs directory, or "
+                "remove the old one if its jobs are not needed"
+            )
 
     def _write_config(self, max_concurrent: int) -> None:
         write_atomic(
