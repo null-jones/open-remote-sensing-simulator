@@ -69,6 +69,12 @@ WP-2.x interfaces               (need 1.8)       → M2
 
 ---
 
+### WP-0.4 Spike S1c: common random numbers across wavelengths · `science`
+
+Added after S1b found that Mitsuba's spectral variants do not share Monte Carlo noise between bands for a pixel that mixes materials (adjacent bands correlate at -0.26; 2.8% band-to-band jitter in one 1024-sample render). Hypothesis: because transfer sources are spectrally flat, render the scene once per transfer wavelength in a monochrome variant with the same sampler seed, so every wavelength follows identical paths.
+
+Questions: are paths identical (single and multiple bounce, Russian roulette, `blendbsdf` choice); is noise shared in practice; is it unbiased; does it reproduce the spectral variant; does it work with the directional, constant and textured-dome sources; what does it cost for about 421 wavelengths; which surface models break it. Deliverable: `spikes/s1c_common_random_numbers/RESULT.md` with tests.
+
 ## Phase 1: radiometric core
 
 ### WP-1.1 Spectral core · `science`
