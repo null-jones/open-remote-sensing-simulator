@@ -64,4 +64,5 @@ Tool versions (Python, uv, ruff) are pinned by mise. For anything that has no ta
 1. Your brief names one work package from [docs/WORK_PACKAGES.md](docs/WORK_PACKAGES.md). Stay inside its scope and its listed paths. If something outside is broken or missing, report it; do not fix it.
 2. Work on the branch you were given. Commit in small steps with Conventional Commit messages (`feat(core): ...`, `test(core): ...`).
 3. Before reporting: `mise run check` passes, every acceptance criterion has a test that names it, and docs are updated.
-4. Report: what you built, each acceptance criterion with the test that proves it, anything you could not do or verify, new dependencies, and open questions. Say plainly if something is unverified.
+4. Keep scratch files (mutation scripts, probes, hostile inputs) in a directory of your own named after your branch, never loose in a shared scratch directory: several agents work at once and one agent's script has already been run by another by mistake.
+5. Report: what you built, each acceptance criterion with the test that proves it, anything you could not do or verify, new dependencies, and open questions. Say plainly if something is unverified.
