@@ -15,7 +15,7 @@ mise run check      # lint, format check, type check and tests
 mise run doctor     # Python, platform and optional components
 ```
 
-`mise run setup` runs `mise install` and `uv sync --locked`, so your environment matches `uv.lock` exactly. If `mise run check` passes on your machine it should pass in CI, which runs the same two commands.
+`mise run setup` runs `mise install` and `uv sync --locked`, so your environment matches `uv.lock` exactly. If `mise run check` passes on your machine it should pass in CI, which runs the same two commands (plus the [render job](#renderer-tests)).
 
 ### Running ad hoc commands
 
@@ -37,7 +37,11 @@ Alternatively, [activate mise](https://mise.jdx.dev/getting-started.html#activat
 | `mise run lint` | Lint with ruff |
 | `mise run fmt-check` | Check formatting without changing files |
 | `mise run typecheck` | mypy in strict mode on `src/` |
-| `mise run test` | The default test suite with coverage (fails under 90%) |
+| `mise run test` | The default test suite, in parallel, with coverage (fails under 90%) |
+| `mise run test-nightly` | Everything except `gpu`, `network` and `external` tests |
+| `mise run test-release` | The tests that need the OpenSpecLib release |
+| `mise run test-render` | Install the `render` extra and run the Mitsuba smoke test |
+| `mise run check-docs` | `lint`, `fmt-check` and the tests that read documentation |
 | `mise run check` | `lint`, `fmt-check`, `typecheck` and `test`, in that order. Must pass before you open a pull request |
 | `mise run doctor` | `orss doctor`: Python, platform and optional components (Mitsuba, libRadtran, CUDA) |
 | `mise run clean` | Remove caches, coverage and build outputs (keeps `.venv`) |
@@ -59,14 +63,15 @@ Keep runtime dependencies minimal and permissively licensed; ORSS must not impor
 
 Tests live in `tests/`, mirroring `src/orss/`. Unit tests use no network, no GPU and no files outside the repository or pytest's `tmp_path`, and must not depend on the working directory, on test order or on what optional software is installed.
 
-Four markers label tests that need something the default run does not have. The default run (`mise run test`, or plain `uv run pytest`) **deselects all four**:
+Five markers label tests that the default run leaves out. The default run (`mise run test`, or plain `uv run pytest`) **deselects all five**:
 
 | Marker | Needs |
 |---|---|
 | `slow` | More than a few seconds |
 | `gpu` | An NVIDIA GPU |
 | `network` | Network access |
-| `external` | A non-Python tool, such as libRadtran's `uvspec` |
+| `external` | A non-Python tool or external data, such as libRadtran's `uvspec` |
+| `nightly` | Nothing extra; it catches rare regressions (memory bombs, long fuzzing, heavy concurrency) |
 
 To run them, pass your own `-m` expression; it replaces the default one:
 
@@ -77,6 +82,20 @@ uv run pytest -m ""                       # every test, whatever its markers
 uv run pytest -m "not gpu"                # everything except GPU tests
 ```
 
+`mise run test` and `check` run the tests in parallel: one worker per core, at most four. Use `mise run test -- -n 0` to run serially (for example under a debugger); plain `uv run pytest` is serial.
+
+### Nightly tests
+
+Mark a test `nightly` only if it guards against a rare regression and is expensive; keep at least one fast test of the same kind in the default run. Tests of physics or numerical correctness stay in the default run. The [nightly workflow](.github/workflows/nightly.yml) runs `mise run test-nightly` (the `slow` and `nightly` tests included).
+
+### Release-data tests
+
+CI does not have the OpenSpecLib release, so these tests can break unnoticed. **Run `mise run test-release` before merging any change to `orss.materials`.** It looks for the v0.3.0 release in `data/openspeclib/v0.3.0` (in a git worktree, also in the main checkout), or in `ORSS_OPENSPECLIB_DIR` if set, and fails if there is none. It uses three workers.
+
+### Renderer tests
+
+Mitsuba is optional: `uv sync --extra render` installs it, and `mise run setup` removes it again. `mise run test-render` needs an LLVM shared library; if Dr.Jit does not find it, set `DRJIT_LIBLLVM_PATH`. CI runs this in the `render (ubuntu)` job.
+
 Markers are strict: a typo in a marker name is an error. Coverage is measured on every run; when you run a subset, add `--no-cov` to skip the 90% threshold. Under mise, `COVERAGE_RCFILE` points coverage at the root `pyproject.toml`, so its settings apply even when you run pytest from a subdirectory.
 
 ## Branches and commits
@@ -84,7 +103,7 @@ Markers are strict: a typo in a marker name is an error. Coverage is measured on
 - Branch from `main`. Work-package branches are named `wp/<id>-<slug>`, for example `wp/1.1-spectral-core`; other branches use `fix/<slug>`, `docs/<slug>` or `chore/<slug>`.
 - Write [Conventional Commits](https://www.conventionalcommits.org/): `<type>(<scope>): <summary>`, where type is one of `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci` or `chore`, and scope is usually a subpackage (`core`, `cli`, `services`, ...). Example: `feat(core): add spectral grid resampling`.
 - Keep commits small and focused. Each should leave `mise run check` passing.
-- Pull requests target `main`. CI runs `mise run check` on Ubuntu for every pull request; a macOS run is available on manual dispatch from the Actions tab.
+- Pull requests target `main`. CI runs `mise run check` on Ubuntu for every pull request (`mise run check-docs` if only documentation changed: Markdown at the root, or Markdown and images under `docs/` and `spikes/`); a macOS run is available on manual dispatch from the Actions tab.
 
 ## How work is organised
 
