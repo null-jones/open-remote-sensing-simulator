@@ -50,7 +50,7 @@ from orss.errors import (
 GRID = SpectralGrid.regular(400.0, 410.0, 1.0)
 # The solar spectrum must cover every bin of the grids it is used on (half a step beyond each end).
 SOLAR_GRID = SpectralGrid.regular(390.0, 420.0, 0.5)
-BACKEND = NoAtmosphereBackend(synthetic_solar_irradiance(SOLAR_GRID))
+BACKEND = NoAtmosphereBackend(synthetic_solar_irradiance())
 CLS = backend_class_name(BACKEND)
 
 
@@ -583,7 +583,6 @@ CORRUPTIONS: dict[str, Callable[[Path], None]] = {
     "meta-json-list": set_meta_bytes(b"[1, 2]"),
     "meta-wrong-dtype": member_edit(replace_member("metadata_json", np.zeros(4))),
     "meta-2d": member_edit(replace_member("metadata_json", np.zeros((2, 2), dtype=np.uint8))),
-    "unknown-basis": meta_edit(lambda m: m.update(sky_bases=[{"name": "zonal", "spec": {}}])),
     "basis-count-mismatch": meta_edit(
         lambda m: m.update(sky_bases=[{"name": "isotropic", "spec": {}}] * 2)
     ),
@@ -805,7 +804,7 @@ class TestAtomicity:
             "from orss.atmosphere.solar_irradiance import synthetic_solar_irradiance\n"
             "from orss.core import SpectralGrid\n"
             "grid = SpectralGrid.regular(400.0, 410.0, 1.0)\n"
-            "solar = synthetic_solar_irradiance(SpectralGrid.regular(390.0, 420.0, 0.5))\n"
+            "solar = synthetic_solar_irradiance()\n"
             "b = NoAtmosphereBackend(solar)\n"
             "s = AtmosphereState(surface_pressure_hpa=1013.25, aod_550nm=0.1, "
             "angstrom_exponent=1.3, aerosol_single_scattering_albedo=0.95, "

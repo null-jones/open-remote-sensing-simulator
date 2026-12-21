@@ -45,7 +45,10 @@ from orss.atmosphere.analytic import (
     upward_transmittance,
 )
 from orss.atmosphere.model import AtmosphereState, SunViewGeometry
-from orss.atmosphere.solar_irradiance import synthetic_solar_irradiance
+from orss.atmosphere.solar_irradiance import (
+    solar_irradiance_from_arrays,
+    synthetic_solar_irradiance,
+)
 from orss.core import SpectralGrid
 from orss.errors import (
     InvalidAnalyticArgumentError,
@@ -371,7 +374,7 @@ GRIDS = {
     "swir": SpectralGrid.regular(2400.0, 2600.0, 100.0),
     "pair": SpectralGrid.regular(550.0, 560.0, 10.0),
 }
-BACKENDS = {name: AnalyticBackend(synthetic_solar_irradiance(grid)) for name, grid in GRIDS.items()}
+BACKENDS = {name: AnalyticBackend(synthetic_solar_irradiance()) for name, grid in GRIDS.items()}
 
 
 def state(**overrides: float) -> AtmosphereState:
@@ -485,7 +488,12 @@ def test_compute_succeeds_everywhere_inside_the_validity_limits(
 
 def test_compute_refuses_a_solar_spectrum_that_does_not_cover_the_grid() -> None:
     """Finding 2: the solar-input error is the documented one."""
-    short = AnalyticBackend(synthetic_solar_irradiance(GRIDS["pair"]))
+    narrow = GRIDS["pair"]
+    short = AnalyticBackend(
+        solar_irradiance_from_arrays(
+            narrow.wavelength_nm, synthetic_solar_irradiance().on_grid(narrow).values, label="n"
+        )
+    )
     with pytest.raises(InvalidSolarSpectrumError):
         short.compute(state(), geometry(), GRIDS["vis"])
 
@@ -682,7 +690,7 @@ def test_every_table_changes_by_less_than_the_tolerance_against_direct_evaluatio
     (forced by an interpolation threshold above the grid size) is below 1e-8 relative; the
     tables other than the albedo do not depend on it at all."""
     grid = SpectralGrid.regular(400.0, 2500.0, 1.0)
-    backend = AnalyticBackend(synthetic_solar_irradiance(grid))
+    backend = AnalyticBackend(synthetic_solar_irradiance())
     s, geo = state(aerosol_asymmetry=-0.9, aod_550nm=0.2), geometry()
     fast = backend.compute(s, geo, grid)
     real_albedo = analytic.spherical_albedo
@@ -1093,7 +1101,7 @@ def test_a_slant_optical_depth_of_exactly_one_is_accepted_and_just_above_is_refu
     refused."""
     aod_one, aod_above = _aod_for_optical_depth_one()
     grid = SpectralGrid.regular(250.0, 260.0, 10.0)
-    backend = AnalyticBackend(synthetic_solar_irradiance(grid))
+    backend = AnalyticBackend(synthetic_solar_irradiance())
     geo = geometry(solar_zenith_deg=0.0, view_zenith_deg=0.0)
     base = {"surface_pressure_hpa": 300.0, "angstrom_exponent": 0.0}
     lay = layer_optics(grid.wavelength_nm, state(aod_550nm=aod_one, **base))
@@ -1110,7 +1118,7 @@ def test_a_zenith_of_exactly_70_degrees_is_accepted_and_just_above_is_refused(wh
     the sun and the view angle. The optical depth is small enough (600 nm and longer,
     aod 0.01) that the slant limit is not what decides."""
     grid = SpectralGrid.regular(600.0, 2500.0, 100.0)
-    backend = AnalyticBackend(synthetic_solar_irradiance(grid))
+    backend = AnalyticBackend(synthetic_solar_irradiance())
     s = state(aod_550nm=0.01)
     assert MAX_ZENITH_DEG == 70.0
     backend.compute(s, geometry(**{which: 70.0}), grid)
@@ -1122,7 +1130,7 @@ def test_a_grid_starting_at_exactly_250_nm_is_accepted_and_just_below_is_refused
     """Finding 6: the short-wavelength limit is inclusive. 300 hPa keeps the slant depth at
     250 nm (0.80) inside the limit; the same at 2600 nm for the long end."""
     grid = SpectralGrid.regular(250.0, 300.0, 10.0)
-    backend = AnalyticBackend(synthetic_solar_irradiance(grid))
+    backend = AnalyticBackend(synthetic_solar_irradiance())
     geo = geometry(solar_zenith_deg=0.0, view_zenith_deg=0.0)
     s = state(surface_pressure_hpa=300.0, aod_550nm=0.0)
     assert backend.compute(s, geo, grid).grid.wavelength_nm[0] == 250.0
@@ -1130,7 +1138,7 @@ def test_a_grid_starting_at_exactly_250_nm_is_accepted_and_just_below_is_refused
     with pytest.raises(OutsideAnalyticValidityError):
         rayleigh_optical_depth(math.nextafter(250.0, 0.0), 300.0)
     long_grid = SpectralGrid.regular(2500.0, 2600.0, 50.0)
-    long_backend = AnalyticBackend(synthetic_solar_irradiance(long_grid))
+    long_backend = AnalyticBackend(synthetic_solar_irradiance())
     long_backend.compute(s, geo, long_grid)
     with pytest.raises(OutsideAnalyticValidityError):
         rayleigh_optical_depth(math.nextafter(2600.0, 3000.0), 300.0)

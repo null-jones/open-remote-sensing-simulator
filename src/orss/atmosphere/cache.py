@@ -40,7 +40,36 @@ Entries are written with permissions ``0600`` (``mkstemp``); a cache is private 
 cannot store the tables (disk full, permission denied, ...) it returns them and emits a
 :class:`~orss.errors.CacheStoreWarning`; :meth:`TableCache.put` called directly raises
 :class:`~orss.errors.CacheStoreError`. An unreadable or invalid entry is a miss and is removed;
-an unexpected error (``MemoryError``, ``KeyboardInterrupt``, a bug) propagates.
+an unexpected error (``MemoryError``, ``KeyboardInterrupt``, a bug) propagates. The one
+exception is an entry that uses a sky basis this process has not registered
+(:class:`~orss.errors.UnsupportedSkyBasisError`): another process may have written it with a
+basis registered, so it is a miss and the file is kept.
+
+**Format versions.** :data:`CACHE_FORMAT_VERSION` is part of every key, so an entry of an
+earlier format is never requested again. :meth:`TableCache.keys` and ``len()`` count only
+entries of the current format (read from each file's metadata); :meth:`TableCache.prune`
+removes the others and the unreadable files.
+
+**Custom sky bases and worker processes.** An entry or a pickled table that uses a custom sky
+basis can be read only in a process where that basis is registered
+(:func:`orss.atmosphere.register_sky_basis`). Register it **when the module that defines the
+basis is imported** (at module level), so that a worker process started with ``spawn`` (which
+imports the module again) has it before it unpickles tables or reads entries.
+
+**Processes and threads: what the cache does not protect against.**
+
+* ``fork`` while another thread holds a key lock of a :class:`TableCache` copies the locked
+  lock into the child, where no thread can release it: the child can deadlock in
+  :meth:`TableCache.get_or_compute` for that key. Start worker processes with ``spawn`` (or
+  ``forkserver``), or fork before any thread uses the cache.
+* The key contains the backend's class as ``"<module>.<qualname>"``. Two classes with the same
+  qualified name, for example two ``Backend`` classes in different scripts that both run as
+  ``__main__``, or two classes defined inside functions with the same ``<locals>`` name, share
+  cache entries. A backend defined in a script must therefore change its ``version`` whenever
+  its output changes (the cache cannot see the code).
+* A backend must not ask the cache for the key it is computing (it would wait on its own lock
+  forever): the cache raises :class:`~orss.errors.CacheReentryError` instead. A backend may
+  ask for a different key.
 """
 
 from __future__ import annotations
@@ -78,8 +107,10 @@ from orss.errors import (
     CacheDirectoryError,
     CacheEntryPathError,
     CacheKeyError,
+    CacheReentryError,
     CacheStoreError,
     CacheStoreWarning,
+    UnsupportedSkyBasisError,
 )
 
 __all__ = ["CACHE_FORMAT_VERSION", "TableCache", "backend_class_name", "cache_key"]
@@ -234,6 +265,8 @@ class TableCache:
         # reference counts and is never held while computing.
         self._registry_lock = threading.Lock()
         self._key_locks: dict[str, list[Any]] = {}
+        # Keys the current thread is computing, to refuse a re-entrant request for one.
+        self._computing = threading.local()
 
     @property
     def directory(self) -> Path:
@@ -243,35 +276,86 @@ class TableCache:
     def _path(self, key: str) -> Path:
         return self._directory / f"{key}.npz"
 
+    def _entry_names(self) -> list[str]:
+        """Keys of every ``<64 hex>.npz`` file in the directory, whatever its format."""
+        try:
+            return sorted(
+                entry.name[: -len(".npz")]
+                for entry in os.scandir(self._directory)
+                if _ENTRY_NAME.fullmatch(entry.name)
+            )
+        except FileNotFoundError:
+            return []
+        except OSError as exc:
+            raise CacheDirectoryError(
+                f"cache directory {str(self._directory)!r} cannot be listed: {exc}"
+            ) from exc
+
+    def _is_current(self, key: str) -> bool:
+        """Whether the file is a readable regular file whose metadata says current format and
+        this key (the rest is validated by :meth:`get`)."""
+        path = self._path(key)
+        if path.is_symlink():
+            return False
+        try:
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            with (
+                os.fdopen(fd, "rb") as handle,
+                np.load(handle, allow_pickle=False) as archive,
+            ):
+                raw = archive[_METADATA_MEMBER]
+                meta = json.loads(raw.tobytes().decode("utf-8"))
+            return (
+                isinstance(meta, dict)
+                and meta.get("format_version") == CACHE_FORMAT_VERSION
+                and meta.get("key") == key
+            )
+        except _UNREADABLE_ENTRY_ERRORS:
+            return False
+
     def keys(self) -> tuple[str, ...]:
-        """Keys of the entries currently in the directory, sorted (not validated). A missing
+        """Keys of the entries of the current format version in the directory, sorted (their
+        metadata is read, the arrays are not validated). Entries of earlier format versions,
+        unreadable files and symbolic links are not listed (see :meth:`prune`). A missing
         directory is an empty cache.
 
         Raises:
             CacheDirectoryError: the directory exists but cannot be listed.
         """
-        try:
-            names = [
-                entry.name[: -len(".npz")]
-                for entry in os.scandir(self._directory)
-                if _ENTRY_NAME.fullmatch(entry.name)
-            ]
-        except FileNotFoundError:
-            return ()
-        except OSError as exc:
-            raise CacheDirectoryError(
-                f"cache directory {str(self._directory)!r} cannot be listed: {exc}"
-            ) from exc
-        return tuple(sorted(names))
+        return tuple(key for key in self._entry_names() if self._is_current(key))
 
     def __len__(self) -> int:
         return len(self.keys())
 
     def clear(self) -> None:
-        """Remove every entry (and only entries; a symlink entry is unlinked, never
-        followed)."""
-        for key in self.keys():
+        """Remove every entry of any format version (and only entries; a symlink entry is
+        unlinked, never followed)."""
+        for key in self._entry_names():
             self._path(key).unlink(missing_ok=True)
+
+    def prune(self) -> tuple[str, ...]:
+        """Remove the entries that can never be a hit: those of another format version and the
+        unreadable files (not a numpy archive, truncated, no metadata). Returns the file names
+        removed, sorted. Entries of the current format are kept even if their content would
+        fail validation (:meth:`get` removes those when it meets them), and so are an entry
+        that uses an unregistered sky basis (another process may need it) and symbolic links.
+
+        Raises:
+            CacheDirectoryError: the directory exists but cannot be listed.
+        """
+        removed: list[str] = []
+        for key in self._entry_names():
+            path = self._path(key)
+            if path.is_symlink() or self._is_current(key):
+                continue
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                continue
+            except OSError:
+                continue
+            removed.append(path.name)
+        return tuple(removed)
 
     def get(
         self,
@@ -300,7 +384,7 @@ class TableCache:
         path = self._path(key)
         if path.is_symlink() or not path.exists():
             return None
-        tables = self._load(
+        tables, remove = self._load(
             path,
             key,
             backend.name,
@@ -310,7 +394,7 @@ class TableCache:
             geometry,
             grid,
         )
-        if tables is None:
+        if tables is None and remove:
             # An OSError (e.g. a directory in the entry's place) is still just a miss.
             with contextlib.suppress(OSError):
                 path.unlink(missing_ok=True)
@@ -418,6 +502,11 @@ class TableCache:
             BackendResultMismatchError: the computed tables' backend name, version, state,
                 geometry or grid differ from the request; nothing is stored.
             CacheKeyError: the backend's name or version cannot be encoded as UTF-8.
+            CacheReentryError: the backend, while computing this key, asked this thread's
+                cache for the same key. (Another key works.)
+
+        Any other exception from the backend or from :meth:`put` (for example a
+        ``ValueError`` that is not a storage failure) propagates unchanged.
         """
         cached = self.get(backend, state, geometry, grid)
         if cached is not None:
@@ -425,11 +514,23 @@ class TableCache:
         key = cache_key(
             backend.name, backend.version, backend_class_name(backend), state, geometry, grid
         )
+        active: set[str] = self._computing.__dict__.setdefault("keys", set())
+        if key in active:
+            raise CacheReentryError(
+                f"backend {backend.name!r} asked the cache for the entry it is computing "
+                f"(key {key[:12]}...): waiting for itself would never end. A backend must not "
+                "call get_or_compute for its own request; ask for a different key or compute "
+                "directly"
+            )
         with self._key_lock(key):
             cached = self.get(backend, state, geometry, grid)
             if cached is not None:
                 return cached
-            computed = backend.compute(state, geometry, grid)
+            active.add(key)
+            try:
+                computed = backend.compute(state, geometry, grid)
+            finally:
+                active.discard(key)
             mismatches = [
                 name
                 for name, ok in (
@@ -465,7 +566,9 @@ class TableCache:
         state: AtmosphereState,
         geometry: SunViewGeometry,
         grid: SpectralGrid,
-    ) -> AtmosphereTables | None:
+    ) -> tuple[AtmosphereTables | None, bool]:
+        """``(tables, remove)``: the tables or ``None`` for a miss, and whether a missed file
+        is to be removed (not when it needs a sky basis this process has not registered)."""
         # A damaged or hostile file can raise several exception types; exactly those listed in
         # _UNREADABLE_ENTRY_ERRORS mean "this entry is unusable" and are a miss. Anything else
         # propagates.
@@ -478,13 +581,16 @@ class TableCache:
                 np.load(handle, allow_pickle=False) as archive,
             ):
                 if set(archive.files) != set(_MEMBERS):
-                    return None
+                    return None, True
                 members = {name: archive[name] for name in _MEMBERS}
-            return _validate(
+            tables = _validate(
                 members, key, backend_name, backend_version, backend_class, state, geometry, grid
             )
+            return tables, True
+        except UnsupportedSkyBasisError:
+            return None, False
         except _UNREADABLE_ENTRY_ERRORS:
-            return None
+            return None, True
 
 
 def _validate(
@@ -520,6 +626,12 @@ def _validate(
     if not isinstance(stored_hash, str):
         return None
     tables_meta = {k: v for k, v in meta.items() if k not in _CACHE_META_KEYS}
+    entries = tables_meta.get("sky_bases")
+    if isinstance(entries, list) and any(
+        not isinstance(e, dict) or not isinstance(e.get("name"), str) for e in entries
+    ):
+        # A damaged entry (not an entry whose basis is merely unregistered here).
+        return None
     tables = AtmosphereTables.from_arrays_and_metadata(
         {name: members[name] for name in _ARRAY_FIELDS}, tables_meta, grid
     )

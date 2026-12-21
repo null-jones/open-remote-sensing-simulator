@@ -11,7 +11,7 @@ import struct
 import numpy as np
 from numpy.typing import NDArray
 
-from orss.errors import AtmosphereError
+from orss.errors import AtmosphereError, PickleRefusedError
 
 __all__: list[str] = []
 
@@ -86,3 +86,43 @@ def update_array(digest: hashlib._Hash, value: NDArray[np.float64]) -> None:
 def pack_floats(*values: float) -> bytes:
     """Little-endian float64 bytes of ``values``, with ``-0.0`` as ``0.0``."""
     return b"".join(struct.pack("<d", v + 0.0) for v in values)
+
+
+def require_text(name: str, value: object, *, error: type[AtmosphereError]) -> None:
+    """Raise ``error`` unless ``value`` is a non-blank ``str`` that encodes as UTF-8.
+
+    A lone surrogate (``"\\ud800"``) is a valid Python ``str`` but cannot be encoded, so it
+    would pass construction and fail later, in a hash or a file name; it is refused here and
+    the message names the field.
+    """
+    if not isinstance(value, str) or not value.strip():
+        raise error(f"{name} must be a non-empty string, got {value!r}")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise error(
+            f"{name} must be text that encodes as UTF-8, but it contains a lone surrogate "
+            f"(U+{ord(value[exc.start]):04X}) at index {exc.start}; remove it"
+        ) from exc
+
+
+def refuse_state_restore(cls_name: str) -> PickleRefusedError:
+    """The error raised by ``__setstate__`` of the immutable value classes: they reduce
+    through their constructors, so a pickle that restores state directly is foreign or from an
+    older layout, and is refused instead of loading unvalidated."""
+    return PickleRefusedError(
+        f"cannot unpickle a {cls_name} by restoring its state directly: {cls_name} pickles "
+        "through its constructor, which validates every value. This pickle was written by an "
+        "older version of ORSS or was built by hand; rebuild the object from its parameters"
+    )
+
+
+def require_exact_type(obj: object, cls: type) -> None:
+    """Raise :class:`~orss.errors.PickleRefusedError` if ``obj`` is an instance of a subclass
+    of ``cls``: reducing through ``cls``'s constructor would return the base class."""
+    if type(obj) is not cls:
+        raise PickleRefusedError(
+            f"cannot pickle an instance of {type(obj).__qualname__}, a subclass of "
+            f"{cls.__qualname__}: it would be restored as {cls.__qualname__} and lose its "
+            "type and any added state"
+        )

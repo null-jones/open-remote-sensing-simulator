@@ -142,7 +142,7 @@ def test_end_to_end_from_a_time_and_a_site() -> None:
         position, view_zenith_deg=0.0, view_azimuth_deg=0.0
     )
     grid = SpectralGrid.regular(400.0, 900.0, 5.0)
-    solar = synthetic_solar_irradiance(grid)
+    solar = synthetic_solar_irradiance()
     state = AtmosphereState(
         surface_pressure_hpa=1013.25,
         aod_550nm=0.1,
@@ -158,7 +158,7 @@ def test_end_to_end_from_a_time_and_a_site() -> None:
     # Equinox noon at latitude 40: the sun is 40 degrees from the zenith (declination ~0,
     # equation of time -7 min changes the hour angle by 1.8 degrees, so zenith within 3 deg).
     assert geometry.solar_zenith_deg == pytest.approx(40.0, abs=3.0)
-    expected = solar.spectrum.values * math.cos(math.radians(geometry.solar_zenith_deg))
+    expected = solar.on_grid(grid).values * math.cos(math.radians(geometry.solar_zenith_deg))
     expected = expected / geometry.earth_sun_distance_au**2
     # One cos and one division on top of the 1 AU values: rounding 1e-16; 1e-13 is margin.
     assert ghi == pytest.approx(expected, rel=1e-13, abs=0)

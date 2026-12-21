@@ -26,13 +26,21 @@ import json
 import math
 import struct
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from typing import Any, Protocol, runtime_checkable
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from orss.atmosphere._common import pack_floats, real_scalar, update_array, update_text
+from orss.atmosphere._common import (
+    pack_floats,
+    real_scalar,
+    refuse_state_restore,
+    require_exact_type,
+    require_text,
+    update_array,
+    update_text,
+)
 from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.atmosphere.sun import SolarPosition, direction_vector
 from orss.core import SpectralGrid
@@ -160,8 +168,13 @@ class AtmosphereState:
         return pack_floats(*(getattr(self, f.name) for f in fields(self)))
 
     def __reduce__(self) -> tuple[Callable[[dict[str, Any]], AtmosphereState], tuple[Any, ...]]:
-        """Pickle through the constructor, so that unpickling validates."""
+        """Pickle through the constructor, so that unpickling validates. A subclass is refused
+        (it would come back as ``AtmosphereState``)."""
+        require_exact_type(self, AtmosphereState)
         return (_rebuild_state, ({f.name: getattr(self, f.name) for f in fields(self)},))
+
+    def __setstate__(self, state: object) -> None:
+        raise refuse_state_restore("AtmosphereState")
 
     def __copy__(self) -> AtmosphereState:
         return self
@@ -371,8 +384,13 @@ class SunViewGeometry:
     def __reduce__(
         self,
     ) -> tuple[Callable[[dict[str, Any]], SunViewGeometry], tuple[Any, ...]]:
-        """Pickle through the constructor, so that unpickling validates."""
+        """Pickle through the constructor, so that unpickling validates. A subclass is refused
+        (it would come back as ``SunViewGeometry``)."""
+        require_exact_type(self, SunViewGeometry)
         return (_rebuild_geometry, ({f.name: getattr(self, f.name) for f in fields(self)},))
+
+    def __setstate__(self, state: object) -> None:
+        raise refuse_state_restore("SunViewGeometry")
 
     def __copy__(self) -> SunViewGeometry:
         return self
@@ -471,9 +489,34 @@ SkyBasisFactory = Callable[[dict[str, Any]], SkyBasis]
 _SKY_BASIS_FACTORIES: dict[str, SkyBasisFactory] = {}
 
 
-def _check_json(value: object, where: str) -> None:
-    """Raise InvalidSkyBasisSpecError unless ``value`` is JSON data with str dict keys."""
-    if value is None or isinstance(value, bool | str | int):
+_MAX_SPEC_DEPTH = 64
+_MAX_SPEC_INT_BITS = 4096  # json.dumps refuses integers over 4300 decimal digits
+
+
+def _check_json(value: object, where: str, depth: int = 0) -> None:
+    """Raise InvalidSkyBasisSpecError unless ``value`` is JSON data with str dict keys, nested
+    at most :data:`_MAX_SPEC_DEPTH` deep (which also refuses a self-referencing container)."""
+    if depth > _MAX_SPEC_DEPTH:
+        raise InvalidSkyBasisSpecError(
+            f"sky basis spec is nested deeper than {_MAX_SPEC_DEPTH} levels at {where[:60]}... "
+            "(a self-referencing spec is refused for the same reason)"
+        )
+    if isinstance(value, str):
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise InvalidSkyBasisSpecError(
+                f"sky basis spec value {where} is text with a lone surrogate"
+            ) from exc
+        return
+    if isinstance(value, int) and not isinstance(value, bool):
+        if value.bit_length() > _MAX_SPEC_INT_BITS:
+            raise InvalidSkyBasisSpecError(
+                f"sky basis spec integer {where} is too large to encode "
+                f"({value.bit_length()} bits; at most {_MAX_SPEC_INT_BITS})"
+            )
+        return
+    if value is None or isinstance(value, bool):
         return
     if isinstance(value, float):
         if not math.isfinite(value):
@@ -481,7 +524,7 @@ def _check_json(value: object, where: str) -> None:
         return
     if isinstance(value, list | tuple):
         for i, item in enumerate(value):
-            _check_json(item, f"{where}[{i}]")
+            _check_json(item, f"{where}[{i}]", depth + 1)
         return
     if isinstance(value, dict):
         for key, item in value.items():
@@ -489,7 +532,8 @@ def _check_json(value: object, where: str) -> None:
                 raise InvalidSkyBasisSpecError(
                     f"sky basis spec keys must be strings, got {key!r} at {where}"
                 )
-            _check_json(item, f"{where}[{key!r}]")
+            _check_json(key, f"key {key!r} of {where}", depth + 1)
+            _check_json(item, f"{where}[{key!r}]", depth + 1)
         return
     raise InvalidSkyBasisSpecError(
         f"sky basis spec value {where} is not JSON-serialisable: {type(value).__name__}"
@@ -501,12 +545,27 @@ def _canonical_spec(spec: object) -> dict[str, Any]:
     if not isinstance(spec, dict):
         raise InvalidSkyBasisSpecError(f"sky basis spec must be a dict, got {type(spec).__name__}")
     _check_json(spec, "spec")
-    result: dict[str, Any] = json.loads(json.dumps(spec, allow_nan=False))
+    try:
+        result: dict[str, Any] = json.loads(json.dumps(spec, allow_nan=False))
+    except (ValueError, OverflowError, RecursionError, TypeError) as exc:
+        raise InvalidSkyBasisSpecError(f"sky basis spec cannot be encoded as JSON: {exc}") from exc
     return result
 
 
 def _spec_text(spec: dict[str, Any]) -> str:
     return json.dumps(spec, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _basis_spec(basis: SkyBasis) -> dict[str, Any]:
+    """The canonical spec of ``basis``; any exception from its ``to_spec()`` becomes
+    :class:`~orss.errors.InvalidSkyBasisSpecError`."""
+    try:
+        raw = basis.to_spec()
+    except Exception as exc:
+        raise InvalidSkyBasisSpecError(
+            f"sky basis {type(basis).__name__}.to_spec() raised {type(exc).__name__}: {exc}"
+        ) from exc
+    return _canonical_spec(raw)
 
 
 def register_sky_basis(name: str, factory: SkyBasisFactory) -> None:
@@ -592,29 +651,82 @@ def _isotropic_factory(spec: dict[str, Any]) -> SkyBasis:
 register_sky_basis("isotropic", _isotropic_factory)
 
 
+_PROBE_ZENITH_DEG = (0.0, 30.0, 60.0, 90.0, 15.0, 75.0, 45.0)
+_PROBE_AZIMUTH_DEG = (0.0, 90.0, 180.0, 270.0, 45.0, 315.0, 200.0)
+
+
+def _basis_key(basis: SkyBasis) -> tuple[str, str, float]:
+    """``(name, canonical spec text, horizontal irradiance factor)``: what the content hash
+    uses to identify a basis, and therefore what table equality compares."""
+    return (
+        basis.name,
+        _spec_text(_basis_spec(basis)),
+        real_scalar(
+            f"sky basis {basis.name!r}: horizontal_irradiance_factor",
+            basis.horizontal_irradiance_factor,
+            lo=0.0,
+            hi=None,
+            lo_inclusive=False,
+            hi_inclusive=False,
+            error=TableValueError,
+        ),
+    )
+
+
+def _probe(basis: SkyBasis) -> FloatArray:
+    """The basis evaluated at fixed directions (to compare a basis with its rebuilt twin)."""
+    try:
+        return np.asarray(
+            basis.evaluate(np.array(_PROBE_ZENITH_DEG), np.array(_PROBE_AZIMUTH_DEG)),
+            dtype=np.float64,
+        )
+    except Exception as exc:
+        raise TableValueError(
+            f"sky basis {basis.name!r} ({type(basis).__name__}).evaluate failed at the probe "
+            f"directions: {type(exc).__name__}: {exc}"
+        ) from exc
+
+
+def _checked_basis_values(name: str, values: FloatArray) -> FloatArray:
+    """``values`` of a basis, which must be finite and >= 0 (a radiance shape)."""
+    if not np.isfinite(values).all():
+        raise TableValueError(f"sky basis {name!r} returned non-finite values")
+    if (values < 0.0).any():
+        raise TableValueError(
+            f"sky basis {name!r} returned negative values (smallest {float(values.min())!r}); "
+            "a basis is a non-negative angular shape"
+        )
+    return values
+
+
 def _validated_basis(basis: object) -> SkyBasis:
-    """Check that ``basis`` is a well-formed basis that the registry reproduces exactly."""
+    """Check that ``basis`` is a well-formed basis that the registry reproduces exactly.
+
+    Identity is ``(name, canonical spec text, horizontal irradiance factor)``, the data the
+    content hash uses, plus the values at fixed probe directions, so a basis whose ``__eq__``
+    lies or that carries hidden state that the spec does not capture is refused.
+    """
     if not isinstance(basis, SkyBasis):
         raise TableValueError(
             "sky_bases must contain only sky basis objects (with name, "
             "horizontal_irradiance_factor, evaluate and to_spec)"
         )
     name = basis.name
-    if not isinstance(name, str) or not name.strip():
-        raise TableValueError(f"sky_bases: a basis name must be a non-empty string, got {name!r}")
-    real_scalar(
-        f"sky basis {name!r}: horizontal_irradiance_factor",
-        basis.horizontal_irradiance_factor,
-        lo=None,
-        hi=None,
-        lo_inclusive=False,
-        hi_inclusive=False,
-        error=TableValueError,
-    )
-    spec = _canonical_spec(basis.to_spec())
-    rebuilt = sky_basis_from_spec(name, spec)
+    require_text("sky_bases: a basis name", name, error=TableValueError)
+    key = _basis_key(basis)
+    rebuilt = sky_basis_from_spec(name, json.loads(key[1]))
     try:
-        same = type(rebuilt) is type(basis) and bool(rebuilt == basis)
+        same = (
+            type(rebuilt) is type(basis)
+            and bool(rebuilt == basis)
+            and _basis_key(rebuilt) == key
+            and np.array_equal(
+                _checked_basis_values(name, _probe(rebuilt)),
+                _checked_basis_values(name, _probe(basis)),
+            )
+        )
+    except AtmosphereError:
+        raise
     except Exception:
         same = False
     if not same:
@@ -687,11 +799,6 @@ def _require_not_above(name: str, array: FloatArray, bound_name: str, bound: Flo
         raise TableConsistencyError(f"{name} must not exceed {bound_name} at any wavelength")
 
 
-def _require_text(name: str, value: object) -> None:
-    if not isinstance(value, str) or not value.strip():
-        raise TableValueError(f"{name} must be a non-empty string, got {value!r}")
-
-
 def _rebuild_tables(
     wavelength_nm: FloatArray, arrays: dict[str, FloatArray], metadata: dict[str, Any]
 ) -> AtmosphereTables:
@@ -702,7 +809,7 @@ def _rebuild_tables(
     return AtmosphereTables.from_arrays_and_metadata(arrays, metadata, grid)
 
 
-@dataclass(frozen=True, eq=False, kw_only=True)
+@dataclass(frozen=True, eq=False, kw_only=True, slots=True)
 class AtmosphereTables:
     """The atmosphere's side of the ADR-0001 assembly, on one spectral grid.
 
@@ -791,6 +898,12 @@ class AtmosphereTables:
     solar_label: str
     solar_is_synthetic: bool
     approximation: str
+    # Private, computed at construction (the tables are immutable): the identity of each basis
+    # and the content hash, cached on first use.
+    _basis_keys: tuple[tuple[str, str, float], ...] = field(
+        default=(), init=False, repr=False, compare=False
+    )
+    _content_hash: str | None = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.grid, SpectralGrid):
@@ -803,13 +916,14 @@ class AtmosphereTables:
             if not isinstance(getattr(self, flag), bool):
                 raise TableValueError(f"{flag} must be a bool")
         for text in ("backend_name", "backend_version", "solar_label", "approximation"):
-            _require_text(text, getattr(self, text))
+            require_text(text, getattr(self, text), error=TableValueError)
         try:
             candidates = tuple(self.sky_bases)
         except TypeError as exc:
             raise TableValueError("sky_bases must be a sequence of sky basis objects") from exc
         bases = tuple(_validated_basis(b) for b in candidates)
         object.__setattr__(self, "sky_bases", bases)
+        object.__setattr__(self, "_basis_keys", tuple(_basis_key(b) for b in bases))
 
         n = self.grid.size
         k = len(bases)
@@ -940,7 +1054,7 @@ class AtmosphereTables:
         ``E_diff(lambda) = sum_j coeff[j](lambda) * F_j`` with ``F_j`` the basis's
         ``horizontal_irradiance_factor`` (sr).
         """
-        factors = np.array([b.horizontal_irradiance_factor for b in self.sky_bases], dtype=float)
+        factors = np.array([key[2] for key in self._basis_keys], dtype=float)
         result: FloatArray = factors @ self.sky_radiance_coeff_w_m2_sr_nm
         return result
 
@@ -987,6 +1101,7 @@ class AtmosphereTables:
                     f"sky basis {basis.name!r} returned values of shape {values.shape} for "
                     f"directions of shape {shape}"
                 )
+            _checked_basis_values(basis.name, values)
             result += values[..., np.newaxis] * self.sky_radiance_coeff_w_m2_sr_nm[j]
         return result
 
@@ -1016,7 +1131,8 @@ class AtmosphereTables:
             "state": {f.name: getattr(self.state, f.name) for f in fields(self.state)},
             "geometry": {f.name: getattr(self.geometry, f.name) for f in fields(self.geometry)},
             "sky_bases": [
-                {"name": b.name, "spec": _canonical_spec(b.to_spec())} for b in self.sky_bases
+                {"name": name, "spec": json.loads(spec_text)}
+                for name, spec_text, _factor in self._basis_keys
             ],
             "two_way_resolved": self.two_way_resolved,
             "solar_label": self.solar_label,
@@ -1065,10 +1181,15 @@ class AtmosphereTables:
             raise TableValueError(
                 f"metadata must have exactly the keys {sorted(expected_keys)}, got {got}"
             )
-        if metadata["metadata_version"] != _METADATA_VERSION:
+        version = metadata["metadata_version"]
+        if (
+            not isinstance(version, int)
+            or isinstance(version, bool)
+            or version != _METADATA_VERSION
+        ):
             raise TableValueError(
-                f"unsupported metadata_version {metadata['metadata_version']!r}; "
-                f"this version reads {_METADATA_VERSION}"
+                f"unsupported metadata_version {version!r}; this version reads the integer "
+                f"{_METADATA_VERSION}"
             )
         state_data, geometry_data = metadata["state"], metadata["geometry"]
         if not isinstance(state_data, Mapping) or not isinstance(geometry_data, Mapping):
@@ -1106,11 +1227,16 @@ class AtmosphereTables:
         tuple[Any, ...],
     ]:
         """Pickle through the constructor (via :meth:`from_arrays_and_metadata`), so that
-        unpickled tables are validated and immutable."""
+        unpickled tables are validated and immutable. A subclass is refused (it would come back
+        as ``AtmosphereTables``)."""
+        require_exact_type(self, AtmosphereTables)
         return (
             _rebuild_tables,
             (np.array(self.grid.wavelength_nm), dict(self.to_arrays()), self.to_metadata()),
         )
+
+    def __setstate__(self, state: object) -> None:
+        raise refuse_state_restore("AtmosphereTables")
 
     def __copy__(self) -> AtmosphereTables:
         return self
@@ -1143,17 +1269,21 @@ class AtmosphereTables:
         8. ``backend_name``, ``backend_version``, ``solar_label`` and ``approximation`` (texts).
 
         It does not depend on ``PYTHONHASHSEED``, the platform's byte order or the process.
+        The value is computed once and kept (the tables are immutable).
         """
+        cached = self._content_hash
+        if cached is not None:
+            return cached
         digest = hashlib.sha256()
         update_text(digest, _TABLES_HASH_TAG)
         update_array(digest, self.grid.wavelength_nm)
         for name in TABLE_ARRAY_FIELDS:
             update_array(digest, getattr(self, name))
         digest.update(struct.pack(">Q", len(self.sky_bases)))
-        for basis in self.sky_bases:
-            update_text(digest, basis.name)
-            update_text(digest, _spec_text(_canonical_spec(basis.to_spec())))
-            digest.update(pack_floats(basis.horizontal_irradiance_factor))
+        for name, spec_text, factor in self._basis_keys:
+            update_text(digest, name)
+            update_text(digest, spec_text)
+            digest.update(pack_floats(factor))
         digest.update(b"\x01" if self.two_way_resolved else b"\x00")
         digest.update(b"\x01" if self.solar_is_synthetic else b"\x00")
         digest.update(self.state.canonical_bytes())
@@ -1162,7 +1292,9 @@ class AtmosphereTables:
         update_text(digest, self.backend_version)
         update_text(digest, self.solar_label)
         update_text(digest, self.approximation)
-        return digest.hexdigest()
+        result = digest.hexdigest()
+        object.__setattr__(self, "_content_hash", result)
+        return result
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, AtmosphereTables):
@@ -1170,7 +1302,7 @@ class AtmosphereTables:
         return (
             self.grid == other.grid
             and all(np.array_equal(getattr(self, n), getattr(other, n)) for n in TABLE_ARRAY_FIELDS)
-            and self.sky_bases == other.sky_bases
+            and self._basis_keys == other._basis_keys
             and self.two_way_resolved == other.two_way_resolved
             and self.state == other.state
             and self.geometry == other.geometry
@@ -1232,8 +1364,8 @@ class NoAtmosphereBackend:
     Attributes:
         solar_1au: the solar irradiance at 1 AU; brought onto the requested grid with
             :meth:`~orss.atmosphere.solar_irradiance.SolarSpectrum.on_grid` (so it must
-            cover every bin of the grid, half a step beyond each end, unless it is already
-            on the grid).
+            cover every bin of the grid, half a step beyond each end, if it is tabulated; an
+            analytic Planck spectrum covers any grid).
     """
 
     solar_1au: SolarSpectrum

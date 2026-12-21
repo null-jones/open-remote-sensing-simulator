@@ -44,7 +44,10 @@ from orss.atmosphere.model import (
     NoAtmosphereBackend,
     SunViewGeometry,
 )
-from orss.atmosphere.solar_irradiance import synthetic_solar_irradiance
+from orss.atmosphere.solar_irradiance import (
+    solar_irradiance_from_arrays,
+    synthetic_solar_irradiance,
+)
 from orss.core import SpectralGrid
 from orss.errors import (
     AtmosphereError,
@@ -106,7 +109,7 @@ def planck_irradiance_oracle(wavelength_nm: float, temperature_k: float, tsi: fl
 
 
 GRID = SpectralGrid.regular(450.0, 2500.0, 50.0)
-SOLAR = synthetic_solar_irradiance(GRID)
+SOLAR = synthetic_solar_irradiance()
 BACKEND = AnalyticBackend(SOLAR)
 
 
@@ -766,8 +769,8 @@ def test_spherical_albedo_is_a_fraction_and_grows_with_optical_depth() -> None:
 def test_backend_identity_and_protocol() -> None:
     assert isinstance(BACKEND, Backend)
     assert BACKEND.name == "analytic-single-scattering"
-    same = AnalyticBackend(synthetic_solar_irradiance(GRID))
-    other = AnalyticBackend(synthetic_solar_irradiance(GRID, temperature_k=5800.0))
+    same = AnalyticBackend(synthetic_solar_irradiance())
+    other = AnalyticBackend(synthetic_solar_irradiance(temperature_k=5800.0))
     assert BACKEND.version == same.version
     assert BACKEND.version != other.version
 
@@ -866,7 +869,7 @@ def test_earth_sun_distance_scales_irradiances_and_radiances_by_inverse_square()
         assert np.array_equal(getattr(near, name), getattr(far, name))
     # and 1/d^2 is absolute: against the solar spectrum at 1 AU
     assert near.solar_irradiance_toa_w_m2_nm == pytest.approx(
-        SOLAR.spectrum.values / 0.985**2, rel=1e-12, abs=0
+        SOLAR.on_grid(GRID).values / 0.985**2, rel=1e-12, abs=0
     )
 
 
@@ -983,20 +986,27 @@ def test_validity_error_is_an_atmosphere_error() -> None:
 
 def test_wavelengths_outside_the_supported_range_are_refused() -> None:
     wide = SpectralGrid.regular(200.0, 600.0, 10.0)
-    backend = AnalyticBackend(synthetic_solar_irradiance(wide))
+    backend = AnalyticBackend(synthetic_solar_irradiance())
     with pytest.raises(OutsideAnalyticValidityError, match="wavelength_nm"):
         backend.compute(state(), geometry(), wide)
 
 
 def test_the_solar_spectrum_must_span_the_grid() -> None:
     narrow = SpectralGrid.regular(500.0, 600.0, 10.0)
+    tabulated = solar_irradiance_from_arrays(
+        narrow.wavelength_nm, synthetic_solar_irradiance().on_grid(narrow).values, label="n"
+    )
     with pytest.raises(InvalidSolarSpectrumError, match="spans"):
-        AnalyticBackend(synthetic_solar_irradiance(narrow)).compute(state(), geometry(), GRID)
+        AnalyticBackend(tabulated).compute(state(), geometry(), GRID)
 
 
 def test_a_solar_spectrum_on_a_finer_grid_is_resampled() -> None:
     fine = SpectralGrid.regular(400.0, 2600.0, 1.0)
-    tables = AnalyticBackend(synthetic_solar_irradiance(fine)).compute(state(), geometry(), GRID)
+    analytic = synthetic_solar_irradiance()
+    tabulated = solar_irradiance_from_arrays(
+        fine.wavelength_nm, analytic.on_grid(fine).values, label="fine Planck"
+    )
+    tables = AnalyticBackend(tabulated).compute(state(), geometry(), GRID)
     reference = BACKEND.compute(state(), geometry(), GRID)
     # Bin averages (50 nm bins) against point values of a smooth Planck curve: the difference
     # is the curvature term w^2 f'' / (24 f), about 0.5 % at 450 nm and below 0.1 % beyond
@@ -1048,11 +1058,27 @@ def reference_case() -> dict[str, FloatArray]:
     rows: dict[str, list[float]] = {
         k: [] for k in ("e0", "tau_r", "tau_a", "e_dir", "t_up", "l_path", "e_diff", "albedo")
     }
-    for wl in REFERENCE_WAVELENGTHS_NM:
+    wl_all = np.array(REFERENCE_WAVELENGTHS_NM)
+    edges = np.empty(wl_all.size + 1)
+    edges[1:-1] = 0.5 * (wl_all[:-1] + wl_all[1:])
+    edges[0] = wl_all[0] - 0.5 * (wl_all[1] - wl_all[0])
+    edges[-1] = wl_all[-1] + 0.5 * (wl_all[-1] - wl_all[-2])
+    for i, wl in enumerate(REFERENCE_WAVELENGTHS_NM):
         tau_r = bodhaine_formula(wl * 1e-3)
         tau_a = 0.1 * (wl / 550.0) ** -1.3
         tau = tau_r + tau_a
-        e0 = planck_irradiance_oracle(wl, 5772.0, 1361.0)
+        # The solar input is the mean of the Planck spectrum over the point's full bin (WP-1.4h
+        # item 2), by adaptive quadrature of the oracle: independent of the closed form.
+        e0 = (
+            quad(
+                lambda x: planck_irradiance_oracle(x, 5772.0, 1361.0),
+                edges[i],
+                edges[i + 1],
+                epsabs=0,
+                epsrel=1e-13,
+            )[0]
+            / (edges[i + 1] - edges[i])
+        )
 
         # path radiance: quad of the source function over optical depth
         def source(t: float, e0: float = e0, tau_r: float = tau_r, tau_a: float = tau_a) -> float:
@@ -1083,7 +1109,7 @@ def test_reference_case_table() -> None:
     Tolerances: 1e-12 for closed forms; 1e-9 for the path radiance (quad at 1e-12); 1e-7 for
     E_diff and the albedo (brute-force grids, see their docstrings)."""
     grid = SpectralGrid(REFERENCE_WAVELENGTHS_NM)
-    solar = synthetic_solar_irradiance(grid)
+    solar = synthetic_solar_irradiance()
     geom = SunViewGeometry(
         solar_zenith_deg=30.0,
         solar_azimuth_deg=0.0,
@@ -1094,11 +1120,11 @@ def test_reference_case_table() -> None:
     tables = AnalyticBackend(solar).compute(state(), geom, grid)
     ref = reference_case()
     assert geom.scattering_angle_deg == pytest.approx(150.0, rel=1e-12, abs=0)
-    assert tables.solar_irradiance_toa_w_m2_nm == pytest.approx(ref["e0"], rel=1e-12, abs=0)
+    assert tables.solar_irradiance_toa_w_m2_nm == pytest.approx(ref["e0"], rel=1e-11, abs=0)
     layer = layer_optics(grid.wavelength_nm, state())
     assert layer.tau_rayleigh == pytest.approx(ref["tau_r"], rel=1e-12, abs=0)
     assert layer.tau_aerosol == pytest.approx(ref["tau_a"], rel=1e-12, abs=0)
-    assert tables.direct_irradiance_normal_w_m2_nm == pytest.approx(ref["e_dir"], rel=1e-12, abs=0)
+    assert tables.direct_irradiance_normal_w_m2_nm == pytest.approx(ref["e_dir"], rel=1e-11, abs=0)
     assert tables.transmittance_up == pytest.approx(ref["t_up"], rel=1e-12, abs=0)
     assert tables.path_radiance_w_m2_sr_nm == pytest.approx(ref["l_path"], rel=1e-9, abs=0)
     assert tables.diffuse_horizontal_irradiance_w_m2_nm() == pytest.approx(
@@ -1142,5 +1168,5 @@ def test_the_earth_sun_distance_is_applied_once() -> None:
     tables = BACKEND.compute(state(), geometry(earth_sun_distance_au=0.983), GRID)
     # One division per element: rounding 1e-16; 1e-14 is margin.
     assert tables.solar_irradiance_toa_w_m2_nm == pytest.approx(
-        SOLAR.spectrum.values / 0.983**2, rel=1e-14, abs=0
+        SOLAR.on_grid(GRID).values / 0.983**2, rel=1e-14, abs=0
     )

@@ -1034,8 +1034,8 @@ class AnalyticBackend:
     Attributes:
         solar_1au: the solar irradiance at 1 AU, brought onto the requested grid with
             :meth:`~orss.atmosphere.solar_irradiance.SolarSpectrum.on_grid` (it must cover
-            every bin of the grid, half a step beyond each end, unless it is already on the
-            grid); the backend applies the Earth-Sun distance, once.
+            every bin of the grid, half a step beyond each end, if it is tabulated; an analytic
+            Planck spectrum covers any grid); the backend applies the Earth-Sun distance, once.
     """
 
     solar_1au: SolarSpectrum

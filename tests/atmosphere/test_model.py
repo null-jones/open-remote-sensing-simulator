@@ -37,7 +37,10 @@ from orss.atmosphere.model import (
     register_sky_basis,
     sky_basis_from_spec,
 )
-from orss.atmosphere.solar_irradiance import synthetic_solar_irradiance
+from orss.atmosphere.solar_irradiance import (
+    solar_irradiance_from_arrays,
+    synthetic_solar_irradiance,
+)
 from orss.atmosphere.sun import SolarPosition, solar_position
 from orss.core import SpectralGrid
 from orss.errors import (
@@ -1738,14 +1741,14 @@ SOLAR_GRID = SpectralGrid.regular(400.0, 900.0, 1.0)
 
 class TestNoAtmosphereBackend:
     def make_tables(self, distance: float = 0.983) -> tuple[AtmosphereTables, FloatArray]:
-        solar = synthetic_solar_irradiance(SOLAR_GRID)
+        solar = synthetic_solar_irradiance()
         geom = geometry(solar_zenith_deg=35.0, earth_sun_distance_au=distance)
         t = NoAtmosphereBackend(solar).compute(state(), geom, SOLAR_GRID)
-        return t, solar.spectrum.values
+        return t, solar.on_grid(SOLAR_GRID).values
 
     def test_satisfies_protocol(self) -> None:
         """WP-1.4 AC6: the backend has a name, a version and compute (runtime and static)."""
-        backend: Backend = NoAtmosphereBackend(synthetic_solar_irradiance(SOLAR_GRID))
+        backend: Backend = NoAtmosphereBackend(synthetic_solar_irradiance())
         assert isinstance(backend, Backend)
         assert backend.name == "no-atmosphere"
         assert not isinstance(object(), Backend)
@@ -1782,7 +1785,7 @@ class TestNoAtmosphereBackend:
 
     def test_provenance_fields(self) -> None:
         """Item 9: the tables carry the solar label and synthetic flag and approximation 'none'."""
-        solar = synthetic_solar_irradiance(SOLAR_GRID)
+        solar = synthetic_solar_irradiance()
         t = NoAtmosphereBackend(solar).compute(state(), geometry(), SOLAR_GRID)
         assert t.solar_label == solar.label
         assert t.solar_is_synthetic is True
@@ -1802,7 +1805,7 @@ class TestNoAtmosphereBackend:
     def test_sensor_altitude_does_not_matter(self) -> None:
         """Item 9: with no atmosphere any sensor altitude is accepted, and gives the same
         arrays as a sensor above the atmosphere."""
-        backend = NoAtmosphereBackend(synthetic_solar_irradiance(SOLAR_GRID))
+        backend = NoAtmosphereBackend(synthetic_solar_irradiance())
         high = backend.compute(state(), geometry(), SOLAR_GRID)
         low = backend.compute(state(), geometry(sensor_altitude_m=500.0), SOLAR_GRID)
         for name in ARRAY_FIELDS:
@@ -1813,8 +1816,12 @@ class TestNoAtmosphereBackend:
         """WP-1.4 AC6, item 2: a 0.1 nm solar spectrum is bin-averaged onto a 1 nm grid, end
         points included (the bins are full bins)."""
         fine = SpectralGrid.regular(390.0, 910.0, 0.1)
-        coarse_values = synthetic_solar_irradiance(SOLAR_GRID).spectrum.values
-        t = NoAtmosphereBackend(synthetic_solar_irradiance(fine)).compute(
+        analytic = synthetic_solar_irradiance()
+        coarse_values = analytic.on_grid(SOLAR_GRID).values
+        tabulated = solar_irradiance_from_arrays(
+            fine.wavelength_nm, analytic.on_grid(fine).values, label="fine Planck"
+        )
+        t = NoAtmosphereBackend(tabulated).compute(
             state(), geometry(earth_sun_distance_au=1.0), SOLAR_GRID
         )
         # The solar spectrum is smooth on 1 nm (relative curvature ~1e-6 per nm^2 at most):
@@ -1824,34 +1831,36 @@ class TestNoAtmosphereBackend:
     def test_grid_not_covered(self) -> None:
         """WP-1.4 AC6: a solar spectrum that does not cover the grid's bins is refused."""
         narrow = SpectralGrid.regular(500.0, 600.0, 1.0)
+        tabulated = solar_irradiance_from_arrays(
+            narrow.wavelength_nm, synthetic_solar_irradiance().on_grid(narrow).values, label="n"
+        )
         with pytest.raises(InvalidSolarSpectrumError, match="needs"):
-            NoAtmosphereBackend(synthetic_solar_irradiance(narrow)).compute(
-                state(), geometry(), SOLAR_GRID
-            )
+            NoAtmosphereBackend(tabulated).compute(state(), geometry(), SOLAR_GRID)
 
     def test_spectrum_spanning_only_the_points_is_refused(self) -> None:
         """Item 2: a solar spectrum that spans the grid's points but not the half step beyond
         them is refused (its end bins would be uncovered)."""
         exact = SpectralGrid.regular(400.0, 900.0, 0.5)
+        tabulated = solar_irradiance_from_arrays(
+            exact.wavelength_nm, synthetic_solar_irradiance().on_grid(exact).values, label="e"
+        )
         with pytest.raises(InvalidSolarSpectrumError, match=r"399\.5"):
-            NoAtmosphereBackend(synthetic_solar_irradiance(exact)).compute(
-                state(), geometry(), SOLAR_GRID
-            )
+            NoAtmosphereBackend(tabulated).compute(state(), geometry(), SOLAR_GRID)
 
     def test_version_depends_on_the_solar_spectrum(self) -> None:
         """WP-1.4 AC6, item 9: the version is the algorithm version plus the spectrum digest, so
         a different spectrum gives a different version (cache key)."""
-        solar = synthetic_solar_irradiance(SOLAR_GRID)
+        solar = synthetic_solar_irradiance()
         a = NoAtmosphereBackend(solar)
-        b = NoAtmosphereBackend(synthetic_solar_irradiance(SOLAR_GRID, temperature_k=5800.0))
-        same = NoAtmosphereBackend(synthetic_solar_irradiance(SOLAR_GRID))
+        b = NoAtmosphereBackend(synthetic_solar_irradiance(temperature_k=5800.0))
+        same = NoAtmosphereBackend(synthetic_solar_irradiance())
         assert a.version != b.version
         assert a.version == same.version
         assert a.version == f"2+{solar.digest()[:12]}"
 
     def test_bad_arguments_are_package_errors(self) -> None:
         """Item 7: wrong types raise the package's errors, not AttributeError."""
-        backend = NoAtmosphereBackend(synthetic_solar_irradiance(SOLAR_GRID))
+        backend = NoAtmosphereBackend(synthetic_solar_irradiance())
         with pytest.raises(InvalidAtmosphereStateError, match="AtmosphereState"):
             backend.compute(None, geometry(), SOLAR_GRID)  # type: ignore[arg-type]
         with pytest.raises(InvalidGeometryError, match="SunViewGeometry"):

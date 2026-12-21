@@ -22,6 +22,7 @@ __all__ = [
     "CacheEntryPathError",
     "CacheError",
     "CacheKeyError",
+    "CacheReentryError",
     "CacheStoreError",
     "CacheStoreWarning",
     "GridMismatchError",
@@ -47,6 +48,7 @@ __all__ = [
     "OrssError",
     "OutputTooLargeError",
     "OutsideAnalyticValidityError",
+    "PickleRefusedError",
     "QuantityMismatchError",
     "ResponseOutsideGridError",
     "ResponseTruncatedError",
@@ -239,12 +241,24 @@ class TableConsistencyError(AtmosphereError):
     top-of-atmosphere value, or a two-way product above its un-attenuated counterpart."""
 
 
+class PickleRefusedError(AtmosphereError):
+    """Pickling or unpickling an atmosphere object was refused: a pickle that restores state
+    directly (instead of going through the constructor, which validates), or an instance of a
+    subclass (which the constructor-based reduction would silently turn into the base class)."""
+
+
 class CacheError(AtmosphereError):
     """Base class for errors of the atmosphere table cache (:mod:`orss.atmosphere.cache`)."""
 
 
 class CacheDirectoryError(CacheError):
     """The cache directory path exists and is not a directory, or cannot be created."""
+
+
+class CacheReentryError(CacheError):
+    """``TableCache.get_or_compute`` was called for a key whose computation is already running
+    in the same thread (a backend that asks the cache for its own entry): waiting would never
+    end."""
 
 
 class CacheKeyError(CacheError):

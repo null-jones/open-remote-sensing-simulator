@@ -23,10 +23,16 @@ from orss.atmosphere.model import (
 )
 from orss.atmosphere.solar_irradiance import synthetic_solar_irradiance
 from orss.core import SpectralGrid
-from orss.errors import CacheDirectoryError, CacheKeyError, CacheStoreError, CacheStoreWarning
+from orss.errors import (
+    CacheDirectoryError,
+    CacheKeyError,
+    CacheStoreError,
+    CacheStoreWarning,
+    TableValueError,
+)
 
 GRID = SpectralGrid.regular(400.0, 410.0, 1.0)
-SOLAR = synthetic_solar_irradiance(SpectralGrid.regular(390.0, 420.0, 0.5))
+SOLAR = synthetic_solar_irradiance()
 STATE = AtmosphereState(
     surface_pressure_hpa=1013.25,
     aod_550nm=0.1,
@@ -281,8 +287,10 @@ class TestA5Surrogates:
             cache.get(bad, STATE, GEOMETRY, GRID)
         with pytest.raises(CacheKeyError, match="backend_name"):
             cache.get_or_compute(bad, STATE, GEOMETRY, GRID)
-        with pytest.raises(CacheKeyError, match="backend_name"):
-            cache.put(bad.compute(STATE, GEOMETRY, GRID), bad)
+        # Item 5 of WP-1.4h: the tables themselves refuse the surrogate, so a backend that
+        # produces it fails at construction of its tables, naming the field.
+        with pytest.raises(TableValueError, match="backend_name"):
+            bad.compute(STATE, GEOMETRY, GRID)
 
 
 # ------------------------------------------------------------------ A6
