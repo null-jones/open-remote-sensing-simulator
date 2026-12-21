@@ -368,10 +368,10 @@ def test_directory_failure_leaves_nothing_and_keeps_existing(
     with atomic_directory(tmp_path, "d", overwrite=False) as tmp:
         (tmp / "a").write_bytes(b"1")
     expected: Any = exc_type if exc_type is KeyboardInterrupt else ProductWriteError
-    with (
+    with (  # noqa: PT012
         pytest.raises(expected),
         atomic_directory(tmp_path, "d", overwrite=True, replaceable=any_dir) as tmp,
-    ):  # noqa: PT012
+    ):
         (tmp / "sub").mkdir()
         (tmp / "sub" / "partial").write_bytes(b"x")
         raise exc_type("boom")
