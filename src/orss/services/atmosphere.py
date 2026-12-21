@@ -8,11 +8,20 @@ provenance), and a request whose result would be meaningless is refused with a
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from orss.atmosphere.analytic import AnalyticBackend
+from orss.atmosphere.analytic import (
+    MAX_SLANT_OPTICAL_DEPTH,
+    MAX_WAVELENGTH_NM,
+    MAX_ZENITH_DEG,
+    MIN_WAVELENGTH_NM,
+    AnalyticBackend,
+    aerosol_optical_depth,
+    rayleigh_optical_depth,
+)
 from orss.atmosphere.model import (
     AtmosphereState,
     AtmosphereTables,
@@ -59,15 +68,19 @@ class AerosolOptics:
     asymmetry: float
 
 
-#: Nominal values chosen by ORSS for the four aerosol types of the atmosphere document. They
-#: are NOT the 6S models the document names and have not been checked against a source; they
-#: only order the types sensibly (urban absorbs most, maritime and desert are coarse).
+#: Aerosol optics at 550 nm for the four aerosol types of the atmosphere document, as read by
+#: the WP-1.12 reviewer from Hess, Koepke and Schult 1998 (Bull. Amer. Meteor. Soc. 79, 831)
+#: and Dubovik et al. 2002 (J. Atmos. Sci. 59, 590). They are representative values, not the
+#: 6S models; "urban" is strongly absorbing. Plausible ranges (exponent, single-scattering
+#: albedo, asymmetry): continental 1.1-1.8, 0.89-0.98, 0.63-0.71; maritime 0.05-0.8,
+#: 0.97-1.00, 0.72-0.78; urban 1.2-1.9, 0.80-0.97, 0.60-0.70; desert 0-0.6, 0.92-0.98,
+#: 0.66-0.74.
 AEROSOL_OPTICS: Mapping[str, AerosolOptics] = MappingProxyType(
     {
-        "continental": AerosolOptics(1.3, 0.92, 0.70),
+        "continental": AerosolOptics(1.4, 0.925, 0.70),
         "maritime": AerosolOptics(0.3, 0.99, 0.76),
         "urban": AerosolOptics(1.4, 0.82, 0.69),
-        "desert": AerosolOptics(0.3, 0.90, 0.73),
+        "desert": AerosolOptics(0.2, 0.945, 0.70),
     }
 )
 
@@ -85,7 +98,8 @@ def pressure_from_elevation_hpa(elevation_m: float) -> float:
         Pressure, hPa.
 
     Validity: the standard atmosphere only; the other AFGL profiles differ by a few hPa near
-    the ground. Reference: U.S. Standard Atmosphere, 1976, NOAA/NASA/USAF, Part 1.
+    the ground and by up to about 3 to 5 % at 5 km (not checked). Reference:
+    U.S. Standard Atmosphere, 1976, NOAA/NASA/USAF, Part 1.
 
     Raises:
         ValueError: outside the valid range.
@@ -101,14 +115,17 @@ def pressure_from_elevation_hpa(elevation_m: float) -> float:
 class AtmosphereSetup:
     """A resolved atmosphere: what to compute tables with, and what was not honoured."""
 
+    grid: SpectralGrid
+
     state: AtmosphereState
     geometry: SunViewGeometry
     backend: Backend
     warnings: tuple[Issue, ...]
 
-    def compute_tables(self, grid: SpectralGrid) -> AtmosphereTables:
-        """``backend.compute(state, geometry, grid)``; the backend's refusals propagate."""
-        return self.backend.compute(self.state, self.geometry, grid)
+    def compute_tables(self, grid: SpectralGrid | None = None) -> AtmosphereTables:
+        """``backend.compute(state, geometry, grid)``, on the resolved grid by default (pass a
+        chunk of it to compute in chunks); the backend's refusals propagate."""
+        return self.backend.compute(self.state, self.geometry, self.grid if grid is None else grid)
 
 
 def _warning(document: str, path: str, code: IssueCode, message: str, value: object) -> Issue:
@@ -117,6 +134,7 @@ def _warning(document: str, path: str, code: IssueCode, message: str, value: obj
 
 
 def _refuse(document: str, path: str, message: str, value: float) -> SpecValidationError:
+    """A refusal as one structured error issue."""
     return SpecValidationError(
         [Issue(document, path, IssueCode.UNSUPPORTED_BY_BACKEND, message, value)]
     )
@@ -126,8 +144,8 @@ def _geometry(
     sun: SunAngles | SunFromTime,
     origin: GeodeticOrigin | None,
     platform: Platform,
-    sensor_altitude_m: float | None,
 ) -> SunViewGeometry:
+    """The geometry for a sensor above the atmosphere (``sensor_altitude_m=None``)."""
     if isinstance(sun, SunAngles):
         return SunViewGeometry(
             solar_zenith_deg=sun.solar_zenith_deg,
@@ -135,7 +153,6 @@ def _geometry(
             view_zenith_deg=platform.view_zenith_deg,
             view_azimuth_deg=platform.view_azimuth_deg,
             earth_sun_distance_au=sun.earth_sun_distance_au,
-            sensor_altitude_m=sensor_altitude_m,
         )
     if origin is None:
         raise SpecValidationError(
@@ -161,7 +178,6 @@ def _geometry(
         position,
         view_zenith_deg=platform.view_zenith_deg,
         view_azimuth_deg=platform.view_azimuth_deg,
-        sensor_altitude_m=sensor_altitude_m,
     )
 
 
@@ -199,14 +215,88 @@ def _pressure(
     return pressure
 
 
+def _check_analytic_validity(
+    state: AtmosphereState,
+    geometry: SunViewGeometry,
+    sun: SunAngles | SunFromTime,
+    grid: SpectralGrid,
+) -> None:
+    """Refuse now what the analytic backend would refuse when computing the tables."""
+    sun_path = "/sun/solar_zenith_deg" if isinstance(sun, SunAngles) else "/sun/time_utc"
+    angles = (
+        ("scene", sun_path, geometry.solar_zenith_deg),
+        ("sensor", "/platform/view_zenith_deg", geometry.view_zenith_deg),
+    )
+    for document, path, zenith in angles:
+        if zenith > MAX_ZENITH_DEG:
+            raise _refuse(
+                document,
+                path,
+                f"the analytic atmosphere accepts zenith angles up to {MAX_ZENITH_DEG:g} "
+                f"degrees, got {zenith:.2f}",
+                zenith,
+            )
+    if grid.start_nm < MIN_WAVELENGTH_NM or grid.stop_nm > MAX_WAVELENGTH_NM:
+        raise _refuse(
+            "run",
+            "/spectral_grid",
+            f"the analytic atmosphere covers {MIN_WAVELENGTH_NM:g} to {MAX_WAVELENGTH_NM:g} nm, "
+            f"the grid runs from {grid.start_nm:g} to {grid.stop_nm:g} nm",
+            grid.start_nm,
+        )
+    wavelength = grid.wavelength_nm
+    molecules = rayleigh_optical_depth(wavelength, state.surface_pressure_hpa)
+    shape = aerosol_optical_depth(wavelength, 1.0, state.angstrom_exponent)
+    # The backend's rule: (molecular + aerosol depth) / cos(zenith) <= 1 at every wavelength.
+    document, path, zenith = max(angles, key=lambda item: item[2])
+    limit = MAX_SLANT_OPTICAL_DEPTH * math.cos(math.radians(zenith))
+    if (molecules + state.aod_550nm * shape <= limit).all():
+        return
+    largest_aod = float(((limit - molecules) / shape).min())
+    where = f"a zenith angle of {zenith:.1f} degrees from {grid.start_nm:g} nm"
+    if largest_aod >= 0.0:
+        accepted = math.floor(largest_aod * 1000.0) / 1000.0
+        raise _refuse(
+            "atmosphere",
+            "/model/aod_550nm",
+            f"too hazy for the single-scattering atmosphere at {where} (slant optical depth "
+            f"above {MAX_SLANT_OPTICAL_DEPTH:g}); the largest accepted value is {accepted:.3f}",
+            state.aod_550nm,
+        )
+    fitting = wavelength[molecules <= limit]
+    start = (
+        f"start the grid at {math.ceil(fitting[0])} nm or above"
+        if fitting.size
+        else "use longer wavelengths"
+    )
+    deepest = float(molecules.max())
+    if deepest < MAX_SLANT_OPTICAL_DEPTH:
+        below = math.floor(math.degrees(math.acos(deepest / MAX_SLANT_OPTICAL_DEPTH)))
+        raise _refuse(
+            document,
+            path,
+            f"no aerosol optical depth is accepted at {where}: the molecules alone exceed slant "
+            f"optical depth {MAX_SLANT_OPTICAL_DEPTH:g}; keep the zenith below {below} degrees "
+            f"(with no aerosol) or {start}",
+            zenith,
+        )
+    raise _refuse(
+        "run",
+        "/spectral_grid",
+        f"no aerosol optical depth is accepted at {where}: the molecules alone exceed slant "
+        f"optical depth {MAX_SLANT_OPTICAL_DEPTH:g} at any angle; {start}",
+        grid.start_nm,
+    )
+
+
 def resolve_atmosphere(
     atmosphere: AtmosphereSpec,
     *,
     sun: SunAngles | SunFromTime,
     platform: Platform,
     solar_1au: SolarSpectrum,
+    grid: SpectralGrid,
     origin: GeodeticOrigin | None = None,
-    airborne_as_spaceborne: bool = False,
 ) -> AtmosphereSetup:
     """Resolve an atmosphere document for one acquisition.
 
@@ -221,24 +311,21 @@ def resolve_atmosphere(
         solar_1au: solar irradiance at 1 AU, W m^-2 nm^-1.
         origin: ``scene.origin``: needed for a time-given sun; its height (m) is the default
             surface elevation.
-        airborne_as_spaceborne: for a sensor below :data:`SPACE_ALTITUDE_M`, compute as if it
-            were above the atmosphere (with a warning) instead of refusing. The path radiance
-            and attenuation are then those of the whole atmosphere: path radiance is 2 to 3
-            times too high at 3 km and about 30 % too high at 10 km (see
-            :class:`~orss.atmosphere.model.SunViewGeometry`).
+        grid: the run's spectral grid, nm; validity is checked for it now, before rendering.
 
     Returns:
-        State, geometry, backend and warnings.
+        State, geometry, backend, grid and warnings.
 
     Raises:
-        SpecValidationError: a sensor inside the atmosphere (standard_profile, unless allowed),
-            the sun below the horizon, a time-given sun without an origin, or a surface height
-            outside -500 to 9000 m.
+        SpecValidationError: with ``standard_profile``, a sensor below
+            :data:`SPACE_ALTITUDE_M`, a zenith angle above the backend's limit, a grid outside
+            its wavelength range or too thick an atmosphere (the message says what would be
+            accepted); with either type, the sun below the horizon, a time-given sun without
+            an origin, or a surface height outside -500 to 9000 m.
     """
     warnings: list[Issue] = []
     model = atmosphere.model
     backend: Backend
-    airborne = platform.altitude_m < SPACE_ALTITUDE_M
     if isinstance(model, NoAtmosphere):
         backend = NoAtmosphereBackend(solar_1au)
         state = AtmosphereState(
@@ -248,28 +335,17 @@ def resolve_atmosphere(
             aerosol_single_scattering_albedo=1.0,
             aerosol_asymmetry=0.0,
         )
-        geometry = _geometry(sun, origin, platform, None)
+        geometry = _geometry(sun, origin, platform)
     else:
-        if airborne and not airborne_as_spaceborne:
+        if platform.altitude_m < SPACE_ALTITUDE_M:
             raise _refuse(
                 "sensor",
                 "/platform/altitude_m",
-                f"the analytic atmosphere backend supports only a sensor above the atmosphere "
-                f"(at least {SPACE_ALTITUDE_M:g} m); use an atmosphere of type none or allow "
-                "airborne_as_spaceborne",
+                f"the analytic atmosphere works only for sensors above the atmosphere (at least "
+                f"{SPACE_ALTITUDE_M:g} m). Choose a satellite sensor, or atmosphere type 'none', "
+                "which costs all atmospheric effects: no sky light (black shadows), no haze or "
+                "path radiance, unattenuated sun",
                 platform.altitude_m,
-            )
-        if airborne:
-            warnings.append(
-                _warning(
-                    "sensor",
-                    "/platform/altitude_m",
-                    IssueCode.NOT_HONOURED,
-                    "computed as if the sensor were above the whole atmosphere: path radiance is "
-                    "2 to 3 times too high at 3 km and about 30% too high at 10 km, and upward "
-                    "attenuation is overstated",
-                    platform.altitude_m,
-                )
             )
         backend = AnalyticBackend(solar_1au)
         warnings.append(
@@ -302,7 +378,7 @@ def resolve_atmosphere(
                 "atmosphere",
                 "/model/aerosol_type",
                 IssueCode.APPROXIMATED,
-                f"nominal ORSS optics, not the 6S model: Angstrom exponent "
+                f"representative optics, not the 6S model: Angstrom exponent "
                 f"{optics.angstrom_exponent}, single-scattering albedo "
                 f"{optics.single_scattering_albedo}, asymmetry {optics.asymmetry}",
                 model.aerosol_type,
@@ -315,7 +391,8 @@ def resolve_atmosphere(
             aerosol_single_scattering_albedo=optics.single_scattering_albedo,
             aerosol_asymmetry=optics.asymmetry,
         )
-        geometry = _geometry(sun, origin, platform, None)
+        geometry = _geometry(sun, origin, platform)
+        _check_analytic_validity(state, geometry, sun, grid)
     if solar_1au.is_synthetic:
         warnings.append(
             _warning(
@@ -327,5 +404,5 @@ def resolve_atmosphere(
             )
         )
     return AtmosphereSetup(
-        state=state, geometry=geometry, backend=backend, warnings=tuple(warnings)
+        state=state, geometry=geometry, backend=backend, grid=grid, warnings=tuple(warnings)
     )

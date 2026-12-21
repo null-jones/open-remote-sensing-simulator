@@ -66,6 +66,11 @@ class TransferBlock:
         row_offset: image row of the block's first row.
         col_offset: image column of the block's first column.
 
+    **For renderers.** The last transfer node must lie at or beyond the end of the tables'
+    grid, and the first at or before its start: assembly never extrapolates and refuses a grid
+    that stops short. A pixel whose rays miss the scene is NaN, not 0 (0 is a black surface
+    and would enter the environment mean).
+
     Arrays are copied to read-only float64. NaN marks a missing value; infinities and negative
     values are refused.
 

@@ -20,6 +20,7 @@ from orss.services.atmosphere import (
     pressure_from_elevation_hpa,
     resolve_atmosphere,
 )
+from orss.services.specs.crosscheck import load_run_bundle
 from orss.services.specs.documents import load_text
 from orss.services.specs.presets import list_presets, load_preset
 from orss.specs.codes import IssueCode, Severity
@@ -41,7 +42,7 @@ def spec(**model: Any) -> AtmosphereSpec:
 
 
 def resolve(atmosphere: AtmosphereSpec, **changes: Any) -> AtmosphereSetup:
-    arguments: dict[str, Any] = {"sun": SUN, "platform": SPACE, "solar_1au": SOLAR}
+    arguments: dict[str, Any] = {"sun": SUN, "platform": SPACE, "solar_1au": SOLAR, "grid": GRID}
     arguments.update(changes)
     return resolve_atmosphere(atmosphere, **arguments)
 
@@ -65,11 +66,12 @@ def all_documents() -> list[AtmosphereSpec]:
 @pytest.mark.parametrize("document", all_documents(), ids=lambda d: d.metadata.name)
 def test_every_preset_and_example_resolves_and_computes(document: AtmosphereSpec) -> None:
     setup = resolve(document)
-    tables = setup.compute_tables(GRID)
+    tables = setup.compute_tables()
     none = document.model.type == "none"
     assert tables.approximation.startswith("none" if none else "single-scattering;")
     assert tables.geometry == setup.geometry
     assert tables.state == setup.state
+    assert setup.compute_tables(SpectralGrid([600.0, 700.0])).grid.size == 2
 
 
 def test_state_and_geometry_take_the_document_values() -> None:
@@ -112,16 +114,108 @@ def test_no_atmosphere_has_no_warnings_but_the_sun() -> None:
     assert paths(setup) == {"atmosphere:": IssueCode.APPROXIMATED}
 
 
-def test_airborne_sensor_is_refused_unless_allowed() -> None:
-    platform = Platform(type="fixed", altitude_m=2000.0)
+def test_an_airborne_sensor_is_refused_with_what_to_do_instead() -> None:
     with pytest.raises(SpecValidationError) as caught:
-        resolve(spec(), platform=platform)
-    issue = caught.value.issues[0]
+        resolve(spec(), platform=Platform(type="fixed", altitude_m=2000.0))
+    (issue,) = caught.value.issues
     assert (issue.document, issue.path) == ("sensor", "/platform/altitude_m")
     assert issue.code is IssueCode.UNSUPPORTED_BY_BACKEND
-    setup = resolve(spec(), platform=platform, airborne_as_spaceborne=True)
-    assert setup.geometry.sensor_altitude_m is None
-    assert paths(setup)["sensor:/platform/altitude_m"] is IssueCode.NOT_HONOURED
+    for words in ("only for sensors above the atmosphere", "satellite", "'none'", "black shadows"):
+        assert words in issue.message
+
+
+def test_aerosol_optics_are_the_reviewed_values() -> None:
+    assert {
+        name: (o.angstrom_exponent, o.single_scattering_albedo, o.asymmetry)
+        for name, o in AEROSOL_OPTICS.items()
+    } == {
+        "continental": (1.4, 0.925, 0.70),
+        "maritime": (0.3, 0.99, 0.76),
+        "urban": (1.4, 0.82, 0.69),
+        "desert": (0.2, 0.945, 0.70),
+    }
+
+
+BLUE = SpectralGrid.regular(400.0, 700.0, 10.0)
+
+
+def refusal(atmosphere: AtmosphereSpec, **changes: Any) -> Any:
+    with pytest.raises(SpecValidationError) as caught:
+        resolve(atmosphere, **changes)
+    (issue,) = caught.value.issues
+    assert issue.code is IssueCode.UNSUPPORTED_BY_BACKEND
+    return issue
+
+
+def sun(zenith_deg: float) -> SunAngles:
+    return SunAngles(type="angles", solar_zenith_deg=zenith_deg, solar_azimuth_deg=0)
+
+
+def test_haze_is_refused_when_resolved_with_the_largest_accepted_depth() -> None:
+    """A clear AOD 0.1 sky is already too thick from 400 nm at a sun zenith of 60 degrees."""
+    issue = refusal(spec(aod_550nm=0.1), sun=sun(60), grid=BLUE)
+    assert (issue.document, issue.path) == ("atmosphere", "/model/aod_550nm")
+    accepted = float(issue.message.rsplit(" ", 1)[1])
+    assert 0.0 < accepted < 0.1
+    resolve(spec(aod_550nm=accepted), sun=sun(60), grid=BLUE).compute_tables()
+    refusal(spec(aod_550nm=accepted + 0.002), sun=sun(60), grid=BLUE)
+
+
+def test_when_no_aerosol_load_would_do_the_angle_or_grid_is_named() -> None:
+    issue = refusal(spec(), sun=sun(69), grid=BLUE)
+    assert (issue.document, issue.path) == ("scene", "/sun/solar_zenith_deg")
+    assert "keep the zenith below" in issue.message
+    start = float(issue.message.split("start the grid at ")[1].split()[0])
+    resolve(spec(aod_550nm=0), sun=sun(69), grid=SpectralGrid.regular(start, 700.0, 1.0))
+
+    view = Platform(type="fixed", altitude_m=786_000.0, view_zenith_deg=69)
+    issue = refusal(spec(), platform=view, grid=BLUE)
+    assert (issue.document, issue.path) == ("sensor", "/platform/view_zenith_deg")
+
+    issue = refusal(spec(), grid=SpectralGrid([260.0, 700.0]))
+    assert (issue.document, issue.path) == ("run", "/spectral_grid")
+    assert "at any angle" in issue.message
+    assert "use longer" in refusal(spec(), grid=SpectralGrid([260.0, 270.0])).message
+
+
+def test_angles_and_grid_outside_the_backend_are_refused_when_resolved() -> None:
+    assert refusal(spec(), sun=sun(75)).path == "/sun/solar_zenith_deg"
+    view = Platform(type="fixed", altitude_m=786_000.0, view_zenith_deg=75)
+    assert refusal(spec(), platform=view).path == "/platform/view_zenith_deg"
+    assert refusal(spec(), grid=SpectralGrid([500.0, 2700.0])).path == "/spectral_grid"
+
+
+# What each example run does today: None resolves and computes, else the refused field.
+EXAMPLE_RUNS = {
+    "flat_site_sentinel2": None,
+    "vehicles_uav": ("sensor", "/platform/altitude_m"),
+    "field_spectrometer": ("sensor", "/platform/altitude_m"),
+}
+
+
+def test_every_example_run_is_covered() -> None:
+    found = {p.name.removesuffix(".run.yaml") for p in EXAMPLES.parent.glob("*.run.yaml")}
+    assert found == set(EXAMPLE_RUNS)
+
+
+@pytest.mark.parametrize(("name", "refused"), EXAMPLE_RUNS.items())
+def test_example_run_with_its_own_sun_sensor_and_grid(
+    name: str, refused: tuple[str, str] | None
+) -> None:
+    bundle = load_run_bundle(EXAMPLES.parent / f"{name}.run.yaml")
+    arguments: dict[str, Any] = {
+        "sun": bundle.scene.sun,
+        "origin": bundle.scene.origin,
+        "platform": bundle.sensor.platform,
+        "grid": SpectralGrid(bundle.spectral_grid.wavelengths_nm()),
+        "solar_1au": SOLAR,
+    }
+    if refused is None:
+        setup = resolve_atmosphere(bundle.atmosphere, **arguments)
+        assert setup.compute_tables().grid == arguments["grid"]
+    else:
+        issue = refusal(bundle.atmosphere, **arguments)
+        assert (issue.document, issue.path) == refused
 
 
 @pytest.mark.parametrize(

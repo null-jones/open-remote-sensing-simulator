@@ -1,27 +1,28 @@
 """Radiance assembly: scene transfer plus atmosphere tables give at-sensor radiance.
 
-Implements ADR-0001, Amendment 1 (``docs/physics/assembly.md``)::
+Implements ADR-0001, Amendment 1 as corrected on 2026-12-21 (``docs/physics/assembly.md``)::
 
     L_surf    = E_dir K_dir + sum_j E_sky_j K_sky_j
-    E_g       = E_dir mu0 + E_diff
-    rho_env   = pi <L_surf> / E_g
-    c         = 1 / (1 - s rho_env)
-    dL_sky    = s rho_env E_g c / pi  =  s c <L_surf>
+    <L_surf>  = E_dir <K_dir> + sum_j E_sky_j <K_sky_j>
+    dL_sky    = s <L_surf> / (1 - s <K_sky_iso>)
     L_surf'   = L_surf + dL_sky K_sky_iso
     L_sensor  = L_path + T_dir L_surf' + t_d <L_surf'>
 
-``<.>`` is the mean over the image (the first approximation of the point-spread average), and
+``<.>`` is the environment: by default the mean over the image, or one the caller supplies.
 ``T_dir E_dir``, ``T_dir E_sky_j`` are the backend's two-way fields. ``K`` is interpolated
-linearly from the transfer grid onto the tables' grid. All arrays are on the tables' grid.
+linearly from its transfer grid onto the tables' grid.
 
-An image is assembled in two passes so that it never has to be in memory: add every block to an
-:class:`EnvironmentAccumulator`, call :meth:`~EnvironmentAccumulator.finalize`, then call
-:func:`assemble_block` on every block. The sums are exact fixed-point integers, so the result
-does not depend on the tiling.
+The environment is kept as mean *transfer* (:class:`MeanTransfer`), which holds no atmosphere:
+one pass over the blocks serves any tables of the same sun and view geometry. An image is
+assembled in two passes so that it never has to be in memory: add every block to an
+:class:`EnvironmentAccumulator`, call :meth:`~EnvironmentAccumulator.finalize` with the
+tables, then call :func:`assemble_block` on every block. The sums are exact fixed-point
+integers, so the result does not depend on the tiling.
 
-**Missing values.** A NaN stays NaN in its own pixel. A pixel whose surface radiance is missing
-at a wavelength is left out of the mean at that wavelength (the mean is over the valid pixels);
-if no pixel is valid there, everything is NaN at that wavelength.
+**Missing values.** A NaN stays NaN in its own pixel. Validity for the mean is decided per
+pixel and transfer node: a pixel counts at a node only if ``K_dir`` and every ``K_sky_j`` are
+present there, so all the means at a node are over the same pixels. A node at which no pixel
+is valid has a NaN mean, and everything that interpolates from it is NaN.
 """
 
 from __future__ import annotations
@@ -37,19 +38,30 @@ from numpy.typing import NDArray
 from orss.atmosphere.model import AtmosphereTables
 from orss.core import interpolate_array
 from orss.core.grid import SpectralGrid
-from orss.errors import AssemblyMismatchError, InvalidTransferError, UnphysicalEnvironmentError
+from orss.errors import (
+    AssemblyMismatchError,
+    InvalidTransferError,
+    SpectralError,
+    UnphysicalEnvironmentError,
+)
 from orss.render.transfer import TransferBlock
+from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue
 
 __all__ = [
     "MAX_IMAGE_PIXELS",
+    "MAX_TRANSFER_VALUE",
     "AssemblyProvenance",
     "Environment",
     "EnvironmentAccumulator",
+    "MeanTransfer",
     "RadianceBlock",
+    "ReflectanceBackground",
     "assemble_block",
     "assemble_radiance",
     "combine_provenance",
+    "environment_from",
+    "environment_share_inside",
     "surface_leaving_radiance",
 ]
 
@@ -57,11 +69,18 @@ FloatArray = NDArray[np.float64]
 
 #: Largest image the exact mean can sum without integer overflow, pixels.
 MAX_IMAGE_PIXELS = 2**28
-# The mean is summed in fixed point, high part in units of 2^-24 and remainder in units of
-# 2^-56: with values below 1024 and at most 2^28 pixels neither int64 sum can overflow.
-_HIGH_SCALE = 2.0**24
+#: Transfer values must be below this for the exact mean (sun glint can reach thousands).
+MAX_TRANSFER_VALUE = 16384.0
+# The mean is summed in fixed point, high part in units of 2^-20 and remainder in units of
+# 2^-52: with values below 2^14 and at most 2^28 pixels neither int64 sum can overflow.
+_HIGH_SCALE = 2.0**20
 _LOW_SCALE = 2.0**32
-_MAX_VALUE = 1024.0
+# 6S environment functions, sensor above the atmosphere (Vermote et al. 1997, IEEE TGRS 35,
+# 675): F(r) = 1 - sum a_i exp(-b_i r), r in km.
+_MOLECULAR_TERMS = ((0.930, 0.080), (0.070, 1.100))
+_AEROSOL_TERMS = ((0.448, 0.270), (0.552, 2.83))
+# Below this share of the neighbour light from inside the image, its own mean is warned about.
+_ENOUGH_SHARE = 0.9
 
 # Backends known to hold no gas absorption. For any other the provenance says it is not stated.
 _GAS_FREE_BACKENDS = frozenset({"analytic-single-scattering", "no-atmosphere"})
@@ -81,10 +100,12 @@ class AssemblyProvenance:
         solar_label: the solar spectrum; ``solar_is_synthetic`` if not a measurement.
         sky: ``(name, spec)`` of every sky basis used.
         gas_absorption: ``"none: no gas absorption"`` or ``"not stated by the tables"``.
-        environment: how the environment average was formed.
+        environment: where the environment mean came from: ``"image mean"``,
+            ``"supplied: <label>"`` or ``"background reflectance: <name>"``.
         two_way_resolved: whether the two-way products were formed at higher resolution.
         tables_sha256: :meth:`AtmosphereTables.content_hash` of each set of tables used.
-        warnings: warnings from resolving the documents (see ``orss.services.atmosphere``).
+        warnings: warnings from resolving the documents (see ``orss.services.atmosphere``)
+            and about the environment.
     """
 
     approximation: str
@@ -118,7 +139,9 @@ class AssemblyProvenance:
         }
 
 
-def _provenance(tables: AtmosphereTables, warnings: tuple[Issue, ...]) -> AssemblyProvenance:
+def _provenance(
+    tables: AtmosphereTables, environment: str, warnings: tuple[Issue, ...]
+) -> AssemblyProvenance:
     gas = (
         "none: no gas absorption"
         if tables.backend_name in _GAS_FREE_BACKENDS
@@ -136,7 +159,7 @@ def _provenance(tables: AtmosphereTables, warnings: tuple[Issue, ...]) -> Assemb
         solar_is_synthetic=tables.solar_is_synthetic,
         sky=tuple((basis.name, basis.to_spec()) for basis in tables.sky_bases),
         gas_absorption=gas,
-        environment="scene mean",
+        environment=environment,
         two_way_resolved=tables.two_way_resolved,
         tables_sha256=(tables.content_hash(),),
         warnings=warnings,
@@ -177,26 +200,110 @@ def combine_provenance(parts: Sequence[AssemblyProvenance]) -> AssemblyProvenanc
     )
 
 
+def _spectrum(name: str, value: object, shape: tuple[int, ...]) -> FloatArray:
+    """A read-only float64 copy, ``shape``, >= 0 and finite or NaN."""
+    try:
+        array = np.array(value, dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise InvalidTransferError(f"{name} must be real numbers: {exc}") from exc
+    if array.shape != shape:
+        raise InvalidTransferError(f"{name} must have shape {shape}, got {array.shape}")
+    if np.isinf(array).any() or (array < 0.0).any():
+        raise InvalidTransferError(f"{name} must be >= 0 and finite, or NaN for a missing value")
+    array.flags.writeable = False
+    return array
+
+
+def _grid(wavelength_nm: object) -> SpectralGrid:
+    try:
+        return SpectralGrid(wavelength_nm)  # type: ignore[arg-type]
+    except SpectralError as exc:
+        raise InvalidTransferError(f"wavelength_nm: {exc}") from exc
+
+
 @dataclass(frozen=True, eq=False, kw_only=True)
-class Environment:
-    """The environment terms of one image, per wavelength of the tables' grid (all ``(n,)``).
+class MeanTransfer:
+    """Mean scene transfer over some area: an environment, free of any atmosphere.
+
+    Valid for tables of the same sun and view geometry as the render it came from.
 
     Attributes:
-        mean_surface_radiance_w_m2_sr_nm: ``<L_surf>``, before coupling.
-        mean_sky_transfer_iso: ``<K_sky_iso>``, dimensionless.
-        valid_pixels: number of pixels in the mean.
-        reflectance: ``rho_env`` (0 where ``E_g`` is 0).
-        coupling_gain: ``c = 1 / (1 - s rho_env)``.
-        sky_increment_w_m2_sr_nm: ``dL_sky``, the extra isotropic sky radiance.
+        wavelength_nm: transfer grid, nm, ``(n,)``.
+        k_dir: ``<K_dir>``, sr^-1, ``(n,)``.
+        k_sky: ``<K_sky_j>``, dimensionless, ``(basis, n)``; basis 0 isotropic.
+        label: what area this is the mean of; goes into provenance.
+
+    Raises:
+        InvalidTransferError: a wrong shape, grid or value, or an empty label.
     """
 
     wavelength_nm: FloatArray
-    transfer_wavelength_nm: FloatArray
-    image_shape: tuple[int, int]
-    mean_surface_radiance_w_m2_sr_nm: FloatArray
-    mean_sky_transfer_iso: FloatArray
-    valid_pixels: NDArray[np.int64]
+    k_dir: FloatArray
+    k_sky: FloatArray
+    label: str
+
+    def __post_init__(self) -> None:
+        grid = _grid(self.wavelength_nm)
+        bases = np.shape(self.k_sky)[0] if np.ndim(self.k_sky) == 2 else 0
+        if bases < 1:
+            raise InvalidTransferError("k_sky must have shape (basis, n)")
+        if not self.label.strip():
+            raise InvalidTransferError("label must say what the mean is over")
+        object.__setattr__(self, "wavelength_nm", grid.wavelength_nm)
+        object.__setattr__(self, "k_dir", _spectrum("k_dir", self.k_dir, (grid.size,)))
+        object.__setattr__(self, "k_sky", _spectrum("k_sky", self.k_sky, (bases, grid.size)))
+
+
+@dataclass(frozen=True, eq=False, kw_only=True)
+class ReflectanceBackground:
+    """Surroundings described by one reflectance spectrum: flat, open and Lambertian.
+
+    Its transfer is ``K_dir = rho cos(sun zenith) / pi`` and ``K_sky_j = rho F_j / pi``
+    (``F_j`` the basis's horizontal irradiance factor, ``pi`` for the isotropic one).
+
+    Attributes:
+        name: what it is (``"dry grass"``); goes into provenance.
+        wavelength_nm: nm, ``(n,)``; must cover the tables' grid.
+        reflectance: fraction in [0, 1], ``(n,)``, NaN where missing.
+
+    Raises:
+        InvalidTransferError: a wrong shape, grid or value, or an empty name.
+    """
+
+    name: str
+    wavelength_nm: FloatArray
     reflectance: FloatArray
+
+    def __post_init__(self) -> None:
+        grid = _grid(self.wavelength_nm)
+        reflectance = _spectrum("reflectance", self.reflectance, (grid.size,))
+        if (reflectance > 1.0).any():
+            raise InvalidTransferError("reflectance must be a fraction in [0, 1]")
+        if not self.name.strip():
+            raise InvalidTransferError("name must not be empty")
+        object.__setattr__(self, "wavelength_nm", grid.wavelength_nm)
+        object.__setattr__(self, "reflectance", reflectance)
+
+
+@dataclass(frozen=True, eq=False, kw_only=True)
+class Environment:
+    """The environment of one image for one set of tables, on the tables' grid.
+
+    Attributes:
+        wavelength_nm: the tables' grid, nm, ``(n,)``.
+        image_shape: ``(rows, cols)``.
+        k_dir: ``<K_dir>``, sr^-1, ``(n,)``.
+        k_sky: ``<K_sky_j>``, ``(basis, n)``.
+        coupling_gain: ``1 / (1 - s <K_sky_iso>)``, ``(n,)``.
+        sky_increment_w_m2_sr_nm: ``dL_sky``, the extra isotropic sky radiance, ``(n,)``.
+        provenance: what the radiance will be made with.
+        tables_sha256: of the tables these terms belong to.
+    """
+
+    wavelength_nm: FloatArray
+    image_shape: tuple[int, int]
+    k_dir: FloatArray
+    k_sky: FloatArray
     coupling_gain: FloatArray
     sky_increment_w_m2_sr_nm: FloatArray
     provenance: AssemblyProvenance
@@ -214,33 +321,42 @@ class RadianceBlock:
     provenance: AssemblyProvenance
 
 
-def _to_tables_grid(block: TransferBlock, tables: AtmosphereTables) -> tuple[FloatArray, ...]:
-    """``(k_dir (r, c, n), k_sky (b, r, c, n))`` on the tables' grid."""
-    n_basis = block.k_sky.shape[0]
+def _check_bases(n_basis: int, tables: AtmosphereTables) -> None:
     if not tables.sky_bases or tables.sky_bases[0].name != "isotropic":
         raise AssemblyMismatchError("sky basis 0 of the tables must be the isotropic basis")
     if n_basis != len(tables.sky_bases):
         raise AssemblyMismatchError(
             f"k_sky has {n_basis} sky bases, the tables have {len(tables.sky_bases)}"
         )
-    target = tables.grid
-    source = SpectralGrid(block.wavelength_nm)
+
+
+def _resample(
+    wavelength_nm: FloatArray, arrays: Sequence[FloatArray], target: SpectralGrid
+) -> list[FloatArray]:
+    """Each ``(..., n)`` array interpolated from ``wavelength_nm`` onto ``target``."""
+    source = SpectralGrid(wavelength_nm)
     if target.start_nm < source.start_nm or target.stop_nm > source.stop_nm:
         raise AssemblyMismatchError(
             f"the transfer grid [{source.start_nm}, {source.stop_nm}] nm does not cover the "
             f"tables' grid [{target.start_nm}, {target.stop_nm}] nm"
         )
     if source == target:
-        return block.k_dir, block.k_sky
-    k_dir = interpolate_array(block.k_dir, source, target)
-    k_sky = np.stack([interpolate_array(k, source, target) for k in block.k_sky])
-    return k_dir, k_sky
+        return list(arrays)
+    return [interpolate_array(array, source, target) for array in arrays]
 
 
-def _surface(k_dir: FloatArray, k_sky: FloatArray, tables: AtmosphereTables) -> FloatArray:
+def _to_tables_grid(block: TransferBlock, tables: AtmosphereTables) -> tuple[FloatArray, ...]:
+    """``(k_dir (r, c, n), k_sky_0, k_sky_1, ...)`` on the tables' grid."""
+    _check_bases(block.k_sky.shape[0], tables)
+    return tuple(_resample(block.wavelength_nm, [block.k_dir, *block.k_sky], tables.grid))
+
+
+def _surface(
+    k_dir: FloatArray, k_sky: Sequence[FloatArray], tables: AtmosphereTables
+) -> FloatArray:
     radiance: FloatArray = k_dir * tables.direct_irradiance_normal_w_m2_nm
-    for j, coefficient in enumerate(tables.sky_radiance_coeff_w_m2_sr_nm):
-        radiance += k_sky[j] * coefficient
+    for k, coefficient in zip(k_sky, tables.sky_radiance_coeff_w_m2_sr_nm, strict=True):
+        radiance += k * coefficient
     return radiance
 
 
@@ -255,78 +371,179 @@ def surface_leaving_radiance(block: TransferBlock, tables: AtmosphereTables) -> 
     Returns:
         W m^-2 sr^-1 nm^-1, shape ``(rows, cols, n)`` on the tables' grid; NaN where missing.
 
-    Validity: any Lambertian or other scene whose response is linear in the illumination.
-    Reference: ADR-0001, Amendment 1.
+    Validity: any scene whose response is linear in the illumination. Reference: ADR-0001,
+    Amendment 1.
     """
-    k_dir, k_sky = _to_tables_grid(block, tables)
+    k_dir, *k_sky = _to_tables_grid(block, tables)
     return _surface(k_dir, k_sky, tables)
 
 
-class _ExactSum:
-    """Order-independent sum over pixels of non-negative ``(pixels, n)`` arrays, NaN skipped."""
+def environment_from(
+    tables: AtmosphereTables,
+    source: MeanTransfer | ReflectanceBackground,
+    *,
+    image_shape: tuple[int, int],
+    warnings: Iterable[Issue] = (),
+) -> Environment:
+    """The environment terms from surroundings the caller supplies; needs no first pass.
 
-    def __init__(self, n: int) -> None:
-        self.high = np.zeros(n, dtype=np.int64)
-        self.low = np.zeros(n, dtype=np.int64)
+    Equations::
+
+        <L_surf> = E_dir <K_dir> + sum_j E_sky_j <K_sky_j>
+        dL_sky   = s <L_surf> / (1 - s <K_sky_iso>)
+
+    The light the atmosphere returns to the ground arrives as isotropic sky, so each further
+    bounce multiplies by ``s <K_sky_iso>``.
+
+    Args:
+        tables: the atmosphere tables.
+        source: mean transfer (for example of a larger or coarser render, from
+            :meth:`EnvironmentAccumulator.mean_transfer`) or a background reflectance.
+        image_shape: ``(rows, cols)`` of the image to be assembled.
+        warnings: warnings to carry into the provenance.
+
+    Raises:
+        AssemblyMismatchError: sky bases or grids that do not fit the tables.
+        UnphysicalEnvironmentError: ``s <K_sky_iso> >= 1``.
+    """
+    if isinstance(source, ReflectanceBackground):
+        mu0 = tables.geometry.cos_solar_zenith
+        rho = source.reflectance
+        factors = [basis.horizontal_irradiance_factor for basis in tables.sky_bases]
+        description = f"background reflectance: {source.name}"
+        arrays = [rho * mu0 / math.pi, *(rho * f / math.pi for f in factors)]
+    else:
+        _check_bases(source.k_sky.shape[0], tables)
+        description = source.label if source.label == "image mean" else f"supplied: {source.label}"
+        arrays = [source.k_dir, *source.k_sky]
+    k_dir, *k_sky = _resample(source.wavelength_nm, arrays, tables.grid)
+    _check_bases(len(k_sky), tables)
+    s = tables.spherical_albedo
+    loop = s * k_sky[0]
+    if (loop >= 1.0).any():
+        raise UnphysicalEnvironmentError(
+            f"spherical albedo times the environment's sky response reaches "
+            f"{float(np.nanmax(loop))!r} (must be below 1); check the transfer values"
+        )
+    gain = 1.0 / (1.0 - loop)
+    return Environment(
+        wavelength_nm=tables.grid.wavelength_nm,
+        image_shape=image_shape,
+        k_dir=k_dir,
+        k_sky=np.stack(k_sky),
+        coupling_gain=gain,
+        sky_increment_w_m2_sr_nm=s * gain * _surface(k_dir, k_sky, tables),
+        provenance=_provenance(tables, description, tuple(warnings)),
+        tables_sha256=tables.content_hash(),
+    )
+
+
+def environment_share_inside(image_extent_m: tuple[float, float]) -> tuple[float, float]:
+    """Share of the scattered neighbour light that starts inside an image of this size.
+
+    6S environment functions ``F(r)`` at ``r = sqrt(height * width) / 2`` (half the side of
+    a square image), for a sensor above the atmosphere::
+
+        F_molecules(r) = 1 - 0.930 exp(-0.080 r) - 0.070 exp(-1.100 r)
+        F_aerosol(r)   = 1 - 0.448 exp(-0.270 r) - 0.552 exp(-2.83 r)        (r in km)
+
+    Args:
+        image_extent_m: ``(height, width)`` of the image on the ground, metres, > 0.
+
+    Returns:
+        ``(molecular, aerosol)`` shares, fractions.
+
+    Validity: a disc stands for the rectangle; nadir view. Reference: Vermote et al. 1997,
+    IEEE Trans. Geosci. Remote Sens. 35(3), 675.
+
+    Raises:
+        AssemblyMismatchError: not two positive finite lengths.
+    """
+    height, width = image_extent_m
+    if not (0.0 < height < math.inf and 0.0 < width < math.inf):
+        raise AssemblyMismatchError(f"image_extent_m must be two lengths > 0, got {image_extent_m}")
+    r_km = math.sqrt(height * width) / 2000.0
+    molecular, aerosol = (
+        1.0 - sum(a * math.exp(-b * r_km) for a, b in terms)
+        for terms in (_MOLECULAR_TERMS, _AEROSOL_TERMS)
+    )
+    return molecular, aerosol
+
+
+def _extent_warnings(
+    tables: AtmosphereTables, image_extent_m: tuple[float, float] | None
+) -> tuple[Issue, ...]:
+    """A warning when the image's own mean stands for surroundings it mostly does not hold."""
+    if not (tables.transmittance_up_diffuse.any() or tables.spherical_albedo.any()):
+        return ()
+    if image_extent_m is None:
+        share = "an unknown share (image_extent_m was not given)"
+    else:
+        molecular, aerosol = environment_share_inside(image_extent_m)
+        if molecular >= _ENOUGH_SHARE and aerosol >= _ENOUGH_SHARE:
+            return ()
+        share = f"only about {100 * molecular:.0f}% (molecules) to {100 * aerosol:.0f}% (aerosol)"
+    message = (
+        f"the image's own mean is used as its surroundings, but {share} of the scattered "
+        "neighbour light comes from inside the image; supply the environment if the "
+        "surroundings differ from the image"
+    )
+    return (Issue("run", "", IssueCode.APPROXIMATED, message, severity=Severity.WARNING),)
+
+
+class _ExactSum:
+    """Order-independent sum over pixels of non-negative ``(pixels, m)`` arrays."""
+
+    def __init__(self) -> None:
+        self.high: NDArray[np.int64] | np.int64 = np.int64(0)
+        self.low: NDArray[np.int64] | np.int64 = np.int64(0)
 
     def add(self, values: FloatArray) -> None:
-        scaled = np.where(np.isnan(values), 0.0, values) * _HIGH_SCALE
+        scaled = values * _HIGH_SCALE
         high = np.floor(scaled)
-        self.high += high.astype(np.int64).sum(axis=0)
-        self.low += np.rint((scaled - high) * _LOW_SCALE).astype(np.int64).sum(axis=0)
+        self.high = self.high + high.astype(np.int64).sum(axis=0)
+        self.low = self.low + np.rint((scaled - high) * _LOW_SCALE).astype(np.int64).sum(axis=0)
 
     def mean(self, count: NDArray[np.int64]) -> FloatArray:
-        total = self.high.astype(np.float64) + self.low.astype(np.float64) / _LOW_SCALE
+        total = np.float64(self.high) + np.float64(self.low) / _LOW_SCALE
         with np.errstate(invalid="ignore", divide="ignore"):
             return np.where(count > 0, total / _HIGH_SCALE / count, np.nan)
 
 
 class EnvironmentAccumulator:
-    """First pass: the image mean of the surface-leaving radiance, block by block.
+    """First pass: the image mean of the scene transfer, block by block. No atmosphere.
 
     Every pixel of the image must be added exactly once.
 
     Args:
-        tables: the atmosphere tables the image will be assembled with.
         image_shape: ``(rows, cols)`` of the whole image.
-        warnings: warnings to carry into the provenance.
 
     Raises:
         AssemblyMismatchError: a shape that is not two positive integers, or more than
             :data:`MAX_IMAGE_PIXELS` pixels.
     """
 
-    def __init__(
-        self,
-        tables: AtmosphereTables,
-        image_shape: tuple[int, int],
-        *,
-        warnings: Iterable[Issue] = (),
-    ) -> None:
+    def __init__(self, image_shape: tuple[int, int]) -> None:
         rows, cols = image_shape
         if rows < 1 or cols < 1 or rows * cols > MAX_IMAGE_PIXELS:
             raise AssemblyMismatchError(
                 f"image_shape must be positive with at most {MAX_IMAGE_PIXELS} pixels, "
                 f"got {image_shape}"
             )
-        self._tables = tables
         self._shape = (int(rows), int(cols))
-        self._warnings = tuple(warnings)
         self._covered = np.zeros(self._shape, dtype=np.bool_)
-        n = tables.grid.size
-        self._surface = _ExactSum(n)
-        self._iso = _ExactSum(n)
-        self._count = np.zeros(n, dtype=np.int64)
-        self._transfer: FloatArray | None = None
+        self._sum = _ExactSum()
+        self._count: NDArray[np.int64] | np.int64 = np.int64(0)
+        self._grid: FloatArray | None = None
+        self._bases = 0
 
     def add(self, block: TransferBlock) -> None:
         """Add one block.
 
         Raises:
-            AssemblyMismatchError: outside the image, overlapping an earlier block, on another
-                transfer grid, or with sky bases that differ from the tables'.
-            InvalidTransferError: a value too large to be a radiance (1024 W m^-2 sr^-1 nm^-1
-                or a sky response of 1024).
+            AssemblyMismatchError: outside the image, overlapping an earlier block, or on
+                another transfer grid or number of sky bases.
+            InvalidTransferError: a value of :data:`MAX_TRANSFER_VALUE` or more.
         """
         rows, cols = block.shape
         r0, c0 = block.row_offset, block.col_offset
@@ -337,60 +554,81 @@ class EnvironmentAccumulator:
         region = self._covered[r0 : r0 + rows, c0 : c0 + cols]
         if region.any():
             raise AssemblyMismatchError(f"block at ({r0}, {c0}) overlaps an earlier block")
-        if self._transfer is not None and not np.array_equal(self._transfer, block.wavelength_nm):
-            raise AssemblyMismatchError("all blocks of an image must share one transfer grid")
-        k_dir, k_sky = _to_tables_grid(block, self._tables)
-        n = self._tables.grid.size
-        surface = _surface(k_dir, k_sky, self._tables).reshape(-1, n)
-        valid = ~np.isnan(surface)
-        iso = np.where(valid, k_sky[0].reshape(-1, n), 0.0)
-        if (surface >= _MAX_VALUE).any() or (iso >= _MAX_VALUE).any():
-            raise InvalidTransferError(
-                f"surface radiance and sky transfer must be below {_MAX_VALUE:g}"
+        if self._grid is not None and (
+            not np.array_equal(self._grid, block.wavelength_nm)
+            or block.k_sky.shape[0] != self._bases
+        ):
+            raise AssemblyMismatchError(
+                "all blocks of an image must share one transfer grid and number of sky bases"
             )
-        self._surface.add(surface)
-        self._iso.add(iso)
-        self._count += valid.sum(axis=0)
+        n = block.wavelength_nm.size
+        # (pixels, 1 + bases, n)
+        stacked = np.stack([block.k_dir, *block.k_sky], axis=2).reshape(rows * cols, -1, n)
+        valid = ~np.isnan(stacked).any(axis=1)
+        values = np.where(valid[:, np.newaxis, :], stacked, 0.0)
+        if (values >= MAX_TRANSFER_VALUE).any():
+            raise InvalidTransferError(
+                f"a transfer value of {float(values.max())!r} is beyond the {MAX_TRANSFER_VALUE:g} "
+                "that the image mean can sum, even for sun glint"
+            )
+        self._sum.add(values.reshape(rows * cols, -1))
+        self._count = self._count + valid.sum(axis=0)
         region[...] = True
-        self._transfer = block.wavelength_nm
+        self._grid = block.wavelength_nm
+        self._bases = block.k_sky.shape[0]
 
-    def finalize(self) -> Environment:
-        """The environment terms once every pixel has been added.
+    def mean_transfer(self, *, label: str = "image mean") -> MeanTransfer:
+        """The image's mean transfer once every pixel has been added.
+
+        Pass ``label`` when it will serve as the environment of another image.
 
         Raises:
             AssemblyMismatchError: pixels are missing.
-            UnphysicalEnvironmentError: ``s rho_env >= 1`` at some wavelength.
         """
-        if self._transfer is None or not self._covered.all():
+        if self._grid is None or not self._covered.all():
             missing = int((~self._covered).sum())
             raise AssemblyMismatchError(f"{missing} image pixels have not been added")
-        tables = self._tables
-        mean = self._surface.mean(self._count)
-        iso = self._iso.mean(self._count)
-        e_ground = tables.global_horizontal_irradiance_w_m2_nm()
-        s = tables.spherical_albedo
-        with np.errstate(invalid="ignore", divide="ignore"):
-            rho = np.where(e_ground > 0.0, math.pi * mean / e_ground, 0.0 * mean)
-        loop = s * rho
-        if (loop >= 1.0).any():
-            raise UnphysicalEnvironmentError(
-                f"spherical albedo times environment reflectance reaches "
-                f"{float(np.nanmax(loop))!r} (must be below 1); check the transfer values"
-            )
-        gain = 1.0 / (1.0 - loop)
-        return Environment(
-            wavelength_nm=tables.grid.wavelength_nm,
-            transfer_wavelength_nm=self._transfer,
+        count = np.broadcast_to(self._count, (1 + self._bases, self._grid.size))
+        mean = self._sum.mean(count.reshape(-1)).reshape(count.shape)
+        return MeanTransfer(wavelength_nm=self._grid, k_dir=mean[0], k_sky=mean[1:], label=label)
+
+    def finalize(
+        self,
+        tables: AtmosphereTables,
+        *,
+        image_extent_m: tuple[float, float] | None = None,
+        warnings: Iterable[Issue] = (),
+    ) -> Environment:
+        """The environment terms with the image's own mean as surroundings.
+
+        Cheap, and may be called again with other tables of the same geometry.
+
+        Args:
+            tables: the atmosphere tables.
+            image_extent_m: ``(height, width)`` of the image on the ground, metres. A warning
+                is added when it is too small for its own mean to stand for its surroundings.
+            warnings: warnings to carry into the provenance.
+
+        Raises:
+            AssemblyMismatchError, UnphysicalEnvironmentError: as :meth:`mean_transfer` and
+                :func:`environment_from`.
+        """
+        return environment_from(
+            tables,
+            self.mean_transfer(),
             image_shape=self._shape,
-            mean_surface_radiance_w_m2_sr_nm=mean,
-            mean_sky_transfer_iso=iso,
-            valid_pixels=self._count.copy(),
-            reflectance=rho,
-            coupling_gain=gain,
-            sky_increment_w_m2_sr_nm=s * gain * mean,
-            provenance=_provenance(tables, self._warnings),
-            tables_sha256=tables.content_hash(),
+            warnings=(*warnings, *_extent_warnings(tables, image_extent_m)),
         )
+
+
+def _adjacency_products(tables: AtmosphereTables) -> tuple[FloatArray, FloatArray]:
+    """``(t_d E_dir (n,), t_d E_sky_j (basis, n))`` from band values. A backend that resolves
+    gas lines will have to supply these (ADR-0001, note of 2026-12-21)."""
+    t_d = tables.transmittance_up_diffuse
+    return (
+        t_d * tables.direct_irradiance_normal_w_m2_nm,
+        t_d * tables.sky_radiance_coeff_w_m2_sr_nm,
+    )
 
 
 def assemble_block(
@@ -401,46 +639,47 @@ def assemble_block(
     Equation (ADR-0001, Amendment 1)::
 
         L = L_path + (T E_dir) K_dir + sum_j (T E_sky_j) K_sky_j + T_dir dL_sky K_sky_iso
-            + t_d (<L_surf> + dL_sky <K_sky_iso>)
+            + (t_d E_dir) <K_dir> + sum_j (t_d E_sky_j) <K_sky_j> + t_d dL_sky <K_sky_iso>
 
-    ``(T E)`` are the two-way fields of the tables; ``dL_sky = s <L_surf> / (1 - s rho_env)``.
+    ``(T E)`` are the two-way fields of the tables.
 
     Args:
-        block: a block that was added to the accumulator.
-        tables: the same tables (checked by content hash).
-        environment: from :meth:`EnvironmentAccumulator.finalize`.
+        block: scene transfer.
+        tables: the tables the environment was formed with (checked by content hash).
+        environment: from :meth:`EnvironmentAccumulator.finalize` or :func:`environment_from`.
 
     Returns:
         Radiance, W m^-2 sr^-1 nm^-1, on the tables' grid.
 
     Raises:
-        AssemblyMismatchError: other tables or transfer grid than the environment's, or a
-            block outside the image.
+        AssemblyMismatchError: other tables than the environment's, a block outside the image,
+            or sky bases or a grid that do not fit.
 
-    Validity: uniform environment (scene mean) rather than the point-spread function; ``t_d``
-    and the coupling term are products of band values, exact only without gas line structure;
-    flat mean reflectance in the coupling gain. Reference: ADR-0001, Amendment 1.
+    Validity: one environment for the whole image rather than the point-spread function; the
+    ``t_d`` and coupling terms are products of band values, exact only without gas line
+    structure. Reference: ADR-0001, Amendment 1.
     """
     if tables.content_hash() != environment.tables_sha256:
-        raise AssemblyMismatchError("the environment was accumulated with other tables")
-    if not np.array_equal(block.wavelength_nm, environment.transfer_wavelength_nm):
-        raise AssemblyMismatchError("the environment was accumulated on another transfer grid")
+        raise AssemblyMismatchError("the environment was formed with other tables")
     rows, cols = block.shape
     if (
         block.row_offset + rows > environment.image_shape[0]
         or block.col_offset + cols > environment.image_shape[1]
     ):
         raise AssemblyMismatchError("the block is outside the environment's image")
-    k_dir, k_sky = _to_tables_grid(block, tables)
+    k_dir, *k_sky = _to_tables_grid(block, tables)
     increment = environment.sky_increment_w_m2_sr_nm
-    mean_coupled = (
-        environment.mean_surface_radiance_w_m2_sr_nm + increment * environment.mean_sky_transfer_iso
+    adjacent_direct, adjacent_sky = _adjacency_products(tables)
+    around = adjacent_direct * environment.k_dir + (
+        tables.transmittance_up_diffuse * increment * environment.k_sky[0]
     )
+    for product, mean in zip(adjacent_sky, environment.k_sky, strict=True):
+        around = around + product * mean
     radiance: FloatArray = k_dir * tables.two_way_direct_w_m2_nm
-    for j, two_way in enumerate(tables.two_way_sky_w_m2_sr_nm):
-        radiance += k_sky[j] * two_way
+    for k, two_way in zip(k_sky, tables.two_way_sky_w_m2_sr_nm, strict=True):
+        radiance += k * two_way
     radiance += k_sky[0] * (tables.transmittance_up * increment)
-    radiance += tables.path_radiance_w_m2_sr_nm + tables.transmittance_up_diffuse * mean_coupled
+    radiance += tables.path_radiance_w_m2_sr_nm + around
     return RadianceBlock(
         wavelength_nm=tables.grid.wavelength_nm,
         radiance_w_m2_sr_nm=radiance,
@@ -451,19 +690,36 @@ def assemble_block(
 
 
 def assemble_radiance(
-    transfer: TransferBlock, tables: AtmosphereTables, *, warnings: Iterable[Issue] = ()
+    transfer: TransferBlock,
+    tables: AtmosphereTables,
+    *,
+    environment: MeanTransfer | ReflectanceBackground | None = None,
+    image_extent_m: tuple[float, float] | None = None,
+    warnings: Iterable[Issue] = (),
 ) -> RadianceBlock:
     """Both passes for an image that is one block (offset zero).
 
     For tiled images use :class:`EnvironmentAccumulator` and :func:`assemble_block`, which
-    give the same result. Arguments and equation as there.
+    give the same result.
+
+    Args:
+        transfer: the whole image.
+        tables: the atmosphere tables.
+        environment: the surroundings; ``None`` takes the image's own mean.
+        image_extent_m: ``(height, width)`` on the ground, metres; used only with the image's
+            own mean, see :meth:`EnvironmentAccumulator.finalize`.
+        warnings: warnings to carry into the provenance.
 
     Raises:
         AssemblyMismatchError: a non-zero offset, or as for the two passes.
-        UnphysicalEnvironmentError: ``s rho_env >= 1``.
+        UnphysicalEnvironmentError: ``s <K_sky_iso> >= 1``.
     """
     if transfer.row_offset or transfer.col_offset:
         raise AssemblyMismatchError("assemble_radiance takes a whole image at offset (0, 0)")
-    accumulator = EnvironmentAccumulator(tables, transfer.shape, warnings=warnings)
-    accumulator.add(transfer)
-    return assemble_block(transfer, tables, accumulator.finalize())
+    if environment is None:
+        accumulator = EnvironmentAccumulator(transfer.shape)
+        accumulator.add(transfer)
+        terms = accumulator.finalize(tables, image_extent_m=image_extent_m, warnings=warnings)
+    else:
+        terms = environment_from(tables, environment, image_shape=transfer.shape, warnings=warnings)
+    return assemble_block(transfer, tables, terms)

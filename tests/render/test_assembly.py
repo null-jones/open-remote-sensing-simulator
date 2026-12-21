@@ -26,10 +26,15 @@ from orss.errors import AssemblyMismatchError, InvalidTransferError, UnphysicalE
 from orss.instrument import band_radiance
 from orss.io import Provenance
 from orss.render.assembly import (
+    MAX_TRANSFER_VALUE,
     EnvironmentAccumulator,
+    MeanTransfer,
+    ReflectanceBackground,
     assemble_block,
     assemble_radiance,
     combine_provenance,
+    environment_from,
+    environment_share_inside,
     surface_leaving_radiance,
 )
 from orss.render.transfer import TransferBlock
@@ -267,10 +272,10 @@ def test_result_does_not_depend_on_tiling(tile_rows: int, tile_cols: int) -> Non
         for r in range(0, 7, tile_rows)
         for c in range(0, 11, tile_cols)
     ]
-    accumulator = EnvironmentAccumulator(tables, (7, 11))
+    accumulator = EnvironmentAccumulator((7, 11))
     for tile in reversed(tiles):
         accumulator.add(tile)
-    environment = accumulator.finalize()
+    environment = accumulator.finalize(tables)
     stitched = np.full_like(whole, -1.0)
     for tile in tiles:
         out = assemble_block(tile, tables, environment)
@@ -286,24 +291,29 @@ def test_result_does_not_depend_on_tiling(tile_rows: int, tile_cols: int) -> Non
 
 
 def test_missing_values_stay_missing_and_leave_the_mean() -> None:
+    """A pixel counts at a node only if all its transfer is there: K_dir missing also takes
+    the pixel's K_sky out of the mean at that node."""
     s, t_d = 0.2, 0.1
     tables = hand_tables(s=s, t_d=t_d)
     rho = np.full((1, 3, 2), 0.3)
     rho[0, 1] = 0.6
-    rho[0, 2, 0] = np.nan  # missing at the first wavelength only
+    rho[0, 2] = 0.9
     block = flat_block(rho, 60.0, tables.grid)
-    accumulator = EnvironmentAccumulator(tables, (1, 3))
+    k_dir = block.k_dir.copy()
+    k_dir[0, 2, 0] = np.nan  # first node only; K_sky of that pixel is still there
+    block = dataclasses.replace(block, k_dir=k_dir)
+    accumulator = EnvironmentAccumulator((1, 3))
     accumulator.add(block)
-    environment = accumulator.finalize()
-    np.testing.assert_array_equal(environment.valid_pixels, [2, 3])
-    np.testing.assert_allclose(environment.reflectance, [0.45, 0.4], rtol=1e-12)
+    mean = accumulator.mean_transfer()
+    np.testing.assert_allclose(mean.k_sky[0], [0.45, 0.6], rtol=1e-12)
+    np.testing.assert_allclose(mean.k_dir, np.array([0.45, 0.6]) * 0.5 / math.pi, rtol=1e-12)
 
+    environment = accumulator.finalize(tables)
     out = assemble_block(block, tables, environment).radiance_w_m2_sr_nm
     assert math.isnan(out[0, 2, 0])
     assert np.isfinite(np.delete(out.ravel(), 4)).all()
-    mean = 0.45
-    gain = 1.0 / (1.0 - s * mean)
-    expected = 0.05 + (0.7 * 0.3 * (1.0 + s * mean * gain) + t_d * mean * gain) * E_G / math.pi
+    gain = 1.0 / (1.0 - s * 0.45)
+    expected = 0.05 + (0.7 * 0.3 * (1.0 + s * 0.45 * gain) + t_d * 0.45 * gain) * E_G / math.pi
     assert out[0, 0, 0] == pytest.approx(expected, rel=1e-12, abs=0)
 
 
@@ -346,10 +356,10 @@ def test_refuses_blocks_that_do_not_fit_together() -> None:
     tables = hand_tables()
     block = flat_block(uniform(0.3, (2, 2), 2), 60.0, tables.grid)
     with pytest.raises(AssemblyMismatchError, match="positive"):
-        EnvironmentAccumulator(tables, (0, 3))
-    accumulator = EnvironmentAccumulator(tables, (2, 4))
+        EnvironmentAccumulator((0, 3))
+    accumulator = EnvironmentAccumulator((2, 4))
     with pytest.raises(AssemblyMismatchError, match="not been added"):
-        accumulator.finalize()
+        accumulator.finalize(tables)
     accumulator.add(block)
     with pytest.raises(AssemblyMismatchError, match="overlaps"):
         accumulator.add(block)
@@ -358,14 +368,15 @@ def test_refuses_blocks_that_do_not_fit_together() -> None:
     other_grid = flat_block(uniform(0.3, (2, 2), 3), 60.0, SpectralGrid([500.0, 550.0, 600.0]))
     with pytest.raises(AssemblyMismatchError, match="one transfer grid"):
         accumulator.add(dataclasses.replace(other_grid, col_offset=2))
+    two_bases = dataclasses.replace(block, k_sky=np.zeros((2, 2, 2, 2)), col_offset=2)
+    with pytest.raises(AssemblyMismatchError, match="number of sky bases"):
+        accumulator.add(two_bases)
     with pytest.raises(AssemblyMismatchError, match="not been added"):
-        accumulator.finalize()
+        accumulator.finalize(tables)
     accumulator.add(dataclasses.replace(block, col_offset=2))
-    environment = accumulator.finalize()
+    environment = accumulator.finalize(tables)
     with pytest.raises(AssemblyMismatchError, match="other tables"):
         assemble_block(block, hand_tables(s=0.3), environment)
-    with pytest.raises(AssemblyMismatchError, match="transfer grid"):
-        assemble_block(other_grid, tables, environment)
     with pytest.raises(AssemblyMismatchError, match="outside"):
         assemble_block(dataclasses.replace(block, row_offset=1), tables, environment)
     with pytest.raises(AssemblyMismatchError, match="offset"):
@@ -396,8 +407,167 @@ def test_refuses_unphysical_values() -> None:
     tables = hand_tables(s=0.5)
     with pytest.raises(UnphysicalEnvironmentError):
         assemble_radiance(flat_block(uniform(2.5, (1, 1), 2), 60.0, tables.grid), tables)
-    with pytest.raises(InvalidTransferError, match="below"):
-        assemble_radiance(flat_block(uniform(1e5, (1, 1), 2), 60.0, tables.grid), tables)
+    glint = TransferBlock(
+        wavelength_nm=tables.grid.wavelength_nm,
+        k_dir=np.full((1, 1, 2), MAX_TRANSFER_VALUE),
+        k_sky=np.zeros((1, 1, 1, 2)),
+    )
+    with pytest.raises(InvalidTransferError, match="glint"):
+        assemble_radiance(glint, tables)
+
+
+def test_sun_glint_sized_transfer_is_summed_exactly() -> None:
+    tables = hand_tables(s=0.0, t_d=0.1)
+    k_dir = np.full((1, 2, 2), 8000.0)
+    k_dir[0, 1] = 0.0
+    block = TransferBlock(
+        wavelength_nm=tables.grid.wavelength_nm, k_dir=k_dir, k_sky=np.zeros((1, 1, 2, 2))
+    )
+    out = assemble_radiance(block, tables).radiance_w_m2_sr_nm
+    np.testing.assert_allclose(out[0, 1], 0.05 + 0.1 * 2.0 * 4000.0, rtol=1e-12)
+
+
+# ------------------------------------------------------------------------- coupling closure
+
+
+@pytest.mark.parametrize("k_dir", [0.4, 0.6])
+def test_coupling_uses_the_sky_response_on_a_non_flat_scene(k_dir: float) -> None:
+    """A slope facing the sun: much brighter under the beam than under the sky. The returned
+    light is isotropic sky, so dL = s <L> / (1 - s <K_sky>). The earlier form,
+    s <L> / (1 - s pi <L> / E_g), would give 45 times as much at k_dir = 0.4 and would
+    refuse k_dir = 0.6."""
+    s, k_sky = 0.5, 0.2
+    tables = hand_tables(s=s)
+    block = TransferBlock(
+        wavelength_nm=tables.grid.wavelength_nm,
+        k_dir=np.full((1, 1, 2), k_dir),
+        k_sky=np.full((1, 1, 1, 2), k_sky),
+    )
+    surface = 2.0 * k_dir + 0.1 * k_sky
+    coupled = surface + s * surface / (1.0 - s * k_sky) * k_sky
+    out = assemble_radiance(block, tables).radiance_w_m2_sr_nm
+    np.testing.assert_allclose(out, 0.05 + (0.7 + 0.1) * coupled, rtol=1e-12)
+
+
+# ------------------------------------------------------------------------------ environment
+
+
+def test_one_pass_serves_any_tables() -> None:
+    rho = np.random.default_rng(4).uniform(0.0, 0.9, (3, 3, 2))
+    block = flat_block(rho, 60.0, hand_tables().grid)
+    accumulator = EnvironmentAccumulator((3, 3))
+    accumulator.add(block)
+    for tables in (hand_tables(), hand_tables(s=0.4, t_d=0.25, scale=2.0)):
+        reused = assemble_block(block, tables, accumulator.finalize(tables))
+        fresh = assemble_radiance(block, tables)
+        np.testing.assert_array_equal(reused.radiance_w_m2_sr_nm, fresh.radiance_w_m2_sr_nm)
+
+
+def test_a_dark_chip_in_bright_surroundings() -> None:
+    """Background rho = 0.4 around a chip of rho = 0.05, by hand; the same through the mean
+    transfer of a larger render; both above what the chip's own mean gives."""
+    s, t_d = 0.2, 0.1
+    tables = hand_tables(s=s, t_d=t_d)
+    chip = flat_block(uniform(0.05, (2, 2), 2), 60.0, tables.grid)
+    gain = 1.0 / (1.0 - s * 0.4)
+    expected = 0.05 + (0.7 * 0.05 * (1.0 + s * 0.4 * gain) + t_d * 0.4 * gain) * E_G / math.pi
+
+    background = ReflectanceBackground(
+        name="bright sand", wavelength_nm=[400.0, 700.0], reflectance=[0.4, 0.4]
+    )
+    named = assemble_radiance(chip, tables, environment=background)
+    np.testing.assert_allclose(named.radiance_w_m2_sr_nm, expected, rtol=1e-12)
+    assert named.provenance.environment == "background reflectance: bright sand"
+    assert named.provenance.warnings == ()
+
+    wide = EnvironmentAccumulator((8, 8))
+    wide.add(flat_block(uniform(0.4, (8, 8), 2), 60.0, tables.grid))
+    coarse = wide.mean_transfer(label="coarse render, 10 km")
+    supplied = assemble_radiance(chip, tables, environment=coarse)
+    np.testing.assert_allclose(supplied.radiance_w_m2_sr_nm, expected, rtol=1e-12)
+    assert supplied.provenance.environment == "supplied: coarse render, 10 km"
+
+    alone = assemble_radiance(chip, tables).radiance_w_m2_sr_nm
+    assert np.all(alone < expected - 0.01)
+
+
+def test_a_supplied_environment_needs_no_first_pass_and_may_have_its_own_grid() -> None:
+    fine = SpectralGrid.regular(500.0, 600.0, 5.0)
+    tables = analytic_tables(grid=fine)
+    two = ReflectanceBackground(name="ramp", wavelength_nm=[500.0, 600.0], reflectance=[0.2, 0.6])
+    many = ReflectanceBackground(
+        name="ramp", wavelength_nm=fine.wavelength_nm, reflectance=np.linspace(0.2, 0.6, fine.size)
+    )
+    a = environment_from(tables, two, image_shape=(1, 1))
+    b = environment_from(tables, many, image_shape=(1, 1))
+    np.testing.assert_allclose(a.k_dir, b.k_dir, rtol=1e-12)
+    np.testing.assert_allclose(a.sky_increment_w_m2_sr_nm, b.sky_increment_w_m2_sr_nm, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("side_m", "molecular", "aerosol"), [(256.0, 0.02, 0.18), (10_000.0, 0.38, 0.88)]
+)
+def test_share_of_neighbour_light_inside_the_image(
+    side_m: float, molecular: float, aerosol: float
+) -> None:
+    """The reviewer's figures from the 6S environment functions, to their two digits."""
+    assert environment_share_inside((side_m, side_m)) == pytest.approx(
+        (molecular, aerosol), abs=0.005
+    )
+
+
+def test_the_images_own_mean_is_warned_about_when_the_image_is_small() -> None:
+    tables = hand_tables()
+    chip = flat_block(uniform(0.3, (2, 2), 2), 60.0, tables.grid)
+    small = assemble_radiance(chip, tables, image_extent_m=(256.0, 256.0)).provenance
+    (issue,) = small.warnings
+    assert "2% (molecules) to 18% (aerosol)" in issue.message
+    (unknown,) = assemble_radiance(chip, tables).provenance.warnings
+    assert "unknown share" in unknown.message
+    large = assemble_radiance(chip, tables, image_extent_m=(200_000.0, 200_000.0))
+    assert large.provenance.warnings == ()
+    vacuum = assemble_radiance(chip, hand_tables(s=0.0, t_d=0.0), image_extent_m=(1.0, 1.0))
+    assert vacuum.provenance.warnings == ()
+    with pytest.raises(AssemblyMismatchError, match="image_extent_m"):
+        assemble_radiance(chip, tables, image_extent_m=(0.0, 5.0))
+
+
+@pytest.mark.parametrize(
+    ("changes", "match"),
+    [
+        ({"wavelength_nm": [600.0, 500.0]}, "wavelength_nm"),
+        ({"k_dir": [0.1]}, "k_dir"),
+        ({"k_dir": [-0.1, 0.1]}, "k_dir"),
+        ({"k_dir": ["a", "b"]}, "k_dir"),
+        ({"k_sky": [0.1, 0.1]}, "basis"),
+        ({"label": " "}, "label"),
+    ],
+)
+def test_mean_transfer_refuses(changes: dict[str, object], match: str) -> None:
+    arguments: dict[str, object] = {
+        "wavelength_nm": [500.0, 600.0],
+        "k_dir": [0.1, 0.1],
+        "k_sky": [[0.2, 0.2]],
+        "label": "x",
+    }
+    arguments.update(changes)
+    with pytest.raises(InvalidTransferError, match=match):
+        MeanTransfer(**arguments)  # type: ignore[arg-type]
+
+
+def test_backgrounds_refuse_and_must_fit_the_tables() -> None:
+    with pytest.raises(InvalidTransferError, match="fraction"):
+        ReflectanceBackground(name="x", wavelength_nm=[500.0, 600.0], reflectance=[0.2, 1.2])
+    with pytest.raises(InvalidTransferError, match="name"):
+        ReflectanceBackground(name="", wavelength_nm=[500.0, 600.0], reflectance=[0.2, 0.2])
+    short = ReflectanceBackground(name="x", wavelength_nm=[500.0, 590.0], reflectance=[0.2, 0.2])
+    with pytest.raises(AssemblyMismatchError, match="does not cover"):
+        environment_from(hand_tables(), short, image_shape=(1, 1))
+    two = MeanTransfer(
+        wavelength_nm=[500.0, 600.0], k_dir=[0.1, 0.1], k_sky=np.zeros((2, 2)), label="x"
+    )
+    with pytest.raises(AssemblyMismatchError, match="2 sky bases"):
+        environment_from(hand_tables(), two, image_shape=(1, 1))
 
 
 # ------------------------------------------------------------------------------ provenance
@@ -413,7 +583,7 @@ def test_provenance_states_approximation_solar_sky_and_gases() -> None:
     assert record["solar_is_synthetic"] is True
     assert record["sky"] == [{"name": "isotropic", "spec": {}}]
     assert record["gas_absorption"] == "none: no gas absorption"
-    assert record["environment"] == "scene mean"
+    assert record["environment"] == "image mean"
     assert record["tables_sha256"] == [tables.content_hash()]
     stored = Provenance(
         renderer_name="test",
