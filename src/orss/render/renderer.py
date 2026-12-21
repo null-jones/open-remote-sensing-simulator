@@ -206,6 +206,7 @@ class Renderer:
             scene.ground_material,
             scene.ground_class,
             scene.material_name,
+            scene.second_name,
             len(scene.labels.materials),
             len(scene.labels.classes),
             float(geometry.bounds()[1][2]),
