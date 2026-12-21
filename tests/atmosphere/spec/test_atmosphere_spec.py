@@ -48,7 +48,7 @@ def test_semantics_are_documented() -> None:
     assert "above the surface" in (fields["water_vapour_cm"].description or "")
     assert "scene origin" in (fields["surface_elevation_m"].description or "")
     assert "Carbon dioxide" in (fields["profile"].description or "")
-    assert "6S" in (fields["aerosol_type"].description or "")
+    assert "6S" not in (fields["aerosol_type"].description or "")  # no particular model promised
 
 
 def test_all_fields() -> None:

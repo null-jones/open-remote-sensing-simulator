@@ -331,11 +331,9 @@ radiance), for analytic validation cases.
 
 - **Profiles** are the six standard atmospheres of Anderson et al. (1986), AFGL-TR-86-0110.
   Carbon dioxide and the other well-mixed gases take the profile's values in v0.
-- **Aerosol types** name the 6S tropospheric models: continental, maritime and urban mix the
-  dust-like, water-soluble, oceanic and soot components of the WMO/IAMAP Radiation Commission
-  (WCP-55, 1983), and desert is the background model of Shettle (1984); see the 6S User Guide
-  Version 2 (July 1997), Appendix III, subroutine AEROSO, pp. 88–91. Each backend maps these to
-  its nearest model.
+- **Aerosol types** (continental, maritime, urban, desert) are broad classes. No particular
+  code's model is promised; the backend states the optical properties it used (see
+  [physics/assembly.md](physics/assembly.md)).
 - **Surface.** `surface_elevation_m` is the ground's height above mean sea level. If neither it
   nor `surface_pressure_hpa` is given, it defaults to the scene origin's height when a scene is
   present, else to sea level. Water vapour and ozone are total columns above that surface.
@@ -451,6 +449,10 @@ documents are passed to `validate_run_documents`, these rules apply:
 | `spectrum_outside_grid` | a tabulated material does not cover the bands' core supports | it does not cover the whole grid |
 | `missing_dependency` | `dn` requested, the sensor has no aperture | |
 | `elevation_mismatch` | | scene origin height and atmosphere surface elevation differ by more than 200 m |
+
+Resolving an atmosphere for a backend (`orss.services.atmosphere.resolve_atmosphere`) adds
+`not_honoured` and `approximated` warnings and `unsupported_by_backend` errors; see
+[physics/assembly.md](physics/assembly.md).
 
 An omitted grid is derived so that the band rules hold. When a band of a *preset* sensor is not
 covered, one more issue at `run:/spectral_grid` says what range is needed, since a preset cannot

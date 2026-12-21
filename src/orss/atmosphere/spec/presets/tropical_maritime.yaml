@@ -13,7 +13,7 @@ metadata:
     (a scenario choice, not a measurement); gas columns from the profile.
   references:
     - "Anderson, G.P.; Clough, S.A.; Kneizys, F.X.; Chetwynd, J.H.; Shettle, E.P. AFGL Atmospheric Constituent Profiles (0-120 km). AFGL-TR-86-0110, Air Force Geophysics Laboratory, 1986 (profile definitions)."
-    - "6S User Guide Version 2 (July 1997), Appendix III, subroutine AEROSO, pp. 88-91: continental, maritime and urban aerosol models from the WMO/IAMAP basic components (WCP-55, 1983), desert model after Shettle (1984). https://frouingroup.ucsd.edu/RT_demo/6S/6s_Manual_P2.pdf"
+    - "Hess, M.; Koepke, P.; Schult, I. Optical Properties of Aerosols and Clouds: The Software Package OPAC. Bull. Amer. Meteor. Soc. 79, 831, 1998 (aerosol classes)."
 model:
   type: standard_profile
   profile: tropical
