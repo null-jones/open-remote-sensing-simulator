@@ -6,13 +6,14 @@ This is the interface a radiative-transfer solver uses: give it the layer bounda
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orss.atmosphere.gas.profiles import AtmosphereProfile, layer_columns
-from orss.atmosphere.gas.table import GasTable
+from orss.atmosphere.gas.table import CROSS_SECTION_FLOOR_CM2, GasTable
 from orss.errors import InvalidGasArgumentError, OutsideGasTableError
 
 __all__ = ["GasOpticalDepth", "cross_sections", "layer_optical_depth"]
@@ -49,9 +50,10 @@ def cross_sections(
 ) -> FloatArray:
     """Cross-sections of ``gas`` at each state, cm2 per molecule, shape ``(n_states, n_points)``.
 
-    ``ln sigma`` is interpolated linearly in ``ln p`` (exact where sigma is a power of ``p``, as
-    in line centres and wings) and with a four-point cubic in ``T``. For H2O, ``sigma`` is then
-    interpolated linearly in the water-vapour mole fraction. A pressure below the lowest node
+    ``ln sigma`` is interpolated with a four-point cubic in ``ln p`` (exact where sigma is a
+    power of ``p``, as in line centres and wings) and in ``T``, bilinearly where a stencil
+    holds a floored (absent) value. For H2O, ``sigma`` is then interpolated linearly in the
+    water-vapour mole fraction. A pressure below the lowest node
     takes the lowest node's value (there the line shape is Doppler's and no longer depends on
     pressure, and the column above is negligible).
 
@@ -95,12 +97,21 @@ def cross_sections(
             raise OutsideGasTableError(
                 f"water mole fraction {x[m]:.4g} is above the table's {x_nodes[-1]:g}"
             )
-        i_p, w_p = _linear_weights(log_p, float(np.log(np.clip(p[m], p_nodes[0], p_nodes[-1]))))
+        ln_p = float(np.log(np.clip(p[m], p_nodes[0], p_nodes[-1])))
+        i_p, w_p = _cubic_weights(log_p, ln_p)
         i_t, w_t = _cubic_weights(t_nodes, float(t[m]))
         i_x, w_x = _linear_weights(x_nodes, float(min(x[m], x_nodes[-1])))
         block = logs[i_x, i_p, i_t]
-        at_x = np.exp(np.einsum("j,k,ijkn->in", w_p, w_t, block))
-        result[m] = w_x @ at_x
+        log_sigma = np.einsum("j,k,ijkn->in", w_p, w_t, block)
+        # A cubic through the logarithm of an absent (floored) value can overshoot by orders
+        # of magnitude; where the stencil holds one, interpolate linearly instead.
+        floored = (block <= math.log(CROSS_SECTION_FLOOR_CM2) + 1e-3).any(axis=(1, 2))
+        if floored.any():
+            j_p, v_p = _linear_weights(log_p, ln_p)
+            j_t, v_t = _linear_weights(t_nodes, float(t[m]))
+            linear = np.einsum("j,k,ijkn->in", v_p, v_t, logs[i_x, j_p, j_t])
+            log_sigma = np.where(floored, linear, log_sigma)
+        result[m] = w_x @ np.exp(log_sigma)
     return result
 
 

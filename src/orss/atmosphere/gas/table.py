@@ -71,7 +71,7 @@ class GasTable:
         point_cell: cell index of each point, non-decreasing, every cell at least once.
         wavelength_nm: wavelength of each point, nm, inside its cell.
         weight: weight of each point, >= 0, summing to 1 within each cell.
-        pressure_hpa: increasing pressure nodes, hPa, > 0.
+        pressure_hpa: increasing pressure nodes, hPa, > 0, at least 4.
         temperature_k: increasing temperature nodes, K, > 0, at least 4.
         water_mole_fraction: increasing water-vapour nodes (self-broadening of H2O), starting at
             0; a single node ``[0]`` means self-broadening is not tabulated.
@@ -103,7 +103,7 @@ class GasTable:
         for name in _AXES:
             object.__setattr__(self, name, _array(name, getattr(self, name)))
         _increasing("cell_edges_nm", self.cell_edges_nm, minimum_size=2)
-        _increasing("pressure_hpa", self.pressure_hpa, minimum_size=2)
+        _increasing("pressure_hpa", self.pressure_hpa, minimum_size=4)
         _increasing("temperature_k", self.temperature_k, minimum_size=4)
         _increasing("water_mole_fraction", self.water_mole_fraction, minimum_size=1)
         if self.cell_edges_nm[0] <= 0 or self.pressure_hpa[0] <= 0 or self.temperature_k[0] <= 0:
