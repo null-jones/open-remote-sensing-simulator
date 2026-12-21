@@ -489,8 +489,6 @@ def _graded_gauss_legendre(
     nodes = []
     weights = []
     for left, right in itertools.pairwise(edges):
-        if right <= left:
-            continue
         half = 0.5 * (right - left)
         nodes.append(0.5 * (right + left) + half * unit_nodes)
         weights.append(half * unit_weights)
