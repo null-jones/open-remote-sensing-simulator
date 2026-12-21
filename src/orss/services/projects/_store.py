@@ -263,7 +263,7 @@ def check_still_present(layout: Layout) -> None:
         ProjectNotFoundError: the project was deleted (or replaced) while the save ran.
     """
     gone = True
-    for attempt in range(_PRESENCE_ATTEMPTS):
+    for _ in range(_PRESENCE_ATTEMPTS):
         try:
             info = layout.root.stat()
         except FileNotFoundError:

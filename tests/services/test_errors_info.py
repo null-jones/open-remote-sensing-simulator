@@ -376,7 +376,7 @@ def test_a_spec_error_built_with_a_string_does_not_raise() -> None:
 
 
 def test_error_info_survives_malformed_subclass_fields() -> None:
-    class Broken(JobError):
+    class BrokenError(JobError):
         code = "broken"
 
         def __init__(self) -> None:
@@ -391,12 +391,12 @@ def test_error_info_survives_malformed_subclass_fields() -> None:
         def __str__(self) -> str:
             raise RuntimeError("no text for you")
 
-    info = error_info(Broken())
+    info = error_info(BrokenError())
     assert info.code == "broken"
     assert info.details == {}
     assert len(info.field_errors) == 4
     assert info.valid == ("1", "None")
-    assert "Broken" in info.message
+    assert "BrokenError" in info.message
 
 
 def test_a_hostile_container_in_details_is_shown_as_its_type() -> None:
@@ -404,13 +404,13 @@ def test_a_hostile_container_in_details_is_shown_as_its_type() -> None:
         def items(self):  # type: ignore[no-untyped-def]
             raise RuntimeError("iteration fails")
 
-    class Odd(OrssError):
+    class OddDetailsError(OrssError):
         code = "odd"
 
         @property
         def details(self) -> dict[str, object]:
             return {"bad": Bad(a=1), "set": {"b", "a"}}
 
-    details = error_info(Odd("x")).details
+    details = error_info(OddDetailsError("x")).details
     assert details["bad"] == "<Bad>"
     assert details["set"] == ["a", "b"]

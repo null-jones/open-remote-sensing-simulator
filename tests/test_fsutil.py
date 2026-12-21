@@ -229,8 +229,8 @@ def test_messages_name_files_not_directories(tmp_path: Path) -> None:
     with pytest.raises(UnsafePathError) as info:
         _fsutil.atomic_write(secret, "t", b"x", overwrite=True)
     assert "secret_dir_name" not in str(info.value)
+    (secret / "e").write_text("x")
     with pytest.raises(TargetExistsError) as exists:
-        (secret / "e").write_text("x")
         _fsutil.atomic_write(secret, "e", b"x", overwrite=False)
     assert "secret_dir_name" not in str(exists.value)
     with pytest.raises(ProductNotFoundError) as missing:

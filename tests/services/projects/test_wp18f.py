@@ -165,7 +165,11 @@ def test_a_concurrent_saver_never_loses_a_save_to_a_non_forced_delete(
         start = threading.Barrier(2)
         result: dict[str, object] = {}
 
-        def saver(root: Path = root, start: threading.Barrier = start) -> None:
+        def saver(
+            root: Path = root,
+            start: threading.Barrier = start,
+            result: dict[str, object] = result,
+        ) -> None:
             start.wait()
             try:
                 save_document(root, "scene", "flat", scene_text)
