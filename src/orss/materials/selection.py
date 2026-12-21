@@ -2,8 +2,8 @@
 
 * :class:`Selection`: quantity, allowed measurement geometries, required wavelength
   coverage, and optional material-category and material-name filters.
-* :class:`ProcessingOptions`: gap filling, clipping, scale check and the
-  interpolate-versus-rebin rule, with conservative defaults justified in
+* :class:`ProcessingOptions`: missing-sample marking, gap filling, clipping, the coverage
+  floor, the scale check and the interpolate-versus-rebin rule, with defaults justified in
   ``docs/physics/materials.md`` section 4.
 * :class:`ClassRule`: ordered rules that assign a spectrum to a material class; a spectrum
   no rule matches takes its ``material_category`` as its class.
@@ -120,9 +120,11 @@ class Selection:
         geometries: allowed values of the ``geometry`` column (OpenSpecLib vocabulary).
             ``"unknown"`` is excluded unless listed here. Default
             :data:`DEFAULT_GEOMETRIES`; :data:`ALBEDO_GEOMETRIES` for albedos only.
-        coverage_nm: ``(start_nm, stop_nm)`` that every spectrum's measured (non-NaN)
-            range must cover. ``None`` (default) means the pack grid's span; when given it
-            must contain the pack grid's span, because a pack never extrapolates.
+        coverage_nm: ``(start_nm, stop_nm)`` that the first to last finite sample of every
+            spectrum must cover: an extent requirement, stricter than the measured-fraction
+            floor and ``ProcessingOptions.required_ranges_nm``, which are the usual tools.
+            ``None`` (default): no such requirement. When given it must contain the pack
+            grid's span.
         categories: allowed ``material_category`` values, or ``None`` for all.
         name_patterns: glob patterns (``*``, ``?``, ``[...]``), matched case-insensitively
             against the whole ``material_name``; a spectrum is kept if any matches.
@@ -196,21 +198,72 @@ class Selection:
         )
 
 
+def _integer(value: object, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise InvalidSelectionError(f"{name} must be an integer, got {value!r}")
+    return value
+
+
+def _ranges(value: object) -> tuple[tuple[float, float], ...]:
+    example = "required_ranges_nm=((1400.0, 1500.0),)"
+    if isinstance(value, str | bytes) or not isinstance(value, Iterable):
+        raise InvalidSelectionError(
+            f"required_ranges_nm must be a sequence of (low_nm, high_nm) pairs such as "
+            f"{example}, got {value!r}"
+        )
+    result: list[tuple[float, float]] = []
+    for item in value:
+        if isinstance(item, str | bytes) or not isinstance(item, Iterable):
+            raise InvalidSelectionError(
+                f"required_ranges_nm entries must be (low_nm, high_nm) pairs, got {item!r}"
+            )
+        pair = tuple(item)
+        if len(pair) != 2:
+            raise InvalidSelectionError(
+                f"required_ranges_nm entries must be (low_nm, high_nm) pairs, got {item!r}"
+            )
+        low = _number(pair[0], "required_ranges_nm low")
+        high = _number(pair[1], "required_ranges_nm high")
+        if not 0.0 < low < high:
+            raise InvalidSelectionError(
+                f"required_ranges_nm entries must satisfy 0 < low_nm < high_nm, got {item!r}"
+            )
+        result.append((low, high))
+    return tuple(result)
+
+
 @dataclass(frozen=True)
 class ProcessingOptions:
     """How each selected spectrum is checked, repaired and resampled.
 
+    The rules are in ``docs/physics/materials.md`` section 4; the defaults are justified there.
+
     Args:
-        max_gap_nm: widest run of missing (NaN) samples that is filled by linear
-            interpolation, measured between the two measured samples that bracket it, nm.
-            Default 20 nm: fills detector-join dropouts, not the 1400 and 1900 nm
-            atmospheric water bands removed from field spectra (``docs/physics/materials.md``
-            section 4.4).
-        keep_wide_gaps: if True, a spectrum with a wider gap is kept with NaN there (it is
-            then left out of the render-ready view); if False (default) it is excluded.
-        clip_tolerance: values in ``[-tol, 0)`` and ``(1, 1 + tol]`` are clipped to 0 and 1
-            and recorded; values further out exclude the spectrum. Default 0.02, about the
-            absolute calibration uncertainty of laboratory and field spectrometers.
+        max_gap_nm: widest run of missing samples, measured between the two valid samples that
+            bracket it, that is filled by linear interpolation; also the step above which a
+            source's axis may have a hole. Default 10 nm.
+        max_fill_error: curvature guard: a fill is made only if ``W |s_right - s_left| / 8``
+            (``W`` the bracket width, ``s`` the slopes on each flank over about 5 nm) is at most
+            this, in reflectance; it is the error of a straight line across a parabola with that
+            change of slope. Default 0.0025.
+        clip_tolerance: samples outside ``[-tol, 1 + tol]`` are marked missing; resampled pack
+            values inside ``[-tol, 0)`` and ``(1, 1 + tol]`` are clipped to 0 and 1 and
+            recorded. Default 0.02, about the absolute calibration uncertainty of laboratory and
+            field spectrometers.
+        max_out_of_range_fraction: a spectrum with more than this fraction of its finite
+            samples in the pack range outside the tolerance is excluded (wrong units, sentinel
+            values) instead of having those samples marked. Default 0.05.
+        noise_threshold: a 50 nm window whose noise estimate exceeds this (reflectance units,
+            1 standard deviation of white noise) is marked ``noisy``. Default 0.002.
+        noise_max_step_nm: the noise estimate uses only samples whose four neighbouring steps
+            are all at most this, nm; coarser sampling cannot separate noise from features.
+            Default 2.
+        min_measured_fraction: the share of the pack range, weighted by nanometres, that must
+            have a finite pack value for a spectrum to be kept. Default 0.6.
+        required_ranges_nm: ``(low_nm, high_nm)`` pairs that must be fully measured. Default
+            none.
+        min_source_samples: fewer valid source samples than this inside the pack range exclude
+            a spectrum. Default 10.
         scale_median_limit: a spectrum whose median measured value exceeds this is refused as
             percent-scaled or scaled-integer data. Default 1.5, OpenSpecLib's hard upper
             bound for reflectance (quality rule Q1).
@@ -219,9 +272,15 @@ class ProcessingOptions:
             ``interpolate``. Default 3.
     """
 
-    max_gap_nm: float = 20.0
-    keep_wide_gaps: bool = False
+    max_gap_nm: float = 10.0
+    max_fill_error: float = 0.0025
     clip_tolerance: float = 0.02
+    max_out_of_range_fraction: float = 0.05
+    noise_threshold: float = 0.002
+    noise_max_step_nm: float = 2.0
+    min_measured_fraction: float = 0.6
+    required_ranges_nm: tuple[tuple[float, float], ...] = ()
+    min_source_samples: int = 10
     scale_median_limit: float = 1.5
     rebin_min_step_ratio: float = 3.0
 
@@ -229,13 +288,30 @@ class ProcessingOptions:
         gap = _number(self.max_gap_nm, "max_gap_nm")
         if gap < 0.0:
             raise InvalidSelectionError(f"max_gap_nm must be >= 0 nm, got {gap!r}")
-        if not isinstance(self.keep_wide_gaps, bool):
-            raise InvalidSelectionError(
-                f"keep_wide_gaps must be True or False, got {self.keep_wide_gaps!r}"
-            )
+        fill_error = _number(self.max_fill_error, "max_fill_error")
+        if fill_error < 0.0:
+            raise InvalidSelectionError(f"max_fill_error must be >= 0, got {fill_error!r}")
         tol = _number(self.clip_tolerance, "clip_tolerance")
         if not 0.0 <= tol < 0.5:
             raise InvalidSelectionError(f"clip_tolerance must be in [0, 0.5), got {tol!r}")
+        out_fraction = _number(self.max_out_of_range_fraction, "max_out_of_range_fraction")
+        if not 0.0 <= out_fraction <= 1.0:
+            raise InvalidSelectionError(
+                f"max_out_of_range_fraction must be in [0, 1], got {out_fraction!r}"
+            )
+        noise = _number(self.noise_threshold, "noise_threshold")
+        if noise <= 0.0:
+            raise InvalidSelectionError(f"noise_threshold must be > 0, got {noise!r}")
+        noise_step = _number(self.noise_max_step_nm, "noise_max_step_nm")
+        if noise_step <= 0.0:
+            raise InvalidSelectionError(f"noise_max_step_nm must be > 0 nm, got {noise_step!r}")
+        floor = _number(self.min_measured_fraction, "min_measured_fraction")
+        if not 0.0 < floor <= 1.0:
+            raise InvalidSelectionError(f"min_measured_fraction must be in (0, 1], got {floor!r}")
+        required = _ranges(self.required_ranges_nm)
+        samples = _integer(self.min_source_samples, "min_source_samples")
+        if samples < 2:
+            raise InvalidSelectionError(f"min_source_samples must be >= 2, got {samples!r}")
         scale = _number(self.scale_median_limit, "scale_median_limit")
         if scale <= 1.0 + tol:
             raise InvalidSelectionError(
@@ -247,7 +323,14 @@ class ProcessingOptions:
                 f"rebin_min_step_ratio must be >= 1 (rebin only onto coarser grids), got {ratio!r}"
             )
         object.__setattr__(self, "max_gap_nm", gap)
+        object.__setattr__(self, "max_fill_error", fill_error)
         object.__setattr__(self, "clip_tolerance", tol)
+        object.__setattr__(self, "max_out_of_range_fraction", out_fraction)
+        object.__setattr__(self, "noise_threshold", noise)
+        object.__setattr__(self, "noise_max_step_nm", noise_step)
+        object.__setattr__(self, "min_measured_fraction", floor)
+        object.__setattr__(self, "required_ranges_nm", required)
+        object.__setattr__(self, "min_source_samples", samples)
         object.__setattr__(self, "scale_median_limit", scale)
         object.__setattr__(self, "rebin_min_step_ratio", ratio)
 
@@ -255,8 +338,14 @@ class ProcessingOptions:
         """JSON-ready form, as recorded in a pack."""
         return {
             "max_gap_nm": self.max_gap_nm,
-            "keep_wide_gaps": self.keep_wide_gaps,
+            "max_fill_error": self.max_fill_error,
             "clip_tolerance": self.clip_tolerance,
+            "max_out_of_range_fraction": self.max_out_of_range_fraction,
+            "noise_threshold": self.noise_threshold,
+            "noise_max_step_nm": self.noise_max_step_nm,
+            "min_measured_fraction": self.min_measured_fraction,
+            "required_ranges_nm": [list(pair) for pair in self.required_ranges_nm],
+            "min_source_samples": self.min_source_samples,
             "scale_median_limit": self.scale_median_limit,
             "rebin_min_step_ratio": self.rebin_min_step_ratio,
         }

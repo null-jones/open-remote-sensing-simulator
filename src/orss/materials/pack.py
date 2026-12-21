@@ -6,6 +6,9 @@ with its metadata and provenance columns and its values on the pack grid
 grid, selection, licence policy, processing options, class rules, the sources (file name,
 SHA-256, complete OpenSpecLib footer with licence definitions and citations), the exclusion
 report, the software version and a SHA-256 of the whole content, checked on load.
+
+A spectrum may be only partly measured (WP-1.3e): its values are NaN where missing, its record
+lists the measured ranges, the missing ranges with reasons, the filled ranges and the clipping.
 """
 
 from __future__ import annotations
@@ -44,7 +47,7 @@ __all__ = [
 ]
 
 PACK_FOOTER_KEY: Final = b"orss_material_pack"
-PACK_FORMAT_VERSION: Final = "1.0.0"
+PACK_FORMAT_VERSION: Final = "1.1.0"
 _ROW_GROUP: Final = 250
 
 
@@ -66,13 +69,24 @@ class SpectrumRecord:
         source_min_nm, source_max_nm: the source axis extent in nm.
         source_samples: number of samples in the source spectrum.
         resampling: ``"interpolate"`` or ``"rebin"``.
-        step_ratio: pack grid's smallest step / largest source step in the grid span.
-        gaps_filled_nm: ``(start, stop)`` in nm of each gap filled by linear interpolation
-            (the bracketing measured wavelengths).
-        gaps_kept_nm: the same for gaps kept as NaN (``keep_wide_gaps``).
-        clipped_samples: number of source samples clipped into [0, 1].
+        step_ratio: pack grid's smallest step / ``source_max_step_nm``.
+        source_max_step_nm: largest source step overlapping the pack range, nm, axis holes
+            excluded (they are in ``missing_ranges``).
+        measured_ranges_nm: ``(low, high)`` nm of each run of finite pack values, from the
+            lower bin edge of its first value to the upper bin edge of its last.
+        measured_fraction: nanometres in ``measured_ranges_nm`` / the pack range.
+        missing_ranges: ``(low, high, reason)`` of every range of the source marked missing
+            (reasons ``not_finite``, ``axis_hole``, ``out_of_range``, ``zero_run``,
+            ``noisy``), clipped to the pack range; includes ranges later filled.
+        filled_ranges_nm: ``(low, high)`` of each gap filled by linear interpolation (the
+            bracketing valid wavelengths).
+        clipped_samples: number of pack values clipped into [0, 1].
         clip_max_excursion: largest distance outside [0, 1] of a clipped value (0 if none).
-        has_missing: True if the pack values contain NaN (kept gaps).
+        clip_ranges: ``(first_nm, last_nm, sign)`` of each run of clipped pack values:
+            sign +1 above 1, -1 below 0.
+        noise_sigma_median, noise_sigma_max: noise estimate over the pack range (median and
+            largest 50 nm window), reflectance units; None where the source is too coarse.
+        has_missing: True if the pack values contain NaN.
     """
 
     spectrum_id: str
@@ -96,10 +110,16 @@ class SpectrumRecord:
     source_samples: int
     resampling: str
     step_ratio: float
-    gaps_filled_nm: tuple[tuple[float, float], ...]
-    gaps_kept_nm: tuple[tuple[float, float], ...]
+    source_max_step_nm: float
+    measured_ranges_nm: tuple[tuple[float, float], ...]
+    measured_fraction: float
+    missing_ranges: tuple[tuple[float, float, str], ...]
+    filled_ranges_nm: tuple[tuple[float, float], ...]
     clipped_samples: int
     clip_max_excursion: float
+    clip_ranges: tuple[tuple[float, float, int], ...]
+    noise_sigma_median: float | None
+    noise_sigma_max: float | None
     has_missing: bool
 
 
@@ -107,12 +127,23 @@ class SpectrumRecord:
 class PackSpectrum:
     """A spectrum taken from a pack: its record and its values on the pack grid.
 
-    ``values`` is a read-only float32 array of the grid's length, in [0, 1] (NaN only if
-    ``record.has_missing``).
+    ``values`` is a read-only float32 array of the grid's length, in [0, 1], NaN where the
+    spectrum is not measured. **Check** :attr:`has_missing` (or :attr:`measured_ranges_nm`)
+    before using the values as a complete spectrum: a pack holds partly measured spectra.
     """
 
     record: SpectrumRecord
     values: NDArray[np.float32]
+
+    @property
+    def has_missing(self) -> bool:
+        """True if ``values`` contain NaN (the spectrum is only partly measured)."""
+        return self.record.has_missing
+
+    @property
+    def measured_ranges_nm(self) -> tuple[tuple[float, float], ...]:
+        """``(low, high)`` nm of each measured range on the pack grid."""
+        return self.record.measured_ranges_nm
 
 
 _STRING_COLUMNS: Final = (
@@ -132,8 +163,31 @@ _STRING_COLUMNS: Final = (
     "source_wavelength_unit",
     "resampling",
 )
-_FLOAT_COLUMNS: Final = ("source_min_nm", "source_max_nm", "step_ratio", "clip_max_excursion")
+_FLOAT_COLUMNS: Final = (
+    "source_min_nm",
+    "source_max_nm",
+    "step_ratio",
+    "source_max_step_nm",
+    "measured_fraction",
+    "clip_max_excursion",
+)
+_OPTIONAL_FLOAT_COLUMNS: Final = ("noise_sigma_median", "noise_sigma_max")
 _INT_COLUMNS: Final = ("source_samples", "clipped_samples")
+#: Record field -> its parts as parallel list columns (name, Arrow type).
+_RANGE_COLUMNS: Final[dict[str, tuple[tuple[str, pa.DataType], ...]]] = {
+    "measured_ranges_nm": (("measured_low_nm", pa.float64()), ("measured_high_nm", pa.float64())),
+    "filled_ranges_nm": (("filled_low_nm", pa.float64()), ("filled_high_nm", pa.float64())),
+    "missing_ranges": (
+        ("missing_low_nm", pa.float64()),
+        ("missing_high_nm", pa.float64()),
+        ("missing_reason", pa.string()),
+    ),
+    "clip_ranges": (
+        ("clip_first_nm", pa.float64()),
+        ("clip_last_nm", pa.float64()),
+        ("clip_sign", pa.int64()),
+    ),
+}
 
 
 def _canonical_json(data: object) -> bytes:
@@ -168,7 +222,8 @@ class MaterialPack:
 
     Invariants (checked on construction and on load): spectra are sorted by id and ids are
     unique; ``values`` has shape ``(n_spectra, grid.size)``, float32, every value in [0, 1]
-    or NaN; a spectrum has NaN if and only if its record says ``has_missing``.
+    or NaN; a spectrum has NaN if and only if its record says ``has_missing``. A spectrum with
+    NaN is partly measured: see :attr:`SpectrumRecord.measured_ranges_nm`.
 
     Attributes:
         grid: the pack grid.
@@ -286,7 +341,7 @@ class MaterialPack:
 
     @property
     def is_render_ready(self) -> bool:
-        """True if no value is NaN (every value is then in [0, 1])."""
+        """True if no spectrum has a NaN value (every value is then in [0, 1])."""
         return not any(r.has_missing for r in self.records)
 
     def members(self, class_name: str) -> tuple[str, ...]:
@@ -321,7 +376,9 @@ class MaterialPack:
         """Draw one spectrum of a class uniformly at random.
 
         The draw is ``members[rng.integers(len(members))]`` over the class's ids in sorted
-        order, so the same generator state gives the same spectrum.
+        order, so the same generator state gives the same spectrum. The spectrum may be only
+        partly measured: check :attr:`PackSpectrum.has_missing` (its values are NaN where it
+        is not measured); :meth:`render_ready` leaves such spectra out.
 
         Args:
             class_name: a name from :attr:`classes`.
@@ -355,9 +412,9 @@ class MaterialPack:
                 r.collection_id,
                 ReasonCode.UNFILLED_GAP,
                 r.license,
-                "kept with missing values between "
-                + ", ".join(f"{a:.6g}-{b:.6g} nm" for a, b in r.gaps_kept_nm)
-                + "; left out of the render-ready view, which allows no NaN",
+                f"partly measured ({r.measured_fraction:.3f} of the pack range; missing "
+                + ", ".join(f"{a:.6g}-{b:.6g} nm {why}" for a, b, why in r.missing_ranges[:6])
+                + "); left out of the render-ready view, which allows no NaN",
             )
             for r in self.records
             if r.has_missing
@@ -382,11 +439,13 @@ class MaterialPack:
             columns[name] = pa.array([getattr(r, name) for r in records], pa.float64())
         for name in _INT_COLUMNS:
             columns[name] = pa.array([getattr(r, name) for r in records], pa.int64())
-        for name in ("gaps_filled_nm", "gaps_kept_nm"):
-            for part, label in ((0, "start"), (1, "stop")):
-                columns[f"{name[:-3]}_{label}_nm"] = pa.array(
-                    [[gap[part] for gap in getattr(r, name)] for r in records],
-                    pa.list_(pa.float64()),
+        for name in _OPTIONAL_FLOAT_COLUMNS:
+            columns[name] = pa.array([getattr(r, name) for r in records], pa.float64())
+        for name, parts in _RANGE_COLUMNS.items():
+            for position, (column, kind) in enumerate(parts):
+                columns[column] = pa.array(
+                    [[item[position] for item in getattr(r, name)] for r in records],
+                    pa.list_(kind),
                 )
         columns["has_missing"] = pa.array([r.has_missing for r in records], pa.bool_())
         flat = pa.array(self.values.reshape(-1), type=pa.float32())
@@ -499,10 +558,10 @@ class MaterialPack:
             item["dataset_id"] = data["dataset_id"][row]
             item["license_basis"] = tuple(data["license_basis"][row])
             item["has_missing"] = data["has_missing"][row]
-            for name in ("gaps_filled_nm", "gaps_kept_nm"):
-                starts = data[f"{name[:-3]}_start_nm"][row]
-                stops = data[f"{name[:-3]}_stop_nm"][row]
-                item[name] = tuple(zip(starts, stops, strict=True))
+            for name in _OPTIONAL_FLOAT_COLUMNS:
+                item[name] = data[name][row]
+            for name, parts in _RANGE_COLUMNS.items():
+                item[name] = tuple(zip(*(data[column][row] for column, _ in parts), strict=True))
             if set(item) != expected:
                 raise MaterialPackFormatError("pack columns do not match the record fields")
             records.append(SpectrumRecord(**item))

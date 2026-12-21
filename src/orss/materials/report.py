@@ -15,7 +15,13 @@ MAX_DETAIL = 400
 
 
 class ReasonCode(StrEnum):
-    """Why a spectrum is not in a pack. Checks run in this order; the first failure counts."""
+    """Why a spectrum is not in a pack. Checks run in this order; the first failure counts.
+
+    ``insufficient_coverage`` covers a spectrum that does not reach ``min_measured_fraction``
+    of the pack range or leaves a required range unmeasured; its detail gives the fraction.
+    ``out_of_range`` now means that more than ``max_out_of_range_fraction`` of the samples are
+    out of range (isolated bad samples are marked missing instead).
+    """
 
     QUANTITY_NOT_SELECTED = "quantity_not_selected"
     GEOMETRY_NOT_ALLOWED = "geometry_not_allowed"
@@ -27,8 +33,10 @@ class ReasonCode(StrEnum):
     UNSUPPORTED_WAVELENGTH_UNIT = "unsupported_wavelength_unit"
     INSUFFICIENT_COVERAGE = "insufficient_coverage"
     SCALE_SUSPECT = "scale_suspect"
+    CONSTANT_VALUES = "constant_values"
     OUT_OF_RANGE = "out_of_range"
-    GAP_TOO_WIDE = "gap_too_wide"
+    TOO_FEW_SAMPLES = "too_few_samples"
+    GAP_TOO_WIDE = "gap_too_wide"  # no longer produced: wide gaps stay missing (WP-1.3e)
     AXIS_UNUSABLE = "axis_unusable"
     UNFILLED_GAP = "unfilled_gap"
 

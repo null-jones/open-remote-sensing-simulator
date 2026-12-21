@@ -1,4 +1,9 @@
-"""Tests for orss.materials.processing (WP-1.3b, acceptance criteria 4 to 7).
+"""Tests for orss.materials.processing (WP-1.3b, acceptance criteria 4 to 7; updated by WP-1.3e).
+
+WP-1.3e changed the rules for gaps (limit 10 nm, curvature guard, no ``keep_wide_gaps``), range
+(isolated out-of-range samples are marked missing, clipping moved to the pack grid) and coverage
+(partly measured spectra are kept): the tests of those rules here were rewritten for the new
+behaviour; the new rules themselves are tested in ``test_missing_data.py``.
 
 Oracles are independent of the code under test: an analytic reflectance function, straight-line
 interpolation written out by hand, ``scipy.integrate.quad`` for bin averages, and the
@@ -11,6 +16,7 @@ oracles are then computed from those stored values or compared with a stated flo
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -26,6 +32,7 @@ from orss.materials.processing import (
     REBIN,
     Prepared,
     Rejected,
+    assess_pack_row,
     axis_to_nm,
     prepare,
 )
@@ -79,7 +86,7 @@ def run(
         axis,
         data,
         grid=grid,
-        coverage_nm=coverage_nm or (grid.start_nm, grid.stop_nm),
+        coverage_nm=coverage_nm,
         options=options or ProcessingOptions(),
         grid_min_step_nm=float(np.diff(grid.wavelength_nm).min()),
     )
@@ -130,7 +137,7 @@ class TestAxisUnits:
             # Reflectance is a point sample: the values are only reordered, so bit-identical.
             np.testing.assert_array_equal(other.values, from_nm.values)
             assert other.method == from_nm.method
-            assert other.gaps_filled_nm == from_nm.gaps_filled_nm == ()
+            assert other.filled_ranges_nm == from_nm.filled_ranges_nm == ()
 
     def test_cm1_values_carry_no_jacobian(self) -> None:
         """WP-1.3 AC4: values from a cm^-1 axis are not scaled by lambda^2 / 1e7."""
@@ -225,7 +232,8 @@ def linear_fill(axis: NDArray, values: NDArray, left: int, right: int, index: in
 
 
 class TestGaps:
-    """WP-1.3 AC5. Source step 5 nm from 380 to 820; index i is 380 + 5 i nm."""
+    """WP-1.3 AC5 as changed by WP-1.3e (R2). Source step 5 nm from 380 to 820; index i is
+    380 + 5 i nm; the default limit is 10 nm."""
 
     @staticmethod
     def with_gap(first: int, last: int) -> tuple[NDArray, NDArray, NDArray]:
@@ -236,25 +244,33 @@ class TestGaps:
         return axis, stored, gapped
 
     def test_gap_narrower_than_limit_is_filled_and_recorded(self) -> None:
-        """WP-1.3 AC5: a 2-sample gap (bracket 15 nm < 20) is filled on the straight line."""
-        # NaN at 500 and 505 nm (indices 24, 25); neighbours at 495 (23) and 510 (26) nm.
-        axis, stored, gapped = self.with_gap(24, 25)
-        result = run_ok(axis, gapped)
-        assert result.gaps_filled_nm == ((495.0, 510.0),)  # position and width (15 nm)
-        assert result.gaps_kept_nm == ()
+        """WP-1.3 AC5, R2: one missing 5 nm sample (bracket 10 nm, under 12 nm) is filled."""
+        # NaN at 500 nm (index 24); neighbours at 495 (23) and 505 (25) nm.
+        axis, stored, gapped = self.with_gap(24, 24)
+        result = run_ok(axis, gapped, options=ProcessingOptions(max_gap_nm=12.0))
+        assert result.filled_ranges_nm == ((495.0, 505.0),)  # position and width (10 nm)
         by_wavelength = dict(zip(result.grid.wavelength_nm.tolist(), result.values.tolist(),
                                  strict=True))  # fmt: skip
-        for index in (24, 25):
-            assert by_wavelength[axis[index]] == pytest.approx(
-                linear_fill(axis, stored, 23, 26, index), rel=1e-12, abs=0
-            )
+        assert by_wavelength[axis[24]] == pytest.approx(
+            linear_fill(axis, stored, 23, 25, 24), rel=1e-12, abs=0
+        )
         assert not np.isnan(result.values).any()
 
+    def test_a_2_sample_gap_is_wider_than_the_default_limit_and_stays_missing(self) -> None:
+        """WP-1.3 AC5, R2: the old default (20 nm) filled this; the new one (10 nm) does not."""
+        axis, _, gapped = self.with_gap(24, 25)  # bracket 495 to 510 nm = 15 nm
+        old_default = run_ok(axis, gapped, options=ProcessingOptions(max_gap_nm=20.0))
+        assert old_default.filled_ranges_nm == ((495.0, 510.0),)
+        result = run_ok(axis, gapped)
+        assert result.filled_ranges_nm == ()
+        assert np.isnan(result.values).sum() == 2
+        assert result.missing_ranges == ((500.0, 505.0, "not_finite"),)
+
     def test_gap_exactly_at_limit_is_filled(self) -> None:
-        """WP-1.3 AC5: a gap whose bracket is exactly max_gap_nm (20 nm) is filled."""
+        """WP-1.3 AC5, R2: a gap whose bracket is exactly max_gap_nm (20 nm) is filled."""
         axis, stored, gapped = self.with_gap(24, 26)  # bracket 495 to 515 nm = 20 nm
         result = run_ok(axis, gapped, options=ProcessingOptions(max_gap_nm=20.0))
-        assert result.gaps_filled_nm == ((495.0, 515.0),)
+        assert result.filled_ranges_nm == ((495.0, 515.0),)
         by_wavelength = dict(zip(result.grid.wavelength_nm.tolist(), result.values.tolist(),
                                  strict=True))  # fmt: skip
         for index in (24, 25, 26):
@@ -262,59 +278,53 @@ class TestGaps:
                 linear_fill(axis, stored, 23, 27, index), rel=1e-12, abs=0
             )
 
-    def test_gap_one_sample_wider_than_limit_is_rejected_by_default(self) -> None:
-        """WP-1.3 AC5: a gap one sample wider than the limit is rejected, naming the gap."""
-        _, _, gapped = self.with_gap(24, 27)  # bracket 495 to 520 nm = 25 nm
-        axis = source_axis(5.0)
-        rejected = run_rejected(axis, gapped, options=ProcessingOptions(max_gap_nm=20.0))
-        assert rejected.reason is ReasonCode.GAP_TOO_WIDE
-        assert "495" in rejected.detail
-        assert "520" in rejected.detail
-        assert "max_gap_nm=20" in rejected.detail
-
-    def test_wide_gap_is_kept_as_nan_when_allowed(self) -> None:
-        """WP-1.3 AC5: with keep_wide_gaps the NaNs stay, exactly in the gap, and are recorded."""
+    def test_gap_one_sample_wider_than_limit_is_kept_missing(self) -> None:
+        """WP-1.3 AC5, R2, R5: 25 nm bracket against a 20 nm limit: NaN kept, never excluded."""
         axis, stored, gapped = self.with_gap(24, 27)
-        options = ProcessingOptions(max_gap_nm=20.0, keep_wide_gaps=True)
-        result = run_ok(axis, gapped, options=options)
-        assert result.gaps_kept_nm == ((495.0, 520.0),)
-        assert result.gaps_filled_nm == ()
+        result = run_ok(axis, gapped, options=ProcessingOptions(max_gap_nm=20.0))
+        assert result.missing_ranges == ((500.0, 515.0, "not_finite"),)
+        assert result.filled_ranges_nm == ()
         wavelength = result.grid.wavelength_nm
-        in_gap = (wavelength > 495.0) & (wavelength < 520.0)
+        in_gap = (wavelength >= 500.0) & (wavelength <= 515.0)
         assert in_gap.sum() == 4
         assert np.isnan(result.values[in_gap]).all()
         # Everything else is untouched and exactly the stored value.
         mask = np.isin(axis, wavelength[~in_gap])
         np.testing.assert_array_equal(result.values[~in_gap], stored[mask])
 
-    def test_gap_at_the_start_has_no_left_neighbour_and_is_not_extrapolated(self) -> None:
-        """WP-1.3 AC5: NaN at the first samples of a spectrum starting at the grid start."""
+    def test_gap_at_the_start_is_not_extrapolated(self) -> None:
+        """WP-1.3 AC5, R2: NaN at the first samples (400-410 nm) stays NaN; nothing is invented."""
         axis = source_axis(5.0, 400.0, 800.0)
         values = rho(axis)
-        values[0:3] = np.nan  # 400, 405, 410 nm; nothing measured at or below 400 nm
-        rejected = run_rejected(axis, values)
-        assert rejected.reason is ReasonCode.INSUFFICIENT_COVERAGE
-        assert "never extrapolates" in rejected.detail
+        values[0:3] = np.nan  # 400, 405, 410 nm
+        result = run_ok(axis, values)
+        assert result.filled_ranges_nm == ()
+        assert result.missing_ranges == ((400.0, 410.0, "not_finite"),)
+        assert np.isnan(result.values[:3]).all()
+        assert not np.isnan(result.values[3:]).any()
 
-    def test_gap_at_the_end_has_no_right_neighbour_and_is_not_extrapolated(self) -> None:
-        """WP-1.3 AC5: NaN at the last samples of a spectrum ending at the grid end is rejected."""
+    def test_gap_at_the_end_is_not_extrapolated(self) -> None:
+        """WP-1.3 AC5, R2: NaN at the last samples (790-800 nm) stays NaN."""
         axis = source_axis(5.0, 400.0, 800.0)
         values = rho(axis)
-        values[-3:] = np.nan  # 790, 795, 800 nm; nothing measured at or above 800 nm
-        rejected = run_rejected(axis, values)
-        assert rejected.reason is ReasonCode.INSUFFICIENT_COVERAGE
+        values[-3:] = np.nan
+        result = run_ok(axis, values)
+        assert result.filled_ranges_nm == ()
+        assert np.isnan(result.values[-3:]).all()
 
     def test_gap_reaching_the_grid_edge_from_outside_is_interior(self) -> None:
-        """WP-1.3 AC5: NaN at 400-410 nm is filled when 395 nm is measured (a left neighbour)."""
+        """WP-1.3 AC5, R2: NaN at 400-405 nm is filled when 395 and 410 nm are measured."""
         axis = source_axis(5.0)
         values = rho(axis)
         stored = values.astype(np.float32).astype(np.float64)
-        values[4:7] = np.nan  # 400, 405, 410 nm; bracket 395 to 415 nm = 20 nm
-        result = run_ok(axis, values)
-        assert result.gaps_filled_nm == ((395.0, 415.0),)
-        assert result.values[1] == pytest.approx(
-            linear_fill(axis, stored, 3, 7, 4), rel=1e-12, abs=0
-        )  # result.grid starts at 395 nm: index 1 is 400 nm
+        values[4:6] = np.nan  # 400 and 405 nm; bracket 395 to 410 nm = 15 nm
+        result = run_ok(axis, values, options=ProcessingOptions(max_gap_nm=15.0))
+        assert result.filled_ranges_nm == ((400.0, 410.0),)  # clipped to the grid span (400 nm)
+        by_wavelength = dict(zip(result.grid.wavelength_nm.tolist(), result.values.tolist(),
+                                 strict=True))  # fmt: skip
+        assert by_wavelength[400.0] == pytest.approx(
+            linear_fill(axis, stored, 3, 6, 4), rel=1e-12, abs=0
+        )
 
     def test_leading_nan_outside_the_grid_is_ignored(self) -> None:
         """WP-1.3 AC5: NaN before the grid start, with a measured sample at the start, is no gap."""
@@ -322,35 +332,37 @@ class TestGaps:
         values = rho(axis)
         values[:4] = np.nan  # 380 to 395 nm; 400 nm is measured
         result = run_ok(axis, values)
-        assert result.gaps_filled_nm == ()
-        assert result.gaps_kept_nm == ()
-        assert result.grid.start_nm == 400.0
-        assert not np.isnan(result.values).any()
+        assert result.filled_ranges_nm == ()
+        assert result.missing_ranges == ()
+        wavelength = result.grid.wavelength_nm
+        assert np.isnan(result.values[wavelength < 400.0]).all()  # in the window, not in the range
+        assert not np.isnan(result.values[wavelength >= 400.0]).any()
 
     def test_two_gaps_each_recorded_in_order(self) -> None:
-        """WP-1.3 AC5: two narrow gaps are both filled by their own neighbours and recorded."""
+        """WP-1.3 AC5, R2: two narrow gaps are both filled by their own neighbours, in order."""
         axis, stored, gapped = self.with_gap(24, 24)
-        gapped[40:42] = np.nan  # 580 and 585 nm
-        result = run_ok(axis, gapped)
-        assert result.gaps_filled_nm == ((495.0, 505.0), (575.0, 590.0))
+        gapped[40:41] = np.nan  # 580 nm
+        result = run_ok(axis, gapped, options=ProcessingOptions(max_gap_nm=12.0))
+        assert result.filled_ranges_nm == ((495.0, 505.0), (575.0, 585.0))
         by_wavelength = dict(zip(result.grid.wavelength_nm.tolist(), result.values.tolist(),
                                  strict=True))  # fmt: skip
         assert by_wavelength[axis[24]] == pytest.approx(
             linear_fill(axis, stored, 23, 25, 24), rel=1e-12, abs=0
         )
-        for index in (40, 41):
-            assert by_wavelength[axis[index]] == pytest.approx(
-                linear_fill(axis, stored, 39, 42, index), rel=1e-12, abs=0
-            )
+        assert by_wavelength[axis[40]] == pytest.approx(
+            linear_fill(axis, stored, 39, 41, 40), rel=1e-12, abs=0
+        )
 
     def test_one_narrow_and_one_wide_gap(self) -> None:
-        """WP-1.3 AC5: with keep_wide_gaps, the narrow gap is filled and the wide one kept."""
+        """WP-1.3 AC5, R2: the narrow gap is filled and the wide one stays missing."""
         axis, _stored, gapped = self.with_gap(24, 24)
         gapped[50:56] = np.nan  # 630 to 655 nm, bracket 625 to 660 = 35 nm
-        options = ProcessingOptions(max_gap_nm=20.0, keep_wide_gaps=True)
-        result = run_ok(axis, gapped, options=options)
-        assert result.gaps_filled_nm == ((495.0, 505.0),)
-        assert result.gaps_kept_nm == ((625.0, 660.0),)
+        result = run_ok(axis, gapped, options=ProcessingOptions(max_gap_nm=12.0))
+        assert result.filled_ranges_nm == ((495.0, 505.0),)
+        assert result.missing_ranges == (
+            (500.0, 500.0, "not_finite"),
+            (630.0, 655.0, "not_finite"),
+        )
         assert np.isnan(result.values).sum() == 6
 
     def test_all_nan_spectrum_is_rejected(self) -> None:
@@ -362,98 +374,109 @@ class TestGaps:
 
     def test_gap_width_is_recorded_in_nm_for_a_um_axis(self) -> None:
         """WP-1.3 AC5: gap positions are recorded in nm even when the source axis is um."""
-        axis, _, gapped = self.with_gap(24, 25)
-        result = run_ok(axis / 1000.0, gapped, unit="um")
-        assert len(result.gaps_filled_nm) == 1
-        assert result.gaps_filled_nm[0] == pytest.approx((495.0, 510.0), rel=1e-12, abs=0)
+        axis, _, gapped = self.with_gap(24, 24)
+        result = run_ok(
+            axis / 1000.0, gapped, unit="um", options=ProcessingOptions(max_gap_nm=12.0)
+        )
+        assert len(result.filled_ranges_nm) == 1
+        assert result.filled_ranges_nm[0] == pytest.approx((495.0, 505.0), rel=1e-12, abs=0)
 
     def test_gap_filled_before_any_nm_limit_uses_wavelength_not_index(self) -> None:
         """WP-1.3 AC5: filling is linear in wavelength on a non-uniform axis, not in index."""
-        axis = np.array([380.0, 400.0, 410.0, 500.0, 520.0, 800.0, 820.0])
+        # 1 nm samples, a missing sample at 596 nm and the next measured one at 603 nm: the
+        # missing sample is 1 nm from its left neighbour and 7 nm from its right one.
+        axis = np.concatenate(
+            [source_axis(1.0, 380.0, 595.0), [596.0], source_axis(1.0, 603.0, 820.0)]
+        )
         values = rho(axis)
         stored = values.astype(np.float32).astype(np.float64)
-        values[3] = np.nan  # between 410 and 520 nm: bracket 110 nm, so widen the limit
-        result = run_ok(axis, values, options=ProcessingOptions(max_gap_nm=110.0))
-        assert result.gaps_filled_nm == ((410.0, 520.0),)
+        index = int(np.flatnonzero(axis == 596.0)[0])
+        values[index] = np.nan
+        result = run_ok(axis, values)
+        assert result.filled_ranges_nm == ((595.0, 603.0),)
         by_wavelength = dict(zip(result.grid.wavelength_nm.tolist(), result.values.tolist(),
                                  strict=True))  # fmt: skip
-        assert by_wavelength[500.0] == pytest.approx(
-            linear_fill(axis, stored, 2, 4, 3), rel=1e-12, abs=0
+        assert by_wavelength[596.0] == pytest.approx(
+            linear_fill(axis, stored, index - 1, index + 1, index), rel=1e-12, abs=0
         )
         # Index-linear would give the midpoint of the neighbours; the lambda-linear value
-        # differs from it by about (500-465)/110 of the step, well above rounding.
-        midpoint = 0.5 * (stored[2] + stored[4])
-        assert abs(by_wavelength[500.0] - midpoint) > 1e-3
+        # differs from it by 3/8 of the 8 nm change (about 7e-3), well above rounding.
+        midpoint = 0.5 * (stored[index - 1] + stored[index + 1])
+        assert abs(by_wavelength[596.0] - midpoint) > 1e-3
 
 
 # ------------------------------------------------------------------------------------ AC6
 
 
+def varied(axis: NDArray, level: float = 0.5) -> NDArray:
+    """``level`` plus a ripple of amplitude 1e-3: not constant (a constant is refused), and far
+    below the clip tolerance, the curvature limit and the noise threshold."""
+    return level + 1.0e-3 * np.sin(axis / 37.0)
+
+
 def flat_case(level: float = 0.5, step_nm: float = 5.0) -> tuple[NDArray, NDArray]:
     axis = source_axis(step_nm)
-    return axis, np.full(axis.size, level)
+    return axis, varied(axis, level)
 
 
 class TestRange:
-    """WP-1.3 AC6."""
+    """WP-1.3 AC6 as changed by WP-1.3e (R1, R4): isolated out-of-range samples are marked
+    missing instead of excluding the spectrum; clipping is done on the pack values (see
+    ``test_missing_data.py``)."""
 
-    def test_small_excursions_are_clipped_to_exactly_0_and_1_and_recorded(self) -> None:
-        """WP-1.3 AC6: values just below 0 and above 1 within tolerance become exactly 0 and 1."""
+    def test_samples_within_tolerance_are_not_marked(self) -> None:
+        """WP-1.3 AC6, R1: values just outside [0, 1] but within the tolerance stay in the data."""
         axis, values = flat_case(0.5)
-        values[10] = -0.015  # 430 nm: 0.015 below 0
-        values[30] = 1.01  # 530 nm: 0.01 above 1
-        values[31] = 1.005
+        values[10] = -0.015
+        values[30] = 1.01
         result = run_ok(axis, values)  # default tolerance 0.02
-        by_wavelength = dict(zip(result.grid.wavelength_nm.tolist(), result.values.tolist(),
-                                 strict=True))  # fmt: skip
-        assert by_wavelength[430.0] == 0.0
-        assert by_wavelength[530.0] == 1.0
-        assert by_wavelength[535.0] == 1.0
-        assert result.clipped_samples == 3
-        # The largest excursion is 0.015 (below 0); float32 storage of -0.015 is within 1e-9.
-        assert result.clip_max_excursion == pytest.approx(0.015, rel=0, abs=1e-9)
-        assert result.values.min() >= 0.0
-        assert result.values.max() <= 1.0
+        assert result.missing_ranges == ()
+        wavelength = result.grid.wavelength_nm.tolist()
+        by_wavelength = dict(zip(wavelength, result.values.tolist(), strict=True))
+        # not clipped here: clipping is done after resampling, on the pack values (R4)
+        assert by_wavelength[430.0] == pytest.approx(-0.015, rel=0, abs=1e-7)
+        assert by_wavelength[530.0] == pytest.approx(1.01, rel=0, abs=1e-7)
 
-    def test_excursion_exactly_at_the_tolerance_is_clipped(self) -> None:
-        """WP-1.3 AC6: an excursion equal to the tolerance is clipped, on both sides."""
+    def test_excursion_exactly_at_the_tolerance_is_not_marked(self) -> None:
+        """WP-1.3 AC6, R1: an excursion equal to the tolerance is kept, on both sides."""
         # 0.25 and 1.25 are exact in binary, so the excursion is exactly the tolerance.
         axis, values = flat_case(0.5)
         values[10] = -0.25
         values[30] = 1.25
         result = run_ok(axis, values, options=ProcessingOptions(clip_tolerance=0.25))
-        assert result.clipped_samples == 2
-        assert result.clip_max_excursion == 0.25
+        assert result.missing_ranges == ()
 
     def test_decimal_tolerance_is_honoured_for_a_value_written_with_it(self) -> None:
-        """WP-1.3 AC6: 1.02 with clip_tolerance 0.02 is accepted (1.02 - 1 > 0.02 in binary)."""
+        """WP-1.3 AC6, R1: 1.02 with clip_tolerance 0.02 is kept (1.02 - 1 > 0.02 in binary)."""
         axis, values = flat_case(0.5)
         values[30] = 1.02
         options = ProcessingOptions(clip_tolerance=0.02)
         result = prepare(
-            axis, values, grid=GRID, coverage_nm=(400.0, 800.0), options=options,
+            axis, values, grid=GRID, coverage_nm=None, options=options,
             grid_min_step_nm=10.0,
         )  # fmt: skip
         assert isinstance(result, Prepared)
-        assert result.clipped_samples == 1
+        assert result.missing_ranges == ()
 
     @pytest.mark.parametrize(("value", "side"), [(1.2500001, "above"), (-0.2500001, "below")])
-    def test_just_beyond_the_tolerance_is_rejected(self, value: float, side: str) -> None:
-        """WP-1.3 AC6: an excursion 1.2e-7 beyond the tolerance excludes the spectrum."""
+    def test_just_beyond_the_tolerance_is_marked_missing(self, value: float, side: str) -> None:
+        """WP-1.3 AC6, R1: a sample 1.2e-7 beyond the tolerance becomes missing, not clipped."""
         # The step beyond the tolerance (1.2e-7) is the float32 spacing near 1.25: representable.
         axis, values = flat_case(0.5)
         values[30] = value
-        rejected = run_rejected(axis, values, options=ProcessingOptions(clip_tolerance=0.25))
-        assert rejected.reason is ReasonCode.OUT_OF_RANGE, side
-        assert "clip tolerance" in rejected.detail
+        result = run_ok(axis, values, options=ProcessingOptions(clip_tolerance=0.25))
+        assert result.missing_ranges == ((530.0, 530.0, "out_of_range"),), side
 
-    def test_values_beyond_tolerance_are_not_clipped_into_range(self) -> None:
-        """WP-1.3 AC6: a value 0.3 above 1 (tolerance 0.02) excludes the spectrum, never clips."""
+    def test_values_beyond_tolerance_are_never_clipped_into_range(self) -> None:
+        """WP-1.3 AC6, R1: a value 0.3 above 1 (tolerance 0.02) is marked missing, not set to 1."""
         axis, values = flat_case(0.5)
         values[30] = 1.3
-        rejected = run_rejected(axis, values)
-        assert rejected.reason is ReasonCode.OUT_OF_RANGE
-        assert "1.3" in rejected.detail
+        result = run_ok(axis, values, options=ProcessingOptions(max_gap_nm=20.0))
+        assert result.missing_ranges == ((530.0, 530.0, "out_of_range"),)
+        assert result.filled_ranges_nm == ((525.0, 535.0),)  # the neighbours' line, not 1.0
+        by_wavelength = dict(zip(result.grid.wavelength_nm.tolist(), result.values.tolist(),
+                                 strict=True))  # fmt: skip
+        assert by_wavelength[530.0] == pytest.approx(0.5, rel=0, abs=2e-3)
 
     def test_percent_scaled_spectrum_is_refused_naming_percent(self) -> None:
         """WP-1.3 AC6: values 0 to 100 are refused as SCALE_SUSPECT, naming percent scaling."""
@@ -477,52 +500,53 @@ class TestRange:
         assert run_rejected(axis, values).reason is ReasonCode.SCALE_SUSPECT
 
     def test_dark_percent_spectrum_below_median_limit_is_still_out_of_range(self) -> None:
-        """WP-1.3 AC6: percent data with median 1.0 (a 1 % surface) fails the range check."""
+        """WP-1.3 AC6, R1: percent data with median 1.0 (a 1 % surface) is refused as out of
+        range: every 7th sample is 6.0, 14 % of the samples, above the 5 % limit."""
         axis, values = flat_case(1.0)
-        values[30] = 6.0
+        values[::7] = 6.0
         assert run_rejected(axis, values).reason is ReasonCode.OUT_OF_RANGE
 
     @pytest.mark.parametrize("level", [0.0, 1.0])
-    def test_constant_zero_and_one_pass_unchanged(self, level: float) -> None:
-        """WP-1.3 AC6: all-0 and all-1 spectra pass with nothing clipped and values untouched."""
-        axis, values = flat_case(level)
-        result = run_ok(axis, values)
-        assert result.clipped_samples == 0
-        assert result.clip_max_excursion == 0.0
-        assert np.all(result.values == level)
-        assert result.gaps_filled_nm == ()
+    def test_constant_zero_and_one_are_refused(self, level: float) -> None:
+        """WP-1.3e R6: all-0 and all-1 spectra are constants, refused with their own reason
+        (they used to pass unchanged)."""
+        axis = source_axis(5.0)
+        rejected = run_rejected(axis, np.full(axis.size, level))
+        assert rejected.reason is ReasonCode.CONSTANT_VALUES
 
     @pytest.mark.parametrize("sentinel", [-1.23e34, 1.23e34, -9999.0])
-    def test_fill_sentinels_are_rejected_not_clipped(self, sentinel: float) -> None:
-        """WP-1.3 AC6: a sentinel such as -1.23e34 excludes the spectrum, never becomes 0."""
+    def test_isolated_fill_sentinels_are_marked_missing_not_clipped(self, sentinel: float) -> None:
+        """WP-1.3 AC6, R1: a sentinel such as -1.23e34 never becomes 0; it is missing (it
+        excluded the spectrum before WP-1.3e)."""
         axis, values = smooth_case(5.0)
         values[30] = sentinel
-        rejected = run_rejected(axis, values)
-        assert rejected.reason is ReasonCode.OUT_OF_RANGE
+        result = run_ok(axis, values, options=ProcessingOptions(max_gap_nm=12.0))
+        assert result.missing_ranges == ((530.0, 530.0, "out_of_range"),)
+        assert result.values.min() > -0.1  # nothing near the sentinel reaches the values
 
     def test_all_sentinel_spectrum_is_rejected(self) -> None:
-        """WP-1.3 AC6: a spectrum made only of -1.23e34 is rejected (median is far below 0)."""
-        axis, values = flat_case(-1.23e34)
-        assert run_rejected(axis, values).reason is ReasonCode.OUT_OF_RANGE
+        """WP-1.3 AC6: a spectrum made only of -1.23e34 is rejected (every sample out of range)."""
+        axis = source_axis(5.0)
+        assert run_rejected(axis, np.full(axis.size, -1.23e34)).reason is ReasonCode.OUT_OF_RANGE
 
     def test_only_the_working_window_is_checked(self) -> None:
-        """WP-1.3 AC6 (module rule): values outside the grid span do not decide the outcome."""
-        axis, values = smooth_case(5.0)
-        values[0] = 5.0  # 380 nm, below the 400 nm grid start; window starts at 400 nm
+        """WP-1.3 AC6 (module rule): values far outside the grid span do not decide the outcome."""
+        axis = source_axis(5.0, 100.0, 1000.0)
+        values = rho(axis)
+        values[0] = 5.0  # 100 nm: 300 nm below the 400 nm grid start, outside the window
         result = run_ok(axis, values)
-        assert result.clipped_samples == 0
+        assert result.missing_ranges == ()
+        assert result.grid.start_nm > 100.0
 
-    def test_clip_applies_before_gap_filling(self) -> None:
-        """WP-1.3 order: a clipped neighbour (1.01 -> 1) is what a gap is filled from."""
+    def test_marked_sample_is_filled_from_its_neighbours_not_from_itself(self) -> None:
+        """WP-1.3 order, R1, R2: a marked out-of-range sample gets the neighbours' line."""
         axis, values = flat_case(0.5)
-        values[23] = 1.01  # 495 nm
-        values[24:26] = np.nan  # 500, 505 nm; right neighbour 510 nm is 0.5
-        result = run_ok(axis, values)
+        values[24] = 1.5  # 500 nm
+        result = run_ok(axis, values, options=ProcessingOptions(max_gap_nm=12.0))
         by_wavelength = dict(zip(result.grid.wavelength_nm.tolist(), result.values.tolist(),
                                  strict=True))  # fmt: skip
-        # Straight line from (495, 1.0) to (510, 0.5): at 500 nm 1 - 5/15 * 0.5.
-        assert by_wavelength[500.0] == pytest.approx(1.0 - (5.0 / 15.0) * 0.5, rel=1e-12, abs=0)
-        assert by_wavelength[505.0] == pytest.approx(1.0 - (10.0 / 15.0) * 0.5, rel=1e-12, abs=0)
+        left, right = by_wavelength[495.0], by_wavelength[505.0]
+        assert by_wavelength[500.0] == pytest.approx(0.5 * (left + right), rel=1e-12, abs=0)
 
 
 # ------------------------------------------------------------------------------------ AC7
@@ -599,7 +623,7 @@ class TestResampling:
         # 10 / 3.0 = 3.33 >= 3 and 10 / 3.4 = 2.94 < 3: neither is near enough to the boundary
         # for rounding to matter.
         axis = source_axis(step_nm, 380.0, 820.0)
-        values = np.full(axis.size, 0.5)
+        values = varied(axis)
         result = run_ok(axis, values)
         assert result.method == method
         assert result.step_ratio == pytest.approx(10.0 / step_nm, rel=1e-9, abs=0)
@@ -608,7 +632,7 @@ class TestResampling:
         """WP-1.3 AC7c: ratio exactly at the threshold rebins; just above the ratio interpolates."""
         # Step 2.5 nm is exact in binary: ratio is exactly 10 / 2.5 = 4.
         axis = source_axis(2.5)
-        values = np.full(axis.size, 0.5)
+        values = varied(axis)
         at = run_ok(axis, values, options=ProcessingOptions(rebin_min_step_ratio=4.0))
         above = run_ok(axis, values, options=ProcessingOptions(rebin_min_step_ratio=4.5))
         assert at.step_ratio == 4.0
@@ -616,30 +640,55 @@ class TestResampling:
         assert above.method == INTERPOLATE
 
     def test_largest_source_step_in_the_window_decides(self) -> None:
-        """WP-1.3 AC7c: one 12 nm hole in a 2 nm axis makes the source too coarse to rebin."""
-        axis = np.concatenate([source_axis(2.0, 380.0, 600.0), source_axis(2.0, 612.0, 820.0)])
-        result = run_ok(axis, np.full(axis.size, 0.5))
-        assert result.step_ratio == pytest.approx(10.0 / 12.0, rel=1e-12, abs=0)
+        """WP-1.3 AC7c: one 9 nm step in a 2 nm axis makes the source too coarse to rebin.
+
+        9 nm is under the 10 nm gap limit, so it is a coarse sample step, not an axis hole.
+        """
+        axis = np.concatenate([source_axis(2.0, 380.0, 600.0), source_axis(2.0, 609.0, 819.0)])
+        result = run_ok(axis, varied(axis))
+        assert result.missing_ranges == ()
+        assert result.step_ratio == pytest.approx(10.0 / 9.0, rel=1e-12, abs=0)
         assert result.method == INTERPOLATE
+
+    def test_an_axis_hole_does_not_decide_the_method(self) -> None:
+        """WP-1.3e R1, R3: a 12 nm hole in a 2 nm axis is missing, not a coarse step: rebin."""
+        axis = np.concatenate([source_axis(2.0, 380.0, 600.0), source_axis(2.0, 612.0, 820.0)])
+        result = run_ok(axis, varied(axis))
+        assert result.missing_ranges == ((600.0, 612.0, "axis_hole"),)
+        assert result.source_max_step_nm == 2.0
+        assert result.method == REBIN
 
     def test_coarse_steps_outside_the_window_are_ignored(self) -> None:
         """WP-1.3 AC7c: a 40 nm step beyond the grid span does not stop a fine source rebinning."""
         axis = np.concatenate([[300.0, 340.0], source_axis(2.0, 380.0, 820.0), [860.0, 900.0]])
-        result = run_ok(axis, np.full(axis.size, 0.5))
+        result = run_ok(axis, varied(axis))
         assert result.method == REBIN
         assert result.step_ratio == 5.0
 
     @pytest.mark.parametrize(
         ("start_nm", "stop_nm"), [(405.0, 820.0), (380.0, 795.0), (405.0, 795.0)]
     )
-    def test_source_one_sample_short_of_the_grid_is_excluded(
+    def test_source_one_sample_short_of_the_grid_is_kept_with_nan_at_the_end(
         self, start_nm: float, stop_nm: float
     ) -> None:
-        """WP-1.3 AC7d: a source stopping one 5 nm sample short at either end is excluded."""
+        """WP-1.3 AC7d as changed by WP-1.3e (R3, R5): a source stopping one 5 nm sample short
+        at either end used to be excluded; it is kept, with NaN at the grid values it cannot
+        reach (the old test asserted the exclusion)."""
         axis = source_axis(5.0, start_nm, stop_nm)
-        rejected = run_rejected(axis, np.full(axis.size, 0.5))
+        prepared = run_ok(axis, varied(axis))
+        pack = resample(prepared)
+        wavelength = GRID.wavelength_nm
+        assert np.isnan(pack[wavelength < start_nm]).all()
+        assert np.isnan(pack[wavelength > stop_nm]).all()
+        inside = (wavelength >= start_nm) & (wavelength <= stop_nm)
+        assert np.isfinite(pack[inside]).all()
+
+    def test_explicit_coverage_still_excludes_a_short_source(self) -> None:
+        """WP-1.3 AC7d: Selection.coverage_nm, if given, is an extent requirement as before."""
+        axis = source_axis(5.0, 405.0, 820.0)
+        rejected = run_rejected(axis, varied(axis), coverage_nm=(400.0, 800.0))
         assert rejected.reason is ReasonCode.INSUFFICIENT_COVERAGE
-        assert "never extrapolates" in rejected.detail
+        assert "[405, 820]" in rejected.detail
 
     def test_source_exactly_covering_the_grid_is_accepted_without_extrapolation(self) -> None:
         """WP-1.3 AC7d: a source from exactly 400 to 800 nm is accepted, resamples with no NaN."""
@@ -652,14 +701,16 @@ class TestResampling:
         assert prepared.grid.stop_nm == 800.0
         assert not np.isnan(resample(prepared)).any()
 
-    def test_window_stops_at_the_grid_ends(self) -> None:
-        """WP-1.3 AC7d: samples beyond the grid ends are trimmed to the last one at or past each."""
-        axis, values = smooth_case(5.0)
-        prepared = run_ok(axis, values)
-        assert prepared.grid.start_nm == 400.0
-        assert prepared.grid.stop_nm == 800.0
-        assert prepared.source_min_nm == 380.0
-        assert prepared.source_max_nm == 820.0
+    def test_window_is_the_pack_range_plus_a_context_margin(self) -> None:
+        """WP-1.3 AC7d, R1, R2: the working window extends 40 nm (half a 50 nm noise window,
+        a 5 nm flank, the 10 nm gap limit) beyond the pack range, so a mark, a noise estimate or
+        a fill at the edge of the range sees its neighbours."""
+        axis = source_axis(5.0, 100.0, 1000.0)
+        prepared = run_ok(axis, varied(axis))
+        assert prepared.grid.start_nm == 360.0  # the last sample at or below 400 - 40
+        assert prepared.grid.stop_nm == 840.0  # the first sample at or above 800 + 40
+        assert prepared.source_min_nm == 100.0
+        assert prepared.source_max_nm == 1000.0
 
     def test_unit_rounding_at_the_grid_end_does_not_lose_the_spectrum(self) -> None:
         """WP-1.3 AC7d: 1e7 / (1e7 / 1900) gives 1899.9999999999998 nm, still covering 1900."""
@@ -667,10 +718,10 @@ class TestResampling:
         wavelength_nm = np.arange(1790.0, 1901.0, 10.0)  # ends exactly at the grid end
         wavenumber = (NM_PER_CM / wavelength_nm)[::-1]
         converted, _ = axis_to_nm(
-            wavenumber, np.full(wavenumber.size, 0.5, np.float32), "cm-1", "reflectance"
+            wavenumber, varied(wavenumber).astype(np.float32), "cm-1", "reflectance"
         )
         assert converted[-1] < 1900.0  # the case is not trivial: rounding really moved it
-        result = run_ok(wavenumber, np.full(wavenumber.size, 0.5), unit="cm-1", grid=grid)
+        result = run_ok(wavenumber, varied(wavenumber), unit="cm-1", grid=grid)
         assert result.grid.stop_nm == 1900.0  # snapped onto the grid end
         assert not np.isnan(resample(result, grid)).any()
 
@@ -704,39 +755,47 @@ class TestResampling:
 
 
 class TestOrderAndRecord:
-    """The order the module applies: axis, coverage, window, scale, range, gaps, method."""
+    """The order the module applies: axis, window, scale, range, constant, marks, fills, method."""
 
     def test_clean_spectrum_records_nothing_done(self) -> None:
-        """WP-1.3: a spectrum needing no repair lists no gaps and no clipping."""
+        """WP-1.3: a spectrum needing no repair lists no missing range and no fill."""
         axis, values = smooth_case(5.0)
         result = run_ok(axis, values)
-        assert result.gaps_filled_nm == ()
-        assert result.gaps_kept_nm == ()
-        assert result.clipped_samples == 0
-        assert result.clip_max_excursion == 0.0
+        assert result.missing_ranges == ()
+        assert result.filled_ranges_nm == ()
+        assert result.fills_refused == 0
+        assert not any(result.marked_samples.values())
 
     def test_record_lists_every_step_with_magnitudes(self) -> None:
-        """WP-1.3: clipping and gap filling together are both recorded, with counts and widths."""
+        """WP-1.3, R7: a marked sample and a missing run are both recorded, with widths."""
         axis, values = smooth_case(5.0)
-        values[10] = 1.015  # 430 nm
-        values[11] = -0.005  # 435 nm
-        values[60:63] = np.nan  # 680, 685, 690 nm; bracket 675 to 695 nm
-        result = run_ok(axis, values)
-        assert result.clipped_samples == 2
-        assert result.clip_max_excursion == pytest.approx(0.015, rel=0, abs=1e-6)
-        assert result.gaps_filled_nm == ((675.0, 695.0),)
+        values[10] = 1.5  # 430 nm, out of range
+        values[60:62] = np.nan  # 680, 685 nm; bracket 675 to 690 nm
+        result = run_ok(axis, values, options=ProcessingOptions(max_gap_nm=15.0))
+        assert result.missing_ranges == (
+            (430.0, 430.0, "out_of_range"),
+            (680.0, 685.0, "not_finite"),
+        )
+        assert result.filled_ranges_nm == ((425.0, 435.0), (675.0, 690.0))
+        assert result.marked_samples["out_of_range"] == 1
+        assert result.marked_samples["not_finite"] == 2
 
-    def test_coverage_is_checked_before_scale(self) -> None:
-        """WP-1.3 order: a percent-scaled spectrum that also lacks coverage reports coverage."""
+    def test_explicit_coverage_is_checked_before_scale(self) -> None:
+        """WP-1.3 order: with coverage_nm given, a percent-scaled spectrum lacking it reports
+        coverage; without it (the default now) the scale check decides."""
         axis = source_axis(5.0, 405.0, 820.0)
-        rejected = run_rejected(axis, np.full(axis.size, 50.0))
-        assert rejected.reason is ReasonCode.INSUFFICIENT_COVERAGE
+        values = varied(axis, 50.0)
+        assert (
+            run_rejected(axis, values, coverage_nm=(400.0, 800.0)).reason
+            is ReasonCode.INSUFFICIENT_COVERAGE
+        )
+        assert run_rejected(axis, values).reason is ReasonCode.SCALE_SUSPECT
 
-    def test_range_is_checked_before_gaps(self) -> None:
-        """WP-1.3 order: an out-of-range spectrum with a wide gap reports OUT_OF_RANGE."""
+    def test_out_of_range_exclusion_is_independent_of_gaps(self) -> None:
+        """WP-1.3 order: many out-of-range samples exclude the spectrum whatever else it has."""
         axis, values = smooth_case(5.0)
         values[24:30] = np.nan
-        values[50] = 1.5
+        values[40:60:2] = 1.5  # 10 of the 80 samples in the grid span: 12 %
         assert run_rejected(axis, values).reason is ReasonCode.OUT_OF_RANGE
 
     def test_missing_values_are_ignored_by_the_range_and_scale_checks(self) -> None:
@@ -744,18 +803,18 @@ class TestOrderAndRecord:
         axis, values = smooth_case(5.0)
         values[24:26] = np.nan
         result = run_ok(axis, values)
-        assert result.clipped_samples == 0
+        assert {why for *_, why in result.missing_ranges} == {"not_finite"}
 
     def test_conversion_precedes_gap_limit(self) -> None:
-        """WP-1.3 order: a 15 nm gap on a um axis is compared with max_gap_nm in nm, not um."""
+        """WP-1.3 order: a 10 nm bracket on a um axis is compared with max_gap_nm in nm, not um."""
         axis, values = smooth_case(5.0)
-        values[24:26] = np.nan
-        tight = ProcessingOptions(max_gap_nm=14.0)
-        assert (
-            run_rejected(axis / 1000.0, values, unit="um", options=tight).reason
-            is ReasonCode.GAP_TOO_WIDE
+        values[24] = np.nan
+        tight = ProcessingOptions(max_gap_nm=9.0)
+        assert run_ok(axis / 1000.0, values, unit="um", options=tight).filled_ranges_nm == ()
+        loose = ProcessingOptions(max_gap_nm=11.0)
+        assert run_ok(axis / 1000.0, values, unit="um", options=loose).filled_ranges_nm == (
+            (495.0, 505.0),
         )
-        assert isinstance(run(axis / 1000.0, values, unit="um"), Prepared)
 
 
 # ------------------------------------------------------------------------------ properties
@@ -763,7 +822,7 @@ class TestOrderAndRecord:
 
 @st.composite
 def spectra(draw: st.DrawFn) -> tuple[NDArray, NDArray, ProcessingOptions]:
-    """A smooth spectrum with a few NaN runs and out-of-range spikes, plus random options."""
+    """A smooth spectrum with a few NaN runs, axis holes and out-of-range spikes, plus options."""
     step = draw(st.sampled_from([1.0, 2.5, 5.0, 10.0, 20.0]))
     start = draw(st.sampled_from([380.0, 395.0, 400.0, 405.0]))
     stop = draw(st.sampled_from([795.0, 800.0, 805.0, 820.0]))
@@ -777,12 +836,18 @@ def spectra(draw: st.DrawFn) -> tuple[NDArray, NDArray, ProcessingOptions]:
         values[draw(st.integers(0, n - 1))] = draw(
             st.sampled_from([-0.1, -0.03, -0.015, 1.01, 1.03, 1.2, 5.0, -1.23e34])
         )
+    keep = np.ones(n, dtype=bool)
+    for _ in range(draw(st.integers(0, 2))):  # holes in the axis
+        first = draw(st.integers(0, n - 1))
+        keep[first : first + draw(st.integers(1, 15))] = False
+    if keep.sum() < 2:
+        keep[:2] = True
     options = ProcessingOptions(
         max_gap_nm=draw(st.sampled_from([0.0, 5.0, 20.0, 60.0])),
-        keep_wide_gaps=draw(st.booleans()),
         clip_tolerance=draw(st.sampled_from([0.0, 0.02, 0.05])),
+        min_source_samples=draw(st.sampled_from([2, 10])),
     )
-    return axis, values, options
+    return axis[keep], values[keep], options
 
 
 @HYPOTHESIS
@@ -790,53 +855,38 @@ def spectra(draw: st.DrawFn) -> tuple[NDArray, NDArray, ProcessingOptions]:
 def test_accepted_spectra_satisfy_the_output_contract(
     case: tuple[NDArray, NDArray, ProcessingOptions],
 ) -> None:
-    """WP-1.3 AC5-7 property: accepted output is in [0, 1], on the grid, NaN only if allowed."""
+    """WP-1.3 AC5-7 and WP-1.3e R1-R5 property: whatever is accepted lies within the clip
+    tolerance, NaN is recorded as a missing range or an axis-hole margin, fills respect the gap
+    limit, and the pack row is in [0, 1] with a measured fraction matching its NaN."""
     axis, values, options = case
     result = run(axis, values, options=options)
     if isinstance(result, Rejected):
         assert isinstance(result.reason, ReasonCode)
         assert result.detail.strip()
         return
-    assert result.grid.start_nm <= GRID.start_nm
-    assert result.grid.stop_nm >= GRID.stop_nm
+    tolerance = options.clip_tolerance
     finite = result.values[~np.isnan(result.values)]
-    assert finite.min() >= 0.0
-    assert finite.max() <= 1.0
+    assert finite.min() >= -tolerance * (1.0 + 1e-9)
+    assert finite.max() <= 1.0 + tolerance * (1.0 + 1e-9)
+    wavelength = result.grid.wavelength_nm
+    in_pack = (wavelength >= GRID.start_nm) & (wavelength <= GRID.stop_nm)
+    for x in wavelength[np.isnan(result.values) & in_pack]:
+        assert any(lo <= x <= hi for lo, hi, _ in result.missing_ranges) or any(
+            abs(x - lo) < 1e-3 or abs(x - hi) < 1e-3 for lo, hi, _ in result.missing_ranges
+        ), x
+    for left, right in result.filled_ranges_nm:
+        assert 0.0 < right - left <= options.max_gap_nm * (1.0 + 1e-9)
     resampled = resample(result)
     assert resampled.shape == (GRID.size,)
-    if not options.keep_wide_gaps:
-        assert not np.isnan(result.values).any()
-        assert not np.isnan(resampled).any()
-        assert result.gaps_kept_nm == ()
-    else:
-        assert np.isnan(result.values).any() == bool(result.gaps_kept_nm)
-        # NaN may only reach the output through a recorded kept gap.
-        if np.isnan(resampled).any():
-            assert result.gaps_kept_nm
-    for left, right in result.gaps_filled_nm:
-        assert 0.0 < right - left <= options.max_gap_nm * (1.0 + 1e-9)
-    for left, right in result.gaps_kept_nm:
-        assert right - left > options.max_gap_nm
-
-
-@HYPOTHESIS
-@given(spectra())
-def test_preparing_twice_gives_identical_results(
-    case: tuple[NDArray, NDArray, ProcessingOptions],
-) -> None:
-    """WP-1.3 property: preparation is deterministic: same input, bit-identical output."""
-    axis, values, options = case
-    first = run(axis, values, options=options)
-    second = run(axis.copy(), values.copy(), options=options)
-    assert type(first) is type(second)
-    if isinstance(first, Prepared) and isinstance(second, Prepared):
-        np.testing.assert_array_equal(first.values, second.values)
-        np.testing.assert_array_equal(first.grid.wavelength_nm, second.grid.wavelength_nm)
-        assert first.method == second.method
-        assert first.gaps_filled_nm == second.gaps_filled_nm
-        assert first.clipped_samples == second.clipped_samples
-    else:
-        assert first == second
+    row = assess_pack_row(resampled, GRID, replace(options, min_measured_fraction=1e-9))
+    if isinstance(row, Rejected):
+        assert row.reason is ReasonCode.INSUFFICIENT_COVERAGE  # nothing measured at all
+        return
+    kept = row.values[~np.isnan(row.values)]
+    assert kept.min() >= 0.0
+    assert kept.max() <= 1.0
+    assert (row.measured_fraction < 1.0) or not np.isnan(row.values).any()
+    assert bool(np.isnan(row.values).any()) == (row.measured_fraction < 1.0)
 
 
 @HYPOTHESIS
@@ -871,9 +921,9 @@ class TestDefensivePaths:
     def direct(axis: NDArray, grid: SpectralGrid = GRID) -> Prepared | Rejected:
         return prepare(
             axis,
-            np.full(axis.size, 0.5),
+            varied(axis),
             grid=grid,
-            coverage_nm=(grid.start_nm, grid.stop_nm),
+            coverage_nm=None,
             options=ProcessingOptions(),
             grid_min_step_nm=10.0,
         )

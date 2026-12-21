@@ -40,11 +40,16 @@ def axis(start: float, stop: float, step: float = 50.0) -> list[float]:
     return [*points, float(stop)]
 
 
+def ripple(wavelengths: list[float]) -> list[float]:
+    """0.3 with a ripple of 1e-3 (a constant spectrum is refused as ``constant_values``)."""
+    return [0.3 + 1.0e-3 * float(np.sin(w / 37.0)) for w in wavelengths]
+
+
 def spectrum_row(
     index: int, start: float = 400.0, stop: float = 1100.0, **kw: Any
 ) -> dict[str, Any]:
     wavelengths = axis(start, stop)
-    return make_row(index, wavelengths=wavelengths, values=[0.3] * len(wavelengths), **kw)
+    return make_row(index, wavelengths=wavelengths, values=ripple(wavelengths), **kw)
 
 
 def build(tmp_path: Path, rows: list[dict[str, Any]], **kwargs: Any):
@@ -233,12 +238,27 @@ def test_name_pattern_unicode_casefold() -> None:
 def test_processing_options_defaults_and_round_trip() -> None:
     """WP-1.3 AC2: documented defaults, and a JSON round trip."""
     options = ProcessingOptions()
-    assert options.max_gap_nm == 20.0
-    assert options.keep_wide_gaps is False
+    assert options.max_gap_nm == 10.0  # WP-1.3e: was 20
+    assert options.max_fill_error == 0.0025
+    assert options.max_out_of_range_fraction == 0.05
+    assert options.noise_threshold == 0.002
+    assert options.noise_max_step_nm == 2.0
+    assert options.min_measured_fraction == 0.6
+    assert options.required_ranges_nm == ()
+    assert options.min_source_samples == 10
+    assert not hasattr(options, "keep_wide_gaps")  # removed by WP-1.3e (R5)
     assert options.clip_tolerance == 0.02
     assert options.scale_median_limit == 1.5
     assert options.rebin_min_step_ratio == 3.0
     assert ProcessingOptions.from_dict(options.to_dict()) == options
+    custom = ProcessingOptions(
+        required_ranges_nm=[(500, 600), (900.0, 950.0)],  # type: ignore[arg-type]
+        min_measured_fraction=0.9,
+        noise_threshold=0.01,
+    )
+    assert custom.required_ranges_nm == ((500.0, 600.0), (900.0, 950.0))
+    assert ProcessingOptions.from_dict(custom.to_dict()) == custom
+    assert custom.to_dict()["required_ranges_nm"] == [[500.0, 600.0], [900.0, 950.0]]
 
 
 @pytest.mark.parametrize(
@@ -248,7 +268,21 @@ def test_processing_options_defaults_and_round_trip() -> None:
         {"max_gap_nm": float("nan")},
         {"max_gap_nm": float("inf")},
         {"max_gap_nm": "a"},
-        {"keep_wide_gaps": 1},
+        {"max_fill_error": -0.001},
+        {"max_fill_error": float("nan")},
+        {"max_out_of_range_fraction": -0.1},
+        {"max_out_of_range_fraction": 1.5},
+        {"noise_threshold": 0.0},
+        {"noise_max_step_nm": 0.0},
+        {"min_measured_fraction": 0.0},
+        {"min_measured_fraction": 1.5},
+        {"min_source_samples": 1},
+        {"min_source_samples": 2.5},
+        {"min_source_samples": True},
+        {"required_ranges_nm": [(600.0, 500.0)]},
+        {"required_ranges_nm": [(500.0,)]},
+        {"required_ranges_nm": [(float("nan"), 500.0)]},
+        {"required_ranges_nm": "500-600"},
         {"clip_tolerance": -0.01},
         {"clip_tolerance": 0.5},
         {"scale_median_limit": 1.0},
@@ -409,35 +443,43 @@ def test_geometry_allowlist_and_unknown(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("start", "stop", "kept"),
     [
-        (500.0, 1000.0, True),  # exactly the grid span, both ends on the boundary
+        (500.0, 1000.0, True),  # the whole grid span
         (450.0, 1050.0, True),
-        (550.0, 1000.0, False),  # one step short at the short end
-        (500.0, 950.0, False),  # one step short at the long end
-        (501.0, 1000.0, False),  # 1 nm short at the short end
-        (500.0, 999.0, False),  # 1 nm short at the long end
+        (550.0, 1000.0, True),  # one step short: measured 0.9 of the range, above the 0.6 floor
+        (500.0, 950.0, True),
+        (501.0, 1000.0, True),
+        (500.0, 999.0, True),
+        (800.0, 1000.0, False),  # measures about 0.4 of the range, below the floor
+        (500.0, 700.0, False),
     ],
 )
-def test_default_coverage_is_the_grid_span(
+def test_default_coverage_is_a_floor_on_the_measured_fraction(
     tmp_path: Path, start: float, stop: float, kept: bool
 ) -> None:
-    """WP-1.3 AC2: a spectrum must reach the grid ends; exactly reaching them is enough and
-    falling 1 nm short at either end excludes it (no extrapolation)."""
-    pack = build(tmp_path, [spectrum_row(0, start, stop)])
+    """WP-1.3 AC2 as changed by WP-1.3e (R5): there is no extent requirement by default; a
+    spectrum is kept when it measures at least 60% of the pack range (the old test asserted
+    the exclusion of any spectrum short of the grid ends)."""
+    options = ProcessingOptions(min_source_samples=2)  # the 50 nm test axes have few samples
+    pack = build(tmp_path, [spectrum_row(0, start, stop)], processing=options)
     assert (len(pack) == 1) is kept
-    if not kept:
+    if kept:
+        assert pack.records[0].measured_fraction >= 0.6
+    else:
         assert excluded(pack) == {"synth:s0": ReasonCode.INSUFFICIENT_COVERAGE}
+        (entry,) = pack.exclusions.entries
+        assert "0.6" in entry.detail  # the floor is named
 
 
-def test_coverage_requires_measured_values_not_just_axis(tmp_path: Path) -> None:
-    """WP-1.3 AC2: coverage counts non-NaN values: a NaN at the grid's first sample is a gap
-    in coverage."""
+def test_coverage_counts_measured_values_not_just_axis(tmp_path: Path) -> None:
+    """WP-1.3 AC2, R5: NaN values do not count as coverage: NaN over 500 to 800 nm of the
+    500 to 1000 nm range leaves 0.4 measured, below the floor."""
     wavelengths = axis(400.0, 1100.0)
-    values = [0.3] * len(wavelengths)
+    values = ripple(wavelengths)
     for i, w in enumerate(wavelengths):
-        if w <= 500.0:
+        if w <= 800.0:
             values[i] = float("nan")
     row = make_row(0, wavelengths=wavelengths, values=values)
-    pack = build(tmp_path, [row])
+    pack = build(tmp_path, [row], processing=ProcessingOptions(min_source_samples=2))
     assert excluded(pack) == {"synth:s0": ReasonCode.INSUFFICIENT_COVERAGE}
 
 

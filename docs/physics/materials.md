@@ -258,15 +258,15 @@ The wavelength axis is converted to nm with `orss.core` (`λ_nm = 1000 λ_µm`;
 with its values). Reflectance is a dimensionless **point sample**, so its values are not rescaled
 by the change of spectral variable (`docs/physics/spectral.md`, section 9).
 
-### 4.2 Coverage
+### 4.2 Working window
 
-The *measured* range of the spectrum (first to last non-NaN sample) must cover the required
-coverage (default: the grid's span, within a relative `1e-9`, which absorbs unit-conversion
-rounding such as 0.35 µm = 350.00000000000006 nm). Otherwise the spectrum is excluded as
-`insufficient_coverage`. A pack **never extrapolates**, and leading or trailing NaN is missing
-coverage, never filled. Later checks look only at the *working window*: from the last measured
-sample at or below the grid start to the first at or above the grid stop, i.e. the samples that
-influence a pack value.
+Samples are looked at in a *working window*: the pack range (first to last grid wavelength)
+widened by a context margin of 12.5 + 5 + `max_gap_nm` nm on each side (half a noise window, a
+fill flank, the widest fill). The margin lets a mark, a noise estimate or a fill at the edge of
+the pack range see its neighbours. A source that does not overlap the grid at all is excluded
+as `insufficient_coverage`. Nothing is ever extrapolated: a pack value outside the measured
+range is missing (NaN), see 4.6. `Selection.coverage_nm` is now optional (default `None`: no
+extent requirement); if given, the first to last finite sample must cover it.
 
 ### 4.3 Scale and range
 
@@ -274,30 +274,52 @@ influence a pack value.
   (default **1.5**) the spectrum is excluded as `scale_suspect`: it looks like percent (0 to 100)
   or scaled-integer data, not a fraction. 1.5 is OpenSpecLib's hard upper bound for reflectance
   (its quality rule Q1). ORSS never rescales silently; the message names the likely cause.
-* **Clipping.** Values within `clip_tolerance` (default **0.02**) outside [0, 1] are clipped to 0
-  or 1, and the number of clipped samples and the largest excursion are recorded. 0.02 is about
-  the absolute calibration uncertainty of laboratory and field spectrometers (a physical
-  justification, not something the code derives). A value further out excludes the spectrum
-  (`out_of_range`); the message points out when a reflectance factor above 1 is the reason.
+* **Out-of-range samples** (outside `[-clip_tolerance, 1 + clip_tolerance]`, default tolerance
+  **0.02**, about the absolute calibration uncertainty of laboratory and field spectrometers) are
+  marked missing (`out_of_range`). If more than `max_out_of_range_fraction` (default **0.05**) of
+  the finite samples in the pack range are out of range the whole spectrum is suspect (wrong
+  units, sentinel values) and is excluded (`out_of_range`) instead.
+* **Constant spectra.** If all finite values in the pack range are identical the spectrum is
+  excluded as `constant_values`.
+* **Clipping** of small excursions within the tolerance happens on the **pack values**, after
+  resampling (4.5), so that averaging happens first. Clipping noisy dark samples first biases a
+  mean upward: a true 0.002 with noise sd 0.005 averages to 0.00315 after clipping each sample.
+  The count of clipped pack values, the largest excursion and the ranges (with sign) are recorded.
 
-### 4.4 Gaps
+### 4.4 Missing samples and gaps
 
-Missing values are NaN. An interior run of NaN is **filled by linear interpolation in
-wavelength** if the two measured samples that bracket it are at most `max_gap_nm` apart (default
-**20 nm**; the width is measured between the bracketing samples, so one missing sample of a 10 nm
-axis is a 20 nm gap). The filled gap is recorded per spectrum as `(start, stop)` of the bracketing
-wavelengths. 20 nm fills detector-join dropouts and isolated bad channels; it does not fill the
-strong atmospheric water-vapour absorption bands near 1400 and 1900 nm that are removed from
-field spectra (each roughly 100 nm or wider; physical context, not a code constant), where a straight line would invent a spectrum.
+A sample is marked **missing**, with a recorded range and reason, when it is:
 
-A wider gap excludes the spectrum (`gap_too_wide`) unless `keep_wide_gaps=True`, in which case
-the NaN is kept: the spectrum is in the pack, its record lists the kept gap, and
-`has_missing` is true **if the resampled row contains NaN**. That is decided from the resampled
-values, not from the gap record: a kept gap narrower than a pack-grid step can vanish in
-resampling (a 5 nm source with one NaN at 405 nm and a 10 nm grid has measured values at 400 and
-410 nm, so nothing is missing at the pack's wavelengths), while the record keeps the gap as
-provenance. Spectra with NaN are in the full view of the pack but not in the render-ready view
-(section 6).
+| Reason | Definition |
+|---|---|
+| `not_finite` | NaN or infinite. |
+| `axis_hole` | The interval between two consecutive source wavelengths whose spacing exceeds `max_gap_nm` **and** 2.5 times the median of the (up to 10) nearest other steps (5 before and 5 after). The second condition stops a coarsely sampled instrument segment being read as a hole. A source that omits wavelengths is therefore never bridged by a straight line. |
+| `out_of_range` | See 4.3. |
+| `zero_run` | Three or more consecutive exact zeros (fill values); two are kept. |
+| `noisy` | A 50 nm window whose noise estimate exceeds `noise_threshold` (default **0.002**), see below. |
+
+**Noise estimator.** For each sample, the residual from the cubic through its four nearest
+neighbours (two each side, Lagrange) is divided by `sqrt(1 + sum w_i^2)` so that it has the
+noise's standard deviation for white noise. A robust scale `1.4826 * median|residual|` is taken
+over a 50 nm window, one estimate per 25 nm segment. Only residuals whose four neighbouring
+steps are all at most `noise_max_step_nm` (default **2 nm**) count, and a window needs at least
+12 of them; on coarser sampling a feature cannot be told from noise and there is no estimate.
+A cubic residual is used instead of a second difference because a second difference of a 10 nm
+wide, 0.1 deep feature sampled at 2 nm is 5e-3 (above the threshold), the cubic residual 4e-4.
+Evidence on the OpenSpecLib v0.3.0 release is in the work package report: laboratory
+collections have noise 1e-5 to 1.5e-4, field spectra 4e-5 to 3e-4 in clean regions and 2e-3 to
+2e-2 in water-vapour bands; kaolinite and the vegetation red edge are not flagged except for
+0.27% of red-edge spectra whose measured noise really is above 0.002.
+
+**Filling.** A run of missing samples is filled by linear interpolation in wavelength only if
+(a) the distance between the bracketing valid samples is at most `max_gap_nm` (default **10 nm**:
+a 20 nm fill erred by a median 0.031 on the red edge and 0.124 on kaolinite's doublet), and (b) a
+curvature guard passes: with `W` the bracket width and slopes `s_l`, `s_r` fitted over about 5 nm
+of valid samples on each flank, `W |s_r - s_l| / 8 <= max_fill_error` (default **0.0025**), which
+is the error of a straight line across a parabola with that change of slope. A flank fit estimates
+the slope at the flank centre, so for a parabola the guard value is (W + 5)/W times the analytic
+error: conservative. Too few flank samples: no fill. Every fill is recorded, and fills refused by
+the guard are counted. Nothing is filled beyond the first or last valid sample.
 
 ### 4.5 Resampling
 
@@ -308,16 +330,32 @@ their ratio (`step_ratio`) is at least `rebin_min_step_ratio` (default **3**) th
 coarser than the source, averaging over the bin is the quantity a coarse sampling of the true
 spectrum represents and avoids aliasing narrow features into wrong values, while on a grid as
 fine as the source, averaging would only smear. The method and the ratio are recorded per
-spectrum. The result is stored as `float32`; values are clipped back into [0, 1] after
-resampling (resampled values can leave [0, 1] only by rounding, at most `1e-12`; a larger
-excursion would be an internal error, not clipped).
+spectrum. The result is stored as `float32`. This step's method is unchanged by gap handling:
+only missing values pass through it as missing (NaN wherever a source sample a grid value
+depends on is missing, and outside the measured range; each hole in the axis is bounded by two
+NaN margin samples 1e-6 nm inside it so both methods give NaN across it).
+
+### 4.6 Coverage floor and the record
+
+The **measured fraction** is the share of the pack range, weighted by nanometres (grid bin
+widths), that has a finite pack value. A spectrum is kept if it is at least `min_measured_fraction`
+(default **0.6**); otherwise it is excluded as `insufficient_coverage` with the fraction and the
+floor in the message. `required_ranges_nm` (default empty) lists `(low, high)` ranges that must
+lie fully inside one measured range. There is no longer a `keep_wide_gaps` option: wide gaps are
+always kept as missing, subject to the floor. A spectrum with fewer than `min_source_samples`
+(default **10**) valid source samples in the pack range is excluded as `too_few_samples`.
+
+Each spectrum records: the measured ranges on the pack grid, the measured fraction, every missing
+range with its reason, every filled range, clipping (count, largest excursion, ranges, sign),
+the noise estimate (median and maximum over windows, or none) and the largest source step in
+the pack range.
 
 ```python
 from orss.materials import ProcessingOptions
 
-options = ProcessingOptions(max_gap_nm=20.0, keep_wide_gaps=True)
-with_gaps = build_pack(paths, grid, processing=options)
-print(with_gaps.is_render_ready, len(with_gaps.render_ready()))
+options = ProcessingOptions(min_measured_fraction=0.8, required_ranges_nm=((450.0, 600.0),))
+partial = build_pack(paths, grid, processing=options)
+print(partial.is_render_ready, len(partial.render_ready()))
 ```
 
 ## 5. Classes and sampling
@@ -357,9 +395,13 @@ lists what it checks).
 | `dataset_id` | `string`, nullable | The row's dataset, or null. |
 | `license_basis` | `list<string>` | The licence keys that admitted the spectrum. |
 | `source_min_nm`, `source_max_nm`, `step_ratio`, `clip_max_excursion` | `double` | Source axis extent, step ratio of section 4.5, largest clipped excursion. |
-| `source_samples`, `clipped_samples` | `int64` | Number of source samples; number clipped. |
-| `gaps_filled_start_nm`, `gaps_filled_stop_nm`, `gaps_kept_start_nm`, `gaps_kept_stop_nm` | `list<double>` | The `(start, stop)` of each filled or kept gap, as two parallel lists. |
-| `has_missing` | `bool` | True if the values contain NaN. |
+| `source_samples`, `clipped_samples` | `int64` | Number of source samples; number of pack values clipped. |
+| `source_max_step_nm`, `measured_fraction` | `double` | Largest source step in the pack range; measured fraction (4.6). |
+| `noise_sigma_median`, `noise_sigma_max` | `double`, nullable | Noise estimate of 4.4, or null. |
+| `measured_low_nm`, `measured_high_nm`, `filled_low_nm`, `filled_high_nm`, `missing_low_nm`, `missing_high_nm`, `clip_first_nm`, `clip_last_nm` | `list<double>` | Measured, filled, missing and clipped ranges as parallel lists. |
+| `missing_reason` | `list<string>` | The reason of each missing range. |
+| `clip_sign` | `list<int64>` | +1 or -1 per clipped range. |
+| `has_missing` | `bool` | True if the values contain NaN: **check it (or `measured_ranges_nm`) before using a sampled spectrum**. |
 | `values` | `fixed_size_list<float>[grid size]` | The spectrum on the pack grid, `float32`. |
 
 Rows are written in groups of 250 with zstd compression.
@@ -369,7 +411,7 @@ JSON (canonical: sorted keys, no spaces) with:
 
 | Key | Content |
 |---|---|
-| `pack_format_version` | `"1.0.0"`; another value is refused on load. |
+| `pack_format_version` | `"1.1.0"`; another value is refused on load. |
 | `software` | `{"name": "orss", "version": ...}`. |
 | `created` | The RFC 3339 time given to `build_pack(created=...)`, or null. |
 | `grid_wavelength_nm` | The pack grid, nm (float64). |
@@ -433,12 +475,14 @@ Reason codes, in the order the checks run:
 | `licence_not_allowed` | The licence is not admitted by the policy. |
 | `licence_ref_definition_mismatch` | A `LicenseRef-` whose definition in the file (name, text or url) is not the reviewed one. |
 | `unsupported_wavelength_unit` | A unit other than `nm`, `um`, `cm-1`; only possible in a file of a newer minor format version. |
-| `insufficient_coverage` | The measured range does not cover the required range (or every value is NaN). |
+| `insufficient_coverage` | Measured fraction below `min_measured_fraction`, a required range not measured, no overlap with the grid, or every value NaN. |
+| `constant_values` | All finite values in the pack range are identical. |
+| `too_few_samples` | Fewer than `min_source_samples` valid source samples in the pack range. |
 | `scale_suspect` | Median above `scale_median_limit`: percent or scaled integers. |
-| `out_of_range` | Values beyond the clip tolerance outside [0, 1]. |
-| `gap_too_wide` | A missing run wider than `max_gap_nm` and `keep_wide_gaps` is false. |
+| `out_of_range` | More than `max_out_of_range_fraction` of the samples beyond the clip tolerance. |
+| `gap_too_wide` | No longer produced (retired by WP-1.3e; wide gaps are kept as missing). |
 | `axis_unusable` | The source axis cannot form a grid (for example two wavelengths one floating-point step apart). |
-| `unfilled_gap` | Left out of the render-ready view because it has NaN. |
+| `unfilled_gap` | Left out of the render-ready view because it has NaN (the message lists the missing ranges and reasons). |
 
 ```python
 report = pack.exclusions
@@ -484,9 +528,14 @@ for entry in report.by_reason("licence_not_allowed"):
   single quantity.
 * **Point samples.** Source spectral resolution (bandpass) and measurement uncertainty are not
   read or propagated; values are treated as point samples at the source wavelengths.
-* **Gap filling is linear** and only for narrow gaps; no spectral-library-based or
-  physics-based reconstruction.
+* **Gap filling is linear**, only for gaps up to 10 nm that pass the curvature guard; no
+  spectral-library-based or physics-based reconstruction.
+* **The noise screen is blind on coarse sampling.** Where source steps exceed `noise_max_step_nm`
+  noise cannot be told from features, so no window is flagged there.
+* **The noise threshold is a population statistic**: a few percent of genuinely noisy laboratory
+  windows (low-signal detector noise) are flagged, and 0.27% of vegetation red-edge spectra.
 * **Licence handling is mechanical.** It matches identifiers against an allowlist; it does not
   read licence texts (see section 3).
-* **Coverage is all or nothing.** A spectrum that does not cover the whole grid is excluded;
-  partial spectra are not kept.
+* **Coverage is a floor, not all or nothing.** Partly measured spectra (at least 60% of the pack
+  range by default) are kept with NaN where they are not measured; the render-ready view still
+  leaves them out until a per-run view replaces it.

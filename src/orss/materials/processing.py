@@ -1,51 +1,103 @@
-"""Per-spectrum processing: unit conversion, coverage, scale and range checks, clipping, gap
-filling, and the choice of resampling method.
+"""Per-spectrum processing: unit conversion, marking of samples that cannot be trusted, narrow
+gap filling, and the checks on the pack-grid result.
 
-The steps and their justification are in ``docs/physics/materials.md`` section 4. In order:
+The rules and their justification are in ``docs/physics/materials.md`` section 4. In order:
 
 1. **Axis to nm, ascending** (:func:`axis_to_nm`): ``λ = 1000 λ_µm`` or ``λ = 10⁷ / wavenumber``
    with :mod:`orss.core`; values are point samples (fractions), so they are not rescaled;
    a descending axis is reversed together with its values.
-2. **Coverage**: the *measured* range (first to last non-NaN sample) must reach the
-   required coverage; leading or trailing NaN is missing coverage, never filled.
-3. **Working window**: from the last measured sample at or below the grid start to the
-   first at or above the grid stop. Every later check looks only at this window, the samples
-   that influence the pack values.
-4. **Scale**: median above ``scale_median_limit`` -> refused as percent or scaled integers.
-5. **Range**: values within ``clip_tolerance`` of [0, 1] are clipped and recorded; further
-   out -> excluded.
-6. **Gaps**: interior NaN runs bracketed by measured samples at most ``max_gap_nm`` apart are
-   filled by linear interpolation in wavelength; wider ones exclude the spectrum or are kept
-   as NaN.
-7. **Method**: ``rebin`` when the grid's smallest step is at least ``rebin_min_step_ratio``
-   times the window's largest source step, else ``interpolate``.
+2. **Working window** (:func:`prepare`): the pack range widened on each side by a context
+   margin (half a noise window, a flank length and the gap limit: the samples that a mark, a
+   noise estimate or a fill at the edge of the range depends on), cut to the source axis. The
+   first and last pack values are never taken from beyond the source.
+3. **Scale, constant spectrum**: median above ``scale_median_limit`` is refused as percent or
+   scaled integers; finite values that are all identical are refused.
+4. **Marking** (rule R1): samples that cannot be trusted become *missing*, each range recorded
+   with a reason (:class:`MissingReason`): ``not_finite``, ``axis_hole``, ``out_of_range``,
+   ``zero_run``, ``noisy``. A spectrum is refused instead when more than
+   ``max_out_of_range_fraction`` of its finite samples in the pack range are out of range, or
+   when fewer than ``min_source_samples`` valid samples remain in the pack range.
+5. **Filling** (rule R2): a run of missing samples is filled by linear interpolation only if
+   it is at most ``max_gap_nm`` wide and the curvature guard passes. Nothing is ever
+   extrapolated.
+6. **Resampling** (not here, ``orss.core``): missing values are NaN on the source axis; a hole
+   in the axis is made explicit by two NaN samples next to its edges, so that interpolation and
+   bin averaging both return NaN wherever they would depend on the hole.
+7. **Pack-grid checks** (:func:`assess_pack_row`, rules R4 and R5): small excursions beyond
+   [0, 1] are clipped *after* resampling, the measured share of the pack range is computed in
+   nanometres, and the spectrum is kept when it reaches ``min_measured_fraction`` and every
+   ``required_ranges_nm`` range.
 
 Floating-point snapping: a window end within 1e-9 relative of the grid end (unit-conversion
-rounding such as 0.35 µm -> 350.00000000000006 nm) is moved onto the grid end, so a spectrum
-that ends exactly at the grid end is not lost to rounding. That moves a wavelength by at most
-2.5e-6 nm at 2500 nm.
+rounding such as 0.35 µm -> 350.00000000000006 nm) is moved onto the grid end. That moves a
+wavelength by at most 2.5e-6 nm at 2500 nm.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Final
 
 import numpy as np
 from numpy.typing import NDArray
 
 from orss.core import Quantity, SpectralGrid, um_to_nm, wavenumber_cm1_to_nm
-from orss.errors import InvalidGridError, InvalidPhysicalInputError, UnusableAxisError
+from orss.errors import (
+    InvalidGridError,
+    InvalidPhysicalInputError,
+    MaterialError,
+    UnusableAxisError,
+)
 from orss.materials.report import ReasonCode
 from orss.materials.selection import ProcessingOptions
 
-__all__ = ["Prepared", "Rejected", "axis_to_nm", "prepare"]
+__all__ = [
+    "MissingReason",
+    "PackRow",
+    "Prepared",
+    "Rejected",
+    "assess_pack_row",
+    "axis_to_nm",
+    "estimate_noise",
+    "find_axis_holes",
+    "prepare",
+]
 
 #: Relative tolerance for float rounding in coverage and gap-width comparisons.
 SNAP_RTOL: Final = 1e-9
 
 INTERPOLATE: Final = "interpolate"
 REBIN: Final = "rebin"
+
+#: A source step is an axis hole only if it exceeds this multiple of the local median step.
+HOLE_RATIO: Final = 2.5
+#: "Local" median step: the steps among this many before and this many after the step tested.
+HOLE_NEIGHBOURS: Final = 5
+#: Three or more consecutive exact zeros are a fill value, not a measurement.
+ZERO_RUN_MIN: Final = 3
+#: Noise is estimated in windows this wide, nm, one per segment of ``NOISE_SEGMENT_NM``
+#: (the window is the segment widened by half a segment on each side).
+NOISE_WINDOW_NM: Final = 50.0
+NOISE_SEGMENT_NM: Final = 25.0
+#: A window needs at least this many usable residuals to give a noise estimate.
+NOISE_MIN_RESIDUALS: Final = 12
+#: Flank length for the slopes of the curvature guard, nm.
+FLANK_NM: Final = 5.0
+#: Width of the NaN margin, nm, inserted next to each side of an axis hole.
+HOLE_MARGIN_NM: Final = 1e-6
+#: Resampled values can leave the clip tolerance only by rounding, at most this much.
+RESAMPLE_ROUNDING: Final = 1e-12
+
+
+class MissingReason(StrEnum):
+    """Why a range of the source is treated as missing (rule R1)."""
+
+    NOT_FINITE = "not_finite"
+    AXIS_HOLE = "axis_hole"
+    OUT_OF_RANGE = "out_of_range"
+    ZERO_RUN = "zero_run"
+    NOISY = "noisy"
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,15 +113,28 @@ class Prepared:
     """A spectrum ready to be resampled onto the pack grid.
 
     Attributes:
-        grid: the working window's wavelengths, nm.
-        values: values on ``grid``, clipped and gap-filled; NaN only in kept wide gaps.
+        grid: the working window's wavelengths, nm, with the two NaN margin samples of every
+            axis hole included.
+        values: values on ``grid``: NaN where missing, filled where a fill was allowed,
+            never clipped.
         method: ``"interpolate"`` or ``"rebin"``.
-        step_ratio: pack grid's smallest step / window's largest source step.
-        gaps_filled_nm: ``(start, stop)`` of each filled gap: the bracketing measured
-            wavelengths, nm.
-        gaps_kept_nm: the same for gaps wider than the limit, kept as NaN.
-        clipped_samples: number of window samples clipped into [0, 1].
-        clip_max_excursion: largest distance of a clipped value outside [0, 1].
+        step_ratio: pack grid's smallest step / ``source_max_step_nm``.
+        missing_ranges: ``(low_nm, high_nm, reason)`` of every range marked missing, clipped
+            to the pack range. A sample range is first to last marked sample; an axis hole is
+            the interval between the two source wavelengths that bracket it. Ranges later
+            filled are included (see ``filled_ranges_nm``).
+        filled_ranges_nm: ``(low, high)``, the bracketing valid wavelengths of each fill.
+        fills_refused: runs of missing samples narrow enough to fill that the curvature guard
+            or a lack of flank samples refused.
+        marked_samples: reason -> number of source samples in the window marked for it
+            (an axis hole counts its two bracketing steps as 0: it marks an interval, not
+            samples; see ``missing_ranges``).
+        noise_sigma_median, noise_sigma_max: the noise estimate (reflectance units) over the
+            pack range: median and largest of the window estimates; None where the source is
+            too coarse to estimate.
+        source_max_step_nm: largest source step overlapping the pack range, axis holes
+            excluded, nm.
+        source_valid_samples: valid source samples inside the pack range.
         source_min_nm, source_max_nm: the full source axis extent, nm.
     """
 
@@ -77,12 +142,40 @@ class Prepared:
     values: NDArray[np.float64]
     method: str
     step_ratio: float
-    gaps_filled_nm: tuple[tuple[float, float], ...]
-    gaps_kept_nm: tuple[tuple[float, float], ...]
-    clipped_samples: int
-    clip_max_excursion: float
+    missing_ranges: tuple[tuple[float, float, str], ...]
+    filled_ranges_nm: tuple[tuple[float, float], ...]
+    fills_refused: int
+    marked_samples: dict[str, int]
+    noise_sigma_median: float | None
+    noise_sigma_max: float | None
+    source_max_step_nm: float
+    source_valid_samples: int
     source_min_nm: float
     source_max_nm: float
+
+
+@dataclass(frozen=True, slots=True)
+class PackRow:
+    """A resampled spectrum after rules R4 and R5.
+
+    Attributes:
+        values: the pack-grid values, NaN where missing, clipped into [0, 1].
+        measured_ranges_nm: ``(low, high)`` of each run of finite values, in nm: from the
+            lower bin edge of the run's first value to the upper bin edge of its last
+            (bin edges of the pack grid: midpoints between values, the grid ends at the ends).
+        measured_fraction: nanometres inside those ranges / (last - first grid wavelength).
+        clipped_samples: number of pack values clipped.
+        clip_max_excursion: largest distance outside [0, 1] before clipping (0 if none).
+        clip_ranges: ``(first_nm, last_nm, sign)`` for each run of consecutive clipped grid
+            values of one sign: +1 above 1, -1 below 0.
+    """
+
+    values: NDArray[np.float64]
+    measured_ranges_nm: tuple[tuple[float, float], ...]
+    measured_fraction: float
+    clipped_samples: int
+    clip_max_excursion: float
+    clip_ranges: tuple[tuple[float, float, int], ...] = field(default=())
 
 
 def axis_to_nm(
@@ -148,111 +241,425 @@ def _scale_message(median: float, peak: float, limit: float) -> str:
     )
 
 
+def find_axis_holes(wavelength_nm: NDArray[np.float64], max_gap_nm: float) -> NDArray[np.intp]:
+    """Indices ``k`` such that the interval between samples ``k`` and ``k + 1`` is an axis hole.
+
+    A step ``Δ_k = λ_{k+1} - λ_k`` is a hole when it exceeds ``max_gap_nm`` **and** exceeds
+    ``HOLE_RATIO`` (2.5) times the local median step: the median of the (up to 10) steps among
+    the 5 before and the 5 after step ``k``, step ``k`` itself left out. The second condition
+    keeps a coarsely sampled instrument segment (every step 15 nm, say) from being a hole,
+    while a 60 nm omission in a 15 nm axis is one (``docs/physics/materials.md`` section 4.4).
+
+    Args:
+        wavelength_nm: strictly increasing axis, nm.
+        max_gap_nm: the gap limit, nm.
+
+    Returns:
+        Sorted step indices (an index into ``np.diff(wavelength_nm)``).
+    """
+    steps = np.diff(wavelength_nm)
+    candidates = np.flatnonzero(steps > max_gap_nm * (1.0 + SNAP_RTOL))
+    if candidates.size == 0:
+        return candidates
+    offsets = np.concatenate([np.arange(-HOLE_NEIGHBOURS, 0), np.arange(1, HOLE_NEIGHBOURS + 1)])
+    index = candidates[:, None] + offsets[None, :]
+    inside = (index >= 0) & (index < steps.size)
+    neighbours = np.where(inside, steps[np.clip(index, 0, steps.size - 1)], np.nan)
+    has_neighbours = inside.any(axis=1)
+    local = np.full(candidates.size, np.inf)
+    if has_neighbours.any():
+        local[has_neighbours] = np.nanmedian(neighbours[has_neighbours], axis=1)
+    holes: NDArray[np.intp] = candidates[has_neighbours & (steps[candidates] > HOLE_RATIO * local)]
+    return holes
+
+
+def estimate_noise(
+    wavelength_nm: NDArray[np.float64], values: NDArray[np.float64], max_step_nm: float
+) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
+    """Sample-to-sample noise, robust to real spectral features, in windows of about 50 nm.
+
+    For each finite sample ``i`` with its two neighbours on each side, ``r_i`` is ``y_i`` minus
+    the cubic through the four neighbours (Lagrange form), and ``s_i = r_i / sqrt(1 + sum
+    w_j^2)`` with ``w_j`` the Lagrange weights. For independent noise of standard deviation
+    ``sigma``, ``s_i`` has standard deviation ``sigma``. For a smooth feature ``r_i`` is about
+    ``h^4 f''''/24`` (``h`` the step): a cubic, not a straight line (a second difference), is
+    used so that curvature does not read as noise. Measured on a synthetic doublet of two
+    Gaussians 10 nm wide (FWHM), 0.1 deep, 20 nm apart, sampled every 2 nm: the largest window
+    estimate is 4e-4 with the cubic and 5e-3 with a second difference, against a threshold of
+    2e-3. The estimate for a window is ``sigma_hat = 1.4826 median |s_i|`` over the samples
+    inside it (the robust scale of a zero-mean Gaussian), so that a few spikes or one narrow
+    feature do not decide it.
+
+    Only samples whose four neighbouring steps are all at most ``max_step_nm`` count: where
+    the source is coarser, a feature's curvature term grows as ``h^4`` and cannot be told from
+    noise. A window needs ``NOISE_MIN_RESIDUALS`` (12) such samples.
+
+    Segments are ``[25 k, 25 (k + 1))`` nm; segment ``k`` gets the estimate of the window
+    ``[25 k - 12.5, 25 (k + 1) + 12.5]``.
+
+    Args:
+        wavelength_nm: strictly increasing, nm.
+        values: reflectance (fraction); NaN are skipped.
+        max_step_nm: finest-spacing bound, nm.
+
+    Returns:
+        ``(segments, sigma_hat)``: segment indices ``k`` and the estimate per segment
+        (reflectance units, NaN where the window has too few usable samples).
+    """
+    finite = np.isfinite(values)
+    x, y = wavelength_nm[finite], values[finite]
+    ks = np.arange(
+        int(np.floor(wavelength_nm[0] / NOISE_SEGMENT_NM)),
+        int(np.floor(wavelength_nm[-1] / NOISE_SEGMENT_NM)) + 1,
+        dtype=np.int64,
+    )
+    sigma = np.full(ks.size, np.nan)
+    if x.size < 5:
+        return ks, sigma
+    steps = np.diff(x)
+    widest = np.maximum.reduce([steps[:-3], steps[1:-2], steps[2:-1], steps[3:]])
+    centre = x[2:-2]
+    neighbours_x = (x[:-4], x[1:-3], x[3:-1], x[4:])
+    neighbours_y = (y[:-4], y[1:-3], y[3:-1], y[4:])
+    residual = y[2:-2].copy()
+    norm = np.ones_like(residual)
+    for j in range(4):
+        weight = np.ones_like(centre)
+        for k in range(4):
+            if k != j:
+                weight *= (centre - neighbours_x[k]) / (neighbours_x[j] - neighbours_x[k])
+        residual -= weight * neighbours_y[j]
+        norm += weight * weight
+    usable = widest <= max_step_nm * (1.0 + 1e-6)
+    centre = centre[usable]
+    scaled = np.abs(residual[usable]) / np.sqrt(norm[usable])
+    margin = 0.5 * (NOISE_WINDOW_NM - NOISE_SEGMENT_NM)
+    first = np.searchsorted(centre, ks * NOISE_SEGMENT_NM - margin, side="left")
+    last = np.searchsorted(centre, (ks + 1) * NOISE_SEGMENT_NM + margin, side="right")
+    for w in np.flatnonzero(last - first >= NOISE_MIN_RESIDUALS):
+        sigma[w] = 1.4826 * float(np.median(scaled[first[w] : last[w]]))
+    return ks, sigma
+
+
+def _clip_range(low: float, high: float, g0: float, g1: float) -> tuple[float, float] | None:
+    low, high = max(low, g0), min(high, g1)
+    return (low, high) if low <= high else None
+
+
+def _flank_slope(
+    axis: NDArray[np.float64], data: NDArray[np.float64], edge: int, step: int
+) -> float | None:
+    """Least-squares slope over the contiguous valid samples within ``FLANK_NM`` of ``edge``,
+    going in direction ``step`` (-1 left, +1 right); None with fewer than 2 samples."""
+    members = [edge]
+    position = edge + step
+    while (
+        0 <= position < axis.size
+        and np.isfinite(data[position])
+        and abs(axis[position] - axis[edge]) <= FLANK_NM * (1.0 + SNAP_RTOL)
+    ):
+        members.append(position)
+        position += step
+    if len(members) < 2:
+        return None
+    x, y = axis[members], data[members]
+    x_centred = x - x.mean()
+    return float(np.dot(x_centred, y - y.mean()) / np.dot(x_centred, x_centred))
+
+
+def _fill_gaps(
+    axis: NDArray[np.float64], data: NDArray[np.float64], options: ProcessingOptions
+) -> tuple[list[tuple[float, float]], int]:
+    """Rule R2, in place on ``data``: returns the filled ranges and the refused count."""
+    filled: list[tuple[float, float]] = []
+    refused = 0
+    limit = options.max_gap_nm * (1.0 + SNAP_RTOL)
+    for start, stop in _runs(np.isnan(data)):
+        if start == 0 or stop == axis.size - 1:
+            continue  # never extrapolated
+        left, right = start - 1, stop + 1
+        width = float(axis[right] - axis[left])
+        if width > limit:
+            continue
+        slope_left = _flank_slope(axis, data, left, -1)
+        slope_right = _flank_slope(axis, data, right, +1)
+        if slope_left is None or slope_right is None:
+            refused += 1
+            continue
+        error = width * abs(slope_right - slope_left) / 8.0
+        if error > options.max_fill_error * (1.0 + SNAP_RTOL):
+            refused += 1
+            continue
+        data[start : stop + 1] = np.interp(
+            axis[start : stop + 1], axis[[left, right]], data[[left, right]]
+        )
+        filled.append((float(axis[left]), float(axis[right])))
+    return filled, refused
+
+
 def prepare(
     wavelength_nm: NDArray[np.float64],
     values: NDArray[np.float64],
     *,
     grid: SpectralGrid,
-    coverage_nm: tuple[float, float],
+    coverage_nm: tuple[float, float] | None,
     options: ProcessingOptions,
     grid_min_step_nm: float,
 ) -> Prepared | Rejected:
-    """Steps 2 to 7 of the module docstring for one spectrum on an ascending nm axis.
+    """Rules R1, R2 and R6 for one spectrum on an ascending nm axis (module docstring).
 
     Args:
         wavelength_nm: strictly increasing, nm.
         values: same length; NaN for missing.
         grid: the pack grid.
-        coverage_nm: required measured range, containing the grid's span.
+        coverage_nm: if given, the first to last finite source sample must cover it
+            (``Selection.coverage_nm``); None for no such requirement.
         options: thresholds.
         grid_min_step_nm: the pack grid's smallest step, nm.
+
+    Returns:
+        :class:`Prepared`, or :class:`Rejected` with the reason and the numbers behind it.
     """
     g0, g1 = grid.start_nm, grid.stop_nm
-    lo, hi = coverage_nm
-    measured = np.isfinite(values)
-    if not measured.any():
+    n = wavelength_nm.size
+    finite_all = np.isfinite(values)
+    if not finite_all.any():
         return Rejected(ReasonCode.INSUFFICIENT_COVERAGE, "every value is missing (NaN)")
-    first = int(np.argmax(measured))
-    last = int(measured.size - 1 - np.argmax(measured[::-1]))
-    span_lo, span_hi = float(wavelength_nm[first]), float(wavelength_nm[last])
-    if span_lo > lo * (1.0 + SNAP_RTOL) or span_hi < hi * (1.0 - SNAP_RTOL):
+    if coverage_nm is not None:
+        lo, hi = coverage_nm
+        first = int(np.argmax(finite_all))
+        last = int(n - 1 - np.argmax(finite_all[::-1]))
+        span_lo, span_hi = float(wavelength_nm[first]), float(wavelength_nm[last])
+        if span_lo > lo * (1.0 + SNAP_RTOL) or span_hi < hi * (1.0 - SNAP_RTOL):
+            return Rejected(
+                ReasonCode.INSUFFICIENT_COVERAGE,
+                f"measured (non-NaN) range [{span_lo:.6g}, {span_hi:.6g}] nm does not cover "
+                f"the required [{lo:.6g}, {hi:.6g}] nm (axis [{wavelength_nm[0]:.6g}, "
+                f"{wavelength_nm[-1]:.6g}] nm)",
+            )
+    if wavelength_nm[-1] <= g0 or wavelength_nm[0] >= g1:
         return Rejected(
             ReasonCode.INSUFFICIENT_COVERAGE,
-            f"measured (non-NaN) range [{span_lo:.6g}, {span_hi:.6g}] nm does not cover the "
-            f"required [{lo:.6g}, {hi:.6g}] nm (axis [{wavelength_nm[0]:.6g}, "
-            f"{wavelength_nm[-1]:.6g}] nm); a pack never extrapolates",
+            f"the source axis [{wavelength_nm[0]:.6g}, {wavelength_nm[-1]:.6g}] nm does not "
+            f"overlap the pack range [{g0:.6g}, {g1:.6g}] nm",
         )
-    below = np.flatnonzero(measured & (wavelength_nm <= g0 * (1.0 + SNAP_RTOL)))
-    above = np.flatnonzero(measured & (wavelength_nm >= g1 * (1.0 - SNAP_RTOL)))
-    a, b = int(below[-1]), int(above[0])
+    context = NOISE_WINDOW_NM / 2.0 + FLANK_NM + options.max_gap_nm
+    a = max(int(np.searchsorted(wavelength_nm, g0 - context, side="right")) - 1, 0)
+    b = min(int(np.searchsorted(wavelength_nm, g1 + context, side="left")), n - 1)
     axis = np.array(wavelength_nm[a : b + 1], dtype=np.float64)
     data = np.array(values[a : b + 1], dtype=np.float64)
-    if axis.size < 2:
-        return Rejected(ReasonCode.AXIS_UNUSABLE, "the grid span holds fewer than 2 samples")
-    axis[0] = min(axis[0], g0)
-    axis[-1] = max(axis[-1], g1)
+    if not bool(np.all(np.diff(axis) > 0.0)):
+        return Rejected(
+            ReasonCode.AXIS_UNUSABLE,
+            "the source axis is not strictly increasing near the pack range "
+            "(duplicate wavelengths?)",
+        )
+    if g0 < axis[0] <= g0 * (1.0 + SNAP_RTOL):
+        axis[0] = g0
+    if g1 > axis[-1] >= g1 * (1.0 - SNAP_RTOL):
+        axis[-1] = g1
+    in_range = (axis >= g0 * (1.0 - SNAP_RTOL)) & (axis <= g1 * (1.0 + SNAP_RTOL))
+    finite = np.isfinite(data)
+    finite_in = finite & in_range
+    n_in = int(finite_in.sum())
+    if n_in == 0:
+        return Rejected(
+            ReasonCode.INSUFFICIENT_COVERAGE,
+            f"no finite value inside the pack range [{g0:.6g}, {g1:.6g}] nm",
+        )
 
-    finite = data[np.isfinite(data)]
-    median = float(np.median(finite))
-    peak, trough = float(finite.max()), float(finite.min())
+    values_in = data[finite_in]
+    median = float(np.median(data[finite]))
     if median > options.scale_median_limit:
         return Rejected(
-            ReasonCode.SCALE_SUSPECT, _scale_message(median, peak, options.scale_median_limit)
+            ReasonCode.SCALE_SUSPECT,
+            _scale_message(median, float(data[finite].max()), options.scale_median_limit),
         )
-    excursion = max(peak - 1.0, -trough, 0.0)
-    if excursion > options.clip_tolerance * (1.0 + SNAP_RTOL):
+    tolerance = options.clip_tolerance * (1.0 + SNAP_RTOL)
+    excursion = np.where(finite, np.maximum(data - 1.0, -data), 0.0)
+    out_of_range = finite & (excursion > tolerance)
+    n_out = int((out_of_range & in_range).sum())
+    if n_out / n_in > options.max_out_of_range_fraction:
+        peak, trough = float(values_in.max()), float(values_in.min())
         return Rejected(
             ReasonCode.OUT_OF_RANGE,
-            f"values span [{trough:.6g}, {peak:.6g}] in the grid span, {excursion:.4g} outside "
-            f"[0, 1], beyond the clip tolerance {options.clip_tolerance:g}"
+            f"{n_out} of {n_in} finite samples in the pack range ({n_out / n_in:.3g}) are "
+            f"outside [-{options.clip_tolerance:g}, 1 + {options.clip_tolerance:g}], more than "
+            f"max_out_of_range_fraction={options.max_out_of_range_fraction:g}; values span "
+            f"[{trough:.6g}, {peak:.6g}], so the whole spectrum is suspect"
             + (
                 "; reflectance factors (biconical, field geometries) can exceed 1 but cannot "
                 "be used as an albedo"
-                if peak > 1.0
+                if peak > 1.0 + options.clip_tolerance
                 else ""
             ),
         )
-    outside = np.isfinite(data) & ((data < 0.0) | (data > 1.0))
-    clipped = int(outside.sum())
-    data = np.where(outside, np.clip(data, 0.0, 1.0), data)
 
-    filled: list[tuple[float, float]] = []
-    kept: list[tuple[float, float]] = []
-    limit = options.max_gap_nm * (1.0 + SNAP_RTOL)
-    for start, stop in _runs(np.isnan(data)):
-        left, right = start - 1, stop + 1  # interior by construction: the window ends are finite
-        width = float(axis[right] - axis[left])
-        gap = (float(axis[left]), float(axis[right]))
-        if width <= limit:
-            data[start : stop + 1] = np.interp(
-                axis[start : stop + 1], axis[[left, right]], data[[left, right]]
-            )
-            filled.append(gap)
-        else:
-            kept.append(gap)
-    if kept and not options.keep_wide_gaps:
-        widest = max(kept, key=lambda g: g[1] - g[0])
+    if n_in >= 2 and bool(np.all(values_in == values_in[0])):
         return Rejected(
-            ReasonCode.GAP_TOO_WIDE,
-            f"missing values between {widest[0]:.6g} and {widest[1]:.6g} nm "
-            f"({widest[1] - widest[0]:.4g} nm) exceed max_gap_nm={options.max_gap_nm:g}; "
-            f"{len(kept)} such gap(s)",
+            ReasonCode.CONSTANT_VALUES,
+            f"all {n_in} finite values in the pack range equal {values_in[0]:.6g}: not a spectrum",
         )
+
+    zero = np.zeros(axis.size, dtype=bool)
+    for start, stop in _runs(finite & (data == 0.0)):
+        if stop - start + 1 >= ZERO_RUN_MIN:
+            zero[start : stop + 1] = True
+    segments, sigma = estimate_noise(axis, data, options.noise_max_step_nm)
+    noisy_segments = segments[np.nan_to_num(sigma, nan=0.0) > options.noise_threshold]
+    noisy = np.isin(np.floor(axis / NOISE_SEGMENT_NM).astype(np.int64), noisy_segments)
+    pack_segments = (segments + 1) * NOISE_SEGMENT_NM > g0
+    pack_segments &= segments * NOISE_SEGMENT_NM < g1
+    estimated = sigma[pack_segments & np.isfinite(sigma)]
+    holes = find_axis_holes(axis, options.max_gap_nm)
+
+    invalid = ~finite | out_of_range | zero | noisy
+    valid_in = int((~invalid & in_range).sum())
+    if valid_in < options.min_source_samples:
+        return Rejected(
+            ReasonCode.TOO_FEW_SAMPLES,
+            f"{valid_in} valid source samples in the pack range after marking, fewer than "
+            f"min_source_samples={options.min_source_samples}: a set of bands, not a spectrum",
+        )
+
+    marks: list[tuple[float, float, str]] = []
+    for mask, reason in (
+        (~finite, MissingReason.NOT_FINITE),
+        (out_of_range, MissingReason.OUT_OF_RANGE),
+        (zero, MissingReason.ZERO_RUN),
+        (noisy, MissingReason.NOISY),
+    ):
+        for start, stop in _runs(mask):
+            marks.append((float(axis[start]), float(axis[stop]), str(reason)))
+    for hole in holes.tolist():
+        marks.append((float(axis[hole]), float(axis[hole + 1]), str(MissingReason.AXIS_HOLE)))
+    missing_ranges = []
+    for low, high, why in marks:
+        clipped = _clip_range(low, high, g0, g1)
+        if clipped is not None:
+            missing_ranges.append((clipped[0], clipped[1], why))
+    missing_ranges.sort()
+    marked = {
+        str(MissingReason.NOT_FINITE): int((~finite).sum()),
+        str(MissingReason.OUT_OF_RANGE): int(out_of_range.sum()),
+        str(MissingReason.ZERO_RUN): int(zero.sum()),
+        str(MissingReason.NOISY): int(noisy.sum()),
+        str(MissingReason.AXIS_HOLE): int(holes.size),
+    }
+
+    steps = np.diff(axis)
+    keep_step = np.ones(steps.size, dtype=bool)
+    keep_step[holes] = False
+    overlapping = (axis[1:] > g0) & (axis[:-1] < g1) & keep_step
+    max_step = float((steps[overlapping] if overlapping.any() else steps).max())
+
+    data[invalid] = np.nan
+    if holes.size:
+        margin = np.minimum(HOLE_MARGIN_NM, 0.25 * steps[holes])
+        inserted = np.column_stack([axis[holes] + margin, axis[holes + 1] - margin]).ravel()
+        at = np.repeat(holes + 1, 2)
+        axis = np.insert(axis, at, inserted)
+        data = np.insert(data, at, np.nan)
+    filled, refused = _fill_gaps(axis, data, options)
     try:
         source = SpectralGrid(axis)
     except InvalidGridError as exc:
         return Rejected(ReasonCode.AXIS_UNUSABLE, f"the source axis cannot form a grid: {exc}")
-    step_ratio = grid_min_step_nm / float(np.diff(axis).max())
+    step_ratio = grid_min_step_nm / max_step
     method = REBIN if step_ratio >= options.rebin_min_step_ratio else INTERPOLATE
+    filled_ranges = []
+    for low, high in filled:
+        clipped_fill = _clip_range(low, high, g0, g1)
+        if clipped_fill is not None:
+            filled_ranges.append(clipped_fill)
     return Prepared(
         grid=source,
         values=data,
         method=method,
         step_ratio=step_ratio,
-        gaps_filled_nm=tuple(filled),
-        gaps_kept_nm=tuple(kept),
-        clipped_samples=clipped,
-        clip_max_excursion=excursion if clipped else 0.0,
+        missing_ranges=tuple(missing_ranges),
+        filled_ranges_nm=tuple(filled_ranges),
+        fills_refused=refused,
+        marked_samples=marked,
+        noise_sigma_median=float(np.median(estimated)) if estimated.size else None,
+        noise_sigma_max=float(estimated.max()) if estimated.size else None,
+        source_max_step_nm=max_step,
+        source_valid_samples=valid_in,
         source_min_nm=float(wavelength_nm[0]),
         source_max_nm=float(wavelength_nm[-1]),
+    )
+
+
+def _grid_ranges(
+    edges: NDArray[np.float64], mask: NDArray[np.bool_]
+) -> tuple[tuple[float, float], ...]:
+    return tuple((float(edges[a]), float(edges[b + 1])) for a, b in _runs(mask))
+
+
+def assess_pack_row(
+    resampled: NDArray[np.float64],
+    grid: SpectralGrid,
+    options: ProcessingOptions,
+) -> PackRow | Rejected:
+    """Rules R4 and R5 on one resampled spectrum (NaN where missing).
+
+    Clipping happens here, on the pack values, so that averaging precedes clipping. A value in
+    ``[-clip_tolerance, 0)`` or ``(1, 1 + clip_tolerance]`` is clipped and recorded; the
+    measured fraction is the nanometre-weighted share of the pack range (first to last grid
+    wavelength) with a finite value, weights from the grid's bin edges.
+
+    Raises:
+        MaterialError: a value beyond the clip tolerance (resampling cannot produce one from
+            marked samples: an internal error).
+    """
+    finite = np.isfinite(resampled)
+    values = np.array(resampled, dtype=np.float64)
+    low = np.where(finite, -values, 0.0)
+    high = np.where(finite, values - 1.0, 0.0)
+    excursion_all = np.maximum(low, high)
+    if (
+        excursion_all.size
+        and float(excursion_all.max()) > options.clip_tolerance + RESAMPLE_ROUNDING
+    ):
+        raise MaterialError(
+            f"internal error: a resampled value left [-{options.clip_tolerance:g}, "
+            f"1 + {options.clip_tolerance:g}] ({float(excursion_all.max()):.6g} outside)"
+        )
+    below = finite & (values < 0.0)
+    above = finite & (values > 1.0)
+    clipped = below | above
+    clip_ranges: list[tuple[float, float, int]] = []
+    wavelength = grid.wavelength_nm
+    for mask, sign in ((above, 1), (below, -1)):
+        for a, b in _runs(mask):
+            clip_ranges.append((float(wavelength[a]), float(wavelength[b]), sign))
+    clip_ranges.sort()
+    peak = float(excursion_all[clipped].max()) if clipped.any() else 0.0
+    values = np.where(finite, np.clip(values, 0.0, 1.0), np.nan)
+
+    edges = grid.bin_edges_nm
+    ranges = _grid_ranges(edges, finite)
+    measured_nm = sum(b - a for a, b in ranges)
+    fraction = float(measured_nm / (grid.stop_nm - grid.start_nm))
+    if fraction < options.min_measured_fraction * (1.0 - SNAP_RTOL):
+        return Rejected(
+            ReasonCode.INSUFFICIENT_COVERAGE,
+            f"measured fraction of the pack range is {fraction:.3f}, below "
+            f"min_measured_fraction={options.min_measured_fraction:g}",
+        )
+    for lo, hi in options.required_ranges_nm:
+        if not any(a <= lo * (1.0 + SNAP_RTOL) and b >= hi * (1.0 - SNAP_RTOL) for a, b in ranges):
+            return Rejected(
+                ReasonCode.INSUFFICIENT_COVERAGE,
+                f"required range [{lo:.6g}, {hi:.6g}] nm is not fully measured (measured "
+                f"fraction {fraction:.3f}; measured ranges "
+                f"{[(round(a, 6), round(b, 6)) for a, b in ranges][:6]})",
+            )
+    return PackRow(
+        values=values,
+        measured_ranges_nm=ranges,
+        measured_fraction=fraction,
+        clipped_samples=int(clipped.sum()),
+        clip_max_excursion=peak,
+        clip_ranges=tuple(clip_ranges),
     )
