@@ -18,7 +18,7 @@ Tolerances (from outputs/b_geometry_scalar_spectral.csv, 16 seeds x 1024 spp; th
 - Per pixel: relative SE is ~2 % per pixel and band here, so a 1 % per-pixel test is not
   possible at this sample count. Instead the per-pixel z-scores (t with 15 dof) are tested as a
   distribution: RMS(z) over the 3584 pixel-bands must lie in [0.85, 1.35] (t_15 has RMS 1.074;
-  the full runs measured 0.99-1.02) and at most 1 % of them may exceed |z| = 4 (t_15: 0.12 %).
+  the committed 16-seed runs measured 1.04-1.09 over all bands and 1.02-1.22 per band, outputs/b_*_{scalar,metal_ad}_spectral) and at most 1 % of them may exceed |z| = 4 (t_15: 0.12 %).
 - Negative control: the same statistics computed against the *point-sampled* prediction (the
   material under the pixel centre, i.e. no mixing) must fail badly (RMS z > 5), showing that the
   test can tell linear mixing from point sampling.
