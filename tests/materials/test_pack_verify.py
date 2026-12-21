@@ -443,3 +443,22 @@ def test_write_parts_is_not_the_package_writer(plain: Path, tmp_path: Path) -> N
     parts = read_parts(plain)
     path = write_parts(parts, tmp_path / "w.parquet", rehash=True)
     assert MaterialPack.load(path) == MaterialPack.load(plain)
+
+
+def test_a_licence_the_recorded_policy_does_not_admit_is_refused_even_with_a_matching_basis(
+    plain: Path, tmp_path: Path
+) -> None:
+    """Finding 4: record licence and basis both say CC-BY-NC-4.0, consistent with each other and
+    with ``licences_included``, under the unforged ``commercial_redistributable`` policy: the
+    policy itself does not admit it, so the load fails naming the spectrum (this isolates the
+    "not admitted" check from the basis comparison)."""
+    path = forge(
+        plain,
+        tmp_path / "f.parquet",
+        table=lambda t: edit(edit(t, "license", 2, NC), "license_basis", 2, [NC]),
+        footer=lambda f: f.update(licences_included={"CC-BY-4.0": 4, NC: 1}),
+        rehash=True,
+    )
+    error = refused(path, error=PackLicenceError)
+    assert error.spectrum_id == "sp:s0000002"
+    assert "not admitted" in str(error)

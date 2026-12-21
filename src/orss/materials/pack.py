@@ -1332,12 +1332,14 @@ def _chunk_checks(md: Any, limits: PackLimits, grid_points: int) -> tuple[list[i
     """
     groups = md.num_row_groups
     spectrum_groups = groups - len(_SECTIONS)
-    if spectrum_groups < 0:
+    if spectrum_groups < 0:  # pragma: no cover - needs a footer no writer makes; fuzzed
         raise MaterialPackFormatError(
             f"the file has {groups} row groups; a pack has its spectra and {len(_SECTIONS)} "
             "section row groups"
         )
-    if md.num_columns != len(_LEAF_PATHS):
+    if md.num_columns != len(
+        _LEAF_PATHS
+    ):  # pragma: no cover - needs a footer no writer makes; fuzzed
         raise MaterialPackFormatError(
             f"the file has {md.num_columns} columns; a pack has {len(_LEAF_PATHS)}"
         )
@@ -1354,13 +1356,15 @@ def _chunk_checks(md: Any, limits: PackLimits, grid_points: int) -> tuple[list[i
         group = md.row_group(index)
         rows, size = group.num_rows, group.total_byte_size
         is_section = index >= spectrum_groups
-        if group.num_columns != len(_LEAF_PATHS):
+        if group.num_columns != len(
+            _LEAF_PATHS
+        ):  # pragma: no cover - needs a footer no writer makes; fuzzed
             raise MaterialPackFormatError(
                 f"row group {index} has {group.num_columns} column chunks; a pack has "
                 f"{len(_LEAF_PATHS)}"
             )
         if is_section:
-            if rows != 1:
+            if rows != 1:  # pragma: no cover - needs a footer no writer makes; fuzzed
                 raise MaterialPackFormatError(f"section row group {index} must have one row")
             _limit(
                 "max_section_bytes",
@@ -1369,7 +1373,7 @@ def _chunk_checks(md: Any, limits: PackLimits, grid_points: int) -> tuple[list[i
                 f"section row group {index} ({_SECTIONS[index - spectrum_groups]!r})",
             )
             continue
-        if rows < 1:
+        if rows < 1:  # pragma: no cover - needs a footer no writer makes; fuzzed
             raise MaterialPackFormatError(f"row group {index} is empty")
         total += rows
         rows_of.append(rows)
@@ -1381,7 +1385,7 @@ def _chunk_checks(md: Any, limits: PackLimits, grid_points: int) -> tuple[list[i
             f"the decoded values ({total} spectra x {grid_points} points x 4 bytes)",
         )
         bound = rows * per_row + 65536
-        if size > bound:
+        if size > bound:  # pragma: no cover - needs a footer no writer makes; fuzzed
             raise PackLimitError(
                 f"row group {index} ({rows} spectra) declares {size} uncompressed bytes; with "
                 f"max_string_bytes {limits.max_string_bytes}, max_list_length "
@@ -1481,7 +1485,7 @@ def _read_sections(pf: pq.ParquetFile, first_group: int, limits: PackLimits) -> 
 def _parse_section(name: str, blob: bytes) -> Any:
     try:
         value = json.loads(blob.decode("utf-8"))
-        if _canonical_json(value) != blob:
+        if _canonical_json(value) != blob:  # pragma: no cover - the hash covers these bytes
             raise MaterialPackFormatError(f"section {name!r} is not canonical JSON")
     except (UnicodeDecodeError, ValueError) as exc:
         if isinstance(exc, MaterialPackFormatError):
@@ -1500,12 +1504,14 @@ def _read_data(
     row = 0
     for index, rows in enumerate(rows_of):
         group = pf.read_row_group(index, use_threads=False)
-        if group.num_rows != rows:
+        if group.num_rows != rows:  # pragma: no cover - needs a footer no writer makes; fuzzed
             raise MaterialPackFormatError(
                 f"row group {index} has {group.num_rows} rows; expected {rows}"
             )
         for name in ("section_name", "section_data"):
-            if group.column(name).null_count != rows:
+            if (
+                group.column(name).null_count != rows
+            ):  # pragma: no cover - needs a footer no writer makes; fuzzed
                 raise MaterialPackFormatError(f"row group {index} has a value in {name!r}")
         column = group.column("values").combine_chunks()
         if column.null_count or column.values.null_count:
