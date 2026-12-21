@@ -35,8 +35,34 @@ distinction matters when the spectral variable changes (section 9) and for arith
 `+` and `−` need equal quantities; a density times or divided by a dimensionless quantity
 stays that density; the same dimensionless quantity multiplied or divided by itself keeps
 its label; anything else (two densities, two *different* dimensionless quantities such as
-reflectance × transmittance) is refused and must be relabelled explicitly with
-`Spectrum.with_quantity`.
+reflectance × transmittance) is refused by the operators, which never guess a label. To
+compute such a product or quotient, say what the result is with `Spectrum.multiply(other,
+quantity=...)` and `Spectrum.divide(other, quantity=...)` (`other` is a `Spectrum` on the same
+grid or a finite scalar; `quantity` is required). `Spectrum.complement(quantity=...)` gives
+`1 - values` of a dimensionless spectrum. `Spectrum.with_quantity` only relabels existing
+values.
+
+```python
+import math
+from orss.core import Quantity, SpectralGrid, Spectrum
+
+grid = SpectralGrid([400.0, 500.0, 600.0])
+E = Spectrum(grid, [1.5, 1.8, 1.7], Quantity.IRRADIANCE)       # W m-2 nm-1
+rho = Spectrum(grid, [0.2, 0.3, 0.4], Quantity.REFLECTANCE)
+tau = Spectrum(grid, [0.9, 0.8, 0.7], Quantity.TRANSMITTANCE)
+
+# radiance reflected by a Lambertian surface: L = E rho / pi
+L = E.multiply(rho / math.pi, quantity="radiance")
+# reflectance factor from radiance and irradiance: rho = pi L / E
+rho_back = L.multiply(math.pi, quantity="radiance").divide(E, quantity="reflectance")
+# a product of two different dimensionless quantities, labelled by the caller
+rho_tau = rho.multiply(tau, quantity="reflectance")
+# emissivity of an opaque surface by Kirchhoff's law: eps = 1 - rho
+emissivity = rho.complement(quantity="emissivity")
+```
+
+Operands other than a `Spectrum` or a real Python or NumPy scalar (arrays, masked arrays,
+lists, complex numbers, booleans) raise `TypeError`.
 
 ORSS never resamples implicitly. Arithmetic between spectra on different grids raises
 `GridMismatchError`; the caller chooses `interpolate` or `rebin`.
