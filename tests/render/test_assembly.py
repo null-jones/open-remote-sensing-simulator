@@ -433,7 +433,7 @@ def test_provenance_does_not_claim_no_gases_for_an_unknown_backend() -> None:
 
 
 def test_spectral_chunks_keep_the_least_favourable_accuracy_statement() -> None:
-    blue, red = SpectralGrid([420.0, 550.0]), SpectralGrid([670.0, 2200.0])
+    blue, red = SpectralGrid([420.0, 440.0]), SpectralGrid([850.0, 870.0])
     parts = [
         assemble_radiance(
             flat_block(uniform(0.3, (1, 1), 2), 35.0, grid), analytic_tables(grid=grid)
