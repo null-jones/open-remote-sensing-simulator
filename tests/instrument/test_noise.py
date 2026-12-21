@@ -19,11 +19,15 @@ from orss.errors import (
     InvalidSignalError,
 )
 from orss.instrument import (
+    MAX_DRNU_RELATIVE_STD,
+    add_offset_pattern,
     add_read_noise,
+    analytic_snr,
     collect_charge,
     detect,
     electrons_to_dn,
-    make_dsnu_map,
+    make_dark_current_map,
+    make_offset_map,
     make_prnu_map,
 )
 
@@ -122,23 +126,78 @@ def test_mean_signal_zero_gives_dark_only_statistics() -> None:
     assert dn.mean() > 0
 
 
-def test_fixed_pattern_maps_statistics() -> None:
-    """AC4: PRNU is multiplicative with mean 1 and the requested relative std; DSNU additive
-    with mean 0 and the requested std. N = 1e6 values: SE of the mean s/1000 and of the std
-    s/sqrt(2e6) = 7e-4 s; |z| < 5 on both."""
-    root = np.random.SeedSequence(FPN_SEED)
-    s_prnu, s_dsnu, n = 0.02, 3.5, 1_000_000
-    prnu = make_prnu_map(
-        (1000, 1000), relative_std=s_prnu, rng=np.random.default_rng(root.spawn(2)[0])
+def mixed_poisson_central_moments(
+    raw_lambda: tuple[float, float, float, float],
+) -> tuple[float, float, float]:
+    """Mean, variance and fourth central moment of N ~ Poisson(Lambda) with a random mean.
+
+    ``raw_lambda`` = (E L, E L^2, E L^3, E L^4). Factorial moments of N equal the raw moments
+    of Lambda; raw moments of N follow from Stirling numbers of the second kind:
+    E N = f1, E N^2 = f2 + f1, E N^3 = f3 + 3 f2 + f1, E N^4 = f4 + 6 f3 + 7 f2 + f1.
+    Independent of the implementation: pure algebra on the map's distribution.
+    """
+    f1, f2, f3, f4 = raw_lambda
+    m1 = f1
+    m2 = f2 + f1
+    m3 = f3 + 3 * f2 + f1
+    m4 = f4 + 6 * f3 + 7 * f2 + f1
+    mu2 = m2 - m1**2
+    mu4 = m4 - 4 * m3 * m1 + 6 * m2 * m1**2 - 3 * m1**4
+    return m1, mu2, mu4
+
+
+def lognormal_raw_moments(rel_std: float, scale: float) -> tuple[float, float, float, float]:
+    """E[(scale k)^j], j = 1..4, for k log-normal with mean 1: E k^j = exp(s_ln^2 j (j-1) / 2)."""
+    s_ln2 = np.log1p(rel_std**2)
+    return tuple(float(scale**j * np.exp(s_ln2 * j * (j - 1) / 2)) for j in (1, 2, 3, 4))  # type: ignore[return-value]
+
+
+def gaussian_gain_raw_moments(rel_std: float, scale: float) -> tuple[float, float, float, float]:
+    """E[(scale g)^j] for g = 1 + s z: factors 1, 1 + s^2, 1 + 3 s^2, 1 + 6 s^2 + 3 s^4."""
+    s2 = rel_std**2
+    return (
+        scale,
+        scale**2 * (1 + s2),
+        scale**3 * (1 + 3 * s2),
+        scale**4 * (1 + 6 * s2 + 3 * s2**2),
     )
-    dsnu = make_dsnu_map(
-        (1000, 1000), std_electrons=s_dsnu, rng=np.random.default_rng(root.spawn(2)[1])
+
+
+def test_fixed_pattern_maps_statistics() -> None:
+    """AC4: PRNU is multiplicative with mean 1 and the requested relative std; the offset map is
+    additive with mean 0 and the requested std; the dark-current map is a non-negative factor
+    with mean 1 and the requested relative std (log-normal, so exactly). N = 1e6 values; the SE of
+    the mean is s/sqrt(N) and of the std sqrt((mu4 - s^4 (N-3)/(N-1)) / N) / (2 s) with mu4 the
+    distribution's fourth central moment (3 s^4 for a Gaussian, from the log-normal moments for
+    the dark-current map); |z| < 5."""
+    root = np.random.SeedSequence(FPN_SEED)
+    child = root.spawn(3)
+    s_prnu, s_off, s_drnu, n = 0.02, 3.5, 0.5, 1_000_000
+    prnu = make_prnu_map((1000, 1000), relative_std=s_prnu, rng=np.random.default_rng(child[0]))
+    offset = make_offset_map((1000, 1000), std_electrons=s_off, rng=np.random.default_rng(child[1]))
+    drnu = make_dark_current_map(
+        (1000, 1000), relative_std=s_drnu, rng=np.random.default_rng(child[2])
     )
     assert abs(prnu.mean() - 1.0) / (s_prnu / np.sqrt(n)) < Z_MAX
     assert abs(prnu.std(ddof=1) - s_prnu) / (s_prnu / np.sqrt(2 * n)) < Z_MAX
-    assert abs(dsnu.mean()) / (s_dsnu / np.sqrt(n)) < Z_MAX
-    assert abs(dsnu.std(ddof=1) - s_dsnu) / (s_dsnu / np.sqrt(2 * n)) < Z_MAX
+    assert abs(offset.mean()) / (s_off / np.sqrt(n)) < Z_MAX
+    assert abs(offset.std(ddof=1) - s_off) / (s_off / np.sqrt(2 * n)) < Z_MAX
+    # Log-normal factor: central moments from the raw moments E k^j, mean 1.
+    _, m2, m3, m4 = lognormal_raw_moments(s_drnu, 1.0)
+    mu4 = m4 - 4 * m3 + 6 * m2 - 3
+    se_std = np.sqrt((mu4 - s_drnu**4 * (n - 3) / (n - 1)) / n) / (2 * s_drnu)
+    assert abs(drnu.mean() - 1.0) / (s_drnu / np.sqrt(n)) < Z_MAX
+    assert abs(drnu.std(ddof=1) - s_drnu) / se_std < Z_MAX
     assert prnu.min() > 0
+    assert drnu.min() > 0  # a factor on a rate cannot be negative, whatever the std
+
+
+def test_dark_current_map_cannot_be_negative_at_its_limit() -> None:
+    drnu = make_dark_current_map(
+        (200_000,), relative_std=MAX_DRNU_RELATIVE_STD, rng=np.random.default_rng(1)
+    )
+    assert drnu.min() > 0
+    assert np.isfinite(drnu).all()
 
 
 def test_fixed_pattern_maps_are_reusable_and_reproducible() -> None:
@@ -148,66 +207,124 @@ def test_fixed_pattern_maps_are_reusable_and_reproducible() -> None:
     detect(np.full((8, 8, 2), 100.0), make_params(), frames_rng, prnu_gain=a)
     b = make_prnu_map((8, 8, 2), relative_std=0.01, rng=np.random.default_rng(5))
     assert np.array_equal(a, b)
-    zero = make_prnu_map((4, 4), relative_std=0.0, rng=np.random.default_rng(1))
-    assert np.array_equal(zero, np.ones((4, 4)))
-    zero_d = make_dsnu_map((4, 4), std_electrons=0.0, rng=np.random.default_rng(1))
-    assert np.array_equal(zero_d, np.zeros((4, 4)))
+    assert np.array_equal(
+        make_prnu_map((4, 4), relative_std=0.0, rng=np.random.default_rng(1)), np.ones((4, 4))
+    )
+    assert np.array_equal(
+        make_offset_map((4, 4), std_electrons=0.0, rng=np.random.default_rng(1)), np.zeros((4, 4))
+    )
+    assert np.array_equal(
+        make_dark_current_map((4, 4), relative_std=0.0, rng=np.random.default_rng(1)),
+        np.ones((4, 4)),
+    )
 
 
-def test_prnu_is_multiplicative_and_dsnu_additive_in_the_frame_statistics() -> None:
-    """AC4: with a fixed map, the temporal mean of each pixel is g S + D + d (not S + g or
-    S g + D g): average many frames of a 4 x 4 patch with large PRNU/DSNU and compare, with
-    |z| < 5 against the per-pixel Poisson standard error."""
-    params = make_params(read_noise_electrons=0.0)
-    rng_map = np.random.default_rng(np.random.SeedSequence(FPN_SEED + 1))
-    prnu = make_prnu_map((16,), relative_std=0.1, rng=rng_map)
-    dsnu = make_dsnu_map((16,), std_electrons=4.0, rng=rng_map)
-    signal = 400.0
-    frames = 4000
-    rng = np.random.default_rng(np.random.SeedSequence(FPN_SEED + 2))
-    total = np.zeros(16)
-    for _ in range(frames):
-        total += collect_charge(
-            np.full(16, signal), params, rng, prnu_gain=prnu, dsnu_electrons=dsnu
-        )
-    mean = total / frames
-    expected = signal * prnu + np.maximum(10.0 + dsnu, 0.0)
+def test_prnu_and_dark_factor_are_multiplicative_in_the_frame_statistics() -> None:
+    """AC4: with fixed maps the temporal mean of a pixel's charge is g S + k D (PRNU multiplies the
+    signal, the dark factor multiplies the dark mean). 4000 frames of 16 pixels; |z| < 5 against
+    the per-pixel Poisson standard error sqrt(mean / frames). Additive-gain and additive-offset
+    alternatives differ by far more than 5 SE (asserted)."""
+    params = make_params(read_noise_electrons=0.0, dark_current_electrons_per_s=20_000.0)  # D = 40
+    seeds = np.random.SeedSequence(FPN_SEED + 1).spawn(3)
+    prnu = make_prnu_map((16,), relative_std=0.1, rng=np.random.default_rng(seeds[0]))
+    drnu = make_dark_current_map((16,), relative_std=1.0, rng=np.random.default_rng(seeds[1]))
+    signal, frames, dark = 400.0, 4000, 40.0
+    rng = np.random.default_rng(seeds[2])
+    charge = collect_charge(
+        np.full((frames, 16), signal), params, rng, prnu_gain=prnu, dark_current_gain=drnu
+    )
+    mean = charge.mean(axis=0)
+    expected = signal * prnu + dark * drnu
     se = np.sqrt(expected / frames)
     assert np.all(np.abs(mean - expected) / se < Z_MAX)
-    # Distinguish from the wrong models: the additive-gain model differs by far more than 5 SE.
-    assert np.abs(signal + prnu - 1.0 + 10.0 + dsnu - expected).max() > 20 * se.max()
+    wrong_additive_gain = signal + (prnu - 1.0) + dark * drnu
+    wrong_additive_dark = signal * prnu + dark + (drnu - 1.0)
+    assert np.abs(wrong_additive_gain - expected).max() > 20 * se.max()
+    assert np.abs(wrong_additive_dark - expected).max() > 20 * se.max()
 
 
-def test_pixel_to_pixel_variance_with_fixed_pattern() -> None:
-    """AC4/AC6: one frame, many pixels with an independent map: variance S + (s S)^2 (+ D, +
-    s_dsnu^2, + read); mean S + D. Large map so the tolerance is statistical."""
-    params = make_params()
-    s_p, s_d, signal, n = 0.02, 6.0, 5_000.0, 400_000
-    seeds = np.random.SeedSequence(FPN_SEED + 3).spawn(N_RENDERS)
-    renders = []
-    for seed in seeds:
-        child = seed.spawn(3)
-        prnu = make_prnu_map((n,), relative_std=s_p, rng=np.random.default_rng(child[0]))
-        dsnu = make_dsnu_map((n,), std_electrons=s_d, rng=np.random.default_rng(child[1]))
-        rng = np.random.default_rng(child[2])
-        charge = collect_charge(
-            np.full(n, signal), params, rng, prnu_gain=prnu, dsnu_electrons=dsnu
+def test_offset_is_added_after_read_noise_unsampled_unfloored_and_may_be_negative() -> None:
+    """AC4: the offset pattern is neither Poisson-sampled nor floored. At S = 0 and a tiny dark
+    mean (D = 0.5 e-), pixels with offset -30..+30 e- have temporal mean D + o (negative for
+    negative o) and temporal variance D + sigma_read^2 *independent of o*. A Poisson-sampled
+    offset would add variance |o|; a floor would make the mean of negative-offset pixels D.
+    20000 frames x 8 pixels; |z| < 5 on mean and on the sample variance (fourth cumulant D)."""
+    params = make_params(dark_current_electrons_per_s=250.0)  # D = 0.5 e-
+    offsets = np.array([-30.0, -20.0, -10.0, -5.0, 0.0, 5.0, 20.0, 30.0])
+    rng = np.random.default_rng(np.random.SeedSequence(FPN_SEED + 6))
+    frames = 20_000
+    charge = collect_charge(np.zeros((frames, 8)), params, rng)
+    noisy = add_offset_pattern(add_read_noise(charge, params, rng), offsets)
+    assert noisy.min() < -30.0  # negative electrons survive: no floor
+    variance = 0.5 + 100.0
+    for i, o in enumerate(offsets):
+        z_mean, z_var, _ = z_scores(
+            list(noisy[:, i].reshape(10, -1)), 0.5 + o, variance, kappa4=0.5
         )
-        renders.append(add_read_noise(charge, params, rng))
-    variance = signal + (s_p * signal) ** 2 + 10.0 + s_d**2 + 100.0
-    # kappa4: Poisson part (S + D) plus the fourth cumulant of the Gaussian map terms (0).
-    z_mean, z_var, _ = z_scores(renders, signal + 10.0, variance, kappa4=signal + 10.0)
+        assert abs(z_mean) < Z_MAX, (o, z_mean)
+        assert abs(z_var) < Z_MAX, (o, z_var)
+
+
+@pytest.mark.parametrize(
+    ("signal", "dark_rate"),
+    [(5_000.0, 20_000.0), (100.0, 1_000.0), (0.0, 20_000.0)],
+    ids=["bright", "low-dark-reviewer-case", "dark-frame"],
+)
+def test_pixel_to_pixel_statistics_match_the_fixed_pattern_budget(
+    signal: float, dark_rate: float
+) -> None:
+    """AC4/AC6: one frame of many pixels with independent PRNU (Gaussian s = 0.02), dark-current
+    (log-normal s = 0.5) and offset (6 e-) maps: mean S + D; variance
+    S + (s_p S)^2 + D + (s_d D)^2 + s_o^2 + sigma_read^2. The fourth central moment is exact: the
+    two mixed-Poisson parts from the maps' raw moments (independent algebra) plus the
+    Gaussian parts. The D = 2 e-, offset 6 e- case is the one the previous floor-based model
+    got wrong by +76% in the dark mean. The analytic budget is also checked against the formula.
+    """
+    s_p, s_d, s_o = 0.02, 0.5, 6.0
+    params = make_params(
+        dark_current_electrons_per_s=dark_rate,
+        prnu_relative_std=s_p,
+        drnu_relative_std=s_d,
+        offset_nonuniformity_electrons=s_o,
+    )
+    dark = dark_rate * 2e-3
+    n = 200_000
+    renders = []
+    for seed in np.random.SeedSequence(FPN_SEED + 3).spawn(N_RENDERS):
+        child = seed.spawn(4)
+        prnu = make_prnu_map((n,), relative_std=s_p, rng=np.random.default_rng(child[0]))
+        drnu = make_dark_current_map((n,), relative_std=s_d, rng=np.random.default_rng(child[1]))
+        offset = make_offset_map((n,), std_electrons=s_o, rng=np.random.default_rng(child[2]))
+        rng = np.random.default_rng(child[3])
+        charge = collect_charge(
+            np.full(n, signal), params, rng, prnu_gain=prnu, dark_current_gain=drnu
+        )
+        renders.append(add_offset_pattern(add_read_noise(charge, params, rng), offset))
+    mean = signal + dark
+    variance = signal + (s_p * signal) ** 2 + dark + (s_d * dark) ** 2 + s_o**2 + 100.0
+    _, var_sig, mu4_sig = mixed_poisson_central_moments(gaussian_gain_raw_moments(s_p, signal))
+    _, var_dark, mu4_dark = mixed_poisson_central_moments(lognormal_raw_moments(s_d, dark))
+    assert var_sig + var_dark + s_o**2 + 100.0 == pytest.approx(variance, rel=1e-12, abs=0)
+    kappa4 = (mu4_sig - 3 * var_sig**2) + (mu4_dark - 3 * var_dark**2)
+    z_mean, z_var, se_ratio = z_scores(renders, mean, variance, kappa4=kappa4)
     assert abs(z_mean) < Z_MAX
     assert abs(z_var) < Z_MAX
+    assert 0.4 < se_ratio < 2.5
+    budget = analytic_snr(np.array([signal]), params, include_fixed_pattern=True)
+    spatial_and_temporal = float(budget.total_variance_e2[0] - budget.quantisation_variance_e2[0])
+    assert spatial_and_temporal == pytest.approx(variance, rel=1e-12, abs=0)
 
 
-def test_dsnu_negative_mean_dark_is_floored_at_zero() -> None:
-    params = make_params(dark_current_electrons_per_s=0.0)
-    charge = collect_charge(
-        np.zeros(100), params, np.random.default_rng(0), dsnu_electrons=np.full(100, -50.0)
-    )
-    assert charge.min() == 0.0
-    assert charge.max() == 0.0
+def test_dark_current_gain_negative_or_non_finite_refused() -> None:
+    params = make_params()
+    rng = np.random.default_rng(0)
+    with pytest.raises(InvalidInstrumentParameterError, match="non-negative"):
+        collect_charge(np.ones(4), params, rng, dark_current_gain=np.array([1, 1, -0.1, 1.0]))
+    with pytest.raises(InvalidInstrumentParameterError, match="finite"):
+        collect_charge(np.ones(4), params, rng, prnu_gain=np.array([1, 1, np.nan, 1.0]))
+    with pytest.raises(InstrumentShapeError, match="offset_electrons"):
+        add_offset_pattern(np.ones((4, 4)), np.ones((5, 4)))
+    assert np.array_equal(add_offset_pattern(np.ones(3), None), np.ones(3))
 
 
 def test_large_poisson_mean_is_fast_and_correct() -> None:
@@ -268,19 +385,21 @@ def test_map_shape_errors_and_parameter_errors() -> None:
     rng = np.random.default_rng(0)
     with pytest.raises(InstrumentShapeError, match="prnu_gain"):
         collect_charge(np.ones((4, 4)), params, rng, prnu_gain=np.ones((5, 4)))
-    with pytest.raises(InstrumentShapeError, match="dsnu_electrons"):
-        collect_charge(np.ones(4), params, rng, dsnu_electrons=np.ones((2, 4)))
+    with pytest.raises(InstrumentShapeError, match="dark_current_gain"):
+        collect_charge(np.ones(4), params, rng, dark_current_gain=np.ones((2, 4)))
     assert collect_charge(np.ones((4, 3)), params, rng, prnu_gain=np.ones(3)).shape == (4, 3)
     with pytest.raises(InstrumentShapeError, match="shape"):
         make_prnu_map((), relative_std=0.01, rng=rng)
     with pytest.raises(InstrumentShapeError, match="shape"):
         make_prnu_map((3, 0), relative_std=0.01, rng=rng)
     with pytest.raises(InstrumentShapeError, match="sequence of integers"):
-        make_dsnu_map(5, std_electrons=1.0, rng=rng)  # type: ignore[arg-type]
+        make_offset_map(5, std_electrons=1.0, rng=rng)  # type: ignore[arg-type]
     with pytest.raises(InvalidInstrumentParameterError, match="relative_std"):
         make_prnu_map((2,), relative_std=0.5, rng=rng)
     with pytest.raises(InvalidInstrumentParameterError, match="std_electrons"):
-        make_dsnu_map((2,), std_electrons=-1.0, rng=rng)
+        make_offset_map((2,), std_electrons=-1.0, rng=rng)
+    with pytest.raises(InvalidInstrumentParameterError, match="relative_std"):
+        make_dark_current_map((2,), relative_std=MAX_DRNU_RELATIVE_STD * 1.0001, rng=rng)
     with pytest.raises(InvalidInstrumentParameterError, match="relative_std"):
         make_prnu_map((2,), relative_std=float("nan"), rng=rng)
 
@@ -289,7 +408,7 @@ def test_map_shape_errors_and_parameter_errors() -> None:
 
 
 def test_saturation_clips_at_exactly_the_full_well() -> None:
-    """AC5 / AC7d: charge never exceeds the full well; a hugely overexposed pixel is exactly
+    """AC5 / AC7c: charge never exceeds the full well; a hugely overexposed pixel is exactly
     the full well (no noise margin: the clip is applied to the integer charge)."""
     params = make_params(full_well_electrons=50_000.0)
     charge = collect_charge(np.array([49_000.0, 1e7, 1e7, 5e4]), params, np.random.default_rng(3))
@@ -298,7 +417,7 @@ def test_saturation_clips_at_exactly_the_full_well() -> None:
 
 
 def test_dn_saturates_at_largest_code_with_default_gain() -> None:
-    """AC5 / AC7d: with the default gain (FW / (2^bits - 1)) a full well is exactly the
+    """AC5 / AC7c: with the default gain (FW / (2^bits - 1)) a full well is exactly the
     largest DN. Read noise is zero here so the electrons are exactly the full well, 100000 /
     (100000 / 65535) = 65535 up to a rounding error of 1e-11 DN, which rint removes (margin
     0.5 DN)."""
@@ -329,7 +448,7 @@ def test_dtype_and_largest_code(bits: int, dtype: type, max_dn: int) -> None:
 
 
 def test_dn_clips_below_zero_and_above_largest_code_with_explicit_gain() -> None:
-    """AC5 / AC7d: a gain smaller than FW / (2^bits - 1) maps the full well beyond the range:
+    """AC5 / AC7c: a gain smaller than FW / (2^bits - 1) maps the full well beyond the range:
     codes clip at 2^bits - 1 before the well is full; negative electrons (read noise) clip to 0.
     Inputs are chosen far (>= 1 DN) from the limits so rounding does not matter."""
     params = make_params(bit_depth=8, gain_electrons_per_dn=100.0)

@@ -206,7 +206,7 @@ def detector_parameters_from_spec(spec: SensorSpec) -> DetectorParameters:
         dark_current_electrons_per_s=det.dark_current_electrons_per_s,
         bit_depth=det.bit_depth,
         gain_electrons_per_dn=det.gain_electrons_per_dn,
-        bias_dn=det.bias_dn,
+        bias_dn=det.effective_bias_dn,
         prnu_relative_std=det.prnu_relative_std,
         drnu_relative_std=det.drnu_relative_std,
         offset_nonuniformity_electrons=det.offset_nonuniformity_electrons,

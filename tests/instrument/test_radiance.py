@@ -14,6 +14,7 @@ from tests.instrument.builders import C_M_S, H_J_S, make_params, sensor_spec
 
 from orss.core import BandSet, GaussianResponse, SpectralGrid, SuperGaussianResponse
 from orss.errors import (
+    BandCoverageError,
     GridMismatchError,
     InstrumentShapeError,
     InvalidInstrumentParameterError,
@@ -271,3 +272,41 @@ def test_super_gaussian_bands_from_spec() -> None:
     bands = band_set_from_spec(SensorSpec.model_validate(doc), GRID)
     assert isinstance(bands.responses[0], SuperGaussianResponse)
     assert 19.0 < bands.equivalent_width_nm[0] < 20.5
+
+
+@pytest.mark.parametrize("min_coverage", [0.0, 0.5, 0.85])
+def test_a_band_cut_by_the_grid_edge_is_refused_whatever_min_coverage_was_used(
+    min_coverage: float,
+) -> None:
+    """A band at 410 nm with FWHM 20 on a grid starting at 400 nm has coverage about 0.88; its
+    integral would treat the radiance below 400 nm as zero while its mean is renormalised
+    (12% low). Both radiometric functions refuse it, naming the coverage, however low the
+    ``min_coverage`` was set when the band set was built."""
+    spec = sensor_spec(centres_nm=(410.0,), fwhm_nm=20.0)
+    params = detector_parameters_from_spec(spec)
+    bands = band_set_from_spec(spec, GRID, min_coverage=min_coverage)
+    assert 0.85 < float(bands.coverage[0]) < 0.95
+    cube = np.full(GRID.size, 0.05)
+    with pytest.raises(BandCoverageError, match="coverage"):
+        signal_electrons(cube, GRID, bands, params)
+    with pytest.raises(BandCoverageError, match="Extend the grid"):
+        band_radiance(cube, GRID, bands)
+
+
+def test_coverage_limit_is_one_minus_one_thousandth() -> None:
+    """Gaussian FWHM 20 (sigma 8.49 nm) cut 25 nm below its centre has coverage 0.9984 (one-sided
+    tail 0.0016, refused); cut 27 nm below, 0.99926 (accepted). Oracle: the normal CDF."""
+    params = make_params()
+    sigma = 20.0 / (2.0 * math.sqrt(2.0 * math.log(2.0)))
+    for cut_nm, accepted in ((25.0, False), (27.0, True)):
+        grid = SpectralGrid.regular(600.0 - cut_nm, 800.0, 1.0)
+        bands = BandSet([GaussianResponse(600.0, 20.0)], grid, min_coverage=0.0)
+        tail = 0.5 * math.erfc(cut_nm / sigma / math.sqrt(2.0))
+        assert float(bands.coverage[0]) == pytest.approx(1.0 - tail, rel=1e-3, abs=0)
+        cube = np.full(grid.size, 0.05)
+        if accepted:
+            assert signal_electrons(cube, grid, bands, params).shape == (1,)
+            assert band_radiance(cube, grid, bands).mean_radiance_w_m2_sr_nm.shape == (1,)
+        else:
+            with pytest.raises(BandCoverageError):
+                signal_electrons(cube, grid, bands, params)

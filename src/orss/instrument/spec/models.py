@@ -367,6 +367,10 @@ class Platform(SpecModel):
     )
 
 
+DEFAULT_BIAS_DN = 2.0
+"""Bias level of a detector that does not set ``bias_dn``, DN (see ``Detector.bias_dn``)."""
+
+
 class Detector(SpecModel):
     """Detector radiometry.
 
@@ -400,14 +404,14 @@ class Detector(SpecModel):
         description="Electrons per DN. Defaults to full_well_electrons / (2**bit_depth - 1), so "
         "a full well maps to the largest DN.",
     )
-    bias_dn: FiniteFloat = Field(
-        default=2.0,
+    bias_dn: FiniteFloat | None = Field(
+        default=None,
         ge=0,
         description="Offset (bias) level in DN added to every reading before rounding and "
         "clipping, so that read noise on a dark pixel is not clipped at DN 0. Must be below the "
-        "largest DN. The default 2 DN keeps under 0.5% of dark pixels at DN 0 (EMVA 1288 "
-        "Release 4.0, 2.7) for the default detector; raise it when read noise in DN is larger "
-        "(about 2.6 noise standard deviations plus 0.5 DN).",
+        "largest DN. Default (null): 2 DN, or 0 for a 1-bit detector. 2 DN keeps under 0.5% of "
+        "dark pixels at DN 0 (EMVA 1288 Release 4.0, 2.7) for the default detector; raise it "
+        "when read noise in DN is larger (about 0.5 DN plus 2.6 noise standard deviations).",
     )
     prnu_relative_std: FiniteFloat = Field(
         default=0.0,
@@ -433,18 +437,24 @@ class Detector(SpecModel):
         "of the additive per-pixel offset applied after read noise. 0 means a uniform array.",
     )
 
+    @property
+    def effective_bias_dn(self) -> float:
+        """The bias level used: ``bias_dn``, or the default of 2 DN (0 if the largest DN is 1)."""
+        if self.bias_dn is not None:
+            return self.bias_dn
+        return DEFAULT_BIAS_DN if 2**self.bit_depth - 1 > DEFAULT_BIAS_DN else 0.0
+
     @model_validator(mode="after")
     def _check_bias(self) -> Self:
         max_dn = 2**self.bit_depth - 1
-        if self.bias_dn >= max_dn:
+        if self.bias_dn is not None and self.bias_dn >= max_dn:
             raise_problems(
                 [
                     Problem(
                         ("bias_dn",),
                         IssueCode.PHYSICALLY_IMPOSSIBLE,
                         f"must be below the largest {self.bit_depth}-bit DN ({max_dn}); got "
-                        f"{self.bias_dn!r}. For bit depths below 2 set bias_dn explicitly "
-                        "(for example 0)",
+                        f"{self.bias_dn!r}",
                         self.bias_dn,
                     )
                 ]

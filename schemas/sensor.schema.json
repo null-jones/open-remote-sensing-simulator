@@ -120,11 +120,18 @@
           "title": "Gain (electrons/DN)"
         },
         "bias_dn": {
-          "default": 2.0,
-          "description": "Offset (bias) level in DN added to every reading before rounding and clipping, so that read noise on a dark pixel is not clipped at DN 0. Must be below the largest DN. The default 2 DN keeps under 0.5% of dark pixels at DN 0 (EMVA 1288 Release 4.0, 2.7) for the default detector; raise it when read noise in DN is larger (about 2.6 noise standard deviations plus 0.5 DN).",
-          "minimum": 0,
-          "title": "Bias DN",
-          "type": "number"
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Offset (bias) level in DN added to every reading before rounding and clipping, so that read noise on a dark pixel is not clipped at DN 0. Must be below the largest DN. Default (null): 2 DN, or 0 for a 1-bit detector. 2 DN keeps under 0.5% of dark pixels at DN 0 (EMVA 1288 Release 4.0, 2.7) for the default detector; raise it when read noise in DN is larger (about 0.5 DN plus 2.6 noise standard deviations).",
+          "title": "Bias DN"
         },
         "prnu_relative_std": {
           "default": 0.0,
@@ -642,7 +649,7 @@
         "dark_current_electrons_per_s": 10.0,
         "bit_depth": 12,
         "gain_electrons_per_dn": null,
-        "bias_dn": 2.0,
+        "bias_dn": null,
         "prnu_relative_std": 0.0,
         "drnu_relative_std": 0.0,
         "offset_nonuniformity_electrons": 0.0

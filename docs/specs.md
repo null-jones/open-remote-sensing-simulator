@@ -220,6 +220,10 @@ detector:                     # optional; defaults (a silicon VNIR class) except
   dark_current_electrons_per_s: 10
   bit_depth: 14               # 1 to 32
   gain_electrons_per_dn: null # default: full well / (2**bit_depth - 1)
+  bias_dn: null               # offset level in DN, 0 to below the largest DN; default 2 (0 if 1 bit)
+  prnu_relative_std: 0        # per-pixel gain non-uniformity, 0 to 0.1; default 0
+  drnu_relative_std: 0        # dark-current non-uniformity (log-normal), 0 to 2; default 0
+  offset_nonuniformity_electrons: 0  # additive per-pixel offset std in e-; default 0
 optics:                       # optional
   aperture_diameter_mm: 25    # needed for DN; f-number must be >= 0.5
   transmission: 0.9           # (0, 1]

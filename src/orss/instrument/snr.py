@@ -57,6 +57,7 @@ class SnrResult:
         offset_variance_e2: ``s_offset^2`` (spatial).
         total_variance_e2: temporal terms, plus the three spatial terms when
             ``include_fixed_pattern`` is set.
+        temporal_variance_e2: the four temporal terms only.
         noise_electrons: ``sqrt(total_variance_e2)``.
         snr: ``S / noise_electrons``; NaN where ``saturated``.
         snr_temporal: ``S / sqrt(temporal variance)``; NaN where ``saturated``.
@@ -84,6 +85,7 @@ class SnrResult:
     drnu_variance_e2: FloatArray
     offset_variance_e2: FloatArray
     total_variance_e2: FloatArray
+    temporal_variance_e2: FloatArray
     noise_electrons: FloatArray
     snr: FloatArray
     snr_temporal: FloatArray
@@ -205,6 +207,7 @@ def analytic_snr(
         drnu_variance_e2=drnu,
         offset_variance_e2=offset,
         total_variance_e2=total,
+        temporal_variance_e2=temporal,
         noise_electrons=noise,
         snr=ratio(total),
         snr_temporal=ratio(temporal),
