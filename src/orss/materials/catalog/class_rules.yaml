@@ -1,0 +1,255 @@
+# Class rules: bind OpenSpecLib (v0.3.0) spectra to the classes of taxonomy.yaml.
+#
+# `rules` is an ordered list in the form of `orss.materials.ClassRuleRequest`; the first rule that
+# matches assigns its class, and a spectrum no rule matches keeps its `material_category`.
+# `unless` is a list of criteria blocks, ANY of which leaves a spectrum out.
+#
+# Binding rules (assets docs/PLAN.md section 5.1):
+#  - material classes take sample-scale spectra only; canopy and image pixels (`&pixel`) go to
+#    surface.* classes;
+#  - wrong state is excluded: wet, submerged, floating, partial cover, powder, modelled, needle
+#    piles, bark with lichen, ground litter (benchtop probe), bare-soil growth stages;
+#  - glossy classes take biconical spectra only (ECOSTRESS directional-hemispherical is left out);
+#  - water and glass are physical models: no rule binds them;
+#  - USGS splib07 leaf spectra are not bound to leaf classes (stacks or piles of leaves; a stack
+#    on a 3D leaf double-counts, like a canopy spectrum).
+schema_version: "1.0.0"
+version: 1
+
+rules:
+  # ---- synthetic calibration panels (made by orss.materials.starter_pack)
+  - {class_name: reference.grey_panel_5, collections: [orss_synthetic], name_patterns: ["* 5 % grey*"]}
+  - {class_name: reference.grey_panel_20, collections: [orss_synthetic], name_patterns: ["* 20 % grey*"]}
+  - {class_name: reference.grey_panel_50, collections: [orss_synthetic], name_patterns: ["* 50 % grey*"]}
+  - {class_name: reference.grey_panel_80, collections: [orss_synthetic], name_patterns: ["* 80 % grey*"]}
+
+  # ---- surface.* : canopy, field and image pixels
+  - {class_name: surface.lawn, categories: [vegetation], name_patterns: ["Lawn"], scales: [canopy]}
+  - {class_name: surface.forest_canopy.broadleaf, categories: [vegetation], name_patterns: ["Broadleaf tree/shrub", "broadleaf"], scales: [canopy]}
+  - {class_name: surface.forest_canopy.needle, categories: [vegetation], name_patterns: ["Coniferous tree/shrub", "Conifer"], scales: [canopy]}
+  - &crop
+    class_name: surface.crop_field.corn
+    collections: [ghisa]
+    name_patterns: ["Corn", "Maize"]
+    unless: &bare [{extra: {growth_stage: ["Harvest", "Emerge_VEarly"]}}]
+  - {class_name: surface.crop_field.soybean, collections: [ghisa], name_patterns: ["Soybean"], unless: *bare}
+  - {class_name: surface.crop_field.wheat, collections: [ghisa], name_patterns: ["Wheat", "Winter wheat"], unless: *bare}
+  - {class_name: surface.crop_field.rice, collections: [ghisa], name_patterns: ["Rice"], unless: *bare}
+  - {class_name: surface.crop_field.cotton, collections: [ghisa], name_patterns: ["Cotton"], unless: *bare}
+
+  # ---- vegetation.bark and vegetation.dry_litter
+  - class_name: vegetation.bark
+    collections: [ecostress]
+    extra: {source_class: ["bark"]}
+    unless: [{description_patterns: ["*lichen*", "*moss*"]}]
+  - class_name: vegetation.dry_litter
+    collections: [ecostress]
+    categories: [npv]
+    extra: {source_class: ["needles", "leaves"]}
+  - class_name: vegetation.dry_litter
+    collections: [usgs_splib07]
+    name_patterns: ["Grass Golden Dry", "Willow Dead"]
+  - class_name: vegetation.dry_litter
+    collections: [usgs_splib07]
+    full_name_patterns: ["*NPV*"]
+    unless: [{full_name_patterns: ["*stem*"]}]
+  # Ground samples were read with a benchtop probe: only leaf clip and integrating sphere here.
+  - class_name: vegetation.dry_litter
+    collections: [ecosis]
+    categories: [npv]
+    name_patterns: ["*litter*", "Acer *", "Betula *", "Fagus *", "Pinus *", "Populus *", "Quercus *", "Tilia *"]
+    foreoptics: ["leaf clip", "integrating sphere"]
+
+  # ---- leaves: sample scale only, one rule per collection
+  - class_name: vegetation.leaf_grass
+    collections: [ecosis]
+    categories: [vegetation]
+    foreoptics: ["leaf clip", "integrating sphere"]
+    name_patterns: &grass ["*ryegrass", "*grass", "Grass *", "*bluestem"]
+  - class_name: vegetation.leaf_grass
+    collections: [ecostress]
+    extra: {source_class: ["grass"]}
+  - class_name: vegetation.leaf_needle
+    collections: [ecosis]
+    categories: [vegetation]
+    foreoptics: ["leaf clip", "integrating sphere"]
+    name_patterns: &needle ["Pinus *", "Abies *", "Picea *", "Cedrus *", "Calocedrus *", "Juniperus *", "Tsuga *", "Podocarpus *", "* pine", "* fir", "* cedar", "*spruce*"]
+  - class_name: vegetation.leaf_needle
+    collections: [ecostress]
+    categories: [vegetation]
+    name_patterns: *needle
+    unless: &piles [{description_patterns: ["*piles*"]}]
+  - class_name: vegetation.leaf_crop
+    collections: [ecosis]
+    categories: [vegetation]
+    foreoptics: ["leaf clip", "integrating sphere"]
+    name_patterns: ["garden tomato", "Irish potato", "common beet", "alfalfa", "cayenne pepper", "oat", "Corn", "Maize", "Soybean", "Wheat", "Winter wheat", "Rice", "Cotton"]
+  - class_name: vegetation.leaf_broadleaf
+    collections: [ecosis]
+    categories: [vegetation]
+    foreoptics: ["leaf clip", "integrating sphere"]
+    name_patterns: &broad
+      ["*oak", "Quercus *", "Acer *", "Betula *", "Fagus *", "Populus *", "Salix *", "Magnolia *", "Fraxinus *", "Eucalyptus *",
+       "* maple", "* birch", "* willow", "* elm", "* ash", "* aspen", "* walnut", "avocado", "peach", "lemon", "edible fig",
+       "pomegranate", "sweet almond", "grape", "mandarin orange"]
+    unless: [{name_patterns: ["oak mistletoe"]}]
+  - class_name: vegetation.leaf_broadleaf
+    collections: [ecostress]
+    categories: [vegetation]
+    name_patterns: *broad
+    unless: *piles
+
+  # ---- soil (ECOSTRESS directional-hemispherical, texture from the name)
+  - &sandy
+    class_name: soil.dry.sandy
+    collections: [ecostress]
+    categories: [soil]
+    name_patterns: ["*loamy sand", "*loamy sand.", "*loamy fine sand", "*brown sand", "*brown sand."]
+    unless: &notdry [{name_patterns: ["*moist*", "*gypsum*"]}]
+  - class_name: soil.dry.sandy_loam
+    collections: [ecostress]
+    categories: [soil]
+    name_patterns: ["*sandy loam"]
+    unless: *notdry
+  - class_name: soil.dry.clay
+    collections: [ecostress]
+    categories: [soil]
+    name_patterns: ["*clay", "*clay loam"]
+    unless: *notdry
+  - class_name: soil.dry.loam
+    collections: [ecostress]
+    categories: [soil]
+    name_patterns: ["*silt loam", "*silty loam", "* loam"]
+    unless: *notdry
+
+  # ---- rock: solid samples only (powders are excluded)
+  - class_name: rock.granite
+    collections: [ecostress]
+    name_patterns: ["*Granite*"]
+    description_patterns: &solid ["*Spectral Library name was *.rock.*.solid*"]
+  - class_name: rock.granite
+    collections: [slum]
+    name_patterns: ["Granite"]
+    unless: [{description_patterns: ["*dusty*"]}]
+  - class_name: rock.limestone
+    collections: [ecostress]
+    name_patterns: ["*Limestone*"]
+    description_patterns: *solid
+    unless: [{name_patterns: ["*Siltstone*", "*Conglomerate*", "*Marble*"]}]
+  - class_name: rock.limestone
+    collections: [slum]
+    name_patterns: ["*limestone"]
+  - class_name: rock.sandstone
+    collections: [ecostress]
+    name_patterns: ["*Sandstone*"]
+    description_patterns: *solid
+    unless: [{name_patterns: ["*Siltstone*", "*Conglomerate*"]}]
+  - class_name: rock.sandstone
+    collections: [slum]
+    name_patterns: ["Sandstone"]
+
+  # ---- pavement and wall
+  - class_name: pavement.asphalt_aged
+    collections: [slum]
+    subcategories: ["Road asphalt"]
+    description_patterns: ["*Status: Weathered*"]
+  - class_name: pavement.asphalt_aged
+    collections: [usgs_splib07]
+    name_patterns: ["Asphalt"]
+    full_name_patterns: ["*old*"]
+  - class_name: pavement.concrete
+    collections: [slum]
+    subcategories: ["Concrete"]
+  - class_name: pavement.concrete
+    collections: [usgs_splib07, ecostress]
+    name_patterns: ["Concrete", "Construction Concrete", "Construction  Concrete"]
+    unless: [{full_name_patterns: ["*WTC*"]}]
+  - class_name: pavement.brick_paver
+    collections: [usgs_splib07]
+    name_patterns: ["Brick"]
+    full_name_patterns: ["*_Pav*"]
+  - class_name: wall.brick
+    collections: [usgs_splib07]
+    name_patterns: ["Brick"]
+    unless: [{full_name_patterns: ["*_Pav*"]}]
+  - class_name: wall.brick
+    collections: [slum]
+    subcategories: ["Ceramic brick"]
+    name_patterns: ["Ceramic", "Ceramic brick"]
+  - class_name: wall.brick
+    collections: [ecostress]
+    name_patterns: ["Bare Red Brick", "Weathered Red Brick"]
+  - class_name: wall.concrete_block
+    collections: [slum]
+    subcategories: ["Cement brick"]
+    name_patterns: ["Cement"]
+    unless: [{description_patterns: ["*sandy*"]}]
+  - class_name: wall.concrete_block
+    collections: [usgs_splib07]
+    name_patterns: ["Cinder Block"]
+  - class_name: wall.timber_cladding
+    collections: [usgs_splib07]
+    name_patterns: ["Cedar Shake", "Plywood"]
+
+  # ---- roof
+  - class_name: roof.asphalt_shingle
+    categories: [man_made]
+    name_patterns: ["*asphalt*shingle*"]
+  - class_name: roof.clay_tile
+    collections: [slum]
+    subcategories: ["Roofing tile"]
+    name_patterns: ["Ceramic"]
+  - class_name: roof.clay_tile
+    collections: [ecostress]
+    name_patterns: ["Terra cotta Tiles"]
+  - class_name: roof.concrete_tile
+    collections: [slum]
+    subcategories: ["Roofing tile"]
+    name_patterns: ["Cement"]
+    unless: [{description_patterns: ["*shiny*"]}]
+  - class_name: roof.bitumen_membrane
+    collections: [usgs_splib07]
+    name_patterns: ["Bitumen", "Tar Paper", "Roofing Felt"]
+  - class_name: roof.slate
+    collections: [slum, usgs_splib07]
+    name_patterns: ["Slate", "Slate roofing shingle"]
+  - class_name: roof.slate
+    collections: [ecostress]
+    name_patterns: ["Slate stone Shingle"]
+
+  # ---- metal: glossy, biconical only
+  - class_name: metal.galvanised_steel
+    collections: [usgs_splib07]
+    name_patterns: ["GalvanizedSheetMetal"]
+  - class_name: metal.bare_aluminium
+    collections: [slum]
+    name_patterns: ["Aluminium", "Aluminium, stucco"]
+  - class_name: metal.bare_aluminium
+    collections: [usgs_splib07]
+    name_patterns: ["Aluminum"]
+  - class_name: metal.painted
+    collections: [slum]
+    name_patterns: ["Metal with paint"]
+  - class_name: metal.painted
+    collections: [usgs_splib07]
+    name_patterns: ["Painted Aluminum"]
+
+  # ---- polymer: dry, full cover, opaque; glossy, biconical only
+  - class_name: polymer.hdpe
+    collections: [madlib]
+    extra: &hdpe {polymer_type: ["HDPE"], aqueous_state: ["Dry"], object_type: ["ManufacturedPlate"]}
+    unless: [{extra: {pixel_coverage_percent: ["?", "??", "0.*"]}}]
+  - class_name: polymer.hdpe
+    collections: [usgs_splib07]
+    name_patterns: ["Plastic HDPE"]
+    unless: [{full_name_patterns: ["*Transpar*", "*Transl*", "*Trns*", "*Trnslu*", "*WhTr*", "*Bag*"]}]
+  - class_name: polymer.pvc
+    collections: [madlib]
+    extra: {polymer_type: ["PVC"], aqueous_state: ["Dry"], object_type: ["ManufacturedPlate"]}
+    unless: [{extra: {pixel_coverage_percent: ["?", "??", "0.*"]}}]
+  - class_name: polymer.pvc
+    collections: [slum]
+    name_patterns: ["PVC"]
+  - class_name: polymer.pvc
+    collections: [usgs_splib07]
+    name_patterns: ["Plastic PVC"]

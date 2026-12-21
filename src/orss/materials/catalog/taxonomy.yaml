@@ -1,0 +1,110 @@
+# Material taxonomy of ORSS (moved from the asset repository, which reads it from here).
+# Class ids are a public interface: changing or removing one is a breaking change, bump `version`.
+# Slots bind to leaf classes. A branch is every dotted prefix; "paint.automotive.*" names every
+# leaf below a branch.
+#   scale: sample (default; laboratory or contact measurement of one sample) or canopy (surface.*:
+#          canopy, field and image-pixel spectra, for flat ground patches coarser than the plant)
+#   model: reflectance (default), water or glass. Water and glass are physical models (Fresnel
+#          interface and absorption/scattering); no reflectance spectrum is ever bound to them.
+#   glossy: true where the surface has a specular lobe; measurement geometries are not pooled.
+#   transmittance_required: the material transmits light, so a complete class also needs
+#          transmittance measured on the same sample (not yet supplied for any class).
+schema_version: "1.0.0"
+version: 1
+classes:
+  paint.automotive.white: {description: "Automotive paint, white family", transmittance_required: false, glossy: true}
+  paint.automotive.black: {description: "Automotive paint, black family", transmittance_required: false, glossy: true}
+  paint.automotive.silver: {description: "Automotive paint, silver and grey family", transmittance_required: false, glossy: true}
+  paint.automotive.red: {description: "Automotive paint, red family", transmittance_required: false, glossy: true}
+  paint.automotive.blue: {description: "Automotive paint, blue family", transmittance_required: false, glossy: true}
+  paint.automotive.green: {description: "Automotive paint, green family", transmittance_required: false, glossy: true}
+  paint.automotive.yellow: {description: "Automotive paint, yellow and orange family", transmittance_required: false, glossy: true}
+  paint.automotive.brown: {description: "Automotive paint, brown and beige family", transmittance_required: false, glossy: true}
+  paint.marine_hull: {description: "Marine hull paint", transmittance_required: false, glossy: true}
+  paint.container: {description: "Shipping container paint", transmittance_required: false, glossy: true}
+  paint.aircraft: {description: "Aircraft paint", transmittance_required: false, glossy: true}
+  paint.road_marking: {description: "Road marking paint", transmittance_required: false, glossy: true}
+  metal.galvanised_steel: {description: "Galvanised steel", transmittance_required: false, glossy: true}
+  metal.bare_aluminium: {description: "Bare aluminium", transmittance_required: false, glossy: true}
+  metal.weathered_steel: {description: "Weathered steel", transmittance_required: false, glossy: true}
+  metal.copper_roofing: {description: "Copper roofing", transmittance_required: false, glossy: true}
+  metal.painted: {description: "Painted metal sheet or panel", transmittance_required: false, glossy: true}
+  roof.asphalt_shingle: {description: "Asphalt shingle", transmittance_required: false}
+  roof.clay_tile: {description: "Clay tile", transmittance_required: false}
+  roof.concrete_tile: {description: "Concrete tile", transmittance_required: false}
+  roof.bitumen_membrane: {description: "Bitumen membrane", transmittance_required: false}
+  roof.white_membrane: {description: "White membrane", transmittance_required: false}
+  roof.gravel_ballast: {description: "Gravel ballast", transmittance_required: false}
+  roof.slate: {description: "Slate", transmittance_required: false}
+  roof.metal_sheet: {description: "Metal sheet", transmittance_required: false}
+  roof.thatch: {description: "Thatch", transmittance_required: false}
+  pavement.asphalt_new: {description: "New asphalt", transmittance_required: false}
+  pavement.asphalt_aged: {description: "Aged asphalt", transmittance_required: false}
+  pavement.concrete_new: {description: "New concrete", transmittance_required: false}
+  pavement.concrete_aged: {description: "Aged concrete", transmittance_required: false}
+  pavement.concrete: {description: "Concrete pavement, age not stated", transmittance_required: false}
+  pavement.brick_paver: {description: "Brick paver", transmittance_required: false}
+  pavement.gravel: {description: "Gravel", transmittance_required: false}
+  wall.brick: {description: "Brick", transmittance_required: false}
+  wall.concrete_block: {description: "Concrete (cement) block or brick", transmittance_required: false}
+  wall.concrete: {description: "Concrete", transmittance_required: false}
+  wall.render: {description: "Render", transmittance_required: false}
+  wall.timber_cladding: {description: "Timber cladding", transmittance_required: false}
+  wall.glass_curtain: {description: "Glass curtain wall", transmittance_required: false, model: glass}
+  glass.window: {description: "Window glass", transmittance_required: true, model: glass}
+  glass.windscreen: {description: "Windscreen", transmittance_required: true, model: glass}
+  glass.greenhouse: {description: "Greenhouse glazing", transmittance_required: true, model: glass}
+  glass.photovoltaic_cover: {description: "Photovoltaic cover glass", transmittance_required: true, model: glass}
+  polymer.tarpaulin: {description: "Tarpaulin", transmittance_required: false, glossy: true}
+  polymer.hdpe: {description: "HDPE", transmittance_required: false, glossy: true}
+  polymer.pvc: {description: "PVC", transmittance_required: false, glossy: true}
+  polymer.rubber_tyre: {description: "Rubber (tyre)", transmittance_required: false, glossy: true}
+  polymer.artificial_turf: {description: "Artificial turf", transmittance_required: false, glossy: true}
+  polymer.greenhouse_film: {description: "Greenhouse film", transmittance_required: true, glossy: true}
+  photovoltaic.crystalline_silicon: {description: "Crystalline silicon module", transmittance_required: false, glossy: true}
+  fabric.cotton: {description: "Cotton", transmittance_required: false}
+  fabric.polyester: {description: "Polyester", transmittance_required: false}
+  fabric.nylon: {description: "Nylon", transmittance_required: false}
+  fabric.canvas: {description: "Canvas", transmittance_required: false}
+  skin.tone_light: {description: "Human skin, light tone", transmittance_required: false}
+  skin.tone_medium: {description: "Human skin, medium tone", transmittance_required: false}
+  skin.tone_dark: {description: "Human skin, dark tone", transmittance_required: false}
+  hair.generic: {description: "Human hair", transmittance_required: false}
+  vegetation.leaf_broadleaf: {description: "Broadleaf leaf", transmittance_required: true}
+  vegetation.leaf_needle: {description: "Needle leaf", transmittance_required: true}
+  vegetation.leaf_grass: {description: "Grass", transmittance_required: true}
+  vegetation.leaf_crop: {description: "Crop leaf", transmittance_required: true}
+  vegetation.bark: {description: "Bark", transmittance_required: false}
+  vegetation.dry_litter: {description: "Dry litter", transmittance_required: false}
+  soil.dry.sandy: {description: "Dry mineral soil, sand to loamy sand texture", transmittance_required: false}
+  soil.dry.sandy_loam: {description: "Dry mineral soil, sandy loam texture", transmittance_required: false}
+  soil.dry.loam: {description: "Dry mineral soil, loam or silt loam texture", transmittance_required: false}
+  soil.dry.clay: {description: "Dry mineral soil, clay or clay loam texture", transmittance_required: false}
+  soil.moist: {description: "Moist soil", transmittance_required: false}
+  rock.granite: {description: "Granite, solid sample", transmittance_required: false}
+  rock.limestone: {description: "Limestone, solid sample", transmittance_required: false}
+  rock.sandstone: {description: "Sandstone, solid sample", transmittance_required: false}
+  rock.generic: {description: "Rock", transmittance_required: false}
+  sand.dry: {description: "Dry sand", transmittance_required: false}
+  sand.moist: {description: "Moist sand", transmittance_required: false}
+  water.clear: {description: "Clear water", transmittance_required: true, model: water}
+  water.turbid: {description: "Turbid water", transmittance_required: true, model: water}
+  water.shallow: {description: "Shallow water", transmittance_required: true, model: water}
+  snow.fresh: {description: "Fresh snow", transmittance_required: false}
+  snow.aged: {description: "Aged snow", transmittance_required: false}
+  reference.grey_panel_5: {description: "Calibration panel, nominal 5 % grey", transmittance_required: false}
+  reference.grey_panel_20: {description: "Calibration panel, nominal 20 % grey", transmittance_required: false}
+  reference.grey_panel_50: {description: "Calibration panel, nominal 50 % grey", transmittance_required: false}
+  reference.grey_panel_80: {description: "Calibration panel, nominal 80 % grey", transmittance_required: false}
+  reference.tarp_red: {description: "Coloured calibration tarp, red", transmittance_required: false}
+  reference.tarp_green: {description: "Coloured calibration tarp, green", transmittance_required: false}
+  reference.tarp_blue: {description: "Coloured calibration tarp, blue", transmittance_required: false}
+  reference.tarp_black: {description: "Coloured calibration tarp, black", transmittance_required: false}
+  surface.lawn: {description: "Mown grass, field or image-pixel spectrum, for flat ground patches", transmittance_required: false, scale: canopy}
+  surface.forest_canopy.broadleaf: {description: "Broadleaf forest canopy, field or image-pixel spectrum", transmittance_required: false, scale: canopy}
+  surface.forest_canopy.needle: {description: "Needle-leaf forest canopy, field or image-pixel spectrum", transmittance_required: false, scale: canopy}
+  surface.crop_field.corn: {description: "Maize field, image-pixel spectrum", transmittance_required: false, scale: canopy}
+  surface.crop_field.soybean: {description: "Soybean field, image-pixel spectrum", transmittance_required: false, scale: canopy}
+  surface.crop_field.wheat: {description: "Wheat field, image-pixel spectrum", transmittance_required: false, scale: canopy}
+  surface.crop_field.rice: {description: "Rice field, image-pixel spectrum", transmittance_required: false, scale: canopy}
+  surface.crop_field.cotton: {description: "Cotton field, image-pixel spectrum", transmittance_required: false, scale: canopy}
