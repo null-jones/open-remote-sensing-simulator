@@ -204,13 +204,13 @@ def test_strings_and_lists_are_checked_before_they_are_expanded(
     string is expanded into a row-by-row array: the expanding steps (hashing the strings, making
     record objects) are never reached."""
     _, path = rich_file
-    from orss.materials import pack as pack_module
+    from orss.materials import _pack_hash, _pack_records
 
     def forbidden(*args: Any, **kwargs: Any) -> None:
         raise AssertionError("strings were expanded before their limit was checked")
 
-    monkeypatch.setattr(pack_module, "_plain_strings", forbidden)
-    monkeypatch.setattr(pack_module, "_decode_records", forbidden)
+    monkeypatch.setattr(_pack_hash, "_plain_strings", forbidden)
+    monkeypatch.setattr(_pack_records, "decode_records", forbidden)
     with pytest.raises(PackLimitError, match="max_string_bytes"):
         MaterialPack.load(path, limits=PackLimits(max_string_bytes=12))
     with pytest.raises(PackLimitError, match="max_list_length"):
