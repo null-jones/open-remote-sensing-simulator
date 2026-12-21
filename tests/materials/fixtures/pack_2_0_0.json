@@ -1,0 +1,77 @@
+{
+ "classes": {
+  "mineral": [
+   "aa:s0"
+  ],
+  "soil": [
+   "aa:s4"
+  ],
+  "vegetation": [
+   "aa:s1",
+   "aa:s2",
+   "aa:s3",
+   "bb:s0",
+   "bb:s1",
+   "bb:s2"
+  ],
+  "water": [
+   "bb:s3",
+   "bb:s4"
+  ]
+ },
+ "content_sha256": "e2db0b4ef3934ede9f8f518d39e05d5cd7b8901b245a9132e92e851e8a14b66d",
+ "geometry": {
+  "aa:s0": "biconical",
+  "aa:s1": "biconical",
+  "aa:s2": "biconical",
+  "aa:s3": "biconical",
+  "aa:s4": "directional_hemispherical",
+  "bb:s0": "biconical",
+  "bb:s1": "biconical",
+  "bb:s2": "biconical",
+  "bb:s3": "biconical",
+  "bb:s4": "biconical"
+ },
+ "grid": [
+  400.0,
+  2500.0,
+  43
+ ],
+ "has_missing": {
+  "aa:s0": false,
+  "aa:s1": false,
+  "aa:s2": false,
+  "aa:s3": false,
+  "aa:s4": false,
+  "bb:s0": false,
+  "bb:s1": false,
+  "bb:s2": false,
+  "bb:s3": false,
+  "bb:s4": false
+ },
+ "ids": [
+  "aa:s0",
+  "aa:s1",
+  "aa:s2",
+  "aa:s3",
+  "aa:s4",
+  "bb:s0",
+  "bb:s1",
+  "bb:s2",
+  "bb:s3",
+  "bb:s4"
+ ],
+ "step_ratio": {
+  "aa:s0": 0.0,
+  "aa:s1": 0.0,
+  "aa:s2": 0.0,
+  "aa:s3": 0.9534883720930233,
+  "aa:s4": 0.0,
+  "bb:s0": 0.0,
+  "bb:s1": 0.0,
+  "bb:s2": 0.0,
+  "bb:s3": 0.0,
+  "bb:s4": 0.0
+ },
+ "version": "2.0.0"
+}
