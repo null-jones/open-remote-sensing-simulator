@@ -126,12 +126,13 @@ def test_a_project_job_gets_its_own_output_directory_and_reports_it_twice(
     assert runner.inspect(job.job_id).project_root == str(project.resolve())
     assert job.area == "cache"
     assert job.output_path == f"cache/{job.job_id}"
-    assert job.output_dir == str(project.resolve() / "cache" / job.job_id)
+    assert runner.inspect(job.job_id).output_dir == str(project.resolve() / "cache" / job.job_id)
     done = runner.wait(job.job_id, 60).status
     assert done.state == "succeeded"
     assert (project / "cache" / job.job_id / "step_00001.txt").is_file()
     outcome = runner.result(job.job_id)
-    assert (outcome.output_path, outcome.project_root) == (job.output_path, job.project_root)
+    assert (outcome.output_path, outcome.project_id) == (job.output_path, job.project_id)
+    assert job.project_id is not None
 
 
 def test_submit_refuses_a_non_project_and_a_planted_symlink(

@@ -437,7 +437,7 @@ def test_log_and_stage_texts_are_escaped_when_written_and_when_read(
 
 def test_an_oversized_result_is_reported_as_such(runner: JobRunner) -> None:
     job = runner.submit("test.stress", {"mode": "big_result", "size_bytes": 5_000_000})
-    status = runner.wait(job.job_id, 120).status
+    status = runner.wait(job.job_id, 60).status
     assert status.state == "failed"
     assert status.error is not None
     assert status.error.code == "outcome_too_large"

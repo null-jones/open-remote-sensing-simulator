@@ -308,7 +308,8 @@ def test_any_observer_enforces_the_deadline_when_the_supervisor_is_dead(
         {"steps": 1, "step_interval_s": 60, "cooperative": False},
         cancel_grace_s=0.3,
     )
-    started = wait_for_start(runner, job.job_id)
+    wait_for_start(runner, job.job_id)
+    started = runner.inspect(job.job_id)
     assert started.supervisor_pid is not None
     assert started.worker_pid is not None
     os.kill(started.supervisor_pid, signal.SIGKILL)  # a process this test started
@@ -336,9 +337,22 @@ def _supervisor_lock_held(runner: JobRunner, job_id: str) -> bool:
 
 
 def reconcile(runner: JobRunner, job_id: str) -> StateFile:
+    """One pass under the lock: signals at most, never waits (see ``settle`` for the end)."""
     store = runner._store
     with store.lock():
         return store.reconcile_locked(job_id, now=lambda: datetime.now(UTC))
+
+
+def settle(runner: JobRunner, job_id: str) -> StateFile:
+    """Call the public path until the job is final: it signals, waits with no lock held, and
+    finalises."""
+    deadline = time.monotonic() + 30
+    while True:
+        runner.status(job_id)
+        state = runner._store.read_state(job_id)
+        if state.state not in ("starting", "running") or time.monotonic() > deadline:
+            return state
+        time.sleep(0.05)
 
 
 def old_cancel(paths: Any, seconds_ago: float) -> None:
@@ -367,7 +381,9 @@ def test_a_live_supervisor_is_left_to_enforce_its_own_deadline(
     prepare: Prepare,
     spawned: list[subprocess.Popen[bytes]],
     quick_deadline: None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(store_module, "SUPERVISOR_STUCK_S", 1e9)  # this one is not stuck
     paths, proc = running_job_with_worker(runner, prepare, spawned)
     hold_lock(paths.supervisor_lock, spawned)  # a live supervisor
     old_cancel(paths, 3600)
@@ -426,7 +442,9 @@ def test_a_dead_supervisor_and_a_leader_pid_are_enough_to_terminate_and_finalise
 ) -> None:
     paths, proc = running_job_with_worker(runner, prepare, spawned)
     old_cancel(paths, 3600)
-    state = reconcile(runner, "j1")
+    first = reconcile(runner, "j1")  # a pass signals; it does not sleep holding the lock
+    assert first.state == "running"
+    state = settle(runner, "j1")
     assert (state.state, state.cancel_mode) == ("cancelled", "hard_deadline")
     assert proc.wait(timeout=10) == -signal.SIGTERM
     assert runner.status("j1").state == "cancelled"
@@ -460,7 +478,7 @@ def test_sigterm_ignored_escalates_to_sigkill(
     assert stubborn.stdout.readline().strip() == b"ready"  # the handler is installed
     paths.state.write_text(StateFile(state="running", worker_pid=stubborn.pid).model_dump_json())
     old_cancel(paths, 3600)
-    assert reconcile(runner, "j1").state == "cancelled"
+    assert settle(runner, "j1").state == "cancelled"
     assert stubborn.wait(timeout=10) == -signal.SIGKILL
 
 

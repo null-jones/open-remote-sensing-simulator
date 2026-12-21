@@ -595,10 +595,13 @@ def test_a_runner_without_a_workspace_refuses_a_slug(runner: JobRunner) -> None:
 def test_project_and_project_root_are_exclusive(
     workspace: Workspace, ws_runner: JobRunner
 ) -> None:
-    with pytest.raises(InvalidJobRequestError, match="not both"):
+    with pytest.raises(InvalidJobRequestError, match="slug only"):  # refused before "not both"
         ws_runner.submit(
             "test.echo_inputs", {}, project="site", project_root=workspace.path("site")
         )
+    plain = JobRunner(workspace.root / ".plain-jobs", registry=OperationRegistry.with_builtins())
+    with pytest.raises(InvalidJobRequestError, match="not both"):
+        plain.submit("test.echo_inputs", {}, project_root=workspace.path("site"), output_dir="x")
 
 
 def test_for_workspace_checks_its_arguments(tmp_path: Path, workspace: Workspace) -> None:

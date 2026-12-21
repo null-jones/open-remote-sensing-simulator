@@ -165,8 +165,9 @@ def test_supervisor_and_worker_are_session_leaders_and_run_with_p_before_m(
     runner: JobRunner, wait_for_start: Wait
 ) -> None:
     job = runner.submit("test.sleep_count", LONG)
-    status = wait_for_start(runner, job.job_id)
-    supervisor, worker = status.supervisor_pid, status.worker_pid
+    wait_for_start(runner, job.job_id)
+    details = runner.inspect(job.job_id)
+    supervisor, worker = details.supervisor_pid, details.worker_pid
     assert supervisor is not None
     assert worker is not None
     assert os.getsid(supervisor) == supervisor
@@ -232,7 +233,7 @@ def test_the_cancel_grace_is_honoured_not_ignored_and_not_exceeded_by_much(
     wait_for_start(runner, job.job_id)
     began = time.monotonic()
     runner.cancel(job.job_id)
-    status = runner.wait(job.job_id, 120).status
+    status = runner.wait(job.job_id, 60).status
     elapsed = time.monotonic() - began
     assert status.cancel_mode == "hard_deadline"
     assert elapsed >= 0.5 * grace  # not terminated at once
@@ -328,7 +329,7 @@ def test_tail_lines_edge_cases(tmp_path: Path) -> None:
 def test_no_test_left_a_process_running(runner: JobRunner) -> None:
     """Hygiene: the fixtures stop what they start (this test only checks the helper works)."""
     job = runner.submit("test.sleep_count", LONG)
-    pids = [job.supervisor_pid]
+    pids = [runner.inspect(job.job_id).supervisor_pid]
     runner.cancel(job.job_id)
     runner.wait(job.job_id, 60)
     for pid in pids:

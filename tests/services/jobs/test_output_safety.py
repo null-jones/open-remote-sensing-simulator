@@ -355,7 +355,7 @@ def test_free_directory_is_stored_as_its_real_path(runner: JobRunner, tmp_path: 
     link = tmp_path / "link"
     link.symlink_to(real, target_is_directory=True)
     job = runner.submit("test.sleep_count", QUICK, output_dir=link)
-    assert job.output_dir == str(real.resolve())
+    assert runner.inspect(job.job_id).output_dir == str(real.resolve())
     runner.wait(job.job_id, 60)
 
 

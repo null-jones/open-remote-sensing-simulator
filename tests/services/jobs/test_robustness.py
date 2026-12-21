@@ -90,7 +90,8 @@ def test_damaged_progress_and_log_are_warnings_not_errors(
     assert status.progress.stage == ""
     assert status.progress.fraction == 1.0  # a succeeded job is complete whatever the file says
     assert len(status.warnings) == 1
-    assert str(paths.progress) in status.warnings[0]
+    assert "<jobs>/j1/progress.json" in status.warnings[0]  # no absolute server path
+    assert str(runner.jobs_dir) not in status.warnings[0]
     assert status.log_tail[0] == "ok line"
     assert "\ufffd" in status.log_tail[1]
     # a damaged progress file of an unfinished job reads as no progress
@@ -157,7 +158,7 @@ def test_result_of_a_succeeded_job_without_its_result_file(
     runner: JobRunner, prepare: Prepare
 ) -> None:
     paths = prepare(runner.jobs_dir, "j1", state="succeeded")
-    with pytest.raises(CorruptJobStateError, match=r"result file .*outcome\.json"):
+    with pytest.raises(CorruptJobStateError, match="missing or unreadable"):
         runner.result("j1")
     paths.outcome.write_text('{"schema_version": 3, "kind": "succ')
     with pytest.raises(CorruptJobStateError, match="missing or unreadable"):
