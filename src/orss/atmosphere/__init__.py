@@ -13,7 +13,7 @@
 * :class:`SkyBasis`, :class:`IsotropicSky` and the registry :func:`register_sky_basis` /
   :func:`sky_basis_from_spec`: the angular sky shapes, identified by name and spec.
 
-**Sun** (:mod:`orss.atmosphere.solar_position`, :mod:`orss.atmosphere.solar_irradiance`)
+**Sun** (:mod:`orss.atmosphere.sun`, :mod:`orss.atmosphere.solar_irradiance`)
 
 * :func:`solar_position` (returns a :class:`SolarPosition`), :func:`direction_vector`,
   :func:`angles_from_vector` and the constant :data:`DEFAULT_DELTA_T_S` (the default
@@ -30,14 +30,16 @@
 Every exception raised on purpose derives from :class:`orss.errors.AtmosphereError`. The
 physics, equations and references are in ``docs/physics/atmosphere.md``.
 
+The submodule holding the sun functions is named ``sun`` (not ``solar_position``) so that
+``import orss.atmosphere.sun`` never collides with the exported function
+:func:`solar_position`.
+
 The names above are imported on first use, not when the package is imported, so that
 :mod:`orss.atmosphere.spec` (the atmosphere document, which must stay light) can be imported
 without loading NumPy.
 """
 
 import importlib
-import sys
-import types
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -60,7 +62,7 @@ if TYPE_CHECKING:
         solar_irradiance_from_arrays,
         synthetic_solar_irradiance,
     )
-    from orss.atmosphere.solar_position import (
+    from orss.atmosphere.sun import (
         DEFAULT_DELTA_T_S,
         SolarPosition,
         angles_from_vector,
@@ -112,11 +114,11 @@ _EXPORTS: dict[str, str] = {
     "load_solar_irradiance_text": "orss.atmosphere.solar_irradiance",
     "solar_irradiance_from_arrays": "orss.atmosphere.solar_irradiance",
     "synthetic_solar_irradiance": "orss.atmosphere.solar_irradiance",
-    "DEFAULT_DELTA_T_S": "orss.atmosphere.solar_position",
-    "SolarPosition": "orss.atmosphere.solar_position",
-    "angles_from_vector": "orss.atmosphere.solar_position",
-    "direction_vector": "orss.atmosphere.solar_position",
-    "solar_position": "orss.atmosphere.solar_position",
+    "DEFAULT_DELTA_T_S": "orss.atmosphere.sun",
+    "SolarPosition": "orss.atmosphere.sun",
+    "angles_from_vector": "orss.atmosphere.sun",
+    "direction_vector": "orss.atmosphere.sun",
+    "solar_position": "orss.atmosphere.sun",
 }
 
 
@@ -127,26 +129,6 @@ def __getattr__(name: str) -> Any:
     value = getattr(importlib.import_module(module), name)
     globals()[name] = value
     return value
-
-
-class _Package(types.ModuleType):
-    """The package's module type: keeps an exported function reachable under a submodule's name.
-
-    ``solar_position`` is both a submodule and the function this package exports. When the
-    submodule is imported, the import system assigns the module object to the package attribute
-    of the same name, which would hide the function. An ordinary ``from ... import`` in this
-    file would rebind the name afterwards; with imports deferred, that assignment is refused
-    here instead, so ``orss.atmosphere.solar_position`` is always the function. The submodule
-    stays importable as ``from orss.atmosphere.solar_position import ...``.
-    """
-
-    def __setattr__(self, name: str, value: object) -> None:
-        if name in _EXPORTS and isinstance(value, types.ModuleType):
-            return
-        super().__setattr__(name, value)
-
-
-sys.modules[__name__].__class__ = _Package
 
 
 def __dir__() -> list[str]:

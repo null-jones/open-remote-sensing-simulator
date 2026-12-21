@@ -1,6 +1,6 @@
 """Tests for the WP-1.4g review fixes to solar position input handling (findings B1 to B7).
 
-The algorithm's numbers are covered by test_solar_position.py (independent oracle: pvlib.spa);
+The algorithm's numbers are covered by test_sun.py (independent oracle: pvlib.spa);
 these tests cover input handling only.
 """
 
@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 from pvlib import spa
 
-from orss.atmosphere.solar_position import (
+from orss.atmosphere.sun import (
     DEFAULT_DELTA_T_S,
     MAX_ABS_DELTA_T_S,
     MAX_HEIGHT_M,

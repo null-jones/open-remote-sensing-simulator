@@ -201,24 +201,30 @@ def test_unknown_attribute_raises_attribute_error() -> None:
         orss.atmosphere.no_such_name  # noqa: B018
 
 
-def test_exported_function_is_not_hidden_by_the_submodule_of_the_same_name() -> None:
-    """`solar_position` is a submodule and an exported function. Whatever is imported first,
-    the package attribute is the function (in a fresh interpreter, for both orders)."""
+def test_exported_function_and_the_sun_submodule_in_every_import_order() -> None:
+    """Item 4: the submodule is `sun`; `orss.atmosphere.solar_position` is the function in
+    every import order and `import orss.atmosphere.sun as s` binds the module (fresh
+    interpreters)."""
     import subprocess
     import sys
 
     for first in (
-        "import orss.atmosphere.model",  # imports the submodule before the name is asked for
-        "from orss.atmosphere.solar_position import SolarPosition",
+        "import orss.atmosphere.model",
+        "import orss.atmosphere.sun",
+        "from orss.atmosphere.sun import SolarPosition",
         "from orss.atmosphere import solar_position",
+        "import orss.atmosphere.sun as s; s.direction_vector",
     ):
         code = (
             f"{first}\n"
             "import orss.atmosphere as a\n"
+            "import orss.atmosphere.sun as s\n"
             "from orss.atmosphere import solar_position\n"
             "assert callable(solar_position) and callable(a.solar_position), type(solar_position)\n"
-            "from orss.atmosphere.solar_position import solar_position as direct\n"
-            "assert solar_position is direct\n"
+            "from orss.atmosphere.sun import solar_position as direct\n"
+            "assert solar_position is direct is s.solar_position\n"
+            "assert callable(s.direction_vector)\n"
+            "assert a.sun is s\n"
             "print('ok')\n"
         )
         done = subprocess.run(
@@ -226,3 +232,23 @@ def test_exported_function_is_not_hidden_by_the_submodule_of_the_same_name() -> 
         )
         assert done.returncode == 0, (first, done.stderr)
         assert done.stdout.strip() == "ok"
+
+
+def test_package_module_class_is_not_swapped_and_dir_lists_exports_first() -> None:
+    """Item 4: the package module is a plain module, and `dir()` lists every exported name
+    before any of them has been accessed (fresh interpreter)."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, types, orss.atmosphere as a\n"
+        "assert type(a) is types.ModuleType, type(a)\n"
+        "names = set(dir(a))\n"
+        "missing = [n for n in a.__all__ if n not in names]\n"
+        "assert not missing, missing\n"
+        "assert 'numpy' not in sys.modules\n"
+        "print('ok')\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "ok"

@@ -1,4 +1,4 @@
-"""Tests for orss.atmosphere.solar_position (WP-1.4 acceptance criteria 1 and 2).
+"""Tests for orss.atmosphere.sun (WP-1.4 acceptance criteria 1 and 2).
 
 Oracle: ``pvlib.spa`` (a separate implementation of the same NREL SPA, test-only dependency).
 Published numbers: Reda and Andreas (2004), NREL/TP-560-34302, Appendix A.4 and A.5.
@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 from pvlib import spa
 
-from orss.atmosphere.solar_position import (
+from orss.atmosphere.sun import (
     DEFAULT_DELTA_T_S,
     SolarPosition,
     _julian_day,

@@ -165,7 +165,7 @@ class AtmosphereError(OrssError, ValueError):
 
 class SolarPositionError(AtmosphereError):
     """Base class for invalid values given to the solar position functions
-    (:mod:`orss.atmosphere.solar_position`); part of the atmosphere family."""
+    (:mod:`orss.atmosphere.sun`); part of the atmosphere family."""
 
 
 class InvalidTimeError(SolarPositionError):

@@ -1,6 +1,6 @@
 # Atmosphere: conventions, tables and the analytic backend
 
-Code: `src/orss/atmosphere/` (`solar_position.py`, `solar_irradiance.py`, `model.py`,
+Code: `src/orss/atmosphere/` (`sun.py`, `solar_irradiance.py`, `model.py`,
 `analytic.py`). Decision record: [ADR-0001](../adr/0001-render-decomposition.md).
 
 ## 1. Conventions
@@ -18,7 +18,7 @@ Code: `src/orss/atmosphere/` (`solar_position.py`, `solar_irradiance.py`, `model
 * **Units.** Wavelength nm; irradiance W m⁻² nm⁻¹; radiance W m⁻² sr⁻¹ nm⁻¹; angles in degrees
   at every public boundary.
 
-## 2. Solar position (`solar_position.py`)
+## 2. Solar position (`sun.py`)
 
 The Sun's geometric zenith, azimuth and the Earth-Sun distance come from the NREL Solar Position
 Algorithm of Reda and Andreas (2004), implemented from the published equations and tables. The
@@ -590,7 +590,7 @@ Only works that I consulted, or whose existence a DOI resolver confirmed, are li
   Read online; Eqs. 6.65, 6.73, 6.76 are the forms in §5.6-5.7.
 * I. Reda and A. Andreas, "Solar position algorithm for solar radiation applications", *Solar
   Energy* 76(5), 577-589 (2004), doi:10.1016/j.solener.2003.12.003 (via the module docstring of
-  `solar_position.py`; not re-read here).
+  `sun.py`; not re-read here).
 * L. G. Henyey and J. L. Greenstein, "Diffuse radiation in the galaxy", *Astrophys. J.* 93,
   70-83 (1941), doi:10.1086/144246. The DOI resolves; the paper was not read.
 

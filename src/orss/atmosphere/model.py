@@ -34,7 +34,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from orss.atmosphere._common import pack_floats, real_scalar, update_array, update_text
 from orss.atmosphere.solar_irradiance import SolarSpectrum
-from orss.atmosphere.solar_position import SolarPosition, direction_vector
+from orss.atmosphere.sun import SolarPosition, direction_vector
 from orss.core import SpectralGrid
 from orss.errors import (
     AtmosphereError,
@@ -264,7 +264,7 @@ class SunViewGeometry:
         view_azimuth_deg: float,
         sensor_altitude_m: float | None = None,
     ) -> SunViewGeometry:
-        """Build a geometry from the result of :func:`~orss.atmosphere.solar_position`.
+        """Build a geometry from the result of :func:`~orss.atmosphere.sun`.
 
         Takes the solar zenith, azimuth and Earth-Sun distance from ``position`` and the
         sensor direction and height from the arguments.

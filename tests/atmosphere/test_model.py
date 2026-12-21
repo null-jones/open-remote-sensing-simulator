@@ -38,7 +38,7 @@ from orss.atmosphere.model import (
     sky_basis_from_spec,
 )
 from orss.atmosphere.solar_irradiance import synthetic_solar_irradiance
-from orss.atmosphere.solar_position import SolarPosition, solar_position
+from orss.atmosphere.sun import SolarPosition, solar_position
 from orss.core import SpectralGrid
 from orss.errors import (
     AtmosphereError,
@@ -408,7 +408,7 @@ class TestSunViewGeometry:
         assert g.solar_azimuth_deg == position.solar_azimuth_deg
         assert g.earth_sun_distance_au == position.earth_sun_distance_au
         assert (g.view_zenith_deg, g.view_azimuth_deg, g.sensor_altitude_m) == (12.0, 250.0, 3000.0)
-        # Independent sanity (not the SPA oracle, which is tested in test_solar_position):
+        # Independent sanity (not the SPA oracle, which is tested in test_sun):
         # solar noon at 48 N on the solstice has zenith 48 - 23.44 = 24.6 deg; 1.3 h before it
         # the sun is still within 25-40 deg, in the south-east (azimuth 90-180).
         assert 25.0 < g.solar_zenith_deg < 40.0
