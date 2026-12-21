@@ -167,16 +167,17 @@ def run(variant: str, map_name: str, n_seeds: int, spp: int, sampler: str, n_ban
         }
     )
     del pix_z
-    np.savez_compressed(
-        s1lib.OUTPUT_DIR / f"q2_{variant}_{map_name}_{sampler}_{spp}{'' if n_bands == 14 else f'_{n_bands}bands'}.npz",
-        grid_nm=grid[nodes],
-        wavelength_image_mean_expected=exp_wl,
-        wavelength_image_mean_measured=m,
-        wavelength_image_mean_se=se,
-        band_mean=bands.mean(0).astype(np.float32),
-        band_se=(bands.std(0, ddof=1) / math.sqrt(n_seeds)).astype(np.float32),
-        band_expected=exp_bands.astype(np.float32),
-    )
+    if n_bands == 14:  # per-pixel band arrays only for the 14-band runs (Q4 uses them); the 64-band arrays would be 180 kB each
+        np.savez_compressed(
+            s1lib.OUTPUT_DIR / f"q2_{variant}_{map_name}_{sampler}_{spp}{'' if n_bands == 14 else f'_{n_bands}bands'}.npz",
+            grid_nm=grid[nodes],
+            wavelength_image_mean_expected=exp_wl,
+            wavelength_image_mean_measured=m,
+            wavelength_image_mean_se=se,
+            band_mean=bands.mean(0).astype(np.float32),
+            band_se=(bands.std(0, ddof=1) / math.sqrt(n_seeds)).astype(np.float32),
+            band_expected=exp_bands.astype(np.float32),
+        )
     return st
 
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regenerate every committed output of spike S1c (WP-0.4). Run from the repository root:
 #   bash spikes/s1c_common_random_numbers/run_all.sh [metal|cpu|all]
-# Wall time on an Apple M2 (other processes share the machine): metal ~15 min, cpu ~50 min (the 64-seed 1024-spp CPU run is ~25 min).
+# Wall time on an Apple M2 (other processes share the machine): metal ~15 min, cpu ~50 min (CPU q2 at 256 spp x 64 seeds only; a 1024-spp CPU run was dropped as redundant with Metal).
 # Seeds are hashed with numpy SeedSequence from the base seeds in each script and recorded in every JSON.
 set -euo pipefail
 P=spikes/s1c_common_random_numbers
@@ -28,7 +28,6 @@ fi
 if [[ "$what" == cpu || "$what" == all ]]; then
   $RUN/q1_paths.py scalar_rgb
   $RUN/q2_noise.py scalar_rgb B2 64 256
-  $RUN/q2_noise.py scalar_rgb B2 64 1024
   $RUN/q3_groove.py scalar_rgb 16 256
   $RUN/q5_sources.py scalar_rgb
   $RUN/q5_units.py

@@ -42,8 +42,12 @@ def main() -> None:
                     "fraction_beyond_4": float(np.mean(np.abs(z) > 4)),
                     "image_mean_max_abs_rel_diff": float(np.max(np.abs(im1 / im2 - 1))),
                     "image_mean_max_abs_z_independent_pixels_bound": float(np.abs(zi).max()),
-                    "mono_vs_oracle_image_mean_max_rel": float(np.max(np.abs(im1 / a["band_expected"].astype(float).mean(axis=(0, 1)) - 1))),
-                    "spectral_vs_oracle_image_mean_max_rel": float(np.max(np.abs(im2 / b["band_expected"].astype(float).mean(axis=(0, 1)) - 1))),
+                    "mono_vs_oracle_image_mean_max_rel": float(
+                        np.max(np.abs(im1 / a["band_expected"].astype(float).mean(axis=(0, 1)) - 1))
+                    ),
+                    "spectral_vs_oracle_image_mean_max_rel": float(
+                        np.max(np.abs(im2 / b["band_expected"].astype(float).mean(axis=(0, 1)) - 1))
+                    ),
                 }
                 rows.append(row)
                 print(row)

@@ -62,12 +62,13 @@ def main() -> None:
     print({k: v for k, v in st.items() if k != "seeds"})
     s1lib.OUTPUT_DIR.mkdir(exist_ok=True)
     s1lib.write_json(f"q2_scalar_spectral_{a.map}_{a.sampler}_{a.spp}{tag}.json", st)
-    np.savez_compressed(
-        s1lib.OUTPUT_DIR / f"q2_scalar_spectral_{a.map}_{a.sampler}_{a.spp}{tag}.npz",
-        band_mean=mean.astype(np.float32),
-        band_se=se.astype(np.float32),
-        band_expected=exp.astype(np.float32),
-    )
+    if a.n_bands == 14:  # per-pixel band arrays only for the 14-band runs (Q4 uses them); the 64-band arrays would be 180 kB each
+        np.savez_compressed(
+            s1lib.OUTPUT_DIR / f"q2_scalar_spectral_{a.map}_{a.sampler}_{a.spp}{tag}.npz",
+            band_mean=mean.astype(np.float32),
+            band_se=se.astype(np.float32),
+            band_expected=exp.astype(np.float32),
+        )
 
 
 if __name__ == "__main__":

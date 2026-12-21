@@ -125,7 +125,7 @@
       "spp": 64,
       "poly_degree": 8,
       "heldout_max_rel_residual": 0.06161859162289936,
-      "heldout_median_rel_residual": 1.1076876111109207e-06
+      "heldout_median_rel_residual": 1.12829497965825e-06
     },
     {
       "emitter": "sun",
@@ -135,8 +135,8 @@
       "line": "scale",
       "spp": 64,
       "poly_degree": 8,
-      "heldout_max_rel_residual": 1.360047998853717e-06,
-      "heldout_median_rel_residual": 3.737467150158018e-07
+      "heldout_max_rel_residual": 1.3447462408590672e-06,
+      "heldout_median_rel_residual": 3.6860903720998817e-07
     },
     {
       "emitter": "sun",
@@ -147,7 +147,7 @@
       "spp": 64,
       "poly_degree": 8,
       "heldout_max_rel_residual": 0.037215109217218656,
-      "heldout_median_rel_residual": 6.642283026250854e-07
+      "heldout_median_rel_residual": 6.651312800607622e-07
     },
     {
       "emitter": "sun",
@@ -158,7 +158,7 @@
       "spp": 64,
       "poly_degree": 8,
       "heldout_max_rel_residual": 1.3976537647614197e-06,
-      "heldout_median_rel_residual": 3.576216188790012e-07
+      "heldout_median_rel_residual": 3.5829743705871806e-07
     },
     {
       "emitter": "constant",
@@ -168,8 +168,8 @@
       "line": "scale",
       "spp": 64,
       "poly_degree": 8,
-      "heldout_max_rel_residual": 0.09935469287744932,
-      "heldout_median_rel_residual": 0.0013168503641589105
+      "heldout_max_rel_residual": 0.09935469662765348,
+      "heldout_median_rel_residual": 0.0013362368167362565
     },
     {
       "emitter": "constant",
@@ -179,8 +179,8 @@
       "line": "scale",
       "spp": 64,
       "poly_degree": 8,
-      "heldout_max_rel_residual": 6.551348368658398e-07,
-      "heldout_median_rel_residual": 1.1114100880500453e-07
+      "heldout_max_rel_residual": 6.397615966744718e-07,
+      "heldout_median_rel_residual": 1.1268436150881047e-07
     },
     {
       "emitter": "constant",
@@ -201,8 +201,8 @@
       "line": "scale",
       "spp": 64,
       "poly_degree": 8,
-      "heldout_max_rel_residual": 6.779850698617068e-07,
-      "heldout_median_rel_residual": 1.082850903983498e-07
+      "heldout_max_rel_residual": 6.331820138494235e-07,
+      "heldout_median_rel_residual": 1.0833188982264998e-07
     },
     {
       "emitter": "sun+sky",
@@ -212,8 +212,8 @@
       "line": "scale",
       "spp": 64,
       "poly_degree": 8,
-      "heldout_max_rel_residual": 0.06837403260892783,
-      "heldout_median_rel_residual": 0.0008706009391720307
+      "heldout_max_rel_residual": 0.06837393967948419,
+      "heldout_median_rel_residual": 0.0008705917594337552
     },
     {
       "emitter": "sun+sky",
@@ -223,8 +223,8 @@
       "line": "scale",
       "spp": 64,
       "poly_degree": 8,
-      "heldout_max_rel_residual": 6.41717895688742e-07,
-      "heldout_median_rel_residual": 1.2114240571797803e-07
+      "heldout_max_rel_residual": 5.638958183513259e-07,
+      "heldout_median_rel_residual": 1.2473228136297002e-07
     },
     {
       "emitter": "sun+sky",
@@ -234,8 +234,8 @@
       "line": "scale",
       "spp": 64,
       "poly_degree": 8,
-      "heldout_max_rel_residual": 0.052773569998984554,
-      "heldout_median_rel_residual": 0.0011038744362334941
+      "heldout_max_rel_residual": 0.052773615446162256,
+      "heldout_median_rel_residual": 0.0011024251473093507
     },
     {
       "emitter": "sun+sky",
@@ -245,8 +245,8 @@
       "line": "scale",
       "spp": 64,
       "poly_degree": 8,
-      "heldout_max_rel_residual": 6.2173805765204e-07,
-      "heldout_median_rel_residual": 1.08207299025778e-07
+      "heldout_max_rel_residual": 6.370883663659287e-07,
+      "heldout_median_rel_residual": 1.080353644549307e-07
     },
     {
       "emitter": "sun",
@@ -256,8 +256,8 @@
       "line": "scale",
       "spp": 64,
       "poly_degree": 8,
-      "heldout_max_rel_residual": 1.0572874289200535e-06,
-      "heldout_median_rel_residual": 3.2296449823261313e-07,
+      "heldout_max_rel_residual": 1.0239028791303398e-06,
+      "heldout_median_rel_residual": 3.2856644595271286e-07,
       "note": "blendbsdf(weight 0.7 const, black, rho)"
     },
     {
@@ -268,12 +268,12 @@
       "line": "left",
       "spp": 64,
       "poly_degree": 8,
-      "heldout_max_rel_residual": 7.740826807989728e-07,
-      "heldout_median_rel_residual": 1.4111277506972207e-07,
-      "extra_t_1e-06_max_abs_residual_over_image_max": 6.549019775895173e-06,
-      "extra_t_1e-06_right_face_max_rel_residual": 6.549021819771525e-06,
-      "extra_t_0_max_abs_residual_over_image_max": 5.792346268349255e-06,
-      "extra_t_0_right_face_max_rel_residual": 5.792348528012176e-06,
+      "heldout_max_rel_residual": 8.018314083336662e-07,
+      "heldout_median_rel_residual": 1.4163060346157557e-07,
+      "extra_t_1e-06_max_abs_residual_over_image_max": 7.21483577536454e-06,
+      "extra_t_1e-06_right_face_max_rel_residual": 7.214838027034672e-06,
+      "extra_t_0_max_abs_residual_over_image_max": 6.458189154952319e-06,
+      "extra_t_0_right_face_max_rel_residual": 6.458192682134891e-06,
       "note": "left reflectance line with extra held-out points 1e-6 and exactly 0"
     }
   ]

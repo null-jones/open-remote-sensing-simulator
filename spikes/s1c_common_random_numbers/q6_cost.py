@@ -71,20 +71,33 @@ def mono(variant: str) -> dict:
         # acceleration structure: time params.update() after changing only reflectance vs after rewriting vertex positions
         key = crn.reflectance_key(params, present[0])
         vkey = f"mat_{present[0]:03d}.vertex_positions"
-        t_refl, t_vert = [], []
+        # acceleration structure: scenes rebuild their BVH lazily, so time update + a 1-spp render (which forces the rebuild)
+        # after changing only a reflectance, and after really moving vertices (shifted by 1e-3 m, back and forth)
+        t_refl, t_vert, t_none = [], [], []
         for i in range(5):
             params[key] = mi.Float(0.3 + 0.01 * i) if dr.is_jit_v(mi.Float) else 0.3 + 0.01 * i
             t0 = time.perf_counter()
             params.update()
+            _ = np.array(mi.render(scene, spp=1, seed=3))
             t_refl.append(time.perf_counter() - t0)
-        for _ in range(5):
-            params[vkey] = params[vkey]
+        for _i in range(5):
+            t0 = time.perf_counter()
+            _ = np.array(mi.render(scene, spp=1, seed=3))
+            t_none.append(time.perf_counter() - t0)
+        v0 = np.array(params[vkey]).copy()
+        for i in range(5):
+            v = v0.copy()
+            v[2::3] += 1e-3 * (i % 2)  # z of every vertex
+            params[vkey] = mi.Float(v) if dr.is_jit_v(mi.Float) else v.tolist()
             t0 = time.perf_counter()
             params.update()
+            _ = np.array(mi.render(scene, spp=1, seed=3))
             t_vert.append(time.perf_counter() - t0)
-        res["params_update_after_reflectance_s_median"] = statistics.median(t_refl)
-        res["params_update_after_vertex_positions_s_median"] = statistics.median(t_vert)
+        res["update_plus_1spp_render_after_reflectance_s_median"] = statistics.median(t_refl)
+        res["render_1spp_without_update_s_median"] = statistics.median(t_none)
+        res["update_plus_1spp_render_after_vertex_move_s_median"] = statistics.median(t_vert)
         if dr.is_jit_v(mi.Float):
+            dr.set_flag(dr.JitFlag.KernelHistory, True)
             hist = []
             for wl in wls[:4]:
                 r = crn.rho_at(sp, wl)
@@ -107,6 +120,42 @@ def mono(variant: str) -> dict:
         out[f"px{px}"] = res
         print(variant, px, {k: v for k, v in res.items() if k != "kernel_history_per_wavelength"}, flush=True)
     return out
+
+
+def rgb_packing(n_triples: int = 12, spp: int = 256) -> dict:
+    """CPU ``scalar_rgb`` only: three wavelengths per render through an `rgb` reflectance (channel c carries wavelength c).
+    Paths are shared exactly as in the one-wavelength case when no roulette depends on the throughput (rr_depth beyond max_depth would be needed
+    for multiple bounces; the plate has one bounce). Checks equality with three separate renders and the speed-up."""
+    crn.set_variant("scalar_rgb")
+    sp = crn.library()
+    sc1, p1, _, pres = crn.mixed_pixel_scene("B2")
+    sc3, p3, _, _ = crn.mixed_pixel_scene("B2", rgb=True)
+    grid = crn.grid_nm()
+    wl = grid[: 3 * n_triples].reshape(n_triples, 3)
+    t1 = t3 = 0.0
+    worst = 0.0
+    for tri in wl:
+        r = [crn.rho_at(sp, w) for w in tri]
+        t0 = time.perf_counter()
+        singles = []
+        for c in range(3):
+            crn.set_reflectances(p1, {k: r[c][k] for k in pres})
+            singles.append(crn.render(sc1, spp, 5))
+        t1 += time.perf_counter() - t0
+        t0 = time.perf_counter()
+        crn.set_reflectances(p3, {k: np.array([r[0][k], r[1][k], r[2][k]]) for k in pres})
+        packed = crn.render(sc3, spp, 5, channels=True)
+        t3 += time.perf_counter() - t0
+        for c in range(3):
+            worst = max(worst, float(np.max(np.abs(packed[..., c] - singles[c]) / singles[c])))
+    return {
+        "n_triples": n_triples,
+        "spp": spp,
+        "max_rel_diff_packed_vs_single": worst,
+        "time_single_x3_s": t1,
+        "time_packed_s": t3,
+        "speedup": t1 / t3,
+    }
 
 
 def spectral(variant: str) -> dict:
@@ -145,6 +194,9 @@ def main() -> None:
     ap.add_argument("variant")
     a = ap.parse_args()
     res = spectral(a.variant) if a.variant.endswith("spectral") else mono(a.variant)
+    if a.variant == "scalar_rgb":
+        res["rgb_packing"] = rgb_packing()
+        print(res["rgb_packing"])
     s1lib.write_json(f"q6_cost_{a.variant}.json", res)
 
 

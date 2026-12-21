@@ -66,12 +66,22 @@ def BLACK() -> dict:
     return {"type": "diffuse", "reflectance": {"type": "uniform", "value": 0.0}}
 
 
+def rgb_bsdf(rho: float) -> dict:
+    """Diffuse BSDF with an `rgb` reflectance: in ``scalar_rgb`` three wavelengths per render (one per channel), see q6_cost.rgb_packing."""
+    return {"type": "diffuse", "reflectance": {"type": "rgb", "value": [float(rho)] * 3}}
+
+
 def uniform_bsdf(rho: float) -> dict:
     return {"type": "diffuse", "reflectance": {"type": "uniform", "value": float(rho)}}
 
 
 def mixed_pixel_scene(
-    case_name: str = "B2", sampler: str = "independent", rr_depth: int = 5, with_brightness: bool = False, px: int = IMAGE_PX
+    case_name: str = "B2",
+    sampler: str = "independent",
+    rr_depth: int = 5,
+    with_brightness: bool = False,
+    px: int = IMAGE_PX,
+    rgb: bool = False,
 ):
     """S1b's mixed-pixel scene (map B2, or B3 with brightness weights) by geometry split, scalar reflectances.
 
@@ -88,7 +98,9 @@ def mixed_pixel_scene(
     }
     present = []
     for k in range(case.n_materials):
-        bsdf = uniform_bsdf(0.4 + 0.01 * k)  # distinct initial values: identical BSDFs are merged (RESULT.md, pitfall)
+        bsdf = (
+            rgb_bsdf(0.4 + 0.01 * k) if rgb else uniform_bsdf(0.4 + 0.01 * k)
+        )  # distinct initial values: identical BSDFs are merged (RESULT.md, pitfall)
         if case.brightness is not None:
             bsdf = {
                 "type": "blendbsdf",
@@ -120,13 +132,18 @@ def set_reflectances(params, rho_by_material: dict[int, float]) -> None:
 
     for k, rho in rho_by_material.items():
         key = reflectance_key(params, k)
-        params[key] = mi.Float(float(rho)) if dr.is_jit_v(mi.Float) else float(rho)
+        if np.ndim(rho) == 1:  # three values: an `rgb` reflectance (three wavelengths in one render)
+            params[key] = mi.Color3f(*[float(x) for x in rho])
+        else:
+            params[key] = mi.Float(float(rho)) if dr.is_jit_v(mi.Float) else float(rho)
     params.update()
 
 
-def render(scene, spp: int, seed: int) -> np.ndarray:
+def render(scene, spp: int, seed: int, channels: bool = False) -> np.ndarray:
     import mitsuba as mi
 
+    if channels:
+        return np.array(mi.render(scene, spp=spp, seed=seed), dtype=np.float64)
     return to_image(mi.render(scene, spp=spp, seed=seed))
 
 
