@@ -1,0 +1,64 @@
+{
+  "rows": [
+    {
+      "mono_variant": "metal_ad_mono",
+      "sampler": "independent",
+      "spp": 256,
+      "pixel_band_z_rms": 1.0027424640239668,
+      "pixel_band_max_abs_z": 3.9443758252653653,
+      "fraction_beyond_4": 0.0,
+      "image_mean_max_abs_rel_diff": 0.0024549588342428486,
+      "image_mean_max_abs_z_independent_pixels_bound": 2.446621705048454,
+      "mono_vs_oracle_image_mean_max_rel": 0.00042173157432512376,
+      "spectral_vs_oracle_image_mean_max_rel": 0.0020562679160999187
+    },
+    {
+      "mono_variant": "metal_ad_mono",
+      "sampler": "independent",
+      "spp": 1024,
+      "pixel_band_z_rms": 1.0181660246942656,
+      "pixel_band_max_abs_z": 4.217587825824891,
+      "fraction_beyond_4": 0.00027901785714285713,
+      "image_mean_max_abs_rel_diff": 0.0009577744513831199,
+      "image_mean_max_abs_z_independent_pixels_bound": 1.7726968842597899,
+      "mono_vs_oracle_image_mean_max_rel": 0.00042106761002524973,
+      "spectral_vs_oracle_image_mean_max_rel": 0.0011092925474428528
+    },
+    {
+      "mono_variant": "metal_ad_mono",
+      "sampler": "stratified",
+      "spp": 256,
+      "pixel_band_z_rms": 1.008518247328764,
+      "pixel_band_max_abs_z": 3.613069044757137,
+      "fraction_beyond_4": 0.0,
+      "image_mean_max_abs_rel_diff": 0.00045262984932770145,
+      "image_mean_max_abs_z_independent_pixels_bound": 0.8911604083265963,
+      "mono_vs_oracle_image_mean_max_rel": 0.00019485350437931093,
+      "spectral_vs_oracle_image_mean_max_rel": 0.00038167075938955186
+    },
+    {
+      "mono_variant": "metal_ad_mono",
+      "sampler": "stratified",
+      "spp": 1024,
+      "pixel_band_z_rms": 1.0127947295187185,
+      "pixel_band_max_abs_z": 3.8948263733316475,
+      "fraction_beyond_4": 0.0,
+      "image_mean_max_abs_rel_diff": 0.0004888870749499841,
+      "image_mean_max_abs_z_independent_pixels_bound": 1.6324327165613925,
+      "mono_vs_oracle_image_mean_max_rel": 4.935482021273252e-05,
+      "spectral_vs_oracle_image_mean_max_rel": 0.0004727269801302336
+    },
+    {
+      "mono_variant": "scalar_rgb",
+      "sampler": "independent",
+      "spp": 256,
+      "pixel_band_z_rms": 0.9952537195970379,
+      "pixel_band_max_abs_z": 3.9502675464705423,
+      "fraction_beyond_4": 0.0,
+      "image_mean_max_abs_rel_diff": 0.0019139768329530238,
+      "image_mean_max_abs_z_independent_pixels_bound": 1.905079882694207,
+      "mono_vs_oracle_image_mean_max_rel": 0.00042367379192853605,
+      "spectral_vs_oracle_image_mean_max_rel": 0.0020562679160999187
+    }
+  ]
+}
