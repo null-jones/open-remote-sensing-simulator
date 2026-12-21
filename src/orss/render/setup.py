@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 from orss.atmosphere.model import SkyBasis
 from orss.atmosphere.sun import solar_position
 from orss.errors import RenderError
+from orss.instrument.spec.models import CORE_SUPPORT_LOG2
 from orss.render.camera import camera_from_sensor
 from orss.render.renderer import Renderer, RenderSettings
 from orss.render.scene import SpectrumResolver, compile_scene
@@ -51,7 +52,9 @@ def renderer_for_run(
 
     ``assets_dir`` is the directory of the scene document (for mesh files); ``sky_bases`` the
     atmosphere tables' bases; ``resolver`` supplies ``class`` and ``library`` spectra. The
-    run's seed replaces ``settings.seed`` and also draws the spectra.
+    run's seed replaces ``settings.seed`` and also draws the spectra. A resolver that does
+    not yet know the run's wavelengths is bound to what the sensor's bands need; a spectrum
+    missing there is an error, one missing elsewhere is listed in ``renderer.issues``.
     """
     acquisition = bundle.acquisition
     zenith, azimuth = sun_angles_deg(acquisition)
@@ -64,8 +67,15 @@ def renderer_for_run(
         altitude_m=acquisition.sensor_altitude_m,
         scene_centre_offset_m=acquisition.scene_centre_offset_m,
     )
+    bands = bundle.sensor.band_table()
+    required = (
+        float(min(b.support_nm(CORE_SUPPORT_LOG2)[0] for b in bands)),
+        float(max(b.support_nm(CORE_SUPPORT_LOG2)[1] for b in bands)),
+    )
+    if not getattr(resolver, "bound", True):
+        resolver.bind(required)  # type: ignore[union-attr]
     scene = compile_scene(
         bundle.expanded_scene, seed=bundle.run.seed, resolver=resolver, assets_dir=assets_dir
     )
     settings = replace(settings or RenderSettings(), seed=bundle.run.seed)
-    return Renderer(scene, camera, zenith, azimuth, sky_bases, settings)
+    return Renderer(scene, camera, zenith, azimuth, sky_bases, settings, required_nm=required)

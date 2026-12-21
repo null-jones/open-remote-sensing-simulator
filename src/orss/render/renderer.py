@@ -148,6 +148,7 @@ class Tile:
         wavelength = SpectralGrid(wavelength_nm).wavelength_nm
         if spectra is None:
             table = self.renderer.scene.materials.spectra(wavelength)
+            self.renderer._check_missing(wavelength, table)
         else:
             table = np.asarray(spectra, np.float64)
             if table.ndim != 2 or table.shape[1] != wavelength.size:
@@ -176,6 +177,9 @@ class Renderer:
         sky_bases: the atmosphere tables' ``sky_bases``, isotropic first; default isotropic
             only. Their ``evaluate(zenith_deg, azimuth_deg)`` is all that is used.
         settings: see :class:`RenderSettings`.
+        required_nm: the range over which every spectrum must be known. A transfer that
+            needs a missing value inside it is an error; missing values outside it give NaN
+            and an entry in :attr:`issues`. Default: every wavelength asked for.
     """
 
     def __init__(
@@ -186,10 +190,15 @@ class Renderer:
         sun_azimuth_deg: float,
         sky_bases: Sequence[SkyBasis] | None = None,
         settings: RenderSettings | None = None,
+        *,
+        required_nm: tuple[float, float] | None = None,
     ) -> None:
         if not 0 <= sun_zenith_deg < 90:
             raise RenderError(f"sun_zenith_deg must be in [0, 90), got {sun_zenith_deg}")
         self.scene, self.camera = scene, camera
+        self.required_nm = required_nm
+        #: what the user should know about the result (also in :meth:`provenance`)
+        self.issues: list[str] = list(scene.issues)
         self.sun_zenith_deg, self.sun_azimuth_deg = sun_zenith_deg, sun_azimuth_deg
         self.sun = direction_vector(sun_zenith_deg, sun_azimuth_deg)
         self.sky_bases = tuple(sky_bases) if sky_bases is not None else (IsotropicSky(),)
@@ -299,6 +308,26 @@ class Renderer:
         for tile in self.tiles():
             yield tile.transfer(wavelength_nm)
 
+    def _check_missing(self, wavelength_nm: np.ndarray, table: np.ndarray) -> None:
+        for name, values in zip(self.labels.spectra, table, strict=True):
+            missing = wavelength_nm[np.isnan(values)]
+            if not missing.size:
+                continue
+            low, high = self.required_nm or (wavelength_nm[0], wavelength_nm[-1])
+            inside = missing[(missing >= low) & (missing <= high)]
+            if inside.size:
+                raise RenderError(
+                    f"spectrum {name!r} has no value from {inside[0]:g} to {inside[-1]:g} nm, "
+                    f"which the run needs; use a spectrum measured there, or a material pack "
+                    "view with an explicit fill"
+                )
+            note = (
+                f"spectrum {name!r} has no value from {missing[0]:g} to {missing[-1]:g} nm "
+                "(outside what the sensor's bands need); the transfer is NaN there"
+            )
+            if note not in self.issues:
+                self.issues.append(note)
+
     def provenance(self) -> dict[str, Any]:
         """What the image depends on besides the documents: JSON serialisable."""
         return {
@@ -311,4 +340,5 @@ class Renderer:
             "camera": asdict(self.camera),
             "sky": [{"name": b.name, "spec": b.to_spec()} for b in self.sky_bases],
             "spectra": list(self.labels.spectra),
+            "issues": list(self.issues),
         }

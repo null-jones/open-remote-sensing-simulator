@@ -27,6 +27,7 @@ RHO = np.array([0.1, 0.3, 0.45])
 TAU = np.array([0.05, 0.35, 0.45])
 GROUND = np.array([0.3, 0.2, 0.5])
 SUN_DEG = 30.0
+NEEDED = (450.0, 900.0)
 
 
 def sheet(rho: np.ndarray, tau: np.ndarray) -> Renderer:
@@ -76,7 +77,7 @@ def packs() -> tuple:
 
 def test_pack_spectra_are_drawn_by_class_and_paired():
     reflectance, through, pairs = packs()
-    resolver = PackResolver(reflectance, transmittance=through, pairs=pairs)
+    resolver = PackResolver(reflectance, transmittance=through, pairs=pairs, needed_nm=NEEDED)
     drawn = resolver.draw("vegetation", np.random.default_rng(3))
     again = resolver.draw("vegetation", np.random.default_rng(3))
     assert drawn.key == again.key
@@ -84,16 +85,17 @@ def test_pack_spectra_are_drawn_by_class_and_paired():
     np.testing.assert_allclose(drawn.values, reflectance.get(drawn.key).values, rtol=1e-6)
     paired = resolver.transmittance(drawn)
     assert paired is not None
-    # reflectance plus transmittance never above 1
+    # reflectance plus transmittance never above 1, and said so where the data broke it
+    assert (drawn.key in resolver.issues) == bool(np.any(drawn.values + 0.9 > 1 + 1e-6))
     np.testing.assert_allclose(paired.values, np.minimum(0.9, 1.0 - drawn.values), rtol=1e-6)
-    assert PackResolver(reflectance).transmittance(drawn) is None
+    assert PackResolver(reflectance, needed_nm=NEEDED).transmittance(drawn) is None
 
 
 def test_pack_resolver_refuses_what_it_cannot_serve():
     with pytest.raises(RenderError, match="MaterialPack"):
         PackResolver(object())
     with pytest.raises(RenderError, match=r"paint\.\*"):
-        PackResolver(packs()[0]).draw("paint.*", np.random.default_rng(0))
+        PackResolver(packs()[0], needed_nm=NEEDED).draw("paint.*", np.random.default_rng(0))
 
 
 def test_only_thin_geometry_becomes_a_leaf():
@@ -123,7 +125,7 @@ def test_only_thin_geometry_becomes_a_leaf():
             },
         }
     )
-    resolver = PackResolver(reflectance, transmittance=through, pairs=pairs)
+    resolver = PackResolver(reflectance, transmittance=through, pairs=pairs, needed_nm=NEEDED)
     compiled = compile_scene(scene, resolver=resolver)
     by_instance = {
         i.instance_id: compiled.materials.materials[i.materials[0]] for i in compiled.instances
@@ -132,3 +134,12 @@ def test_only_thin_geometry_becomes_a_leaf():
     assert isinstance(by_instance[2], Lambertian)
     # an endless ground has nothing below it: opaque
     assert isinstance(compiled.materials.materials[compiled.ground_material], Lambertian)
+
+
+def test_a_resolver_that_does_not_know_the_run_refuses_to_draw():
+    resolver = PackResolver(packs()[0])
+    assert not resolver.bound
+    with pytest.raises(RenderError, match="needed_nm"):
+        resolver.draw("vegetation", np.random.default_rng(0))
+    resolver.bind(NEEDED)
+    assert resolver.draw("vegetation", np.random.default_rng(0)).key.startswith("sp:")
