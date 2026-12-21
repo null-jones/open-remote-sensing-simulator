@@ -232,3 +232,185 @@ def test_details_that_are_not_json_are_made_into_text() -> None:
     assert info.details["nan"] == "nan"
     assert isinstance(info.details["obj"], str)
     assert info.details["deep"] == {"a": [[1, 2]]}
+
+
+# ---------------------------------------------------------------------- WP-1.8f item 4
+
+HOSTILE = "\x1b[31mred\u202e\u200b\ufeff\U000e0041\u2028" + "x" * 6000
+
+
+def _all_strings(value: object) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for k, v in value.items() for s in (*_all_strings(k), *_all_strings(v))]
+    if isinstance(value, list):
+        return [s for v in value for s in _all_strings(v)]
+    return []
+
+
+def _assert_clean(info: ServiceErrorInfo) -> None:
+    from orss.services._common import has_invisible_characters
+
+    dumped = json.loads(info.model_dump_json(), parse_constant=lambda c: pytest.fail(c))
+    for text in _all_strings(dumped):
+        assert has_invisible_characters(text, keep_newlines=True) is None, repr(text[:60])
+        assert len(text) <= 2200
+
+
+def test_service_error_info_escapes_and_bounds_messages() -> None:
+    from orss.errors import InvalidJobParametersError
+
+    issue = Issue("scene", "/a\x1b", IssueCode.OUT_OF_RANGE, HOSTILE, HOSTILE)
+    info = error_info(SpecValidationError([issue]))
+    assert info.issues[0].message.startswith("\\x1b[31mred\\u202e")
+    assert "[truncated]" in info.issues[0].message
+    assert info.issues[0].path == "/a\\x1b"
+    assert isinstance(info.issues[0].value, str)
+    assert len(info.issues[0].value) <= 500
+    _assert_clean(info)
+    job = error_info(
+        InvalidJobParametersError(
+            HOSTILE, field_errors=[(HOSTILE, HOSTILE)], valid=[HOSTILE], details={"k": HOSTILE}
+        )
+    )
+    assert len(job.message) <= 2000
+    assert "\x1b" not in job.message
+    assert len(job.field_errors[0].path) <= 500
+    assert len(job.field_errors[0].message) <= 500
+    assert len(job.valid[0]) <= 500
+    assert isinstance(job.details["k"], str)
+    assert len(job.details["k"]) <= 500
+    _assert_clean(job)
+    plain = error_info(RevisionConflictError("a\nb\tc"))
+    assert plain.message == "a\nb\tc"  # newlines and tabs stay in a message
+
+
+def test_service_error_info_details_are_js_safe() -> None:
+    from orss.errors import UnknownOperationError
+
+    safe = 2**53 - 1
+    exc = UnknownOperationError(
+        "x",
+        details={
+            "big": 2**60,
+            "neg": -(2**53),
+            "edge": safe,
+            "neg_edge": -safe,
+            "nested": {"x": [2**70, 5]},
+            "huge": 10**40,
+            "flag": True,
+            "nan": float("nan"),
+        },
+    )
+    details = error_info(exc).details
+    assert details["big"] == str(2**60)
+    assert details["neg"] == str(-(2**53))
+    assert details["edge"] == safe
+    assert details["neg_edge"] == -safe
+    assert details["nested"] == {"x": [str(2**70), 5]}
+    assert details["huge"] == str(10**40)
+    assert details["flag"] is True
+    assert details["nan"] == "nan"
+    issue = Issue("scene", "/n", IssueCode.OUT_OF_RANGE, "big", 2**60)
+    assert error_info(SpecValidationError([issue])).issues[0].value == str(2**60)
+
+
+def test_details_deeper_than_the_bound_become_text() -> None:
+    from orss.errors import UnknownOperationError
+    from orss.services.errors_info import MAX_DETAIL_DEPTH
+
+    deep: object = "leaf"
+    for _ in range(MAX_DETAIL_DEPTH + 4):
+        deep = {"d": deep}
+    out: object = error_info(UnknownOperationError("x", details={"root": deep})).details["root"]
+    levels = 0
+    while isinstance(out, dict):
+        out = out["d"]
+        levels += 1
+    assert levels == MAX_DETAIL_DEPTH
+    assert isinstance(out, str)
+    assert "leaf" in out
+
+
+def test_details_are_cut_to_a_bounded_number_of_entries() -> None:
+    from orss.errors import UnknownOperationError
+    from orss.services.errors_info import MAX_DETAIL_ITEMS
+
+    exc = UnknownOperationError(
+        "x", valid=[str(i) for i in range(1000)], details={"items": list(range(1000))}
+    )
+    info = error_info(exc)
+    assert len(info.valid) == MAX_DETAIL_ITEMS
+    assert isinstance(info.details["items"], list)
+    assert len(info.details["items"]) == MAX_DETAIL_ITEMS
+
+
+def _hostile(cls: type[OrssError]) -> OrssError:
+    """Build ``cls`` giving every required argument a hostile string."""
+    params = inspect.signature(cls.__init__).parameters.values()
+    args = [
+        HOSTILE
+        for p in params
+        if p.name != "self"
+        and p.default is p.empty
+        and p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+    ]
+    kwargs = {p.name: HOSTILE for p in params if p.default is p.empty and p.kind == p.KEYWORD_ONLY}
+    return cls(*args, **kwargs)
+
+
+@pytest.mark.parametrize("cls", _all_classes(), ids=lambda c: c.__name__)
+def test_every_class_converts_when_built_with_hostile_arguments(cls: type[OrssError]) -> None:
+    info = error_info(_hostile(cls))
+    assert info.code == cls.code
+    _assert_clean(info)
+    assert ServiceErrorInfo.model_validate_json(info.model_dump_json()) == info
+
+
+def test_a_spec_error_built_with_a_string_does_not_raise() -> None:
+    info = error_info(errors.SpecError("not a list of issues"))  # type: ignore[arg-type]
+    assert info.code == "spec_error"
+    assert info.issues
+    assert all(i.code == "unknown" for i in info.issues)
+
+
+def test_error_info_survives_malformed_subclass_fields() -> None:
+    class Broken(JobError):
+        code = "broken"
+
+        def __init__(self) -> None:
+            super().__init__("broken")
+            self.field_errors = ("just a string", ("a",), (1, 2, 3), 5)  # type: ignore[assignment]
+            self.valid = (1, None)  # type: ignore[assignment]
+
+        @property
+        def details(self) -> dict[str, object]:
+            raise RuntimeError("no details for you")
+
+        def __str__(self) -> str:
+            raise RuntimeError("no text for you")
+
+    info = error_info(Broken())
+    assert info.code == "broken"
+    assert info.details == {}
+    assert len(info.field_errors) == 4
+    assert info.valid == ("1", "None")
+    assert "Broken" in info.message
+
+
+def test_a_hostile_container_in_details_is_shown_as_its_type() -> None:
+    class Bad(dict):  # type: ignore[type-arg]
+        def items(self):  # type: ignore[no-untyped-def]
+            raise RuntimeError("iteration fails")
+
+    class Odd(OrssError):
+        code = "odd"
+
+        @property
+        def details(self) -> dict[str, object]:
+            return {"bad": Bad(a=1), "set": {"b", "a"}}
+
+    details = error_info(Odd("x")).details
+    assert details["bad"] == "<Bad>"
+    assert details["set"] == ["a", "b"]

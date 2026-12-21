@@ -24,6 +24,7 @@ import json
 import os
 import re
 import stat
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -92,6 +93,7 @@ MANIFEST_VERSION = 0
 _RECORD_FILE = re.compile(r"([0-9]{6,})\.json")
 _MAX_RECORD_BYTES = 1 << 20
 _VIEW_ATTEMPTS = 50
+_PRESENCE_ATTEMPTS = 10
 _HEX = re.compile(r"[0-9a-f]{8,64}")
 _FULL_ID = re.compile(r"[0-9a-f]{64}")
 _NUMBER = re.compile(r"[0-9]{1,7}")
@@ -254,15 +256,24 @@ def check_still_present(layout: Layout) -> None:
     still in place after the write, and anything written before the rename is seen by the
     delete's count.
 
+    A project that is missing is waited for briefly (about 0.2 s), because a delete that is
+    refused renames the project away and back again.
+
     Raises:
         ProjectNotFoundError: the project was deleted (or replaced) while the save ran.
     """
-    try:
-        info = layout.root.stat()
-    except FileNotFoundError:
-        gone = True
-    else:
-        gone = layout.identity is not None and (info.st_dev, info.st_ino) != layout.identity
+    gone = True
+    for attempt in range(_PRESENCE_ATTEMPTS):
+        try:
+            info = layout.root.stat()
+        except FileNotFoundError:
+            gone = True
+        else:
+            gone = layout.identity is not None and (info.st_dev, info.st_ino) != layout.identity
+        if not gone:
+            return
+        # A refused delete renames the project away for a moment and then back: wait for it.
+        time.sleep(0.02)
     if gone:
         raise ProjectNotFoundError(
             "the project was deleted while this save was running; the revision was not kept "

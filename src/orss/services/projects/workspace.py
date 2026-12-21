@@ -17,6 +17,7 @@ import os
 import re
 import secrets
 import shutil
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -59,6 +60,7 @@ _SLUG_TEXT = (
     "only), and not a Windows device name such as con, nul, com1"
 )
 _LISTED_IN_ERRORS = 30
+_REMOVE_ATTEMPTS = 6
 
 
 def check_slug(slug: object) -> str:
@@ -293,7 +295,7 @@ class Workspace:
                 self._restore(trash, directory, slug)
                 raise
             try:
-                shutil.rmtree(trash)
+                self._remove_tree(trash)
             except OSError as exc:
                 raise ProjectIOError(
                     f"project {slug!r} is no longer listed, but removing its files failed "
@@ -308,6 +310,20 @@ class Workspace:
             cache_entries=cache,
             message=f"Deleted project {slug!r} ({documents} document(s)).",
         )
+
+    @staticmethod
+    def _remove_tree(trash: Path) -> None:
+        """Remove ``trash``. A save that was already running when the project was renamed may
+        still be writing into it (it will then fail its own still-present check), which makes
+        a removal pass find a directory refilled; a few passes let it drain."""
+        for attempt in range(_REMOVE_ATTEMPTS):
+            try:
+                shutil.rmtree(trash)
+                return
+            except OSError:
+                if attempt == _REMOVE_ATTEMPTS - 1 or not trash.exists():
+                    raise
+                time.sleep(0.02 * (attempt + 1))
 
     def _restore(self, trash: Path, directory: Path, slug: str) -> None:
         """Rename a project back from the trash after a refused delete."""

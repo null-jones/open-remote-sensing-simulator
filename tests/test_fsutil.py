@@ -153,3 +153,95 @@ def test_check_path_arg_refuses_unusable_paths(value: object) -> None:
     with pytest.raises(InvalidProductError):
         _fsutil.check_path_arg(value, "root")
     assert _fsutil.check_path_arg(Path("a") / "x", "root") == "a/x"
+
+
+# ---------------------------------------------------------------------- WP-1.8f item 10
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["a.", "x..", "con", "CON", "con.txt", "nul.yaml", "Aux.tar.gz", "com1", "lpt9.log", "prn"],
+)
+def test_atomic_write_refuses_names_windows_changes_or_treats_as_devices(
+    tmp_path: Path, name: str
+) -> None:
+    with pytest.raises(UnsafePathError):
+        _fsutil.atomic_write(tmp_path, name, b"x", overwrite=True)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_hidden_names_are_checked_for_device_names_too(tmp_path: Path) -> None:
+    with pytest.raises(UnsafePathError, match="device"):
+        _fsutil.atomic_write(tmp_path, ".con", b"x", overwrite=True, allow_hidden=True)
+    _fsutil.atomic_write(tmp_path, ".config.json", b"x", overwrite=True, allow_hidden=True)
+    _fsutil.atomic_write(tmp_path, "console.txt", b"x", overwrite=True)  # not a device name
+    _fsutil.atomic_write(tmp_path, "a.b", b"x", overwrite=True)
+
+
+@pytest.mark.skipif(not hasattr(os, "O_DIRECTORY"), reason="needs POSIX directory handles")
+def test_atomic_write_does_not_follow_a_link_in_place_of_the_directory(tmp_path: Path) -> None:
+    """The parent is opened without following a link, so swapping it for a link after a
+    caller's check cannot redirect the write."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(elsewhere, target_is_directory=True)
+    with pytest.raises(UnsafePathError, match="symbolic link"):
+        _fsutil.atomic_write(link, "f.txt", b"x", overwrite=True)
+    with pytest.raises(UnsafePathError, match="symbolic link"):
+        _fsutil.atomic_write(link, "f.txt", b"x", overwrite=False)
+    assert list(elsewhere.iterdir()) == []
+    plain_file = tmp_path / "file"
+    plain_file.write_text("x")
+    with pytest.raises(UnsafePathError):
+        _fsutil.atomic_write(plain_file, "f.txt", b"x", overwrite=True)
+
+
+@pytest.mark.skipif(not hasattr(os, "O_DIRECTORY"), reason="needs POSIX directory handles")
+def test_a_directory_swapped_for_a_link_after_opening_still_receives_the_write(
+    tmp_path: Path,
+) -> None:
+    """Everything is relative to the opened directory: replacing the path by a link while the
+    file is being written does not move the write to the link's target."""
+    target = tmp_path / "d"
+    target.mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    with _fsutil.atomic_file(target, "f.txt", overwrite=False) as handle:
+        handle.write(b"data")
+        moved = tmp_path / "moved"
+        target.rename(moved)
+        target.symlink_to(elsewhere, target_is_directory=True)
+    assert (moved / "f.txt").read_bytes() == b"data"
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_read_untrusted_through_a_file_is_not_found(tmp_path: Path) -> None:
+    (tmp_path / "file").write_text("x")
+    with pytest.raises(ProductNotFoundError):
+        _fsutil.read_untrusted(tmp_path / "file" / "x", "thing", 10)
+
+
+def test_messages_name_files_not_directories(tmp_path: Path) -> None:
+    secret = tmp_path / "secret_dir_name"
+    secret.mkdir()
+    (secret / "t").symlink_to(secret / "real")
+    with pytest.raises(UnsafePathError) as info:
+        _fsutil.atomic_write(secret, "t", b"x", overwrite=True)
+    assert "secret_dir_name" not in str(info.value)
+    with pytest.raises(TargetExistsError) as exists:
+        (secret / "e").write_text("x")
+        _fsutil.atomic_write(secret, "e", b"x", overwrite=False)
+    assert "secret_dir_name" not in str(exists.value)
+    with pytest.raises(ProductNotFoundError) as missing:
+        _fsutil.read_untrusted(secret / "nope", "thing", 10)
+    assert "secret_dir_name" not in str(missing.value)
+
+
+def test_a_path_like_whose_fspath_raises_is_an_invalid_argument() -> None:
+    class Hostile:
+        def __fspath__(self) -> str:
+            raise RuntimeError("boom")
+
+    with pytest.raises(InvalidProductError, match="__fspath__"):
+        _fsutil.check_path_arg(Hostile(), "root")

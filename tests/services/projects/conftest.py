@@ -24,6 +24,12 @@ class FakeClock:
 
 
 @pytest.fixture
+def repo_root() -> Path:
+    """The repository root, so tests never depend on the working directory."""
+    return REPO
+
+
+@pytest.fixture
 def clock() -> FakeClock:
     return FakeClock()
 
