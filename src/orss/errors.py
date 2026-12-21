@@ -10,18 +10,36 @@ argument with an invalid value.
 """
 
 __all__ = [
+    "AtmosphereError",
     "GridMismatchError",
+    "InvalidAtmosphereStateError",
+    "InvalidGeometryError",
     "InvalidGridError",
+    "InvalidLatitudeError",
+    "InvalidLongitudeError",
     "InvalidPhysicalInputError",
     "InvalidResponseError",
+    "InvalidSolarSpectrumError",
     "InvalidSpectrumError",
+    "InvalidTimeError",
+    "InvalidVectorError",
+    "NaiveDatetimeError",
+    "NonFiniteInputError",
+    "NonUtcTimezoneError",
     "OrssError",
     "QuantityMismatchError",
     "ResponseOutsideGridError",
     "ResponseTruncatedError",
     "ResponseUndersampledError",
+    "SolarPositionError",
+    "SolarSpectrumFileError",
+    "SolarSpectrumFileNotFoundError",
     "SpectralError",
     "SpectrumShapeError",
+    "TableConsistencyError",
+    "TableShapeError",
+    "TableValueError",
+    "YearOutOfRangeError",
 ]
 
 
@@ -81,3 +99,79 @@ class ResponseUndersampledError(SpectralError):
 
 class InvalidPhysicalInputError(SpectralError):
     """A wavelength, wavenumber or temperature is non-finite or not strictly positive."""
+
+
+class SolarPositionError(OrssError, ValueError):
+    """Base class for invalid values given to the solar position functions
+    (:mod:`orss.atmosphere.solar_position`)."""
+
+
+class InvalidTimeError(SolarPositionError):
+    """A time argument is not a ``datetime`` (or a sequence or array of them)."""
+
+
+class NaiveDatetimeError(SolarPositionError):
+    """A datetime has no timezone; attach UTC explicitly."""
+
+
+class NonUtcTimezoneError(SolarPositionError):
+    """A datetime has a UTC offset other than zero; ORSS rejects it rather than converting."""
+
+
+class YearOutOfRangeError(SolarPositionError):
+    """A year lies outside the validity of the solar position algorithm."""
+
+
+class InvalidLatitudeError(SolarPositionError):
+    """A latitude is outside [-90, 90] degrees."""
+
+
+class InvalidLongitudeError(SolarPositionError):
+    """A longitude is outside [-180, 360] degrees."""
+
+
+class NonFiniteInputError(SolarPositionError):
+    """A numeric input is NaN, infinite or not a real number."""
+
+
+class InvalidVectorError(SolarPositionError):
+    """A direction vector does not have shape (..., 3) or has zero length."""
+
+
+class AtmosphereError(OrssError, ValueError):
+    """Base class for invalid values given to the atmosphere data model
+    (:mod:`orss.atmosphere`)."""
+
+
+class InvalidAtmosphereStateError(AtmosphereError):
+    """An ``AtmosphereState`` field is non-finite, not a real number, or outside its range."""
+
+
+class InvalidGeometryError(AtmosphereError):
+    """A ``SunViewGeometry`` field is non-finite, not a real number, or outside its range."""
+
+
+class TableShapeError(AtmosphereError):
+    """An ``AtmosphereTables`` array does not have the required shape, or the number of
+    coefficient rows differs from the number of sky bases."""
+
+
+class TableValueError(AtmosphereError):
+    """An ``AtmosphereTables`` array holds non-finite, negative or out-of-range values."""
+
+
+class TableConsistencyError(AtmosphereError):
+    """Two ``AtmosphereTables`` fields contradict each other: direct irradiance above the
+    top-of-atmosphere value, or a two-way product above its un-attenuated counterpart."""
+
+
+class InvalidSolarSpectrumError(AtmosphereError):
+    """A solar irradiance spectrum, or the arguments that build one, is invalid."""
+
+
+class SolarSpectrumFileError(InvalidSolarSpectrumError):
+    """A solar irradiance text file is too large, has a malformed line, or has too few rows."""
+
+
+class SolarSpectrumFileNotFoundError(SolarSpectrumFileError):
+    """A solar irradiance text file does not exist or is not a regular file."""
