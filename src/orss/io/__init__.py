@@ -7,7 +7,7 @@
 * Zarr v3 (:func:`write_zarr`, :func:`read_zarr`, lazy :class:`ZarrLayer`) for whole
   products.
 * ENVI (:func:`write_envi`, :func:`read_envi`) for one spectral cube at a time.
-* Quick-look PNG (:func:`quicklook` in memory, :func:`write_quicklook` to disk).
+* Quick-look PNG (:func:`render_quicklook` in memory, :func:`write_quicklook` to disk).
 
 Every writer is atomic, refuses to overwrite unless asked and never writes outside its
 directory or through a symlink. Every reader treats its input as untrusted and checks
@@ -32,7 +32,7 @@ from orss.io.quicklook import (
     DEFAULT_PERCENTILES,
     DEFAULT_RGB_WAVELENGTHS_NM,
     Quicklook,
-    quicklook,
+    render_quicklook,
     write_quicklook,
 )
 from orss.io.zarr_io import ZarrLayer, ZarrProduct, read_zarr, write_zarr
@@ -57,9 +57,9 @@ __all__ = [
     "SpectrumSource",
     "ZarrLayer",
     "ZarrProduct",
-    "quicklook",
     "read_envi",
     "read_zarr",
+    "render_quicklook",
     "write_envi",
     "write_quicklook",
     "write_zarr",

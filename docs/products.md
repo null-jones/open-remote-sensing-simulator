@@ -229,7 +229,7 @@ assert again.provenance == product.provenance
 ## 5. Quick-looks
 
 A quick-look is an 8-bit PNG for people and for language models to look at: three bands as
-RGB, or one band as grey. `quicklook(source, ...)` returns a `Quicklook` (the PNG bytes plus
+RGB, or one band as grey. `render_quicklook(source, ...)` returns a `Quicklook` (the PNG bytes plus
 what was shown: size, bands, wavelengths, the stretch limits used, the downsample factor);
 `write_quicklook(result, directory, name)` writes the bytes. The source is a `Layer`, a
 lazily read `ZarrLayer` or a NumPy array `(rows, cols[, bands])`.
@@ -266,9 +266,9 @@ from io import BytesIO
 
 from PIL import Image
 
-from orss.io import quicklook, write_quicklook
+from orss.io import render_quicklook, write_quicklook
 
-result = quicklook(product["radiance"], wavelength_nm=(640.0, 550.0, 460.0))
+result = render_quicklook(product["radiance"], wavelength_nm=(640.0, 550.0, 460.0))
 assert result.band_indices == (2, 1, 0)  # nearest to 640, 550, 460 nm
 assert result.percentiles == (2.0, 98.0) and result.downsample_factor == 1
 path = write_quicklook(result, workdir, "radiance.png")
@@ -278,10 +278,10 @@ picture = Image.open(path)  # any image viewer or library opens it
 assert picture.size == (cols, rows) and picture.mode == "RGB"
 assert tuple(np.asarray(picture)[0, 0]) == (255, 0, 255)  # the all-NaN pixel is magenta
 
-transparent = quicklook(product["radiance"], bands=0, transparent_nodata=True)
+transparent = render_quicklook(product["radiance"], bands=0, transparent_nodata=True)
 rgba = Image.open(BytesIO(transparent.png))
 assert rgba.mode == "RGBA" and np.asarray(rgba)[0, 0, 3] == 0
-assert quicklook(product["radiance"], bands=0).png == quicklook(product["radiance"], bands=0).png
+assert render_quicklook(product["radiance"], bands=0).png == render_quicklook(product["radiance"], bands=0).png
 ```
 
 ## 6. Determinism and its limits

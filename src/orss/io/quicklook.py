@@ -8,15 +8,27 @@ Algorithm (every step stated so a reader can reproduce a pixel by hand):
    band table and at least three bands uses the bands nearest
    :data:`DEFAULT_RGB_WAVELENGTHS_NM` (640, 550, 460 nm); otherwise you must choose.
 2. **Validity.** A sample is invalid if it is NaN or infinite, or equals the layer's integer
-   ``nodata``. Bool layers are 0 and 1.
-3. **Downsampling.** ``f = ceil(max(rows, cols) / max_dim)``. Each output pixel is the mean of
-   the valid samples in its ``f x f`` block (edge blocks are smaller); a block with no valid
-   sample is invalid. ``f = 1`` keeps every sample unchanged. Output is
-   ``ceil(rows / f) x ceil(cols / f)``.
+   ``nodata``; an integer ``nodata`` is compared in the layer's own integer type (never after
+   a conversion to float). Bool layers are 0 and 1.
+3. **Downsampling.** ``f = ceil(max(rows, cols) / max_dim)``. Output is
+   ``ceil(rows / f) x ceil(cols / f)``; ``f = 1`` keeps every sample unchanged. For ``f > 1``:
+
+   * **mean** (the default; radiance, reflectance, DN and other measured layers): each output
+     pixel is the mean of the valid samples in its ``f x f`` block (edge blocks are smaller);
+     a block with no valid sample is invalid. Integer samples are averaged in float64.
+   * **nearest** (layers of kind ``mask``, whose values are class ids or flags that an
+     average would invent; or ``categorical=True``): each output pixel is the single source
+     sample at offset ``min(f, remaining) // 2`` into its block (the centre, upper-centre
+     for even blocks), in both directions. It is invalid if that sample is invalid. No new
+     value is ever produced.
 4. **Stretch.** Per channel, ``lo`` and ``hi`` are the ``percentiles`` (default 2 and 98,
-   NumPy's linear method) of the channel's valid output pixels. Then
-   ``t = clip((v - lo) / (hi - lo), 0, 1)``; if ``hi == lo``, ``t`` is 0 below, 1 above and
-   0.5 at that value.
+   NumPy's linear method, interpolated as ``a (1 - w) + b w`` so it cannot overflow) of the
+   channel's valid output pixels. Then ``t = clip((v - lo) / (hi - lo), 0, 1)``; if
+   ``hi == lo``, ``t`` is 0 below, 1 above and 0.5 at that value. Integer channels (which
+   are integers unless block-averaged) are shifted by their smallest valid value in integer
+   arithmetic before the conversion to float, so distinct integers within the stretch range
+   stay distinct (uint64 ``2**60 ... 2**60 + 3`` gives four levels). If ``hi - lo`` would
+   overflow float64, ``t`` is computed with every term halved.
 5. **Gamma.** ``t = t ** (1 / gamma)`` (default ``gamma = 1``; above 1 brightens).
 6. **Quantise.** ``floor(255 t + 0.5)`` as uint8. A pixel is shown as no-data if any of its
    channels is invalid: opaque :data:`DEFAULT_NODATA_RGB` magenta (255, 0, 255), or, with
@@ -27,8 +39,13 @@ distinct. Encoding is pinned (Pillow PNG, ``compress_level`` :data:`PNG_COMPRESS
 optimisation, no text, time, gamma or colour-profile chunks), so the same input and options
 give the same bytes with the same NumPy, Pillow and zlib builds.
 
-Memory: bands are read in row blocks and reduced as they are read, so a quick-look of a
-large or memory-mapped cube needs memory of the order of the output image.
+Memory: the bands to show are read together in blocks of whole source rows (about
+:data:`_BLOCK_SAMPLES` samples per block, at least one row, each row read exactly once) and
+reduced as they are read: rows are summed with ``numpy.add.reduceat``, then columns, so no
+``f x f`` expansion exists and a block that holds fewer rows than ``f`` adds into running
+per-output-pixel sums. Peak working memory is a small multiple (about 5) of one block of
+source samples plus the output image, for every aspect ratio and ``max_dim``; for a layer
+with a very wide single row, a block is that one row.
 """
 
 from __future__ import annotations
@@ -36,7 +53,7 @@ from __future__ import annotations
 import io
 import math
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -47,7 +64,7 @@ from PIL import Image
 
 from orss.errors import InvalidProductError
 from orss.io._fs import atomic_file
-from orss.io.product import BandTable, Layer
+from orss.io.product import BandTable, Layer, LayerKind
 from orss.io.zarr_io import ZarrLayer
 
 __all__ = [
@@ -58,7 +75,7 @@ __all__ = [
     "MAX_DIM_LIMIT",
     "PNG_COMPRESS_LEVEL",
     "Quicklook",
-    "quicklook",
+    "render_quicklook",
     "write_quicklook",
 ]
 
@@ -88,7 +105,8 @@ class Quicklook:
         wavelength_nm: centres of those bands, nm, or ``None`` without a band table.
         stretch: ``(lo, hi)`` per channel in data units (NaN if the channel had no valid
             pixel).
-        downsample_factor: ``f`` of the block mean (1 = full resolution).
+        downsample_factor: ``f`` (1 = full resolution).
+        downsample: ``"mean"`` or ``"nearest"`` (how ``f > 1`` was reduced).
         percentiles, gamma: the options used.
     """
 
@@ -102,31 +120,38 @@ class Quicklook:
     downsample_factor: int
     percentiles: tuple[float, float]
     gamma: float
+    downsample: Literal["mean", "nearest"] = "mean"
+
+
+type _Read = Callable[[int, int, int | None, int | None], Any]
+"""``read(r0, r1, b0, b1)``: rows ``r0:r1``, all columns, bands ``b0:b1`` (``None`` for 2-D)."""
+
+
+def _reader(data: Any, three_d: bool) -> _Read:
+    if three_d:
+        return lambda r0, r1, b0, b1: data[r0:r1, :, b0:b1]
+    return lambda r0, r1, b0, b1: data[r0:r1]
 
 
 def _source_parts(
     source: object, band_table: BandTable | None, nodata: int | None
-) -> tuple[tuple[int, ...], BandTable | None, int | None, Callable[[int | None, int, int], Any]]:
+) -> tuple[tuple[int, ...], BandTable | None, int | None, _Read, bool]:
+    """Shape, band table, integer nodata, reader and whether the source is categorical."""
     if isinstance(source, Layer | ZarrLayer):
         if band_table is not None or nodata is not None:
             raise InvalidProductError(
                 "band_table and nodata come from the layer; pass them only with a plain array"
             )
         layer_nodata = source.nodata if isinstance(source.nodata, int) else None
-        if isinstance(source, Layer):
-            data = source.data
-
-            def read(band: int | None, r0: int, r1: int) -> Any:
-                return data[r0:r1] if band is None else data[r0:r1, :, band]
-
-            return source.shape, source.bands, layer_nodata, read
-
-        zarr_layer = source
-
-        def read_zarr(band: int | None, r0: int, r1: int) -> Any:
-            return zarr_layer[r0:r1] if band is None else zarr_layer[r0:r1, :, band]
-
-        return source.shape, source.bands, layer_nodata, read_zarr
+        categorical = source.kind is LayerKind.MASK
+        target = source.data if isinstance(source, Layer) else source
+        return (
+            source.shape,
+            source.bands,
+            layer_nodata,
+            _reader(target, len(source.shape) == 3),
+            (categorical),
+        )
     if isinstance(source, np.ndarray):
         if source.ndim not in (2, 3) or min(source.shape) < 1:
             raise InvalidProductError(
@@ -144,12 +169,8 @@ def _source_parts(
                 )
         if nodata is not None and (isinstance(nodata, bool) or not isinstance(nodata, int)):
             raise InvalidProductError(f"nodata must be an int (floats use NaN), got {nodata!r}")
-        array = source
-
-        def read_array(band: int | None, r0: int, r1: int) -> Any:
-            return array[r0:r1] if band is None else array[r0:r1, :, band]
-
-        return tuple(int(n) for n in source.shape), band_table, nodata, read_array
+        shape = tuple(int(n) for n in source.shape)
+        return shape, band_table, nodata, _reader(source, source.ndim == 3), False
     raise InvalidProductError(
         f"quick-look source must be a Layer, ZarrLayer or numpy array, got {type(source).__name__}"
     )
@@ -207,60 +228,181 @@ def _select_bands(
     )
 
 
-def _reduce_channel(
-    read: Callable[[int | None, int, int], Any],
-    band: int | None,
-    rows: int,
-    cols: int,
+@dataclass(slots=True)
+class _Plane:
+    """One reduced channel: ``values`` (the source's integer dtype, or float64) and ``valid``."""
+
+    values: NDArray[Any]
+    valid: NDArray[np.bool_]
+
+
+def _row_blocks(rows: int, cols: int, span: int, factor: int) -> Iterator[tuple[int, int]]:
+    """``(r0, r1)`` row blocks of at most ``_BLOCK_SAMPLES`` samples (at least one row).
+
+    A block never straddles an output row unless it holds whole output rows: its length is
+    a multiple of ``factor``, or it is shorter than ``factor`` and ends at a multiple.
+    """
+    per_block = max(1, _BLOCK_SAMPLES // (cols * span))
+    step = per_block // factor * factor if per_block >= factor else per_block
+    r0 = 0
+    while r0 < rows:
+        r1 = min(r0 + step, rows)
+        if step % factor:
+            r1 = min(r1, (r0 // factor + 1) * factor)
+        yield r0, r1
+        r0 = r1
+
+
+def _valid_mask(values: NDArray[Any], nodata: int | None) -> NDArray[np.bool_]:
+    """Finite and not ``nodata``; the integer ``nodata`` is compared in the array's own dtype."""
+    valid = np.isfinite(values) if values.dtype.kind == "f" else np.ones(values.shape, dtype=bool)
+    if nodata is not None:
+        valid &= values != nodata
+    return valid
+
+
+def _nearest_positions(length: int, factor: int) -> NDArray[np.intp]:
+    """Source index chosen for each output pixel by nearest downsampling (see module doc)."""
+    starts = np.arange(0, length, factor, dtype=np.intp)
+    picks: NDArray[np.intp] = starts + np.minimum(factor, length - starts) // 2
+    return picks
+
+
+def _reduce_planes(
+    read: _Read,
+    bands: tuple[int, ...] | None,
+    shape: tuple[int, int],
     factor: int,
     nodata: int | None,
-) -> NDArray[np.float64]:
-    """Block-mean of valid samples, NaN where a block has none; rows read in blocks."""
+    *,
+    nearest: bool,
+) -> list[_Plane]:
+    """Reduce the shown bands together, reading every source row once (see module doc)."""
+    rows, cols = shape
     out_rows, out_cols = -(-rows // factor), -(-cols // factor)
-    result = np.empty((out_rows, out_cols), dtype=np.float64)
-    step = factor * max(1, _BLOCK_SAMPLES // (factor * cols))
-    padded_cols = out_cols * factor
-    for r0 in range(0, rows, step):
-        r1 = min(r0 + step, rows)
-        values = np.asarray(read(band, r0, r1)).astype(np.float64)
-        valid = np.isfinite(values)
-        if nodata is not None:
-            valid &= values != nodata
-        if factor == 1:
-            result[r0:r1] = np.where(valid, values, np.nan)
-            continue
-        block_out = -(-(r1 - r0) // factor)
-        sums = np.zeros((block_out * factor, padded_cols), dtype=np.float64)
-        counts = np.zeros((block_out * factor, padded_cols), dtype=np.float64)
-        sums[: r1 - r0, :cols] = np.where(valid, values, 0.0)
-        counts[: r1 - r0, :cols] = valid
-        shape4 = (block_out, factor, out_cols, factor)
-        total = sums.reshape(shape4).sum(axis=(1, 3))
-        number = counts.reshape(shape4).sum(axis=(1, 3))
-        with np.errstate(invalid="ignore", divide="ignore"):
-            mean = np.where(number > 0, total / number, np.nan)
-        out0 = r0 // factor
-        result[out0 : out0 + block_out] = mean
+    chosen: tuple[int | None, ...] = (None,) if bands is None else bands
+    b0 = None if bands is None else min(bands)
+    b1 = None if bands is None else max(bands) + 1
+    span = 1 if b0 is None or b1 is None else b1 - b0
+    n = len(chosen)
+    identity = factor == 1
+    pick_rows = _nearest_positions(rows, factor) if nearest and not identity else None
+    pick_cols = _nearest_positions(cols, factor) if nearest and not identity else None
+    # Mean path: running sums scaled by 2**-shift (exact) so the sums of up to f*f values of
+    # magnitude up to float64's maximum cannot overflow.
+    shift = (factor * factor).bit_length()
+    scale = 2.0**-shift
+    sums = [np.zeros((out_rows, out_cols)) for _ in range(n)] if pick_rows is None else []
+    counts = [np.zeros((out_rows, out_cols), np.int64) for _ in range(n)] if sums else []
+    direct = identity or pick_rows is not None
+    planes: list[_Plane] = []
+    for r0, r1 in _row_blocks(rows, cols, span, factor):
+        block = np.asarray(read(r0, r1, b0, b1))
+        if block.dtype == np.bool_:
+            block = block.view(np.uint8)
+        if direct and not planes:
+            planes = [
+                _Plane(
+                    np.empty((out_rows, out_cols), block.dtype),
+                    np.zeros((out_rows, out_cols), bool),
+                )
+                for _ in range(n)
+            ]
+        for k, band in enumerate(chosen):
+            sub = block if band is None or b0 is None else block[:, :, band - b0]
+            if identity:
+                planes[k].values[r0:r1] = sub
+                planes[k].valid[r0:r1] = _valid_mask(sub, nodata)
+            elif pick_rows is not None and pick_cols is not None:
+                i0, i1 = np.searchsorted(pick_rows, [r0, r1])
+                picked = sub[pick_rows[i0:i1] - r0][:, pick_cols]
+                planes[k].values[i0:i1] = picked
+                planes[k].valid[i0:i1] = _valid_mask(picked, nodata)
+            else:
+                _accumulate(sub, nodata, factor, scale, r0 // factor, sums[k], counts[k])
+    if direct:
+        return planes
+    result = []
+    for total, number in zip(sums, counts, strict=True):
+        has = number > 0
+        mean = np.zeros_like(total)
+        np.divide(total, number, out=mean, where=has)
+        result.append(_Plane(mean * 2.0**shift, has))
     return result
 
 
+def _accumulate(
+    sub: NDArray[Any],
+    nodata: int | None,
+    factor: int,
+    scale: float,
+    out_row0: int,
+    sums: NDArray[np.float64],
+    counts: NDArray[np.int64],
+) -> None:
+    """Add a block's per-output-pixel sums and counts of valid samples into the accumulators.
+
+    Rows are summed in groups of ``factor`` with ``add.reduceat``, then columns; the largest
+    temporaries are one float64 copy of the block and its validity mask.
+    """
+    valid = _valid_mask(sub, nodata)
+    values = sub.astype(np.float64)
+    values[~valid] = 0.0
+    values *= scale
+    row_starts = np.arange(0, values.shape[0], factor)
+    col_starts = np.arange(0, values.shape[1], factor)
+    by_row = np.add.reduceat(values, row_starts, axis=0)
+    del values
+    count_by_row = np.add.reduceat(valid, row_starts, axis=0, dtype=np.int64)
+    n_out = by_row.shape[0]
+    sums[out_row0 : out_row0 + n_out] += np.add.reduceat(by_row, col_starts, axis=1)
+    counts[out_row0 : out_row0 + n_out] += np.add.reduceat(count_by_row, col_starts, axis=1)
+
+
+def _percentile(ordered: NDArray[np.float64], percent: float) -> float:
+    """NumPy's linear percentile of sorted data, written ``a (1 - w) + b w`` (no overflow)."""
+    virtual = (ordered.size - 1) * (percent / 100.0)
+    below = math.floor(virtual)
+    above = min(below + 1, ordered.size - 1)
+    weight = virtual - below
+    return float(ordered[below]) * (1.0 - weight) + float(ordered[above]) * weight
+
+
 def _stretch(
-    channel: NDArray[np.float64], percentiles: tuple[float, float], gamma: float
+    plane: _Plane, percentiles: tuple[float, float], gamma: float
 ) -> tuple[NDArray[np.uint8], tuple[float, float]]:
-    finite = channel[np.isfinite(channel)]
-    if finite.size == 0:
-        return np.zeros(channel.shape, dtype=np.uint8), (math.nan, math.nan)
-    lo, hi = (float(v) for v in np.percentile(finite, percentiles))
-    with np.errstate(invalid="ignore"):
+    """8-bit levels of a plane (0 where invalid) and its ``(lo, hi)`` in data units."""
+    valid = plane.valid
+    if not valid.any():
+        return np.zeros(valid.shape, dtype=np.uint8), (math.nan, math.nan)
+    values = plane.values
+    offset = 0.0
+    if values.dtype.kind == "f":
+        values = values.astype(np.float64)
+    else:
+        # Shift by the smallest valid value in unsigned 64-bit arithmetic (wrapping, exact for
+        # int64 and uint64 alike) before converting, so large neighbours stay distinct.
+        wide = np.uint64 if values.dtype.kind == "u" else np.int64
+        smallest = values[valid].min().astype(wide)
+        with np.errstate(over="ignore"):
+            shifted = values.astype(np.uint64) - np.asarray(smallest).astype(np.uint64)
+        values = shifted.astype(np.float64)
+        offset = float(smallest)
+    ordered = np.sort(values[valid])
+    lo, hi = (_percentile(ordered, p) for p in percentiles)
+    with np.errstate(invalid="ignore", over="ignore"):
         if hi > lo:
-            t = np.clip((channel - lo) / (hi - lo), 0.0, 1.0)
+            if math.isfinite(hi - lo):
+                t = np.clip((values - lo) / (hi - lo), 0.0, 1.0)
+            else:  # the range exceeds float64's maximum: halve every term
+                t = np.clip((values * 0.5 - lo * 0.5) / (hi * 0.5 - lo * 0.5), 0.0, 1.0)
         else:
-            t = np.where(channel > hi, 1.0, np.where(channel < lo, 0.0, 0.5))
+            t = np.where(values > hi, 1.0, np.where(values < lo, 0.0, 0.5))
         if gamma != 1.0:
             t = t ** (1.0 / gamma)
         quantised = np.floor(t * 255.0 + 0.5)
-    quantised = np.where(np.isfinite(quantised), quantised, 0.0)
-    return quantised.astype(np.uint8), (lo, hi)
+    quantised = np.where(valid & np.isfinite(quantised), quantised, 0.0)
+    return quantised.astype(np.uint8), (offset + lo, offset + hi)
 
 
 def _check_options(
@@ -286,7 +428,7 @@ def _check_options(
     return (lo, hi), float(gamma), (rgb[0], rgb[1], rgb[2])
 
 
-def quicklook(
+def render_quicklook(
     source: Source,
     *,
     bands: int | Sequence[int] | None = None,
@@ -298,6 +440,7 @@ def quicklook(
     nodata_rgb: Sequence[int] = DEFAULT_NODATA_RGB,
     transparent_nodata: bool = False,
     max_dim: int = DEFAULT_MAX_DIM,
+    categorical: bool | None = None,
 ) -> Quicklook:
     """Render a quick-look PNG in memory (see the module docstring for the algorithm).
 
@@ -312,25 +455,29 @@ def quicklook(
         nodata_rgb: colour of invalid pixels, default magenta (255, 0, 255).
         transparent_nodata: make invalid pixels transparent instead (RGBA output).
         max_dim: largest output width or height, default 1024, at most 8192.
+        categorical: downsample by nearest sample instead of mean. Default ``None``: true for a
+            layer of kind ``mask``, false otherwise (see the module docstring).
 
     Raises:
         InvalidProductError: invalid source or options.
         CorruptProductError: a lazy Zarr layer's chunks cannot be read.
     """
     (plo, phi), gamma_value, rgb = _check_options(percentiles, gamma, nodata_rgb, max_dim)
-    shape, table, invalid_value, read = _source_parts(source, band_table, nodata)
+    shape, table, invalid_value, read, is_mask = _source_parts(source, band_table, nodata)
+    if categorical is not None and not isinstance(categorical, bool):
+        raise InvalidProductError(f"categorical must be True, False or None, got {categorical!r}")
+    nearest = is_mask if categorical is None else categorical
     channels = _select_bands(shape, table, bands, wavelength_nm)
     rows, cols = shape[0], shape[1]
     factor = max(1, -(-max(rows, cols) // max_dim))
-    per_band = [None] if channels is None else list(channels)
-    reduced = [_reduce_channel(read, b, rows, cols, factor, invalid_value) for b in per_band]
-    stretched = [_stretch(channel, (plo, phi), gamma_value) for channel in reduced]
+    reduced = _reduce_planes(read, channels, (rows, cols), factor, invalid_value, nearest=nearest)
+    stretched = [_stretch(plane, (plo, phi), gamma_value) for plane in reduced]
     planes = [plane for plane, _ in stretched]
     if len(planes) == 1:
         planes = planes * 3
-    invalid = np.zeros(reduced[0].shape, dtype=bool)
+    invalid = np.zeros(reduced[0].valid.shape, dtype=bool)
     for channel in reduced:
-        invalid |= ~np.isfinite(channel)
+        invalid |= ~channel.valid
     rgb_image = np.stack(planes, axis=-1)
     if transparent_nodata:
         alpha = np.where(invalid, 0, 255).astype(np.uint8)
@@ -359,6 +506,7 @@ def quicklook(
         downsample_factor=factor,
         percentiles=(plo, phi),
         gamma=gamma_value,
+        downsample="nearest" if nearest and factor > 1 else "mean",
     )
 
 
