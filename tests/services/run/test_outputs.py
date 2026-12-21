@@ -53,7 +53,7 @@ def test_interrupted_overwrite_keeps_the_earlier_run(write_run: RunWriter, tmp_p
 
     def progress(_: float, stage: str) -> None:
         if stage.startswith("assembling"):
-            raise _Stop
+            raise _StopError
 
     with pytest.raises(_StopError):
         run_file(run, out, overwrite=True, progress=progress)
