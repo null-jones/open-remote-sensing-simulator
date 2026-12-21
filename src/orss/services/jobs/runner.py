@@ -10,7 +10,6 @@ from the submitting process), so a job survives the process that submitted it. S
 import os
 import re
 import secrets
-import subprocess
 import time
 from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
@@ -26,7 +25,7 @@ from orss.errors import (
 )
 from orss.services.jobs._files import tail_lines, write_atomic
 from orss.services.jobs._layout import JobRecord, StateFile
-from orss.services.jobs._store import JobStore
+from orss.services.jobs._store import JobStore, reap_children
 from orss.services.jobs.models import (
     JOB_SCHEMA_VERSION,
     TERMINAL_STATES,
@@ -107,7 +106,7 @@ class JobRunner:
         self._sleep = sleep
         self._monotonic = monotonic
         self._default_grace_s = float(default_cancel_grace_s)
-        self._children: list[subprocess.Popen[bytes]] = []
+        self._children: list[int] = []
 
     @property
     def jobs_dir(self) -> Path:
@@ -305,7 +304,7 @@ class JobRunner:
     # ------------------------------------------------------------------ queries
 
     def _reap_children(self) -> None:
-        self._children[:] = [c for c in self._children if c.poll() is None]
+        reap_children(self._children)
 
     def _maintain(self) -> None:
         """Finish jobs whose workers vanished and start queued jobs that can run."""

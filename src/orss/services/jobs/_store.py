@@ -77,6 +77,20 @@ def crash_error(exit_code: int | None, detail: str | None) -> JobErrorInfo:
     )
 
 
+def reap_children(pids: list[int]) -> None:
+    """Collect finished supervisors started by this process (so they do not stay zombies)
+    and forget them; running ones stay in ``pids``."""
+    alive = []
+    for pid in pids:
+        try:
+            done, _ = os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            continue
+        if done == 0:
+            alive.append(pid)
+    pids[:] = alive
+
+
 class JobStore:
     """The jobs directory: files of every job, the global lock, finishing and starting jobs."""
 
@@ -313,12 +327,13 @@ class JobStore:
         *,
         max_concurrent: int,
         now: Callable[[], float],
-        children: list[subprocess.Popen[bytes]] | None = None,
+        children: list[int] | None = None,
     ) -> list[str]:
         """Finish jobs whose workers vanished, then start queued jobs while fewer than
         ``max_concurrent`` run, oldest first. Takes the global lock; returns the ids started.
 
-        ``children`` collects the supervisor handles so the caller can reap them.
+        ``children`` collects the supervisors' process ids so the caller can reap them with
+        :func:`reap_children`.
         """
         with self.lock():
             return self.start_queued_locked(
@@ -330,7 +345,7 @@ class JobStore:
         *,
         max_concurrent: int,
         now: Callable[[], float],
-        children: list[subprocess.Popen[bytes]] | None = None,
+        children: list[int] | None = None,
     ) -> list[str]:
         """:meth:`start_queued` for a caller that already holds the lock."""
         running = 0
@@ -365,7 +380,7 @@ class JobStore:
         job_id: str,
         now: float,
         max_concurrent: int,
-        children: list[subprocess.Popen[bytes]] | None,
+        children: list[int] | None,
     ) -> None:
         paths = self.paths(job_id)
         fd = os.open(paths.worker_lock, os.O_RDWR | os.O_CREAT, 0o644)
@@ -403,8 +418,11 @@ class JobStore:
             return
         finally:
             os.close(fd)
+        # The supervisor is meant to outlive this process, so Popen must not warn about a
+        # running child when it is forgotten; this module reaps the pid itself (reap_children).
+        process.returncode = 0
         if children is not None:
-            children.append(process)
+            children.append(process.pid)
         self.write_state(
             job_id, StateFile(state="running", started_at=now, supervisor_pid=process.pid)
         )

@@ -45,10 +45,13 @@ def tail_lines(path: Path, max_lines: int, max_bytes: int = 1 << 16) -> list[str
     """The last ``max_lines`` lines of ``path``, reading at most ``max_bytes`` from its end."""
     if max_lines <= 0:
         return []
-    with path.open("rb") as handle:
-        size = handle.seek(0, os.SEEK_END)
-        handle.seek(max(0, size - max_bytes))
-        data = handle.read()
+    try:
+        with path.open("rb") as handle:
+            size = handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, size - max_bytes))
+            data = handle.read()
+    except FileNotFoundError:
+        return []
     lines = data.decode("utf-8", errors="replace").splitlines()
     if size > max_bytes and lines:
         lines = lines[1:]  # the first line is probably cut

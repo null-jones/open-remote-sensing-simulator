@@ -48,6 +48,7 @@ def supervise(
     store = JobStore(jobs_dir)
     paths = store.paths(job_id)
     record = store.read_record(job_id)
+    child: subprocess.Popen[bytes] | None = None
     try:
         with paths.worker_log.open("ab") as log:
             child = subprocess.Popen(  # noqa: S603 - fixed command, validated id
@@ -81,7 +82,10 @@ def supervise(
             job_id, now=clock(), exit_code=child.returncode, hard_cancelled=hard_cancelled
         )
     except BaseException as exc:
-        # Whatever went wrong, the job must not stay "running".
+        # Whatever went wrong, the job must not stay "running", nor keep a worker nobody watches.
+        if child is not None and child.poll() is None:
+            _signal_group(child.pid, signal.SIGKILL)
+            child.wait()
         with contextlib.suppress(Exception):
             _record_internal_error(store, job_id, exc, clock())
         raise

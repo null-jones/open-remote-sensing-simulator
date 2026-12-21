@@ -37,6 +37,9 @@ class SleepCountParameters(BaseModel):
     cooperative: bool = Field(
         default=True, description="check for cancellation after every step; false ignores it"
     )
+    ignore_sigterm: bool = Field(
+        default=False, description="ignore SIGTERM, so that only SIGKILL can stop the process"
+    )
     write_files: bool = Field(
         default=False, description="write one small file per step into the output directory"
     )
@@ -57,6 +60,8 @@ def sleep_count(parameters: SleepCountParameters, context: JobContext) -> SleepC
     Cancellation is checked before each step unless ``cooperative`` is false.
     """
     files: list[str] = []
+    if parameters.ignore_sigterm:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
     context.progress.report(0.0, "started")
     for step in range(1, parameters.steps + 1):
         if parameters.cooperative:

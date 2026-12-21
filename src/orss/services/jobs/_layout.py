@@ -24,7 +24,6 @@ from typing import Final, Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from orss.services.jobs.models import (
-    JOB_SCHEMA_VERSION,
     CostEstimate,
     JobErrorInfo,
     JobState,
@@ -82,7 +81,7 @@ class _Persisted(BaseModel):
 class JobRecord(_Persisted):
     """``job.json``: what was submitted. Never changes."""
 
-    schema_version: int = JOB_SCHEMA_VERSION
+    schema_version: Literal[1] = 1
     job_id: str
     seq: int
     operation: OperationSpec
@@ -98,7 +97,7 @@ class JobRecord(_Persisted):
 class StateFile(_Persisted):
     """``state.json``: the lifecycle, replaced atomically on every transition."""
 
-    schema_version: int = JOB_SCHEMA_VERSION
+    schema_version: Literal[1] = 1
     state: JobState
     started_at: float | None = None
     finished_at: float | None = None
@@ -113,7 +112,7 @@ class StateFile(_Persisted):
 class ProgressFile(_Persisted):
     """``progress.json``."""
 
-    schema_version: int = JOB_SCHEMA_VERSION
+    schema_version: Literal[1] = 1
     fraction: float = Field(ge=0, le=1)
     stage: str
     updated_at: float
@@ -122,7 +121,7 @@ class ProgressFile(_Persisted):
 class OutcomeFile(_Persisted):
     """``outcome.json``: how the operation process ended, written by that process itself."""
 
-    schema_version: int = JOB_SCHEMA_VERSION
+    schema_version: Literal[1] = 1
     kind: Literal["succeeded", "failed", "cancelled"]
     result: dict[str, JsonValue] | None = None
     error: JobErrorInfo | None = None
