@@ -20,12 +20,12 @@ import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import InitVar, dataclass, field
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from orss.errors import InvalidProductError
+from orss.errors import InvalidProductError, MissingProvenanceError
 from orss.io._json import JSONValue, check_text, freeze_json
 from orss.io.provenance import Provenance
 
@@ -39,8 +39,11 @@ __all__ = [
     "BandTable",
     "Layer",
     "LayerKind",
+    "LayerSource",
     "Product",
+    "ProductSource",
     "check_layer_name",
+    "require_provenance",
 ]
 
 LAYER_NAME_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,62}")
@@ -307,6 +310,9 @@ def _check_nodata(nodata: object, dtype: np.dtype[Any], name: str) -> int | floa
     return value
 
 
+_ALL = slice(None)
+
+
 @dataclass(frozen=True, eq=False)
 class Layer:
     """One named array of a product.
@@ -428,6 +434,83 @@ class Layer:
     def n_bands(self) -> int | None:
         """Number of bands of a 3-D layer, ``None`` for a 2-D layer."""
         return int(self.data.shape[2]) if self.data.ndim == 3 else None
+
+    def read_block(self, rows: slice, cols: slice = _ALL, bands: slice = _ALL) -> NDArray[Any]:
+        """The :class:`LayerSource` read: a read-only view of the selected block (no copy)."""
+        if self.data.ndim == 2:
+            if bands != _ALL:
+                raise InvalidProductError(f"layer {self.name!r} is 2-D and has no bands to select")
+            return self.data[rows, cols]
+        return self.data[rows, cols, bands]
+
+
+class LayerSource(Protocol):
+    """What a writer needs from a layer: shape, dtype, metadata, and block reads.
+
+    Satisfied by the in-memory :class:`Layer` and by the lazy
+    :class:`~orss.io.zarr_io.ZarrLayer`. ``read_block`` returns the block
+    ``layer[rows, cols, bands]`` (a 2-D layer has no ``bands``; pass the default) as a NumPy
+    array of the layer's ``dtype``; the caller must not modify it (it may be a view of the
+    layer's own data). ``rows``, ``cols`` and ``bands`` are step-1 slices within the layer's
+    shape; the default selects everything. A lazy layer's read may raise any
+    :class:`~orss.errors.ProductReadError`, and does so rather than return data of a store that
+    changed. The ``dtype`` of a lazy layer is the one stored (a layer narrowed to float32 on
+    writing reports float32).
+    """
+
+    @property
+    def name(self) -> str: ...
+    @property
+    def kind(self) -> LayerKind: ...
+    @property
+    def unit(self) -> str: ...
+    @property
+    def bands(self) -> BandTable | None: ...
+    @property
+    def nodata(self) -> int | float | None: ...
+    @property
+    def description(self) -> str: ...
+    @property
+    def shape(self) -> tuple[int, ...]: ...
+    @property
+    def dtype(self) -> np.dtype[Any]: ...
+
+    def read_block(self, rows: slice, cols: slice = ..., bands: slice = ...) -> NDArray[Any]: ...
+
+
+class ProductSource(Protocol):
+    """What a writer needs from a product: an in-memory :class:`Product` or a lazy
+    :class:`~orss.io.zarr_io.ZarrProduct`."""
+
+    @property
+    def layers(self) -> Sequence[LayerSource]: ...
+    @property
+    def names(self) -> tuple[str, ...]: ...
+    @property
+    def provenance(self) -> Provenance | None: ...
+    @property
+    def georeference(self) -> Mapping[str, JSONValue] | None: ...
+
+    def __getitem__(self, name: str) -> LayerSource: ...
+    def __contains__(self, name: object) -> bool: ...
+
+
+def require_provenance(product: ProductSource) -> Provenance:
+    """Return the product's provenance (the check every writer calls).
+
+    Raises:
+        InvalidProductError: ``product`` is not a product.
+        MissingProvenanceError: it has none.
+    """
+    if not (hasattr(product, "layers") and hasattr(product, "provenance")):
+        raise InvalidProductError(f"expected a Product, got {type(product).__name__}")
+    provenance = product.provenance
+    if provenance is None:
+        raise MissingProvenanceError(
+            "the product has no provenance; every written product needs one "
+            "(product.with_provenance(Provenance(...)))"
+        )
+    return provenance
 
 
 def _kind_words(kinds: frozenset[str]) -> str:

@@ -36,6 +36,7 @@ __all__ = [
     "OrssError",
     "OutputTooLargeError",
     "ProductAccessError",
+    "ProductClosedError",
     "ProductError",
     "ProductNotFoundError",
     "ProductReadError",
@@ -45,6 +46,7 @@ __all__ = [
     "ResponseTruncatedError",
     "ResponseUndersampledError",
     "SchemaExportError",
+    "SourceOverwriteError",
     "SpecError",
     "SpecLoadError",
     "SpecValidationError",
@@ -52,6 +54,7 @@ __all__ = [
     "SpectrumShapeError",
     "StoreChangedError",
     "TargetExistsError",
+    "TruncatedDataError",
     "UnknownMetadataKeyError",
     "UnreplaceableTargetError",
     "UnsafePathError",
@@ -245,3 +248,19 @@ class StoreChangedError(ProductReadError):
     """The Zarr store that a lazy layer was opened from has been replaced, deleted or edited
     since it was opened, so reading would return data that does not belong to the opened
     product."""
+
+
+class ProductClosedError(ProductReadError):
+    """A layer of a lazy product was read after the product was closed (``close()`` or leaving
+    its ``with`` block). Reopen the store with ``read_zarr``."""
+
+
+class TruncatedDataError(CorruptProductError):
+    """Data ends before the metadata says it should: an ENVI data file shorter than its header
+    declares, or a Zarr chunk cut short. Raised alike by both readers."""
+
+
+class SourceOverwriteError(TargetExistsError):
+    """A writer was asked to write a lazy product over the very store it reads from. The source
+    would be replaced while it is being read; nothing was written. Write to another name and
+    rename it afterwards."""
