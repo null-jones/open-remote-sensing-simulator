@@ -191,9 +191,9 @@ def _find_stores(outputs: Path) -> list[str]:
         except OSError:
             continue
         for entry in entries:
-            seen += 1
             if entry.name.startswith(".") or not entry.is_dir(follow_symlinks=False):
                 continue
+            seen += 1
             below = (*parts, entry.name)
             child = Path(entry.path)
             if (child / "zarr.json").is_file():
@@ -411,8 +411,9 @@ def region_spectrum(
         height, width, bands = cube.shape
         _check_index(row, "row", height)
         _check_index(col, "col", width)
-        _check_index(rows - 1, "rows - 1", height - row)
-        _check_index(cols - 1, "cols - 1", width - col)
+        for name, size, most in (("rows", rows, height - row), ("cols", cols, width - col)):
+            if not 1 <= size <= most:
+                raise InvalidProductError(f"{name} must be from 1 to {most}; got {size}")
         if rows * cols * bands > MAX_REGION_SAMPLES:
             raise LimitExceededError(
                 f"a region of {rows} x {cols} pixels x {bands} bands exceeds "
@@ -490,6 +491,8 @@ def render_layer(
 def _label_plane(layer: ZarrLayer, band: int | None) -> NDArray[Any]:
     if not _is_label(layer):
         raise InvalidProductError(f"layer {layer.name!r} is not a label layer (integer or bool)")
+    if layer.shape[0] * layer.shape[1] > MAX_REGION_SAMPLES:
+        raise LimitExceededError(f"layer {layer.name!r} is too large to colour")
     if len(layer.shape) == 3:
         if band is None:
             raise InvalidProductError(f"layer {layer.name!r} has bands: give band=")

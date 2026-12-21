@@ -21,6 +21,8 @@ class Context:
     """At most this many whole-layer reads (images, region statistics) at once: they use
     memory and every core."""
     event_streams: int = 0
+    closing: bool = False
+    """The server is shutting down: event streams end."""
 
     def project(self, slug: str) -> Path:
         return self.workspace.path(slug)

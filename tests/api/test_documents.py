@@ -1,0 +1,179 @@
+"""Projects and documents over HTTP."""
+
+from typing import Any
+
+import httpx
+import pytest
+from apihelpers import EXAMPLES, Server
+
+SCENE = (EXAMPLES / "scenes" / "flat_site.yaml").read_text()
+RUN = (EXAMPLES / "flat_site_sentinel2.run.yaml").read_text()
+
+
+def put(client: httpx.Client, kind: str, name: str, content: Any, **body: Any) -> httpx.Response:
+    return client.put(
+        f"/projects/survey/documents/{kind}/{name}", json={"content": content, **body}
+    )
+
+
+@pytest.fixture
+def scene(client: httpx.Client, project: str) -> str:
+    response = put(client, "scene", "flat", SCENE, author="ana")
+    assert response.status_code == 201, response.text
+    return response.json()["revision"]["revision_id"]
+
+
+def test_project_lifecycle(client: httpx.Client, server: Server, project: str, scene: str) -> None:
+    listing = client.get("/projects").json()
+    assert [p["slug"] for p in listing["projects"]] == ["survey"]
+    described = client.get("/projects/survey").json()
+    assert described["slug"] == "survey"
+    documents = client.get("/projects/survey/documents", params={"kind": "scene"}).json()
+    assert [d["name"] for d in documents["documents"]] == ["flat"]
+
+    refused = client.delete("/projects/survey")
+    assert (refused.status_code, refused.json()["code"]) == (409, "project_not_empty")
+    exists = client.post("/projects", json={"slug": "survey", "name": "x"})
+    assert (exists.status_code, exists.json()["code"]) == (409, "project_exists")
+    assert str(server.workspace) not in refused.text + exists.text
+    assert client.delete("/projects/survey", params={"force": True}).json()["deleted"]
+    gone = client.get("/projects/survey")
+    assert (gone.status_code, gone.json()["code"]) == (404, "project_not_found")
+
+
+def test_two_clients_edit_one_document(server: Server, scene: str, client: httpx.Client) -> None:
+    url = "/projects/survey/documents/scene/flat"
+    with server.client(base_url=client.base_url) as other:
+        mine = client.get(url).json()
+        theirs = other.get(url).json()
+        first = other.patch(
+            url,
+            json={
+                "patch": {"metadata": {"name": "Theirs"}},
+                "patch_format": "merge_patch",
+                "base_revision": theirs["revision"]["revision_id"],
+                "author": "ben",
+            },
+        )
+        assert first.json()["saved"], first.text
+        data = mine["data"] | {"metadata": mine["data"]["metadata"] | {"name": "Mine"}}
+        clash = put(client, "scene", "flat", data, base_revision=mine["revision"]["revision_id"])
+        assert clash.status_code == 409, clash.text
+        body = clash.json()
+        assert body["code"] == "revision_conflict"
+        assert body["details"]["current_number"] == 2
+        # Re-read, apply the change again, save: the recovery the message asks for.
+        current = body["details"]["current_revision_id"]
+        data["metadata"]["name"] = "Mine, on top of theirs"
+        assert put(client, "scene", "flat", data, base_revision=current).status_code == 200
+    history = client.get(f"{url}/history", params={"limit": 2}).json()
+    assert [r["number"] for r in history["revisions"]] == [3, 2]
+    assert history["has_more"]
+    changed = client.get(f"{url}/diff", params={"from": 1, "to": 3}).json()
+    assert [c["path"] for c in changed["changes"]] == ["/metadata/name"]
+    restored = client.post(f"{url}/restore", json={"revision": 1}).json()
+    assert restored["revision"]["number"] == 4
+    assert (
+        client.get(url, params={"revision": "4"}).json()["text"]
+        == client.get(url, params={"revision": "1"}).json()["text"]
+    )
+
+
+def test_dry_run_and_invalid_documents(client: httpx.Client, scene: str) -> None:
+    url = "/projects/survey/documents/scene/flat"
+    bad = {"patch": [{"op": "add", "path": "/nonsense", "value": 1}], "base_revision": 1}
+    refused = client.patch(url, json=bad)
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["code"] == "spec_validation"
+    assert "/nonsense" in [i["path"] for i in refused.json()["issues"]]
+    checked = client.patch(url, json=bad | {"dry_run": True})
+    assert (checked.status_code, checked.json()["valid"]) == (200, False)
+
+    broken = put(client, "scene", "other", "kind: scene\nschema_version: 0\nbogus: 1\n")
+    assert broken.status_code == 422
+    assert any(i["path"] for i in broken.json()["issues"])
+    dry = put(client, "scene", "other", "kind: scene\n", dry_run=True)
+    assert (dry.status_code, dry.json()["valid"]) == (200, False)
+    assert client.get("/projects/survey/documents/scene/other").status_code == 404
+
+    path = client.patch(url, json={"patch": [{"op": "replace", "path": "/sead", "value": 1}]})
+    assert (path.status_code, path.json()["code"]) == (422, "patch_path")
+
+    run_without_scene = put(client, "run", "main", RUN)
+    assert run_without_scene.status_code == 422
+    assert any(i["code"] == "reference_not_found" for i in run_without_scene.json()["issues"])
+
+
+@pytest.mark.parametrize(
+    ("method", "url", "body", "status", "code"),
+    [
+        ("GET", "/projects/nope", None, 404, "project_not_found"),
+        ("GET", "/projects/Bad%20Slug", None, 422, "invalid_project"),
+        ("GET", "/projects/survey/documents/scene/nope", None, 404, "document_not_found"),
+        (
+            "GET",
+            "/projects/survey/documents/scene/flat?revision=9",
+            None,
+            404,
+            "revision_not_found",
+        ),
+        ("GET", "/projects/survey/documents/nonsense/flat", None, 422, "invalid_request"),
+        ("GET", "/projects?limit=0", None, 422, "invalid_project"),
+        ("GET", "/projects?limit=abc", None, 422, "invalid_request"),
+        ("POST", "/projects", {"slug": "../up", "name": "x"}, 422, "invalid_project"),
+        ("POST", "/projects", {"slug": "a"}, 422, "invalid_request"),
+        ("GET", "/nothing", None, 404, "not_found"),
+        ("PUT", "/projects", {}, 405, "method_not_allowed"),
+    ],
+)
+def test_error_statuses(
+    client: httpx.Client,
+    server: Server,
+    scene: str,
+    method: str,
+    url: str,
+    body: Any,
+    status: int,
+    code: str,
+) -> None:
+    response = client.request(method, url, json=body)
+    assert (response.status_code, response.json()["code"]) == (status, code), response.text
+    assert str(server.workspace) not in response.text
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'{"content": ' + b"[" * 100_000 + b"]" * 100_000 + b"}",
+        b'{"content": {"a": NaN}}',
+        b'{"content": "\\ud800"}',
+        b'{"content": "x", "author": "\\ud800", "\\ud800": 1}',
+        b"\xff\xfe",
+        b"{",
+    ],
+)
+def test_hostile_bodies_are_refused_not_crashed_on(
+    client: httpx.Client, project: str, body: bytes
+) -> None:
+    response = client.put(
+        "/projects/survey/documents/scene/x",
+        content=body,
+        headers={"content-type": "application/json"},
+    )
+    assert 400 <= response.status_code < 500, response.text
+    assert response.json()["code"]
+
+
+def test_catalog(client: httpx.Client) -> None:
+    assert client.get("/info").json()["api_version"] == "1"
+    assert "scene" in client.get("/schemas").json()["kinds"]
+    assert client.get("/schemas/scene").json()["title"]
+    assert client.get("/schemas/nope").status_code == 404
+    presets = client.get("/presets").json()
+    assert {"kind": "sensor", "id": "sentinel2a_msi"} in presets
+    assert "kind: sensor" in client.get("/presets/sensor/sentinel2a_msi").json()["text"]
+    assert client.get("/presets/sensor/nope").status_code == 404
+    examples = client.get("/examples").json()
+    assert {"kind": "run", "name": "vehicles_uav", "path": "vehicles_uav.run.yaml"} in examples
+    assert client.get("/examples/scene/flat_site").json()["text"] == SCENE
+    assert client.get("/examples/scene/nope").status_code == 404
