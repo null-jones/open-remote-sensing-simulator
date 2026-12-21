@@ -70,7 +70,7 @@ CITATION = (
 
 
 def p_rayleigh(cos_theta: FloatArray | float) -> FloatArray | float:
-    return 0.75 * (1.0 + np.square(cos_theta))
+    return 0.76 + 0.72 * np.square(cos_theta)
 
 
 def p_hg(cos_theta: FloatArray | float, g: float) -> FloatArray | float:
@@ -287,7 +287,7 @@ def test_rayleigh_phase_function_is_normalised_and_has_known_values() -> None:
     value, _ = quad(integrand, 0.0, math.pi, epsabs=0, epsrel=1e-12)
     assert 0.5 * value == pytest.approx(1.0, rel=1e-10, abs=0)
     assert rayleigh_phase_function(np.array([0.0, 90.0, 180.0])) == pytest.approx(
-        [1.5, 0.75, 1.5], rel=1e-12, abs=0
+        [1.48, 0.76, 1.48], rel=1e-12, abs=0
     )
 
 
@@ -309,8 +309,8 @@ def test_layer_optics_combines_rayleigh_and_aerosol_as_specified() -> None:
     assert layer.optical_depth == pytest.approx([0.3], rel=1e-14, abs=0)
     assert layer.scattering_optical_depth == pytest.approx([0.29], rel=1e-14, abs=0)
     assert layer.single_scattering_albedo == pytest.approx([0.29 / 0.3], rel=1e-14, abs=0)
-    # At Theta = 90 deg: P_R = 0.75 and P_HG(g = 0) = 1.
-    expected = (0.2 * 0.75 + 0.9 * 0.1 * 1.0) / 0.29
+    # At Theta = 90 deg: P_R = 0.76 and P_HG(g = 0) = 1.
+    expected = (0.2 * 0.76 + 0.9 * 0.1 * 1.0) / 0.29
     assert layer.phase_function(90.0) == pytest.approx([expected], rel=1e-12, abs=0)
 
 
@@ -1158,7 +1158,7 @@ def test_version_is_the_algorithm_version_plus_the_spectrum_digest() -> None:
     """WP-1.4e item 1/10: the backend version uses SolarSpectrum.digest(). WP-1.4f: the
     algorithm version is 2 because output values changed (finding 1 and 3); 3 since WP-1.4i
     changed the approximation text."""
-    assert BACKEND.version == f"3+{SOLAR.digest()[:12]}"
+    assert BACKEND.version == f"4+{SOLAR.digest()[:12]}"
 
 
 def test_the_earth_sun_distance_is_applied_once() -> None:

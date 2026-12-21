@@ -21,7 +21,7 @@ def p_hg(cos_theta: float, g: float) -> float:
 
 
 def p_rayleigh(cos_theta: float) -> float:
-    return 0.75 * (1.0 + cos_theta * cos_theta)
+    return 0.76 + 0.72 * cos_theta * cos_theta  # depolarisation: chi_2 = 0.096
 
 
 def _quad(f: Callable[[float], float], a: float, b: float, epsrel: float) -> float:
