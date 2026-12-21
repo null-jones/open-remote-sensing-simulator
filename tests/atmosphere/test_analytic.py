@@ -1069,16 +1069,13 @@ def reference_case() -> dict[str, FloatArray]:
         tau = tau_r + tau_a
         # The solar input is the mean of the Planck spectrum over the point's full bin (WP-1.4h
         # item 2), by adaptive quadrature of the oracle: independent of the closed form.
-        e0 = (
-            quad(
-                lambda x: planck_irradiance_oracle(x, 5772.0, 1361.0),
-                edges[i],
-                edges[i + 1],
-                epsabs=0,
-                epsrel=1e-13,
-            )[0]
-            / (edges[i + 1] - edges[i])
-        )
+        e0 = quad(
+            lambda x: planck_irradiance_oracle(x, 5772.0, 1361.0),
+            edges[i],
+            edges[i + 1],
+            epsabs=0,
+            epsrel=1e-13,
+        )[0] / (edges[i + 1] - edges[i])
 
         # path radiance: quad of the source function over optical depth
         def source(t: float, e0: float = e0, tau_r: float = tau_r, tau_a: float = tau_a) -> float:

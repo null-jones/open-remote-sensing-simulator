@@ -46,22 +46,55 @@ with γ from `atan2` lies in [0, 360] exactly, so the modulo cannot round up to 
 
 ## 3. Solar irradiance (`solar_irradiance.py`)
 
-`E0(λ)` is the extraterrestrial spectral irradiance on a plane normal to the beam. Two sources:
-`synthetic_solar_irradiance` (a 5772 K Planck shape scaled to a stated total solar irradiance,
-default 1361 W m⁻²; no Fraunhofer lines, up to tens of percent from the measured spectrum at
-single wavelengths) and a loader for a user-supplied measured spectrum. No measured spectrum is
-bundled. Irradiance scales as `1/d²` with `d` the Earth-Sun distance in AU. A `SolarSpectrum` is
-**always the spectrum at 1 AU** (the three constructors take no distance); only the atmosphere
-backends divide it by `d²`, once.
+`E0(λ)` is the extraterrestrial spectral irradiance on a plane normal to the beam. Two kinds of
+source, neither tied to a grid:
 
-`SolarSpectrum.on_grid(grid)` brings it onto a grid. Each grid point owns a full bin, its edges
-at the midpoints to its neighbours (symmetric about the point at the two ends); the value is the
-exact average over that bin of the source's piecewise-linear interpolant. It is the bin average
-where the source is finer than the grid and tends to the interpolated value where it is coarser,
-with no switch between methods, and a value depends only on the source and its own bin. The
-source must cover every bin, including half a step beyond each end, else
-`InvalidSolarSpectrumError` names the range needed; a spectrum already on the grid is returned
-unchanged.
+* **Analytic.** `synthetic_solar_irradiance()` is a 5772 K Planck shape scaled to a stated total
+  solar irradiance (default 1361 W m⁻²; no Fraunhofer lines, up to tens of percent from the
+  measured spectrum at single wavelengths). It is defined at every wavelength and takes no grid
+  (it took one up to WP-1.4g).
+* **Tabulated.** `solar_irradiance_from_arrays` and `load_solar_irradiance_text` keep the samples
+  the user supplies. No measured spectrum is bundled.
+
+Irradiance scales as `1/d²` with `d` the Earth-Sun distance in AU. A `SolarSpectrum` is **always
+the spectrum at 1 AU** (the constructors take no distance); only the atmosphere backends divide
+it by `d²`, once.
+
+`SolarSpectrum.on_grid(grid)` brings it onto a run grid. Each grid point owns a full bin, its
+edges at the midpoints to its neighbours (symmetric about the point at the two ends); the value
+is the **mean of the spectrum over that bin**, always, with no exception for a source that
+happens to sit on the grid. A value therefore depends only on the source and its own bin:
+computing a chunk of a (uniform) grid gives the values of the whole grid's slice, to the rounding
+of the bin edges (about 1e-12 relative); on a non-uniform grid the first and last point of a
+chunk have a symmetric bin about the point, which is a different bin than in the whole grid.
+
+*Analytic Planck source.* With `t = hc/(λkT)` and `σ = 2π⁵k⁴/(15h³c²)`,
+
+```
+E_bin = TSI · (15/π⁴) · [G(t_lo) − G(t_hi)] / Δλ,      G(t) = ∫_t^∞ s³/(eˢ − 1) ds,
+```
+
+with `t_hi = hc/(kT e_j)` and `t_lo = hc/(kT e_(j+1))` the exponents at the bin's lower and upper
+edge (Δλ in nm; the constants cancel). `G` is summed from two convergent series: for `t ≥ 2`
+`Σₙ e^(−nt)(t³/n + 3t²/n² + 6t/n³ + 6/n⁴)` (40 terms, truncation below 1e-34), for `t < 2`
+`π⁴/15 − Σ_k (B_k/k!) t^(k+3)/(k+3)` (100 Bernoulli terms, ratio 0.32 per term at the switch);
+a bin that straddles `t = 2` uses `π⁴/15` for the head. This is exact to rounding, with a
+relative error of about `2e-15 · λ/Δλ` (two nearby values of `G` are subtracted): 1e-13 for a
+10 nm bin at 1000 nm, 1e-12 for 1 nm, 2e-9 for a 0.001 nm bin at 11000 nm. The tests compare it
+with `scipy.integrate.quad` of the Planck function at T from 300 to 20000 K, in the Wien tail,
+at the series switch, at the peak and in the Rayleigh-Jeans tail. A bin that would start at or
+below 0 nm is refused.
+
+*Tabulated source.* The mean of the piecewise-linear interpolant over each bin, computed exactly
+(trapezoids over the samples inside the bin and its two edges). A bin that is not fully covered
+is refused with `InvalidSolarSpectrumError` naming the range needed, which includes half a step
+beyond each end of the grid. **Supply a tabulated spectrum at a resolution finer than any run
+grid and covering half a step beyond it.** A coarse source introduces two errors: the
+interpolant misses structure between its samples (a line narrower than the source step can
+vanish, an error of its whole equivalent width) and linear interpolation of a smooth spectrum is
+off by up to `h²|f''|/8` for source step `h` (0.02 % for the solar continuum at 5 nm in the
+visible; a few percent in line cores at 1 nm). A source whose step equals the grid step is
+smoothed to 3/4, 1/8, 1/8 of the point and its neighbours: it is not returned unchanged.
 
 ## 4. The table data model and the assembly equation
 
@@ -429,8 +462,8 @@ warning, no `ZeroDivisionError`). `compute` raises nothing but `OutsideAnalyticV
 and `InvalidSolarSpectrumError` for any `AtmosphereState`, `SunViewGeometry` and grid the data
 model accepts (property test, derandomised, over the whole accepted range).
 
-No warnings are issued. The solar spectrum must cover every bin of the grid (`InvalidSolarSpectrumError`, as for
-`NoAtmosphereBackend`), and a geometry with a finite `sensor_altitude_m` is refused
+No warnings are issued. A tabulated solar spectrum must cover every bin of the grid (`InvalidSolarSpectrumError`, as for
+`NoAtmosphereBackend`; an analytic one covers any grid), and a geometry with a finite `sensor_altitude_m` is refused
 (`OutsideAnalyticValidityError`).
 
 ### 5.10 What the backend omits, and how large it is
@@ -574,6 +607,30 @@ recreated on write; a relative directory is made absolute at construction. Text 
 encoded (lone surrogates) is refused with `CacheKeyError` naming the field. Within one process
 threads asking for the same missing key compute it once; if that computation raises, each waiter
 computes for itself. Across processes duplicate computation is possible and harmless.
+
+**Re-entry.** A backend that asks the cache for the key it is computing would wait on its own
+lock for ever; `get_or_compute` detects the same thread asking for the same key and raises
+`CacheReentryError`. Asking for a different key works.
+
+**Format versions.** The format version is part of the key, so an entry of an earlier format is
+never requested again. `keys()` and `len()` count only entries of the current format (read from
+each file's metadata); `prune()` removes the others and the unreadable files and returns their
+names.
+
+**Custom sky bases and worker processes.** The sky-basis registry is per process. A custom basis
+must be registered **when the module that defines it is imported** (at module level), so that a
+worker process started with `spawn` or `forkserver`, which imports the module again, can unpickle
+tables that use it and read cache entries that use it. A process that has not registered a basis
+treats an entry that uses it as a miss and **keeps the file** (another process needs it).
+
+**What the cache does not protect against.**
+- `fork` while another thread holds a key lock of a `TableCache` copies the locked lock into the
+  child, where nothing can release it: the child can deadlock in `get_or_compute` for that key.
+  Start workers with `spawn` (or fork before any thread uses the cache).
+- The class in the key is `<module>.<qualname>`. Two classes with the same qualified name, for
+  example two backends in different scripts that both run as `__main__`, or two classes defined
+  locally in functions of the same name, share cache entries. A backend defined in a script must
+  therefore change its `version` whenever its output changes.
 
 ## References
 

@@ -579,6 +579,14 @@ def register_sky_basis(name: str, factory: SkyBasisFactory) -> None:
     Registering the same factory again is a no-op; registering a different factory under a
     name that is taken raises.
 
+    **Register a custom basis when the module that defines it is imported** (at module level,
+    next to the class), not in a ``main()`` or a test body. The registry is per process: a
+    worker process started with ``spawn`` (or ``forkserver``) unpickles tables, and the cache
+    reads entries, only for bases registered in that process, and a spawned worker has only
+    what importing the modules did. A process that has not registered a basis sees a cache
+    entry that uses it as a miss (the file is kept, :class:`~orss.errors.\
+UnsupportedSkyBasisError` internally) and cannot unpickle such tables.
+
     Args:
         name: the basis name, a non-empty string.
         factory: callable taking the spec dict and returning a :class:`SkyBasis`.

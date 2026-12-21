@@ -30,7 +30,7 @@ from orss.atmosphere.solar_irradiance import (
     solar_irradiance_from_arrays,
     synthetic_solar_irradiance,
 )
-from orss.core import Quantity, SpectralGrid, Spectrum, integrate
+from orss.core import Quantity, SpectralGrid, Spectrum
 from orss.errors import (
     InvalidSolarSpectrumError,
     SolarSpectrumFileError,
@@ -61,10 +61,28 @@ def expected_irradiance(
 GRID_1NM = SpectralGrid.regular(300.0, 1000.0, 1.0)
 
 
+def full_bin_edges(grid: SpectralGrid) -> FloatArray:
+    """Independent restatement of the bin rule: midpoints, symmetric end bins."""
+    g = grid.wavelength_nm
+    return np.concatenate(
+        ([g[0] - 0.5 * (g[1] - g[0])], 0.5 * (g[:-1] + g[1:]), [g[-1] + 0.5 * (g[-1] - g[-2])])
+    )
+
+
+def planck_bin_mean(lo: float, hi: float, tsi: float = 1361.0, temp: float = 5772.0) -> float:
+    """Independent oracle: adaptive quadrature of the Planck formula above over ``[lo, hi]``
+    (relative tolerance 1e-13), divided by the width."""
+    value = quad(
+        lambda lam: expected_irradiance(lam, tsi, temp), lo, hi, epsabs=0, epsrel=1e-13, limit=200
+    )[0]
+    return value / (hi - lo)
+
+
 class TestSyntheticSpectrum:
     def test_total_integral_over_all_wavelengths_is_tsi(self) -> None:
         """WP-1.4 AC3: the test's own continuous formula integrates to the TSI over
-        1 nm to 1e6 nm, and the code's values on a wide log grid integrate to the same."""
+        1 nm to 1e6 nm, and the exact bin means of the analytic spectrum on a wide log grid,
+        times the bin widths, sum to the same."""
         # quad on the oracle formula, split at decades for accuracy; 1e-6 is the stated target
         # and quad's own error estimate is ~1e-10 relative here.
         edges = [1.0, 100.0, 1e3, 1e4, 1e5, 1e6]
@@ -73,11 +91,13 @@ class TestSyntheticSpectrum:
             for lo, hi in itertools.pairwise(edges)
         )
         assert oracle == pytest.approx(1361.0, rel=1e-6, abs=0)
-        # Trapezoid on a 1e5-point log grid: error ~ (dln(lambda))^2 / 12 ~ 1e-9 relative,
-        # well inside the 1e-6 target.
+        # Bin means times widths are exact integrals of the spectrum over [e_0, e_n]; the
+        # bins start at ~1 nm (nothing below) and end at ~1e6 nm (the same cut as the oracle).
         log_grid = SpectralGrid(np.geomspace(1.0, 1e6, 100_001))
-        code = synthetic_solar_irradiance(log_grid).spectrum
-        assert float(integrate(code)) == pytest.approx(1361.0, rel=1e-6, abs=0)
+        values = synthetic_solar_irradiance().on_grid(log_grid).values
+        edges_log = full_bin_edges(log_grid)
+        total = float(np.sum(values * np.diff(edges_log)))
+        assert total == pytest.approx(1361.0, rel=1e-6, abs=0)
 
     def test_distance_cannot_be_applied_here(self) -> None:
         """Item 1: the three constructors have no Earth-Sun distance parameter, so the
@@ -89,51 +109,58 @@ class TestSyntheticSpectrum:
         ):
             assert "earth_sun_distance_au" not in inspect.signature(function).parameters
         with pytest.raises(TypeError, match="earth_sun_distance_au"):
-            synthetic_solar_irradiance(GRID_1NM, earth_sun_distance_au=0.983)  # type: ignore[call-arg]
+            synthetic_solar_irradiance(earth_sun_distance_au=0.983)  # type: ignore[call-arg]
 
     def test_peak_is_at_wien_wavelength(self) -> None:
         """WP-1.4 AC3: the maximum of the spectral irradiance per nm is at b/T."""
         grid = SpectralGrid.regular(300.0, 1000.0, 0.1)
-        values = synthetic_solar_irradiance(grid).spectrum.values
+        values = synthetic_solar_irradiance().on_grid(grid).values
         peak_nm = float(grid.wavelength_nm[int(np.argmax(values))])
         # Tolerance: the grid step (0.1 nm), as the brief states.
         assert abs(peak_nm - WIEN_B_NM_K / 5772.0) <= 0.1
 
     @pytest.mark.parametrize("wavelength_nm", [500.0, 300.0, 1000.0])
     def test_values_match_independent_formula(self, wavelength_nm: float) -> None:
-        """WP-1.4 AC3: E(lambda) = TSI pi B / (sigma T^4)."""
-        code = synthetic_solar_irradiance(GRID_1NM).spectrum
+        """WP-1.4 AC3 and WP-1.4h item 2: each value is the mean of
+        E(lambda) = TSI pi B / (sigma T^4) over the point's full bin, against quad."""
+        code = synthetic_solar_irradiance().on_grid(GRID_1NM)
         index = int(np.searchsorted(GRID_1NM.wavelength_nm, wavelength_nm))
-        # Two algebraically equal forms of Planck's law differ by ~1e-13; 1e-10 is margin.
+        edges = full_bin_edges(GRID_1NM)
+        # quad at 1e-13 against closed-form series: 1e-10 is far above both errors (the
+        # measured worst case is 1e-12 for 1 nm bins).
         assert code.values[index] == pytest.approx(
-            expected_irradiance(wavelength_nm), rel=1e-10, abs=0
+            planck_bin_mean(edges[index], edges[index + 1]), rel=1e-10, abs=0
         )
 
     def test_tsi_scales_linearly(self) -> None:
         """WP-1.4 AC3: doubling the TSI doubles the spectrum."""
-        base = synthetic_solar_irradiance(GRID_1NM).spectrum.values
-        double = synthetic_solar_irradiance(
-            GRID_1NM, total_solar_irradiance_w_m2=2722.0
-        ).spectrum.values
+        base = synthetic_solar_irradiance().on_grid(GRID_1NM).values
+        double = (
+            synthetic_solar_irradiance(total_solar_irradiance_w_m2=2722.0).on_grid(GRID_1NM).values
+        )
         # One multiplication by 2 is exact up to rounding of the scale factor: 1e-12.
         assert double == pytest.approx(2.0 * base, rel=1e-12, abs=0)
 
     def test_temperature_changes_shape(self) -> None:
-        """A different temperature is used: the value matches the formula at 6000 K."""
-        values = synthetic_solar_irradiance(GRID_1NM, temperature_k=6000.0).spectrum.values
+        """A different temperature is used: the value matches the bin mean at 6000 K."""
+        values = synthetic_solar_irradiance(temperature_k=6000.0).on_grid(GRID_1NM).values
         index = int(np.searchsorted(GRID_1NM.wavelength_nm, 500.0))
+        edges = full_bin_edges(GRID_1NM)
         assert values[index] == pytest.approx(
-            expected_irradiance(500.0, temp=6000.0), rel=1e-10, abs=0
+            planck_bin_mean(edges[index], edges[index + 1], temp=6000.0), rel=1e-10, abs=0
         )
 
     def test_provenance_and_quantity(self) -> None:
-        """WP-1.4 AC3: the result says it is synthetic and carries a label."""
-        result = synthetic_solar_irradiance(GRID_1NM)
+        """WP-1.4 AC3: the result says it is synthetic and carries a label; it is analytic
+        and holds no grid."""
+        result = synthetic_solar_irradiance()
         assert isinstance(result, SolarSpectrum)
         assert result.is_synthetic is True
+        assert result.is_analytic is True
+        assert result.spectrum is None
         assert result.label == "synthetic Planck 5772 K, TSI 1361 W m-2"
-        assert result.spectrum.quantity is Quantity.IRRADIANCE
-        assert result.spectrum.grid == GRID_1NM
+        assert result.on_grid(GRID_1NM).quantity is Quantity.IRRADIANCE
+        assert result.on_grid(GRID_1NM).grid == GRID_1NM
         assert "AU" not in result.label  # the spectrum is at 1 AU, whatever the label says
 
     @pytest.mark.parametrize(
@@ -158,20 +185,35 @@ class TestSyntheticSpectrum:
         """WP-1.4 AC3, item 7: non-positive, non-finite, non-numeric, complex, array and
         too-large arguments are refused with the package's own exception."""
         with pytest.raises(InvalidSolarSpectrumError):
-            synthetic_solar_irradiance(GRID_1NM, **kwargs)  # type: ignore[arg-type]
+            synthetic_solar_irradiance(**kwargs)  # type: ignore[arg-type]
 
     def test_grid_must_be_a_grid(self) -> None:
         """Item 7: a non-grid is an InvalidSolarSpectrumError, not an AttributeError."""
         with pytest.raises(InvalidSolarSpectrumError, match="SpectralGrid"):
-            synthetic_solar_irradiance([400.0, 500.0])  # type: ignore[arg-type]
+            synthetic_solar_irradiance().on_grid([400.0, 500.0])  # type: ignore[arg-type]
 
     def test_non_finite_result_is_refused(self) -> None:
-        """Item 7: a temperature so small that the Planck spectrum is not a valid spectrum
-        raises the package error, not a core error or a warning."""
-        with pytest.raises(InvalidSolarSpectrumError):
-            synthetic_solar_irradiance(
-                GRID_1NM, total_solar_irradiance_w_m2=1e308, temperature_k=1e8
-            )
+        """Item 7: parameters whose bin means overflow (a 1e8 K blackbody peaks near 0.03 nm,
+        where the spectral density is ~20 TSI per nm) raise the package error, not a warning."""
+        grid = SpectralGrid.regular(0.02, 0.05, 0.001)
+        hot = synthetic_solar_irradiance(total_solar_irradiance_w_m2=1e308, temperature_k=1e8)
+        with pytest.raises(InvalidSolarSpectrumError, match="not finite"):
+            hot.on_grid(grid)
+
+    def test_first_bin_must_be_above_zero_nanometres(self) -> None:
+        """Item 2: a grid whose first bin would start at or below 0 nm is refused."""
+        with pytest.raises(InvalidSolarSpectrumError, match="above 0 nm"):
+            synthetic_solar_irradiance().on_grid(SpectralGrid([1.0, 3.0, 5.0]))
+
+    def test_covers_any_grid(self) -> None:
+        """Item 2: an analytic spectrum needs no coverage: any grid above 0 nm works, far
+        outside the visible too (zero deep in the Wien tail)."""
+        far = SpectralGrid.regular(1.0, 3.0, 0.5)
+        values = synthetic_solar_irradiance().on_grid(far).values
+        # t = hc/(lambda k T) > 3000 beyond 800: the Wien tail is exactly zero in the series.
+        assert (values == 0.0).all()
+        infrared = SpectralGrid.regular(1e5, 1.1e5, 100.0)
+        assert (synthetic_solar_irradiance().on_grid(infrared).values > 0.0).all()
 
 
 def analytic(wl: FloatArray | float) -> FloatArray:
@@ -190,36 +232,45 @@ class TestMeasuredSpectrum:
     def test_fine_source_conserves_bin_integrals(self) -> None:
         """WP-1.4 AC3: a 0.1 nm spectrum brought to a 1 nm grid keeps each bin's integral."""
         wl, irr = fine_source()
-        result = solar_irradiance_from_arrays(wl, irr, GRID_1NM, label="analytic")
+        source = solar_irradiance_from_arrays(wl, irr, label="analytic")
+        result = source.on_grid(GRID_1NM)
         expected = bin_average_of_function(lambda x: float(analytic(x)), GRID_1NM)
         # Linear-interpolation error of a 0.1 nm source: <= h^2 max|f''| / 8 = 0.01 * 30.8 / 8
         # = 0.039 absolute on values >= 50, i.e. 8e-4 relative; 1e-3 is that rounded up, and
         # 25x smaller than the 2.5 % difference between a bin mean and a point value.
-        assert result.spectrum.values == pytest.approx(expected, rel=1e-3, abs=0)
-        assert result.is_synthetic is False
-        assert result.label == "analytic"
+        assert result.values == pytest.approx(expected, rel=1e-3, abs=0)
+        assert source.is_synthetic is False
+        assert source.is_analytic is False
+        assert source.label == "analytic"
         # The integral is conserved: sum(value * 1 nm) is the integral over the covered span
         # [299.5, 1000.5]. Interpolation error integrates to ~ h^2/12 (f'(b) - f'(a)) = 0.07
         # of 7e4: 1e-6; 1e-5 is margin.
         total = quad(
             lambda x: float(analytic(x)), 299.5, 1000.5, epsabs=0, epsrel=1e-12, limit=500
         )[0]
-        assert float(result.spectrum.values.sum()) == pytest.approx(total, rel=1e-5, abs=0)
+        assert float(result.values.sum()) == pytest.approx(total, rel=1e-5, abs=0)
+
+    def test_keeps_its_own_samples(self) -> None:
+        """Item 2: a tabulated spectrum is not tied to a grid: it keeps the samples it was
+        given."""
+        wl, irr = fine_source()
+        source = solar_irradiance_from_arrays(wl, irr, label="analytic")
+        assert source.spectrum is not None
+        assert np.array_equal(source.spectrum.grid.wavelength_nm, wl)
+        assert np.array_equal(source.spectrum.values, irr)
 
     def test_coarse_source_is_interpolated(self) -> None:
         """WP-1.4 AC3: a 10 nm source on a 1 nm grid is interpolated linearly (point values)."""
         wl = np.arange(290.0, 1010.0 + 1e-9, 10.0)
         irr = 2.0 + 0.01 * wl  # linear: linear interpolation is exact, a staircase is not
-        result = solar_irradiance_from_arrays(wl, irr, GRID_1NM, label="coarse")
+        result = solar_irradiance_from_arrays(wl, irr, label="coarse").on_grid(GRID_1NM)
         # Linear interpolation of a linear function is exact up to rounding: 1e-12.
-        assert result.spectrum.values == pytest.approx(
-            2.0 + 0.01 * GRID_1NM.wavelength_nm, rel=1e-12, abs=0
-        )
+        assert result.values == pytest.approx(2.0 + 0.01 * GRID_1NM.wavelength_nm, rel=1e-12, abs=0)
 
     def test_equal_spacing_is_the_three_point_average(self) -> None:
         """Item 2: a source with the grid's step and nodes at the grid points is not returned
-        as is (it is not 'on the grid' as an object): each value is the bin average of its
-        linear interpolant, 3/4 of the point plus 1/8 of each neighbour."""
+        as is (there is no same-grid exception): each value is the bin average of its linear
+        interpolant, 3/4 of the point plus 1/8 of each neighbour."""
         wl = np.arange(290.0, 1010.0 + 1e-9, 1.0)
         irr = analytic(wl)
         # Source nodes at integer nm, grid points at integer nm: each bin [k-1/2, k+1/2] of
@@ -227,9 +278,9 @@ class TestMeasuredSpectrum:
         # trapezoids over [k-1/2, k] and [k, k+1/2]: each is (y_k + (y_k+y_nb)/2)/2 * 1/2).
         index = np.searchsorted(wl, GRID_1NM.wavelength_nm)
         expected = 0.75 * irr[index] + 0.125 * (irr[index - 1] + irr[index + 1])
-        result = solar_irradiance_from_arrays(wl, irr, GRID_1NM, label="same")
+        result = solar_irradiance_from_arrays(wl, irr, label="same").on_grid(GRID_1NM)
         # Pure arithmetic of 5 doubles: 1e-12 relative is far above rounding.
-        assert result.spectrum.values == pytest.approx(expected, rel=1e-12, abs=0)
+        assert result.values == pytest.approx(expected, rel=1e-12, abs=0)
 
     @pytest.mark.parametrize(
         ("wl", "irr", "match"),
@@ -237,6 +288,21 @@ class TestMeasuredSpectrum:
             (np.arange(400.0, 900.0, 1.0), np.ones(500), "needs"),  # does not cover 300-1000
             (np.arange(310.0, 1100.0, 1.0), None, "needs"),  # starts after the grid start
             (np.arange(200.0, 990.0, 1.0), None, "needs"),  # ends before the grid end
+        ],
+    )
+    def test_uncovered_bins_are_refused_by_on_grid(
+        self, wl: FloatArray, irr: FloatArray | None, match: str
+    ) -> None:
+        """WP-1.4 AC3: a tabulated spectrum that does not cover the grid's bins is refused
+        when it is put on the grid (not when it is built)."""
+        irradiance = np.ones(wl.size) if irr is None else irr
+        source = solar_irradiance_from_arrays(wl, irradiance, label="short")
+        with pytest.raises(InvalidSolarSpectrumError, match=match):
+            source.on_grid(GRID_1NM)
+
+    @pytest.mark.parametrize(
+        ("wl", "irr", "match"),
+        [
             (np.arange(290.0, 1011.0, 1.0), -np.ones(721), "irradiance_w_m2_nm"),  # negative
             (np.arange(290.0, 1011.0, 1.0), np.full(721, np.nan), "finite"),  # NaN irradiance
             (np.r_[np.nan, np.arange(291.0, 1011.0, 1.0)], np.ones(721), "finite"),  # NaN axis
@@ -253,25 +319,23 @@ class TestMeasuredSpectrum:
         """WP-1.4 AC3: bad measured spectra raise the specific exception."""
         irradiance = np.ones(wl.size) if irr is None else irr
         with pytest.raises(InvalidSolarSpectrumError, match=match):
-            solar_irradiance_from_arrays(wl, irradiance, GRID_1NM, label="bad")
+            solar_irradiance_from_arrays(wl, irradiance, label="bad")
 
     def test_non_numeric_array_and_bad_label(self) -> None:
         """WP-1.4 AC3: non-numeric input and an empty label are refused."""
         with pytest.raises(InvalidSolarSpectrumError, match="real numbers"):
-            solar_irradiance_from_arrays(["a", "b"], [1.0, 2.0], GRID_1NM, label="x")
+            solar_irradiance_from_arrays(["a", "b"], [1.0, 2.0], label="x")
         wl, irr = fine_source()
         with pytest.raises(InvalidSolarSpectrumError, match="label"):
-            solar_irradiance_from_arrays(wl, irr, GRID_1NM, label=" ")
-        with pytest.raises(InvalidSolarSpectrumError, match="SpectralGrid"):
-            solar_irradiance_from_arrays(wl, irr, [300.0, 400.0], label="x")  # type: ignore[arg-type]
+            solar_irradiance_from_arrays(wl, irr, label=" ")
         with pytest.raises(InvalidSolarSpectrumError, match="real numbers"):
-            solar_irradiance_from_arrays([10**400, 10**401], [1.0, 2.0], GRID_1NM, label="x")
+            solar_irradiance_from_arrays([10**400, 10**401], [1.0, 2.0], label="x")
 
     def test_zero_irradiance_allowed(self) -> None:
         """WP-1.4 AC3: irradiance >= 0 includes zero (dark bands inside absorption lines)."""
         wl = np.arange(290.0, 1011.0, 10.0)
-        result = solar_irradiance_from_arrays(wl, np.zeros(wl.size), GRID_1NM, label="zero")
-        assert not result.spectrum.values.any()
+        result = solar_irradiance_from_arrays(wl, np.zeros(wl.size), label="zero").on_grid(GRID_1NM)
+        assert not result.values.any()
 
 
 class TestTextLoader:
@@ -285,10 +349,13 @@ class TestTextLoader:
             lines.append(f"{float(a)!r}{sep}{float(b)!r}  # row {i}")
         path = tmp_path / "sun.txt"
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        loaded = load_solar_irradiance_text(path, GRID_1NM)
-        direct = solar_irradiance_from_arrays(wl, irr, GRID_1NM, label="x")
+        loaded = load_solar_irradiance_text(path)
+        direct = solar_irradiance_from_arrays(wl, irr, label="x")
         # repr round-trips floats exactly, so the two paths run identical arithmetic.
-        assert loaded.spectrum.values == pytest.approx(direct.spectrum.values, rel=1e-14, abs=0)
+        assert loaded.spectrum is not None
+        assert direct.spectrum is not None
+        assert np.array_equal(loaded.spectrum.values, direct.spectrum.values)
+        assert np.array_equal(loaded.spectrum.grid.wavelength_nm, wl)
         assert loaded.label == "measured, sun.txt"
         assert loaded.is_synthetic is False
 
@@ -296,14 +363,14 @@ class TestTextLoader:
         """WP-1.4 AC3: a caller-supplied label is kept."""
         path = tmp_path / "sun.txt"
         path.write_text("290 1\n1010 1\n", encoding="utf-8")
-        assert load_solar_irradiance_text(path, GRID_1NM, label="Mine 2020").label == "Mine 2020"
+        assert load_solar_irradiance_text(path, label="Mine 2020").label == "Mine 2020"
 
     def test_malformed_line_number(self, tmp_path: Path) -> None:
         """WP-1.4 AC3: a malformed line is reported with its 1-based line number."""
         path = tmp_path / "bad.txt"
         path.write_text("# c\n290 1\n\n500 abc\n1010 1\n", encoding="utf-8")
         with pytest.raises(SolarSpectrumFileError, match="line 4"):
-            load_solar_irradiance_text(path, GRID_1NM)
+            load_solar_irradiance_text(path)
 
     @pytest.mark.parametrize("line", ["500", "500 1 2", "500 nan", "inf 1", "1_0 2"])
     def test_other_malformed_lines(self, tmp_path: Path, line: str) -> None:
@@ -311,21 +378,21 @@ class TestTextLoader:
         path = tmp_path / "bad.txt"
         path.write_text(f"290 1\n{line}\n1010 1\n", encoding="utf-8")
         with pytest.raises(SolarSpectrumFileError, match="line 2"):
-            load_solar_irradiance_text(path, GRID_1NM)
+            load_solar_irradiance_text(path)
 
     def test_too_few_rows(self, tmp_path: Path) -> None:
         """WP-1.4 AC3: fewer than two data rows is an error."""
         path = tmp_path / "short.txt"
         path.write_text("# only a comment\n500 1\n", encoding="utf-8")
         with pytest.raises(SolarSpectrumFileError, match="at least 2"):
-            load_solar_irradiance_text(path, GRID_1NM)
+            load_solar_irradiance_text(path)
 
     def test_missing_file_and_directory(self, tmp_path: Path) -> None:
         """WP-1.4 AC3: a missing path or a directory raises the not-found error."""
         with pytest.raises(SolarSpectrumFileNotFoundError):
-            load_solar_irradiance_text(tmp_path / "nope.txt", GRID_1NM)
+            load_solar_irradiance_text(tmp_path / "nope.txt")
         with pytest.raises(SolarSpectrumFileNotFoundError):
-            load_solar_irradiance_text(tmp_path, GRID_1NM)
+            load_solar_irradiance_text(tmp_path)
 
     def test_size_limit_small(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Item 3: a file above the size bound is refused (bound lowered for the test)."""
@@ -333,7 +400,7 @@ class TestTextLoader:
         path.write_text("290 1\n1010 1\n", encoding="utf-8")
         monkeypatch.setattr(solar_module, "MAX_SOLAR_FILE_BYTES", 5)
         with pytest.raises(SolarSpectrumFileError, match="limit"):
-            load_solar_irradiance_text(path, GRID_1NM)
+            load_solar_irradiance_text(path)
 
     def test_size_limit_real_constant_sparse_file(self, tmp_path: Path) -> None:
         """Item 3: with the real limit (64 MiB), a sparse file one byte over it is refused
@@ -344,12 +411,12 @@ class TestTextLoader:
         with over.open("wb") as handle:
             handle.truncate(solar_module.MAX_SOLAR_FILE_BYTES + 1)
         with pytest.raises(SolarSpectrumFileError, match="larger than the limit"):
-            load_solar_irradiance_text(over, GRID_1NM)
+            load_solar_irradiance_text(over)
         under = tmp_path / "under.txt"
         with under.open("wb") as handle:
             handle.truncate(solar_module.MAX_SOLAR_FILE_BYTES - 1024)
         with pytest.raises(SolarSpectrumFileError, match="line 1"):
-            load_solar_irradiance_text(under, GRID_1NM)
+            load_solar_irradiance_text(under)
 
     def test_read_itself_is_bounded(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Item 3: the loader never asks the opened file for more than limit + 1 bytes, so a
@@ -376,7 +443,7 @@ class TestTextLoader:
 
         monkeypatch.setattr(Path, "open", fake_open)
         with pytest.raises(SolarSpectrumFileError, match="larger than the limit"):
-            load_solar_irradiance_text(path, GRID_1NM)
+            load_solar_irradiance_text(path)
         assert requested == [solar_module.MAX_SOLAR_FILE_BYTES + 1]
 
     def test_utf8_byte_order_mark_is_accepted(self, tmp_path: Path) -> None:
@@ -384,11 +451,11 @@ class TestTextLoader:
         the BOM handling the first token would be '\ufeff290' and line 1 malformed."""
         path = tmp_path / "bom.txt"
         path.write_bytes(b"\xef\xbb\xbf290 1\n500 2\n1010 3\n")
-        loaded = load_solar_irradiance_text(path, GRID_1NM)
+        loaded = load_solar_irradiance_text(path)
         # Away from the kink at 500 nm the bins lie on one linear piece, so the bin average
         # is the value at the point: 1 + (400 - 290) / 210 at 400 nm and
         # 2 + (700 - 500) / 510 at 700 nm, to rounding.
-        values = loaded.spectrum.values
+        values = loaded.on_grid(GRID_1NM).values
         assert values[100] == pytest.approx(1.0 + 110.0 / 210.0, rel=1e-12, abs=0)
         assert values[400] == pytest.approx(2.0 + 200.0 / 510.0, rel=1e-12, abs=0)
 
@@ -404,23 +471,23 @@ class TestTextLoader:
 
         monkeypatch.setattr(Path, "open", deny)
         with pytest.raises(SolarSpectrumFileError, match="cannot read"):
-            load_solar_irradiance_text(path, GRID_1NM)
+            load_solar_irradiance_text(path)
         with pytest.raises(InvalidSolarSpectrumError, match="path"):
-            load_solar_irradiance_text(123, GRID_1NM)  # type: ignore[arg-type]
+            load_solar_irradiance_text(123)  # type: ignore[arg-type]
 
     def test_not_utf8(self, tmp_path: Path) -> None:
         """WP-1.4 AC3: binary content is refused with the file error."""
         path = tmp_path / "bin.txt"
         path.write_bytes(b"\xff\xfe\x00\x01")
         with pytest.raises(SolarSpectrumFileError, match="UTF-8"):
-            load_solar_irradiance_text(path, GRID_1NM)
+            load_solar_irradiance_text(path)
 
     def test_data_errors_propagate(self, tmp_path: Path) -> None:
         """WP-1.4 AC3: valid syntax with invalid data raises the data error."""
         path = tmp_path / "um.txt"
         path.write_text("0.29 1\n1.01 1\n", encoding="utf-8")
         with pytest.raises(InvalidSolarSpectrumError, match="micrometres"):
-            load_solar_irradiance_text(path, GRID_1NM)
+            load_solar_irradiance_text(path)
 
 
 # ------------------------------------------------------------------ SolarSpectrum class
@@ -490,11 +557,11 @@ class TestSolarSpectrumValidation:
     def test_pickle_rebuilds_through_the_constructor(self) -> None:
         """Item 5: a pickle round trip is equal; a pickle whose label was tampered with to an
         empty string fails validation on load."""
-        original = SolarSpectrum(self.GOOD, "lab", True)
+        original = SolarSpectrum(self.GOOD, "provenance", True)
         assert pickle.loads(pickle.dumps(original)) == original  # noqa: S301
         payload = pickle.dumps(original)
-        assert b"lab" in payload
-        tampered = payload.replace(b"lab", b"   ")  # same length: still a valid pickle
+        assert b"provenance" in payload
+        tampered = payload.replace(b"provenance", b"          ")  # same length: valid pickle
         with pytest.raises(InvalidSolarSpectrumError, match="label"):
             pickle.loads(tampered)  # noqa: S301
 
@@ -557,7 +624,7 @@ class TestDigest:
             import numpy as np
             from orss.atmosphere.solar_irradiance import synthetic_solar_irradiance
             from orss.core import SpectralGrid
-            print(synthetic_solar_irradiance(SpectralGrid.regular(400.0, 500.0, 1.0)).digest())
+            print(synthetic_solar_irradiance().digest())
             """
         )
         results = set()
@@ -571,9 +638,7 @@ class TestDigest:
                 timeout=120,
             )
             results.add(out.stdout.strip())
-        assert results == {
-            synthetic_solar_irradiance(SpectralGrid.regular(400.0, 500.0, 1.0)).digest()
-        }
+        assert results == {synthetic_solar_irradiance().digest()}
 
 
 # ------------------------------------------------------------------------------ on_grid
@@ -687,12 +752,17 @@ class TestOnGrid:
         # A bin average of a linear function is its centre value: rounding only, 1e-12.
         assert got == pytest.approx(2.0 + 0.01 * grid.wavelength_nm, rel=1e-12, abs=0)
 
-    def test_source_on_the_same_grid_is_returned_unchanged(self) -> None:
-        """Item 2 (documented exception): a spectrum already on the grid needs no resampling."""
-        grid = SpectralGrid.regular(400.0, 500.0, 1.0)
+    def test_source_on_the_same_grid_is_smoothed_like_any_other(self) -> None:
+        """WP-1.4h item 2: there is no same-grid exception: a source whose samples are exactly
+        the grid's is resampled by the same bin mean (3/4, 1/8, 1/8), not returned unchanged."""
+        grid = SpectralGrid.regular(390.0, 510.0, 1.0)
         solar = make_source(grid.wavelength_nm, smooth(grid.wavelength_nm))
-        out = solar.on_grid(grid)
-        assert np.array_equal(out.values, solar.spectrum.values)
+        inner = SpectralGrid.regular(400.0, 500.0, 1.0)
+        out = solar.on_grid(inner)
+        y = solar.spectrum.values  # type: ignore[union-attr]
+        expected = 0.75 * y[10:-10] + 0.125 * (y[9:-11] + y[11:-9])
+        assert out.values == pytest.approx(expected, rel=1e-12, abs=0)
+        assert not np.array_equal(out.values, y[10:-10])  # the sine is smoothed visibly
         assert out.quantity is Quantity.IRRADIANCE
 
     def test_continuity_as_the_source_step_crosses_the_old_switch(self) -> None:
@@ -866,3 +936,140 @@ class TestOnGrid:
         exact = 100.0 + 50.0 * 14.0 * math.sin(1.0 / 14.0) * np.sin(centre / 7.0)
         # Interpolation error h^2 max|f''| / 8 = 0.02^2 * 50/49 / 8 = 5e-5 absolute on >= 50.
         assert got == pytest.approx(exact, rel=1e-6, abs=0)
+
+
+# ------------------------------------------------------------ WP-1.4h item 2: chunk consistency
+
+
+def line_rich(wl: FloatArray) -> FloatArray:
+    """A continuum with 60 narrow lines (sigma 0.15 nm, depth 70 %) at pseudo-random but fixed
+    positions: a spectrum that a 1 nm resampling smooths visibly (2 % of its bin means)."""
+    rng = np.random.default_rng(np.random.SeedSequence(20240117).spawn(1)[0])
+    centres = rng.uniform(380.0, 920.0, 60)
+    out = 100.0 + 0.05 * (wl - 400.0)
+    for c in centres:
+        out = out * (1.0 - 0.7 * np.exp(-0.5 * ((wl - c) / 0.15) ** 2))
+    return out
+
+
+RUN_GRID = SpectralGrid.regular(400.0, 900.0, 1.0)
+LINE_WL = np.arange(395.0, 905.0 + 1e-9, 0.05)  # covers the run grid's bins with margin
+
+
+def _kinds() -> dict[str, SolarSpectrum]:
+    sine_wl = np.arange(395.0, 905.0 + 1e-9, 1.0)  # exactly the run grid's step and nodes
+    return {
+        "analytic Planck": synthetic_solar_irradiance(),
+        "tabulated line-rich 0.05 nm": solar_irradiance_from_arrays(
+            LINE_WL, line_rich(LINE_WL), label="lines"
+        ),
+        "tabulated sine on the run grid's own nodes": solar_irradiance_from_arrays(
+            sine_wl, 100.0 + 50.0 * np.sin(2.0 * np.pi * sine_wl / 8.0), label="sine"
+        ),
+        "tabulated line-rich on the run grid's own nodes": solar_irradiance_from_arrays(
+            sine_wl, line_rich(sine_wl), label="lines-1nm"
+        ),
+    }
+
+
+KINDS = _kinds()
+
+
+class TestChunkConsistency:
+    """WP-1.4h item 2: the value at a grid point depends only on the source and that bin."""
+
+    @pytest.mark.parametrize("kind", list(KINDS))
+    @pytest.mark.parametrize(
+        ("lo", "hi"),
+        [(10, 50), (0, 40), (RUN_GRID.size - 40, RUN_GRID.size), (200, 201 + 1), (0, 2)],
+        ids=["interior", "first chunk", "last chunk", "two points", "first two points"],
+    )
+    def test_chunk_equals_the_slice_of_the_whole(self, kind: str, lo: int, hi: int) -> None:
+        """WP-1.4h item 2: on_grid(G[a:b]) equals on_grid(G)[a:b], first and last chunks
+        included. The two compute the same bins up to the rounding of the bin edges (the
+        chunk's end edge is w0 - step/2, the whole's is (w[-1] + w0)/2: they differ by at
+        most 1 ulp of 900 nm = 1.1e-13 nm); the value moves by slope * 1e-13 relative to
+        values >= 30, below 1e-12; the series for the Planck means loses 2e-15 * lambda /
+        width = 1e-12 more. 1e-9 is margin."""
+        source = KINDS[kind]
+        whole = source.on_grid(RUN_GRID).values
+        chunk = source.on_grid(SpectralGrid(RUN_GRID.wavelength_nm[lo:hi])).values
+        assert chunk == pytest.approx(whole[lo:hi], rel=1e-9, abs=0)
+
+    @pytest.mark.parametrize(
+        "kind",
+        [
+            "tabulated sine on the run grid's own nodes",
+            "tabulated line-rich on the run grid's own nodes",
+        ],
+    )
+    def test_the_whole_grid_is_smoothed_not_returned_raw(self, kind: str) -> None:
+        """WP-1.4h item 2 (guards against restoring the same-grid exception): for sources
+        that sit on the run grid's own nodes, the whole-grid result differs from the raw
+        samples by the smoothing (more than 1 % somewhere)."""
+        source = KINDS[kind]
+        assert source.spectrum is not None
+        whole = source.on_grid(RUN_GRID).values
+        raw = np.interp(
+            RUN_GRID.wavelength_nm, source.spectrum.grid.wavelength_nm, source.spectrum.values
+        )
+        assert np.max(np.abs(whole / raw - 1.0)) > 0.01
+
+    @pytest.mark.parametrize("kind", list(KINDS))
+    def test_one_ulp_move_of_a_grid_point_changes_values_continuously(self, kind: str) -> None:
+        """WP-1.4h item 2: moving one grid point by one ulp changes every value by less
+        than 1e-9 relative (the old rule jumped by 2 % to 9 % between 'same grid' and not)."""
+        source = KINDS[kind]
+        wl = RUN_GRID.wavelength_nm.copy()
+        before = source.on_grid(SpectralGrid(wl)).values
+        wl[250] = np.nextafter(wl[250], np.inf)
+        after = source.on_grid(SpectralGrid(wl)).values
+        # a 1.1e-13 nm shift of two bin edges: relative change of at most slope * shift
+        # / value ~ 1e-13; the Planck series adds ~1e-12 of rounding: 1e-9 is margin and is
+        # 7 orders below the old jump.
+        assert after == pytest.approx(before, rel=1e-9, abs=0)
+
+    def test_a_source_on_exactly_the_grid_span_is_refused_for_the_whole_grid(self) -> None:
+        """WP-1.4h item 2: documented rule for tabulated spectra: they must cover half a step
+        beyond the grid. A source with samples exactly on the grid's points does not."""
+        exact = solar_irradiance_from_arrays(
+            RUN_GRID.wavelength_nm, np.ones(RUN_GRID.size), label="exact"
+        )
+        with pytest.raises(InvalidSolarSpectrumError, match=r"399\.5"):
+            exact.on_grid(RUN_GRID)
+        assert exact.on_grid(SpectralGrid(RUN_GRID.wavelength_nm[1:-1])).values.shape == (499,)
+
+    @pytest.mark.parametrize("temperature_k", [300.0, 1000.0, 5772.0, 20000.0])
+    def test_planck_bin_means_against_quad_across_regimes(self, temperature_k: float) -> None:
+        """WP-1.4h item 2: the closed-form bin means against scipy.integrate.quad of the
+        Planck formula, in the Wien tail, around the series switch (t = 2), the peak and the
+        Rayleigh-Jeans tail, for bins of 1e-3 to 1e-1 of the wavelength. quad at 1e-13
+        relative; the series is good to 2e-15 * lambda / width <= 2e-12 here, so 1e-10."""
+        peak = WIEN_B_NM_K / temperature_k
+        switch = H * C / (K * temperature_k * 2.0) * 1e9  # t = 2, nm
+        solar = synthetic_solar_irradiance(temperature_k=temperature_k)
+        for centre in (0.3 * peak, 0.8 * peak, peak, switch, 3.0 * switch, 30.0 * switch):
+            for fraction in (1e-3, 1e-2, 1e-1):
+                step = centre * fraction
+                grid = SpectralGrid(centre + step * np.arange(-3.0, 4.0))
+                got = solar.on_grid(grid).values
+                edges = full_bin_edges(grid)
+                ref = np.array(
+                    [
+                        planck_bin_mean(edges[i], edges[i + 1], temp=temperature_k)
+                        for i in range(grid.size)
+                    ]
+                )
+                assert got == pytest.approx(ref, rel=1e-10, abs=0)
+
+    def test_a_bin_straddling_the_series_switch(self) -> None:
+        """WP-1.4h item 2: the three branches (both ends below t = 2, straddling, both above)
+        agree with quad, with a bin that has t = 2 strictly inside it."""
+        switch = H * C / (K * 5772.0 * 2.0) * 1e9
+        grid = SpectralGrid(np.array([switch - 40.0, switch, switch + 40.0]))
+        got = synthetic_solar_irradiance().on_grid(grid).values
+        edges = full_bin_edges(grid)
+        ref = [planck_bin_mean(edges[i], edges[i + 1]) for i in range(3)]
+        assert got == pytest.approx(ref, rel=1e-11, abs=0)
+        # bin 0 is wholly below t = 2's wavelength (t > 2), bin 1 contains it, bin 2 is above
+        assert edges[1] < switch < edges[2]
