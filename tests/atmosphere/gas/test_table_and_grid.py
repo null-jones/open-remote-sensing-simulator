@@ -155,6 +155,9 @@ def test_cell_means_reach_the_run_grid_by_overlap(make):
     grid = SpectralGrid([1998.0, 2000.0, 2002.0, 2004.0])
     # bins: [1998, 1999], [1999, 2001], [2001, 2003], [2003, 2004]
     np.testing.assert_allclose(cells_to_grid(table, values, grid), [0.2, 0.5, 0.8, 0.8])
+    # An uneven bin [1998.75, 2001.75]: 1.25 nm of the first cell and 1.75 nm of the second.
+    uneven = cells_to_grid(table, values, SpectralGrid([1998.0, 1999.5, 2004.0]))
+    assert uneven[1] == pytest.approx((1.25 * 0.2 + 1.75 * 0.8) / 3.0, rel=1e-12, abs=0)
     both = cells_to_grid(table, np.stack([values, 2 * values]), grid)
     assert both.shape == (2, 4)
     for bad in (SpectralGrid([1997.0, 1999.0]), SpectralGrid([2000.0, 2005.0])):
