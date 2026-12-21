@@ -15,6 +15,7 @@ within the limits can itself be patched. Every violation is an
 """
 
 import copy
+import difflib
 import json
 import math
 import re
@@ -257,6 +258,11 @@ def _describe(container: object, at: Sequence[str]) -> str:
     return f"{where} is a {type(container).__name__} value, not an object or array"
 
 
+def _did_you_mean(token: str, container: Mapping[str, object]) -> str:
+    close = difflib.get_close_matches(token[:128], [str(k) for k in container], n=1)
+    return f"; did you mean {close[0]!r}?" if close else ""
+
+
 def _step(container: Any, token: str, tokens: Sequence[str], depth: int, op: _Op) -> Any:
     """Child ``token`` of ``container`` (which sits at ``tokens[:depth]``) or a path error."""
     here = tokens[:depth]
@@ -265,7 +271,7 @@ def _step(container: Any, token: str, tokens: Sequence[str], depth: int, op: _Op
         if token not in container:
             raise op.path_error(
                 f"{op.who}: path {_show(full)} does not exist: no key {token!r}; "
-                f"{_describe(container, here)}",
+                f"{_describe(container, here)}{_did_you_mean(token, container)}",
                 full,
                 container,
             )

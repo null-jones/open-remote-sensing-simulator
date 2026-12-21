@@ -22,7 +22,8 @@ class Reply:
         self.is_error = bool(result.is_error)
         texts = [block.text for block in result.content if block.type == "text"]
         self.data: dict[str, Any] = json.loads(texts[0])
-        self.blocks: list[str] = texts[1:]
+        self.labels: list[str] = [t for t in texts[1:] if t.startswith("The next block is ")]
+        self.blocks: list[str] = [t for t in texts[1:] if t not in self.labels]
 
 
 @pytest.fixture

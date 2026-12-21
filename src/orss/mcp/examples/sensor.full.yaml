@@ -4,7 +4,7 @@ schema_version: 0
 metadata:
   name: UAV five-band camera
   description: Generic five-band frame camera flown at 120 m, about 8 cm GSD.
-bands:
+bands:                # or evenly spaced: {type: regular, start_nm, stop_nm, step_nm, fwhm_nm}
   type: list
   items:              # order is free; the band table is returned sorted by centre
     - {id: nir, name: Near infrared, center_nm: 840, fwhm_nm: 40}

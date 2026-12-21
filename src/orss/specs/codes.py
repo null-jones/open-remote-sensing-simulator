@@ -132,6 +132,9 @@ class IssueCode(StrEnum):
     PATH_CASE_MISMATCH = "path_case_mismatch"
     """A reference differs in letter case from the file's real name (it fails on Linux)."""
 
+    MESH_NOT_FOUND = "mesh_not_found"
+    """A scene names a mesh file the project does not hold (warning)."""
+
     # ------------------------------------------------------------ reporting
     TOO_MANY_ISSUES = "too_many_issues"
     """The issue list was cut; this last issue says how many more there were."""

@@ -16,9 +16,11 @@ import json
 import os
 import re
 from collections.abc import Mapping, Sequence
+from pathlib import PurePosixPath
 from typing import Any, Literal, cast
 
 from orss.errors import (
+    InvalidArgumentError,
     InvalidPatchError,
     InvalidProjectError,
     OrssError,
@@ -42,6 +44,7 @@ from orss.services.projects._guard import public
 from orss.services.projects._paths import check_document_name
 from orss.services.projects._store import (
     Clock,
+    Committed,
     Layout,
     canonical_size_issue,
     check_base,
@@ -56,6 +59,7 @@ from orss.services.projects._store import (
     read_text,
     refresh_view,
     require_head,
+    require_unedited,
     scan_documents,
     utc_now,
 )
@@ -93,8 +97,8 @@ from orss.services.specs.documents import (
 from orss.services.specs.presets import load_preset
 from orss.services.specs.run import RunSpec
 from orss.services.specs.serialization import MAX_DEPTH, MAX_NODES
-from orss.specs.codes import IssueCode
-from orss.specs.issues import Issue, sort_issues
+from orss.specs.codes import IssueCode, Severity
+from orss.specs.issues import MAX_ISSUES, Issue, json_pointer, sort_issues
 
 __all__ = [
     "diff_documents",
@@ -123,17 +127,17 @@ def _kind(kind: object) -> DocumentKind:
 
 def _check_text_field(value: object, field: str, limit: int, *, multiline: bool) -> str:
     if not isinstance(value, str):
-        raise InvalidProjectError(f"{field} must be a string; got {type(value).__name__}")
+        raise InvalidArgumentError(f"{field} must be a string; got {type(value).__name__}")
     if len(value) > limit:
-        raise InvalidProjectError(f"{field} has {len(value)} characters; at most {limit} allowed")
+        raise InvalidArgumentError(f"{field} has {len(value)} characters; at most {limit} allowed")
     bad = has_invisible_characters(value, keep_newlines=multiline)
     if bad is not None:
         if bad in BIDI_CHARACTERS:
-            raise InvalidProjectError(
+            raise InvalidArgumentError(
                 f"{field} contains the bidirectional control character U+{ord(bad):04X}, which "
                 "can make text display differently from what it says; remove it"
             )
-        raise InvalidProjectError(
+        raise InvalidArgumentError(
             f"{field} contains the control, zero-width, byte-order-mark, tag or otherwise "
             f"invisible character U+{ord(bad):04X}; use plain "
             f"{'text (newlines and tabs are allowed)' if multiline else 'single-line text'}"
@@ -144,11 +148,46 @@ def _check_text_field(value: object, field: str, limit: int, *, multiline: bool)
 def _who(author: str, message: str) -> tuple[str, str]:
     author = _check_text_field(author, "author", _AUTHOR_MAX, multiline=False).strip()
     if not author:
-        raise InvalidProjectError("author must not be empty; give a name such as 'claude'")
+        raise InvalidArgumentError("author must not be empty; give a name such as 'claude'")
     return author, _check_text_field(message, "message", _MESSAGE_MAX, multiline=True)
 
 
 # ---------------------------------------------------------------------- validation
+
+
+def _mesh_issues(layout: Layout, scene: object, source: str) -> list[Issue]:
+    """A warning for every mesh the scene names that is not a file under ``documents/scenes``."""
+    if not isinstance(scene, SceneSpec):
+        return []
+    base = layout.documents_dir("scene")
+    issues: list[Issue] = []
+    for key, obj in scene.objects.items():
+        mesh = getattr(obj.geometry, "path", None)
+        if mesh is None or len(issues) >= MAX_ISSUES:
+            continue
+        parts = PurePosixPath(mesh).parts
+        walked = base
+        found = bool(parts) and ".." not in parts and not PurePosixPath(mesh).is_absolute()
+        for part in parts if found else ():
+            walked = walked / part
+            if walked.is_symlink():
+                found = False
+                break
+        if not (found and walked.is_file()):
+            issues.append(
+                Issue(
+                    "scene",
+                    json_pointer(["objects", key, "geometry", "path"]),
+                    IssueCode.MESH_NOT_FOUND,
+                    f"there is no file documents/scenes/{escape_text(mesh, 200)} in the project; "
+                    "nothing can be simulated until it is there. Use a box, plane, sphere or "
+                    "cylinder instead, or put the file there",
+                    mesh,
+                    severity=Severity.WARNING,
+                    source=source,
+                )
+            )
+    return issues
 
 
 def _reference(
@@ -199,7 +238,8 @@ def _reference(
             path,
         )
     result = check_text(read_text(layout, head), kind=which, source=path)
-    return (result.spec if result.ok else None), list(result.issues), path
+    issues = [*result.issues, *_mesh_issues(layout, result.spec, path)]
+    return (result.spec if result.ok else None), issues, path
 
 
 def _run_issues(layout: Layout, run: RunSpec) -> list[Issue]:
@@ -248,7 +288,7 @@ def _validated(
         result = check_text(content, text_format=text_format, kind=kind, source=source)
     else:
         result = check_data(content, kind, source=source)
-    issues = list(result.issues)
+    issues = [*result.issues, *_mesh_issues(layout, result.spec, source)]
     if result.spec is not None and result.ok and isinstance(result.spec, RunSpec):
         issues += [
             Issue(
@@ -286,15 +326,18 @@ def _canonical(
     return spec, text
 
 
-def _view_warning(done_warning: str | None, kind: DocumentKind) -> tuple[IssueInfo, ...]:
-    if done_warning is None:
-        return ()
-    return (IssueInfo.warning(kind, "view_not_updated", done_warning),)
+def _view_warnings(done: Committed, kind: DocumentKind) -> tuple[IssueInfo, ...]:
+    found = []
+    if done.view_warning is not None:
+        found.append(IssueInfo.warning(kind, "view_not_updated", done.view_warning))
+    if done.view_replaced is not None and done.created:
+        found.append(IssueInfo.warning(kind, "view_replaced", done.view_replaced))
+    return tuple(found)
 
 
 def _check_text_format(text_format: object) -> TextFormat:
     if text_format not in ("yaml", "json"):
-        raise InvalidProjectError(f"text_format must be 'yaml' or 'json'; got {text_format!r}")
+        raise InvalidArgumentError(f"text_format must be 'yaml' or 'json'; got {text_format!r}")
     return text_format
 
 
@@ -469,7 +512,7 @@ def save_document(
         revision=done.revision,
         previous_revision_id=done.previous.revision_id if done.previous else None,
         message=sentence,
-        warnings=warnings + _view_warning(done.view_warning, doc_kind),
+        warnings=warnings + _view_warnings(done, doc_kind),
         dry_run=dry_run,
         valid=True,
         issues=_infos(issues) if dry_run else (),
@@ -795,9 +838,12 @@ def restore_revision(
         revision=done.revision,
         previous_revision_id=done.previous.revision_id if done.previous else None,
         message=sentence,
-        warnings=_infos([i for i in issues if not i.is_error])
-        + _view_warning(done.view_warning, doc_kind),
+        warnings=_infos([i for i in issues if not i.is_error]) + _view_warnings(done, doc_kind),
     )
+
+
+PATCH_ATTEMPTS = 5
+"""Times a patch without ``base_revision`` is re-applied when another save gets in first."""
 
 
 @public
@@ -827,6 +873,10 @@ def patch_document(
     in ``revision``. A path that does not exist raises :class:`PatchPathError` listing what
     exists at its parent.
 
+    Without ``base_revision`` the patch is applied to whatever is current: if another save
+    gets in between, it is re-applied to the new revision (up to :data:`PATCH_ATTEMPTS` times).
+    The result's ``base_revision_number`` says which revision it was applied to.
+
     A patch is bounded: at most 500 operations, plain JSON values, and the patched document
     must stay within the document limits (values and bytes of compact JSON) after every
     operation (more than that is an :class:`InvalidPatchError` that names the document and its
@@ -849,6 +899,40 @@ def patch_document(
         InvalidPatchError, PatchPathError, PatchTestFailedError: the patch is malformed or does
             not fit the document. RevisionConflictError, DocumentNotFoundError, ...
     """
+    for attempt in range(1, PATCH_ATTEMPTS + 1):
+        try:
+            return _patch_once(
+                root,
+                kind,
+                name,
+                patch,
+                patch_format=patch_format,
+                base_revision=base_revision,
+                dry_run=dry_run,
+                author=author,
+                message=message,
+                clock=clock,
+            )
+        except RevisionConflictError:
+            if base_revision is not None or attempt == PATCH_ATTEMPTS:
+                raise
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _patch_once(
+    root: str | os.PathLike[str],
+    kind: str,
+    name: str,
+    patch: object,
+    *,
+    patch_format: PatchFormat,
+    base_revision: RevisionRef | None,
+    dry_run: bool,
+    author: str,
+    message: str,
+    clock: Clock | None,
+) -> PatchResult:
+    """One application of a patch to the current revision (see :func:`patch_document`)."""
     check_flag(dry_run, "dry_run")
     layout = open_layout(root)
     doc_kind = _kind(kind)
@@ -878,6 +962,7 @@ def patch_document(
         "name": name,
         "dry_run": dry_run,
         "base_revision_id": head.revision_id,
+        "base_revision_number": head.number,
         "issues": _infos(issues),
         "document": shown,
         "stringified_integers": stringified,
@@ -905,6 +990,7 @@ def patch_document(
             message="No change: the patch leaves the document as it is; no revision created.",
         )
     if dry_run:
+        require_unedited(layout, doc_kind, name, head)
         return PatchResult(
             **base,
             valid=True,
@@ -925,8 +1011,7 @@ def patch_document(
         restored_from=None,
         clock=clock or utc_now,
     )
-    if done.view_warning is not None:
-        base["issues"] = base["issues"] + _view_warning(done.view_warning, doc_kind)
+    base["issues"] = base["issues"] + _view_warnings(done, doc_kind)
     assert done.revision is not None  # noqa: S101
     return PatchResult(
         **base,
@@ -992,10 +1077,13 @@ def _pinned_spec(
         except SpecError as exc:  # pragma: no cover - the run model checks preset ids
             return None, list(exc.issues), f"preset:{preset}"
     result = check_text(read_text(layout, pin.revision), kind=which, source=pin.reference)
-    return (result.spec if result.ok else None), list(result.issues), pin.reference
+    issues = [*result.issues, *_mesh_issues(layout, result.spec, pin.reference)]
+    return (result.spec if result.ok else None), issues, pin.reference
 
 
-def _check_pinned_set(layout: Layout, run: RunSpec, pins: Mapping[str, PinnedReference]) -> None:
+def _check_pinned_set(
+    layout: Layout, run: RunSpec, pins: Mapping[str, PinnedReference]
+) -> list[Issue]:
     """Validate the pinned revisions with the rules the store applies when a run is saved
     (each document, then :func:`validate_run_documents` across the four).
 
@@ -1031,9 +1119,9 @@ def _check_pinned_set(layout: Layout, run: RunSpec, pins: Mapping[str, PinnedRef
             )
             for i in validate_run_documents(run, scene, sensor, atmosphere)  # type: ignore[arg-type]
         ]
-    errors = [i for i in issues if i.is_error]
-    if errors:
-        raise SpecValidationError(sort_issues(errors))
+    if any(i.is_error for i in issues):
+        raise SpecValidationError(sort_issues(issues))
+    return sort_issues(issues)
 
 
 @public
@@ -1065,7 +1153,10 @@ def snapshot_run(root: str | os.PathLike[str], run_name: str) -> RunSnapshot:
         if not isinstance(result.spec, RunSpec):
             raise SpecValidationError(result.errors)
         pins = {w: _pin(layout, result.spec, w) for w in ("scene", "sensor", "atmosphere")}
-        _check_pinned_set(layout, result.spec, pins)
+        warnings = [
+            *(i for i in result.issues if not i.is_error),
+            *_check_pinned_set(layout, result.spec, pins),
+        ]
         again = head_revision(layout, "run", run_name)
         stable = again is not None and again.revision_id == head.revision_id
         for which, pin in pins.items():
@@ -1076,7 +1167,11 @@ def snapshot_run(root: str | os.PathLike[str], run_name: str) -> RunSnapshot:
                 stable = stable and now is not None and now.revision_id == pin.revision.revision_id
         if stable:
             return RunSnapshot(
-                run=head, scene=pins["scene"], sensor=pins["sensor"], atmosphere=pins["atmosphere"]
+                run=head,
+                scene=pins["scene"],
+                sensor=pins["sensor"],
+                atmosphere=pins["atmosphere"],
+                warnings=_infos(sort_issues(warnings)),
             )
     assert head is not None  # noqa: S101
     raise RevisionConflictError(

@@ -189,6 +189,14 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         ] = False,
         host: Annotated[str, typer.Option(help="With --http: address to listen on.")] = "127.0.0.1",
         port: Annotated[int, typer.Option(help="With --http: port.", min=1, max=65535)] = 8765,
+        allowed_host: Annotated[
+            list[str] | None,
+            typer.Option(
+                "--allowed-host",
+                help="With --http: a name or address clients use (repeatable); needed with "
+                "--host 0.0.0.0 or ::.",
+            ),
+        ] = None,
         allow_remote: Annotated[
             bool,
             typer.Option(
@@ -203,13 +211,20 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         from orss.mcp import server
         from orss.services.projects import Workspace
 
-        if http and not server.is_loopback(host) and not allow_remote:
+        hosts = tuple(allowed_host or ())
+        if http and not server.is_loopback(host.strip("[]")) and not allow_remote:
             typer.echo(
                 f"error: --host {host} is reachable by other machines and the server has no "
                 "authentication; add --allow-remote if you mean it",
                 err=True,
             )
             raise typer.Exit(code=2)
+        if http:
+            try:
+                server.allowed_addresses(host, port, hosts)
+            except ValueError as exc:
+                typer.echo(f"error: {exc}", err=True)
+                raise typer.Exit(code=2) from None
         try:
             opened = Workspace(workspace, create=create)
         except OrssError as exc:
@@ -217,7 +232,7 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
             raise typer.Exit(code=2) from None
         server.log_to_stderr()
         if http:
-            server.run_http(opened, host=host, port=port)
+            server.run_http(opened, host=host, port=port, allowed_hosts=hosts)
         else:
             server.run_stdio(opened)
 
