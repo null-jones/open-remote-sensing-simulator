@@ -449,10 +449,7 @@ def _contains_datetime64(time_utc: Any) -> bool:
             return False
     if isinstance(time_utc, str | bytes | datetime):
         return False
-    try:
-        items = np.asarray(time_utc, dtype=object).ravel()
-    except (TypeError, ValueError):
-        return False
+    items = np.asarray(time_utc, dtype=object).ravel()
     return any(isinstance(item, np.datetime64) for item in items)
 
 

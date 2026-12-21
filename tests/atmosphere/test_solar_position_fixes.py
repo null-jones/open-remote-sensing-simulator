@@ -352,6 +352,13 @@ class TestB7DatetimeTypeMessage:
         with pytest.raises(InvalidTimeError, match=r"got int.*timezone-aware"):
             solar_position(5, 0.0, 0.0)
 
+    @pytest.mark.parametrize("value", [np.array([1, 2]), np.array([1.5]), [[T], [T, T]]])
+    def test_other_arrays_are_a_plain_type_error(self, value: Any) -> None:
+        """WP-1.4g B7: non-datetime arrays are InvalidTimeError and never say datetime64."""
+        with pytest.raises(InvalidTimeError) as info:
+            solar_position(value, 0.0, 0.0)
+        assert "datetime64" not in str(info.value)
+
     def test_empty_time_array_is_fine(self) -> None:
         """WP-1.4g B7: the datetime64 check does not misfire on an empty array."""
         res = solar_position(np.array([], dtype=object), 0.0, 0.0)
