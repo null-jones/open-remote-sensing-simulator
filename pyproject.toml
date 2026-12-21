@@ -137,7 +137,7 @@ markers = [
   "slow: takes more than a few seconds; run with -m slow",
   "gpu: needs an NVIDIA GPU; run with -m gpu",
   "network: needs network access; run with -m network",
-  "external: needs a non-Python tool such as libRadtran uvspec; run with -m external",
+  "external: needs data or a tool that is not in the repo, such as the OpenSpecLib release or Mitsuba; run with -m external",
   "exhaustive: rare-regression test (memory bomb, long fuzzing, heavy concurrency); run by the full-tests workflow",
 ]
 xfail_strict = true

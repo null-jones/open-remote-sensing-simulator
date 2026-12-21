@@ -7,7 +7,10 @@ Open Remote Sensing Simulator: a physically based simulator that turns a 3D scen
 ```bash
 mise run setup     # install tools and dependencies
 mise run check     # lint + format check + types + tests; must pass before you report done
-mise run test      # tests only
+mise run test      # tests only, in parallel (4 workers at most)
+mise run test-release  # materials tests on the real OpenSpecLib release; run before merging any change to orss.materials
+mise run test-render   # renderer tests; needs the `render` extra (Mitsuba)
+mise run test-all      # everything except gpu, network and external; over half an hour, only when needed
 mise run fmt       # apply formatting
 mise run doctor    # report which optional components (Mitsuba, libRadtran, CUDA) are available
 ```
@@ -40,7 +43,10 @@ Tool versions (Python, uv, ruff) are pinned by mise. For anything that has no ta
 
 **Tests.**
 - Unit tests use no network, no GPU and no files outside the repo or `tmp_path`.
-- Markers: `slow`, `gpu`, `network`, `external` (needs a non-Python tool such as libRadtran). The default run excludes all four.
+- Markers: `slow`, `gpu`, `network`, `external` (needs data or a tool that is not in the repo, such as the OpenSpecLib release or Mitsuba) and `exhaustive` (expensive guards against rare regressions: memory bombs, long fuzzing, heavy concurrency; keep one fast test of the same kind in the default run). The default run excludes all five. Physics and numerical tests are never `exhaustive`.
+- Tests run in parallel: no shared mutable data, fixed ports or fixed paths, and test ids must be the same in every process (no memory addresses or set order).
+- CI has no release data, so `test-release` is the only guard for tests that use it.
+- Nothing runs on a schedule: CI runs on pushes and pull requests, and the full suite is started by hand.
 - Physics is tested against an independent oracle (a closed-form result, a published number with its citation, or another code), never against the implementation's own earlier output alone.
 - State the tolerance and why. A fixed percentage alone is not a Monte Carlo test: assert a z-score bound (|z| < 5) against a standard error estimated from independent renders, alongside any absolute acceptance tolerance. Derive the seeds of independent renders with `numpy.random.SeedSequence`, not consecutive integers, and record them.
 - Compare relative quantities with `pytest.approx(..., rel=..., abs=0)`; the default absolute tolerance silently passes small expected values.
