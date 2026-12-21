@@ -1,6 +1,58 @@
 """Instrument: optics, spectral response, detector and noise; sensor presets.
 
-Holds the instrument model applied to rendered radiance: band integration with
-per-band SRFs, the system PSF, radiance to electrons to DN with noise, optional
-calibration back to L1B radiance, and the sensor presets in ``presets/``.
+Instrument model v0: turns an at-aperture spectral radiance cube into the detector signal a
+sensor described by a sensor document would record. Spatial effects (point spread function,
+smile, keystone, pushbroom geometry) are not modelled here.
+
+* :func:`band_radiance`: response-weighted mean and band-integrated radiance per band.
+* :func:`signal_electrons`: the radiometric equation, radiance to mean electrons.
+* :func:`make_prnu_map`, :func:`make_dsnu_map`: fixed-pattern noise maps.
+* :func:`collect_charge`, :func:`add_read_noise`, :func:`electrons_to_dn`, :func:`detect`:
+  noise, saturation, gain and quantisation.
+* :func:`simulate_dn`: radiance cube to digital numbers in one call.
+* :func:`analytic_snr`, :func:`snr_for_radiance`: the analytic noise budget and SNR.
+* :func:`detector_parameters_from_spec`, :func:`band_set_from_spec`: inputs from a sensor
+  document.
+
+Equations, assumptions and what is not modelled: ``docs/physics/instrument.md``. The sensor
+document models are in :mod:`orss.instrument.spec`; sensor presets are YAML in
+``spec/presets/``.
 """
+
+from orss.instrument.noise import (
+    MAX_PRNU_RELATIVE_STD,
+    add_read_noise,
+    collect_charge,
+    detect,
+    electrons_to_dn,
+    make_dsnu_map,
+    make_prnu_map,
+)
+from orss.instrument.params import (
+    DetectorParameters,
+    band_set_from_spec,
+    detector_parameters_from_spec,
+)
+from orss.instrument.pipeline import simulate_dn
+from orss.instrument.radiance import BandRadiance, band_radiance, signal_electrons
+from orss.instrument.snr import SnrResult, analytic_snr, snr_for_radiance
+
+__all__ = [
+    "MAX_PRNU_RELATIVE_STD",
+    "BandRadiance",
+    "DetectorParameters",
+    "SnrResult",
+    "add_read_noise",
+    "analytic_snr",
+    "band_radiance",
+    "band_set_from_spec",
+    "collect_charge",
+    "detect",
+    "detector_parameters_from_spec",
+    "electrons_to_dn",
+    "make_dsnu_map",
+    "make_prnu_map",
+    "signal_electrons",
+    "simulate_dn",
+    "snr_for_radiance",
+]
