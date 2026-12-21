@@ -2,6 +2,7 @@
 slugs and project ids, a project recreated under a slug, project deletion that knows the jobs,
 a workspace runner that refuses raw paths, stored error details, pagination, change counter."""
 
+import base64
 import contextlib
 import json
 from collections.abc import Callable
@@ -522,6 +523,13 @@ def test_every_listing_page_has_cursor_has_more_and_a_total_when_unfiltered(
     assert runner.list_jobs().total == 5
     assert runner.list_jobs(states=["failed"]).total is None
     assert "before" not in JobRunner.list_jobs.__wrapped__.__annotations__  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("payload", [b"s2:1", b"1", b":1", b"s1:-1", b"s1:1.5", b"s1:", b"\xff"])
+def test_a_cursor_this_listing_did_not_make_is_refused(runner: JobRunner, payload: bytes) -> None:
+    forged = base64.urlsafe_b64encode(payload).decode().rstrip("=")
+    with pytest.raises(InvalidJobRequestError, match="next_cursor"):
+        runner.list_jobs(cursor=forged)
 
 
 def test_the_default_page_size_is_50(runner: JobRunner) -> None:

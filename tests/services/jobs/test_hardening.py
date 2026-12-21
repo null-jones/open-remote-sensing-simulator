@@ -146,6 +146,28 @@ def test_a_wrong_final_entry_for_a_failed_job_does_not_stop_it_being_pruned_late
     assert runner.prune(0).deleted == (bad.job_id,)  # state.json decides the deletion
 
 
+def test_prune_reads_the_state_again_under_the_lock_before_deleting(
+    runner: JobRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first pass reads without the lock; what it saw may no longer hold at the delete."""
+    job = runner.submit("test.sleep_count", QUICK)
+    runner.wait(job.job_id, 60)
+    real = store_module.JobStore.read_state
+    reads: list[str] = []
+
+    def first_read_is_out_of_date(self: Any, job_id: str) -> StateFile:
+        state = real(self, job_id)
+        reads.append(job_id)
+        return state.model_copy(update={"state": "failed"}) if len(reads) == 1 else state
+
+    monkeypatch.setattr(store_module.JobStore, "read_state", first_read_is_out_of_date)
+    entry = next((runner.jobs_dir / "final").iterdir())
+    entry.rename(entry.with_name(entry.name.replace("~succeeded", "~failed")))
+    assert runner.prune(0, states=["failed"]).deleted == ()
+    assert len(reads) >= 2
+    assert (runner.jobs_dir / job.job_id).is_dir()
+
+
 # ----------------------------------------------------------------- a stray process holding the lock
 
 
@@ -184,6 +206,7 @@ def test_the_lock_descriptor_is_not_inherited_by_programs_the_operation_starts(
         assert alive(stray)
         # the supervisor exits a moment after the final state; once it has, nothing holds the lock
         poll(lambda: not lock_is_held(runner.jobs_dir / job.job_id / "worker.lock"))
+        assert alive(stray)  # freed while the program it started still runs: not inherited
     finally:
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.kill(stray, signal.SIGKILL)
