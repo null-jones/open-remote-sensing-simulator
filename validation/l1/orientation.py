@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import cache
 from itertools import product
 
 import numpy as np
@@ -87,6 +88,12 @@ def match_orientation(image: FloatArray, expected: FloatArray) -> Match:
     return Match(ranked[0] if best >= MINIMUM else "none", best, best - scores[ranked[1]])
 
 
+@cache
+def _hypothesis(solar_azimuth_deg: float, heading_deg: float) -> FloatArray:
+    case = orientation_scene(solar_azimuth_deg, heading_deg)
+    return replace(case, sky=()).oracle().k_dir_per_sr  # skips the slow sky part
+
+
 def diagnose(image: FloatArray) -> Match:
     """Like :func:`match_orientation` for :func:`orientation_scene`'s ``K_dir``, but also
     tries wrong conventions for the sun azimuth and the camera heading (64 hypotheses)."""
@@ -97,7 +104,7 @@ def diagnose(image: FloatArray) -> Match:
     for (s, sun_of), (h, heading_of) in product(
         SUN_CONVENTIONS.items(), HEADING_CONVENTIONS.items()
     ):
-        expected = orientation_scene(sun_of(azimuth), heading_of(heading)).oracle().k_dir_per_sr
+        expected = _hypothesis(sun_of(azimuth), heading_of(heading))
         checked = _check(image, expected)
         for o, turn in ORIENTATIONS.items():
             scores[o, s, h] = _correlation(checked, turn(expected))

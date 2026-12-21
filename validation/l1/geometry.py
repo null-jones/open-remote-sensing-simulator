@@ -139,7 +139,7 @@ def polygon_area(polygon: FloatArray) -> float:
     if len(polygon) < 3:
         return 0.0
     x, y = polygon[:, 0] - polygon[0, 0], polygon[:, 1] - polygon[0, 1]
-    return float(0.5 * np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))
+    return 0.5 * float(x[:-1] @ y[1:] - x[1:] @ y[:-1])  # the closing term is zero
 
 
 def clip_halfspace(polygon: FloatArray, normal: ArrayLike, offset: float) -> FloatArray:

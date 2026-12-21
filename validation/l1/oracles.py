@@ -20,6 +20,7 @@ from validation.l1.geometry import (
     Face,
     FloatArray,
     View,
+    clip_halfspace,
     convex_hull,
     direction,
     intersect,
@@ -49,6 +50,8 @@ class Oracle:
         k_sky: ``(bases, rows, columns, bands)``, dimensionless: radiance per unit radiance of
             each sky basis, basis 0 isotropic.
         k_dir_bound_per_sr, k_sky_bound: largest error of the expected values themselves.
+        edge_bound: largest error of the area fractions in ``abundance`` and
+            ``shadow_fraction``.
         mask: pixels the oracle makes a statement about.
         abundance: fraction of each pixel covered by each material, where the solver knows it.
         smallest_part: area of the smallest distinct surface or lighting condition in each
@@ -66,6 +69,7 @@ class Oracle:
     abundance: dict[str, FloatArray] = field(default_factory=dict)
     smallest_part: FloatArray | None = None
     shadow_fraction: FloatArray | None = None
+    edge_bound: float = 1e-9
 
     def testable(self, samples: int, least_hits: int = 200) -> np.ndarray:
         """Pixels whose standard error can be trusted with ``samples`` paths each in all.
@@ -120,14 +124,23 @@ def is_black(scene: SceneSpec, material: str) -> bool:
 
 def _pixels(view: View, polygon: FloatArray) -> Iterable[tuple[int, int, FloatArray]]:
     """The parts of an image polygon in each pixel it touches."""
-    low = np.floor(polygon.min(axis=0)).astype(int)
-    high = np.ceil(polygon.max(axis=0)).astype(int)
-    for r in range(max(0, low[1]), min(view.rows, high[1])):
-        for c in range(max(0, low[0]), min(view.columns, high[0])):
-            square = np.array([[c, r], [c + 1, r], [c + 1, r + 1], [c, r + 1]], dtype=np.float64)
-            part = intersect(square, polygon)
+    # Clip by the pixel, not by the polygon: a piece may have edges of rounding length.
+    down, right = np.array([0.0, 1.0]), np.array([1.0, 0.0])
+    low, high = _span(polygon[:, 1], view.rows)
+    for r in range(low, high):
+        strip = clip_halfspace(clip_halfspace(polygon, down, r), -down, -(r + 1))
+        if len(strip) == 0:
+            continue
+        first, last = _span(strip[:, 0], view.columns)
+        for c in range(first, last):
+            part = clip_halfspace(clip_halfspace(strip, right, c), -right, -(c + 1))
             if len(part):
                 yield r, c, part
+
+
+def _span(values: FloatArray, count: int) -> tuple[int, int]:
+    """Range of pixels that an interval touches, within ``0 .. count``."""
+    return max(0, math.floor(values.min())), min(count, math.ceil(values.max()))
 
 
 def coverage(view: View, pieces: Sequence[FloatArray]) -> FloatArray:
@@ -207,7 +220,7 @@ def flat_scene(
     wavelength_nm: FloatArray,
     shapes: Sequence[SkyShape] = (ISOTROPIC,),
     *,
-    order: int = 6,
+    order: int = 8,
 ) -> Oracle:
     """Ground, thin horizontal panels, and at most one **black** box. Exact single scattering.
 
@@ -217,7 +230,8 @@ def flat_scene(
     order beside it. That displacement over the pixel size is the error bound.
 
     With a box, only the isotropic sky is solved: ``K_sky = rho (1 - sum of F)`` over the faces
-    turned towards the point.
+    turned towards the point, averaged over the pixel by quadrature. That average is good to
+    1e-5 (tested), the worst place being the foot of a corner of a standing box.
     """
     sun = sun_direction(scene)
     panels: list[Face] = []
@@ -241,6 +255,10 @@ def flat_scene(
     surfaces = [(f.material, [image]) for f, image in zip(panels, images, strict=True)]
     surfaces.append((scene.ground.material, subtract_all([_frame(view)], images)))
 
+    # The sky factor has a kink where a side of the box starts or stops facing the point.
+    # Cutting there keeps the quadrature accurate.
+    kinks = [_ground_trace(view, f) for f in solid if abs(f.normal[2]) < 1e-9]
+
     def sky_seen(points: FloatArray) -> FloatArray:
         seen = np.ones(len(points))
         for f in solid:
@@ -252,6 +270,7 @@ def flat_scene(
     size = (view.rows, view.columns, len(wavelength_nm))
     k_dir, k_sky = np.zeros(size), np.zeros((len(shapes), *size))
     shaded_total = np.zeros(size[:2])
+    open_factor = [open_sky(Z_UP, shape) for shape in shapes]
     abundance: dict[str, FloatArray] = {}
     parts = [coverage(view, [image]) for image in hidden]
     for material, pieces in surfaces:
@@ -265,12 +284,16 @@ def flat_scene(
         shaded_total += shaded
         parts += [covered - shaded, shaded]
         k_dir += ((covered - shaded) * sun[2] / math.pi)[..., None] * rho
-        if solid:
-            seen = average(view, visible, np.zeros(3), Z_UP, sky_seen, order)
+        if solid and shapes:
+            smooth = visible
+            for n, d in kinks:
+                halves = [clip_halfspace(p, m, e) for p in smooth for m, e in ((n, d), (-n, -d))]
+                smooth = [p for p in halves if len(p)]
+            seen = average(view, smooth, np.zeros(3), Z_UP, sky_seen, order)
             k_sky[0] += seen[..., None] * rho
         else:
-            for j, shape in enumerate(shapes):
-                k_sky[j] += covered[..., None] * rho * open_sky(Z_UP, shape)
+            for j, factor in enumerate(open_factor):
+                k_sky[j] += covered[..., None] * rho * factor
     if solid:
         name = next(o.material for o in scene.objects.values() if isinstance(o.geometry, Box))
         abundance[name] = abundance.get(name, np.zeros(size[:2])) + coverage(view, hidden)
@@ -287,12 +310,22 @@ def flat_scene(
         k_dir_per_sr=k_dir,
         k_sky=k_sky,
         k_dir_bound_per_sr=edge * sun[2] / math.pi + 1e-12,
-        k_sky_bound=edge + (2e-4 if solid else 1e-12),
+        k_sky_bound=edge + (2e-5 if solid else 1e-12),
         mask=np.ones(size[:2], dtype=bool),
         abundance=abundance,
         smallest_part=_smallest(parts),
         shadow_fraction=shaded_total,
+        edge_bound=edge + 1e-9,
     )
+
+
+def _ground_trace(view: View, face: Face) -> tuple[FloatArray, float]:
+    """The image line where a vertical face's plane meets z = 0, as ``(normal, offset)``."""
+    start = face.vertices_m[0] * np.array([1.0, 1.0, 0.0])
+    a, b = view.project([start, start + np.cross(face.normal, Z_UP)])
+    normal = np.array([a[1] - b[1], b[0] - a[0]])
+    normal /= np.linalg.norm(normal)
+    return normal, float(normal @ a)
 
 
 def _tiled(view: View, images: Sequence[FloatArray]) -> bool:

@@ -13,6 +13,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cache
 from itertools import pairwise
 
 import numpy as np
@@ -59,9 +60,14 @@ def lobe_sky(zenith_deg: float, azimuth_deg: float, power: int = 8) -> SkyShape:
     )
 
 
+@cache
+def _unit_rule(n: int) -> tuple[FloatArray, FloatArray]:
+    return np.polynomial.legendre.leggauss(n)
+
+
 def gauss_legendre(n: int, low: float, high: float) -> tuple[FloatArray, FloatArray]:
     """Nodes and weights on ``[low, high]``."""
-    x, w = np.polynomial.legendre.leggauss(n)
+    x, w = _unit_rule(n)
     return low + (high - low) * (x + 1) / 2, w * (high - low) / 2
 
 

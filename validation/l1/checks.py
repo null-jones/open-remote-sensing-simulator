@@ -6,7 +6,7 @@ A renderer plugs in as one function, :class:`RenderFunction`.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Protocol
 
@@ -16,6 +16,7 @@ from orss.scene.spec import ConstantSpectrum, SceneSpec, SunAngles, TabulatedSpe
 from validation.l1.cases import Case
 from validation.l1.compare import Comparison, compare, compare_renders
 from validation.l1.geometry import FloatArray
+from validation.l1.oracles import Oracle
 from validation.l1.radiometry import ISOTROPIC, SkyShape
 
 
@@ -28,11 +29,17 @@ class Transfer:
             normal to the beam, sr^-1. All zeros if not rendered.
         k_sky: ``(bases, rows, columns, bands)``, radiance per unit radiance of each sky shape.
         samples: paths per pixel, used to leave out pixels too finely divided to test.
+        abundance: optional truth layer, the fraction of each pixel covered by each material,
+            by material id; compared where the oracle knows it.
+        shadow_fraction: optional truth layer, the fraction of each pixel where a visible
+            surface that is not black is hidden from the sun by an object.
     """
 
     k_dir_per_sr: FloatArray
     k_sky: FloatArray
     samples: int
+    abundance: Mapping[str, FloatArray] | None = None
+    shadow_fraction: FloatArray | None = None
 
 
 class RenderFunction(Protocol):
@@ -45,10 +52,24 @@ class RenderFunction(Protocol):
     def __call__(self, case: Case, seed: np.random.SeedSequence) -> Transfer: ...
 
 
+def _run(
+    render: RenderFunction, case: Case, seed: np.random.SeedSequence, count: int
+) -> list[Transfer]:
+    results = [render(case, child) for child in seed.spawn(count)]
+    size = (case.view.rows, case.view.columns, len(case.wavelength_nm))
+    for r in results:
+        if r.k_dir_per_sr.shape != size or r.k_sky.shape != (len(case.sky), *size):
+            raise ValueError(
+                f"{case.name}: K_dir must have shape {size} (rows, columns, bands) and K_sky "
+                f"{(len(case.sky), *size)}; got {r.k_dir_per_sr.shape} and {r.k_sky.shape}"
+            )
+    return results
+
+
 def _renders(
     render: RenderFunction, case: Case, seed: np.random.SeedSequence, count: int
 ) -> tuple[FloatArray, FloatArray, int]:
-    results = [render(case, child) for child in seed.spawn(count)]
+    results = _run(render, case, seed, count)
     return (
         np.stack([r.k_dir_per_sr for r in results]),
         np.stack([r.k_sky for r in results]),
@@ -70,13 +91,18 @@ def run_case(
     an error that large in the image mean could go unnoticed.
     """
     oracle = case.oracle()
-    k_dir, k_sky, samples = _renders(render, case, seed, renders)
-    pixels = oracle.testable(samples)
+    results = _run(render, case, seed, renders)
+    k_dir = np.stack([r.k_dir_per_sr for r in results])
+    k_sky = np.stack([r.k_sky for r in results])
+    pixels = oracle.testable(sum(r.samples for r in results))
     images = [("K_sky " + s.name, k_sky[:, j], oracle.k_sky[j]) for j, s in enumerate(case.sky)]
     bounds = [oracle.k_sky_bound] * len(images)
     if math.isfinite(oracle.k_dir_bound_per_sr):
         images.append(("K_dir", k_dir, oracle.k_dir_per_sr))
         bounds.append(oracle.k_dir_bound_per_sr)
+    for name, layers, expected in _truth_layers(results, oracle):
+        images.append((name, layers, expected))
+        bounds.append(oracle.edge_bound)
     out: list[Comparison] = []
     for (name, stack, expected), bound in zip(images, bounds, strict=True):
         largest = float(np.abs(expected[oracle.mask]).max())
@@ -91,6 +117,24 @@ def run_case(
             name=f"{case.name}, {name}",
         )
     return out
+
+
+def _truth_layers(
+    results: Sequence[Transfer], oracle: Oracle
+) -> list[tuple[str, FloatArray, FloatArray]]:
+    """Truth layers that both sides have, with a trailing axis of length 1."""
+    layers = []
+    maps = [r.abundance for r in results if r.abundance is not None]
+    if len(maps) == len(results):
+        for material, expected in oracle.abundance.items():
+            # A renderer may leave out a material that it never saw.
+            stack = np.stack([m.get(material, np.zeros(expected.shape)) for m in maps])
+            layers.append((f"abundance of {material}", stack[..., None], expected[..., None]))
+    shadows = [r.shadow_fraction for r in results if r.shadow_fraction is not None]
+    if len(shadows) == len(results) and oracle.shadow_fraction is not None:
+        expected = oracle.shadow_fraction
+        layers.append(("shadow fraction", np.stack(shadows)[..., None], expected[..., None]))
+    return layers
 
 
 def _difference(name: str, stack: FloatArray, scale: float, tolerance: float = 0.0) -> Comparison:

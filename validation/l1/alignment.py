@@ -69,7 +69,7 @@ class ShiftFinder:
             nadir_gsd_m=view.nadir_gsd_m / OVERSAMPLE,
         )
         self._case = case
-        self._fine = case.with_view(fine).oracle().abundance
+        self._fine = replace(case, view=fine, sky=()).oracle().abundance
 
     def _expected(self, layer: FloatArray, rows: int, columns: int) -> FloatArray:
         """Exact layer for a displacement in units of 1 / OVERSAMPLE pixel."""
