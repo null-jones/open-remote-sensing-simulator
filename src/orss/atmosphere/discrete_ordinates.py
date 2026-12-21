@@ -400,8 +400,12 @@ class _Solver:
         below_a = np.array([profile.aerosol_fraction_below(h) for h in levels])
         self.share_r = -np.diff(below_r)
         self.share_a = -np.diff(below_a)
-        self.above_r = 1.0 if altitude_m is None else profile.rayleigh_fraction_below(altitude_m)
-        self.above_a = 1.0 if altitude_m is None else profile.aerosol_fraction_below(altitude_m)
+        self.below_r = 1.0 if altitude_m is None else profile.rayleigh_fraction_below(altitude_m)
+        self.below_a = 1.0 if altitude_m is None else profile.aerosol_fraction_below(altitude_m)
+        # Share of each layer below the sensor, linear within a layer (for the gas seam).
+        top, base = np.array(levels[:-1]), np.array(levels[1:])
+        height = math.inf if altitude_m is None else altitude_m
+        self.below_share = np.clip((height - base) / (top - base), 0.0, 1.0)
 
         self.mu0 = geometry.cos_solar_zenith
         nodes = 0.5 * (leggauss(self.streams // 2)[0] + 1.0)
@@ -435,18 +439,23 @@ class _Solver:
         )
         self.factors = np.array([basis.horizontal_irradiance_factor for basis in bases])
 
-    def solve(self, wavelength_nm: float) -> _Node:
+    def layers(
+        self, wavelength_nm: float, absorption: FloatArray | None = None
+    ) -> tuple[FloatArray, FloatArray, FloatArray, FloatArray, float, float, FloatArray]:
+        """The solver's inputs at one wavelength, from the top down: cumulative optical depth,
+        single-scattering albedo, phase-function moments and delta-M fraction of each layer;
+        then the column Rayleigh and aerosol optical depths and the layers' gas absorption."""
         state = self.state
         at = np.array([wavelength_nm])
         tau_r = float(rayleigh_optical_depth(at, state.surface_pressure_hpa)[0])
         tau_a = float(aerosol_optical_depth(at, state.aod_550nm, state.angstrom_exponent)[0])
+        gas = np.zeros_like(self.share_r) if absorption is None else absorption
         layer_r = tau_r * self.share_r
         layer_a = tau_a * self.share_a
-        extinction = layer_r + layer_a
+        extinction = layer_r + layer_a + gas
         scatter_a = state.aerosol_single_scattering_albedo * layer_a
         scatter = layer_r + scatter_a
         boundaries = np.cumsum(extinction)
-        bottom = float(boundaries[-1])
         omega = np.minimum(scatter / extinction, _MAX_OMEGA)
         moments = (np.outer(layer_r, self.chi_r) + np.outer(scatter_a, self.chi_a)) / scatter[
             :, np.newaxis
@@ -454,7 +463,20 @@ class _Solver:
         moments[:, 0] = 1.0
         forward = np.maximum(moments[:, self.streams], 0.0)
 
-        below = tau_r * self.above_r + tau_a * self.above_a
+        return boundaries, omega, moments, forward, tau_r, tau_a, gas
+
+    def solve(self, wavelength_nm: float, absorption: FloatArray | None = None) -> _Node:
+        """Both solves at one wavelength, or at one monochromatic point of an absorbing gas.
+
+        ``absorption`` is the gas absorption optical depth of each layer, from the top down
+        (the layers of ``LayeredAtmosphere.levels_m(sensor altitude)``), or ``None``. It is the
+        seam for a gas model; the tables of this backend do not use it.
+        """
+        boundaries, omega, moments, forward, tau_r, tau_a, gas = self.layers(
+            wavelength_nm, absorption
+        )
+        bottom = float(boundaries[-1])
+        below = tau_r * self.below_r + tau_a * self.below_a + float(gas @ self.below_share)
         sensor_tau = 0.0 if self.altitude_m is None else min(max(bottom - below, 0.0), bottom)
 
         sun = pydisort(
