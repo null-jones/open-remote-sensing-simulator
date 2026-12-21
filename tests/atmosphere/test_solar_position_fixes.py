@@ -157,6 +157,19 @@ class TestB2Ranges:
             with pytest.raises(NonFiniteInputError, match=r"boolean|string|not"):
                 call()
 
+    @pytest.mark.parametrize(
+        "bad", [np.array([True, False]), np.array(["1.5", "2"]), np.array([1 + 1j])]
+    )
+    def test_bool_string_and_complex_arrays_are_refused(self, bad: Any) -> None:
+        """WP-1.4g B2: numpy arrays of bool, str or complex dtype are refused as well (their
+        dtype, not just Python scalars, is checked)."""
+        with pytest.raises(NonFiniteInputError):
+            solar_position(T, bad, 0.0)
+        with pytest.raises(NonFiniteInputError):
+            direction_vector(bad, 0.0)
+        with pytest.raises(NonFiniteInputError):
+            angles_from_vector(np.stack([bad, bad, bad], axis=-1))
+
 
 # ------------------------------------------------------------------ B3
 

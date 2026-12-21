@@ -789,6 +789,7 @@ def angles_from_vector(vector: ArrayLike) -> tuple[FloatArray, FloatArray]:
 
     Equation: ``z = atan2(hypot(e, n), u)`` and ``a = atan2(e, n)`` mapped to [0, 360).
     The vector need not have unit length; only its direction is used.
+    The components are scaled by a power of two first, so no component size overflows.
 
     Args:
         vector: Array of shape ``(..., 3)``: east, north, up components in any common unit.
