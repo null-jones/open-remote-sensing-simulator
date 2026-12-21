@@ -2,21 +2,24 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
+from typing import Any
 
+import numpy as np
 import pytest
 from tests.services.run.conftest import RunWriter, files_of, plate_scene, sensor_document
 from typer.testing import CliRunner
 
 from orss.cli.main import app
-from orss.errors import RunOutputError, SpecValidationError
-from orss.services.run import run_file
+from orss.errors import RenderError, RunOutputError, SpecValidationError
+from orss.services.run import pipeline, run_file
 
 EXAMPLES = Path(__file__).parents[3] / "examples"
 
 
-class _Stop(Exception):
+class _StopError(Exception):
     pass
 
 
@@ -34,9 +37,9 @@ def test_interrupted_run_leaves_nothing_that_looks_complete(
 
         def progress(_: float, stage: str, stop_at: str = stop_at) -> None:
             if stage.startswith(stop_at):
-                raise _Stop(stage)
+                raise _StopError(stage)
 
-        with pytest.raises(_Stop):
+        with pytest.raises(_StopError):
             run_file(run, out, progress=progress)
         assert not out.exists()
         assert list(out.parent.iterdir()) == []
@@ -52,7 +55,7 @@ def test_interrupted_overwrite_keeps_the_earlier_run(write_run: RunWriter, tmp_p
         if stage.startswith("assembling"):
             raise _Stop
 
-    with pytest.raises(_Stop):
+    with pytest.raises(_StopError):
         run_file(run, out, overwrite=True, progress=progress)
     assert files_of(out) == before
 
@@ -111,3 +114,21 @@ def test_examples_without_spectra_are_refused(
 def test_examples_without_library_spectra_run(name: str, tmp_path: Path) -> None:
     report = run_file(EXAMPLES / f"{name}.run.yaml", tmp_path / "out", preview=True)
     assert (report.output_dir / "product.zarr").is_dir()
+
+
+def test_a_radiance_that_is_not_a_number_is_never_written(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = pipeline.assemble_block
+
+    def poisoned(*args: Any) -> Any:
+        block = real(*args)
+        values = block.radiance_w_m2_sr_nm.copy()
+        values[0, 0] = np.nan
+        return dataclasses.replace(block, radiance_w_m2_sr_nm=values)
+
+    monkeypatch.setattr(pipeline, "assemble_block", poisoned)
+    out = tmp_path / "out"
+    with pytest.raises(RenderError, match="not numbers"):
+        run_file(_small(write_run), out)
+    assert not out.exists()

@@ -30,7 +30,7 @@ from PIL import Image
 from orss import __version__
 from orss.atmosphere.model import AtmosphereTables
 from orss.core import SpectralGrid
-from orss.errors import RunOutputError
+from orss.errors import RenderError, RunOutputError
 from orss.instrument import NO_DATA_DN, band_radiance, simulate_dn_block
 from orss.io import BandTable, Layer, LayerKind, Product, Provenance, write_zarr
 from orss.render.assembly import (
@@ -459,6 +459,14 @@ def _assemble(
         if "surface_reflectance" in cubes:
             seen = truth["surface_reflectance"][where]
             cubes["surface_reflectance"][where] = _band_mean(_to_grid(seen, plan), plan)
+        for name, cube in cubes.items():
+            # No layer of these declares a no-data value, so a NaN here is a fault (a spectrum
+            # that does not cover the run's wavelengths, say) and must not be written.
+            if cube.dtype.kind == "f" and not np.isfinite(cube[where]).all():
+                raise RenderError(
+                    f"{name} came out with values that are not numbers in rows {start + 1} to "
+                    f"{where.stop}; nothing was written. This is a fault in the simulator."
+                )
         if plan.detector is not None:
             result = simulate_dn_block(
                 radiance,
