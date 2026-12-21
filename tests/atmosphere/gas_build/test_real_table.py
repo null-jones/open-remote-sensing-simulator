@@ -62,9 +62,10 @@ def test_sasktran2_agrees_with_hapi(tmp_path: Path, gas: str, low: float, high: 
     nu, hapi = engine.hapi_cross_section(DATA, gas, low, high, 0.01, 100.0, 220.0, tmp_path)
     built = engine.SasktranEngine(DATA, cia=False)
     absorber = built._absorber(gas)._internal  # without the pedestal, which HAPI lacks
-    ours = np.array(
-        absorber.cross_section(nu, np.array([220.0]), np.array([1e4]), np.zeros(1))
-    )[0] * 1e4
+    ours = (
+        np.array(absorber.cross_section(nu, np.array([220.0]), np.array([1e4]), np.zeros(1)))[0]
+        * 1e4
+    )
     # Two codes, one line list: they differ only by their Voigt approximations.
     assert ours.mean() == pytest.approx(hapi.mean(), rel=1e-3, abs=0)
     assert np.abs(ours - hapi).max() < 0.01 * hapi.max()
