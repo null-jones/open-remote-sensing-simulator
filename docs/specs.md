@@ -764,3 +764,34 @@ print(list_presets("atmosphere"))
 `SpecLoadError` and `SpecValidationError` (both `OrssError`) carry the same `issues` list. The
 model base, rules and issue types are in `orss.specs`; the service functions above are in
 `orss.services.specs`.
+
+---
+
+## Checking a run before rendering
+
+`orss check <run.yaml>` (services: `orss.services.geometry`) prints what a run will see and
+warns about layout mistakes; `--plan plan.png` draws a top-down plan and `--json` prints the
+result for programs. Warnings never stop a save or a run, and the exit code is 0 with them.
+
+The summary gives the camera position, the ground point at the image centre, the view angles,
+where "up" in the image points, the pixel size on the ground at the centre and its range over
+the image, the footprint corners, bands, grids, sun and shadows, outputs and the number of
+camera rays (there is no cost estimate yet). The camera is the one the level L1 validation uses,
+with north at the top of the image as nearly as the line of sight allows.
+
+| Code | Reported when |
+|---|---|
+| `camera_inside_object`, `object_above_camera` | The camera is inside an object, or an object reaches its height |
+| `below_ground`, `partly_below_ground` | An object is under z = 0; partly means deeper than 2 cm and 2% of its height |
+| `coplanar_with_ground` | A plane or flat mesh within 0.5 mm of the ground |
+| `floating` | A gap over 10 cm (and 2% of the height) with nothing touching that reaches the ground. `aircraft`, `drone`, `bird`, `cloud` and similar classes are exempt; `tree`, `canopy` and similar are exempt while the gap is at most their height, and `solar`/`pv` panels up to 3 m |
+| `objects_overlap` | Solid objects reach into each other by more than 5 cm and 10% of the smaller one's smallest side (25% for a mesh). Touching, stacking, sitting up to 20% into the object below and interlocking vegetation are not reported |
+| `nothing_in_view`, `out_of_view` | Objects entirely outside the image; scattered copies only when most of their entry is outside |
+| `smaller_than_a_pixel` | An object whose outline is under one pixel |
+| `scene_much_larger_than_image`, `scene_much_smaller_than_image` | Objects span over 5 times the footprint's longer side, or under 1/50 of its shorter side |
+| `shadow_across_image` | A shadow crosses at least 90% of the image and reaches past it |
+| `horizon_in_view`, `sun_below_horizon` | The footprint is unbounded; the image is dark |
+
+Occlusion is not considered. Boxes and planes are exact, spheres and upright cylinders are round
+where two of them or the camera are concerned, and meshes are their oriented bounding boxes.
+Band coverage of the materials is checked with the documents (`spectrum_outside_grid`).

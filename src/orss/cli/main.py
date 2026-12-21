@@ -124,6 +124,42 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         if not report.ok:
             raise typer.Exit(code=1)
 
+    @app.command()
+    def check(
+        run: Annotated[Path, typer.Argument(help="The run document (run.yaml).")],
+        plan: Annotated[
+            Path | None, typer.Option("--plan", help="Write a top-down plan PNG to this file.")
+        ] = None,
+        as_json: Annotated[
+            bool, typer.Option("--json", help="Print the result as JSON for machines.")
+        ] = False,
+    ) -> None:
+        """Say what a run will see and warn about layout mistakes, without rendering.
+
+        Exits 0 whether or not there are geometry warnings, 1 when the documents are not valid
+        and 2 when the plan cannot be written.
+        """
+        from orss.errors import SpecError
+        from orss.services.geometry import check_run_file, render_check
+
+        try:
+            result = check_run_file(run)
+        except SpecError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=1) from None
+        console = Console()
+        if as_json:
+            typer.echo(json.dumps(result.to_dict(), indent=2))
+        else:
+            _print_plain(console, render_check(result))
+        if plan is not None:
+            try:
+                plan.write_bytes(result.plan_png())
+            except OSError as exc:
+                typer.echo(f"error: cannot write {plan}: {exc.strerror}", err=True)
+                raise typer.Exit(code=2) from None
+            typer.echo(f"wrote {plan}", err=True)
+
     schema_app = typer.Typer(
         name="schema",
         help="JSON Schemas of the spec documents.",

@@ -91,6 +91,7 @@ __all__ = [
     "effective_grid",
     "expand_scene",
     "load_run_bundle",
+    "read_mesh_extents",
     "validate_run_documents",
 ]
 
@@ -415,12 +416,12 @@ def _read_meshes[T](
     return found, issues
 
 
-def _expand(
-    scene: SceneSpec, base_dir: Path, scene_dir: str
-) -> tuple[SceneSpec | None, list[Issue]]:
-    """The scene with its scatter placed around the real extents of its meshes."""
-    if not scene.scatter:
-        return scene, []
+def read_mesh_extents(
+    scene: SceneSpec, base_dir: Path, scene_dir: str = ""
+) -> tuple[dict[str, Bounds], list[Issue]]:
+    """The extent of every mesh ``scene`` uses, by mesh path as written, and the files that
+    could not be read. Paths are relative to ``base_dir / scene_dir``, as for
+    :func:`check_mesh_slots`."""
     wanted: list[tuple[tuple[str | int, ...], str]] = [
         (("objects", k), o.geometry.path)
         for k, o in scene.objects.items()
@@ -432,8 +433,16 @@ def _expand(
         for i, c in enumerate(entry.choices)
         if isinstance(c.geometry, Mesh)
     ]
-    bounds: dict[str, Bounds]
-    bounds, issues = _read_meshes(wanted, read_mesh_bounds, base_dir, scene_dir)
+    return _read_meshes(wanted, read_mesh_bounds, base_dir, scene_dir)
+
+
+def _expand(
+    scene: SceneSpec, base_dir: Path, scene_dir: str
+) -> tuple[SceneSpec | None, list[Issue]]:
+    """The scene with its scatter placed around the real extents of its meshes."""
+    if not scene.scatter:
+        return scene, []
+    bounds, issues = read_mesh_extents(scene, base_dir, scene_dir)
     if issues:
         return None, issues
     try:
