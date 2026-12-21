@@ -153,8 +153,15 @@ def estimate_render_run(parameters: RenderRunParameters) -> CostEstimate:
     from orss.services.run.pipeline import disk_bytes
     from orss.services.run.plan import load_run, plan_run
 
-    bundle, pack = load_run(parameters.run_path)
-    plan = plan_run(bundle, Path(parameters.run_path).parent, pack=pack, preview=parameters.preview)
+    try:
+        bundle, pack = load_run(parameters.run_path)
+        base = Path(parameters.run_path).parent
+        plan = plan_run(bundle, base, pack=pack, preview=parameters.preview)
+    except (OrssError, OSError):
+        # The job itself reports what is wrong; an estimator that raised would stop the submit.
+        return CostEstimate(
+            time_s=1.0, confidence="low", basis="the run cannot be resolved; the job will say why"
+        )
     samples = plan.camera.rows * plan.camera.columns * plan.samples_per_pixel
     return CostEstimate(
         time_s=_ATMOSPHERE_S + samples / _SAMPLES_PER_S,
