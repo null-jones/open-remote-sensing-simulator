@@ -166,6 +166,8 @@ def test_every_record_field_survives_save_and_load(partly: Path, tmp_path: Path)
             "measurement_instrument_type",
             "simulated",
             "bandpass_fwhm_nm",
+            # Format 2.2.0: no unknown-geometry spectrum here; test_unknown_geometry.py varies it.
+            "geometry_assumed",
         }, field.name
     columns = set(pq.read_schema(tmp_path / "pack.parquet").names)
     for name in ("measured_low_nm", "missing_reason", "filled_low_nm", "clip_sign",

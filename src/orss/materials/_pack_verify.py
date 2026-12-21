@@ -14,6 +14,7 @@ from numpy.typing import NDArray
 from orss.errors import MaterialPackFormatError, PackLicenceError
 from orss.materials._pack_schema import RANGE_COLUMNS, RECORD_COLUMNS
 from orss.materials._spdx import LicenceSyntaxError
+from orss.materials.attributions import required_attributions
 from orss.materials.licence import (
     ANY_STATED,
     COMMERCIAL_REDISTRIBUTABLE,
@@ -78,12 +79,16 @@ def check_columns(table: pa.Table) -> None:
 
 
 def check_new_fields(table: pa.Table, values: NDArray[np.float32]) -> None:
-    """The fields of format 2.1.0 agree with each other and with the values: the tier is the
-    one the geometry gives, the scale is a known one, the two resampling counts add up to the
+    """The fields of format 2.1.0 and 2.2.0 agree with each other and with the values: the tier is
+    the one the geometry gives (``B`` for an assumed laboratory geometry), a ``geometry_assumed``
+    spectrum has geometry ``unknown``, kind ``reflectance_factor`` and scale ``sample``, the
+    scale is a known one, the two resampling counts add up to the
     number of finite values and agree with the bin-mean share, and the point-value ranges are
     recorded in order, or not at all (a pack read from format 2.0)."""
     ids = table.column("spectrum_id").to_pylist()
     geometry = table.column("geometry").to_pylist()
+    assumed = table.column("geometry_assumed").to_pylist()
+    kinds = table.column("reflectance_kind").to_pylist()
     for row, (tier, scale) in enumerate(
         zip(
             table.column("reflectance_tier").to_pylist(),
@@ -91,10 +96,24 @@ def check_new_fields(table: pa.Table, values: NDArray[np.float32]) -> None:
             strict=True,
         )
     ):
-        if tier != reflectance_tier(geometry[row]):
+        if assumed[row]:
+            if geometry[row] != "unknown" or kinds[row] != "reflectance_factor":
+                raise MaterialPackFormatError(
+                    f"spectrum {ids[row]!r}: geometry_assumed is true, which needs geometry "
+                    f"'unknown' and reflectance_kind 'reflectance_factor'; the record has "
+                    f"{geometry[row]!r} and {kinds[row]!r}"
+                )
+            if scale != "sample":
+                raise MaterialPackFormatError(
+                    f"spectrum {ids[row]!r}: geometry_assumed is true, which gives scale "
+                    f"'sample', not {scale!r}"
+                )
+        if tier != reflectance_tier(geometry[row], bool(assumed[row])):
             raise MaterialPackFormatError(
                 f"spectrum {ids[row]!r}: reflectance_tier {tier!r} is not "
-                f"{reflectance_tier(geometry[row])!r}, the tier of geometry {geometry[row]!r}"
+                f"{reflectance_tier(geometry[row], bool(assumed[row]))!r}, the tier of geometry "
+                f"{geometry[row]!r}"
+                + (" assumed to be a laboratory reflectance factor" if assumed[row] else "")
             )
         if scale not in SCALES:
             raise MaterialPackFormatError(
@@ -269,6 +288,17 @@ def verify_consistency(
                 f"spectrum {spectrum_id!r}: source_file {files[row]!r} is not the file "
                 f"{by_collection[collection_id]['file_name']!r} recorded for {collection_id!r}"
             )
+
+    expected_attributions = required_attributions(
+        zip(collections, bases, strict=True), sources
+    )
+    if footer["attributions"] != expected_attributions:
+        raise MaterialPackFormatError(
+            "attributions disagree with the spectra: the licences of the spectra require "
+            f"{[a['licence'] for a in expected_attributions]} to be recorded with their "
+            "citations and notices (orss.materials.attributions.required_attributions), but "
+            "the footer's 'attributions' differs; a pack must carry what its licences require"
+        )
 
     counts = Counter(licences)
     if dict(sorted(counts.items())) != footer["licences_included"]:

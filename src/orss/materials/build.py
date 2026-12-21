@@ -15,6 +15,7 @@ import orss
 from orss.core import SpectralGrid
 from orss.errors import DuplicateCollectionError, InvalidSelectionError
 from orss.materials import _spec
+from orss.materials.attributions import required_attributions
 from orss.materials.collection import CollectionFile, SourceRow, open_collection
 from orss.materials.licence import COMMERCIAL_REDISTRIBUTABLE, LicenceOutcome, LicencePolicy
 from orss.materials.pack import PACK_FORMAT_VERSION, MaterialPack, SpectrumRecord
@@ -40,7 +41,11 @@ from orss.materials.selection import (
     assign_class,
     reflectance_kind,
 )
-from orss.materials.tiers import measurement_scale, reflectance_tier
+from orss.materials.tiers import (
+    is_laboratory_measurement,
+    measurement_scale,
+    reflectance_tier,
+)
 
 __all__ = ["build_pack"]
 
@@ -95,6 +100,20 @@ class _Builder:
             Exclusion(row.id, source.collection_id, reason, row.license, truncate(detail))
         )
 
+    def assumes_geometry(self, row: SourceRow) -> bool:
+        """True if ``row`` is admitted as a laboratory reflectance factor of unknown geometry
+        (``Selection.assume_laboratory_geometry``): geometry ``unknown`` and not listed in the
+        selection, a measured (not simulated) laboratory spectrum."""
+        return (
+            row.geometry == "unknown"
+            and "unknown" not in self.selection.geometries
+            and self.selection.assume_laboratory_geometry
+            and row.simulated is not True
+            and is_laboratory_measurement(
+                row.measurement_instrument_type, row.measurement_laboratory, row.measurement_venue
+            )
+        )
+
     def select(
         self, row: SourceRow, source: CollectionFile, refs: dict[str, str]
     ) -> tuple[str, ...] | None:
@@ -108,9 +127,10 @@ class _Builder:
                 f"quantity {row.quantity!r}; selected {sel.quantity!r}",
             )
             return None
-        if row.geometry not in sel.geometries:
+        if row.geometry not in sel.geometries and not self.assumes_geometry(row):
             note = (
-                " (unknown geometry is excluded unless the allowlist names it)"
+                " (unknown geometry is admitted only for a measured laboratory spectrum, see "
+                "Selection.assume_laboratory_geometry, or if the allowlist names it)"
                 if (row.geometry == "unknown")
                 else ""
             )
@@ -177,9 +197,17 @@ class _Builder:
         if isinstance(result, Rejected):
             self.exclude(row, source, result.reason, result.detail)
             return
+        assumed = self.assumes_geometry(row)
         record = {
             "spectrum_id": row.id,
-            "class_name": assign_class(self.class_rules, row.material_category, row.material_name),
+            "class_name": assign_class(
+                self.class_rules,
+                row.material_category,
+                row.material_name,
+                row.material_subcategory,
+                source.collection_id,
+                row.sample_description,
+            ),
             "collection_id": source.collection_id,
             "original_id": row.original_id,
             "name": row.name,
@@ -187,7 +215,8 @@ class _Builder:
             "material_category": row.material_category,
             "quantity": row.quantity,
             "geometry": row.geometry,
-            "reflectance_kind": reflectance_kind(row.geometry),
+            "reflectance_kind": "reflectance_factor" if assumed else reflectance_kind(row.geometry),
+            "geometry_assumed": assumed,
             "license": row.license,
             "license_basis": basis,
             "dataset_id": row.dataset_id,
@@ -198,8 +227,8 @@ class _Builder:
             "source_max_nm": result.source_max_nm,
             "source_samples": int(row.wavelengths.size),
             "source_max_step_nm": result.source_max_step_nm,
-            "reflectance_tier": reflectance_tier(row.geometry),
-            "scale": measurement_scale(row.geometry, row.measurement_instrument_type),
+            "reflectance_tier": reflectance_tier(row.geometry, assumed),
+            "scale": measurement_scale(row.geometry, row.measurement_instrument_type, assumed),
             "measurement_instrument_type": row.measurement_instrument_type,
             "simulated": row.simulated,
             "bandpass_fwhm_nm": bandpass_median_nm(
@@ -400,6 +429,7 @@ def build_pack(
             builder.add(row, source, refs)
     values, records = builder.finish()
     report = ExclusionReport.from_entries(builder.exclusions)
+    sources_entries = [_source_entry(source) for source in ordered]
     metadata = {
         "pack_format_version": PACK_FORMAT_VERSION,
         "software": {"name": "orss", "version": orss.__version__},
@@ -410,7 +440,7 @@ def build_pack(
         "licence_policy": policy.to_dict(),
         "processing": processing.to_dict(),
         "class_rules": [rule.to_dict() for rule in rules],
-        "sources": [_source_entry(source) for source in ordered],
+        "sources": sources_entries,
         "licence_definitions": {
             s.collection_id: s.footer["collection"].get("license_refs", {}) for s in ordered
         },
@@ -425,6 +455,9 @@ def build_pack(
             for s in ordered
         },
         "licences_included": _count(r.license for r in records),
+        "attributions": required_attributions(
+            ((r.collection_id, r.license_basis) for r in records), sources_entries
+        ),
         "exclusions": report.to_dict(),
     }
     return MaterialPack(grid, values, records, metadata)

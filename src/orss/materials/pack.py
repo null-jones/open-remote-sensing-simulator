@@ -72,6 +72,7 @@ from orss.materials._pack_verify import (
     verify_consistency,
 )
 from orss.materials._progress import ProgressCallback
+from orss.materials.attributions import required_attributions
 from orss.materials.licence import LicencePolicy
 from orss.materials.report import Exclusion, ExclusionReport, ReasonCode
 
@@ -525,6 +526,10 @@ class MaterialPack:
         kept = [self.records[row] for row in keep]
         if "licences_included" in meta:  # the recorded counts must agree with the kept records
             meta["licences_included"] = dict(sorted(Counter(r.license for r in kept).items()))
+        if "sources" in meta:  # the attributions follow the kept spectra too
+            meta["attributions"] = required_attributions(
+                ((r.collection_id, r.license_basis) for r in kept), meta["sources"]
+            )
         return MaterialPack(self.grid, self.values[keep], kept, meta)
 
     # ------------------------------------------------------------------ storage

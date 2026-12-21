@@ -74,6 +74,11 @@ class SpectrumRecord:
         point_value_ranges_nm: ``(low, high)`` nm of each run of point values, from the lower
             bin edge of its first value to the upper bin edge of its last; None for a spectrum
             read from a pack of format 2.0, which did not record them.
+        geometry_assumed: True if the source geometry is ``unknown`` and the spectrum was admitted
+            as a laboratory reflectance factor (``Selection.assume_laboratory_geometry``); its
+            ``reflectance_kind`` is then ``"reflectance_factor"``, its tier ``"B"`` and its
+            scale ``"sample"``, all assumed. ``pack.for_run(include_geometry_assumed=False)``
+            leaves such spectra out. False for every spectrum of a pack of format 2.1 or older.
     """
 
     spectrum_id: str
@@ -116,10 +121,15 @@ class SpectrumRecord:
     bin_mean_count: int = 0
     point_value_count: int = 0
     point_value_ranges_nm: tuple[tuple[float, float], ...] | None = ()
+    geometry_assumed: bool = False
 
     def __post_init__(self) -> None:
         if not self.reflectance_tier:  # derived from the geometry unless given
-            object.__setattr__(self, "reflectance_tier", reflectance_tier(self.geometry))
+            object.__setattr__(
+                self,
+                "reflectance_tier",
+                reflectance_tier(self.geometry, self.geometry_assumed),
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,6 +184,7 @@ def records_table(records: Sequence[SpectrumRecord]) -> pa.Table:
     columns["point_ranges_recorded"] = pa.array(
         [r.point_value_ranges_nm is not None for r in records], pa.bool_()
     )
+    columns["geometry_assumed"] = pa.array([r.geometry_assumed for r in records], pa.bool_())
     return pa.table([columns[name] for name in RECORD_NAMES], names=list(RECORD_NAMES))
 
 
@@ -194,6 +205,7 @@ def decode_records(table: pa.Table, start: int, stop: int) -> list[SpectrumRecor
                 "measurement_instrument_type",
                 "has_missing",
                 "simulated",
+                "geometry_assumed",
             )
         }
         item["license_basis"] = tuple(data["license_basis"][row])

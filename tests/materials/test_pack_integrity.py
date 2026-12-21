@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 import pyarrow as pa
 import pytest
-from packfile import NEW_IN_2_1, forge, read_parts, with_column, write_parts
+from packfile import NEW_IN_2_1, NEW_IN_2_2, forge, read_parts, with_column, write_parts
 from packkit import AXIS, GRID, collection, direct_pack, rich_collections, row
 
 from orss.core import SpectralGrid
@@ -191,11 +191,11 @@ def test_the_constructor_sets_the_format_version_and_refuses_another(tmp_path: P
     del meta["pack_format_version"]
     again = MaterialPack(pack.grid, pack.values, list(pack.records), meta)
     assert again == pack
-    assert again.metadata["pack_format_version"] == "2.1.1"
+    assert again.metadata["pack_format_version"] == "2.2.0"
     meta["pack_format_version"] = "2.0.0"
     with pytest.raises(MaterialPackFormatError, match="pack_format_version"):
         MaterialPack(pack.grid, pack.values, list(pack.records), meta)
-    meta["pack_format_version"] = "2.1.1"
+    meta["pack_format_version"] = "2.2.0"
     MaterialPack(pack.grid, pack.values, list(pack.records), meta)
 
 
@@ -304,6 +304,10 @@ def _as_2_0(
     """The pack re-encoded as format 2.0.0 with its hash recomputed (as the reviewer did)."""
     parts = read_parts(source)
     parts.footer["pack_format_version"] = "2.0.0"
+    del parts.footer["attributions"]  # a 2.2.0 footer key
+    parts.spectra = parts.spectra.drop_columns(
+        [c for c in parts.spectra.column_names if c in NEW_IN_2_2]
+    )
     if not keep_new_columns:
         parts.spectra = parts.spectra.drop_columns(
             [c for c in parts.spectra.column_names if c in NEW_IN_2_1]
@@ -325,11 +329,12 @@ def test_a_pack_re_encoded_as_2_0_0_reports_its_true_format_version(
     old = MaterialPack.load(_as_2_0(path, tmp_path / "old.parquet"))
     assert old.format_version == "2.0.0"
     assert old.metadata["file_format_version"] == "2.0.0"
-    assert old.metadata["pack_format_version"] == "2.1.1"
+    assert old.metadata["pack_format_version"] == "2.2.0"
     assert {r.scale for r in old.records} == {"unknown"}
-    assert pack.format_version == pack.metadata["file_format_version"] == "2.1.1"
+    assert {r.geometry_assumed for r in old.records} == {False}
+    assert pack.format_version == pack.metadata["file_format_version"] == "2.2.0"
     saved = MaterialPack.load(old.save(tmp_path / "again.parquet"))
-    assert saved.format_version == "2.1.1"
+    assert saved.format_version == "2.2.0"
     assert saved == old
 
 
@@ -351,7 +356,7 @@ def test_a_2_0_file_must_have_exactly_the_2_0_columns_and_a_2_1_file_the_2_1_col
         rehash=False,
     )
     with pytest.raises(
-        MaterialPackFormatError, match=r"format 2\.1\.1.*missing \['scale', 'simulated'\]"
+        MaterialPackFormatError, match=r"format 2\.2\.0.*missing \['scale', 'simulated'\]"
     ):
         MaterialPack.load(lacking)
 

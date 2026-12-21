@@ -143,6 +143,15 @@ class SourceRow:
     #: None when the column is absent or null. Decides the water-vapour-band rule
     #: (``sunlit_water_bands``).
     measurement_light_source: str | None = None
+    #: ``measurement_laboratory``, ``measurement_venue`` (for example ``"laboratory"``,
+    #: ``"outdoor"``, ``"airborne"``), ``material_subcategory`` and ``sample_description`` as
+    #: stored; None when the column is absent or null. They decide whether a spectrum of unknown
+    #: geometry is a laboratory measurement (:func:`orss.materials.is_laboratory_measurement`)
+    #: and let a class rule match on subcategory or description.
+    measurement_laboratory: str | None = None
+    measurement_venue: str | None = None
+    material_subcategory: str | None = None
+    sample_description: str | None = None
     measurement_processing: tuple[str, ...] | None = None
     #: ``bandpass_fwhm`` in ``wavelength_unit`` (float32; NaN where unknown), same length as
     #: ``wavelengths``.
@@ -446,6 +455,10 @@ _READ_OPTIONAL: Final = (
     "measurement_instrument_type",
     "measurement_reference",
     "measurement_light_source",
+    "measurement_laboratory",
+    "measurement_venue",
+    "material_subcategory",
+    "sample_description",
     "measurement_processing",
     "bandpass_fwhm",
     "material_keywords",
@@ -532,6 +545,10 @@ _OPTIONAL_STRING_FIELDS: Final = (
     "measurement_instrument_type",
     "measurement_reference",
     "measurement_light_source",
+    "measurement_laboratory",
+    "measurement_venue",
+    "material_subcategory",
+    "sample_description",
 )
 #: Columns of lists of samples: their length limits are checked before decoding and expansion.
 _SAMPLE_COLUMNS: Final = ("wavelengths", "values", "bandpass_fwhm")
@@ -995,6 +1012,26 @@ class CollectionFile:
                 measurement_light_source=(
                     optional_text["measurement_light_source"][row]
                     if "measurement_light_source" in optional_text
+                    else None
+                ),
+                measurement_laboratory=(
+                    optional_text["measurement_laboratory"][row]
+                    if "measurement_laboratory" in optional_text
+                    else None
+                ),
+                measurement_venue=(
+                    optional_text["measurement_venue"][row]
+                    if "measurement_venue" in optional_text
+                    else None
+                ),
+                material_subcategory=(
+                    optional_text["material_subcategory"][row]
+                    if "material_subcategory" in optional_text
+                    else None
+                ),
+                sample_description=(
+                    optional_text["sample_description"][row]
+                    if "sample_description" in optional_text
                     else None
                 ),
                 measurement_processing=flags,

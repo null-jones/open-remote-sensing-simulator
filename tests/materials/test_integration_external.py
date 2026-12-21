@@ -127,20 +127,25 @@ def test_dlr_axis_holes_are_missing_not_bridged() -> None:
 # An oracle for the licence rule that shares no code with the package: a denylist written here,
 # applied to the licence of each admitted spectrum as read from the source files with pyarrow.
 
-#: The three LicenseRef- identifiers reviewed in WP-1.3d (the only ones a default pack may hold).
+#: The LicenseRef- identifiers the default policy pins (the only ones a default pack may hold):
+#: three reviewed in WP-1.3d and the ECOSTRESS terms admitted by the owner in WP-1.3k.
 REVIEWED_REFS = frozenset(
     {
         "LicenseRef-USGS-PublicDomain",
         "LicenseRef-NASA-EOSDIS-Open",
         "LicenseRef-EcoSIS-CC-BY",
+        "LicenseRef-ECOSTRESS-Terms",
     }
 )
 #: An SPDX token (split at '-', '.', '+' and spaces) that is a non-commercial, share-alike or
 #: no-derivatives marker, in any case (CC-BY-NC-4.0, CC-BY-SA-3.0, CC-BY-ND-4.0, GPL-style SA).
 MARKER_TOKENS = frozenset({"NC", "SA", "ND"})
 #: Whole-identifier substrings that are refused whatever the tokens: unknown, database-share-alike
-#: and weak-copyleft licences.
+#: and weak-copyleft licences. ``MPL-2.0`` itself is admitted since WP-1.3k (SLUM): see
+#: ``ADMITTED_COPYLEFT``.
 DENIED_SUBSTRINGS = ("NOASSERTION", "ODBL", "MPL")
+#: The one weak-copyleft licence the owner admitted (2026-12-21), exact text.
+ADMITTED_COPYLEFT = frozenset({"MPL-2.0"})
 
 
 def alternative_is_denied(alternative: str) -> bool:
@@ -149,6 +154,8 @@ def alternative_is_denied(alternative: str) -> bool:
     for part in re.split(r"\s+AND\s+", alternative.strip(" ()")):
         part = part.strip(" ()")
         upper = part.upper()
+        if part in ADMITTED_COPYLEFT:
+            continue
         if any(bad in upper for bad in DENIED_SUBSTRINGS):
             return True
         if upper.startswith("LICENSEREF-") and part not in REVIEWED_REFS:
@@ -174,10 +181,10 @@ def test_the_denylist_oracle_itself() -> None:
         "CC-BY-NC-SA-4.0",
         "NOASSERTION",
         "ODbL-1.0",
-        "MPL-2.0",
+        "MPL-1.1",
         "LicenseRef-EcoSIS-CC-NC",
         "CC0-1.0 AND CC-BY-NC-4.0",
-        "CC-BY-NC-4.0 OR MPL-2.0",
+        "CC-BY-NC-4.0 OR MPL-1.1",
     ):
         assert denied(bad), bad
     for good in (
@@ -190,6 +197,8 @@ def test_the_denylist_oracle_itself() -> None:
         "PDDL-1.0",
         "CDLA-Permissive-2.0",
         "LicenseRef-USGS-PublicDomain",
+        "LicenseRef-ECOSTRESS-Terms",
+        "MPL-2.0",
         "CC0-1.0 OR CC-BY-NC-4.0",
     ):
         assert not denied(good), good
