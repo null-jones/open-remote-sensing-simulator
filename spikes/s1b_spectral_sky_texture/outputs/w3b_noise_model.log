@@ -1,0 +1,17 @@
+multinomial pure-pixel adjacent correlation, p = 1/7: -0.400
+B1 independent   256 spp hero                : z rms 1.02 | rel SD 0.0980 | adj -0.40 [-0.41,-0.39] lag7 +1.00 [+1.00,+1.00] | jitter 0.0905 | span residual 3.5e-01
+B1 independent   256 spp ideal_common_sample : zero variance (every sample of a pure pixel gives the same spectrum)
+B1 independent  1024 spp hero                : z rms 1.08 | rel SD 0.0479 | adj -0.40 [-0.41,-0.39] lag7 +1.00 [+1.00,+1.00] | jitter 0.0444 | span residual 1.8e-01
+B1 independent  1024 spp ideal_common_sample : zero variance (every sample of a pure pixel gives the same spectrum)
+B1 stratified    256 spp hero                : z rms 1.12 | rel SD 0.0149 | adj -0.52 [-0.53,-0.50] lag7 +1.00 [+1.00,+1.00] | jitter 0.0135 | span residual 5.9e-02
+B1 stratified    256 spp ideal_common_sample : zero variance (every sample of a pure pixel gives the same spectrum)
+B1 stratified   1024 spp hero                : z rms 1.03 | rel SD 0.0037 | adj -0.51 [-0.53,-0.50] lag7 +1.00 [+1.00,+1.00] | jitter 0.0036 | span residual 1.5e-02
+B1 stratified   1024 spp ideal_common_sample : zero variance (every sample of a pure pixel gives the same spectrum)
+B2 independent   256 spp hero                : z rms 1.10 | rel SD 0.1160 | adj -0.27 [-0.28,-0.26] lag7 +0.62 [+0.61,+0.64] | jitter 0.1104 | span residual 2.3e-01
+B2 independent   256 spp ideal_common_sample : z rms 1.11 | rel SD 0.0332 | adj +0.74 [+0.73,+0.74] lag7 -0.20 [-0.23,-0.17] | jitter 0.0266 | span residual 2.7e-15
+B2 independent  1024 spp hero                : z rms 1.08 | rel SD 0.0587 | adj -0.27 [-0.28,-0.26] lag7 +0.63 [+0.61,+0.64] | jitter 0.0557 | span residual 1.1e-01
+B2 independent  1024 spp ideal_common_sample : z rms 1.04 | rel SD 0.0167 | adj +0.74 [+0.73,+0.74] lag7 -0.20 [-0.23,-0.17] | jitter 0.0135 | span residual 8.8e-15
+B2 stratified    256 spp hero                : z rms 1.09 | rel SD 0.0566 | adj -0.26 [-0.27,-0.25] lag7 -0.10 [-0.13,-0.08] | jitter 0.0578 | span residual 9.8e-02
+B2 stratified    256 spp ideal_common_sample : z rms 1.10 | rel SD 0.0132 | adj +0.74 [+0.73,+0.74] lag7 -0.20 [-0.23,-0.18] | jitter 0.0106 | span residual 3.0e-15
+B2 stratified   1024 spp hero                : z rms 1.06 | rel SD 0.0271 | adj -0.27 [-0.28,-0.26] lag7 -0.17 [-0.19,-0.15] | jitter 0.0279 | span residual 4.6e-02
+B2 stratified   1024 spp ideal_common_sample : z rms 1.03 | rel SD 0.0046 | adj +0.74 [+0.73,+0.74] lag7 -0.21 [-0.24,-0.18] | jitter 0.0037 | span residual 1.1e-14

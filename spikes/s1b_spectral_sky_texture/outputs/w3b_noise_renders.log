@@ -1,0 +1,7 @@
+jitc_llvm_init(): LLVM API initialization failed ..
+B2 stratified  1024 spp hero_one_multichannel_render        : rel SD 0.0274 | adj -0.27 [-0.28,-0.26] lag7 -0.15 [-0.18,-0.13] | jitter 0.0285 | span residual 4.7e-02 | image-mean max|rel| 8.1e-04 [3 s]
+B2 stratified  1024 spp one_render_per_channel_shared_seed  : rel SD 0.0046 | adj +0.73 [+0.72,+0.73] lag7 -0.20 [-0.23,-0.17] | jitter 0.0038 | span residual 7.6e-04 | image-mean max|rel| 2.6e-04 [29 s]
+B2 independent 1024 spp hero_one_multichannel_render        : rel SD 0.0581 | adj -0.27 [-0.28,-0.26] lag7 +0.62 [+0.61,+0.64] | jitter 0.0552 | span residual 1.1e-01 | image-mean max|rel| 1.6e-03 [2 s]
+B2 independent 1024 spp one_render_per_channel_shared_seed  : rel SD 0.0165 | adj +0.73 [+0.73,+0.74] lag7 -0.21 [-0.24,-0.17] | jitter 0.0132 | span residual 1.1e-03 | image-mean max|rel| 3.1e-04 [27 s]
+{'spp': 64, 'same_seed_max_abs_rel_dev_of_ratio': 4.4302376966953716e-07, 'other_seed_rms_rel_dev_of_ratio': 0.41171972750736313, 'seeds': [956881450, 2495042710]}
+mise exec -- uv run --project spikes/s1b_spectral_sky_texture python  16  60.12s user 2.84s system 101% cpu 1:02.32 total
