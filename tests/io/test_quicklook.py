@@ -675,6 +675,19 @@ def test_edge_blocks_and_empty_blocks() -> None:
     assert pixels[0, 0].tolist() == list(MAGENTA)
 
 
+def test_infinities_are_left_out_of_block_means() -> None:
+    """WP-1.7 AC5: when downsampling, +/-inf samples are left out of the block mean like NaN.
+
+    One 2 x 2 block [[1, 2], [3, inf]] has mean (1 + 2 + 3) / 3 = 2; the other block is
+    [[4, 4], [4, 4]] = 4. Under (0, 100): lo = 2, hi = 4 -> pixels 0 and 255.
+    """
+    array = np.array([[1.0, 2.0, 4.0, 4.0], [3.0, np.inf, 4.0, 4.0]])
+    result = quicklook(array, max_dim=2, percentiles=FULL)
+    assert result.downsample_factor == 2
+    assert result.stretch[0] == (2.0, 4.0)
+    assert decode(result.png)[1][0, :, 0].tolist() == [0, 255]
+
+
 @pytest.mark.parametrize("max_dim", [0, -1, ql.MAX_DIM_LIMIT + 1, 10**9, 2.0, True, None])
 def test_bad_max_dim_is_rejected(max_dim: Any) -> None:
     """WP-1.7 AC5: max_dim must be an int from 1 to 8192."""
