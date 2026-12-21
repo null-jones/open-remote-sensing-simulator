@@ -388,7 +388,8 @@ def test_processing_is_recorded_per_spectrum(rich: tuple[MaterialPack, Path, Pat
 def test_resampling_rule_is_decided_per_pack_value(tmp_path: Path) -> None:
     """WP-1.3 AC9 as changed by WP-1.3f: on a coarser pack grid (step 200 nm, source step 50 nm)
     the nine interior values are bin means and the two end values (their bins reach beyond the
-    400 to 2400 nm source) point values; the same spectrum on the source's own grid has point values only."""
+    400 to 2400 nm source) point values; the same spectrum on the source's own grid has
+    point values only."""
     path = collection(tmp_path, "aa", [row("aa", 0)])
     coarse = build_pack([path], SpectralGrid.regular(400.0, 2400.0, 200.0))
     assert coarse.records[0].resampling == "mixed"

@@ -98,7 +98,7 @@ def line_function(wavelength_nm: NDArray[np.float64] | float) -> NDArray[np.floa
 
 def line_mean(a: float, b: float) -> float:
     """Analytic mean of :func:`line_function` over ``[a, b]``: ``-5 cos(l/5)`` and the error
-    function (``∫ exp(-u²/2σ²) du = σ sqrt(pi/2) erf(u / (σ sqrt 2))``)."""
+    function (the integral of ``exp(-u^2 / 2 s^2)`` is ``s sqrt(pi/2) erf(u / (s sqrt 2))``)."""
     sine = 0.08 * (-5.0 * (math.cos(b / 5.0) - math.cos(a / 5.0)))
     root = SIGMA_NM * math.sqrt(2.0)
     gauss = (
@@ -121,7 +121,8 @@ def test_fine_source_with_narrow_line_gives_the_analytic_bin_means(tmp_path: Pat
     ``h^2 max|f''| / 12`` over the bin (trapezoid rule, ``h`` = 0.5 nm): 6.7e-5 away from the
     line (``max|f''| = 0.0032``) and 6.3e-3 within 13 nm of it (``max|f''| = 0.3032``), plus
     float32 storage. The point value differs from the bin mean by up to 0.0126 even away from the
-    line (a sinusoid: ``0.08 (1 - sin(1)/1)``; more than ten tolerances at 30 of 40 points) and by 0.2 in the bin holding the line, so
+    line (a sinusoid: ``0.08 (1 - sin(1)/1)``; more than ten tolerances at 30 of 40 points) and
+    by 0.2 in the bin holding the line, so
     replacing the bin mean by interpolation anywhere on the path fails this test (confirmed by
     mutation, see the work package report)."""
     axis = regular(380.0, 820.0, 0.5)
@@ -343,9 +344,11 @@ def test_two_samples_in_the_bin_are_needed_for_a_bin_mean() -> None:
     or two nodes per bin (nodes at 381.5 + 7 i never sit on a bin edge)."""
     axis = 381.5 + 7.0 * np.arange(62, dtype=np.float64)  # 381.5 .. 808.5
     values = 0.2 + 0.3 * (np.arange(62) % 2)  # zigzag: bin mean differs from point value
-    result, rule = resample_to_grid(SpectralGrid(axis), values[None, :], GRID_10)
+    _, rule = resample_to_grid(SpectralGrid(axis), values[None, :], GRID_10)
     grid = GRID_10.wavelength_nm
-    counts = [int(np.sum((axis >= a) & (axis <= b))) for a, b in zip(grid - 5, grid + 5)]
+    counts = [
+        int(np.sum((axis >= a) & (axis <= b))) for a, b in zip(grid - 5, grid + 5, strict=True)
+    ]
     np.testing.assert_array_equal(rule[0] == RULE_BIN_MEAN, np.array(counts) >= 2)
     assert set(counts) == {1, 2}  # both cases occur
 
