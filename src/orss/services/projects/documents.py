@@ -33,13 +33,12 @@ from orss.services.projects._store import (
     Clock,
     Layout,
     canonical_size_issue,
+    check_base,
     check_kind,
     commit_revision,
-    conflict,
     find_revision,
     head_revision,
     list_document_names,
-    names_head,
     open_layout,
     read_history,
     read_page,
@@ -756,9 +755,8 @@ def patch_document(
     if isinstance(patch, str):
         patch = load_patch_text(patch)
     head = require_head(layout, doc_kind, name)
-    if base_revision is not None and not names_head(head, base_revision):
-        find_revision(layout, doc_kind, name, base_revision)  # an unusable reference is not this
-        raise conflict(doc_kind, name, head, base_revision)
+    if base_revision is not None:
+        check_base(layout, doc_kind, name, head, base_revision)
     current = _full(read_text(layout, head), doc_kind)
     patched: Any = (
         apply_json_patch(current, patch)

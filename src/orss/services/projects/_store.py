@@ -89,6 +89,7 @@ _RECORD_FILE = re.compile(r"([0-9]{6,})\.json")
 _MAX_RECORD_BYTES = 1 << 20
 _VIEW_ATTEMPTS = 50
 _HEX = re.compile(r"[0-9a-f]{8,64}")
+_FULL_ID = re.compile(r"[0-9a-f]{64}")
 _NUMBER = re.compile(r"[0-9]{1,7}")
 
 
@@ -457,8 +458,9 @@ def _shown(value: object) -> str:
 
 
 def names_head(head: RevisionInfo, ref: object) -> bool | None:
-    """Whether the revision reference ``ref`` is the head: ``True``/``False``, or ``None`` if
-    ``ref`` is not a usable reference at all. Needs only the head, never the history."""
+    """Whether ``ref`` is the head, decided from the head alone: ``True``/``False`` for a number
+    or a full 64-character id, ``None`` when it cannot be decided without the history (an id
+    prefix, which might be ambiguous) or ``ref`` is not a usable reference."""
     if isinstance(ref, bool):
         return None
     if isinstance(ref, int):
@@ -467,15 +469,16 @@ def names_head(head: RevisionInfo, ref: object) -> bool | None:
         if _NUMBER.fullmatch(ref):
             return int(ref) == head.number
         lowered = ref.lower()
-        if _HEX.fullmatch(lowered):
-            return head.revision_id.startswith(lowered)
+        if _FULL_ID.fullmatch(lowered):
+            return lowered == head.revision_id
     return None
 
 
 def find_revision(layout: Layout, kind: str, name: str, ref: str | int) -> RevisionInfo:
     """Resolve a revision reference: a number, a revision id or a prefix of one (8+ hex).
 
-    Numbers are ASCII digits only (``"3"``, ``3``); ids are case-insensitive hexadecimal.
+    Numbers are ASCII digits only (``"3"``, ``3``); ids are case-insensitive hexadecimal. A
+    prefix that matches more than one revision is refused.
     """
     head = require_head(layout, kind, name)
     if isinstance(ref, bool) or not isinstance(ref, str | int):
@@ -494,7 +497,7 @@ def find_revision(layout: Layout, kind: str, name: str, ref: str | int) -> Revis
             f"{_shown(ref)} is not a revision number or id; give a number 1-{head.number} or "
             "at least 8 hexadecimal characters of a revision id"
         )
-    if head.revision_id.startswith(ref):
+    if ref == head.revision_id:
         return head
     matches = [r for r in read_history(layout, kind, name) if r.revision_id.startswith(ref)]
     if not matches:
@@ -521,6 +524,11 @@ def read_text(layout: Layout, info: RevisionInfo) -> str:
         raise CorruptRevisionError(
             f"{where} refers to content file revisions/objects/{info.content_hash}.yaml, "
             "which is missing"
+        ) from None
+    except LimitExceededError as exc:
+        raise CorruptRevisionError(
+            f"content file revisions/objects/{info.content_hash}.yaml of {where} is too large to "
+            f"be a document: {exc}"
         ) from None
     actual = _digest(data)
     if actual != info.content_hash:
@@ -640,10 +648,13 @@ def check_base(
                 f"document {name!r} yet; omit base_revision to create it"
             )
         return
-    if base is not None and names_head(head, base):
-        return
     if base is not None:
-        find_revision(layout, kind, name, base)  # an unusable reference is not a conflict
+        if names_head(head, base):
+            return
+        # An unusable reference is "not found", not a conflict; a prefix is resolved (and
+        # checked for ambiguity), which reads the history, but only for a prefix or a stale id.
+        if find_revision(layout, kind, name, base).revision_id == head.revision_id:
+            return
     raise conflict(kind, name, head, base)
 
 

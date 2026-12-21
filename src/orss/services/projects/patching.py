@@ -245,7 +245,7 @@ def _step(container: Any, token: str, tokens: Sequence[str], depth: int, op: _Op
     if isinstance(container, dict):
         if token not in container:
             raise op.path_error(
-                f"{op.who}: path {full!r} does not exist: no key {token!r}; "
+                f"{op.who}: path {_show(full)} does not exist: no key {token!r}; "
                 f"{_describe(container, here)}",
                 full,
                 container,
@@ -254,14 +254,14 @@ def _step(container: Any, token: str, tokens: Sequence[str], depth: int, op: _Op
     if isinstance(container, list):
         if not _INDEX.fullmatch(token) or int(token) >= len(container):
             raise op.path_error(
-                f"{op.who}: path {full!r} does not exist: {_show(token)} is not an index of the "
-                f"array; {_describe(container, here)}",
+                f"{op.who}: path {_show(full)} does not exist: {_show(token)} is not an index of "
+                f"the array; {_describe(container, here)}",
                 full,
                 container,
             )
         return container[int(token)]
     raise op.path_error(
-        f"{op.who}: path {full!r} does not exist: cannot step into {token!r}; "
+        f"{op.who}: path {_show(full)} does not exist: cannot step into {token!r}; "
         f"{_describe(container, here)}",
         full,
         container,
@@ -320,7 +320,7 @@ def _add(doc: Any, tokens: list[str], value: Any, op: _Op, budget: _Budget) -> A
             at = int(last)
         else:
             raise op.path_error(
-                f"{op.who}: cannot add at {_pointer(tokens)!r}: {_show(last)} is not a valid "
+                f"{op.who}: cannot add at {_show(_pointer(tokens))}: {_show(last)} is not a valid "
                 f"position; use '-' to append or an index 0-{len(parent)}; "
                 f"{_describe(parent, tokens[:-1])}",
                 tokens,
@@ -330,7 +330,7 @@ def _add(doc: Any, tokens: list[str], value: Any, op: _Op, budget: _Budget) -> A
         parent.insert(at, value)
     else:
         raise op.path_error(
-            f"{op.who}: cannot add at {_pointer(tokens)!r}; {_describe(parent, tokens[:-1])}",
+            f"{op.who}: cannot add at {_show(_pointer(tokens))}; {_describe(parent, tokens[:-1])}",
             tokens,
             parent,
         )
