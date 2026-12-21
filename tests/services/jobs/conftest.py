@@ -12,12 +12,13 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from orss.services.jobs import JobRunner, JobStatus
+from orss.services.jobs import JobRunner, JobStatus, OperationRegistry
 
 WAIT_S = 60.0
 """Upper bound for waiting on a worker; real jobs here take under a second."""
@@ -64,6 +65,7 @@ def make_runner(tmp_path: Path) -> Iterator[Callable[..., JobRunner]]:
 
     def make(**kwargs: Any) -> JobRunner:
         kwargs.setdefault("jobs_dir", tmp_path / "jobs")
+        kwargs.setdefault("registry", OperationRegistry.with_builtins())
         runner = JobRunner(**kwargs)
         runners.append(runner)
         return runner
@@ -136,6 +138,7 @@ def prepare_job(
     state: str = "queued",
     output_dir: Path | None = None,
     project_root: Path | None = None,
+    area: str | None = None,
     grace_s: float = 5.0,
     seq: int = 1,
     spec: Any = None,
@@ -157,11 +160,13 @@ def prepare_job(
         parameters=parameters or {},
         output_dir=str(output_dir) if output_dir else None,
         project_root=str(project_root) if project_root else None,
+        area=area,
         cancel_grace_s=grace_s,
-        submitted_at=1000.0,
+        submitted_utc=datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC),
     )
     paths.record.write_text(record.model_dump_json(), encoding="utf-8")
     paths.state.write_text(StateFile(state=state).model_dump_json(), encoding="utf-8")  # type: ignore[arg-type]
+    store.place_entry(record, state)
     return paths
 
 

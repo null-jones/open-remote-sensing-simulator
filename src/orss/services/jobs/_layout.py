@@ -5,6 +5,10 @@
     <jobs_dir>/
       .lock                     global flock: every state transition happens under it
       .seq                      last queue sequence number
+      .config.json              schema_version and max_concurrent, shared by every process
+      .staging/                 job directories under construction (stale ones are removed)
+      queued/ running/ final/   index: one empty file per job (see below)
+      idem/                     idempotency keys: <sha256 of project and key> -> job id
       <job_id>/
         job.json                submission record, written once (JobRecord)
         state.json              lifecycle state (StateFile), replaced atomically
@@ -13,26 +17,54 @@
         cancel_requested        marker: its existence is the cancellation request
         outcome.json            result or error written by the operation process (OutcomeFile)
         worker.lock             flock held by the supervisor and the operation process
-        worker.log              their stdout and stderr
+        supervisor.lock         flock held by the supervisor only
+        worker.log              their stdout and stderr (bounded)
+
+The index files are derived from ``state.json`` and can be rebuilt (``JobRunner.rebuild_index``).
+They are named ``<seq:012d>~<job_id>~<project hash>`` in ``queued/`` and ``running/`` (``running/``
+holds ``starting`` jobs too) and ``<seq>~<job_id>~<project hash>~<state>`` in ``final/``, so
+that listings sort, filter by state and filter by project from file names alone.
 """
 
+import hashlib
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
 from orss.services.jobs.models import (
+    JOB_SCHEMA_VERSION,
     CostEstimate,
     JobErrorInfo,
+    JobInput,
     JobState,
     OperationSpec,
+    UtcTime,
 )
 
-JOB_ID_PATTERN: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+JOB_ID_PATTERN: Final = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+IDEMPOTENCY_KEY_PATTERN: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 PARTIAL_MARKER_NAME: Final = "ORSS-JOB-PARTIAL.json"
 """Written into the output directory of a job that ended without succeeding."""
+MAX_RECORD_BYTES: Final = 512 * 1024
+"""Largest ``job.json`` the runner writes (parameters included); reading allows twice this."""
+MAX_STATE_FILE_BYTES: Final = 2 * MAX_RECORD_BYTES
+MAX_OUTCOME_BYTES: Final = 4 << 20
+"""Largest ``outcome.json`` the operation process writes; a bigger result fails the job."""
+MAX_OUTCOME_READ_BYTES: Final = 2 * MAX_OUTCOME_BYTES
+MAX_WORKER_LOG_BYTES: Final = 8 << 20
+"""``worker.log`` is cleared by the supervisor when it passes this size."""
+
+Area = Literal["outputs", "cache"]
+
+
+def project_key(project_root: str | None) -> str:
+    """Ten hex digits identifying a project root in index file names (``-`` for none)."""
+    if project_root is None:
+        return "-"
+    return hashlib.sha256(project_root.encode("utf-8")).hexdigest()[:10]
 
 
 @dataclass(frozen=True)
@@ -70,6 +102,10 @@ class JobPaths:
         return self.directory / "worker.lock"
 
     @property
+    def supervisor_lock(self) -> Path:
+        return self.directory / "supervisor.lock"
+
+    @property
     def worker_log(self) -> Path:
         return self.directory / "worker.log"
 
@@ -81,48 +117,82 @@ class _Persisted(BaseModel):
 class JobRecord(_Persisted):
     """``job.json``: what was submitted. Never changes."""
 
-    schema_version: Literal[1] = 1
+    schema_version: Literal[2] = JOB_SCHEMA_VERSION
     job_id: str
     seq: int
     operation: OperationSpec
     parameters: dict[str, JsonValue]
     label: str | None = None
-    output_dir: str | None = None
     project_root: str | None = None
+    area: Area | None = None
+    output_dir: str | None = None
+    output_path: str | None = None
+    inputs: tuple[JobInput, ...] = ()
+    idempotency_key: str | None = None
+    request_fingerprint: str | None = None
     cancel_grace_s: float
-    submitted_at: float
+    submitted_utc: UtcTime
     cost_estimate: CostEstimate | None = None
+
+    @field_validator("cancel_grace_s")
+    @classmethod
+    def _grace(cls, value: float) -> float:
+        if not 0 < value < float("inf"):
+            raise ValueError("cancel_grace_s must be positive and finite")
+        return value
 
 
 class StateFile(_Persisted):
-    """``state.json``: the lifecycle, replaced atomically on every transition."""
+    """``state.json``: the lifecycle, replaced atomically on every transition.
 
-    schema_version: Literal[1] = 1
+    ``revision`` counts the writes (the runner sets it); ``notes`` holds advisory messages
+    about the end of the job (for example that the partial-output marker could not be written).
+    """
+
+    schema_version: Literal[2] = JOB_SCHEMA_VERSION
     state: JobState
-    started_at: float | None = None
-    finished_at: float | None = None
+    revision: int = 0
+    start_attempts: int = 0
+    started_utc: UtcTime | None = None
+    finished_utc: UtcTime | None = None
     supervisor_pid: int | None = None
     worker_pid: int | None = None
     exit_code: int | None = None
     error: JobErrorInfo | None = None
     cancel_mode: Literal["before_start", "cooperative", "hard_deadline"] | None = None
     outputs_partial: bool = False
+    notes: tuple[str, ...] = ()
 
 
 class ProgressFile(_Persisted):
-    """``progress.json``."""
+    """``progress.json``; ``sequence`` counts the reports."""
 
-    schema_version: Literal[1] = 1
+    schema_version: Literal[2] = JOB_SCHEMA_VERSION
+    sequence: int = Field(default=0, ge=0)
     fraction: float = Field(ge=0, le=1)
     stage: str
-    updated_at: float
+    updated_utc: UtcTime
 
 
 class OutcomeFile(_Persisted):
     """``outcome.json``: how the operation process ended, written by that process itself."""
 
-    schema_version: Literal[1] = 1
+    schema_version: Literal[2] = JOB_SCHEMA_VERSION
     kind: Literal["succeeded", "failed", "cancelled"]
     result: dict[str, JsonValue] | None = None
     error: JobErrorInfo | None = None
-    finished_at: float
+    finished_utc: UtcTime
+
+
+class CancelFile(_Persisted):
+    """``cancel_requested``: the request and when it was made."""
+
+    schema_version: Literal[2] = JOB_SCHEMA_VERSION
+    requested_utc: UtcTime
+
+
+class ConfigFile(_Persisted):
+    """``.config.json``: settings every runner and supervisor of the directory agrees on."""
+
+    schema_version: Literal[2] = JOB_SCHEMA_VERSION
+    max_concurrent: int = Field(ge=1)

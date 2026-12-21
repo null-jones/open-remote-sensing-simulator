@@ -49,6 +49,13 @@ BUILTIN_SPECS: tuple[OperationSpec, ...] = (
             "its own process."
         ),
     ),
+    OperationSpec(
+        name="test.stress",
+        function="orss.services.jobs.builtin:stress",
+        parameters="orss.services.jobs.builtin:StressParameters",
+        result="orss.services.jobs.builtin:StressResult",
+        description="Test operation: produces very large, non-finite, noisy or hostile output.",
+    ),
 )
 """Operations that ship with the runner, for tests of the runner and of interfaces."""
 
@@ -182,14 +189,17 @@ class OperationRegistry:
                 name=name,
                 description=op.spec.description,
                 parameters_schema=op.parameters_model.model_json_schema(),
+                result_schema=op.result_model.model_json_schema(),
                 has_cost_estimate=op.estimator is not None,
             )
             for name, op in sorted(self._operations.items())
         )
 
 
-DEFAULT_REGISTRY = OperationRegistry.with_builtins()
-"""The registry a :class:`~orss.services.jobs.JobRunner` uses unless given another."""
+DEFAULT_REGISTRY = OperationRegistry()
+"""The registry a :class:`~orss.services.jobs.JobRunner` uses unless given another. It starts
+empty: the test operations are not offered to interfaces unless a registry from
+:meth:`OperationRegistry.with_builtins` is passed."""
 
 
 def register_operation(spec: OperationSpec, *, replace: bool = False) -> ResolvedOperation:

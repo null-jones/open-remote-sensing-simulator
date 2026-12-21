@@ -55,7 +55,7 @@ def roundtrip(model: BaseModel) -> None:
 
 def test_builtins_registered_and_described() -> None:
     registry = OperationRegistry.with_builtins()
-    assert registry.names() == ("test.fail", "test.sleep_count")
+    assert registry.names() == ("test.fail", "test.sleep_count", "test.stress")
     infos = {i.name: i for i in registry.infos()}
     assert infos["test.sleep_count"].has_cost_estimate
     assert not infos["test.fail"].has_cost_estimate
@@ -66,7 +66,7 @@ def test_builtins_registered_and_described() -> None:
 def test_unknown_operation_lists_registered_ones() -> None:
     with pytest.raises(UnknownOperationError) as info:
         OperationRegistry.with_builtins().get("render")
-    assert info.value.valid == ("test.fail", "test.sleep_count")
+    assert info.value.valid == ("test.fail", "test.sleep_count", "test.stress")
     assert "test.fail, test.sleep_count" in str(info.value)
     assert "'render'" in str(info.value)
 
@@ -172,7 +172,7 @@ def test_unknown_operation_on_submit_names_the_valid_ones(runner: JobRunner) -> 
     with pytest.raises(UnknownOperationError) as info:
         runner.submit("render.scene", {})
     assert "test.fail" in str(info.value)
-    assert error_info(info.value).valid == ("test.fail", "test.sleep_count")
+    assert error_info(info.value).valid == ("test.fail", "test.sleep_count", "test.stress")
     assert list(runner.jobs_dir.glob("job-*")) == []  # nothing was written
 
 
@@ -231,11 +231,12 @@ def test_estimator_failure_is_reported_not_raised_raw(
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
-        ({"label": "x" * 201}, "label must be text of at most 200"),
-        ({"cancel_grace_s": 0}, "cancel_grace_s must be a positive"),
-        ({"cancel_grace_s": True}, "cancel_grace_s must be a positive"),
+        ({"label": "x" * 201}, "label must be at most 200"),
+        ({"cancel_grace_s": 0}, "cancel_grace_s must be a finite number above 0"),
+        ({"cancel_grace_s": True}, "cancel_grace_s must be a number"),
         ({"output_dir": "a", "project_root": "b"}, "not both"),
-        ({"project_root": "/no/such/dir/xyz"}, "is not an existing directory"),
+        ({"project_root": "/no/such/dir/xyz"}, "is not usable as a project"),
+        ({"area": "cache"}, "area and inputs need project_root"),
     ],
 )
 def test_invalid_submit_arguments(
@@ -243,14 +244,6 @@ def test_invalid_submit_arguments(
 ) -> None:
     with pytest.raises(InvalidJobRequestError, match=message):
         runner.submit("test.sleep_count", {}, **kwargs)  # type: ignore[arg-type]
-
-
-@pytest.mark.parametrize("subdir", ["..", "../x", "/abs", "a//b", "a/../b", "", ".hidden", "a b"])
-def test_outputs_subdir_must_be_plain_relative_names(
-    runner: JobRunner, tmp_path: Path, subdir: str
-) -> None:
-    with pytest.raises(InvalidJobRequestError, match="outputs_subdir"):
-        runner.submit("test.sleep_count", {}, project_root=tmp_path, outputs_subdir=subdir)
 
 
 def test_runner_arguments_validated(tmp_path: Path) -> None:
@@ -267,7 +260,7 @@ def test_runner_arguments_validated(tmp_path: Path) -> None:
 
 
 def test_job_id_is_validated_against_traversal(runner: JobRunner) -> None:
-    for bad in ["../x", "a/b", "", ".hidden", "x" * 65, "a\x00b"]:
+    for bad in ["../x", "a/b", "", ".hidden", "x" * 65, "a\x00b", "UPPER"]:
         with pytest.raises(InvalidJobRequestError, match="invalid job id"):
             runner.status(bad)
     with pytest.raises(UnknownJobError, match="there are no jobs"):
@@ -276,13 +269,15 @@ def test_job_id_is_validated_against_traversal(runner: JobRunner) -> None:
 
 def test_unknown_job_lists_known_ids(runner: JobRunner, prepare: Callable[..., object]) -> None:
     prepare(runner.jobs_dir, "known-1", state="succeeded")
-    with pytest.raises(UnknownJobError, match="known job ids include: known-1") as info:
+    with pytest.raises(UnknownJobError, match="recent job ids include: known-1") as info:
         runner.cancel("other")
     assert info.value.valid == ("known-1",)
 
 
 def test_list_arguments_validated(runner: JobRunner) -> None:
-    with pytest.raises(InvalidJobRequestError, match="valid states: queued, running") as info:
+    with pytest.raises(
+        InvalidJobRequestError, match="valid states: queued, starting, running"
+    ) as info:
         runner.list_jobs(states=["done"])
     assert "queued" in info.value.valid
     with pytest.raises(InvalidJobRequestError, match="limit"):
@@ -297,7 +292,7 @@ def test_all_errors_are_job_errors_with_codes() -> None:
         obj = getattr(errors, name)
         if isinstance(obj, type) and issubclass(obj, JobError) and obj is not JobError:
             codes.add(obj.code)
-    assert len(codes) == 9  # every subclass has its own stable code
+    assert len(codes) == 12  # every subclass has its own stable code
 
 
 def test_services_package_exports_the_runner_without_importing_pydantic_eagerly(

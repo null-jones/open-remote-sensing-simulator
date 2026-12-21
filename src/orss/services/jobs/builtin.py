@@ -19,9 +19,12 @@ __all__ = [
     "FailResult",
     "SleepCountParameters",
     "SleepCountResult",
+    "StressParameters",
+    "StressResult",
     "estimate_sleep_count",
     "fail",
     "sleep_count",
+    "stress",
 ]
 
 
@@ -68,7 +71,9 @@ def sleep_count(parameters: SleepCountParameters, context: JobContext) -> SleepC
             context.cancel.raise_if_cancelled()
         if parameters.write_files and context.output_dir is not None:
             name = f"step_{step:05d}.txt"
-            (context.output_dir / name).write_text(f"step {step}\n", encoding="utf-8")
+            fd = context.open_output(name)  # re-checks the directory, writes through the handle
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(f"step {step}\n")
             files.append(name)
         time.sleep(parameters.step_interval_s)
         context.progress.report(step / parameters.steps, f"step {step} of {parameters.steps}")
@@ -119,3 +124,57 @@ def fail(parameters: FailParameters, context: JobContext) -> FailResult:
         os.kill(os.getpid(), signal.SIGKILL)
         time.sleep(60)  # pragma: no cover - the signal ends the process first
     raise RuntimeError(parameters.message)
+
+
+class StressParameters(BaseModel):
+    """Parameters of ``test.stress``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal[
+        "big_result", "nonfinite_result", "huge_int", "noisy", "control_error", "slow_log"
+    ] = Field(
+        description=(
+            "big_result: return size_bytes of text; nonfinite_result: return NaN; huge_int: "
+            "return 2**70; noisy: print size_bytes to stdout then succeed; control_error: raise "
+            "with control characters and a long message; slow_log: log size_bytes characters"
+        )
+    )
+    size_bytes: int = Field(default=1000, ge=0, le=200_000_000, description="size of the output")
+    interval_s: float = Field(
+        default=0.0, ge=0, le=10, description="pause between 1 KiB chunks of noisy output"
+    )
+    factor: float = Field(default=1.0, description="an unbounded number (tests of NaN and inf)")
+    note: str = Field(default="", description="free text carried in the parameters")
+
+
+class StressResult(BaseModel):
+    """Result of ``test.stress``."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    text: str = ""
+    number: float = 0.0
+    big: int = 0
+
+
+def stress(parameters: StressParameters, context: JobContext) -> StressResult:
+    """Produce awkward output on purpose (very large, non-finite, noisy or hostile text)."""
+    mode = parameters.mode
+    if mode == "big_result":
+        return StressResult(text="x" * parameters.size_bytes)
+    if mode == "nonfinite_result":
+        return StressResult(number=float("nan"))
+    if mode == "huge_int":
+        return StressResult(big=2**70)
+    if mode == "noisy":
+        chunk = "n" * 1023 + "\n"
+        for _ in range(parameters.size_bytes // 1024):
+            os.write(1, chunk.encode())
+            if parameters.interval_s:
+                time.sleep(parameters.interval_s)
+        return StressResult(text="done")
+    if mode == "slow_log":
+        context.progress.log("l" * parameters.size_bytes)
+        return StressResult(text="done")
+    raise RuntimeError("\x1b[31mred\x1b[0m \u202eevil" + "z" * 10_000)

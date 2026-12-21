@@ -1,8 +1,8 @@
 """Small file helpers for the jobs directory: atomic replace, bounded reads, advisory locks.
 
-``orss.io._fs`` offers atomic writes, but importing it imports ``orss.io`` (zarr, numpy),
-about 0.8 s on a warm cache, paid by every worker process and by every program that imports
-``orss.services``. The job runner needs only the few lines below, so it has its own.
+The job runner has its own atomic write because importing ``orss.io`` (zarr, numpy) costs about
+0.8 s on a warm cache, paid by every worker process. (The orchestrator may switch it to the
+shared dependency-free module ``orss._fsutil`` once that lands.)
 """
 
 import contextlib
@@ -42,19 +42,35 @@ def read_bounded(path: Path, max_bytes: int) -> str:
 
 
 def tail_lines(path: Path, max_lines: int, max_bytes: int = 1 << 16) -> list[str]:
-    """The last ``max_lines`` lines of ``path``, reading at most ``max_bytes`` from its end."""
+    """The last ``max_lines`` whole lines of ``path``, reading at most ``max_bytes`` from its end.
+
+    A line is whole if it starts at the beginning of the file or just after a line feed. When
+    the read window starts inside a line, that cut line is dropped; when it starts exactly at a
+    line start, that line is kept. A last line without a line feed is kept (a process that
+    died mid-line leaves one). Lines are split on ``\\n`` only.
+    """
     if max_lines <= 0:
         return []
     try:
         with path.open("rb") as handle:
             size = handle.seek(0, os.SEEK_END)
-            handle.seek(max(0, size - max_bytes))
+            start = max(0, size - max_bytes)
+            handle.seek(max(0, start - 1))
             data = handle.read()
     except FileNotFoundError:
         return []
-    lines = data.decode("utf-8", errors="replace").splitlines()
-    if size > max_bytes and lines:
-        lines = lines[1:]  # the first line is probably cut
+    cut = False
+    if start > 0:
+        cut = (
+            data[:1] != b"\n"
+        )  # the byte before the window decides whether its first line is whole
+        data = data[1:]
+    pieces = data.split(b"\n")
+    if pieces and pieces[-1] == b"":
+        pieces.pop()
+    if cut and pieces:
+        pieces = pieces[1:]
+    lines = [p.rstrip(b"\r").decode("utf-8", errors="replace") for p in pieces]
     return lines[-max_lines:]
 
 
