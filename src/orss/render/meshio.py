@@ -27,6 +27,11 @@ from orss.specs.base import suffix_extension
 __all__ = ["load_mesh"]
 
 MAX_TRIANGLES = 20_000_000
+HARMLESS_EXTENSIONS = frozenset(
+    {"KHR_materials_unlit", "KHR_materials_emissive_strength", "KHR_materials_specular",
+     "KHR_materials_ior", "KHR_materials_clearcoat", "KHR_materials_transmission"}
+)  # fmt: skip
+"""glTF extensions that only change how a surface looks, which the scene document decides."""
 ReadFile = Callable[[str], bytes]
 """Reads a file named relative to the mesh's directory."""
 
@@ -305,6 +310,12 @@ class _Gltf:
         from orss.scene.mesh_slots import MAX_NODES
 
         doc = self.doc
+        required = set(doc.get("extensionsRequired", [])) - HARMLESS_EXTENSIONS
+        if required:
+            raise RenderError(
+                f"requires the glTF extensions {sorted(required)}, which are not supported; "
+                "export without them (no mesh or texture compression)"
+            )
         nodes = doc.get("nodes", [])
         children = {c for n in nodes for c in n.get("children", [])}
         roots = [i for i in range(len(nodes)) if i not in children]
