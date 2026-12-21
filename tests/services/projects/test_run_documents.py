@@ -2,9 +2,6 @@
 
 from pathlib import Path
 
-import pytest
-
-from orss.errors import SpecValidationError
 from orss.services.projects import save_document
 from orss.services.specs.documents import check_text
 
@@ -38,14 +35,14 @@ def test_a_run_with_a_missing_document_is_refused_listing_what_exists(
     root: Path, scene_text: str
 ) -> None:
     save_document(root, "scene", "flat", scene_text)
-    with pytest.raises(SpecValidationError) as info:
-        save_document(root, "run", "main", RUN)
-    paths = {i.path: i for i in info.value.issues}
+    refused = save_document(root, "run", "main", RUN)
+    assert not refused.valid
+    paths = {i.path: i for i in refused.issues}
     assert paths["/sensor/path"].code == "reference_not_found"
     assert "no sensor document 'uav'" in paths["/sensor/path"].message
     assert "/atmosphere/path" in paths
     assert "scene" not in " ".join(
-        i.path for i in info.value.issues if i.code == "reference_not_found"
+        i.path for i in refused.issues if i.code == "reference_not_found"
     )
 
 
@@ -62,17 +59,20 @@ def test_a_run_may_not_reach_outside_documents(
         "sensors/uav.yaml",
     ):
         text = RUN.replace("scenes/flat.yaml", path)
-        with pytest.raises(SpecValidationError) as info:
-            save_document(root, "run", "main", text)
-        assert any(i.path == "/scene/path" for i in info.value.issues), path
+        refused = save_document(root, "run", "main", text)
+        assert not refused.valid
+        assert any(i.path == "/scene/path" for i in refused.issues), path
 
 
 def test_a_wrong_kind_reference_names_the_expected_form(
     root: Path, scene_text: str, sensor_text: str, atmosphere_text: str
 ) -> None:
     _fill(root, scene_text, sensor_text, atmosphere_text)
-    with pytest.raises(SpecValidationError, match=r"must be 'scenes/<name>\.yaml'"):
-        save_document(root, "run", "main", RUN.replace("scenes/flat.yaml", "sensors/uav.yaml"))
+    refused = save_document(
+        root, "run", "main", RUN.replace("scenes/flat.yaml", "sensors/uav.yaml")
+    )
+    assert not refused.valid
+    assert any("must be 'scenes/<name>.yaml'" in i.message for i in refused.issues)
 
 
 def test_cross_document_errors_are_reported(
@@ -82,9 +82,9 @@ def test_cross_document_errors_are_reported(
     bad = RUN.replace("outputs: [radiance]", "outputs: [radiance, dn]").replace(
         "sensor: {path: sensors/uav.yaml}", "sensor: {preset: sentinel2a_msi}"
     )  # presets have no aperture
-    with pytest.raises(SpecValidationError) as info:
-        save_document(root, "run", "main", bad)
-    assert any(i.code == "missing_dependency" for i in info.value.issues)
+    refused = save_document(root, "run", "main", bad)
+    assert not refused.valid
+    assert any(i.code == "missing_dependency" for i in refused.issues)
 
 
 def test_presets_and_warnings(root: Path, run_text: str, scene_text: str) -> None:

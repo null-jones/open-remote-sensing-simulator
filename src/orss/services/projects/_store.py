@@ -32,7 +32,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from orss._fsutil import atomic_file, check_path_arg, read_untrusted
+from orss._fsutil import atomic_file, atomic_write, check_path_arg, read_untrusted
 from orss.errors import (
     CorruptRevisionError,
     DocumentNotFoundError,
@@ -40,14 +40,18 @@ from orss.errors import (
     InvalidProjectError,
     LimitExceededError,
     OrssError,
+    ProductAccessError,
     ProductNotFoundError,
+    ProjectIOError,
     ProjectNotFoundError,
     RevisionConflictError,
     RevisionNotFoundError,
+    SpecError,
     SpecValidationError,
     TargetExistsError,
     UnsupportedProjectVersionError,
 )
+from orss.services._common import Problem, escape_text
 from orss.services.projects._paths import check_document_name, check_real_directory
 from orss.services.projects.models import KIND_DIRECTORIES, ProjectManifest, RevisionInfo
 from orss.services.specs.serialization import MAX_DOCUMENT_BYTES, parse_yaml
@@ -143,6 +147,8 @@ class Layout:
 
     root: Path
     manifest: ProjectManifest
+    identity: tuple[int, int] | None = None
+    """``(device, inode)`` of the project directory when it was opened (an internal view)."""
 
     @property
     def objects(self) -> Path:
@@ -167,7 +173,7 @@ def _check_manifest_version(data: object, path: Path) -> None:
     version = data.get("schema_version") if isinstance(data, dict) else None
     if isinstance(version, int) and not isinstance(version, bool) and version > MANIFEST_VERSION:
         raise UnsupportedProjectVersionError(
-            f"{str(path)!r} was written by a newer ORSS (project schema_version {version}; this "
+            f"{MANIFEST_NAME} was written by a newer ORSS (project schema_version {version}; this "
             f"ORSS reads up to {MANIFEST_VERSION}). It is not damaged: upgrade ORSS to open it",
             found=version,
             supported=MANIFEST_VERSION,
@@ -181,11 +187,13 @@ def read_manifest(root: Path) -> ProjectManifest:
         info = os.lstat(path)
     except FileNotFoundError:
         raise ProjectNotFoundError(
-            f"{str(root)!r} is not an ORSS project: there is no {MANIFEST_NAME}; create one with "
+            f"the directory is not an ORSS project: there is no {MANIFEST_NAME}; create one with "
             "create_project"
         ) from None
     if not stat.S_ISREG(info.st_mode):
-        raise InvalidProjectError(f"{str(path)!r} must be a regular file, not a link or directory")
+        raise InvalidProjectError(
+            f"{MANIFEST_NAME} must be a regular file, not a link or directory"
+        )
     try:
         data = read_untrusted(path, "project manifest", MAX_MANIFEST_BYTES)
         parsed = parse_yaml(data, document="project")
@@ -193,17 +201,20 @@ def read_manifest(root: Path) -> ProjectManifest:
         return ProjectManifest.model_validate(parsed.data)
     except ValidationError as exc:
         raise InvalidProjectError(
-            f"{str(path)!r} is not a valid project manifest (schema_version 0 expected):\n"
+            f"{MANIFEST_NAME} is not a valid project manifest (schema_version 0 expected):\n"
             f"{_validation_text(exc)}"
         ) from None
     except ProductNotFoundError:  # pragma: no cover - raced with deletion
-        raise ProjectNotFoundError(f"{str(root)!r} has no {MANIFEST_NAME}") from None
-    except Exception as exc:
-        if isinstance(exc, UnsupportedProjectVersionError | InvalidProjectError):
-            raise
-        issues = getattr(exc, "issues", None)
-        detail = "; ".join(str(i) for i in issues[:3]) if issues else str(exc)
-        raise InvalidProjectError(f"cannot read {str(path)!r}: {detail}") from None
+        raise ProjectNotFoundError(f"the directory has no {MANIFEST_NAME}") from None
+    except ProductAccessError as exc:
+        raise ProjectIOError(
+            f"cannot read {MANIFEST_NAME}: the file system failed the read"
+        ) from exc
+    except SpecError as exc:
+        detail = "; ".join(str(i) for i in exc.issues[:3]) or str(exc)
+        raise InvalidProjectError(f"cannot read {MANIFEST_NAME}: {detail}") from None
+    except LimitExceededError as exc:
+        raise InvalidProjectError(f"cannot read {MANIFEST_NAME}: {exc}") from None
 
 
 def open_layout(root: object) -> Layout:
@@ -221,17 +232,42 @@ def open_layout(root: object) -> Layout:
         raise InvalidProjectError(str(exc)) from None
     path = Path(text).resolve()
     if not path.is_dir():
-        raise ProjectNotFoundError(f"{str(path)!r} is not a directory, so it holds no project")
+        raise ProjectNotFoundError("the path is not a directory, so it holds no project")
     manifest = read_manifest(path)
     for sub in SUBDIRECTORIES:
         try:
             check_real_directory(path / sub, f"project directory {sub!r}")
         except FileNotFoundError:
             raise InvalidProjectError(
-                f"the project at {str(path)!r} is damaged: directory {sub!r} is missing; "
+                f"the project is damaged: directory {sub!r} is missing; "
                 f"expected {', '.join(SUBDIRECTORIES)} next to {MANIFEST_NAME}"
             ) from None
-    return Layout(path, manifest)
+    info = path.stat()
+    return Layout(path, manifest, (info.st_dev, info.st_ino))
+
+
+def check_still_present(layout: Layout) -> None:
+    """Require the project directory to be where it was when the layout was opened.
+
+    A workspace delete renames the project away before it counts what is inside; a save checks
+    this *after* its record is linked, so a save is reported as done only if the project was
+    still in place after the write, and anything written before the rename is seen by the
+    delete's count.
+
+    Raises:
+        ProjectNotFoundError: the project was deleted (or replaced) while the save ran.
+    """
+    try:
+        info = layout.root.stat()
+    except FileNotFoundError:
+        gone = True
+    else:
+        gone = layout.identity is not None and (info.st_dev, info.st_ino) != layout.identity
+    if gone:
+        raise ProjectNotFoundError(
+            "the project was deleted while this save was running; the revision was not kept "
+            "(nothing was saved)"
+        )
 
 
 def ensure_directory(path: Path, root: Path) -> None:
@@ -284,8 +320,14 @@ def read_record(layout: Layout, kind: str, name: str, number: int) -> RevisionIn
         raw = read_untrusted(path, "revision record", _MAX_RECORD_BYTES)
     except ProductNotFoundError:
         raise RevisionNotFoundError(f"{kind} {name!r} has no revision number {number}") from None
-    except LimitExceededError as exc:
-        raise CorruptRevisionError(f"revision record {shown} is damaged: {exc}") from None
+    except LimitExceededError:
+        raise CorruptRevisionError(
+            f"revision record {shown} is damaged: it is larger than {_MAX_RECORD_BYTES} bytes"
+        ) from None
+    except ProductAccessError as exc:
+        raise ProjectIOError(
+            f"cannot read revision record {shown}: the file system failed the read"
+        ) from exc
     try:
         data = json.loads(raw)
         version = data.get("record_version", 1)
@@ -382,15 +424,15 @@ def read_page(
     return shown, (shown[-1].number if more else None)
 
 
-def scan_documents(layout: Layout, kind: str) -> tuple[list[str], list[str]]:
+def scan_documents(layout: Layout, kind: str) -> tuple[list[str], list[Problem]]:
     """``(names, problems)``: the documents of ``kind`` that have at least one revision record
-    (sorted), and a line for each entry of ``revisions/<kind>s/`` that cannot be one: a symbolic
-    link, a stray file, a name that is not a document name. Hidden entries (``.DS_Store``) are
-    ignored. Nothing is silently dropped."""
+    (sorted), and a :class:`Problem` for each entry of ``revisions/<kind>s/`` that cannot be
+    one: a symbolic link, a stray file, a name that is not a document name. Hidden entries
+    (``.DS_Store``) are ignored. Nothing is silently dropped."""
     base = layout.root / "revisions" / KIND_DIRECTORIES[kind]
     shown = f"revisions/{KIND_DIRECTORIES[kind]}"
     names: list[str] = []
-    problems: list[str] = []
+    problems: list[Problem] = []
     try:
         with os.scandir(base) as entries:
             found = sorted(
@@ -401,21 +443,35 @@ def scan_documents(layout: Layout, kind: str) -> tuple[list[str], list[str]]:
     for entry, is_link, is_dir in found:
         if entry.startswith("."):
             continue
+        label = escape_text(entry, 100)
+        path = f"{shown}/{label}"
         if is_link:
             problems.append(
-                f"{shown}/{entry} is a symbolic link, which a project must not contain; "
-                "the document is not listed. Remove the link"
+                Problem(
+                    code="symbolic_link",
+                    message=f"{path} is a symbolic link, which a project must not contain; "
+                    "the document is not listed. Remove the link",
+                    path=path,
+                )
             )
         elif not is_dir:
-            problems.append(f"{shown}/{entry} is not a document directory; remove or move it")
+            problems.append(
+                Problem(
+                    code="not_a_document_directory",
+                    message=f"{path} is not a document directory; remove or move it",
+                    path=path,
+                )
+            )
         else:
             try:
                 check_document_name(entry)
-            except InvalidProjectError:  # pragma: no cover - check_document_name raises its own
-                continue
             except OrssError:
                 problems.append(
-                    f"{shown}/{entry} is not a valid document name; rename or remove it"
+                    Problem(
+                        code="invalid_document_name",
+                        message=f"{path} is not a valid document name; rename or remove it",
+                        path=path,
+                    )
                 )
                 continue
             if _numbers(base / entry):
@@ -474,6 +530,40 @@ def names_head(head: RevisionInfo, ref: object) -> bool | None:
     return None
 
 
+_IDS_DIR = ".ids"
+"""Per document, ``revisions/<kind>s/<name>/.ids/<revision id>`` holds that revision's number, so
+a full id is found by reading one record, not the whole history. It is only a hint: the record
+it points to is read and its id compared, a missing or wrong hint falls back to the scan, and
+``verify_project`` never relies on it."""
+
+
+def _write_hint(layout: Layout, kind: str, name: str, revision_id: str, number: int) -> None:
+    """Record the id-to-number hint of a committed revision (best effort)."""
+    directory = layout.revisions_dir(kind, name) / _IDS_DIR
+    try:
+        ensure_directory(directory, layout.root)
+        atomic_write(
+            directory, revision_id, str(number).encode("ascii"), overwrite=True, durable=False
+        )
+    except (OSError, OrssError):
+        return
+
+
+def _hinted_revision(
+    layout: Layout, kind: str, name: str, revision_id: str, head: RevisionInfo
+) -> RevisionInfo | None:
+    """The revision ``revision_id`` named by its hint, or ``None`` (no usable hint)."""
+    try:
+        raw = read_untrusted(layout.revisions_dir(kind, name) / _IDS_DIR / revision_id, "hint", 16)
+        number = int(raw.decode("ascii"))
+        if not 1 <= number <= head.number:
+            return None
+        info = read_record(layout, kind, name, number)
+    except (OSError, OrssError, ValueError):
+        return None
+    return info if info.revision_id == revision_id else None
+
+
 def find_revision(layout: Layout, kind: str, name: str, ref: str | int) -> RevisionInfo:
     """Resolve a revision reference: a number, a revision id or a prefix of one (8+ hex).
 
@@ -499,6 +589,10 @@ def find_revision(layout: Layout, kind: str, name: str, ref: str | int) -> Revis
         )
     if ref == head.revision_id:
         return head
+    if _FULL_ID.fullmatch(ref):
+        hinted = _hinted_revision(layout, kind, name, ref, head)
+        if hinted is not None:
+            return hinted
     matches = [r for r in read_history(layout, kind, name) if r.revision_id.startswith(ref)]
     if not matches:
         raise RevisionNotFoundError(
@@ -525,11 +619,16 @@ def read_text(layout: Layout, info: RevisionInfo) -> str:
             f"{where} refers to content file revisions/objects/{info.content_hash}.yaml, "
             "which is missing"
         ) from None
-    except LimitExceededError as exc:
+    except LimitExceededError:
         raise CorruptRevisionError(
             f"content file revisions/objects/{info.content_hash}.yaml of {where} is too large to "
-            f"be a document: {exc}"
+            f"be a document (more than {MAX_DOCUMENT_BYTES} bytes)"
         ) from None
+    except ProductAccessError as exc:
+        raise ProjectIOError(
+            f"cannot read content file revisions/objects/{info.content_hash}.yaml of {where}: "
+            "the file system failed the read"
+        ) from exc
     actual = _digest(data)
     if actual != info.content_hash:
         raise CorruptRevisionError(
@@ -728,6 +827,8 @@ def commit_revision(
         assert newest is not None  # the slot exists, so there is a head  # noqa: S101
         raise conflict(kind, name, newest, base) from None
     info = RevisionInfo.model_validate({**body, "revision_id": revision_id})
+    _write_hint(layout, kind, name, revision_id, number)
+    check_still_present(layout)
     return Committed(True, info, head, number, refresh_view(layout, kind, name))
 
 

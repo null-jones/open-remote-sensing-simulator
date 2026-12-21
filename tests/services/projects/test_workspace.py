@@ -30,12 +30,14 @@ def ws(tmp_path: Path) -> Workspace:
 def test_create_open_list_describe(ws: Workspace, scene_text: str) -> None:
     created = ws.create("alpha", "Alpha", "first")
     assert created.slug == "alpha"
-    assert Path(created.root) == ws.root / "alpha"
+    assert created.root == ""  # a workspace never tells a client where a project is on disk
     ws.create("beta", "Beta")
     assert ws.open("alpha").name == "Alpha"
     listed = ws.list()
     assert [p.slug for p in listed.projects] == ["alpha", "beta"]
     assert ws.describe("alpha").manifest.description == "first"
+    assert ws.describe("alpha").slug == "alpha"
+    assert ws.describe("alpha").root == ""
     # the path from the workspace is what the document functions take
     root = ws.path("alpha")
     save_document(root, "scene", "flat", scene_text)
@@ -49,8 +51,9 @@ def test_list_pages(ws: Workspace) -> None:
         ws.create(slug, slug)
     first = ws.list(limit=2)
     assert [p.slug for p in first.projects] == ["a", "b"]
-    assert first.truncated
-    assert [p.slug for p in ws.list(limit=2, after=first.next_cursor).projects] == ["c"]
+    assert first.has_more
+    assert first.total == 3
+    assert [p.slug for p in ws.list(limit=2, cursor=first.next_cursor).projects] == ["c"]
 
 
 @pytest.mark.parametrize(

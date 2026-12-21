@@ -18,12 +18,34 @@ An adapter maps ``code`` to its transport (an HTTP status, an MCP error) in one 
 parses messages.
 """
 
+import itertools
+import math
+
 from pydantic import BaseModel, ConfigDict, JsonValue
 
 from orss.errors import JobError, OrssError, SpecError
-from orss.services.projects.models import IssueInfo
+from orss.services._common import Problem, escape_text
+from orss.services.projects.models import SAFE_INTEGER, IssueInfo
 
-__all__ = ["FieldError", "ServiceErrorInfo", "error_info"]
+__all__ = [
+    "MAX_DETAIL_DEPTH",
+    "MAX_DETAIL_ITEMS",
+    "MAX_DETAIL_TEXT_CHARS",
+    "MAX_MESSAGE_CHARS",
+    "FieldError",
+    "Problem",
+    "ServiceErrorInfo",
+    "error_info",
+]
+
+MAX_MESSAGE_CHARS = 2000
+"""Longest ``message`` (longer is cut and marked ``...[truncated]``)."""
+MAX_DETAIL_TEXT_CHARS = 500
+"""Longest text in ``details``, ``field_errors`` and ``valid``."""
+MAX_DETAIL_DEPTH = 8
+"""Containers in ``details`` nested deeper than this become text."""
+MAX_DETAIL_ITEMS = 100
+"""Most entries kept of any list, mapping, ``issues``, ``field_errors`` or ``valid``."""
 
 
 class _Model(BaseModel):
@@ -38,7 +60,9 @@ class FieldError(_Model):
 
 
 class ServiceErrorInfo(_Model):
-    """A failure in the form interfaces return (see the module docstring)."""
+    """A failure in the form interfaces return (see the module docstring). Every text is
+    escaped (control, bidirectional and zero-width characters become ``\\x1b``-style escapes)
+    and bounded, and no integer beyond +-(2^53 - 1) appears in ``details`` as a number."""
 
     code: str
     message: str
@@ -49,23 +73,98 @@ class ServiceErrorInfo(_Model):
     details: dict[str, JsonValue] = {}
 
 
+def _text(value: object, limit: int = MAX_DETAIL_TEXT_CHARS) -> str:
+    return escape_text(value, limit)
+
+
 def _json(value: object, depth: int = 0) -> JsonValue:
-    """``value`` as JSON data; anything else becomes its text (never raises)."""
-    if value is None or isinstance(value, bool | int | str):
+    """``value`` as strict-JSON data; anything else becomes its (escaped, bounded) text and
+    this never raises. Integers beyond +-(2^53 - 1) and non-finite floats become text,
+    containers deeper than :data:`MAX_DETAIL_DEPTH` become text, long containers are cut."""
+    if value is None or isinstance(value, bool):
         return value
+    if isinstance(value, int):
+        return value if abs(value) <= SAFE_INTEGER else _text(value, 80)
     if isinstance(value, float):
-        return value if value == value and abs(value) != float("inf") else str(value)
-    if depth > 8:
-        return str(value)
-    if isinstance(value, dict):
-        return {str(k): _json(v, depth + 1) for k, v in value.items()}
-    if isinstance(value, list | tuple | set | frozenset):
-        return [_json(v, depth + 1) for v in value]
-    return str(value)
+        return value if math.isfinite(value) else _text(value, 80)
+    if isinstance(value, str):
+        return _text(value)
+    if depth >= MAX_DETAIL_DEPTH:
+        return _text(value)
+    try:
+        if isinstance(value, dict):
+            return {
+                _text(k, 200): _json(v, depth + 1)
+                for k, v in itertools.islice(value.items(), MAX_DETAIL_ITEMS)
+            }
+        if isinstance(value, list | tuple):
+            return [_json(v, depth + 1) for v in itertools.islice(value, MAX_DETAIL_ITEMS)]
+        if isinstance(value, set | frozenset):
+            items = sorted(itertools.islice(value, MAX_DETAIL_ITEMS), key=repr)
+            return [_json(v, depth + 1) for v in items]
+    except Exception:  # a hostile container (its iteration raised): show its type
+        return _text(f"<{type(value).__name__}>")
+    return _text(value)
+
+
+def _issue(issue: object) -> IssueInfo:
+    """An :class:`IssueInfo` for ``issue`` (an :class:`~orss.specs.issues.Issue`, or anything a
+    subclass put in ``issues``, shown as text)."""
+    try:
+        return IssueInfo.from_issue(issue)  # type: ignore[arg-type]
+    except Exception:
+        return IssueInfo(
+            document="",
+            source="",
+            path="",
+            line=None,
+            severity="error",
+            code="unknown",
+            message=_text(issue, 2000),
+            value=None,
+        )
+
+
+def _field_error(pair: object) -> FieldError:
+    if isinstance(pair, tuple | list) and len(pair) == 2:
+        return FieldError(path=_text(pair[0]), message=_text(pair[1]))
+    return FieldError(path="", message=_text(pair))
+
+
+def _convert(exc: OrssError) -> ServiceErrorInfo:
+    field_errors: tuple[FieldError, ...] = ()
+    valid: tuple[str, ...] = ()
+    issues: tuple[IssueInfo, ...] = ()
+    if isinstance(exc, JobError):
+        field_errors = tuple(
+            _field_error(p) for p in itertools.islice(exc.field_errors, MAX_DETAIL_ITEMS)
+        )
+        valid = tuple(_text(v) for v in itertools.islice(exc.valid, MAX_DETAIL_ITEMS))
+    if isinstance(exc, SpecError):
+        issues = tuple(_issue(i) for i in itertools.islice(exc.issues, MAX_DETAIL_ITEMS))
+    try:
+        raw = exc.details
+        details = {
+            _text(k, 200): _json(v) for k, v in itertools.islice(raw.items(), MAX_DETAIL_ITEMS)
+        }
+    except Exception:  # a subclass bug must not hide the error itself
+        details = {}
+    return ServiceErrorInfo(
+        code=_text(exc.code, 200),
+        message=escape_text(exc, MAX_MESSAGE_CHARS, keep_newlines=True),
+        error_type=_text(type(exc).__name__, 200),
+        field_errors=field_errors,
+        issues=issues,
+        valid=valid,
+        details=details,
+    )
 
 
 def error_info(exc: OrssError) -> ServiceErrorInfo:
-    """Convert an ORSS exception into its serialisable form. Never raises for an OrssError.
+    """Convert an ORSS exception into its serialisable form. Never raises for an OrssError,
+    however its fields were built (a ``SpecError`` given a string, a ``details`` that raises, a
+    ``JobError`` with malformed field errors): the worst case is a result with an empty
+    ``details`` and the message text.
 
     Raises:
         TypeError: ``exc`` is not an :class:`~orss.errors.OrssError` (a bug, not a service
@@ -73,25 +172,11 @@ def error_info(exc: OrssError) -> ServiceErrorInfo:
     """
     if not isinstance(exc, OrssError):
         raise TypeError(f"error_info converts orss.errors.OrssError, not {type(exc).__name__}")
-    field_errors: tuple[FieldError, ...] = ()
-    valid: tuple[str, ...] = ()
-    issues: tuple[IssueInfo, ...] = ()
-    if isinstance(exc, JobError):
-        field_errors = tuple(FieldError(path=p, message=m) for p, m in exc.field_errors)
-        valid = exc.valid
-    if isinstance(exc, SpecError):
-        issues = tuple(IssueInfo.from_issue(issue) for issue in exc.issues)
     try:
-        raw = exc.details
-    except Exception:  # pragma: no cover - a subclass bug must not hide the error itself
-        raw = {}
-    details = {str(k): _json(v) for k, v in raw.items()}
-    return ServiceErrorInfo(
-        code=exc.code,
-        message=str(exc),
-        error_type=type(exc).__name__,
-        field_errors=field_errors,
-        issues=issues,
-        valid=valid,
-        details=details,
-    )
+        return _convert(exc)
+    except Exception:  # last resort: an exception whose attributes break every conversion
+        return ServiceErrorInfo(
+            code="orss_error",
+            message=_text(type(exc).__name__, 200),
+            error_type=_text(type(exc).__name__, 200),
+        )

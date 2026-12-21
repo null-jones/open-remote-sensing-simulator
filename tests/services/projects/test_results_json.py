@@ -10,7 +10,6 @@ from orss.errors import (
     OrssError,
     ProjectError,
     RevisionConflictError,
-    SpecValidationError,
 )
 from orss.services.projects import (
     create_project,
@@ -88,9 +87,9 @@ def test_errors_are_specific_orss_errors(root: Path, scene_text: str) -> None:
         save_document(root, "scene", "flat", scene_text.replace("Flat", "Other"))
     assert isinstance(info.value, ProjectError)
     assert isinstance(info.value, OrssError)
-    with pytest.raises(SpecValidationError) as spec_info:
-        save_document(root, "scene", "bad", "kind: scene\n")
-    payload = [i.to_dict() for i in spec_info.value.issues]
-    json.dumps(payload, allow_nan=False)  # a serialisable error payload for adapters
+    refused = save_document(root, "scene", "bad", "kind: scene\n")
+    assert not refused.valid
+    payload = [i.model_dump(mode="json") for i in refused.issues]
+    json.dumps(payload, allow_nan=False)  # a serialisable payload for adapters
     assert payload[0]["path"]
     assert payload[0]["message"]

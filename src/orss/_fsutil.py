@@ -48,6 +48,7 @@ __all__ = [
     "FILE_NAME_PATTERN",
     "HIDDEN_FILE_NAME_PATTERN",
     "READ_PIECE_BYTES",
+    "WINDOWS_DEVICE_NAMES",
     "atomic_file",
     "atomic_write",
     "check_hard_links",
@@ -64,6 +65,11 @@ letter or digit (so never ``.``, ``..``, hidden, or containing a separator)."""
 HIDDEN_FILE_NAME_PATTERN = re.compile(r"\.?[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 """With ``allow_hidden``: the same, optionally preceded by one dot (``.config.json``). Still
 never ``.``, ``..`` or a name with a separator."""
+
+WINDOWS_DEVICE_NAMES = frozenset(
+    {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(10)), *(f"lpt{i}" for i in range(10))}
+)
+"""Names Windows treats as devices whatever their extension (``con.yaml`` is the console)."""
 
 READ_PIECE_BYTES = 1 << 16
 """:func:`read_untrusted` reads in pieces of at most this many bytes."""
@@ -92,6 +98,11 @@ def check_path_arg(value: object, argument: str) -> str:
     except TypeError:
         raise InvalidProductError(
             f"{argument} must be a str or os.PathLike path, got {type(value).__name__}"
+        ) from None
+    except Exception as exc:  # a hostile PathLike: its __fspath__ may raise anything
+        raise InvalidProductError(
+            f"{argument} is a {type(value).__name__} whose __fspath__ raised "
+            f"{type(exc).__name__}; give a str or a well-behaved os.PathLike path"
         ) from None
     if not isinstance(text, str):
         raise InvalidProductError(
@@ -133,23 +144,59 @@ def _check_name(name: object, *, allow_hidden: bool = False) -> str:
             f"invalid file name {name!r}: use 1-128 characters from A-Z a-z 0-9 . _ -, starting "
             f"with {start} (a single file name, no path separators)"
         )
+    if name.endswith("."):
+        raise UnsafePathError(
+            f"invalid file name {name!r}: a name ending in '.' is refused because Windows drops "
+            "the dot, so it would name a different file there"
+        )
+    if name.lstrip(".").split(".", 1)[0].lower() in WINDOWS_DEVICE_NAMES:
+        raise UnsafePathError(
+            f"invalid file name {name!r}: it is a Windows device name (con, nul, com1, ...), "
+            "which names a device there whatever the extension"
+        )
     return name
 
 
-def _check_target(target: Path, *, overwrite: bool) -> None:
+def _dir_kwargs(dir_fd: int | None) -> dict[str, int]:
+    return {} if dir_fd is None else {"dir_fd": dir_fd}
+
+
+def _open_directory(directory: Path) -> int | None:
+    """Open ``directory`` for ``*at``-style calls without following a link at its last
+    component, or ``None`` where the platform has no such calls (the callers' own checks of the
+    path are then all there is).
+
+    Raises:
+        UnsafePathError: ``directory`` is a symbolic link or not a directory.
+    """
+    directory_flag = getattr(os, "O_DIRECTORY", 0)
+    if not (directory_flag and O_NOFOLLOW and os.link in os.supports_dir_fd):
+        return None
+    try:
+        return os.open(directory, os.O_RDONLY | directory_flag | O_NOFOLLOW)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise UnsafePathError(
+                f"refusing to write in directory {directory.name!r}: it is a symbolic link or "
+                "not a directory"
+            ) from exc
+        raise
+
+
+def _check_target(name: str, dir_fd: int | None, parent: Path, *, overwrite: bool) -> None:
     """Refuse a target that is a symbolic link or not a regular file; with ``overwrite=False``
     refuse any existing target."""
     try:
-        info = os.lstat(target)
+        info = os.lstat(name if dir_fd is not None else parent / name, **_dir_kwargs(dir_fd))
     except FileNotFoundError:
         return
     if stat.S_ISLNK(info.st_mode):
-        raise UnsafePathError(f"refusing to write through the symbolic link {str(target)!r}")
+        raise UnsafePathError(f"refusing to write through the symbolic link {name!r}")
     if not overwrite:
-        raise TargetExistsError(f"{str(target)!r} already exists and is not overwritten")
+        raise TargetExistsError(f"{name!r} already exists and is not overwritten")
     if not stat.S_ISREG(info.st_mode):
         raise TargetExistsError(
-            f"{str(target)!r} exists and is not a regular file, so it cannot be replaced"
+            f"{name!r} exists and is not a regular file, so it cannot be replaced"
         )
 
 
@@ -165,9 +212,17 @@ def atomic_file(
     """Yield a binary file object for a temporary sibling; on success it becomes
     ``directory / name`` (see the module docstring for the guarantees).
 
+    Where the platform allows (POSIX), ``directory`` is opened once without following a link at
+    its last component and every step (create the temporary file, link or rename it, remove
+    it) is relative to that open directory, so swapping ``directory`` for a symbolic link
+    after the caller checked it cannot redirect the write. Links in the *earlier* components of
+    ``directory`` are the caller's to check (the project store checks every component with
+    ``lstat``); the final component is checked here.
+
     Args:
         directory: an existing directory.
-        name: a single plain file name (:data:`FILE_NAME_PATTERN`).
+        name: a single plain file name (:data:`FILE_NAME_PATTERN`; not ending in a dot, not a
+            Windows device name).
         overwrite: replace an existing regular file (``True``) or fail with
             :class:`TargetExistsError` if the name exists (``False``).
         durable: ``fsync`` the file before the rename and the directory after it (the
@@ -177,7 +232,8 @@ def atomic_file(
         allow_hidden: also accept a name with one leading dot (:data:`HIDDEN_FILE_NAME_PATTERN`).
 
     Raises:
-        UnsafePathError: the name is not a plain file name, or the target is a symbolic link.
+        UnsafePathError: the name is not a plain file name, ``directory`` or the target is a
+            symbolic link.
         TargetExistsError: the target exists and ``overwrite`` is false, or it is not a
             regular file.
         UnsupportedFileSystemError: ``overwrite`` is false and the file system has no hard
@@ -187,23 +243,37 @@ def atomic_file(
     """
     name = _check_name(name, allow_hidden=allow_hidden)
     parent = Path(directory)
-    target = parent / name
-    _check_target(target, overwrite=overwrite)
-    tmp = parent / f".{name}.{secrets.token_hex(8)}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | O_NOFOLLOW | O_BINARY, 0o666)
+    dir_fd = _open_directory(parent)
     try:
-        with os.fdopen(fd, "wb") as handle:
-            yield handle
-            handle.flush()
-            if durable:
-                os.fsync(handle.fileno())
-        _commit(tmp, target, overwrite=overwrite)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            tmp.unlink()
-        raise
-    if durable:
-        fsync_path(parent, directory=True)
+        _check_target(name, dir_fd, parent, overwrite=overwrite)
+        tmp_name = f".{name}.{secrets.token_hex(8)}.tmp"
+        tmp_arg: str | Path = tmp_name if dir_fd is not None else parent / tmp_name
+        fd = os.open(
+            tmp_arg,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | O_NOFOLLOW | O_BINARY,
+            0o666,
+            **_dir_kwargs(dir_fd),
+        )
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                yield handle
+                handle.flush()
+                if durable:
+                    os.fsync(handle.fileno())
+            _commit(tmp_name, name, dir_fd, parent, overwrite=overwrite)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_arg, **_dir_kwargs(dir_fd))
+            raise
+        if durable:
+            if dir_fd is not None:
+                with contextlib.suppress(OSError):
+                    os.fsync(dir_fd)
+            else:
+                fsync_path(parent, directory=True)
+    finally:
+        if dir_fd is not None:
+            os.close(dir_fd)
 
 
 def atomic_write(
@@ -222,26 +292,32 @@ def atomic_write(
         handle.write(data)
 
 
-def _commit(tmp: Path, target: Path, *, overwrite: bool) -> None:
+def _commit(tmp_name: str, name: str, dir_fd: int | None, parent: Path, *, overwrite: bool) -> None:
+    if dir_fd is not None:
+        src: str | Path = tmp_name
+        dst: str | Path = name
+    else:
+        src, dst = parent / tmp_name, parent / name
     if overwrite:
-        _check_target(target, overwrite=True)
-        tmp.replace(target)
+        _check_target(name, dir_fd, parent, overwrite=True)
+        os.replace(src, dst, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
         return
     try:
-        os.link(tmp, target)
+        os.link(src, dst, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
     except FileExistsError as exc:
-        raise TargetExistsError(f"{str(target)!r} already exists and is not overwritten") from exc
+        raise TargetExistsError(f"{name!r} already exists and is not overwritten") from exc
     except OSError as exc:
         if exc.errno in _NO_HARD_LINKS:
-            raise _no_hard_links(target.parent, exc) from exc
+            raise _no_hard_links(cause=exc) from exc
         raise
     with contextlib.suppress(OSError):  # committed already; a stray temporary is only clutter
-        tmp.unlink()
+        os.unlink(src, **({"dir_fd": dir_fd} if dir_fd is not None else {}))
 
 
-def _no_hard_links(directory: Path, cause: OSError) -> UnsupportedFileSystemError:
+def _no_hard_links(*, cause: OSError) -> UnsupportedFileSystemError:
     return UnsupportedFileSystemError(
-        f"the file system holding {str(directory)!r} does not support hard links ({cause}); "
+        f"the file system holding the directory does not support hard links "
+        f"({cause.strerror or cause.errno}); "
         "ORSS needs them to create each revision record exclusively, so that two concurrent "
         "saves can never overwrite each other. Put the project on a local file system "
         "(ext4, XFS, APFS, NTFS), not on a FAT/exFAT volume or a network share without link "
@@ -264,7 +340,7 @@ def check_hard_links(directory: str | os.PathLike[str]) -> None:
         os.link(source, linked)
     except OSError as exc:
         if exc.errno in _NO_HARD_LINKS:
-            raise _no_hard_links(parent, exc) from exc
+            raise _no_hard_links(cause=exc) from exc
         raise
     finally:
         for leftover in (source, linked):
@@ -276,14 +352,16 @@ def check_hard_links(directory: str | os.PathLike[str]) -> None:
 
 
 def access_error(
-    exc: OSError, what: str, path: object, *, verb: str = "access"
+    exc: OSError, what: str, path: str | os.PathLike[str], *, verb: str = "access"
 ) -> ProductNotFoundError | ProductAccessError:
     """``ProductNotFoundError`` only if ``path`` does not exist (``ENOENT``, or ``ENOTDIR``: a
     component is not a directory); any other ``OSError`` (permission, name too long, I/O) is
     :class:`ProductAccessError`. The caller raises it ``from exc``."""
     if exc.errno in (errno.ENOENT, errno.ENOTDIR):
-        return ProductNotFoundError(f"{what} {str(path)!r} does not exist")
-    return ProductAccessError(f"cannot {verb} {what} {str(path)!r}: {exc}")
+        return ProductNotFoundError(f"{what} {Path(path).name!r} does not exist")
+    return ProductAccessError(
+        f"cannot {verb} {what} {Path(path).name!r}: {exc.strerror or exc.errno}"
+    )
 
 
 def open_untrusted(path: Path, what: str) -> tuple[io.BufferedReader, int]:
@@ -302,7 +380,7 @@ def open_untrusted(path: Path, what: str) -> tuple[io.BufferedReader, int]:
     except OSError as exc:
         raise access_error(exc, what, path) from exc
     if stat.S_ISLNK(info.st_mode):
-        raise UnsafePathError(f"refusing to read {what} through the symlink {str(path)!r}")
+        raise UnsafePathError(f"refusing to read {what} through the symlink {Path(path).name!r}")
     try:
         fd = os.open(path, os.O_RDONLY | O_NOFOLLOW | O_BINARY | O_NONBLOCK)
     except OSError as exc:
@@ -312,7 +390,7 @@ def open_untrusted(path: Path, what: str) -> tuple[io.BufferedReader, int]:
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
-            raise UnsafePathError(f"{what} {str(path)!r} is not a regular file")
+            raise UnsafePathError(f"{what} {Path(path).name!r} is not a regular file")
         handle = os.fdopen(fd, "rb")
     except BaseException:
         os.close(fd)
@@ -334,7 +412,7 @@ def read_untrusted(path: Path, what: str, max_bytes: int) -> bytes:
     with handle:
         if size > max_bytes:
             raise LimitExceededError(
-                f"{what} {str(path)!r} is {size} bytes; the limit is {max_bytes}"
+                f"{what} {Path(path).name!r} is {size} bytes; the limit is {max_bytes}"
             )
         data = bytearray()
         try:
@@ -344,7 +422,9 @@ def read_untrusted(path: Path, what: str, max_bytes: int) -> bytes:
                     break
                 data += piece
         except OSError as exc:
-            raise ProductAccessError(f"cannot read {what} {str(path)!r}: {exc}") from exc
+            raise ProductAccessError(
+                f"cannot read {what} {Path(path).name!r}: {exc.strerror or exc.errno}"
+            ) from exc
     if len(data) > max_bytes:  # grew after fstat
-        raise LimitExceededError(f"{what} {str(path)!r} is larger than {max_bytes} bytes")
+        raise LimitExceededError(f"{what} {Path(path).name!r} is larger than {max_bytes} bytes")
     return bytes(data)

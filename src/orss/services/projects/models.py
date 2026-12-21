@@ -13,12 +13,22 @@ of each one is listed in ``stringified_integers``; the exact value stays in ``te
 canonical YAML.
 """
 
+import math
 import re
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, JsonValue
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    field_validator,
+)
 
+from orss.services._common import Problem, escape_text
 from orss.specs.base import Description, Name
 from orss.specs.issues import Issue
 
@@ -171,9 +181,35 @@ class IssueInfo(_Model):
     message: str
     value: str | int | float | bool | None
 
+    @field_validator("document", "source", "path", "code")
+    @classmethod
+    def _bounded_name(cls, value: str) -> str:
+        return escape_text(value, 500)
+
+    @field_validator("message")
+    @classmethod
+    def _bounded_message(cls, value: str) -> str:
+        return escape_text(value, 2000, keep_newlines=True)
+
+    @field_validator("value")
+    @classmethod
+    def _bounded_value(
+        cls, value: str | int | float | bool | None
+    ) -> str | int | float | bool | None:
+        if isinstance(value, str):
+            return escape_text(value, 500)
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, int) and abs(value) > SAFE_INTEGER:
+            return str(value)  # a JavaScript client would round it
+        if isinstance(value, float) and not math.isfinite(value):
+            return str(value)
+        return value
+
     @classmethod
     def from_issue(cls, issue: Issue) -> "IssueInfo":
-        """Convert a spec issue."""
+        """Convert a spec issue (text is escaped and bounded; an integer beyond +-(2^53 - 1) or
+        a non-finite number becomes its text)."""
         return cls.model_validate(issue.to_dict())
 
     @classmethod
@@ -210,7 +246,7 @@ class SaveResult(_Model):
     created: bool = Field(description="False when the content equalled the current revision.")
     revision: RevisionInfo | None = Field(
         description="The new revision, or the unchanged current one; null for a dry run that "
-        "would create one."
+        "would create one and for an invalid document."
     )
     previous_revision_id: Sha256 | None
     message: str = Field(description="One sentence saying what happened.")
@@ -218,7 +254,9 @@ class SaveResult(_Model):
     dry_run: bool = Field(default=False, description="Nothing was saved; this was a check.")
     valid: bool = Field(default=True, description="The document passed validation.")
     issues: tuple[IssueInfo, ...] = Field(
-        default=(), description="Dry run only: every error and warning found."
+        default=(),
+        description="Every error and warning found, when the document is invalid or this is "
+        "a dry run.",
     )
 
 
@@ -258,33 +296,36 @@ class DocumentSummary(_Model):
 
 
 class DocumentList(_Model):
-    """The documents of a project (optionally of one kind), sorted by kind then name.
+    """A page of the documents of a project (optionally of one kind), sorted by kind then name.
 
-    ``total`` counts all matching documents; when ``next_cursor`` is not null, pass it as
-    ``after`` to get the following page. ``problems`` lists entries of the revision store that
-    are not documents (a symbolic link, a stray file).
+    ``total`` counts all matching documents. When ``has_more`` is true, pass ``next_cursor``
+    (opaque) as ``cursor`` to get the following page; on the last page both are empty.
+    ``problems`` lists entries of the revision store that are not documents (a symbolic link,
+    a stray file), each as a :class:`~orss.services._common.Problem`.
     """
 
     documents: tuple[DocumentSummary, ...]
     total: int
     next_cursor: str | None = None
-    problems: tuple[str, ...] = ()
+    has_more: bool = False
+    problems: tuple[Problem, ...] = ()
 
 
 class HistoryResult(_Model):
     """A page of a document's revisions, newest first.
 
-    ``total`` is the number of revisions. When ``next_cursor`` is not null, pass it as
-    ``before`` to get the next older page.
+    ``total`` is the number of revisions. When ``has_more`` is true, pass ``next_cursor``
+    (opaque) as ``cursor`` to get the next older page.
     """
 
     kind: DocumentKind
     name: str
     total: int = Field(description="Number of revisions, including those not in this page.")
     revisions: tuple[RevisionInfo, ...]
-    next_cursor: int | None = Field(
-        default=None, description="Revision number to pass as ``before`` for the next page."
+    next_cursor: str | None = Field(
+        default=None, description="Opaque cursor for the next older page; null on the last."
     )
+    has_more: bool = False
 
 
 class Change(_Model):
@@ -324,7 +365,10 @@ class PatchResult(_Model):
     saved: bool = Field(description="A new revision was created.")
     changed: bool = Field(description="The patched document differs from the current revision.")
     base_revision_id: Sha256
-    revision: RevisionInfo | None = Field(description="The new revision when ``saved``.")
+    revision: RevisionInfo | None = Field(
+        description="The new revision when ``saved``; the current (unchanged) revision for a "
+        "patch that changed nothing; null for a dry run that would save, or an invalid patch."
+    )
     issues: tuple[IssueInfo, ...] = Field(description="Errors and warnings of the patched doc.")
     document: JsonValue = Field(description="The patched document as plain data.")
     text: str | None = Field(description="Canonical YAML of the patched document when valid.")
@@ -335,9 +379,15 @@ class PatchResult(_Model):
 
 
 class ProjectSummary(_Model):
-    """A project found by :func:`list_projects` or addressed through a workspace."""
+    """A project found by :func:`list_projects` or addressed through a workspace.
 
-    root: str
+    ``root`` (an absolute directory) is filled by the path-based functions
+    (:func:`~orss.services.projects.create_project`, ``open_project``, ``list_projects``) and
+    is the empty string in everything a :class:`~orss.services.projects.Workspace` returns,
+    which names projects by ``slug`` only: a client must never learn a server path.
+    """
+
+    root: str = ""
     name: str
     project_id: str
     created_utc: UtcTime
@@ -347,25 +397,28 @@ class ProjectSummary(_Model):
 
 
 class ProjectList(_Model):
-    """Projects directly inside a directory, and directories that look like projects but are
-    unreadable (with the reason).
+    """A page of the projects directly inside a directory or a workspace, and entries that look
+    like projects but are unreadable (with the reason, as :class:`Problem`).
 
-    At most ``limit`` projects are listed, counted *after* directories that are not projects
-    are skipped; ``truncated`` says more exist and ``next_cursor`` (the last directory name seen)
-    goes in ``after`` for the next page.
+    At most ``limit`` entries are listed, counted *after* directories that are not projects
+    are skipped; ``total`` counts every project directory. When ``has_more`` is true,
+    ``next_cursor`` (opaque) goes in ``cursor`` for the next page. ``parent`` is the listed
+    directory for ``list_projects`` and the empty string for a workspace.
     """
 
-    parent: str
+    parent: str = ""
     projects: tuple[ProjectSummary, ...]
-    problems: tuple[str, ...] = ()
-    truncated: bool = False
+    problems: tuple[Problem, ...] = ()
+    total: int | None = None
     next_cursor: str | None = None
+    has_more: bool = False
 
 
 class ProjectDescription(_Model):
-    """A project's manifest, layout and contents."""
+    """A project's manifest, layout and contents (``root`` as in :class:`ProjectSummary`)."""
 
-    root: str
+    root: str = ""
+    slug: str | None = Field(default=None, description="Workspace slug (workspace only).")
     manifest: ProjectManifest
     layout: dict[str, str] = Field(description="Each directory and file of the layout, relative.")
     documents: tuple[DocumentSummary, ...]

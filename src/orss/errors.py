@@ -83,6 +83,7 @@ __all__ = [
     "ProductNotFoundError",
     "ProductReadError",
     "ProductWriteError",
+    "ProjectBusyError",
     "ProjectError",
     "ProjectExistsError",
     "ProjectIOError",
@@ -736,6 +737,13 @@ class ProjectExistsError(ProjectError):
     """A project cannot be created because the directory is already a project or is not empty."""
 
     code = "project_exists"
+
+
+class ProjectBusyError(ProjectError):
+    """A project was not deleted because work is running in it (a job that reads or writes its
+    documents or products). Nothing was removed; wait for the work to finish, or cancel it."""
+
+    code = "project_busy"
 
 
 class ProjectNotEmptyError(ProjectError):

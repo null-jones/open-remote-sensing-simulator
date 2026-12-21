@@ -373,6 +373,7 @@ changed once released) and may carry structured data in `details`.
 | `patch` | `PatchError` | A JSON Patch or merge patch could not be applied to the document. |
 | `patch_path` | `PatchPathError` | A patch operation addresses a path that does not exist; the message lists what exists at the path's parent. |
 | `patch_test_failed` | `PatchTestFailedError` | A JSON Patch `test` operation found a different value than expected. |
+| `project_busy` | `ProjectBusyError` | A project was not deleted because work is running in it (a job that reads or writes its documents or products). Nothing was removed. |
 | `project_error` | `ProjectError` | Base class for errors raised by the project store (`orss.services.projects`). |
 | `project_exists` | `ProjectExistsError` | A project cannot be created because the directory is already a project or is not empty. |
 | `project_io` | `ProjectIOError` | The operating system refused or failed a file operation inside a project (permission denied, disk full, read-only file system, a directory where a file should be). |

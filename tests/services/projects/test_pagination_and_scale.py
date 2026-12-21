@@ -34,23 +34,28 @@ def test_history_pages_newest_first_with_cursor_and_total(seven: Path) -> None:
     first = document_history(seven, "atmosphere", "a", limit=3)
     assert [r.number for r in first.revisions] == [7, 6, 5]
     assert first.total == 7
-    assert first.next_cursor == 5
-    second = document_history(seven, "atmosphere", "a", limit=3, before=first.next_cursor)
+    assert first.has_more
+    assert isinstance(first.next_cursor, str)  # opaque
+    second = document_history(seven, "atmosphere", "a", limit=3, cursor=first.next_cursor)
     assert [r.number for r in second.revisions] == [4, 3, 2]
-    assert second.next_cursor == 2
-    last = document_history(seven, "atmosphere", "a", limit=3, before=second.next_cursor)
+    assert second.has_more
+    last = document_history(seven, "atmosphere", "a", limit=3, cursor=second.next_cursor)
     assert [r.number for r in last.revisions] == [1]
     assert last.next_cursor is None
+    assert not last.has_more
     whole = document_history(seven, "atmosphere", "a", limit=7)
     assert [r.number for r in whole.revisions] == [7, 6, 5, 4, 3, 2, 1]
     assert whole.next_cursor is None
-    assert document_history(seven, "atmosphere", "a", before=100).revisions[0].number == 7
-    assert document_history(seven, "atmosphere", "a", before=1).revisions == ()
+    assert not whole.has_more
+    exact = document_history(seven, "atmosphere", "a", limit=6)
+    assert exact.has_more  # one revision left
+    assert document_history(seven, "atmosphere", "a", limit=1).revisions[0].number == 7
 
 
 def test_history_default_page_is_bounded(root: Path, atmosphere_text: str) -> None:
     save_document(root, "atmosphere", "a", atmosphere_text)
     assert document_history(root, "atmosphere", "a").next_cursor is None
+    assert not document_history(root, "atmosphere", "a").has_more
     with pytest.raises(InvalidProjectError, match="1 to 1000"):
         document_history(root, "atmosphere", "a", limit=1001)
 
@@ -153,12 +158,14 @@ def test_documents_paginate_by_kind_then_name(many: Path) -> None:
     page = list_documents(many, limit=2)
     assert [(d.kind, d.name) for d in page.documents] == [("scene", "a"), ("scene", "b")]
     assert page.total == 5
-    assert page.next_cursor == "scene/b"
+    assert page.has_more
+    assert isinstance(page.next_cursor, str)
     seen = [(d.kind, d.name) for d in page.documents]
     while page.next_cursor:
-        page = list_documents(many, limit=2, after=page.next_cursor)
+        page = list_documents(many, limit=2, cursor=page.next_cursor)
         assert page.total == 5
         seen += [(d.kind, d.name) for d in page.documents]
+    assert not page.has_more
     assert seen == [
         ("scene", "a"),
         ("scene", "b"),
@@ -166,17 +173,30 @@ def test_documents_paginate_by_kind_then_name(many: Path) -> None:
         ("sensor", "x"),
         ("sensor", "y"),
     ]
-    assert list_documents(many, "sensor", limit=1).next_cursor == "sensor/x"
+    assert list_documents(many, "sensor", limit=1).has_more
     assert list_documents(many, "run").documents == ()
+    assert list_documents(many, limit=5).next_cursor is None  # exactly the page: nothing more
 
 
-@pytest.mark.parametrize("after", ["", "nokind", "run/x", "planet/x"])
-def test_a_bad_document_cursor_is_refused_or_empty(many: Path, after: str) -> None:
-    if after in ("", "nokind", "planet/x"):
-        with pytest.raises(InvalidProjectError):
-            list_documents(many, after=after)
-    else:
-        assert list_documents(many, after=after).documents == ()
+def test_a_cursor_is_opaque_and_refused_when_malformed_or_foreign(many: Path) -> None:
+    """Item 7: cursors are opaque strings; a bad or foreign one is a clear error."""
+    page = list_documents(many, limit=2)
+    cursor = page.next_cursor
+    assert cursor is not None
+    assert "scene" not in cursor  # not the plain position
+    for bad in ("", "nokind", "scene/b", "!!!", "e30", "W10", cursor[:-3], cursor + "xx"):
+        with pytest.raises(InvalidProjectError, match="cursor"):
+            list_documents(many, cursor=bad)
+    with pytest.raises(InvalidProjectError, match="cursor must be"):
+        list_documents(many, cursor=5)  # type: ignore[arg-type]
+    with pytest.raises(InvalidProjectError, match="different listing"):
+        list_documents(many, "sensor", cursor=cursor)  # made for the unfiltered listing
+    with pytest.raises(InvalidProjectError, match="different listing"):
+        document_history(many, "scene", "a", cursor=cursor)
+    with pytest.raises(InvalidProjectError, match="different listing"):
+        list_projects(many.parent, cursor=cursor)
+    with pytest.raises(InvalidProjectError, match="characters"):
+        list_documents(many, cursor="A" * 600)
 
 
 def test_one_damaged_document_does_not_break_the_listing(many: Path) -> None:
@@ -210,11 +230,12 @@ def test_list_projects_skips_non_projects_before_applying_the_limit(tmp_path: Pa
     create_project(tmp_path / "zz_real", "Real")
     found = list_projects(tmp_path, limit=1000)
     assert [p.name for p in found.projects] == ["Real"]
-    assert not found.truncated
+    assert not found.has_more
     assert found.next_cursor is None
+    assert found.total == 1
 
 
-def test_list_projects_pages_with_truncated_and_cursor(tmp_path: Path) -> None:
+def test_list_projects_pages_with_cursor_and_total(tmp_path: Path) -> None:
     for name in ("p3", "p1", "p5", "p2", "p4"):
         create_project(tmp_path / name, name)
     for i in range(30):
@@ -222,17 +243,17 @@ def test_list_projects_pages_with_truncated_and_cursor(tmp_path: Path) -> None:
     (tmp_path / ".hidden").mkdir()
     first = list_projects(tmp_path, limit=2)
     assert [p.name for p in first.projects] == ["p1", "p2"]
-    assert first.truncated
-    assert first.next_cursor == "p2"
-    second = list_projects(tmp_path, limit=2, after=first.next_cursor)
+    assert first.has_more
+    assert first.total == 5
+    second = list_projects(tmp_path, limit=2, cursor=first.next_cursor)
     assert [p.name for p in second.projects] == ["p3", "p4"]
-    third = list_projects(tmp_path, limit=2, after=second.next_cursor)
+    third = list_projects(tmp_path, limit=2, cursor=second.next_cursor)
     assert [p.name for p in third.projects] == ["p5"]
-    assert not third.truncated
+    assert not third.has_more
     assert third.next_cursor is None
     exact = list_projects(tmp_path, limit=5)
     assert len(exact.projects) == 5
-    assert not exact.truncated  # exactly the limit: nothing more to show
+    assert not exact.has_more  # exactly the limit: nothing more to show
 
 
 def test_unreadable_projects_count_towards_the_page_and_are_reported(tmp_path: Path) -> None:
@@ -242,8 +263,10 @@ def test_unreadable_projects_count_towards_the_page_and_are_reported(tmp_path: P
     found = list_projects(tmp_path)
     assert [p.name for p in found.projects] == ["Good"]
     assert len(found.problems) == 1
-    assert found.problems[0].startswith("bad:")
-    assert list_projects(tmp_path, limit=1).truncated
+    problem = found.problems[0]
+    assert (problem.code, problem.path) == ("invalid_project", "bad")
+    assert problem.message.startswith("bad:")
+    assert list_projects(tmp_path, limit=1).has_more
 
 
 @pytest.mark.parametrize("limit", [0, -1, 1001, True, "3", 2.5])

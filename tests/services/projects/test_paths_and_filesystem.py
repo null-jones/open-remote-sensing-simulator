@@ -142,7 +142,9 @@ def test_a_symlinked_revision_directory_is_reported_not_dropped(
     other.symlink_to(moved)
     listing = list_documents(root)
     assert [d.name for d in listing.documents] == ["flat"]
-    assert any("revisions/scenes/other is a symbolic link" in p for p in listing.problems)
+    linked = [p for p in listing.problems if p.code == "symbolic_link"]
+    assert [p.path for p in linked] == ["revisions/scenes/other"]
+    assert "revisions/scenes/other is a symbolic link" in linked[0].message
     assert any("scenes/other" in p for p in describe_project(root).problems)
     result = verify_project(root)
     assert not result.ok
@@ -157,6 +159,9 @@ def test_stray_entries_in_the_revision_store_are_reported(root: Path, scene_text
     (root / "revisions" / "scenes" / "Bad Name").mkdir()
     (root / "revisions" / "scenes" / ".DS_Store").write_text("x")  # hidden: ignored
     problems = list_documents(root).problems
-    assert any("notes.txt is not a document directory" in p for p in problems)
-    assert any("Bad Name is not a valid document name" in p for p in problems)
-    assert not any(".DS_Store" in p for p in problems)
+    by_code = {p.code: p for p in problems}
+    assert by_code["not_a_document_directory"].path == "revisions/scenes/notes.txt"
+    assert "notes.txt is not a document directory" in by_code["not_a_document_directory"].message
+    assert by_code["invalid_document_name"].path == "revisions/scenes/Bad Name"
+    assert "Bad Name is not a valid document name" in by_code["invalid_document_name"].message
+    assert not any(".DS_Store" in p.message for p in problems)

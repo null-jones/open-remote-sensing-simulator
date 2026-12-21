@@ -19,6 +19,7 @@ from orss.errors import (
     ProjectIOError,
     ProjectNotFoundError,
 )
+from orss.services._common import encode_cursor
 from orss.services.projects import (
     create_project,
     describe_project,
@@ -137,11 +138,11 @@ CASES: dict[str, tuple[Case, type[OrssError]]] = {
     "kind_not_a_string": (lambda r, t: get_document(r, None, "flat"), InvalidProjectError),  # type: ignore[arg-type]
     "limit_zero": (lambda r, t: document_history(r, "scene", "flat", limit=0), InvalidProjectError),
     "limit_string": (lambda r, t: list_documents(r, limit="5"), InvalidProjectError),  # type: ignore[arg-type]
-    "before_zero": (
-        lambda r, t: document_history(r, "scene", "flat", before=0),
+    "cursor_zero": (
+        lambda r, t: document_history(r, "scene", "flat", cursor="0"),
         InvalidProjectError,
     ),
-    "after_garbage": (lambda r, t: list_documents(r, after="nonsense"), InvalidProjectError),
+    "cursor_garbage": (lambda r, t: list_documents(r, cursor="nonsense"), InvalidProjectError),
     "clock_returns_string": (
         lambda r, t: save_document(
             r,
@@ -209,7 +210,7 @@ def test_every_failure_is_an_orss_error(root: Path, scene_text: str, name: str) 
 @pytest.mark.skipif(_NEEDS_UNPRIVILEGED, reason="root ignores directory permissions")
 @pytest.mark.parametrize(
     "operation",
-    ["save", "list", "describe", "verify", "history", "list_after"],
+    ["save", "list", "describe", "verify", "history", "list_cursor"],
 )
 def test_permission_errors_become_project_io_errors(
     root: Path, scene_text: str, operation: str
@@ -222,7 +223,9 @@ def test_permission_errors_become_project_io_errors(
         "describe": lambda: describe_project(root),
         "verify": lambda: verify_project(root),
         "history": lambda: document_history(root, "scene", "flat"),
-        "list_after": lambda: list_documents(root, "scene", after="scene/a"),
+        "list_cursor": lambda: list_documents(
+            root, "scene", cursor=encode_cursor("documents:scene", "scene/a")
+        ),
     }
     scenes = root / "revisions" / "scenes"
     # saving needs to create a directory (read-only is enough); the others list one (no access)
@@ -253,9 +256,11 @@ def test_deeply_nested_record_is_listed_by_verify_project(root: Path, scene_text
     assert list_documents(root).documents[0].problem is not None
 
 
-def test_the_boundary_converts_whatever_the_system_throws() -> None:
-    """The backstop in ``public``: OSError, RecursionError and a pydantic ValidationError."""
-    from pydantic import BaseModel
+def test_the_boundary_converts_only_what_the_file_system_throws() -> None:
+    """The wrapper in ``public`` converts an ``OSError`` and nothing else: a ``RecursionError``,
+    ``ValidationError``, ``TypeError`` or ``ValueError`` out of the library's own code is a bug,
+    not a client error, and propagates to the adapter's internal-error handler."""
+    from pydantic import BaseModel, ValidationError
 
     from orss.errors import OrssError as Base
     from orss.services.projects._guard import public
@@ -272,20 +277,34 @@ def test_the_boundary_converts_whatever_the_system_throws() -> None:
         Strict.model_validate({"number": "x"})
 
     @public
+    def type_error() -> None:
+        raise TypeError("a bug")
+
+    @public
+    def value_error() -> None:
+        raise ValueError("a bug")
+
+    @public
     def os_error() -> None:
-        raise FileNotFoundError(2, "No such file or directory", "/x")
+        raise FileNotFoundError(2, "No such file or directory", "/secret/place/x")
 
     @public
     def own_error() -> None:
         raise InvalidProjectError("kept as it is")
 
-    with pytest.raises(InvalidProjectError, match="nested too deeply"):
+    with pytest.raises(RecursionError):
         recursion()
-    with pytest.raises(InvalidProjectError, match="number"):
+    with pytest.raises(ValidationError):
         validation()
-    with pytest.raises(ProjectIOError, match=r"No such file.*'/x'|'/x'.*No such file") as info:
+    with pytest.raises(TypeError, match="a bug"):
+        type_error()
+    with pytest.raises(ValueError, match="a bug"):
+        value_error()
+    with pytest.raises(ProjectIOError, match="No such file") as info:
         os_error()
     assert isinstance(info.value.__cause__, FileNotFoundError)
+    assert "'x'" in str(info.value)  # the base name only ...
+    assert "/secret" not in str(info.value)  # ... never the directory
     with pytest.raises(InvalidProjectError, match="kept as it is"):
         own_error()
     assert issubclass(ProjectIOError, Base)

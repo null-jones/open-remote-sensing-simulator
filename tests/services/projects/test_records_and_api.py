@@ -223,13 +223,16 @@ def test_dry_run_of_an_invalid_document_lists_the_issues_instead_of_raising(
     assert dry.dry_run
     assert any(i.severity == "error" and i.path == "/sun/solar_zenith_deg" for i in dry.issues)
     assert "not valid" in dry.message
-    with pytest.raises(SpecValidationError):  # the same document, really saved: raises
-        save_document(
-            root,
-            "scene",
-            "flat",
-            scene_text.replace("solar_zenith_deg: 35", "solar_zenith_deg: 400"),
-        )
+    real = save_document(  # the same document, really saved: the same shape, not dry
+        root,
+        "scene",
+        "flat",
+        scene_text.replace("solar_zenith_deg: 35", "solar_zenith_deg: 400"),
+    )
+    assert not real.valid
+    assert not real.dry_run
+    assert real.issues == dry.issues
+    assert list_documents(root).documents == ()
 
 
 def test_dry_run_checks_the_base_and_knows_about_no_change(root: Path, scene_text: str) -> None:

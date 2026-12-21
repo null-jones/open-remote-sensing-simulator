@@ -14,7 +14,8 @@ import importlib
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from orss.services.errors_info import ServiceErrorInfo, error_info
+    from orss.services._common import Problem
+    from orss.services.errors_info import FieldError, ServiceErrorInfo, error_info
     from orss.services.jobs import (
         CostEstimate,
         JobErrorInfo,
@@ -28,7 +29,29 @@ if TYPE_CHECKING:
         register_operation,
     )
     from orss.services.projects import (
+        Change,
+        DeleteResult,
+        DiffResult,
+        DocumentContent,
+        DocumentList,
+        DocumentSummary,
+        HistoryResult,
+        IssueInfo,
+        PatchResult,
+        PinnedReference,
+        ProjectDescription,
+        ProjectList,
+        ProjectManifest,
+        ProjectSummary,
+        RevisionInfo,
+        RunSnapshot,
+        SaveResult,
+        VerifyResult,
         Workspace,
+        apply_json_patch,
+        apply_merge_patch,
+        check_document_name,
+        check_slug,
         create_project,
         describe_project,
         diff_documents,
@@ -38,6 +61,7 @@ if TYPE_CHECKING:
         list_projects,
         open_project,
         patch_document,
+        resolve_in_project,
         restore_revision,
         save_document,
         snapshot_run,
@@ -45,7 +69,30 @@ if TYPE_CHECKING:
     )
 
 _PROJECT_NAMES = (
+    "Change",
+    "DeleteResult",
+    "DiffResult",
+    "DocumentContent",
+    "DocumentList",
+    "DocumentSummary",
+    "HistoryResult",
+    "IssueInfo",
+    "PatchResult",
+    "PinnedReference",
+    "Problem",
+    "ProjectDescription",
+    "ProjectList",
+    "ProjectManifest",
+    "ProjectSummary",
+    "RevisionInfo",
+    "RunSnapshot",
+    "SaveResult",
+    "VerifyResult",
     "Workspace",
+    "apply_json_patch",
+    "apply_merge_patch",
+    "check_document_name",
+    "check_slug",
     "create_project",
     "describe_project",
     "diff_documents",
@@ -55,12 +102,13 @@ _PROJECT_NAMES = (
     "list_projects",
     "open_project",
     "patch_document",
+    "resolve_in_project",
     "restore_revision",
     "save_document",
     "snapshot_run",
     "verify_project",
 )
-_ERROR_NAMES = ("ServiceErrorInfo", "error_info")
+_ERROR_NAMES = ("FieldError", "ServiceErrorInfo", "error_info")
 _JOB_NAMES = (
     "CostEstimate",
     "JobErrorInfo",
@@ -81,7 +129,16 @@ _MODULE_OF: dict[str, str] = {
 }
 
 __all__ = [
+    "Change",
     "CostEstimate",
+    "DeleteResult",
+    "DiffResult",
+    "DocumentContent",
+    "DocumentList",
+    "DocumentSummary",
+    "FieldError",
+    "HistoryResult",
+    "IssueInfo",
     "JobErrorInfo",
     "JobListing",
     "JobOutcome",
@@ -89,9 +146,24 @@ __all__ = [
     "JobStatus",
     "OperationInfo",
     "OperationSpec",
+    "PatchResult",
+    "PinnedReference",
+    "Problem",
+    "ProjectDescription",
+    "ProjectList",
+    "ProjectManifest",
+    "ProjectSummary",
+    "RevisionInfo",
+    "RunSnapshot",
+    "SaveResult",
     "ServiceErrorInfo",
+    "VerifyResult",
     "WaitResult",
     "Workspace",
+    "apply_json_patch",
+    "apply_merge_patch",
+    "check_document_name",
+    "check_slug",
     "create_project",
     "describe_project",
     "diff_documents",
@@ -103,6 +175,7 @@ __all__ = [
     "open_project",
     "patch_document",
     "register_operation",
+    "resolve_in_project",
     "restore_revision",
     "save_document",
     "snapshot_run",
@@ -116,7 +189,9 @@ def __getattr__(name: str) -> Any:
     module = _MODULE_OF.get(name)
     if module is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    return getattr(importlib.import_module(module), name)
+    value = getattr(importlib.import_module(module), name)
+    globals()[name] = value
+    return value
 
 
 def __dir__() -> list[str]:

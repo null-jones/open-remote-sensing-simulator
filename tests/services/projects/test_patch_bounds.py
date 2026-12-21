@@ -2,8 +2,7 @@
 raise anything but an ``orss.errors`` class."""
 
 import json
-import resource
-import sys
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -19,11 +18,6 @@ from orss.services.projects.patching import MAX_PATCH_OPERATIONS, load_patch_tex
 from orss.services.specs.serialization import MAX_DEPTH, MAX_NODES
 
 
-def _rss_mb() -> float:
-    usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return usage / (1 << 20 if sys.platform == "darwin" else 1 << 10)
-
-
 def _document() -> dict[str, object]:
     return {"a": {"b": list(range(2000)), "c": "x" * 1000}, "d": [{"e": i} for i in range(500)]}
 
@@ -34,10 +28,17 @@ def test_twenty_copy_operations_cannot_exhaust_memory() -> None:
     ops = [{"op": "add", "path": "/big", "value": {"k": list(range(10))}}]
     ops += [{"op": "copy", "from": "/", "path": f"/big/copy{i}"} for i in range(20)]
     ops[1:] = [{"op": "copy", "from": "", "path": f"/big/copy{i}"} for i in range(20)]
-    before = _rss_mb()
-    with pytest.raises(InvalidPatchError, match=r"values|bytes|deep"):
-        apply_json_patch(doc, ops)
-    assert _rss_mb() - before < 200  # a few MB in practice; the unbounded version used 778
+    tracemalloc.start()
+    try:
+        with pytest.raises(InvalidPatchError, match=r"values|bytes|deep"):
+            apply_json_patch(doc, ops)
+        peak_mib = tracemalloc.get_traced_memory()[1] / (1 << 20)
+    finally:
+        tracemalloc.stop()
+    # Python-level allocations only, and deterministic (unlike ru_maxrss, a process-wide
+    # high-water mark that depends on what ran earlier). Bounded: tens of MiB at most; the
+    # unbounded version grew past 700 MiB.
+    assert peak_mib < 150
 
 
 def test_doubling_a_subtree_stops_at_the_node_limit() -> None:
@@ -187,7 +188,9 @@ def test_every_patch_failure_is_an_orss_error(root: Path, scene_text: str) -> No
 def test_many_individually_small_adds_stop_at_the_running_total() -> None:
     """Item 3: each value is under the limit; only the running total of the document is over."""
     ops = [{"op": "add", "path": f"/k{i}", "value": list(range(5000))} for i in range(60)]
-    with pytest.raises(InvalidPatchError, match="the patched document would have more than"):
+    with pytest.raises(
+        InvalidPatchError, match=r"the document would have \d+ values and \d+ bytes"
+    ):
         apply_json_patch({}, ops)
     assert len(apply_json_patch({}, ops[:30])) == 30  # 150,000 values: within the limit
 
