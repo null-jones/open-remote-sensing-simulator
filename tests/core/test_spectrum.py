@@ -7,8 +7,8 @@ import operator
 import pickle
 import re
 import textwrap
-from pathlib import Path
 from collections.abc import Callable
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -432,14 +432,14 @@ def test_docstring_and_doc_examples_run() -> None:
     ran = 0
     for method in (Spectrum.with_quantity, Spectrum.multiply, Spectrum.divide, Spectrum.complement):
         for block in _literal_blocks(method.__doc__ or ""):
-            exec(block, dict(namespace))
+            exec(block, dict(namespace))  # noqa: S102 - our own docstring examples
             ran += 1
     assert ran == 4  # with_quantity, multiply, divide, complement: one example each
     section = PHYSICS_DOC.read_text(encoding="utf-8")
     blocks = re.findall(r"```python\n(.*?)```", section.split("## 2. Grids")[0], re.S)
     assert len(blocks) == 1
     doc_ns: dict[str, object] = {}
-    exec(blocks[0], doc_ns)
+    exec(blocks[0], doc_ns)  # noqa: S102 - our own doc example
     # Independent oracle: L = E rho / pi, and pi L / E gives rho back.
     np.testing.assert_allclose(
         doc_ns["L"].values,  # type: ignore[attr-defined]
