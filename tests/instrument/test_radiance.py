@@ -259,3 +259,15 @@ def test_etendue_property() -> None:
         2e-3 * p.aperture_area_m2 * 4e-10, rel=1e-12, abs=0
     )
     assert isinstance(p, DetectorParameters)
+
+
+def test_super_gaussian_bands_from_spec() -> None:
+    """Spec bands with a super-Gaussian shape become SuperGaussianResponse bands (flat top:
+    equivalent width of order 8 is nearer the boxcar's FWHM = 20 nm than the Gaussian's 21.29)."""
+    doc = sensor_spec(centres_nm=(600.0,)).model_dump()
+    doc["bands"]["shape"] = {"type": "super_gaussian", "order": 8}
+    from orss.instrument.spec import SensorSpec
+
+    bands = band_set_from_spec(SensorSpec.model_validate(doc), GRID)
+    assert isinstance(bands.responses[0], SuperGaussianResponse)
+    assert 19.0 < bands.equivalent_width_nm[0] < 20.5
