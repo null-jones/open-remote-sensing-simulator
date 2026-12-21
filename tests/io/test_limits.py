@@ -21,8 +21,9 @@ def test_defaults_are_the_documented_values() -> None:
     assert d.max_layer_bytes == 32 * 2**30
     assert d.max_header_bytes == 2**20
     assert d.max_metadata_bytes == 16 * 2**20
+    assert d.max_total_metadata_bytes == 32 * 2**20
     assert d.max_chunk_bytes == 256 * 2**20
-    assert d.max_files == 1_000_000
+    assert d.max_files == 200_000
     assert ReadLimits() == DEFAULT_READ_LIMITS
 
 
@@ -112,3 +113,22 @@ def test_zero_dimension_rejected() -> None:
     """WP-1.7 AC4: a zero dimension (declared 0 bytes) is not silently accepted."""
     with pytest.raises(CorruptProductError):
         check_layer_size((0, 4, 4), 4, ReadLimits(), "x")
+
+
+def test_untrusted_preset_is_the_documented_values() -> None:
+    """M7: the preset for untrusted input has exactly the documented values."""
+    u = ReadLimits.untrusted()
+    assert (u.max_rows, u.max_cols, u.max_bands, u.max_layers) == (16_384, 16_384, 512, 32)
+    assert u.max_layer_bytes == 2 * 2**30
+    assert u.max_header_bytes == 64 * 2**10
+    assert u.max_metadata_bytes == 2**20
+    assert u.max_total_metadata_bytes == 4 * 2**20
+    assert u.max_chunk_bytes == 32 * 2**20
+    assert u.max_files == 20_000
+
+
+@pytest.mark.parametrize("name", FIELDS)
+def test_untrusted_preset_is_tighter_than_the_defaults_in_every_field(name: str) -> None:
+    """M7: no field of the untrusted preset is looser than the default (and none is equal,
+    so every limit is actually tightened)."""
+    assert getattr(ReadLimits.untrusted(), name) < getattr(DEFAULT_READ_LIMITS, name)

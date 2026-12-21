@@ -30,8 +30,17 @@ class ReadLimits:
         max_layers: most layers in a product. Default 256.
         max_header_bytes: largest ENVI header. Default 1 MiB.
         max_metadata_bytes: largest JSON metadata or provenance file. Default 16 MiB.
+        max_total_metadata_bytes: most bytes of all ``zarr.json`` files of one Zarr store
+            together. Default 32 MiB (parsing JSON takes several times its size in memory,
+            so 32 layers of 16 MiB used to cost 3 GB).
         max_chunk_bytes: largest Zarr chunk, decoded or stored. Default 256 MiB.
-        max_files: most files and directories in a Zarr store. Default 1 000 000.
+        max_files: most files and directories in a Zarr store, and so most chunks. Default
+            200 000: the largest legitimate layer under the other defaults (65 536 x 65 536
+            float32 in 256 x 256 chunks) has 65 536 chunk files, and opening is linear in
+            the count (about 5 s for 200 000 entries on a laptop, measured in WP-1.7e).
+
+    :meth:`untrusted` is a tighter preset for input from people or services you do not
+    control (HTTP and MCP adapters).
     """
 
     max_rows: int = 65_536
@@ -41,8 +50,9 @@ class ReadLimits:
     max_layers: int = 256
     max_header_bytes: int = 1 * _MIB
     max_metadata_bytes: int = 16 * _MIB
+    max_total_metadata_bytes: int = 32 * _MIB
     max_chunk_bytes: int = 256 * _MIB
-    max_files: int = 1_000_000
+    max_files: int = 200_000
 
     def __post_init__(self) -> None:
         for f in fields(self):
@@ -51,6 +61,36 @@ class ReadLimits:
                 raise InvalidProductError(
                     f"ReadLimits.{f.name} must be a positive int, got {value!r}"
                 )
+
+    @classmethod
+    def untrusted(cls) -> ReadLimits:
+        """A tight preset for untrusted uploads (values and reasons):
+
+        * ``max_rows`` = ``max_cols`` = 16 384: a 268-megapixel layer is already far larger
+          than any simulated scene;
+        * ``max_bands`` = 512: covers hyperspectral sensors (200-500 bands) at the native
+          grid;
+        * ``max_layer_bytes`` = 2 GiB: one layer fits in memory on a small server;
+        * ``max_layers`` = 32: a product has a handful of layers;
+        * ``max_header_bytes`` = 64 KiB: an ENVI header with 512 band names is ~20 KiB;
+        * ``max_metadata_bytes`` = 1 MiB per JSON file and ``max_total_metadata_bytes`` =
+          4 MiB for the store: provenance with a few hundred spectra is well below this;
+        * ``max_chunk_bytes`` = 32 MiB: twice the writer's default chunk (16 MiB);
+        * ``max_files`` = 20 000: opening such a store takes about 0.5 s and a 16 384 x
+          16 384 layer fits in 256 x 256 chunks (4 096 files).
+        """
+        return cls(
+            max_rows=16_384,
+            max_cols=16_384,
+            max_bands=512,
+            max_layer_bytes=2 * _GIB,
+            max_layers=32,
+            max_header_bytes=64 * 1024,
+            max_metadata_bytes=1 * _MIB,
+            max_total_metadata_bytes=4 * _MIB,
+            max_chunk_bytes=32 * _MIB,
+            max_files=20_000,
+        )
 
 
 DEFAULT_READ_LIMITS = ReadLimits()

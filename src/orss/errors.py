@@ -16,6 +16,7 @@ exception escape.
 """
 
 __all__ = [
+    "CompressedChunkError",
     "CorruptProductError",
     "GridMismatchError",
     "InvalidGridError",
@@ -24,6 +25,7 @@ __all__ = [
     "InvalidResponseError",
     "InvalidSpectrumError",
     "LimitExceededError",
+    "MissingChunkError",
     "MissingProvenanceError",
     "OrssError",
     "OutputTooLargeError",
@@ -37,8 +39,11 @@ __all__ = [
     "ResponseUndersampledError",
     "SpectralError",
     "SpectrumShapeError",
+    "StoreChangedError",
     "TargetExistsError",
+    "UnknownMetadataKeyError",
     "UnsafePathError",
+    "UnsupportedCodecError",
     "UnsupportedProductError",
 ]
 
@@ -158,3 +163,30 @@ class LimitExceededError(ProductReadError):
 class UnsupportedProductError(ProductReadError):
     """A well-formed file uses a feature this reader does not support (a data type, a
     wavelength unit, a newer format version)."""
+
+
+class UnknownMetadataKeyError(UnsupportedProductError):
+    """A Zarr metadata document has a key outside the allow-list (for example
+    ``consolidated_metadata``, which would replace the documents the reader validated). The
+    message names the key and the document."""
+
+
+class UnsupportedCodecError(UnsupportedProductError):
+    """A Zarr array declares a codec chain other than the one ORSS writes (``bytes``, ``zstd``,
+    ``crc32c``), for example ``sharding_indexed``."""
+
+
+class MissingChunkError(CorruptProductError):
+    """A chunk file of a Zarr layer is absent. ORSS writes every chunk, so an absent chunk is
+    never read as the fill value."""
+
+
+class CompressedChunkError(CorruptProductError):
+    """A Zarr chunk's compressed frame is not exactly one zstd frame that declares the chunk's
+    decoded size (a decompression bomb, an unsized or concatenated frame, a skippable frame)."""
+
+
+class StoreChangedError(ProductReadError):
+    """The Zarr store that a lazy layer was opened from has been replaced, deleted or edited
+    since it was opened, so reading would return data that does not belong to the opened
+    product."""
