@@ -238,7 +238,8 @@ def load_gas_table(path: str | Path) -> GasTable:
             mismatch, or invalid content.
     """
     try:
-        with np.load(Path(path), allow_pickle=False) as data:
+        # Opened here so that it is closed even when NumPy rejects the archive.
+        with Path(path).open("rb") as handle, np.load(handle, allow_pickle=False) as data:
             entries = {name: data[name] for name in data.files}
         header = json.loads(str(entries.pop("metadata")[()]))
         stored = header.pop("sha256")

@@ -54,7 +54,7 @@ def cross_section(wavenumber_cm, pressure_hpa, temperature_k, lines, water=0.0):
     return total
 
 
-def build_table(cell_edges_nm, points_cm, weights, lines_by_gas, **overrides):
+def build_table(edges_nm, points_cm, weights, lines_by_gas, **overrides):
     """A table holding the lines' cross-sections at the given wavenumber points.
 
     ``points_cm`` and ``weights`` are lists, one array per cell, cells in increasing
@@ -74,7 +74,7 @@ def build_table(cell_edges_nm, points_cm, weights, lines_by_gas, **overrides):
         )
         cross[gas] = block if gas == "H2O" else block[0]
     fields = dict(
-        cell_edges_nm=cell_edges_nm,
+        cell_edges_nm=edges_nm,
         point_cell=cell,
         wavelength_nm=1e7 / nu,
         weight=weight,
