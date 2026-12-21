@@ -1,0 +1,8 @@
+# "no" is a string under the YAML 1.2 core schema, so it is not a valid number.
+# expect: scene /sun/solar_azimuth_deg wrong_type
+kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 30, solar_azimuth_deg: no}
+ground: {material: soil}
+materials:
+  soil: {reflectance: {type: constant, value: 0.2}}

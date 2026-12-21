@@ -23,6 +23,7 @@ PLANNED_SUBPACKAGES = (
     "io",
     "factory",
     "services",
+    "specs",
     "cli",
     "api",
     "mcp",

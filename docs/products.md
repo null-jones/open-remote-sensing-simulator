@@ -95,22 +95,39 @@ or the file system: it holds a timestamp or a path only if the caller puts one i
 
 | Field | Content |
 |---|---|
-| `schema_version` | version of this block's layout (currently 1) |
+| `schema_version` | version of this block's layout (currently 2) |
 | `software_name` | writing software, default `orss` |
 | `software_version` | its version, default the installed ORSS version |
 | `renderer_name` | renderer or backend that produced the data (`mitsuba`, `analytic`) |
 | `renderer_version` | the renderer's version string |
-| `input_documents_hash` | content hash of the input documents (scene, sensor, atmosphere, run), as supplied by the caller; 1 to 256 printable ASCII characters without spaces; `sha256:<hex>` recommended |
-| `seed` | the run's seed, an integer from 0 to 2**128 - 1 |
+| `input_documents_hash` | content hash of the input documents (scene, sensor, atmosphere, run), as supplied by the caller, in the form `sha256:` followed by 64 lowercase hexadecimal digits (nothing else is accepted) |
+| `seed` | the run's seed, an integer from 0 to 2**128 - 1; **written in the JSON as a decimal string** (`"seed":"1234"`), read back to an int |
 | `spectra` | the library spectra used, each with `id`, `license` (SPDX expression) and `citation`; stored sorted by id, ids unique |
-| `extra` | anything else that is JSON (strings, numbers, booleans, null, lists, objects) |
+| `extra` | anything else that is JSON (strings, numbers, booleans, null, lists, objects): integers within +-(2**53 - 1) (put larger numbers in a string), strings of printable text, at most 32 levels deep with `extra` itself as level 1 |
+
+**Provenance is a trust boundary.** It is read back from files that may come from elsewhere
+and is shown in terminals, web pages and to language models. So every string in it (typed
+fields, spectra, and every key and string value at any depth in `extra`) is printable text:
+control characters (terminal escape sequences, line breaks) and bidirectional overrides are
+refused, and `renderer_name` may not be only whitespace. The JSON is safe for a JavaScript
+reader (the web app): a JavaScript `JSON.parse` rounds integers above 2**53, so the seed,
+which can have 128 bits, is a string, and integers in `extra` are limited to
++-(2**53 - 1) and refused above that with a message that suggests a string.
+
+**Schema version 2** (version 1 wrote the seed as a JSON number and accepted any hash text;
+nothing was released with it, so version 1 files are refused, naming the version). Exactly
+what changed in the JSON: `schema_version` is 2; `seed` is a decimal string (canonical: no
+sign, no leading zeros, at most 39 digits; a JSON number is refused with an explanation);
+`input_documents_hash` has the `sha256:` form; `extra` integers and strings are limited as
+above. The canonical encoding is unchanged and is pinned by a recorded literal and SHA-256
+in `tests/io/test_provenance.py`, checked against an independent encoder.
 
 ```python
 provenance = product.provenance
 assert provenance is not None
 text = provenance.to_json()
 assert Provenance.from_json(text) == provenance
-assert '"seed":1234' in text
+assert '"seed":"1234"' in text
 assert provenance.spectra[0].license == "CC0-1.0"
 ```
 
@@ -158,7 +175,7 @@ assert array.shape == (rows, cols, n_bands)
 layer_info = dict(array.attrs)["orss_layer"]
 assert layer_info["unit"] == "W m-2 sr-1 nm-1"
 assert layer_info["bands"]["centre_nm"] == [450.0, 550.0, 650.0, 750.0]
-assert group.attrs["provenance"]["seed"] == 1234
+assert group.attrs["provenance"]["seed"] == "1234"  # a decimal string, see section 2
 assert json.loads((store_path / "zarr.json").read_text())["zarr_format"] == 3
 
 # With ORSS: the same, as an untrusted input, read lazily.
@@ -184,7 +201,8 @@ The header has `samples` (columns), `lines` (rows), `bands`, `header offset = 0`
 `wavelength units = Nanometers`, `wavelength`, `fwhm` and `band names` (when the layer has
 them), `data ignore value` (integer layers with a nodata value), a `description` naming the
 provenance file, and `orss ...` keys: format version, layer name, kind, unit, description,
-nodata, and the provenance file name with its SHA-256 (the reader checks it).
+nodata, the provenance file name with its SHA-256 (`orss provenance sha256`) and the SHA-256
+of the data file (`orss data sha256`). The reader checks both.
 
 * **Data types:** 1 uint8, 2 int16, 3 int32, 4 float32, 5 float64, 12 uint16. Layers of any
   other dtype are refused (`InvalidProductError`).
@@ -201,6 +219,12 @@ nodata, and the provenance file name with its SHA-256 (the reader checks it).
   directory is read only if it holds exactly one bundle; a provenance file that the header
   does not bind with an `orss provenance sha256` line is refused unless
   `ignore_unbound_provenance=True`.
+* **The data file is bound to its header.** Reading into memory (the default) hashes the
+  data file while it is read (one pass) and refuses a file whose SHA-256 differs from the
+  header's `orss data sha256` (hex in either case), so a replaced `.img` under an intact header
+  and provenance is not returned with the original provenance. `mmap=True` does **not**
+  verify (that needs a full read); a header without the line (third-party files, older
+  bundles) is read as before.
 
 ```python
 bundle = write_envi(product, "radiance", workdir, "radiance.envi", interleave="bil")
@@ -229,7 +253,7 @@ assert again.provenance == product.provenance
 ## 5. Quick-looks
 
 A quick-look is an 8-bit PNG for people and for language models to look at: three bands as
-RGB, or one band as grey. `quicklook(source, ...)` returns a `Quicklook` (the PNG bytes plus
+RGB, or one band as grey. `render_quicklook(source, ...)` returns a `Quicklook` (the PNG bytes plus
 what was shown: size, bands, wavelengths, the stretch limits used, the downsample factor);
 `write_quicklook(result, directory, name)` writes the bytes. The source is a `Layer`, a
 lazily read `ZarrLayer` or a NumPy array `(rows, cols[, bands])`.
@@ -243,32 +267,49 @@ lazily read `ZarrLayer` or a NumPy array `(rows, cols[, bands])`.
   bands uses the bands nearest 640, 550 and 460 nm; otherwise you must choose.
 * **Stretch.** Per channel (each band has its own limits, not joint across the three), the
   2nd and 98th percentiles (`percentiles=(2, 98)`, NumPy's linear method) of the channel's
-  finite pixels are mapped to 0 and 255, values outside are clipped. `percentiles=(0, 100)`
+  finite pixels are mapped to 0 and 255, values outside are clipped. Integer layers are
+  shifted by their smallest valid value in integer arithmetic before the conversion to
+  float, so distinct integers inside the stretch range keep distinct levels (uint64
+  `2**60 ... 2**60 + 3` give four greys, where levels allow); a range wider than float64
+  is handled without overflow. `percentiles=(0, 100)`
   gives min and max. Percentiles must satisfy 0 <= low < high <= 100. NaN and infinite pixels
   never affect the limits. If a channel is constant (`hi == lo`), its pixels are mid grey
   (128). The pixel value is `floor(255 t + 0.5)` (round half up). `gamma` (default 1)
   applies `t ** (1 / gamma)` before that.
 * **No-data.** A pixel is no-data when any of its channels is NaN, infinite, or equal to an
-  integer layer's `nodata`. It is drawn opaque magenta `(255, 0, 255)` (`nodata_rgb=` changes
+  integer layer's `nodata` (compared in the layer's own integer type, so `2**62` and
+  `2**62 + 2` are valid when `nodata` is `2**62 + 1`). It is drawn opaque magenta `(255, 0, 255)` (`nodata_rgb=` changes
   the colour). A real pixel can also have that colour, so for an unambiguous mask use
   `transparent_nodata=True`: the PNG becomes RGBA, no-data has alpha 0 and every real pixel
   alpha 255. Grey images are written as three equal channels so magenta stays distinct.
 * **Size limit.** The output is at most `max_dim` (default 1024, at most 8192) pixels on
-  each side. A larger image is reduced by block averaging with an integer factor
-  `ceil(max(rows, cols) / max_dim)`: each output pixel is the mean of the valid samples in
-  its block, and the aspect ratio is kept (a 5000 x 3000 image becomes 1000 x 600). An image
-  within the limit is not resampled.
-* **Memory.** Bands are read in row blocks and reduced as they are read, so a quick-look of
-  a large or memory-mapped cube needs memory of the order of the output image.
+  each side. A larger image is reduced by an integer factor
+  `f = ceil(max(rows, cols) / max_dim)` and the aspect ratio is kept (a 5000 x 3000 image
+  becomes 1000 x 600). An image within the limit is not resampled.
+* **Downsampling rule by layer kind.** Layers of kind `mask` (class ids, instance ids,
+  flags) are downsampled by **nearest sample**: each output pixel is the one source sample
+  at the centre of its block (offset `min(f, remaining) // 2` in each direction), invalid if
+  that sample is invalid. An average would invent classes (a 0/10 map would give 2.5). Every
+  other kind (radiance, reflectance, transfer, digital number, truth, other) uses the **mean**
+  of the valid samples in its `f x f` block (edge blocks are smaller; a block with no valid
+  sample is no-data; integers are averaged in float64). A plain array is a measurement
+  (mean) unless you pass `categorical=True`; `categorical=False` forces the mean for a mask.
+  The result's `downsample` field says which was used.
+* **Memory.** The bands shown are read together in blocks of whole source rows (about 4
+  million samples, at least one row; each row is read once, so a lazily read Zarr chunk is
+  decoded once) and reduced as they are read, by summing rows and then columns: no `f x f`
+  expansion is ever built. Peak working memory is a small multiple (about 5 x 8 bytes per
+  sample) of one block, or of one row if a row is longer than a block, plus the output
+  image, whatever the aspect ratio or `max_dim`.
 
 ```python
 from io import BytesIO
 
 from PIL import Image
 
-from orss.io import quicklook, write_quicklook
+from orss.io import render_quicklook, write_quicklook
 
-result = quicklook(product["radiance"], wavelength_nm=(640.0, 550.0, 460.0))
+result = render_quicklook(product["radiance"], wavelength_nm=(640.0, 550.0, 460.0))
 assert result.band_indices == (2, 1, 0)  # nearest to 640, 550, 460 nm
 assert result.percentiles == (2.0, 98.0) and result.downsample_factor == 1
 path = write_quicklook(result, workdir, "radiance.png")
@@ -278,10 +319,13 @@ picture = Image.open(path)  # any image viewer or library opens it
 assert picture.size == (cols, rows) and picture.mode == "RGB"
 assert tuple(np.asarray(picture)[0, 0]) == (255, 0, 255)  # the all-NaN pixel is magenta
 
-transparent = quicklook(product["radiance"], bands=0, transparent_nodata=True)
+transparent = render_quicklook(product["radiance"], bands=0, transparent_nodata=True)
 rgba = Image.open(BytesIO(transparent.png))
 assert rgba.mode == "RGBA" and np.asarray(rgba)[0, 0, 3] == 0
-assert quicklook(product["radiance"], bands=0).png == quicklook(product["radiance"], bands=0).png
+assert (
+    render_quicklook(product["radiance"], bands=0).png
+    == render_quicklook(product["radiance"], bands=0).png
+)
 ```
 
 ## 6. Determinism and its limits

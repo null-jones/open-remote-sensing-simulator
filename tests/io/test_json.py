@@ -13,6 +13,7 @@ from hypothesis import strategies as st
 
 from orss.errors import InvalidProductError
 from orss.io._json import (
+    DOCUMENT_ENVELOPE_DEPTH,
     MAX_JSON_DEPTH,
     MAX_JSON_INT,
     canonical_dumps,
@@ -83,8 +84,9 @@ def test_dump_is_independent_of_insertion_order() -> None:
 
 @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
 def test_non_finite_floats_rejected_not_written(value: float) -> None:
-    """WP-1.7 AC2: NaN and infinity are refused rather than written as bare NaN/Infinity."""
-    with pytest.raises(ValueError, match="not JSON compliant"):
+    """WP-1.7 AC2, WP-1.7g item 7: NaN and infinity are refused with the package's own error
+    rather than written as bare NaN/Infinity."""
+    with pytest.raises(InvalidProductError, match="not JSON compliant"):
         canonical_dumps({"x": value})
     with pytest.raises(InvalidProductError, match="not valid JSON"):
         freeze_json({"x": value}, "p")
@@ -149,11 +151,14 @@ def test_freeze_depth_boundary() -> None:
 
 
 def test_freeze_integer_boundary() -> None:
-    """WP-1.7 AC2: |x| = 2**128 is accepted, one more is rejected (both signs)."""
+    """WP-1.7g finding 6: |x| = 2**53 - 1 (the largest exactly representable by a double in
+    every integer) is accepted, one more is rejected (both signs), with a message that
+    suggests a string."""
+    assert MAX_JSON_INT == 2**53 - 1
     assert freeze_json(MAX_JSON_INT, "p") == MAX_JSON_INT
     assert freeze_json(-MAX_JSON_INT, "p") == -MAX_JSON_INT
     for bad in (MAX_JSON_INT + 1, -MAX_JSON_INT - 1):
-        with pytest.raises(InvalidProductError, match="integer magnitude"):
+        with pytest.raises(InvalidProductError, match="decimal strings"):
             freeze_json(bad, "p")
 
 
@@ -266,6 +271,9 @@ def test_check_text_rules() -> None:
         with pytest.raises(InvalidProductError, match="printable"):
             check_text(bad, "f", max_length=10)
     assert check_text("a\nb", "f", max_length=10, printable=False) == "a\nb"
+    for bad in ("a\x1b[2Jb", "a\u202eb", "a\u2066b", "a\u200bb", "a\u2028b"):
+        with pytest.raises(InvalidProductError, match="printable"):
+            check_text(bad, "f", max_length=10)
     for wrong in (None, 3, b"x"):
         with pytest.raises(InvalidProductError, match="must be a string"):
             check_text(wrong, "f", max_length=10)
@@ -297,7 +305,7 @@ leaf = st.one_of(
     st.booleans(),
     st.integers(-MAX_JSON_INT, MAX_JSON_INT),
     st.floats(allow_nan=False, allow_infinity=False),
-    st.text(st.characters(codec="utf-8"), max_size=20),
+    st.text(st.characters(codec="utf-8", exclude_categories=["C", "Z"]), max_size=20),
 )
 keys = st.text(st.characters(codec="utf-8", categories=["L", "N"]), min_size=1, max_size=8)
 values = st.recursive(
@@ -316,3 +324,74 @@ def test_property_canonical_round_trip(value: Any) -> None:
     again = canonical_dumps(strict_loads(text, "t"))
     assert again == text
     assert json.loads(text) == json.loads(again)
+
+
+def test_depth_counts_containers_so_an_empty_innermost_one_is_level_33() -> None:
+    """WP-1.7g finding 6: the documented limit is 32 levels with the outermost container as
+    level 1. 32 nested lists ending in an empty list are accepted; 33 are refused (the old
+    check looked at leaves and let a 33rd, empty container through). Same for objects."""
+    for build in (nested_empty, nested_empty_map):
+        freeze_json(build(MAX_JSON_DEPTH), "p")
+        with pytest.raises(InvalidProductError, match="nesting deeper than 32"):
+            freeze_json(build(MAX_JSON_DEPTH + 1), "p")
+    assert MAX_JSON_DEPTH == 32
+
+
+def nested_empty(levels: int) -> Any:
+    value: Any = []
+    for _ in range(levels - 1):
+        value = [value]
+    return value
+
+
+def nested_empty_map(levels: int) -> Any:
+    value: Any = {}
+    for _ in range(levels - 1):
+        value = {"k": value}
+    return value
+
+
+def test_every_string_at_any_depth_must_be_printable() -> None:
+    """WP-1.7g finding 6: terminal escapes and bidirectional overrides are refused in string
+    values at any depth, naming the path (keys were already checked)."""
+    for bad in ("\x1b[2J", "\u202e", "line\nbreak", "\x00", "\u2066"):
+        for value in ({"a": bad}, {"a": [1, {"b": bad}]}, [bad]):
+            with pytest.raises(InvalidProductError, match="printable"):
+                freeze_json(value, "extra")
+    with pytest.raises(InvalidProductError, match=r"extra\.a\[1\]\.b"):
+        freeze_json({"a": [1, {"b": "\x1b"}]}, "extra")
+    assert freeze_json({"a": "plain é 値 😀"}, "p") == {"a": "plain é 値 😀"}
+
+
+def test_canonical_encoder_refuses_depth_beyond_the_limit() -> None:
+    """WP-1.7g item 7: the encoder, not only the freezer, enforces the depth limit with the
+    package's own error (not a RecursionError): a document may nest the block limit plus the
+    envelope; one more level is refused, even for 100 000 levels."""
+    limit = MAX_JSON_DEPTH + DOCUMENT_ENVELOPE_DEPTH
+    assert canonical_dumps(nested(limit - 1)).count("[") == limit - 1
+    canonical_dumps(nested_empty(limit))
+    canonical_dumps(nested_empty_map(limit))
+    with pytest.raises(InvalidProductError, match="nested deeper"):
+        canonical_dumps(nested_empty(limit + 1))
+    with pytest.raises(InvalidProductError, match="nested deeper"):
+        canonical_dumps(nested_empty_map(limit + 1))
+    with pytest.raises(InvalidProductError, match="nested deeper"):
+        canonical_dumps(nested(100_000))
+
+
+def test_encoder_refuses_values_json_cannot_hold() -> None:
+    """WP-1.7g item 7: an object json cannot encode is the package's error too."""
+    with pytest.raises(InvalidProductError, match="cannot be written"):
+        canonical_dumps({"x": object()})
+
+
+def test_loader_depth_limit_is_the_documented_one() -> None:
+    """WP-1.7g item 7: a document nested exactly to the limit loads; one level deeper is the
+    package's error (well below Python's recursion limit)."""
+    limit = MAX_JSON_DEPTH + DOCUMENT_ENVELOPE_DEPTH
+    ok = "[" * limit + "]" * limit
+    assert strict_loads(ok, "doc") is not None
+    with pytest.raises(InvalidProductError, match="doc: the document is nested deeper than 34"):
+        strict_loads("[" * (limit + 1) + "]" * (limit + 1), "doc")
+    with pytest.raises(InvalidProductError, match="nested deeper"):
+        strict_loads('{"a":' * (limit + 1) + "1" + "}" * (limit + 1), "doc")

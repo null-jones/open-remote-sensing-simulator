@@ -27,7 +27,7 @@ from orss.errors import (
     UnsafePathError,
     WorkingDirectoryTargetError,
 )
-from orss.io import Product, quicklook, read_envi, read_zarr, write_quicklook
+from orss.io import Product, read_envi, read_zarr, render_quicklook, write_quicklook
 from orss.io.envi import write_envi
 from orss.io.zarr_io import write_zarr
 
@@ -490,7 +490,9 @@ def test_keyboard_interrupt_between_the_renames_restores(
 def quicklook_writer(
     product: Product, directory: Path, name: str, *, overwrite: bool = False
 ) -> Path:
-    return write_quicklook(quicklook(product["radiance"]), directory, name, overwrite=overwrite)
+    return write_quicklook(
+        render_quicklook(product["radiance"]), directory, name, overwrite=overwrite
+    )
 
 
 ALL_WRITERS = pytest.mark.parametrize(

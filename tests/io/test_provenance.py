@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import hashlib
 import json
 from typing import Any
 
@@ -38,18 +39,21 @@ GOLDEN = (
     '"input_documents_hash":"sha256:'
     + "ab"
     * 32
-    + '","renderer_name":"analytic","renderer_version":"0.1","schema_version":1,"seed":7,'
+    + '","renderer_name":"analytic","renderer_version":"0.1","schema_version":2,"seed":"7",'
     '"software_name":"orss","software_version":"VERSION","spectra":['
     '{"citation":"Meerdink et al. (2019)","id":"ecostress:0001","license":"CC-BY-4.0"},'
     '{"citation":"Kokaly et al. (2017), USGS splib07","id":"usgs:grass_1","license":"CC0-1.0"}]}'
 )
 
 
+GOOD_HASH = "sha256:" + "0f" * 32
+
+
 def fields(**overrides: Any) -> dict[str, Any]:
     base: dict[str, Any] = {
         "renderer_name": "analytic",
         "renderer_version": "0.1",
-        "input_documents_hash": "sha256:abc",
+        "input_documents_hash": GOOD_HASH,
         "seed": 1,
     }
     base.update(overrides)
@@ -60,7 +64,7 @@ def test_construction_and_defaults() -> None:
     """WP-1.7 AC2: a typed block with schema version, software, renderer, hash, seed, spectra and
     extra; software defaults to orss and its installed version."""
     p = Provenance(**fields())
-    assert p.schema_version == PROVENANCE_SCHEMA_VERSION == 1
+    assert p.schema_version == PROVENANCE_SCHEMA_VERSION == 2
     assert (p.software_name, p.software_version) == ("orss", __version__)
     assert p.spectra == ()
     assert dict(p.extra) == {}
@@ -107,12 +111,49 @@ def test_text_field_length_boundary(name: str) -> None:
     assert getattr(Provenance(**fields(**{name: "x" * 128})), name) == "x" * 128
 
 
-@pytest.mark.parametrize("bad", ["", " ", "a b", "a\n", "é", None, 5, "x" * 257, "\x7f", "tab\tx"])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "",
+        " ",
+        "a b",
+        "a\n",
+        "é",
+        None,
+        5,
+        "x" * 257,
+        "\x7f",
+        "tab\tx",
+        "<script>alert(1)</script>",
+        "sha256:abc",
+        "sha256:" + "ab" * 31,
+        "sha256:" + "ab" * 33,
+        "sha256:" + "AB" * 32,
+        "SHA256:" + "ab" * 32,
+        "sha256:" + "g" * 64,
+        "md5:" + "ab" * 16,
+        "ab" * 32,
+        "sha256:" + "ab" * 32 + "\n",
+        "sha256:" + "ab" * 32 + " ",
+    ],
+)
 def test_hash_validated(bad: Any) -> None:
-    """WP-1.7 AC2: the content hash is 1-256 printable ASCII characters without spaces."""
-    with pytest.raises(InvalidProductError, match="input_documents_hash"):
+    """WP-1.7g finding 6: the content hash is the documented digest format, ``sha256:`` plus
+    64 lowercase hex digits; HTML, other lengths, uppercase, other algorithms and trailing
+    whitespace are refused with a message that states the format."""
+    with pytest.raises(InvalidProductError, match=r"input_documents_hash.*sha256:.*64 lowercase"):
         Provenance(**fields(input_documents_hash=bad))
-    assert Provenance(**fields(input_documents_hash="x" * 256)).input_documents_hash == "x" * 256
+    assert Provenance(**fields(input_documents_hash=GOOD_HASH)).input_documents_hash == GOOD_HASH
+
+
+@pytest.mark.parametrize("name", ["renderer_name"])
+@pytest.mark.parametrize("bad", [" ", "   ", "  "])
+def test_whitespace_only_renderer_name_refused(name: str, bad: str) -> None:
+    """WP-1.7g finding 6: a renderer name of only spaces is refused (it is printable, so the
+    text rule alone accepts it); a name with surrounding spaces and content is kept as is."""
+    with pytest.raises(InvalidProductError, match=r"renderer_name.*whitespace"):
+        Provenance(**fields(**{name: bad}))
+    assert Provenance(**fields(renderer_name=" a ")).renderer_name == " a "
 
 
 def test_seed_boundaries() -> None:
@@ -125,7 +166,7 @@ def test_seed_boundaries() -> None:
             Provenance(**fields(seed=bad))
 
 
-@pytest.mark.parametrize("version", [0, 2, -1, "1", 1.0, True, None])
+@pytest.mark.parametrize("version", [0, 1, 3, -1, "2", 2.0, True, None])
 def test_schema_version_must_match(version: Any) -> None:
     """WP-1.7 AC2: any schema_version other than the current int is rejected."""
     with pytest.raises(InvalidProductError, match="schema_version"):
@@ -301,7 +342,7 @@ def test_changing_any_field_changes_equality() -> None:
         {"seed": 8},
         {"renderer_name": "other"},
         {"renderer_version": "9"},
-        {"input_documents_hash": "sha256:00"},
+        {"input_documents_hash": "sha256:" + "cd" * 32},
         {"software_name": "x"},
         {"software_version": "9"},
         {"extra": {}},
@@ -339,8 +380,8 @@ def test_loading_rejects_wrong_schema_version() -> None:
     versions are InvalidProductError."""
     data = good_dict()
     with pytest.raises(UnsupportedProductError, match="newer"):
-        Provenance.from_dict({**data, "schema_version": 2})
-    for bad in (0, -1, "1", 1.0, None, True):
+        Provenance.from_dict({**data, "schema_version": 3})
+    for bad in (0, -1, 1, "2", 2.0, None, True):
         with pytest.raises(InvalidProductError, match="schema_version"):
             Provenance.from_dict({**data, "schema_version": bad})
 
@@ -373,6 +414,7 @@ def test_loading_rejects_bad_value_types() -> None:
         {"spectra": ["x"]},
         {"seed": 1.5},
         {"seed": -1},
+        {"seed": "-1"},
         {"extra": []},
         {"extra": {"x": [{"y": float("nan")}]}},
         {"renderer_name": 3},
@@ -407,9 +449,9 @@ text = st.text(st.characters(codec="utf-8", exclude_categories=["C", "Z"]), min_
 json_leaf = st.one_of(
     st.none(),
     st.booleans(),
-    st.integers(-(2**128), 2**128),
+    st.integers(-(2**53 - 1), 2**53 - 1),
     st.floats(allow_nan=False, allow_infinity=False),
-    st.text(st.characters(codec="utf-8"), max_size=10),
+    st.text(st.characters(codec="utf-8", exclude_categories=["C", "Z"]), max_size=10),
 )
 json_values = st.recursive(
     json_leaf,
@@ -423,9 +465,7 @@ provenances = st.builds(
     Provenance,
     renderer_name=text,
     renderer_version=text,
-    input_documents_hash=st.text(
-        st.characters(min_codepoint=33, max_codepoint=126), min_size=1, max_size=40
-    ),
+    input_documents_hash=st.binary(min_size=32, max_size=32).map(lambda b: "sha256:" + b.hex()),
     seed=st.integers(0, MAX_SEED),
     spectra=sources,
     extra=st.dictionaries(text, json_values, max_size=4),
@@ -454,3 +494,207 @@ def test_property_input_order_does_not_matter(p: Provenance, rnd: Any) -> None:
     rnd.shuffle(spectra)
     again = dataclasses.replace(p, extra=dict(items), spectra=tuple(spectra))
     assert again.to_json_bytes() == p.to_json_bytes()
+
+
+# ------------------------------------------------- WP-1.7g finding 6: the trust boundary
+
+# Recorded literal for the schema-2 canonical JSON of fixed inputs (software version pinned so
+# the text does not move with releases), and its SHA-256. Both are checked against an
+# independent encoder written in this file, so the literal is not just the implementation's
+# own earlier output.
+V2_CANONICAL = (
+    '{"extra":{"a":{"n":9007199254740991,"s":"\\u5024"},"z":[1.5,1e-05,400.0,true,null,-0.0]},'
+    '"input_documents_hash":"sha256:' + "0f" * 32 + '","renderer_name":"mitsuba",'
+    '"renderer_version":"3.5.0","schema_version":2,'
+    '"seed":"340282366920938463463374607431768211455","software_name":"orss",'
+    '"software_version":"1.2.3","spectra":[{"citation":"A","id":"usgs:a","license":"MIT"},'
+    '{"citation":"B \\u00e9 \\ud83d\\ude00","id":"usgs:b","license":"CC0-1.0"}]}'
+)
+V2_SHA256 = "9d14499178783153d879adaf8a86d92bb6e680312996c7abff0b7b1bb274168d"
+
+
+def v2_provenance() -> Provenance:
+    return Provenance(
+        software_version="1.2.3",
+        renderer_name="mitsuba",
+        renderer_version="3.5.0",
+        input_documents_hash="sha256:" + "0f" * 32,
+        seed=MAX_SEED,
+        spectra=(
+            SpectrumSource("usgs:b", "CC0-1.0", "B \u00e9 \U0001f600"),
+            SpectrumSource("usgs:a", "MIT", "A"),
+        ),
+        extra={"z": [1.5, 1e-05, 400.0, True, None, -0.0], "a": {"n": 2**53 - 1, "s": "\u5024"}},
+    )
+
+
+def encode_independently(value: Any) -> str:
+    """Canonical JSON written from the rules alone (no ``json`` module): object keys sorted by
+    code point, no whitespace, strings escaped as ASCII with surrogate pairs, floats by repr."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return repr(value)
+    if isinstance(value, str):
+        out = ['"']
+        for ch in value:
+            code = ord(ch)
+            if ch == '"' or ch == "\\":
+                out.append("\\" + ch)
+            elif code < 0x20 or code > 0x7E or code == 0x7F:
+                if code >= 0x10000:
+                    code -= 0x10000
+                    out.append(f"\\u{0xD800 + (code >> 10):04x}\\u{0xDC00 + (code & 0x3FF):04x}")
+                else:
+                    out.append(f"\\u{code:04x}")
+            else:
+                out.append(ch)
+        out.append('"')
+        return "".join(out)
+    if isinstance(value, list):
+        return "[" + ",".join(encode_independently(v) for v in value) + "]"
+    return (
+        "{"
+        + ",".join(
+            f"{encode_independently(k)}:{encode_independently(value[k])}" for k in sorted(value)
+        )
+        + "}"
+    )
+
+
+def test_canonical_json_is_stable_against_a_recorded_literal_and_hash() -> None:
+    """WP-1.7g finding 6: the schema-2 canonical JSON of fixed inputs equals a recorded literal,
+    an independent re-implementation of the encoding, and a recorded SHA-256 (a stable content
+    hash for provenance)."""
+    text = v2_provenance().to_json()
+    assert text == V2_CANONICAL
+    assert text == encode_independently(v2_provenance().to_dict())
+    assert hashlib.sha256(text.encode("ascii")).hexdigest() == V2_SHA256
+    assert Provenance.from_json(V2_CANONICAL) == v2_provenance()
+    assert v2_provenance().to_json_bytes() == V2_CANONICAL.encode("ascii") + b"\n"
+
+
+@pytest.mark.parametrize(
+    "bad", ["\x1b[2J", "\u202e", "\u2066x", "two\nlines", "\x00", "\x7f", "\u200b", "\u2028"]
+)
+def test_extra_strings_at_any_depth_follow_the_text_rule(bad: str) -> None:
+    """WP-1.7g finding 6: terminal escape sequences, bidirectional overrides and other control
+    characters are refused in ``extra`` string *values* at any depth, as they are in keys."""
+    for extra in ({"a": bad}, {"a": [{"b": [bad]}]}, {"a": {"b": {"c": bad}}}):
+        with pytest.raises(InvalidProductError, match=r"extra.*printable"):
+            Provenance(**fields(extra=extra))
+    with pytest.raises(InvalidProductError, match=r"extra key.*printable"):
+        Provenance(**fields(extra={bad: 1}))
+    data = good_dict()
+    data["extra"] = {"note": [bad]}
+    with pytest.raises(InvalidProductError, match=r"extra\.note\[0\]"):
+        Provenance.from_json(json.dumps(data))
+
+
+def test_extra_integers_are_limited_to_the_exact_double_range() -> None:
+    """WP-1.7g finding 6: 2**53 - 1 is accepted in ``extra`` (both signs, at depth), 2**53 is
+    refused at construction and on load, and the message says to use a string."""
+    limit = 2**53 - 1
+    p = Provenance(**fields(extra={"hi": limit, "lo": -limit, "deep": [{"n": limit}]}))
+    assert Provenance.from_json(p.to_json()) == p
+    for bad in (limit + 1, -limit - 1, 2**64, 2**128):
+        for extra in ({"n": bad}, {"a": [[bad]]}):
+            with pytest.raises(InvalidProductError, match=r"extra.*decimal strings"):
+                Provenance(**fields(extra=extra))
+    data = good_dict()
+    data["extra"] = {"n": limit + 1}
+    with pytest.raises(InvalidProductError, match="decimal strings"):
+        Provenance.from_json(json.dumps(data))
+    assert Provenance(**fields(extra={"n": str(2**64)})).extra["n"] == str(2**64)
+
+
+def test_extra_depth_is_32_levels_with_extra_as_level_one() -> None:
+    """WP-1.7g finding 6: code and documentation agree: ``extra`` may nest 32 levels counting
+    itself; 32 is accepted, 33 is refused (also through a file), and a limit file survives
+    a round trip with the envelope."""
+
+    def levels(n: int) -> dict[str, Any]:
+        value: dict[str, Any] = {}
+        for _ in range(n - 1):
+            value = {"k": value}
+        return value
+
+    p = Provenance(**fields(extra=levels(32)))
+    assert Provenance.from_json(p.to_json()) == p
+    with pytest.raises(InvalidProductError, match="nesting deeper than 32"):
+        Provenance(**fields(extra=levels(33)))
+    data = good_dict()
+    data["extra"] = levels(33)
+    with pytest.raises(InvalidProductError, match="nesting deeper than 32"):
+        Provenance.from_json(json.dumps(data))
+    assert "32 levels" in (Provenance.__doc__ or "")
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2**53, 2**53 + 1, 2**64, MAX_SEED])
+def test_seed_is_written_as_a_decimal_string_and_read_back(seed: int) -> None:
+    """WP-1.7g finding 6: whatever its size, the seed is a JSON string of decimal digits (so a
+    JavaScript parser cannot round it), and loads back to the same int; no JSON number in the
+    file is above 2**53 - 1."""
+    p = Provenance(**fields(seed=seed))
+    text = p.to_json()
+    assert f'"seed":"{seed}"' in text
+    assert json.loads(text)["seed"] == str(seed)
+    assert Provenance.from_json(text).seed == seed
+    numbers: list[int] = []
+    json.loads(text, parse_int=lambda t: numbers.append(int(t)) or 0)
+    assert all(abs(n) <= 2**53 - 1 for n in numbers)
+
+
+def test_seed_bounds_exactly_two_to_the_128() -> None:
+    """WP-1.7g finding 6: 2**128 - 1 is accepted (constructor and file); 2**128 is refused in
+    both."""
+    assert Provenance.from_json(Provenance(**fields(seed=2**128 - 1)).to_json()).seed == 2**128 - 1
+    with pytest.raises(InvalidProductError, match="seed"):
+        Provenance(**fields(seed=2**128))
+    data = good_dict()
+    data["seed"] = str(2**128)
+    with pytest.raises(InvalidProductError, match=r"seed.*2\*\*128"):
+        Provenance.from_dict(data)
+    data["seed"] = str(2**128 - 1)
+    assert Provenance.from_dict(data).seed == 2**128 - 1
+
+
+@pytest.mark.parametrize("bad", [7, 7.0, 2**64, True, None, [7]])
+def test_seed_as_a_json_number_is_refused_with_the_format_explained(bad: Any) -> None:
+    """WP-1.7g finding 6: a seed that is not a string is refused on load, with a message that
+    says it must be a string of decimal digits."""
+    data = good_dict()
+    data["seed"] = bad
+    with pytest.raises(InvalidProductError, match=r"seed must be a JSON string of decimal digits"):
+        Provenance.from_dict(data)
+
+
+@pytest.mark.parametrize(
+    "bad", ["", "-1", "+1", "01", "00", " 1", "1 ", "1.0", "1e3", "0x10", "1_0", "٣", "1" * 40]
+)
+def test_seed_string_must_be_canonical_decimal(bad: str) -> None:
+    """WP-1.7g finding 6: only canonical decimal strings (no sign, spaces, leading zeros,
+    other digit systems or separators; at most 39 digits) are accepted."""
+    data = good_dict()
+    data["seed"] = bad
+    with pytest.raises(InvalidProductError, match="canonical decimal string"):
+        Provenance.from_dict(data)
+
+
+def test_spectra_are_sorted_by_id_not_by_licence_or_citation() -> None:
+    """WP-1.7g finding 6: the id decides the order. Ids b, a, c with licences AAA, ZZZ, MMM
+    would order b, c, a by licence (and by citation 1, 3, 2: b, c, a) but are a, b, c by id."""
+    b = SpectrumSource("b", "AAA", "1")
+    a = SpectrumSource("a", "ZZZ", "3")
+    c = SpectrumSource("c", "MMM", "2")
+    p = Provenance(**fields(spectra=[b, a, c]))
+    assert [s.id for s in p.spectra] == ["a", "b", "c"]
+    assert sorted(p.spectra, key=lambda s: s.license) != list(p.spectra)
+    assert [s["id"] for s in json.loads(p.to_json())["spectra"]] == ["a", "b", "c"]
+    data = good_dict()
+    data["spectra"] = [s.to_dict() for s in (b, a, c)]
+    assert [s.id for s in Provenance.from_dict(data).spectra] == ["a", "b", "c"]

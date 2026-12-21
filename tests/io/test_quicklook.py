@@ -15,7 +15,6 @@ import hashlib
 import io
 import re
 import struct
-import sys
 import zlib
 from pathlib import Path
 from typing import Any
@@ -28,6 +27,7 @@ from hypothesis.extra import numpy as hnp
 from PIL import Image
 from tests.io.conftest import make_provenance, peak_allocation
 
+import orss.io.quicklook as ql
 from orss.errors import (
     InvalidProductError,
     TargetExistsError,
@@ -39,15 +39,11 @@ from orss.io import (
     LayerKind,
     Product,
     Quicklook,
-    quicklook,
     read_zarr,
+    render_quicklook,
     write_quicklook,
     write_zarr,
 )
-
-# ``orss.io.quicklook`` the attribute is the *function* (re-exported in ``orss.io``), so the
-# module is taken from sys.modules.
-ql = sys.modules["orss.io.quicklook"]
 
 MAGENTA = (255, 0, 255)
 FULL = (0.0, 100.0)  # percentiles that map the channel minimum to 0 and maximum to 255
@@ -123,7 +119,7 @@ def test_rgb_pixels_by_hand() -> None:
     cube[:, :, 1] = 1.0
     cube[:, :, 2] = [[0, 2, 1], [4, 3, 2]]
     cube[:, :, 3] = [[100, 50, 0], [25, 75, 100]]
-    result = quicklook(cube, bands=(2, 0, 3), percentiles=FULL)
+    result = render_quicklook(cube, bands=(2, 0, 3), percentiles=FULL)
     mode, pixels = decode(result.png)
     assert mode == "RGB"
     expected = [
@@ -141,7 +137,7 @@ def test_grey_pixels_by_hand() -> None:
     cube = np.empty((2, 3, 4))
     cube[:, :, 0] = [[10, 20, 30], [40, 50, 60]]
     cube[:, :, 1:] = 0.0
-    result = quicklook(cube, bands=0, percentiles=FULL)
+    result = render_quicklook(cube, bands=0, percentiles=FULL)
     mode, pixels = decode(result.png)
     assert mode == "RGB"
     grey = [[0, 51, 102], [153, 204, 255]]
@@ -162,7 +158,7 @@ def test_rounding_rule_is_round_half_up() -> None:
     """
     for top, value, expected in [(510.0, 1.0, 1), (102.0, 1.0, 3), (2.0, 1.0, 128)]:
         array = np.array([[0.0, value, top]])
-        _, pixels = decode(quicklook(array, percentiles=FULL).png)
+        _, pixels = decode(render_quicklook(array, percentiles=FULL).png)
         assert pixels[0, 1, 0] == expected, (top, value)
 
 
@@ -176,7 +172,7 @@ def test_default_percentiles_by_hand() -> None:
     (every case is at least 0.06 from a rounding boundary.)
     """
     array = np.array([[0.0, 10.0, 20.0], [30.0, 40.0, 50.0]])
-    result = quicklook(array)
+    result = render_quicklook(array)
     _, pixels = decode(result.png)
     assert pixels[:, :, 0].tolist() == [[0, 48, 101], [154, 207, 255]]
     assert result.percentiles == (2.0, 98.0) == ql.DEFAULT_PERCENTILES
@@ -186,7 +182,7 @@ def test_default_percentiles_by_hand() -> None:
 def test_two_dimensional_source_is_grey() -> None:
     """WP-1.7 AC5: a 2-D layer renders as grey and reports no band indices."""
     array = np.arange(6.0).reshape(2, 3)
-    result = quicklook(array, percentiles=FULL)
+    result = render_quicklook(array, percentiles=FULL)
     _, pixels = decode(result.png)
     assert pixels[:, :, 0].tolist() == [[0, 51, 102], [153, 204, 255]]
     assert result.band_indices == ()
@@ -207,7 +203,7 @@ def test_percentile_ramp_clips_at_the_computed_positions() -> None:
     9780.2 (k >= 9781: 219 pixels).
     """
     ramp = np.arange(10000.0).reshape(100, 100)
-    result = quicklook(ramp)
+    result = render_quicklook(ramp)
     _, pixels = decode(result.png)
     flat = pixels[:, :, 0].reshape(-1)
     assert result.stretch[0] == pytest.approx((199.98, 9799.02), rel=1e-12, abs=0)
@@ -227,17 +223,17 @@ def test_nan_and_inf_do_not_change_the_stretch_of_other_pixels() -> None:
     elsewhere; those pixels are magenta (infinities are treated as no-data).
     """
     ramp = np.arange(10000.0).reshape(100, 100)
-    reference = decode(quicklook(ramp).png)[1]
+    reference = decode(render_quicklook(ramp).png)[1]
     padded = np.full((100, 103), np.nan)
     padded[:, :100] = ramp
     padded[0, 100] = np.inf
     padded[1, 100] = -np.inf
     padded[2, 101] = np.nan
-    result = quicklook(padded)
+    result = render_quicklook(padded)
     _, pixels = decode(result.png)
     assert (pixels[:, :100] == reference).all()
     assert (pixels[:, 100:] == MAGENTA).all()
-    assert result.stretch[0] == quicklook(ramp).stretch[0]
+    assert result.stretch[0] == render_quicklook(ramp).stretch[0]
 
 
 def test_stretch_is_per_band_not_joint() -> None:
@@ -249,7 +245,7 @@ def test_stretch_is_per_band_not_joint() -> None:
     cube = np.empty((1, 5, 2))
     cube[0, :, 0] = np.arange(5) / 4.0
     cube[0, :, 1] = np.arange(5) * 250.0
-    result = quicklook(cube, bands=(0, 1, 0), percentiles=FULL)
+    result = render_quicklook(cube, bands=(0, 1, 0), percentiles=FULL)
     _, pixels = decode(result.png)
     assert pixels[0, :, 0].tolist() == [0, 64, 128, 191, 255]  # t = 0, .25, .5, .75, 1
     assert pixels[0, :, 1].tolist() == pixels[0, :, 0].tolist()
@@ -260,7 +256,7 @@ def test_stretch_is_per_band_not_joint() -> None:
 def test_constant_image_renders_mid_grey() -> None:
     """WP-1.7 AC5: zero range: no division by zero; every pixel is 0.5 -> 128 (documented)."""
     with np.errstate(all="raise"):
-        result = quicklook(np.full((3, 4), 7.0))
+        result = render_quicklook(np.full((3, 4), 7.0))
     _, pixels = decode(result.png)
     assert (pixels == 128).all()
     assert result.stretch[0] == (7.0, 7.0)
@@ -270,14 +266,14 @@ def test_single_finite_pixel() -> None:
     """WP-1.7 AC5: one finite pixel among NaN: it is mid grey (lo == hi), the rest magenta."""
     array = np.full((2, 3), np.nan)
     array[1, 2] = -4.0
-    _, pixels = decode(quicklook(array).png)
+    _, pixels = decode(render_quicklook(array).png)
     assert pixels[1, 2].tolist() == [128, 128, 128]
     assert (pixels.reshape(-1, 3)[:5] == MAGENTA).all()
 
 
 def test_all_nan_image_is_all_nodata() -> None:
     """WP-1.7 AC5: an all-NaN image is entirely the no-data colour; stretch reports NaN."""
-    result = quicklook(np.full((2, 2), np.nan))
+    result = render_quicklook(np.full((2, 2), np.nan))
     _, pixels = decode(result.png)
     assert (pixels == MAGENTA).all()
     assert np.isnan(result.stretch[0][0])
@@ -287,7 +283,7 @@ def test_all_nan_image_is_all_nodata() -> None:
 def test_percentiles_zero_to_hundred_use_min_and_max() -> None:
     """WP-1.7 AC5: percentiles (0, 100) stretch between the minimum and maximum."""
     array = np.array([[5.0, 6.0, 9.0, 100.0]])
-    result = quicklook(array, percentiles=(0, 100))
+    result = render_quicklook(array, percentiles=(0, 100))
     assert result.stretch[0] == (5.0, 100.0)
     _, pixels = decode(result.png)
     assert pixels[0, 0, 0] == 0
@@ -312,7 +308,7 @@ def test_percentiles_zero_to_hundred_use_min_and_max() -> None:
 def test_bad_percentiles_are_rejected(percentiles: Any) -> None:
     """WP-1.7 AC5: percentiles must satisfy 0 <= low < high <= 100."""
     with pytest.raises(InvalidProductError, match="percentiles"):
-        quicklook(np.arange(6.0).reshape(2, 3), percentiles=percentiles)
+        render_quicklook(np.arange(6.0).reshape(2, 3), percentiles=percentiles)
 
 
 # ------------------------------------------------------------------ task 3: bands
@@ -322,21 +318,21 @@ def test_band_selection_by_index() -> None:
     """WP-1.7 AC5: first, last and middle bands are the ones shown; duplicates are allowed."""
     cube = perm_cube()
     for bands in [(0, 1, 2), (3, 2, 1), (0, 0, 0), (1, 1, 3)]:
-        _, pixels = decode(quicklook(cube, bands=bands, percentiles=FULL).png)
+        _, pixels = decode(render_quicklook(cube, bands=bands, percentiles=FULL).png)
         for channel, band in enumerate(bands):
             assert (pixels[:, :, channel] == perm_plane(band)).all(), (bands, channel)
-    _, grey = decode(quicklook(cube, bands=3, percentiles=FULL).png)
+    _, grey = decode(render_quicklook(cube, bands=3, percentiles=FULL).png)
     assert (grey[:, :, 1] == perm_plane(3)).all()
-    assert quicklook(cube, bands=[1, 2, 3]).band_indices == (1, 2, 3)
+    assert render_quicklook(cube, bands=[1, 2, 3]).band_indices == (1, 2, 3)
 
 
 def test_band_index_types() -> None:
     """WP-1.7 AC5: NumPy integers are accepted wherever Python ints are (found a bug)."""
     cube = perm_cube()
-    a = quicklook(cube, bands=np.int64(2), percentiles=FULL)
-    b = quicklook(cube, bands=2, percentiles=FULL)
+    a = render_quicklook(cube, bands=np.int64(2), percentiles=FULL)
+    b = render_quicklook(cube, bands=2, percentiles=FULL)
     assert a.png == b.png
-    c = quicklook(cube, bands=np.array([3, 2, 1]), percentiles=FULL)
+    c = render_quicklook(cube, bands=np.array([3, 2, 1]), percentiles=FULL)
     assert c.band_indices == (3, 2, 1)
 
 
@@ -347,7 +343,7 @@ def test_band_index_types() -> None:
 def test_bad_band_indices_are_rejected(bands: Any) -> None:
     """WP-1.7 AC5: out of range, negative (no wrap-around), wrong count or type: rejected."""
     with pytest.raises(InvalidProductError):
-        quicklook(perm_cube(), bands=bands)
+        render_quicklook(perm_cube(), bands=bands)
 
 
 def test_band_selection_by_wavelength() -> None:
@@ -360,12 +356,16 @@ def test_band_selection_by_wavelength() -> None:
     cube = perm_cube()
     cases = [(650.0, 2), (560.0, 1), (749.9, 3), (500.0, 0), (600.0, 1), (300.0, 0), (2000.0, 3)]
     for wavelength, band in cases:
-        result = quicklook(cube, band_table=TABLE, wavelength_nm=wavelength, percentiles=FULL)
+        result = render_quicklook(
+            cube, band_table=TABLE, wavelength_nm=wavelength, percentiles=FULL
+        )
         assert result.band_indices == (band,), wavelength
         assert result.wavelength_nm == (TABLE.centre_nm[band],)
         _, pixels = decode(result.png)
         assert (pixels[:, :, 0] == perm_plane(band)).all()
-    result = quicklook(cube, band_table=TABLE, wavelength_nm=(751, 551, 451), percentiles=FULL)
+    result = render_quicklook(
+        cube, band_table=TABLE, wavelength_nm=(751, 551, 451), percentiles=FULL
+    )
     assert result.band_indices == (3, 1, 0)
     _, pixels = decode(result.png)
     for channel, band in enumerate((3, 1, 0)):
@@ -375,16 +375,16 @@ def test_band_selection_by_wavelength() -> None:
 def test_numpy_scalar_wavelengths() -> None:
     """WP-1.7 AC5: NumPy float scalars are accepted as wavelengths (found a bug)."""
     cube = perm_cube()
-    expected = quicklook(cube, band_table=TABLE, wavelength_nm=650.0).png
-    assert quicklook(cube, band_table=TABLE, wavelength_nm=np.float32(650.0)).png == expected
-    assert quicklook(cube, band_table=TABLE, wavelength_nm=np.float64(650.0)).png == expected
-    three = quicklook(cube, band_table=TABLE, wavelength_nm=np.array([751.0, 551.0, 451.0]))
+    expected = render_quicklook(cube, band_table=TABLE, wavelength_nm=650.0).png
+    assert render_quicklook(cube, band_table=TABLE, wavelength_nm=np.float32(650.0)).png == expected
+    assert render_quicklook(cube, band_table=TABLE, wavelength_nm=np.float64(650.0)).png == expected
+    three = render_quicklook(cube, band_table=TABLE, wavelength_nm=np.array([751.0, 551.0, 451.0]))
     assert three.band_indices == (3, 1, 0)
 
 
 def test_default_bands_use_red_green_blue_wavelengths() -> None:
     """WP-1.7 AC5: with a band table the default RGB is the bands nearest 640, 550, 460 nm."""
-    result = quicklook(perm_cube(), band_table=TABLE, percentiles=FULL)
+    result = render_quicklook(perm_cube(), band_table=TABLE, percentiles=FULL)
     assert result.band_indices == (2, 1, 0)  # 640 -> 650, 550 -> 550, 460 -> 450
     _, pixels = decode(result.png)
     for channel, band in enumerate((2, 1, 0)):
@@ -397,39 +397,39 @@ def test_band_selection_errors() -> None:
     defaulted unless it has one band; mixed or malformed selections are rejected."""
     cube = perm_cube()
     with pytest.raises(InvalidProductError, match="band table"):
-        quicklook(cube, wavelength_nm=550.0)
+        render_quicklook(cube, wavelength_nm=550.0)
     with pytest.raises(InvalidProductError, match="no band table"):
-        quicklook(cube)
+        render_quicklook(cube)
     with pytest.raises(InvalidProductError, match="either bands or wavelength_nm"):
-        quicklook(cube, band_table=TABLE, bands=0, wavelength_nm=550.0)
+        render_quicklook(cube, band_table=TABLE, bands=0, wavelength_nm=550.0)
     with pytest.raises(InvalidProductError, match="one wavelength or three"):
-        quicklook(cube, band_table=TABLE, wavelength_nm=(500.0, 600.0))
+        render_quicklook(cube, band_table=TABLE, wavelength_nm=(500.0, 600.0))
     with pytest.raises(InvalidProductError):
-        quicklook(cube, band_table=TABLE, wavelength_nm=-5.0)
+        render_quicklook(cube, band_table=TABLE, wavelength_nm=-5.0)
     with pytest.raises(InvalidProductError, match="2-D"):
-        quicklook(np.zeros((2, 2)), bands=0)
+        render_quicklook(np.zeros((2, 2)), bands=0)
     with pytest.raises(InvalidProductError, match="2-D"):
-        quicklook(np.zeros((2, 2)), wavelength_nm=500.0)
+        render_quicklook(np.zeros((2, 2)), wavelength_nm=500.0)
     with pytest.raises(InvalidProductError, match="band_table has 2 bands"):
-        quicklook(cube, band_table=BandTable((1.0, 2.0)))
+        render_quicklook(cube, band_table=BandTable((1.0, 2.0)))
     with pytest.raises(InvalidProductError, match="BandTable"):
-        quicklook(cube, band_table=[450, 550, 650, 750])  # type: ignore[arg-type]
+        render_quicklook(cube, band_table=[450, 550, 650, 750])  # type: ignore[arg-type]
     with pytest.raises(InvalidProductError, match="3-D"):
-        quicklook(np.zeros((2, 2)), band_table=TABLE)
+        render_quicklook(np.zeros((2, 2)), band_table=TABLE)
 
 
 def test_three_d_single_band_and_two_band_defaults() -> None:
     """WP-1.7 AC5: a one-band cube defaults to grey; a two-band cube without a table must
     be told which band; a table with only two bands needs an explicit choice too."""
     one = np.arange(6.0).reshape(2, 3, 1)
-    result = quicklook(one, percentiles=FULL)
+    result = render_quicklook(one, percentiles=FULL)
     assert result.band_indices == (0,)
     two = np.arange(12.0).reshape(2, 3, 2)
     with pytest.raises(InvalidProductError):
-        quicklook(two)
+        render_quicklook(two)
     with pytest.raises(InvalidProductError):
-        quicklook(two, band_table=BandTable((500.0, 600.0)))
-    assert quicklook(two, bands=1).band_indices == (1,)
+        render_quicklook(two, band_table=BandTable((500.0, 600.0)))
+    assert render_quicklook(two, bands=1).band_indices == (1,)
 
 
 # ------------------------------------------------------------------ layers as sources
@@ -453,9 +453,9 @@ def test_layer_and_zarr_layer_sources(tmp_path: Path) -> None:
     product = layer_product()
     path = write_zarr(product, tmp_path, "p.zarr", keep_dtype=True)
     stored = read_zarr(path)
-    plain = quicklook(product["radiance"].data, band_table=TABLE, percentiles=FULL)
-    from_layer = quicklook(product["radiance"], percentiles=FULL)
-    from_zarr = quicklook(stored["radiance"], percentiles=FULL)
+    plain = render_quicklook(product["radiance"].data, band_table=TABLE, percentiles=FULL)
+    from_layer = render_quicklook(product["radiance"], percentiles=FULL)
+    from_zarr = render_quicklook(stored["radiance"], percentiles=FULL)
     assert plain.png == from_layer.png == from_zarr.png
     assert from_layer.band_indices == (2, 1, 0)
 
@@ -469,7 +469,7 @@ def test_integer_nodata_layer() -> None:
     1..5 (x 100), so lo = 100 and hi = 500 under (0, 100) and t = (v - 100) / 400.
     """
     product = layer_product()
-    result = quicklook(product["dn"], bands=0, percentiles=FULL)
+    result = render_quicklook(product["dn"], bands=0, percentiles=FULL)
     _, pixels = decode(result.png)
     assert pixels[0, 0].tolist() == list(MAGENTA)
     assert result.stretch[0] == (100.0, 500.0)
@@ -488,10 +488,12 @@ def test_integer_nodata_layer() -> None:
         191,
         255,
     ]
-    again = quicklook(product["dn"].data, band_table=TABLE, nodata=4095, bands=0, percentiles=FULL)
+    again = render_quicklook(
+        product["dn"].data, band_table=TABLE, nodata=4095, bands=0, percentiles=FULL
+    )
     assert again.png == result.png
     # Without a nodata value 4095 is an ordinary (very bright) sample.
-    plain = quicklook(product["dn"].data, bands=0, percentiles=FULL)
+    plain = render_quicklook(product["dn"].data, bands=0, percentiles=FULL)
     assert decode(plain.png)[1][0, 0].tolist() == [255, 255, 255]
 
 
@@ -499,9 +501,9 @@ def test_layer_source_rejects_overrides() -> None:
     """WP-1.7 AC5: band_table and nodata come from a layer; passing them is an error."""
     product = layer_product()
     with pytest.raises(InvalidProductError, match="come from the layer"):
-        quicklook(product["radiance"], band_table=TABLE)
+        render_quicklook(product["radiance"], band_table=TABLE)
     with pytest.raises(InvalidProductError, match="come from the layer"):
-        quicklook(product["dn"], nodata=1)
+        render_quicklook(product["dn"], nodata=1)
 
 
 # ------------------------------------------------------------------ task 4: nodata colours
@@ -512,7 +514,7 @@ def test_nan_is_magenta_and_excluded_from_the_stretch() -> None:
     pixel no-data; the other channels' stretch still uses their own finite values."""
     cube = perm_cube()
     cube[0, 1, 1] = np.nan  # only band 1 is NaN at this pixel
-    result = quicklook(cube, bands=(0, 1, 2), percentiles=FULL)
+    result = render_quicklook(cube, bands=(0, 1, 2), percentiles=FULL)
     _, pixels = decode(result.png)
     assert pixels[0, 1].tolist() == list(MAGENTA)
     # band 0 still stretches over all six of its finite values: 0..5
@@ -523,7 +525,7 @@ def test_nan_is_magenta_and_excluded_from_the_stretch() -> None:
 def test_infinities_are_nodata() -> None:
     """WP-1.7 AC5: +inf and -inf are no-data (magenta), not clipped extremes (documented)."""
     array = np.array([[0.0, 1.0, 2.0, np.inf, -np.inf]])
-    _, pixels = decode(quicklook(array, percentiles=FULL).png)
+    _, pixels = decode(render_quicklook(array, percentiles=FULL).png)
     assert pixels[0, 3].tolist() == list(MAGENTA)
     assert pixels[0, 4].tolist() == list(MAGENTA)
     assert pixels[0, 2].tolist() == [255, 255, 255]
@@ -532,11 +534,11 @@ def test_infinities_are_nodata() -> None:
 def test_custom_nodata_colour() -> None:
     """WP-1.7 AC5: nodata_rgb sets the colour exactly; bad values are rejected."""
     array = np.array([[0.0, np.nan, 1.0]])
-    _, pixels = decode(quicklook(array, nodata_rgb=(1, 2, 3), percentiles=FULL).png)
+    _, pixels = decode(render_quicklook(array, nodata_rgb=(1, 2, 3), percentiles=FULL).png)
     assert pixels[0, 1].tolist() == [1, 2, 3]
     for bad in [(1, 2), (1, 2, 256), (1, 2, -1), (1.0, 2, 3), (True, 2, 3)]:
         with pytest.raises(InvalidProductError, match="nodata_rgb"):
-            quicklook(array, nodata_rgb=bad)  # type: ignore[arg-type]
+            render_quicklook(array, nodata_rgb=bad)  # type: ignore[arg-type]
 
 
 def test_transparent_nodata_is_distinct_from_a_real_magenta_pixel() -> None:
@@ -550,14 +552,14 @@ def test_transparent_nodata_is_distinct_from_a_real_magenta_pixel() -> None:
     cube[0, :, 0] = [0.0, 1.0, np.nan]  # R: 0, 255, no-data
     cube[0, :, 1] = [1.0, 0.0, 1.0]  # G: 255, 0, 255
     cube[0, :, 2] = [0.0, 1.0, 1.0]  # B: 0, 255, 255
-    result = quicklook(cube, bands=(0, 1, 2), percentiles=FULL, transparent_nodata=True)
+    result = render_quicklook(cube, bands=(0, 1, 2), percentiles=FULL, transparent_nodata=True)
     mode, pixels = decode(result.png)
     assert mode == "RGBA"
     assert result.mode == "RGBA"
     assert pixels[0, 1].tolist() == [255, 0, 255, 255]  # a real magenta pixel, opaque
     assert pixels[0, 2].tolist() == [0, 0, 0, 0]  # NaN in R: transparent
     assert pixels[0, 0].tolist() == [0, 255, 0, 255]
-    flat = quicklook(cube, bands=(0, 1, 2), percentiles=FULL).png
+    flat = render_quicklook(cube, bands=(0, 1, 2), percentiles=FULL).png
     assert decode(flat)[1][0, 1].tolist() == list(MAGENTA)  # same colour as no-data
     assert decode(flat)[1][0, 2].tolist() == list(MAGENTA)
 
@@ -565,9 +567,9 @@ def test_transparent_nodata_is_distinct_from_a_real_magenta_pixel() -> None:
 def test_bool_mask_renders_as_zero_and_one() -> None:
     """WP-1.7 AC5: a bool array is 0 and 1: False -> 0, True -> 255; all True -> mid grey."""
     mask = np.array([[False, True, True, False]])
-    _, pixels = decode(quicklook(mask).png)
+    _, pixels = decode(render_quicklook(mask).png)
     assert pixels[0, :, 0].tolist() == [0, 255, 255, 0]
-    _, constant = decode(quicklook(np.ones((2, 2), dtype=bool)).png)
+    _, constant = decode(render_quicklook(np.ones((2, 2), dtype=bool)).png)
     assert (constant == 128).all()
 
 
@@ -581,27 +583,31 @@ def test_gamma() -> None:
     gamma .5 -> .5 ** 2 = .25 -> 63.75 + .5 -> 64. Gamma leaves 0 and 255 alone.
     """
     array = np.array([[0.0, 1.0, 2.0]])
-    base = quicklook(array, percentiles=FULL)
-    assert quicklook(array, percentiles=FULL, gamma=1).png == base.png
+    base = render_quicklook(array, percentiles=FULL)
+    assert render_quicklook(array, percentiles=FULL, gamma=1).png == base.png
     assert decode(base.png)[1][0, :, 0].tolist() == [0, 128, 255]
-    assert decode(quicklook(array, percentiles=FULL, gamma=2.0).png)[1][0, :, 0].tolist() == [
+    assert decode(render_quicklook(array, percentiles=FULL, gamma=2.0).png)[1][
+        0, :, 0
+    ].tolist() == [
         0,
         180,
         255,
     ]
-    assert decode(quicklook(array, percentiles=FULL, gamma=0.5).png)[1][0, :, 0].tolist() == [
+    assert decode(render_quicklook(array, percentiles=FULL, gamma=0.5).png)[1][
+        0, :, 0
+    ].tolist() == [
         0,
         64,
         255,
     ]
-    assert quicklook(array, gamma=2.0).gamma == 2.0
+    assert render_quicklook(array, gamma=2.0).gamma == 2.0
 
 
 @pytest.mark.parametrize("gamma", [0, -1.0, float("nan"), float("inf"), True, "2"])
 def test_bad_gamma_is_rejected(gamma: Any) -> None:
     """WP-1.7 AC5: gamma must be a finite number above zero."""
     with pytest.raises(InvalidProductError, match="gamma"):
-        quicklook(np.arange(4.0).reshape(2, 2), gamma=gamma)
+        render_quicklook(np.arange(4.0).reshape(2, 2), gamma=gamma)
 
 
 # ------------------------------------------------------------------ task 6: size limits
@@ -610,14 +616,14 @@ def test_bad_gamma_is_rejected(gamma: Any) -> None:
 def test_large_image_is_block_averaged_within_the_limit() -> None:
     """WP-1.7 AC5: 5000 x 3000 (rows x cols) is reduced by f = ceil(5000/1024) = 5 to
     1000 rows x 600 columns; a 20000 x 2 image by f = 20 to 1000 x 1."""
-    result = quicklook(np.zeros((5000, 3000), dtype=np.float32))
+    result = render_quicklook(np.zeros((5000, 3000), dtype=np.float32))
     assert (result.width, result.height, result.downsample_factor) == (600, 1000, 5)
     assert decode(result.png)[1].shape == (1000, 600, 3)
-    thin = quicklook(np.zeros((20000, 2), dtype=np.float32))
+    thin = render_quicklook(np.zeros((20000, 2), dtype=np.float32))
     assert (thin.width, thin.height, thin.downsample_factor) == (1, 1000, 20)
-    wide = quicklook(np.zeros((2, 20000), dtype=np.float32))
+    wide = render_quicklook(np.zeros((2, 20000), dtype=np.float32))
     assert (wide.width, wide.height) == (1000, 1)
-    smaller = quicklook(np.zeros((8, 40)), max_dim=16)  # f = ceil(40/16) = 3 -> 3 x 14
+    smaller = render_quicklook(np.zeros((8, 40)), max_dim=16)  # f = ceil(40/16) = 3 -> 3 x 14
     assert (smaller.height, smaller.width) == (3, 14)
 
 
@@ -625,13 +631,13 @@ def test_image_within_the_limit_is_not_resampled() -> None:
     """WP-1.7 AC5: at exactly max_dim the factor is 1 and pixels are unchanged; one pixel more
     triggers a factor of 2."""
     ramp = np.arange(1024 * 4.0).reshape(4, 1024)
-    result = quicklook(ramp, percentiles=FULL)
+    result = render_quicklook(ramp, percentiles=FULL)
     assert (result.width, result.height, result.downsample_factor) == (1024, 4, 1)
     pixels = decode(result.png)[1][:, :, 0]
     # t = v / 4095: pixel (3, 1023) is the maximum, (0, 0) the minimum, (2, 0) = 2048:
     # t = 2048/4095 = .50012 -> 127.53 + .5 = 128.03 -> 128.
     assert (pixels[0, 0], pixels[3, 1023], pixels[2, 0]) == (0, 255, 128)
-    over = quicklook(np.zeros((4, 1025)))
+    over = render_quicklook(np.zeros((4, 1025)))
     assert (over.width, over.height, over.downsample_factor) == (513, 2, 2)
 
 
@@ -651,7 +657,7 @@ def test_block_average_pixels_by_hand() -> None:
             [1.0, 5.0, 20.0, np.nan],
         ]
     )
-    result = quicklook(array, max_dim=2, percentiles=FULL)
+    result = render_quicklook(array, max_dim=2, percentiles=FULL)
     assert result.downsample_factor == 2
     assert result.stretch[0] == (2.0, 20.0)
     _, pixels = decode(result.png)
@@ -667,11 +673,11 @@ def test_edge_blocks_and_empty_blocks() -> None:
     lo = 0 and hi = 12: 0 -> 0, 4 -> 85, 8 -> 170, 12 -> 255.
     """
     array = np.array([[0.0, 0.0, 4.0], [0.0, 0.0, 4.0], [8.0, 8.0, 12.0]])
-    _, pixels = decode(quicklook(array, max_dim=2, percentiles=FULL).png)
+    _, pixels = decode(render_quicklook(array, max_dim=2, percentiles=FULL).png)
     assert pixels[:, :, 0].tolist() == [[0, 85], [170, 255]]
     holes = array.copy()
     holes[:2, :2] = np.nan
-    _, pixels = decode(quicklook(holes, max_dim=2, percentiles=FULL).png)
+    _, pixels = decode(render_quicklook(holes, max_dim=2, percentiles=FULL).png)
     assert pixels[0, 0].tolist() == list(MAGENTA)
 
 
@@ -682,7 +688,7 @@ def test_infinities_are_left_out_of_block_means() -> None:
     [[4, 4], [4, 4]] = 4. Under (0, 100): lo = 2, hi = 4 -> pixels 0 and 255.
     """
     array = np.array([[1.0, 2.0, 4.0, 4.0], [3.0, np.inf, 4.0, 4.0]])
-    result = quicklook(array, max_dim=2, percentiles=FULL)
+    result = render_quicklook(array, max_dim=2, percentiles=FULL)
     assert result.downsample_factor == 2
     assert result.stretch[0] == (2.0, 4.0)
     assert decode(result.png)[1][0, :, 0].tolist() == [0, 255]
@@ -692,7 +698,7 @@ def test_infinities_are_left_out_of_block_means() -> None:
 def test_bad_max_dim_is_rejected(max_dim: Any) -> None:
     """WP-1.7 AC5: max_dim must be an int from 1 to 8192."""
     with pytest.raises(InvalidProductError, match="max_dim"):
-        quicklook(np.zeros((2, 2)), max_dim=max_dim)
+        render_quicklook(np.zeros((2, 2)), max_dim=max_dim)
 
 
 def test_large_input_uses_bounded_memory() -> None:
@@ -700,7 +706,7 @@ def test_large_input_uses_bounded_memory() -> None:
     reduced block by block: peak Python-tracked memory stays far below one float64 copy."""
     big = np.broadcast_to(np.float32(3.0), (9000, 9000))  # no memory behind it
     with peak_allocation() as peak:
-        result = quicklook(big)
+        result = render_quicklook(big)
     assert result.downsample_factor == 9
     assert peak() < 300 * 2**20
 
@@ -710,7 +716,7 @@ def test_large_input_uses_bounded_memory() -> None:
 
 def test_write_quicklook_matches_in_memory_bytes(tmp_path: Path) -> None:
     """WP-1.7 AC5: the file holds exactly the bytes of the in-memory PNG."""
-    result = quicklook(perm_cube(), bands=(0, 1, 2))
+    result = render_quicklook(perm_cube(), bands=(0, 1, 2))
     path = write_quicklook(result, tmp_path, "q.png")
     assert path == tmp_path.resolve() / "q.png"
     assert path.read_bytes() == result.png
@@ -719,8 +725,8 @@ def test_write_quicklook_matches_in_memory_bytes(tmp_path: Path) -> None:
 
 def test_write_quicklook_overwrite_and_unsafe_names(tmp_path: Path) -> None:
     """WP-1.7 AC6: no overwrite without the flag; unsafe names refused; no partial files."""
-    first = quicklook(perm_cube(), bands=(0, 1, 2))
-    second = quicklook(perm_cube(), bands=(3, 2, 1))
+    first = render_quicklook(perm_cube(), bands=(0, 1, 2))
+    second = render_quicklook(perm_cube(), bands=(3, 2, 1))
     write_quicklook(first, tmp_path, "q.png")
     with pytest.raises(TargetExistsError):
         write_quicklook(second, tmp_path, "q.png")
@@ -742,7 +748,7 @@ def test_png_has_only_image_chunks() -> None:
     """WP-1.7 AC7 for PNG: the file is IHDR, IDAT..., IEND and nothing else: no tIME, tEXt,
     iTXt, zTXt, eXIf, gAMA, sRGB, iCCP or software tag anywhere in the bytes."""
     for kwargs in [{}, {"transparent_nodata": True}]:
-        result = quicklook(perm_cube(), bands=(0, 1, 2), **kwargs)
+        result = render_quicklook(perm_cube(), bands=(0, 1, 2), **kwargs)
         listing = chunks(result.png)
         types = [t for t, _ in listing]
         assert types[0] == "IHDR"
@@ -762,17 +768,14 @@ def test_rendering_is_deterministic() -> None:
     """WP-1.7 AC5/AC7: identical input and options give identical bytes, whatever the source
     type, and across calls (no clock, no randomness)."""
     cube = perm_cube()
-    a = quicklook(cube, bands=(0, 1, 2)).png
-    b = quicklook(cube.copy(), bands=(0, 1, 2)).png
-    c = quicklook(np.asfortranarray(cube), bands=[0, 1, 2]).png
+    a = render_quicklook(cube, bands=(0, 1, 2)).png
+    b = render_quicklook(cube.copy(), bands=(0, 1, 2)).png
+    c = render_quicklook(np.asfortranarray(cube), bands=[0, 1, 2]).png
     assert a == b == c
-    assert quicklook(cube, bands=(0, 1, 2), gamma=1.0, max_dim=1024).png == a
-    assert quicklook(cube, bands=(0, 1, 2), percentiles=(1, 99)).png != a  # options matter
+    assert render_quicklook(cube, bands=(0, 1, 2), gamma=1.0, max_dim=1024).png == a
+    assert render_quicklook(cube, bands=(0, 1, 2), percentiles=(1, 99)).png != a  # options matter
 
 
-# Raw SHA-256 of one small fixed input's PNG. It guards against an accidental change of
-# encoder settings (compression level, filter, optimise flag, added chunks).
-FIXED_INPUT_PNG_SHA256 = "6f66d652d2669e52d59a5b302ae7a8c5180e97e73761bee4d90fc00d90ffd4d2"
 # SHA-256 of the same image's decompressed scanline data (filter bytes + pixels). This does
 # not depend on the zlib implementation, only on Pillow's filter choice and the pixels.
 FIXED_INPUT_SCANLINES_SHA256 = "a93ee4a96f12be66c1205309a5c8f60dcdcec7831d9cbc29137881a0a05863e9"
@@ -781,7 +784,7 @@ FIXED_INPUT_SCANLINES_SHA256 = "a93ee4a96f12be66c1205309a5c8f60dcdcec7831d9cbc29
 def fixed_input_png() -> bytes:
     ramp = (np.arange(16 * 16 * 3, dtype=np.float64) % 97).reshape(16, 16, 3)
     ramp[3, 4, 1] = np.nan
-    return quicklook(ramp, bands=(0, 1, 2), percentiles=(1, 99)).png
+    return render_quicklook(ramp, bands=(0, 1, 2), percentiles=(1, 99)).png
 
 
 def test_png_scanlines_are_stable() -> None:
@@ -795,15 +798,24 @@ def test_png_scanlines_are_stable() -> None:
     assert hashlib.sha256(zlib.decompress(data)).hexdigest() == FIXED_INPUT_SCANLINES_SHA256
 
 
-def test_png_bytes_match_recorded_hash() -> None:
-    """WP-1.7 AC7: the PNG file bytes of a fixed input match a recorded SHA-256.
+def test_png_decoded_pixels_of_a_fixed_input_and_bytes_repeat() -> None:
+    """WP-1.7g finding 5: no assertion depends on the zlib or Pillow build's compressed bytes.
 
-    This guards against accidental changes of encoder settings. The deflate stream can
-    legitimately differ between zlib builds (zlib, zlib-ng, libdeflate) and Pillow
-    versions: if this test fails after a dependency update while the decoded-pixel, chunk
-    list and scanline-hash tests pass, review the change and update the literal.
+    The fixed input is a 2 x 2 grey ramp 0, 1, 2, 3 with one NaN appended in a 3rd column,
+    percentiles (0, 100): lo = 0 and hi = 3 over the valid pixels, t = v / 3, so the levels
+    are floor(255 * t + 0.5) = 0, 85 (255/3 = 85 exactly), 170, 255 and the NaN is magenta.
+    Determinism is asserted as two writes in the same environment giving identical bytes.
     """
-    assert hashlib.sha256(fixed_input_png()).hexdigest() == FIXED_INPUT_PNG_SHA256
+    ramp = np.array([[0.0, 1.0, np.nan], [2.0, 3.0, 3.0]])
+    first = render_quicklook(ramp, percentiles=FULL).png
+    mode, pixels = decode(first)
+    assert mode == "RGB"
+    expected_grey = [[0, 85, None], [170, 255, 255]]
+    for r, row in enumerate(expected_grey):
+        for c, level in enumerate(row):
+            want = list(MAGENTA) if level is None else [level] * 3
+            assert pixels[r, c].tolist() == want
+    assert render_quicklook(ramp.copy(), percentiles=FULL).png == first
 
 
 # ------------------------------------------------------------------ task 9: validation
@@ -826,27 +838,27 @@ def test_png_bytes_match_recorded_hash() -> None:
 def test_bad_arrays_are_rejected(array: Any) -> None:
     """WP-1.7 AC5: wrong dimensionality, empty, and non-real dtypes raise InvalidProductError."""
     with pytest.raises(InvalidProductError):
-        quicklook(array, bands=0)
+        render_quicklook(array, bands=0)
 
 
 @pytest.mark.parametrize("source", [[[1.0, 2.0]], "image.png", None, 3.0])
 def test_bad_sources_are_rejected(source: Any) -> None:
     """WP-1.7 AC5: only a Layer, ZarrLayer or NumPy array is a source."""
     with pytest.raises(InvalidProductError, match="source"):
-        quicklook(source)
+        render_quicklook(source)
 
 
 def test_bad_nodata_option() -> None:
     """WP-1.7 AC5: nodata for a plain array must be an int (floats use NaN)."""
     for bad in [1.5, True, "a", float("nan")]:
         with pytest.raises(InvalidProductError, match="nodata"):
-            quicklook(np.zeros((2, 2), dtype=np.int16), nodata=bad)  # type: ignore[arg-type]
+            render_quicklook(np.zeros((2, 2), dtype=np.int16), nodata=bad)  # type: ignore[arg-type]
 
 
 def test_other_numeric_dtypes_render() -> None:
     """WP-1.7 AC5: every real dtype works and gives the same pixels as its float64 copy."""
     base = np.array([[0, 1, 2], [3, 4, 5]])
-    reference = quicklook(base.astype(np.float64), percentiles=FULL).png
+    reference = render_quicklook(base.astype(np.float64), percentiles=FULL).png
     for dtype in [
         np.uint8,
         np.int8,
@@ -857,8 +869,8 @@ def test_other_numeric_dtypes_render() -> None:
         np.float32,
         np.float16,
     ]:
-        assert quicklook(base.astype(dtype), percentiles=FULL).png == reference, dtype
-    big_endian = quicklook(base.astype(">f8"), percentiles=FULL).png
+        assert render_quicklook(base.astype(dtype), percentiles=FULL).png == reference, dtype
+    big_endian = render_quicklook(base.astype(">f8"), percentiles=FULL).png
     assert big_endian == reference
 
 
@@ -868,7 +880,7 @@ def test_read_only_and_memmap_inputs_are_not_modified() -> None:
     cube[0, 0, 0] = np.nan
     before = cube.copy()
     cube.flags.writeable = False
-    quicklook(cube, bands=(0, 1, 2))
+    render_quicklook(cube, bands=(0, 1, 2))
     assert np.array_equal(cube, before, equal_nan=True)
 
 
@@ -900,8 +912,8 @@ def test_property_output_shape_determinism_and_monotonicity(
     rows, cols, _ = data.shape
     cube = data.copy()
     cube[nan_mask[:rows, :cols, :]] = np.nan
-    first = quicklook(cube, bands=(0, 1, 2))
-    again = quicklook(cube, bands=(0, 1, 2))
+    first = render_quicklook(cube, bands=(0, 1, 2))
+    again = render_quicklook(cube, bands=(0, 1, 2))
     assert first.png == again.png
     mode, pixels = decode(first.png)
     assert mode == "RGB"
@@ -971,7 +983,7 @@ def test_doc_states_quicklook_defaults() -> None:
 
 def test_quicklook_dataclass_is_frozen() -> None:
     """WP-1.7 AC5: the returned Quicklook is immutable."""
-    result = quicklook(np.zeros((2, 2)))
+    result = render_quicklook(np.zeros((2, 2)))
     assert isinstance(result, Quicklook)
     with pytest.raises(AttributeError):
         result.png = b""  # type: ignore[misc]

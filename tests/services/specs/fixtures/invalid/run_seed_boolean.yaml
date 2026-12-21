@@ -1,0 +1,7 @@
+# expect: run /seed wrong_type
+kind: run
+schema_version: 0
+scene: {path: scene.yaml}
+sensor: {preset: sentinel2a_msi}
+atmosphere: {preset: none}
+seed: true
