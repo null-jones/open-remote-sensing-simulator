@@ -106,7 +106,7 @@ def mixed_pixel_scene(
 
 
 def reflectance_key(params, k: int) -> str:
-    keys = [s for s in params if s.startswith(f"mat_{k:03d}.") and s.endswith("reflectance.value")]
+    keys = [s for s in params.keys() if s.startswith(f"mat_{k:03d}.") and s.endswith("reflectance.value")]  # noqa: SIM118
     if len(keys) == 2:  # blendbsdf(weight, black, rho): the second child carries rho
         keys = [x for x in keys if "bsdf_1" in x]
     if len(keys) != 1:
@@ -283,7 +283,7 @@ def set_groove(params, rho_left: float, rho_right: float) -> None:
 
 def _gkey(params, face: str) -> str:
     """Traverse key of the reflectance value of a face, whether its BSDF is a plain diffuse or a blendbsdf's second child."""
-    keys = [k for k in params if k.startswith(face + ".") and k.endswith("reflectance.value")]
+    keys = [k for k in params.keys() if k.startswith(face + ".") and k.endswith("reflectance.value")]  # noqa: SIM118
     if len(keys) == 2:
         keys = [k for k in keys if "bsdf_1" in k]
     if len(keys) != 1:

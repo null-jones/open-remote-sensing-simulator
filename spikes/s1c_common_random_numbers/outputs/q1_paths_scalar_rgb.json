@@ -1,0 +1,280 @@
+{
+  "variant": "scalar_rgb",
+  "base_seed": 20270401,
+  "a": [
+    {
+      "case": "B2",
+      "sampler": "independent",
+      "spp": 64,
+      "seed": 1787096547,
+      "n_fit": 8,
+      "n_pred": 4,
+      "same_seed": {
+        "fit_max_rel_residual": 6.859400415014969e-07,
+        "predict_max_rel_residual": 9.197036975515282e-07,
+        "predict_median_rel_residual": 2.3758440700029385e-07,
+        "weights_vs_area_fractions_max_abs_diff": 0.16166677200821988,
+        "weights_sum_range": [
+          0.999999624583246,
+          1.000000156201173
+        ]
+      },
+      "different_seeds": {
+        "fit_max_rel_residual": 0.23783177413725035,
+        "predict_max_rel_residual": 0.46921764429389157,
+        "predict_median_rel_residual": 0.0591619555102675,
+        "weights_vs_area_fractions_max_abs_diff": 0.40189583375603877,
+        "weights_sum_range": [
+          0.9139712574036112,
+          1.0746649611373096
+        ]
+      }
+    },
+    {
+      "case": "B2",
+      "sampler": "stratified",
+      "spp": 64,
+      "seed": 1787096547,
+      "n_fit": 8,
+      "n_pred": 4,
+      "same_seed": {
+        "fit_max_rel_residual": 6.543153725376687e-07,
+        "predict_max_rel_residual": 8.928329625005476e-07,
+        "predict_median_rel_residual": 2.3384894190354525e-07,
+        "weights_vs_area_fractions_max_abs_diff": 0.10069363650418955,
+        "weights_sum_range": [
+          0.9999997052497122,
+          1.0000002727766157
+        ]
+      },
+      "different_seeds": {
+        "fit_max_rel_residual": 0.10730020216699111,
+        "predict_max_rel_residual": 0.2608429730487655,
+        "predict_median_rel_residual": 0.030209866824537027,
+        "weights_vs_area_fractions_max_abs_diff": 0.22031653461176334,
+        "weights_sum_range": [
+          0.9450924973008626,
+          1.0557235891915313
+        ]
+      }
+    },
+    {
+      "case": "B3",
+      "sampler": "independent",
+      "spp": 64,
+      "seed": 1787096547,
+      "n_fit": 8,
+      "n_pred": 4,
+      "same_seed": {
+        "fit_max_rel_residual": 4.7180857579197216e-07,
+        "predict_max_rel_residual": 8.444780663063977e-07,
+        "predict_median_rel_residual": 1.3187426986777917e-07,
+        "weights_vs_area_fractions_max_abs_diff": null,
+        "weights_sum_range": [
+          0.41653718202504986,
+          0.7687102392988877
+        ]
+      },
+      "different_seeds": {
+        "fit_max_rel_residual": 0.30244232075686567,
+        "predict_max_rel_residual": 0.4486274812183519,
+        "predict_median_rel_residual": 0.074249294442464,
+        "weights_vs_area_fractions_max_abs_diff": null,
+        "weights_sum_range": [
+          0.4394609074356489,
+          0.7703151737214007
+        ]
+      }
+    },
+    {
+      "case": "B3",
+      "sampler": "stratified",
+      "spp": 64,
+      "seed": 1787096547,
+      "n_fit": 8,
+      "n_pred": 4,
+      "same_seed": {
+        "fit_max_rel_residual": 5.813795126216898e-07,
+        "predict_max_rel_residual": 6.102426422138349e-07,
+        "predict_median_rel_residual": 1.3459334183632088e-07,
+        "weights_vs_area_fractions_max_abs_diff": null,
+        "weights_sum_range": [
+          0.42547700638103597,
+          0.7514030608321446
+        ]
+      },
+      "different_seeds": {
+        "fit_max_rel_residual": 0.16520198743441192,
+        "predict_max_rel_residual": 0.2866902820435611,
+        "predict_median_rel_residual": 0.04033530027360825,
+        "weights_vs_area_fractions_max_abs_diff": null,
+        "weights_sum_range": [
+          0.41864736659644985,
+          0.7614932975429634
+        ]
+      }
+    }
+  ],
+  "b": [
+    {
+      "emitter": "sun",
+      "rr_depth": 5,
+      "max_depth": 9,
+      "sampler": "independent",
+      "line": "scale",
+      "spp": 64,
+      "poly_degree": 8,
+      "heldout_max_rel_residual": 0.06161859162289936,
+      "heldout_median_rel_residual": 1.1076876111109207e-06
+    },
+    {
+      "emitter": "sun",
+      "rr_depth": 100,
+      "max_depth": 9,
+      "sampler": "independent",
+      "line": "scale",
+      "spp": 64,
+      "poly_degree": 8,
+      "heldout_max_rel_residual": 1.360047998853717e-06,
+      "heldout_median_rel_residual": 3.737467150158018e-07
+    },
+    {
+      "emitter": "sun",
+      "rr_depth": 5,
+      "max_depth": 9,
+      "sampler": "stratified",
+      "line": "scale",
+      "spp": 64,
+      "poly_degree": 8,
+      "heldout_max_rel_residual": 0.037215109217218656,
+      "heldout_median_rel_residual": 6.642283026250854e-07
+    },
+    {
+      "emitter": "sun",
+      "rr_depth": 100,
+      "max_depth": 9,
+      "sampler": "stratified",
+      "line": "scale",
+      "spp": 64,
+      "poly_degree": 8,
+      "heldout_max_rel_residual": 1.3976537647614197e-06,
+      "heldout_median_rel_residual": 3.576216188790012e-07
+    },
+    {
+      "emitter": "constant",
+      "rr_depth": 5,
+      "max_depth": 9,
+      "sampler": "independent",
+      "line": "scale",
+      "spp": 64,
+      "poly_degree": 8,
+      "heldout_max_rel_residual": 0.09935469287744932,
+      "heldout_median_rel_residual": 0.0013168503641589105
+    },
+    {
+      "emitter": "constant",
+      "rr_depth": 100,
+      "max_depth": 9,
+      "sampler": "independent",
+      "line": "scale",
+      "spp": 64,
+      "poly_degree": 8,
+      "heldout_max_rel_residual": 6.551348368658398e-07,
+      "heldout_median_rel_residual": 1.1114100880500453e-07
+    },
+    {
+      "emitter": "constant",
+      "rr_depth": 5,
+      "max_depth": 9,
+      "sampler": "stratified",
+      "line": "scale",
+      "spp": 64,
+      "poly_degree": 8,
+      "heldout_max_rel_residual": 0.09265316550274126,
+      "heldout_median_rel_residual": 0.001171172217505189
+    },
+    {
+      "emitter": "constant",
+      "rr_depth": 100,
+      "max_depth": 9,
+      "sampler": "stratified",
+      "line": "scale",
+      "spp": 64,
+      "poly_degree": 8,
+      "heldout_max_rel_residual": 6.779850698617068e-07,
+      "heldout_median_rel_residual": 1.082850903983498e-07
+    },
+    {
+      "emitter": "sun+sky",
+      "rr_depth": 5,
+      "max_depth": 9,
+      "sampler": "independent",
+      "line": "scale",
+      "spp": 64,
+      "poly_degree": 8,
+      "heldout_max_rel_residual": 0.06837403260892783,
+      "heldout_median_rel_residual": 0.0008706009391720307
+    },
+    {
+      "emitter": "sun+sky",
+      "rr_depth": 100,
+      "max_depth": 9,
+      "sampler": "independent",
+      "line": "scale",
+      "spp": 64,
+      "poly_degree": 8,
+      "heldout_max_rel_residual": 6.41717895688742e-07,
+      "heldout_median_rel_residual": 1.2114240571797803e-07
+    },
+    {
+      "emitter": "sun+sky",
+      "rr_depth": 5,
+      "max_depth": 9,
+      "sampler": "stratified",
+      "line": "scale",
+      "spp": 64,
+      "poly_degree": 8,
+      "heldout_max_rel_residual": 0.052773569998984554,
+      "heldout_median_rel_residual": 0.0011038744362334941
+    },
+    {
+      "emitter": "sun+sky",
+      "rr_depth": 100,
+      "max_depth": 9,
+      "sampler": "stratified",
+      "line": "scale",
+      "spp": 64,
+      "poly_degree": 8,
+      "heldout_max_rel_residual": 6.2173805765204e-07,
+      "heldout_median_rel_residual": 1.08207299025778e-07
+    },
+    {
+      "emitter": "sun",
+      "rr_depth": 100,
+      "max_depth": 9,
+      "sampler": "independent",
+      "line": "scale",
+      "spp": 64,
+      "poly_degree": 8,
+      "heldout_max_rel_residual": 1.0572874289200535e-06,
+      "heldout_median_rel_residual": 3.2296449823261313e-07,
+      "note": "blendbsdf(weight 0.7 const, black, rho)"
+    },
+    {
+      "emitter": "sun",
+      "rr_depth": 100,
+      "max_depth": 9,
+      "sampler": "independent",
+      "line": "left",
+      "spp": 64,
+      "poly_degree": 8,
+      "heldout_max_rel_residual": 7.740826807989728e-07,
+      "heldout_median_rel_residual": 1.4111277506972207e-07,
+      "extra_t_1e-06_max_abs_residual_over_image_max": 6.549019775895173e-06,
+      "extra_t_1e-06_right_face_max_rel_residual": 6.549021819771525e-06,
+      "extra_t_0_max_abs_residual_over_image_max": 5.792346268349255e-06,
+      "extra_t_0_right_face_max_rel_residual": 5.792348528012176e-06,
+      "note": "left reflectance line with extra held-out points 1e-6 and exactly 0"
+    }
+  ]
+}

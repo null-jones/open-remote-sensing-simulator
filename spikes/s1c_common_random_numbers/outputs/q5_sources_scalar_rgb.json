@@ -1,0 +1,1072 @@
+{
+  "variant": "scalar_rgb",
+  "base_seed": 20270410,
+  "seeds": [
+    1603741862,
+    1109828654,
+    1537042769,
+    154333591,
+    232926579,
+    3025815266,
+    2006205128,
+    3894361914,
+    1479104728,
+    2875698959,
+    4165883874,
+    3183903523,
+    2709534673,
+    2801553892,
+    4117745747,
+    852680631
+  ],
+  "dome_radius_m_production": 10000000.0,
+  "semantics": [
+    {
+      "group": "reflectance",
+      "passed": "float 0.4",
+      "measured_channels": [
+        0.12732507288455963,
+        0.12732507288455963,
+        0.12732507288455963
+      ],
+      "expected": 0.12732395447351627,
+      "error": null,
+      "note": ""
+    },
+    {
+      "group": "reflectance",
+      "passed": "uniform 0.4",
+      "measured_channels": [
+        0.12732507288455963,
+        0.12732507288455963,
+        0.12732507288455963
+      ],
+      "expected": 0.12732395447351627,
+      "error": null,
+      "note": ""
+    },
+    {
+      "group": "reflectance",
+      "passed": "rgb [0.2, 0.5, 0.8]",
+      "measured_channels": [
+        0.06366253644227982,
+        0.15915478765964508,
+        0.25465014576911926
+      ],
+      "expected": null,
+      "error": null,
+      "note": "mono: Rec.709 luminance 0.4579; scalar_rgb: three different channels"
+    },
+    {
+      "group": "reflectance",
+      "passed": "rgb [0.4, 0.4, 0.4]",
+      "measured_channels": [
+        0.12732507288455963,
+        0.12732507288455963,
+        0.12732507288455963
+      ],
+      "expected": 0.12732395447351627,
+      "error": null,
+      "note": ""
+    },
+    {
+      "group": "reflectance",
+      "passed": "regular table (flat 0.4)",
+      "measured_channels": null,
+      "expected": null,
+      "error": "[RegularSpectrum] RegularSpectrum::eval(): not implemented!",
+      "note": "tabulated spectra are not evaluable in a non-spectral variant"
+    },
+    {
+      "group": "reflectance",
+      "passed": "irregular table",
+      "measured_channels": null,
+      "expected": null,
+      "error": "[IrregularSpectrum] IrregularSpectrum::eval(): not implemented!",
+      "note": ""
+    },
+    {
+      "group": "reflectance",
+      "passed": "spectrum [(400, 0.4), (2500, 0.4)]",
+      "measured_channels": [
+        0.12711283564567566,
+        0.12725092470645905,
+        0.1266723871231079
+      ],
+      "expected": null,
+      "error": null,
+      "note": ""
+    },
+    {
+      "group": "reflectance",
+      "passed": "spectrum [(400, .4), (700, .4), (701, .9), (2500, .9)]",
+      "measured_channels": [
+        0.12757059931755066,
+        0.12720298767089844,
+        0.12667062878608704
+      ],
+      "expected": null,
+      "error": null,
+      "note": "silently converted to RGB through the CIE curves: the 0.9 beyond 700 nm is ignored (expected 0.9/pi = 0.2865 at 1600 nm)"
+    },
+    {
+      "group": "reflectance",
+      "passed": "bitmap 1 channel float, raw",
+      "measured_channels": [
+        0.12732507288455963,
+        0.12732507288455963,
+        0.12732507288455963
+      ],
+      "expected": 0.12732395447351627,
+      "error": null,
+      "note": ""
+    },
+    {
+      "group": "reflectance",
+      "passed": "bitmap 1 channel float, not raw",
+      "measured_channels": [
+        0.12732507288455963,
+        0.12732507288455963,
+        0.12732507288455963
+      ],
+      "expected": 0.12732395447351627,
+      "error": null,
+      "note": ""
+    },
+    {
+      "group": "reflectance",
+      "passed": "bitmap 3 channel, raw [0.2, 0.5, 0.8]",
+      "measured_channels": [
+        0.06366253644227982,
+        0.15915478765964508,
+        0.25465014576911926
+      ],
+      "expected": null,
+      "error": null,
+      "note": "as rgb"
+    },
+    {
+      "group": "reflectance",
+      "passed": "bitmap 1 channel, nearest filter",
+      "measured_channels": [
+        0.12732507288455963,
+        0.12732507288455963,
+        0.12732507288455963
+      ],
+      "expected": 0.12732395447351627,
+      "error": null,
+      "note": ""
+    },
+    {
+      "group": "directional irradiance",
+      "passed": "float 2",
+      "measured_channels": [
+        0.31830957531929016,
+        0.31830957531929016,
+        0.31830957531929016
+      ],
+      "expected": 0.3183098861837907,
+      "error": null,
+      "note": ""
+    },
+    {
+      "group": "directional irradiance",
+      "passed": "uniform 2",
+      "measured_channels": [
+        0.31830957531929016,
+        0.31830957531929016,
+        0.31830957531929016
+      ],
+      "expected": 0.3183098861837907,
+      "error": null,
+      "note": ""
+    },
+    {
+      "group": "directional irradiance",
+      "passed": "rgb [2, 2, 2]",
+      "measured_channels": [
+        0.31830957531929016,
+        0.31830957531929016,
+        0.31830957531929016
+      ],
+      "expected": 0.3183098861837907,
+      "error": null,
+      "note": ""
+    },
+    {
+      "group": "directional irradiance",
+      "passed": "regular table",
+      "measured_channels": null,
+      "expected": null,
+      "error": "[RegularSpectrum] RegularSpectrum::eval(): not implemented!",
+      "note": ""
+    },
+    {
+      "group": "directional irradiance",
+      "passed": "d65 (default illuminant)",
+      "measured_channels": [
+        0.15915478765964508,
+        0.15915478765964508,
+        0.15915478765964508
+      ],
+      "expected": null,
+      "error": null,
+      "note": ""
+    },
+    {
+      "group": "constant radiance",
+      "passed": "float 2",
+      "measured_channels": [
+        1.0017549619078636,
+        1.0017549619078636,
+        1.0017549619078636
+      ],
+      "expected": 1.0,
+      "error": null,
+      "note": ""
+    },
+    {
+      "group": "constant radiance",
+      "passed": "uniform 2",
+      "measured_channels": [
+        1.0017549619078636,
+        1.0017549619078636,
+        1.0017549619078636
+      ],
+      "expected": 1.0,
+      "error": null,
+      "note": ""
+    },
+    {
+      "group": "constant radiance",
+      "passed": "rgb [2, 2, 2]",
+      "measured_channels": [
+        1.0017549619078636,
+        1.0017549619078636,
+        1.0017549619078636
+      ],
+      "expected": 1.0,
+      "error": null,
+      "note": ""
+    },
+    {
+      "group": "constant radiance",
+      "passed": "regular table",
+      "measured_channels": null,
+      "expected": null,
+      "error": "[RegularSpectrum] RegularSpectrum::eval(): not implemented!",
+      "note": ""
+    },
+    {
+      "group": "area radiance (dome, Part 2 expected 2 rho)",
+      "passed": "1-ch bitmap raw 2",
+      "measured_channels": [
+        1.0000572204589844,
+        1.0000572204589844,
+        1.0000572204589844
+      ],
+      "expected": 1.0,
+      "error": null,
+      "note": ""
+    },
+    {
+      "group": "area radiance (dome, Part 2 expected 2 rho)",
+      "passed": "float 2",
+      "measured_channels": [
+        0.9999752081930637,
+        0.9999752081930637,
+        0.9999752081930637
+      ],
+      "expected": 1.0,
+      "error": null,
+      "note": ""
+    },
+    {
+      "group": "area radiance (dome, Part 2 expected 2 rho)",
+      "passed": "3-ch bitmap raw [2, 2, 2]",
+      "measured_channels": [
+        1.0000572204589844,
+        1.0000572204589844,
+        1.0000572204589844
+      ],
+      "expected": 1.0,
+      "error": null,
+      "note": ""
+    },
+    {
+      "group": "area radiance (dome, Part 2 expected 2 rho)",
+      "passed": "rgb [2, 2, 2]",
+      "measured_channels": [
+        0.9999752081930637,
+        0.9999752081930637,
+        0.9999752081930637
+      ],
+      "expected": 1.0,
+      "error": null,
+      "note": ""
+    },
+    {
+      "group": "area radiance (dome, Part 2 expected 2 rho)",
+      "passed": "regular table",
+      "measured_channels": null,
+      "expected": 1.0,
+      "error": "[RegularSpectrum] RegularSpectrum::eval(): not implemented!",
+      "note": ""
+    }
+  ],
+  "sources_radius_1000m": [
+    {
+      "source": "sun",
+      "basis": "-",
+      "geometry": "open",
+      "wavelength_nm": 500.0,
+      "rho": 0.22196572722431943,
+      "expected": 0.0578762746373659,
+      "measured": 0.057876382023096085,
+      "expected_discretised_dome": 0.0578762746373659,
+      "rel_err_vs_discretised": 1.8554361154166088e-06,
+      "rel_err": 1.8554361154166088e-06,
+      "se_rel": 0.0,
+      "z": 0.0
+    },
+    {
+      "source": "sun",
+      "basis": "-",
+      "geometry": "open",
+      "wavelength_nm": 1000.0,
+      "rho": 0.14839675671768107,
+      "expected": 0.038693592720317395,
+      "measured": 0.03869350627064705,
+      "expected_discretised_dome": 0.038693592720317395,
+      "rel_err_vs_discretised": -2.2342115132412133e-06,
+      "rel_err": -2.2342115132412133e-06,
+      "se_rel": 0.0,
+      "z": 0.0
+    },
+    {
+      "source": "sun",
+      "basis": "-",
+      "geometry": "open",
+      "wavelength_nm": 1650.0,
+      "rho": 0.0709067627486549,
+      "expected": 0.0184885267009729,
+      "measured": 0.018488457426428795,
+      "expected_discretised_dome": 0.0184885267009729,
+      "rel_err_vs_discretised": -3.7468936938678254e-06,
+      "rel_err": -3.7468936938678254e-06,
+      "se_rel": 0.0,
+      "z": 0.0
+    },
+    {
+      "source": "sun",
+      "basis": "-",
+      "geometry": "open",
+      "wavelength_nm": 2300.0,
+      "rho": 0.17522725662606053,
+      "expected": 0.045689489793138346,
+      "measured": 0.04568956419825554,
+      "expected_discretised_dome": 0.045689489793138346,
+      "rel_err_vs_discretised": 1.6284952519818319e-06,
+      "rel_err": 1.6284952519818319e-06,
+      "se_rel": 0.0,
+      "z": 0.0
+    },
+    {
+      "source": "constant",
+      "basis": "iso",
+      "geometry": "open",
+      "wavelength_nm": 500.0,
+      "rho": 0.22196572722431943,
+      "expected": 0.22196572722431943,
+      "measured": 0.22199688729597256,
+      "expected_discretised_dome": 0.22196572722431943,
+      "rel_err_vs_discretised": 0.0001403823556132,
+      "rel_err": 0.0001403823556132,
+      "se_rel": 0.00022617139694279653,
+      "z": 0.6206901381461158
+    },
+    {
+      "source": "constant",
+      "basis": "iso",
+      "geometry": "open",
+      "wavelength_nm": 1000.0,
+      "rho": 0.14839675671768107,
+      "expected": 0.14839675671768107,
+      "measured": 0.14841759082264616,
+      "expected_discretised_dome": 0.14839675671768107,
+      "rel_err_vs_discretised": 0.00014039461121595487,
+      "rel_err": 0.00014039461121595487,
+      "se_rel": 0.00022617212374687428,
+      "z": 0.6207423306202605
+    },
+    {
+      "source": "constant",
+      "basis": "iso",
+      "geometry": "open",
+      "wavelength_nm": 1650.0,
+      "rho": 0.0709067627486549,
+      "expected": 0.0709067627486549,
+      "measured": 0.07091671875423344,
+      "expected_discretised_dome": 0.0709067627486549,
+      "rel_err_vs_discretised": 0.00014040981695684351,
+      "rel_err": 0.00014040981695684351,
+      "se_rel": 0.0002261740209397345,
+      "z": 0.6208043539814231
+    },
+    {
+      "source": "constant",
+      "basis": "iso",
+      "geometry": "open",
+      "wavelength_nm": 2300.0,
+      "rho": 0.17522725662606053,
+      "expected": 0.17522725662606053,
+      "measured": 0.17525184957048623,
+      "expected_discretised_dome": 0.17522725662606053,
+      "rel_err_vs_discretised": 0.0001403488526798835,
+      "rel_err": 0.0001403488526798835,
+      "se_rel": 0.00022617167094776932,
+      "z": 0.6205412556385042
+    },
+    {
+      "source": "texdome",
+      "basis": "iso",
+      "geometry": "open",
+      "wavelength_nm": 500.0,
+      "rho": 0.22196572722431943,
+      "expected": 0.22196572722431943,
+      "measured": 0.22195703952456824,
+      "expected_discretised_dome": 0.22196688427757155,
+      "rel_err_vs_discretised": -4.435235028565909e-05,
+      "rel_err": -3.9139825142475715e-05,
+      "se_rel": 0.00022754572683000957,
+      "z": -0.17200861421453573
+    },
+    {
+      "source": "texdome",
+      "basis": "iso",
+      "geometry": "open",
+      "wavelength_nm": 1000.0,
+      "rho": 0.14839675671768107,
+      "expected": 0.14839675671768107,
+      "measured": 0.14839095008574077,
+      "expected_discretised_dome": 0.14839753027381566,
+      "rel_err_vs_discretised": -4.434162794186847e-05,
+      "rel_err": -3.912910274284087e-05,
+      "se_rel": 0.0002275450900888029,
+      "z": -0.17196197345993172
+    },
+    {
+      "source": "texdome",
+      "basis": "iso",
+      "geometry": "open",
+      "wavelength_nm": 1650.0,
+      "rho": 0.0709067627486549,
+      "expected": 0.0709067627486549,
+      "measured": 0.07090398734908376,
+      "expected_discretised_dome": 0.07090713236833206,
+      "rel_err_vs_discretised": -4.4354060631857095e-05,
+      "rel_err": -3.914153549744448e-05,
+      "se_rel": 0.00022754568491689848,
+      "z": -0.17201616243242246
+    },
+    {
+      "source": "texdome",
+      "basis": "iso",
+      "geometry": "open",
+      "wavelength_nm": 2300.0,
+      "rho": 0.17522725662606053,
+      "expected": 0.17522725662606053,
+      "measured": 0.17522039180403226,
+      "expected_discretised_dome": 0.17522817004305366,
+      "rel_err_vs_discretised": -4.438920419869152e-05,
+      "rel_err": -3.917667924757673e-05,
+      "se_rel": 0.00022754560925999072,
+      "z": -0.17217066668522704
+    },
+    {
+      "source": "texdome",
+      "basis": "zenith",
+      "geometry": "open",
+      "wavelength_nm": 500.0,
+      "rho": 0.22196572722431943,
+      "expected": 0.44393145444863885,
+      "measured": 0.4438845375771052,
+      "expected_discretised_dome": 0.44386961687510074,
+      "rel_err_vs_discretised": 3.361505594701164e-05,
+      "rel_err": -0.00010568494541995932,
+      "se_rel": 0.00022187235640221782,
+      "z": -0.47633218997513527
+    },
+    {
+      "source": "texdome",
+      "basis": "zenith",
+      "geometry": "open",
+      "wavelength_nm": 1000.0,
+      "rho": 0.14839675671768107,
+      "expected": 0.29679351343536214,
+      "measured": 0.29676215076324297,
+      "expected_discretised_dome": 0.29675217148824673,
+      "rel_err_vs_discretised": 3.362831330333549e-05,
+      "rel_err": -0.00010567168991049147,
+      "se_rel": 0.00022187373282025715,
+      "z": -0.47626949151322184
+    },
+    {
+      "source": "texdome",
+      "basis": "zenith",
+      "geometry": "open",
+      "wavelength_nm": 1650.0,
+      "rho": 0.0709067627486549,
+      "expected": 0.1418135254973098,
+      "measured": 0.14179853889800142,
+      "expected_discretised_dome": 0.14179377153704462,
+      "rel_err_vs_discretised": 3.362179385679731e-05,
+      "rel_err": -0.00010567820844886722,
+      "se_rel": 0.00022187333476524502,
+      "z": -0.4762997255199418
+    },
+    {
+      "source": "texdome",
+      "basis": "zenith",
+      "geometry": "open",
+      "wavelength_nm": 2300.0,
+      "rho": 0.17522725662606053,
+      "expected": 0.35045451325212107,
+      "measured": 0.35041746105707716,
+      "expected_discretised_dome": 0.3504056965789211,
+      "rel_err_vs_discretised": 3.3573878138737356e-05,
+      "rel_err": -0.00010572611749259941,
+      "se_rel": 0.00022187335126142027,
+      "z": -0.4765156197962405
+    },
+    {
+      "source": "texdome",
+      "basis": "zenith",
+      "geometry": "well",
+      "wavelength_nm": 500.0,
+      "rho": 0.22196572722431943,
+      "expected": 0.25447185538081923,
+      "measured": 0.2544176721930853,
+      "expected_discretised_dome": 0.2544045578448288,
+      "rel_err_vs_discretised": 5.1549187513044714e-05,
+      "rel_err": -0.00021292408802076057,
+      "se_rel": 0.0006079943340122423,
+      "z": -0.35020735574243833
+    },
+    {
+      "source": "texdome",
+      "basis": "zenith",
+      "geometry": "well",
+      "wavelength_nm": 1000.0,
+      "rho": 0.14839675671768107,
+      "expected": 0.17012895858594027,
+      "measured": 0.1700927369420242,
+      "expected_discretised_dome": 0.17008396634231346,
+      "rel_err_vs_discretised": 5.1566293398197516e-05,
+      "rel_err": -0.00021290698665954455,
+      "se_rel": 0.0006079926916134888,
+      "z": -0.3501801741967526
+    },
+    {
+      "source": "texdome",
+      "basis": "zenith",
+      "geometry": "well",
+      "wavelength_nm": 1650.0,
+      "rho": 0.0709067627486549,
+      "expected": 0.08129081773720255,
+      "measured": 0.08127350974609726,
+      "expected_discretised_dome": 0.08126931959657645,
+      "rel_err_vs_discretised": 5.1558811389185166e-05,
+      "rel_err": -0.00021291446668969538,
+      "se_rel": 0.0006079934176995502,
+      "z": -0.3501920588142847
+    },
+    {
+      "source": "texdome",
+      "basis": "zenith",
+      "geometry": "well",
+      "wavelength_nm": 2300.0,
+      "rho": 0.17522725662606053,
+      "expected": 0.20088869423458938,
+      "measured": 0.2008459131611744,
+      "expected_discretised_dome": 0.20083556728225865,
+      "rel_err_vs_discretised": 5.151417677518033e-05,
+      "rel_err": -0.000212959089499698,
+      "se_rel": 0.0006079929443673553,
+      "z": -0.3502657250756831
+    },
+    {
+      "source": "texdome",
+      "basis": "cs_hz",
+      "geometry": "open",
+      "wavelength_nm": 500.0,
+      "rho": 0.22196572722431943,
+      "expected": 0.00473180524679849,
+      "measured": 0.004744319611859282,
+      "expected_discretised_dome": 0.004734164869405277,
+      "rel_err_vs_discretised": 0.0021449912992321796,
+      "rel_err": 0.0026447337555279837,
+      "se_rel": 0.000936419901134943,
+      "z": 2.8243032343957437
+    },
+    {
+      "source": "texdome",
+      "basis": "cs_hz",
+      "geometry": "open",
+      "wavelength_nm": 1000.0,
+      "rho": 0.14839675671768107,
+      "expected": 0.003163481861931648,
+      "measured": 0.0031718484864313723,
+      "expected_discretised_dome": 0.0031650594043130943,
+      "rel_err_vs_discretised": 0.0021450093824546546,
+      "rel_err": 0.002644751847767912,
+      "se_rel": 0.0009364200171844807,
+      "z": 2.8243222050292127
+    },
+    {
+      "source": "texdome",
+      "basis": "cs_hz",
+      "geometry": "open",
+      "wavelength_nm": 1650.0,
+      "rho": 0.0709067627486549,
+      "expected": 0.0015115711610221075,
+      "measured": 0.0015155688606114381,
+      "expected_discretised_dome": 0.001512324940456654,
+      "rel_err_vs_discretised": 0.002144988863176822,
+      "rel_err": 0.0026447313182578203,
+      "se_rel": 0.0009364192037642731,
+      "z": 2.82430273495723
+    },
+    {
+      "source": "texdome",
+      "basis": "cs_hz",
+      "geometry": "open",
+      "wavelength_nm": 2300.0,
+      "rho": 0.17522725662606053,
+      "expected": 0.003735447191121381,
+      "measured": 0.0037453263312841045,
+      "expected_discretised_dome": 0.003737309957059306,
+      "rel_err_vs_discretised": 0.0021449583569210784,
+      "rel_err": 0.0026447007967893565,
+      "se_rel": 0.0009364167117406861,
+      "z": 2.824277657190899
+    }
+  ],
+  "sources_production_radius": [
+    {
+      "source": "sun",
+      "basis": "-",
+      "geometry": "open",
+      "wavelength_nm": 500.0,
+      "rho": 0.22196572722431943,
+      "expected": 0.0578762746373659,
+      "measured": 0.057876382023096085,
+      "expected_discretised_dome": 0.0578762746373659,
+      "rel_err_vs_discretised": 1.8554361154166088e-06,
+      "rel_err": 1.8554361154166088e-06,
+      "se_rel": 0.0,
+      "z": 0.0
+    },
+    {
+      "source": "sun",
+      "basis": "-",
+      "geometry": "open",
+      "wavelength_nm": 1000.0,
+      "rho": 0.14839675671768107,
+      "expected": 0.038693592720317395,
+      "measured": 0.03869350627064705,
+      "expected_discretised_dome": 0.038693592720317395,
+      "rel_err_vs_discretised": -2.2342115132412133e-06,
+      "rel_err": -2.2342115132412133e-06,
+      "se_rel": 0.0,
+      "z": 0.0
+    },
+    {
+      "source": "sun",
+      "basis": "-",
+      "geometry": "open",
+      "wavelength_nm": 1650.0,
+      "rho": 0.0709067627486549,
+      "expected": 0.0184885267009729,
+      "measured": 0.018488457426428795,
+      "expected_discretised_dome": 0.0184885267009729,
+      "rel_err_vs_discretised": -3.7468936938678254e-06,
+      "rel_err": -3.7468936938678254e-06,
+      "se_rel": 0.0,
+      "z": 0.0
+    },
+    {
+      "source": "sun",
+      "basis": "-",
+      "geometry": "open",
+      "wavelength_nm": 2300.0,
+      "rho": 0.17522725662606053,
+      "expected": 0.045689489793138346,
+      "measured": 0.04568956419825554,
+      "expected_discretised_dome": 0.045689489793138346,
+      "rel_err_vs_discretised": 1.6284952519818319e-06,
+      "rel_err": 1.6284952519818319e-06,
+      "se_rel": 0.0,
+      "z": 0.0
+    },
+    {
+      "source": "constant",
+      "basis": "iso",
+      "geometry": "open",
+      "wavelength_nm": 500.0,
+      "rho": 0.22196572722431943,
+      "expected": 0.22196572722431943,
+      "measured": 0.22199688729597256,
+      "expected_discretised_dome": 0.22196572722431943,
+      "rel_err_vs_discretised": 0.0001403823556132,
+      "rel_err": 0.0001403823556132,
+      "se_rel": 0.00022617139694279653,
+      "z": 0.6206901381461158
+    },
+    {
+      "source": "constant",
+      "basis": "iso",
+      "geometry": "open",
+      "wavelength_nm": 1000.0,
+      "rho": 0.14839675671768107,
+      "expected": 0.14839675671768107,
+      "measured": 0.14841759082264616,
+      "expected_discretised_dome": 0.14839675671768107,
+      "rel_err_vs_discretised": 0.00014039461121595487,
+      "rel_err": 0.00014039461121595487,
+      "se_rel": 0.00022617212374687428,
+      "z": 0.6207423306202605
+    },
+    {
+      "source": "constant",
+      "basis": "iso",
+      "geometry": "open",
+      "wavelength_nm": 1650.0,
+      "rho": 0.0709067627486549,
+      "expected": 0.0709067627486549,
+      "measured": 0.07091671875423344,
+      "expected_discretised_dome": 0.0709067627486549,
+      "rel_err_vs_discretised": 0.00014040981695684351,
+      "rel_err": 0.00014040981695684351,
+      "se_rel": 0.0002261740209397345,
+      "z": 0.6208043539814231
+    },
+    {
+      "source": "constant",
+      "basis": "iso",
+      "geometry": "open",
+      "wavelength_nm": 2300.0,
+      "rho": 0.17522725662606053,
+      "expected": 0.17522725662606053,
+      "measured": 0.17525184957048623,
+      "expected_discretised_dome": 0.17522725662606053,
+      "rel_err_vs_discretised": 0.0001403488526798835,
+      "rel_err": 0.0001403488526798835,
+      "se_rel": 0.00022617167094776932,
+      "z": 0.6205412556385042
+    },
+    {
+      "source": "texdome",
+      "basis": "iso",
+      "geometry": "open",
+      "wavelength_nm": 500.0,
+      "rho": 0.22196572722431943,
+      "expected": 0.22196572722431943,
+      "measured": 0.2219571316782094,
+      "expected_discretised_dome": 0.22196688427757155,
+      "rel_err_vs_discretised": -4.3937181863351604e-05,
+      "rel_err": -3.872465455589946e-05,
+      "se_rel": 0.00022757071195284666,
+      "z": -0.1701653706824887
+    },
+    {
+      "source": "texdome",
+      "basis": "iso",
+      "geometry": "open",
+      "wavelength_nm": 1000.0,
+      "rho": 0.14839675671768107,
+      "expected": 0.14839675671768107,
+      "measured": 0.14839101317920722,
+      "expected_discretised_dome": 0.14839753027381566,
+      "rel_err_vs_discretised": -4.3916462736381945e-05,
+      "rel_err": -3.8703935321016125e-05,
+      "se_rel": 0.00022756929572327717,
+      "z": -0.17007538384304252
+    },
+    {
+      "source": "texdome",
+      "basis": "iso",
+      "geometry": "open",
+      "wavelength_nm": 1650.0,
+      "rho": 0.0709067627486549,
+      "expected": 0.0709067627486549,
+      "measured": 0.07090401694949833,
+      "expected_discretised_dome": 0.07090713236833206,
+      "rel_err_vs_discretised": -4.393660735768634e-05,
+      "rel_err": -3.87240800472366e-05,
+      "se_rel": 0.0002275694440737396,
+      "z": -0.17016379419873373
+    },
+    {
+      "source": "texdome",
+      "basis": "iso",
+      "geometry": "open",
+      "wavelength_nm": 2300.0,
+      "rho": 0.17522725662606053,
+      "expected": 0.17522725662606053,
+      "measured": 0.17522046449812478,
+      "expected_discretised_dome": 0.17522817004305366,
+      "rel_err_vs_discretised": -4.397435028269392e-05,
+      "rel_err": -3.876182316908672e-05,
+      "se_rel": 0.00022757114511185806,
+      "z": -0.17032837423248678
+    },
+    {
+      "source": "texdome",
+      "basis": "zenith",
+      "geometry": "open",
+      "wavelength_nm": 500.0,
+      "rho": 0.22196572722431943,
+      "expected": 0.44393145444863885,
+      "measured": 0.44388482884824043,
+      "expected_discretised_dome": 0.44386961687510074,
+      "rel_err_vs_discretised": 3.427126471677866e-05,
+      "rel_err": -0.00010502882805707436,
+      "se_rel": 0.0002217831651694747,
+      "z": -0.473565376239593
+    },
+    {
+      "source": "texdome",
+      "basis": "zenith",
+      "geometry": "open",
+      "wavelength_nm": 1000.0,
+      "rho": 0.14839675671768107,
+      "expected": 0.29679351343536214,
+      "measured": 0.29676234889484476,
+      "expected_discretised_dome": 0.29675217148824673,
+      "rel_err_vs_discretised": 3.4295980201326515e-05,
+      "rel_err": -0.00010500411601543913,
+      "se_rel": 0.0002217837833348706,
+      "z": -0.47345263227312473
+    },
+    {
+      "source": "texdome",
+      "basis": "zenith",
+      "geometry": "open",
+      "wavelength_nm": 1650.0,
+      "rho": 0.0709067627486549,
+      "expected": 0.1418135254973098,
+      "measured": 0.14179863281242433,
+      "expected_discretised_dome": 0.14179377153704462,
+      "rel_err_vs_discretised": 3.42841249443282e-05,
+      "rel_err": -0.0001050159696209807,
+      "se_rel": 0.00022178276846549652,
+      "z": -0.473508245692778
+    },
+    {
+      "source": "texdome",
+      "basis": "zenith",
+      "geometry": "open",
+      "wavelength_nm": 2300.0,
+      "rho": 0.17522725662606053,
+      "expected": 0.35045451325212107,
+      "measured": 0.3504176961578196,
+      "expected_discretised_dome": 0.3504056965789211,
+      "rel_err_vs_discretised": 3.424481683844682e-05,
+      "rel_err": -0.00010505527225157518,
+      "se_rel": 0.00022178254861353723,
+      "z": -0.4736859275370157
+    },
+    {
+      "source": "texdome",
+      "basis": "zenith",
+      "geometry": "well",
+      "wavelength_nm": 500.0,
+      "rho": 0.22196572722431943,
+      "expected": 0.25447185538081923,
+      "measured": 0.25441798119209125,
+      "expected_discretised_dome": 0.2544045578448288,
+      "rel_err_vs_discretised": 5.276378448626495e-05,
+      "rel_err": -0.00021170981225948626,
+      "se_rel": 0.0006076725333207306,
+      "z": -0.3483945721596546
+    },
+    {
+      "source": "texdome",
+      "basis": "zenith",
+      "geometry": "well",
+      "wavelength_nm": 1000.0,
+      "rho": 0.14839675671768107,
+      "expected": 0.17012895858594027,
+      "measured": 0.17009294293166022,
+      "expected_discretised_dome": 0.17008396634231346,
+      "rel_err_vs_discretised": 5.277739895070965e-05,
+      "rel_err": -0.00021169620139571688,
+      "se_rel": 0.0006076714772215433,
+      "z": -0.34837277925832966
+    },
+    {
+      "source": "texdome",
+      "basis": "zenith",
+      "geometry": "well",
+      "wavelength_nm": 1650.0,
+      "rho": 0.0709067627486549,
+      "expected": 0.08129081773720255,
+      "measured": 0.08127360879734624,
+      "expected_discretised_dome": 0.08126931959657645,
+      "rel_err_vs_discretised": 5.277761387789681e-05,
+      "rel_err": -0.00021169598652504007,
+      "se_rel": 0.0006076715765864726,
+      "z": -0.34837236869670757
+    },
+    {
+      "source": "texdome",
+      "basis": "zenith",
+      "geometry": "well",
+      "wavelength_nm": 2300.0,
+      "rho": 0.17522725662606053,
+      "expected": 0.20088869423458938,
+      "measured": 0.2008461580007861,
+      "expected_discretised_dome": 0.20083556728225865,
+      "rel_err_vs_discretised": 5.273328161314872e-05,
+      "rel_err": -0.00021174030706583302,
+      "se_rel": 0.0006076712421169011,
+      "z": -0.3484454955087838
+    },
+    {
+      "source": "texdome",
+      "basis": "cs_hz",
+      "geometry": "open",
+      "wavelength_nm": 500.0,
+      "rho": 0.22196572722431943,
+      "expected": 0.00473180524679849,
+      "measured": 0.004744320204849828,
+      "expected_discretised_dome": 0.004734164869405277,
+      "rel_err_vs_discretised": 0.002145116556920179,
+      "rel_err": 0.002644859075678463,
+      "se_rel": 0.0009364645680218249,
+      "z": 2.8243023452188947
+    },
+    {
+      "source": "texdome",
+      "basis": "cs_hz",
+      "geometry": "open",
+      "wavelength_nm": 1000.0,
+      "rho": 0.14839675671768107,
+      "expected": 0.003163481861931648,
+      "measured": 0.003171848865690663,
+      "expected_discretised_dome": 0.0031650594043130943,
+      "rel_err_vs_discretised": 0.002145129209365493,
+      "rel_err": 0.002644871734433174,
+      "se_rel": 0.0009364622144790695,
+      "z": 2.824322960968987
+    },
+    {
+      "source": "texdome",
+      "basis": "cs_hz",
+      "geometry": "open",
+      "wavelength_nm": 1650.0,
+      "rho": 0.0709067627486549,
+      "expected": 0.0015115711610221075,
+      "measured": 0.0015155690420556311,
+      "expected_discretised_dome": 0.001512324940456654,
+      "rel_err_vs_discretised": 0.0021451088401660545,
+      "rel_err": 0.0026448513550763053,
+      "se_rel": 0.0009364631269122252,
+      "z": 2.824298447069815
+    },
+    {
+      "source": "texdome",
+      "basis": "cs_hz",
+      "geometry": "open",
+      "wavelength_nm": 2300.0,
+      "rho": 0.17522725662606053,
+      "expected": 0.003735447191121381,
+      "measured": 0.0037453267884757224,
+      "expected_discretised_dome": 0.003737309957059306,
+      "rel_err_vs_discretised": 0.002145080688657819,
+      "rel_err": 0.0026448231895297436,
+      "se_rel": 0.0009364617882060506,
+      "z": 2.8242724079497927
+    }
+  ],
+  "tilted_plate": [
+    {
+      "source": "constant",
+      "dome_radius_m": 10000000.0,
+      "expected": 0.5,
+      "measured": 0.500245325427386,
+      "rel_err": 0.0004906508547719568,
+      "z": 2.6214658880394106
+    },
+    {
+      "source": "texdome",
+      "dome_radius_m": 10000000.0,
+      "expected": 0.375,
+      "measured": 0.3749194758347585,
+      "rel_err": -0.0002147311073107394,
+      "z": -0.6764640797747485
+    }
+  ],
+  "offcentre_dome": [
+    {
+      "basis": "cs_hz",
+      "geometry": "open",
+      "offset_m": 10.0,
+      "dome_radius_m": 1000.0,
+      "d_over_R": 0.01,
+      "expected": 0.010664179845704088,
+      "measured": 0.010570273413577524,
+      "rel_err": -0.00880578098693563,
+      "z": -13.265399023467612
+    },
+    {
+      "basis": "cs_hz",
+      "geometry": "open",
+      "offset_m": 10.0,
+      "dome_radius_m": 10000000.0,
+      "d_over_R": 1e-06,
+      "expected": 0.010664179845704088,
+      "measured": 0.010673496264189453,
+      "rel_err": 0.0008736179078148165,
+      "z": 1.294032479596913
+    },
+    {
+      "basis": "cs_hz",
+      "geometry": "well",
+      "offset_m": 10.0,
+      "dome_radius_m": 1000.0,
+      "d_over_R": 0.01,
+      "expected": 0.0044513070011807975,
+      "measured": 0.004299149703285821,
+      "rel_err": -0.03418261150143409,
+      "z": -18.32653271762665
+    },
+    {
+      "basis": "cs_hz",
+      "geometry": "well",
+      "offset_m": 10.0,
+      "dome_radius_m": 10000000.0,
+      "d_over_R": 1e-06,
+      "expected": 0.0044513070011807975,
+      "measured": 0.004461043975766188,
+      "rel_err": 0.002187441707077742,
+      "z": 1.195071286752862
+    }
+  ],
+  "shared_camera_samples": {
+    "spp": 64,
+    "corr_sun_vs_sky_same_seed": [
+      0.9519016291142768,
+      0.9633448604481193,
+      0.9686799598080191,
+      0.9677576313808
+    ],
+    "corr_sun_vs_sky_different_seed": [
+      -0.04667817614177665,
+      -0.03416941193433635,
+      0.020137430023241962,
+      -0.11636393130109032
+    ]
+  }
+}

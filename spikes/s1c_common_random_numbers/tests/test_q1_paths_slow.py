@@ -61,5 +61,5 @@ def test_q1_reflectance_update_in_place_reaches_every_material():
     keys = {crn.reflectance_key(params, k) for k in present}
     assert len(keys) == 6
     sc, p = crn.groove_scene("sun")
-    assert any(k.startswith("face_l.") for k in p) and any(k.startswith("face_r.") for k in p)
+    assert any(k.startswith("face_l.") for k in p.keys()) and any(k.startswith("face_r.") for k in p.keys())  # noqa: SIM118
     assert np.isfinite(crn.render(sc, 4, 1)).all()
