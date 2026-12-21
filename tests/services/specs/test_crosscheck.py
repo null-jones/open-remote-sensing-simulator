@@ -292,7 +292,9 @@ seed: 3
 
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
-    write(tmp_path / "docs" / "scene.yaml", SCENE, SceneSpec)
+    # A constant in place of the library material, which warns without a material pack.
+    materials = {**SCENE["materials"], "lib": {"reflectance": 0.5}}
+    write(tmp_path / "docs" / "scene.yaml", {**SCENE, "materials": materials}, SceneSpec)
     write(tmp_path / "docs" / "sensor.yaml", SENSOR, SensorSpec)
     write(tmp_path / "docs" / "atmosphere.yaml", ATMOSPHERE, AtmosphereSpec)
     (tmp_path / "run.yaml").write_text(RUN_YAML, encoding="utf-8")

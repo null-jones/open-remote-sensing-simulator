@@ -64,7 +64,8 @@ def test_example_runs_are_coherent(path: Path) -> None:
     every cross-document check."""
     bundle = load_run_bundle(path)
     assert bundle.run.seed >= 0
-    assert bundle.warnings == ()
+    # Library ids cannot be checked without a material pack; nothing else may warn.
+    assert {w.code for w in bundle.warnings} <= {IssueCode.UNVERIFIED_REFERENCE}
 
 
 def test_at_least_ten_invalid_fixtures() -> None:

@@ -63,7 +63,8 @@ _DESCRIPTIONS = {
     ReasonCode.SIMULATED_EXCLUDED: "it is a simulated spectrum and the selection excludes "
     "simulated ones",
     ReasonCode.CATEGORY_NOT_SELECTED: "its material category is not in the selection",
-    ReasonCode.NAME_NOT_SELECTED: "its material name is not in the selection",
+    ReasonCode.NAME_NOT_SELECTED: "its material name is not in the selection, or its id is "
+    "not in the list of a subset",
     ReasonCode.LICENCE_NOASSERTION: "its licence is not stated (NOASSERTION), so it cannot be "
     "redistributed",
     ReasonCode.LICENCE_NOT_ALLOWED: "its licence is not allowed by the pack's licence policy",

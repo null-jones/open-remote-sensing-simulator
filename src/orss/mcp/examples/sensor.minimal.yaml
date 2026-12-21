@@ -1,0 +1,8 @@
+kind: sensor
+schema_version: 0
+bands:
+  type: list
+  items:
+    - {id: red, center_nm: 660, fwhm_nm: 30}
+camera: {type: gsd, gsd_m: 1, swath_m: 100}
+platform: {altitude_m: 500}

@@ -1,0 +1,791 @@
+"""The tools: one argument model and one handler each.
+
+A handler parses nothing and decides nothing: it turns arguments into a service call and
+shapes what comes back. A new operation (rendering) adds one entry to :data:`TOOLS`.
+"""
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+
+import anyio
+import mcp_types as types
+from pydantic import BaseModel, ConfigDict, Field
+
+from orss.errors import SpecLoadError, SpecValidationError
+from orss.mcp import content, results
+from orss.mcp.content import DocumentKind
+from orss.services.catalog import PresetKind, get_preset, get_schema
+from orss.services.drafts import DraftStore, patch_draft
+from orss.services.jobs import JobRunner, JobStatus
+from orss.services.projects import (
+    IssueInfo,
+    SaveResult,
+    Workspace,
+    diff_documents,
+    discard_document_edit,
+    document_history,
+    file_edits,
+    get_document,
+    list_documents,
+    patch_document,
+    restore_revision,
+    runs_using,
+    save_document,
+    snapshot_run,
+    take_in_edits,
+)
+from orss.services.specs.documents import dump_text
+from orss.services.specs.preset_catalog import list_presets
+from orss.services.specs.presets import load_preset
+
+__all__ = ["TOOLS", "Context", "ToolSpec"]
+
+DEFAULT_AUTHOR = "mcp"
+"""The revision author when the client does not name itself."""
+MAX_RUNS_CHECKED = 20
+"""Most runs one call checks."""
+CHECK_SCOPE = "documents and their consistency only; not geometry, visibility or realism"
+"""Said with every run check, so that ``valid`` is not read as "sensible"."""
+MAX_WAIT_S = 30.0
+"""Longest one watch_job call waits, well inside client tool timeouts."""
+POLL_S = 0.5
+"""How often a waiting watch_job looks at the job."""
+DIFF_CHARS = 6000
+"""Characters of a diff returned by one call."""
+MAX_RUN_ISSUES = 5
+"""Issues given per run broken by an edit (check_documents gives them all)."""
+
+
+@dataclass(frozen=True)
+class Context:
+    """What every handler works on: the one workspace given at start, its job runner, the
+    drafts of rejected documents, and who is calling."""
+
+    workspace: Workspace
+    runner: JobRunner
+    drafts: DraftStore
+    author: str = DEFAULT_AUTHOR
+
+
+class _Args(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+Project = Field(description="Project slug, as listed by open_project.", max_length=64)
+Name = Field(description="Document name, for example 'main'.", max_length=64)
+Message = Field(default="", description="Why, for the history (one or two sentences).")
+Base = Field(
+    default=None,
+    description="The revision number you read and are changing. Required by write_document for "
+    "an existing document; omit for a new one.",
+)
+Limit = Field(default=20, ge=1, le=100, description="Most items returned.")
+Cursor = Field(default=None, description="next_cursor of the previous page.", max_length=500)
+
+
+class NoArgs(_Args):
+    pass
+
+
+class OpenProject(_Args):
+    project: str | None = Field(
+        default=None, max_length=64, description="Slug to open; omit to list the projects."
+    )
+    limit: int = Limit
+    cursor: str | None = Cursor
+
+
+class CreateProject(_Args):
+    project: str = Field(
+        max_length=64, description="New slug: lowercase letters, digits, _ and -, for example demo."
+    )
+    name: str = Field(description="Human-readable name (one line).")
+    description: str = Field(default="")
+
+
+class GetDocument(_Args):
+    project: str = Project
+    kind: DocumentKind
+    name: str = Name
+    revision: int | str | None = Field(default=None, description="Default: the current one.")
+    offset: int = Field(default=0, ge=0, description="Character to start at, for long documents.")
+    max_chars: int = Field(default=20_000, ge=100, le=100_000)
+
+
+class WriteDocument(_Args):
+    project: str = Project
+    kind: DocumentKind
+    name: str = Name
+    content: str | dict[str, Any] = Field(description="The whole document: YAML text or an object.")
+    base_revision: int | str | None = Base
+    dry_run: bool = Field(default=False, description="Only validate; save nothing.")
+    message: str = Message
+
+
+class PatchDocument(_Args):
+    project: str = Project
+    kind: DocumentKind
+    name: str = Name
+    draft_id: str | None = Field(
+        default=None,
+        max_length=40,
+        description="Patch a rejected write_document instead of the saved document; paths then "
+        "refer to the text as you wrote it.",
+    )
+    patch: list[Any] | dict[str, Any] | str = Field(
+        description="A JSON Patch (a list, e.g. "
+        '[{"op":"replace","path":"/sun/solar_zenith_deg","value":30}]) or a JSON Merge Patch '
+        "(an object holding only what changes; null deletes a key)."
+    )
+    base_revision: int | str | None = Field(
+        default=None,
+        description="Optional: fail if the current revision is not this one. With draft_id "
+        "of an existing document: the revision you read.",
+    )
+    dry_run: bool = Field(default=False, description="Only validate; save nothing.")
+    message: str = Message
+    return_text: bool = Field(default=False, description="Also return the resulting YAML.")
+
+
+class CheckDocuments(_Args):
+    project: str = Project
+    run: str | None = Field(default=None, max_length=64, description="One run; omit for all.")
+
+
+class GetSchema(_Args):
+    kind: DocumentKind
+    detail: Literal["examples", "json_schema"] = Field(
+        default="examples",
+        description="examples: a minimal and a commented full document. json_schema: every "
+        "field with its bounds and defaults (long).",
+    )
+
+
+class DescribePreset(_Args):
+    kind: PresetKind | None = None
+    preset: str | None = Field(default=None, max_length=80, description="Omit to list all.")
+    full: bool = Field(default=False, description="Return the whole preset document.")
+
+
+class ListJobs(_Args):
+    project: str | None = Field(default=None, max_length=64)
+    states: list[Literal["queued", "starting", "running", "succeeded", "failed", "cancelled"]] = (
+        Field(default_factory=list, description="Empty: all states.")
+    )
+    limit: int = Limit
+    cursor: str | None = Cursor
+
+
+class WatchJob(_Args):
+    job_id: str = Field(max_length=64)
+    wait_s: float = Field(
+        default=0, ge=0, le=MAX_WAIT_S, description="Wait up to this long for the job to end."
+    )
+
+
+class CancelJob(_Args):
+    job_id: str = Field(max_length=64)
+
+
+class GetHistory(_Args):
+    project: str = Project
+    kind: DocumentKind
+    name: str = Name
+    compare_from: int | str | None = Field(
+        default=None, description="Give a revision to see what changed since it, not the list."
+    )
+    compare_to: int | str | None = Field(default=None, description="Default: the current one.")
+    offset: int = Field(default=0, ge=0, description="With compare_from: character to start at.")
+    max_chars: int = Field(default=DIFF_CHARS, ge=500, le=100_000)
+    limit: int = Limit
+    cursor: str | None = Cursor
+
+
+class ResolveFileEdit(_Args):
+    project: str = Project
+    kind: DocumentKind
+    name: str = Name
+    action: Literal["take_in", "discard"] = Field(
+        description="take_in: validate the file and save it as a new revision. discard: put "
+        "the current revision back into the file (ask the user first)."
+    )
+    message: str = Message
+
+
+class Restore(_Args):
+    project: str = Project
+    kind: DocumentKind
+    name: str = Name
+    revision: int | str = Field(description="The revision whose content to bring back.")
+    base_revision: int | str = Field(description="The current revision number.")
+    message: str = Message
+
+
+def _file_problems(root: Path) -> list[dict[str, Any]]:
+    """Files under documents/ that are not what the saved revisions hold."""
+    return [
+        {
+            "code": "file_differs",
+            "path": e.path,
+            "kind": e.kind,
+            "name": e.name,
+            "message": e.message,
+        }
+        for e in file_edits(root)
+    ]
+
+
+def _get_guide(context: Context, args: NoArgs) -> types.CallToolResult:
+    listing = context.workspace.list(limit=20)
+    return results.result(
+        {
+            "projects": [p.slug for p in listing.projects],
+            "more_projects": listing.has_more or None,
+        },
+        content.GUIDE,
+    )
+
+
+def _open_project(context: Context, args: OpenProject) -> types.CallToolResult:
+    workspace = context.workspace
+    if args.project is None:
+        listing = workspace.list(limit=args.limit, cursor=args.cursor)
+        return results.result(
+            {
+                "projects": [{"project": p.slug, "name": p.name} for p in listing.projects],
+                "problems": [p.model_dump() for p in listing.problems],
+                "next_cursor": listing.next_cursor,
+                "note": results.STORED_TEXT_NOTE,
+            }
+        )
+    manifest = workspace.describe(args.project).manifest
+    root = workspace.path(args.project)
+    documents = list_documents(root, limit=args.limit, cursor=args.cursor)
+    return results.result(
+        {
+            "project": args.project,
+            "name": manifest.name,
+            "description": manifest.description,
+            "documents": [
+                {
+                    "kind": d.kind,
+                    "name": d.name,
+                    "revision": d.revision_count,
+                    "problem": d.problem,
+                }
+                for d in documents.documents
+            ],
+            "documents_total": documents.total,
+            "problems": [p.model_dump() for p in documents.problems] + _file_problems(root),
+            "next_cursor": documents.next_cursor,
+            "note": results.STORED_TEXT_NOTE,
+        }
+    )
+
+
+def _create_project(context: Context, args: CreateProject) -> types.CallToolResult:
+    context.workspace.create(args.project, args.name, args.description)
+    return results.result({"created": True, "project": args.project})
+
+
+def _get_document(context: Context, args: GetDocument) -> types.CallToolResult:
+    found = get_document(
+        context.workspace.path(args.project), args.kind, args.name, revision=args.revision
+    )
+    page = found.text[args.offset : args.offset + args.max_chars]
+    end = args.offset + len(page)
+    return results.result(
+        {
+            "kind": found.kind,
+            "name": found.name,
+            "revision": found.revision.number,
+            "is_current": found.is_current,
+            "total_chars": len(found.text),
+            "next_offset": end if end < len(found.text) else None,
+            **(results.issues(found.data_issues) if found.data_issues else {}),
+        },
+        results.Stored(f"the {found.kind} document {found.name!r}", page),
+    )
+
+
+def _after_edit(root: Path, kind: str, name: str, saved: bool) -> dict[str, Any]:
+    """Which runs use the edited document, checked, so that a broken one is not missed."""
+    if not saved:
+        return {}
+    users = runs_using(root, kind, name)
+    checked = [_check_run(root, run) for run in users[:MAX_RUNS_CHECKED]]
+    broken = [
+        {"run": c["run"], "issues": c["issues"][:MAX_RUN_ISSUES]} for c in checked if not c["valid"]
+    ]
+    return {
+        "runs_checked": [c["run"] for c in checked] or None,
+        "runs_now_invalid": broken or None,
+        "runs_not_checked": len(users) - len(checked) or None,
+    }
+
+
+def _saved(root: Path, saved: SaveResult) -> dict[str, Any]:
+    return {
+        "valid": saved.valid,
+        "saved": saved.created,
+        "dry_run": saved.dry_run or None,
+        "revision": None if saved.revision is None else saved.revision.number,
+        "message": saved.message,
+        **_after_edit(root, saved.kind, saved.name, saved.created),
+        **results.issues(saved.issues or saved.warnings),
+    }
+
+
+def _write_document(context: Context, args: WriteDocument) -> types.CallToolResult:
+    root = context.workspace.path(args.project)
+    saved = save_document(
+        root,
+        args.kind,
+        args.name,
+        args.content,
+        base_revision=args.base_revision,
+        author=context.author,
+        message=args.message,
+        dry_run=args.dry_run,
+    )
+    data = _saved(root, saved)
+    if not saved.valid:
+        draft = context.drafts.keep(root, args.kind, args.name, args.content, args.base_revision)
+        data["draft_id"] = draft
+        if draft is not None:
+            data["next"] = "fix it with patch_document and this draft_id; no need to resend"
+            exists = list_documents(root, args.kind, limit=1000).documents
+            current = next((d.revision_count for d in exists if d.name == args.name), None)
+            if current is not None and args.base_revision is None:
+                data["next"] += (
+                    f". The {args.kind} {args.name!r} already exists (revision {current}): pass "
+                    f"base_revision={current} with that patch"
+                )
+    return results.result(data)
+
+
+def _patch_document(context: Context, args: PatchDocument) -> types.CallToolResult:
+    patch = args.patch
+    is_list = patch.lstrip().startswith("[") if isinstance(patch, str) else isinstance(patch, list)
+    patch_format: Literal["json_patch", "merge_patch"] = "json_patch" if is_list else "merge_patch"
+    root = context.workspace.path(args.project)
+    if args.draft_id is not None:
+        saved = patch_draft(
+            context.drafts,
+            root,
+            args.kind,
+            args.name,
+            args.draft_id,
+            patch,
+            patch_format=patch_format,
+            base_revision=args.base_revision,
+            dry_run=args.dry_run,
+            author=context.author,
+            message=args.message,
+        )
+        data = _saved(root, saved)
+        data["draft_id"] = None if saved.valid else args.draft_id
+        return results.result(data)
+    done = patch_document(
+        root,
+        args.kind,
+        args.name,
+        patch,
+        patch_format=patch_format,
+        base_revision=args.base_revision,
+        dry_run=args.dry_run,
+        author=context.author,
+        message=args.message,
+    )
+    text = done.text if args.return_text else None
+    blocks = [] if text is None else [results.Stored("the patched document", text)]
+    return results.result(
+        {
+            "valid": done.valid,
+            "saved": done.saved,
+            "changed": done.changed if done.valid else None,
+            "dry_run": done.dry_run or None,
+            "applied_to_revision": done.base_revision_number,
+            "revision": None if done.revision is None else done.revision.number,
+            "message": done.message,
+            **_after_edit(root, args.kind, args.name, done.saved),
+            **results.issues(done.issues),
+        },
+        *blocks,
+    )
+
+
+def _resolve_file_edit(context: Context, args: ResolveFileEdit) -> types.CallToolResult:
+    root = context.workspace.path(args.project)
+    if args.action == "discard":
+        saved = discard_document_edit(root, args.kind, args.name)
+    else:
+        saved = take_in_edits(
+            root, args.kind, args.name, author=context.author, message=args.message
+        )
+    return results.result(_saved(root, saved))
+
+
+def _check_documents(context: Context, args: CheckDocuments) -> types.CallToolResult:
+    root = context.workspace.path(args.project)
+    if args.run is not None:
+        names, total = [args.run], 1
+    else:
+        runs = list_documents(root, "run", limit=MAX_RUNS_CHECKED)
+        names, total = [d.name for d in runs.documents], runs.total
+    checks = [_check_run(root, name) for name in names]
+    problems = _file_problems(root)
+    if not checks and not problems:
+        return results.failure(
+            "no_runs", "the project has no run document yet, so there is nothing to check"
+        )
+    return results.result(
+        {
+            "valid": all(c["valid"] for c in checks),
+            "runs": checks,
+            "runs_not_checked": total - len(checks) or None,
+            "problems": problems,
+            "scope": CHECK_SCOPE,
+        }
+    )
+
+
+def _run_summary(root: Path, run: str) -> dict[str, Any]:
+    """Where a derived summary of a run (camera, footprint, pixel size) and geometry checks
+    (overlapping or buried objects) belong, once a service provides them."""
+    return {}
+
+
+def _check_run(root: Path, run: str) -> dict[str, Any]:
+    try:
+        pinned = snapshot_run(root, run)
+    except (SpecValidationError, SpecLoadError) as exc:
+        broken = tuple(IssueInfo.from_issue(i) for i in exc.issues)
+        return {"run": run, "valid": False, **results.issues(broken)}
+    references = {
+        kind: ref.reference if ref.revision is None else f"{ref.reference} r{ref.revision.number}"
+        for kind, ref in (
+            ("scene", pinned.scene),
+            ("sensor", pinned.sensor),
+            ("atmosphere", pinned.atmosphere),
+        )
+    }
+    return {
+        "run": run,
+        "valid": True,
+        "revision": pinned.run.number,
+        "uses": references,
+        **results.issues(pinned.warnings),
+        **_run_summary(root, run),
+    }
+
+
+def _get_schema(context: Context, args: GetSchema) -> types.CallToolResult:
+    if args.detail == "json_schema":
+        return results.result(get_schema(args.kind))
+    return results.result(
+        {
+            "kind": args.kind,
+            "blocks": ["minimal example", "full example"],
+            "note": content.EXAMPLE_NOTES[args.kind],
+        },
+        content.example(args.kind, "minimal"),
+        content.example(args.kind, "full"),
+    )
+
+
+def _describe_preset(context: Context, args: DescribePreset) -> types.CallToolResult:
+    kinds: tuple[PresetKind, ...] = ("sensor", "atmosphere")
+    if args.preset is None:
+        chosen = kinds if args.kind is None else (args.kind,)
+        return results.result({f"{kind}_presets": list(list_presets(kind)) for kind in chosen})
+    kind = args.kind or ("atmosphere" if args.preset in list_presets("atmosphere") else "sensor")
+    get_preset(kind, args.preset)  # an unknown id is the catalogue's unknown_preset
+    spec = load_preset(kind, args.preset)
+    summary: dict[str, Any] = {"kind": kind, "preset": args.preset, "metadata": spec.metadata}
+    if args.full:
+        return results.result(summary, dump_text(spec))
+    if kind == "atmosphere":
+        summary["model"] = getattr(spec, "model")  # noqa: B009 - a union of spec types
+    else:
+        table = spec.band_table()  # type: ignore[union-attr]
+        summary["band_count"] = len(table)
+        summary["range_nm"] = [table[0].center_nm, table[-1].center_nm]
+        if len(table) <= 30:
+            summary["bands"] = [
+                {"id": b.id, "center_nm": b.center_nm, "fwhm_nm": b.fwhm_nm} for b in table
+            ]
+        summary["camera"] = getattr(spec, "camera")  # noqa: B009
+        summary["platform"] = getattr(spec, "platform")  # noqa: B009
+    return results.result(summary)
+
+
+_JOB_FIELDS = {
+    "job_id",
+    "operation",
+    "label",
+    "project",
+    "state",
+    "submitted_utc",
+    "queue_position",
+    "output_path",
+    "cancel_requested",
+}
+
+
+def _job(status: JobStatus) -> dict[str, Any]:
+    data = status.model_dump(mode="json", include=_JOB_FIELDS)
+    data.update(progress=status.progress.fraction, stage=status.progress.stage)
+    data["cancel_requested"] = status.cancel_requested or None
+    return data
+
+
+def _list_jobs(context: Context, args: ListJobs) -> types.CallToolResult:
+    listing = context.runner.list_jobs(
+        project=args.project,
+        states=args.states or None,
+        limit=args.limit,
+        cursor=args.cursor,
+    )
+    return results.result(
+        {
+            "jobs": [_job(j) for j in listing.jobs],
+            "problems": [p.model_dump() for p in listing.problems],
+            "next_cursor": listing.next_cursor,
+        }
+    )
+
+
+async def _wait_for_job(context: Context, args: WatchJob) -> None:
+    """Wait without holding a worker thread, so that waiting calls do not block others."""
+    with anyio.move_on_after(args.wait_s):
+        while not (await anyio.to_thread.run_sync(context.runner.status, args.job_id)).is_terminal:
+            await anyio.sleep(POLL_S)
+
+
+def _watch_job(context: Context, args: WatchJob) -> types.CallToolResult:
+    status = context.runner.status(args.job_id)
+    data = _job(status)
+    data.update(
+        timed_out=(args.wait_s > 0 and not status.is_terminal) or None,
+        log_tail=list(status.log_tail),
+        error=status.error,
+        warnings=list(status.warnings),
+        outputs_partial=status.outputs_partial or None,
+    )
+    if status.state == "succeeded":
+        data["result"] = context.runner.result(args.job_id).result
+    return results.result(data)
+
+
+def _cancel_job(context: Context, args: CancelJob) -> types.CallToolResult:
+    return results.result(_job(context.runner.cancel(args.job_id)))
+
+
+_HISTORY_FIELDS = {"timestamp_utc", "author", "message"}
+
+
+def _get_history(context: Context, args: GetHistory) -> types.CallToolResult:
+    root = context.workspace.path(args.project)
+    if args.compare_from is not None:
+        diff = diff_documents(root, args.kind, args.name, args.compare_from, args.compare_to)
+        text = diff.unified_diff
+        end = min(len(text), args.offset + args.max_chars)
+        if end < len(text):
+            cut = text.rfind("\n", args.offset, end)
+            end = cut + 1 if cut >= 0 else end
+        return results.result(
+            {
+                "from": diff.from_revision.number,
+                "to": diff.to_revision.number,
+                "identical": diff.identical,
+                "total_chars": len(text),
+                "truncated": end < len(text) or None,
+                "next_offset": end if end < len(text) else None,
+            },
+            results.Stored("a diff of the document", text[args.offset : end]),
+        )
+    found = document_history(root, args.kind, args.name, limit=args.limit, cursor=args.cursor)
+    return results.result(
+        {
+            "total": found.total,
+            "revisions": [
+                {"revision": r.number, **r.model_dump(mode="json", include=_HISTORY_FIELDS)}
+                for r in found.revisions
+            ],
+            "next_cursor": found.next_cursor,
+            "note": results.STORED_TEXT_NOTE,
+        }
+    )
+
+
+def _restore(context: Context, args: Restore) -> types.CallToolResult:
+    root = context.workspace.path(args.project)
+    saved = restore_revision(
+        root,
+        args.kind,
+        args.name,
+        args.revision,
+        base_revision=args.base_revision,
+        author=context.author,
+        message=args.message,
+    )
+    return results.result(_saved(root, saved))
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    """One tool: what a model reads about it, its arguments and its handler."""
+
+    name: str
+    description: str
+    arguments: type[_Args]
+    handler: Callable[[Context, Any], types.CallToolResult]
+    read_only: bool = True
+    destructive: bool = False
+    needs_operations: bool = False
+    """Offered only when some operation can be started as a job."""
+    waiter: Callable[[Context, Any], Awaitable[None]] | None = None
+    """Awaited (holding no thread) before the handler."""
+
+    def definition(self) -> types.Tool:
+        schema = self.arguments.model_json_schema()
+        schema.pop("title", None)
+        for field in schema.get("properties", {}).values():
+            field.pop("title", None)
+        schema.setdefault("properties", {})
+        return types.Tool(
+            name=self.name,
+            description=self.description,
+            input_schema=schema,
+            annotations=types.ToolAnnotations(
+                read_only_hint=self.read_only,
+                destructive_hint=self.destructive,
+                open_world_hint=False,
+            ),
+        )
+
+
+TOOLS: tuple[ToolSpec, ...] = (
+    ToolSpec(
+        "get_guide",
+        "Start here. Returns how ORSS works (documents, workflow, conventions, what is not "
+        "available yet) and the existing projects.",
+        NoArgs,
+        _get_guide,
+    ),
+    ToolSpec(
+        "open_project",
+        "List the projects (no argument), or show one project's documents with their current "
+        "revision numbers. Use before reading or changing documents.",
+        OpenProject,
+        _open_project,
+    ),
+    ToolSpec(
+        "create_project",
+        "Make a new empty project. Returns its slug.",
+        CreateProject,
+        _create_project,
+        read_only=False,
+    ),
+    ToolSpec(
+        "get_schema",
+        "How to write a scene, sensor, atmosphere or run. Returns a minimal and a commented full "
+        "example to copy; detail=json_schema lists every field and bound. Use before writing.",
+        GetSchema,
+        _get_schema,
+    ),
+    ToolSpec(
+        "describe_preset",
+        "The ready-made sensors (real satellites and more) and atmospheres a run can use instead "
+        "of writing one. No preset argument lists them; with one returns bands, camera or model.",
+        DescribePreset,
+        _describe_preset,
+    ),
+    ToolSpec(
+        "get_document",
+        "Read a saved document as YAML, with its revision number (needed to overwrite it).",
+        GetDocument,
+        _get_document,
+    ),
+    ToolSpec(
+        "write_document",
+        "Create or replace a whole document. It is validated first and saved only if valid; "
+        "returns valid, saved, revision, any issues with their paths, and runs that stopped "
+        "being valid. A rejected one gets a draft_id to patch instead of resending. The stored "
+        "YAML is "
+        "normalised: comments and values equal to their default are dropped (put notes in "
+        "metadata.description). To change a few values use patch_document.",
+        WriteDocument,
+        _write_document,
+        read_only=False,
+    ),
+    ToolSpec(
+        "patch_document",
+        "Change part of a saved document without resending it. Validated first and saved only if "
+        "valid. Returns valid, saved, revision, issues and the runs that are now invalid; "
+        "dry_run=true checks the document but not the runs that use it. With draft_id it fixes "
+        "a rejected write.",
+        PatchDocument,
+        _patch_document,
+        read_only=False,
+    ),
+    ToolSpec(
+        "check_documents",
+        "Check a project's saved runs (or one) against the current scene, sensor and "
+        "atmosphere: errors, warnings and files edited by hand. To validate a document you "
+        "have not saved, use write_document with dry_run. It checks that the documents are "
+        "consistent, not that the scene is physically sensible.",
+        CheckDocuments,
+        _check_documents,
+    ),
+    ToolSpec(
+        "resolve_file_edit",
+        "For a file under documents/ that was edited by hand (a file_differs problem): take "
+        "the edit in as a new revision, or discard it.",
+        ResolveFileEdit,
+        _resolve_file_edit,
+        read_only=False,
+        destructive=True,
+    ),
+    ToolSpec(
+        "get_history",
+        "The revisions of a document, newest first (who, when, why), or with compare_from a diff "
+        "of what changed.",
+        GetHistory,
+        _get_history,
+    ),
+    ToolSpec(
+        "restore_revision",
+        "Undo: save an earlier revision's content as a new revision. Nothing is lost.",
+        Restore,
+        _restore,
+        read_only=False,
+    ),
+    ToolSpec(
+        "list_jobs",
+        "Long operations run as jobs. Lists them, newest first.",
+        ListJobs,
+        _list_jobs,
+        needs_operations=True,
+    ),
+    ToolSpec(
+        "watch_job",
+        "A job's state, progress, log, error or result. wait_s waits for it to finish instead "
+        "of polling.",
+        WatchJob,
+        _watch_job,
+        needs_operations=True,
+        waiter=_wait_for_job,
+    ),
+    ToolSpec(
+        "cancel_job",
+        "Ask a queued or running job to stop. Safe to repeat.",
+        CancelJob,
+        _cancel_job,
+        read_only=False,
+        needs_operations=True,
+    ),
+)

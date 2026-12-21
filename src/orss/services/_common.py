@@ -23,7 +23,7 @@ from typing import Final
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from orss.errors import InvalidProjectError, OrssError
+from orss.errors import InvalidArgumentError, InvalidCursorError, OrssError
 
 __all__ = [
     "BIDI_CHARACTERS",
@@ -139,11 +139,11 @@ def check_flag(value: object, name: str) -> bool:
     would let a client delete data it meant to keep.
 
     Raises:
-        InvalidProjectError: ``value`` is anything else; the message names the argument.
+        InvalidArgumentError: ``value`` is anything else; the message names the argument.
     """
     if value is True or value is False:
         return value
-    raise InvalidProjectError(
+    raise InvalidArgumentError(
         f"{name} must be exactly true or false (a boolean); got {type(value).__name__} "
         f"{escape_text(repr(value), 40)}"
     )
@@ -153,10 +153,10 @@ def check_page_limit(value: object) -> int:
     """``value`` as a page size.
 
     Raises:
-        InvalidProjectError: it is not an integer from 1 to :data:`MAX_PAGE`.
+        InvalidArgumentError: it is not an integer from 1 to :data:`MAX_PAGE`.
     """
     if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_PAGE:
-        raise InvalidProjectError(
+        raise InvalidArgumentError(
             f"limit must be an integer from 1 to {MAX_PAGE}; got {escape_text(repr(value), 40)}"
         )
     return value
@@ -182,7 +182,7 @@ def decode_cursor(
     cursor: object,
     scope: str,
     *,
-    error: Callable[[str], OrssError] = InvalidProjectError,
+    error: Callable[[str], OrssError] = InvalidCursorError,
 ) -> str | int:
     """The position inside ``cursor``, which must have been made for the listing ``scope``.
 
@@ -192,7 +192,7 @@ def decode_cursor(
         error: builds the exception to raise from a message (the job runner passes its own).
 
     Raises:
-        InvalidProjectError (or what ``error`` builds): the cursor is not a string, is too
+        InvalidCursorError (or what ``error`` builds): the cursor is not a string, is too
             long, was not made by this library, or belongs to another listing.
     """
     if not isinstance(cursor, str):

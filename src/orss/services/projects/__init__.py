@@ -42,6 +42,12 @@ if TYPE_CHECKING:
         snapshot_run,
         verify_project,
     )
+    from orss.services.projects.edits import (
+        discard_document_edit,
+        file_edits,
+        runs_using,
+        take_in_edits,
+    )
     from orss.services.projects.lifecycle import (
         create_project,
         describe_project,
@@ -55,6 +61,7 @@ if TYPE_CHECKING:
         DocumentContent,
         DocumentList,
         DocumentSummary,
+        FileEdit,
         HistoryResult,
         IssueInfo,
         PatchResult,
@@ -84,6 +91,7 @@ _MODULE_OF: dict[str, str] = {
     "DocumentContent": "orss.services.projects.models",
     "DocumentList": "orss.services.projects.models",
     "DocumentSummary": "orss.services.projects.models",
+    "FileEdit": "orss.services.projects.models",
     "HistoryResult": "orss.services.projects.models",
     "IssueInfo": "orss.services.projects.models",
     "PatchResult": "orss.services.projects.models",
@@ -105,6 +113,10 @@ _MODULE_OF: dict[str, str] = {
     "create_project": "orss.services.projects.lifecycle",
     "describe_project": "orss.services.projects.lifecycle",
     "diff_documents": "orss.services.projects.documents",
+    "discard_document_edit": "orss.services.projects.edits",
+    "file_edits": "orss.services.projects.edits",
+    "runs_using": "orss.services.projects.edits",
+    "take_in_edits": "orss.services.projects.edits",
     "document_history": "orss.services.projects.documents",
     "get_document": "orss.services.projects.documents",
     "list_documents": "orss.services.projects.documents",
@@ -125,6 +137,7 @@ __all__ = [
     "DocumentContent",
     "DocumentList",
     "DocumentSummary",
+    "FileEdit",
     "HistoryResult",
     "IssueInfo",
     "PatchResult",
@@ -146,7 +159,9 @@ __all__ = [
     "create_project",
     "describe_project",
     "diff_documents",
+    "discard_document_edit",
     "document_history",
+    "file_edits",
     "get_document",
     "list_documents",
     "list_projects",
@@ -154,8 +169,10 @@ __all__ = [
     "patch_document",
     "resolve_in_project",
     "restore_revision",
+    "runs_using",
     "save_document",
     "snapshot_run",
+    "take_in_edits",
     "verify_project",
 ]
 

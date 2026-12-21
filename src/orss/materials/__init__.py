@@ -6,6 +6,11 @@ brought onto one spectral grid, grouped into material classes, and carrying each
 spectrum's licence, citation and processing record. The renderer draws spectra from it by
 class. BRDF models and the USD material schema are later work packages.
 
+The starter pack (about 30 hand-checked classes) is one call::
+
+    pack = starter_pack("data/openspeclib/v0.3.0")  # or set ORSS_OPENSPECLIB_DIR
+    load_taxonomy().classes  # every class of the taxonomy
+
 Public API::
 
     pack = build_pack(paths, SpectralGrid.regular(400, 2500, 5))
@@ -57,6 +62,9 @@ Constants:
   ``parse_build_request()`` checks one, naming the field path of every problem).
 * ``ProgressCallback``: the type of the optional ``progress(stage, done, total)`` argument of
   ``MaterialPack.load`` and ``MaterialPack.for_run``.
+* ``load_taxonomy``, ``load_class_rules``, ``load_starter_definition``: the shipped data, read
+  once (cached).
+* ``PLAUSIBILITY_TESTS``: the named physical tests of the starter classes.
 * ``COMMERCIAL_REDISTRIBUTABLE``: the default :class:`LicencePolicy`.
 * ``ANY_STATED``: the :class:`LicencePolicy` that admits every stated licence.
 * :func:`lacks_water_bands`: True for a spectrum with no data in both water-vapour bands, the
@@ -93,6 +101,7 @@ from orss.errors import (
     PackVersionError,
     PackWriteError,
     SamplingError,
+    StarterPackDataError,
     UnknownMaterialClassError,
     UnknownSpectrumError,
     UnsupportedFormatVersionError,
@@ -120,6 +129,13 @@ from orss.materials.pack import (
     PackLimits,
     PackSpectrum,
     SpectrumRecord,
+)
+from orss.materials.plausibility import (
+    PLAUSIBILITY_TESTS,
+    PlausibilityTest,
+    band_depth,
+    check_leaf_pair,
+    check_plausibility,
 )
 from orss.materials.report import Exclusion, ExclusionReport, ReasonCode
 from orss.materials.request import (
@@ -160,6 +176,20 @@ from orss.materials.selection import (
     SpectrumFacts,
     assign_class,
 )
+from orss.materials.starter import (
+    CoverageRule,
+    StarterClass,
+    StarterDefinition,
+    load_starter_definition,
+    starter_pack,
+    starter_transmittance_pack,
+)
+from orss.materials.taxonomy import (
+    MaterialClass,
+    Taxonomy,
+    load_class_rules,
+    load_taxonomy,
+)
 from orss.materials.tiers import (
     SCALES,
     TIERS,
@@ -180,6 +210,7 @@ __all__ = [
     "DEFAULT_GEOMETRIES",
     "DEFAULT_PACK_LIMITS",
     "OPAQUE_WATER_VAPOUR_NM",
+    "PLAUSIBILITY_TESTS",
     "REFLECTANCE_FACTOR_GEOMETRIES",
     "SCALES",
     "SELECTABLE_QUANTITIES",
@@ -194,6 +225,7 @@ __all__ = [
     "ClassSampler",
     "CollectionFile",
     "CollectionFormatError",
+    "CoverageRule",
     "DuplicateCollectionError",
     "Exclusion",
     "ExclusionReport",
@@ -204,6 +236,7 @@ __all__ = [
     "LicenceDecision",
     "LicenceOutcome",
     "LicencePolicy",
+    "MaterialClass",
     "MaterialError",
     "MaterialPack",
     "MaterialPackFormatError",
@@ -217,6 +250,7 @@ __all__ = [
     "PackSpectrum",
     "PackVersionError",
     "PackWriteError",
+    "PlausibilityTest",
     "ProcessingOptions",
     "ProcessingRequest",
     "ProgressCallback",
@@ -234,22 +268,34 @@ __all__ = [
     "SourceRow",
     "SpectrumFacts",
     "SpectrumRecord",
+    "StarterClass",
+    "StarterDefinition",
+    "StarterPackDataError",
+    "Taxonomy",
     "UnknownMaterialClassError",
     "UnknownSpectrumError",
     "UnsupportedFormatVersionError",
     "UnusableAxisError",
     "ViewSpectrum",
     "assign_class",
+    "band_depth",
     "build_pack",
     "build_request_json_schema",
+    "check_leaf_pair",
+    "check_plausibility",
     "class_generator",
     "is_laboratory_measurement",
     "lacks_water_bands",
+    "load_class_rules",
+    "load_starter_definition",
+    "load_taxonomy",
     "measurement_scale",
     "open_collection",
     "parse_build_request",
     "reflectance_tier",
     "required_attributions",
     "selection_probabilities",
+    "starter_pack",
+    "starter_transmittance_pack",
     "tier_info",
 ]

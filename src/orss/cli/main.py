@@ -237,6 +237,71 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         else:
             out.write_text(render_openapi(), encoding="utf-8")
 
+    @app.command()
+    def mcp(
+        workspace: Annotated[
+            Path,
+            typer.Option(
+                "--workspace",
+                envvar="ORSS_WORKSPACE",
+                help="Directory holding the projects; clients can reach nothing outside it.",
+            ),
+        ],
+        create: Annotated[
+            bool, typer.Option("--create", help="Make the workspace directory if missing.")
+        ] = False,
+        http: Annotated[
+            bool, typer.Option("--http", help="Serve streamable HTTP instead of stdio.")
+        ] = False,
+        host: Annotated[str, typer.Option(help="With --http: address to listen on.")] = "127.0.0.1",
+        port: Annotated[int, typer.Option(help="With --http: port.", min=1, max=65535)] = 8765,
+        allowed_host: Annotated[
+            list[str] | None,
+            typer.Option(
+                "--allowed-host",
+                help="With --http: a name or address clients use (repeatable); needed with "
+                "--host 0.0.0.0 or ::.",
+            ),
+        ] = None,
+        allow_remote: Annotated[
+            bool,
+            typer.Option(
+                "--allow-remote",
+                help="Allow a --host other machines can reach. There is no authentication.",
+            ),
+        ] = False,
+    ) -> None:
+        """Run the MCP server, so that a language model can build and check simulations."""
+        # Imported here so that other commands do not load the server.
+        from orss.errors import OrssError
+        from orss.mcp import server
+        from orss.services.projects import Workspace
+
+        hosts = tuple(allowed_host or ())
+        if http and not server.is_loopback(host.strip("[]")) and not allow_remote:
+            typer.echo(
+                f"error: --host {host} is reachable by other machines and the server has no "
+                "authentication; add --allow-remote if you mean it",
+                err=True,
+            )
+            raise typer.Exit(code=2)
+        if http:
+            try:
+                server.allowed_addresses(host, port, hosts)
+            except ValueError as exc:
+                typer.echo(f"error: {exc}", err=True)
+                raise typer.Exit(code=2) from None
+        try:
+            opened = Workspace(workspace, create=create)
+        except OrssError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=2) from None
+        server.log_to_stderr()
+        if http:
+            server.run_http(opened, host=host, port=port, allowed_hosts=hosts)
+        else:
+            server.run_stdio(opened)
+
     return app
 
 

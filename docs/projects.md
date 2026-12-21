@@ -153,6 +153,29 @@ U+200E/F, U+061C) are refused (a message may contain newlines and tabs).
 * `restore_revision` appends a **new** revision with the old content (the old text is validated again,
   so a run is checked against today's documents). History is never rewritten.
 
+## Hand edits
+
+People edit `documents/*.yaml`. Those files are a view: nothing reads them, but nothing
+overwrites an edit either.
+
+* A file whose content is **no revision of its document** (or a file for a document never saved)
+  makes `save_document`, `patch_document` and `restore_revision` of that document raise
+  `DocumentEditedError`. Nothing is saved and the file is untouched.
+* `take_in_edits(root, kind, name, *, author, message)` validates the file and saves it as a new
+  revision. An invalid file is a result with issues and stays as it is. The stored text is
+  canonical, so comments are not kept in the document; the file as written is kept in
+  `revisions/objects`.
+* `discard_document_edit(root, kind, name)` puts the current revision back into the file, keeping
+  the discarded bytes in `revisions/objects`.
+* A file holding an **earlier** revision's content (a view left behind by a failed write, or an
+  old copy put back by hand) loses nothing when replaced: the next save replaces it and says so
+  with a `view_replaced` warning.
+* `file_edits(root)` lists every file that does not hold its current revision.
+
+`runs_using(root, kind, name)` names the runs that refer to a document, so that an interface can
+check them after an edit. `snapshot_run` returns the warnings of the pinned set in `warnings`, and
+when it fails its issues include the warnings too.
+
 ## Concurrency and conflicts
 
 Saves are safe from any number of processes. A revision record is created with an exclusive hard
@@ -415,7 +438,11 @@ changed once released) and may carry structured data in `details`.
 | code | class | when |
 |---|---|---|
 | `corrupt_revision` | `CorruptRevisionError` | A revision record or content file does not match its hash, or a revision is missing from the sequence. |
+| `document_edited` | `DocumentEditedError` | A file under `documents/` was edited by hand, so a save would overwrite it; see [Hand edits](#hand-edits). `details`: `kind`, `name`. |
+| `draft_not_found` | `DraftNotFoundError` | A `draft_id` is unknown, expired or of another document. |
 | `document_not_found` | `DocumentNotFoundError` | The project has no document of that kind and name; the message lists the ones it has. |
+| `invalid_argument` | `InvalidArgumentError` | An argument is unusable (a flag, a page size, a message or name that is too long). |
+| `invalid_cursor` | `InvalidCursorError` | A `cursor` is not the `next_cursor` of a previous page of the same listing. |
 | `invalid_document_name` | `InvalidDocumentNameError` | A document name is not a safe, portable name (lowercase ASCII letters, digits, `_` and `-`; see `check_document_name`). |
 | `invalid_patch` | `InvalidPatchError` | The patch itself is malformed (not a list of operations, an unknown `op`, a missing `path` or `value`). |
 | `invalid_project` | `InvalidProjectError` | A project argument or a project's manifest or layout is invalid (the message names the field or path and what would be valid). |
@@ -439,6 +466,7 @@ changed once released) and may carry structured data in `details`.
 | `unknown_example` | `UnknownExampleError` | There is no example document of that kind and name; the message lists the ones there are. |
 | `unknown_preset` | `UnknownPresetError` | There is no preset of that kind and id; the message lists the ones there are. |
 | `unknown_schema` | `UnknownSchemaError` | There is no JSON Schema of that name; the message lists the ones there are. |
+| `mesh_format` | `MeshFormatError` | A mesh file could not be read for its material names or its extent. |
 | `schema_export_error` | `SchemaExportError` | JSON Schema files could not be written or checked (for example an unusable directory). |
 | `spec_error` | `SpecError` | A spec document is invalid. |
 | `spec_load` | `SpecLoadError` | The text of a spec document could not be read (syntax, size, depth, duplicate keys). |
@@ -535,6 +563,15 @@ changed once released) and may carry structured data in `details`.
 | `unsupported_array_type` | `UnsupportedArrayTypeError` | A table array is a masked array (its hidden values would be used silently) or a complex array (its imaginary part would be dropped); only plain real arrays are accepted. |
 | `unsupported_sky_basis` | `UnsupportedSkyBasisError` | A sky basis cannot be rebuilt exactly from its name and spec through the registry of `orss.atmosphere.register_sky_basis`: its name is not registered, or the registered factory returns something different. Register the basis before building tables with it. |
 | `year_out_of_range` | `YearOutOfRangeError` | A year lies outside the validity of the solar position algorithm. |
+
+**Radiance assembly**
+
+| code | class | when |
+|---|---|---|
+| `assembly_mismatch` | `AssemblyMismatchError` | Blocks, tables or environment do not belong together (sky bases, wavelength grids, image coverage, tables hash), or the tables' grid lies outside the transfer grid. |
+| `assembly` | `AssemblyError` | Base class for errors of radiance assembly (`orss.render`). |
+| `invalid_transfer` | `InvalidTransferError` | A `orss.render.transfer.TransferBlock` has a wrong shape, offset, wavelength grid or value (infinite or negative; NaN is allowed and means missing). |
+| `unphysical_environment` | `UnphysicalEnvironmentError` | The product of spherical albedo and environment reflectance is 1 or more, so the surface-atmosphere coupling series does not converge. |
 
 **Spectral core**
 

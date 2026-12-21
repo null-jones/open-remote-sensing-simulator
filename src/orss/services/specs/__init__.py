@@ -15,6 +15,7 @@ in :mod:`orss.specs`. Modules here:
 - :mod:`.serialization`: safe YAML and JSON reading and canonical dumping.
 - :mod:`.migrations`: upgrades from older schema versions (none yet).
 - :mod:`.documents`: load, validate and dump any document by ``kind``.
+- :mod:`.acquisition`: the run's acquisition block and the values a run uses.
 - :mod:`.crosscheck`: validation across a run's documents, and loading a run bundle.
 - :mod:`.files`: reading referenced files safely.
 - :mod:`.preset_catalog` and :mod:`.presets`: the presets shipped with ORSS.
