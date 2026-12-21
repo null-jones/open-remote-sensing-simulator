@@ -241,7 +241,7 @@ def test_estimator_failure_is_reported_not_raised_raw(
         ({"cancel_grace_s": True}, "cancel_grace_s must be a number"),
         ({"output_dir": "a", "project_root": "b"}, "not both"),
         ({"project_root": "/no/such/dir/xyz"}, "is not usable as a project"),
-        ({"area": "cache"}, "area and inputs need project_root"),
+        ({"area": "cache"}, "area, inputs and run_name need project"),
     ],
 )
 def test_invalid_submit_arguments(
