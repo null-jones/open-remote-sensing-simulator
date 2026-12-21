@@ -1,0 +1,17 @@
+# The 200-car park from a UAV camera, with every truth layer and one acquisition block.
+kind: run
+schema_version: 0
+metadata:
+  name: Car park, oblique UAV view
+scene: {path: scenes/car_park.yaml}
+sensor: {path: sensors/uav_multispectral.yaml}
+atmosphere: {preset: midlatitude_summer_clear}
+acquisition:
+  time_utc: "2024-06-21T10:30:00Z"
+  place: {latitude_deg: 51.5, longitude_deg: -0.1}
+  view_zenith_deg: 10
+  view_azimuth_deg: 90
+  sensor_altitude_m: 180
+  scene_centre_offset_m: [0, 0]
+seed: 11
+outputs: [radiance, abundance, shadow_fraction, height, instance_id, material_id, class_mask]

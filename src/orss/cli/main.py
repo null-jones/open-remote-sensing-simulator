@@ -123,6 +123,42 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         if not report.ok:
             raise typer.Exit(code=1)
 
+    @app.command()
+    def check(
+        run: Annotated[Path, typer.Argument(help="The run document (run.yaml).")],
+        plan: Annotated[
+            Path | None, typer.Option("--plan", help="Write a top-down plan PNG to this file.")
+        ] = None,
+        as_json: Annotated[
+            bool, typer.Option("--json", help="Print the result as JSON for machines.")
+        ] = False,
+    ) -> None:
+        """Say what a run will see and warn about layout mistakes, without rendering.
+
+        Exits 0 whether or not there are geometry warnings, 1 when the documents are not valid
+        and 2 when the plan cannot be written.
+        """
+        from orss.errors import SpecError
+        from orss.services.geometry import check_run_file, render_check
+
+        try:
+            result = check_run_file(run)
+        except SpecError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=1) from None
+        console = Console()
+        if as_json:
+            typer.echo(json.dumps(result.to_dict(), indent=2))
+        else:
+            _print_plain(console, render_check(result))
+        if plan is not None:
+            try:
+                plan.write_bytes(result.plan_png())
+            except OSError as exc:
+                typer.echo(f"error: cannot write {plan}: {exc.strerror}", err=True)
+                raise typer.Exit(code=2) from None
+            typer.echo(f"wrote {plan}", err=True)
+
     schema_app = typer.Typer(
         name="schema",
         help="JSON Schemas of the spec documents.",
@@ -170,6 +206,71 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         except SchemaExportError as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=2) from None
+
+    @app.command()
+    def mcp(
+        workspace: Annotated[
+            Path,
+            typer.Option(
+                "--workspace",
+                envvar="ORSS_WORKSPACE",
+                help="Directory holding the projects; clients can reach nothing outside it.",
+            ),
+        ],
+        create: Annotated[
+            bool, typer.Option("--create", help="Make the workspace directory if missing.")
+        ] = False,
+        http: Annotated[
+            bool, typer.Option("--http", help="Serve streamable HTTP instead of stdio.")
+        ] = False,
+        host: Annotated[str, typer.Option(help="With --http: address to listen on.")] = "127.0.0.1",
+        port: Annotated[int, typer.Option(help="With --http: port.", min=1, max=65535)] = 8765,
+        allowed_host: Annotated[
+            list[str] | None,
+            typer.Option(
+                "--allowed-host",
+                help="With --http: a name or address clients use (repeatable); needed with "
+                "--host 0.0.0.0 or ::.",
+            ),
+        ] = None,
+        allow_remote: Annotated[
+            bool,
+            typer.Option(
+                "--allow-remote",
+                help="Allow a --host other machines can reach. There is no authentication.",
+            ),
+        ] = False,
+    ) -> None:
+        """Run the MCP server, so that a language model can build and check simulations."""
+        # Imported here so that other commands do not load the server.
+        from orss.errors import OrssError
+        from orss.mcp import server
+        from orss.services.projects import Workspace
+
+        hosts = tuple(allowed_host or ())
+        if http and not server.is_loopback(host.strip("[]")) and not allow_remote:
+            typer.echo(
+                f"error: --host {host} is reachable by other machines and the server has no "
+                "authentication; add --allow-remote if you mean it",
+                err=True,
+            )
+            raise typer.Exit(code=2)
+        if http:
+            try:
+                server.allowed_addresses(host, port, hosts)
+            except ValueError as exc:
+                typer.echo(f"error: {exc}", err=True)
+                raise typer.Exit(code=2) from None
+        try:
+            opened = Workspace(workspace, create=create)
+        except OrssError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=2) from None
+        server.log_to_stderr()
+        if http:
+            server.run_http(opened, host=host, port=port, allowed_hosts=hosts)
+        else:
+            server.run_stdio(opened)
 
     return app
 

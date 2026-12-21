@@ -22,6 +22,7 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
+    "mcp>=2.4",
     "numpy>=2.0",
     "pillow>=11",
     "pyarrow>=18",
@@ -44,6 +45,9 @@ gas-table = [
     "hitran-api>=1.3.0.0",
     "sasktran2>=2026.11.0",
 ]
+render = [
+    "mitsuba==3.9.1",
+]
 
 [dependency-groups]
 dev = [
@@ -53,6 +57,7 @@ dev = [
     "pvlib>=0.16.2",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
+    "pytest-xdist>=3.9.0",
     "pyyaml>=6.0.5",
     "scipy-stubs>=1.18.1.1",
     "spectral>=0.26",
@@ -129,7 +134,7 @@ addopts = [
   "--strict-markers",
   "--strict-config",
   "--import-mode=importlib",
-  "-m", "not slow and not gpu and not network and not external",
+  "-m", "not slow and not gpu and not network and not external and not exhaustive",
   "--cov",
   "--cov-report=term-missing",
 ]
@@ -137,7 +142,8 @@ markers = [
   "slow: takes more than a few seconds; run with -m slow",
   "gpu: needs an NVIDIA GPU; run with -m gpu",
   "network: needs network access; run with -m network",
-  "external: needs a non-Python tool such as libRadtran uvspec; run with -m external",
+  "external: needs data or a tool that is not in the repo, such as the OpenSpecLib release or Mitsuba; run with -m external",
+  "exhaustive: rare-regression test (memory bomb, long fuzzing, heavy concurrency); run by the full-tests workflow",
 ]
 xfail_strict = true
 filterwarnings = ["error"]

@@ -382,6 +382,7 @@ _UNITS = (
     ("_hpa", "hPa"),
     ("_du", "DU"),
     ("_au", "AU"),
+    ("_per_ha", "per hectare"),
     ("_nm", "nm"),
     ("_um", "µm"),
     ("_mm", "mm"),

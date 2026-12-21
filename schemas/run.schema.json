@@ -2,6 +2,189 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/null-jones/open-remote-sensing-simulator/schemas/run.schema.json",
   "$defs": {
+    "Acquisition": {
+      "additionalProperties": false,
+      "dependentRequired": {
+        "solar_azimuth_deg": [
+          "solar_zenith_deg"
+        ],
+        "solar_zenith_deg": [
+          "solar_azimuth_deg"
+        ]
+      },
+      "description": "Overrides of the sun, site and viewing geometry for one run. Every field is optional.",
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "time_utc",
+              "solar_zenith_deg"
+            ]
+          },
+          {
+            "required": [
+              "time_utc",
+              "solar_azimuth_deg"
+            ]
+          },
+          {
+            "required": [
+              "time_utc",
+              "earth_sun_distance_au"
+            ]
+          }
+        ]
+      },
+      "properties": {
+        "time_utc": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "pattern": "^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(\\.\\d{1,6})?(Z|\\+00:00)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Acquisition instant in UTC; the sun is computed from it and the place. Give this or the two solar angles.",
+          "title": "Time UTC"
+        },
+        "place": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeodeticOrigin"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where the scene is; overrides the scene's origin.",
+          "title": "Place"
+        },
+        "solar_zenith_deg": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 90,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Sun zenith angle; give it with solar_azimuth_deg.",
+          "title": "Solar zenith (degrees)"
+        },
+        "solar_azimuth_deg": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 360,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Sun azimuth, clockwise from north.",
+          "title": "Solar azimuth (degrees)"
+        },
+        "earth_sun_distance_au": {
+          "anyOf": [
+            {
+              "maximum": 1.03,
+              "minimum": 0.97,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Earth-sun distance, only with a sun given by angles (a time implies it).",
+          "title": "Earth sun distance (AU)"
+        },
+        "view_zenith_deg": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 90,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Off-nadir view angle at the scene centre; overrides the sensor's.",
+          "title": "View zenith (degrees)"
+        },
+        "view_azimuth_deg": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 360,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Direction from the scene to the sensor, clockwise from north.",
+          "title": "View azimuth (degrees)"
+        },
+        "sensor_altitude_m": {
+          "anyOf": [
+            {
+              "maximum": 40000000.0,
+              "minimum": 0.1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Sensor height above the ground plane; overrides the sensor's altitude_m.",
+          "title": "Sensor altitude (m)"
+        },
+        "scene_centre_offset_m": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                },
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Point [east, north] of the scene frame that the image is centred on; default [0, 0].",
+          "title": "Scene centre offset (m)"
+        }
+      },
+      "title": "Acquisition",
+      "type": "object"
+    },
     "AtmosphereRef": {
       "additionalProperties": false,
       "description": "Where to find the atmosphere document: a file or an atmosphere preset, exactly one.",
@@ -48,6 +231,40 @@
         }
       },
       "title": "AtmosphereRef",
+      "type": "object"
+    },
+    "GeodeticOrigin": {
+      "additionalProperties": false,
+      "description": "WGS 84 position of the scene frame's origin (the point x = y = z = 0).",
+      "properties": {
+        "latitude_deg": {
+          "description": "Geodetic latitude in degrees, north positive.",
+          "maximum": 90,
+          "minimum": -90,
+          "title": "Latitude (degrees)",
+          "type": "number"
+        },
+        "longitude_deg": {
+          "description": "Geodetic longitude in degrees, east positive.",
+          "maximum": 180,
+          "minimum": -180,
+          "title": "Longitude (degrees)",
+          "type": "number"
+        },
+        "height_m": {
+          "default": 0.0,
+          "description": "Height of the ground plane above the WGS 84 ellipsoid in metres.",
+          "maximum": 10000,
+          "minimum": -1000,
+          "title": "Height (m)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "latitude_deg",
+        "longitude_deg"
+      ],
+      "title": "GeodeticOrigin",
       "type": "object"
     },
     "Metadata": {
@@ -248,6 +465,19 @@
       "description": "The atmosphere document or preset.",
       "title": "Atmosphere"
     },
+    "acquisition": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Acquisition"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Time or sun angles, place, view angles, sensor altitude and scene-centre offset for this run; overrides what the scene and sensor say.",
+      "title": "Acquisition"
+    },
     "spectral_grid": {
       "anyOf": [
         {
@@ -288,7 +518,7 @@
       "default": [
         "radiance"
       ],
-      "description": "Products to write, each at most once. 'dn' needs the sensor's optics.aperture_diameter_mm.",
+      "description": "Products to write, each at most once. 'dn' needs the sensor's optics.aperture_diameter_mm. Truth layers: 'abundance' (per-material fraction of each pixel), 'shadow_fraction', 'height' (m), 'instance_id', 'material_id', 'class_mask'.",
       "items": {
         "enum": [
           "radiance",
@@ -297,7 +527,11 @@
           "surface_reflectance",
           "material_id",
           "class_mask",
-          "instance_mask"
+          "instance_mask",
+          "instance_id",
+          "abundance",
+          "shadow_fraction",
+          "height"
         ],
         "type": "string"
       },

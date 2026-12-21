@@ -44,6 +44,41 @@
       "title": "Box",
       "type": "object"
     },
+    "ClassSpectrum": {
+      "additionalProperties": false,
+      "description": "Spectra drawn from a material class of a material pack, instead of one spectrum.",
+      "properties": {
+        "type": {
+          "const": "class",
+          "description": "Selects a material class.",
+          "title": "Type",
+          "type": "string"
+        },
+        "class": {
+          "description": "A material class such as 'roof.clay_tile', or a pool such as 'paint.automotive.*' (every class below it). Checked against the taxonomy or material pack when one is supplied.",
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_]*((\\.[a-z0-9_]+)+|(\\.[a-z0-9_]+)*\\.\\*)$",
+          "title": "Material class",
+          "type": "string"
+        },
+        "draw": {
+          "default": "per_instance",
+          "description": "'per_instance': each object instance using this material gets its own spectrum drawn from the class (the ground is instance 0). 'per_scene': one spectrum for every use of the material in the scene. Draws are made from the run's seed.",
+          "enum": [
+            "per_instance",
+            "per_scene"
+          ],
+          "title": "Draw",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "class"
+      ],
+      "title": "ClassSpectrum",
+      "type": "object"
+    },
     "ConstantSpectrum": {
       "additionalProperties": false,
       "description": "The same value at every wavelength (for reflectance, a grey surface).",
@@ -222,26 +257,39 @@
       "description": "A surface material: a reflectance spectrum and an angular (BRDF) model.",
       "properties": {
         "reflectance": {
-          "description": "Directional-hemispherical reflectance (albedo) spectrum, fractions 0 to 1.",
-          "discriminator": {
-            "mapping": {
-              "constant": "#/$defs/ConstantSpectrum",
-              "library": "#/$defs/LibrarySpectrum",
-              "tabulated": "#/$defs/TabulatedSpectrum"
-            },
-            "propertyName": "type"
-          },
-          "oneOf": [
+          "anyOf": [
             {
-              "$ref": "#/$defs/LibrarySpectrum"
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
             },
             {
-              "$ref": "#/$defs/ConstantSpectrum"
-            },
-            {
-              "$ref": "#/$defs/TabulatedSpectrum"
+              "discriminator": {
+                "mapping": {
+                  "class": "#/$defs/ClassSpectrum",
+                  "constant": "#/$defs/ConstantSpectrum",
+                  "library": "#/$defs/LibrarySpectrum",
+                  "tabulated": "#/$defs/TabulatedSpectrum"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/LibrarySpectrum"
+                },
+                {
+                  "$ref": "#/$defs/ConstantSpectrum"
+                },
+                {
+                  "$ref": "#/$defs/TabulatedSpectrum"
+                },
+                {
+                  "$ref": "#/$defs/ClassSpectrum"
+                }
+              ]
             }
           ],
+          "description": "Directional-hemispherical reflectance (albedo) spectrum, fractions 0 to 1. A plain number means a constant: 0.05.",
           "title": "Reflectance"
         },
         "brdf": {
@@ -371,8 +419,556 @@
       "title": "Plane",
       "type": "object"
     },
+    "PolygonRegion": {
+      "additionalProperties": false,
+      "description": "A simple polygon on the ground.",
+      "properties": {
+        "type": {
+          "const": "polygon",
+          "description": "Selects a polygon.",
+          "title": "Type",
+          "type": "string"
+        },
+        "vertices_m": {
+          "description": "Corners [east, north] in metres, in order; edges may not cross.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 100,
+          "minItems": 3,
+          "title": "Vertices (m)",
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "vertices_m"
+      ],
+      "title": "PolygonRegion",
+      "type": "object"
+    },
+    "RandomLayout": {
+      "additionalProperties": false,
+      "description": "Copies at random points of the region, no closer than ``min_spacing_m``.",
+      "properties": {
+        "type": {
+          "const": "random",
+          "description": "Selects random placement.",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "RandomLayout",
+      "type": "object"
+    },
+    "RectangleRegion": {
+      "additionalProperties": false,
+      "description": "A rectangle on the ground.",
+      "properties": {
+        "type": {
+          "const": "rectangle",
+          "description": "Selects a rectangle.",
+          "title": "Type",
+          "type": "string"
+        },
+        "center_m": {
+          "default": [
+            0.0,
+            0.0
+          ],
+          "description": "Centre [east, north] in metres.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            },
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Center (m)",
+          "type": "array"
+        },
+        "size_m": {
+          "description": "Side lengths [east-west, north-south] in metres.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Size (m)",
+          "type": "array"
+        },
+        "rotation_deg": {
+          "default": 0.0,
+          "description": "Rotation in degrees, counter-clockwise seen from above.",
+          "maximum": 360,
+          "minimum": -360,
+          "title": "Rotation (degrees)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "size_m"
+      ],
+      "title": "RectangleRegion",
+      "type": "object"
+    },
+    "RowsLayout": {
+      "additionalProperties": false,
+      "description": "Copies in straight rows: parked cars, orchards, crops, container yards, solar arrays.",
+      "properties": {
+        "type": {
+          "const": "rows",
+          "description": "Selects placement in rows.",
+          "title": "Type",
+          "type": "string"
+        },
+        "spacing_along_m": {
+          "description": "Distance between places within a row, metres.",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000.0,
+          "title": "Spacing along (m)",
+          "type": "number"
+        },
+        "spacing_between_m": {
+          "description": "Distance between the centre lines of neighbouring rows, metres.",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000.0,
+          "title": "Spacing between (m)",
+          "type": "number"
+        },
+        "direction_deg": {
+          "default": 0.0,
+          "description": "Direction the rows run, degrees counter-clockwise from east (0: east-west rows, 90: north-south rows).",
+          "maximum": 360,
+          "minimum": -360,
+          "title": "Direction (degrees)",
+          "type": "number"
+        },
+        "headings_deg": {
+          "default": [
+            0.0
+          ],
+          "description": "Headings of a copy's x axis relative to the row direction, one drawn per copy. [0] points along the row; [90] across it; [90, -90] mixes nose-in and nose-out.",
+          "items": {
+            "maximum": 360,
+            "minimum": -360,
+            "type": "number"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "title": "Headings (degrees)",
+          "type": "array"
+        },
+        "aisle_every_rows": {
+          "anyOf": [
+            {
+              "maximum": 10000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Leave an aisle after every this many rows; give with aisle_width_m.",
+          "title": "Aisle every rows"
+        },
+        "aisle_width_m": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Extra gap of an aisle, added to spacing_between_m.",
+          "title": "Aisle width (m)"
+        },
+        "jitter_m": {
+          "default": 0.0,
+          "description": "Each copy is moved up to this far east-west and north-south.",
+          "maximum": 1000,
+          "minimum": 0,
+          "title": "Jitter (m)",
+          "type": "number"
+        },
+        "jitter_deg": {
+          "default": 0.0,
+          "description": "Each copy is turned up to this many degrees.",
+          "maximum": 180,
+          "minimum": 0,
+          "title": "Jitter (degrees)",
+          "type": "number"
+        },
+        "empty_fraction": {
+          "default": 0.0,
+          "description": "Chance that each place is left empty.",
+          "exclusiveMaximum": 1,
+          "minimum": 0,
+          "title": "Empty fraction",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "spacing_along_m",
+        "spacing_between_m"
+      ],
+      "title": "RowsLayout",
+      "type": "object"
+    },
+    "Scatter": {
+      "additionalProperties": false,
+      "description": "Many copies of a few objects, placed in a region. Its id is its key.",
+      "not": {
+        "required": [
+          "count",
+          "density_per_ha"
+        ]
+      },
+      "properties": {
+        "choices": {
+          "description": "The objects to choose from for each copy, by weight.",
+          "items": {
+            "$ref": "#/$defs/ScatterChoice"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "title": "Choices",
+          "type": "array"
+        },
+        "region": {
+          "description": "Where the copies' origins may be.",
+          "discriminator": {
+            "mapping": {
+              "polygon": "#/$defs/PolygonRegion",
+              "rectangle": "#/$defs/RectangleRegion"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RectangleRegion"
+            },
+            {
+              "$ref": "#/$defs/PolygonRegion"
+            }
+          ],
+          "title": "Region"
+        },
+        "layout": {
+          "default": {
+            "type": "random"
+          },
+          "description": "'random' (default) or 'rows' for ordered places.",
+          "discriminator": {
+            "mapping": {
+              "random": "#/$defs/RandomLayout",
+              "rows": "#/$defs/RowsLayout"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RandomLayout"
+            },
+            {
+              "$ref": "#/$defs/RowsLayout"
+            }
+          ],
+          "title": "Layout"
+        },
+        "count": {
+          "anyOf": [
+            {
+              "maximum": 5000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Number of copies. Random layout: give this or density_per_ha. Rows: optional, fills places in order; omitted, every place is filled.",
+          "title": "Count"
+        },
+        "density_per_ha": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Copies per hectare (10 000 m^2), random layout only.",
+          "title": "Density (per hectare)"
+        },
+        "min_spacing_m": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Least distance between the origins of two copies, in metres. Default: the largest footprint diameter of the choices, so copies never overlap. Required when a choice is a mesh. Random layout only.",
+          "title": "Min spacing (m)"
+        },
+        "rotation_deg": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maximum": 360,
+                  "minimum": -360,
+                  "type": "number"
+                },
+                {
+                  "maximum": 360,
+                  "minimum": -360,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Range [minimum, maximum] of the random rotation about the vertical, in degrees counter-clockwise; default [0, 360]. [90, 90] aligns every copy. Random layout only (rows use layout.headings_deg and jitter_deg).",
+          "title": "Rotation (degrees)"
+        },
+        "scale": {
+          "default": [
+            1.0,
+            1.0
+          ],
+          "description": "Range [minimum, maximum] of a random uniform scale factor.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Scale",
+          "type": "array"
+        },
+        "seed": {
+          "default": 0,
+          "description": "Seed of this entry's placement; the same scene gives the same copies.",
+          "maximum": 9223372036854775807,
+          "minimum": 0,
+          "title": "Seed",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "choices",
+        "region"
+      ],
+      "title": "Scatter",
+      "type": "object"
+    },
+    "ScatterChoice": {
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "material"
+          ]
+        },
+        {
+          "required": [
+            "slots"
+          ]
+        }
+      ],
+      "description": "One kind of object a scatter can place.",
+      "properties": {
+        "geometry": {
+          "description": "The object's shape.",
+          "discriminator": {
+            "mapping": {
+              "box": "#/$defs/Box",
+              "cylinder": "#/$defs/Cylinder",
+              "mesh": "#/$defs/Mesh",
+              "plane": "#/$defs/Plane",
+              "sphere": "#/$defs/Sphere"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Box"
+            },
+            {
+              "$ref": "#/$defs/Plane"
+            },
+            {
+              "$ref": "#/$defs/Sphere"
+            },
+            {
+              "$ref": "#/$defs/Cylinder"
+            },
+            {
+              "$ref": "#/$defs/Mesh"
+            }
+          ],
+          "title": "Geometry"
+        },
+        "material": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Id of an entry in the scene's materials table. Optional only with 'slots'.",
+          "title": "Material"
+        },
+        "slots": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              "maxProperties": 256,
+              "minProperties": 1,
+              "propertyNames": {
+                "maxLength": 200,
+                "minLength": 1
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For a mesh only: material id for each named material slot of the file, for example {paint: car_paint, glazing: glass}. Slots not listed use 'material'.",
+          "title": "Slots"
+        },
+        "semantic_class": {
+          "description": "Label class of each copy, for example 'vehicle'.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Semantic class",
+          "type": "string"
+        },
+        "weight": {
+          "default": 1.0,
+          "description": "Relative frequency among the choices.",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000.0,
+          "title": "Weight",
+          "type": "number"
+        },
+        "z_m": {
+          "anyOf": [
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Height of the object's origin above the ground in metres. Default: resting on the ground (half the height for a box or cylinder, the radius for a sphere, 0 for a plane or mesh).",
+          "title": "Z (m)"
+        }
+      },
+      "required": [
+        "geometry",
+        "semantic_class"
+      ],
+      "title": "ScatterChoice",
+      "type": "object"
+    },
     "SceneObject": {
       "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "material"
+          ]
+        },
+        {
+          "required": [
+            "slots"
+          ]
+        }
+      ],
       "description": "One placed object with its material and its labels. Its id is its key in ``objects``.",
       "properties": {
         "geometry": {
@@ -429,12 +1025,45 @@
           "title": "Transform"
         },
         "material": {
-          "description": "Id of an entry in the scene's materials table.",
-          "maxLength": 64,
-          "minLength": 1,
-          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
-          "title": "Material",
-          "type": "string"
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Id of an entry in the scene's materials table. Optional only with 'slots'.",
+          "title": "Material"
+        },
+        "slots": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              "maxProperties": 256,
+              "minProperties": 1,
+              "propertyNames": {
+                "maxLength": 200,
+                "minLength": 1
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For a mesh only: material id for each named material slot of the file, for example {paint: car_paint, glazing: glass}. Slots not listed use 'material'.",
+          "title": "Slots"
         },
         "semantic_class": {
           "description": "Label class written to the class mask, for example 'vehicle' (id rule).",
@@ -454,7 +1083,6 @@
       },
       "required": [
         "geometry",
-        "material",
         "semantic_class",
         "instance_id"
       ],
@@ -782,6 +1410,20 @@
         "pattern": "^[a-z][a-z0-9_-]{0,63}$"
       },
       "title": "Objects",
+      "type": "object"
+    },
+    "scatter": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Scatter"
+      },
+      "description": "Entries that place many copies of objects, keyed by id. Copies are named '<id>-0001', ... and get instance ids above the largest one in objects.",
+      "maxProperties": 100,
+      "propertyNames": {
+        "maxLength": 64,
+        "minLength": 1,
+        "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+      },
+      "title": "Scatter",
       "type": "object"
     },
     "materials": {

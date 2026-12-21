@@ -19,6 +19,7 @@ from typing import Annotated, Any, Literal, Self, get_args
 from pydantic import AllowInfNan, ConfigDict, Field, Strict, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
+from orss.services.specs.acquisition import Acquisition
 from orss.services.specs.preset_catalog import PresetKind, list_presets
 from orss.specs.base import (
     MIN_GRID_STEP_NM,
@@ -66,8 +67,12 @@ OutputName = Literal[
     "material_id",
     "class_mask",
     "instance_mask",
+    "instance_id",
+    "abundance",
+    "shadow_fraction",
+    "height",
 ]
-"""Products a run can write."""
+"""Products a run can write. ``instance_id`` is the layer ``instance_mask`` also names."""
 
 OUTPUT_NAMES: tuple[str, ...] = get_args(OutputName)
 
@@ -225,6 +230,11 @@ class RunSpec(SpecModel):
     scene: SceneRef = Field(description="The scene document.")
     sensor: SensorRef = Field(description="The sensor document or preset.")
     atmosphere: AtmosphereRef = Field(description="The atmosphere document or preset.")
+    acquisition: Acquisition | None = Field(
+        default=None,
+        description="Time or sun angles, place, view angles, sensor altitude and scene-centre "
+        "offset for this run; overrides what the scene and sensor say.",
+    )
     spectral_grid: RegularGrid | None = Field(
         default=None,
         description="Wavelengths on which the at-sensor signal is assembled and integrated "
@@ -254,13 +264,18 @@ class RunSpec(SpecModel):
         max_length=64,
         json_schema_extra={"uniqueItems": True},
         description="Products to write, each at most once. 'dn' needs the sensor's "
-        "optics.aperture_diameter_mm.",
+        "optics.aperture_diameter_mm. Truth layers: 'abundance' (per-material fraction of each "
+        "pixel), 'shadow_fraction', 'height' (m), 'instance_id', 'material_id', 'class_mask'.",
     )
 
     @model_validator(mode="after")
     def _check(self) -> Self:
         raise_problems(run_problems(self.model_dump()))
         return self
+
+    def spec_warnings(self) -> list[Problem]:
+        """Acquisition angles beyond the plane-parallel range."""
+        return [] if self.acquisition is None else self.acquisition.spec_warning_problems()
 
     @classmethod
     def raw_problems(cls, data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
