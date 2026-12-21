@@ -16,7 +16,7 @@ PACK_FOOTER_KEY: Final = b"orss_material_pack"
 #: ``MAJOR.MINOR.PATCH`` of the file format this ORSS writes. A reader accepts its own MAJOR
 #: with a MINOR not greater than its own (any PATCH); see ``docs/physics/materials.md``
 #: section 6 for the rule and for what each version added.
-PACK_FORMAT_VERSION: Final = "2.1.0"
+PACK_FORMAT_VERSION: Final = "2.1.1"
 READ_MAJOR: Final = 2
 READ_MINOR: Final = 1
 VERSION_PATTERN: Final = re.compile(
@@ -64,12 +64,12 @@ INT_COLUMNS: Final = ("source_samples", "clipped_samples", "bin_mean_count", "po
 RANGE_COLUMNS: Final[dict[str, tuple[tuple[str, pa.DataType], ...]]] = {
     "measured_ranges_nm": (("measured_low_nm", pa.float64()), ("measured_high_nm", pa.float64())),
     "filled_ranges_nm": (("filled_low_nm", pa.float64()), ("filled_high_nm", pa.float64())),
-    "missing_ranges": (
+    "missing_ranges_nm": (
         ("missing_low_nm", pa.float64()),
         ("missing_high_nm", pa.float64()),
         ("missing_reason", pa.string()),
     ),
-    "clip_ranges": (
+    "clip_ranges_nm": (
         ("clip_first_nm", pa.float64()),
         ("clip_last_nm", pa.float64()),
         ("clip_sign", pa.int64()),

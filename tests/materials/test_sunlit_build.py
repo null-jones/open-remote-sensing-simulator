@@ -37,7 +37,7 @@ def write(tmp_path: Path, geometries: list[str], sources: list[str | None] | Non
 
 
 def band_marks(record) -> list[tuple[float, float]]:  # type: ignore[no-untyped-def]
-    return [(lo, hi) for lo, hi, why in record.missing_ranges if why == "opaque_atmosphere"]
+    return [(lo, hi) for lo, hi, why in record.missing_ranges_nm if why == "opaque_atmosphere"]
 
 
 def test_the_reader_exposes_the_light_source(tmp_path: Path) -> None:

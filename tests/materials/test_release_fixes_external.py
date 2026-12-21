@@ -136,7 +136,7 @@ def test_no_narrow_mineral_feature_or_red_edge_is_flagged() -> None:
         if isinstance(p, Rejected):
             continue
         window = (2150.0, 2230.0) if mineral else (670.0, 760.0)
-        for lo, hi, why in p.missing_ranges:
+        for lo, hi, why in p.missing_ranges_nm:
             if why in ("noisy", "spike", "interpolated_by_provider"):
                 assert hi < window[0] or lo > window[1], (row.id, why, lo, hi)
         checked[mineral or "vegetation"] += 1
