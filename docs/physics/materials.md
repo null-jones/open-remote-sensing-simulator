@@ -383,7 +383,9 @@ extent requirement); if given, the first to last finite sample must cover it.
   pack-row check used `clip_tolerance + 1e-12`, so a sample between the two limits ended in an
   internal error.
 * **Constant spectra.** If all finite values in the pack range are identical the spectrum is
-  excluded as `constant_values`.
+  excluded as `constant_values`. A spectrum flagged `simulated` is exempt from this screen and
+  from the provider-bridge screen: both detect artefacts of measurement files, and an ideal flat
+  panel is constant and straight by construction.
 * **Clipping** of small excursions within the tolerance happens on the **pack values**, after
   resampling (4.5), so that averaging happens first. Clipping noisy dark samples first biases a
   mean upward: a true 0.002 with noise sd 0.005 averages to 0.00315 after clipping each sample.
@@ -1501,3 +1503,27 @@ for entry in report.by_reason("licence_not_allowed"):
 * **A needed range outside the pack grid cannot be met.** `for_run` refuses it rather than
   cutting it; a sensor whose band supports reach beyond the pack's grid needs a pack on a wider
   grid, or an explicit range that is cut by the caller.
+
+## 10. Taxonomy, class rules and the starter pack
+
+The taxonomy (`src/orss/materials/catalog/taxonomy.yaml`), class rules (`class_rules.yaml`) and
+starter pack (`starter_pack.yaml`) are versioned data in the package. Material classes hold
+sample-scale spectra; canopy, field and image-pixel spectra go to `surface.*`; water and glass are
+physical models with no reflectance spectra.
+
+`starter_pack(folder)` builds the pack from the OpenSpecLib v0.3.0 files (a folder argument or
+`ORSS_OPENSPECLIB_DIR`); `scripts/starter_contact_sheet.py` draws every class for review. Each
+listed spectrum is measured over 400 to 2500 nm outside the water-vapour ranges and passes its
+class's test in `orss.materials.plausibility`. Grey panels are synthetic.
+
+Limits of the starter pack, none of which the data can settle:
+
+* Reflectance only. No leaf transmittance: no released transmittance spectrum covers 400 to
+  2500 nm (the CABO leaf pairs stop near 2400 nm).
+* Glossy classes (metals, PVC, HDPE) hold biconical spectra, but whether the specular lobe was
+  excluded is not recorded; a renderer should not add a specular lobe on top without saying so.
+* ECOSTRESS and UW-BNL leaf spectra are taken as single-sample measurements; ECOSTRESS does not
+  record the foreoptic.
+* USGS spectra of unstated geometry are admitted as assumed laboratory reflectance factors.
+* Several dark ECOSTRESS soils read below 0.015 at 400 nm; this may be the material or the edge
+  of the instrument's range.
