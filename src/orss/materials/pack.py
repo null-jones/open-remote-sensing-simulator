@@ -490,16 +490,29 @@ def _content_sha256(
 # ---------------------------------------------------------------------------- invariants
 
 
-def _check_values(block: NDArray[np.float32], has_missing: NDArray[np.bool_]) -> None:
-    """Values in [0, 1] or NaN, and NaN exactly where the record says ``has_missing``."""
+def _check_values(block: NDArray[np.float32], has_missing: NDArray[np.bool_], ids: Any) -> None:
+    """Values in [0, 1] or NaN, and NaN exactly where the record says ``has_missing``.
+
+    ``ids`` is indexable by row and gives the spectrum id, to name the first offending spectrum.
+    """
     if block.size:
         # fmin/fmax ignore NaN and need no temporary copy of the array (a pack can be
         # hundreds of megabytes); an all-NaN array gives NaN and passes, as it should.
         low, high = np.fmin.reduce(block, axis=None), np.fmax.reduce(block, axis=None)
         if not (np.isnan(low) or (low >= 0.0 and high <= 1.0)):
-            raise MaterialPackFormatError("pack values must lie in [0, 1] (or be NaN)")
-    if not np.array_equal(np.isnan(block).any(axis=1), has_missing):
-        raise MaterialPackFormatError("has_missing does not match the NaN in the values")
+            with np.errstate(invalid="ignore"):
+                bad = int(np.argmax(((block < 0.0) | (block > 1.0)).any(axis=1)))
+            raise MaterialPackFormatError(
+                f"spectrum {ids[bad]!r}: pack values must lie in [0, 1] (or be NaN)"
+            )
+    has_nan = np.isnan(block).any(axis=1)
+    if not np.array_equal(has_nan, has_missing):
+        bad = int(np.argmax(has_nan != has_missing))
+        raise MaterialPackFormatError(
+            f"spectrum {ids[bad]!r}: has_missing is {bool(has_missing[bad])} but its values "
+            f"{'hold' if has_nan[bad] else 'hold no'} NaN: the missing-value fields and the "
+            "NaN in the values must agree"
+        )
 
 
 def _check_columns(table: pa.Table) -> None:
@@ -729,7 +742,7 @@ class MaterialPack:
         if any(a >= b for a, b in itertools.pairwise(ids)):
             raise MaterialPackFormatError("spectra must be sorted by id with no duplicates")
         flags = np.array([r.has_missing for r in records], dtype=bool)
-        _check_values(array, flags)
+        _check_values(array, flags, ids)
         columns = _records_table(records)
         _check_columns(columns)
         array.flags.writeable = False
@@ -1508,7 +1521,9 @@ def _read_data(
             record_table.column("has_missing").combine_chunks().to_numpy(zero_copy_only=False),
             dtype=bool,
         )
-        _check_values(values[row : row + rows], flags)
+        _check_values(
+            values[row : row + rows], flags, record_table.column("spectrum_id").to_pylist()
+        )
         tables.append(record_table)
         row += rows
     if tables:
