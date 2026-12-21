@@ -80,6 +80,18 @@ The light the atmosphere returns arrives as isotropic sky, so each further bounc
 5. The tables state the sensor position. The first backends assume a sensor above the whole atmosphere; an airborne sensor needs a sensor-altitude input, which is added to the geometry now so the cache key and backends do not change shape later.
 6. The tables carry which solar spectrum was used and whether it is synthetic, and which approximation produced them, so a product's provenance can say so.
 
+## Amendment 2 (2026-12-21): the renderer records path histories
+
+Decision 3 (all channels share the same sub-pixel samples) is met by tracing each light path once and applying the spectra afterwards, not by one render per wavelength. Spike S1d (`spikes/s1d_path_histories/RESULT.md`) has the evidence.
+
+1. A path's contribution is a wavelength-independent weight times a product of spectra. The renderer stores, per pixel, the summed weight of each multiset of spectra, for the sun and for each sky basis, and expands it to transfer blocks tile by tile. All wavelengths share all paths exactly.
+2. The transfer terms are unchanged: `K_dir` per unit irradiance on a plane normal to the beam, `K_sky,j` per unit radiance of basis `j` over the upper hemisphere, basis 0 isotropic.
+3. The transfer is evaluated directly at the wavelengths asked for, so there is no interpolation error from a coarse transfer grid.
+4. Surfaces must be linear in their spectra, with sampling that does not depend on wavelength: Lambertian, leaves with reflectance and transmittance, mixtures by texture, grey maps, and diffuse plus Schlick gloss. Dispersive glass, wavelength-dependent roughness, exact conductor Fresnel and volumes such as water do not fit. They are refused, or rendered with common random numbers (spike S1c), which also stays as the independent check.
+5. Only ray intersection comes from Mitsuba. Sampling, weights and truth labels are ORSS code, so the correctness of the estimator is ours to prove: against `validation/`, Mitsuba's own integrator and closed forms.
+
+**Consequences.** A new material spectrum or wavelength grid needs only shading while the history table is kept. Measured on an Apple M2 at 421 wavelengths and 64 samples: about 6 s for a simple 256 by 256 image, 25 to 36 s for a dense canopy with 60 bounces, and 60 to 80 s with 30 leaf species, where most histories are distinct. A sky lobe narrower than about 20 degrees is noisier than with Mitsuba until the renderer samples the sky directly.
+
 ## Consequences
 
 - Changing the atmosphere state or the sensor (bands, smile, quantum efficiency) does not require re-rendering. The dataset factory can randomise both cheaply, and "re-image this scene with a different sensor" is a fast operation for the MCP server and the Studio.
