@@ -481,6 +481,10 @@ COMMERCIAL_REDISTRIBUTABLE = LicencePolicy(
             "BSD-2-Clause",
             "BSD-3-Clause",
             "Apache-2.0",
+            # SLUM (WP-1.3k, owner decision 2026-12-21): file-level copyleft; commercial use
+            # and redistribution are allowed, the notice and licence travel with the data (see
+            # ``orss.materials.attributions``, which every such pack records).
+            "MPL-2.0",
         }
     ),
     allowed_refs={
@@ -507,6 +511,16 @@ COMMERCIAL_REDISTRIBUTABLE = LicencePolicy(
             text_sha256="08c3a503e593e672229a589b6c846e67e01735f1d64d2ae3995cda25222114ac",
             definition_sha256="2ac1b034761b6fdfc4750d3e98b36cb078f9072bb77db99d624fc0642988c457",
             release="v0.3.0",  # read from ecosis.parquet
+        ),
+        # The ECOSTRESS library's own terms of use (WP-1.3k, owner decision 2026-12-21): free
+        # use with citation; no standard licence is attached. The citation travels with every
+        # pack that holds such spectra (``orss.materials.attributions``).
+        "LicenseRef-ECOSTRESS-Terms": LicenceRefPin(
+            name="ECOSTRESS Spectral Library terms of use (NASA JPL)",
+            url="https://speclib.jpl.nasa.gov",
+            text_sha256="67bd1ad72031354910f8b8ec0d376340dd81b107b4b217fafb8412dba147ba20",
+            definition_sha256="1e6ece31d7cfa451a169b2810020a58171293c3b3a248c8febccf58b4a3746cf",
+            release="v0.3.0",  # read from ecostress.parquet
         ),
     },
     description=(

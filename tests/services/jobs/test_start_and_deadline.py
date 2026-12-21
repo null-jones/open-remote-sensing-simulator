@@ -61,10 +61,7 @@ def hold_lock(
     return proc
 
 
-# ----------------------------------------------------------------------------- item 2
-
-
-def test_item2_starting_is_written_before_the_supervisor_is_spawned(
+def test_starting_is_written_before_the_supervisor_is_spawned(
     make_runner: Callable[..., JobRunner], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[str] = []
@@ -82,7 +79,7 @@ def test_item2_starting_is_written_before_the_supervisor_is_spawned(
     assert runner.wait(job.job_id, 60).status.state == "succeeded"
 
 
-def test_item2_a_spawn_failure_ends_the_job_failed_and_never_leaves_it_starting(
+def test_a_spawn_failure_ends_the_job_failed_and_never_leaves_it_starting(
     make_runner: Callable[..., JobRunner], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def refuse(*args: Any, **kwargs: Any) -> None:
@@ -102,7 +99,7 @@ def test_item2_a_spawn_failure_ends_the_job_failed_and_never_leaves_it_starting(
     ).exists() or not runner._store.is_alive(job.job_id)
 
 
-def test_item2_the_submitter_dying_after_the_spawn_does_not_make_a_running_job_fail(
+def test_the_submitter_dying_after_the_spawn_does_not_make_a_running_job_fail(
     make_runner: Callable[..., JobRunner],
     clean_subprocess_env: dict[str, str],
     poll: Callable[..., Any],
@@ -150,7 +147,7 @@ def test_item2_the_submitter_dying_after_the_spawn_does_not_make_a_running_job_f
     assert seen <= {"starting", "running", "succeeded"}  # never "failed" or "queued"
 
 
-def test_item2_a_full_disk_when_writing_running_does_not_fail_the_job(
+def test_a_full_disk_when_writing_running_does_not_fail_the_job(
     make_runner: Callable[..., JobRunner], monkeypatch: pytest.MonkeyPatch, poll: Callable[..., Any]
 ) -> None:
     original = JobStore.write_state
@@ -171,7 +168,7 @@ def test_item2_a_full_disk_when_writing_running_does_not_fail_the_job(
     assert final.state == "succeeded"
 
 
-def test_item2_a_full_disk_when_writing_starting_leaves_the_job_queued_until_a_later_call(
+def test_a_full_disk_when_writing_starting_leaves_the_job_queued_until_a_later_call(
     make_runner: Callable[..., JobRunner], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     original = JobStore.write_state
@@ -190,7 +187,7 @@ def test_item2_a_full_disk_when_writing_starting_leaves_the_job_queued_until_a_l
     assert runner.wait(job.job_id, 60).status.state == "succeeded"
 
 
-def test_item2_a_held_worker_lock_on_a_queued_or_starting_job_means_running(
+def test_a_held_worker_lock_on_a_queued_or_starting_job_means_running(
     runner: JobRunner, prepare: Prepare, spawned: list[subprocess.Popen[bytes]]
 ) -> None:
     for job_id, state, seq in (("was-queued", "queued", 1), ("was-starting", "starting", 2)):
@@ -205,7 +202,7 @@ def test_item2_a_held_worker_lock_on_a_queued_or_starting_job_means_running(
     }
 
 
-def test_item2_reconcile_itself_promotes_a_starting_job_whose_lock_is_held(
+def test_reconcile_itself_promotes_a_starting_job_whose_lock_is_held(
     runner: JobRunner, prepare: Prepare, spawned: list[subprocess.Popen[bytes]]
 ) -> None:
     """One call, not a later one: ``reconcile_locked`` must not requeue a live ``starting`` job."""
@@ -218,7 +215,7 @@ def test_item2_reconcile_itself_promotes_a_starting_job_whose_lock_is_held(
     assert reconcile(runner, "dead").state == "queued"  # nobody holds its lock
 
 
-def test_item2_a_full_disk_when_writing_running_during_a_later_call_does_not_raise(
+def test_a_full_disk_when_writing_running_during_a_later_call_does_not_raise(
     make_runner: Callable[..., JobRunner], monkeypatch: pytest.MonkeyPatch, poll: Callable[..., Any]
 ) -> None:
     original = JobStore.write_state
@@ -244,7 +241,7 @@ def test_item2_a_full_disk_when_writing_running_during_a_later_call_does_not_rai
     assert poll(lambda: (s := runner.status(job.job_id)).is_terminal and s).state == "succeeded"
 
 
-def test_item2_a_held_lock_counts_toward_the_concurrency_limit(
+def test_a_held_lock_counts_toward_the_concurrency_limit(
     make_runner: Callable[..., JobRunner], prepare: Prepare, spawned: list[subprocess.Popen[bytes]]
 ) -> None:
     runner = make_runner(max_concurrent=1)
@@ -255,7 +252,7 @@ def test_item2_a_held_lock_counts_toward_the_concurrency_limit(
     assert runner.status("ghost").state == "running"
 
 
-def test_item2_starting_without_a_worker_goes_back_to_the_queue_and_runs(
+def test_starting_without_a_worker_goes_back_to_the_queue_and_runs(
     runner: JobRunner, prepare: Prepare
 ) -> None:
     """The starter died before it spawned anything: nothing ran, so the job is run now."""
@@ -264,7 +261,7 @@ def test_item2_starting_without_a_worker_goes_back_to_the_queue_and_runs(
     assert final.state == "succeeded"
 
 
-def test_item2_a_job_whose_workers_keep_vanishing_fails_after_three_attempts(
+def test_a_job_whose_workers_keep_vanishing_fails_after_three_attempts(
     runner: JobRunner, prepare: Prepare
 ) -> None:
     paths = prepare(runner.jobs_dir, "doomed", state="starting", seq=1, parameters=QUICK)
@@ -278,9 +275,6 @@ def test_item2_a_job_whose_workers_keep_vanishing_fails_after_three_attempts(
     assert status.error is not None
     assert status.error.code == "worker_start_failed"
     assert "3 times" in status.error.message
-
-
-# ----------------------------------------------------------------------------- item 4
 
 
 @pytest.fixture
@@ -298,7 +292,7 @@ def alive(pid: int) -> bool:
 
 
 @pytest.mark.parametrize("observer", ["status", "list_jobs", "wait"])
-def test_item4_any_observer_enforces_the_deadline_when_the_supervisor_is_dead(
+def test_any_observer_enforces_the_deadline_when_the_supervisor_is_dead(
     runner: JobRunner,
     wait_for_start: Callable[..., JobStatus],
     quick_deadline: None,
@@ -310,7 +304,8 @@ def test_item4_any_observer_enforces_the_deadline_when_the_supervisor_is_dead(
         {"steps": 1, "step_interval_s": 60, "cooperative": False},
         cancel_grace_s=0.3,
     )
-    started = wait_for_start(runner, job.job_id)
+    wait_for_start(runner, job.job_id)
+    started = runner.inspect(job.job_id)
     assert started.supervisor_pid is not None
     assert started.worker_pid is not None
     os.kill(started.supervisor_pid, signal.SIGKILL)  # a process this test started
@@ -338,9 +333,22 @@ def _supervisor_lock_held(runner: JobRunner, job_id: str) -> bool:
 
 
 def reconcile(runner: JobRunner, job_id: str) -> StateFile:
+    """One pass under the lock: signals at most, never waits (see ``settle`` for the end)."""
     store = runner._store
     with store.lock():
         return store.reconcile_locked(job_id, now=lambda: datetime.now(UTC))
+
+
+def settle(runner: JobRunner, job_id: str) -> StateFile:
+    """Call the public path until the job is final: it signals, waits with no lock held, and
+    finalises."""
+    deadline = time.monotonic() + 30
+    while True:
+        runner.status(job_id)
+        state = runner._store.read_state(job_id)
+        if state.state not in ("starting", "running") or time.monotonic() > deadline:
+            return state
+        time.sleep(0.05)
 
 
 def old_cancel(paths: Any, seconds_ago: float) -> None:
@@ -364,12 +372,14 @@ def running_job_with_worker(
     return paths, proc
 
 
-def test_item4_a_live_supervisor_is_left_to_enforce_its_own_deadline(
+def test_a_live_supervisor_is_left_to_enforce_its_own_deadline(
     runner: JobRunner,
     prepare: Prepare,
     spawned: list[subprocess.Popen[bytes]],
     quick_deadline: None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(store_module, "SUPERVISOR_STUCK_S", 1e9)  # this one is not stuck
     paths, proc = running_job_with_worker(runner, prepare, spawned)
     hold_lock(paths.supervisor_lock, spawned)  # a live supervisor
     old_cancel(paths, 3600)
@@ -377,7 +387,7 @@ def test_item4_a_live_supervisor_is_left_to_enforce_its_own_deadline(
     assert proc.poll() is None  # nobody signalled the worker
 
 
-def test_item4_before_grace_plus_margin_nothing_is_terminated(
+def test_before_grace_plus_margin_nothing_is_terminated(
     runner: JobRunner, prepare: Prepare, spawned: list[subprocess.Popen[bytes]]
 ) -> None:
     paths, proc = running_job_with_worker(runner, prepare, spawned)
@@ -386,7 +396,7 @@ def test_item4_before_grace_plus_margin_nothing_is_terminated(
     assert proc.poll() is None
 
 
-def test_item4_a_process_that_is_not_a_session_leader_is_never_signalled(
+def test_a_process_that_is_not_a_session_leader_is_never_signalled(
     runner: JobRunner,
     prepare: Prepare,
     spawned: list[subprocess.Popen[bytes]],
@@ -399,7 +409,7 @@ def test_item4_a_process_that_is_not_a_session_leader_is_never_signalled(
     assert proc.poll() is None
 
 
-def test_item4_killpg_is_not_even_called_for_a_pid_that_is_not_a_group_leader(
+def test_killpg_is_not_even_called_for_a_pid_that_is_not_a_group_leader(
     runner: JobRunner,
     prepare: Prepare,
     spawned: list[subprocess.Popen[bytes]],
@@ -420,7 +430,7 @@ def test_item4_killpg_is_not_even_called_for_a_pid_that_is_not_a_group_leader(
     proc.kill()
 
 
-def test_item4_a_dead_supervisor_and_a_leader_pid_are_enough_to_terminate_and_finalise(
+def test_a_dead_supervisor_and_a_leader_pid_are_enough_to_terminate_and_finalise(
     runner: JobRunner,
     prepare: Prepare,
     spawned: list[subprocess.Popen[bytes]],
@@ -428,14 +438,16 @@ def test_item4_a_dead_supervisor_and_a_leader_pid_are_enough_to_terminate_and_fi
 ) -> None:
     paths, proc = running_job_with_worker(runner, prepare, spawned)
     old_cancel(paths, 3600)
-    state = reconcile(runner, "j1")
+    first = reconcile(runner, "j1")  # a pass signals; it does not sleep holding the lock
+    assert first.state == "running"
+    state = settle(runner, "j1")
     assert (state.state, state.cancel_mode) == ("cancelled", "hard_deadline")
     assert proc.wait(timeout=10) == -signal.SIGTERM
     assert runner.status("j1").state == "cancelled"
     time.sleep(0)  # (no timing assertion: the process is already reaped by wait())
 
 
-def test_item4_sigterm_ignored_escalates_to_sigkill(
+def test_sigterm_ignored_escalates_to_sigkill(
     runner: JobRunner,
     prepare: Prepare,
     spawned: list[subprocess.Popen[bytes]],
@@ -462,11 +474,11 @@ def test_item4_sigterm_ignored_escalates_to_sigkill(
     assert stubborn.stdout.readline().strip() == b"ready"  # the handler is installed
     paths.state.write_text(StateFile(state="running", worker_pid=stubborn.pid).model_dump_json())
     old_cancel(paths, 3600)
-    assert reconcile(runner, "j1").state == "cancelled"
+    assert settle(runner, "j1").state == "cancelled"
     assert stubborn.wait(timeout=10) == -signal.SIGKILL
 
 
-def test_item4_a_dead_worker_past_its_deadline_is_cancelled_not_crashed(
+def test_a_dead_worker_past_its_deadline_is_cancelled_not_crashed(
     runner: JobRunner, prepare: Prepare
 ) -> None:
     paths = prepare(runner.jobs_dir, "j1", state="running", grace_s=0.1)
@@ -475,7 +487,7 @@ def test_item4_a_dead_worker_past_its_deadline_is_cancelled_not_crashed(
     assert (status.state, status.cancel_mode) == ("cancelled", "hard_deadline")
 
 
-def test_item4_a_dead_worker_inside_its_grace_period_is_a_crash(
+def test_a_dead_worker_inside_its_grace_period_is_a_crash(
     runner: JobRunner, prepare: Prepare
 ) -> None:
     paths = prepare(runner.jobs_dir, "j1", state="running", grace_s=3600)

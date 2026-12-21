@@ -30,9 +30,9 @@ from orss.errors import (
 )
 from orss.services.errors_info import error_info
 from orss.services.jobs import JobErrorInfo, JobRunner, OperationRegistry, _child
-from orss.services.jobs import error_info as job_error_info
 from orss.services.jobs._layout import MAX_STATE_FILE_BYTES, OutcomeFile
 from orss.services.jobs.context import ProgressReporter
+from orss.services.jobs.models import _error_info as job_error_info
 from orss.services.projects import (
     Workspace,
     create_project,
@@ -78,9 +78,7 @@ def echo_runner(make_runner: Callable[..., JobRunner]) -> JobRunner:
 # ----------------------------------------------------------------------------- item 1: details
 
 
-def test_item1_an_idempotency_conflict_names_the_existing_job(
-    runner: JobRunner, project: Path
-) -> None:
+def test_an_idempotency_conflict_names_the_existing_job(runner: JobRunner, project: Path) -> None:
     first = runner.submit("test.sleep_count", QUICK, project_root=project, idempotency_key="k")
     with pytest.raises(IdempotencyConflictError) as caught:
         runner.submit(
@@ -92,7 +90,7 @@ def test_item1_an_idempotency_conflict_names_the_existing_job(
     assert info.details == {"existing_job_id": first.job_id, "idempotency_key": "k"}
 
 
-def test_item1_a_storage_failure_names_the_directory_and_the_os_error(
+def test_a_storage_failure_names_the_os_error_but_not_the_server_path(
     runner: JobRunner, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from orss.services.jobs import runner as runner_module
@@ -105,11 +103,12 @@ def test_item1_a_storage_failure_names_the_directory_and_the_os_error(
         runner.submit("test.sleep_count", QUICK)
     info = error_info(caught.value)
     assert info.code == "job_storage_error"
-    assert info.details["path"] == str(runner.jobs_dir)
     assert "No space left" in str(info.details["os_error"])
+    assert str(runner.jobs_dir) not in info.message
+    assert str(runner.jobs_dir) not in json.dumps(info.details)
 
 
-def test_item1_an_unsafe_output_names_the_location(
+def test_an_unsafe_output_names_the_location(
     make_runner: Callable[..., JobRunner], project: Path
 ) -> None:
     runner = make_runner(id_factory=lambda: "fixed1")
@@ -120,10 +119,11 @@ def test_item1_an_unsafe_output_names_the_location(
         runner.submit("test.sleep_count", QUICK, project_root=project)
     info = error_info(caught.value)
     assert info.code == "unsafe_job_output"
-    assert info.details["path"] == f"{project.resolve()}/outputs/fixed1"
+    assert info.details["path"] == "outputs/fixed1"  # project-relative, no server path
+    assert str(project) not in info.message
 
 
-def test_item1_every_job_error_class_has_details_that_default_to_empty() -> None:
+def test_every_job_error_class_has_details_that_default_to_empty() -> None:
     assert JobError("x").details == {}
     error = JobError("x", details={"a": 1})
     error.details["b"] = 2  # what is returned is a copy: the error is not changed
@@ -133,7 +133,7 @@ def test_item1_every_job_error_class_has_details_that_default_to_empty() -> None
 # ----------------------------------------------------------------------------- item 2: atomic write
 
 
-def test_item2_durable_writes_sync_the_file_and_the_directory_progress_writes_do_not(
+def test_durable_writes_sync_the_file_and_the_directory_progress_writes_do_not(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     synced: list[int] = []
@@ -147,7 +147,7 @@ def test_item2_durable_writes_sync_the_file_and_the_directory_progress_writes_do
     assert (tmp_path / "n.txt").read_bytes() == b"x"  # still written, still atomic
 
 
-def test_item2_the_progress_reporter_writes_without_syncing_and_state_writes_sync(
+def test_the_progress_reporter_writes_without_syncing_and_state_writes_sync(
     runner: JobRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     synced: list[int] = []
@@ -161,7 +161,7 @@ def test_item2_the_progress_reporter_writes_without_syncing_and_state_writes_syn
     assert len(synced) >= 3
 
 
-def test_item2_hidden_names_need_allow_hidden_and_allow_only_one_dot(tmp_path: Path) -> None:
+def test_hidden_names_need_allow_hidden_and_allow_only_one_dot(tmp_path: Path) -> None:
     fsutil.atomic_write(tmp_path, ".config.json", b"{}", overwrite=True, allow_hidden=True)
     assert (tmp_path / ".config.json").read_bytes() == b"{}"
     for name in (".config.json", ".seq"):
@@ -173,7 +173,7 @@ def test_item2_hidden_names_need_allow_hidden_and_allow_only_one_dot(tmp_path: P
     assert sorted(p.name for p in tmp_path.iterdir()) == [".config.json"]  # nothing left behind
 
 
-def test_item2_a_symbolic_link_in_the_jobs_directory_is_refused_not_followed(
+def test_a_symbolic_link_in_the_jobs_directory_is_refused_not_followed(
     runner: JobRunner, tmp_path: Path
 ) -> None:
     victim = tmp_path / "victim.txt"
@@ -187,7 +187,7 @@ def test_item2_a_symbolic_link_in_the_jobs_directory_is_refused_not_followed(
     assert list(runner.jobs_dir.glob("job-*")) == []
 
 
-def test_item2_an_oversize_or_linked_state_file_reads_as_a_corrupt_job(
+def test_an_oversize_or_linked_state_file_reads_as_a_corrupt_job(
     runner: JobRunner, tmp_path: Path
 ) -> None:
     from orss.errors import CorruptJobStateError
@@ -208,7 +208,7 @@ def test_item2_an_oversize_or_linked_state_file_reads_as_a_corrupt_job(
         runner.status(job.job_id)
 
 
-def test_item2_small_reads_are_bounded_and_do_not_follow_links(tmp_path: Path) -> None:
+def test_small_reads_are_bounded_and_do_not_follow_links(tmp_path: Path) -> None:
     from orss.services.jobs._files import read_small_text, write_text
 
     write_text(tmp_path / "a", "41\n")
@@ -225,7 +225,7 @@ def test_item2_small_reads_are_bounded_and_do_not_follow_links(tmp_path: Path) -
     assert (tmp_path / "a").read_text() == "41\n"
 
 
-def test_item2_no_second_atomic_write_remains_in_the_jobs_package() -> None:
+def test_no_second_atomic_write_remains_in_the_jobs_package() -> None:
     from orss.services.jobs import _files
 
     source = inspect.getsource(_files)
@@ -267,7 +267,7 @@ _ALLOWED_PROJECT_MODULES = {
 }
 
 
-def test_item3_a_project_worker_imports_only_the_path_checks_and_the_manifest_reader(
+def test_a_project_worker_imports_only_the_path_checks_and_the_manifest_reader(
     project: Path,
 ) -> None:
     done = subprocess.run(
@@ -285,7 +285,7 @@ def test_item3_a_project_worker_imports_only_the_path_checks_and_the_manifest_re
     assert projects == _ALLOWED_PROJECT_MODULES
 
 
-def test_item3_the_package_still_exports_every_name_it_listed() -> None:
+def test_the_package_still_exports_every_name_it_listed() -> None:
     import orss.services.projects as package
 
     for name in package.__all__:
@@ -302,9 +302,7 @@ def _pins(status: Any) -> dict[str, tuple[str, str]]:
     return {i.kind: (i.name, i.revision_id) for i in status.inputs}
 
 
-def test_item4_a_run_is_pinned_with_what_it_references(
-    echo_runner: JobRunner, project: Path
-) -> None:
+def test_a_run_is_pinned_with_what_it_references(echo_runner: JobRunner, project: Path) -> None:
     job = echo_runner.submit("test.echo_inputs", {}, project_root=project, run_name="main")
     pins = _pins(job)
     assert set(pins) == {"run", "scene", "sensor", "atmosphere"}
@@ -315,7 +313,7 @@ def test_item4_a_run_is_pinned_with_what_it_references(
     assert pins["atmosphere"][0] == "clear"
 
 
-def test_item4_a_later_edit_does_not_change_the_recorded_inputs_and_the_operation_receives_them(
+def test_a_later_edit_does_not_change_the_recorded_inputs_and_the_operation_receives_them(
     echo_runner: JobRunner, project: Path
 ) -> None:
     job = echo_runner.submit("test.echo_inputs", {}, project_root=project, run_name="main")
@@ -341,7 +339,7 @@ def test_item4_a_later_edit_does_not_change_the_recorded_inputs_and_the_operatio
     assert result["output_dir_name"] == job.job_id
 
 
-def test_item4_a_preset_reference_is_not_a_document_and_is_not_recorded(
+def test_a_preset_reference_is_not_a_document_and_is_not_recorded(
     echo_runner: JobRunner, project: Path
 ) -> None:
     save_document(project, "run", "preset", PRESET_RUN)
@@ -349,7 +347,7 @@ def test_item4_a_preset_reference_is_not_a_document_and_is_not_recorded(
     assert set(_pins(job)) == {"run", "scene", "sensor"}
 
 
-def test_item4_explicit_inputs_are_added_and_a_repeat_of_a_document_is_refused(
+def test_explicit_inputs_are_added_and_a_repeat_of_a_document_is_refused(
     echo_runner: JobRunner, project: Path
 ) -> None:
     extra = save_document(
@@ -375,7 +373,7 @@ def test_item4_explicit_inputs_are_added_and_a_repeat_of_a_document_is_refused(
     ("run_name", "match"),
     [("missing", "no run document"), (3, "run_name must be text"), ("Bad Name", "invalid")],
 )
-def test_item4_a_run_that_cannot_be_pinned_is_a_request_error_naming_run_name(
+def test_a_run_that_cannot_be_pinned_is_a_request_error_naming_run_name(
     echo_runner: JobRunner, project: Path, run_name: Any, match: str
 ) -> None:
     with pytest.raises(InvalidJobRequestError, match=match) as caught:
@@ -385,12 +383,12 @@ def test_item4_a_run_that_cannot_be_pinned_is_a_request_error_naming_run_name(
         assert caught.value.field_errors[0][0] == "run_name"
 
 
-def test_item4_run_name_needs_a_project(echo_runner: JobRunner) -> None:
+def test_run_name_needs_a_project(echo_runner: JobRunner) -> None:
     with pytest.raises(InvalidJobRequestError, match="run_name need project"):
         echo_runner.submit("test.echo_inputs", {}, run_name="main")
 
 
-def test_item4_a_repeat_after_an_edit_is_an_idempotency_conflict_not_a_silent_new_pin(
+def test_a_repeat_after_an_edit_is_an_idempotency_conflict_not_a_silent_new_pin(
     echo_runner: JobRunner, project: Path
 ) -> None:
     first = echo_runner.submit(
@@ -438,7 +436,7 @@ def _job_and_project_errors() -> list[type[OrssError]]:
     return [c for c in classes if issubclass(c, JobError | ProjectError)]
 
 
-def test_item5_the_parametrisation_covers_both_families() -> None:
+def test_the_parametrisation_covers_both_families() -> None:
     found = {c.__name__ for c in _job_and_project_errors()}
     assert {"JobError", "IdempotencyConflictError", "UnsafeJobOutputError"} <= found
     assert {"ProjectError", "RevisionConflictError", "UnsupportedProjectVersionError"} <= found
@@ -446,7 +444,7 @@ def test_item5_the_parametrisation_covers_both_families() -> None:
 
 
 @pytest.mark.parametrize("cls", _job_and_project_errors(), ids=lambda c: c.__name__)
-def test_item5_error_info_is_strict_json_with_the_class_code(cls: type[OrssError]) -> None:
+def test_error_info_is_strict_json_with_the_class_code(cls: type[OrssError]) -> None:
     exc = _example_error(cls)
     info = error_info(exc)
     assert info.code == cls.code
@@ -461,7 +459,7 @@ def test_item5_error_info_is_strict_json_with_the_class_code(cls: type[OrssError
     [c for c in _job_and_project_errors() if issubclass(c, JobError)],
     ids=lambda c: c.__name__,
 )
-def test_item5_the_stored_job_error_uses_the_same_code_and_fields(cls: type[JobError]) -> None:
+def test_the_stored_job_error_uses_the_same_code_and_fields(cls: type[JobError]) -> None:
     exc = cls("bad thing", field_errors=[("parameters.a", "too big")], valid=("x", "y"))
     shared = error_info(exc)
     stored = job_error_info(exc)
@@ -483,7 +481,7 @@ def test_item5_the_stored_job_error_uses_the_same_code_and_fields(cls: type[JobE
     [c for c in _job_and_project_errors() if issubclass(c, ProjectError)],
     ids=lambda c: c.__name__,
 )
-def test_item5_a_project_error_inside_an_operation_is_recorded_with_its_type(
+def test_a_project_error_inside_an_operation_is_recorded_with_its_type(
     cls: type[OrssError],
 ) -> None:
     """A project error raised by an operation is a failed operation: the stored code is
@@ -494,7 +492,7 @@ def test_item5_a_project_error_inside_an_operation_is_recorded_with_its_type(
     assert recorded.exception_type == cls.__name__
 
 
-def test_item5_a_worker_stores_the_job_error_code_end_to_end(tmp_path: Path, prepare: Any) -> None:
+def test_a_worker_stores_the_job_error_code_end_to_end(tmp_path: Path, prepare: Any) -> None:
     jobs = tmp_path / "jobs"
     jobs.mkdir()
     project = tmp_path / "project"
@@ -532,7 +530,7 @@ def ws_runner(workspace: Workspace) -> JobRunner:
     return runner
 
 
-def test_item6_for_workspace_puts_the_jobs_directory_inside_the_workspace(
+def test_for_workspace_puts_the_jobs_directory_inside_the_workspace(
     workspace: Workspace, ws_runner: JobRunner
 ) -> None:
     assert ws_runner.jobs_dir == workspace.root / ".orss-jobs"
@@ -540,19 +538,19 @@ def test_item6_for_workspace_puts_the_jobs_directory_inside_the_workspace(
     assert [p.slug for p in workspace.list().projects] == ["site"]  # not listed as a project
 
 
-def test_item6_submit_resolves_a_slug_with_workspace_path(
+def test_submit_resolves_a_slug_with_workspace_path(
     workspace: Workspace, ws_runner: JobRunner
 ) -> None:
     job = ws_runner.submit("test.echo_inputs", {}, project="site")
-    assert job.project_root == str(workspace.path("site"))
+    assert ws_runner.inspect(job.job_id).project_root == str(workspace.path("site"))
+    assert (job.project, job.project_id) == ("site", workspace.open("site").project_id)
+    assert job.output_path == f"outputs/{job.job_id}"
     done = ws_runner.wait(job.job_id, 60)
     assert done.status.state == "succeeded"
     assert (workspace.path("site") / "outputs" / job.job_id).is_dir()
 
 
-def test_item6_a_slug_and_a_run_name_pin_the_run(
-    workspace: Workspace, ws_runner: JobRunner
-) -> None:
+def test_a_slug_and_a_run_name_pin_the_run(workspace: Workspace, ws_runner: JobRunner) -> None:
     root = workspace.path("site")
     save_document(root, "scene", "flat", _example("scenes", "flat_site.yaml"))
     save_document(root, "sensor", "uav", _example("sensors", "uav_multispectral.yaml"))
@@ -562,40 +560,43 @@ def test_item6_a_slug_and_a_run_name_pin_the_run(
 
 
 @pytest.mark.parametrize(
-    ("slug", "why"),
+    ("slug", "code", "why"),
     [
-        ("nope", "no project"),
-        ("../etc", "invalid project slug"),
-        ("/etc/passwd", "invalid project slug"),
-        ("A", "did you mean"),
-        (5, "must be a string"),
-        (".orss-jobs", "invalid project slug"),
+        ("nope", "project_not_found", "no project"),
+        ("../etc", "invalid_project", "invalid project slug"),
+        ("/etc/passwd", "invalid_project", "invalid project slug"),
+        ("A", "invalid_project", "did you mean"),
+        (5, "invalid_project", "must be a string"),
+        (".orss-jobs", "invalid_project", "invalid project slug"),
     ],
 )
-def test_item6_a_bad_slug_is_a_request_error_and_reaches_nothing(
-    workspace: Workspace, ws_runner: JobRunner, slug: Any, why: str
+def test_a_bad_slug_raises_the_project_stores_own_error_and_reaches_nothing(
+    workspace: Workspace, ws_runner: JobRunner, slug: Any, code: str, why: str
 ) -> None:
-    with pytest.raises(InvalidJobRequestError, match=why) as caught:
+    """An adapter maps ``project_not_found`` to 404 exactly as for any other project call."""
+    with pytest.raises(ProjectError, match=why) as caught:
         ws_runner.submit("test.echo_inputs", {}, project=slug)
-    assert caught.value.field_errors[0][0] == "project"
+    assert caught.value.code == code
+    assert error_info(caught.value).code == code
     assert list(ws_runner.jobs_dir.glob("job-*")) == []
 
 
-def test_item6_a_runner_without_a_workspace_refuses_a_slug(runner: JobRunner) -> None:
+def test_a_runner_without_a_workspace_refuses_a_slug(runner: JobRunner) -> None:
     with pytest.raises(InvalidJobRequestError, match="for_workspace"):
         runner.submit("test.echo_inputs", {}, project="site")
 
 
-def test_item6_project_and_project_root_are_exclusive(
-    workspace: Workspace, ws_runner: JobRunner
-) -> None:
-    with pytest.raises(InvalidJobRequestError, match="not both"):
+def test_project_and_project_root_are_exclusive(workspace: Workspace, ws_runner: JobRunner) -> None:
+    with pytest.raises(InvalidJobRequestError, match="slug only"):  # refused before "not both"
         ws_runner.submit(
             "test.echo_inputs", {}, project="site", project_root=workspace.path("site")
         )
+    plain = JobRunner(workspace.root / ".plain-jobs", registry=OperationRegistry.with_builtins())
+    with pytest.raises(InvalidJobRequestError, match="not both"):
+        plain.submit("test.echo_inputs", {}, project_root=workspace.path("site"), output_dir="x")
 
 
-def test_item6_for_workspace_checks_its_arguments(tmp_path: Path, workspace: Workspace) -> None:
+def test_for_workspace_checks_its_arguments(tmp_path: Path, workspace: Workspace) -> None:
     with pytest.raises(InvalidJobRequestError, match="Workspace"):
         JobRunner.for_workspace(tmp_path)  # type: ignore[arg-type]
     for name in ("jobs", "../x", ".", ".a/b", ""):
@@ -607,7 +608,7 @@ def test_item6_for_workspace_checks_its_arguments(tmp_path: Path, workspace: Wor
     assert other.jobs_dir == workspace.root / ".more-jobs"
 
 
-def test_item6_two_runners_on_one_workspace_share_the_queue(
+def test_two_runners_on_one_workspace_share_the_queue(
     workspace: Workspace, ws_runner: JobRunner
 ) -> None:
     other = JobRunner.for_workspace(workspace, registry=OperationRegistry.with_builtins())

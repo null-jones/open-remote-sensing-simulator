@@ -9,7 +9,15 @@ from the submitting process), so a job survives the process that submitted it. S
 Thread safety: a :class:`JobRunner` may be shared by threads (an HTTP server's thread pool).
 Every state change happens under the directory's ``flock``, taken on a descriptor of its own per
 call, so threads exclude each other exactly as processes do; a ``threading`` lock additionally
-serialises the runner's own critical sections.
+serialises the runner's own critical sections. Nothing sleeps while holding either lock.
+
+Errors: a public method raises a :class:`~orss.errors.JobError` for a bad argument or a failed
+operation of the runner, ``JobStorageError`` for an operating-system failure, and the project
+store's own error (``ProjectNotFoundError``, ``InvalidProjectError``) for a project slug it
+refuses. A programming error (``TypeError``, ``ValueError``, a pydantic ``ValidationError``, ...
+raised by the runner's own code or by an operation's estimator) is **not** turned into a client
+error: it propagates, and an adapter answers it with an internal error. Hostile input is refused
+by explicit checks where it is parsed (see :func:`orss.services.jobs._text.json_shape_problem`).
 
 Complexity (``n`` jobs in the directory, ``q`` queued, ``r`` running, ``k`` page size):
 ``submit`` O(r) file reads plus O(1) writes (no scan of the queue); ``status`` O(r) reads, plus
@@ -27,28 +35,33 @@ import math
 import os
 import re
 import secrets
+import shutil
 import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, cast
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, JsonValue, ValidationError
 
 from orss.errors import (
     CorruptJobStateError,
     IdempotencyConflictError,
     InvalidJobParametersError,
     InvalidJobRequestError,
+    InvalidProjectError,
     JobError,
     JobNotFinishedError,
     JobStorageError,
     OrssError,
     ProductError,
+    ProjectBusyError,
     UnknownJobError,
     UnsafeJobOutputError,
 )
+from orss.services._common import check_flag, check_page_limit, decode_cursor, encode_cursor
+from orss.services.jobs import _store as _store_module
 from orss.services.jobs._files import read_small_text, tail_lines, write_text
 from orss.services.jobs._layout import (
     IDEMPOTENCY_KEY_PATTERN,
@@ -60,42 +73,61 @@ from orss.services.jobs._layout import (
     project_key,
 )
 from orss.services.jobs._safedir import check_free_output_dir
-from orss.services.jobs._store import JobStore, parse_entry
-from orss.services.jobs._text import escape_text, find_nonfinite, has_control_characters
+from orss.services.jobs._store import MAX_PROBLEMS, JobStore, parse_entry
+from orss.services.jobs._text import (
+    escape_text,
+    find_nonfinite,
+    has_control_characters,
+    json_shape_problem,
+)
 from orss.services.jobs.models import (
     TERMINAL_STATES,
     CostEstimate,
+    FieldIssue,
+    JobDetails,
+    JobErrorInfo,
     JobInput,
     JobListing,
     JobOutcome,
-    JobProblem,
     JobProgress,
     JobStatus,
     OperationInfo,
+    Problem,
     PruneResult,
     WaitResult,
-    error_info,
     utc_now,
 )
 from orss.services.jobs.registry import DEFAULT_REGISTRY, OperationRegistry, ResolvedOperation
 
 if TYPE_CHECKING:
-    from orss.services.projects import Workspace
+    from orss.services.projects import DeleteResult, Workspace
 
 __all__ = [
     "DEFAULT_LIST_LIMIT",
     "DEFAULT_LOG_LINES",
+    "MAX_CONCURRENT_LIMIT",
     "MAX_INPUTS",
     "MAX_LABEL_CHARS",
     "MAX_LIST_LIMIT",
+    "MAX_WAIT_S",
+    "MIN_POLL_INTERVAL_S",
     "WORKSPACE_JOBS_DIR",
     "JobRunner",
+    "delete_project",
 ]
 
 DEFAULT_LOG_LINES = 20
 """Log lines returned by :meth:`JobRunner.status` unless asked otherwise."""
-DEFAULT_LIST_LIMIT = 100
+DEFAULT_LIST_LIMIT = 50
+"""Page size of :meth:`JobRunner.list_jobs` unless asked otherwise."""
 MAX_LIST_LIMIT = 1000
+MAX_WAIT_S = 60.0
+"""Longest ``wait(timeout_s)``: an adapter's request must not outlive its own timeout."""
+MIN_POLL_INTERVAL_S = 0.05
+"""Shortest ``wait`` poll interval: each poll takes the directory lock."""
+MAX_CONCURRENT_LIMIT = 64
+MAX_PRUNE_AGE_S = 1000 * 365.25 * 86400.0
+_MAX_PATH_CHARS = 4096
 MAX_LABEL_CHARS = 200
 MAX_INPUTS = 100
 WORKSPACE_JOBS_DIR = ".orss-jobs"
@@ -112,7 +144,10 @@ _ALL_STATES: tuple[str, ...] = (
 )
 _FINAL_STATES: tuple[str, ...] = ("succeeded", "failed", "cancelled")
 
-_F = TypeVar("_F", bound=Callable[..., Any])
+_CURSOR_SCOPE: Final = "jobs"
+_QUEUE_CAP = 2**40
+"""A queued job's ``change_counter`` includes ``_QUEUE_CAP - queue_position`` (every other job
+includes ``_QUEUE_CAP``), so a job moving up the queue, and then starting, only increases it."""
 
 
 def _new_job_id() -> str:
@@ -120,8 +155,13 @@ def _new_job_id() -> str:
 
 
 def _guarded[F: Callable[..., Any]](method: F) -> F:
-    """Make a public method raise only :class:`~orss.errors.JobError`: operating-system errors
-    become ``JobStorageError`` and stray argument errors ``InvalidJobRequestError``."""
+    """Make a public method turn operating-system failures into ``JobStorageError``.
+
+    Only ``OSError`` (and a link or directory in the way, ``ProductError``) is converted. A bad
+    argument is refused by the method's own explicit checks with ``InvalidJobRequestError``; a
+    ``TypeError``, ``ValueError`` or pydantic error that gets this far is a bug in the runner or
+    in an operation's estimator and propagates, so that an adapter reports it as an internal
+    error instead of blaming the client."""
 
     @functools.wraps(method)
     def wrapper(self: "JobRunner", *args: Any, **kwargs: Any) -> Any:
@@ -130,21 +170,19 @@ def _guarded[F: Callable[..., Any]](method: F) -> F:
         except JobError:
             raise
         except (OSError, ProductError) as exc:  # ProductError: a link or directory in the way
+            reason = f"{type(exc).__name__}: {self._scrub_for(None).text(escape_text(exc, 500))}"
             raise JobStorageError(
-                f"{method.__name__}() could not use the jobs directory "
-                f"{str(self._store_root())!r}: {type(exc).__name__}: {exc}. Check that it "
+                f"{method.__name__}() could not use the jobs directory: {reason}. Check that it "
                 "exists, is writable and has free space",
-                details={
-                    "path": str(self._store_root()),
-                    "os_error": f"{type(exc).__name__}: {exc}",
-                },
-            ) from exc
-        except (TypeError, ValueError, OverflowError) as exc:
-            raise InvalidJobRequestError(
-                f"invalid argument to {method.__name__}(): {type(exc).__name__}: {exc}"
+                details={"os_error": reason},
             ) from exc
 
     return cast("F", wrapper)
+
+
+def _show(value: object) -> str:
+    """``value`` as a short, escaped text for an error message."""
+    return escape_text(repr(value), 80)
 
 
 def _check_text(value: object, name: str, *, allow_none: bool = False) -> None:
@@ -161,7 +199,7 @@ def _check_number(
     integers too large for a float."""
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise InvalidJobRequestError(
-            f"{name} must be a number of seconds, got {type(value).__name__} {value!r}"
+            f"{name} must be a number of seconds, got {type(value).__name__} {_show(value)}"
         )
     try:
         number = float(value)
@@ -172,16 +210,16 @@ def _check_number(
         bound = f"above {minimum:g}" if exclusive else f"{minimum:g} or more"
         if maximum is not None:
             bound += f" and at most {maximum:g}"
-        raise InvalidJobRequestError(f"{name} must be a finite number {bound}, got {value!r}")
+        raise InvalidJobRequestError(f"{name} must be a finite number {bound}, got {_show(value)}")
     return number
 
 
 def _check_int(value: object, name: str, *, minimum: int, maximum: int | None = None) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
-        raise InvalidJobRequestError(f"{name} must be an integer, got {value!r}")
+        raise InvalidJobRequestError(f"{name} must be an integer, got {_show(value)}")
     if value < minimum or (maximum is not None and value > maximum):
         bound = f"at least {minimum}" + (f" and at most {maximum}" if maximum is not None else "")
-        raise InvalidJobRequestError(f"{name} must be {bound}, got {value!r}")
+        raise InvalidJobRequestError(f"{name} must be {bound}, got {_show(value)}")
     return value
 
 
@@ -191,13 +229,13 @@ def _check_states(states: object, allowed: Sequence[str]) -> frozenset[str] | No
     if isinstance(states, str) or not isinstance(states, Collection):
         raise InvalidJobRequestError(
             f"states must be a collection of state names such as ['queued', 'running'], "
-            f"got {states!r}",
+            f"got {_show(states)}",
             valid=allowed,
         )
     for item in states:
         if not isinstance(item, str):
             raise InvalidJobRequestError(
-                f"states must contain only text, got {item!r}", valid=allowed
+                f"states must contain only text, got {_show(item)}", valid=allowed
             )
     wanted = frozenset(states)
     bad = sorted(wanted - set(allowed))
@@ -208,6 +246,74 @@ def _check_states(states: object, allowed: Sequence[str]) -> frozenset[str] | No
     return wanted
 
 
+def _decode_cursor(cursor: object) -> int:
+    """The sequence number inside an opaque ``cursor`` of :meth:`JobRunner.list_jobs`."""
+    position = decode_cursor(cursor, _CURSOR_SCOPE, error=InvalidJobRequestError)
+    if not isinstance(position, int) or position < 0:
+        raise InvalidJobRequestError("cursor must be the next_cursor of a previous listing")
+    return position
+
+
+class _Scrub:
+    """Replaces the absolute paths a job knows by placeholders (``<output>``, ``<project>``,
+    ``<jobs>``, ``<workspace>``), longest first, in the texts of a client-facing view."""
+
+    def __init__(self, pairs: Iterable[tuple[str | None, str]]) -> None:
+        unique = {needle: name for needle, name in pairs if needle and len(needle) > 1}
+        self._pairs = sorted(unique.items(), key=lambda item: len(item[0]), reverse=True)
+
+    def text(self, value: str) -> str:
+        for needle, name in self._pairs:
+            if needle in value:
+                value = value.replace(needle, name)
+        return value
+
+    def json(self, value: JsonValue) -> JsonValue:
+        if isinstance(value, str):
+            return self.text(value)
+        if isinstance(value, list):
+            return [self.json(item) for item in value]
+        if isinstance(value, dict):
+            return {key: self.json(item) for key, item in value.items()}
+        return value
+
+    def error(self, info: JobErrorInfo | None) -> JobErrorInfo | None:
+        if info is None:
+            return None
+        return info.model_copy(
+            update={
+                "message": self.text(info.message),
+                "detail": None if info.detail is None else self.text(info.detail),
+                "details": {key: self.json(item) for key, item in info.details.items()},
+                "field_errors": tuple(
+                    FieldIssue(path=f.path, message=self.text(f.message)) for f in info.field_errors
+                ),
+            }
+        )
+
+
+class _ProjectInfo(NamedTuple):
+    root: str | None
+    area: Area | None
+    inputs: tuple[JobInput, ...]
+    project_id: str | None
+
+
+def _estimate_of(op: ResolvedOperation, instance: BaseModel) -> CostEstimate | None:
+    """The estimator's answer. An estimator is the operation author's code: whatever it raises
+    (including a pydantic error for an invalid ``CostEstimate``) is the author's bug and
+    propagates; a wrong return type is one too."""
+    if op.estimator is None:
+        return None
+    estimate = op.estimator(instance)
+    if not isinstance(estimate, CostEstimate):
+        raise TypeError(
+            f"the cost estimator of {op.spec.name!r} must return a CostEstimate, got "
+            f"{type(estimate).__name__}"
+        )
+    return estimate
+
+
 class JobRunner:
     """Runs registered operations as jobs in worker processes.
 
@@ -215,9 +321,9 @@ class JobRunner:
         jobs_dir: directory holding all job state (created if missing). Runners in different
             processes may share it. A directory written by an older version of ORSS is
             refused.
-        max_concurrent: jobs running at once; further jobs wait in the queue, oldest first.
-            Stored in the jobs directory so that every runner and supervisor agrees: giving a
-            value changes the stored one, omitting it uses the stored one (2 for a new
+        max_concurrent: jobs running at once (1 to 64); further jobs wait in the queue, oldest
+            first. Stored in the jobs directory so that every runner and supervisor agrees:
+            giving a value changes the stored one, omitting it uses the stored one (2 for a new
             directory).
         registry: operations to offer; the default registry is empty (the test operations
             come from ``OperationRegistry.with_builtins()``).
@@ -246,13 +352,9 @@ class JobRunner:
         workspace: "Workspace | None" = None,
     ) -> None:
         try:
-            if max_concurrent is not None and (
-                isinstance(max_concurrent, bool)
-                or not isinstance(max_concurrent, int)
-                or max_concurrent < 1
-            ):
-                raise InvalidJobRequestError(
-                    f"max_concurrent must be an integer of at least 1, got {max_concurrent!r}"
+            if max_concurrent is not None:
+                _check_int(
+                    max_concurrent, "max_concurrent", minimum=1, maximum=MAX_CONCURRENT_LIMIT
                 )
             self._default_grace_s = _check_number(
                 default_cancel_grace_s,
@@ -272,13 +374,13 @@ class JobRunner:
                 ("monotonic", monotonic),
             ):
                 if not callable(fn):
-                    raise InvalidJobRequestError(f"{label} must be callable, got {fn!r}")
+                    raise InvalidJobRequestError(f"{label} must be callable, got {_show(fn)}")
             self._store = JobStore(jobs_dir)
             if max_concurrent is not None:
                 self._store.set_max_concurrent(max_concurrent)
         except OSError as exc:
             raise JobStorageError(
-                f"cannot use the jobs directory {jobs_dir!r}: {exc}",
+                f"cannot use the jobs directory {_show(str(jobs_dir))}: {exc}",
                 details={"path": str(jobs_dir), "os_error": f"{type(exc).__name__}: {exc}"},
             ) from exc
         self._workspace = workspace
@@ -301,12 +403,14 @@ class JobRunner:
         cls, workspace: "Workspace", *, jobs_dir_name: str = WORKSPACE_JOBS_DIR, **kwargs: Any
     ) -> "JobRunner":
         """A runner whose jobs directory is ``<workspace root>/.orss-jobs`` and that accepts
-        ``submit(project=<slug>)``.
+        ``submit(project=<slug>)`` and ``list_jobs(project=<slug>)``.
 
         This is the way an HTTP API or MCP server makes a runner: a client then names projects
-        by slug only, and no client-supplied path reaches the file system (``project_root`` and
-        ``output_dir`` stay for library use, where the caller is trusted). The jobs directory
-        is not a project slug (it starts with a dot), so ``Workspace.list`` never shows it.
+        by slug only, and no client-supplied path reaches the file system. Such a runner
+        **refuses** ``project_root`` and ``output_dir`` (in ``submit``) and ``project_root`` (in
+        ``list_jobs``) with ``InvalidJobRequestError``, so an adapter that forwards every
+        argument it receives cannot be talked into a path. The jobs directory is not a project
+        slug (it starts with a dot), so ``Workspace.list`` never shows it.
 
         Args:
             workspace: the configured workspace.
@@ -329,7 +433,7 @@ class JobRunner:
             )
         if not isinstance(jobs_dir_name, str) or not _JOBS_DIR_NAME.fullmatch(jobs_dir_name):
             raise InvalidJobRequestError(
-                f"jobs_dir_name {jobs_dir_name!r} must be a dot and a plain name such as "
+                f"jobs_dir_name {_show(jobs_dir_name)} must be a dot and a plain name such as "
                 f"{WORKSPACE_JOBS_DIR!r} (a name starting with a dot cannot be a project slug)"
             )
         if "jobs_dir" in kwargs or "workspace" in kwargs:
@@ -345,7 +449,7 @@ class JobRunner:
 
     @property
     def jobs_dir(self) -> Path:
-        """Absolute path of the jobs directory."""
+        """Absolute path of the jobs directory (for the code that runs the server)."""
         return self._store.root
 
     @property
@@ -358,7 +462,7 @@ class JobRunner:
         value = self._clock()
         if not isinstance(value, datetime) or value.tzinfo is None:
             raise InvalidJobRequestError(
-                f"the clock must return a timezone-aware datetime, got {value!r}"
+                f"the clock must return a timezone-aware datetime, got {_show(value)}"
             )
         return value.astimezone(UTC)
 
@@ -375,7 +479,9 @@ class JobRunner:
     ) -> CostEstimate | None:
         """Estimated time and disk of a job, or ``None`` if the operation has no estimator.
 
-        Validates the parameters exactly as :meth:`submit` does.
+        Validates the parameters exactly as :meth:`submit` does. The estimator is the
+        operation author's code: if it raises, that is a bug in the operation and the exception
+        propagates (an adapter answers it as an internal error, never as a client error).
 
         Raises:
             UnknownOperationError, InvalidJobParametersError: as for :meth:`submit`.
@@ -384,21 +490,7 @@ class JobRunner:
         _check_text(operation, "operation")
         op = self._registry.get(operation)
         instance, _ = self._validate_parameters(op, parameters)
-        return self._estimate(op, instance)
-
-    @staticmethod
-    def _estimate(op: ResolvedOperation, instance: BaseModel) -> CostEstimate | None:
-        if op.estimator is None:
-            return None
-        try:
-            return op.estimator(instance)
-        except JobError:
-            raise
-        except Exception as exc:
-            raise InvalidJobRequestError(
-                f"the cost estimator of {op.spec.name!r} failed: {type(exc).__name__}: "
-                f"{escape_text(exc, 500)}"
-            ) from exc
+        return _estimate_of(op, instance)
 
     @staticmethod
     def _validate_parameters(
@@ -425,6 +517,14 @@ class JobRunner:
                 f"parameters for operation {name!r} must be a mapping of field names to values "
                 f"or a {model.__name__}, got {type(parameters).__name__}",
                 field_errors=[("parameters", "expected a mapping")],
+                valid=fields,
+            )
+        hostile = json_shape_problem(data)
+        if hostile is not None:
+            raise InvalidJobParametersError(
+                f"parameters for operation {name!r} are refused: {hostile}. Give plain, "
+                "shallow data",
+                field_errors=[("parameters", hostile)],
                 valid=fields,
             )
         try:
@@ -475,18 +575,23 @@ class JobRunner:
         Args:
             operation: a registered operation name.
             parameters: mapping or the operation's parameter model; validated before anything
-                is written. NaN and infinite numbers are refused; the serialised job record
-                (parameters included) is limited to 512 KiB.
+                is written. NaN and infinite numbers are refused, as are nesting deeper than
+                32 levels, more than 100,000 values and integers of more than 256 bits; the
+                serialised job record (parameters included) is limited to 512 KiB.
             project: the slug of the project the job belongs to, resolved with
                 ``Workspace.path`` (needs a runner made by :meth:`for_workspace`). This is what
                 an HTTP or MCP adapter passes. Exclusive with ``project_root``; the rest is as
-                for ``project_root``.
-            project_root: the project the job belongs to (validated as a project). The job's
+                for ``project_root``. An unknown slug raises the project store's own
+                ``ProjectNotFoundError`` (code ``project_not_found``), an invalid one
+                ``InvalidProjectError``.
+            project_root: library use only (a runner made by :meth:`for_workspace` refuses
+                it): the project the job belongs to (validated as a project). The job's
                 output directory is ``<project_root>/<area>/<job_id>``, computed with
                 ``resolve_in_project`` at submit and again in the worker immediately before
                 it creates the directory; a symbolic link anywhere on the way refuses the job.
-            area: ``"outputs"`` (default) or ``"cache"``; needs ``project_root``.
-            output_dir: only for a job without a project: the directory the operation writes
+            area: ``"outputs"`` (default) or ``"cache"``; needs a project.
+            output_dir: library use only (a runner made by :meth:`for_workspace` refuses it),
+                and only for a job without a project: the directory the operation writes
                 into (created when the job starts). Refused: ``/``, the home directory and its
                 parents, anything overlapping the jobs directory, an existing file, and an
                 existing directory that is not empty (a job never writes into existing data).
@@ -505,7 +610,11 @@ class JobRunner:
                 status's ``inputs`` instead.
             idempotency_key: 1-128 characters from ``A-Z a-z 0-9 . _ : -``. A second submit with
                 the same key (in the same project) and the same request returns the existing
-                job; the same key with a different request raises ``IdempotencyConflictError``.
+                job, whatever has become of it, even a finished job that wrote into an
+                ``output_dir`` which is no longer empty; the same key with a different request
+                raises ``IdempotencyConflictError``. The request is the operation, parameters,
+                inputs, project (and its id), area, output directory, ``label`` and
+                ``cancel_grace_s``.
             label: free text (up to 200 characters, no control characters) to recognise the job.
             cancel_grace_s: seconds between a cancel request and terminating the worker (above
                 0, at most seven days); the runner's default when omitted.
@@ -517,7 +626,8 @@ class JobRunner:
             UnknownOperationError: no such operation (lists the registered ones).
             InvalidJobParametersError: the parameters are invalid (names each field path).
             InvalidJobRequestError: another argument is invalid (wrong type, bad project,
-                missing input revision, ...).
+                missing input revision, a raw path given to a workspace runner, ...).
+            orss.errors.ProjectError: ``project`` is not a valid slug or names no project.
             UnsafeJobOutputError: the output location is refused.
             IdempotencyConflictError: see ``idempotency_key``.
             JobStorageError: the jobs directory cannot be used.
@@ -552,19 +662,31 @@ class JobRunner:
             or not IDEMPOTENCY_KEY_PATTERN.fullmatch(idempotency_key)
         ):
             raise InvalidJobRequestError(
-                f"idempotency_key {idempotency_key!r} is invalid: use 1-128 characters from "
-                "A-Z a-z 0-9 . _ : -, starting with a letter or digit"
+                f"idempotency_key {_show(idempotency_key)} is invalid: use 1-128 characters "
+                "from A-Z a-z 0-9 . _ : -, starting with a letter or digit"
             )
         if area is not None and area not in ("outputs", "cache"):
             raise InvalidJobRequestError(
-                f"area must be 'outputs' or 'cache', got {area!r}", valid=("outputs", "cache")
+                f"area must be 'outputs' or 'cache', got {_show(area)}",
+                valid=("outputs", "cache"),
             )
+        if self._workspace is not None and (project_root is not None or output_dir is not None):
+            raise InvalidJobRequestError(
+                "this runner belongs to a workspace and takes projects by slug only: pass "
+                "project=<slug>, not project_root or output_dir (a path from a client is never "
+                "used)",
+                field_errors=[
+                    ("project_root" if project_root is not None else "output_dir", "not accepted")
+                ],
+            )
+        slug: str | None = None
         if project is not None:
             if project_root is not None:
                 raise InvalidJobRequestError(
                     "give project (a slug in the workspace) or project_root (a directory), not both"
                 )
             project_root = self._project_path(project)
+            slug = project
         if project_root is not None and output_dir is not None:
             raise InvalidJobRequestError(
                 "give project or project_root (the output goes to <project>/<area>/<job_id>) or "
@@ -572,9 +694,10 @@ class JobRunner:
             )
         if project_root is None and (area is not None or inputs or run_name is not None):
             raise InvalidJobRequestError("area, inputs and run_name need project or project_root")
-        root, area_name, job_inputs = self._check_project(project_root, area, inputs, run_name)
-        free_dir = self._check_free_dir(output_dir)
-        estimate = self._estimate(op, instance)
+        found = self._check_project(project_root, area, inputs, run_name, slug=slug)
+        root, area_name, job_inputs = found.root, found.area, found.inputs
+        free_dir = self._check_free_dir(output_dir, check_empty=False)
+        estimate = _estimate_of(op, instance)
         parameters_size = len(json.dumps(data, allow_nan=False).encode("utf-8"))
         if parameters_size > MAX_RECORD_BYTES // 2:
             raise InvalidJobParametersError(
@@ -592,8 +715,11 @@ class JobRunner:
                     "parameters": data,
                     "inputs": [i.model_dump() for i in job_inputs],
                     "project_root": root,
+                    "project_id": found.project_id,
                     "area": area_name,
                     "output_dir": free_dir,
+                    "label": label,
+                    "cancel_grace_s": grace,
                 },
                 sort_keys=True,
                 allow_nan=False,
@@ -605,11 +731,15 @@ class JobRunner:
                 if existing is not None:
                     self._maintain_locked()
                     return self._status(existing)
+            if free_dir is not None:
+                # After the key lookup: a finished job's directory is no longer empty, and
+                # repeating its request must return the job, not complain.
+                check_free_output_dir(Path(free_dir), self._store.root, check_empty=True)
             job_id = self._id_factory()
             paths = self._store.paths(job_id)
             if paths.directory.exists():
                 raise InvalidJobRequestError(
-                    f"a job with id {job_id!r} already exists; ids must be unique"
+                    f"a job with id {_show(job_id)} already exists; ids must be unique"
                 )
             out: str | None = None
             out_rel: str | None = None
@@ -624,6 +754,8 @@ class JobRunner:
                 operation=op.spec,
                 parameters=data,  # type: ignore[arg-type]  # JSON-mode dump
                 label=label,
+                project=slug,
+                project_id=found.project_id,
                 project_root=root,
                 area=area_name,
                 output_dir=out,
@@ -647,18 +779,19 @@ class JobRunner:
             try:
                 write_text(staging / "job.json", record_json)
                 write_text(staging / "state.json", StateFile(state="queued").model_dump_json())
-                # The index entry first: a crash then leaves an entry without a job (removed
-                # when seen), never a job that no index knows.
+                if idempotency_key is not None:
+                    # The key first, while the job directory does not exist yet: a crash at any
+                    # later step then leaves either no job (the key points at nothing, which a
+                    # lookup treats as free) or a job that holds its key. Never a job without
+                    # its key, which would let a retry create a second one.
+                    write_text(self._store.idempotency_file(root, idempotency_key), job_id)
+                # The index entry before the job: a crash then leaves an entry without a job
+                # (removed when seen), never a job that no index knows.
                 self._store.place_entry(record, "queued")
                 staging.rename(paths.directory)
             except BaseException:
-                import shutil
-
                 shutil.rmtree(staging, ignore_errors=True)
                 raise
-            if idempotency_key is not None:
-                with contextlib.suppress(OSError, ProductError):
-                    write_text(self._store.idempotency_file(root, idempotency_key), job_id)
             with contextlib.suppress(OSError):
                 # Starting is best effort here: the job exists and stays queued if it fails
                 # (a full disk, say); any later status call tries again.
@@ -680,15 +813,19 @@ class JobRunner:
             return None
         if record.request_fingerprint != fingerprint:
             raise IdempotencyConflictError(
-                f"idempotency key {key!r} was already used by job {existing!r} for a different "
-                "request (operation, parameters, inputs or output location differ). Use a new "
-                "key for a new request, or repeat the original request to get that job",
+                f"idempotency key {_show(key)} was already used by job {existing!r} for a "
+                "different request (operation, parameters, inputs, project, output location, "
+                "label or cancel grace differ). Use a new key for a new request, or repeat the "
+                "original request to get that job",
                 details={"existing_job_id": existing, "idempotency_key": key},
             )
         return existing
 
     def _project_path(self, project: object) -> Path:
-        """The directory of project ``project`` (a slug) in this runner's workspace."""
+        """The directory of project ``project`` (a slug) in this runner's workspace.
+
+        The project store's own errors for a slug it refuses propagate (``project_not_found``,
+        ``invalid_project``): an adapter maps them like any other project call."""
         if self._workspace is None:
             raise InvalidJobRequestError(
                 "project (a slug) needs a runner made with JobRunner.for_workspace(workspace); "
@@ -696,9 +833,9 @@ class JobRunner:
             )
         try:
             return self._workspace.path(project)  # type: ignore[arg-type]
-        except OrssError as exc:
+        except ProductError as exc:  # a symbolic link where the project should be
             raise InvalidJobRequestError(
-                f"project {escape_text(project, 100)!r} is not usable: {escape_text(exc, 500)}",
+                f"project {escape_text(project, 100)!r} is not usable: {escape_text(exc, 300)}",
                 field_errors=[("project", escape_text(exc, 300))],
             ) from exc
 
@@ -727,21 +864,23 @@ class JobRunner:
         area: str | None,
         inputs: Iterable[JobInput | Mapping[str, str]],
         run_name: str | None = None,
-    ) -> tuple[str | None, Area | None, tuple[JobInput, ...]]:
+        *,
+        slug: str | None = None,
+    ) -> _ProjectInfo:
         if project_root is None:
-            return None, None, ()
+            return _ProjectInfo(None, None, (), None)
         if not isinstance(project_root, str | os.PathLike):
             raise InvalidJobRequestError(
                 f"project_root must be a path, got {type(project_root).__name__}"
             )
         from orss.services.projects import get_document, open_project
 
+        shown = f"project {slug!r}" if slug is not None else f"project_root {_show(project_root)}"
         try:
             summary = open_project(os.fspath(project_root))
         except OrssError as exc:
             raise InvalidJobRequestError(
-                f"project_root {str(project_root)!r} is not usable as a project: "
-                f"{escape_text(exc, 500)}"
+                f"{shown} is not usable as a project: {escape_text(exc, 500)}"
             ) from exc
         root = os.path.realpath(summary.root)
         area_name = cast("Area", area or "outputs")
@@ -751,16 +890,18 @@ class JobRunner:
         for index, item in enumerate(inputs):
             if len(pinned) >= MAX_INPUTS:
                 raise InvalidJobRequestError(f"at most {MAX_INPUTS} inputs are allowed")
+            if not isinstance(item, JobInput | Mapping):
+                raise InvalidJobRequestError(
+                    f"invalid input: inputs[{index}] must be a JobInput or a mapping with kind, "
+                    f"name and revision_id, got {type(item).__name__}",
+                    field_errors=[(f"inputs[{index}]", "expected a mapping")],
+                )
             try:
                 parsed = item if isinstance(item, JobInput) else JobInput.model_validate(dict(item))
-            except (ValidationError, TypeError, ValueError) as exc:
-                detail = (
-                    "; ".join(
-                        f"inputs[{index}].{'.'.join(str(p) for p in e['loc'])}: {e['msg']}"
-                        for e in exc.errors()
-                    )
-                    if isinstance(exc, ValidationError)
-                    else str(exc)
+            except ValidationError as exc:
+                detail = "; ".join(
+                    f"inputs[{index}].{'.'.join(str(p) for p in e['loc'])}: {e['msg']}"
+                    for e in exc.errors()
                 )
                 raise InvalidJobRequestError(
                     f"invalid input: {detail}. Give kind (scene, sensor, atmosphere or run), "
@@ -771,24 +912,26 @@ class JobRunner:
                 found = get_document(root, parsed.kind, parsed.name, parsed.revision_id)
             except OrssError as exc:
                 raise InvalidJobRequestError(
-                    f"input {parsed.kind}/{parsed.name} revision {parsed.revision_id[:12]}... "
-                    f"does not exist in the project: {escape_text(exc, 500)}",
+                    f"input {parsed.kind}/{escape_text(parsed.name, 100)} revision "
+                    f"{parsed.revision_id[:12]}... does not exist in the project: "
+                    f"{escape_text(exc, 500)}",
                     field_errors=[(f"inputs[{index}]", "no such revision")],
                 ) from exc
             if found.revision.revision_id != parsed.revision_id:
                 raise InvalidJobRequestError(
                     f"inputs[{index}].revision_id must be the full revision id of "
-                    f"{parsed.kind}/{parsed.name}",
+                    f"{parsed.kind}/{escape_text(parsed.name, 100)}",
                     field_errors=[(f"inputs[{index}].revision_id", "not a full revision id")],
                 )
             if any(p.kind == parsed.kind and p.name == parsed.name for p in pinned):
                 raise InvalidJobRequestError(
-                    f"input {parsed.kind}/{parsed.name} is listed twice; pin one revision of it"
+                    f"input {parsed.kind}/{escape_text(parsed.name, 100)} is listed twice; pin "
+                    "one revision of it"
                 )
             pinned.append(parsed)
-        return root, area_name, tuple(pinned)
+        return _ProjectInfo(root, area_name, tuple(pinned), summary.project_id)
 
-    def _check_free_dir(self, output_dir: object) -> str | None:
+    def _check_free_dir(self, output_dir: object, *, check_empty: bool) -> str | None:
         if output_dir is None:
             return None
         if not isinstance(output_dir, str | os.PathLike):
@@ -796,9 +939,14 @@ class JobRunner:
                 f"output_dir must be a path, got {type(output_dir).__name__}"
             )
         raw = os.fspath(output_dir)
-        if not isinstance(raw, str) or not raw or "\x00" in raw:
-            raise InvalidJobRequestError(f"output_dir must be a non-empty path, got {raw!r}")
-        return str(check_free_output_dir(Path(raw).absolute(), self._store.root, check_empty=True))
+        if not isinstance(raw, str) or not raw or "\x00" in raw or len(raw) > _MAX_PATH_CHARS:
+            raise InvalidJobRequestError(
+                f"output_dir must be a non-empty path of at most {_MAX_PATH_CHARS} characters, "
+                f"got {_show(raw)}"
+            )
+        return str(
+            check_free_output_dir(Path(raw).absolute(), self._store.root, check_empty=check_empty)
+        )
 
     @staticmethod
     def _resolve_output(root: str, area: str, job_id: str) -> Path:
@@ -808,9 +956,9 @@ class JobRunner:
             return resolve_in_project(root, area, job_id)
         except OrssError as exc:
             raise UnsafeJobOutputError(
-                f"the output location for job {job_id!r} in project {root!r} is unsafe: "
+                f"the output location for job {job_id!r} in the project is unsafe: "
                 f"{escape_text(exc, 500)}",
-                details={"path": f"{root}/{area}/{job_id}"},
+                details={"path": f"{area}/{job_id}"},
             ) from exc
 
     # ------------------------------------------------------------------ queries
@@ -819,30 +967,53 @@ class JobRunner:
         self._store.maintain_locked(now=self._now)
 
     def _maintain(self) -> None:
-        """Finish jobs whose workers vanished and start queued jobs that can run."""
-        with self._lock_guard, self._store.lock():
-            self._maintain_locked()
+        """Finish jobs whose workers vanished, start queued jobs that can run, and enforce
+        deadlines. Waiting for a signalled worker to exit happens here *between* two passes,
+        with no lock held: one slow call never stalls the other threads."""
+        for _ in range(3):
+            with self._lock_guard, self._store.lock():
+                self._maintain_locked()
+            awaiting = self._store.take_awaiting()
+            if not awaiting:
+                return
+            deadline = time.monotonic() + _store_module.TERM_WAIT_S
+            while time.monotonic() < deadline and any(
+                self._store.is_alive(job_id) for job_id in awaiting
+            ):
+                time.sleep(0.02)
 
     def _queue_position(self, record: JobRecord) -> int:
         prefix = f"{record.seq:012d}"
         return 1 + sum(1 for name in self._store.entry_names("queued") if name < prefix)
 
-    def _status(
+    def _scrub_for(self, record: JobRecord | None) -> _Scrub:
+        pairs: list[tuple[str | None, str]] = []
+        if record is not None:
+            pairs += [(record.output_dir, "<output>"), (record.project_root, "<project>")]
+        root = self._store.root
+        pairs += [(str(root), "<jobs>"), (os.path.realpath(root), "<jobs>")]
+        if self._workspace is not None:
+            pairs.append((str(self._workspace.root), "<workspace>"))
+        return _Scrub(pairs)
+
+    def _view(
         self,
         job_id: str,
         *,
         log_lines: int = DEFAULT_LOG_LINES,
         queue_position: int | None = None,
         state: StateFile | None = None,
+        internal: bool = False,
     ) -> JobStatus:
         record = self._store.read_record(job_id)
         if state is None:
             state = self._store.read_state(job_id)
         paths = self._store.paths(job_id)
-        warnings: list[str] = list(state.notes)
+        scrub = _Scrub(()) if internal else self._scrub_for(record)
+        warnings: list[str] = [scrub.text(note) for note in state.notes]
         progress_file, warning = self._store.read_progress(job_id)
         if warning:
-            warnings.append(warning)
+            warnings.append(scrub.text(warning))
         progress = JobProgress(
             fraction=progress_file.fraction if progress_file else 0.0,
             stage=escape_text(progress_file.stage, 200) if progress_file else "",
@@ -857,47 +1028,73 @@ class JobRunner:
         except FileNotFoundError:
             pass
         except OSError as exc:
-            warnings.append(f"log file {str(paths.log)!r} cannot be read: {exc}")
+            warnings.append(f"the log file cannot be read: {escape_text(exc.strerror or exc, 200)}")
         if log_lines > 0 and log_size:
             try:
                 log_tail = tuple(
-                    escape_text(line, 500) for line in tail_lines(paths.log, log_lines)
+                    scrub.text(escape_text(line, 500)) for line in tail_lines(paths.log, log_lines)
                 )
             except OSError as exc:
-                warnings.append(f"log file {str(paths.log)!r} cannot be read: {exc}")
+                warnings.append(
+                    f"the log file cannot be read: {escape_text(exc.strerror or exc, 200)}"
+                )
         if state.state == "queued" and queue_position is None:
             queue_position = self._queue_position(record)
-        return JobStatus(
-            job_id=job_id,
-            operation=record.operation.name,
-            label=record.label,
-            state=state.state,
-            submitted_utc=record.submitted_utc,
-            started_utc=state.started_utc,
-            finished_utc=state.finished_utc,
-            project_root=record.project_root,
-            area=record.area,
-            output_dir=record.output_dir,
-            output_path=record.output_path,
-            inputs=record.inputs,
-            idempotency_key=record.idempotency_key,
-            outputs_partial=state.outputs_partial,
-            change_counter=state.revision
-            + (progress_file.sequence if progress_file else 0)
-            + log_size,
-            cancel_requested=state.state in ("starting", "running")
-            and paths.cancel_marker.exists(),
-            cancel_mode=state.cancel_mode,
-            progress=progress,
-            log_tail=log_tail,
-            error=state.error,
-            cost_estimate=record.cost_estimate,
-            queue_position=queue_position if state.state == "queued" else None,
-            supervisor_pid=state.supervisor_pid,
-            worker_pid=state.worker_pid,
-            exit_code=state.exit_code,
-            warnings=tuple(warnings),
+        cancel_marker = paths.cancel_marker.exists()
+        queue_part = (
+            _QUEUE_CAP - queue_position
+            if state.state == "queued" and queue_position is not None
+            else _QUEUE_CAP
         )
+        shared: dict[str, Any] = {
+            "job_id": job_id,
+            "operation": record.operation.name,
+            "label": record.label,
+            "state": state.state,
+            "submitted_utc": record.submitted_utc,
+            "started_utc": state.started_utc,
+            "finished_utc": state.finished_utc,
+            "project": record.project,
+            "project_id": record.project_id,
+            "area": record.area,
+            "output_path": record.output_path,
+            "inputs": record.inputs,
+            "idempotency_key": record.idempotency_key,
+            "outputs_partial": state.outputs_partial,
+            "change_counter": state.revision
+            + (progress_file.sequence if progress_file else 0)
+            + log_size
+            + (1 if cancel_marker else 0)
+            + queue_part,
+            "cancel_requested": state.state in ("starting", "running") and cancel_marker,
+            "cancel_mode": state.cancel_mode,
+            "progress": progress,
+            "log_tail": log_tail,
+            "error": scrub.error(state.error),
+            "cost_estimate": record.cost_estimate,
+            "queue_position": queue_position if state.state == "queued" else None,
+            "exit_code": state.exit_code,
+            "warnings": tuple(warnings),
+        }
+        if internal:
+            return JobDetails(
+                **shared,
+                project_root=record.project_root,
+                output_dir=record.output_dir,
+                supervisor_pid=state.supervisor_pid,
+                worker_pid=state.worker_pid,
+            )
+        return JobStatus(**shared)
+
+    def _status(
+        self,
+        job_id: str,
+        *,
+        log_lines: int = DEFAULT_LOG_LINES,
+        queue_position: int | None = None,
+        state: StateFile | None = None,
+    ) -> JobStatus:
+        return self._view(job_id, log_lines=log_lines, queue_position=queue_position, state=state)
 
     @_guarded
     def status(self, job_id: str, *, log_lines: int = DEFAULT_LOG_LINES) -> JobStatus:
@@ -906,11 +1103,11 @@ class JobRunner:
 
         **Side effects.** This is not a pure read: under the directory lock it first finishes
         jobs whose worker vanished (``failed`` with ``worker_crashed``, or the outcome the
-        operation wrote), terminates the worker of a cancelled job whose supervisor is gone and
-        whose grace period has passed (waiting up to a few seconds), and starts queued jobs that
-        can run (spawning worker processes). An HTTP adapter may call it from a ``GET``
-        handler: the effects are idempotent bookkeeping, and polling keeps the queue moving.
-        ``list_jobs`` and ``wait`` do the same.
+        operation wrote), signals the worker of a cancelled job whose supervisor is gone and
+        whose grace period has passed (and, with no lock held, waits a few seconds for it to
+        exit), and starts queued jobs that can run (spawning worker processes). An HTTP
+        adapter may call it from a ``GET`` handler: the effects are idempotent bookkeeping,
+        and polling keeps the queue moving. ``list_jobs`` and ``wait`` do the same.
 
         Raises:
             UnknownJobError: no such job (lists recent ids).
@@ -922,97 +1119,197 @@ class JobRunner:
         return self._status(job_id, log_lines=log_lines)
 
     @_guarded
+    def inspect(self, job_id: str, *, log_lines: int = DEFAULT_LOG_LINES) -> JobDetails:
+        """The internal view of a job (:class:`JobDetails`): :meth:`status` plus the absolute
+        ``project_root`` and ``output_dir``, the process ids and the error texts as stored.
+        For the code that runs the server, tests and operators; **never return it to a
+        client**."""
+        _check_text(job_id, "job_id")
+        _check_int(log_lines, "log_lines", minimum=0, maximum=1000)
+        self._maintain()
+        return cast("JobDetails", self._view(job_id, log_lines=log_lines, internal=True))
+
+    @_guarded
     def list_jobs(
         self,
         *,
+        project: str | None = None,
         project_root: str | os.PathLike[str] | None = None,
         states: Collection[str] | None = None,
-        limit: int | None = None,
-        before: str | None = None,
+        limit: int = DEFAULT_LIST_LIMIT,
+        cursor: str | None = None,
         log_lines: int = 0,
     ) -> JobListing:
         """One page of jobs, most recently submitted first.
 
         Args:
-            project_root: only jobs of this project.
+            project: only jobs of the project with this slug (needs a runner made by
+                :meth:`for_workspace`). An unknown slug raises ``ProjectNotFoundError``
+                (``project_not_found``): a project that was deleted has no listing by slug.
+            project_root: library use only (a workspace runner refuses it): only jobs of this
+                project directory.
             states: only jobs in these states (``queued``, ``starting``, ``running``,
                 ``succeeded``, ``failed``, ``cancelled``).
-            limit: page size, 1 to 1000 (default 100).
-            before: the ``next_cursor`` of the previous page.
+            limit: page size, 1 to 1000 (default 50).
+            cursor: the ``next_cursor`` of the previous page (opaque).
             log_lines: log lines to include per job (default none).
 
-        A job directory that cannot be read is reported in ``problems`` instead of failing the
-        listing. ``next_cursor`` is ``None`` on the last page. Cost: O(number of jobs) file
-        names and O(limit) file reads. Has the side effects of :meth:`status`.
+        A job directory or index entry that cannot be used is reported in ``problems`` instead
+        of failing the listing. ``next_cursor`` is ``None`` and ``has_more`` false on the last
+        page; ``total`` is given for an unfiltered listing. Cost: O(number of jobs) file names
+        and O(limit) file reads. Has the side effects of :meth:`status`.
 
         Raises:
             InvalidJobRequestError: an unknown state name (the message lists the valid ones), a
-                ``limit`` outside 1 to 1000, a malformed ``before`` or ``project_root``.
+                ``limit`` outside 1 to 1000, a malformed ``cursor`` or ``project_root``, or
+                both ``project`` and ``project_root``.
+            orss.errors.ProjectError: ``project`` is not a valid slug or names no project.
         """
         wanted = _check_states(states, _ALL_STATES)
-        page = DEFAULT_LIST_LIMIT if limit is None else limit
-        _check_int(page, "limit", minimum=1, maximum=MAX_LIST_LIMIT)
+        try:
+            check_page_limit(limit)
+        except InvalidProjectError as exc:
+            raise InvalidJobRequestError(str(exc)) from None
         _check_int(log_lines, "log_lines", minimum=0, maximum=1000)
-        cursor: int | None = None
-        if before is not None:
-            if not isinstance(before, str) or not before.isdigit() or len(before) > 15:
-                raise InvalidJobRequestError(
-                    f"before must be the next_cursor of a previous listing, got {before!r}"
-                )
-            cursor = int(before)
+        after_seq = _decode_cursor(cursor) if cursor is not None else None
+        if project is not None and project_root is not None:
+            raise InvalidJobRequestError("give project (a slug) or project_root, not both")
+        if project_root is not None and self._workspace is not None:
+            raise InvalidJobRequestError(
+                "this runner belongs to a workspace and lists by project slug: pass "
+                "project=<slug>, not project_root",
+                field_errors=[("project_root", "not accepted")],
+            )
         wanted_project: str | None = None
-        if project_root is not None:
+        if project is not None:
+            wanted_project = os.path.realpath(self._project_path(project))
+        elif project_root is not None:
             if not isinstance(project_root, str | os.PathLike):
                 raise InvalidJobRequestError("project_root must be a path")
             wanted_project = os.path.realpath(os.fspath(project_root))
         project_hash = project_key(wanted_project) if wanted_project is not None else None
         self._maintain()
-        candidates: dict[int, tuple[str, str, str]] = {}
+        problems: list[Problem] = self._store.take_problems()
+        candidates: dict[int, tuple[str, str, str, str]] = {}
         for kind in ("queued", "running", "final"):  # later kinds win a duplicate
             for name in self._store.entry_names(kind):
                 entry = parse_entry(name)
-                if entry is not None:
-                    candidates[entry.seq] = (entry.job_id, entry.project, entry.state or kind)
-        queued_seqs = sorted(seq for seq, (_, _, hint) in candidates.items() if hint == "queued")
-        problems: list[JobProblem] = []
+                if entry is None:
+                    self._store.add_problem(
+                        "index_entry_unusable",
+                        f"{kind}/{escape_text(name, 80)} is not the name of a job index entry; "
+                        "remove it by hand, or call rebuild_index()",
+                        f"{kind}/{escape_text(name, 80)}",
+                    )
+                    continue
+                candidates[entry.seq] = (entry.job_id, entry.project, entry.state or kind, name)
+        problems += self._store.take_problems()
+        queued_seqs = sorted(seq for seq, (_, _, hint, _) in candidates.items() if hint == "queued")
         jobs: list[JobStatus] = []
         next_cursor: str | None = None
         last_seq = 0
         for seq in sorted(candidates, reverse=True):
-            if cursor is not None and seq >= cursor:
+            if after_seq is not None and seq >= after_seq:
                 continue
-            job_id, project, hint = candidates[seq]
-            if project_hash is not None and project != project_hash:
+            job_id, entry_project, hint, entry_name = candidates[seq]
+            if project_hash is not None and entry_project != project_hash:
                 continue
             if wanted is not None and not self._may_match(hint, wanted):
                 continue
-            if len(jobs) >= page:
-                next_cursor = str(last_seq)  # another candidate follows this page
+            if len(jobs) >= limit:
+                next_cursor = encode_cursor(
+                    _CURSOR_SCOPE, last_seq
+                )  # another candidate follows this page
                 break
             try:
+                if (
+                    wanted_project is not None
+                    and self._store.read_record(job_id).project_root != wanted_project
+                ):
+                    continue
                 status = self._status(
                     job_id,
                     log_lines=log_lines,
                     queue_position=bisect.bisect_left(queued_seqs, seq) + 1,
                 )
             except UnknownJobError:
-                continue  # deleted while listing
+                self._drop_stale_entry(hint, entry_name, job_id)  # deleted, or never existed
+                continue
             except JobError as exc:
-                problems.append(JobProblem(job_id=job_id, error=error_info(exc)))
+                problems.append(
+                    Problem(
+                        code=exc.code,
+                        message=self._scrub_for(None).text(str(exc)),
+                        path=job_id,
+                    )
+                )
                 continue
             if wanted is not None and status.state not in wanted:
                 continue
-            if wanted_project is not None and status.project_root != wanted_project:
-                continue
             jobs.append(status)
             last_seq = seq
-        return JobListing(jobs=tuple(jobs), problems=tuple(problems), next_cursor=next_cursor)
+        filtered = wanted is not None or wanted_project is not None
+        return JobListing(
+            jobs=tuple(jobs),
+            problems=tuple(problems[:MAX_PROBLEMS]),
+            next_cursor=next_cursor,
+            has_more=next_cursor is not None,
+            total=None if filtered else len(candidates),
+        )
+
+    def _drop_stale_entry(self, hint: str, name: str, job_id: str) -> None:
+        """Remove an index entry whose job directory is gone (re-checked under the lock)."""
+        kind = "final" if hint in _FINAL_STATES else hint
+        if kind == "starting":
+            kind = "running"
+        with self._lock_guard, self._store.lock():
+            if not self._store.paths(job_id).directory.exists():
+                self._store.unlink_entry(kind, name)
 
     @staticmethod
     def _may_match(hint: str, wanted: frozenset[str]) -> bool:
         if hint == "running":  # the running directory holds starting jobs too
             return bool(wanted & {"starting", "running"})
         return hint in wanted
+
+    @_guarded
+    def project_is_busy(self, slug: str) -> bool:
+        """True while a job of the project ``slug`` has not ended (queued, starting or running).
+
+        ``Workspace.delete(slug, busy=runner.project_is_busy)`` uses it to refuse deleting a
+        project whose job is about to write into it; see :func:`delete_project`. The answer
+        is read after the side effects of :meth:`status`, so a job whose worker vanished
+        counts as ended. A job submitted after this call returns is not seen: deleting a
+        project is not safe against a submit that is racing it (the worker then refuses to
+        write into the vanished or recreated project).
+
+        Raises:
+            InvalidJobRequestError: the runner has no workspace.
+            orss.errors.ProjectError: ``slug`` is not a valid slug.
+        """
+        from orss.services.projects import check_slug
+
+        if self._workspace is None:
+            raise InvalidJobRequestError(
+                "project_is_busy needs a runner made with JobRunner.for_workspace(workspace)"
+            )
+        check_slug(slug)
+        root = os.path.realpath(self._workspace.root / slug)
+        key = project_key(root)
+        self._maintain()
+        for kind in ("queued", "running"):
+            for name in self._store.entry_names(kind):
+                entry = parse_entry(name)
+                if entry is None or entry.project != key:
+                    continue
+                try:
+                    record = self._store.read_record(entry.job_id)
+                    state = self._store.read_state(entry.job_id)
+                except JobError:
+                    continue
+                if record.project_root == root and state.state not in TERMINAL_STATES:
+                    return True
+        return False
 
     # ------------------------------------------------------------------ control
 
@@ -1077,8 +1374,7 @@ class JobRunner:
             outcome = self._store.read_outcome(job_id)
             if outcome is None or outcome.result is None:
                 raise CorruptJobStateError(
-                    f"job {job_id!r} succeeded but its result file "
-                    f"{str(self._store.paths(job_id).outcome)!r} is missing or unreadable"
+                    f"job {job_id!r} succeeded but its result file is missing or unreadable"
                 )
             result = outcome.result
         final_state = cast("Literal['succeeded', 'failed', 'cancelled']", status.state)
@@ -1088,30 +1384,46 @@ class JobRunner:
             state=final_state,
             result=result,
             error=status.error,
-            project_root=status.project_root,
-            output_dir=status.output_dir,
+            project=status.project,
+            project_id=status.project_id,
+            area=status.area,
             output_path=status.output_path,
             outputs_partial=status.outputs_partial,
         )
 
     @_guarded
     def wait(
-        self, job_id: str, timeout_s: float = 30.0, *, poll_interval_s: float = 0.05
+        self,
+        job_id: str,
+        timeout_s: float = 30.0,
+        *,
+        poll_interval_s: float = MIN_POLL_INTERVAL_S,
     ) -> WaitResult:
         """Wait until the job is final or ``timeout_s`` seconds have passed.
 
         A timeout is not an error: ``timed_out`` is true and ``status`` is the latest status.
         Interfaces should call this with a short timeout (seconds) and let the caller call
-        again, never block for the length of a job. Has the side effects of :meth:`status`.
+        again, never block for the length of a job. ``timeout_s`` is at most
+        :data:`MAX_WAIT_S` (60) and ``poll_interval_s`` at least :data:`MIN_POLL_INTERVAL_S`
+        (0.05); a value outside that is refused, not clipped. Has the side effects of
+        :meth:`status`.
 
         Raises:
-            InvalidJobRequestError: a negative or non-numeric timeout, or a non-positive poll
-                interval.
+            InvalidJobRequestError: a negative, infinite, too large or non-numeric timeout, or a
+                poll interval that is too small, too large or not a number.
             UnknownJobError: no such job.
         """
         _check_text(job_id, "job_id")
-        timeout = _check_number(timeout_s, "timeout_s", minimum=0, exclusive=False)
-        poll = _check_number(poll_interval_s, "poll_interval_s", minimum=0, exclusive=True)
+        timeout = _check_number(
+            timeout_s, "timeout_s", minimum=0, exclusive=False, maximum=MAX_WAIT_S
+        )
+        poll = _check_number(
+            poll_interval_s,
+            "poll_interval_s",
+            minimum=MIN_POLL_INTERVAL_S,
+            exclusive=False,
+            maximum=MAX_WAIT_S,
+        )
         deadline = self._monotonic() + timeout
         while True:
             status = self.status(job_id)
@@ -1127,7 +1439,9 @@ class JobRunner:
     @_guarded
     def delete(self, job_id: str) -> None:
         """Remove a job that has ended (its record, state, log and result). Files the job wrote
-        into its output directory are never touched.
+        into its output directory are never touched. The job directory is removed in one step
+        before its index entries and idempotency key, so an interrupted delete leaves either
+        the whole job (visible, key held) or none of it.
 
         Raises:
             JobNotFinishedError: the job is queued, starting or running (cancel it first).
@@ -1140,13 +1454,18 @@ class JobRunner:
     @_guarded
     def prune(self, older_than_s: float, states: Collection[str] | None = None) -> PruneResult:
         """Delete jobs that ended at least ``older_than_s`` seconds ago, in ``states`` (default
-        all final states). Output directories are never touched. Cost: one state read per
-        final job in the chosen states.
+        all final states). Output directories are never touched. The index only picks the
+        candidates: a job is deleted only if its ``state.json`` (read again under the lock)
+        says it is final, in one of ``states`` and old enough. Cost: one state read per final
+        job in the chosen states.
 
         Raises:
-            InvalidJobRequestError: a negative age, or a state that is not final.
+            InvalidJobRequestError: a negative or absurd age (over 1000 years), or a state that
+                is not final.
         """
-        age = _check_number(older_than_s, "older_than_s", minimum=0, exclusive=False)
+        age = _check_number(
+            older_than_s, "older_than_s", minimum=0, exclusive=False, maximum=MAX_PRUNE_AGE_S
+        )
         wanted = _check_states(states, _FINAL_STATES) or frozenset(_FINAL_STATES)
         cutoff = self._now() - timedelta(seconds=age)
         victims: list[tuple[int, str]] = []
@@ -1155,20 +1474,76 @@ class JobRunner:
             if entry is None or entry.state not in wanted:
                 continue
             try:
-                finished = self._store.read_state(entry.job_id).finished_utc
+                state = self._store.read_state(entry.job_id)
+            except UnknownJobError:
+                self._drop_stale_entry("final", name, entry.job_id)
+                continue
             except JobError:
                 continue
-            if finished is not None and finished <= cutoff:
+            if self._prunable(state, wanted, cutoff):
                 victims.append((entry.seq, entry.job_id))
         deleted: list[str] = []
         for _, job_id in sorted(victims, reverse=True):
             with self._lock_guard, self._store.lock(), contextlib.suppress(JobError):
-                self._store.delete_locked(job_id)
-                deleted.append(job_id)
+                if self._prunable(self._store.read_state(job_id), wanted, cutoff):
+                    self._store.delete_locked(job_id)
+                    deleted.append(job_id)
         return PruneResult(deleted=tuple(deleted))
+
+    @staticmethod
+    def _prunable(state: StateFile, wanted: frozenset[str], cutoff: datetime) -> bool:
+        return (
+            state.state in wanted
+            and state.state in TERMINAL_STATES
+            and state.finished_utc is not None
+            and state.finished_utc <= cutoff
+        )
 
     @_guarded
     def rebuild_index(self) -> int:
         """Rebuild the queued/running/final indexes from the job directories (after a manual
-        change to the directory); returns the number of jobs indexed. O(number of jobs)."""
+        change to the directory); returns the number of jobs indexed. Everything in the
+        index directories, stray entries and directories included, is removed first.
+        O(number of jobs)."""
         return self._store.rebuild_index()
+
+
+def delete_project(
+    workspace: "Workspace", runner: JobRunner, slug: str, *, force: bool = False
+) -> "DeleteResult":
+    """Delete the project ``slug`` of ``workspace``, refusing while a job of the project has not
+    ended.
+
+    A busy project is refused with :class:`~orss.errors.ProjectBusyError` before anything is
+    touched; then ``workspace.delete(slug, force=force, busy=runner.project_is_busy)`` asks once
+    more, for a job submitted in between. An adapter's delete endpoint calls this function, not
+    ``Workspace.delete`` directly, so a running render cannot lose its project.
+
+    Args:
+        workspace: the workspace; must be the one ``runner`` was made for.
+        runner: a runner made by :meth:`JobRunner.for_workspace` of ``workspace``.
+        slug: the project's slug.
+        force: delete a project that holds documents or outputs (a client sets it only after
+            the user has agreed); exactly ``True`` or ``False``.
+
+    Raises:
+        InvalidJobRequestError: ``runner`` is not a runner or belongs to another workspace.
+        orss.errors.ProjectError: busy, or as ``Workspace.delete`` (``force`` not a boolean,
+            not found, not empty, ...).
+    """
+    if not isinstance(runner, JobRunner):
+        raise InvalidJobRequestError(f"runner must be a JobRunner, got {type(runner).__name__}")
+    check_flag(force, "force")
+    if runner.workspace is None or runner.workspace.root != workspace.root:
+        raise InvalidJobRequestError(
+            "runner must be the JobRunner.for_workspace(...) runner of this workspace, so that "
+            "it knows the jobs of the project"
+        )
+    # Refuse before the store renames the project out of sight to count it, so that a refused
+    # delete never disturbs a running job; ``busy`` still covers a job submitted meanwhile.
+    if runner.project_is_busy(slug):
+        raise ProjectBusyError(
+            f"project {slug!r} is in use (a job of it is queued or running); nothing was "
+            "deleted. Wait for the job to finish or cancel it, then delete again"
+        )
+    return workspace.delete(slug, force=force, busy=runner.project_is_busy)

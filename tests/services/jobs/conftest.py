@@ -36,26 +36,45 @@ def poll(predicate: Callable[[], Any], timeout_s: float = WAIT_S, interval_s: fl
         time.sleep(interval_s)
 
 
+def _kill_recorded(runner: JobRunner, job_id: str) -> None:
+    """SIGKILL the processes the runner recorded for ``job_id`` (processes these tests started)
+    and nothing else: a recorded pid is used only while it still leads its own process group,
+    which is how the runner starts them."""
+    try:
+        details = runner.inspect(job_id, log_lines=0)
+    except Exception:
+        return
+    for pid in (details.worker_pid, details.supervisor_pid):
+        if pid and pid > 1:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                if os.getpgid(pid) == pid:
+                    os.killpg(pid, signal.SIGKILL)
+
+
+def _live_ids(runner: JobRunner) -> list[str]:
+    return [
+        job.job_id
+        for job in runner.list_jobs(states=["queued", "starting", "running"], limit=1000).jobs
+    ]
+
+
 def _stop_all(runner: JobRunner) -> None:
+    """Cancel every job still queued, starting or running. A cooperative job ends within a
+    fraction of a second; one that is still there after a short wait (it ignores cancel) is
+    killed by its recorded pids at once, so teardown never waits for a grace period."""
     for _ in range(20):
-        live = runner.list_jobs(states=["queued", "running"]).jobs
+        live = _live_ids(runner)
         if not live:
             return
-        for job in live:
+        for job_id in live:
             with contextlib.suppress(Exception):
-                runner.cancel(job.job_id)
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            if not runner.list_jobs(states=["running"]).jobs:
-                break
-            time.sleep(0.05)
-        else:
-            for job in runner.list_jobs(states=["running"]).jobs:
-                for pid in (job.worker_pid, job.supervisor_pid):
-                    if pid:
-                        with contextlib.suppress(ProcessLookupError, PermissionError):
-                            os.kill(pid, signal.SIGKILL)
-            time.sleep(0.2)
+                runner.cancel(job_id)
+        deadline = time.monotonic() + 0.5
+        while time.monotonic() < deadline and _live_ids(runner):
+            time.sleep(0.02)
+        for job_id in _live_ids(runner):
+            _kill_recorded(runner, job_id)
+        time.sleep(0.05)
 
 
 @pytest.fixture
@@ -142,8 +161,15 @@ def prepare_job(
     grace_s: float = 5.0,
     seq: int = 1,
     spec: Any = None,
+    output_prepared: bool | None = None,
+    project: str | None = None,
+    project_id: str | None = None,
 ) -> Any:
-    """Write a job directory by hand (no worker is started) and return its ``JobPaths``."""
+    """Write a job directory by hand (no worker is started) and return its ``JobPaths``.
+
+    ``output_prepared`` says whether the job's output directory counts as created by the worker
+    (the marker file the partial-output marker needs); it defaults to true when there is an
+    output directory."""
     from orss.services.jobs._layout import JobPaths, JobRecord, StateFile
     from orss.services.jobs._store import JobStore
     from orss.services.jobs.registry import BUILTIN_SPECS
@@ -159,6 +185,8 @@ def prepare_job(
         operation=spec,
         parameters=parameters or {},
         output_dir=str(output_dir) if output_dir else None,
+        project=project,
+        project_id=project_id,
         project_root=str(project_root) if project_root else None,
         area=area,
         cancel_grace_s=grace_s,
@@ -167,6 +195,8 @@ def prepare_job(
     paths.record.write_text(record.model_dump_json(), encoding="utf-8")
     paths.state.write_text(StateFile(state=state).model_dump_json(), encoding="utf-8")  # type: ignore[arg-type]
     store.place_entry(record, state)
+    if output_prepared if output_prepared is not None else output_dir is not None:
+        paths.output_prepared.write_text("prepared", encoding="utf-8")
     return paths
 
 
