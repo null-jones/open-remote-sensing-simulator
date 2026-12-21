@@ -15,7 +15,6 @@ import contextlib
 import errno
 import os
 import secrets
-import stat
 from pathlib import Path
 
 from orss.errors import UnsafeJobOutputError
@@ -115,14 +114,6 @@ def write_file_atomic_in(dir_fd: int, name: str, text: str) -> None:
         with contextlib.suppress(OSError):
             os.unlink(tmp, dir_fd=dir_fd)
         raise
-
-
-def is_real_directory(path: Path) -> bool:
-    """True if ``path`` exists, is a directory and is not a symbolic link."""
-    try:
-        return stat.S_ISDIR(os.lstat(path).st_mode)
-    except OSError:
-        return False
 
 
 def check_free_output_dir(path: Path, jobs_root: Path, *, check_empty: bool) -> Path:
