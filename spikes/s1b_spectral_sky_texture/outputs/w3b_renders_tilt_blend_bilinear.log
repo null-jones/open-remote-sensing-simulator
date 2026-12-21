@@ -1,0 +1,15 @@
+tilt    0 deg: constant film/(rho int R) = 1.0001 (max|z| vs 1.0: 1.4); dome = 1.0004 vs (1 + cos)/2 = 1.0000 (max|z| 2.1)
+tilt   60 deg: constant film/(rho int R) = 0.9999 (max|z| vs 1.0: 1.6); dome = 0.7499 vs (1 + cos)/2 = 0.7500 (max|z| 2.5)
+[tilt: 8 s]
+weight 0.5: film/(rho int R) = 0.5000; vs min(w,1) x rho: max|rel| 2.88e-03 max|z| 2.7
+weight 1.0: film/(rho int R) = 0.9999; vs min(w,1) x rho: max|rel| 2.88e-03 max|z| 2.7
+weight 1.5: film/(rho int R) = 0.9999; vs min(w,1) x rho: max|rel| 2.88e-03 max|z| 2.7
+[blend: 4 s]
+block  1 texels, chain   : nearest image-mean 0.0067 (pixel max 0.17) | bilinear image-mean 0.0829 (pixel max 0.67)
+block  1 texels, bitplane: nearest image-mean 0.0067 (pixel max 0.17) | bilinear image-mean 0.0989 (pixel max 0.56)
+block  4 texels, chain   : nearest image-mean 0.0043 (pixel max 0.16) | bilinear image-mean 0.0280 (pixel max 1.45)
+block  4 texels, bitplane: nearest image-mean 0.0043 (pixel max 0.16) | bilinear image-mean 0.0386 (pixel max 1.53)
+block 15 texels, chain   : nearest image-mean 0.0057 (pixel max 0.14) | bilinear image-mean 0.0065 (pixel max 1.44)
+block 15 texels, bitplane: nearest image-mean 0.0057 (pixel max 0.14) | bilinear image-mean 0.0080 (pixel max 1.41)
+[bilinear: 6 s]
+mise exec -- uv run --project spikes/s1b_spectral_sky_texture python  tilt    17.60s user 1.00s system 98% cpu 18.930 total

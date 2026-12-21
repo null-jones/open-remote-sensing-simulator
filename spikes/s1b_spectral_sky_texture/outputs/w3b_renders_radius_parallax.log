@@ -1,0 +1,17 @@
+R 1e+03 iso_open: mean rel err +2.69e-05 max|rel| 3.01e-03 max|z| 2.53 worst rel SE 1.3e-03 [7 s]
+R 1e+07 iso_open: mean rel err +2.61e-05 max|rel| 3.00e-03 max|z| 2.53 worst rel SE 1.3e-03 [7 s]
+R 1e+03 cs_hz_well: mean rel err +9.05e-04 max|rel| 3.44e-03 max|z| 1.14 worst rel SE 3.0e-03 [17 s]
+R 1e+07 cs_hz_well: mean rel err +9.09e-04 max|rel| 3.46e-03 max|z| 1.14 worst rel SE 3.0e-03 [13 s]
+R 1e+03 cs_hz_open: mean rel err +6.92e-04 max|rel| 2.23e-03 max|z| 1.68 worst rel SE 1.6e-03 [14 s]
+R 1e+07 cs_hz_open: mean rel err +6.86e-04 max|rel| 2.21e-03 max|z| 1.67 worst rel SE 1.6e-03 [13 s]
+  iso_open: R=1e7 / R=1e3 - 1: mean -7.56e-07, max|.| 1.89e-05
+  cs_hz_well: R=1e7 / R=1e3 - 1: mean +3.57e-06, max|.| 4.86e-05
+  cs_hz_open: R=1e7 / R=1e3 - 1: mean -5.50e-06, max|.| 4.96e-05
+[radius: 73 s]
+open d/R 0.0: predicted offset/centre - 1 +0.0000; rendered/centre-oracle - 1 +0.0003; vs offset prediction: max|rel| 1.93e-03 max|z| 1.61
+open d/R 0.05: predicted offset/centre - 1 -0.0454; rendered/centre-oracle - 1 -0.0451; vs offset prediction: max|rel| 1.84e-03 max|z| 1.55
+open d/R 0.1: predicted offset/centre - 1 -0.0832; rendered/centre-oracle - 1 -0.0830; vs offset prediction: max|rel| 1.77e-03 max|z| 1.51
+well d/R 0.0: predicted offset/centre - 1 +0.0000; rendered/centre-oracle - 1 +0.0013; vs offset prediction: max|rel| 3.30e-03 max|z| 1.63
+well d/R 0.05: predicted offset/centre - 1 -0.1851; rendered/centre-oracle - 1 -0.1838; vs offset prediction: max|rel| 3.75e-03 max|z| 1.68
+[parallax: 106 s]
+mise exec -- uv run --project spikes/s1b_spectral_sky_texture python  radius   154.11s user 3.97s system 88% cpu 2:58.80 total

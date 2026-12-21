@@ -1,0 +1,7 @@
+block  1 texels, chain   : nearest image-mean 0.0044 (pixel max 0.15) | bilinear image-mean mean 0.0956 range [0.0839, 0.1063] (pixel max 0.96)
+block  1 texels, bitplane: nearest image-mean 0.0044 (pixel max 0.15) | bilinear image-mean mean 0.0972 range [0.0905, 0.1000] (pixel max 0.76)
+block  4 texels, chain   : nearest image-mean 0.0050 (pixel max 0.17) | bilinear image-mean mean 0.0258 range [0.0202, 0.0335] (pixel max 1.71)
+block  4 texels, bitplane: nearest image-mean 0.0050 (pixel max 0.17) | bilinear image-mean mean 0.0299 range [0.0253, 0.0323] (pixel max 1.78)
+block 15 texels, chain   : nearest image-mean 0.0044 (pixel max 0.09) | bilinear image-mean mean 0.0099 range [0.0078, 0.0155] (pixel max 2.03)
+block 15 texels, bitplane: nearest image-mean 0.0044 (pixel max 0.09) | bilinear image-mean mean 0.0095 range [0.0076, 0.0126] (pixel max 2.23)
+[bilinear: 46 s]
