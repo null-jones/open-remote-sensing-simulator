@@ -10,25 +10,39 @@ response must be multiplied by ``λ`` first; a response tabulated in air wavelen
 converted to vacuum. See ``docs/physics/spectral.md`` section 5.
 
 **Quadrature.** Band weights ``q_i`` on the grid, non-negative and summing to 1, so that
-``L_band = sum_i q_i L_i``. Two rules, chosen explicitly:
+``L_band = sum_i q_i L_i``. Three choices of ``quadrature``:
 
-* ``"nodal"`` (default): ``q_i ∝ w_i R(λ_i)`` with trapezoid weights ``w_i``. Exact when
-  ``L·R`` is linear between grid wavelengths; for a smooth response on a *uniform* grid
-  the error falls faster than any power of the step. Second order on non-uniform grids.
+* ``"auto"`` (default everywhere): ``"nodal"`` for :class:`GaussianResponse` and
+  :class:`SuperGaussianResponse`, ``"projected"`` for :class:`TabulatedResponse`. A
+  :class:`BandSet` may therefore mix rules; :attr:`BandSet.quadratures` reports the rule used
+  per band.
+* ``"nodal"``: ``q_i ∝ w_i R(λ_i)`` with trapezoid weights ``w_i``. Exact when ``L·R`` is
+  linear between grid wavelengths; for a smooth response on a *uniform* grid the error falls
+  faster than any power of the step. Second order on non-uniform grids and at a hard cut by
+  a grid end. Requested explicitly for a table, the guard can miss unresolved sub-structure
+  (it compares whole-band moments, and errors can cancel between parts of a band; the worst
+  accepted case among 160 random comb-like tables was 0.4 % of the spectrum amplitude).
 * ``"projected"``: ``q_i ∝ ∫ φ_i(λ) R(λ) dλ`` with ``φ_i`` the grid's hat functions,
-  computed exactly from the response's definition. It integrates the piecewise-linear
-  interpolant of the spectrum exactly against the true response: exact centroid on any
-  grid, right for steep-edged responses, non-uniform grids and FWHM/step below about 1.5,
-  but it widens the effective response by the interpolation (variance + ~h^2/6), so on a
-  uniform grid with a resolved spectrum nodal is far more accurate.
+  computed exactly from the response's definition. The band value is *exact for the linearly
+  interpolated spectrum*: exact centroid on any grid, right for steep-edged responses,
+  non-uniform grids, bands cut by a grid end and FWHM/step below the nodal threshold, but it
+  widens the effective response by the interpolation (variance + ~h^2/6), so on a uniform
+  grid with a resolved spectrum nodal is far more accurate. **The guard does not protect this
+  rule**: its centroid is exact by construction and its expected width includes its own
+  broadening, so no comparison could fail. It is the caller's responsibility that the
+  *spectrum* is resolved by the grid.
 
-**Guards.** Each band's realised centroid and rms width (from ``q_i``) are compared with
-the response's exact values over the grid's span; a band that the grid does not resolve
-raises :class:`~orss.errors.ResponseUndersampledError` instead of returning a silently
-wrong value. A band whose response is cut by a grid end so that less than ``min_coverage``
-(default 0.999) of its integral lies on the grid raises
-:class:`~orss.errors.ResponseTruncatedError`; lower ``min_coverage`` to accept the
-truncation and renormalisation.
+**Guard (nodal rule only).** The realised centroid and rms width of the weights are compared
+with the response's exact values over the grid's span, for the band as given and for the band
+shifted by sub-step offsets spanning one local grid step (so acceptance does not depend on
+where the band sits relative to the nodes, and a band set that is accepted can be shifted for
+smile). A band the grid does not resolve raises
+:class:`~orss.errors.ResponseUndersampledError` instead of returning a silently wrong value.
+The tolerances are the same for every band, cut by a grid end or not. A band whose response
+is cut by a grid end so that less than ``min_coverage`` (default 0.999) of its integral lies
+on the grid raises :class:`~orss.errors.ResponseTruncatedError`; lower ``min_coverage`` to
+accept the truncation and renormalisation (the guard then compares with the exact moments of
+the truncated, renormalised response).
 
 **NaN.** A band is NaN if the spectrum is NaN at any grid wavelength where its weight is
 positive; NaN where the weight is zero has no effect. No renormalisation over valid samples.
@@ -36,6 +50,7 @@ positive; NaN where the weight is zero has no effect. No renormalisation over va
 
 from __future__ import annotations
 
+import decimal
 import math
 import numbers
 from abc import ABC, abstractmethod
@@ -48,6 +63,7 @@ from numpy.typing import ArrayLike, NDArray
 from scipy.special import gamma, gammainc, gammaincc
 
 from orss.core._arrays import (
+    DEFAULT_MAX_OUTPUT_BYTES,
     DenseWeights,
     FloatArray,
     as_float_array,
@@ -76,7 +92,11 @@ __all__ = [
     "TabulatedResponse",
 ]
 
-Quadrature = Literal["nodal", "projected"]
+Quadrature = Literal["auto", "nodal", "projected"]
+"""What a caller may ask for; ``"auto"`` resolves per response (see the module docstring)."""
+
+Rule = Literal["nodal", "projected"]
+"""A resolved quadrature rule."""
 
 FWHM_PER_SIGMA: float = 2.0 * math.sqrt(2.0 * math.log(2.0))
 """``FWHM = 2 sqrt(2 ln 2) sigma ≈ 2.354820 sigma`` for a Gaussian."""
@@ -94,15 +114,22 @@ DEFAULT_MIN_COVERAGE: float = 0.999
 """Default smallest fraction of a response's integral that must lie on the grid."""
 
 CENTROID_TOLERANCE_FWHM: float = 1e-3
-"""Guard: the realised centroid may differ from the exact one by at most this times FWHM."""
+"""Guard: the realised centroid may differ from the exact one by at most this times FWHM,
+for every band (cut by a grid end or not)."""
 
-TRUNCATED_CENTROID_TOLERANCE_FWHM: float = 0.05
-TRUNCATED_RMS_WIDTH_TOLERANCE: float = 0.15
-"""Guard tolerances for a band cut by a grid end (coverage below 0.999, accepted by
-lowering ``min_coverage``). The nodal rule is second order at a cut: its centroid error is
-about ``h^2 R(cut) / (12 ∫R)``, 1.6e-3 FWHM for a Gaussian cut at its peak at FWHM/step 10
-and 1.7e-2 at FWHM/step 3, and its width error 9 % at FWHM/step 3, so the strict tolerances
-would refuse well-sampled truncated bands. These still refuse FWHM/step 1.5 and below."""
+MIN_WAVELENGTH_NM: float = 1e-6
+MAX_WAVELENGTH_NM: float = 1e12
+"""Accepted range of response centres, widths and tabulated wavelengths, nm. Generous (far
+beyond gamma rays to radio waves) so that the cubes of a width in the moment formulas stay
+inside float64."""
+
+MAX_TRUNCATION_SIGMA: float = 40.0
+"""Largest ``truncation_sigma``: ``exp(-k^2/2)`` is already 1e-348 (zero in float64) at 40."""
+
+GUARD_OFFSETS: int = 16
+"""Number of equally spaced sub-step offsets (fractions j/16 of the local grid step) at which
+the nodal guard evaluates a band. The Gaussian threshold is FWHM/step 1.52; with 16 phases the
+sampled worst case is within 1e-3 of the continuous one."""
 
 RMS_WIDTH_TOLERANCE: float = 0.05
 """Guard: the realised rms width may differ from the expected one by at most this fraction.
@@ -116,7 +143,11 @@ the tolerance must exceed that. Steep-edged responses on coarse grids (a 21 nm f
 1 nm edges on a 5 nm grid) are off by more than 5 % and are refused."""
 
 _LN2 = math.log(2.0)
-_QUADRATURES = ("nodal", "projected")
+_QUADRATURES = ("auto", "nodal", "projected")
+_SMALL_U = 1e-12
+"""Below this ``u = ln2 (2x/FWHM)^p`` the response is 1 to within 1e-12 and the moment integral
+is the leading term of its series, ``∫_0^y t^m dt = y^(m+1)/(m+1)``; the incomplete-gamma form
+would underflow (``u`` is 0 in float64 for order 100 at FWHM/step above ~3000)."""
 _MIN_ORDER, _MAX_ORDER = 2.0, 100.0
 
 
@@ -137,9 +168,40 @@ def _positive_finite(name: str, value: object) -> float:
     return number
 
 
+def _finite_real(name: str, value: object) -> float:
+    number = _real(name, value)
+    if not math.isfinite(number):
+        raise InvalidResponseError(f"{name} must be finite, got {value!r}")
+    return number
+
+
+def _in_range(name: str, value: float, lo: float, hi: float) -> float:
+    if not lo <= value <= hi:
+        raise InvalidResponseError(f"{name} must be between {lo:g} and {hi:g} nm, got {value!r}")
+    return value
+
+
+def _distinct(a: float, b: float) -> tuple[str, str]:
+    """Format two different numbers with enough digits (at least 6) to tell them apart."""
+    for digits in range(6, 18):
+        text_a, text_b = f"{a:.{digits}g}", f"{b:.{digits}g}"
+        if text_a != text_b or digits == 17:  # 17 significant digits tell any two doubles apart
+            return text_a, text_b
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _round_outward(value: float, *, up: bool) -> float:
+    """``value`` rounded to 6 significant digits, upwards or downwards (never to nearest), so
+    that the number printed with ``.6g`` is at or beyond ``value``."""
+    context = decimal.Context(prec=6, rounding=decimal.ROUND_CEILING if up else decimal.ROUND_FLOOR)
+    return float(context.create_decimal(decimal.Decimal(value)))
+
+
 def _check_options(quadrature: object, min_coverage: object) -> tuple[Quadrature, float]:
     if quadrature not in _QUADRATURES:
-        raise InvalidResponseError(f"quadrature must be 'nodal' or 'projected', got {quadrature!r}")
+        raise InvalidResponseError(
+            f"quadrature must be 'auto', 'nodal' or 'projected', got {quadrature!r}"
+        )
     coverage = _real("min_coverage", min_coverage)
     if not 0.0 <= coverage <= 1.0:
         raise InvalidResponseError(f"min_coverage must be between 0 and 1, got {coverage!r}")
@@ -196,7 +258,13 @@ class SpectralResponse(ABC):
 
     def integral_nm(self, lo_nm: float, hi_nm: float) -> float:
         """``∫ R dλ`` over ``[lo_nm, hi_nm]`` intersected with the support, in nm, computed
-        exactly from the response's own definition (not from a grid)."""
+        exactly from the response's own definition (not from a grid).
+
+        Raises:
+            InvalidResponseError: a bound that is not a finite real number.
+        """
+        lo_nm = _finite_real("lo_nm", lo_nm)
+        hi_nm = _finite_real("hi_nm", hi_nm)
         lo_s, hi_s = self.support_nm
         lo, hi = max(lo_nm, lo_s), min(hi_nm, hi_s)
         if hi <= lo:
@@ -246,33 +314,47 @@ class SpectralResponse(ABC):
 
     # ------------------------------------------------------------------ weights
 
+    def _auto_rule(self) -> Rule:
+        """The rule ``quadrature="auto"`` resolves to for this response."""
+        return "nodal"
+
+    def _resolve(self, quadrature: Quadrature) -> Rule:
+        return self._auto_rule() if quadrature == "auto" else quadrature
+
     def weights(
         self,
         grid: SpectralGrid,
         *,
-        quadrature: Quadrature = "nodal",
+        quadrature: Quadrature = "auto",
         min_coverage: float = DEFAULT_MIN_COVERAGE,
     ) -> FloatArray:
         """Band-average weights ``q_i`` on ``grid``, shape ``(n,)``, non-negative, summing to 1.
 
         Args:
             grid: the wavelength grid.
-            quadrature: ``"nodal"`` (``q_i ∝ w_i R(λ_i)``) or ``"projected"``
-                (``q_i ∝ ∫ φ_i R dλ``); see the module docstring.
+            quadrature: ``"auto"`` (default: nodal for Gaussian and super-Gaussian responses,
+                projected for tables), ``"nodal"`` (``q_i ∝ w_i R(λ_i)``) or ``"projected"``
+                (``q_i ∝ ∫ φ_i R dλ``); see the module docstring. Under ``"projected"`` the
+                band value is exact for the linearly interpolated spectrum and no guard
+                applies: that the spectrum is resolved by the grid is the caller's
+                responsibility. Requesting ``"nodal"`` for a tabulated response, the guard
+                can miss unresolved sub-structure of the table.
             min_coverage: smallest acceptable :meth:`coverage`, 0 to 1.
 
         Raises:
             ResponseOutsideGridError: the response has no (non-negligible) part on the grid.
             ResponseTruncatedError: coverage below ``min_coverage``.
-            ResponseUndersampledError: the grid does not resolve the response (realised
-                centroid or rms width outside the guard tolerances, or no weight at all).
+            ResponseUndersampledError: the nodal rule on a grid that does not resolve the
+                response (realised centroid or rms width outside the guard tolerances, or
+                no weight at all).
             InvalidResponseError: invalid ``quadrature`` or ``min_coverage``.
         """
         quad, min_cov = _check_options(quadrature, min_coverage)
-        return self._weights_and_coverage(require_grid("grid", grid), quad, min_cov)[0]
+        rule = self._resolve(quad)
+        return self._weights_and_coverage(require_grid("grid", grid), rule, min_cov)[0]
 
     def _weights_and_coverage(
-        self, grid: SpectralGrid, quadrature: Quadrature, min_coverage: float
+        self, grid: SpectralGrid, rule: Rule, min_coverage: float
     ) -> tuple[FloatArray, float]:
         coverage = self.coverage(grid)
         lo, hi = self.support_nm
@@ -289,29 +371,36 @@ class SpectralResponse(ABC):
                 f"[{grid.start_nm!r}, {grid.stop_nm!r}] nm"
             )
         if coverage < min_coverage:
+            shown, shown_min = _distinct(coverage, min_coverage)
             raise ResponseTruncatedError(
-                f"only {coverage:.6g} of the response integral lies on the grid "
-                f"[{grid.start_nm!r}, {grid.stop_nm!r}] nm (min_coverage {min_coverage!r}); "
+                f"only {shown} of the response integral lies on the grid "
+                f"[{grid.start_nm!r}, {grid.stop_nm!r}] nm (min_coverage {shown_min}); "
                 f"{self._margin_advice(grid, min_coverage)}, or pass a lower min_coverage to "
                 "accept truncation and renormalisation"
             )
-        raw, broadening = (
-            self._nodal_raw(grid) if quadrature == "nodal" else self._projected_raw(grid)
-        )
+        raw = self._nodal_raw(grid) if rule == "nodal" else self._projected_raw(grid)
         total = float(raw.sum())
         if not total > 0.0:
+            remedy = (
+                "use a finer grid or quadrature='projected'"
+                if rule == "nodal"
+                else (
+                    "the grid has no wavelength at or next to the response's positive part; extend "
+                    "or refine the grid"
+                )
+            )
             raise ResponseUndersampledError(
                 f"no grid wavelength falls where the response is positive (support "
-                f"[{lo!r}, {hi!r}] nm); use a finer grid or quadrature='projected'"
+                f"[{lo!r}, {hi!r}] nm); {remedy}"
             )
         q: FloatArray = raw / total
-        self._guard(grid, q, quadrature, broadening / total, coverage)
+        if rule == "nodal":
+            self._nodal_guard(grid, coverage)
         return q, coverage
 
     def _margin_advice(self, grid: SpectralGrid, min_coverage: float) -> str:
         lo, hi = self.support_nm
         total = self.integral_nm(lo, hi)
-        target = min_coverage * total
         cut_low, cut_high = lo < grid.start_nm, hi > grid.stop_nm
         if cut_low and cut_high:
             return f"the grid must span the response support [{lo!r}, {hi!r}] nm"
@@ -319,16 +408,21 @@ class SpectralResponse(ABC):
         def needed(inner: Callable[[float], float], a: float, b: float) -> float:
             for _ in range(80):  # bisection on a monotone function; 80 halvings reach ulp
                 mid = 0.5 * (a + b)
-                if inner(mid) >= target:
+                # The predicate of coverage() itself, so that the advice is sufficient.
+                if min(1.0, inner(mid) / total) >= min_coverage:
                     b = mid
                 else:
                     a = mid
             return b
 
         if cut_high:
-            edge = needed(lambda u: self.integral_nm(lo, u), grid.stop_nm, hi)
+            edge = _round_outward(
+                needed(lambda u: self.integral_nm(lo, u), grid.stop_nm, hi), up=True
+            )
             return f"extend the grid to end at {edge:.6g} nm or beyond"
-        edge = -needed(lambda v: self.integral_nm(-v, hi), -grid.start_nm, -lo)
+        edge = _round_outward(
+            -needed(lambda v: self.integral_nm(-v, hi), -grid.start_nm, -lo), up=False
+        )
         return f"extend the grid to start at {edge:.6g} nm or below"
 
     def _span_nodes(self, grid: SpectralGrid) -> tuple[int, int]:
@@ -337,13 +431,13 @@ class SpectralResponse(ABC):
         wl = grid.wavelength_nm
         return int(np.searchsorted(wl, lo, side="left")), int(np.searchsorted(wl, hi, side="right"))
 
-    def _nodal_raw(self, grid: SpectralGrid) -> tuple[FloatArray, float]:
+    def _nodal_raw(self, grid: SpectralGrid) -> FloatArray:
         i0, i1 = self._span_nodes(grid)
         raw = np.zeros(grid.size, dtype=np.float64)
         raw[i0:i1] = grid.bin_widths_nm[i0:i1] * self.evaluate(grid.wavelength_nm[i0:i1])
-        return raw, 0.0
+        return raw
 
-    def _projected_raw(self, grid: SpectralGrid) -> tuple[FloatArray, float]:
+    def _projected_raw(self, grid: SpectralGrid) -> FloatArray:
         lo, hi = self.support_nm
         wl = grid.wavelength_nm
         n = wl.size
@@ -351,64 +445,112 @@ class SpectralResponse(ABC):
         k1 = min(int(np.searchsorted(wl, hi, side="left")), n - 1)
         raw = np.zeros(n, dtype=np.float64)
         a, b = wl[k0:k1], wl[k0 + 1 : k1 + 1]
-        m0, m1, m2 = self._moments(np.maximum(a, lo), np.minimum(b, hi))
+        m0, m1, _ = self._moments(np.maximum(a, lo), np.minimum(b, hi))
         o = self._origin_nm
         h = b - a
         left = np.maximum(((b - o) * m0 - m1) / h, 0.0)
         right = np.maximum((m1 - (a - o) * m0) / h, 0.0)
         np.add.at(raw, np.arange(k0, k1), left)
         np.add.at(raw, np.arange(k0 + 1, k1 + 1), right)
-        # ∫ (λ - a)(b - λ) R dλ per segment: what the hat interpolation adds to Σ q λ^2.
-        broadening = float(np.sum(-m2 + (a + b - 2.0 * o) * m1 - (a - o) * (b - o) * m0))
-        return raw, max(0.0, broadening)
+        return raw
 
-    def _guard(
-        self,
-        grid: SpectralGrid,
-        q: FloatArray,
-        quadrature: Quadrature,
-        extra_var: float,
-        coverage: float,
-    ) -> None:
-        _, mean, var = self._summary(grid.start_nm, grid.stop_nm)
+    def _nodal_guard(self, grid: SpectralGrid, coverage: float) -> None:
+        """Refuse a band the nodal rule does not resolve: realised centroid or rms width off
+        by more than the tolerances from the exact moments of the response over the grid span.
+
+        Evaluated for the band as given and shifted by ``GUARD_OFFSETS`` equally spaced
+        fractions of the local grid step (vectorised over the offsets), against the exact moments
+        of the shifted response over the span, so that acceptance does not depend on where the
+        band sits relative to the nodes. Not applied to the projected rule, whose centroid is
+        exact by construction and whose expected width includes its own broadening: the
+        comparison could never fail.
+        """
         wl = grid.wavelength_nm
-        o = self._origin_nm
-        realised_mean = o + float(np.sum(q * (wl - o)))
-        realised_var = float(np.sum(q * (wl - realised_mean) ** 2))
-        expected_rms = math.sqrt(var + extra_var)
-        scale = self.fwhm_nm if math.isfinite(self.fwhm_nm) else FWHM_PER_SIGMA * math.sqrt(var)
-        truncated = coverage < DEFAULT_MIN_COVERAGE
-        tolerance = TRUNCATED_CENTROID_TOLERANCE_FWHM if truncated else CENTROID_TOLERANCE_FWHM
-        width_tolerance = TRUNCATED_RMS_WIDTH_TOLERANCE if truncated else RMS_WIDTH_TOLERANCE
+        lo, hi = self.support_nm
         i0, i1 = self._span_nodes(grid)
         local = np.diff(wl[max(i0 - 1, 0) : min(i1 + 1, wl.size)])
         step = float(np.median(local)) if local.size else float(np.median(np.diff(wl)))
-        advice = (
-            f"the grid (step about {step:.3g} nm here) does not resolve this response "
-            f"(FWHM {scale:.3g} nm, {quadrature} quadrature); use a grid with step <= FWHM/3 "
-            "(FWHM/2 at the very least)"
-            + (" or quadrature='projected'" if quadrature == "nodal" else "")
+        shifts = step * np.arange(GUARD_OFFSETS) / GUARD_OFFSETS
+        o = self._origin_nm
+
+        # Exact moments of each shifted response over the grid span (the shifted response over
+        # the span is the unshifted one over the span moved back by the shift).
+        a = np.maximum(grid.start_nm - shifts, lo)
+        b = np.minimum(grid.stop_nm - shifts, hi)
+        m0, m1, m2 = self._moments(a, b)
+        valid = m0 > 0.0
+        safe_m0 = np.where(valid, m0, 1.0)
+        drift = m1 / safe_m0
+        exact_mean = o + shifts + drift
+        exact_var = np.maximum(0.0, m2 / safe_m0 - drift * drift)
+
+        # Realised moments of the nodal weights of each shifted response.
+        j1 = int(np.searchsorted(wl, hi + float(shifts[-1]), side="right"))
+        x = wl[i0:j1]
+        raw = grid.bin_widths_nm[i0:j1] * self.evaluate(x[None, :] - shifts[:, None])
+        total = raw.sum(axis=1)
+        if not (total[valid] > 0.0).all():
+            bad = float(shifts[valid & ~(total > 0.0)][0])
+            raise ResponseUndersampledError(
+                f"when shifted by {bad:.3g} nm no grid wavelength falls where the response is "
+                f"positive (grid step about {step:.3g} nm); use a finer grid or "
+                "quadrature='projected'"
+            )
+        q = raw / np.where(total > 0.0, total, 1.0)[:, None]
+        mean = np.sum(q * x[None, :], axis=1)
+        var = np.sum(q * (x[None, :] - mean[:, None]) ** 2, axis=1)
+
+        scale = (
+            self.fwhm_nm
+            if math.isfinite(self.fwhm_nm)
+            else FWHM_PER_SIGMA * math.sqrt(float(exact_var[0]))
         )
-        centroid_error = abs(realised_mean - mean)
-        if centroid_error > tolerance * scale:
-            raise ResponseUndersampledError(
-                f"realised band centre {realised_mean:.6g} nm differs from the response's "
-                f"{mean:.6g} nm by {centroid_error:.3g} nm (tolerance {tolerance} FWHM): "
-                f"{advice}"
+        centroid_error = np.abs(mean - exact_mean)
+        expected_rms = np.sqrt(exact_var)
+        width_error = np.abs(np.sqrt(var) - expected_rms) / np.where(valid, expected_rms, 1.0)
+        c_ratio = np.where(valid, centroid_error / (CENTROID_TOLERANCE_FWHM * scale), 0.0)
+        w_ratio = np.where(valid, width_error / RMS_WIDTH_TOLERANCE, 0.0)
+        worst = int(np.argmax(np.maximum(c_ratio, w_ratio)))
+        if max(c_ratio[worst], w_ratio[worst]) <= 1.0:
+            return
+
+        where = "" if worst == 0 else f" (band shifted by {shifts[worst]:.3g} nm)"
+        if c_ratio[worst] >= w_ratio[worst]:
+            what = (
+                f"realised band centre {mean[worst]:.6g} nm differs from the response's "
+                f"{exact_mean[worst]:.6g} nm by {centroid_error[worst]:.3g} nm "
+                f"(tolerance {CENTROID_TOLERANCE_FWHM} FWHM)"
             )
-        width_error = abs(math.sqrt(realised_var) - expected_rms) / expected_rms
-        if width_error > width_tolerance:
-            raise ResponseUndersampledError(
-                f"realised rms width {math.sqrt(realised_var):.4g} nm differs from the "
-                f"expected {expected_rms:.4g} nm by {100 * width_error:.3g} % (tolerance "
-                f"{100 * width_tolerance:.3g} %): {advice}"
+        else:
+            what = (
+                f"realised rms width {math.sqrt(var[worst]):.4g} nm differs from the expected "
+                f"{expected_rms[worst]:.4g} nm by {100 * width_error[worst]:.3g} % (tolerance "
+                f"{100 * RMS_WIDTH_TOLERANCE:.3g} %)"
             )
+        if coverage < 1.0:
+            advice = (
+                f"the band is cut by the grid end (coverage {coverage:.6g}) and the nodal rule "
+                "is only second order at a hard cut: use quadrature='projected', which is exact "
+                "in centroid at a cut, or extend the grid so that the band lies wholly on it"
+            )
+            if scale / step < 2.0:
+                advice += (
+                    f"; the grid is also coarse for this band (FWHM/step {scale / step:.3g}), "
+                    "so a finer step is needed as well"
+                )
+        else:
+            advice = (
+                f"the grid (step about {step:.3g} nm here) does not resolve this response "
+                f"(FWHM {scale:.3g} nm, nodal quadrature); use a grid with FWHM/step of at "
+                "least 1.6 (3 recommended) or quadrature='projected'"
+            )
+        raise ResponseUndersampledError(f"{what}{where}: {advice}")
 
     def band_average(
         self,
         spectrum: Spectrum,
         *,
-        quadrature: Quadrature = "nodal",
+        quadrature: Quadrature = "auto",
         min_coverage: float = DEFAULT_MIN_COVERAGE,
     ) -> FloatArray:
         """Normalised band average ``∫ L R dλ / ∫ R dλ`` of ``spectrum``.
@@ -456,15 +598,16 @@ class _PeakedResponse(SpectralResponse):
         """The exponent ``p`` (2 for a Gaussian)."""
 
     def _validate(self) -> None:
-        centre = _real("centre_nm", self.centre_nm)
-        if not math.isfinite(centre):
-            raise InvalidResponseError(f"centre_nm must be finite, got {self.centre_nm!r}")
+        centre = _finite_real("centre_nm", self.centre_nm)
+        _in_range("centre_nm", centre, MIN_WAVELENGTH_NM, MAX_WAVELENGTH_NM)
         fwhm = _positive_finite("fwhm_nm", self.fwhm_nm)
+        _in_range("fwhm_nm", fwhm, MIN_WAVELENGTH_NM, MAX_WAVELENGTH_NM)
         k = _real("truncation_sigma", self.truncation_sigma)
-        if not math.isfinite(k) or k < MIN_TRUNCATION_SIGMA:
+        if not math.isfinite(k) or not MIN_TRUNCATION_SIGMA <= k <= MAX_TRUNCATION_SIGMA:
             raise InvalidResponseError(
-                f"truncation_sigma must be finite and >= {MIN_TRUNCATION_SIGMA}, got "
-                f"{self.truncation_sigma!r}"
+                f"truncation_sigma must be finite and between {MIN_TRUNCATION_SIGMA} and "
+                f"{MAX_TRUNCATION_SIGMA}, got {self.truncation_sigma!r} (it must be >= "
+                f"{MIN_TRUNCATION_SIGMA})"
             )
         object.__setattr__(self, "centre_nm", centre)
         object.__setattr__(self, "fwhm_nm", fwhm)
@@ -520,6 +663,7 @@ class _PeakedResponse(SpectralResponse):
         xb = np.maximum(xa, xb)
         ua = _LN2 * np.power(2.0 * np.abs(xa) / self.fwhm_nm, self.order)
         ub = _LN2 * np.power(2.0 * np.abs(xb) / self.fwhm_nm, self.order)
+        tiny = np.maximum(ua, ub) < _SMALL_U
         straddle = (xa < 0.0) & (xb > 0.0)
         positive = xa >= 0.0
         out: list[FloatArray] = []
@@ -533,7 +677,10 @@ class _PeakedResponse(SpectralResponse):
             pos = np.where(pa < 0.5, pb - pa, qa - qb)
             neg = sign * np.where(pb < 0.5, pa - pb, qb - qa)
             across = pb + sign * pa
-            out.append(coefficient * np.where(straddle, across, np.where(positive, pos, neg)))
+            general = coefficient * np.where(straddle, across, np.where(positive, pos, neg))
+            # Where R = 1 to 1e-12 the integral is the leading term of its series.
+            leading = (xb ** (m + 1) - xa ** (m + 1)) / (m + 1)
+            out.append(np.where(tiny, leading, general))
         return out[0], out[1], out[2]
 
     @property
@@ -680,8 +827,11 @@ class TabulatedResponse(SpectralResponse):
     each table interval is exact for the cubic ``λ^2 R``). :attr:`fwhm_nm` is the distance
     between the outermost wavelengths where ``R`` crosses half its maximum (linear
     interpolation), or NaN if ``R`` is still at or above half maximum at an end of the
-    table. Grids should have a step no larger than the table's narrowest edge (rise or fall)
-    for the nodal rule.
+    table. The default quadrature for a table is ``"projected"`` (``"auto"``): the guard compares
+    whole-band moments and can miss errors that cancel between parts of a band, so a table
+    requested explicitly with ``"nodal"`` is not reliably protected against unresolved
+    sub-structure;
+    for the nodal rule the grid step must be no larger than the table's narrowest edge.
 
     Args:
         spectrum: a 1-D :class:`Spectrum` with quantity ``RESPONSE``: finite, >= 0, with at
@@ -712,6 +862,12 @@ class TabulatedResponse(SpectralResponse):
             raise InvalidResponseError("a tabulated response must be >= 0 everywhere")
         if not (values > 0.0).any():
             raise InvalidResponseError("a tabulated response must be positive somewhere")
+        wl = spec.wavelength_nm
+        if wl[0] < MIN_WAVELENGTH_NM or wl[-1] > MAX_WAVELENGTH_NM:
+            raise InvalidResponseError(
+                f"tabulated wavelengths must lie between {MIN_WAVELENGTH_NM:g} and "
+                f"{MAX_WAVELENGTH_NM:g} nm, got {wl[0]!r} to {wl[-1]!r}"
+            )
 
     @classmethod
     def from_arrays(cls, wavelength_nm: ArrayLike, response: ArrayLike) -> TabulatedResponse:
@@ -726,6 +882,9 @@ class TabulatedResponse(SpectralResponse):
         except SpectralError as exc:
             raise InvalidResponseError(f"invalid tabulated response: {exc}") from exc
         return cls(spectrum)
+
+    def _auto_rule(self) -> Rule:
+        return "projected"
 
     @property
     def wavelength_nm(self) -> FloatArray:
@@ -807,6 +966,16 @@ class TabulatedResponse(SpectralResponse):
 # ---------------------------------------------------------------------- BandSet
 
 
+def _rebuild_band_set(
+    responses: tuple[SpectralResponse, ...],
+    grid: SpectralGrid,
+    quadrature: Quadrature,
+    min_coverage: float,
+) -> BandSet:
+    """Unpickling entry point (the constructor takes keyword-only options)."""
+    return BandSet(responses, grid, quadrature=quadrature, min_coverage=min_coverage)
+
+
 class BandSet:
     """Many spectral responses compiled once into a band-averaging operator on one grid.
 
@@ -822,7 +991,10 @@ class BandSet:
     Args:
         responses: a sequence of one or more spectral responses, in band order.
         grid: the wavelength grid the inputs will be on.
-        quadrature: ``"nodal"`` (default) or ``"projected"``, for every band.
+        quadrature: ``"auto"`` (default: nodal for Gaussian and super-Gaussian bands,
+            projected for tabulated ones, so the rules may differ between bands),
+            ``"nodal"`` or ``"projected"`` for every band. See the module docstring: no guard
+            protects the projected rule.
         min_coverage: smallest acceptable coverage of each band by the grid (default 0.999).
 
     Raises:
@@ -843,6 +1015,7 @@ class BandSet:
         "_operator",
         "_quadrature",
         "_responses",
+        "_rules",
     )
 
     _centroid_nm: FloatArray
@@ -854,13 +1027,14 @@ class BandSet:
     _operator: DenseWeights
     _quadrature: Quadrature
     _responses: tuple[SpectralResponse, ...]
+    _rules: tuple[Rule, ...]
 
     def __init__(
         self,
         responses: Sequence[SpectralResponse],
         grid: SpectralGrid,
         *,
-        quadrature: Quadrature = "nodal",
+        quadrature: Quadrature = "auto",
         min_coverage: float = DEFAULT_MIN_COVERAGE,
     ) -> None:
         quad, min_cov = _check_options(quadrature, min_coverage)
@@ -885,9 +1059,10 @@ class BandSet:
                 )
         matrix = np.empty((len(resp), grid.size), dtype=np.float64)
         coverage = np.empty(len(resp), dtype=np.float64)
-        for band, response in enumerate(resp):
+        rules = tuple(response._resolve(quad) for response in resp)
+        for band, (response, rule) in enumerate(zip(resp, rules, strict=True)):
             try:
-                matrix[band], coverage[band] = response._weights_and_coverage(grid, quad, min_cov)
+                matrix[band], coverage[band] = response._weights_and_coverage(grid, rule, min_cov)
             except (
                 ResponseOutsideGridError,
                 ResponseTruncatedError,
@@ -898,6 +1073,7 @@ class BandSet:
         set_(self, "_responses", resp)
         set_(self, "_grid", grid)
         set_(self, "_quadrature", quad)
+        set_(self, "_rules", rules)
         set_(self, "_min_coverage", min_cov)
         set_(self, "_operator", DenseWeights(matrix))
         set_(self, "_coverage", frozen(coverage))
@@ -914,7 +1090,7 @@ class BandSet:
         fwhm_nm: ArrayLike,
         order: float = 2.0,
         truncation_sigma: float = DEFAULT_TRUNCATION_SIGMA,
-        quadrature: Quadrature = "nodal",
+        quadrature: Quadrature = "auto",
         min_coverage: float = DEFAULT_MIN_COVERAGE,
     ) -> BandSet:
         """Gaussian (``order=2``) or super-Gaussian (``order > 2``) bands from centres and
@@ -959,8 +1135,13 @@ class BandSet:
 
     @property
     def quadrature(self) -> Quadrature:
-        """The quadrature rule used for every band."""
+        """The quadrature the caller asked for (``"auto"``, ``"nodal"`` or ``"projected"``)."""
         return self._quadrature
+
+    @property
+    def quadratures(self) -> tuple[Rule, ...]:
+        """The rule actually used for each band (``"auto"`` resolved per response)."""
+        return self._rules
 
     @property
     def min_coverage(self) -> float:
@@ -1003,22 +1184,31 @@ class BandSet:
 
     # ------------------------------------------------------------------ operations
 
-    def apply(self, values: Spectrum | ArrayLike) -> NDArray[np.floating[Any]]:
+    def apply(
+        self,
+        values: Spectrum | ArrayLike,
+        *,
+        max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
+    ) -> NDArray[np.floating[Any]]:
         """Band averages of ``values``.
 
         Args:
             values: a :class:`Spectrum` on :attr:`grid`, or an array of shape ``(..., n)``
                 of any real dtype and memory order (NaN or masked elements are missing;
                 infinities are refused). Processed in chunks of at most 64 MiB.
+            max_output_bytes: refuse inputs whose output would be larger than this many
+                bytes (default 8 GiB); process larger cubes in tiles.
 
         Returns:
-            Shape ``(..., n_bands)``, in the input's unit; float32 for float32 input,
-            float64 otherwise.
+            Shape ``(..., n_bands)``, in the input's unit; native float32 for any 4-byte
+            float input (either byte order), float64 otherwise.
 
         Raises:
             GridMismatchError: a spectrum on another grid (even one of the same size).
             SpectrumShapeError: trailing dimension not ``n``.
             InvalidSpectrumError: non-real or infinite values.
+            OutputTooLargeError: the output would exceed ``max_output_bytes`` (checked
+                before anything is allocated).
         """
         if isinstance(values, Spectrum):
             if values.grid != self._grid:
@@ -1026,13 +1216,15 @@ class BandSet:
                     f"spectrum grid {values.grid!r} differs from the band set's grid "
                     f"{self._grid!r}; resample it first"
                 )
-            return self._operator.apply(values.values)
-        return self._operator.apply(values)
+            return self._operator.apply(values.values, max_output_bytes=max_output_bytes)
+        return self._operator.apply(values, max_output_bytes=max_output_bytes)
 
     def shifted(self, shift_nm: ArrayLike) -> BandSet:
         """A band set with band ``b``'s response moved by ``shift_nm[b]`` nm (smile).
 
-        The quadrature and min_coverage are kept.
+        The quadrature request and min_coverage are kept (``"auto"`` is resolved again per
+        band; the multi-offset guard checks every band for sub-step shifts, so shifts of
+        less than a grid step of a band set that was accepted do not raise for resolution).
 
         Args:
             shift_nm: a scalar (all bands) or shape ``(n_bands,)``, nm, finite.
@@ -1063,6 +1255,23 @@ class BandSet:
         return BandSet(
             moved, self._grid, quadrature=self._quadrature, min_coverage=self._min_coverage
         )
+
+    def __reduce__(self) -> tuple[Any, tuple[Any, ...]]:
+        return (
+            _rebuild_band_set,
+            (self._responses, self._grid, self._quadrature, self._min_coverage),
+        )
+
+    def _key(self) -> tuple[Any, ...]:
+        return (self._responses, self._grid, self._quadrature, self._min_coverage)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, BandSet):
+            return NotImplemented
+        return self._key() == other._key()
+
+    def __hash__(self) -> int:
+        return hash(self._key())
 
     def __setattr__(self, name: str, value: Any) -> None:
         raise AttributeError(f"BandSet is immutable; cannot set {name!r}")

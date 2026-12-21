@@ -121,8 +121,11 @@ class Spectrum:
 
     Anything else raises :class:`~orss.errors.QuantityMismatchError`: two densities, a
     dimensionless quantity divided by a density, or two *different* dimensionless
-    quantities (``reflectance * transmittance`` has no unambiguous label; relabel
-    explicitly with :meth:`with_quantity`). Non-numeric operands, including NumPy arrays,
+    quantities (``reflectance * transmittance`` has no unambiguous label). The operators
+    never guess a label; to compute such a product or quotient say what the result is with
+    :meth:`multiply`, :meth:`divide` and :meth:`complement`, which take the result's
+    quantity explicitly. Operands other than a Spectrum or a real scalar (a Python or NumPy
+    int or float, not bool or complex), including NumPy arrays, masked arrays and lists,
     raise ``TypeError``. Division by zero, overflow beyond float64, and leading axes that do
     not broadcast raise :class:`~orss.errors.InvalidSpectrumError` or
     :class:`~orss.errors.SpectrumShapeError`. NaN propagates element-wise.
@@ -175,10 +178,76 @@ class Spectrum:
     def with_quantity(self, quantity: Quantity | str) -> Spectrum:
         """The same values relabelled as ``quantity`` (an explicit, deliberate relabel).
 
-        Example: ``(rho * tau).with_quantity("reflectance")`` is refused as ``rho * tau``
-        alone; ``(np.pi * L / E)`` style results are built the same way.
+        This changes only the label; the values are not converted. Use it when the values
+        already are the new quantity, for example a ``Spectrum`` read from a file with the
+        wrong label. To compute a product or quotient whose result has a different
+        quantity than the operators would give, use :meth:`multiply`, :meth:`divide` or
+        :meth:`complement` instead, which label the result themselves::
+
+            rho = L.multiply(math.pi, quantity="radiance").divide(E, quantity="reflectance")
         """
         return Spectrum._trusted(self._grid, self._values, as_quantity(quantity))
+
+    def multiply(self, other: Spectrum | float, *, quantity: Quantity | str) -> Spectrum:
+        """Element-wise product ``self * other`` whose result is labelled ``quantity``.
+
+        Use it where the operator ``*`` refuses because the label would be ambiguous, for
+        example the radiance reflected by a Lambertian surface of reflectance ``rho`` under
+        irradiance ``E`` (``L = E rho / pi``, both on the same grid)::
+
+            L = E.multiply(rho / math.pi, quantity="radiance")
+
+        Args:
+            other: a Spectrum on the same grid (leading axes broadcast), or a finite real
+                scalar.
+            quantity: the result's quantity (required, keyword-only). The caller is
+                responsible for it being physically right; nothing is checked.
+
+        Raises:
+            InvalidSpectrumError: an unknown quantity, a non-finite scalar, or overflow.
+            GridMismatchError: a different grid.
+            SpectrumShapeError: leading axes that do not broadcast.
+            TypeError: ``other`` is not a Spectrum or real scalar.
+        """
+        result_quantity = as_quantity(quantity)
+        b = self._operand(other, "multiply")
+        return self._result(lambda: self._values * b, result_quantity, "multiply")
+
+    def divide(self, other: Spectrum | float, *, quantity: Quantity | str) -> Spectrum:
+        """Element-wise quotient ``self / other`` whose result is labelled ``quantity``.
+
+        Example, a reflectance factor from radiance ``L`` and irradiance ``E``::
+
+            rho = L.multiply(math.pi, quantity="radiance").divide(E, quantity="reflectance")
+
+        Arguments and errors are those of :meth:`multiply`, and in addition a zero divisor
+        raises :class:`~orss.errors.InvalidSpectrumError` (it would give infinity, or NaN
+        that would be mistaken for a missing value).
+        """
+        result_quantity = as_quantity(quantity)
+        b = self._operand(other, "divide")
+        return self._result(lambda: _divide(self._values, b), result_quantity, "divide")
+
+    def complement(self, *, quantity: Quantity | str) -> Spectrum:
+        """``1 - values`` for a dimensionless spectrum, labelled ``quantity``.
+
+        Example, the emissivity of an opaque surface by Kirchhoff's law
+        (``emissivity = 1 - reflectance``)::
+
+            emissivity = reflectance.complement(quantity="emissivity")
+
+        Raises:
+            QuantityMismatchError: ``self`` is a spectral density (radiance, irradiance),
+                for which ``1 - L`` has no meaning.
+            InvalidSpectrumError: an unknown quantity.
+        """
+        result_quantity = as_quantity(quantity)
+        if self._quantity.is_spectral_density:
+            raise QuantityMismatchError(
+                f"cannot take the complement of {self._quantity.value}: 1 - x is defined only "
+                "for dimensionless quantities (reflectance, transmittance, emissivity, response)"
+            )
+        return self._result(lambda: np.subtract(1.0, self._values), result_quantity, "complement")
 
     @property
     def grid(self) -> SpectralGrid:
@@ -283,12 +352,25 @@ class Spectrum:
             return self._result(lambda: np.add(a, b), self._quantity, op)
         return self._result(lambda: np.subtract(a, b), self._quantity, op)
 
+    def _operand(self, other: object, op: str) -> FloatArray | float:
+        """Validated right operand for the explicit methods: a same-grid Spectrum's values
+        or a finite scalar. Anything else raises TypeError."""
+        scalar = _scalar(other)
+        if scalar is not None:
+            return scalar
+        if isinstance(other, Spectrum):
+            self._check_grid(other, op)
+            return other._values
+        raise _operand_type_error(op, other)
+
     def __add__(self, other: object) -> Spectrum:
+        _refuse_arrays(other, "add")
         if not isinstance(other, Spectrum):
             return NotImplemented
         return self._additive(other, "add", 1.0)
 
     def __sub__(self, other: object) -> Spectrum:
+        _refuse_arrays(other, "subtract")
         if not isinstance(other, Spectrum):
             return NotImplemented
         return self._additive(other, "subtract", -1.0)
@@ -309,13 +391,15 @@ class Spectrum:
         elif mine.is_dimensionless and theirs.is_dimensionless:
             reason = (
                 "they are different dimensionless quantities, so the result has no "
-                "unambiguous label; relabel explicitly with .with_quantity(...)"
+                "unambiguous label; use .multiply(other, quantity=...) or "
+                ".divide(other, quantity=...) to state it"
             )
         else:
             reason = "a dimensionless quantity cannot be divided by a spectral density"
         raise QuantityMismatchError(f"cannot {op} {mine.value} by {theirs.value}: {reason}")
 
     def __mul__(self, other: object) -> Spectrum:
+        _refuse_arrays(other, "multiply")
         scalar = _scalar(other)
         if scalar is not None:
             return self._result(lambda: self._values * scalar, self._quantity, "multiply")
@@ -327,12 +411,14 @@ class Spectrum:
         return self._result(lambda: self._values * b, quantity, "multiply")
 
     def __rmul__(self, other: object) -> Spectrum:
+        _refuse_arrays(other, "multiply")
         scalar = _scalar(other)
         if scalar is not None:
             return self._result(lambda: scalar * self._values, self._quantity, "multiply")
         return NotImplemented
 
     def __truediv__(self, other: object) -> Spectrum:
+        _refuse_arrays(other, "divide")
         scalar = _scalar(other)
         if scalar is not None:
             return self._result(lambda: _divide(self._values, scalar), self._quantity, "divide")
@@ -342,6 +428,24 @@ class Spectrum:
         quantity = self._product_quantity(other, "divide")
         b = other._values
         return self._result(lambda: _divide(self._values, b), quantity, "divide")
+
+
+def _operand_type_error(op: str, other: object) -> TypeError:
+    return TypeError(
+        f"cannot {op} a Spectrum and a {type(other).__name__}: the operand must be a Spectrum "
+        "on the same grid or a real scalar (int or float, not bool or complex); wrap an array "
+        "in a Spectrum first"
+    )
+
+
+def _refuse_arrays(other: object, op: str) -> None:
+    """Raise TypeError for NumPy arrays, masked arrays included.
+
+    Returning NotImplemented is not enough for them: a masked array's reflected operator
+    would run next and return a MaskedArray of Spectrum objects (or raise a bare TypeError).
+    """
+    if isinstance(other, np.ndarray):
+        raise _operand_type_error(op, other)
 
 
 def _divide(numerator: FloatArray, denominator: FloatArray | float) -> FloatArray:
