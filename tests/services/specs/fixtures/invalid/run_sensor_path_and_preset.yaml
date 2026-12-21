@@ -1,0 +1,7 @@
+# expect: run /sensor/preset conflicting_fields
+kind: run
+schema_version: 0
+scene: {path: scene.yaml}
+sensor: {path: sensor.yaml, preset: sentinel2a_msi}
+atmosphere: {preset: none}
+seed: 1

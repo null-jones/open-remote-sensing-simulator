@@ -1,0 +1,48 @@
+# A flat calibration site: uniform grass with three grey panels.
+# Sun given by angles, so no geodetic origin is needed.
+kind: scene
+schema_version: 0
+metadata:
+  name: Flat calibration site
+  description: |-
+    Flat grass field with three Lambertian grey panels (5%, 30% and 60% reflectance)
+    for radiometric checks.
+sun:
+  type: angles
+  solar_zenith_deg: 35
+  solar_azimuth_deg: 150    # clockwise from north: south-south-east
+  earth_sun_distance_au: 0.9833   # near perihelion (early January)
+ground:
+  material: grass
+objects:                    # keyed by object id
+  panel_dark:
+    geometry: {type: plane, size_m: [20, 20]}
+    transform: {translation_m: [-40, 0, 0.01]}
+    material: grey_05
+    semantic_class: panel
+    instance_id: 1
+  panel_mid:
+    geometry: {type: plane, size_m: [20, 20]}
+    transform: {translation_m: [0, 0, 0.01]}
+    material: grey_30
+    semantic_class: panel
+    instance_id: 2
+  panel_bright:
+    geometry: {type: plane, size_m: [20, 20]}
+    transform: {translation_m: [40, 0, 0.01]}
+    material: grey_60
+    semantic_class: panel
+    instance_id: 3
+materials:
+  grass:
+    # Illustrative smooth vegetation-like curve, not a measured spectrum.
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350, 450, 550, 650, 700, 750, 900, 1300, 1450, 1650, 1950, 2200, 2600]
+      values: [0.03, 0.04, 0.10, 0.05, 0.15, 0.40, 0.45, 0.38, 0.20, 0.30, 0.10, 0.18, 0.12]
+  grey_05:
+    reflectance: {type: constant, value: 0.05}
+  grey_30:
+    reflectance: {type: constant, value: 0.30}
+  grey_60:
+    reflectance: {type: constant, value: 0.60}

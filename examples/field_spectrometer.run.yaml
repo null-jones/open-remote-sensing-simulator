@@ -1,0 +1,10 @@
+# The geolocated field seen by an airborne spectrometer at a high, dry site.
+kind: run
+schema_version: 0
+metadata:
+  name: Field, airborne spectrometer
+scene: {path: scenes/geolocated_field.yaml}
+sensor: {path: sensors/airborne_spectrometer.yaml}
+atmosphere: {path: atmospheres/high_altitude_site.yaml}
+spectral_grid: {start_nm: 380, stop_nm: 2520, step_nm: 1}   # type defaults to regular
+seed: 1

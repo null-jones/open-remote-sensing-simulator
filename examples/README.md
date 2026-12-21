@@ -1,0 +1,25 @@
+# Example spec documents
+
+Valid, tested examples of every ORSS spec document. Each file is loaded and validated by
+`tests/services/specs/test_examples.py`, and each run is loaded together with everything it
+references and checked across documents. See [docs/specs.md](../docs/specs.md) for the format.
+
+| Run | Scene | Sensor | Atmosphere |
+|---|---|---|---|
+| [`flat_site_sentinel2.run.yaml`](flat_site_sentinel2.run.yaml) | [`scenes/flat_site.yaml`](scenes/flat_site.yaml) | preset `sentinel2a_msi` | preset `midlatitude_summer_clear` |
+| [`vehicles_uav.run.yaml`](vehicles_uav.run.yaml) | [`scenes/vehicles.yaml`](scenes/vehicles.yaml) | [`sensors/uav_multispectral.yaml`](sensors/uav_multispectral.yaml) | [`atmospheres/hazy_urban.yaml`](atmospheres/hazy_urban.yaml) |
+| [`field_spectrometer.run.yaml`](field_spectrometer.run.yaml) | [`scenes/geolocated_field.yaml`](scenes/geolocated_field.yaml) | [`sensors/airborne_spectrometer.yaml`](sensors/airborne_spectrometer.yaml) | [`atmospheres/high_altitude_site.yaml`](atmospheres/high_altitude_site.yaml) |
+
+Also: [`sensors/satellite_30m.yaml`](sensors/satellite_30m.yaml) (a camera given by GSD and swath,
+viewing off nadir) and [`atmospheres/clear_continental.yaml`](atmospheres/clear_continental.yaml).
+
+`flat_site_sentinel2.run.yaml` omits `spectral_grid`, so it is derived from the sensor's bands.
+Real-sensor presets have no aperture, so only `vehicles_uav.run.yaml` (whose sensor has one) asks
+for `dn`.
+
+Paths in a run are relative to the run file; paths in a scene (mesh files) are relative to the
+scene file. Paths may not contain `..`, so runs sit above the documents they reference.
+
+The tabulated reflectances in these scenes are smooth illustrative curves, not measurements.
+The spectral-library ids in `geolocated_field.yaml` are placeholders that a later stage resolves.
+The mesh `scenes/meshes/shed.obj` was written for these examples.

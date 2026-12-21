@@ -1,0 +1,817 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/null-jones/open-remote-sensing-simulator/schemas/scene.schema.json",
+  "$defs": {
+    "Box": {
+      "additionalProperties": false,
+      "description": "A rectangular box centred on the object origin, edges along the local axes.",
+      "properties": {
+        "type": {
+          "const": "box",
+          "description": "Selects a box.",
+          "title": "Type",
+          "type": "string"
+        },
+        "size_m": {
+          "description": "Edge lengths [x, y, z] in metres, each > 0.",
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Size (m)",
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "size_m"
+      ],
+      "title": "Box",
+      "type": "object"
+    },
+    "ConstantSpectrum": {
+      "additionalProperties": false,
+      "description": "The same value at every wavelength (for reflectance, a grey surface).",
+      "properties": {
+        "type": {
+          "const": "constant",
+          "description": "Selects a spectrally flat value.",
+          "title": "Type",
+          "type": "string"
+        },
+        "value": {
+          "description": "The value at every wavelength, a fraction from 0 to 1. A Lambertian reflectance is an albedo, so it lies in [0, 1].",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "value"
+      ],
+      "title": "ConstantSpectrum",
+      "type": "object"
+    },
+    "Cylinder": {
+      "additionalProperties": false,
+      "description": "A closed cylinder centred on the object origin with its axis along local +z.",
+      "properties": {
+        "type": {
+          "const": "cylinder",
+          "description": "Selects a cylinder.",
+          "title": "Type",
+          "type": "string"
+        },
+        "radius_m": {
+          "description": "Radius in metres, > 0.",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000.0,
+          "title": "Radius (m)",
+          "type": "number"
+        },
+        "height_m": {
+          "description": "Length along the axis in metres, > 0.",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000.0,
+          "title": "Height (m)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "radius_m",
+        "height_m"
+      ],
+      "title": "Cylinder",
+      "type": "object"
+    },
+    "FlatGround": {
+      "additionalProperties": false,
+      "description": "A flat ground plane at z = 0 under the whole scene. Its instance id is 0.",
+      "properties": {
+        "type": {
+          "const": "flat",
+          "default": "flat",
+          "description": "Ground model. Only 'flat' exists in v0; terrain will be added.",
+          "title": "Type",
+          "type": "string"
+        },
+        "material": {
+          "description": "Id of an entry in the scene's materials table.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Material",
+          "type": "string"
+        },
+        "semantic_class": {
+          "default": "ground",
+          "description": "Label class written to the class mask for the ground.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Semantic class",
+          "type": "string"
+        }
+      },
+      "required": [
+        "material"
+      ],
+      "title": "FlatGround",
+      "type": "object"
+    },
+    "GeodeticOrigin": {
+      "additionalProperties": false,
+      "description": "WGS 84 position of the scene frame's origin (the point x = y = z = 0).",
+      "properties": {
+        "latitude_deg": {
+          "description": "Geodetic latitude in degrees, north positive.",
+          "maximum": 90,
+          "minimum": -90,
+          "title": "Latitude (degrees)",
+          "type": "number"
+        },
+        "longitude_deg": {
+          "description": "Geodetic longitude in degrees, east positive.",
+          "maximum": 180,
+          "minimum": -180,
+          "title": "Longitude (degrees)",
+          "type": "number"
+        },
+        "height_m": {
+          "default": 0.0,
+          "description": "Height of the ground plane above the WGS 84 ellipsoid in metres.",
+          "maximum": 10000,
+          "minimum": -1000,
+          "title": "Height (m)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "latitude_deg",
+        "longitude_deg"
+      ],
+      "title": "GeodeticOrigin",
+      "type": "object"
+    },
+    "LambertianBrdf": {
+      "additionalProperties": false,
+      "description": "Ideal diffuse reflection: radiance is the same in every direction.",
+      "properties": {
+        "type": {
+          "const": "lambertian",
+          "default": "lambertian",
+          "description": "BRDF model. Only 'lambertian' exists in v0; others will be added.",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "LambertianBrdf",
+      "type": "object"
+    },
+    "LibrarySpectrum": {
+      "additionalProperties": false,
+      "description": "Spectra taken from a spectral library by id (resolved by a later stage).\n\nSeveral ids give a set of spectra for within-class variability; one id is a\nlist of one.",
+      "properties": {
+        "type": {
+          "const": "library",
+          "description": "Selects spectral-library spectra.",
+          "title": "Type",
+          "type": "string"
+        },
+        "spectrum_ids": {
+          "description": "Spectral-library ids 'collection:local_id', at least one, each once. Opaque here; whether they exist is checked when material packs are built.",
+          "items": {
+            "maxLength": 256,
+            "minLength": 3,
+            "pattern": "^[a-z][a-z0-9_]{0,63}:[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?(?:/[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?)*$",
+            "type": "string"
+          },
+          "maxItems": 1000,
+          "minItems": 1,
+          "title": "Spectrum IDs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "spectrum_ids"
+      ],
+      "title": "LibrarySpectrum",
+      "type": "object"
+    },
+    "Material": {
+      "additionalProperties": false,
+      "description": "A surface material: a reflectance spectrum and an angular (BRDF) model.",
+      "properties": {
+        "reflectance": {
+          "description": "Directional-hemispherical reflectance (albedo) spectrum, fractions 0 to 1.",
+          "discriminator": {
+            "mapping": {
+              "constant": "#/$defs/ConstantSpectrum",
+              "library": "#/$defs/LibrarySpectrum",
+              "tabulated": "#/$defs/TabulatedSpectrum"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/LibrarySpectrum"
+            },
+            {
+              "$ref": "#/$defs/ConstantSpectrum"
+            },
+            {
+              "$ref": "#/$defs/TabulatedSpectrum"
+            }
+          ],
+          "title": "Reflectance"
+        },
+        "brdf": {
+          "$ref": "#/$defs/LambertianBrdf",
+          "default": {
+            "type": "lambertian"
+          },
+          "description": "Angular reflectance model; Lambertian.",
+          "title": "BRDF"
+        }
+      },
+      "required": [
+        "reflectance"
+      ],
+      "title": "Material",
+      "type": "object"
+    },
+    "Mesh": {
+      "additionalProperties": false,
+      "description": "A triangle mesh read from a file next to the scene document (coordinates in metres).",
+      "properties": {
+        "type": {
+          "const": "mesh",
+          "description": "Selects a mesh file.",
+          "title": "Type",
+          "type": "string"
+        },
+        "path": {
+          "description": "Relative POSIX path to an .obj, .ply, .gltf or .glb file, resolved against the scene document's directory. Not read during validation.",
+          "maxLength": 1024,
+          "pattern": "^[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?(?:/[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?)*$",
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "path"
+      ],
+      "title": "Mesh",
+      "type": "object"
+    },
+    "Metadata": {
+      "additionalProperties": false,
+      "description": "Human-facing description of a document. Has no effect on the simulation.",
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Short human-readable name.",
+          "title": "Name"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "maxLength": 4000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Longer free-text description; may span lines.",
+          "title": "Description"
+        },
+        "references": {
+          "default": [],
+          "description": "Sources for the values in this document, one per entry, each with a title and a URL or DOI. Required in practice for presets.",
+          "items": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "References",
+          "type": "array"
+        }
+      },
+      "title": "Metadata",
+      "type": "object"
+    },
+    "Plane": {
+      "additionalProperties": false,
+      "description": "A rectangle in the local xy plane, centred on the object origin, facing +z.",
+      "properties": {
+        "type": {
+          "const": "plane",
+          "description": "Selects a flat rectangle.",
+          "title": "Type",
+          "type": "string"
+        },
+        "size_m": {
+          "description": "Side lengths [x, y] in metres, each > 0.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Size (m)",
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "size_m"
+      ],
+      "title": "Plane",
+      "type": "object"
+    },
+    "SceneObject": {
+      "additionalProperties": false,
+      "description": "One placed object with its material and its labels. Its id is its key in ``objects``.",
+      "properties": {
+        "geometry": {
+          "description": "The object's shape.",
+          "discriminator": {
+            "mapping": {
+              "box": "#/$defs/Box",
+              "cylinder": "#/$defs/Cylinder",
+              "mesh": "#/$defs/Mesh",
+              "plane": "#/$defs/Plane",
+              "sphere": "#/$defs/Sphere"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Box"
+            },
+            {
+              "$ref": "#/$defs/Plane"
+            },
+            {
+              "$ref": "#/$defs/Sphere"
+            },
+            {
+              "$ref": "#/$defs/Cylinder"
+            },
+            {
+              "$ref": "#/$defs/Mesh"
+            }
+          ],
+          "title": "Geometry"
+        },
+        "transform": {
+          "$ref": "#/$defs/Transform",
+          "default": {
+            "translation_m": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rotation_deg": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "description": "Placement; default identity.",
+          "title": "Transform"
+        },
+        "material": {
+          "description": "Id of an entry in the scene's materials table.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Material",
+          "type": "string"
+        },
+        "semantic_class": {
+          "description": "Label class written to the class mask, for example 'vehicle' (id rule).",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Semantic class",
+          "type": "string"
+        },
+        "instance_id": {
+          "description": "Value written to the instance mask; unique per scene. 0 is the ground.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "title": "Instance ID",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "geometry",
+        "material",
+        "semantic_class",
+        "instance_id"
+      ],
+      "title": "SceneObject",
+      "type": "object"
+    },
+    "Sphere": {
+      "additionalProperties": false,
+      "description": "A sphere centred on the object origin.",
+      "properties": {
+        "type": {
+          "const": "sphere",
+          "description": "Selects a sphere.",
+          "title": "Type",
+          "type": "string"
+        },
+        "radius_m": {
+          "description": "Radius in metres, > 0.",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000.0,
+          "title": "Radius (m)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "radius_m"
+      ],
+      "title": "Sphere",
+      "type": "object"
+    },
+    "SunAngles": {
+      "additionalProperties": false,
+      "description": "The sun given directly by its angles as seen from the scene origin.",
+      "properties": {
+        "type": {
+          "const": "angles",
+          "description": "Selects this way of giving the sun.",
+          "title": "Type",
+          "type": "string"
+        },
+        "solar_zenith_deg": {
+          "description": "Geometric (unrefracted) angle between the local vertical (+z) and the direction to the sun, in degrees, below 90. 0 is overhead. Above 80 degrees a warning is given because plane-parallel atmospheres become inaccurate.",
+          "exclusiveMaximum": 90,
+          "minimum": 0,
+          "title": "Solar zenith (degrees)",
+          "type": "number"
+        },
+        "solar_azimuth_deg": {
+          "description": "Direction to the sun in degrees clockwise from north in the local east-north-up frame: 0 north, 90 east, 180 south, 270 west.",
+          "exclusiveMaximum": 360,
+          "minimum": 0,
+          "title": "Solar azimuth (degrees)",
+          "type": "number"
+        },
+        "earth_sun_distance_au": {
+          "default": 1.0,
+          "description": "Earth-sun distance in astronomical units; solar irradiance scales as 1/d^2 (about plus or minus 3.4% over a year). The 'time' sun derives it from the date.",
+          "maximum": 1.03,
+          "minimum": 0.97,
+          "title": "Earth sun distance (AU)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "solar_zenith_deg",
+        "solar_azimuth_deg"
+      ],
+      "title": "SunAngles",
+      "type": "object"
+    },
+    "SunFromTime": {
+      "additionalProperties": false,
+      "description": "The sun computed from the scene's geodetic ``origin`` and a UTC time.\n\nSolar zenith, azimuth and Earth-sun distance are computed by a later stage;\nthe scene must also have ``origin``.",
+      "properties": {
+        "type": {
+          "const": "time",
+          "description": "Selects this way of giving the sun.",
+          "title": "Type",
+          "type": "string"
+        },
+        "time_utc": {
+          "description": "Acquisition instant in UTC, ISO 8601, for example '2024-06-21T10:30:00Z'. Treated as UT1 for solar position (the difference is under a second). Solar zenith (geometric), azimuth (clockwise from north) and Earth-sun distance are computed from it and the scene origin.",
+          "format": "date-time",
+          "pattern": "^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(\\.\\d{1,6})?(Z|\\+00:00)$",
+          "title": "Time UTC",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "time_utc"
+      ],
+      "title": "SunFromTime",
+      "type": "object"
+    },
+    "TabulatedSpectrum": {
+      "additionalProperties": false,
+      "description": "A spectrum given inline as a table; linearly interpolated, never extrapolated.",
+      "properties": {
+        "type": {
+          "const": "tabulated",
+          "description": "Selects an inline table.",
+          "title": "Type",
+          "type": "string"
+        },
+        "wavelength_nm": {
+          "description": "Wavelengths in nm, strictly increasing.",
+          "items": {
+            "exclusiveMinimum": 0,
+            "maximum": 100000,
+            "type": "number"
+          },
+          "maxItems": 10000,
+          "minItems": 2,
+          "title": "Wavelength (nm)",
+          "type": "array"
+        },
+        "values": {
+          "description": "The value at each wavelength, a fraction from 0 to 1 (slightly negative noisy measurements are rejected in v0); same length as wavelength_nm.",
+          "items": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "maxItems": 10000,
+          "minItems": 2,
+          "title": "Values",
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "wavelength_nm",
+        "values"
+      ],
+      "title": "TabulatedSpectrum",
+      "type": "object"
+    },
+    "Transform": {
+      "additionalProperties": false,
+      "description": "Places an object: scale, then rotate, then translate.",
+      "properties": {
+        "translation_m": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "description": "Position [east, north, up] of the object origin in metres.",
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            },
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            },
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Translation (m)",
+          "type": "array"
+        },
+        "rotation_deg": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "description": "Rotations [x, y, z] in degrees about the fixed scene axes, applied in the order x, then y, then z (R = Rz Ry Rx). Positive is counter-clockwise looking down the axis towards the origin, so +z turns east towards north (the opposite sense to azimuth).",
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "maximum": 360,
+              "minimum": -360,
+              "type": "number"
+            },
+            {
+              "maximum": 360,
+              "minimum": -360,
+              "type": "number"
+            },
+            {
+              "maximum": 360,
+              "minimum": -360,
+              "type": "number"
+            }
+          ],
+          "title": "Rotation (degrees)",
+          "type": "array"
+        },
+        "scale": {
+          "default": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "description": "Scale factors [x, y, z] along the object's own axes, each > 0.",
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Scale",
+          "type": "array"
+        }
+      },
+      "title": "Transform",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Scene spec v0: a flat ground, primitive or mesh objects, materials and the sun.",
+  "if": {
+    "properties": {
+      "sun": {
+        "properties": {
+          "type": {
+            "const": "time"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      }
+    },
+    "required": [
+      "sun"
+    ]
+  },
+  "properties": {
+    "kind": {
+      "const": "scene",
+      "description": "Document kind; always 'scene'.",
+      "title": "Kind",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 0,
+      "description": "Version of the scene spec; 0.",
+      "title": "Schema version",
+      "type": "integer"
+    },
+    "metadata": {
+      "$ref": "#/$defs/Metadata",
+      "default": {
+        "name": null,
+        "description": null,
+        "references": []
+      },
+      "description": "Name, description and references.",
+      "title": "Metadata"
+    },
+    "origin": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GeodeticOrigin"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Geodetic position of the local frame's origin. Required when the sun is given by time.",
+      "title": "Origin"
+    },
+    "sun": {
+      "description": "Sun position: explicit angles, or a UTC time with the origin.",
+      "discriminator": {
+        "mapping": {
+          "angles": "#/$defs/SunAngles",
+          "time": "#/$defs/SunFromTime"
+        },
+        "propertyName": "type"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/SunAngles"
+        },
+        {
+          "$ref": "#/$defs/SunFromTime"
+        }
+      ],
+      "title": "Sun"
+    },
+    "ground": {
+      "$ref": "#/$defs/FlatGround",
+      "description": "The ground under the scene.",
+      "title": "Ground"
+    },
+    "objects": {
+      "additionalProperties": {
+        "$ref": "#/$defs/SceneObject"
+      },
+      "description": "Objects keyed by object id (id rule). Kept sorted by id.",
+      "maxProperties": 5000,
+      "propertyNames": {
+        "maxLength": 64,
+        "minLength": 1,
+        "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+      },
+      "title": "Objects",
+      "type": "object"
+    },
+    "materials": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Material"
+      },
+      "description": "Materials keyed by material id (id rule). Kept sorted by id.",
+      "maxProperties": 1000,
+      "minProperties": 1,
+      "propertyNames": {
+        "maxLength": 64,
+        "minLength": 1,
+        "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+      },
+      "title": "Materials",
+      "type": "object"
+    }
+  },
+  "required": [
+    "kind",
+    "schema_version",
+    "sun",
+    "ground",
+    "materials"
+  ],
+  "then": {
+    "required": [
+      "origin"
+    ]
+  },
+  "title": "SceneSpec",
+  "type": "object"
+}

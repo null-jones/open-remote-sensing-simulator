@@ -1,0 +1,9 @@
+# expect: run /transfer_step_nm invalid_range
+kind: run
+schema_version: 0
+scene: {path: scene.yaml}
+sensor: {preset: sentinel2a_msi}
+atmosphere: {preset: none}
+spectral_grid: {start_nm: 400, stop_nm: 2500, step_nm: 10}
+transfer_step_nm: 5
+seed: 1

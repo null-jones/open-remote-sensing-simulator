@@ -1,0 +1,3 @@
+# expect:  /kind unknown_kind
+kind: scenery
+schema_version: 0
