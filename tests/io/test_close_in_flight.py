@@ -30,7 +30,7 @@ def _constant_product(value: float) -> Product:
     return Product((layer,), make_product().provenance)
 
 
-@pytest.mark.nightly
+@pytest.mark.exhaustive
 def test_close_during_a_read_gives_the_read_or_product_closed_error(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

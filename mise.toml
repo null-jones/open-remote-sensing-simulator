@@ -36,12 +36,12 @@ description = "Type-check src/ with mypy (strict)"
 run = "uv run --locked mypy"
 
 [tasks.test]
-description = "Run the default test suite in parallel (excludes slow, gpu, network, external, nightly)"
+description = "Run the default test suite in parallel (excludes slow, gpu, network, external, exhaustive)"
 # `auto` is one worker per core; the cap of four is half an 8-core laptop, which others share.
 run = "uv run --locked pytest --numprocesses=auto --maxprocesses=4 --dist=worksteal"
 
-[tasks.test-nightly]
-description = "Run everything except gpu, network and external tests (the nightly workflow)"
+[tasks.test-all]
+description = "Run everything except gpu, network and external tests (the full-tests workflow)"
 run = "uv run --locked pytest -m 'not gpu and not network and not external' --numprocesses=auto --maxprocesses=4 --dist=worksteal"
 
 [tasks.test-release]
@@ -99,7 +99,7 @@ echo "$kind"
 [tasks.test-docs]
 description = "Run the tests that validate documentation"
 # tests/test_tooling.py checks that every test file reading a Markdown file is listed here.
-run = "uv run --locked pytest --no-cov --numprocesses=auto --maxprocesses=4 --dist=worksteal tests/test_tooling.py tests/core/test_spectrum.py tests/instrument/test_wp16c_final_fixes.py tests/io/test_preservation.py tests/io/test_quicklook.py tests/materials/test_pack_file.py tests/materials/test_pack_limits.py tests/materials/test_package_api.py tests/services/specs/test_examples.py"
+run = "uv run --locked pytest --no-cov --numprocesses=auto --maxprocesses=4 --dist=worksteal tests/test_tooling.py tests/atmosphere/test_analytic_fixes.py tests/atmosphere/test_rereview_fixes.py tests/core/test_spectrum.py tests/instrument/test_wp16c_final_fixes.py tests/io/test_preservation.py tests/io/test_quicklook.py tests/materials/test_pack_file.py tests/materials/test_pack_limits.py tests/materials/test_package_api.py tests/services/jobs/test_submit_v2.py tests/services/specs/test_examples.py tests/services/test_errors_info.py"
 
 [tasks.check-docs]
 description = "What CI runs for a documentation-only change"

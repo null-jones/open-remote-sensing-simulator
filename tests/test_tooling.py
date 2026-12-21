@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 import yaml
 
-DEFAULT_DESELECTED_MARKERS = ("slow", "gpu", "network", "external", "nightly")
+DEFAULT_DESELECTED_MARKERS = ("slow", "gpu", "network", "external", "exhaustive")
 REQUIRED_TASKS = ("setup", "fmt", "lint", "typecheck", "test", "check", "clean")
 EXACT_VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 # Characters that would let a task command chain, background, redirect or mask another command.
@@ -68,7 +68,7 @@ def workflow(repo_root: Path) -> dict[Any, Any]:
 @pytest.fixture(scope="module")
 def all_workflows(repo_root: Path) -> dict[str, dict[Any, Any]]:
     files = sorted((repo_root / ".github" / "workflows").glob("*.y*ml"))
-    assert {f.name for f in files} >= {"ci.yml", "nightly.yml"}
+    assert {f.name for f in files} >= {"ci.yml", "full-tests.yml"}
     return {f.name: _workflow(repo_root, f.name) for f in files}
 
 
@@ -138,9 +138,9 @@ def test_test_task_runs_in_parallel_with_a_capped_worker_count(mise: dict[str, A
     assert extra == ["--numprocesses=auto", "--maxprocesses=4", "--dist=worksteal"]
 
 
-def test_nightly_task_excludes_only_gpu_network_and_external(mise: dict[str, Any]) -> None:
-    """WP-0.5 item 2: the nightly run adds back the `slow` and `nightly` tests."""
-    words = _single_command(mise["tasks"]["test-nightly"])
+def test_all_task_excludes_only_gpu_network_and_external(mise: dict[str, Any]) -> None:
+    """WP-0.5 item 2: the full run adds back the `slow` and `exhaustive` tests."""
+    words = _single_command(mise["tasks"]["test-all"])
     assert words[:4] == ["uv", "run", "--locked", "pytest"]
     assert words[words.index("-m") + 1] == "not gpu and not network and not external"
     assert "--numprocesses=auto" in words
@@ -359,8 +359,8 @@ MARKED_TESTS = textwrap.dedent(
     def test_external():
         pass
 
-    @pytest.mark.nightly
-    def test_nightly():
+    @pytest.mark.exhaustive
+    def test_exhaustive():
         pass
 
     @pytest.mark.slow
@@ -375,7 +375,7 @@ ALL_MARKED = {
     "test_gpu",
     "test_network",
     "test_external",
-    "test_nightly",
+    "test_exhaustive",
     "test_slow_external",
 }
 
@@ -383,7 +383,7 @@ ALL_MARKED = {
 def test_default_run_deselects_the_marked_tests(
     repo_root: Path, tmp_path: Path, clean_subprocess_env: dict[str, str]
 ) -> None:
-    """WP-0.1 AC6: the default pytest run deselects slow, gpu, network, external, nightly tests."""
+    """WP-0.1 AC6: the default pytest run leaves out slow, gpu, network, external and exhaustive."""
     (tmp_path / "test_markers.py").write_text(MARKED_TESTS, encoding="utf-8")
     selected, output = _collect(repo_root, tmp_path, clean_subprocess_env)
     assert selected == {"test_plain"}, output
@@ -397,7 +397,7 @@ def test_default_run_deselects_the_marked_tests(
         ("external", {"test_external", "test_slow_external"}),
         (
             "not gpu and not network and not external",
-            {"test_plain", "test_slow", "test_nightly"},
+            {"test_plain", "test_slow", "test_exhaustive"},
         ),
         ("slow or gpu", {"test_slow", "test_gpu", "test_slow_external"}),
         ("", ALL_MARKED),
@@ -625,15 +625,14 @@ def test_ci_cancels_superseded_runs_only_on_pull_requests(workflow: dict[Any, An
     assert str(cancel).replace(" ", "") == "${{github.event_name=='pull_request'}}"
 
 
-def test_nightly_workflow_runs_the_nightly_task(all_workflows: dict[str, dict[Any, Any]]) -> None:
-    """WP-0.5 item 2: a scheduled (and manually startable) workflow runs `test-nightly`."""
-    nightly = all_workflows["nightly.yml"]
-    triggers = _triggers(nightly)
-    assert set(triggers) == {"schedule", "workflow_dispatch"}
-    (entry,) = triggers["schedule"]
-    assert len(entry["cron"].split()) == 5
-    (job,) = nightly["jobs"].values()
-    assert _commands(job) == ["mise run setup", "mise run test-nightly"]
+def test_full_workflow_runs_only_when_started(all_workflows: dict[str, dict[Any, Any]]) -> None:
+    """WP-0.5 item 2: a manually started workflow runs `test-all`; nothing runs on a schedule."""
+    full = all_workflows["full-tests.yml"]
+    triggers = _triggers(full)
+    assert set(triggers) == {"workflow_dispatch"}
+    assert not any("schedule" in _triggers(workflow) for workflow in all_workflows.values())
+    (job,) = full["jobs"].values()
+    assert _commands(job) == ["mise run setup", "mise run test-all"]
 
 
 # --------------------------------------------------------------------- WP-0.5 changed files
@@ -799,7 +798,7 @@ def test_editorconfig(repo_root: Path) -> None:
         "mise trust",
         *[
             f"mise run {task}"
-            for task in (*REQUIRED_TASKS, "doctor", "test-nightly", "test-release", "test-render")
+            for task in (*REQUIRED_TASKS, "doctor", "test-all", "test-release", "test-render")
         ],
         "mise exec --",
         "wp/",

@@ -593,7 +593,7 @@ def deep_equal(a: MaterialPack, b: MaterialPack) -> bool:
     )
 
 
-@pytest.mark.nightly
+@pytest.mark.exhaustive
 def test_a_single_bit_flip_is_refused_or_changes_nothing(
     rich_file: tuple[MaterialPack, Path], tmp_path: Path
 ) -> None:

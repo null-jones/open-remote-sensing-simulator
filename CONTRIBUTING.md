@@ -38,7 +38,7 @@ Alternatively, [activate mise](https://mise.jdx.dev/getting-started.html#activat
 | `mise run fmt-check` | Check formatting without changing files |
 | `mise run typecheck` | mypy in strict mode on `src/` |
 | `mise run test` | The default test suite, in parallel, with coverage (fails under 90%) |
-| `mise run test-nightly` | Everything except `gpu`, `network` and `external` tests |
+| `mise run test-all` | Everything except `gpu`, `network` and `external` tests |
 | `mise run test-release` | The tests that need the OpenSpecLib release |
 | `mise run test-render` | Install the `render` extra and run the Mitsuba smoke test |
 | `mise run check-docs` | `lint`, `fmt-check` and the tests that read documentation |
@@ -71,7 +71,7 @@ Five markers label tests that the default run leaves out. The default run (`mise
 | `gpu` | An NVIDIA GPU |
 | `network` | Network access |
 | `external` | A non-Python tool or external data, such as libRadtran's `uvspec` |
-| `nightly` | Nothing extra; it catches rare regressions (memory bombs, long fuzzing, heavy concurrency) |
+| `exhaustive` | Nothing extra; it catches rare regressions (memory bombs, long fuzzing, heavy concurrency) |
 
 To run them, pass your own `-m` expression; it replaces the default one:
 
@@ -84,9 +84,9 @@ uv run pytest -m "not gpu"                # everything except GPU tests
 
 `mise run test` and `check` run the tests in parallel: one worker per core, at most four. Use `mise run test -- -n 0` to run serially (for example under a debugger); plain `uv run pytest` is serial.
 
-### Nightly tests
+### Exhaustive tests
 
-Mark a test `nightly` only if it guards against a rare regression and is expensive; keep at least one fast test of the same kind in the default run. Tests of physics or numerical correctness stay in the default run. The [nightly workflow](.github/workflows/nightly.yml) runs `mise run test-nightly` (the `slow` and `nightly` tests included).
+Mark a test `exhaustive` only if it guards against a rare regression and is expensive; keep at least one fast test of the same kind in the default run. Tests of physics or numerical correctness stay in the default run. The [full-tests workflow](.github/workflows/full-tests.yml), started by hand, runs `mise run test-all` (the `slow` and `exhaustive` tests included).
 
 ### Release-data tests
 

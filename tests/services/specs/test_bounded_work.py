@@ -184,7 +184,7 @@ CASES: list[Any] = [
         blocker_long_material_keys,
         Bound(2.0, 150, "0.10 s, 8 MB"),
         id="blocker-a-long-material-keys",
-        marks=pytest.mark.nightly,
+        marks=pytest.mark.exhaustive,
     ),
     pytest.param(
         blocker_long_object_key_json, Bound(2.0, 150, "0.04 s, 3 MB"), id="blocker-b-long-key-json"
@@ -196,25 +196,25 @@ CASES: list[Any] = [
         unknown_fields_18000_by_10,
         Bound(5.0, 100, "0.22 s, 9 MB"),
         id="unknown-fields-18000x10",
-        marks=pytest.mark.nightly,
+        marks=pytest.mark.exhaustive,
     ),
     pytest.param(
         many_unknown_field_names,
         Bound(5.0, 250, "0.24 s, 44 MB"),
         id="many-unknown-field-names",
-        marks=pytest.mark.nightly,
+        marks=pytest.mark.exhaustive,
     ),
     pytest.param(
         many_unknown_references,
         Bound(5.0, 100, "0.13 s, 12 MB"),
         id="many-unknown-references",
-        marks=pytest.mark.nightly,
+        marks=pytest.mark.exhaustive,
     ),
     pytest.param(
         objects_at_limit_all_invalid,
         Bound(5.0, 150, "0.14 s, 23 MB"),
         id="objects-at-limit-invalid",
-        marks=pytest.mark.nightly,
+        marks=pytest.mark.exhaustive,
     ),
     pytest.param(
         materials_at_limit_all_invalid,
@@ -225,19 +225,19 @@ CASES: list[Any] = [
         bands_at_limit_all_invalid,
         Bound(5.0, 100, "0.07 s, 15 MB"),
         id="bands-at-limit-invalid",
-        marks=pytest.mark.nightly,
+        marks=pytest.mark.exhaustive,
     ),
     pytest.param(
         spectrum_at_limit_all_invalid,
         Bound(5.0, 100, "0.08 s, 14 MB"),
         id="spectrum-at-limit-invalid",
-        marks=pytest.mark.nightly,
+        marks=pytest.mark.exhaustive,
     ),
     pytest.param(
         many_distinct_bad_values_yaml,
         Bound(10.0, 250, "0.42 s, 37 MB"),
         id="objects-over-limit-yaml",
-        marks=pytest.mark.nightly,
+        marks=pytest.mark.exhaustive,
     ),
     pytest.param(
         bad_fields_45000_by_3_yaml,
@@ -551,7 +551,7 @@ def test_pure_python_yaml_long_explicit_key_is_bounded(pure_python_yaml: Any) ->
     assert_bounded_issues(result)
 
 
-@pytest.mark.nightly
+@pytest.mark.exhaustive
 def test_pure_python_yaml_over_long_collection_is_bounded(pure_python_yaml: Any) -> None:
     """WP-1.2b: with the pure-Python parser 6 000 objects give one wrong_length issue."""
     text, fmt = yaml_scene("".join(f"  o{i}: {{material: unknown{i}}}\n" for i in range(6000)))

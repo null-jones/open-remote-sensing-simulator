@@ -65,7 +65,7 @@ mise exec -- uv run orss doctor --json   # the doctor report for scripts
 
 or [activate mise](https://mise.jdx.dev/getting-started.html#activate-mise) in your shell once, after which plain `uv run ...` uses the pinned versions.
 
-Day-to-day tasks are `mise run fmt`, `lint`, `typecheck`, `test`, `check`, `doctor` and `clean`; `mise tasks` lists them. Tests run in parallel. Those marked `slow`, `gpu`, `network`, `external` or `nightly` are skipped by default; run them with, for example, `mise exec -- uv run pytest -m slow`. Run `mise run test-release` before merging a change to `orss.materials`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow.
+Day-to-day tasks are `mise run fmt`, `lint`, `typecheck`, `test`, `check`, `doctor` and `clean`; `mise tasks` lists them. Tests run in parallel. Those marked `slow`, `gpu`, `network`, `external` or `exhaustive` are skipped by default; run them with, for example, `mise exec -- uv run pytest -m slow`. Run `mise run test-release` before merging a change to `orss.materials`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow.
 <!-- getting-started:end -->
 
 ## Documentation

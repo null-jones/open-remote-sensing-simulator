@@ -489,7 +489,7 @@ def _bounded(function: object, *args: object, seconds: float, megabytes: float) 
         '"' + "\\" * 3_000_000,
         "[" * 2_000_000,
         "[" + "1," * 1_500_000 + "1]",
-        pytest.param("[" + '"",' * 1_000_000 + '""]', marks=pytest.mark.nightly),
+        pytest.param("[" + '"",' * 1_000_000 + '""]', marks=pytest.mark.exhaustive),
     ],
     ids=[
         "escaped-quotes",
