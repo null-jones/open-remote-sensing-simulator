@@ -365,6 +365,7 @@ class PatchResult(_Model):
     saved: bool = Field(description="A new revision was created.")
     changed: bool = Field(description="The patched document differs from the current revision.")
     base_revision_id: Sha256
+    base_revision_number: int = Field(ge=1, description="The revision the patch was applied to.")
     revision: RevisionInfo | None = Field(
         description="The new revision when ``saved``; the current (unchanged) revision for a "
         "patch that changed nothing; null for a dry run that would save, or an invalid patch."
@@ -465,6 +466,22 @@ class RunSnapshot(_Model):
     scene: PinnedReference
     sensor: PinnedReference
     atmosphere: PinnedReference
+    warnings: tuple[IssueInfo, ...] = Field(
+        default=(), description="Warnings of the pinned documents and of their combination."
+    )
+
+
+class FileEdit(_Model):
+    """A file under ``documents/`` that does not hold its document's current revision."""
+
+    kind: DocumentKind
+    name: str
+    path: str = Field(description="Project-relative path of the file.")
+    revision: int | None = Field(description="The current revision; null: never saved.")
+    holds_revision: int | None = Field(
+        description="An earlier revision with exactly this content; null: it was edited."
+    )
+    message: str
 
 
 class DeleteResult(_Model):
