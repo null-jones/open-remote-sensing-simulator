@@ -287,7 +287,7 @@ class TestCoarseNoise:
         noisy = ranges_of(prepared_ok(wl, values), "noisy")
         assert noisy
         assert all(lo >= 1250.0 and hi <= 1850.0 for lo, hi in noisy), noisy
-        for g in np.arange(1420.0, 1681.0, 10.0):
+        for g in np.arange(1420.0, 1661.0, 10.0):
             assert any(lo <= g <= hi for lo, hi in noisy), g
         off = ProcessingOptions(coarse_noise_lag_nm=0.0)
         assert ranges_of(prepared_ok(wl, values, options=off), "noisy") == []

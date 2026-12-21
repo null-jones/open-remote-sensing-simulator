@@ -5,8 +5,9 @@ Memory is measured in a subprocess (``memprobe.py``: ``ru_maxrss``, bytes on mac
 on Linux, as a delta after a warm-up read). Scaled from the reviewer's files (a 13 MB file whose
 batch of 256 rows over several row groups reached 1.06 GB): here 256 rows in 128 row groups of
 2 rows, each row 90 000 constant samples (a few hundred kB on disk, 12 bytes per sample once
-decoded: a batch spanning the groups would hold 276 MB). Measured on macOS arm64, delta of
-``ru_maxrss``: 290 MB before the change, 3 MB after.
+decoded). Measured on macOS arm64, delta of ``ru_maxrss`` after a warm-up read: 844 MB
+before the change (the batch spans the groups), 12 MB after. A 30 MB footer: 687 MB before,
+8 MB after; 300 000 tiny rows: 341 MB and 8.4 s before, 6 MB and 0.5 s after.
 """
 
 from __future__ import annotations
@@ -32,8 +33,8 @@ from orss.materials.collection import (
 )
 
 PROBE = Path(__file__).with_name("memprobe.py")
-#: One group decodes 2 x 90 000 x 12 bytes = 2 MB; the whole batch would be 276 MB. 60 MB is
-#: 20 times the measured value now and a fifth of the value before.
+#: Measured delta now 12 MB, before the change 844 MB; 60 MB is five times the one and a
+#: fourteenth of the other.
 BUDGET_MB = 60.0
 
 
@@ -93,8 +94,8 @@ def groups_bomb(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
 def test_256_rows_over_many_row_groups_stay_within_one_group_of_memory(
     groups_bomb: dict[str, Path],
 ) -> None:
-    """Item 3: peak memory is bounded by one row group, not by a batch of 256 rows (276 MB
-    here if the groups were decoded together). The probe refuses the file for its constant
+    """Item 3: peak memory is bounded by one row group, not by a batch of 256 rows (844 MB
+    measured here before the change). The probe refuses the file for its constant
     axis (a conformance rule, not a limit) after decoding the first group."""
     done = subprocess.run(
         [sys.executable, "-I", str(PROBE), str(groups_bomb["warmup"]), str(groups_bomb["bomb"])],
