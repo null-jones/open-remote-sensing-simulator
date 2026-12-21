@@ -29,16 +29,22 @@ for the details; this page does not restate them.
 
 **Input ranges and errors.** `height_m` is the height of an *observer* and is limited to
 [-500, 100 000] m: the lower end is just below the Dead Sea shore (-430 m, the lowest exposed
-land), the upper end is beyond any aircraft or balloon sensor (the balloon record is about
-53 km). A satellite's position is not an observer height for the parallax correction (Eqs.
-34-36), so use the sub-satellite point instead. `delta_t_s` is limited to |ΔT| ≤ 86 400 s: the
-long-term parabola ΔT = −20 + 32 u² s (u in centuries from 1820; Morrison and Stephenson 2004, quoted from memory and not checked against the paper here)
-gives about 1.1e4 s at year 1 and 5.6e4 s at year 6000, the ends of the accepted years, so one
-day covers them with margin and refuses unit mistakes. Booleans, strings, `None` and complex
-numbers are refused for every numeric argument (numpy would convert `True` and `"1.5"`
-silently); arguments that do not broadcast raise `InputShapeError` naming the shapes;
-`numpy.datetime64` times are refused with their own message (they carry no timezone). At the
-zenith and nadir the azimuth is exactly 0.0, whatever the signs of the zero horizontal
+land), the upper end is beyond any aircraft or balloon sensor (the balloon record is about 53
+km). A satellite's position is not an observer height for the parallax correction (Eqs. 34-36),
+so use the sub-satellite point instead. `delta_t_s` is limited by an envelope that depends on
+the year `y` (for several times, the year nearest 1820): |ΔT| ≤ min(86 400, 7200 + 64 u²) s
+with u = (y − 1820)/100. `64 u²` is twice the leading term of the long-term parabola ΔT = −20 +
+32 u² s that the NASA eclipse site's polynomial expressions use before −500 and after 2150
+(Espenak and Meeus, after Morrison and Stephenson 2004:
+<https://eclipse.gsfc.nasa.gov/SEhelp/deltatpoly2004.html>). The envelope is a generous guard
+against unit mistakes, not an estimate: about 7500 s in the 2020s (so 69 000, which is 69 s
+written in milliseconds and would move the Sun by about 0.5°, is refused), about 28 000 s at
+year 1 (where the page's polynomial gives about 1.06×10⁴ s), and 86 400 s from about year 5300.
+From about year 4900 on, 69 000 s is inside the envelope and is accepted. Booleans, strings,
+`None` and complex numbers are refused for every numeric argument (numpy would convert `True`
+and `"1.5"` silently); arguments that do not broadcast raise `InputShapeError` naming the
+shapes; `numpy.datetime64` times are refused with their own message (they carry no timezone).
+At the zenith and nadir the azimuth is exactly 0.0, whatever the signs of the zero horizontal
 components; `angles_from_vector` rescales by a power of two before taking norms, so vectors
 near the float maximum give no overflow warning. All of these raise subclasses of
 `SolarPositionError`. The azimuth of `solar_position` needs no wrap guard: `degrees(γ) + 180`
@@ -52,7 +58,10 @@ source, neither tied to a grid:
 * **Analytic.** `synthetic_solar_irradiance()` is a 5772 K Planck shape scaled to a stated total
   solar irradiance (default 1361 W m⁻²; no Fraunhofer lines, up to tens of percent from the
   measured spectrum at single wavelengths). It is defined at every wavelength and takes no grid
-  (it took one up to WP-1.4g).
+  (it took one up to WP-1.4g). It must be `is_synthetic=True`. It is biased over broad bands:
+  against published Landsat 7 ETM+ band solar irradiances (box means over the band limits, the
+  review's comparison) it is −10 % at 450-515 nm, −7 % at 525-605, −2 % at 630-690, +1 % at
+  775-900, −16 % at 1550-1750 and −11 % at 2090-2350 nm.
 * **Tabulated.** `solar_irradiance_from_arrays` and `load_solar_irradiance_text` keep the samples
   the user supplies. No measured spectrum is bundled.
 
@@ -64,9 +73,10 @@ it by `d²`, once.
 edges at the midpoints to its neighbours (symmetric about the point at the two ends); the value
 is the **mean of the spectrum over that bin**, always, with no exception for a source that
 happens to sit on the grid. A value therefore depends only on the source and its own bin:
-computing a chunk of a (uniform) grid gives the values of the whole grid's slice, to the rounding
-of the bin edges (about 1e-12 relative); on a non-uniform grid the first and last point of a
-chunk have a symmetric bin about the point, which is a different bin than in the whole grid.
+computing a chunk of a (uniform) grid gives the values of the whole grid's slice, to rounding:
+a relative difference of order `2e-15 · λ/width`, about 1e-12 for a 1 nm bin at 500 nm; on a
+non-uniform grid the first and last point of a chunk have a symmetric bin about the point,
+which is a different bin than in the whole grid.
 
 *Analytic Planck source.* With `t = hc/(λkT)` and `σ = 2π⁵k⁴/(15h³c²)`,
 
@@ -93,16 +103,34 @@ grid and covering half a step beyond it.** A coarse source introduces two errors
 interpolant misses structure between its samples (a line narrower than the source step can
 vanish, an error of its whole equivalent width) and linear interpolation of a smooth spectrum is
 off by up to `h²|f''|/8` for source step `h` (0.02 % for the solar continuum at 5 nm in the
-visible; a few percent in line cores at 1 nm). A source whose step equals the grid step is
-smoothed to 3/4, 1/8, 1/8 of the point and its neighbours: it is not returned unchanged.
+visible). A source whose step equals the grid step is smoothed to 3/4, 1/8, 1/8 of the point
+and its neighbours: it is not returned unchanged. With Fraunhofer lines this smoothing costs up
+to about 10 to 20 % in the strongest line cores and 1 to 4 % RMS (1 and 5 nm steps, 380-450 nm,
+on the review's surrogate line spectrum, not a measured one).
+
+**Grid choice.** The assembly grid must be several times finer than the narrowest response
+function that will be applied to it. A line-resolving backend must multiply the solar spectrum
+by the gas transmittance at its own resolution *before* averaging; the product of two bin means
+is not the bin mean of the product.
 
 ## 4. The table data model and the assembly equation
 
-ADR-0001 assembles the at-sensor signal in band `b` outside the renderer:
+ADR-0001 (decision 2, as revised by Amendment 1) assembles the at-sensor signal outside the
+renderer. With `L_surf(x) = E_dir·K_dir(x) + Σ_j E_sky,j·K_sky,j(x)` the surface-leaving
+radiance of pixel `x` under the atmosphere's own sun and sky:
 
 ```
-S_b = ∫ SRF_b(λ) · [ L_path(λ) + T_up(λ) · ( E_dir(λ)·K_dir(λ) + Σ_j E_sky,j(λ)·K_sky,j(λ) ) ] dλ
+E_g      = E_dir·μ0 + E_diff                         ground irradiance, horizontal, before coupling
+ρ_env    = π·⟨L_surf⟩_env / E_g                      environment reflectance
+c        = 1 / (1 − s·ρ_env)                         coupling gain
+ΔL_sky   = s·ρ_env·E_g·c / π                         extra isotropic sky radiance from coupling
+L_surf'  = L_surf + ΔL_sky·K_sky,iso                 pixel under the coupled illumination
+L_sensor = L_path + T_up·L_surf' + t_d·⟨L_surf'⟩_env
+S_b      = ∫ SRF_b(λ) · L_sensor(λ) dλ
 ```
+
+`⟨·⟩_env` is the average around the pixel weighted by the atmosphere's point-spread function
+(the first implementation uses the scene mean), and `T_up` is the direct upward transmittance.
 
 `AtmosphereTables` holds the atmosphere's side of this equation on one `SpectralGrid`:
 
@@ -114,12 +142,11 @@ S_b = ∫ SRF_b(λ) · [ L_path(λ) + T_up(λ) · ( E_dir(λ)·K_dir(λ) + Σ_j 
 | `transmittance_up` | `T_up` | direct transmittance from surface to sensor along the view path |
 | `transmittance_up_diffuse` | `t_d` | diffuse upward transmittance for the view geometry (ADR-0001, Amendment 1); `T_up + t_d <= 1` |
 | `path_radiance_w_m2_sr_nm` | `L_path` | radiance scattered into the view direction without touching the surface |
-| `spherical_albedo` | | `s`, for the surface-atmosphere multiple-reflection factor `1 / (1 - ρ s)` (not in the equation above, which is first order in the surface) |
+| `spherical_albedo` | `s` | the surface-atmosphere multiple-reflection factor `1 / (1 - ρ s)` |
 | `two_way_direct_w_m2_nm`, `two_way_sky_w_m2_sr_nm` | `T_up·E_dir`, `T_up·E_sky,j` | the products formed by the backend |
 | `solar_label`, `solar_is_synthetic`, `approximation` | | which solar spectrum and which method produced the tables, for provenance |
 
-The assembly equation above is first order in the surface; ADR-0001 Amendment 1 adds `t_d` and
-the coupling through the spherical albedo. The geometry carries the sensor position
+The geometry carries the sensor position
 (`sensor_altitude_m`, `None` for a sensor above the atmosphere, the only case the current
 backends support). A sky basis is identified by its name and spec and must be reproducible
 from the registry (`register_sky_basis`); tables refuse any other.
@@ -144,19 +171,44 @@ the **single-scattering approximation** (light is scattered at most once). It ha
 absorption. Section 5.10 lists what it omits and §5.9 the validity limits.
 
 **Accuracy: this backend is for previews and tests.** The project's review of 2026-12-20
-measured it, inside the accepted range, against a multiple-scattering solver and a published 6S
-run. These are measurements for specific cases, not bounds:
+measured it, inside the accepted range, against a scalar multiple-scattering solver (so
+polarisation is omitted). "Reference case" below means `aod_550nm` 0.1, sun zenith 30°, nadir
+view. All cases use 1013.25 hPa, Ångström exponent 1.3, aerosol single-scattering albedo 0.95
+and asymmetry 0.7. "Slant depth" is `τ / min(μ0, μ)`. Entries are single against multiple
+scattering in percent; the last column is the at-sensor radiance of a uniform Lambertian scene
+of reflectance 0.05 and 0.3. These are specific cases, not bounds.
 
-* path radiance is 21 % low at 550 nm and 30 % low at 450 nm;
-* sky (diffuse) irradiance is 16 to 27 % low;
-* an isotropic sky misstates the diffuse irradiance on a 30° slope by 20 to 65 % and in shadow
-  by a factor of 2 to 4.
+| case | slant depth | `L_path` | `E_diff` | `t_d` | `s` | radiance, ρ = 0.05; 0.3 |
+|---|---|---|---|---|---|---|
+| reference, 550 nm | 0.23 | −21 | −16 | −15 | −31 | −12; −7 |
+| reference, 450 nm | 0.41 | −30 | −27 | −25 | −40 | −25; −18 |
+| reference, 865 nm | 0.08 | −11 | −6 | −5 | −19 | −2; −1 |
+| reference, 1610 nm | 0.03 | −6 | −2 | −2 | −11 | −0.3; −0.2 |
+| AOD 0.2, 550 nm | 0.34 | −31 | −20 | −19 | −41 | −20; −13 |
+| AOD 0.5, 550 nm | 0.69 | −52 | −33 | −30 | −58 | −41; −31 |
+| AOD 0.1, 450 nm, sun 60°, view 60° towards the sun (Θ = 60°) | 0.70 | −41 | −33 | −33 | −40 | −39; −34 |
+| AOD 0.3, 550 nm, sun 65° | 0.94 | −50 | −36 | −23 | −48 | −42; −32 |
+| AOD 0.75, 550 nm | 0.98 | −64 | −42 | −39 | −66 | −56; −46 |
+
+In words: path radiance is about 50 % low at slant depth 0.7 and 64 % low at the limit; at
+slant depth 0.23 and above sky (diffuse) irradiance is 16 to 42 % low, `t_d` 15 to 39 % low and
+`s` 31 to 66 % low; the at-sensor radiance of a uniform scene is 7 to 12 % low at 550 nm in the
+reference case, rising to about 50 % at the limit. The path radiance also depends on the
+scattering angle (in the 60°/60° case it is −36 % rather than −41 % with the sun behind the
+sensor). The isotropic sky misstates the diffuse irradiance on a 30° slope by 20 to 65 % and in
+shadow by a factor of 2 to 4.
+
+**The accuracy note in the tables.** `AtmosphereTables.approximation` of this backend names the
+method and states the estimated path radiance shortfall at the largest slant depth on the grid,
+interpolated linearly in the slant depth through (0, 0 %), (0.03, 6), (0.08, 11), (0.23, 21),
+(0.34, 31), (0.69, 52), (0.98, 64). It is an estimate from the cases above, not a bound, and it
+ignores geometry other than through the slant depth.
 
 The 70° zenith limit, the slant-depth limit of 1, the aerosol-asymmetry limit and the
-wavelength range (§5.9) are refusal limits, not accuracy guarantees: they stop cases where the
-model is known to be wrong by a large factor, and say nothing about the error inside them.
-(Quantitative work needs the multiple-scattering backend and a measured solar spectrum;
-ADR-0001, Consequences.)
+wavelength range (§5.9) are refusal limits, not accuracy guarantees. The slant-depth limit only
+stops the error from growing without bound; inside it the error is still large (at the limit the
+path radiance is low by a factor of nearly 3). Quantitative work needs the multiple-scattering
+backend and a measured solar spectrum (ADR-0001, Consequences).
 
 Notation: `λ` wavelength; `μ0 = cos(solar zenith)`; `μ = cos(view zenith)`; `Θ` scattering
 angle (§1); `E0` extraterrestrial irradiance at the actual Earth-Sun distance; `τ` total
@@ -187,7 +239,7 @@ composition,
 * **Beyond 1000 nm** the paper states no accuracy. To size the effect I evaluated the first
   principles chain of the same paper (Peck and Reeder refractive index, Eq. 4; Bates King
   factor, Eqs. 5-6; Eq. 2 for the cross-section) myself: normalised to agree at 1000 nm, the fit
-  is 0.7 % above it at 1500 nm, 3 % at 2000 nm and 8.5 % at 2500 nm. This is an own calculation;
+  is 0.7 % above it at 1500 nm, 3 % at 2000 nm, 8.5 % at 2500 nm and 10.1 % at 2600 nm. This is an own calculation;
   Peck and Reeder's stated wavelength range was not checked. It is harmless because the optical
   depth is tiny there: the fit gives `τ_R = 2.4×10⁻⁴` at 2500 nm (1013.25 hPa), so the 8.5 %
   overestimate is an absolute error of 2×10⁻⁵, far below the aerosol term. Wavelengths outside
@@ -408,20 +460,24 @@ coefficients are below 10⁻⁹ of the largest, and if that fails every `τ` is 
 The convergence of the series is geometric (measured at 32 nodes over `τ` from 3×10⁻⁵ to 1:
 maximum error 8×10⁻¹², 3×10⁻¹² and 5×10⁻¹⁰ for `g` = 0.7, −0.99 and 0.999; 16 nodes give
 6×10⁻⁶, which is why the default is 32). The stated tolerance is **10⁻⁸ relative change of the
-albedo** with respect to direct evaluation at every wavelength; the test asserts it for
+albedo** with respect to direct evaluation at every wavelength, valid for `τ` up to 1
+(it degrades beyond: 7×10⁻⁹ at `τ` = 50 and 1.1×10⁻⁶ at 1000, far outside what the backend
+accepts); the test asserts it for
 `g` = −0.999, 0, 0.7 and 0.999 on 211 and 2101 points and for every output table of `compute`
 (all other tables are unaffected). Timing (minimum of 7 runs, one machine, `g = 0.7`): `compute` takes 8.6 ms instead of 30 ms
 on 211 points and 25 ms instead of 221 ms on 2101 points; the albedo had been about 95 % of the
 time.
 
 **Confidence.** The derivation is mine and I have not checked the expression against a
-published value or a multiple-scattering code. It is exact *within* single scattering, but
-single scattering is a poor approximation for the albedo of any layer thick enough to matter:
-multiple scattering is omitted (the doubly scattered flux is about 20 % of the single-scattered
-flux at `τ = 0.2`, §5.10). It only matters for a bright surface, where the coupling is
-`1/(1 − ρ s)`: at `τ = 0.35`, `s ≈ 0.11` (450 nm in the reference case) and a surface of
-reflectance 0.5 changes the signal by about 6 %, so an error of 20 % in `s` is about a 1 % error in
-the signal. Use a multiple-scattering backend when that matters.
+published value. It is exact *within* single scattering, but single scattering is a poor
+approximation for the albedo of any layer thick enough to matter. Against the review's
+multiple-scattering solver `s` is 16 % low for pure Rayleigh at depth 0.10, 27 % at depth 0.22,
+31 % in the reference case at 550 nm, 40 % at 450 nm and 58 % at AOD 0.5. It does not even rise
+with aerosol load as the true value does: 0.0725, 0.0732 and 0.0709 at AOD 0.1, 0.2 and 0.5
+(550 nm), against 0.104, 0.124 and 0.170. It only matters for a bright surface, where the
+coupling is `1/(1 − ρ s)`: at reflectance 0.5 the error in `s` changes the surface-reflected
+signal by −1.7 % at 550 nm and −3.8 % at 450 nm (reference case). Use a multiple-scattering
+backend when that matters.
 
 ### 5.9 Validity limits and what the backend refuses
 
@@ -438,8 +494,9 @@ the signal. Use a multiple-scattering backend when that matters.
    (not quantified here) changes the true air mass further at large zenith angles.
 2. **Slant optical depth above 1**, `τ(λ) / min(μ0, μ) > 1` at *any* wavelength of the grid.
    At slant optical depth 1 the direct beam is attenuated to 37 %. This limit is generous: the
-   multiply-scattered share is not small there (§5.10: the doubly scattered flux is 55 % of the
-   single-scattered flux for an overhead sun at `τ = 1`). Treat results near the limit as
+   multiply-scattered share is not small there (§5.10: the doubly scattered flux is 55 % of all
+   light removed from the beam, more than the flux the model keeps, for an overhead sun at
+   `τ = 1`). Treat results near the limit as
    previews.
 3. **Wavelengths outside 250-2600 nm** (the range of the Rayleigh fit and its harmless
    extrapolation, §5.1).
@@ -464,7 +521,10 @@ model accepts (property test, derandomised, over the whole accepted range).
 
 No warnings are issued. A tabulated solar spectrum must cover every bin of the grid (`InvalidSolarSpectrumError`, as for
 `NoAtmosphereBackend`; an analytic one covers any grid), and a geometry with a finite `sensor_altitude_m` is refused
-(`OutsideAnalyticValidityError`).
+(`OutsideAnalyticValidityError`). The tables are top-of-atmosphere quantities: used for an
+airborne sensor they would make the path radiance 2 to 3 times too high at 3 km and about 30 %
+too high at 10 km (review's two-layer multiple-scattering calculation, AOD 0.1, sun 30°,
+nadir).
 
 ### 5.10 What the backend omits, and how large it is
 
@@ -478,9 +538,11 @@ No warnings are issued. A tabulated solar spectrum must cover every bin of the g
   (the `test_energy_*` tests): for a conservative layer (`ω = 1`), the light that single
   scattering removes from the beam and that is then scattered a second time on its way out
   equals the residual `R = E0 μ0 − (direct + single-scattered diffuse down + single-scattered
-  flux up)`. For a pure Rayleigh atmosphere at 1013.25 hPa and 450 nm (`τ_R = 0.221`) and 550 nm
-  (`τ_R = 0.097`), the doubly scattered flux as a fraction of the singly scattered flux is
-  24 % and 14 % for an overhead sun, 26 % and 15 % at 30°, 28 % and 16 % at 60°. At `τ = 0.2`,
+  flux up)`. The percentages below are `R` as
+  a fraction of all the light removed from the beam. For a pure Rayleigh atmosphere at 1013.25 hPa and 450 nm (`τ_R = 0.221`) and 550 nm
+  (`τ_R = 0.097`), this fraction is
+  24 % and 14 % for an overhead sun, 26 % and 15 % at 30°, 28 % and 16 % at 60° (that is, `R` is 32 to 39 %
+  at 450 nm and 16 to 19 % at 550 nm of the singly scattered flux that the model keeps). At `τ = 0.2`,
   `0.1`, `0.05` (60 % molecular, 40 % aerosol, sun 35°) `R/(E0 μ0)` = 0.0476, 0.0153, 0.00463.
   So *a blue Rayleigh sky is under-represented by roughly 25 % in flux in this model*; the
   radiance in individual directions differs more. `R` scales as `τ² ln(1/τ)`, not `τ²` (the
@@ -495,12 +557,11 @@ No warnings are issued. A tabulated solar spectrum must cover every bin of the g
   brighter horizon). Measured by the review of 2026-12-20 (specific cases, not bounds): an
   isotropic sky misstates the diffuse irradiance on a 30° slope by 20 to 65 % and in shadow by a
   factor of 2 to 4.
-* **Measured error of the model inside its range** (review of 2026-12-20, against a
-  multiple-scattering solver and a published 6S run; specific cases, not bounds): path radiance
-  21 % low at 550 nm and 30 % low at 450 nm; sky irradiance 16 to 27 % low.
-* **Adjacency effect and surface coupling.** Only the single-scattering albedo `s` of §5.8
-  couples the surface and the atmosphere; there is no adjacency (blurring of the surface
-  signal by scattering between neighbouring pixels).
+* **Measured error of the model inside its range:** see the table at the top of §5.
+* **Surface coupling and adjacency.** The surface and the atmosphere are coupled by the
+  spherical albedo `s` (§5.8) and by the diffuse upward transmittance `t_d` (§5.12), which is the
+  adjacency term (ADR-0001, Amendment 1): a uniform surround at the scene mean, single
+  scattering only. The spatial weighting by the point-spread function is not modelled.
 * **Refraction and sphericity.** Zenith angles are geometric; the air mass is plane-parallel.
   Accounted for only by the 70° limit (§5.9).
 * **Single scattering in the aerosol layer** with a Henyey-Greenstein shape; real aerosol

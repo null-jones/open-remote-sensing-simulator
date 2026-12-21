@@ -189,7 +189,11 @@ class SolarSpectrum:
       and last sample.
     * **Analytic Planck** (``spectrum`` is ``None``; built by
       :func:`synthetic_solar_irradiance`): defined at every wavelength by
-      ``planck_temperature_k`` and ``planck_total_solar_irradiance_w_m2``.
+      ``planck_temperature_k`` and ``planck_total_solar_irradiance_w_m2``. It is always
+      ``is_synthetic=True``, and it is biased over broad bands: against published Landsat 7
+      ETM+ band solar irradiances the default (5772 K, 1361 W m^-2) differs by -10 % at
+      450-515 nm, -7 % at 525-605, -2 % at 630-690, +1 % at 775-900, -16 % at 1550-1750 and
+      -11 % at 2090-2350 nm (box means over those limits).
 
     Attributes:
         spectrum: tabulated irradiance, W m^-2 nm^-1, on a plane normal to the beam, at 1 AU;
@@ -209,6 +213,7 @@ class SolarSpectrum:
     Raises:
         InvalidSolarSpectrumError: ``spectrum`` is neither ``None`` nor an irradiance
             :class:`~orss.core.Spectrum` with finite, non-negative values on one axis;
+            an analytic spectrum has ``is_synthetic`` False;
             ``label`` is not a non-empty UTF-8 string; ``is_synthetic`` is not a bool; the
             Planck parameters are missing for an analytic spectrum or given with a tabulated
             one.
@@ -227,6 +232,11 @@ class SolarSpectrum:
                 f"is_synthetic must be a bool, got {self.is_synthetic!r}"
             )
         if self.spectrum is None:
+            if not self.is_synthetic:
+                raise InvalidSolarSpectrumError(
+                    "an analytic Planck spectrum (spectrum=None) is not a measurement: "
+                    "is_synthetic must be True"
+                )
             temperature = _positive_finite("planck_temperature_k", self.planck_temperature_k)
             tsi = _positive_finite(
                 "planck_total_solar_irradiance_w_m2", self.planck_total_solar_irradiance_w_m2
@@ -308,7 +318,8 @@ class SolarSpectrum:
         happen to lie on ``grid``: the value at a grid point depends only on the source and on
         that point's own bin, so computing any contiguous chunk of a grid gives the same
         values as computing the whole grid (for a uniform grid, to the rounding of the bin
-        edges, about 1e-16 relative; on a non-uniform grid the first and last point of a chunk
+        edges: a relative difference of order ``2e-15 * lambda / width``, about 1e-12 for a 1 nm
+        bin at 500 nm; on a non-uniform grid the first and last point of a chunk
         have a symmetric bin about the point, which is a different bin than in the whole grid).
 
         **Analytic Planck source.** ``S`` is the Planck spectrum scaled to the total solar
@@ -344,9 +355,15 @@ class SolarSpectrum:
         source step can vanish entirely, an error of its whole equivalent width), and linear
         interpolation of a smooth spectrum with curvature ``f''`` is off by up to
         ``h^2 |f''| / 8`` for source step ``h`` (for the solar continuum at 5 nm steps in the
-        visible about 0.02 %; for a spectrum with Fraunhofer lines, 1 nm steps leave a few
-        percent in the line cores). At a source step equal to the grid step the result is
-        0.75, 0.125, 0.125 of the point and its neighbours, a mild smoothing.
+        visible about 0.02 %). At a source step equal to the grid step the result is 0.75,
+        0.125, 0.125 of the point and its neighbours: with Fraunhofer lines this smoothing costs
+        up to about 10 to 20 % in the strongest line cores and 1 to 4 % RMS (1 and 5 nm steps,
+        380-450 nm, a surrogate line spectrum).
+
+        **Grid choice.** The assembly grid must be several times finer than the narrowest
+        response function that will be applied to it. A line-resolving backend must multiply
+        the solar spectrum by the gas transmittance at its own resolution before averaging,
+        not multiply two ``on_grid`` results.
 
         Args:
             grid: target grid, nm.

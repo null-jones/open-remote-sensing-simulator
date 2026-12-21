@@ -210,7 +210,10 @@ class SunViewGeometry:
     ``None`` means the sensor is above the whole atmosphere (a satellite). The upward
     transmittance and the path radiance in any :class:`AtmosphereTables` are for a sensor at
     this position. The current backends support only ``None`` (the analytic backend refuses
-    any other value; the no-atmosphere backend does not depend on it).
+    any other value; the no-atmosphere backend does not depend on it). A finite altitude is
+    refused because top-of-atmosphere tables are badly wrong for an airborne sensor: the path
+    radiance would be 2 to 3 times too high for a sensor at 3 km and about 30 % too high at
+    10 km (reviewer's two-layer multiple-scattering calculation, AOD 0.1, sun 30 degrees, nadir).
 
     The constructor is keyword-only. Every number must be a finite real scalar (Python or
     NumPy ``int`` or ``float``); bools, strings, complex numbers, arrays, integers too large
@@ -857,8 +860,10 @@ class AtmosphereTables:
             version, state, geometry and grid).
         solar_label: provenance label of the solar spectrum that produced the tables.
         solar_is_synthetic: True if that spectrum is synthetic (not a measurement).
-        approximation: short non-empty label of the method that produced the tables, for
-            example ``"none"`` or ``"single-scattering"``, so that products can state it.
+        approximation: non-empty text naming the method that produced the tables, so that
+            products can state it, for example ``"none"``. A backend with a known error also
+            states an estimate of it here (the analytic backend's starts with
+            ``"single-scattering; estimated accuracy"``); it is prose, not for parsing.
 
     The two-way products are stored, not computed here: a line-resolving backend must form
     ``T_dir * E_dir`` at its own resolution *before* averaging to ``grid``, because the average

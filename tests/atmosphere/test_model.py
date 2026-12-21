@@ -1790,7 +1790,7 @@ class TestNoAtmosphereBackend:
         assert t.solar_label == solar.label
         assert t.solar_is_synthetic is True
         assert t.approximation == "none"
-        measured = dataclasses.replace(solar, label="Measured 1", is_synthetic=False)
+        measured = solar_irradiance_from_arrays([200.0, 3000.0], [1.0, 1.0], label="Measured 1")
         t2 = NoAtmosphereBackend(measured).compute(state(), geometry(), SOLAR_GRID)
         assert (t2.solar_label, t2.solar_is_synthetic) == ("Measured 1", False)
         assert t2.backend_version != t.backend_version
