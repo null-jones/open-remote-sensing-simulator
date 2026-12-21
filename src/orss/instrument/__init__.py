@@ -19,23 +19,50 @@ document models are in :mod:`orss.instrument.spec`; sensor presets are YAML in
 ``spec/presets/``.
 """
 
-from orss.instrument.noise import (
-    MAX_PRNU_RELATIVE_STD,
-    add_read_noise,
-    collect_charge,
-    detect,
-    electrons_to_dn,
-    make_dsnu_map,
-    make_prnu_map,
-)
-from orss.instrument.params import (
-    DetectorParameters,
-    band_set_from_spec,
-    detector_parameters_from_spec,
-)
-from orss.instrument.pipeline import simulate_dn
-from orss.instrument.radiance import BandRadiance, band_radiance, signal_electrons
-from orss.instrument.snr import SnrResult, analytic_snr, snr_for_radiance
+import importlib
+from typing import TYPE_CHECKING, Any
+
+# The sensor-document models in ``orss.instrument.spec`` must import without numpy, SciPy or the
+# spectral core (a tested rule of the spec foundation), and importing ``orss.instrument.spec``
+# first imports this package. The numerical API is therefore loaded on first use (PEP 562).
+if TYPE_CHECKING:
+    from orss.instrument.noise import (
+        MAX_PRNU_RELATIVE_STD,
+        add_read_noise,
+        collect_charge,
+        detect,
+        electrons_to_dn,
+        make_dsnu_map,
+        make_prnu_map,
+    )
+    from orss.instrument.params import (
+        DetectorParameters,
+        band_set_from_spec,
+        detector_parameters_from_spec,
+    )
+    from orss.instrument.pipeline import simulate_dn
+    from orss.instrument.radiance import BandRadiance, band_radiance, signal_electrons
+    from orss.instrument.snr import SnrResult, analytic_snr, snr_for_radiance
+
+_MODULE_OF = {
+    "MAX_PRNU_RELATIVE_STD": "orss.instrument.noise",
+    "add_read_noise": "orss.instrument.noise",
+    "collect_charge": "orss.instrument.noise",
+    "detect": "orss.instrument.noise",
+    "electrons_to_dn": "orss.instrument.noise",
+    "make_dsnu_map": "orss.instrument.noise",
+    "make_prnu_map": "orss.instrument.noise",
+    "DetectorParameters": "orss.instrument.params",
+    "band_set_from_spec": "orss.instrument.params",
+    "detector_parameters_from_spec": "orss.instrument.params",
+    "simulate_dn": "orss.instrument.pipeline",
+    "BandRadiance": "orss.instrument.radiance",
+    "band_radiance": "orss.instrument.radiance",
+    "signal_electrons": "orss.instrument.radiance",
+    "SnrResult": "orss.instrument.snr",
+    "analytic_snr": "orss.instrument.snr",
+    "snr_for_radiance": "orss.instrument.snr",
+}
 
 __all__ = [
     "MAX_PRNU_RELATIVE_STD",
@@ -56,3 +83,16 @@ __all__ = [
     "simulate_dn",
     "snr_for_radiance",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    module = _MODULE_OF.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(importlib.import_module(module), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(__all__)
