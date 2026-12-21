@@ -163,8 +163,8 @@ def layer_optical_depth(
         table: the absorption table.
         profile: the atmosphere. Its gases that the table does not hold are ignored.
         level_altitude_m: layer boundaries, m above the surface, in any order; they must
-            include 0 (the surface). Levels above the profile's top are moved to the top.
-            ``None`` uses the profile's own levels.
+            include 0 (the surface). Every requested layer is returned; the part of a layer
+            above the profile's top holds no gas. ``None`` uses the profile's own levels.
 
     Returns:
         Layers ordered from the top down.
@@ -179,7 +179,7 @@ def layer_optical_depth(
         wanted = np.array(level_altitude_m, dtype=np.float64)
         if wanted.ndim != 1 or not np.isfinite(wanted).all() or (wanted < 0).any():
             raise InvalidGasArgumentError("level_altitude_m must be 1-D, finite and >= 0")
-        wanted = np.unique(np.minimum(wanted, profile.altitude_m[-1]))
+        wanted = np.unique(wanted)
     if wanted.size < 2 or wanted[0] != 0.0:
         raise InvalidGasArgumentError("level_altitude_m needs the surface (0) and a higher level")
     fine = profile.with_levels(wanted)

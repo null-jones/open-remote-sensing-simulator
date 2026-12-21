@@ -192,7 +192,11 @@ def test_requested_layers_keep_the_fine_structure_and_the_column(syn):
     profile = standard_profile()
     fine = layer_optical_depth(table, profile)
     coarse = layer_optical_depth(table, profile, [0.0, 2000.0, 9000.0, 1e5])
-    assert coarse.level_altitude_m.tolist() == [80000.0, 9000.0, 2000.0, 0.0]
+    assert coarse.level_altitude_m.tolist() == [100000.0, 9000.0, 2000.0, 0.0]
+    # A solver's layers above the profile's 80 km top are kept, and are empty.
+    high = layer_optical_depth(table, profile, [0.0, 85000.0, 100000.0])
+    assert high.optical_depth.shape[0] == 2
+    assert high.optical_depth[0].max() == 0.0
     assert coarse.optical_depth.shape == (3, table.n_points)
     np.testing.assert_allclose(
         coarse.optical_depth.sum(axis=0), fine.optical_depth.sum(axis=0), rtol=1e-12
