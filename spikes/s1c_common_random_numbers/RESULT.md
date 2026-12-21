@@ -2,24 +2,29 @@
 
 ## Verdict
 
-**The hypothesis holds.** Rendering each transfer wavelength separately in a monochrome variant, with scalar reflectances set in place and the same sampler seed, makes every wavelength follow identical light paths. Provided the integrator's Russian roulette is switched off by `rr_depth` beyond a finite `max_depth` (without it the paths diverge), and the BSDFs are of the safe kind (section Q7).
+**The method buys shape consistency and sensor independence, not cheapness.** At equal variance, for a sensor with few bands or any broad band, the conventional spectral (hero-wavelength) render is **5 to 30 times cheaper** on CPU (review estimate). The monochrome method wins for adjacent-band shape and for hundreds of channels: its pixel spectrum is a mixture of the material spectra to about 1 × 10⁻⁸, against 4–18% for a hero render at 256 spp.
+
+**The shared-path hypothesis holds, with conditions.** Rendering each transfer wavelength separately in a monochrome variant, with scalar reflectances set in place and the same sampler seed, makes every wavelength follow identical light paths, provided:
+- the integrator's Russian roulette is off (`rr_depth` beyond a finite `max_depth`);
+- the BSDFs are of the safe kind (Q7);
+- on `scalar_rgb`, no material has zero throughput in every channel (a keep-alive channel is needed, Q1c). Without it, one exactly-zero reflectance decorrelates the whole render.
 
 - **Primary acceptance measure (reviewer's criterion a).** The RMS relative residual of a single-render pixel spectrum from the span of the six material spectra is **1 × 10⁻⁸ (Metal) and 8 × 10⁻⁸ (CPU)**, which is float32 level. The hero-wavelength render has 2.1% (independent sampler) and 0.8% (stratified), 1024 spp, 64 seeds.
 - **Noise matches the ideal common-sample estimator.** It equals the prediction computed from the area fractions and the material spectra: adjacent-band correlation +0.738 (predicted +0.737), lag 7 −0.196 (−0.199), one-render SD 1.73% (1.75%) at 1024 spp.
 - **Unbiased and in agreement with the spectral variant.** Image means agree with the area-weighted mixture and with an independent 2-D radiosity solution of a V-groove (|z| < 5 throughout). Pixel × band z against S1b's spectral-variant result has RMS 1.00–1.02.
 - **Cost.** One render per transfer wavelength, 421 of them. In-place update is ~0.2 ms and never rebuilds the acceleration structure or recompiles a Metal kernel.
   - For 421 wavelengths at 256 spp per wavelength (measured per-wavelength cost, extrapolated ×421 and in spp for 512²): **CPU 64² 62 s, 512² 73 min; Metal 64² 3.3 s, 512² 95 s.**
-  - On the CPU, packing three wavelengths into the three channels of `scalar_rgb` is bit-identical and 3.0× faster (24 min at 512²).
+  - On the CPU, packing three wavelengths into the three channels of `scalar_rgb` is bit-identical and 3.0× faster (24 min at 512²). With a keep-alive channel only two channels carry wavelengths, so expect about 2× rather than 3× (not measured).
   - One hero-wavelength `specfilm` render with 421 channels and the same samples per wavelength (26,944 spp) is extrapolated at 1.7× the CPU time and **32× (64²) to 60× (512²) the Metal time**. It also gives no shared noise.
   - The method needs about 421× more path samples than an integrator that carried all wavelengths along one path, which stock Mitsuba does not have.
-- **Scope.** The method breaks for any surface or medium whose sampling depends on wavelength: `plastic`, `roughplastic`, `dielectric`, `roughdielectric`, `mask`, media, and a `blendbsdf` with a wavelength-dependent weight. Lambertian, `roughconductor` (with wavelength-dependent eta, k), `conductor` and constant-weight `blendbsdf` are safe.
-- **Backend recommendation: use it.** It is in "Recommendation for WP-1.5" below, in the ADR's terms.
+- **Scope.** The method breaks for any surface or medium whose sampling depends on wavelength: `plastic`, `roughplastic`, `dielectric`, `roughdielectric`, `mask`, media, and a `blendbsdf` with a wavelength-dependent weight. Lambertian, `roughconductor` (with wavelength-dependent eta, k and fixed α), `conductor` and constant-weight `blendbsdf` are safe.
+- **Backend recommendation: use it for spectral shape, under the "Requirements for the render backend" below.** See also "Review corrections".
 
 All numbers come from scripts and committed outputs in this directory. Machine: Apple M2, macOS, `mitsuba==3.9.1`, `drjit==1.5.0` (pinned in `uv.lock`). Other agents were using the machine, so timings are rough.
 
 ```bash
 bash spikes/s1c_common_random_numbers/run_all.sh [metal|cpu|all]
-mise exec -- uv run --project spikes/s1c_common_random_numbers pytest spikes/s1c_common_random_numbers/tests -m slow   # 32 tests, 112 s
+mise exec -- uv run --project spikes/s1c_common_random_numbers pytest spikes/s1c_common_random_numbers/tests -m slow   # 33 tests, about 2 minutes (132 s, loaded machine)
 ```
 
 ## Setup facts
@@ -73,11 +78,27 @@ mise exec -- uv run --project spikes/s1c_common_random_numbers pytest spikes/s1c
 | `blendbsdf` component choice `sample1 > weight` | only through `weight`; a constant (or per-texel, wavelength-independent) brightness is safe | `test_q1b_other_...[blend=0.7]` 1.1 × 10⁻⁶; Q7 unsafe case with a wavelength-dependent weight |
 | emitter selection and emitter direction sampling | no: by `sampling_weight` and geometry; two emitters in one render (sun + constant) are safe | 6.4 × 10⁻⁷ |
 | BSDF/emitter MIS weights | no: they depend on pdfs, not on reflectance; the constant-sky scene uses MIS | 6.6 × 10⁻⁷ |
-| integrator stops a path at exactly zero throughput (`throughput_max != 0`) | could change how many random numbers a pixel consumes; **measured: no effect**, ρ_left = 0 and 10⁻⁶ lie on the polynomial of the ρ > 0 renders to 6 × 10⁻⁶ of the image maximum (extrapolation error) | test `..._zero_reflectance_...`; I did not establish why |
+| integrator stops a path at exactly zero throughput (`throughput_max != 0`) | **yes on `scalar_rgb`; harmless on wavefront variants** | see Q1c |
 | `stratified` sampler | same result as `independent` | all rows |
 
-- **Setting that removes the dependence:** `"rr_depth": N` with N larger than a *finite* `max_depth` (here 100 and 9–60). `max_depth = -1` with roulette off would never end in a closed scene. The cost is a truncation bias of order (F·ρ)^max_depth, negligible here (0.475⁶⁰).
+- **Setting that removes the roulette dependence:** `"rr_depth": N` with N larger than a *finite* `max_depth`. Roulette off is unbiased for the truncated sum. `max_depth = -1` with roulette off would never end in a closed scene.
 - **`max_depth` counts the camera ray:** `max_depth = N` gives N − 1 bounces (checked against the series).
+- **Depth is a per-scene choice** (review slab model, ω = single-scattering albedo, soil 0.2, ω 0.95): truncating at depth 20 misses 1.7% of the energy for LAI 6 and 3.9% for LAI 10. So 20 is too low for dense canopies: use ≥ 40 for canopies at 0.5% tolerance, ≥ 60 for 0.1% up to LAI 10, and 1 + ln(tol)/ln(ρ) for closed cavities. Record the truncation bias with the output. In the V-groove the tail decays about as (0.645 ρ)^N, not (0.5 ρ)^N.
+
+**(c) An exactly-zero reflectance** (`q1c_zero.py`, `outputs/q1c_zero_*.json`, two tests). Mitsuba's `path` stops a path when `throughput_max == 0`. In scalar mode the sampler is seeded once per pixel and its stream runs on through that pixel's samples, so one early stop shifts every later sample. V-groove under a `constant` sky, ρ_right 0.6, 32 spp, 4 hashed seeds, right face; reference ρ_left = 10⁻⁶; per-render noise (spatial SD/mean) 0.34:
+
+| render, compared with the reference | difference |
+|---|---|
+| `scalar_rgb`, ρ_left = 0 | **RMS 21–26%** (decorrelated) |
+| `scalar_rgb`, ρ_left = 10⁻⁵ (control) | max 2–3 × 10⁻⁵ (shared) |
+| `scalar_rgb`, ρ_left = 0 in channel 0, **keep-alive** 0.5 in channel 2 | max 2.4–3.0 × 10⁻⁶ |
+| packed `rgb`, a material zero in **all** channels | RMS 21–26% |
+| packed `rgb`, a material zero in one channel, positive in another | RMS 9 × 10⁻⁷ |
+| `metal_ad_mono`, ρ_left = 0 | RMS 9 × 10⁻⁷ (harmless: one random stream per sample) |
+
+- The review also found that float32 underflow of very small reflectances (10⁻⁹ and below over several bounces) has the same effect on `scalar_rgb`; clamping to a small positive number is therefore not a fix.
+- The stop criterion is the maximum over channels. A single zero channel is harmless while another channel of the same material is positive; a packed render fails only when a material is zero (or underflows) in all of its channels.
+- The keep-alive channel must be positive for **every** material. It costs one of the three channels.
 
 ## Q2. Is noise shared in practice? Yes: it equals the prediction of an ideal common-sample estimator
 
@@ -131,12 +152,14 @@ Correlations are pooled over pixels and seeds as in S1b b5. The 95% bootstrap CI
 | 1024 | Metal | 4.4 × 10⁻⁴ | 2.93 |
 | 1024 stratified | Metal | 5.0 × 10⁻⁵ | 1.48 |
 
+`test_q3a_*` (24 seeds, 128 spp) accepts an image-mean error up to 1.5% and |z| < 5 with SE about 0.3%, so it detects only biases of about **1.5% and above**; the table above is the finer measurement.
+
 The z-scores of different wavelengths are strongly correlated because the noise is common, so 250 wavelengths are not 250 independent tests. Band image means: z ≤ 2.9.
 
 **(b) Interreflection** (`q3_groove.py`, `crn.groove_radiosity_oracle`). V-groove, 2 m faces, opening 60°, nadir sun and constant sky.
 
 - **Oracle:** a Nyström solution of the 2-D radiosity integral equation with the exact strip–strip kernel, Richardson-extrapolated. Self-consistency (n 1500/750 vs 1000/500) ≤ 2 × 10⁻⁴ (4 × 10⁻⁴ at ρ = 0.9).
-  - It is an independent code, not a render. The textbook closed form B = ρ(E + F·B) with F = 1 − sin(α/2) assumes uniform radiosity and is **5.5% high at ρ = 0.9** (test `..._closed_form_uniform_radiosity_is_not_exact`).
+  - It is an independent code, not a render. The textbook closed form B = ρ(E + F·B) with F = 1 − sin(α/2) assumes uniform radiosity and is **low by about 5% at ρ = 0.9** (−5.07%) (test `..._closed_form_uniform_radiosity_is_not_exact`).
 - **Result.** Per pixel column, 4 wavelengths of the S1b library plus a synthetic (0.9, 0.9) pair, default roulette (`rr_depth` 5, `max_depth` −1) and `rr_depth` 100:
   - Metal: 32 seeds × 512 spp, max |z| 2.28, max image-mean error 6.6 × 10⁻⁴.
   - CPU: 16 seeds × 256 spp, max |z| 3.2, max image-mean error 2.0 × 10⁻³ (the SE of the image mean at 16 seeds × 256 spp is about 1 × 10⁻³).
@@ -155,6 +178,8 @@ The z-scores of different wavelengths are strongly correlated because the noise 
 | Metal | stratified, 256 | 1.009 | 3.61 | 0 | 4.5 × 10⁻⁴ |
 | Metal | stratified, 1024 | 1.013 | 3.89 | 0 | 4.9 × 10⁻⁴ |
 | CPU | independent, 256 | 0.995 | 3.95 | 0 | 1.9 × 10⁻³ |
+
+`test_q4_*` (24 seeds, 128 spp) likewise detects only biases of about **1.5% and above** (per-band image mean); smaller ones are bounded only by the 64-seed table above.
 
 The z-RMS of 1.00 shows that the two methods agree within their Monte Carlo errors. The image-mean difference is dominated by the hero render's noise (its error against the oracle is 2.1 × 10⁻³ at 256 spp independent; the mono one is 4 × 10⁻⁴).
 
@@ -248,6 +273,7 @@ The z-RMS of 1.00 shows that the two methods agree within their Monte Carlo erro
 - **RGB packing (CPU, measured).** Setting the three channels of an `rgb` reflectance to three wavelengths gives images bit-identical to three separate renders (max relative difference 0) and 3.0× faster (12 triples, 256 spp). It needs the same shared-path conditions.
 - **Cost relative to an ideal.** The shared-noise result rests on ≈ 421 times more path samples than a one-path-all-wavelengths integrator would need (stock Mitsuba has none). Against the hero render at equal samples per wavelength, mono wins only because the spectral per-sample cost grows with the channel count.
 - **Hero render at equal noise level.** In the 64-band comparison (Q2) the hero render at 4096 spp has 5.5% SD and 4.5% mixture residual, against 3.4% and 2 × 10⁻⁸ for mono at 256 spp per wavelength. Mono uses 441 × 256 = 113 k path samples per pixel there and the hero render 4.1 k, 27× fewer. **Mono buys shape consistency, not raw noise per path sample.**
+- **Quote cost at equal variance.** For few-band or broad-band sensors the review estimates that the hero render is 5–30× cheaper on CPU at equal variance. Equal-spp or equal-samples-per-wavelength comparisons (the tables above) overstate the method's advantage. The method pays off for adjacent-band shape, hundreds of channels, and reuse of one cube for many sensors.
 
 ## Q7. Limits
 
@@ -259,7 +285,7 @@ The z-RMS of 1.00 shows that the two methods agree within their Monte Carlo erro
 | case | corr | SD ln(x_B/x_A) | verdict (from source) |
 |---|---|---|---|
 | `diffuse`, ρ 0.2 vs 0.7 | 1.0000 | 0 | safe |
-| `roughconductor`, η, k, specular_reflectance vary, α fixed | 1.0000 | 1 × 10⁻⁵ | **safe** (source: sampling uses α only; Fresnel only scales the weight) |
+| `roughconductor`, η, k, specular_reflectance vary, α fixed | 1.0000 | 1 × 10⁻⁵ | **safe with fixed α** (source: sampling uses α only; Fresnel only scales the weight) |
 | `blendbsdf`, constant weight, child ρ varies | 1.0000 | 0 | safe |
 | `blendbsdf`, weight 0.2 vs 0.8 | **0.707** | **7.1%** | unsafe |
 | `plastic`, diffuse ρ 0.1 vs 0.8 | **0.857** | **3.9%** | unsafe (`m_specular_sampling_weight = s/(d_mean + s)`; probability uses Fresnel and the diffuse mean) |
@@ -281,38 +307,44 @@ The classification is from reading the v3.7.1 source on GitHub (the installed 3.
 | `dielectric`, `thindielectric` | **unsafe** if η varies with wavelength (dispersion) | `sample1 ≤ F(η)` selects reflection; refraction direction uses η. η is a scalar in this version, so dispersion exists only by changing it per render |
 | `roughdielectric` | **unsafe** with dispersion | same, plus the refracted direction |
 | `plastic`, `roughplastic`, `pplastic` | **unsafe** | lobe probabilities use Fresnel(η) and `m_specular_sampling_weight` from the diffuse mean (tested) |
-| `principled`, `principledthin` | **unsafe if specular/metallic/η vary** | lobe probabilities use `metallic`, `spec_trans`, Fresnel(η); not `base_color`. Not tested |
+| `principled` | **unsafe if specular/metallic/η vary** | lobe probabilities use `metallic`, `spec_trans`, Fresnel(η); not `base_color`. Not tested |
+| `principledthin` | safe only with wavelength-independent `diff_trans` and `spec_trans` | it has a diffuse-transmission lobe whose choice never uses `base_color` (review, source reading) |
+| custom bi-Lambertian leaf (ρ, τ) | safe with a **fixed** lobe probability and compensating weights | review verified to 1.6 × 10⁻⁶; choosing the lobe by ρ/(ρ+τ) breaks sharing |
 | `mask` | **unsafe** if opacity varies | `sample1 < opacity` |
 | `hair`, `measured` | not examined | |
 
 Media (`homogeneous`, `heterogeneous`) and `volpath` sample distance with σ_t(λ), so any chromatic medium is unsafe. Not tested.
 
-## Recommendation for WP-1.5 (render backend), in the ADR's terms
+## Requirements for the render backend
 
-**Mechanism choice for decision 3.** Use per-wavelength monochrome rendering with one seed (common random numbers). It meets the requirement: the pixel spectrum is the same linear mixture in every channel to float32 (residual 10⁻⁸) and the noise is the noise of the fractions, shared by all wavelengths.
+For WP-1.5. Mechanism: per-wavelength monochrome rendering with one seed (common random numbers), chosen for shape consistency and sensor independence.
 
-- **Settings.**
-  - Integrator `path` with `rr_depth` > a finite `max_depth` (documented default: `max_depth` 20–40, `rr_depth` max_depth + 1); the backend must warn about closed or very high-albedo scenes (the existing P13 guard).
-  - Box filter, fixed `block_size`, `independent` or `stratified` sampler, one seed for all wavelengths of a cube.
-  - Reflectances are scalar `uniform` parameters set with `mi.traverse` + `params.update()` (never reload; on Metal reload recompiles). Give every material a *distinct initial* value (pitfall 1). Never pass tables, `spectrum` lists or non-grey RGB.
-- **K_dir** (per unit irradiance on a plane normal to the beam). `directional` emitter, irradiance float 1.0, one render per wavelength. The value is ρ cosθ/π-like and carries no ∫R.
-- **K_sky,iso.**
-  - For a horizontal unobstructed receiver: `constant` radiance 1.0.
-  - For any 3D scene (tilted or shadowed surfaces): **the textured dome with an isotropic bitmap**, because `constant` also radiates from below the horizon (60° plate: 0.50 against 0.375).
-  - The ADR's "always produce K_sky,iso" should therefore name the dome as the definition.
-- **K_sky,j** (anisotropic). S1b's textured mesh dome with a 1-channel float bitmap of g_j (works unchanged in mono: exact at every wavelength), **radius 10⁷ m on CPU, 10⁶ m on Metal**. Direct and sky renders must be separate (the dome blocks the beam) and use the same seed: they share camera samples (corr 0.96–0.99).
-- **Transfer grid.** 5 nm nodes must reach ±2 FWHM beyond the outer band centres (380–2520 nm for S1b's 14 bands, not 400–2500) or the end bands are cut. Assemble band values with the exact hat-function integrals (`crn.assembly_matrix`). **A band transfer is film/∫R_j dλ**; the per-wavelength transfer has no band factor.
-  - This assembly is exact for single-bounce scenes (K piecewise-linear in λ). For interreflecting scenes K is a polynomial in the reflectances; the interpolation error of 5 nm nodes is **not measured here**.
-- **Backends.** CPU: `scalar_rgb` (channel 0 or three wavelengths in the three channels, 3.0× faster). GPU: `metal_ad_mono`. `llvm_ad_mono` would be the Linux CPU equivalent; **unverified**.
-- **Do not use the method** for dielectrics with dispersion, plastic-type BSDFs, masks, chromatic media or a wavelength-dependent roughness. These need either a custom integrator that carries all channels along one path, or accepting decorrelated noise.
-- **Cost expectation.** A 512² cube of 421 wavelengths at 256 spp is about 95 s on Metal and 24–73 min on the CPU (measured per wavelength, extrapolated). Use `stratified` where possible: 3.6× lower mixed-pixel noise at equal spp (0.48% against 1.7% at 1024 spp).
+1. **Prefer a wavefront variant** (`metal_ad_mono`; `llvm_ad_mono` or CUDA once verified). Use `scalar_rgb` only with a keep-alive channel.
+2. **Never rely on clamping** reflectances away from zero. Keep a regression test with an exact zero.
+3. **Integrator:** `path` with `rr_depth` > a finite `max_depth`. Choose the depth per scene from the highest single-scattering albedo (Q1) and record the truncation bias.
+4. **Transfer grid** chosen from the scene's material spectra to a stated tolerance, on ρ and on a nonlinear proxy (such as ρ²), covering every band's support. Never a fixed 5 nm default (see below).
+5. **Sources:** float or `uniform` unit sources; `directional` for the direct term; textured dome for the sky bases.
+6. **Materials allowed:** `diffuse`; `twosided` of a safe child; `conductor`; `roughconductor` with fixed α; `blendbsdf` with a wavelength-independent weight; `principledthin` with fixed `diff_trans` and `spec_trans`; a custom bi-Lambertian leaf with a fixed lobe probability. **Reject everything else.**
+7. **Metal geometry:** triangle aspect ratio ≤ 25:1, and validate centimetre-scale geometry.
+8. **One seed per cube**, box filter, fixed `block_size`.
+9. **Quote cost at equal variance.**
+
+**Transfer grid evidence** (review, real leaf spectra from OpenSpecLib). Uniform 5 nm nodes give 2.0–3.2% maximum pointwise error across the red edge for one bounce and 3.9–6.1% for a canopy form, with a systematic positive bias at the foot of the edge; ADR-0001's 0.6% is optimistic. An adaptive grid built from the material spectra meets 0.2% with about the same node count (383–407 over 400–2400 nm). Interpolation is on top of the render noise and is not reduced by more samples.
+
+**Other settings.**
+- Set reflectances as `uniform` parameters with `mi.traverse` + `params.update()` (never reload; on Metal a reload recompiles). Give every material a distinct initial value (pitfall 1). Never pass tables, `spectrum` lists or non-grey RGB.
+- **K_dir** (per unit irradiance on a plane normal to the beam): `directional`, irradiance 1.0. The value carries no ∫R.
+- **K_sky,iso:** `constant` radiance 1.0 only for a horizontal unobstructed receiver; otherwise the textured dome with an isotropic bitmap, because `constant` also radiates from below the horizon (60° plate: 0.50 against 0.375). The ADR's K_sky,iso should name the dome as the definition.
+- **K_sky,j:** S1b's textured mesh dome with a 1-channel float bitmap, radius 10⁷ m on CPU and 10⁶ m on Metal. Direct and sky renders are separate and use the same seed (correlation 0.96–0.99).
+- **Band assembly:** exact hat-function integrals (`crn.assembly_matrix`) on the chosen nodes; a band transfer is film/∫R_j dλ. Nodes must reach the SRF support (±2 FWHM; 380–2520 nm for S1b's 14 bands).
+- **Cost expectation:** a 512² cube of 421 wavelengths at 256 spp is about 95 s on Metal and 24–73 min on the CPU without keep-alive packing (measured per wavelength, extrapolated).
 
 ## Pitfalls found
 
 1. **Identical BSDFs are merged.** Shapes with equal BSDF properties become one mesh (`name = " + "`) with one traverse key; in-place updates then address several materials at once or the key for the second shape does not exist (`KeyError`). Use distinct initial values (the helper does; a test guards it).
 2. **No `scalar_mono`.** The CPU monochrome route is `scalar_rgb` and a plain RGB image is returned: take channel 0, and never pass unequal `rgb`.
 3. **Default Russian roulette breaks path sharing.** Use `rr_depth` beyond a finite `max_depth`. `max_depth` counts the camera ray (N − 1 bounces).
-4. **Metal accuracy for long thin geometry.** In the groove, half-lengths of 100 m (faces 2 m wide) give −0.18% (z 4.6), 200 m give −2.3% and 1000 m give −8% (sun) or −16% (constant). The CPU is exact from 25 m up to 4000 m. Keep triangles near unit aspect ratio on Metal.
+4. **Metal accuracy for long thin geometry.** In the groove, half-lengths of 100 m (faces 2 m wide) give −0.18% (z 4.6), 200 m give −2.3% and 1000 m give −8% (sun) or −16% (constant). The CPU is exact from 25 m up to 4000 m. The review traced this to triangle aspect ratio (−8.2% at 1000:1; 25:1 is safe). Separately, centimetre-scale creases lose about 0.5% on both variants (indication only, 4 seeds).
 5. **`spectrum` lists are silently turned into RGB** (visible only), tabulated `regular`/`irregular` raise (with an opaque error on Metal); non-grey `rgb` becomes luminance on Metal and separate channels on the CPU.
 6. **`constant` emitter radiates from below the horizon**; it equals the isotropic dome basis only for an open horizontal receiver.
 7. **Dome parallax and radius.** 1000 m radius gives −0.9% (open) and −3.4% (well) at 10 m offset (cs_hz); use 10⁷ (CPU) / 10⁶ m (Metal).
@@ -321,16 +353,17 @@ Media (`homogeneous`, `heterogeneous`) and `volpath` sample distance with σ_t(�
 10. **`blendbsdf`, `plastic` and other lobe-selecting BSDFs decorrelate** if their parameters vary with wavelength (Q7).
 11. **Metal reload recompiles kernels** (0.17 s) where an in-place update does not.
 12. **The transfer grid must cover the band supports** (380–2520 nm for the 14 bands).
-13. **The textbook V-groove closed form is wrong** (5.5% at ρ = 0.9): the radiosity varies along a face.
-14. **Float32 level.** Shared-path identity is verified to a few 10⁻⁷ (Metal) and 10⁻⁶ (CPU); "identical" means identical decisions, not bit-identical sums across different reflectances.
+13. **The textbook V-groove closed form is wrong** (about 5% low at ρ = 0.9): the radiosity varies along a face.
+14. **An exactly-zero (or underflowing) reflectance decorrelates a `scalar_rgb` render** (Q1c).
+15. **Float32 level.** Shared-path identity is verified to a few 10⁻⁷ (Metal) and 10⁻⁶ (CPU); "identical" means identical decisions, not bit-identical sums across different reflectances.
 
 ## Tests
 
-32 slow tests in `tests/`, 112 s on the CPU. They need `-m slow`.
+33 slow tests in `tests/`, about 2 minutes (132 s, loaded machine) on an Apple M2 (one uses Metal and is skipped without it). They need `-m slow`.
 
 | file | questions | oracle |
 |---|---|---|
-| `test_q1_paths_slow.py` (9) | Q1a, Q1b, zero reflectance, update keys | linear mixture algebra; polynomial in r (degree `max_depth` − 1) with a control that must fail |
+| `test_q1_paths_slow.py` (10) | Q1a, Q1b, Q1c (zero reflectance, keep-alive, RGB packing, Metal), update keys | linear mixture algebra; polynomial in r (degree `max_depth` − 1) with a control that must fail; a shared-path reference render |
 | `test_q2_q3_q4_slow.py` (6) | Q2, Q3a, Q4 | exact material band spectra (mixture residual); the multinomial prediction; area-overlap fractions; the spectral variant in a subprocess with the same seeds |
 | `test_q3b_q5_q6_q7_slow.py` (17) | Q3b, Q5, Q6, Q7 | 2-D radiosity solution; hand values (ρ/π, ρ, ρ(1 + cos60°)/2, ρG/π); spectral film/∫R; bit equality of update vs reload; source-derived safe/unsafe classification |
 
@@ -341,9 +374,25 @@ Tolerances are stated in each docstring with their origin: float32 accumulation,
 - **CUDA** (`cuda_ad_*`) and **LLVM** (`llvm_ad_mono`, `llvm_ad_rgb`): not available on this machine. The Linux CPU route is unmeasured. CI runs on Ubuntu, where the last float32 bit can differ (the tests use tolerances ≥ 10× the observed residuals).
 - **Dome radius 10⁷ m on Metal** (10⁶ m tested). Dome parallax was tested with the cs_hz basis only.
 - **Interpolation error of K between 5 nm nodes** for interreflecting scenes; only single-bounce linear K is exact.
-- **Why a path ending at exactly zero throughput does not shift the sampler** is not explained (measured: no effect).
+- **Float32 underflow decorrelation, the canopy depth figures, the grid errors, the aspect-ratio and crease biases, the bi-Lambertian leaf and the 5–30× equal-variance cost** come from the scientific review's scripts, which are not committed here; they were not re-run for this revision.
+- **Speed-up of RGB packing with a keep-alive channel** (two wavelengths per render) is not measured.
 - **`principled`, `principledthin`, `hair`, `measured`, `mask`, `dielectric`, media** were classified from the source (v3.7.1, not 3.9.1) without a numerical test.
 - **CPU mixed-pixel run at 1024 spp**: dropped (the 64-seed run was aborted at 28 min on a loaded machine); CPU is covered at 256 spp × 64 seeds. The cost figures were measured while other jobs shared the machine.
 - **512² timings** are single-wavelength renders at reduced spp (CPU 16) scaled linearly (linearity checked only at 64²); the spectral 512² per-sample cost was measured at 4 (CPU) and 16 (Metal) spp.
 - **Metal spectral with 421 channels** compiled and ran here (shown in `q6_cost_metal_ad_spectral.json`), but Metal spectral stalls S1b saw with Python plugins were not revisited.
 - **Closed scenes with high albedo** (P13) and multi-material interreflection beyond the 2-face groove were not tested.
+
+## Review corrections
+
+| change | evidence |
+|---|---|
+| Zero reflectance is not harmless on `scalar_rgb`; the earlier test was vacuous (deterministic pixels) and is replaced; keep-alive channel added | Q1c, `q1c_zero.py`, `test_q1b_exact_zero_reflectance_*` (measured here) |
+| RGB packing fails when a material is zero in every channel. The review said one packed zero is enough; we measured that one zero channel beside a positive one is harmless | Q1c table (measured here) |
+| `max_depth` 20–40 replaced by a per-scene rule; groove tail (0.645 ρ)^N | review slab and groove models |
+| Fixed 5 nm grid replaced by an adaptive grid to a stated tolerance | review, OpenSpecLib leaf spectra |
+| Headline: cost at equal variance; the justification is shape consistency and sensor independence | review equal-variance comparison |
+| Metal error follows aspect ratio; crease bias noted | review |
+| `principledthin` safe with fixed `diff_trans`/`spec_trans`; bi-Lambertian leaf rule; fixed α for rough conductors | review source reading and test |
+| Closed form B = ρ(E + F·B) is about 5% low, not 5.5% high | −5.07% at ρ 0.9 (review); the test already asserted this direction |
+| `test_q6` no longer asserts a timing ratio | flaky on a loaded runner; bit equality and unchanged traverse keys kept |
+| Detection limit of `test_q3a`/`test_q4` stated (about 1.5%) | their tolerances |
