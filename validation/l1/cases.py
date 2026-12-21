@@ -303,6 +303,27 @@ def perpendicular_plates(vertices: int | None = None) -> Case:
     return Case("perpendicular_plates", scene, view, _solve_plates, vertices=vertices)
 
 
+def coloured_shadow(vertices: int | None = None) -> Case:
+    """Case 3b. The floor of case 3 in the shadow of a black screen, the wall still in the sun.
+
+    All of the floor's ``K_dir`` has come from the wall first, so it carries the product of the
+    two spectra. A renderer without that light shows a black floor.
+    """
+    lit = perpendicular_plates()
+    data = lit.scene.model_dump()
+    data["sun"]["solar_azimuth_deg"] = 90.0
+    data["objects"]["screen"] = {
+        "geometry": _box(0.05, 1.6, 1.15),
+        "transform": _at(3.0, 0, 2.65),
+        "material": "black",
+        "semantic_class": "target",
+        "instance_id": 3,
+    }
+    view = replace(lit.view, view_zenith_deg=20)
+    scene = SceneSpec.model_validate(data)
+    return replace(lit, name="coloured_shadow", scene=scene, view=view, vertices=vertices)
+
+
 # --------------------------------------------------------------------------- 4. shadow edge
 
 
@@ -493,6 +514,7 @@ def all_cases() -> list[Case]:
         white_open_furnace(),
         ported_sphere(),
         perpendicular_plates(),
+        coloured_shadow(),
         shadow_edge(),
         diagonal_mixture(),
         diagonal_mixture(28.0),

@@ -205,6 +205,44 @@ def test_two_plates_first_bounces_add_up():
     assert (full - third < second - first).all()
 
 
+def test_shaded_floor_glows_with_the_colour_of_the_wall():
+    """Second method for the floor's centre: the lit wall's radiance times its form factor,
+    exact for two reflections because the wall is then uniform."""
+    case = cases.coloured_shadow(vertices=2)
+    oracle = case.oracle()
+    u, v = case.view.project([0.5, 0.0, 0.5])
+    row, column = int(v), int(u)
+    centre = case.view.to_plane(np.array([column + 0.5, row + 0.5]), [0, 0, 0.5], [0, 0, 1.0])
+    wall = np.array(
+        [[-0.25, y, z] for y, z in ((-0.5, 0.75), (0.5, 0.75), (0.5, 1.75), (-0.5, 1.75))]
+    )
+    factor = form_factor(centre[None], np.array([0, 0, 1.0]), wall)[0]
+    wall_radiance = np.array([0.3, 0.8, 0.9]) * math.sin(math.radians(50)) / math.pi
+    expected = np.array([0.9, 0.5, 0.2]) * wall_radiance * factor
+    # Curvature of the form factor over the 0.1 m pixel.
+    assert oracle.k_dir_per_sr[row, column] == pytest.approx(expected, rel=0.01)
+    assert cases.coloured_shadow(1).oracle().k_dir_per_sr[row, column].max() == 0.0
+
+
+def test_a_screen_in_the_wrong_place_is_refused():
+    case = cases.coloured_shadow()
+
+    def moved(x, z, material="black"):
+        data = case.scene.model_dump()
+        data["objects"]["screen"]["transform"]["translation_m"] = (x, 0.0, z)
+        data["objects"]["screen"]["material"] = material
+        return replace(case, scene=SceneSpec.model_validate(data))
+
+    for x, z, material, message in (
+        (3.0, 2.9, "black", "partly in shadow"),
+        (3.0, 1.0, "black", "above both plates"),
+        (3.0, 2.65, "wall", "must be black"),
+        (1.0, 3.0, "black", "hide a plate"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            moved(x, z, material).oracle()
+
+
 def test_solvers_refuse_scenes_they_cannot_solve():
     grid = cases.WAVELENGTH_NM
     box = cases.oblique_box("box")
@@ -221,7 +259,7 @@ def test_solvers_refuse_scenes_they_cannot_solve():
     with pytest.raises(ValueError, match="two planes"):
         oracles.two_plates(tilted.scene, tilted.view, grid)
     plates = cases.perpendicular_plates()
-    with pytest.raises(ValueError, match="fully lit"):
+    with pytest.raises(ValueError, match="face the sun"):
         oracles.two_plates(with_sun(plates.scene, 50, 270), plates.view, grid)
     with pytest.raises(ValueError, match="partly in shadow"):
         replace(

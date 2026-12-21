@@ -472,15 +472,24 @@ def two_plates(
     solved by collocation at Gauss nodes (Nystrom); ``e`` is the directly lit radiance. The
     plates must not touch, so the kernel is smooth and the rule converges geometrically.
     ``vertices`` limits the path to that many surface reflections; ``None`` sums them all.
+
+    One **black** box may also stand above both plates, where neither plate nor the camera sees
+    the other through it. It takes ``F`` of the sky from each point and may shade a whole plate.
     """
-    if len(scene.objects) != 2 or not is_black(scene, scene.ground.material):
-        raise ValueError("needs exactly two planes and black ground")
+    planes = [n for n, o in scene.objects.items() if isinstance(o.geometry, Plane)]
+    boxes = [n for n in scene.objects if n not in planes]
+    if len(planes) != 2 or len(boxes) > 1 or not is_black(scene, scene.ground.material):
+        raise ValueError("needs exactly two planes, at most one box and black ground")
     sun = sun_direction(scene)
-    faces = [object_faces(scene, name)[0] for name in scene.objects]
+    faces = [object_faces(scene, name)[0] for name in planes]
+    screen = object_faces(scene, boxes[0]) if boxes else []
+    if screen:
+        _check_screen(scene, view, faces, screen, boxes[0])
     if any(f.normal @ sun <= 0 for f in faces) or any(
         _shades(faces[1 - a], faces[a], sun) for a in (0, 1)
     ):
-        raise ValueError("both plates must be fully lit by the sun")
+        raise ValueError("both plates must face the sun and not shade each other")
+    lit = [_sunlit(f, sun, screen) for f in faces]
     rho = [reflectance(scene, f.material, wavelength_nm) for f in faces]
 
     t, w = np.polynomial.legendre.leggauss(nodes)
@@ -509,7 +518,11 @@ def two_plates(
             sky -= form_factor(x, n, other)
         elif other[:, 2].max() > x[:, 2].min():  # partly above the horizon: clip per point
             sky -= [sky_behind_polygon(p, n, other, ISOTROPIC) for p in x]
-        return np.column_stack([np.full(len(x), faces[a].normal @ sun / math.pi), sky])
+        for g in screen:
+            front = (x - g.vertices_m[0]) @ g.normal > 0
+            if front.any():
+                sky[front] -= form_factor(x[front], n, g.vertices_m)
+        return np.column_stack([np.full(len(x), lit[a] * (n @ sun) / math.pi), sky])
 
     e = [direct(grid[a], a) for a in (0, 1)]
     k = [kernel(grid[a], a) for a in (0, 1)]
@@ -539,9 +552,9 @@ def two_plates(
         parts.append(coverage(view, pieces))
 
         def value(x: FloatArray, a: int = a) -> FloatArray:
-            matrix, lit = kernel(x, a), direct(x, a)
+            matrix, first = kernel(x, a), direct(x, a)
             bands = [
-                rho[a][b] * (lit + matrix @ solved[b][1 - a]) for b in range(len(wavelength_nm))
+                rho[a][b] * (first + matrix @ solved[b][1 - a]) for b in range(len(wavelength_nm))
             ]
             return np.stack(bands, axis=-1)
 
@@ -555,6 +568,38 @@ def two_plates(
         mask=np.ones(size[:2], dtype=bool),
         smallest_part=_smallest(parts),
     )
+
+
+def _sunlit(face: Face, sun: FloatArray, screen: Sequence[Face]) -> float:
+    """1 if a plane is wholly in the sun, 0 if wholly in the screen's shadow."""
+    v = face.vertices_m
+    t = np.linspace(0, 1, 21)
+    points = [v[0] + a * (v[1] - v[0]) + b * (v[3] - v[0]) for a in t for b in t]
+    hits = [_segment_hits(p, sun, screen) for p in points]
+    if any(hits) != all(hits):
+        raise ValueError("a plate is partly in shadow")
+    return 0.0 if any(hits) else 1.0
+
+
+def _check_screen(
+    scene: SceneSpec, view: View, plates: Sequence[Face], screen: Sequence[Face], name: str
+) -> None:
+    """The conditions under which a screen only removes sky and sun."""
+    if not is_black(scene, scene.objects[name].material):
+        raise ValueError("the box must be black")
+    corners = np.concatenate([f.vertices_m for f in screen])
+    for f in plates:
+        if corners[:, 2].min() <= f.vertices_m[:, 2].max() or np.any(
+            (corners - f.vertices_m[0]) @ f.normal <= 0
+        ):
+            raise ValueError("the box must be above both plates and in front of them")
+        for g in screen:
+            overlap = intersect(view.project(f.vertices_m), view.project(g.vertices_m))
+            if abs(polygon_area(overlap)) > 1e-9:
+                raise ValueError("the box must not hide a plate from the camera")
+    ends = [f.vertices_m for f in plates]
+    if any(_segment_hits(p, q - p, screen) for p in ends[0] for q in ends[1]):
+        raise ValueError("the box must not stand between the plates")
 
 
 def _shades(blocker: Face, target: Face, sun: FloatArray) -> bool:

@@ -135,6 +135,7 @@ MOSAIC, DIAGONAL = cases.panel_mosaic(), cases.diagonal_mixture()
 SLANT = cases.diagonal_mixture(28.0)
 BOX, EDGE = cases.oblique_box("box"), cases.shadow_edge()
 SPHERE, PLATES = cases.ported_sphere(), cases.perpendicular_plates()
+SHADE = cases.coloured_shadow()
 CAUGHT = {  # fault: (cases that reject it, cases that cannot see it)
     "K_dir per unit horizontal irradiance": ([PLATE, SLOPE, MOSAIC], [RECEIVER]),
     "K_sky per unit irradiance": ([PLATE, SLOPE, RECEIVER, EDGE], []),
@@ -143,7 +144,7 @@ CAUGHT = {  # fault: (cases that reject it, cases that cannot see it)
     "anisotropic sky treated as isotropic": ([SLOPE, RECEIVER, PLATE], [EDGE, SPHERE]),
     "sky factor of a slope left out": ([RECEIVER], []),
     "sun and sky pass through objects": ([RECEIVER, EDGE], [PLATE]),
-    "one reflection only": ([SPHERE, PLATES], [PLATE, SLOPE, EDGE, BOX, RECEIVER]),
+    "one reflection only": ([SPHERE, PLATES, SHADE], [PLATE, SLOPE, EDGE, BOX, RECEIVER]),
     "eight reflections compared with all": ([SPHERE], [PLATES]),
     "channels reversed": ([PLATE, SLOPE, PLATES, SPHERE], []),
     "image transposed": ([MOSAIC, EDGE, BOX], [PLATE]),
