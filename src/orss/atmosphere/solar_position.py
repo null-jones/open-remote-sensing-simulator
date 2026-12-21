@@ -27,6 +27,12 @@ Conventions
   (zenith above 90).
 * Longitude is positive east. Latitude is geodetic and positive north. Height is metres above
   the reference ellipsoid and is used only in the topocentric parallax correction (Eqs. 34-36).
+  It is the height of an *observer* (a site, a tower, an aircraft) and is limited to
+  ``MIN_HEIGHT_M`` = -500 m (just below the Dead Sea shore, the lowest exposed land, -430 m) to
+  ``MAX_HEIGHT_M`` = 100 000 m (beyond any aircraft or balloon sensor; the record balloon flight
+  is about 53 km). The Sun's direction seen from a satellite is not an observer height for this
+  algorithm (the parallax of a point at orbital height is not what Eqs. 34-36 model), so
+  satellites are outside the range: use the position of the sub-satellite point instead.
 * Time is UTC, supplied as a timezone-aware ``datetime`` with a zero UTC offset, and is treated
   as UT1 (the report's UT): the difference UT1 - UTC is below 0.9 s by construction, which moves
   the Sun by under 0.004 degrees. Calendar dates are read as proleptic Gregorian (as Python's
@@ -39,11 +45,17 @@ Time (Eqs. 5-7). The default is the constant ``DEFAULT_DELTA_T_S`` = 69.0 s, rep
 2020s (USNO/IERS values are about 69.4 s in 2020 and 69.2 s in 2024). An error of delta T of one
 minute changes the ephemeris epoch by 60 s and the Sun's ecliptic longitude by about
 7e-4 degrees, so a constant is adequate at the 0.01 degree level for 2000-2050 (delta T is 64 s
-in 2000 and expected to be about 70-75 s in 2050). Pass ``delta_t_s`` to override it.
+in 2000 and expected to be about 70-75 s in 2050). Pass ``delta_t_s`` to override it. The accepted range is ``|delta_t_s| <=
+MAX_ABS_DELTA_T_S`` = 86 400 s: the long-term parabola delta T = -20 + 32 u^2 s (u in centuries
+from 1820, Morrison and Stephenson 2004) gives about 1.1e4 s at year 1 and 5.6e4 s at year 6000,
+the ends of the years the algorithm is valid for, so one day covers every year accepted here
+with margin while refusing values that are plainly a unit mistake (a value in milliseconds or
+microseconds, for example).
 """
 
 from __future__ import annotations
 
+import numbers
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -53,6 +65,9 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orss.errors import (
+    InputShapeError,
+    InvalidDeltaTError,
+    InvalidHeightError,
     InvalidLatitudeError,
     InvalidLongitudeError,
     InvalidTimeError,
@@ -65,6 +80,9 @@ from orss.errors import (
 
 __all__ = [
     "DEFAULT_DELTA_T_S",
+    "MAX_ABS_DELTA_T_S",
+    "MAX_HEIGHT_M",
+    "MIN_HEIGHT_M",
     "SolarPosition",
     "angles_from_vector",
     "direction_vector",
@@ -73,6 +91,13 @@ __all__ = [
 
 #: Default delta T = TT - UT1 in seconds (see the module docstring).
 DEFAULT_DELTA_T_S = 69.0
+
+#: Accepted observer heights above the ellipsoid, metres (see the module docstring).
+MIN_HEIGHT_M = -500.0
+MAX_HEIGHT_M = 100_000.0
+
+#: Largest accepted ``abs(delta_t_s)``, seconds (see the module docstring).
+MAX_ABS_DELTA_T_S = 86_400.0
 
 #: Validity of the algorithm intersected with the years Python's ``datetime`` can represent.
 _MIN_YEAR = 1
@@ -407,8 +432,36 @@ def _nutation_deg(jce: FloatArray) -> tuple[FloatArray, FloatArray]:
     return d_psi, d_eps
 
 
+_TIME_HELP = (
+    "pass timezone-aware UTC datetimes such as datetime(2026, 6, 21, 12, tzinfo=UTC), "
+    "or a sequence or numpy object array of them"
+)
+
+
+def _contains_datetime64(time_utc: Any) -> bool:
+    if isinstance(time_utc, np.datetime64):
+        return True
+    if isinstance(time_utc, np.ndarray):
+        if time_utc.dtype.kind == "M":
+            return True
+        if time_utc.dtype.kind != "O":
+            return False
+    if isinstance(time_utc, str | bytes | datetime):
+        return False
+    try:
+        items = np.asarray(time_utc, dtype=object).ravel()
+    except (TypeError, ValueError):
+        return False
+    return any(isinstance(item, np.datetime64) for item in items)
+
+
 def _julian_day(time_utc: Any) -> FloatArray:
     """Validate UTC datetimes and return their Julian Days (Eq. 4), shaped like the input."""
+    if _contains_datetime64(time_utc):
+        raise InvalidTimeError(
+            "time_utc holds numpy.datetime64 values, which carry no timezone and are not "
+            f"accepted; {_TIME_HELP}."
+        )
     arr = np.asarray(time_utc, dtype=object)
     shape = arr.shape
     year: list[int] = []
@@ -417,8 +470,7 @@ def _julian_day(time_utc: Any) -> FloatArray:
     for item in arr.ravel():
         if not isinstance(item, datetime):
             raise InvalidTimeError(
-                f"time_utc must hold datetime objects, got {type(item).__name__}; "
-                "pass timezone-aware UTC datetimes such as datetime(2026, 6, 21, 12, tzinfo=UTC)."
+                f"time_utc must hold datetime objects, got {type(item).__name__}; {_TIME_HELP}."
             )
         offset = item.utcoffset()
         if offset is None:
@@ -454,10 +506,28 @@ def _julian_day(time_utc: Any) -> FloatArray:
 
 
 def _as_float(value: ArrayLike, name: str) -> FloatArray:
+    """``value`` as a finite float64 array. Booleans, strings, complex numbers, ``None`` and
+    anything else that is not a real number are refused (numpy would silently convert some)."""
     try:
-        arr = np.asarray(value, dtype=np.float64)
-    except (TypeError, ValueError) as exc:
+        raw = np.asarray(value)
+    except (TypeError, ValueError) as exc:  # e.g. a ragged nested sequence
         raise NonFiniteInputError(f"{name} must be a real number or array of them.") from exc
+    if raw.dtype.kind == "O":
+        real = all(
+            isinstance(item, numbers.Real) and not isinstance(item, bool | np.bool_)
+            for item in raw.ravel()
+        )
+    else:
+        real = raw.dtype.kind in "iuf"
+    if not real:
+        raise NonFiniteInputError(
+            f"{name} must be a real number or array of them, not {raw.dtype} values "
+            "(booleans, strings, complex numbers and None are refused)."
+        )
+    try:
+        arr = raw.astype(np.float64)
+    except OverflowError as exc:  # a Python int too large for a float
+        raise NonFiniteInputError(f"{name} is too large to be a finite number.") from exc
     if not np.all(np.isfinite(arr)):
         raise NonFiniteInputError(f"{name} must be finite (no NaN or infinity).")
     return arr
@@ -507,19 +577,28 @@ def solar_position(
             array of them. Treated as UT1 (see the module docstring).
         latitude_deg: Geodetic latitude in degrees, positive north, in [-90, 90].
         longitude_deg: Longitude in degrees, positive east, in [-180, 360].
-        height_m: Height above the ellipsoid in metres (default 0).
-        delta_t_s: TT - UT1 in seconds (default :data:`DEFAULT_DELTA_T_S`).
+        height_m: Observer height above the ellipsoid in metres, in
+            [:data:`MIN_HEIGHT_M`, :data:`MAX_HEIGHT_M`] = [-500, 100000] (default 0).
+        delta_t_s: TT - UT1 in seconds, a single number with absolute value at most
+            :data:`MAX_ABS_DELTA_T_S` = 86400 (default :data:`DEFAULT_DELTA_T_S`).
+
+    Booleans, strings and other non-numbers are refused for every numeric argument.
 
     Returns:
         :class:`SolarPosition` with scalar fields for scalar inputs, otherwise arrays of the
         shape obtained by numpy broadcasting ``time_utc`` against the site arguments.
 
     Raises:
-        InvalidTimeError: an element of ``time_utc`` is not a ``datetime``.
+        InvalidTimeError: an element of ``time_utc`` is not a ``datetime`` (this includes
+            ``numpy.datetime64``, which carries no timezone).
         NaiveDatetimeError: a datetime has no timezone.
         NonUtcTimezoneError: a datetime has a non-zero UTC offset.
         YearOutOfRangeError: a year outside 1 to 6000.
-        NonFiniteInputError: a NaN or infinite site argument or ``delta_t_s``.
+        NonFiniteInputError: a NaN or infinite site argument or ``delta_t_s``, or one that is
+            not a real number (a bool, a string, ...).
+        InputShapeError: ``time_utc`` and the site arguments cannot be broadcast together.
+        InvalidHeightError: ``height_m`` outside [-500, 100000] m.
+        InvalidDeltaTError: ``delta_t_s`` outside [-86400, 86400] s.
         InvalidLatitudeError: latitude outside [-90, 90].
         InvalidLongitudeError: longitude outside [-180, 360].
 
@@ -533,6 +612,17 @@ def solar_position(
     delta_t = _as_float(delta_t_s, "delta_t_s")
     if delta_t.ndim != 0:
         raise NonFiniteInputError("delta_t_s must be a single number of seconds.")
+    if abs(float(delta_t)) > MAX_ABS_DELTA_T_S:
+        raise InvalidDeltaTError(
+            f"delta_t_s must lie in [{-MAX_ABS_DELTA_T_S:g}, {MAX_ABS_DELTA_T_S:g}] seconds "
+            f"(TT - UT1; about 69 for the 2020s), got {float(delta_t):g}."
+        )
+    if np.any((height < MIN_HEIGHT_M) | (height > MAX_HEIGHT_M)):
+        raise InvalidHeightError(
+            f"height_m must lie in [{MIN_HEIGHT_M:g}, {MAX_HEIGHT_M:g}] metres above the "
+            "ellipsoid (the height of an observer, from below the Dead Sea shore to beyond "
+            "any airborne sensor)."
+        )
     if np.any(np.abs(lat) > 90.0):
         raise InvalidLatitudeError("latitude_deg must lie in [-90, 90] degrees (positive north).")
     if np.any((lon < -180.0) | (lon > 360.0)):
@@ -541,6 +631,12 @@ def solar_position(
         )
 
     jd = _julian_day(time_utc)
+    shape = _broadcast_shape(
+        ("time_utc", np.shape(jd)),
+        ("latitude_deg", lat.shape),
+        ("longitude_deg", lon.shape),
+        ("height_m", height.shape),
+    )
     jde = jd + float(delta_t) / 86400.0  # Eq. 5
     jce = (jde - 2451545.0) / 36525.0  # Eq. 7
     jme = jce / 10.0  # Eq. 8
@@ -620,16 +716,28 @@ def solar_position(
         np.sin(hour_prime_rad),
         np.cos(hour_prime_rad) * np.sin(lat_rad) - np.tan(delta_prime_rad) * np.cos(lat_rad),
     )  # Eq. 45
-    azimuth_deg = (np.degrees(gamma_rad) + 180.0) % 360.0  # Eq. 46
-    azimuth_deg = np.where(azimuth_deg >= 360.0, 0.0, azimuth_deg)  # guard float round-up to 360
-
-    shape = np.broadcast_shapes(np.shape(jd), lat.shape, lon.shape, height.shape)
+    # Eq. 46. No wrap guard is needed: gamma is an atan2 result in [-pi, pi], and
+    # degrees(-pi) + 180 == 0.0 and degrees(pi) + 180 == 360.0 exactly in IEEE arithmetic, so
+    # (degrees + 180) lies in [0, 360] and a modulo of a non-negative number below 720 is exact
+    # and below 360. The round-up to 360.0 happens only for a tiny *negative* argument.
+    azimuth_deg = (np.degrees(gamma_rad) + 180.0) % 360.0
     zen = np.broadcast_to(zenith_deg, shape)
     azi = np.broadcast_to(azimuth_deg, shape)
     dist = np.broadcast_to(radius_au, shape)
     if shape == ():
         return SolarPosition(float(zen), float(azi), float(dist))
     return SolarPosition(np.array(zen), np.array(azi), np.array(dist))
+
+
+def _broadcast_shape(*named_shapes: tuple[str, tuple[int, ...]]) -> tuple[int, ...]:
+    try:
+        return np.broadcast_shapes(*(shape for _, shape in named_shapes))
+    except ValueError as exc:
+        listing = ", ".join(f"{name} {shape}" for name, shape in named_shapes)
+        raise InputShapeError(
+            f"the argument shapes cannot be broadcast together: {listing}; make them equal, "
+            "or 1 or absent in the dimensions where they differ."
+        ) from exc
 
 
 def direction_vector(zenith_deg: ArrayLike, azimuth_deg: ArrayLike) -> FloatArray:
@@ -647,10 +755,13 @@ def direction_vector(zenith_deg: ArrayLike, azimuth_deg: ArrayLike) -> FloatArra
         east, north, up) with unit length.
 
     Raises:
-        NonFiniteInputError: a non-finite angle.
+        NonFiniteInputError: a non-finite angle, or one that is not a real number (booleans and
+            strings are refused).
+        InputShapeError: the shapes of ``zenith_deg`` and ``azimuth_deg`` cannot be broadcast.
     """
     zen = np.radians(_as_float(zenith_deg, "zenith_deg"))
     azi = np.radians(_as_float(azimuth_deg, "azimuth_deg"))
+    _broadcast_shape(("zenith_deg", zen.shape), ("azimuth_deg", azi.shape))
     zen, azi = np.broadcast_arrays(zen, azi)
     horizontal = np.sin(zen)
     result: FloatArray = np.stack(
@@ -685,10 +796,21 @@ def angles_from_vector(vector: ArrayLike) -> tuple[FloatArray, FloatArray]:
             f"vector must have shape (..., 3) as (east, north, up); got shape {vec.shape}."
         )
     east, north, up = vec[..., 0], vec[..., 1], vec[..., 2]
-    horizontal = np.hypot(east, north)
-    if np.any(np.hypot(horizontal, up) == 0.0):
+    largest = np.max(np.abs(vec), axis=-1)
+    if np.any(largest == 0.0):
         raise InvalidVectorError("vector has zero length, so it has no direction.")
+    # Scale by an exact power of two so that hypot cannot overflow for components near the
+    # float maximum; only the direction is used, and the scaling changes no bit of the result
+    # otherwise.
+    at_pole = (east == 0.0) & (north == 0.0)  # signed zeros included
+    exponent = np.frexp(largest)[1]
+    east, north, up = (np.ldexp(c, -exponent) for c in (east, north, up))
+    horizontal = np.hypot(east, north)
     zenith = np.degrees(np.arctan2(horizontal, up))
     azimuth = np.degrees(np.arctan2(east, north)) % 360.0
+    # A modulo of a tiny negative angle rounds up to exactly 360.0; the range is [0, 360).
     azimuth = np.where(azimuth >= 360.0, 0.0, azimuth)
+    # Azimuth is undefined at the zenith and nadir; documented as 0.0 (atan2 of signed zeros
+    # would give 0, 180, ... depending on the signs).
+    azimuth = np.where(at_pole, 0.0, azimuth)
     return np.asarray(zenith, dtype=np.float64), np.asarray(azimuth, dtype=np.float64)

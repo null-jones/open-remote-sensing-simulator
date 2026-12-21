@@ -25,9 +25,12 @@ __all__ = [
     "CacheStoreError",
     "CacheStoreWarning",
     "GridMismatchError",
+    "InputShapeError",
     "InvalidAtmosphereStateError",
+    "InvalidDeltaTError",
     "InvalidGeometryError",
     "InvalidGridError",
+    "InvalidHeightError",
     "InvalidLatitudeError",
     "InvalidLongitudeError",
     "InvalidPhysicalInputError",
@@ -190,6 +193,18 @@ class InvalidLongitudeError(SolarPositionError):
 
 class NonFiniteInputError(SolarPositionError):
     """A numeric input is NaN, infinite or not a real number."""
+
+
+class InvalidHeightError(SolarPositionError):
+    """An observer height is outside the range the solar position algorithm accepts."""
+
+
+class InvalidDeltaTError(SolarPositionError):
+    """A delta T (TT - UT1) is outside the range the solar position algorithm accepts."""
+
+
+class InputShapeError(SolarPositionError):
+    """Array arguments of a solar position function cannot be broadcast together."""
 
 
 class InvalidVectorError(SolarPositionError):
