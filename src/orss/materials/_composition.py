@@ -44,7 +44,5 @@ def class_dataset_shares(records: Iterable[_HasDataset]) -> dict[str, dict[str, 
     shares: dict[str, dict[str, dict[str, float]]] = {}
     for name, counts in class_dataset_counts(records).items():
         total = sum(counts.values())
-        shares[name] = {
-            label: {"spectra": n, "share": n / total} for label, n in counts.items()
-        }
+        shares[name] = {label: {"spectra": n, "share": n / total} for label, n in counts.items()}
     return shares

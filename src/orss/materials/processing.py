@@ -264,7 +264,9 @@ def bandpass_median_nm(
         centre_nm, width_nm = 1.0e7 / axis, 1.0e7 * width / axis**2
     else:
         return None
-    keep = np.isfinite(width_nm) & (width_nm > 0.0) & (centre_nm >= start_nm) & (centre_nm <= stop_nm)
+    keep = (
+        np.isfinite(width_nm) & (width_nm > 0.0) & (centre_nm >= start_nm) & (centre_nm <= stop_nm)
+    )
     if not keep.any():
         return None
     return float(np.median(width_nm[keep]))

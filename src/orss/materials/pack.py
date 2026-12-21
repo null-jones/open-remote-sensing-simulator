@@ -34,7 +34,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields
 from pathlib import Path
-from typing import Any, BinaryIO, Final, overload
+from typing import TYPE_CHECKING, Any, BinaryIO, Final, overload
 
 import numpy as np
 import pyarrow as pa
@@ -42,7 +42,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 from numpy.typing import NDArray
 
-from orss.core import SpectralGrid
+from orss.core import BandSet, SpectralGrid
 from orss.errors import (
     InvalidGridError,
     MaterialPackFormatError,
@@ -55,8 +55,8 @@ from orss.errors import (
     UnknownMaterialClassError,
     UnknownSpectrumError,
 )
-from orss.materials._spdx import LicenceSyntaxError
 from orss.materials._composition import class_dataset_shares
+from orss.materials._spdx import LicenceSyntaxError
 from orss.materials.licence import (
     ANY_STATED,
     COMMERCIAL_REDISTRIBUTABLE,
@@ -65,6 +65,9 @@ from orss.materials.licence import (
 )
 from orss.materials.report import Exclusion, ExclusionReport, ReasonCode
 from orss.materials.tiers import SCALES, reflectance_tier
+
+if TYPE_CHECKING:
+    from orss.materials.runview import FillPolicy, RunView
 
 __all__ = [
     "DEFAULT_PACK_LIMITS",
@@ -206,7 +209,8 @@ class SpectrumRecord:
         reflectance_tier: ``"A"`` to ``"D"`` (or ``"unknown"``) from the geometry: the expected
             error of using the spectrum as a Lambertian reflectance (:data:`orss.materials.TIERS`).
             Left empty it is derived from ``geometry``.
-        scale: ``"sample"``, ``"canopy"`` or ``"unknown"`` (:func:`orss.materials.measurement_scale`).
+        scale: ``"sample"``, ``"canopy"`` or ``"unknown"``
+            (:func:`orss.materials.measurement_scale`).
         measurement_instrument_type: the source row's ``measurement_instrument_type``, or None.
         simulated: True if the source row is flagged ``simulated``, False if its processing is
             stated without that flag, None if not stated.
@@ -696,16 +700,17 @@ def _check_new_fields(table: pa.Table, values: NDArray[np.float32]) -> None:
     counts = np.asarray(pc.list_value_length(low).to_numpy(zero_copy_only=False))
     if (~recorded.astype(bool) & (counts > 0)).any():
         raise MaterialPackFormatError("point value ranges are present where they are not recorded")
-    for row in np.flatnonzero(recorded.astype(bool) & (counts > 0)):
-        lows, highs = low[int(row)].values.to_numpy(), high[int(row)].values.to_numpy()
+    for index in np.flatnonzero(recorded.astype(bool) & (counts > 0)):
+        row = int(index)
+        lows, highs = low[row].values.to_numpy(), high[row].values.to_numpy()
         if not (np.all(lows < highs) and np.all(highs[:-1] <= lows[1:])):
             raise MaterialPackFormatError(
-                f"spectrum {ids[int(row)]!r}: point value ranges must be increasing, disjoint "
+                f"spectrum {ids[row]!r}: point value ranges must be increasing, disjoint "
                 "and non-empty"
             )
-        if points[int(row)] == 0:
+        if points[row] == 0:
             raise MaterialPackFormatError(
-                f"spectrum {ids[int(row)]!r}: has point value ranges but no point values"
+                f"spectrum {ids[row]!r}: has point value ranges but no point values"
             )
 
 
@@ -1022,7 +1027,8 @@ class MaterialPack:
         """The pack-level record (a fresh copy): grid, selection, policy, processing, class
         rules, sources with their footers, licence definitions and citations (derived from the
         sources), ``class_dataset_shares`` (per class, the number and share of its spectra
-        from each dataset, derived from the records), exclusion report, software version, ``created`` and ``content_sha256``.
+        from each dataset, derived from the records), exclusion report, software version,
+        ``created`` and ``content_sha256``.
         Parses the sections each time it is called."""
         data: dict[str, Any] = json.loads(self._core_json)
         for name in _SECTIONS:
@@ -1119,6 +1125,56 @@ class MaterialPack:
         rows = self._rows(class_name)
         row = rows[int(rng.integers(len(rows)))]
         return PackSpectrum(self.records[row], self.values[row])
+
+    def for_run(
+        self,
+        grid: SpectralGrid,
+        needed: BandSet | Sequence[tuple[float, float]],
+        *,
+        leave_out_nm: Sequence[tuple[float, float]] = (),
+        fill: FillPolicy | str | None = None,
+    ) -> RunView:
+        """The spectra of this pack usable for one run, on the run's grid.
+
+        A spectrum is used only if it is measured over **every needed wavelength**: at every
+        pack grid point and every run grid point whose bin overlaps a needed range, its value
+        is finite. Others are skipped and counted per class
+        (:attr:`RunView.skipped_by_class`); the make-up of each class by dataset before and
+        after is :attr:`RunView.composition`.
+
+        Values are on ``grid``. If ``grid`` equals the pack grid they are the pack's values,
+        unchanged. Otherwise each is resampled from the pack grid by the package's per-point
+        rule (:func:`orss.materials.processing.resample_to_grid`: the mean over the run bin
+        where the pack resolves it, else the linear interpolation at the run wavelength, never
+        extrapolated).
+
+        **Guarantee:** inside the needed ranges (``needed`` minus ``leave_out_nm``) every value
+        of every spectrum is finite and in [0, 1]. Outside them a value may be NaN, and
+        :attr:`RunView.has_missing_outside_needed` says so. A renderer that needs a finite
+        reflectance at every transfer wavelength (ADR-0001) must pass ``fill=``: the choice is
+        explicit and every filled range is recorded (``docs/physics/materials.md`` 6.9).
+
+        Args:
+            grid: the run's spectral grid (nm).
+            needed: the wavelengths the run needs: ``(low_nm, high_nm)`` pairs, or a
+                :class:`orss.core.BandSet`, whose needed ranges are each band's
+                ``support_nm`` (the response's full support, not its FWHM).
+            leave_out_nm: ranges to leave out of ``needed``, for example the opaque
+                water-vapour bands (:func:`orss.materials.opaque_water_vapour_ranges_nm`).
+                A spectrum missing only there is kept.
+            fill: None (default), or ``"nearest"`` / :attr:`FillPolicy.NEAREST`: hold the
+                nearest measured value at every NaN outside the needed ranges.
+
+        Returns:
+            A :class:`RunView` (immutable).
+
+        Raises:
+            InvalidRunRequestError: invalid arguments; nothing needed; a needed range
+                outside the pack grid or the run grid.
+        """
+        from orss.materials.runview import make_run_view
+
+        return make_run_view(self, grid, needed, leave_out_nm=leave_out_nm, fill=fill)
 
     def render_ready(self) -> MaterialPack:
         """The pack without spectra that contain NaN: every value finite and in [0, 1].
@@ -1938,9 +1994,7 @@ def _upgrade(
             "content checksum mismatch: the file was modified or corrupted"
         )
     n = table.num_rows
-    finite = (
-        np.isfinite(values).sum(axis=1).astype(np.int64) if n else np.zeros(0, dtype=np.int64)
-    )
+    finite = np.isfinite(values).sum(axis=1).astype(np.int64) if n else np.zeros(0, dtype=np.int64)
     ratio = np.asarray(table.column("step_ratio").to_numpy(), dtype=np.float64)
     bins = np.rint(ratio * finite).astype(np.int64)
     geometry = table.column("geometry").to_pylist()
@@ -1958,8 +2012,7 @@ def _upgrade(
         "point_ranges_recorded": pa.array([False] * n, pa.bool_()),
     }
     columns = [
-        table.column(name) if name in table.column_names else new[name]
-        for name in _RECORD_NAMES
+        table.column(name) if name in table.column_names else new[name] for name in _RECORD_NAMES
     ]
     upgraded = {**footer, "pack_format_version": PACK_FORMAT_VERSION}
     upgraded["content_sha256"] = "0" * 64  # replaced: the pack hashes its own new content
