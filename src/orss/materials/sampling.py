@@ -6,7 +6,7 @@ the man-made ones. Drawing uniformly over spectra therefore returns that one dat
 always. The default here is **hierarchical**: uniform over datasets, then over material names
 within the dataset, then over spectra, so a large dataset does not drown a small one and one
 material name with thousands of repeated measurements does not drown the others of its
-dataset. The rules are in ``docs/physics/materials.md`` section 6.10.
+dataset. The rules are in ``docs/physics/materials.md`` section 5.4.
 
 Sampling works on a :class:`~orss.materials.RunView`, so a draw is never a spectrum that
 is unusable for the run.

@@ -62,8 +62,36 @@ def test_the_public_surface_has_what_the_brief_lists() -> None:
         "MaterialPackFormatError",
         "UnknownMaterialClassError",
         "UnknownSpectrumError",
+        # WP-1.3h: limits, the per-run view, sampling, tiers and the pack error classes.
+        "PackLimits",
+        "DEFAULT_PACK_LIMITS",
+        "TIGHT_PACK_LIMITS",
+        "RunView",
+        "FillPolicy",
+        "SkippedSpectrum",
+        "OPAQUE_WATER_VAPOUR_NM",
+        "opaque_water_vapour_ranges_nm",
+        "SamplingOptions",
+        "SamplingMode",
+        "ClassSampler",
+        "class_generator",
+        "selection_probabilities",
+        "TIERS",
+        "tier_info",
+        "reflectance_tier",
+        "measurement_scale",
+        "PackVersionError",
+        "PackLimitError",
+        "PackLicenceError",
+        "PackWriteError",
+        "InvalidRunRequestError",
+        "SamplingError",
+        "MixedScaleError",
     }
     assert required <= set(materials.__all__)
+    assert materials.DEFAULT_PACK_LIMITS != materials.TIGHT_PACK_LIMITS
+    assert isinstance(materials.DEFAULT_PACK_LIMITS, materials.PackLimits)
+    assert issubclass(materials.MixedScaleError, materials.SamplingError)
     for name in materials.__all__:
         if name.endswith("Error"):
             assert issubclass(getattr(materials, name), materials.MaterialError)

@@ -5,7 +5,7 @@ A pack keeps partly measured spectra (NaN where unmeasured) on its own grid. A *
 own spectral grid and a sensor that needs only some wavelengths. :meth:`MaterialPack.for_run`
 returns a :class:`RunView`: the spectra measured over **every needed wavelength**, on the
 run grid, with the guarantee the renderer relies on. The rules and the decisions behind them
-are in ``docs/physics/materials.md`` section 6.9.
+are in ``docs/physics/materials.md`` section 5.3.
 
 **Guarantee.** Within the needed ranges (the requested ranges minus the ones left out), every
 value of every spectrum in the view is finite and in [0, 1]. Outside them a value may be NaN,

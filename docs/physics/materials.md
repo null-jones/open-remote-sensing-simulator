@@ -13,7 +13,7 @@ Contents:
 2. [Input and selection](#2-input-and-selection)
 3. [Licence policies](#3-licence-policies)
 4. [Processing each spectrum](#4-processing-each-spectrum)
-5. [Classes and sampling](#5-classes-and-sampling)
+5. [Classes, the per-run view and sampling](#5-classes-the-per-run-view-and-sampling)
 6. [The pack file](#6-the-pack-file)
 7. [The exclusion report](#7-the-exclusion-report)
 8. [Determinism](#8-determinism)
@@ -97,7 +97,8 @@ absent or null for that row): `measurement_instrument_type`, `measurement_refere
 `measurement_processing` (a tuple, in the order applied), `bandpass_fwhm` (float32 in
 `wavelength_unit`, NaN where unknown) and `simulated` (`True` if the processing flags contain
 `simulated`, spec section 5, `False` if they are stated without it, `None` if not stated). The
-pack does not use them yet.
+pack uses `measurement_instrument_type`, `simulated` and `bandpass_fwhm` (section 5.2); the other
+two are not copied.
 
 **Resource limits.** A small file can describe a huge array or string, so the reader bounds what
 it decodes. Each limit is a constant in `orss.materials.collection`, checked from the Parquet
@@ -131,7 +132,8 @@ code (section 7):
 | Criterion | Default | Meaning |
 |---|---|---|
 | `quantity` | `reflectance` | One of `reflectance`, `transmittance`, `emissivity`. Absorbance is a logarithm, not a fraction, and cannot be packed. |
-| `geometries` | directional-hemispherical, bihemispherical, biconical, hemispherical-conical, hemispherical-directional | Allowlist of the library's `geometry` values. `unknown` is excluded unless listed. |
+| `geometries` | directional-hemispherical, bihemispherical, biconical, hemispherical-conical, hemispherical-directional | Allowlist of the library's `geometry` values. `unknown` (and `bidirectional`, `directional`) is excluded unless listed. |
+| `include_simulated` | `False` | A spectrum whose source row is flagged `simulated` (a modelled or synthetic spectrum, not a measurement) is excluded as `simulated_excluded`; `True` keeps it. A row that states no processing is not flagged. |
 | `categories` | all | Allowed `material_category` values. |
 | `name_patterns` | all | Glob patterns (`*`, `?`, `[...]`), case-insensitive, matched against the whole `material_name`; any match keeps the spectrum. |
 | `coverage_nm` | the pack grid's span | The measured range every spectrum must cover; if given it must contain the grid's span, because a pack never extrapolates. |
@@ -375,9 +377,10 @@ the piecewise-linear interpolant, not `1/sqrt(n)` of the `n` samples inside: 0.4
 `"point_value"` if every one came from rule 2, and `"mixed"` otherwise. `step_ratio` keeps its
 column but now holds the **bin-mean share**: the fraction (0 to 1) of the finite pack values that
 are bin means (it was the grid-step to source-step ratio before the rule became per point).
-The number of values from each rule follows from the share and the number of finite values; the
-ranges of rule-2 values are not in the record (`processing.point_value_ranges_nm` computes them;
-a new record field is needed to store them). The option `rebin_min_step_ratio` no longer exists:
+The record also stores the number of values from each rule (`bin_mean_count`, `point_value_count`;
+they add up to the number of finite values, and `step_ratio` is their ratio) and the ranges of the
+rule-2 values (`point_value_ranges_nm`, from `processing.point_value_ranges_nm`: bin edge to bin
+edge, as the measured ranges are), since pack format 2.1.0 (section 6.3). The option `rebin_min_step_ratio` no longer exists:
 the per-point rule has no threshold. Packs written earlier carry it in their `processing`
 metadata; reading them ignores it. The result is stored as `float32`. Missing values pass
 through as missing: a pack value depending on a missing sample under rule 1 is not a bin mean, and each hole in the axis is bounded by two
@@ -406,7 +409,9 @@ partial = build_pack(paths, grid, processing=options)
 print(partial.is_render_ready, len(partial.render_ready()))
 ```
 
-## 5. Classes and sampling
+## 5. Classes, the per-run view and sampling
+
+### 5.1 Classes
 
 Each spectrum gets a **class**. By default it is its `material_category`
 (`mineral`, `soil`, `vegetation`, `water`, ...). Ordered `ClassRule`s override that: a rule has a
@@ -422,11 +427,256 @@ spectrum = pack.sample("vegetation", rng)
 print(spectrum.record.spectrum_id, spectrum.record.license, spectrum.values.shape)
 ```
 
-`pack.sample(class_name, rng)` draws one spectrum of the class uniformly: it returns
-`members[rng.integers(len(members))]` over the class's ids in sorted order, with the caller's
-`numpy.random.Generator`. The same generator state gives the same spectrum; no global random state
-is used, and passing anything but a `Generator` raises `TypeError`. `pack.members(class_name)` lists
-the ids, `pack.classes` the class names, `pack.get(spectrum_id)` one spectrum.
+`pack.sample(class_name, rng)` draws one spectrum of the class uniformly over **all** its spectra,
+partly measured ones included: it returns `members[rng.integers(len(members))]` over the class's
+ids in sorted order, with the caller's `numpy.random.Generator`. The same generator state gives
+the same spectrum; no global random state is used, and passing anything but a `Generator` raises
+`TypeError`. It is a convenience for inspecting a pack. **A renderer draws from a per-run view
+(5.3), by the sampling rule of 5.4**, so that it never gets a spectrum that is unusable for its run
+and no dataset dominates. `pack.members(class_name)` lists the ids, `pack.classes` the class
+names, `pack.get(spectrum_id)` one spectrum, and `pack.metadata["class_dataset_shares"]` the number
+and share of each class's spectra that come from each dataset (derived from the records, not
+stored).
+
+### 5.2 Reflectance tier and measurement scale
+
+A pack value is used as a **Lambertian reflectance** by the renderer. How good that is depends on
+how the spectrum was measured, so every record carries two labels derived by rule from the source
+row (`orss.materials.tiers`).
+
+**Reflectance tier** (`reflectance_tier`), from the measurement geometry, with the expected error
+of using the spectrum as a Lambertian reflectance (`orss.materials.TIERS`, `tier_info`):
+
+| Tier | Geometry | Measured how | Expected error as a Lambertian reflectance |
+|---|---|---|---|
+| A | `directional_hemispherical`, `bihemispherical` | albedo-like: integrating sphere, or bihemispherical | a few percent (taken as 3% in `nominal_fraction`) |
+| B | `biconical` | laboratory biconical: contact probe, leaf clip, lamp | about +14% for leaves against an integrating sphere, less for powders |
+| C | `hemispherical_conical` | field, sun and sky illumination, conical view | up to about 14% against other illumination conditions; tens of percent off nadir or at low sun |
+| D | `hemispherical_directional` | image-derived: airborne or spaceborne pixel | as C, plus residual atmosphere, mixed pixels and a 10 to 15 nm bandpass; not quantified |
+| `unknown` | `bidirectional`, `directional`, `unknown` | not in A to D | not known |
+
+Sources: G. Schaepman-Strub, M. E. Schaepman, T. H. Painter, S. Dangel and J. V. Martonchik,
+"Reflectance quantities in optical remote sensing: definitions and case studies", *Remote Sensing
+of Environment* 103 (2006) 27-42 (the quantities and the dependence on illumination and view
+geometry); A. Hovi et al., *Remote Sensing* 10 (2018) 25 (the laboratory-versus-field difference
+for leaves). The numbers are those of the WP-1.3 scientific review; they are typical sizes of the
+error, not corrections, and the pack does not change a value because of its tier.
+
+**Measurement scale** (`scale`): `sample` (a laboratory leaf, powder or material sample),
+`canopy` (a field or image measurement of a surface at plot or pixel scale) or `unknown`. The
+rule, by `measurement_scale(geometry, instrument_type)`, the first match:
+
+1. instrument type `imaging_spectrometer`: `canopy` (a pixel of an image);
+2. a laboratory instrument (`laboratory_spectrometer`, `ftir`): `sample`, except with a field or
+   image geometry (`hemispherical_conical`, `hemispherical_directional`), which contradicts it:
+   `unknown`;
+3. geometry `hemispherical_directional`: `canopy`;
+4. geometry `hemispherical_conical`: `canopy`;
+5. geometry `directional_hemispherical`, `bihemispherical` or `biconical`: `sample`;
+6. anything else: `unknown`.
+
+The rule refuses to guess: where neither the geometry nor the instrument type says, the scale is
+`unknown`. It uses no collection or dataset identity, because nothing in the data says that a
+collection is of one scale. **Known limits.** A leaf measured outdoors in sunlight with a field
+spectrometer is `hemispherical_conical` and so `canopy`, although it may be a leaf; the label says
+how the measurement was made. A `biconical` spectrum of a canopy made with a lens is `sample`. A
+pack read from format 2.0 has scale `unknown` throughout, since it did not record the instrument.
+
+The record also holds `measurement_instrument_type` and `simulated` as the source states them
+(`None` where it does not) and `bandpass_fwhm_nm`, the median of the source's `bandpass_fwhm` over
+the pack range, in nm (converted from the source's unit: `um` times 1000; `cm-1` by
+`dlambda = 1e7 dv / v^2`; zero and NaN widths do not count), or `None`.
+
+### 5.3 The per-run view
+
+A pack keeps partly measured spectra on **its** grid. A run has **its own** spectral grid and a
+sensor that needs only some wavelengths. `pack.for_run(grid, needed, leave_out_nm=(), fill=None)`
+returns a `RunView` of the spectra that can be used for that run.
+
+```python
+from orss.materials import opaque_water_vapour_ranges_nm
+
+run_grid = SpectralGrid.regular(400.0, 2500.0, 100.0)
+view = pack.for_run(
+    run_grid,
+    [(450.0, 900.0), (1500.0, 1700.0)],
+    leave_out_nm=opaque_water_vapour_ranges_nm(),
+)
+print(len(view), view.classes, view.skipped_by_class)
+print(view.composition["vegetation"])
+```
+
+*Arguments.* `needed` is a list of `(low_nm, high_nm)` ranges, or a `BandSet`, whose needed
+ranges are each band's `support_nm` (the response's full support: for a Gaussian the truncation at
+6 sigma, not the FWHM, which is far narrower). `leave_out_nm` lists ranges to leave out of the
+need. The standard ones, `opaque_water_vapour_ranges_nm()`, are **1340 to 1460 nm and 1790 to
+1960 nm**: the water-vapour absorption bands near 1.38 and 1.88 micrometres, where the atmosphere
+is nearly opaque, so almost no surface-reflected light reaches a sensor and a surface spectrum
+there is neither measured reliably nor visible in the data (B.-C. Gao et al., *Remote Sensing of
+Environment* 113 (2009) S17-S24, on these two bands). The limits are the conventional "bad band"
+windows of hyperspectral products, a convention and not a measured property: give your own for a
+different atmosphere. The needed ranges are merged and the left-out ranges subtracted
+(`view.requested_ranges_nm`, `view.left_out_ranges_nm`, `view.needed_ranges_nm`); a needed range
+outside the pack's grid or the run grid, or nothing left to need, raises
+`InvalidRunRequestError` (it names what to change).
+
+*What is kept.* A spectrum is kept if it is measured over **every needed wavelength**, tested on
+both grids: every pack grid point and every run grid point whose bin (the grid's bin edges: the
+midpoints between neighbours, the ends at the ends) overlaps a needed range by more than 1e-6 nm
+has a finite value. A bin that merely touches the edge of a needed range by a rounding error does
+not count, but one that overlaps it by half a step does: so a left-out range's edge nodes must be
+measured if their bin reaches into a needed range. The others are skipped and counted:
+`view.skipped` lists each with the reason (`unmeasured_in_needed_range`) and the needed ranges it
+fails; `view.skipped_by_class` counts per class; `view.composition` gives, per class, its datasets
+before (the pack) and after (the view) and the number skipped. A class with nothing usable is not
+in `view.classes`, and asking for it says every spectrum of it was skipped.
+
+*The values.* They are on `grid`. If `grid` equals the pack grid they are the pack's values,
+identical bit for bit (NaN included). Otherwise each value is made from the pack grid by the
+package's per-point rule (`processing.resample_to_grid`, section 4.5): the mean of the
+piecewise-linear interpolant over the run bin where the pack resolves it (at least two pack points
+in the bin, all measured), else the linear interpolation at the run wavelength, never extrapolated.
+Averages and interpolations of values in [0, 1] stay in [0, 1]; the view clips the few-ulp
+rounding of the bin means.
+
+**The guarantee.** Inside the needed ranges (needed minus left out), every value of every
+spectrum in the view is finite and in [0, 1]. This is checked by a property test over random
+patterns of missing values and random ranges.
+
+**Outside the needed ranges** a value may be NaN, and the view says so
+(`view.has_missing_outside_needed`, `view.is_finite_everywhere`). *Decision.* The renderer needs a
+finite reflectance at every transfer wavelength (ADR-0001: one NaN knot makes every band NaN), so
+a view that is NaN somewhere cannot go to the renderer as it is. The view does not fill by
+default: a filled value is not a measurement, and it should never appear without being asked for.
+`fill="nearest"` (`FillPolicy.NEAREST`) is the explicit, opt-in way: each NaN is replaced by the
+nearest measured value of the same spectrum (the lower wavelength on a tie), which extends the
+end of the measured range as a constant and bridges a hole as a step. Every range it filled is
+recorded per spectrum in `view.filled_ranges_nm` (bin edge to bin edge), what was measured before
+the fill in `view.measured_ranges_nm`, and the policy in `view.fill`; a spectrum that needs no fill
+has none. The values inside the needed ranges are never changed by the fill. A caller that
+fills should treat the filled wavelengths as unconstrained: they lie outside what the sensor
+needs, or in the ranges that were left out because the atmosphere hides them.
+
+The view also records the content hash of the pack it was made from (`view.pack_sha256`) and
+whether the grids were equal (`view.same_grid`). It is immutable.
+
+### 5.4 Sampling
+
+A pack class is not balanced. In OpenSpecLib v0.3.0 one EcoSIS dataset holds 85% of the vegetation
+spectra and one marine-litter dataset 86% of the man-made ones (measured: section 5.5). Drawing
+uniformly over spectra returns that dataset almost always, so the generated scenes would be
+"vegetation as seen by one study". Sampling is therefore by a rule on a **per-run view**, so that a
+draw is never a spectrum unusable for the run.
+
+*The rule* (`SamplingOptions.mode`, default `hierarchical`). Uniform over the **datasets** of
+the class (a dataset is a collection and a dataset id, or the collection's spectra with no dataset
+id), then uniform over the **material names** within the dataset, then uniform over the **spectra**
+of that name. For `D` datasets, `M_d` material names in dataset `d` and `N_dm` spectra of name `m`
+in it, one spectrum has probability `1 / (D M_d N_dm)`. The two lower levels matter as much as the
+top: one material name can be thousands of repeats of one sample. Alternatives: `uniform` (`1/N`:
+the pack's own make-up) and `weighted` (the caller's `{spectrum_id: weight}`, covering every spectrum
+the draw can return; weight 0 excludes).
+
+*Scales are never mixed by default.* A leaf spectrum and a canopy spectrum are not interchangeable
+(5.2). A class whose usable spectra have more than one `scale` **raises `MixedScaleError`** (naming
+the scales and counts) when sampled, unless the caller chooses `SamplingOptions(scale="sample")`
+(only that scale is drawn, and the probabilities are over it), or accepts the mix with
+`SamplingOptions(mixed_scales=True)` (one pile). A class with a single scale needs no choice.
+
+*Independence of classes.* `view.sampler(seed)` returns a `ClassSampler` whose draws of each class
+come from a generator of its own: `numpy.random.default_rng` of a `SeedSequence` with the seed's
+entropy and a spawn key extended by four 32-bit words of the SHA-256 of the class name
+(`class_generator`). Drawing class A, in any amount and order, never changes the draws of class B;
+the same seed and class name give the same stream everywhere. The draws of one class continue its
+stream, so keep the sampler for a run. `view.sample(class_name, rng)` draws one spectrum with a
+generator the caller owns; draws of several classes from one generator share its stream and are
+order dependent, so use the sampler where that matters. All randomness comes from a `Generator`;
+no global state is read or changed.
+
+```python
+sampler = view.sampler(np.random.SeedSequence(2026))
+drawn = sampler.draw("vegetation", 3)
+print([d.record.spectrum_id for d in drawn])
+print(view.probabilities("vegetation"))
+```
+
+### 5.5 Measured on the OpenSpecLib v0.3.0 release
+
+Default pack (`SpectralGrid.regular(400, 2500, 5)`, default selection, policy and processing,
+`ORSS_OPENSPECLIB_DIR` pointing at the release): 24,654 spectra, built in 12 s. Reproduced with
+margins by `tests/materials/test_run_view_external.py`.
+
+**Spectra per class, by tier and scale** (tiers A to D; `sample` or `canopy`; every spectrum has
+a known scale here because every kept spectrum has a geometry in A to D):
+
+| Class | Spectra | A | B | C | D | sample | canopy |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| vegetation | 14,618 | 1,974 | 1,920 | 1,525 | 9,199 | 3,894 | 10,724 |
+| man_made | 5,988 | 0 | 2,094 | 449 | 3,445 | 2,094 | 3,894 |
+| mixture | 1,738 | 2 | 60 | 1,676 | 0 | 62 | 1,676 |
+| mineral | 709 | 0 | 709 | 0 | 0 | 709 | 0 |
+| npv | 653 | 0 | 646 | 7 | 0 | 646 | 7 |
+| water | 579 | 0 | 7 | 1 | 571 | 7 | 572 |
+| soil | 189 | 1 | 2 | 59 | 127 | 3 | 186 |
+| organic_compound | 157 | 0 | 157 | 0 | 0 | 157 | 0 |
+| snow_ice | 10 | 0 | 10 | 0 | 0 | 10 | 0 |
+| other | 7 | 0 | 7 | 0 | 0 | 7 | 0 |
+| rock | 6 | 2 | 3 | 1 | 0 | 5 | 1 |
+| **all** | **24,654** | **1,979** | **5,615** | **3,718** | **13,342** | **7,594** | **17,060** |
+
+Vegetation, man-made, mixture, soil and water all hold both scales, so sampling them without
+choosing a scale raises `MixedScaleError` (5.4). In the pack, 17,206 spectra state their processing
+without `simulated` and 7,448 state none; the release flags no spectrum `simulated`, so excluding
+them by default changes nothing here (no `simulated_excluded` entry in the exclusion report).
+
+**Usable spectra per class for a run** (`pack.for_run`; needed ranges are each band's full
+support, the response down to 2^-9, from `SensorSpec.band_table()`; "opaque" is 1340 to 1460 and
+1790 to 1960 nm). Sentinel-2A (13 bands, 428.9 to 2320.8 nm; run grid = pack grid; band 10's
+support, 1354 to 1393 nm, is inside the opaque range). Generic 10 nm hyperspectral (211 bands,
+run grid 400 to 2500 nm at 10 nm; the first and last band's support reaches 385 and 2515 nm, outside
+the pack's grid, so the supports are cut to 400 to 2500 nm here, which `for_run` does not do for you):
+
+| Class | Pack | S2A, opaque needed | S2A, opaque left out | Generic, opaque needed | Generic, opaque left out |
+|---|---:|---:|---:|---:|---:|
+| vegetation | 14,618 | 5,252 | 6,507 | 2,000 | 2,062 |
+| man_made | 5,988 | 747 | 775 | 628 | 631 |
+| mixture | 1,738 | 1,707 | 1,716 | 40 | 40 |
+| mineral | 709 | 594 | 597 | 574 | 575 |
+| npv | 653 | 650 | 650 | 4 | 4 |
+| water | 579 | 4 | 4 | 3 | 3 |
+| soil | 189 | 62 | 62 | 23 | 23 |
+| organic_compound | 157 | 140 | 140 | 130 | 130 |
+| snow_ice | 10 | 10 | 10 | 3 | 3 |
+| other | 7 | 7 | 7 | 7 | 7 |
+| rock | 6 | 3 | 3 | 2 | 2 |
+| **all** | **24,654** | **9,176** | **10,471** | **3,414** | **3,480** |
+
+Most of what is lost is image-derived spectra (tier D) that are not measured in some of the
+sensor's bands. Of the 14,183 spectra the Sentinel-2A view (opaque ranges left out) skips, 12,098
+are tier D: all 5,102 DLR urban and 6,996 of GHISA's, which do not measure the blue bands (429 to
+535 nm: 12,500 spectra fail there; 7,143 also fail 932 to 958 nm and 6,630 fail 2084 to 2321 nm).
+All 571 water spectra of DLR are skipped, which is why water falls to 4. Leaving out the opaque
+ranges recovers 1,295 Sentinel-2A spectra (1,255 of them vegetation) and 66 for the generic sensor.
+
+**Dataset shares per class** (share of the largest dataset; uniform sampling is the pack's
+make-up, hierarchical gives every dataset `1/D`). Pack, Sentinel-2A view with the opaque ranges
+left out:
+
+| Class | Pack: datasets | uniform, largest | hierarchical | S2A view: datasets | uniform, largest | hierarchical |
+|---|---:|---:|---:|---:|---:|---:|
+| vegetation | 9 | 0.478 (GHISA CONUS) | 0.111 | 7 | 0.308 (EcoSIS dd94f09c) | 0.143 |
+| man_made | 15 | 0.575 (DLR urban) | 0.067 | 9 | 0.729 (MADLIB ds02) | 0.111 |
+| mixture | 2 | 0.963 (EcoSIS c7b6affd) | 0.500 | 2 | 0.976 | 0.500 |
+| npv | 5 | 0.985 (EcoSIS 85ca4a2e) | 0.200 | 3 | 0.989 | 0.333 |
+| soil | 5 | 0.672 (DLR urban) | 0.200 | 4 | 0.419 | 0.250 |
+| water | 4 | 0.986 (DLR urban) | 0.250 | 2 | 0.750 | 0.500 |
+
+(The shares quoted in the work package, 85% of vegetation from one EcoSIS dataset and 86% of
+man-made from one marine-litter dataset, were measured on the earlier pack before partly measured
+spectra were kept; the DLR and GHISA image spectra now dilute them in the pack and the Sentinel-2A
+view, where the marine-litter dataset, MADLIB ds02, still holds 73% of the man-made spectra.) A
+class with one dataset (mineral, organic_compound, snow_ice) cannot be balanced by this rule, and
+the rule's second level then does the work: material names.
 
 ## 6. The pack file
 
@@ -443,17 +693,20 @@ One file, two kinds of row group, no sidecar files:
 
 | Column | Arrow type | Content |
 |---|---|---|
-| `spectrum_id`, `class_name`, `collection_id`, `original_id`, `name`, `material_name`, `material_category`, `quantity`, `geometry`, `reflectance_kind`, `license`, `citation`, `source_file`, `source_wavelength_unit`, `resampling` | `string` | From the source row and the build (`citation` is the dataset's if it has one, else the collection's; `source_file` is the file's base name). |
-| `dataset_id` | `string`, nullable | The row's dataset, or null. |
+| `spectrum_id`, `class_name`, `collection_id`, `original_id`, `name`, `material_name`, `material_category`, `quantity`, `geometry`, `reflectance_kind`, `license`, `citation`, `source_file`, `source_wavelength_unit`, `resampling`, `reflectance_tier`, `scale` | `string` | From the source row and the build (`citation` is the dataset's if it has one, else the collection's; `source_file` is the file's base name); the tier and scale of section 5.2. |
+| `dataset_id`, `measurement_instrument_type` | `string`, nullable | The row's dataset and instrument type, or null. |
 | `license_basis` | `list<string>` | The licence keys that admitted the spectrum. |
 | `source_min_nm`, `source_max_nm`, `step_ratio`, `clip_max_excursion` | `double` | Source axis extent, the share of finite pack values that are bin means (`step_ratio`, section 4.5), largest clipped excursion. |
-| `source_samples`, `clipped_samples` | `int64` | Number of source samples; number of pack values clipped. |
+| `source_samples`, `clipped_samples`, `bin_mean_count`, `point_value_count` | `int64` | Number of source samples; number of pack values clipped; number of finite pack values made by each resampling rule (4.5). |
 | `source_max_step_nm`, `measured_fraction` | `double` | Largest source step in the pack range; measured fraction (4.6). |
-| `noise_sigma_median`, `noise_sigma_max` | `double`, nullable | Noise estimate of 4.4, or null. |
+| `noise_sigma_median`, `noise_sigma_max`, `bandpass_fwhm_nm` | `double`, nullable | Noise estimate of 4.4, or null; median source bandpass in nm over the pack range, or null. |
 | `measured_low_nm`, `measured_high_nm`, `filled_low_nm`, `filled_high_nm`, `missing_low_nm`, `missing_high_nm`, `clip_first_nm`, `clip_last_nm` | `list<double>` | Measured, filled, missing and clipped ranges as parallel lists. |
 | `missing_reason` | `list<string>` | The reason of each missing range. |
 | `clip_sign` | `list<int64>` | +1 or -1 per clipped range. |
+| `point_value_low_nm`, `point_value_high_nm` | `list<double>` | The ranges of the rule-2 (point) values, bin edge to bin edge. |
 | `has_missing` | `bool` | True if the values contain NaN: **check it (or `measured_ranges_nm`) before using a sampled spectrum**. |
+| `simulated` | `bool`, nullable | The source row's `simulated` flag: true, false, or null if it states no processing. |
+| `point_ranges_recorded` | `bool` | False only for a spectrum read from a format 2.0 pack, whose point-value ranges were never recorded (the lists are then empty and the record's `point_value_ranges_nm` is `None`). |
 | `values` | `list<float>` | The spectrum on the pack grid, `float32`, exactly the grid's length. |
 | `section_name`, `section_data` | `string`, `binary` | Null in these rows. |
 
@@ -477,7 +730,7 @@ entry; the 4.9 MB exclusion report is 78 KB as a section).
 
 | Key | Content |
 |---|---|
-| `pack_format_version` | `"2.0.0"`; see 6.3. |
+| `pack_format_version` | `"2.1.0"`; see 6.3. |
 | `software` | `{"name": "orss", "version": ...}`. |
 | `created` | The RFC 3339 time given to `build_pack(created=...)`, or null. |
 | `grid_wavelength_nm` | The pack grid, nm (float64). Stored here only. |
@@ -512,7 +765,9 @@ assert MaterialPack.load(path) == pack
 (ADR 0001, decision 5: one NaN knot makes every band NaN; reflectance must lie in [0, 1]).
 `pack.render_ready()` returns a pack without the spectra that contain NaN, adding them to the
 exclusion report as `unfilled_gap` and recounting `licences_included`; it returns the pack itself if
-there is nothing to remove. Every pack, render-ready or not, has values in [0, 1] wherever they are
+there is nothing to remove. It asks for a spectrum measured over the whole **pack** range; a run
+asks only for what its sensor needs, on its own grid, with `pack.for_run` (5.3), which is what a
+renderer should use. Every pack, render-ready or not, has values in [0, 1] wherever they are
 not NaN: the constructor refuses anything else, and so does `load`.
 
 ### 6.2 What `load` produces
@@ -537,8 +792,18 @@ A patch changes no field.
 | 1.0.0 | First format: one row per spectrum, everything else in one footer JSON, an Arrow schema copy. |
 | 1.1.0 | Partly measured spectra: `measured_*`, `missing_*`, `filled_*`, `clip_*`, `noise_sigma_*`, `has_missing`, NaN in `values`. |
 | 2.0.0 | **Major.** Sources and exclusion report moved to section row groups; `licence_definitions` and `citations` derived, no longer stored; no Arrow schema copy, no statistics; page checksums; `values` as a plain list; new content hash encoding (6.4); limits (6.5); consistency checks on load (6.6). A 1.x file is refused: rebuild it. |
+| 2.1.0 | **Minor** (WP-1.3h). Added record columns: `reflectance_tier`, `scale`, `measurement_instrument_type`, `simulated`, `bandpass_fwhm_nm`, `bin_mean_count`, `point_value_count`, `point_value_low_nm`, `point_value_high_nm`, `point_ranges_recorded` (10 of the 48 record columns); no footer key. The selection records `include_simulated`. |
 
-A change that adds a field in a later release is a new minor (2.1.0), with its row added here.
+A change that adds a field in a later release is a new minor (2.2.0), with its row added here.
+
+**Reading an older minor version.** A file of format 2.0.x is read: its recorded hash is checked
+with the 2.0 encoding (the 38 record columns it had), then the new columns are filled from what
+the file holds (`orss.materials.pack._upgrade`): the tier from the geometry; `bin_mean_count`
+from the bin-mean share (`step_ratio`) and the number of finite values, `point_value_count` the
+rest; the scale `unknown` (the instrument type was not recorded, and the rule refuses to guess);
+no instrument type, `simulated` flag or bandpass; and `point_ranges_recorded` false. The pack in
+memory reads as the current version and has the **current** content hash, which differs from the
+file's; saving it writes format 2.1.0. A file of a greater minor than this reader's is refused.
 
 ### 6.4 The content hash
 
@@ -557,13 +822,14 @@ payload`:
    object without `content_sha256`.
 3. `sources`, `exclusions`: canonical JSON of each section (`null` if the pack has none).
 4. `grid`: the grid as little-endian float64.
-5. Each record column in the file order of 6.1 (the 38 columns before `values`), as logical content,
+5. Each record column in the file order of 6.1 (the 48 columns before `values`; the 38 of format 2.0
+   for a file of that version), as logical content,
    independent of encoding and row groups. For a column `c`:
    * string: part `c.lengths` (int64 little-endian per row, UTF-8 byte length) then `c.bytes` (the
      UTF-8 bytes concatenated);
    * `double`, `int64`: part `c`, little-endian, one per row; `bool`: one byte per row;
    * nullable (`dataset_id`, `noise_sigma_median`, `noise_sigma_max`): first part `c.valid` (one byte per
-     row, 1 for a value), then the parts above with a null counted as the empty string or 0;
+     row, 1 for a value), then the parts above with a null counted as the empty string, 0 or false;
    * list: part `c.row_lengths` (int64 per row), then the flattened items as a column named `c.item`.
 6. `values`: all spectra, row after row, as little-endian float32 (NaN bits as they are).
 
@@ -675,6 +941,7 @@ Reason codes, in the order the checks run:
 |---|---|
 | `quantity_not_selected` | The row's quantity is not the selected one. |
 | `geometry_not_allowed` | Its measurement geometry is not in the allowlist. |
+| `simulated_excluded` | Its source row is flagged `simulated` and `include_simulated` is False. |
 | `category_not_selected` | Its `material_category` is not in the selected categories. |
 | `name_not_selected` | Its `material_name` matches none of the name patterns. |
 | `licence_noassertion` | No licence is stated. |
@@ -749,5 +1016,14 @@ for entry in report.by_reason("licence_not_allowed"):
 * **Licence handling is mechanical.** It matches identifiers against an allowlist; it does not
   read licence texts (see section 3).
 * **Coverage is a floor, not all or nothing.** Partly measured spectra (at least 60% of the pack
-  range by default) are kept with NaN where they are not measured; the render-ready view still
-  leaves them out until a per-run view replaces it.
+  range by default) are kept with NaN where they are not measured; the per-run view (5.3) keeps
+  those measured over what the run needs.
+* **The tier is a label, not a correction.** A pack value is a Lambertian reflectance whatever its
+  tier; the expected error of 5.2 is a typical size from the literature, not a property of the
+  spectrum. The scale rule can mislabel a leaf measured outdoors as `canopy` (5.2).
+* **Sampling balances datasets, not truth.** The hierarchical rule gives every dataset the same
+  weight; a small or poor dataset is then over-represented relative to its size. The caller's
+  weights (5.4) are the tool for any other judgement.
+* **A needed range outside the pack grid cannot be met.** `for_run` refuses it rather than
+  cutting it; a sensor whose band supports reach beyond the pack's grid needs a pack on a wider
+  grid, or an explicit range that is cut by the caller.

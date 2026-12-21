@@ -1152,7 +1152,7 @@ class MaterialPack:
         of every spectrum is finite and in [0, 1]. Outside them a value may be NaN, and
         :attr:`RunView.has_missing_outside_needed` says so. A renderer that needs a finite
         reflectance at every transfer wavelength (ADR-0001) must pass ``fill=``: the choice is
-        explicit and every filled range is recorded (``docs/physics/materials.md`` 6.9).
+        explicit and every filled range is recorded (``docs/physics/materials.md`` 5.3).
 
         Args:
             grid: the run's spectral grid (nm).
