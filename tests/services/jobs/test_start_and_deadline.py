@@ -205,6 +205,45 @@ def test_item2_a_held_worker_lock_on_a_queued_or_starting_job_means_running(
     }
 
 
+def test_item2_reconcile_itself_promotes_a_starting_job_whose_lock_is_held(
+    runner: JobRunner, prepare: Prepare, spawned: list[subprocess.Popen[bytes]]
+) -> None:
+    """One call, not a later one: ``reconcile_locked`` must not requeue a live ``starting`` job."""
+    paths = prepare(runner.jobs_dir, "live", state="starting", seq=1)
+    hold_lock(paths.worker_lock, spawned)
+    assert reconcile(runner, "live").state == "running"
+    assert reconcile(runner, "live").started_utc is not None
+    dead = prepare(runner.jobs_dir, "dead", state="starting", seq=2)
+    assert dead.directory.is_dir()
+    assert reconcile(runner, "dead").state == "queued"  # nobody holds its lock
+
+
+def test_item2_a_full_disk_when_writing_running_during_a_later_call_does_not_raise(
+    make_runner: Callable[..., JobRunner], monkeypatch: pytest.MonkeyPatch, poll: Callable[..., Any]
+) -> None:
+    original = JobStore.write_state
+    plan = {"starting": 1, "running": 1}
+
+    def flaky(self: JobStore, job_id: str, state: StateFile, record: Any = None) -> None:
+        if (
+            state.state in plan
+            and plan[state.state]
+            and (state.state == "starting" or state.supervisor_pid is not None)
+        ):
+            plan[state.state] -= 1
+            raise OSError(errno.ENOSPC, "No space left on device")
+        original(self, job_id, state, record)
+
+    monkeypatch.setattr(JobStore, "write_state", flaky)
+    runner = make_runner()
+    job = runner.submit("test.sleep_count", {"steps": 3, "step_interval_s": 0.05})
+    assert job.state == "queued"  # the "starting" write failed once
+    status = runner.status(job.job_id)  # this call starts it; the "running" write fails; no raise
+    assert plan == {"starting": 0, "running": 0}
+    assert status.state in ("starting", "running")
+    assert poll(lambda: (s := runner.status(job.job_id)).is_terminal and s).state == "succeeded"
+
+
 def test_item2_a_held_lock_counts_toward_the_concurrency_limit(
     make_runner: Callable[..., JobRunner], prepare: Prepare, spawned: list[subprocess.Popen[bytes]]
 ) -> None:
@@ -358,6 +397,27 @@ def test_item4_a_process_that_is_not_a_session_leader_is_never_signalled(
     old_cancel(paths, 3600)
     assert reconcile(runner, "j1").state == "running"
     assert proc.poll() is None
+
+
+def test_item4_killpg_is_not_even_called_for_a_pid_that_is_not_a_group_leader(
+    runner: JobRunner,
+    prepare: Prepare,
+    spawned: list[subprocess.Popen[bytes]],
+    quick_deadline: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[int, int]] = []
+
+    def recording(pid: int, sig: int) -> None:
+        calls.append((pid, sig))
+        raise ProcessLookupError
+
+    monkeypatch.setattr(store_module.os, "killpg", recording)
+    paths, proc = running_job_with_worker(runner, prepare, spawned, new_session=False)
+    old_cancel(paths, 3600)
+    reconcile(runner, "j1")
+    assert calls == []  # not signalled, not even attempted
+    proc.kill()
 
 
 def test_item4_a_dead_supervisor_and_a_leader_pid_are_enough_to_terminate_and_finalise(
