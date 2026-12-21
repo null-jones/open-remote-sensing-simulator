@@ -460,6 +460,16 @@ changed once released) and may carry structured data in `details`.
 | `unknown_operation` | `UnknownOperationError` | No operation is registered under the given name; `valid` lists the registered names. |
 | `unsafe_job_output` | `UnsafeJobOutputError` | A job's output location is not safe to write: it left its project, passes through a symbolic link, or (without a project) is a protected or non-empty directory. `details`: `path` when known. |
 
+**Rendering and radiance assembly**
+
+| Code | Error | Meaning |
+|---|---|---|
+| `assembly_error` | `AssemblyError` | Base class for errors of radiance assembly. |
+| `assembly_mismatch` | `AssemblyMismatchError` | Transfer blocks, atmosphere tables or environment do not belong together. |
+| `invalid_transfer` | `InvalidTransferError` | A transfer block has a wrong shape, offset, grid or value. |
+| `render_error` | `RenderError` | The renderer does not do what was asked (material, camera, geometry, backend); the message names what would be valid. |
+| `unphysical_environment` | `UnphysicalEnvironmentError` | The surface-atmosphere coupling series does not converge. |
+
 **Product I/O**
 
 | code | class | when |

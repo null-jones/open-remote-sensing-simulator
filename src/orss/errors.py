@@ -126,6 +126,7 @@ __all__ = [
     "ProjectNotEmptyError",
     "ProjectNotFoundError",
     "QuantityMismatchError",
+    "RenderError",
     "ResponseOutsideGridError",
     "ResponseTruncatedError",
     "ResponseUndersampledError",
@@ -1343,17 +1344,32 @@ class UnsafeJobOutputError(JobError):
 class AssemblyError(OrssError, ValueError):
     """Base class for errors of radiance assembly (:mod:`orss.render`)."""
 
+    code = "assembly_error"
+
 
 class InvalidTransferError(AssemblyError):
     """A :class:`~orss.render.transfer.TransferBlock` has a wrong shape, offset, wavelength grid
     or value (infinite or negative; NaN is allowed and means missing)."""
+
+    code = "invalid_transfer"
 
 
 class AssemblyMismatchError(AssemblyError):
     """Blocks, tables or environment do not belong together (sky bases, wavelength grids,
     image coverage, tables hash), or the tables' grid lies outside the transfer grid."""
 
+    code = "assembly_mismatch"
+
 
 class UnphysicalEnvironmentError(AssemblyError):
     """The product of spherical albedo and environment reflectance is 1 or more, so the
     surface-atmosphere coupling series does not converge."""
+
+    code = "unphysical_environment"
+
+
+class RenderError(OrssError, ValueError):
+    """The renderer was asked for something it does not do (an unsupported material, camera or
+    geometry, an unknown backend) or could not do it; the message names what would be valid."""
+
+    code = "render_error"

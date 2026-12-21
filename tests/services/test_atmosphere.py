@@ -190,6 +190,8 @@ EXAMPLE_RUNS = {
     "flat_site_sentinel2": None,
     "vehicles_uav": ("sensor", "/platform/altitude_m"),
     "field_spectrometer": ("sensor", "/platform/altitude_m"),
+    "car_park": ("sensor", "/platform/altitude_m"),
+    "orchard": ("sensor", "/platform/altitude_m"),
 }
 
 
