@@ -1,0 +1,137 @@
+"""Every object of an expanded scene as arrays of oriented bounding boxes.
+
+Boxes and planes are exact. Spheres, upright cylinders and their pairs are treated exactly
+where it matters; meshes are represented by their oriented bounding box, which is larger than
+the shape.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+import numpy as np
+from numpy.typing import NDArray
+
+from orss.scene.scatter import Bounds
+from orss.scene.spec.models import Box, Cylinder, Mesh, Plane, SceneSpec, Sphere
+
+__all__ = ["BOX", "CYLINDER", "MESH", "PLANE", "SPHERE", "Instances", "instances_of"]
+
+FloatArray = NDArray[np.float64]
+
+BOX, PLANE, SPHERE, CYLINDER, MESH = range(5)
+
+_SIGNS = np.array(
+    [[x, y, z] for x in (-1.0, 1.0) for y in (-1.0, 1.0) for z in (-1.0, 1.0)], dtype=np.float64
+)
+
+
+@dataclass(frozen=True)
+class Instances:
+    """``n`` objects. ``center`` and ``half`` are the oriented box's centre (scene frame) and
+    half sides along its own axes, the columns of ``rotation``. ``extent`` is the half size of
+    the world-aligned box round the shape itself."""
+
+    names: tuple[str, ...]
+    classes: tuple[str, ...]
+    kind: NDArray[np.int8]
+    center: FloatArray  # (n, 3)
+    rotation: FloatArray  # (n, 3, 3)
+    half: FloatArray  # (n, 3)
+    extent: FloatArray  # (n, 3)
+    round_radius: FloatArray  # spheres and upright cylinders; NaN otherwise
+
+    def __len__(self) -> int:
+        return len(self.names)
+
+    @property
+    def low(self) -> FloatArray:
+        """Lowest corner of each world-aligned box."""
+        return np.asarray(self.center - self.extent, dtype=np.float64)
+
+    @property
+    def high(self) -> FloatArray:
+        """Highest corner of each world-aligned box."""
+        return np.asarray(self.center + self.extent, dtype=np.float64)
+
+    def corners(self) -> FloatArray:
+        """The eight corners of each oriented box, ``(n, 8, 3)``."""
+        local = _SIGNS[None, :, :] * self.half[:, None, :]
+        return np.asarray(
+            self.center[:, None, :] + np.einsum("nij,nkj->nki", self.rotation, local),
+            dtype=np.float64,
+        )
+
+
+def _rotations(degrees: FloatArray) -> FloatArray:
+    """``Rz Ry Rx`` for each row of ``(n, 3)`` degrees."""
+    rad = np.radians(degrees)
+    (cx, cy, cz), (sx, sy, sz) = np.cos(rad).T, np.sin(rad).T
+    r = np.empty((len(degrees), 3, 3))
+    r[:, 0, 0] = cz * cy
+    r[:, 0, 1] = cz * sy * sx - sz * cx
+    r[:, 0, 2] = cz * sy * cx + sz * sx
+    r[:, 1, 0] = sz * cy
+    r[:, 1, 1] = sz * sy * sx + cz * cx
+    r[:, 1, 2] = sz * sy * cx - cz * sx
+    r[:, 2, 0] = -sy
+    r[:, 2, 1] = cy * sx
+    r[:, 2, 2] = cy * cx
+    # Right angles give exact zeros, so that touching faces touch exactly.
+    r[np.abs(r) < 1e-12] = 0.0
+    return r
+
+
+def instances_of(scene: SceneSpec, mesh_bounds: Mapping[str, Bounds]) -> Instances:
+    """The objects of an expanded scene. Meshes without bounds are left out."""
+    names: list[str] = []
+    classes: list[str] = []
+    kinds: list[int] = []
+    rows: list[tuple[float, ...]] = []
+    for name, obj in scene.objects.items():
+        g, t = obj.geometry, obj.transform
+        offset = (0.0, 0.0, 0.0)
+        if isinstance(g, Box):
+            kind, half = BOX, (g.size_m[0] / 2, g.size_m[1] / 2, g.size_m[2] / 2)
+        elif isinstance(g, Plane):
+            kind, half = PLANE, (g.size_m[0] / 2, g.size_m[1] / 2, 0.0)
+        elif isinstance(g, Sphere):
+            kind, half = SPHERE, (g.radius_m, g.radius_m, g.radius_m)
+        elif isinstance(g, Cylinder):
+            kind, half = CYLINDER, (g.radius_m, g.radius_m, g.height_m / 2)
+        elif isinstance(g, Mesh) and g.path in mesh_bounds:
+            low, high = mesh_bounds[g.path]
+            kind = MESH
+            half = ((high[0] - low[0]) / 2, (high[1] - low[1]) / 2, (high[2] - low[2]) / 2)
+            offset = ((high[0] + low[0]) / 2, (high[1] + low[1]) / 2, (high[2] + low[2]) / 2)
+        else:
+            continue
+        names.append(name)
+        classes.append(obj.semantic_class)
+        kinds.append(kind)
+        rows.append((*t.translation_m, *t.rotation_deg, *t.scale, *half, *offset))
+    data = np.array(rows, dtype=np.float64).reshape(len(rows), 15)
+    translation, turns, scale = data[:, 0:3], data[:, 3:6], data[:, 6:9]
+    half_array = data[:, 9:12] * scale
+    rotation = _rotations(turns)
+    center = translation + np.einsum("nij,nj->ni", rotation, data[:, 12:15] * scale)
+    kind_array = np.array(kinds, dtype=np.int8)
+
+    extent = np.einsum("nij,nj->ni", np.abs(rotation), half_array)
+    squared = (rotation * half_array[:, None, :]) ** 2
+    sphere = kind_array == SPHERE  # an ellipsoid if scaled unevenly
+    extent[sphere] = np.sqrt(squared[sphere].sum(axis=2))
+    cylinder = kind_array == CYLINDER
+    extent[cylinder] = np.sqrt(squared[cylinder, :, :2].sum(axis=2)) + np.abs(
+        rotation[cylinder, :, 2] * half_array[cylinder, 2:3]
+    )
+
+    even = np.isclose(half_array[:, 0], half_array[:, 1])
+    upright = np.abs(rotation[:, 2, 2]) > 1 - 1e-9
+    radius = np.full(len(names), np.nan)
+    is_round = (cylinder & upright & even) | (
+        sphere & even & np.isclose(half_array[:, 0], half_array[:, 2])
+    )
+    radius[is_round] = half_array[is_round, 0]
+    return Instances(
+        tuple(names), tuple(classes), kind_array, center, rotation, half_array, extent, radius
+    )
