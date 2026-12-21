@@ -217,18 +217,22 @@ def test_item1_load_refuses_a_footer_that_leaves_out_the_attribution(tmp_path: P
 
 
 def test_item1_render_ready_keeps_the_attributions_of_the_kept_spectra(tmp_path: Path) -> None:
-    """Item 1: render_ready drops partly measured spectra and recomputes the attributions."""
-    nan_values = [float("nan")] * 4 + list(make_row(0)["values"][4:])
+    """Item 1: render_ready drops partly measured spectra and recomputes the attributions, so a
+    pack whose only MPL-2.0 spectrum is partly measured loses that attribution."""
+    base = make_row(0)["values"]
+    gap = [float("nan") if 8 <= k <= 10 else v for k, v in enumerate(base)]
     path = write(
         tmp_path,
         "mix",
-        [make_row(0, license="MPL-2.0"), make_row(1, license="CC0-1.0", values=nan_values)],
+        [make_row(0, license="CC0-1.0"), make_row(1, license="MPL-2.0", values=gap)],
         license="CC0-1.0",
     )
-    pack = build_pack([path], SpectralGrid.regular(500.0, 2400.0, 100.0))
+    pack = build_pack([path], GRID)
+    assert len(pack) == 2
     assert pack.metadata["attributions"][0]["spectra"] == 1
     ready = pack.render_ready()
-    assert ready.metadata["attributions"][0]["spectra"] == 1
+    assert len(ready) == 1
+    assert ready.metadata["attributions"] == []
 
 
 def test_item1_a_2_1_pack_is_upgraded_with_derived_attributions(tmp_path: Path) -> None:
