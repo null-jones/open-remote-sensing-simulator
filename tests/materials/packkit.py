@@ -405,6 +405,8 @@ def direct_pack(
             noise_sigma_median=None,
             noise_sigma_max=None,
             has_missing=False,
+            bin_mean_count=grid.size,
+            point_value_count=0,
         )
         for i in range(n)
     ]

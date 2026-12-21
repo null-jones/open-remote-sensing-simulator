@@ -19,10 +19,14 @@ from orss.materials.collection import CollectionFile, SourceRow, open_collection
 from orss.materials.licence import COMMERCIAL_REDISTRIBUTABLE, LicenceOutcome, LicencePolicy
 from orss.materials.pack import PACK_FORMAT_VERSION, MaterialPack, SpectrumRecord
 from orss.materials.processing import (
+    RULE_BIN_MEAN,
+    RULE_POINT_VALUE,
     Prepared,
     Rejected,
     assess_pack_row,
     axis_to_nm,
+    bandpass_median_nm,
+    point_value_ranges_nm,
     prepare,
     resample_to_grid,
     summarise_rules,
@@ -35,6 +39,7 @@ from orss.materials.selection import (
     assign_class,
     reflectance_kind,
 )
+from orss.materials.tiers import measurement_scale, reflectance_tier
 
 __all__ = ["build_pack"]
 
@@ -115,6 +120,15 @@ class _Builder:
                 f"geometry {row.geometry!r} not in {sorted(sel.geometries)}{note}",
             )
             return None
+        if row.simulated and not sel.include_simulated:
+            self.exclude(
+                row,
+                source,
+                ReasonCode.SIMULATED_EXCLUDED,
+                "the source row is flagged 'simulated' (a modelled or synthetic spectrum, not a "
+                "measurement); Selection(include_simulated=True) keeps such spectra",
+            )
+            return None
         if sel.categories is not None and row.material_category not in sel.categories:
             self.exclude(
                 row,
@@ -182,6 +196,17 @@ class _Builder:
             "source_max_nm": result.source_max_nm,
             "source_samples": int(row.wavelengths.size),
             "source_max_step_nm": result.source_max_step_nm,
+            "reflectance_tier": reflectance_tier(row.geometry),
+            "scale": measurement_scale(row.geometry, row.measurement_instrument_type),
+            "measurement_instrument_type": row.measurement_instrument_type,
+            "simulated": row.simulated,
+            "bandpass_fwhm_nm": bandpass_median_nm(
+                row.wavelengths,
+                row.bandpass_fwhm,
+                row.wavelength_unit,
+                self.grid.start_nm,
+                self.grid.stop_nm,
+            ),
             "missing_ranges": result.missing_ranges,
             "filled_ranges_nm": result.filled_ranges_nm,
             "noise_sigma_median": result.noise_sigma_median,
@@ -215,11 +240,16 @@ class _Builder:
                     )
                     continue
                 resampling, bin_mean_share = summarise_rules(rule)
+                bin_mean_count = int((rule == RULE_BIN_MEAN).sum())
+                point_value_count = int((rule == RULE_POINT_VALUE).sum())
                 self.records.append(
                     SpectrumRecord(
                         **item.record,
                         resampling=resampling,
                         step_ratio=bin_mean_share,
+                        bin_mean_count=bin_mean_count,
+                        point_value_count=point_value_count,
+                        point_value_ranges_nm=point_value_ranges_nm(rule, self.grid),
                         measured_ranges_nm=row.measured_ranges_nm,
                         measured_fraction=row.measured_fraction,
                         clipped_samples=row.clipped_samples,

@@ -56,6 +56,7 @@ from orss.errors import (
     UnknownSpectrumError,
 )
 from orss.materials._spdx import LicenceSyntaxError
+from orss.materials._composition import class_dataset_shares
 from orss.materials.licence import (
     ANY_STATED,
     COMMERCIAL_REDISTRIBUTABLE,
@@ -63,6 +64,7 @@ from orss.materials.licence import (
     LicencePolicy,
 )
 from orss.materials.report import Exclusion, ExclusionReport, ReasonCode
+from orss.materials.tiers import SCALES, reflectance_tier
 
 __all__ = [
     "DEFAULT_PACK_LIMITS",
@@ -80,9 +82,9 @@ PACK_FOOTER_KEY: Final = b"orss_material_pack"
 #: ``MAJOR.MINOR.PATCH`` of the file format this ORSS writes. A reader accepts its own MAJOR
 #: with a MINOR not greater than its own (any PATCH); see ``docs/physics/materials.md``
 #: section 6 for the rule and for what each version added.
-PACK_FORMAT_VERSION: Final = "2.0.0"
+PACK_FORMAT_VERSION: Final = "2.1.0"
 _READ_MAJOR: Final = 2
-_READ_MINOR: Final = 0
+_READ_MINOR: Final = 1
 _VERSION_PATTERN: Final = re.compile(
     r"(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})"
 )
@@ -201,6 +203,20 @@ class SpectrumRecord:
         noise_sigma_median, noise_sigma_max: noise estimate over the pack range (median and
             largest 50 nm window), reflectance units; None where the source is too coarse.
         has_missing: True if the pack values contain NaN.
+        reflectance_tier: ``"A"`` to ``"D"`` (or ``"unknown"``) from the geometry: the expected
+            error of using the spectrum as a Lambertian reflectance (:data:`orss.materials.TIERS`).
+            Left empty it is derived from ``geometry``.
+        scale: ``"sample"``, ``"canopy"`` or ``"unknown"`` (:func:`orss.materials.measurement_scale`).
+        measurement_instrument_type: the source row's ``measurement_instrument_type``, or None.
+        simulated: True if the source row is flagged ``simulated``, False if its processing is
+            stated without that flag, None if not stated.
+        bandpass_fwhm_nm: median source bandpass (FWHM) over the pack range, nm, or None.
+        bin_mean_count, point_value_count: number of finite pack values made by the bin-mean
+            rule and by the point-value rule of resampling (section 4.5 of the physics note);
+            they add up to the number of finite values.
+        point_value_ranges_nm: ``(low, high)`` nm of each run of point values, from the lower
+            bin edge of its first value to the upper bin edge of its last; None for a spectrum
+            read from a pack of format 2.0, which did not record them.
     """
 
     spectrum_id: str
@@ -235,6 +251,18 @@ class SpectrumRecord:
     noise_sigma_median: float | None
     noise_sigma_max: float | None
     has_missing: bool
+    reflectance_tier: str = ""
+    scale: str = "unknown"
+    measurement_instrument_type: str | None = None
+    simulated: bool | None = None
+    bandpass_fwhm_nm: float | None = None
+    bin_mean_count: int = 0
+    point_value_count: int = 0
+    point_value_ranges_nm: tuple[tuple[float, float], ...] | None = ()
+
+    def __post_init__(self) -> None:
+        if not self.reflectance_tier:  # derived from the geometry unless given
+            object.__setattr__(self, "reflectance_tier", reflectance_tier(self.geometry))
 
 
 @dataclass(frozen=True, slots=True)
@@ -276,6 +304,8 @@ _STRING_COLUMNS: Final = (
     "source_file",
     "source_wavelength_unit",
     "resampling",
+    "reflectance_tier",
+    "scale",
 )
 _FLOAT_COLUMNS: Final = (
     "source_min_nm",
@@ -285,8 +315,8 @@ _FLOAT_COLUMNS: Final = (
     "measured_fraction",
     "clip_max_excursion",
 )
-_OPTIONAL_FLOAT_COLUMNS: Final = ("noise_sigma_median", "noise_sigma_max")
-_INT_COLUMNS: Final = ("source_samples", "clipped_samples")
+_OPTIONAL_FLOAT_COLUMNS: Final = ("noise_sigma_median", "noise_sigma_max", "bandpass_fwhm_nm")
+_INT_COLUMNS: Final = ("source_samples", "clipped_samples", "bin_mean_count", "point_value_count")
 #: Record field -> its parts as parallel list columns (name, Arrow type).
 _RANGE_COLUMNS: Final[dict[str, tuple[tuple[str, pa.DataType], ...]]] = {
     "measured_ranges_nm": (("measured_low_nm", pa.float64()), ("measured_high_nm", pa.float64())),
@@ -301,6 +331,10 @@ _RANGE_COLUMNS: Final[dict[str, tuple[tuple[str, pa.DataType], ...]]] = {
         ("clip_last_nm", pa.float64()),
         ("clip_sign", pa.int64()),
     ),
+    "point_value_ranges_nm": (
+        ("point_value_low_nm", pa.float64()),
+        ("point_value_high_nm", pa.float64()),
+    ),
 }
 
 
@@ -310,6 +344,7 @@ def _record_columns() -> tuple[tuple[str, pa.DataType, bool], ...]:
         (name, pa.string(), False) for name in _STRING_COLUMNS
     ]
     columns.append(("dataset_id", pa.string(), True))
+    columns.append(("measurement_instrument_type", pa.string(), True))
     columns.append(("license_basis", pa.list_(pa.string()), False))
     columns += [(name, pa.float64(), False) for name in _FLOAT_COLUMNS]
     columns += [(name, pa.int64(), False) for name in _INT_COLUMNS]
@@ -317,6 +352,8 @@ def _record_columns() -> tuple[tuple[str, pa.DataType, bool], ...]:
     for parts in _RANGE_COLUMNS.values():
         columns += [(name, pa.list_(kind), False) for name, kind in parts]
     columns.append(("has_missing", pa.bool_(), False))
+    columns.append(("simulated", pa.bool_(), True))
+    columns.append(("point_ranges_recorded", pa.bool_(), False))
     return tuple(columns)
 
 
@@ -342,6 +379,66 @@ _LEAF_PATHS: Final = tuple(
     f"{field.name}.list.element" if pa.types.is_list(field.type) else field.name
     for field in _FILE_SCHEMA
 )
+
+
+#: The record columns that format 2.1.0 added to the 2.0.0 layout.
+_NEW_IN_2_1: Final = frozenset(
+    {
+        "reflectance_tier",
+        "scale",
+        "measurement_instrument_type",
+        "bin_mean_count",
+        "point_value_count",
+        "bandpass_fwhm_nm",
+        "point_value_low_nm",
+        "point_value_high_nm",
+        "simulated",
+        "point_ranges_recorded",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _Layout:
+    """The columns of the file format of one minor version (a file is read with the layout of
+    the version it declares)."""
+
+    minor: int
+    record_columns: tuple[tuple[str, pa.DataType, bool], ...]
+    record_names: tuple[str, ...]
+    file_schema: pa.Schema
+    file_names: tuple[str, ...]
+    dictionary_paths: tuple[str, ...]
+    leaf_paths: tuple[str, ...]
+
+
+def _layout(minor: int) -> _Layout:
+    columns = tuple(c for c in _RECORD_COLUMNS if minor >= 1 or c[0] not in _NEW_IN_2_1)
+    schema = pa.schema(
+        [pa.field(name, kind) for name, kind, _ in columns]
+        + [
+            pa.field("values", pa.list_(pa.float32())),
+            pa.field("section_name", pa.string()),
+            pa.field("section_data", pa.binary()),
+        ]
+    )
+    return _Layout(
+        minor=minor,
+        record_columns=columns,
+        record_names=tuple(name for name, _, _ in columns),
+        file_schema=schema,
+        file_names=tuple(schema.names),
+        dictionary_paths=tuple(
+            [name for name, kind, _ in columns if pa.types.is_string(kind)]
+            + ["license_basis.list.element", "missing_reason.list.element"]
+        ),
+        leaf_paths=tuple(
+            f"{f.name}.list.element" if pa.types.is_list(f.type) else f.name for f in schema
+        ),
+    )
+
+
+_LAYOUTS: Final = {0: _layout(0), 1: _layout(1)}
 
 
 # ---------------------------------------------------------------------------- hashing
@@ -453,7 +550,9 @@ def _hash_column(
     elif pa.types.is_int64(kind):
         _hash_numbers(digest, label, arrays, "<i8")
     elif pa.types.is_boolean(kind):
-        _hash_numbers(digest, label, arrays, "<u1")
+        _hash_numbers(
+            digest, label, [pc.fill_null(a, False) if a.null_count else a for a in arrays], "<u1"
+        )
     else:  # pragma: no cover - the schema has no other type
         raise AssertionError(f"cannot hash a column of type {kind}")
 
@@ -464,6 +563,7 @@ def _content_sha256(
     columns: pa.Table,
     footer: bytes,
     sections: Mapping[str, bytes],
+    names: Sequence[str] = _RECORD_NAMES,
 ) -> str:
     """SHA-256 of the pack's content (``docs/physics/materials.md`` section 6.4).
 
@@ -472,6 +572,8 @@ def _content_sha256(
     endian); every record column in file order, as logical content (strings as int64 lengths
     then UTF-8 bytes, numbers little endian, lists as row lengths then the flattened items,
     a validity part where a column has nulls); and the values (float32 little endian, C order).
+    ``names`` are the record columns hashed, in file order: all of them for the current format,
+    those of format 2.0 to check a file of that version.
     """
     digest = hashlib.sha256()
     _part(digest, "domain", len(_HASH_DOMAIN), [_HASH_DOMAIN])
@@ -480,8 +582,9 @@ def _content_sha256(
         _part(digest, name, len(sections[name]), [sections[name]])
     wavelength = np.ascontiguousarray(grid.wavelength_nm, dtype="<f8")
     _part(digest, "grid", wavelength.nbytes, [wavelength.tobytes()])
-    for name, _, nullable in _RECORD_COLUMNS:
-        _hash_column(digest, name, columns.column(name), nullable=nullable)
+    nullable_of = {name: nullable for name, _, nullable in _RECORD_COLUMNS}
+    for name in names:
+        _hash_column(digest, name, columns.column(name), nullable=nullable_of[name])
     block = np.ascontiguousarray(values, dtype="<f4").reshape(-1)
     # The buffer itself, not .tobytes(): no copy of a possibly very large array.
     _part(digest, "values", block.nbytes, [block.view(np.uint8)])
@@ -545,6 +648,67 @@ def _check_columns(table: pa.Table) -> None:
                 )
 
 
+def _check_new_fields(table: pa.Table, values: NDArray[np.float32]) -> None:
+    """The fields of format 2.1.0 agree with each other and with the values: the tier is the
+    one the geometry gives, the scale is a known one, the two resampling counts add up to the
+    number of finite values and agree with the bin-mean share, and the point-value ranges are
+    recorded in order, or not at all (a pack read from format 2.0)."""
+    ids = table.column("spectrum_id").to_pylist()
+    geometry = table.column("geometry").to_pylist()
+    for row, (tier, scale) in enumerate(
+        zip(
+            table.column("reflectance_tier").to_pylist(),
+            table.column("scale").to_pylist(),
+            strict=True,
+        )
+    ):
+        if tier != reflectance_tier(geometry[row]):
+            raise MaterialPackFormatError(
+                f"spectrum {ids[row]!r}: reflectance_tier {tier!r} is not "
+                f"{reflectance_tier(geometry[row])!r}, the tier of geometry {geometry[row]!r}"
+            )
+        if scale not in SCALES:
+            raise MaterialPackFormatError(
+                f"spectrum {ids[row]!r}: scale {scale!r} is not one of {list(SCALES)}"
+            )
+    finite = np.isfinite(values).sum(axis=1) if values.size else np.zeros(len(ids), dtype=np.int64)
+    bins = np.asarray(table.column("bin_mean_count").to_numpy(), dtype=np.int64)
+    points = np.asarray(table.column("point_value_count").to_numpy(), dtype=np.int64)
+    ratio = np.asarray(table.column("step_ratio").to_numpy(), dtype=np.float64)
+    bad = (bins < 0) | (points < 0) | (bins + points != finite)
+    if bad.any():
+        row = int(np.argmax(bad))
+        raise MaterialPackFormatError(
+            f"spectrum {ids[row]!r}: bin_mean_count {int(bins[row])} + point_value_count "
+            f"{int(points[row])} must equal its {int(finite[row])} finite values"
+        )
+    share = np.where(finite > 0, bins / np.maximum(finite, 1), 0.0)
+    off = np.abs(share - ratio) > 1e-9
+    if off.any():
+        row = int(np.argmax(off))
+        raise MaterialPackFormatError(
+            f"spectrum {ids[row]!r}: step_ratio {ratio[row]!r} is not the bin-mean share "
+            f"{share[row]!r} of its counts"
+        )
+    recorded = np.asarray(table.column("point_ranges_recorded").to_numpy(zero_copy_only=False))
+    low = table.column("point_value_low_nm").combine_chunks()
+    high = table.column("point_value_high_nm").combine_chunks()
+    counts = np.asarray(pc.list_value_length(low).to_numpy(zero_copy_only=False))
+    if (~recorded.astype(bool) & (counts > 0)).any():
+        raise MaterialPackFormatError("point value ranges are present where they are not recorded")
+    for row in np.flatnonzero(recorded.astype(bool) & (counts > 0)):
+        lows, highs = low[int(row)].values.to_numpy(), high[int(row)].values.to_numpy()
+        if not (np.all(lows < highs) and np.all(highs[:-1] <= lows[1:])):
+            raise MaterialPackFormatError(
+                f"spectrum {ids[int(row)]!r}: point value ranges must be increasing, disjoint "
+                "and non-empty"
+            )
+        if points[int(row)] == 0:
+            raise MaterialPackFormatError(
+                f"spectrum {ids[int(row)]!r}: has point value ranges but no point values"
+            )
+
+
 # ---------------------------------------------------------------------------- lazy records
 
 
@@ -554,6 +718,9 @@ def _records_table(records: Sequence[SpectrumRecord]) -> pa.Table:
     for name in _STRING_COLUMNS:
         columns[name] = pa.array([getattr(r, name) for r in records], pa.string())
     columns["dataset_id"] = pa.array([r.dataset_id for r in records], pa.string())
+    columns["measurement_instrument_type"] = pa.array(
+        [r.measurement_instrument_type for r in records], pa.string()
+    )
     columns["license_basis"] = pa.array(
         [list(r.license_basis) for r in records], pa.list_(pa.string())
     )
@@ -566,10 +733,14 @@ def _records_table(records: Sequence[SpectrumRecord]) -> pa.Table:
     for name, parts in _RANGE_COLUMNS.items():
         for position, (column, kind) in enumerate(parts):
             columns[column] = pa.array(
-                [[item[position] for item in getattr(r, name)] for r in records],
+                [[item[position] for item in (getattr(r, name) or ())] for r in records],
                 pa.list_(kind),
             )
     columns["has_missing"] = pa.array([r.has_missing for r in records], pa.bool_())
+    columns["simulated"] = pa.array([r.simulated for r in records], pa.bool_())
+    columns["point_ranges_recorded"] = pa.array(
+        [r.point_value_ranges_nm is not None for r in records], pa.bool_()
+    )
     return pa.table([columns[name] for name in _RECORD_NAMES], names=list(_RECORD_NAMES))
 
 
@@ -587,12 +758,16 @@ def _decode_records(table: pa.Table, start: int, stop: int) -> list[SpectrumReco
                 *_INT_COLUMNS,
                 *_OPTIONAL_FLOAT_COLUMNS,
                 "dataset_id",
+                "measurement_instrument_type",
                 "has_missing",
+                "simulated",
             )
         }
         item["license_basis"] = tuple(data["license_basis"][row])
         for name, parts in _RANGE_COLUMNS.items():
             item[name] = tuple(zip(*(data[column][row] for column, _ in parts), strict=True))
+        if not data["point_ranges_recorded"][row]:
+            item["point_value_ranges_nm"] = None
         records.append(SpectrumRecord(**item))
     return records
 
@@ -746,6 +921,7 @@ class MaterialPack:
         _check_values(array, flags, ids)
         columns = _records_table(records)
         _check_columns(columns)
+        _check_new_fields(columns, array)
         array.flags.writeable = False
         core, sections = self._split_metadata(grid, metadata)
         self._assemble(grid, array, columns, core, sections, flags, _Records(columns, records))
@@ -763,6 +939,7 @@ class MaterialPack:
             raise MaterialPackFormatError("metadata grid_wavelength_nm differs from the grid")
         sections = {name: _canonical_json(meta.pop(name, None)) for name in _SECTIONS}
         derived = _derived_views(json.loads(sections["sources"]))
+        meta.pop("class_dataset_shares", None)  # derived from the records, never stored
         for key in _DERIVED_KEYS:
             given = meta.pop(key, None)
             if given is not None and derived is not None and given != derived[key]:
@@ -844,7 +1021,8 @@ class MaterialPack:
     def metadata(self) -> dict[str, Any]:
         """The pack-level record (a fresh copy): grid, selection, policy, processing, class
         rules, sources with their footers, licence definitions and citations (derived from the
-        sources), exclusion report, software version, ``created`` and ``content_sha256``.
+        sources), ``class_dataset_shares`` (per class, the number and share of its spectra
+        from each dataset, derived from the records), exclusion report, software version, ``created`` and ``content_sha256``.
         Parses the sections each time it is called."""
         data: dict[str, Any] = json.loads(self._core_json)
         for name in _SECTIONS:
@@ -854,6 +1032,7 @@ class MaterialPack:
         derived = _derived_views(data.get("sources"))
         if derived is not None and "sources" in data:
             data.update(derived)
+        data["class_dataset_shares"] = class_dataset_shares(self.records)
         return data
 
     @property
@@ -1258,7 +1437,8 @@ def _parse_footer(raw: bytes) -> dict[str, Any]:
     return footer
 
 
-def _check_version(footer: Mapping[str, Any]) -> None:
+def _check_version(footer: Mapping[str, Any]) -> int:
+    """Check the declared version; return its minor version (the layout to read it with)."""
     declared: Any = footer.get("pack_format_version")
     reader = PACK_FORMAT_VERSION
     match = _VERSION_PATTERN.fullmatch(declared) if isinstance(declared, str) else None
@@ -1286,6 +1466,7 @@ def _check_version(footer: Mapping[str, Any]) -> None:
             file_version=str(declared),
             reader_version=reader,
         )
+    return minor
 
 
 def _check_footer_keys(footer: Mapping[str, Any]) -> None:
@@ -1316,13 +1497,15 @@ def _grid_of(footer: Mapping[str, Any], limits: PackLimits) -> SpectralGrid:
 
 def _row_bound(limits: PackLimits, grid_points: int) -> int:
     """The most bytes one spectrum can occupy, uncompressed, if every string and list is at its
-    limit: values, the 16 string columns, the two string lists, nine numeric lists, 11 numbers."""
+    limit: values, the 19 string columns, the two string lists, eleven numeric lists, 16 numbers."""
     text = limits.max_string_bytes + 16
     lists = limits.max_list_length
-    return 8 * grid_points + 16 * text + 2 * lists * text + 9 * lists * 16 + 11 * 16 + 4096
+    return 8 * grid_points + 19 * text + 2 * lists * text + 11 * lists * 16 + 16 * 16 + 4096
 
 
-def _chunk_checks(md: Any, limits: PackLimits, grid_points: int) -> tuple[list[int], int]:
+def _chunk_checks(
+    md: Any, limits: PackLimits, grid_points: int, layout: _Layout
+) -> tuple[list[int], int]:
     """Check the footer's row-group metadata against ``limits`` before any page is read; return
     the rows of each spectrum row group and the number of spectrum rows.
 
@@ -1338,15 +1521,15 @@ def _chunk_checks(md: Any, limits: PackLimits, grid_points: int) -> tuple[list[i
             "section row groups"
         )
     if md.num_columns != len(
-        _LEAF_PATHS
+        layout.leaf_paths
     ):  # pragma: no cover - needs a footer no writer makes; fuzzed
         raise MaterialPackFormatError(
-            f"the file has {md.num_columns} columns; a pack has {len(_LEAF_PATHS)}"
+            f"the file has {md.num_columns} columns; a pack has {len(layout.leaf_paths)}"
         )
     leaves = [md.schema.column(i).path for i in range(md.num_columns)]
-    if leaves != list(_LEAF_PATHS):
+    if leaves != list(layout.leaf_paths):
         raise MaterialPackFormatError(
-            f"the Parquet columns are {leaves}; expected {list(_LEAF_PATHS)} "
+            f"the Parquet columns are {leaves}; expected {list(layout.leaf_paths)} "
             "(unknown or reordered column)"
         )
     rows_of: list[int] = []
@@ -1357,11 +1540,11 @@ def _chunk_checks(md: Any, limits: PackLimits, grid_points: int) -> tuple[list[i
         rows, size = group.num_rows, group.total_byte_size
         is_section = index >= spectrum_groups
         if group.num_columns != len(
-            _LEAF_PATHS
+            layout.leaf_paths
         ):  # pragma: no cover - needs a footer no writer makes; fuzzed
             raise MaterialPackFormatError(
                 f"row group {index} has {group.num_columns} column chunks; a pack has "
-                f"{len(_LEAF_PATHS)}"
+                f"{len(layout.leaf_paths)}"
             )
         if is_section:
             if rows != 1:  # pragma: no cover - needs a footer no writer makes; fuzzed
@@ -1399,17 +1582,17 @@ def _chunk_checks(md: Any, limits: PackLimits, grid_points: int) -> tuple[list[i
     return rows_of, total
 
 
-def _check_schema(pf: pq.ParquetFile) -> None:
+def _check_schema(pf: pq.ParquetFile, layout: _Layout) -> None:
     schema = pf.schema_arrow
-    if schema.names != list(_FILE_NAMES):
-        unknown = sorted(set(schema.names) - set(_FILE_NAMES))
-        missing = sorted(set(_FILE_NAMES) - set(schema.names))
+    if schema.names != list(layout.file_names):
+        unknown = sorted(set(schema.names) - set(layout.file_names))
+        missing = sorted(set(layout.file_names) - set(schema.names))
         raise MaterialPackFormatError(
             f"the columns are not those of a pack: unknown {unknown}, missing {missing}; "
-            f"expected, in order: {list(_FILE_NAMES)}"
+            f"expected, in order: {list(layout.file_names)}"
         )
     for field in schema:
-        expected = _FILE_SCHEMA.field(field.name).type
+        expected = layout.file_schema.field(field.name).type
         if field.type != expected:
             raise MaterialPackFormatError(
                 f"column {field.name!r} has type {field.type}; expected {expected}"
@@ -1422,9 +1605,11 @@ def _string_chunks(column: pa.ChunkedArray) -> Iterator[pa.Array]:
         yield chunk.flatten() if pa.types.is_list(chunk.type) else chunk
 
 
-def _check_group_sizes(table: pa.Table, limits: PackLimits, used: list[int]) -> None:
+def _check_group_sizes(
+    table: pa.Table, limits: PackLimits, used: list[int], layout: _Layout
+) -> None:
     """Exact size checks on a decoded row group; strings are still dictionaries."""
-    for name, kind, _ in _RECORD_COLUMNS:
+    for name, kind, _ in layout.record_columns:
         column = table.column(name)
         if pa.types.is_list(kind):
             for chunk in column.chunks:
@@ -1462,11 +1647,13 @@ def _check_group_sizes(table: pa.Table, limits: PackLimits, used: list[int]) -> 
         _limit("max_record_bytes", used[0], limits.max_record_bytes, "the decoded metadata columns")
 
 
-def _read_sections(pf: pq.ParquetFile, first_group: int, limits: PackLimits) -> dict[str, bytes]:
+def _read_sections(
+    pf: pq.ParquetFile, first_group: int, limits: PackLimits, layout: _Layout
+) -> dict[str, bytes]:
     sections: dict[str, bytes] = {}
     for offset, expected in enumerate(_SECTIONS):
         table = pf.read_row_group(first_group + offset, use_threads=False)
-        for name in _FILE_NAMES:
+        for name in layout.file_names:
             if name not in ("section_name", "section_data") and table.column(name).null_count != 1:
                 raise MaterialPackFormatError(
                     f"section row group {first_group + offset} has a value in {name!r}"
@@ -1495,7 +1682,7 @@ def _parse_section(name: str, blob: bytes) -> Any:
 
 
 def _read_data(
-    pf: pq.ParquetFile, rows_of: list[int], grid_points: int, limits: PackLimits
+    pf: pq.ParquetFile, rows_of: list[int], grid_points: int, limits: PackLimits, layout: _Layout
 ) -> tuple[NDArray[np.float32], pa.Table]:
     total = sum(rows_of)
     values = np.empty((total, grid_points), dtype=np.float32)
@@ -1522,8 +1709,8 @@ def _read_data(
         flat = column.flatten().to_numpy(zero_copy_only=False)
         block = flat.reshape(rows, grid_points)
         values[row : row + rows] = block
-        record_table = group.select(list(_RECORD_NAMES))
-        _check_group_sizes(record_table, limits, used)
+        record_table = group.select(list(layout.record_names))
+        _check_group_sizes(record_table, limits, used, layout)
         flags = np.asarray(
             record_table.column("has_missing").combine_chunks().to_numpy(zero_copy_only=False),
             dtype=bool,
@@ -1537,7 +1724,8 @@ def _read_data(
         table = pa.concat_tables(tables)
     else:
         table = pa.table(
-            [pa.array([], t) for _, t, _ in _RECORD_COLUMNS], names=list(_RECORD_NAMES)
+            [pa.array([], t) for _, t, _ in layout.record_columns],
+            names=list(layout.record_names),
         )
     return values, table
 
@@ -1722,6 +1910,62 @@ def _verify_accounting(
         )
 
 
+def _upgrade(
+    table: pa.Table,
+    values: NDArray[np.float32],
+    footer: dict[str, Any],
+    blobs: Mapping[str, bytes],
+    grid: SpectralGrid,
+    layout: _Layout,
+) -> tuple[pa.Table, dict[str, Any]]:
+    """Read a pack of an older minor version as the current one.
+
+    The recorded hash is first checked against the old encoding (the columns of that version).
+    The new columns are then filled from what the old file holds: the tier from the geometry;
+    the two resampling counts from the bin-mean share and the number of finite values; the
+    scale ``"unknown"`` (the instrument type was not recorded), no instrument type, no
+    ``simulated`` flag, no bandpass, and no point-value ranges (``point_ranges_recorded`` is
+    False). The footer's version becomes the current one, so the upgraded pack has the
+    current content hash, not the file's. Raises if the old hash does not match.
+    """
+    stored = footer["content_sha256"]
+    core = {k: v for k, v in footer.items() if k != "content_sha256"}
+    computed = _content_sha256(
+        grid, values, table, _canonical_json(core), blobs, names=layout.record_names
+    )
+    if stored != computed:
+        raise MaterialPackFormatError(
+            "content checksum mismatch: the file was modified or corrupted"
+        )
+    n = table.num_rows
+    finite = (
+        np.isfinite(values).sum(axis=1).astype(np.int64) if n else np.zeros(0, dtype=np.int64)
+    )
+    ratio = np.asarray(table.column("step_ratio").to_numpy(), dtype=np.float64)
+    bins = np.rint(ratio * finite).astype(np.int64)
+    geometry = table.column("geometry").to_pylist()
+    empty = pa.array([[] for _ in range(n)], pa.list_(pa.float64()))
+    new: dict[str, pa.Array | pa.ChunkedArray] = {
+        "reflectance_tier": pa.array([reflectance_tier(g) for g in geometry], pa.string()),
+        "scale": pa.array(["unknown"] * n, pa.string()),
+        "measurement_instrument_type": pa.nulls(n, pa.string()),
+        "bin_mean_count": pa.array(bins, pa.int64()),
+        "point_value_count": pa.array(finite - bins, pa.int64()),
+        "bandpass_fwhm_nm": pa.nulls(n, pa.float64()),
+        "point_value_low_nm": empty,
+        "point_value_high_nm": empty,
+        "simulated": pa.nulls(n, pa.bool_()),
+        "point_ranges_recorded": pa.array([False] * n, pa.bool_()),
+    }
+    columns = [
+        table.column(name) if name in table.column_names else new[name]
+        for name in _RECORD_NAMES
+    ]
+    upgraded = {**footer, "pack_format_version": PACK_FORMAT_VERSION}
+    upgraded["content_sha256"] = "0" * 64  # replaced: the pack hashes its own new content
+    return pa.table(columns, names=list(_RECORD_NAMES)), upgraded
+
+
 def _load(
     cls: type[MaterialPack],
     path: str | os.PathLike[str],
@@ -1748,19 +1992,21 @@ def _load(
     if other:
         raise MaterialPackFormatError(f"unknown footer key-value entries {other}")
     footer = _parse_footer(raw)
-    _check_version(footer)
+    layout = _LAYOUTS[_check_version(footer)]
     _check_footer_keys(footer)
     grid = _grid_of(footer, limits)
-    _check_schema(pf)
-    rows_of, _ = _chunk_checks(md, limits, grid.size)
+    _check_schema(pf, layout)
+    rows_of, _ = _chunk_checks(md, limits, grid.size, layout)
     pf = pq.ParquetFile(
         path,
         metadata=md,
-        read_dictionary=list(_DICTIONARY_PATHS),
+        read_dictionary=list(layout.dictionary_paths),
         page_checksum_verification=True,
     )
-    values, table = _read_data(pf, rows_of, grid.size, limits)
-    blobs = _read_sections(pf, len(rows_of), limits)
+    values, table = _read_data(pf, rows_of, grid.size, limits, layout)
+    blobs = _read_sections(pf, len(rows_of), limits, layout)
+    if layout.minor < _READ_MINOR:
+        table, footer = _upgrade(table, values, footer, blobs, grid, layout)
     _check_columns(table)
     ids = table.column("spectrum_id").to_pylist()
     if any(a >= b for a, b in itertools.pairwise(ids)):
@@ -1769,6 +2015,8 @@ def _load(
     if not isinstance(stored, str):
         raise MaterialPackFormatError("content_sha256 must be a string")
     core = {k: v for k, v in footer.items() if k != "content_sha256"}
+    if layout.minor < _READ_MINOR:
+        stored = None  # verified by _upgrade against the file's own encoding
     values.flags.writeable = False
     missing = np.asarray(
         table.column("has_missing").combine_chunks().to_numpy(zero_copy_only=False), dtype=bool
@@ -1784,6 +2032,7 @@ def _load(
         _Records(table),
         digest=stored,
     )
+    _check_new_fields(table, values)  # after the checksum: a change is reported as one
     sources = _parse_section("sources", blobs["sources"])
     exclusions = _parse_section("exclusions", blobs["exclusions"])
     if exclusions is None:

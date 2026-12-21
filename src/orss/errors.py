@@ -24,10 +24,12 @@ __all__ = [
     "InvalidGridError",
     "InvalidPhysicalInputError",
     "InvalidResponseError",
+    "InvalidRunRequestError",
     "InvalidSelectionError",
     "InvalidSpectrumError",
     "MaterialError",
     "MaterialPackFormatError",
+    "MixedScaleError",
     "OrssError",
     "OutputTooLargeError",
     "PackExistsError",
@@ -39,6 +41,7 @@ __all__ = [
     "ResponseOutsideGridError",
     "ResponseTruncatedError",
     "ResponseUndersampledError",
+    "SamplingError",
     "SchemaExportError",
     "SpecError",
     "SpecLoadError",
@@ -246,3 +249,29 @@ class UnknownSpectrumError(MaterialError, KeyError):
 
     def __str__(self) -> str:
         return str(self.args[0]) if self.args else ""
+
+
+class InvalidRunRequestError(MaterialError, ValueError):
+    """The arguments of :meth:`~orss.materials.MaterialPack.for_run` (the run grid, the needed
+    wavelengths, the ranges to leave out or the fill option) are invalid or cannot be met: for
+    example a needed range outside the pack's grid or the run grid, or nothing left to need."""
+
+
+class SamplingError(MaterialError, ValueError):
+    """Class sampling cannot be done as asked: invalid options or weights, or a class with no
+    usable spectrum."""
+
+
+class MixedScaleError(SamplingError):
+    """A class holds spectra of more than one measurement scale (``sample`` and ``canopy``)
+    and the caller chose neither a scale nor mixing.
+
+    Attributes:
+        class_name: the class.
+        scales: its scales with the number of spectra of each.
+    """
+
+    def __init__(self, message: str, *, class_name: str, scales: dict[str, int]) -> None:
+        super().__init__(message)
+        self.class_name = class_name
+        self.scales = scales

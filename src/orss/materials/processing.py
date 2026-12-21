@@ -229,6 +229,47 @@ def axis_to_nm(
     return axis, data
 
 
+def bandpass_median_nm(
+    wavelengths: NDArray[np.float64],
+    bandpass_fwhm: NDArray[np.float32] | None,
+    unit: str,
+    start_nm: float,
+    stop_nm: float,
+) -> float | None:
+    """Median source bandpass (FWHM) over the pack range, in nm, or None if not stated.
+
+    The source stores the FWHM in the unit of its axis. Converting a width to nm: for ``nm``
+    it is unchanged; for ``um`` it is multiplied by 1000; for ``cm-1`` a width ``dv`` at
+    wavenumber ``v`` is ``dλ = 1e7 dv / v²`` nm (differentiating ``λ = 1e7 / v``).
+
+    Args:
+        wavelengths: the source axis as stored, in ``unit``.
+        bandpass_fwhm: the stored FWHM per sample (NaN where unknown), or None.
+        unit: ``"nm"``, ``"um"`` or ``"cm-1"``.
+        start_nm, stop_nm: the pack range, nm; only samples whose wavelength lies inside count.
+
+    Returns:
+        The median of the finite, positive widths of the samples inside the range, nm; None if
+        there is none (or the column is absent).
+    """
+    if bandpass_fwhm is None:
+        return None
+    axis = np.asarray(wavelengths, dtype=np.float64)
+    width = np.asarray(bandpass_fwhm, dtype=np.float64)
+    if unit == "nm":
+        centre_nm, width_nm = axis, width
+    elif unit == "um":
+        centre_nm, width_nm = axis * 1000.0, width * 1000.0
+    elif unit == "cm-1":
+        centre_nm, width_nm = 1.0e7 / axis, 1.0e7 * width / axis**2
+    else:
+        return None
+    keep = np.isfinite(width_nm) & (width_nm > 0.0) & (centre_nm >= start_nm) & (centre_nm <= stop_nm)
+    if not keep.any():
+        return None
+    return float(np.median(width_nm[keep]))
+
+
 #: Upper bound on the source samples of the rows resampled at once.
 _RESAMPLE_BLOCK_ELEMENTS: Final = 400_000
 #: Upper bound on the elements of the padded block used for vectorised medians.

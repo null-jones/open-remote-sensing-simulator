@@ -40,7 +40,10 @@ HASH_COLUMNS: tuple[tuple[str, str], ...] = (
     ("source_file", "str"),
     ("source_wavelength_unit", "str"),
     ("resampling", "str"),
+    ("reflectance_tier", "str"),
+    ("scale", "str"),
     ("dataset_id", "str?"),
+    ("measurement_instrument_type", "str?"),
     ("license_basis", "list<str>"),
     ("source_min_nm", "f8"),
     ("source_max_nm", "f8"),
@@ -50,8 +53,11 @@ HASH_COLUMNS: tuple[tuple[str, str], ...] = (
     ("clip_max_excursion", "f8"),
     ("source_samples", "i8"),
     ("clipped_samples", "i8"),
+    ("bin_mean_count", "i8"),
+    ("point_value_count", "i8"),
     ("noise_sigma_median", "f8?"),
     ("noise_sigma_max", "f8?"),
+    ("bandpass_fwhm_nm", "f8?"),
     ("measured_low_nm", "list<f8>"),
     ("measured_high_nm", "list<f8>"),
     ("filled_low_nm", "list<f8>"),
@@ -62,8 +68,30 @@ HASH_COLUMNS: tuple[tuple[str, str], ...] = (
     ("clip_first_nm", "list<f8>"),
     ("clip_last_nm", "list<f8>"),
     ("clip_sign", "list<i8>"),
+    ("point_value_low_nm", "list<f8>"),
+    ("point_value_high_nm", "list<f8>"),
     ("has_missing", "bool"),
+    ("simulated", "bool?"),
+    ("point_ranges_recorded", "bool"),
 )
+
+#: The columns added by format 2.1.0 (WP-1.3h).
+NEW_IN_2_1 = frozenset(
+    {
+        "reflectance_tier",
+        "scale",
+        "measurement_instrument_type",
+        "bin_mean_count",
+        "point_value_count",
+        "bandpass_fwhm_nm",
+        "point_value_low_nm",
+        "point_value_high_nm",
+        "simulated",
+        "point_ranges_recorded",
+    }
+)
+#: The columns of format 2.0.0: the same list without the new ones.
+HASH_COLUMNS_2_0 = tuple(c for c in HASH_COLUMNS if c[0] not in NEW_IN_2_1)
 
 
 def canonical_json(value: object) -> bytes:
@@ -113,6 +141,7 @@ def reference_hash(
     grid: Sequence[float],
     columns: dict[str, list[Any]],
     values: Sequence[Sequence[float]],
+    column_spec: Sequence[tuple[str, str]] = HASH_COLUMNS,
 ) -> str:
     """The content hash by the documented encoding, computed with ``struct`` and ``hashlib`` only.
 
@@ -126,7 +155,7 @@ def reference_hash(
     out += _part("sources", canonical_json(sources))
     out += _part("exclusions", canonical_json(exclusions))
     out += _part("grid", struct.pack(f"<{len(grid)}d", *grid))
-    for name, kind in HASH_COLUMNS:
+    for name, kind in column_spec:
         out += _column(name, kind, columns[name])
     flat = [v for row in values for v in row]
     out += _part("values", struct.pack(f"<{len(flat)}f", *flat))
@@ -156,6 +185,9 @@ class Parts:
             self.footer["grid_wavelength_nm"],
             cols,
             values,
+            HASH_COLUMNS_2_0
+            if str(self.footer["pack_format_version"]).startswith("2.0.")
+            else HASH_COLUMNS,
         )
 
 

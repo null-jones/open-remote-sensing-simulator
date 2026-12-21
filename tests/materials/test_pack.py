@@ -685,6 +685,8 @@ def _record(spectrum_id: str, *, has_missing: bool = False, **changes: Any) -> S
         "noise_sigma_median": None,
         "noise_sigma_max": None,
         "has_missing": has_missing,
+        "bin_mean_count": GRID.size - int(has_missing),  # one NaN where it has missing values
+        "point_value_count": 0,
     }
     fields.update(changes)
     return SpectrumRecord(**fields)

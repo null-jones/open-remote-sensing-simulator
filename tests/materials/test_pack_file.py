@@ -82,7 +82,7 @@ def tiny_pack() -> MaterialPack:
             "source_max_nm": 2500.0,
             "source_samples": 7,
             "resampling": "interpolate",
-            "step_ratio": 0.5,
+            "step_ratio": 1.0,
             "source_max_step_nm": 10.0,
             "measured_ranges_nm": ((450.0, 650.0),),
             "measured_fraction": 0.8,
@@ -94,6 +94,9 @@ def tiny_pack() -> MaterialPack:
             "noise_sigma_median": None,
             "noise_sigma_max": None,
             "has_missing": False,
+            "scale": "sample",
+            "bin_mean_count": 3,
+            "point_value_count": 0,
         }
         fields.update(changes)
         return SpectrumRecord(**fields)
@@ -111,6 +114,15 @@ def tiny_pack() -> MaterialPack:
         clip_max_excursion=0.125,
         measured_ranges_nm=((550.0, 750.0),),
         has_missing=True,
+        # The 2.1.0 fields, non-null here and null in the first record.
+        scale="canopy",
+        measurement_instrument_type="imaging_spectrometer",
+        simulated=True,
+        bandpass_fwhm_nm=12.5,
+        step_ratio=0.5,
+        bin_mean_count=1,
+        point_value_count=1,
+        point_value_ranges_nm=((650.0, 700.0),),
     )
     values = np.array([[0.25, 0.5, 0.75], [np.nan, 0.5, 1.0]], dtype=np.float32)
     metadata = {
@@ -126,7 +138,7 @@ def tiny_pack() -> MaterialPack:
 
 #: SHA-256 of ``tiny_pack()`` by the encoding of docs/physics/materials.md section 6.4, computed
 #: by ``packfile.reference_hash`` (an independent implementation) and recorded here as a literal.
-TINY_PACK_SHA256 = "d14bfff6e43abe565c3056cb89f7f412f9676d63e10b5fd130af37d978cff72a"
+TINY_PACK_SHA256 = "6397bd03b0b1b1fdeccf808b25822310fd74b1e949898fc174570dbb73feb68e"
 
 
 def test_hash_is_a_recorded_literal_by_an_independent_encoding() -> None:
@@ -205,6 +217,10 @@ def tweak(kind: str, value: Any) -> Any:
         return "d" if value is None else None
     if kind == "i8":
         return value + 1
+    if kind == "bool":
+        return not value
+    if kind == "bool?":
+        return True if value is None else (not value)
     raise AssertionError(kind)
 
 
@@ -437,13 +453,15 @@ def test_spectrum_columns_can_be_read_without_the_sections(
 
 
 def test_format_version_is_major_minor_patch_and_documented() -> None:
-    """Finding 5: the version is MAJOR.MINOR.PATCH, bumped for this package to 2.0.0, and the
-    documentation states the rule and lists what each version added."""
-    assert PACK_FORMAT_VERSION == "2.0.0"
+    """Finding 5: the version is MAJOR.MINOR.PATCH, bumped for this package to 2.1.0 by WP-1.3h
+    (a minor version: it only adds record fields), and the documentation states the rule and
+    lists what each version added."""
+    assert PACK_FORMAT_VERSION == "2.1.0"
     text = DOCS.read_text(encoding="utf-8")
     section = text[text.index("## 6. The pack file") : text.index("## 7. The exclusion report")]
     for needle in (
         "MAJOR.MINOR.PATCH",
+        "2.1.0",
         "2.0.0",
         "1.1.0",
         "1.0.0",
@@ -453,11 +471,11 @@ def test_format_version_is_major_minor_patch_and_documented() -> None:
         assert needle in section, needle
 
 
-@pytest.mark.parametrize("version", ["2.0.0", "2.0.1", "2.0.17"])
+@pytest.mark.parametrize("version", ["2.1.0", "2.1.1", "2.1.17"])
 def test_a_reader_accepts_its_own_major_and_minor_with_any_patch(
     rich_file: tuple[MaterialPack, Path], tmp_path: Path, version: str
 ) -> None:
-    """Finding 5: major 2, minor 0, any patch loads (the version is in the hashed footer, so the
+    """Finding 5: major 2, minor 1, any patch loads (the version is in the hashed footer, so the
     file is written with a recomputed hash, as another writer of the same format would)."""
     pack, path = rich_file
     edited = forge(
@@ -474,7 +492,7 @@ def test_a_reader_accepts_its_own_major_and_minor_with_any_patch(
 @pytest.mark.parametrize(
     ("version", "fragment"),
     [
-        ("2.1.0", "minor version 1"),
+        ("2.2.0", "minor version 2"),
         ("2.9.9", "minor version 9"),
         ("3.0.0", "major version 3"),
         ("1.1.0", "major version 1"),

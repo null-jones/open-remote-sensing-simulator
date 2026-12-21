@@ -25,6 +25,7 @@ class ReasonCode(StrEnum):
 
     QUANTITY_NOT_SELECTED = "quantity_not_selected"
     GEOMETRY_NOT_ALLOWED = "geometry_not_allowed"
+    SIMULATED_EXCLUDED = "simulated_excluded"
     CATEGORY_NOT_SELECTED = "category_not_selected"
     NAME_NOT_SELECTED = "name_not_selected"
     LICENCE_NOASSERTION = "licence_noassertion"

@@ -129,6 +129,9 @@ class Selection:
         name_patterns: glob patterns (``*``, ``?``, ``[...]``), matched case-insensitively
             against the whole ``material_name``; a spectrum is kept if any matches.
             ``None`` for all.
+        include_simulated: keep spectra whose source row is flagged ``simulated`` (a modelled
+            or synthetic spectrum, not a measurement). Default False: they are excluded as
+            ``simulated_excluded``. A row that does not state its processing is not flagged.
     """
 
     quantity: str = "reflectance"
@@ -136,8 +139,13 @@ class Selection:
     coverage_nm: tuple[float, float] | None = None
     categories: frozenset[str] | None = None
     name_patterns: tuple[str, ...] | None = None
+    include_simulated: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.include_simulated, bool):
+            raise InvalidSelectionError(
+                f"include_simulated must be True or False, got {self.include_simulated!r}"
+            )
         if self.quantity not in SELECTABLE_QUANTITIES:
             raise InvalidSelectionError(
                 f"quantity must be one of {sorted(SELECTABLE_QUANTITIES)}, got "
@@ -181,6 +189,7 @@ class Selection:
             "coverage_nm": list(self.coverage_nm) if self.coverage_nm else None,
             "categories": sorted(self.categories) if self.categories is not None else None,
             "name_patterns": list(self.name_patterns) if self.name_patterns else None,
+            "include_simulated": self.include_simulated,
         }
 
     @classmethod
@@ -195,6 +204,8 @@ class Selection:
             coverage_nm=(coverage[0], coverage[1]) if coverage is not None else None,
             categories=frozenset(categories) if categories is not None else None,
             name_patterns=tuple(patterns) if patterns is not None else None,
+            # A selection recorded before the option existed kept simulated spectra.
+            include_simulated=bool(data.get("include_simulated", True)),
         )
 
 
