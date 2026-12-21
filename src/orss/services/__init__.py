@@ -5,14 +5,16 @@ results. The CLI, HTTP API, MCP server and Web Studio are thin adapters over
 this package; behaviour lives here and nowhere else.
 
 Importing this package imports nothing heavy (the CLI starts through it). The names below are
-loaded on first use from :mod:`orss.services.projects` (projects and documents) and
-:mod:`orss.services.jobs` (the job runner).
+loaded on first use from :mod:`orss.services.projects` (projects, documents and the
+workspace), :mod:`orss.services.jobs` (the job runner) and :mod:`orss.services.errors_info`
+(turning any :class:`orss.errors.OrssError` into a serialisable model).
 """
 
 import importlib
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from orss.services.errors_info import ServiceErrorInfo, error_info
     from orss.services.jobs import (
         CostEstimate,
         JobErrorInfo,
@@ -26,6 +28,7 @@ if TYPE_CHECKING:
         register_operation,
     )
     from orss.services.projects import (
+        Workspace,
         create_project,
         describe_project,
         diff_documents,
@@ -37,10 +40,12 @@ if TYPE_CHECKING:
         patch_document,
         restore_revision,
         save_document,
+        snapshot_run,
         verify_project,
     )
 
 _PROJECT_NAMES = (
+    "Workspace",
     "create_project",
     "describe_project",
     "diff_documents",
@@ -52,8 +57,10 @@ _PROJECT_NAMES = (
     "patch_document",
     "restore_revision",
     "save_document",
+    "snapshot_run",
     "verify_project",
 )
+_ERROR_NAMES = ("ServiceErrorInfo", "error_info")
 _JOB_NAMES = (
     "CostEstimate",
     "JobErrorInfo",
@@ -70,6 +77,7 @@ _JOB_NAMES = (
 _MODULE_OF: dict[str, str] = {
     **dict.fromkeys(_PROJECT_NAMES, "orss.services.projects"),
     **dict.fromkeys(_JOB_NAMES, "orss.services.jobs"),
+    **dict.fromkeys(_ERROR_NAMES, "orss.services.errors_info"),
 }
 
 __all__ = [
@@ -81,11 +89,14 @@ __all__ = [
     "JobStatus",
     "OperationInfo",
     "OperationSpec",
+    "ServiceErrorInfo",
     "WaitResult",
+    "Workspace",
     "create_project",
     "describe_project",
     "diff_documents",
     "document_history",
+    "error_info",
     "get_document",
     "list_documents",
     "list_projects",
@@ -94,6 +105,7 @@ __all__ = [
     "register_operation",
     "restore_revision",
     "save_document",
+    "snapshot_run",
     "verify_project",
 ]
 
