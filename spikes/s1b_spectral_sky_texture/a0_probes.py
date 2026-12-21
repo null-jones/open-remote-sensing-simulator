@@ -81,7 +81,7 @@ def probe_envmap(spp: int) -> dict:
         zip(map(str, PROBE_BANDS_NM), _white_ratio(np.array(mi.render(scene, spp=spp, seed=SEED))), strict=True)
     )
     params = mi.traverse(scene)
-    key = next(k for k in params if k.endswith("data"))
+    key = next(k for k in params.keys() if k.endswith("data"))  # noqa: SIM118 (iterating SceneParameters yields tuples)
     t = np.array(params[key])
     out["spectral_data_tensor_shape"] = list(t.shape)
     t[..., 0:2] = 0.0

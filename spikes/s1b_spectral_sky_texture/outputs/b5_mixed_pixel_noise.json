@@ -1,4 +1,34 @@
 {
+  "recheck_B1_stratified_256spp": [
+    {
+      "base_seed": 20261270,
+      "n_seeds": 64,
+      "image_mean_max_abs_rel_err": 0.0001977346843721195,
+      "image_mean_max_abs_z": 1.657069071356583,
+      "pixel_z_rms": 1.0186448591669788
+    },
+    {
+      "base_seed": 1,
+      "n_seeds": 64,
+      "image_mean_max_abs_rel_err": 0.0006314492346789491,
+      "image_mean_max_abs_z": 3.4919863324335387,
+      "pixel_z_rms": 1.0349045883188916
+    },
+    {
+      "base_seed": 2,
+      "n_seeds": 64,
+      "image_mean_max_abs_rel_err": 0.0006034682200547481,
+      "image_mean_max_abs_z": 2.743422097861516,
+      "pixel_z_rms": 1.0343829632123054
+    },
+    {
+      "base_seed": 3,
+      "n_seeds": 64,
+      "image_mean_max_abs_rel_err": 0.00028403771089191565,
+      "image_mean_max_abs_z": 1.4553231380539149,
+      "pixel_z_rms": 0.9799425271738995
+    }
+  ],
   "script": "b5_mixed_pixel_noise.py",
   "args": {
     "n_seeds": 16,

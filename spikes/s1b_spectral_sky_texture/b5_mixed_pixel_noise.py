@@ -95,9 +95,32 @@ def main() -> None:
                     f"corr adj {r['corr_adjacent_bands']:+.2f} lag7 {r['corr_hero_partner_bands_lag7']:+.2f} | shape jitter {r['median_spectral_shape_jitter']:.4f}",
                     flush=True,
                 )
+    # The 16-seed B1/stratified/256-spp run gave one band at |z| = 5.2. Recheck it with 64 seeds from
+    # four different base seeds: a persistent bias would show in every set.
+    global BASE_SEED
+    main_base = BASE_SEED
+    recheck = []
+    for base in (main_base, 1, 2, 3):
+        BASE_SEED = base
+        r = run_case("B1", "stratified", 64, 256)
+        recheck.append(
+            {
+                "base_seed": base,
+                "n_seeds": 64,
+                "image_mean_max_abs_rel_err": r["image_mean_max_abs_rel_err"],
+                "image_mean_max_abs_z": r["image_mean_max_abs_z"],
+                "pixel_z_rms": r["pixel_z_rms"],
+            }
+        )
+        print(
+            f"recheck B1 stratified 256 spp, 64 seeds, base {base}: max|rel| {r['image_mean_max_abs_rel_err']:.1e} max|z| {r['image_mean_max_abs_z']:.2f}",
+            flush=True,
+        )
+    BASE_SEED = main_base
     s1lib.write_json(
         "b5_mixed_pixel_noise.json",
         {
+            "recheck_B1_stratified_256spp": recheck,
             "script": "b5_mixed_pixel_noise.py",
             "args": vars(args),
             "seed_base": BASE_SEED,

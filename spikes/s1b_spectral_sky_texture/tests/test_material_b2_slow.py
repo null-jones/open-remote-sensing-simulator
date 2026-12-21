@@ -14,7 +14,7 @@ area fraction of pixel p covered by texels of material k (products of 1-D interv
 Tolerances (from outputs/b_geometry_scalar_spectral.csv, 16 seeds x 1024 spp; this test uses
 16 seeds x 512 spp, half the samples, so SEs are sqrt(2) = 1.41x larger):
 - Image mean per band (average over the 256 pixels): the full run's worst-band relative SE was
-  1.14e-3; here about 1.6e-3. Assert |rel err| < 1 % (6 SE) and |z| < 5.
+  1.52e-3; here about 2.2e-3. Assert |rel err| < 1 % (4.6 SE) and |z| < 5.
 - Per pixel: relative SE is ~2 % per pixel and band here, so a 1 % per-pixel test is not
   possible at this sample count. Instead the per-pixel z-scores (t with 15 dof) are tested as a
   distribution: RMS(z) over the 3584 pixel-bands must lie in [0.85, 1.35] (t_15 has RMS 1.074;
@@ -42,7 +42,7 @@ import s1lib  # noqa: E402
 N_SEEDS = 16
 TEST_BASE_SEED = 777  # numpy SeedSequence base; independent of every committed run's seeds
 SPP = 512
-REF_IMAGE_MEAN_REL_SE = 1.14e-3  # worst band, outputs/b_geometry_scalar_spectral.csv case B2 (16 x 1024 spp)
+REF_IMAGE_MEAN_REL_SE = 1.52e-3  # worst band, outputs/b_geometry_scalar_spectral.csv case B2 (16 x 1024 spp)
 
 
 def _render(mechanism: str) -> dict:
