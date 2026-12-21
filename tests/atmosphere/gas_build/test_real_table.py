@@ -50,7 +50,7 @@ def test_the_absorption_bands_are_where_they_belong() -> None:
     assert at(1130) < 0.55
     assert at(1400) < 0.1
     assert at(1900) < 0.1
-    for window in (550, 670, 860, 1040, 1240, 1650, 2200):
+    for window in (550, 670, 860, 1040, 1240, 1650, 2130):  # CH4 and H2O lie at 2200
         assert at(window) > 0.9, window
 
 
