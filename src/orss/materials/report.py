@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+from orss.errors import MaterialPackFormatError
+
 __all__ = ["Exclusion", "ExclusionReport", "ReasonCode"]
 
 #: Longest detail sentence kept per exclusion (characters).
@@ -108,9 +110,31 @@ class Exclusion:
 
     @classmethod
     def from_list(cls, item: Sequence[str]) -> Exclusion:
-        """Inverse of :meth:`to_list`."""
+        """Inverse of :meth:`to_list`.
+
+        Raises:
+            MaterialPackFormatError: ``item`` is not a list of five strings
+                ``[id, collection, reason, license, detail]`` or its reason is not a
+                :class:`ReasonCode` value.
+        """
+        if (
+            isinstance(item, str | bytes | Mapping)
+            or not isinstance(item, Sequence)
+            or len(item) != 5
+            or not all(isinstance(part, str) for part in item)
+        ):
+            raise MaterialPackFormatError(
+                "an exclusion entry must be a list of five strings "
+                f"[spectrum_id, collection_id, reason, license, detail], got {item!r}"
+            )
         spectrum_id, collection_id, reason, license_, detail = item
-        return cls(spectrum_id, collection_id, ReasonCode(reason), license_, detail)
+        try:
+            code = ReasonCode(reason)
+        except ValueError:
+            raise MaterialPackFormatError(
+                f"exclusion reason {reason!r} is not one of {[str(c) for c in ReasonCode]}"
+            ) from None
+        return cls(spectrum_id, collection_id, code, license_, detail)
 
 
 @dataclass(frozen=True)
@@ -163,10 +187,34 @@ class ExclusionReport:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> ExclusionReport:
-        """Inverse of :meth:`to_dict` (totals are recomputed and must agree)."""
-        report = cls(tuple(Exclusion.from_list(item) for item in data["entries"]))
+        """Inverse of :meth:`to_dict` (totals are recomputed and must agree).
+
+        Raises:
+            MaterialPackFormatError: ``data`` is not a mapping with exactly the keys ``totals``,
+                ``excluded_licences`` and ``entries``, an entry is invalid, or the totals do not
+                match the entries.
+        """
+        keys = ("totals", "excluded_licences", "entries")
+        if not isinstance(data, Mapping):
+            raise MaterialPackFormatError(
+                f"the exclusion report must be an object with the keys {list(keys)}, got "
+                f"{type(data).__name__}"
+            )
+        missing = [key for key in keys if key not in data]
+        unknown = sorted(str(key) for key in data if key not in keys)
+        if missing or unknown:
+            raise MaterialPackFormatError(
+                f"exclusion report: missing {missing}, unknown {unknown}; valid keys are "
+                f"{list(keys)}"
+            )
+        entries = data["entries"]
+        if isinstance(entries, str | bytes | Mapping) or not isinstance(entries, Sequence):
+            raise MaterialPackFormatError(
+                f"exclusion report entries must be a list, got {type(entries).__name__}"
+            )
+        report = cls(tuple(Exclusion.from_list(item) for item in entries))
         if report.totals != data["totals"] or report.excluded_licences != data["excluded_licences"]:
-            raise ValueError("exclusion totals do not match the entries")
+            raise MaterialPackFormatError("exclusion totals do not match the entries")
         return report
 
 

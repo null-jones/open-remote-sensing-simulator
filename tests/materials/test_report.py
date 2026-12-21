@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from packkit import GRID, REASONS_CATEGORIES, REASONS_NAMES, reasons_collection
 
+from orss.errors import MaterialPackFormatError
 from orss.materials import (
     Exclusion,
     ExclusionReport,
@@ -97,7 +98,7 @@ def test_exclusion_list_form_round_trips_and_validates_the_reason() -> None:
     entry = make("aa:s1", ReasonCode.GAP_TOO_WIDE)
     assert entry.to_list() == ["aa:s1", "aa", "gap_too_wide", "CC-BY-4.0", "because"]
     assert Exclusion.from_list(entry.to_list()) == entry
-    with pytest.raises(ValueError, match="not a valid ReasonCode"):
+    with pytest.raises(MaterialPackFormatError, match="exclusion reason 'made_up'"):
         Exclusion.from_list(["aa:s1", "aa", "made_up", "MIT", "x"])
 
 
