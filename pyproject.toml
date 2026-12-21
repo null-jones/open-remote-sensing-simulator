@@ -110,7 +110,7 @@ warn_unreachable = true
 # Libraries that ship no type information. Missing stubs only: errors in our
 # own code are never ignored.
 [[tool.mypy.overrides]]
-module = ["pyarrow", "pyarrow.*"]
+module = ["pyarrow", "pyarrow.*", "PythonicDISORT", "PythonicDISORT.*"]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------- pytest

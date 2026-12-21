@@ -169,9 +169,12 @@ class LayeredAtmosphere:
         for level in sorted(levels):
             if not kept or level - kept[-1] > _LEVEL_MERGE_M:
                 kept.append(level)
-        if sensor_altitude_m is not None and sensor_altitude_m < TOP_OF_ATMOSPHERE_M:
-            if all(abs(sensor_altitude_m - k) > _LEVEL_MERGE_M for k in kept):
-                kept.append(sensor_altitude_m)
+        if (
+            sensor_altitude_m is not None
+            and sensor_altitude_m < TOP_OF_ATMOSPHERE_M
+            and all(abs(sensor_altitude_m - k) > _LEVEL_MERGE_M for k in kept)
+        ):
+            kept.append(sensor_altitude_m)
         return sorted(kept, reverse=True)
 
 
@@ -452,10 +455,7 @@ class _Solver:
         forward = np.maximum(moments[:, self.streams], 0.0)
 
         below = tau_r * self.above_r + tau_a * self.above_a
-        if self.altitude_m is None:
-            sensor_tau = 0.0
-        else:
-            sensor_tau = min(max(bottom - below, 0.0), bottom)
+        sensor_tau = 0.0 if self.altitude_m is None else min(max(bottom - below, 0.0), bottom)
 
         sun = pydisort(
             boundaries,
