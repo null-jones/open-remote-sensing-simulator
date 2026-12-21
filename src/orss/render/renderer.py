@@ -52,6 +52,9 @@ class RenderSettings:
         stratify_pixels: place each pixel's samples on a scrambled net (less noise at edges).
             Off: independent uniform positions, so that the error of a sliver of a pixel is
             binomial, which some statistical tests assume.
+        sky_sampling: next-event estimation towards the bright parts of the sky, weighted
+            against surface sampling; one more ray per vertex. ``None``: on when the sky has
+            more than the isotropic basis.
         samples_per_batch: samples traced at once (memory).
         buffer_limit: history records held before merging (memory).
         backend: ``"auto"``, ``"embree"`` or ``"mitsuba"``.
@@ -65,6 +68,7 @@ class RenderSettings:
     roulette_from: int = 5
     roulette_survival: float = 0.8
     stratify_pixels: bool = True
+    sky_sampling: bool | None = None
     samples_per_batch: int = 16
     buffer_limit: int = 2_000_000
     backend: str = "auto"
@@ -237,6 +241,7 @@ class Renderer:
             roulette_from=s.roulette_from if s.roulette_survival < 1 else s.max_depth + 1,
             roulette_survival=s.roulette_survival,
             stratify_pixels=s.stratify_pixels,
+            sky_sampling=len(self.sky_bases) > 1 if s.sky_sampling is None else s.sky_sampling,
             samples_per_batch=s.samples_per_batch,
             buffer_limit=s.buffer_limit,
         )
