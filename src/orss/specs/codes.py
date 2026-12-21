@@ -134,6 +134,13 @@ class IssueCode(StrEnum):
     PATH_CASE_MISMATCH = "path_case_mismatch"
     """A reference differs in letter case from the file's real name (it fails on Linux)."""
 
+    MESH_NOT_FOUND = "mesh_not_found"
+    """A scene names a mesh file the project does not hold (warning)."""
+    UNVERIFIED_REFERENCE = "unverified_reference"
+    """A library spectrum id cannot be checked because no material pack was given (warning)."""
+    OVERLAP_POSSIBLE = "overlap_possible"
+    """A scatter's spacing is smaller than its objects, so copies may overlap (warning)."""
+
     # ------------------------------------------------------------ resolving for a backend
     NOT_HONOURED = "not_honoured"
     """The chosen atmosphere backend ignores this value (warning)."""
