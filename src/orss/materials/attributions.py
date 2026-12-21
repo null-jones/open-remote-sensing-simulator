@@ -116,7 +116,9 @@ def _basis_keys(basis: Sequence[str]) -> set[str]:
             keys |= _leaf_keys(parse_licence(item))
         except LicenceSyntaxError:
             keys.add(item)
-    return keys
+    # SPDX identifiers are case-insensitive (``mpl-2.0`` under ANY_STATED needs the notice too).
+    known = {key.casefold(): key for key in ATTRIBUTION_RULES}
+    return {known.get(key.casefold(), key) for key in keys}
 
 
 def required_attributions(

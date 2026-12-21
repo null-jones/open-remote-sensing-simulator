@@ -37,10 +37,12 @@ from orss.materials import (
     RuleCriteria,
     Selection,
     SkipReason,
+    SpectrumFacts,
     assign_class,
     build_pack,
     build_request_json_schema,
     is_laboratory_measurement,
+    lacks_water_bands,
     parse_build_request,
     reflectance_tier,
     required_attributions,
@@ -244,6 +246,7 @@ def test_item1_a_2_1_pack_is_upgraded_with_derived_attributions(tmp_path: Path) 
     def older(f: dict[str, Any]) -> None:
         f.update(pack_format_version="2.1.1")
         del f["attributions"]
+        del f["class_rule_matches"]
 
     old = forge(
         path,
@@ -443,10 +446,10 @@ def test_item2_the_flag_survives_save_and_load_and_is_checked(tmp_path: Path) ->
 # ------------------------------------------------------------------ item 4: class rules
 
 
-def facts(**kw: Any) -> dict[str, Any]:
+def facts(**kw: Any) -> SpectrumFacts:
     base: dict[str, Any] = {"material_category": "man_made", "material_name": "Road asphalt"}
     base.update(kw)
-    return base
+    return SpectrumFacts(**base)
 
 
 def test_item4_each_criterion_matches_alone_and_a_missing_field_does_not() -> None:
@@ -490,9 +493,9 @@ def test_item4_each_criterion_matches_alone_and_a_missing_field_does_not() -> No
         ),
     ]
     for rule, good, bad in cases:
-        assert rule.matches(**facts(**good)), rule
-        assert not rule.matches(**facts(**bad)), rule
-        assert not rule.matches(**facts()), rule  # the field is absent: no match
+        assert rule.matches(facts(**good)), rule
+        assert not rule.matches(facts(**bad)), rule
+        assert not rule.matches(facts()), rule  # the field is absent: no match
 
 
 def test_item4_all_criteria_must_match_and_first_match_wins() -> None:
@@ -506,54 +509,82 @@ def test_item4_all_criteria_must_match_and_first_match_wins() -> None:
     )
     new = {"material_subcategory": "Road asphalt", "sample_description": "x Status: New. y"}
     old = {"material_subcategory": "Road asphalt", "sample_description": "x Status: Weathered."}
-    assert assign_class(rules, "man_made", "Road asphalt", **new) == "new_asphalt"
-    assert assign_class(rules, "man_made", "Road asphalt", **old) == "asphalt"
-    assert assign_class(rules, "man_made", "Road asphalt") == "man_made"
+    assert assign_class(rules, facts(**new)) == "new_asphalt"
+    assert assign_class(rules, facts(**old)) == "asphalt"
+    assert assign_class(rules, facts()) == "man_made"
     only_one = {"material_subcategory": "Road asphalt"}  # description missing: first rule fails
-    assert assign_class(rules, "man_made", "Road asphalt", **only_one) == "asphalt"
+    assert assign_class(rules, facts(**only_one)) == "asphalt"
 
 
 def test_item4_extra_needs_every_key_and_matches_values_as_text() -> None:
     rule = ClassRule("x", extra={"a": ["1*"], "b": ["true", "x?"]})
-    assert rule.matches(**facts(extra={"a": 12, "b": True}))
-    assert rule.matches(**facts(extra={"a": "10", "b": "xy"}))
-    assert not rule.matches(**facts(extra={"a": 12}))  # b is missing
-    assert not rule.matches(**facts(extra={"a": 2, "b": True}))
-    assert ClassRule("y", extra={"l": ["[[]1*"]}).matches(**facts(extra={"l": [1, 2]}))
-    assert not rule.matches(**facts(extra=None))
+    assert rule.matches(facts(extra={"a": 12, "b": True}))
+    assert rule.matches(facts(extra={"a": "10", "b": "xy"}))
+    assert not rule.matches(facts(extra={"a": 12}))  # b is missing
+    assert not rule.matches(facts(extra={"a": 2, "b": True}))
+    assert ClassRule("y", extra={"l": ["[[]1*"]}).matches(facts(extra={"l": [1, 2]}))
+    assert not rule.matches(facts(extra=None))
 
 
-def test_item4_unless_takes_spectra_out_of_a_rule() -> None:
-    """Item 4: ``unless`` leaves out the spectra that match all its criteria; a spectrum that
-    lacks the tested field is not left out."""
+def test_item4_unless_is_a_list_of_blocks_any_one_of_which_excludes() -> None:
+    """M1: each ``unless`` block leaves out the spectra that match all its criteria; any block is
+    enough; a spectrum that lacks the tested field is not left out."""
     rule = ClassRule(
-        "hdpe",
+        "dry_hdpe",
         name_patterns=("*hdpe*",),
-        unless=RuleCriteria(extra=(("aqueous_state", ("Submerged", "Floating", "Wet")),)),
+        unless=[
+            RuleCriteria(extra={"aqueous_state": ["Submerged", "Floating", "Wet"]}),
+            RuleCriteria(extra={"pixel_coverage_percent": ["?", "??", "0.*"]}),
+        ],
     )
-    base = {"material_name": "HDPE sheet"}
-    assert rule.matches(**facts(**base, extra={"aqueous_state": "Dry"}))
-    assert rule.matches(**facts(**base))  # no extra: the unless block does not match
-    assert rule.matches(**facts(**base, extra={"other": "Wet"}))
+
+    def hdpe(**extra: Any) -> SpectrumFacts:
+        return facts(material_name="HDPE sheet", extra=extra or None)
+
+    assert rule.matches(hdpe(aqueous_state="Dry"))
+    assert rule.matches(hdpe())  # no extra: no block matches
+    assert rule.matches(hdpe(aqueous_state="Dry", pixel_coverage_percent=100))
     for state in ("Submerged", "Floating", "Wet"):
-        assert not rule.matches(**facts(**base, extra={"aqueous_state": state}))
+        assert not rule.matches(hdpe(aqueous_state=state))  # first block alone
+    for cover in (0.1, 1, 80):
+        assert not rule.matches(hdpe(aqueous_state="Dry", pixel_coverage_percent=cover))
     both = ClassRule(
         "r",
         categories=frozenset({"man_made"}),
-        unless=RuleCriteria(scales=frozenset({"canopy"}), collections=frozenset({"ghisa"})),
+        unless=[RuleCriteria(scales={"canopy"}, collections={"ghisa"})],
     )
-    assert both.matches(**facts(scale="canopy", collection_id="x"))  # only one unless criterion
-    assert not both.matches(**facts(scale="canopy", collection_id="ghisa"))
+    assert both.matches(facts(scale="canopy", collection_id="x"))  # only one criterion of two
+    assert not both.matches(facts(scale="canopy", collection_id="ghisa"))
     rules = (rule, ClassRule("wet_plastic", categories=frozenset({"man_made"})))
-    wet = {**base, "extra": {"aqueous_state": "Wet"}}
-    assert assign_class(rules, "man_made", "HDPE sheet", extra=wet["extra"]) == "wet_plastic"
+    assert assign_class(rules, hdpe(aqueous_state="Wet")) == "wet_plastic"
+
+
+def test_item4_a_single_unless_object_is_refused_naming_the_field() -> None:
+    """M1: only the list form; a single block (object or RuleCriteria) is an error."""
+    block = {"extra": {"aqueous_state": ["Wet"]}}
+    with pytest.raises(InvalidSelectionError, match="unless must be a list"):
+        ClassRule.from_dict(
+            {"class_name": "x", "categories": ["soil"], "name_patterns": None, "unless": block}
+        )
+    with pytest.raises(InvalidSelectionError, match="unless must be a non-empty list"):
+        ClassRule("x", categories={"soil"}, unless=RuleCriteria(scales={"sample"}))  # type: ignore[arg-type]
+    with pytest.raises(InvalidSelectionError, match="unless must be a non-empty list"):
+        ClassRule("x", categories={"soil"}, unless=[])
+    with pytest.raises(InvalidBuildRequestError) as caught:
+        parse_build_request(
+            {"class_rules": [{"class_name": "x", "categories": ["soil"], "unless": block}]}
+        )
+    (issue,) = caught.value.issues
+    assert issue.startswith("class_rules[0].unless: unless must be a list")
+    description = build_request_json_schema()["$defs"]["ClassRuleRequest"]["properties"]["unless"]
+    assert "HDPE" in description["description"]
 
 
 def test_item4_validation_names_the_problem() -> None:
     with pytest.raises(InvalidSelectionError, match="needs at least one criterion"):
         ClassRule("x")
     with pytest.raises(InvalidSelectionError, match="unless alone is not enough"):
-        ClassRule("x", unless=RuleCriteria(scales=frozenset({"sample"})))
+        ClassRule("x", unless=[RuleCriteria(scales=frozenset({"sample"}))])
     with pytest.raises(InvalidSelectionError, match="at least one criterion"):
         RuleCriteria()
     with pytest.raises(InvalidSelectionError, match="scales"):
@@ -564,8 +595,8 @@ def test_item4_validation_names_the_problem() -> None:
         ClassRule("x", extra={"k": []})
     with pytest.raises(InvalidSelectionError, match="collections"):
         ClassRule("x", collections=frozenset({"Bad Id"}))
-    with pytest.raises(InvalidSelectionError, match="unless must be a RuleCriteria"):
-        ClassRule("x", categories=frozenset({"soil"}), unless={"scales": ["sample"]})  # type: ignore[arg-type]
+    with pytest.raises(InvalidSelectionError, match="every unless block"):
+        ClassRule("x", categories={"soil"}, unless=[{"scales": ["sample"]}])  # type: ignore[list-item]
     with pytest.raises(InvalidSelectionError, match="unless"):
         ClassRule.from_dict(
             {"class_name": "x", "categories": ["soil"], "name_patterns": None, "unless": {}}
@@ -583,7 +614,7 @@ def test_item4_rules_round_trip_through_dict_and_request_and_schema() -> None:
         extra={"k": ["v*"]},
         foreoptics=frozenset({"contact probe"}),
         scales=frozenset({"sample"}),
-        unless=RuleCriteria(extra=(("aqueous_state", ("Wet",)),)),
+        unless=[RuleCriteria(extra=(("aqueous_state", ("Wet",)),))],
     )
     assert ClassRule.from_dict(rule.to_dict()) == rule
     assert ClassRule.from_dict(json.loads(json.dumps(rule.to_dict()))) == rule
@@ -603,7 +634,7 @@ def test_item4_rules_round_trip_through_dict_and_request_and_schema() -> None:
                     "extra": {"k": ["v*"]},
                     "foreoptics": ["contact probe"],
                     "scales": ["sample"],
-                    "unless": {"extra": {"aqueous_state": ["Wet"]}},
+                    "unless": [{"extra": {"aqueous_state": ["Wet"]}}],
                 }
             ]
         }
@@ -635,6 +666,14 @@ def test_item4_request_errors_name_the_field_path() -> None:
         (
             {"class_rules": [{"class_name": "x", "categories": ["soil"], "unless": {}}]},
             "class_rules[0].unless",
+        ),
+        (
+            {
+                "class_rules": [
+                    {"class_name": "x", "categories": ["soil"], "unless": [{"colour": "red"}]}
+                ]
+            },
+            "class_rules[0].unless[0].colour: unknown field; valid fields: ['categories'",
         ),
         (
             {"class_rules": [{"class_name": "x", "categories": ["soil"], "colour": "red"}]},
@@ -680,7 +719,7 @@ def test_item4_a_request_builds_classes_from_the_new_criteria(tmp_path: Path) ->
                 "class_name": "asphalt_new",
                 "subcategories": ["Road asphalt"],
                 "description_patterns": ["*Status: New*"],
-                "unless": {"extra": {"aqueous_state": ["Wet"]}},
+                "unless": [{"extra": {"aqueous_state": ["Wet"]}}],
             },
             {"class_name": "asphalt_other", "subcategories": ["Road asphalt"]},
             {"class_name": "probe_concrete", "foreoptics": ["contact probe"]},
@@ -697,10 +736,12 @@ def test_item4_a_request_builds_classes_from_the_new_criteria(tmp_path: Path) ->
         "rules:s4": "sample_scale",  # no foreoptic, full name "Plate 4", biconical -> sample
     }
     recorded = pack.metadata["class_rules"]
-    assert recorded[0]["unless"] == {
-        **dict.fromkeys(RuleCriteria.__dataclass_fields__),
-        "extra": {"aqueous_state": ["Wet"]},
-    }
+    assert recorded[0]["unless"] == [
+        {
+            **dict.fromkeys(RuleCriteria.__dataclass_fields__),
+            "extra": {"aqueous_state": ["Wet"]},
+        }
+    ]
     assert recorded[0]["subcategories"] == ["Road asphalt"]
 
 
@@ -733,3 +774,217 @@ def test_item4_the_reader_exposes_the_new_fields(tmp_path: Path) -> None:
     assert second.extra is None
     assert second.measurement_foreoptic is None
     assert np.isfinite(first.values).all()
+
+
+# ------------------------------------------------------------------ review fixes
+
+
+def test_h1_a_spectrum_lacking_both_water_bands_is_sunlit() -> None:
+    """H1: more than 30% missing in both 1360-1410 and 1820-1930 nm; a band with no sample
+    (range does not reach it) never refuses."""
+    nm = np.arange(400.0, 2501.0, 10.0)
+    values = np.full(nm.shape, 0.3)
+    first = np.flatnonzero((nm >= 1360) & (nm <= 1410))  # 6 samples
+    second = np.flatnonzero((nm >= 1820) & (nm <= 1930))  # 12 samples
+
+    def holes(a: int, b: int) -> np.ndarray:
+        out = values.copy()
+        out[first[:a]] = np.nan
+        out[second[:b]] = np.nan
+        return out
+
+    assert not lacks_water_bands(nm, values)
+    assert lacks_water_bands(nm, holes(6, 12))
+    assert not lacks_water_bands(nm, holes(6, 0))  # one band alone is not the signature
+    assert not lacks_water_bands(nm, holes(0, 12))
+    assert not lacks_water_bands(nm, holes(1, 12))  # 17% of the first band
+    assert lacks_water_bands(nm, holes(2, 4))  # 33% and 33%
+    assert not lacks_water_bands(nm, holes(2, 3))  # 25% of the second
+    ten = np.concatenate([np.arange(1360.0, 1370.0), np.arange(1820.0, 1830.0)])
+    exactly = np.where(np.arange(20) % 10 < 3, np.nan, 0.3)  # 30% of each: not "more than"
+    assert not lacks_water_bands(ten, exactly)
+    short = nm[nm <= 1700]  # reaches the first band only
+    assert not lacks_water_bands(short, np.full(short.shape, np.nan))
+
+
+@pytest.mark.parametrize(
+    ("instrument_type", "laboratory", "venue", "instrument", "sunlit", "expected"),
+    [
+        ("field_spectrometer", "USGS", None, "ASDFRa", True, False),
+        ("field_spectrometer", "USGS", None, "ASDFRa", False, True),
+        ("laboratory_spectrometer", "USGS", None, "BECKa", True, True),  # rule 4
+        (None, "USGS", None, None, True, True),  # the band test is for field spectrometers
+        ("field_spectrometer", "USGS", "indoors", "ASDFRa", True, True),  # rule 2, not rule 5
+        ("field_spectrometer", "USGS", None, "AVIRISb", False, False),
+        ("laboratory_spectrometer", "USGS", None, "aviris-ng", False, False),
+        ("ftir", None, "laboratory", "AVIRIS", False, False),
+        ("field_spectrometer", None, "indoors", "AVIRIS", False, False),
+    ],
+)
+def test_h1_field_work_and_aviris_are_not_laboratory_measurements(
+    instrument_type: str | None,
+    laboratory: str | None,
+    venue: str | None,
+    instrument: str | None,
+    sunlit: bool,
+    expected: bool,
+) -> None:
+    got = is_laboratory_measurement(instrument_type, laboratory, venue, instrument, sunlit)
+    assert got is expected
+
+
+def test_h1_the_build_applies_the_band_test_and_the_instrument_name(tmp_path: Path) -> None:
+    """H1 end to end, with the axis in micrometres: a field ASD with both bands missing is
+    excluded, one with data is admitted, an AVIRIS spectrum is excluded."""
+    axis = [0.35 + 0.01 * k for k in range(216)]  # um, 350 to 2500 nm
+    gaps = [
+        float("nan") if 1360 <= 1000 * w <= 1410 or 1820 <= 1000 * w <= 1930 else 0.3 for w in axis
+    ]
+    wavy = [0.3 + 0.1 * np.sin(0.05 * k) for k in range(len(axis))]
+    gaps = [float("nan") if np.isnan(g) else w for g, w in zip(gaps, wavy, strict=True)]
+    data = [
+        make_row(i, geometry="unknown", wavelengths=axis, wavelength_unit="um", values=v)
+        for i, v in enumerate((gaps, wavy, wavy))
+    ]
+    path = write(
+        tmp_path,
+        "h1",
+        data,
+        columns={
+            "measurement_instrument_type": ["field_spectrometer"] * 3,
+            "measurement_laboratory": ["USGS"] * 3,
+            "measurement_instrument": ["ASDFRa", "ASDFRa", "AVIRISb"],
+        },
+    )
+    pack = build_pack([path], GRID)
+    assert [r.spectrum_id for r in pack.records] == ["h1:s1"]
+    excluded = {e.spectrum_id: e.reason for e in pack.exclusions.entries}
+    assert excluded == {
+        "h1:s0": ReasonCode.GEOMETRY_NOT_ALLOWED,
+        "h1:s2": ReasonCode.GEOMETRY_NOT_ALLOWED,
+    }
+
+
+def set_cell(path: Path, out: Path, column: str, row: int, value: Any) -> Path:
+    """``path`` with one cell replaced and the hash recomputed."""
+
+    def table(t: pa.Table) -> pa.Table:
+        values = t.column(column).to_pylist()
+        values[row] = value
+        index = t.schema.get_field_index(column)
+        return t.set_column(index, column, pa.array(values, t.schema.field(index).type))
+
+    return forge(path, out, table=table, rehash=True)
+
+
+def test_m2_load_checks_the_geometry_against_the_recorded_selection(tmp_path: Path) -> None:
+    """M2: each contradiction between the selection and the rows is refused, hash recomputed."""
+    path = build_pack([unknown_rows(tmp_path)], GRID).save(tmp_path / "p.parquet")
+
+    def selection(name: str, **changes: Any) -> Path:
+        edit = lambda f: f["selection"].update(changes)  # noqa: E731
+        return forge(path, tmp_path / name, footer=edit, rehash=True)
+
+    unflagged = set_cell(path, tmp_path / "a0.parquet", "geometry_assumed", 0, False)
+    unflagged = set_cell(unflagged, tmp_path / "a.parquet", "reflectance_tier", 0, "unknown")
+    with pytest.raises(MaterialPackFormatError, match="does not list 'unknown'"):
+        MaterialPack.load(unflagged)
+    with pytest.raises(MaterialPackFormatError, match="assume_laboratory_geometry off"):
+        MaterialPack.load(selection("b.parquet", assume_laboratory_geometry=False))
+    listed = [*Selection().to_dict()["geometries"], "unknown"]
+    with pytest.raises(MaterialPackFormatError, match="lists 'unknown'"):
+        MaterialPack.load(selection("c.parquet", geometries=listed))
+    with pytest.raises(MaterialPackFormatError, match="flagged simulated"):
+        MaterialPack.load(set_cell(path, tmp_path / "d.parquet", "simulated", 0, True))
+    with pytest.raises(MaterialPackFormatError, match="imaging spectrometer"):
+        MaterialPack.load(
+            set_cell(
+                path,
+                tmp_path / "e.parquet",
+                "measurement_instrument_type",
+                0,
+                "imaging_spectrometer",
+            )
+        )
+
+
+def test_m2_a_listed_unknown_geometry_still_loads(tmp_path: Path) -> None:
+    selection = Selection(geometries=Selection().geometries | {"unknown"})
+    pack = build_pack([unknown_rows(tmp_path)], GRID, selection=selection)
+    assert MaterialPack.load(pack.save(tmp_path / "p.parquet")) == pack
+
+
+def test_m3_the_pack_records_how_many_spectra_each_rule_matched(tmp_path: Path) -> None:
+    """M3: the counts are of spectra in the pack, by first match; a rule that matches none shows
+    0; render_ready keeps the build's counts; a 2.1 file does not have them (null)."""
+    rules = [
+        ClassRule("a", name_patterns=("Material 0",)),
+        ClassRule("nothing", name_patterns=("zzz",)),
+        ClassRule("b", categories={"mineral"}),
+        ClassRule("shadowed", name_patterns=("Material 0",)),
+    ]
+    path = write(tmp_path, "m3", [*rows(3), make_row(3, quantity="emissivity")])
+    pack = build_pack([path], GRID, class_rules=rules)
+    assert pack.metadata["class_rule_matches"] == [1, 0, 2, 0]
+    assert pack.render_ready().metadata["class_rule_matches"] == [1, 0, 2, 0]
+    saved = pack.save(tmp_path / "p.parquet")
+    assert MaterialPack.load(saved).metadata["class_rule_matches"] == [1, 0, 2, 0]
+    for bad in ([1, 0, 2], [1, 0, 2, -1], [1, 0, 2, 9], [1, 0, 2, "0"], [1, 0, 2, True]):
+
+        def edit(f: dict[str, Any], bad: list[Any] = bad) -> None:
+            f.update(class_rule_matches=bad)
+
+        forged = forge(saved, tmp_path / "bad.parquet", footer=edit, rehash=True)
+        with pytest.raises(MaterialPackFormatError, match="class_rule_matches"):
+            MaterialPack.load(forged)
+
+    def older(f: dict[str, Any]) -> None:
+        f.update(pack_format_version="2.1.1")
+        del f["attributions"]
+        del f["class_rule_matches"]
+
+    old = forge(
+        saved,
+        tmp_path / "old.parquet",
+        footer=older,
+        table=lambda t: t.drop_columns(["geometry_assumed"]),
+        rehash=True,
+    )
+    assert MaterialPack.load(old).metadata["class_rule_matches"] == [None] * 4
+
+
+def test_item6_bad_extra_values_and_duplicate_keys_are_refused() -> None:
+    for bad in (5, "x", [("a", ["1"])], (("a",),), {}):
+        with pytest.raises(InvalidSelectionError, match="extra"):
+            RuleCriteria(extra=bad)  # type: ignore[arg-type]
+    with pytest.raises(InvalidSelectionError, match="more than once"):
+        RuleCriteria(extra=(("a", ("1",)), ("a", ("2",))))
+    text = '{"class_rules": [{"class_name": "x", "extra": {"k": ["1"], "k": ["2"]}}]}'
+    with pytest.raises(InvalidBuildRequestError, match="more than once"):
+        parse_build_request(text)
+
+
+def test_item6_collection_ids_and_unknown_criteria_are_explained() -> None:
+    with pytest.raises(InvalidBuildRequestError) as caught:
+        parse_build_request({"class_rules": [{"class_name": "x", "collections": ["SLUM"]}]})
+    (issue,) = caught.value.issues
+    assert issue.startswith("class_rules[0].collections: ['SLUM'] are not collection ids")
+    assert "'slum'" in issue
+    for make in (
+        lambda: parse_build_request({"class_rules": [{"class_name": "x", "polymer_type": ["a"]}]}),
+        lambda: ClassRule.from_dict(
+            {"class_name": "x", "categories": ["soil"], "name_patterns": None, "polymer": 1}
+        ),
+        lambda: RuleCriteria.from_dict({"polymer": 1}),
+    ):
+        with pytest.raises((InvalidBuildRequestError, InvalidSelectionError)) as error:
+            make()
+        assert "collections" in str(error.value)
+        assert "use extra" in str(error.value)
+
+
+def test_item6_attribution_matching_ignores_case() -> None:
+    got = required_attributions(
+        [("x", ("mpl-2.0",)), ("x", ("LicenseRef-ecostress-terms",))], [_source("x")]
+    )
+    assert [a["licence"] for a in got] == ["LicenseRef-ECOSTRESS-Terms", "MPL-2.0"]

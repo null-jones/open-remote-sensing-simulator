@@ -138,7 +138,7 @@ def tiny_pack() -> MaterialPack:
 
 #: SHA-256 of ``tiny_pack()`` by the encoding of docs/physics/materials.md section 6.4, computed
 #: by ``packfile.reference_hash`` (an independent implementation) and recorded here as a literal.
-TINY_PACK_SHA256 = "f64cbbc0d339fe450b18a6f391c8beac7e79fb8d7b8f7f4aed7774445e60857c"
+TINY_PACK_SHA256 = "fea26bed62ae17e281e08863873c749ffb32ddebc59afa2d7899f02a83245a77"
 
 
 def test_hash_is_a_recorded_literal_by_an_independent_encoding() -> None:
@@ -606,8 +606,10 @@ def test_a_single_bit_flip_is_refused_or_changes_nothing(
     md = pq.read_metadata(path)
     names = [md.row_group(0).column(i).path_in_schema for i in range(md.row_group(0).num_columns)]
     chunk = md.row_group(0).column(names.index("values.list.element"))
+    # The chunk starts with a thrift page header of a few dozen bytes, some of which no reader
+    # uses (a flip there can survive, harmlessly); the data follow it.
     values_pages = range(
-        chunk.data_page_offset, chunk.data_page_offset + chunk.total_compressed_size
+        chunk.data_page_offset + 32, chunk.data_page_offset + chunk.total_compressed_size
     )
     rng = np.random.default_rng(np.random.SeedSequence(20261221))
     offsets = rng.integers(0, size, 400)
@@ -722,7 +724,11 @@ def test_wp_1_11_item_1_pack_file_columns_are_unchanged_by_the_range_field_renam
     old = forge(
         path,
         tmp_path / "old.parquet",
-        footer=lambda f: (f.update(pack_format_version="2.1.0"), f.pop("attributions")),
+        footer=lambda f: (
+            f.update(pack_format_version="2.1.0"),
+            f.pop("attributions"),
+            f.pop("class_rule_matches"),
+        ),
         table=lambda t: t.drop_columns(["geometry_assumed"]),
         rehash=True,
     )

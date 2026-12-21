@@ -82,7 +82,7 @@
             }
           ],
           "default": null,
-          "description": "Collection ids the rule matches, for example 'slum'.",
+          "description": "Collection ids the rule matches: lower case, for example 'slum' or 'usgs_splib07'.",
           "title": "Collections"
         },
         "description_patterns": {
@@ -257,7 +257,7 @@
             }
           ],
           "default": null,
-          "description": "Collection ids the rule matches, for example 'slum'.",
+          "description": "Collection ids the rule matches: lower case, for example 'slum' or 'usgs_splib07'.",
           "title": "Collections"
         },
         "description_patterns": {
@@ -356,14 +356,18 @@
         "unless": {
           "anyOf": [
             {
-              "$ref": "#/$defs/ClassCriteriaRequest"
+              "items": {
+                "$ref": "#/$defs/ClassCriteriaRequest"
+              },
+              "minItems": 1,
+              "type": "array"
             },
             {
               "type": "null"
             }
           ],
           "default": null,
-          "description": "Spectra to leave out of this rule: a spectrum that matches every criterion here is not given the class by this rule (it falls to the next rule). Example: {'extra': {'aqueous_state': ['Submerged', 'Floating', 'Wet']}}. A spectrum that lacks the field an unless criterion tests is not left out.",
+          "description": "Spectra to leave out of this rule: a list of criteria blocks, ANY one of which leaves a spectrum out (it falls to the next rule); a block matches only when ALL its criteria do, so give alternatives as separate blocks. For dry HDPE that covers the whole field of view: rule {'extra': {'polymer_type': ['HDPE'], 'aqueous_state': ['Dry']}, 'unless': [{'extra': {'aqueous_state': ['Submerged', 'Floating', 'Wet']}}, {'extra': {'pixel_coverage_percent': ['?', '??', '0.*']}}]} (HDPE of MADLib). A spectrum that lacks the field a criterion tests does not match that block.",
           "title": "Unless"
         }
       },

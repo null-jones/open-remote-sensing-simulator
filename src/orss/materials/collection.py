@@ -156,6 +156,8 @@ class SourceRow:
     #: row's ``extra`` object, parsed (collection-specific keys), or None; both are what a class
     #: rule may test (``orss.materials.ClassRule``).
     measurement_foreoptic: str | None = None
+    #: ``measurement_instrument`` (the instrument's name or code, ``"ASDFRa"``), or None.
+    measurement_instrument: str | None = None
     extra: Mapping[str, Any] | None = None
     measurement_processing: tuple[str, ...] | None = None
     #: ``bandpass_fwhm`` in ``wavelength_unit`` (float32; NaN where unknown), same length as
@@ -463,6 +465,7 @@ _READ_OPTIONAL: Final = (
     "measurement_laboratory",
     "measurement_venue",
     "measurement_foreoptic",
+    "measurement_instrument",
     "material_subcategory",
     "sample_description",
     "measurement_processing",
@@ -554,6 +557,7 @@ _OPTIONAL_STRING_FIELDS: Final = (
     "measurement_laboratory",
     "measurement_venue",
     "measurement_foreoptic",
+    "measurement_instrument",
     "material_subcategory",
     "sample_description",
 )
@@ -1011,6 +1015,11 @@ class CollectionFile:
                 measurement_instrument_type=(
                     optional_text["measurement_instrument_type"][row]
                     if "measurement_instrument_type" in optional_text
+                    else None
+                ),
+                measurement_instrument=(
+                    optional_text["measurement_instrument"][row]
+                    if "measurement_instrument" in optional_text
                     else None
                 ),
                 measurement_reference=(

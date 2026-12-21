@@ -114,6 +114,7 @@ def make_pack(grid: SpectralGrid, specs: Sequence[Spec]) -> MaterialPack:
         "licence_policy": COMMERCIAL_REDISTRIBUTABLE.to_dict(),
         "processing": {},
         "class_rules": [],
+        "class_rule_matches": [],
         "licences_included": {"CC0-1.0": len(records)},
         "attributions": [],
         "sources": [

@@ -14,7 +14,14 @@ import pyarrow.parquet as pq
 import pytest
 
 from orss.core import SpectralGrid
-from orss.materials import ClassRule, MaterialPack, ReasonCode, assign_class, build_pack
+from orss.materials import (
+    ClassRule,
+    MaterialPack,
+    ReasonCode,
+    SpectrumFacts,
+    assign_class,
+    build_pack,
+)
 from orss.materials.attributions import BALDRIDGE_2009
 
 pytestmark = [pytest.mark.external, pytest.mark.slow]
@@ -192,14 +199,14 @@ def test_slum_status_and_the_description_separate_new_from_weathered_materials()
     )
     classes: dict[str, int] = {}
     for row in open_collection(path).rows():
-        cls = assign_class(
-            rules,
+        facts = SpectrumFacts(
             row.material_category,
             row.material_name,
             row.material_subcategory,
             "slum",
             row.sample_description,
         )
+        cls = assign_class(rules, facts)
         classes[cls] = classes.get(cls, 0) + 1
     assert classes["new_paving"] > 0
     assert classes["aged_paving"] > classes["new_paving"]

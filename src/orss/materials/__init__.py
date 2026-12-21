@@ -59,6 +59,8 @@ Constants:
   ``MaterialPack.load`` and ``MaterialPack.for_run``.
 * ``COMMERCIAL_REDISTRIBUTABLE``: the default :class:`LicencePolicy`.
 * ``ANY_STATED``: the :class:`LicencePolicy` that admits every stated licence.
+* :func:`lacks_water_bands`: True for a spectrum with no data in both water-vapour bands, the
+  signature of sunlight.
 * ``ATTRIBUTION_RULES``: the :class:`AttributionRule` of each licence whose spectra oblige a pack
   to carry a citation or notice (the ECOSTRESS terms, MPL-2.0); every pack records the ones that
   apply in its ``attributions`` (:func:`required_attributions`).
@@ -163,6 +165,7 @@ from orss.materials.tiers import (
     TIERS,
     ReflectanceTier,
     is_laboratory_measurement,
+    lacks_water_bands,
     measurement_scale,
     reflectance_tier,
     tier_info,
@@ -241,6 +244,7 @@ __all__ = [
     "build_request_json_schema",
     "class_generator",
     "is_laboratory_measurement",
+    "lacks_water_bands",
     "measurement_scale",
     "open_collection",
     "parse_build_request",

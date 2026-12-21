@@ -304,7 +304,8 @@ def _as_2_0(
     """The pack re-encoded as format 2.0.0 with its hash recomputed (as the reviewer did)."""
     parts = read_parts(source)
     parts.footer["pack_format_version"] = "2.0.0"
-    del parts.footer["attributions"]  # a 2.2.0 footer key
+    del parts.footer["attributions"]  # the 2.2.0 footer keys
+    del parts.footer["class_rule_matches"]
     parts.spectra = parts.spectra.drop_columns(
         [c for c in parts.spectra.column_names if c in NEW_IN_2_2]
     )
