@@ -492,3 +492,20 @@ def test_read_untrusted_size_limit_boundary(tmp_path: Path) -> None:
         read_untrusted(tmp_path / "f", "thing", 9)
     (tmp_path / "e").write_bytes(b"")
     assert read_untrusted(tmp_path / "e", "thing", 1) == b""
+
+
+def test_read_untrusted_file_that_grows_after_fstat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-1.7 AC4/AC6: a file that grows between fstat and read is still bounded: at most
+    max_bytes + 1 bytes are read and LimitExceededError is raised."""
+    (tmp_path / "f").write_bytes(b"x" * 50)
+    real = fs.open_untrusted
+
+    def lying(path: Path, what: str) -> Any:
+        handle, _size = real(path, what)
+        return handle, 5  # claims 5 bytes
+
+    monkeypatch.setattr(fs, "open_untrusted", lying)
+    with pytest.raises(LimitExceededError, match="larger than 10"):
+        read_untrusted(tmp_path / "f", "thing", 10)
