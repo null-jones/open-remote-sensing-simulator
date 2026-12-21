@@ -92,9 +92,9 @@
       "max_abs_z_vs_continuous": 1.5213614102580968,
       "worst_band_rel_se": 0.0007014071406053325,
       "per_sample_rel_sd": 2.0314920775462784,
-      "us_per_sample": 0.5105805546030961,
-      "cpu_s_per_wall_s": 1.0082242308032343,
-      "build_s": 0.02261733300110791,
+      "us_per_sample": 0.5296579400296958,
+      "cpu_s_per_wall_s": 1.007669920094915,
+      "build_s": 0.03180383300059475,
       "samples": 8388608,
       "effective_dof": 6
     },
@@ -109,9 +109,9 @@
       "max_abs_z_vs_continuous": 1.4514436153914387,
       "worst_band_rel_se": 0.0008458301401175091,
       "per_sample_rel_sd": 2.449785765105903,
-      "us_per_sample": 0.7844287654157345,
-      "cpu_s_per_wall_s": 1.0076108758279094,
-      "build_s": 0.005860083008883521,
+      "us_per_sample": 0.7716279575818719,
+      "cpu_s_per_wall_s": 1.0080468827063203,
+      "build_s": 0.005902459000935778,
       "samples": 8388608,
       "effective_dof": 5
     }

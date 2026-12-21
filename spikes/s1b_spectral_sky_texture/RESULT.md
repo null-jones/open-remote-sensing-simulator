@@ -1,38 +1,67 @@
 # Spike S1b (WP-0.3): spectral sky and spatially varying spectral materials in stock Mitsuba 3
 
-**Verdict.**
+## Verdict
 
-- **A. Spectral sky.** Stock Mitsuba 3.9.1 has no built-in emitter for a sky that varies with both direction and wavelength across 400–2500 nm:
-  - `envmap` is sRGB-upsampled and multiplied by D65, so it is exactly 0 beyond 830 nm.
-  - `sunsky` stops at 720 nm.
-  - `constant` is uniform over direction.
+**A. Sky illumination.**
 
-  Four routes work, each checked against closed forms in 14 bands from 420 to 2480 nm (10 of them beyond 830 nm):
-  - **A Python-registered emitter, `orss_tabulated_sky`** (`sky.py`), is the only exact one. It handles any tabulated L(μ, φ, λ), occlusion and a separate sun. Every case agrees within 0.34% in every band, and there is no detectable bias.
-  - **Its cost is the problem.** It runs at 33–69 µs per sample in `scalar_spectral`, against 0.3–0.9 µs for the C++ mechanisms. That is about 100× slower, because Python plugin calls hold the GIL and the renderer runs on about one core.
-  - **On Metal it is fast when it compiles** (0.2 µs per sample). But kernel compilation stalls indefinitely for some scene and sample-count combinations, so it is not usable there.
-  - **The C++-only alternatives are each correct for what they represent, and each has a limitation that matters for WP-1.5:**
-    - a `directional`-emitter quadrature is exact in open terrain, but quantises sky occlusion: 35–40% error at the bottom of a 45° well with 32 nodes;
-    - a mesh dome of `area` patches handles occlusion, but blocks the directional sun, and anything outside it, including the camera;
-    - `constant` is exact, but uniform only.
-- **B. Spatially varying spectral reflectance.** Stock Mitsuba can do it, exactly and with linear sub-pixel mixing, by three routes:
-  - **Geometry split:** one mesh per material.
-  - **`blendbsdf` trees** whose weights are nearest-filtered 1-channel bitmaps.
-  - **A Python-registered spectral index texture.**
+*In the framing of ADR-0001* (the renderer outputs K_dir and K_sky,j for unit-radiance, spectrally flat sky basis functions g_j(ω), one per render), the best stock route is a **textured mesh dome**:
+- one hemispherical triangle mesh carrying an `area` emitter whose radiance is a **1-channel `bitmap` of g_j in (φ, μ)**;
+- a 1-channel bitmap is spectrally flat at every wavelength, and Mitsuba importance-samples it;
+- it is C++ only and runs on every variant.
 
-  For the same seeds and spp all three give **the same image to within 5 × 10⁻⁶** (float32 rounding of different intersection code; `chain` and `bitplane` are bit-identical on the CPU). All pass B1 (pure regions), B2 (pixels straddling up to 25 partial texels of 6 materials) and B3 (a brightness map times a material index) per band and per pixel. Pixel z-scores have RMS 1.06–1.10, against 1.07 expected for t₁₅.
+Three basis shapes were tested, with a black well as occluder and in the open: isotropic, zenith-dependent (1 + 1.5 μ), and circumsolar cusp plus horizon band. The dome matches what it represents within {{A5_TEX_CPU_DISC}} on the CPU and {{A5_TEX_METAL_DISC}} on Metal (|z| ≤ {{A5_TEX_ZMAX}}). It matches the continuous basis within {{A5_TEX_CONT}}, at a 256 × 512 texture and 64 × 128 mesh, where the representation error is ≤ 7.6 × 10⁻⁴. Cost: {{A5_TEX_US_CPU}} µs per sample on the CPU and {{A5_TEX_US_METAL}} µs on Metal, on 16 × 16 px images.
 
-  Cost against the number of spectra K (B4):
-  - Geometry split costs the same per sample at K = 4 and at K = 1024 (0.22–0.27 µs).
-  - `blendbsdf` trees grow linearly in K: 31 µs per sample for a chain at K = 1024.
-  - The Python texture is flat in K but costs about 24 µs per sample in scalar, and is fast and stable on Metal.
+For the isotropic basis, `constant` with a flat table is exact and cheapest. The camera must be inside the dome. Its occlusion of the directional sun does not matter under ADR-0001, because K_dir is a separate render.
 
-  **Bilinear filtering of an index map corrupts the result:** 9–10% error in the image mean and up to 55% per pixel. Index maps must be nearest-filtered.
-- **C. Recommendation.** Use the geometry split for materials, with a per-face scalar attribute plus `blendbsdf` for brightness. Use the Python tabulated sky emitter as the reference sky, with its oracle tests.
+*For the brief's original question* (one emitter for an arbitrary L_sky(direction, λ)), stock Mitsuba has no such emitter:
+- `envmap` is sRGB × D65, so 0 beyond 830 nm.
+- `sunsky` is 0 beyond about 720 nm.
+- `constant` is isotropic.
 
-  For production throughput, port the two Python plugins (about 300 lines in total) to C++. Spike S1c should first check whether a plugin can be compiled out of tree against the PyPI wheel, which ships headers and a CMake package. Until then, a dome or a directional quadrature can stand in for the sky where their limits are acceptable.
+Four routes work:
+- **Python-registered emitter, `orss_tabulated_sky`:** exact, every A1–A4 case within {{A_PY_MAX}} in every band. It is GIL-bound at {{A_PY_US}} µs per sample in scalar, and on Metal its kernels compile only for some configurations.
+- **`directional` quadrature:** exact unoccluded, but 35–40% wrong under occlusion.
+- **Dome of per-patch `area` emitters:** within 0.6%, but it blocks the directional sun.
+- **`constant`:** isotropic only.
 
-All numbers below come from the scripts and committed outputs in this directory. Machine: Apple M2, macOS, Python 3.12, `mitsuba==3.9.1`, `drjit==1.5.0` (pinned in `uv.lock`, the same versions as S1).
+Under ADR-0001 the λ-dependence of the sky moves out of the renderer. That removes the need for any of these. **Every 1% check passed for every mechanism in what it represents. Their failures are of representation (quantised occlusion, sun blocking), never of transport.**
+
+**B. Spatially varying spectral reflectance.**
+
+Stock Mitsuba does it exactly by three routes, and a Python texture is a fourth:
+- **Geometry split:** one mesh per material, with brightness as a face attribute driving `blendbsdf`.
+- **`blendbsdf` trees** over nearest-filtered 1-channel bitmaps: either a chain or a bit-plane tree.
+- **A Python spectral index texture.**
+
+All four compute the same estimator from the same random numbers: images agree to ≤ 5 × 10⁻⁶. All pass B1 (pure pixels), B2 (pixels mixing up to 25 partial texels of 6 materials) and B3 (brightness × index) per band and per pixel.
+
+**The mixture is exact per band in expectation.** Every band's image mean is within {{B2_IMG_ERR}} of the area-weighted mixture, and per-pixel z-scores have RMS {{B_ZRMS}} (t₁₅ expects 1.07).
+
+**It is not exact per render.** A mixed pixel's per-band noise stays at the √(N/spp) level even with the `stratified` sampler: c = {{B5_C_MIX_STRAT}}, against {{B5_C_PURE_STRAT}} for a pure pixel. That noise is **not common to the bands**: adjacent bands are anti-correlated ({{B5_CORR_ADJ}}), and the bands that share a hero-wavelength draw are uncorrelated ({{B5_CORR_LAG7}}) instead of +0.98 for pure pixels. A single 1024-spp render's mixed-pixel spectrum carries {{B5_JITTER_MIX}} band-to-band shape jitter, against {{B5_JITTER_PURE}} for a pure pixel. This confirms S1's mixed-pixel finding for spatially varying materials, and holds for every mechanism. ADR-0001 decision 3 (common noise across channels) is therefore not met by stock hero-wavelength rendering.
+
+**Cost against the number of spectra K:**
+- Geometry split: flat, about {{B4_GEOM_US}} µs per sample up to K = 1024.
+- `blendbsdf` trees: O(K), 31 µs per sample for a chain at K = 1024. On Metal they do not compile at K ≥ 256 within 300 s.
+- Python texture: flat in K, but about 24 µs per sample in scalar; fast on Metal.
+
+**Bilinear filtering of an index map is wrong by 9–10%.** Index maps must be nearest-filtered.
+
+**C. Recommendation for WP-1.5.**
+- **Sky basis functions:** the textured mesh dome, with `constant` for the isotropic basis.
+- **Materials:** geometry split, with face-attribute brightness.
+- **Python plugins:** keep `orss_tabulated_sky` and `orss_spectral_index` as reference implementations, not production paths.
+- **Mixed-pixel noise:** needs a common-random-numbers mechanism. That is spike S1c's question, and it is not solvable by any material or sky mechanism examined here.
+
+---
+
+All numbers come from the scripts and committed outputs in this directory. Machine: Apple M2, macOS, Python 3.12, `mitsuba==3.9.1`, `drjit==1.5.0` (pinned in `uv.lock`, as in S1).
+
+**Conventions, revised to follow the merged S1 and ADR-0001:**
+- **Seeds.** Render seeds are hashed from fixed base seeds with `numpy.random.SeedSequence` (`s1lib.derive_seeds`) and recorded in every output JSON.
+- **Determinism.** Every scene uses a box filter and `block_size` 16.
+- **Tables.** Every scene table spans 250–2650 nm and is checked to cover every band's support (`s1lib.assert_covers`; S1 P6/P20).
+- **Statistical rule.** Every Monte Carlo check is |z| < 5 against an SE from independent seeds, besides the 1% criterion.
+- **Helpers.** `s1lib.py` is the merged S1 version, copied unchanged.
 
 ```bash
 bash spikes/s1b_spectral_sky_texture/run_all.sh [cpu|metal|probes|all]   # regenerates every output
@@ -41,331 +70,239 @@ uv run --project spikes/s1b_spectral_sky_texture pytest spikes/s1b_spectral_sky_
 
 | Script | Question | Output |
 |---|---|---|
-| `a0_probes.py` | which stock sky emitters reach the SWIR; pitfalls; Python emitter on Metal; determinism | `outputs/a0_probes.json` |
-| `a_sky_checks.py MECH VARIANT` | A1–A4 for `constant`, `directional`, `dome`, `pyemitter` | `outputs/a_{mech}_{variant}.{csv,json}` |
+| `a0_probes.py` | which stock emitters reach the SWIR; pitfalls; Python emitter on Metal; determinism | `outputs/a0_probes.json` |
+| `a_sky_checks.py MECH VARIANT` | A1–A4, L(ω, λ) skies: `constant`, `directional`, `dome`, `pyemitter` | `outputs/a_{mech}_{variant}.{csv,json}` |
 | `a_metal_pyemitter_cases.py` | A1–A4, Python emitter on Metal, one process per case | `outputs/a_pyemitter_metal_ad_spectral.{csv,json}` |
-| `b_material_checks.py MECH VARIANT` | B1–B3 and bilinear corruption for `chain`, `bitplane`, `geometry`, `pytexture` | `outputs/b_{mech}_{variant}.{csv,json}` |
+| `a5_sky_basis.py MECH VARIANT` | ADR-0001 framing: unit-radiance basis functions, `constant`, `texdome`, `pyemitter` | `outputs/a5_{mech}_{variant}.{csv,json}` |
+| `b_material_checks.py MECH VARIANT` | B1–B3 and bilinear corruption: `chain`, `bitplane`, `geometry`, `pytexture` | `outputs/b_{mech}_{variant}.{csv,json}` |
+| `b5_mixed_pixel_noise.py` | is the mixture exact per band; mixed-pixel noise across bands | `outputs/b5_mixed_pixel_noise.{csv,json}` |
 | `b4_scaling.py VARIANT` | B4: time and memory against K | `outputs/b4_scaling_{variant}.{csv,json}` |
-| `c_recommended.py` | C: the recommended mechanisms, self-checking | `outputs/c_recommended.json` |
+| `c_recommended.py` | C: the recommended material route and the sky emitter, self-checking | `outputs/c_recommended.json` |
 | `summarize.py` | cross-mechanism tables | `outputs/summary_{a,b}.csv` |
-| `tests/test_sky_a2_slow.py`, `tests/test_material_b2_slow.py` | A2 and B2 at low sample counts | pytest, `slow` |
-| `sky.py`, `material.py`, `s1lib.py` | mechanisms, oracles, helpers (`s1lib.py` is copied unchanged from S1) | n/a |
+| `tests/` | A2 (Python emitter), A5 (textured dome), B2 (three mechanisms) | pytest `-m slow` |
+| `sky.py`, `material.py`, `s1lib.py` | mechanisms, oracles, helpers | n/a |
 
-**Conventions** (shared with S1):
-- **Film value.** `film_j = ∫ R_j(λ) L(λ) dλ` in W m⁻² sr⁻¹, for tabulated SRFs R_j with peak 1.
-- **Bands.** 14 Gaussian bands, FWHM 20 nm, centres 420, 578.5, ..., 2480 nm.
-- **Spectra.** All scene spectra are `regular` tables on a 5 nm grid. Expected values are integrated exactly with `s1lib.integrate_product`, which is exact for products of piecewise-linear tables.
-- **Statistics.** Statistics come from independent seeds 0..K−1 with the `independent` sampler. SE = sample SD over seeds / √K, and z = (rendered − expected) / SE.
-- **Correlated z-scores.** One camera sample carries 4 wavelengths, ¼ of the SRF-sum CDF apart. With 14 equal bands, bands j and j + 7 always share a draw. The 14 z-scores are therefore about 7 independent values, often fewer, and visibly repeat with period 7. A maximum |z| over 14 bands is not a 14-way maximum.
+**Bands and units:**
+- 14 Gaussian bands, FWHM 20 nm, centres 420, 578.5, ..., 2480 nm; 10 lie beyond 830 nm.
+- `film_j = ∫ R_j L dλ` in W m⁻² sr⁻¹ (S1).
+- Expected values come from `s1lib.integrate_product`, which is exact for products of piecewise-linear tables.
+
+**z-scores are correlated.** One camera sample carries 4 wavelengths, ¼ of the SRF-sum CDF apart. With 14 equal bands, bands j and j + 7 share a draw, so the 14 z-scores are about 7 independent values and visibly repeat with period 7. In the summary tables, "max |z|" is the maximum over bands, not a 14-way test.
 
 ---
 
-## A. Spectral sky
+## A. Sky illumination
 
 ### A.0 What exists in stock Mitsuba (probes)
 
 Evidence: `a0_probes.py` → `outputs/a0_probes.json`, plus source reading of v3.9.1. A plate with ρ = 0.5 sits under a "white" sky (L = 1 at all λ), so the ideal ratio film_j / (ρ ∫R_j) is 1.
 
-[[A0_TABLE]]
+{{A0_TABLE}}
 
-Mechanisms for an L(direction, λ) sky:
-
-| # | Mechanism | Works beyond 830 nm? | Direction dependence | Notes |
+| # | Mechanism | Beyond 830 nm? | Direction dependence | Notes |
 |---|---|---|---|---|
-| 1 | `constant` + `regular` spectrum | yes | none | Uniform-sphere sampling: half the samples go below the horizon. |
-| 2 | Dome of flat triangle patches, each a mesh with an `area` emitter and its own `regular` spectrum (`sky.dome_patches`, `dome_meshes`) | yes | piecewise constant per patch | One emitter per patch. The dome is a real surface: it occludes the directional sun and the camera if the camera is outside (A4). Needs an explicit black BSDF; see pitfalls. |
-| 3 | Quadrature of `directional` emitters, E_i = L(ω_i, λ) w_i (`sky.sky_quadrature`) | yes | N delta directions | Exact unoccluded when L is a low-order polynomial in μ. Occlusion is all-or-nothing per node (A3). Needs `sampling_weight` in common units with the sun (see A4). |
-| 4 | Python-registered environment emitter `orss_tabulated_sky` (`sky.register_tabulated_sky_emitter`) | yes | trilinear in (μ, φ, λ) | Exact for the tabulated sky. Alias-table importance sampling over (μ, φ) cells. Scalar: works, slow, GIL-bound. Metal: compile stalls. |
-| 5a | `envmap` (RGB bitmap or its 4-channel spectral `data` tensor) | **no**: exactly 0 | yes | `envmap.cpp` evaluates `srgb_model_eval(coeff) × scale × D65`, and D65 is 0 beyond 830 nm. Even sigmoid coefficients that give a flat 1 reproduce D65's shape. |
-| 5b | `sunsky` | **no**: 0 beyond 720 nm | yes | Tabulates 11 wavelengths at 320–720 nm (`sunsky.h`: `WAVELENGTH_COUNT = 11`, step 40). |
-| 5c | A second environment emitter (for example `constant` + Python sky) | n/a | n/a | `Scene` throws "Only one environment emitter can be specified per scene": the whole sky must be one emitter. |
+| 1 | `constant` + tabulated spectrum | yes | none | Uniform-sphere sampling: half the samples go below the horizon. |
+| 2 | Dome of flat triangle patches, each a mesh with its own `area` emitter and `regular` spectrum (`sky.dome_patches`, `dome_meshes`) | yes | piecewise constant per patch | One emitter per patch. A real surface: it occludes the `directional` sun and an outside camera. Needs an explicit black BSDF. |
+| 3 | Quadrature of `directional` emitters, E_i = L(ω_i, λ) w_i (`sky.sky_quadrature`) | yes | N delta directions | Exact unoccluded when L is a low-order polynomial in μ. Occlusion is all-or-nothing per node. Every emitter's `sampling_weight` must be in common units with the sun's. |
+| 4 | Python environment emitter `orss_tabulated_sky` (`sky.register_tabulated_sky_emitter`) | yes | trilinear in (μ, φ, λ) | Exact. Alias-table importance sampling over (μ, φ) cells. GIL-bound in scalar; Metal compile stalls. |
+| 5 | **Textured dome** (`a5_sky_basis.texdome_shape`): one hemisphere mesh, uv = (φ/2π, μ), `area` emitter whose radiance is a 1-channel `bitmap` of g(φ, μ) | yes, spectrally flat | bilinear in (φ, μ) | C++ only, every variant. The emitter importance-samples the bitmap: `area.cpp` calls `sample_position` on spatially varying radiance and maps uv through `eval_parameterization`. For a λ-dependent sky this needs one dome per separable term; for ADR-0001 basis functions one dome per basis. |
+| 6a | `envmap` (RGB bitmap or 4-channel spectral `data`) | **no** | yes | `srgb_model_eval(coeff) × scale × D65`; D65 is 0 beyond 830 nm. |
+| 6b | `sunsky` | **no** | yes | 11 wavelengths, 320–720 nm (`sunsky.h`). |
+| 6c | Two environment emitters | n/a | n/a | "Only one environment emitter can be specified per scene." |
 
-Not tried: a `null`-BSDF dome, which camera rays pass through but which still blocks shadow rays in `path`, and band-by-band rendering in a mono variant with an RGB `envmap` (see Limitations).
-
-### A.1–A.4 Closed-form checks
+### A.1–A.4: an L(direction, λ) sky, against closed forms
 
 **Scene** (`a_sky_checks.py`):
-- **Plate:** Lambertian, ρ(λ) = S1's plate reflectance (0.20–0.61), normal +z, 20 m × 20 m.
-- **Camera:** orthographic, nadir, 16 × 16 px. It views 2 m × 2 m for open cases and 1 cm × 1 cm at the centre of the well floor.
-- **Integrator and sampler:** `path` (unlimited depth), `independent` sampler, box filter.
+- **Plate:** Lambertian, ρ = S1's plate reflectance (0.20–0.61), horizontal, 20 m × 20 m.
+- **Camera:** orthographic, nadir, 16 × 16 px. It views 2 m × 2 m in open cases and 1 cm × 1 cm at the floor centre of a black open well (radius 1 m, depth 1 m: only the cone θ < 45° is visible).
+- **Integrator and sampler:** `path` (unlimited depth), `independent` sampler.
 - **Sky:** L(θ, λ) = L0(λ)(1 + a(λ) cos θ).
-  - L0 = 0.08 (450/λ)³ + 0.004 − 0.003 G(1380, 30) − 0.0035 G(1870, 40), in W m⁻² sr⁻¹ nm⁻¹. This is a λ⁻³ blue sky with two absorption dips: 0.08 at 450 nm and 4.3 × 10⁻³ at 2500 nm. G(c, s) is a unit-height Gaussian.
-  - a(λ) is 0 for A1 (uniform) and 1.5 for A2-separable. For A2-non-separable it falls linearly from +2.0 at 400 nm to −0.6 at 2500 nm: zenith-bright in the blue, horizon-bright in the SWIR, crossing 0 at 1015 nm.
-- **Sun** (A4): S1's solar-like irradiance, 1.79 W m⁻² nm⁻¹ at 500 nm.
+  - L0 = 0.08 (450/λ)³ + 0.004 − 0.003 G(1380, 30) − 0.0035 G(1870, 40), in W m⁻² sr⁻¹ nm⁻¹.
+  - a = 0 for A1 and 1.5 for A2_sep. For A2_nonsep, a falls from +2.0 at 400 nm to −0.6 at 2500 nm.
+  - A2_azimuth uses a 40°-tilted plate under L0(1 + aμ)(1 + c(λ) sin θ cos(φ − 30°)).
+- **Sun** (A4): S1's solar irradiance at 35° (open), 30° (visible through the well) or 60° (blocked by the wall).
 
-**Closed forms.** The reflected film value is film_j = (1/π) ∫ R_j ρ E dλ, with E = E_sky + E_sun:
+**Closed forms.** film_j = (1/π) ∫ R_j ρ E dλ, with:
+- E_sky = π L0 (1 + 2a/3) for the open plate;
+- E_sky = 2π L0 [(1 − μ0²)/2 + a(1 − μ0³)/3], μ0 = cos 45°, in the well;
+- E_sun = E_s cos θ_s when the sun is visible.
 
-| Case | Geometry | E_sky(λ) | Derivation |
-|---|---|---|---|
-| A1 | open horizontal plate, uniform sky | π L0 | ∫ L cos θ dω over the hemisphere = π L |
-| A2 | open horizontal plate | π L0 (1 + 2a/3) | 2π L0 ∫₀¹ (1 + aμ) μ dμ = 2π L0 (½ + a/3) |
-| A2_azimuth | plate tilted 40° about y, sky with an azimuthal lobe L0(1 + aμ)(1 + c(λ) sin θ cos(φ − 30°)), c = 0.8 → 0.2 | Σ_knots W_knot L_knot(λ) | The weights W are integrals of the bilinear angular basis × max(0, n·ω), computed by a 2048 × 4096 midpoint rule (error about 3 × 10⁻⁶, `sky.knot_weights_tilted_plate`). Below the horizon the sky is 0. |
-| A3 | floor centre of a black, open cylindrical well, radius 1 m, depth 1 m: the visible sky is the cone θ < α = 45° | 2π L0 [(1 − μ0²)/2 + a(1 − μ0³)/3], μ0 = cos α | the A2 integral from μ0 to 1; uniform sky: π L0 sin²α |
-| A4_open / A4_lit / A4_shadow | open plate / well / well, with a directional sun at 35° / 30° / 60° zenith | E_sky as above; E_sun = E_s cos θ_s for open and lit, 0 for shadow | At 30° the sun's ray from the floor centre leaves the well (tan 30° < 1); at 60° it hits the wall (tan 60° > 1). |
+For A2_azimuth: E = Σ W_knot L_knot, where the weights W integrate the bilinear angular basis × max(0, n·ω) on a 2048 × 4096 grid (error about 3 × 10⁻⁶).
 
-Every factor (ρ, L0, a, and hence 1 + 2a/3 and the well factor) is piecewise linear in λ on the 5 nm grid, so the integrals are exact. Off-centre points of the 1 cm well view change E only at second order, (δ/r)² ≈ 2 × 10⁻⁵ relative.
+**Discretised oracles:**
+- Directional (4 GL nodes in μ × 8 azimuths): Σ visible_i μ_i w_i L(μ_i).
+- Patch dome (8 × 16, 240 triangles): Σ_p PSA_p L(μ_mid,p), with exact projected solid angles from Lambert's polygon formula.
 
-For the discretised mechanisms a second oracle gives what the mechanism must produce if it is implemented correctly:
-- **Directional quadrature:** Σ_i visible_i μ_i w_i L(μ_i). The nodes are 4-point Gauss–Legendre in μ on [0, 1] × 8 azimuths, so 32 emitters.
-- **Dome:** Σ_p PSA_p L(μ_mid,p). PSA is the exact projected solid angle of each flat triangle, from Lambert's polygon formula (Arvo 1995). The dome has 8 rings uniform in μ × 16 sectors, 240 triangles (one emitter each), at radius 1000 m.
+**Results**, CPU, 32 hashed seeds (1024 spp for the C++ mechanisms, 256 for the Python emitter). Each cell gives the maximum |relative error| over the 14 bands, with the maximum |z| in brackets. *n/a*: the mechanism cannot represent the case, or has no simple oracle (patch dome in the well). Metal results are in `outputs/a_*_metal_ad_spectral.*` and summarised below.
 
-**Results, max over the 14 bands** (`outputs/summary_a.csv` has every case; CPU = `scalar_spectral`, 32 seeds; the Python emitter used 256 spp, the C++ mechanisms 1024 spp):
+{{A_SUMMARY_TABLE}}
 
-Each cell gives the maximum |relative error| over the bands, with the maximum |z| in brackets. *n/a*: the mechanism cannot represent the case (constant: anisotropic skies; directional: azimuthal lobe not implemented) or has no simple oracle (dome in the well). The last row is the per-sample cost on the 16 × 16 px images.
+**A2, Python emitter, separable sky (a = 1.5)** (`outputs/a_pyemitter_scalar_spectral.csv`):
 
-| Case | constant | directional (4 × 8 nodes): vs continuous / vs discretised | dome (240 patches): vs continuous / vs discretised | Python emitter |
-|---|---|---|---|---|
-| A1 | 1.1e-03 (z 1.9) | 9.5e-04 / 9.5e-04 (z 1.8) | 8.8e-04 / 8.8e-04 (z 1.6) | 5.2e-04 (z 0.5) |
-| A2_sep | n/a | 9.5e-04 / 9.5e-04 (z 1.8) | 5.4e-03 / 9.1e-04 (z 1.9) | 5.9e-04 (z 0.5) |
-| A2_nonsep | n/a | 9.7e-04 / 9.7e-04 (z 1.8) | 5.9e-03 / 9.4e-04 (z 1.9) | 6.0e-04 (z 0.5) |
-| A2_azimuth | n/a | n/a | n/a | 8.9e-04 (z 0.8) |
-| A3_uniform | 1.0e-03 (z 1.2) | 3.5e-01 / 1.6e-03 (z 1.3) | n/a | 2.5e-03 (z 1.5) |
-| A3 | n/a | 4.0e-01 / 2.3e-03 (z 2.0) | n/a | 2.1e-03 (z 1.6) |
-| A4_open | n/a | 9.5e-04 / 9.5e-04 (z 1.8) | 9.0e-01 / 9.2e-04 (z 1.8) | 2.8e-03 (z 1.9) |
-| A4_lit | n/a | 7.4e-02 / 1.0e-03 (z 1.8) | n/a | 2.6e-03 (z 1.6) |
-| A4_shadow | n/a | 4.0e-01 / 4.2e-03 (z 2.2) | n/a | 3.4e-03 (z 2.3) |
-| A4_open_uniform | 1.1e-03 (z 1.2) | 1.0e-03 / 1.0e-03 (z 1.9) | 9.4e-01 / 8.6e-04 (z 1.6) | 3.0e-03 (z 1.9) |
-| A4_shadow_uniform | 1.2e-03 (z 1.3) | 3.5e-01 / 6.3e-03 (z 2.9) | n/a | 3.2e-03 (z 2.1) |
-| µs/sample (CPU-s per wall-s) | 0.27–0.56 (2.0–2.8) | 0.31–0.52 (2.0–2.6) | 0.75–0.86 (1.8–2.1) | 32.30–69.29 (1.0–1.2) |
+{{A2_SEP_TABLE}}
 
-**A2, Python emitter, `scalar_spectral`, 32 seeds × 256 spp × 16 × 16 px** (`outputs/a_pyemitter_scalar_spectral.csv`):
+**A2, Python emitter, non-separable sky (a from +2.0 to −0.6):**
 
-Separable sky (a = 1.5):
+{{A2_NONSEP_TABLE}}
 
-| Band | Centre (nm) | Expected film (W m⁻² sr⁻¹) | Rendered | SE | Rel. error | Rel. SE | z | < 1% |
-|---|---|---|---|---|---|---|---|---|
-| 00 | 420.0 | 1.47088 | 1.47143 | 0.0017 | +3.74e-04 | 1.2e-03 | +0.32 | yes |
-| 01 | 578.5 | 0.780736 | 0.780751 | 0.00093 | +1.88e-05 | 1.2e-03 | +0.02 | yes |
-| 02 | 736.9 | 0.330266 | 0.330192 | 0.00034 | -2.22e-04 | 1.0e-03 | -0.21 | yes |
-| 03 | 895.4 | 0.129383 | 0.12937 | 0.00014 | -1.05e-04 | 1.1e-03 | -0.09 | yes |
-| 04 | 1053.8 | 0.128255 | 0.12833 | 0.00015 | +5.85e-04 | 1.2e-03 | +0.49 | yes |
-| 05 | 1212.3 | 0.195954 | 0.195912 | 0.00023 | -2.17e-04 | 1.2e-03 | -0.18 | yes |
-| 06 | 1370.8 | 0.0891002 | 0.0890653 | 0.00012 | -3.92e-04 | 1.3e-03 | -0.30 | yes |
-| 07 | 1529.2 | 0.0710647 | 0.07109 | 8.6e-05 | +3.56e-04 | 1.2e-03 | +0.29 | yes |
-| 08 | 1687.7 | 0.04722 | 0.0472216 | 5.5e-05 | +3.33e-05 | 1.2e-03 | +0.03 | yes |
-| 09 | 1846.2 | 0.0259136 | 0.0259078 | 2.8e-05 | -2.24e-04 | 1.1e-03 | -0.21 | yes |
-| 10 | 2004.6 | 0.0754473 | 0.0754368 | 8.5e-05 | -1.39e-04 | 1.1e-03 | -0.12 | yes |
-| 11 | 2163.1 | 0.094931 | 0.0949856 | 0.00011 | +5.75e-04 | 1.2e-03 | +0.48 | yes |
-| 12 | 2321.5 | 0.0530686 | 0.0530545 | 6.3e-05 | -2.66e-04 | 1.2e-03 | -0.23 | yes |
-| 13 | 2480.0 | 0.0422304 | 0.0422087 | 5.4e-05 | -5.14e-04 | 1.3e-03 | -0.40 | yes |
+**Findings:**
+- **1% per-band agreement.** It is reached in every band of every case by the Python emitter and by `constant`. The directional and patch-dome mechanisms reach it wherever their representation is fine, and always against their discretised oracles.
+- **Directional quadrature under occlusion.** It misses the continuous truth by 35–40% in the well and 7.4% in A4_lit: only the 8 nodes at μ = 0.93 lie inside the 45° cone.
+- **Patch dome with a sun.** It loses the sun (−90%) and matches its sky-only oracle.
 
-Non-separable sky (a from +2.0 to −0.6):
+**Bias versus noise.** The repeat with independent seeds (`outputs/a_pyemitter_scalar_spectral_seeds1000.csv`, base seed + 1000):
 
-| Band | Centre (nm) | Expected film (W m⁻² sr⁻¹) | Rendered | SE | Rel. error | Rel. SE | z | < 1% |
-|---|---|---|---|---|---|---|---|---|
-| 00 | 420.0 | 1.70391 | 1.70456 | 0.002 | +3.79e-04 | 1.2e-03 | +0.32 | yes |
-| 01 | 578.5 | 0.853465 | 0.853483 | 0.001 | +2.16e-05 | 1.2e-03 | +0.02 | yes |
-| 02 | 736.9 | 0.339448 | 0.339387 | 0.00035 | -1.81e-04 | 1.0e-03 | -0.17 | yes |
-| 03 | 895.4 | 0.124512 | 0.124498 | 0.00014 | -1.13e-04 | 1.1e-03 | -0.10 | yes |
-| 04 | 1053.8 | 0.11501 | 0.115079 | 0.00014 | +5.97e-04 | 1.2e-03 | +0.50 | yes |
-| 05 | 1212.3 | 0.162917 | 0.16289 | 0.00019 | -1.62e-04 | 1.2e-03 | -0.14 | yes |
-| 06 | 1370.8 | 0.0682874 | 0.0682632 | 9e-05 | -3.54e-04 | 1.3e-03 | -0.27 | yes |
-| 07 | 1529.2 | 0.0497936 | 0.0498098 | 5.9e-05 | +3.25e-04 | 1.2e-03 | +0.27 | yes |
-| 08 | 1687.7 | 0.0299961 | 0.0300013 | 3.5e-05 | +1.76e-04 | 1.2e-03 | +0.15 | yes |
-| 09 | 1846.2 | 0.0147815 | 0.0147792 | 1.6e-05 | -1.57e-04 | 1.1e-03 | -0.15 | yes |
-| 10 | 2004.6 | 0.0380451 | 0.0380439 | 4.1e-05 | -3.28e-05 | 1.1e-03 | -0.03 | yes |
-| 11 | 2163.1 | 0.0416827 | 0.0417041 | 4.7e-05 | +5.16e-04 | 1.1e-03 | +0.46 | yes |
-| 12 | 2321.5 | 0.0198369 | 0.0198352 | 2.2e-05 | -8.49e-05 | 1.1e-03 | -0.08 | yes |
-| 13 | 2480.0 | 0.0130186 | 0.0130125 | 1.6e-05 | -4.67e-04 | 1.2e-03 | -0.38 | yes |
+{{SEED_REPEAT}}
 
-**1% per-band agreement is reached in every band of every case for the Python emitter and for the `constant` emitter (A1, A3, A4 with a uniform sky).**
-- **Python emitter.** Worst |relative error| is 6.0 × 10⁻⁴ for A2 and 3.4 × 10⁻³ for any case. A2 per-band relative SE is about 1.2 × 10⁻³.
-- **Directional quadrature and dome.** They reach 1% wherever their discretisation is exact or fine. Both match their discretised oracle within noise in every case: |z| ≤ 2.9, with |relative error| ≤ 6 × 10⁻³ against the discretised oracle in the noisiest shadowed cases.
-  - Directional, unoccluded: exact even for the non-separable sky. L μ is a quadratic in μ, which 4-point Gauss–Legendre integrates exactly.
-  - Dome, open: within 0.6% of the continuous sky. The piecewise-constant patches carry a discretisation error of up to 0.6%.
-  - Directional, occluded: misses the continuous truth by 35–40% (A3, A4_shadow) and 7.4% (A4_lit). Only the 8 nodes at μ = 0.93 are inside the 45° cone. This is the angular-resolution limit, not a bug.
-- **Dome, A4_open:** −90%. The dome occludes the directional sun, so its result equals the sky-only discretised oracle within 9 × 10⁻⁴.
+### A.5: unit-radiance sky basis functions (ADR-0001)
 
-**Bias versus noise.**
-- **Python emitter, A2 and open cases.** The A2 rows above have |z| ≤ 0.5, smaller than chance would suggest. A1, A2_sep and A2_nonsep share their seeds and hence their wavelength draws, which dominate the noise, so the three are one draw, not three.
-- **Python emitter, well cases.** In A3, A3_uniform and the A4 well cases the errors lean positive (z between +1 and +2.3 in most groups). This is a potential +0.1–0.2% bias.
-- **Independent seeds.** To separate the two, A2_nonsep, A3 and A4_open were re-rendered with independent seeds 1000–1031 (`outputs/a_pyemitter_scalar_spectral_seeds1000.csv`). The two seed sets disagree in sign and both look like noise:
+`a5_sky_basis.py`. One basis per render, with radiance g_j(ω) × 1 at every wavelength. The plate's expected value is film_j = (G_j/π) ∫R_j ρ dλ, with the purely geometric factor G_j = ∫_visible g_j μ dω.
 
-  | Case | z by band, seeds 0–31 | z by band, seeds 1000–1031 |
-  |---|---|---|
-  | A2_nonsep | +0.3 +0.0 −0.2 −0.1 +0.5 −0.1 −0.3 +0.3 +0.1 −0.1 −0.0 +0.5 −0.1 −0.4 | −1.8 +0.4 −0.1 +1.2 −2.2 +1.4 +2.0 −2.0 +0.5 −0.1 +0.9 −2.2 +1.5 +2.1 |
-  | A3 | +1.3 −0.2 +1.2 +1.4 +0.0 +0.5 +1.5 +1.3 −0.2 +1.1 +1.4 +0.1 +0.5 +1.6 | +0.4 +0.1 −2.6 +0.7 −0.2 −1.1 −1.2 +0.3 +0.1 −2.6 +0.7 −0.1 −1.1 −0.9 |
-  | A4_open | +0.4 +1.8 −0.6 +0.7 +1.4 −0.4 +0.1 +0.5 +1.9 −0.6 +0.7 +1.3 −0.4 −0.3 | −1.6 +0.2 −0.1 +1.0 −1.5 +0.8 +1.3 −1.2 +0.2 −0.1 +0.8 −1.6 +1.0 +1.4 |
+**Basis functions:**
+- **iso:** g = 1. G = π open, π/2 in the well.
+- **zenith:** g = 1 + 1.5 μ. G = 2π open, and 2π[(1 − μ0²)/2 + 1.5(1 − μ0³)/3] in the well.
+- **cs_hz:** g = exp(−γ/5°) + 0.5 exp(−μ/0.1). This is a circumsolar cusp around a sun at 40° zenith and 180° azimuth, plus a horizon band. G comes from a 2048 × 4096 midpoint rule; the horizon term agrees with its closed form 2π μ_h²(1 − e^{−1/μ_h}(1 + 1/μ_h)) to 1 × 10⁻⁶.
 
-  Pooling both sets (64 seeds), the mean relative error over the 14 bands is +7 × 10⁻⁵ (A2_nonsep), +2.3 × 10⁻⁴ (A3) and +3.9 × 10⁻⁴ (A4_open), and every pooled |z| is ≤ 1.5. **No bias is detectable; the small A2 z-scores and the positive lean in the well were chance.** The period-7 repetition of the z-scores is visible in every row.
-- **Detection floor.** A per-band bias above about 3 SE (0.4% for A2, 0.5% for the well) would have shown in the main run.
+**Discretised oracles:**
+- **Textured dome:** the exact integral over its flat triangles of the bilinear texture at the barycentrically interpolated uv. It uses an 8 × 8 sub-triangle centroid rule, checked against 16 × 16.
+- **Python emitter:** the same midpoint rule on its 129 × 256 knot table.
 
-### Variance, cost, variants and limits
+Results: 32 hashed seeds on the CPU and 64 on Metal. Each cell gives the maximum |relative error| over bands against the discretised oracle and, after the slash, against the continuous one; max |z| against the discretised oracle in brackets.
 
-**Variance and cost** (`outputs/summary_a.csv`). The per-sample relative SD σ₁ (worst band) is the relative SE × √samples. It is the same order for all mechanisms in open-plate cases, because wavelength-selection noise dominates (S1):
-- Open plate: constant 1.9, directional 2.0, dome 1.6–1.7, Python emitter 1.9–2.1.
-- Well, where most sky directions are occluded: constant 2.7, Python emitter 2.5, directional 3.7.
-- Shadowed well with the sun: directional 7–10. Emitter selection keeps picking the occluded sun and nodes.
+{{A5_TABLE}}
 
-Per-sample wall time on the CPU:
-- C++ mechanisms: 0.27–0.9 µs.
-- Python emitter: 33–69 µs.
+**Findings:**
+- **Textured dome.** It is correct on both variants, including the cusp cut by the well's rim. Its representation error (discretised against continuous G) is 5 × 10⁻⁶ to 7.6 × 10⁻⁴, and it shrinks with texture and mesh resolution.
+- **Noise.** The per-sample relative SD σ₁ (worst band) is about the same for all three mechanisms (1.7–2.1 open, 2.3–2.8 in the well, 5.4–5.9 for cs_hz in the well), so the bitmap importance sampling is as good as the Python emitter's cell sampling.
+- **Speed.** The textured dome is about 15× faster per sample than the Python emitter on the CPU, and uses all cores. On Metal it ran first time in every case: no compile stall.
+- **Uv gaps waste samples but cause no bias.** A triangulated hemisphere cannot cover the whole uv square: the zenith ring's degenerate triangles are dropped. Texture samples that land in the gap map to no surface and contribute 0. The pdf of the samples that do land is still the true density, so the estimator stays unbiased, which the zenith and iso cases confirm.
+- **Seam.** Clamp wrap mode makes the φ = 0/2π seam non-periodic within half a texel. Keep sharp features away from it, or pad the texture.
 
-The renderer is multithreaded, but with a Python plugin the process uses 1.0–1.2 CPU-seconds per wall-second, against 1.8–2.8 for the C++ mechanisms on these tiny 16 × 16 images (`cpu_s_per_wall_s`). Python plugin calls serialise on the GIL. On a large image the C++ mechanisms would use all 8 cores, so expect about 300× in wall time.
+**Answers to the original A questions, per mechanism:**
 
-**JIT variant** (`metal_ad_spectral`; the LLVM variants still lack libLLVM, as in S1):
-- **C++ mechanisms.** `constant`, `directional` and `dome` work on Metal with the same accuracy: worst errors 1.2 × 10⁻³, 8.3 × 10⁻⁴ and 6.8 × 10⁻⁴ against their discretised oracles. They run at 0.03–0.04 µs per sample for constant and directional, and 0.22–0.27 µs for the dome.
-- **The Python emitter is not usable on Metal.** Findings:
-  1. **`mi.DiscreteDistribution` stalls compilation.** Its sampler, a binary search, puts a symbolic loop inside the emitter's symbolic call. Rendering never finished: killed after more than 5 minutes even with the `direct` integrator. Replacing it with a loop-free Walker alias table fixed `direct`.
-  2. **The `path` integrator still stalled** with symbolic loops on.
-  3. **Disabling symbolic loops makes it run, but only sometimes.** With `dr.set_flag(dr.JitFlag.SymbolicLoops, False)` (wavefront mode) A1 runs at 0.2 µs per sample. But the same scene compiles in about 1 s at 64 and 128 spp and does not finish in 120 s at 32 spp. Per A case, with a 180 s timeout: 3 of 11 cases compiled and ran (A1, A3, A4_open); 8 stalled (A2_sep, A2_nonsep, A2_azimuth, A3_uniform, A4_lit, A4_shadow, A4_open_uniform, A4_shadow_uniform) (`outputs/a_pyemitter_metal_ad_spectral.json`, 64 seeds × 128 spp). The cases that ran agree with the closed forms: max |relative error| A1 1.0e-03 (|z| ≤ 1.0), A3 2.2e-03 (|z| ≤ 1.4), A4_open 1.8e-03 (|z| ≤ 1.2), at 0.18–0.21 µs per sample.
+| Mechanism | Correct? | Variance (σ₁, open) | Cost, CPU / Metal (µs per sample) | Scalar / JIT | Limits |
+|---|---|---|---|---|---|
+| `constant` | exact | about 1.9 | 0.5 / 0.02 | yes / yes | isotropic only |
+| Textured dome | exact for its bilinear (φ, μ) table | 1.9–2.7 | 2.4 / 0.09 | yes / yes | flat spectrum per dome; camera inside; dome occludes a `directional` sun in the same render; φ seam |
+| Python emitter | exact for its trilinear (μ, φ, λ) table | 1.7–2.1 | 32–69, GIL-bound / 0.2 when it compiles | yes / compile stalls | slow scalar; Metal unreliable; CUDA untested |
+| Patch dome | exact for piecewise-constant patches (0.6% vs continuous at 8 × 16) | 1.6–1.7 | 0.8–1.2 / 0.25 | yes / yes | occludes the sun and an outside camera; one emitter per patch |
+| `directional` quadrature | exact for its nodes; 35–40% wrong under occlusion with 32 nodes | about 2.0 (3.7 occluded, 7–10 shadowed with sun) | 0.3–0.5 / 0.04 | yes / yes | hard, quantised sky shadows; common-unit `sampling_weight` needed |
 
-  The stall is in kernel compilation (CPU-bound, no GPU work), and once a kernel has been compiled it is served from Dr.Jit's cache. Root cause unknown; possibly the Metal shader compiler on a large kernel with many gathers. CUDA and LLVM are untested.
-- **The Python texture of part B works on Metal** in the `path` integrator, with symbolic loops on, in every case tried.
+**Python emitter on Metal** (with symbolic loops disabled; with them on, even the simplest case stalled):
 
-**Limits by mechanism:**
-- **Python emitter:**
-  - Angular resolution is set by the table. Memory is n_μ × n_φ × n_λ float32, for example 91 × 180 × 421 values = 28 MB.
-  - Sampling is piecewise constant over (μ, φ) cells (pdf = p_cell / (Δμ Δφ)). It is exact near the horizon, where μ is uniform within a cell, and is 0 below it. A sharp circumsolar peak needs fine cells near the sun.
-  - The sun stays a separate `directional` emitter (A4: no double counting).
-  - Emitter selection between sun and sky is 50/50 by default. That is correct, but setting `sampling_weight` from the respective powers would reduce variance.
-- **Directional quadrature:**
-  - Hard, quantised sky shadows. N nodes give at most N shadow directions; smooth terrain occlusion needs thousands of nodes, each sampled with probability ∝ `sampling_weight`.
-  - Emitter selection weights must be in common units for every emitter, including the sun. With the default weight 1 next to power-weighted sky nodes, the sun was picked about 0.1% of the time. The result was unbiased but 12% off at 4 seeds (first run; fixed in the script).
-- **Dome:**
-  - Angular resolution equals the patch count (one emitter per patch).
-  - It occludes the directional sun. A4_open lost the sun entirely: −90% against the continuous oracle, while it matches the sky-only discretised oracle. The sun would have to become an area emitter inside the dome, or the dome would need a hole on the sun line.
-  - It occludes a camera placed outside it, so the camera must be inside. That is easy for orthographic views, awkward for a satellite perspective camera.
-  - It needs an explicit black BSDF. Without one Mitsuba gives every shape `diffuse` 0.5, and the dome reflects the scene's light back: [[DOME_DEFAULT_BSDF]].
-- **Constant:** isotropic only.
+{{METAL_PY_STATUS}}
+
+The stall is in kernel compilation: CPU-bound, no GPU work, and cured by Dr.Jit's kernel cache once a kernel has compiled. A Python *texture* compiled reliably on Metal in every case tried, as did every C++ route.
+
+**Pitfalls found:**
+- An all-zero `regular` spectrum is a load error; use `uniform` 0 (merged S1 P16).
+- A shape without a BSDF gets `diffuse` 0.5, so a dome reflects light back: {{DOME_DEFAULT_BSDF}}.
+- With mixed `sampling_weight`s the sun was picked about 0.1% of the time (unbiased, but variance exploded).
+- `mi.DiscreteDistribution` inside a JIT-traced Python plugin stalls Metal compilation; use an alias table.
+- Python plugins in scalar variants run on about one core (CPU-seconds per wall-second 1.0–1.3).
 
 ## B. Spatially varying spectral reflectance
 
 **Scene** (`b_material_checks.py`):
 - **Plate:** [−1, 1]² m.
 - **Camera:** orthographic, nadir, 16 × 16 px (pixel 0.125 m).
-- **Light:** a directional sun at 35° only, so the only noise is wavelength selection and sub-pixel position.
-- **Materials:** K made-up but distinct tabulated spectra (`material.material_library`, seeded).
+- **Light:** directional sun at 35°, nothing else.
+- **Materials:** K made-up distinct tabulated spectra (`material.material_library`).
 
-**Oracle.**
-
-  film_pj = (cos 35°/π) Σ_k f_pk ∫ R_j ρ_k E dλ,  f_pk = Σ_{texels t: index k} s_t · area(p ∩ t) / area(p),
-
-where s_t = 1 without brightness, and the areas are products of 1-D interval overlaps (`material_fractions`). The image orientation and the texel convention (texture row 0 at y = −1; film row 0 at y = +1) are implicitly checked: B1's asymmetric block map fails under any other convention.
+**Oracle.** film_pj = (cos 35°/π) Σ_k f_pk ∫R_j ρ_k E dλ, where f_pk = Σ_{texels t of material k} s_t · area(p ∩ t)/area(p), from exact 1-D interval overlaps.
 
 **Cases:**
-- **B1:** K = 6. The 64 × 64 index map is constant on 2 × 2-pixel blocks, so every pixel sees one material.
-- **B2:** K = 6, a 60 × 60 map with a random label per texel. That is 3.75 texels per pixel, so texel edges cut pixels at fractional positions. All 256 pixels are mixed, of up to 25 partial texels.
-- **B3:** the B2 map × a brightness map s ∈ [0.2, 1].
-- **B2_bilinear:** the B2 map with `filter_type: bilinear`.
+- **B1:** a 64 × 64 map constant on 2 × 2-pixel blocks, so every pixel is pure.
+- **B2:** a random label per texel of a 60 × 60 map. That is 3.75 texels per pixel, so every pixel is mixed.
+- **B3:** B2 × a brightness s ∈ [0.2, 1].
+- **B2_bilinear:** B2 with bilinear filtering.
 
 **Mechanisms:**
-1. **`chain`:** K − 1 nested `blendbsdf` with weight w_k = [index > k], from 1-channel `bitmap` textures (`raw: true`, `filter_type: nearest`). Leaves are `diffuse` with `regular` spectra.
-2. **`bitplane`:** a balanced `blendbsdf` tree of depth ⌈log₂K⌉. All nodes at one depth share one bit-plane bitmap object, and every spectrum is one shared `diffuse` object.
-3. **`geometry`:** one triangle mesh per material, built from its texels' quads (`mi.Mesh`).
-4. **`pytexture`:** a Python-registered texture `orss_spectral_index`. It reads an index map and a brightness map (nearest texel) and linearly interpolates a K × n_λ table at the 4 hero wavelengths.
+- **chain:** K − 1 nested `blendbsdf` with weights [index > k], from nearest-filtered 1-channel `bitmap`s.
+- **bitplane:** a balanced `blendbsdf` tree whose nodes at each depth share one bit-plane bitmap object.
+- **geometry:** one mesh per material.
+- **pytexture:** the Python `orss_spectral_index` texture.
 
-Brightness (B3) for the C++ routes uses `blendbsdf(weight = s, black, ρ_k)`, which equals s ρ_k:
-- `chain` and `bitplane`: s is a nearest bitmap.
-- `geometry`: s is a 1-channel **face attribute** read by `mesh_attribute`.
+Brightness: `blendbsdf(weight = s, black, ρ_k)`, with s from a bitmap, or from a 1-channel face attribute through `mesh_attribute` for the geometry route.
 
-**Results** (`outputs/summary_b.csv`; CPU: 16 seeds × 1024 spp, the Python texture 16 × 256; Metal: 16 × 1024).
+{{B_SUMMARY_TABLE}}
 
-**All four routes return the same image for the same seeds and spp.**
-- On the CPU, `chain` and `bitplane` are bit-identical, and `geometry` differs from them by at most 3.6 × 10⁻⁶ relative in any band's image mean.
-- On Metal, `chain`, `bitplane` and `pytexture` agree to 8 × 10⁻⁹ and `geometry` to 4.8 × 10⁻⁶.
+**B2 per band, geometry split, CPU, 16 seeds × 1024 spp** (`outputs/b_geometry_scalar_spectral.csv`). "Expected" is the mean of the 256 mixed pixels' area-weighted mixtures. The last three columns summarise the per-pixel z-scores and SEs.
 
-The four compute the same estimator from the same random numbers. The geometry route computes hit points through a different code path, hence the float32-level difference. On the CPU the Python texture was run at 256 spp instead of 1024 (cost), so it is not directly comparable there.
+{{B2_TABLE}}
 
-| Mechanism | Variant | B1 image-mean max \|rel err\| (\|z\|) | B2 | B3 | pixel z RMS (B1/B2/B3) | B2_bilinear image-mean err (pixel max) | µs/sample (CPU-s per wall-s) |
-|---|---|---|---|---|---|---|---|
-| chain | scalar (16 × 1024 spp) | 1.8e-03 (2.0) | 2.0e-03 (2.2) | 2.0e-03 (2.1) | 1.06 / 1.07 / 1.07 | 9.7% (56%) | 0.24–0.32 (3.4–3.8) |
-| chain | metal (16 × 1024 spp) | 2.5e-03 (3.4) | 1.7e-03 (2.1) | 1.9e-03 (3.7) | 1.08 / 1.09 / 1.08 | 9.7% (54%) | 0.05–0.06 (0.3–0.3) |
-| bitplane | scalar (16 × 1024 spp) | 1.8e-03 (2.0) | 2.0e-03 (2.2) | 2.0e-03 (2.1) | 1.06 / 1.07 / 1.07 | 8.9% (44%) | 0.25–0.26 (3.9–3.9) |
-| bitplane | metal (16 × 1024 spp) | 2.5e-03 (3.4) | 1.7e-03 (2.1) | 1.9e-03 (3.7) | 1.08 / 1.09 / 1.08 | 8.9% (43%) | 0.05–0.07 (0.3–0.3) |
-| geometry | scalar (16 × 1024 spp) | 1.8e-03 (2.0) | 2.0e-03 (2.2) | 2.0e-03 (2.1) | 1.06 / 1.07 / 1.07 | n/a | 0.21–0.24 (3.6–3.7) |
-| geometry | metal (16 × 1024 spp) | 2.5e-03 (3.4) | 1.7e-03 (2.1) | 1.9e-03 (3.7) | 1.08 / 1.09 / 1.08 | n/a | 0.02–0.03 (0.3–0.5) |
-| pytexture | scalar (16 × 256 spp) | 3.5e-03 (1.8) | 4.8e-03 (2.8) | 5.7e-03 (3.3) | 1.10 / 1.09 / 1.09 | n/a | 22.79–24.57 (1.3–1.3) |
-| pytexture | metal (16 × 1024 spp) | 2.5e-03 (3.4) | 1.7e-03 (2.1) | 1.9e-03 (3.7) | 1.08 / 1.09 / 1.08 | n/a | 0.02–0.02 (0.3–0.4) |
+**Agreement between mechanisms.** All four routes give the same image for the same seeds and spp:
+- `chain` and `bitplane` are bit-identical on the CPU.
+- `geometry` differs by ≤ 3.6 × 10⁻⁶ on the CPU and ≤ 4.8 × 10⁻⁶ on Metal, because intersection takes a different float32 path.
+- On Metal the Python texture agrees with the trees to 8 × 10⁻⁹.
 
-**B2 per band, geometry split, `scalar_spectral`, 16 seeds × 1024 spp** (chain and bitplane agree to within 3.6 × 10⁻⁶; `outputs/b_geometry_scalar_spectral.csv`). "Expected" is the mean over the 256 mixed pixels of the area-weighted mixture. The per-pixel columns summarise 256 pixels.
+**Bilinear filtering.** It invents mixtures of non-adjacent materials: an image-mean error of 9–10% and per-pixel errors up to 55%. Bitmaps default to bilinear.
 
-| Band | Centre (nm) | Expected image mean | Rendered | SE | Rel. error | z | max pixel abs z | RMS pixel z | median pixel rel. SE |
-|---|---|---|---|---|---|---|---|---|---|
-| 00 | 420.0 | 1.63428 | 1.63354 | 0.0013 | -4.54e-04 | -0.59 | 2.67 | 1.00 | 1.4e-02 |
-| 01 | 578.5 | 2.12414 | 2.12656 | 0.0015 | +1.14e-03 | +1.65 | 3.43 | 1.04 | 1.3e-02 |
-| 02 | 736.9 | 1.99749 | 1.99586 | 0.0015 | -8.15e-04 | -1.11 | 3.75 | 1.03 | 1.3e-02 |
-| 03 | 895.4 | 1.2731 | 1.27272 | 0.0009 | -2.95e-04 | -0.42 | 4.56 | 1.14 | 1.4e-02 |
-| 04 | 1053.8 | 0.788093 | 0.789455 | 0.00066 | +1.73e-03 | +2.07 | 2.73 | 1.05 | 1.4e-02 |
-| 05 | 1212.3 | 0.800074 | 0.799464 | 0.00071 | -7.63e-04 | -0.86 | 3.56 | 1.10 | 1.5e-02 |
-| 06 | 1370.8 | 0.196235 | 0.19641 | 0.0002 | +8.92e-04 | +0.87 | 3.29 | 1.07 | 1.6e-02 |
-| 07 | 1529.2 | 0.385853 | 0.386129 | 0.00044 | +7.18e-04 | +0.63 | 3.00 | 1.09 | 1.6e-02 |
-| 08 | 1687.7 | 0.223982 | 0.224422 | 0.0002 | +1.96e-03 | +2.19 | 3.33 | 1.11 | 1.6e-02 |
-| 09 | 1846.2 | 0.0540649 | 0.0539904 | 4.7e-05 | -1.38e-03 | -1.60 | 4.81 | 1.04 | 1.8e-02 |
-| 10 | 2004.6 | 0.10167 | 0.101716 | 8.1e-05 | +4.50e-04 | +0.57 | 3.75 | 1.04 | 1.4e-02 |
-| 11 | 2163.1 | 0.100435 | 0.10048 | 6.9e-05 | +4.49e-04 | +0.65 | 3.14 | 1.07 | 1.5e-02 |
-| 12 | 2321.5 | 0.0848358 | 0.0848007 | 8.1e-05 | -4.14e-04 | -0.44 | 3.13 | 1.07 | 1.6e-02 |
-| 13 | 2480.0 | 0.0737981 | 0.0738247 | 7.1e-05 | +3.61e-04 | +0.37 | 4.32 | 1.09 | 1.6e-02 |
+### B2 and B5: is the mixture exact per band, and how does mixed-pixel noise behave across bands?
 
-- **B1 and B2.** 1% agreement holds in every band for the image mean:
-  - CPU: worst |relative error| 2.0 × 10⁻³, |z| ≤ 2.2.
-  - Metal: worst |relative error| 2.5 × 10⁻³. |z| reaches 3.4 (B1) and 3.7 (B3) in one band. This is a single draw shared by all four mechanisms, and with 16 seeds the t₁₅ tail probability is about 0.2% per independent band group, so it is unusual but not a bias signal at this sample count.
-  - Per pixel, where the relative SE is about 1.5%, z-scores have RMS 1.06–1.09 (t₁₅ expects 1.074) and no outliers beyond chance: max |z| 4.8 of 3584 on the CPU, 5.0 on Metal.
-- **Sub-pixel mixing is linear and area-weighted to within noise.** The B2 slow test also shows the comparison has power: a point-sampled (no mixing) prediction is rejected with RMS z > 5.
-- **B3:** the same. Brightness modulation combined with the material index behaves as s(x) ρ_k(λ) by all three C++ routes and by the Python texture.
-- **Filtering corrupts.** With bilinear filtering the image mean is off by 9.7% (chain) and 8.9% (bitplane), with per-pixel errors up to 55% and z up to 120. Interpolating an index or bit-plane map invents mixtures of materials that are not adjacent (worked example in `material.py`). Note that bitmaps default to `filter_type: bilinear`.
+`b5_mixed_pixel_noise.py`: geometry split (all four mechanisms share the estimator), B1 (pure) and B2 (mixed) maps, `independent` and `stratified` samplers, 256 and 1024 spp, 16 hashed seeds.
+
+{{B5_TABLE}}
+
+**Exact per band, in expectation.** Every band's image mean equals the area-weighted mixture within noise, and the per-pixel z-scores have RMS 1.04–1.10 (t₁₅: 1.07) in every configuration. The mixture weights f_pk are the exact sub-pixel area fractions, independent of wavelength. Sub-pixel abundance truth computed from geometry is therefore the right label for the expected radiance.
+
+**Not exact per render.** Per-band noise behaves as S1 found for its checkerboard:
+- **For pure pixels,** `stratified` removes almost all wavelength-selection noise. c falls from 0.42 to 0.07 at 256 spp and to 0.035 at 1024 spp, faster than 1/√spp.
+- **For mixed pixels,** it only halves it: c = 0.24 at 256 and 0.23 at 1024 spp. That is back on the √(N/spp) law, because each band sees a different random subset of sub-pixel positions.
+- **The noise is not common to the bands.** In pure pixels the bands that share a hero-wavelength draw (j and j + 7) are almost perfectly correlated (+0.97 to +0.99), and adjacent bands are anti-correlated (−0.39 to −0.50, from the multinomial band shares). In mixed pixels with `stratified`, the j/j + 7 correlation drops to about −0.1 to −0.2, while adjacent bands stay anti-correlated (−0.26).
+- **Spectral shape jitter.** A single 1024-spp render of a mixed pixel has a band-to-band jitter of 2.8% (SD over bands of the relative error, after removing its band mean), against 0.39% for a pure pixel.
+
+**Consequences:**
+- ADR-0001 decision 3 (common noise across channels) cannot be met by any of these material mechanisms in stock Mitsuba. All four share the same per-band random sub-pixel sampling.
+- Meeting it needs either common random numbers across channel renders or an integrator that carries all channels along each path. That is S1c's question.
+- **For B2 at the spike's sample counts:** the image mean is exact per band within 0.2% (|z| < 5). An individual pixel's spectrum at 1024 spp is a correct mixture only to about ±3% per band.
 
 ### B4. Scaling with K
 
-`b4_scaling.py`: a 256 × 256 texel map with random labels in [0, K), a 64 × 64 px film, 14 bands, 4 renders of 16 spp. The per-pixel median |z| is about 0.77 in every row, against 0.765 expected for t₃: every configuration is unbiased. Peak RSS is that of the whole process: Mitsuba alone is about 70 MB.
+`b4_scaling.py`: a 256 × 256 random map with K labels, a 64 × 64 px film, 4 × 16 spp. The per-pixel median |z| is about 0.77 in every completed row, against 0.765 expected for t₃: unbiased.
 
-[[B4_TABLE]]
+{{B4_TABLE}}
 
-- **Geometry split:** cost per sample is independent of K. It is a BVH lookup plus one `diffuse` evaluation. Memory and load time grow with the number of texel quads, not with K.
-- **`blendbsdf` trees:** O(K) per evaluation, because `blendbsdf::eval` and `eval_pdf` always evaluate both children (`blendbsdf.cpp`). The chain also stores K − 1 full-resolution weight maps; the bit-plane tree stores ⌈log₂K⌉.
-- **Python texture:** flat in K, but about 24 µs per sample in scalar (GIL-bound, about 1.3 CPU-seconds per wall-second).
-
-**Practical limit on the number of spectra.**
-- Geometry split and the Python texture: none seen up to K = 1024.
-- `blendbsdf` trees: K ≲ 32 if they should cost no more than about 2× a plain `diffuse`.
+**Practical limit on K:**
+- Geometry split and the Python texture: none seen up to 1024.
+- `blendbsdf` trees: O(K) cost per evaluation, because `blendbsdf` always evaluates both children. Keep K ≲ 32 on the CPU, and do not use trees on Metal beyond small K.
 
 ## C. Recommendation for WP-1.5
 
-### Sky
+### Sky (ADR-0001: K_sky,j for unit-radiance basis functions)
 
-- **Reference implementation.** Use the Python-registered tabulated sky emitter (`sky.py`: `TabulatedSky`, `register_tabulated_sky_emitter`, `install_sky`). The atmosphere backend fills its table L(μ, φ, λ) from the LUT (plan 4.3), and the `directional` sun is kept separate. It is the only stock route that is exact for an arbitrary tabulated sky with correct occlusion. It passed every check, A1–A4, including the tilted plate under an azimuth-dependent sky.
-- **Runtime.** Run it in `scalar_spectral` for validation, golden tests and small renders. Budget about 50 µs per sample on a single core: a 512 × 512 image at 1.5 × 10³ spp, S1's stratified plate projection, would take about 5 CPU-hours instead of about 3 minutes.
-- **Production path: port it to C++.** It is about 200 lines, essentially `envmap.cpp` with an N-wavelength table and a 2-D alias table. The decisive unknown is whether a plugin can be built out of tree against the PyPI wheel. The wheel ships `mitsuba/include` and `mitsuba/cmake/mitsuba/mitsubaConfig.cmake`; that is untested. If not, a custom Mitsuba build is needed. Proposed follow-up spike S1c, half a day.
-- **C++-only fallbacks** until then:
-  - for open terrain without significant sky occlusion, a `directional` quadrature, exact for skies polynomial in μ;
-  - for scenes where sky occlusion matters (urban canyons, steep terrain), a mesh dome with the sun as an area emitter inside it and the camera inside it.
+**Render each sky basis function g_j with a textured mesh dome:**
+- one hemispherical triangle mesh with uv = (φ/2π, μ), rings uniform in μ;
+- an `area` emitter whose `radiance` is a 1-channel, `raw`, bilinear `bitmap` of g_j on (φ, μ);
+- an explicit black BSDF;
+- radius much larger than the scene, with the camera inside it;
+- `constant` with a flat table for the isotropic basis.
 
-  Both must be validated against the Python emitter on the scene class at hand.
+Render K_dir separately, with the `directional` unit sun and no dome. This is stock C++, multi-core, importance-sampled, correct on CPU and Metal, and its representation error is controlled by texture and mesh resolution.
 
-Minimal working sample (`c_recommended.py`, `sky_sample`; it ran and its output is in `outputs/c_recommended.json`):
+Minimal working sample (`a5_sky_basis.texdome_shape`, run in `a5_sky_basis.py` and in `tests/test_sky_basis_texdome_slow.py`):
 
 ```python
-import mitsuba as mi
-mi.set_variant("scalar_spectral")
-import s1lib, sky as S                                   # this spike's modules
-
-S.register_tabulated_sky_emitter()                       # registers "orss_tabulated_sky"
-l0, a = S.sky_base_radiance_spectrum(), S.sky_anisotropy_spectrum("non_separable")
-sky_table = S.TabulatedSky.from_separable_model(l0, a, n_mu=9, n_phi=4)   # WP-1.5: from the atmosphere LUT
-scene = mi.load_dict({
-    "type": "scene",
-    "integrator": {"type": "path", "max_depth": -1, "block_size": 16},
-    "sensor": {...},                                     # orthographic + specfilm with tabulated SRFs (S1)
-    "ground": {"type": "rectangle", "bsdf": {"type": "diffuse", "reflectance": rho.to_mitsuba()}},
-    "sun": {"type": "directional", "direction": s1lib.directional_direction(35.0),
-            "irradiance": s1lib.solar_like_irradiance_spectrum().to_mitsuba()},
-    "sky": S.install_sky("my_sky", sky_table),           # one environment emitter per scene
-})
+# g: (H_mu, W_phi) array, row r <-> mu in [r/H, (r+1)/H), column c <-> phi in [2 pi c/W, 2 pi (c+1)/W)
+props = mi.Properties()
+props["emitter"] = mi.load_dict({"type": "area", "radiance": {
+    "type": "bitmap", "data": mi.TensorXf(g.astype(np.float32)[:, :, None]),
+    "raw": True, "filter_type": "bilinear", "wrap_mode": "clamp"}})        # 1 channel: flat at every lambda
+props["bsdf"] = mi.load_dict({"type": "diffuse", "reflectance": {"type": "uniform", "value": 0.0}})
+dome = mi.Mesh("sky_dome", n_vertices, n_faces, props, has_vertex_texcoords=True)
+params = mi.traverse(dome)
+params["vertex_positions"], params["vertex_texcoords"], params["faces"] = positions, uvs, faces   # inward winding
+params.update()
+scene = mi.load_dict({"type": "scene", ..., "sky_basis": dome})   # camera inside the dome
 ```
 
-[[C_SKY_RESULT]]
+**Python tabulated sky emitter.** Keep it (`sky.py`) as the reference for L(ω, λ) skies and as the validation oracle. If WP-1.5 ever needs a λ-dependent sky inside the renderer, it should be ported to C++. Its minimal sample is `c_recommended.sky_sample`:
+
+{{C_SKY_RESULT}}
 
 ### Spatially varying materials
 
-**Use the geometry split.** One mesh per material id, or per (class, spectrum) id. Brightness or within-class scaling comes from a 1-channel face (or vertex) attribute driving `blendbsdf(weight = mesh_attribute, black, ρ_k)`.
-- It is stock C++.
-- It runs on every variant with the same results (to float32 rounding).
-- Its cost is flat in K, and it is exact.
-- Its sub-pixel mixing is the true area-weighted mixture, matching the plan's abundance truth (B2).
-
-For terrain draped with a land-cover raster, tessellate the terrain at the raster resolution (2 triangles per texel) and split the triangles by id. Keep the Python texture as an alternative where geometry cannot follow the map (very fine maps on coarse meshes), on JIT variants or after a C++ port.
-
-Minimal working sample (`c_recommended.py`, `material_sample`, run):
+**Geometry split**, one mesh per material or (class, spectrum) id, with brightness as a 1-channel face (or vertex) attribute driving `blendbsdf(weight = mesh_attribute, black, ρ_k)`. Its cost is flat in K, it is exact, and it runs on every variant. For a land-cover raster, tessellate the terrain at raster resolution and split the triangles by id. The Python texture is the fallback where geometry cannot follow the map; a C++ port would be needed for production.
 
 ```python
 bsdf_k = {"type": "blendbsdf",
@@ -375,48 +312,44 @@ bsdf_k = {"type": "blendbsdf",
 mesh_k = material.texel_quads_mesh(f"material_{k:03d}", index_map, k, 1.0, bsdf_k, face_brightness=brightness)
 ```
 
-[[C_MAT_RESULT]]
+{{C_MAT_RESULT}}
 
-### Guard rails the backend must enforce (in addition to S1's seven)
+**Mixed pixels:** the material mechanism does not fix band-decorrelated noise (B5). WP-1.5's channel design must follow S1c.
+
+### Guard rails, in addition to S1's and ADR-0001's
 
 Each guard rail corresponds to a finding above, and each deserves a unit test.
-1. **One environment emitter**, the sky. A second one is a load error. The sun is a separate `directional`.
-2. **No `envmap` or `sunsky` in spectral renders**, since both are 0 beyond 830 or 720 nm (A.0). Extend S1's "reject non-tabulated spectra" to these plugins.
-3. **Index and material maps are nearest-filtered.** Reject `bitmap` textures without `filter_type: nearest` as `blendbsdf` weights or index maps (B2_bilinear: 9–10% error). Mitsuba's default is bilinear.
-4. **`blendbsdf` weights must lie in [0, 1]**, because `blendbsdf` clips them silently (`eval_weight`). Brightness above 1 therefore needs scaled spectra, not a weight.
-5. **Black needs `uniform` 0.** An all-zero `regular` spectrum is a load error ("no probability mass found", `a0_probes.json`). Every helper shape (domes, occluders, wells) needs an explicit BSDF, or it gets `diffuse` 0.5.
-6. **Emitter `sampling_weight` in common units.** If any emitter sets `sampling_weight`, all must, in the same units (for example band-summed power), or variance explodes (A, directional).
-7. **Python plugins in production:**
-   - avoid `mi.DiscreteDistribution`, or any loop, inside a JIT-traced plugin;
-   - expect GIL-bound scalar performance;
-   - on Metal, always run with a compile timeout.
-8. **Determinism.** With a box filter and a fixed `block_size` (S1), the Python sky emitter and the Python texture give bit-identical output across thread counts 1, 3 and 8 and across repeats; without `block_size` the hash changes with the thread count, as S1 found (`a0_probes.json`, `python_plugin_determinism`).
+1. **One environment emitter per scene.** Sky basis domes are area emitters, not environment emitters. The sun is rendered separately (ADR-0001); if it ever shares a render with a dome, the dome blocks it.
+2. **No `envmap` or `sunsky` in spectral renders.**
+3. **Index and weight maps are nearest-filtered.** Reject `bitmap` weights or index maps without `filter_type: nearest`. Basis-radiance bitmaps are bilinear on purpose.
+4. **`blendbsdf` weights lie in [0, 1]**, because `blendbsdf` clips them silently; brightness above 1 needs scaled spectra.
+5. **Every helper shape** (dome, occluder) has an explicit BSDF. Black is `uniform` 0.
+6. **`sampling_weight` in common units** for every emitter, or for none.
+7. **Python plugins:**
+   - not in production paths;
+   - no `mi.DiscreteDistribution` or loops in JIT-traced plugins;
+   - compile timeouts on Metal.
+8. **Determinism.** With a box filter and `block_size` 16, the Python plugins too give bit-identical output across thread counts 1, 3 and 8 (`a0_probes.json`; a control without `block_size` differs).
 
 ### Not possible in stock Mitsuba without C++
 
-- A fast (C++-speed, multi-core) environment emitter with direction- and wavelength-dependent tabulated radiance in the SWIR.
-- A per-texel spectral texture: a K-spectrum lookup by index, or a multi-channel spectral texture. Spatially varying spectra are possible only through geometry, `blendbsdf` mixtures of fixed spectra, or Python plugins. `bitmap`, `volume` (`gridvolume`) and `mesh_attribute` accept only 1 or 3 channels: 3 are sRGB-upsampled and 1 is spectrally flat (source: `bitmap.cpp`, `grid.cpp`, `mesh.cpp` `interpolate_attribute`).
-
-Both gaps are small C++ plugins. Whether they can be added without rebuilding Mitsuba is the S1c question.
+- A fast environment emitter with λ-dependent tabulated radiance in the SWIR. Not needed under ADR-0001.
+- A per-texel spectral texture.
+- Common random numbers across channels: `specfilm` assigns each sample 4 hero wavelengths. This needs either an integrator plugin or one render per channel with shared seeds; S1c will decide.
 
 ## Findings that refine S1
 
-- **Python plugins.** S1 listed `mi.register_{emitter,texture,...}` as untested. They work in `scalar_spectral`, but run under the GIL on about one core; S1's Python-integrator "terrible performance" warning understated this. On Metal a Python emitter can stall kernel compilation indefinitely, while a Python texture worked.
-- **S1 guard rail 1 needs one exception.** It rejects non-tabulated spectra, but black must be `uniform` 0, because an all-zero `regular` is a load error.
-- **S1's sky options.** S1 suggested "`constant` or `envmap`-style emitters or meshes" for the sky. `envmap` is unusable beyond 830 nm in spectral variants, not just "RGB-based": it multiplies by D65. Meshes work but occlude the sun.
-- **Unchanged:** S1's mechanism, film semantics and determinism recipe all held here.
+- **Python plugins.** `mi.register_emitter` and `mi.register_texture` work in `scalar_spectral` but are GIL-bound. On Metal a Python emitter can stall kernel compilation indefinitely, while a Python texture did not.
+- **Spectrally flat emission without D65.** A 1-channel bitmap as an emitter's radiance is spectrally flat to 2480 nm, with no D65 factor: an emissive texture object is used as is (`Properties::get_texture_impl`).
+- **Sphere bias.** The corrected sphere finding (bias only for reference points on the sphere's own surface) does not touch this spike: the analytic `cylinder` here is an occluder, and every dome is a triangle mesh.
 
 ## Limitations and unknowns
 
-- **Untested variants:** CUDA/OptiX and LLVM (no NVIDIA GPU; no libLLVM, which the brief forbids installing). Whether the Python emitter compiles reliably there is unknown and is the first thing to try on the NVIDIA machine. CUDA uses a different compiler (NVRTC/PTX), so the Metal stall may not occur.
-- **The Metal compile stall is characterised, not explained.** The evidence is that it is configuration-dependent, CPU-bound during compilation, and cured by caching.
-- **Out-of-tree C++ plugins against the PyPI wheel** are untried; `cmake` is not installed here.
-- **Only analytic, smooth test skies.** Real libRadtran skies have a circumsolar peak and a bright horizon band. The Python emitter's cell-based sampling handles them in principle, but the variance with a sharp aureole is unmeasured.
-- **Not tried:**
-  - a `null`-BSDF dome (camera rays would pass, shadow rays would still be blocked in `path`);
-  - a sun disk as an area emitter inside the dome;
-  - band-by-band rendering in a mono variant with an RGB `envmap`. That variant gives up hero-wavelength transport and is biased within a band (S1's furnace: 16%).
-- **Small images.** The B4 and A costs are for 16 × 16 and 64 × 64 px images, which do not occupy all 8 cores. C++ costs per sample will drop further on large images, and Python costs will not.
-- **Python emitter bias.** In the well cases its errors lean positive in the main seed set. The independent-seed repeat above is the evidence on whether this is chance.
-- **The analytic `cylinder`** was used as an occluder only. S1's sphere MIS bias concerned emitters, and the cylinder is not an emitter here.
-- **Packaging:** as in S1, the spike has its own `pyproject.toml` and `uv.lock`. Nothing outside `spikes/s1b_spectral_sky_texture/` was changed apart from the merge of S1.
+- **Untested variants:** CUDA/OptiX and LLVM (no NVIDIA GPU, no libLLVM). Whether the Python emitter compiles reliably under NVRTC is unknown. The textured dome needs no Python and should behave as on Metal, but that is unverified.
+- **The Metal compile stall is characterised, not explained.**
+- **Only smooth analytic test skies.** A real circumsolar aureole is sharper than 5°. The textured dome then needs a finer texture near the sun, or a separate small cap mesh for the aureole.
+- **Dome resolution versus cost** was not scanned. One configuration was measured: 64 × 128 mesh, 256 × 512 texture.
+- **Out-of-tree C++ plugins** against the PyPI wheel were not tried.
+- **Small images.** Per-sample costs come from 16 × 16 and 64 × 64 px images that do not occupy all CPU cores.
+- **One mechanism for B5.** Mixed-pixel noise was measured with the geometry route only. The other routes share its estimator and random numbers, so they behave identically.
+- **Packaging:** the spike has its own `pyproject.toml` and `uv.lock`. Outside this directory only the merges of S1 and `main` changed files.
