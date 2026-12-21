@@ -275,11 +275,12 @@ def test_the_pack_is_synced_before_the_name_is_committed(
 def test_concurrent_saves_to_one_name_have_exactly_one_winner_without_overwrite(
     tmp_path: Path, overwrite: bool, rounds: int
 ) -> None:
-    """Finding 6, real concurrency: 4 processes call ``save`` on the same 12 names at the same
-    wall-clock instant (4 rounds in the default run, 12 and the overwrite case under ``slow``). Without ``overwrite`` every round has exactly one
-    ``ok`` and three ``exists``; the winner's file loads; no temporary remains and no other
-    error occurs. With ``overwrite`` all four succeed in every round and the surviving file
-    loads. (A race that the old check-then-rename allowed would show as two ``ok`` rounds.)"""
+    """Finding 6, real concurrency: 4 processes call ``save`` on the same names (one per round) at
+    the same wall-clock instant (4 rounds in the default run; 12 rounds and the overwrite case
+    under ``slow``). Without ``overwrite`` every round has exactly one ``ok`` and three
+    ``exists``; the winner's file loads; no temporary remains and no other error occurs. With
+    ``overwrite`` all four succeed in every round and the surviving file loads. (A race that the
+    old check-then-rename allowed would show as two ``ok`` rounds.)"""
     workers = 4
     start = time.time() + 3.0  # time for every interpreter to start and import
     processes = [
