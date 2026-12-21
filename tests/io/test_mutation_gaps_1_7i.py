@@ -137,3 +137,20 @@ def test_a_nested_zarr_json_below_c_is_corrupt(tmp_path: Path, where: str) -> No
     with pytest.raises(CorruptProductError, match="nested Zarr nodes") as caught:
         read_zarr(store)
     assert type(caught.value) is CorruptProductError
+
+
+@pytest.mark.parametrize("kind", ["file", "directory"])
+def test_a_chunk_renamed_to_a_non_chunk_name_is_refused_at_open(tmp_path: Path, kind: str) -> None:
+    """Mutant (found by mutation): the chunk-name rule in the reader's walk is dropped. A chunk
+    file renamed to a name that is not an integer keeps the count of files right, so only the
+    name rule refuses it at open (otherwise the store opens and the read finds the chunk
+    'missing'); the same for a chunk-key directory (``c/0`` renamed ``c/x``)."""
+    store = write_zarr(make_product(), tmp_path, "s.zarr")
+    if kind == "file":
+        (store / "labels" / "c" / "0" / "0").rename(store / "labels" / "c" / "0" / "x")
+        match = "not a chunk file"
+    else:
+        (store / "labels" / "c" / "0").rename(store / "labels" / "c" / "x")
+        match = "not a chunk key"
+    with pytest.raises(CorruptProductError, match=match):
+        read_zarr(store)
