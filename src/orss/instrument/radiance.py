@@ -253,12 +253,16 @@ def _integrate_block(
     leading = block.shape[:-1]
     flat = block.reshape(-1, block.shape[-1])
     missing = np.isnan(flat)
-    if missing.any():
-        hit = (missing.astype(np.float32) @ pattern_t) > 0
-        result = np.where(missing, 0.0, flat) @ weights_t
-        result[hit] = np.nan
-    else:
-        result = flat @ weights_t
+    # Overflow is detected from the result below. Whether the BLAS behind ``@`` also raises a
+    # floating-point warning differs by library (OpenBLAS on Linux does, Accelerate on macOS
+    # does not), so the warning is silenced here and the same error is raised everywhere.
+    with np.errstate(over="ignore", invalid="ignore"):
+        if missing.any():
+            hit = (missing.astype(np.float32) @ pattern_t) > 0
+            result = np.where(missing, 0.0, flat) @ weights_t
+            result[hit] = np.nan
+        else:
+            result = flat @ weights_t
     if np.isinf(result).any():
         raise InvalidSignalError(
             "the photon radiance overflows float64; check the radiance units (W m^-2 sr^-1 nm^-1)"
