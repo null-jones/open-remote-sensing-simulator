@@ -111,7 +111,14 @@ def test_item3_project_job_marker_is_not_written_when_the_job_directory_became_a
     create_project(project, "p")
     out = project.resolve() / "outputs" / "j1"
     out.mkdir()
-    prepare(jobs_dir, "j1", state="running", output_dir=out, project_root=project.resolve(), area="outputs")
+    prepare(
+        jobs_dir,
+        "j1",
+        state="running",
+        output_dir=out,
+        project_root=project.resolve(),
+        area="outputs",
+    )
     out.rmdir()
     out.symlink_to(victim, target_is_directory=True)
     state = finalize_failed(jobs_dir, "j1")
@@ -268,7 +275,9 @@ def test_item3_worker_refuses_a_directory_that_filled_up_since_submit(
     out = tmp_path / "out"
     out.mkdir()
     (out / "mine.txt").write_text("not yours")
-    paths = prepare(jobs_dir, "j1", parameters={**QUICK, "write_files": True}, output_dir=out.resolve())
+    paths = prepare(
+        jobs_dir, "j1", parameters={**QUICK, "write_files": True}, output_dir=out.resolve()
+    )
     _child.run_job(str(jobs_dir), "j1")
     assert "not empty" in json.loads(paths.outcome.read_text())["error"]["message"]
     assert (out / "mine.txt").read_text() == "not yours"
@@ -288,7 +297,10 @@ def test_item3_worker_refuses_a_project_directory_that_no_longer_matches_the_lay
         area="outputs",
     )
     _child.run_job(str(jobs_dir), "j1")
-    assert "does not match the project layout" in json.loads(paths.outcome.read_text())["error"]["message"]
+    assert (
+        "does not match the project layout"
+        in json.loads(paths.outcome.read_text())["error"]["message"]
+    )
 
 
 # ----------------------------------------------------------------------------- free directories
@@ -321,7 +333,7 @@ def test_item3_free_output_dir_rules(
     for path, why in refused.items():
         with pytest.raises(UnsafeJobOutputError, match=why):
             runner.submit("test.sleep_count", QUICK, output_dir=path)
-    nested = JobRunner(tmp_path / "x" / "jobs", registry=runner._registry)  # noqa: SLF001
+    nested = JobRunner(tmp_path / "x" / "jobs", registry=runner._registry)
     with pytest.raises(UnsafeJobOutputError, match="overlaps the jobs directory"):
         nested.submit("test.sleep_count", QUICK, output_dir=tmp_path / "x")  # a parent of it
     with pytest.raises(InvalidJobRequestError, match="output_dir must be a path"):
@@ -337,9 +349,7 @@ def test_item3_free_output_dir_rules(
     assert (home / "new" / "step_00001.txt").is_file()
 
 
-def test_item3_free_directory_is_stored_as_its_real_path(
-    runner: JobRunner, tmp_path: Path
-) -> None:
+def test_item3_free_directory_is_stored_as_its_real_path(runner: JobRunner, tmp_path: Path) -> None:
     real = tmp_path / "real"
     real.mkdir()
     link = tmp_path / "link"

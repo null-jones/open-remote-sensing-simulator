@@ -1,5 +1,6 @@
 """Only job errors escape (item 5), threads and processes (item 7), bounded text (item 8)."""
 
+import contextlib
 import os
 import shutil
 import subprocess
@@ -22,9 +23,9 @@ from orss.services.jobs import (
     JobErrorInfo,
     JobRunner,
     OperationRegistry,
+    _worker,
     error_info,
 )
-from orss.services.jobs import _worker
 from orss.services.jobs._layout import MAX_OUTCOME_READ_BYTES
 from orss.services.jobs.context import ProgressReporter
 
@@ -158,10 +159,9 @@ def test_a_deleted_or_read_only_jobs_directory_raises_job_errors(
     runner = make_runner()
     damage(runner.jobs_dir)
     try:
-        try:
+        # a JobError is the expected outcome; success is fine too (a read-only directory reads)
+        with contextlib.suppress(JobError):
             CALLS_ON_A_BROKEN_DIRECTORY[call](runner)
-        except JobError:
-            pass  # the expected outcome; success is fine too (a read-only directory can be read)
     finally:
         if runner.jobs_dir.is_dir():
             runner.jobs_dir.chmod(0o700)
@@ -204,7 +204,7 @@ def test_item7_the_runner_can_be_shared_by_threads(runner: JobRunner) -> None:
                 if i == 2:
                     runner.cancel(job.job_id)
                 runner.wait(job.job_id, 60)
-        except BaseException as exc:  # noqa: BLE001
+        except BaseException as exc:
             errors.append(exc)
 
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -332,7 +332,12 @@ def test_item7_an_interrupted_submit_leaves_nothing_after_cleanup(
 
 def test_item7_status_documents_its_side_effects() -> None:
     doc = " ".join((JobRunner.status.__doc__ or "").replace("**", "").split())
-    for word in ("Side effects", "finishes jobs whose worker vanished", "starts queued jobs", "GET"):
+    for word in (
+        "Side effects",
+        "finishes jobs whose worker vanished",
+        "starts queued jobs",
+        "GET",
+    ):
         assert word in doc
 
 
@@ -399,7 +404,9 @@ def test_item8_job_error_info_bounds_whatever_it_is_given() -> None:
     assert "\x1b" not in error_info(exc).message
 
 
-@pytest.mark.parametrize("char", ["\n", "\r", "\t", "\x00", "\x1b", "\x7f", "\u202e", "\u2066", "\u2028"])
+@pytest.mark.parametrize(
+    "char", ["\n", "\r", "\t", "\x00", "\x1b", "\x7f", "\u202e", "\u2066", "\u2028"]
+)
 def test_item8_label_refuses_control_and_bidirectional_characters(
     runner: JobRunner, char: str
 ) -> None:

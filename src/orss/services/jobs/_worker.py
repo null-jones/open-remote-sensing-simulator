@@ -30,7 +30,6 @@ from orss.services.jobs.models import JobErrorInfo, utc_now
 __all__ = ["main", "supervise"]
 
 
-
 def _signal_group(pid: int, sig: signal.Signals) -> None:
     """Signal the process group created for the operation process (``setsid`` made it a leader)."""
     with contextlib.suppress(ProcessLookupError, PermissionError):

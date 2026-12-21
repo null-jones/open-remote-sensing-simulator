@@ -84,10 +84,14 @@ def test_item1_default_cancel_grace_is_validated_like_the_argument(tmp_path: Pat
 def test_item1_a_huge_parameter_is_refused_and_the_runner_stays_usable(runner: JobRunner) -> None:
     """Item 1: a 2 MB parameter made an unreadable job that was stuck for ever."""
     with pytest.raises(InvalidJobParametersError, match="limit is 262144"):
-        runner.submit("test.stress", {"mode": "big_result", "size_bytes": 1, "note": "x" * 2_000_000})
+        runner.submit(
+            "test.stress", {"mode": "big_result", "size_bytes": 1, "note": "x" * 2_000_000}
+        )
     assert list(runner.jobs_dir.glob("job-*")) == []
     # just under the limit is accepted, readable and runs to the end
-    ok = runner.submit("test.stress", {"mode": "big_result", "size_bytes": 1, "note": "x" * 200_000})
+    ok = runner.submit(
+        "test.stress", {"mode": "big_result", "size_bytes": 1, "note": "x" * 200_000}
+    )
     assert runner.status(ok.job_id).job_id == ok.job_id
     assert runner.wait(ok.job_id, 60).status.state == "succeeded"
     assert runner.result(ok.job_id).result == {"text": "x", "number": 0.0, "big": 0}
@@ -143,7 +147,9 @@ def test_item6_submit_refuses_a_non_project_and_a_planted_symlink(
     (project / "outputs" / "job-planted").symlink_to(elsewhere, target_is_directory=True)
     ids = iter(["job-planted"])
     other = JobRunner(
-        runner.jobs_dir, registry=runner._registry, id_factory=lambda: next(ids)  # noqa: SLF001
+        runner.jobs_dir,
+        registry=runner._registry,
+        id_factory=lambda: next(ids),
     )
     with pytest.raises(UnsafeJobOutputError, match="symbolic link"):
         other.submit("test.sleep_count", QUICK, project_root=project)
@@ -187,9 +193,18 @@ def test_item6_inputs_are_pinned_recorded_and_shown(
 @pytest.mark.parametrize(
     ("make", "message"),
     [
-        (lambda rev: [{"kind": "atmosphere", "name": "clear", "revision_id": "0" * 64}], "does not exist"),
-        (lambda rev: [{"kind": "atmosphere", "name": "nope", "revision_id": rev}], "does not exist"),
-        (lambda rev: [{"kind": "atmosphere", "name": "clear", "revision_id": "abc"}], "revision_id"),
+        (
+            lambda rev: [{"kind": "atmosphere", "name": "clear", "revision_id": "0" * 64}],
+            "does not exist",
+        ),
+        (
+            lambda rev: [{"kind": "atmosphere", "name": "nope", "revision_id": rev}],
+            "does not exist",
+        ),
+        (
+            lambda rev: [{"kind": "atmosphere", "name": "clear", "revision_id": "abc"}],
+            "revision_id",
+        ),
         (lambda rev: [{"kind": "mesh", "name": "clear", "revision_id": rev}], "kind"),
         (lambda rev: [{"kind": "atmosphere", "name": "clear"}], "revision_id"),
         (
@@ -204,7 +219,11 @@ def test_item6_inputs_are_pinned_recorded_and_shown(
     ],
 )
 def test_item6_bad_inputs_are_refused_with_the_item_path(
-    runner: JobRunner, project: Path, atmosphere_revision: str, make: Callable[[str], Any], message: str
+    runner: JobRunner,
+    project: Path,
+    atmosphere_revision: str,
+    make: Callable[[str], Any],
+    message: str,
 ) -> None:
     with pytest.raises(InvalidJobRequestError, match=message):
         runner.submit(
@@ -221,7 +240,9 @@ def test_item6_a_revision_prefix_is_not_a_pin(
             "test.sleep_count",
             QUICK,
             project_root=project,
-            inputs=[{"kind": "atmosphere", "name": "clear", "revision_id": atmosphere_revision[:12]}],
+            inputs=[
+                {"kind": "atmosphere", "name": "clear", "revision_id": atmosphere_revision[:12]}
+            ],
         )
 
 
@@ -316,10 +337,12 @@ def test_item6_listing_filters_by_project_and_state(
         runner.wait(job_id, 60)
     assert [j.job_id for j in runner.list_jobs(project_root=project).jobs] == [ok, *reversed(mine)]
     assert [j.job_id for j in runner.list_jobs(project_root=other).jobs] == theirs
-    assert [j.job_id for j in runner.list_jobs(project_root=project, states=["failed"]).jobs] == list(
-        reversed(mine)
-    )
-    assert [j.job_id for j in runner.list_jobs(project_root=project, states=["succeeded"]).jobs] == [ok]
+    assert [
+        j.job_id for j in runner.list_jobs(project_root=project, states=["failed"]).jobs
+    ] == list(reversed(mine))
+    assert [
+        j.job_id for j in runner.list_jobs(project_root=project, states=["succeeded"]).jobs
+    ] == [ok]
     assert runner.list_jobs(project_root=tmp_path / "nowhere").jobs == ()
     assert len(runner.list_jobs().jobs) == 5
 
@@ -360,6 +383,21 @@ def test_item6_change_counter_never_decreases_and_moves_with_every_change(
     assert runner.status(job.job_id).change_counter == counters[-1]  # stable once final
 
 
+def test_item6_change_counter_moves_with_a_state_change_alone(
+    make_runner: Callable[..., JobRunner], wait_for_start: Callable[..., Any]
+) -> None:
+    runner = make_runner(max_concurrent=1)
+    blocker = runner.submit("test.sleep_count", LONG)
+    wait_for_start(runner, blocker.job_id)
+    waiting = runner.submit("test.sleep_count", LONG)  # queued: no progress, no log
+    before = runner.status(waiting.job_id).change_counter
+    assert runner.status(waiting.job_id).change_counter == before  # nothing changed: same value
+    after = runner.cancel(waiting.job_id)
+    assert after.state == "cancelled"
+    assert after.change_counter > before
+    runner.cancel(blocker.job_id)
+
+
 def test_item6_operations_info_includes_the_result_schema(runner: JobRunner) -> None:
     info = {i.name: i for i in runner.operations()}["test.sleep_count"]
     properties = info.result_schema["properties"]
@@ -367,7 +405,7 @@ def test_item6_operations_info_includes_the_result_schema(runner: JobRunner) -> 
     assert "steps" in info.parameters_schema["properties"]  # type: ignore[operator]
 
 
-# ----------------------------------------------------------------------------- item 6: delete, prune
+# --------------------------------------------------------------------- item 6: delete, prune
 
 
 def test_item6_delete_removes_a_final_job_but_not_its_outputs(

@@ -18,6 +18,7 @@ O(k) reads; ``cancel`` O(r); ``delete`` O(1); ``prune`` O(final jobs) reads. See
 for measurements.
 """
 
+import bisect
 import contextlib
 import functools
 import hashlib
@@ -840,6 +841,7 @@ class JobRunner:
                 entry = parse_entry(name)
                 if entry is not None:
                     candidates[entry.seq] = (entry.job_id, entry.project, entry.state or kind)
+        queued_seqs = sorted(seq for seq, (_, _, hint) in candidates.items() if hint == "queued")
         problems: list[JobProblem] = []
         jobs: list[JobStatus] = []
         next_cursor: str | None = None
@@ -856,7 +858,11 @@ class JobRunner:
                 next_cursor = str(last_seq)  # another candidate follows this page
                 break
             try:
-                status = self._status(job_id, log_lines=log_lines)
+                status = self._status(
+                    job_id,
+                    log_lines=log_lines,
+                    queue_position=bisect.bisect_left(queued_seqs, seq) + 1,
+                )
             except UnknownJobError:
                 continue  # deleted while listing
             except JobError as exc:

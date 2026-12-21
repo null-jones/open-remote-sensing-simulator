@@ -95,11 +95,11 @@ def test_item2_a_spawn_failure_ends_the_job_failed_and_never_leaves_it_starting(
     assert job.error is not None
     assert job.error.code == "worker_start_failed"
     assert "cannot fork" in job.error.message
-    assert [p.name for p in (runner.jobs_dir / "final").iterdir()][0].endswith("~failed")
+    assert next(p.name for p in (runner.jobs_dir / "final").iterdir()).endswith("~failed")
     assert list((runner.jobs_dir / "running").iterdir()) == []
-    assert not (runner.jobs_dir / job.job_id / "worker.lock").exists() or not runner._store.is_alive(  # noqa: SLF001
-        job.job_id
-    )
+    assert not (
+        runner.jobs_dir / job.job_id / "worker.lock"
+    ).exists() or not runner._store.is_alive(job.job_id)
 
 
 def test_item2_the_submitter_dying_after_the_spawn_does_not_make_a_running_job_fail(
@@ -136,7 +136,7 @@ def test_item2_the_submitter_dying_after_the_spawn_does_not_make_a_running_job_f
         check=False,
     )
     assert done.returncode == 0, done.stderr
-    (job_id,) = [j.job_id for j in runner.list_jobs().jobs]
+    (job_id,) = (j.job_id for j in runner.list_jobs().jobs)
     seen: set[str] = set()
 
     def finished() -> JobStatus | None:
@@ -230,7 +230,9 @@ def test_item2_a_job_whose_workers_keep_vanishing_fails_after_three_attempts(
 ) -> None:
     paths = prepare(runner.jobs_dir, "doomed", state="starting", seq=1, parameters=QUICK)
     paths.state.write_text(
-        StateFile(state="starting", start_attempts=store_module.MAX_START_ATTEMPTS).model_dump_json()
+        StateFile(
+            state="starting", start_attempts=store_module.MAX_START_ATTEMPTS
+        ).model_dump_json()
     )
     status = runner.status("doomed")
     assert status.state == "failed"
@@ -293,11 +295,11 @@ def test_item4_any_observer_enforces_the_deadline_when_the_supervisor_is_dead(
 
 
 def _supervisor_lock_held(runner: JobRunner, job_id: str) -> bool:
-    return bool(runner._store.supervisor_alive(job_id))  # noqa: SLF001
+    return bool(runner._store.supervisor_alive(job_id))
 
 
 def reconcile(runner: JobRunner, job_id: str) -> StateFile:
-    store = runner._store  # noqa: SLF001
+    store = runner._store
     with store.lock():
         return store.reconcile_locked(job_id, now=lambda: datetime.now(UTC))
 

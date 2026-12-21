@@ -103,8 +103,10 @@ def final_job(runner: JobRunner, prepare: Prepare, job_id: str = "done", **kw: A
     return prepare(runner.jobs_dir, job_id, state="running", **kw)
 
 
-def finalize(runner: JobRunner, job_id: str, *, hard: bool = False, exit_code: int | None = 0) -> StateFile:
-    return runner._store.finalize(  # noqa: SLF001
+def finalize(
+    runner: JobRunner, job_id: str, *, hard: bool = False, exit_code: int | None = 0
+) -> StateFile:
+    return runner._store.finalize(
         job_id, now=datetime.now(UTC), exit_code=exit_code, hard_cancelled=hard
     )
 
@@ -143,7 +145,7 @@ def test_item10_a_final_state_cannot_be_overwritten(runner: JobRunner, prepare: 
     again = finalize(runner, "done", hard=False, exit_code=3)  # a second, different ending
     assert again == first
     assert runner.status("done").state == "cancelled"
-    store = runner._store  # noqa: SLF001
+    store = runner._store
     with store.lock(), pytest.raises(CorruptJobStateError, match="final state is never changed"):
         store.write_state("done", StateFile(state="running"))
     assert runner.status("done").state == "cancelled"
@@ -212,7 +214,9 @@ def test_item10_both_commands_put_dash_p_before_dash_m(
         _worker.supervise(str(jobs), "j2", fd)
     finally:
         os.close(fd)
-    commands = [c for c in seen if "orss.services.jobs._worker" in c or "orss.services.jobs._child" in c]
+    commands = [
+        c for c in seen if "orss.services.jobs._worker" in c or "orss.services.jobs._child" in c
+    ]
     assert len(commands) == 2
     for command in commands:
         assert command[1:3] == ["-P", "-m"]  # -P (no cwd on sys.path) takes effect before -m
@@ -255,7 +259,9 @@ def test_item10_cancel_requested_is_false_once_a_cooperatively_cancelled_job_has
 def test_item10_wait_refuses_a_negative_timeout_before_looking_for_the_job(
     runner: JobRunner, timeout: float
 ) -> None:
-    with pytest.raises(InvalidJobRequestError, match=r"timeout_s must be a finite number 0 or more"):
+    with pytest.raises(
+        InvalidJobRequestError, match=r"timeout_s must be a finite number 0 or more"
+    ):
         runner.wait("job-whatever", timeout)
     assert runner.wait("job-whatever-0"[:0] or runner.submit("test.fail", {}).job_id, 0).status
 
