@@ -46,12 +46,19 @@ Time (Eqs. 5-7). The default is the constant ``DEFAULT_DELTA_T_S`` = 69.0 s, rep
 minute changes the ephemeris epoch by 60 s and the Sun's ecliptic longitude by about
 7e-4 degrees, so a constant is adequate at the 0.01 degree level for 2000-2050 (delta T is 64 s
 in 2000 and expected to be about 70-75 s in 2050). Pass ``delta_t_s`` to override it.
-The accepted range is ``|delta_t_s| <= MAX_ABS_DELTA_T_S`` = 86 400 s: the long-term
-parabola delta T = -20 + 32 u^2 s (u in centuries from 1820, Morrison and Stephenson 2004)
-gives about 1.1e4 s at year 1 and 5.6e4 s at year 6000, the ends of the years the algorithm
-is valid for, so one day covers every year accepted here
-with margin while refusing values that are plainly a unit mistake (a value in milliseconds or
-microseconds, for example).
+The accepted range depends on the year ``y``::
+
+    |delta_t_s| <= min(MAX_ABS_DELTA_T_S, 7200 + 64 u^2) s,    u = (y - 1820) / 100
+
+``64 u^2`` is twice the leading term of the long-term parabola ``delta T = -20 + 32 u^2`` s used
+by the NASA eclipse site's polynomial expressions (Espenak and Meeus, after Morrison and
+Stephenson 2004, https://eclipse.gsfc.nasa.gov/SEhelp/deltatpoly2004.html). The envelope is
+deliberately generous (two hours of slack): it is a guard against unit mistakes, not an estimate of
+delta T. It is about 7500 s for the 2020s, so 69000 (69 s written in milliseconds) is refused,
+about 28000 s at year 1 (the page's value there is about 1.06e4 s) and capped at 86400 s from
+about year 5300. A value in milliseconds is accepted again only where the envelope passes it
+(years after about 4900). For several times, the year closest to 1820 sets the
+limit.
 """
 
 from __future__ import annotations
@@ -97,8 +104,12 @@ DEFAULT_DELTA_T_S = 69.0
 MIN_HEIGHT_M = -500.0
 MAX_HEIGHT_M = 100_000.0
 
-#: Largest accepted ``abs(delta_t_s)``, seconds (see the module docstring).
+#: Largest accepted ``abs(delta_t_s)`` in any year, seconds; the limit for a given year is
+#: smaller (see the module docstring).
 MAX_ABS_DELTA_T_S = 86_400.0
+# The year-dependent limit: _DELTA_T_SLACK_S + _DELTA_T_PARABOLA_S * ((year - 1820) / 100)**2.
+_DELTA_T_SLACK_S = 7200.0
+_DELTA_T_PARABOLA_S = 64.0
 
 #: Validity of the algorithm intersected with the years Python's ``datetime`` can represent.
 _MIN_YEAR = 1
@@ -566,6 +577,23 @@ class SolarPosition:
     earth_sun_distance_au: float | FloatArray
 
 
+def _check_delta_t_for_years(delta_t_s: float, julian_day: FloatArray) -> None:
+    """Refuse a delta T outside the envelope for the dates (see the module docstring)."""
+    if julian_day.size == 0:
+        return
+    # Year to within a few days, ample for an envelope that changes over centuries.
+    year = 2000.0 + (julian_day - 2451545.0) / 365.2425
+    centuries = np.abs(year - 1820.0) / 100.0
+    nearest = float(np.min(centuries))
+    limit = min(MAX_ABS_DELTA_T_S, _DELTA_T_SLACK_S + _DELTA_T_PARABOLA_S * nearest**2)
+    if abs(delta_t_s) > limit:
+        raise InvalidDeltaTError(
+            f"delta_t_s must lie in [-{limit:.0f}, {limit:.0f}] seconds for these dates "
+            f"(TT - UT1 is about 69 s in the 2020s; give seconds, not milliseconds), "
+            f"got {delta_t_s:g}."
+        )
+
+
 def solar_position(
     time_utc: datetime | Sequence[datetime] | NDArray[np.object_],
     latitude_deg: ArrayLike,
@@ -592,8 +620,9 @@ def solar_position(
         longitude_deg: Longitude in degrees, positive east, in [-180, 360].
         height_m: Observer height above the ellipsoid in metres, in
             [:data:`MIN_HEIGHT_M`, :data:`MAX_HEIGHT_M`] = [-500, 100000] (default 0).
-        delta_t_s: TT - UT1 in seconds, a single number with absolute value at most
-            :data:`MAX_ABS_DELTA_T_S` = 86400 (default :data:`DEFAULT_DELTA_T_S`).
+        delta_t_s: TT - UT1 in seconds, a single number whose absolute value is at most
+            ``min(86400, 7200 + 64 ((year - 1820) / 100)^2)`` (see the module docstring;
+            default :data:`DEFAULT_DELTA_T_S`).
 
     Booleans, strings and other non-numbers are refused for every numeric argument.
 
@@ -611,7 +640,8 @@ def solar_position(
             not a real number (a bool, a string, ...).
         InputShapeError: ``time_utc`` and the site arguments cannot be broadcast together.
         InvalidHeightError: ``height_m`` outside [-500, 100000] m.
-        InvalidDeltaTError: ``delta_t_s`` outside [-86400, 86400] s.
+        InvalidDeltaTError: ``delta_t_s`` outside the year-dependent envelope (never more than
+            86400 s in magnitude).
         InvalidLatitudeError: latitude outside [-90, 90].
         InvalidLongitudeError: longitude outside [-180, 360].
 
@@ -644,6 +674,7 @@ def solar_position(
         )
 
     jd = _julian_day(time_utc)
+    _check_delta_t_for_years(float(delta_t), jd)
     shape = _broadcast_shape(
         ("time_utc", np.shape(jd)),
         ("latitude_deg", lat.shape),

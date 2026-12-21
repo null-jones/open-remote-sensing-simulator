@@ -89,7 +89,8 @@ MAX_ZENITH_DEG = 70.0
 #: model allows any ``g`` in (-1, 1); the backend refuses the rest.
 MAX_ABS_ASYMMETRY = 0.999
 #: Wavelength range accepted by the backend, nm. The Rayleigh fit is stated for 250-1000 nm
-#: (to 0.05 %); above 1000 nm it is an extrapolation whose absolute error is below 3e-5.
+#: (to 0.05 %); above 1000 nm it is an extrapolation whose absolute error is below 3e-5 (10.1 %
+#: above a first-principles calculation at 2600 nm).
 MIN_WAVELENGTH_NM = 250.0
 MAX_WAVELENGTH_NM = 2600.0
 
@@ -103,6 +104,12 @@ _BWDS_D = 0.0027059889  # coefficient of lambda^-2 in the denominator
 _BWDS_E = -85.968563  # coefficient of lambda^2 in the denominator
 
 _ANGSTROM_REFERENCE_NM = 550.0
+
+# Estimated shortfall of the single-scattering path radiance against a scalar multiple-scattering
+# solver, (slant optical depth, percent low), for the accuracy note of the tables. An envelope of
+# the reference cases in docs/physics/atmosphere.md section 5, linear in between; not a bound.
+_PATH_BIAS_SLANT = (0.0, 0.03, 0.08, 0.23, 0.34, 0.69, 0.98)
+_PATH_BIAS_PERCENT = (0.0, 6.0, 11.0, 21.0, 31.0, 52.0, 64.0)
 
 # Default quadrature: Gauss-Legendre panels graded geometrically towards the sun's cosine.
 _DEFAULT_NODES_PER_PANEL = 8
@@ -947,8 +954,9 @@ def spherical_albedo(
     (see :func:`_albedo_quadrature`). With more distinct ``tau`` than ``interpolation_nodes``,
     ``S_R`` and ``S_a`` are evaluated at Chebyshev nodes in ``ln tau`` and interpolated (see
     :func:`_chebyshev_interpolated_integrals`): relative change from direct evaluation below
-    1e-8 (tested); with fewer, or with ``interpolation_nodes=None``, every ``tau`` is
-    evaluated directly.
+    1e-8 for ``tau`` up to 1 (tested; it degrades beyond: 7e-9 at ``tau`` 50, 1.1e-6 at 1000,
+    far outside what :class:`AnalyticBackend` accepts); with fewer distinct ``tau``, or with
+    ``interpolation_nodes=None``, every ``tau`` is evaluated directly.
 
     Accuracy of the default quadrature, against a brute-force ``scipy.integrate.quad`` integral
     over both cosines and the azimuth of the phase function itself (table in
@@ -972,10 +980,12 @@ def spherical_albedo(
         InvalidAnalyticArgumentError: an integer argument out of range.
         OutsideAnalyticValidityError: ``|g|`` above :data:`MAX_ABS_ASYMMETRY`.
 
-    Validity: a **low-accuracy approximation**: multiple scattering, which dominates the
-    albedo of a thick layer, is omitted. It matters only for a bright surface, where the
-    surface-atmosphere coupling is ``1 / (1 - rho s)``. Not checked against a published
-    value; checked against an independent quadrature and the thin limit.
+    Validity: a **low-accuracy approximation**: multiple scattering, which dominates the albedo
+    of a thick layer, is omitted (``s`` is 16 % low for pure Rayleigh at depth 0.10, 31 % for
+    the reference case at 550 nm and 58 % at ``aod_550nm`` 0.5; see the document, 5.8). It
+    matters only for a bright surface, where the surface-atmosphere coupling is ``1 / (1 - rho
+    s)``. Not checked against a published value; checked against an independent quadrature and
+    the thin limit.
     """
     nodes = _positive_integer("nodes_per_panel", nodes_per_panel, minimum=1)
     levels = _positive_integer("refinements", refinements, minimum=0)
@@ -1005,23 +1015,43 @@ def spherical_albedo(
     return result
 
 
+def _accuracy_note(slant_optical_depth: float) -> str:
+    """The tables' ``approximation`` text: the method and an estimate of its error at the
+    largest slant optical depth ``tau / min(mu0, mu)`` of the grid."""
+    percent = float(np.interp(slant_optical_depth, _PATH_BIAS_SLANT, _PATH_BIAS_PERCENT))
+    return (
+        f"single-scattering; estimated accuracy (not a bound): path radiance about {percent:.0f}% "
+        f"low at slant optical depth {slant_optical_depth:.2f}, the largest on this grid "
+        "(docs/physics/atmosphere.md section 5)"
+    )
+
+
 @dataclass(frozen=True)
 class AnalyticBackend:
     """The analytic single-scattering clear-sky backend (no gas absorption).
 
     **This backend is for previews and tests, not for quantitative work.** Its limits
     (:data:`MAX_ZENITH_DEG`, :data:`MAX_SLANT_OPTICAL_DEPTH`, :data:`MAX_ABS_ASYMMETRY` and the
-    wavelength range) are *refusal limits*: they stop cases where the model is known to be
-    wrong by a large factor, and say nothing about accuracy inside them.
+    wavelength range) are *refusal limits*, not accuracy guarantees. The slant-depth limit only
+    stops the error from growing without bound: inside it the error is still large (at the limit
+    path radiance is about 64 % low, a factor of nearly 3).
 
-    Measured accuracy (the project's review of 2026-12-20, against a multiple-scattering
-    solver and a published 6S run; these are measurements for specific cases inside the
-    accepted range, not bounds):
+    Measured accuracy (single against scalar multiple scattering, project review of 2026-12-20;
+    specific cases, not bounds). Reference case: ``aod_550nm`` 0.1, sun zenith 30 degrees, nadir
+    view; "slant depth" is ``tau / min(mu0, mu)``:
 
-    - path radiance is 21 % low at 550 nm and 30 % low at 450 nm;
-    - sky (diffuse) irradiance is 16 to 27 % low;
+    - path radiance is 21 % low at 550 nm and 30 % low at 450 nm in the reference case, about
+      50 % low at slant depth 0.7 and 64 % low at the limit;
+    - at slant depth 0.23 and above: sky (diffuse) irradiance is 16 to 42 % low, the diffuse
+      upward transmittance ``t_d`` 15 to 39 % low and the spherical albedo ``s`` 31 to 66 % low;
+    - at-sensor radiance of a uniform scene (reflectance 0.05 to 0.3) is 7 to 12 % low at 550 nm
+      in the reference case, rising to about 50 % at the limit;
     - the isotropic sky misstates the diffuse irradiance on a 30 degree slope by 20 to 65 %
       and in shadow by a factor of 2 to 4.
+
+    The table of cases is in ``docs/physics/atmosphere.md`` section 5. The returned tables'
+    ``approximation`` text carries an estimate of the path radiance error for their own slant
+    optical depth.
 
     Single scattering omits multiple scattering (largest in the blue and for thick layers),
     gas absorption, polarisation, sphericity and refraction; the isotropic sky discards the
@@ -1046,14 +1076,15 @@ class AnalyticBackend:
 
     @property
     def version(self) -> str:
-        """``"2"`` plus a digest of the solar spectrum, so a different spectrum gives a
+        """``"3"`` plus a digest of the solar spectrum, so a different spectrum gives a
         different cache key.
 
-        The algorithm version is bumped whenever an output value changes. ``"2"`` (WP-1.4f):
+        The algorithm version is bumped whenever an output value changes. ``"3"`` (WP-1.4i): the
+        ``approximation`` text carries an estimated accuracy. ``"2"`` (WP-1.4f):
         the spherical albedo of backscattering aerosol (``g < 0``) is corrected, the diffuse
         upward transmittance is no longer zero, and the albedo is evaluated by interpolation
         (changes below 1e-8 relative)."""
-        return f"2+{self.solar_1au.digest()[:12]}"
+        return f"3+{self.solar_1au.digest()[:12]}"
 
     def compute(
         self, state: AtmosphereState, geometry: SunViewGeometry, grid: SpectralGrid
@@ -1068,6 +1099,10 @@ class AnalyticBackend:
 
         The diffuse upward transmittance is :func:`diffuse_upward_transmittance` at the view
         zenith.
+
+        ``approximation`` is ``"single-scattering; estimated accuracy (not a bound): path radiance
+        about N% low at slant optical depth X, ..."``, with ``X`` the largest ``tau / min(mu0,
+        mu)`` on ``grid`` (so it depends on the grid as well as the atmosphere and geometry).
 
         Raises:
             InvalidSolarSpectrumError: the solar spectrum does not cover the bins of ``grid``.
@@ -1133,5 +1168,5 @@ class AnalyticBackend:
             backend_version=self.version,
             solar_label=self.solar_1au.label,
             solar_is_synthetic=self.solar_1au.is_synthetic,
-            approximation="single-scattering",
+            approximation=_accuracy_note(float(slant[worst])),
         )
