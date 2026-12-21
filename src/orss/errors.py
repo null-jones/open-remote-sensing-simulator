@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 __all__ = [
     "BandCoverageError",
     "CompressedChunkError",
+    "CorruptJobStateError",
     "CorruptProductError",
     "GridMismatchError",
     "InstrumentError",
@@ -31,15 +32,22 @@ __all__ = [
     "InstrumentShapeError",
     "InvalidGridError",
     "InvalidInstrumentParameterError",
+    "InvalidJobParametersError",
+    "InvalidJobRequestError",
     "InvalidPhysicalInputError",
     "InvalidProductError",
+    "InvalidProgressError",
     "InvalidResponseError",
     "InvalidSignalError",
     "InvalidSpectrumError",
+    "JobCancelledError",
+    "JobError",
+    "JobNotFinishedError",
     "LimitExceededError",
     "MissingApertureError",
     "MissingChunkError",
     "MissingProvenanceError",
+    "OperationRegistrationError",
     "OrssError",
     "OutputTooLargeError",
     "ProductAccessError",
@@ -62,7 +70,9 @@ __all__ = [
     "StoreChangedError",
     "TargetExistsError",
     "TruncatedDataError",
+    "UnknownJobError",
     "UnknownMetadataKeyError",
+    "UnknownOperationError",
     "UnreplaceableTargetError",
     "UnsafePathError",
     "UnsupportedCodecError",
@@ -320,3 +330,91 @@ class InstrumentOutputTooLargeError(InstrumentError, OutputTooLargeError):
     ``ValueError``), because the spectral core's own tests require ``OutputTooLargeError`` to be
     a ``SpectralError``, so the base was not moved. Catch :class:`InstrumentError` or
     :class:`OrssError` to handle instrument-model errors only."""
+
+
+# ---------------------------------------------------------------------- jobs
+
+
+class JobError(OrssError):
+    """Base class for errors raised by the job runner (:mod:`orss.services.jobs`).
+
+    ``code`` is a stable machine-readable name, ``field_errors`` lists ``(field path, problem)``
+    pairs when a field is at fault, and ``valid`` lists the accepted values or names when there
+    is a closed set (for example the registered operations). The runner's models carry the same
+    three things in :class:`orss.services.jobs.JobErrorInfo`.
+    """
+
+    code: str = "job_error"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        field_errors: Iterable[tuple[str, str]] = (),
+        valid: Iterable[str] = (),
+    ) -> None:
+        super().__init__(message)
+        self.field_errors: tuple[tuple[str, str], ...] = tuple(field_errors)
+        self.valid: tuple[str, ...] = tuple(valid)
+
+
+class UnknownOperationError(JobError):
+    """No operation is registered under the given name; ``valid`` lists the registered names."""
+
+    code = "unknown_operation"
+
+
+class InvalidJobParametersError(JobError):
+    """The parameters do not satisfy the operation's parameter model; ``field_errors`` names
+    each offending field path."""
+
+    code = "invalid_parameters"
+
+
+class InvalidJobRequestError(JobError, ValueError):
+    """A submit, list or wait argument other than the parameters is invalid (an output
+    directory, a label, a timeout, a job-state name, a job id that already exists)."""
+
+    code = "invalid_request"
+
+
+class UnknownJobError(JobError):
+    """No job with this id exists in the jobs directory."""
+
+    code = "unknown_job"
+
+
+class JobNotFinishedError(JobError):
+    """A result was asked for a job that has not reached a final state; poll its status or
+    wait for it first."""
+
+    code = "job_not_finished"
+
+
+class CorruptJobStateError(JobError):
+    """A job's state file is missing, truncated or does not match its schema. The message names
+    the file; the job directory is left untouched for inspection."""
+
+    code = "corrupt_job_state"
+
+
+class OperationRegistrationError(JobError):
+    """An operation cannot be registered: an import path does not resolve, a model is not a
+    pydantic model with ``extra="forbid"`` (parameters) or ``frozen=True`` (result), or the
+    function has the wrong shape."""
+
+    code = "invalid_operation_registration"
+
+
+class InvalidProgressError(JobError, ValueError):
+    """An operation reported a progress fraction outside 0 to 1 (or not a number)."""
+
+    code = "invalid_progress"
+
+
+class JobCancelledError(JobError):
+    """Raised by ``CancellationToken.raise_if_cancelled`` inside an operation once cancellation
+    was requested. Let it propagate: the worker then records the job as cancelled. Do not
+    catch it with a broad ``except Exception``."""
+
+    code = "cancelled"
