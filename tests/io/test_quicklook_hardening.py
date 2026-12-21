@@ -302,6 +302,21 @@ def test_float64_range_beyond_the_maximum_difference_renders_without_warning() -
     assert decode(default.png)[0, :, 0].tolist() == [0, 128, 255]
 
 
+def test_percentile_interpolation_of_adjacent_extremes_cannot_overflow() -> None:
+    """WP-1.7g finding 3: with two values -1.7e308 and 1.7e308 the default percentiles 2 and 98
+    interpolate between neighbours whose difference overflows: written as a (1 - w) + b w,
+    lo = -1.7e308 * 0.96 and hi = +1.7e308 * 0.96 (0.98 - 0.02 = 0.96), both finite. The
+    pixels are below lo and above hi: levels 0 and 255."""
+    data = np.array([[-1.7e308, 1.7e308]])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = render_quicklook(data)
+    assert decode(result.png)[0, :, 0].tolist() == [0, 255]
+    lo, hi = result.stretch[0]
+    assert lo == pytest.approx(-1.7e308 * 0.96, rel=1e-12, abs=0)
+    assert hi == pytest.approx(1.7e308 * 0.96, rel=1e-12, abs=0)
+
+
 def test_mask_layers_are_downsampled_by_nearest_sample() -> None:
     """WP-1.7g finding 3 (categorical): a mask never gets an averaged, invented class.
 

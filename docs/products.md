@@ -322,7 +322,10 @@ assert tuple(np.asarray(picture)[0, 0]) == (255, 0, 255)  # the all-NaN pixel is
 transparent = render_quicklook(product["radiance"], bands=0, transparent_nodata=True)
 rgba = Image.open(BytesIO(transparent.png))
 assert rgba.mode == "RGBA" and np.asarray(rgba)[0, 0, 3] == 0
-assert render_quicklook(product["radiance"], bands=0).png == render_quicklook(product["radiance"], bands=0).png
+assert (
+    render_quicklook(product["radiance"], bands=0).png
+    == render_quicklook(product["radiance"], bands=0).png
+)
 ```
 
 ## 6. Determinism and its limits
