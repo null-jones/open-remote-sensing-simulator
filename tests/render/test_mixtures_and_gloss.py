@@ -15,6 +15,7 @@ from tests.render.render_helpers import (
     z_of_means,
 )
 
+from orss.atmosphere.model import IsotropicSky
 from orss.errors import RenderError
 from orss.render.camera import direction_vector
 from orss.render.geometry import Instance
@@ -187,3 +188,54 @@ def test_a_glossy_plate_matches_the_closed_form_and_quadrature(view_zenith_deg):
     error = values.std(0, ddof=1) / math.sqrt(len(values))
     assert np.all(np.abs(values.mean(0) - want_sky) <= 5 * error + 2e-4 * want_sky)
     np.testing.assert_allclose(values.mean(0), want_sky, rtol=0.01)
+
+
+class Cap:
+    """A sky that is bright within 25 degrees of the sun's side, at 30 degrees from the zenith."""
+
+    name = "cap"
+
+    def evaluate(self, zenith_deg, azimuth_deg):
+        zenith, azimuth = np.broadcast_arrays(np.radians(zenith_deg), np.radians(azimuth_deg))
+        towards = direction_vector(SUN_DEG, 180.0)
+        direction = np.stack(
+            [
+                np.sin(zenith) * np.sin(azimuth),
+                np.sin(zenith) * np.cos(azimuth),
+                np.cos(zenith),
+            ],
+            axis=-1,
+        )
+        return np.where(direction @ towards > math.cos(math.radians(25.0)), 1.0, 0.05)
+
+    def to_spec(self):
+        return {}
+
+
+def test_gloss_under_a_concentrated_sky_with_next_event_estimation():
+    wo = direction_vector(30.0, 0.0)
+    mu = (np.arange(2000) + 0.5) / 2000
+    phi = (np.arange(1440) + 0.5) * 2 * math.pi / 1440
+    m, p = np.meshgrid(mu, phi, indexing="ij")
+    s = np.sqrt(1 - m**2)
+    wi = np.stack([s * np.cos(p), s * np.sin(p), m], axis=-1)
+    bright = Cap().evaluate(np.degrees(np.arccos(m)), np.degrees(p) * 0 + 90 - np.degrees(p))
+    want = (brdf(wo, wi) * (m * bright)[..., None]).sum((0, 1)) * (2 * math.pi / 1440 / 2000)
+
+    def make(seed: int) -> Renderer:
+        material = Gloss(curve("a", *A), curve("f0", *F0), ALPHA)
+        scene = parts_scene([(*plane(40.0, 0.01), [0])], [material])
+        return Renderer(
+            scene,
+            small_camera(8, 8, view_zenith_deg=30.0, projection="orthographic"),
+            SUN_DEG,
+            180.0,
+            sky_bases=(IsotropicSky(), Cap()),
+            settings=settings(samples_per_pixel=256, seed=seed),
+        )
+
+    _, k_sky = renders(make, 8, 61)
+    values = k_sky[:, 1].mean((1, 2))
+    error = values.std(0, ddof=1) / math.sqrt(len(values))
+    assert np.all(np.abs(values.mean(0) - want) <= 5 * error + 2e-3 * want)
+    np.testing.assert_allclose(values.mean(0), want, rtol=0.02)
