@@ -206,13 +206,15 @@ def test_an_all_invalid_frame_is_all_no_data() -> None:
 
 
 def test_a_valid_pixel_can_read_zero_so_the_mask_is_authoritative() -> None:
-    """With no bias a dark valid pixel reads 0 half the time: ``dn == 0`` is not a missing-data
-    test; ``valid`` is."""
+    """With no bias and ``reserve_zero=False`` a dark valid pixel reads 0 half the time: ``dn ==
+    0`` is not a missing-data test; ``valid`` is. (With the default ``reserve_zero=True`` it is,
+    see ``test_wp16c_final_fixes.py``.)"""
     dark = np.zeros((1, 2000, GRID.size))
     params = detector_parameters_from_spec(sensor_spec(bit_depth=12, bias_dn=0.0))
     bands = band_set_from_spec(sensor_spec(bit_depth=12, bias_dn=0.0), GRID)
-    got = simulate_dn(dark, GRID, bands, params, S_FRAME)
+    got = simulate_dn(dark, GRID, bands, params, S_FRAME, reserve_zero=False)
     assert got.valid.all()
+    assert not got.zero_reserved
     assert (got.dn == 0).mean() > 0.3
 
 

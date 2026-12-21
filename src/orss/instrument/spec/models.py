@@ -25,6 +25,7 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import AllowInfNan, Field, Strict, model_validator
 
+from orss.instrument._defaults import default_bias_dn
 from orss.specs.base import (
     MIN_FWHM_NM,
     MIN_GRID_STEP_NM,
@@ -367,10 +368,6 @@ class Platform(SpecModel):
     )
 
 
-DEFAULT_BIAS_DN = 2.0
-"""Bias level of a detector that does not set ``bias_dn``, DN (see ``Detector.bias_dn``)."""
-
-
 class Detector(SpecModel):
     """Detector radiometry.
 
@@ -409,9 +406,11 @@ class Detector(SpecModel):
         ge=0,
         description="Offset (bias) level in DN added to every reading before rounding and "
         "clipping, so that read noise on a dark pixel is not clipped at DN 0. Must be below the "
-        "largest DN. Default (null): 2 DN, or 0 for a 1-bit detector. 2 DN keeps under 0.5% of "
-        "dark pixels at DN 0 (EMVA 1288 Release 4.0, 2.7) for the default detector; raise it "
-        "when read noise in DN is larger (about 0.5 DN plus 2.6 noise standard deviations).",
+        "largest DN. Default (null): ceil(0.5 + 3 sigma / gain) DN, at least 2 and below the "
+        "largest DN (0 for a 1-bit detector), with sigma the dark noise in electrons "
+        "sqrt(read_noise^2 + dark_current * integration_time + offset_nonuniformity^2 + "
+        "(drnu * dark_current * integration_time)^2) and gain the conversion gain; this keeps "
+        "fewer than 0.5% of dark pixels at DN 0 (EMVA 1288 Release 4.0, 2.7 and 6.5).",
     )
     prnu_relative_std: FiniteFloat = Field(
         default=0.0,
@@ -438,11 +437,27 @@ class Detector(SpecModel):
     )
 
     @property
+    def effective_gain_electrons_per_dn(self) -> float:
+        """The gain used: ``gain_electrons_per_dn``, or ``full_well / (2**bit_depth - 1)``."""
+        if self.gain_electrons_per_dn is not None:
+            return float(self.gain_electrons_per_dn)
+        return float(self.full_well_electrons / (2**self.bit_depth - 1))
+
+    @property
     def effective_bias_dn(self) -> float:
-        """The bias level used: ``bias_dn``, or the default of 2 DN (0 if the largest DN is 1)."""
+        """The bias level used: ``bias_dn``, or the default rule of
+        :func:`orss.instrument._defaults.default_bias_dn` (the same one
+        :class:`~orss.instrument.DetectorParameters` applies)."""
         if self.bias_dn is not None:
             return self.bias_dn
-        return DEFAULT_BIAS_DN if 2**self.bit_depth - 1 > DEFAULT_BIAS_DN else 0.0
+        return default_bias_dn(
+            bit_depth=self.bit_depth,
+            gain_electrons_per_dn=self.effective_gain_electrons_per_dn,
+            read_noise_electrons=self.read_noise_electrons,
+            dark_electrons=self.dark_current_electrons_per_s * self.integration_time_s,
+            offset_nonuniformity_electrons=self.offset_nonuniformity_electrons,
+            drnu_relative_std=self.drnu_relative_std,
+        )
 
     @model_validator(mode="after")
     def _check_bias(self) -> Self:

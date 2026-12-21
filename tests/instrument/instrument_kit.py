@@ -66,7 +66,8 @@ def sensor_spec(**kwargs: Any) -> SensorSpec:
 
 
 def make_params(**changes: Any) -> DetectorParameters:
-    """A plain detector: 100 ke- well, 10 e- read, 10 e- dark, 16 bit, gain 1.5259 e-/DN."""
+    """A plain detector: 100 ke- well, 10 e- read, 10 e- dark, 16 bit, gain 1.5259 e-/DN, and a
+    bias of 0 DN (pass ``bias_dn=None`` for the rule-based default bias)."""
     base: dict[str, Any] = {
         "quantum_efficiency": 0.8,
         "integration_time_s": 2e-3,
@@ -77,6 +78,7 @@ def make_params(**changes: Any) -> DetectorParameters:
         "read_noise_electrons": 10.0,
         "dark_current_electrons_per_s": 5_000.0,
         "bit_depth": 16,
+        "bias_dn": 0.0,
     }
     base.update(changes)
     return DetectorParameters(**base)

@@ -462,9 +462,15 @@ def test_pattern_kind_and_row_shape_must_match_the_signal() -> None:
     wrong_kind = offset_pattern((3,), std_electrons=1.0, seed=1)
     with pytest.raises(InvalidInstrumentParameterError, match="prnu_gain"):
         collect_charge(np.ones((2, 3)), PARAMS, 1, prnu_gain=wrong_kind)
-    wrong_shape = prnu_pattern((4,), relative_std=0.01, seed=1)
+    too_few_columns = prnu_pattern((2,), relative_std=0.01, seed=1)
     with pytest.raises(InstrumentShapeError, match="prnu_gain"):
-        collect_charge(np.ones((2, 3)), PARAMS, 1, prnu_gain=wrong_shape)
+        collect_charge(np.ones((2, 3)), PARAMS, 1, prnu_gain=too_few_columns)
+    wrong_bands = prnu_pattern((3, 4), relative_std=0.01, seed=1)
+    with pytest.raises(InstrumentShapeError, match="prnu_gain"):
+        collect_charge(np.ones((2, 3, 5)), PARAMS, 1, prnu_gain=wrong_bands)
+    wrong_ndim = prnu_pattern((3, 4), relative_std=0.01, seed=1)
+    with pytest.raises(InstrumentShapeError, match="prnu_gain"):
+        collect_charge(np.ones((2, 3)), PARAMS, 1, prnu_gain=wrong_ndim)
 
 
 # -------------------------------------------------------------------------- analytic SNR
@@ -483,8 +489,9 @@ def test_analytic_snr_overflow_raises_instead_of_warning(signal: float) -> None:
 
 
 def test_analytic_snr_overflow_from_a_huge_gain_and_in_snr_for_radiance() -> None:
-    with pytest.raises(InvalidSignalError, match="overflow"):
-        analytic_snr(np.array([1.0]), make_params(gain_electrons_per_dn=1e200))
+    # A huge gain can no longer overflow the budget: the parameters refuse it (1e-6 to 1e9).
+    with pytest.raises(InvalidInstrumentParameterError, match="gain_electrons_per_dn"):
+        make_params(gain_electrons_per_dn=1e200)
     with pytest.raises(InvalidSignalError, match="overflow"):
         snr_for_radiance(np.full((1, GRID.size), 1e300), GRID, BANDS, PARAMS)
     ok = analytic_snr(np.array([1e100]), make_params(prnu_relative_std=0.1))

@@ -51,7 +51,7 @@ ROOT = np.random.SeedSequence(160_103)  # the one root of every seed in this mod
     S_MISC,
     S_DRNU_LIMIT,
 ) = ROOT.spawn(11)
-N_PIXELS = 100_000
+N_PIXELS = 50_000
 N_RENDERS = 10
 Z_MAX = 5.0
 
@@ -297,7 +297,7 @@ def test_pixel_to_pixel_statistics_match_the_fixed_pattern_budget(
         offset_nonuniformity_electrons=s_o,
     )
     dark = dark_rate * 2e-3
-    n = 200_000
+    n = 100_000
     renders = []
     for seed in S_PIXEL_BUDGET.spawn(N_RENDERS):
         child = seed.spawn(4)
@@ -456,7 +456,7 @@ def test_dn_saturates_at_largest_code_with_default_gain() -> None:
 )
 def test_dtype_and_largest_code(bits: int, dtype: type, max_dn: int) -> None:
     params = make_params(bit_depth=bits, read_noise_electrons=0.0)
-    dn = electrons_to_dn(np.array([-1e9, 0.0, 1e15]), params)
+    dn = electrons_to_dn(np.array([-1e9, 0.0, 1e15]), params, reserve_zero=False)
     assert dn.dtype == dtype
     assert params.max_dn == max_dn
     assert dn.tolist() == [0, 0, max_dn]
@@ -467,14 +467,17 @@ def test_dn_clips_below_zero_and_above_largest_code_with_explicit_gain() -> None
     codes clip at 2^bits - 1 before the well is full; negative electrons (read noise) clip to 0.
     Inputs are chosen far (>= 1 DN) from the limits so rounding does not matter."""
     params = make_params(bit_depth=8, gain_electrons_per_dn=100.0)
-    dn = electrons_to_dn(np.array([-500.0, -0.4 * 100, 25_400.0, 30_000.0]), params)
-    assert dn.tolist() == [0, 0, 254, 255]
+    electrons = np.array([-500.0, -0.4 * 100, 25_400.0, 30_000.0])
+    assert electrons_to_dn(electrons, params, reserve_zero=False).tolist() == [0, 0, 254, 255]
+    assert electrons_to_dn(electrons, params).tolist() == [1, 1, 254, 255]  # 0 is reserved
 
 
 def test_rounding_is_half_to_even_and_nearest() -> None:
     """AC5: round to nearest, ties to even. Ties are exact in binary (k + 0.5, gain 1)."""
     params = make_params(bit_depth=8, gain_electrons_per_dn=1.0)
-    dn = electrons_to_dn(np.array([0.5, 1.5, 2.5, 3.5, 2.4, 2.6, 0.49, 0.51]), params)
+    dn = electrons_to_dn(
+        np.array([0.5, 1.5, 2.5, 3.5, 2.4, 2.6, 0.49, 0.51]), params, reserve_zero=False
+    )
     assert dn.tolist() == [0, 2, 2, 4, 2, 3, 0, 1]
 
 

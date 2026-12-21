@@ -277,6 +277,8 @@ class SourceOverwriteError(TargetExistsError):
     """A writer was asked to write a lazy product over the very store it reads from. The source
     would be replaced while it is being read; nothing was written. Write to another name and
     rename it afterwards."""
+
+
 class InstrumentError(OrssError):
     """Base class for errors raised by the instrument model (:mod:`orss.instrument`)."""
 

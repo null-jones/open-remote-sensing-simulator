@@ -46,7 +46,13 @@ from orss.errors import (
     InstrumentShapeError,
     InvalidSignalError,
 )
-from orss.instrument._validate import as_real_array, integer, require_instance
+from orss.instrument._validate import (
+    as_real_array,
+    check_output_bytes,
+    integer,
+    require_instance,
+)
+from orss.instrument.limits import DEFAULT_MAX_OUTPUT_BYTES
 from orss.instrument.params import DetectorParameters
 
 __all__ = [
@@ -122,6 +128,14 @@ def _check_inputs(
     return array
 
 
+def _check_band_output(
+    name: str, array: NDArray[Any], n_bands: int, bytes_per_element: int, limit: object
+) -> None:
+    """Refuse, before allocating, an output of ``(pixels, n_bands)`` above ``limit`` bytes."""
+    n_pixels = math.prod(array.shape[:-1]) if array.ndim > 1 else 1
+    check_output_bytes(name, n_pixels * n_bands, bytes_per_element, limit)
+
+
 def _blocks(array: NDArray[Any], max_chunk_bytes: int) -> Iterator[slice]:
     """Row slices (axis 0) of at most ``max_chunk_bytes`` float64 each, at least one row."""
     per_row = math.prod(array.shape[1:]) * 8
@@ -130,15 +144,27 @@ def _blocks(array: NDArray[Any], max_chunk_bytes: int) -> Iterator[slice]:
         yield slice(start, min(start + step, array.shape[0]))
 
 
-def _real_block(block: NDArray[Any]) -> FloatArray:
-    """A float64 block, refusing infinity and negative radiance (NaN stays: it marks missing)."""
+def _real_block(block: NDArray[Any], masked_pixels: NDArray[np.bool_] | None = None) -> FloatArray:
+    """A float64 block, refusing infinity and negative radiance (NaN stays: it marks missing).
+
+    ``masked_pixels`` (shape of the block without its last axis; True where the caller has
+    marked the pixel invalid in every band) exempts those pixels: their spectrum may hold
+    negative or infinite values (atmospheric correction produces negative radiance) and is
+    replaced by 0, since the result there is overwritten by the no-data value anyway. The input
+    is never modified.
+    """
     values: FloatArray = np.asarray(block, dtype=np.float64)
-    if np.isinf(values).any() or (values < 0).any():
-        raise InvalidSignalError(
-            "radiance_w_m2_sr_nm must be non-negative and finite (NaN marks a missing value): "
-            "negative radiance has no photon count; check the units (W m^-2 sr^-1 nm^-1) and "
-            "any atmospheric correction that produced it"
-        )
+    bad = np.isinf(values) | (values < 0)
+    if bad.any():
+        bad_pixel = bad.any(axis=-1)
+        if masked_pixels is None or (bad_pixel & ~masked_pixels).any():
+            raise InvalidSignalError(
+                "radiance_w_m2_sr_nm must be non-negative and finite (NaN marks a missing value): "
+                "negative radiance has no photon count; check the units (W m^-2 sr^-1 nm^-1) "
+                "and any atmospheric correction that produced it; a pixel with negative or "
+                "infinite radiance is accepted only if valid marks it False in every band"
+            )
+        values = np.where(bad_pixel[..., np.newaxis], 0.0, values)
     return values
 
 
@@ -259,6 +285,7 @@ def band_photon_radiance(
     band_set: BandSet,
     *,
     max_chunk_bytes: int = DEFAULT_MAX_CHUNK_BYTES,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> FloatArray:
     """Photon-weighted band integration: band-mean photon radiance of a radiance cube.
 
@@ -273,19 +300,22 @@ def band_photon_radiance(
     Args:
         radiance_w_m2_sr_nm: ``L``, W m^-2 sr^-1 nm^-1, ``(..., n)``, non-negative; NaN marks
             missing values.
-        grid, band_set, max_chunk_bytes: as for :func:`band_radiance`.
+        grid, band_set, max_chunk_bytes, max_output_bytes: as for :func:`band_radiance`.
 
     Returns:
         Shape ``(..., n_bands)``, float64, photons s^-1 m^-2 sr^-1 nm^-1.
 
     Raises:
-        As :func:`band_radiance`; infinite or negative radiance is ``InvalidSignalError``.
+        As :func:`band_radiance`; infinite or negative radiance is ``InvalidSignalError``;
+        ``InstrumentOutputTooLargeError`` above ``max_output_bytes`` (8 bytes per output
+        element).
 
     Thread safety: pure.
 
     Reference: J. R. Schott, *Remote Sensing: The Image Chain Approach*, 2nd ed. (2007).
     """
     array = _check_inputs(radiance_w_m2_sr_nm, grid, band_set, max_chunk_bytes)
+    _check_band_output("the band photon radiance", array, band_set.n_bands, 8, max_output_bytes)
     weights = photon_band_weights(grid, band_set)
     return _photon_mean_blocks(array, weights, max_chunk_bytes)
 
@@ -296,6 +326,7 @@ def band_radiance(
     band_set: BandSet,
     *,
     max_chunk_bytes: int = DEFAULT_MAX_CHUNK_BYTES,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> BandRadiance:
     """Response-weighted mean and band-integrated radiance of a radiance cube.
 
@@ -314,6 +345,8 @@ def band_radiance(
         grid: the wavelength grid of the last axis; must equal ``band_set.grid``.
         band_set: the sensor's bands compiled on ``grid``.
         max_chunk_bytes: block size bound, see the module docstring.
+        max_output_bytes: refuse an output above this many bytes (two float64 arrays, 16 bytes
+            per output element), before allocating anything; default 8 GiB.
 
     Returns:
         :class:`BandRadiance`, arrays of shape ``(..., n_bands)``, float64.
@@ -326,6 +359,7 @@ def band_radiance(
             wrong type or value.
         InvalidSignalError: not a real array (strings, complex, masked, ragged), or infinite or
             negative values.
+        InstrumentOutputTooLargeError: the output would exceed ``max_output_bytes``.
 
     Validity: bands resolved by the grid (guaranteed by the BandSet), radiance smooth enough
     that the grid resolves it (the quadrature is exact for L·R linear between grid points).
@@ -336,6 +370,7 @@ def band_radiance(
     ``docs/physics/spectral.md`` section 5.
     """
     array = _check_inputs(radiance_w_m2_sr_nm, grid, band_set, max_chunk_bytes)
+    _check_band_output("the band radiance", array, band_set.n_bands, 16, max_output_bytes)
     work = array[np.newaxis] if array.ndim == 1 else array
     mean = np.empty((*work.shape[:-1], band_set.n_bands), dtype=np.float64)
     for rows in _blocks(work, max_chunk_bytes):
@@ -355,6 +390,7 @@ def signal_electrons(
     params: DetectorParameters,
     *,
     max_chunk_bytes: int = DEFAULT_MAX_CHUNK_BYTES,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> FloatArray:
     """Mean signal electrons per pixel and band from at-aperture radiance (no noise).
 
@@ -386,14 +422,17 @@ def signal_electrons(
         band_set: bands compiled on ``grid`` (the core's resolution guard has already run).
         params: detector and optics values, see :class:`DetectorParameters`.
         max_chunk_bytes: block size bound, see the module docstring.
+        max_output_bytes: refuse an output above this many bytes (the band photon radiance and
+            the electrons, 16 bytes per output element), before allocating anything; default
+            8 GiB.
 
     Returns:
         Electrons per pixel per exposure, float64, shape ``(..., n_bands)``. Not clipped at
         the full well: saturation is a detector effect applied in :mod:`orss.instrument.noise`.
 
     Raises:
-        As :func:`band_radiance`, and ``InvalidInstrumentParameterError`` for ``params`` of the
-        wrong type.
+        As :func:`band_radiance` (including ``InstrumentOutputTooLargeError``), and
+        ``InvalidInstrumentParameterError`` for ``params`` of the wrong type.
 
     Validity: on-axis; small-angle field of view; no cos^4 fall-off, vignetting or stray light;
     radiance uniform over the pixel's field of view; QE and transmission flat across each band;
@@ -405,8 +444,10 @@ def signal_electrons(
     J. R. Janesick, *Photon Transfer* (SPIE Press, 2007), chapter 3.
     """
     require_instance("params", params, DetectorParameters, "see detector_parameters_from_spec")
+    array = _check_inputs(radiance_w_m2_sr_nm, grid, band_set, max_chunk_bytes)
+    _check_band_output("the signal electrons", array, band_set.n_bands, 16, max_output_bytes)
     photon_mean = band_photon_radiance(
-        radiance_w_m2_sr_nm, grid, band_set, max_chunk_bytes=max_chunk_bytes
+        array, grid, band_set, max_chunk_bytes=max_chunk_bytes, max_output_bytes=max_output_bytes
     )
     result: FloatArray = photon_mean * band_responsivity_electrons(band_set, params)
     return result

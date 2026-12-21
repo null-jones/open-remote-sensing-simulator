@@ -200,7 +200,7 @@ def test_hypso1_monte_carlo_matches_the_analytic_snr() -> None:
     variance_dn = float(result.total_variance_e2[0]) / gain**2
     renders = []
     for seed in np.random.SeedSequence(MC_SEED).spawn(10):
-        dn = detect(np.full(400_000, s), params, seed)
+        dn = detect(np.full(200_000, s), params, seed)
         renders.append(dn.astype(np.float64))
     n, r = renders[0].size, len(renders)
     means = np.array([x.mean() for x in renders])

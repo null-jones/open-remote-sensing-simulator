@@ -39,7 +39,7 @@ GRID = SpectralGrid.regular(400.0, 900.0, 2.0)
 SPEC = sensor_spec(centres_nm=(500.0, 700.0), fwhm_nm=40.0, bit_depth=12)
 PARAMS = detector_parameters_from_spec(SPEC)
 BANDS = band_set_from_spec(SPEC, GRID)
-DN_BYTES = 2 + 1  # uint16 DN + bool mask, per output element
+DN_BYTES = 2 + 2  # uint16 DN + the validity and saturation masks, per output element
 
 
 class Allocations:
@@ -92,7 +92,7 @@ def test_simulate_dn_limit_is_exact_to_the_byte() -> None:
     wide_spec = detector_parameters_from_spec(SPEC)
     assert wide.bit_depth == 20
     assert wide_spec.bit_depth == 12
-    needed32 = 4 * 5 * 2 * (4 + 1)  # 20 bits: uint32 DN
+    needed32 = 4 * 5 * 2 * (4 + 2)  # 20 bits: uint32 DN + two masks
     assert simulate_dn(cube, GRID, BANDS, wide, 1, max_output_bytes=needed32).dn.dtype == np.uint32
     with pytest.raises(InstrumentOutputTooLargeError):
         simulate_dn(cube, GRID, BANDS, wide, 1, max_output_bytes=needed32 - 1)

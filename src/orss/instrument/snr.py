@@ -13,7 +13,8 @@ from numpy.typing import ArrayLike, NDArray
 
 from orss.core import BandSet, SpectralGrid
 from orss.errors import InvalidInstrumentParameterError, InvalidSignalError
-from orss.instrument._validate import as_real_array, require_instance
+from orss.instrument._validate import as_real_array, check_output_bytes, require_instance
+from orss.instrument.limits import DEFAULT_MAX_OUTPUT_BYTES
 from orss.instrument.params import DetectorParameters
 from orss.instrument.radiance import DEFAULT_MAX_CHUNK_BYTES, signal_electrons
 
@@ -26,6 +27,10 @@ __all__ = [
 ]
 
 FloatArray = NDArray[np.float64]
+
+#: Bytes per element of an :class:`SnrResult` plus the temporaries of the budget: 14 float64
+#: arrays (112) and 2 boolean arrays (2) in the result, rounded up to 136 for the temporaries.
+_BUDGET_BYTES_PER_ELEMENT = 136
 
 
 #: Saturation margin in standard deviations: a pixel is flagged when its mean plus this many
@@ -146,6 +151,7 @@ def analytic_snr(
     params: DetectorParameters,
     *,
     include_fixed_pattern: bool = False,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> SnrResult:
     """Signal-to-noise ratio of one pixel's reading from the noise budget.
 
@@ -176,13 +182,19 @@ def analytic_snr(
             pixel over many frames (``result.snr`` is the temporal SNR); ``True`` gives the
             total SNR, the pixel-to-pixel scatter inside one frame. Both are always present
             in the result as ``snr_temporal`` and ``snr_total``.
+        max_output_bytes: refuse an input whose result would exceed this many bytes (14
+            float64 arrays and 2 boolean arrays, about 114 bytes per element, plus temporaries:
+            counted as 136), before allocating anything; default 8 GiB.
 
     Returns:
         :class:`SnrResult`, including the ``saturated`` and ``approximations_valid`` flags.
 
     Raises:
         InvalidSignalError: negative, non-finite or non-real signal; a signal so large that
-            the variance overflows float64.
+            the variance overflows float64; a total noise variance of exactly 0 (only possible
+            with a gain so small that gain^2/12 underflows, which the detector parameters
+            refuse), where the SNR is undefined.
+        InstrumentOutputTooLargeError: the result would exceed ``max_output_bytes``.
         InvalidInstrumentParameterError: ``params`` of the wrong type.
 
     Thread safety: pure.
@@ -200,10 +212,9 @@ def analytic_snr(
         raise InvalidInstrumentParameterError(
             f"include_fixed_pattern must be True or False, got {include_fixed_pattern!r}"
         )
-    signal: FloatArray = np.asarray(
-        as_real_array("signal_electrons_per_pixel", signal_electrons_per_pixel),
-        dtype=np.float64,
-    )
+    raw = as_real_array("signal_electrons_per_pixel", signal_electrons_per_pixel)
+    check_output_bytes("the noise budget", raw.size, _BUDGET_BYTES_PER_ELEMENT, max_output_bytes)
+    signal: FloatArray = np.asarray(raw, dtype=np.float64)
     if not np.isfinite(signal).all() or (signal < 0).any():
         raise InvalidSignalError("signal electrons must be finite and non-negative")
     gain = params.gain_electrons_per_dn
@@ -248,6 +259,13 @@ def _budget(
             "signal's units and the detector values"
         )
 
+    if (total <= 0).any() or (temporal <= 0).any():
+        raise InvalidSignalError(
+            "the total noise variance is 0 (read noise, dark, quantisation and shot noise all "
+            f"vanish at a gain of {gain:g} electrons per DN), so the SNR is undefined; give the "
+            "detector a gain of at least 1e-6 electrons per DN"
+        )
+
     def ratio(variance: FloatArray) -> FloatArray:
         return np.where(saturated, np.nan, signal / np.sqrt(variance))
 
@@ -280,6 +298,7 @@ def snr_for_radiance(
     *,
     include_fixed_pattern: bool = False,
     max_chunk_bytes: int = DEFAULT_MAX_CHUNK_BYTES,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> SnrResult:
     """SNR per band for a given at-aperture radiance spectrum (or cube).
 
@@ -296,6 +315,16 @@ def snr_for_radiance(
     Thread safety: pure.
     """
     signal = signal_electrons(
-        radiance_w_m2_sr_nm, grid, band_set, params, max_chunk_bytes=max_chunk_bytes
+        radiance_w_m2_sr_nm,
+        grid,
+        band_set,
+        params,
+        max_chunk_bytes=max_chunk_bytes,
+        max_output_bytes=max_output_bytes,
     )
-    return analytic_snr(signal, params, include_fixed_pattern=include_fixed_pattern)
+    return analytic_snr(
+        signal,
+        params,
+        include_fixed_pattern=include_fixed_pattern,
+        max_output_bytes=max_output_bytes,
+    )

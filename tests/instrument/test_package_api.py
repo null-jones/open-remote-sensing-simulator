@@ -15,6 +15,7 @@ import pytest
 from instrument_kit import make_params, sensor_doc
 
 import orss.instrument as instrument
+from orss.errors import InvalidInstrumentParameterError
 from orss.instrument import (
     DetectorParameters,
     default_gain_electrons_per_dn,
@@ -96,9 +97,10 @@ def test_the_gain_has_one_field_holding_the_resolved_float() -> None:
     assert not hasattr(params, "gain_e_per_dn")
     assert type(params.gain_electrons_per_dn) is float
     assert params.gain_electrons_per_dn == pytest.approx(100_000.0 / 65_535, rel=1e-15, abs=0)
-    for given in (None, float("nan")):
-        resolved = make_params(gain_electrons_per_dn=given)
-        assert resolved.gain_electrons_per_dn == params.gain_electrons_per_dn
+    resolved = make_params(gain_electrons_per_dn=None)
+    assert resolved.gain_electrons_per_dn == params.gain_electrons_per_dn
+    with pytest.raises(InvalidInstrumentParameterError, match="gain_electrons_per_dn"):
+        make_params(gain_electrons_per_dn=float("nan"))  # NaN is refused, not read as the default
     explicit = make_params(gain_electrons_per_dn=3.5)
     assert explicit.gain_electrons_per_dn == 3.5
     assert dataclasses.replace(explicit, bit_depth=12).gain_electrons_per_dn == 3.5

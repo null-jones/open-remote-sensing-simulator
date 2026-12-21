@@ -64,6 +64,8 @@ from orss.instrument.streams import (
     STREAM_PRNU,
     SeedLike,
     as_seed_sequence,
+    check_column_start,
+    column_groups,
     row_generator,
 )
 
@@ -90,10 +92,12 @@ __all__ = [
 FloatArray = NDArray[np.float64]
 
 #: Digital number written where a pixel is invalid (NaN radiance, or masked by the caller).
-#: **The mask returned beside the DN is authoritative**: a valid pixel can also read 0 (a dark
-#: pixel on a detector with zero bias). 0 rather than the largest code because the largest code
-#: is what a *saturated* pixel reads, so filling with it would make missing data look like the
-#: brightest data; 0 is also the conventional fill of integer rasters.
+#: By default (``reserve_zero=True``) valid readings are clipped to at least 1, so 0 means
+#: "no data" and nothing else, as in Sentinel-2 Level 1C; with ``reserve_zero=False`` a valid
+#: dark pixel can also read 0 and **the mask returned beside the DN is authoritative**. 0
+#: rather than the largest code because the largest code is what a *saturated* pixel reads, so
+#: filling with it would make missing data look like the brightest data; 0 is also the
+#: conventional fill of integer rasters.
 NO_DATA_DN = 0
 
 _MapKind = Literal["prnu", "dark_current", "offset"]
@@ -106,16 +110,30 @@ _STREAM_OF_KIND = {
 
 @dataclass(frozen=True)
 class DnResult:
-    """Digital numbers beside the mask of valid pixels.
+    """Digital numbers beside the masks of valid and saturated elements.
+
+    Mapping onto an :mod:`orss.io` product (``docs/physics/instrument.md``, section 3c): ``dn``
+    is a ``LayerKind.DIGITAL_NUMBER`` layer with unit ``"DN"`` and ``nodata=0`` only when
+    ``zero_reserved`` is True (otherwise a valid reading can be 0 and no value may be declared
+    no-data); ``valid`` and ``saturated`` are ``LayerKind.MASK`` layers (``bool`` for Zarr,
+    ``uint8`` for ENVI, which cannot store bool). DN of 17 to 31 bits are stored as ``int32`` in
+    ENVI and 32-bit DN cannot be stored in ENVI.
 
     Attributes:
         dn: unsigned integer DN, same shape as the electrons; :data:`NO_DATA_DN` where invalid.
         valid: boolean, same shape; True where the DN is a simulated reading. False where the
             radiance was NaN (missing) or the caller's ``valid`` mask said so.
+        saturated: boolean, same shape; True where the full-well clip or the converter's upper
+            clip acted on the reading (recorded when the clip happens, not inferred from the DN:
+            read noise can bring a clipped well back below the largest DN). False where invalid.
+        zero_reserved: whether valid readings were clipped to at least 1 so that DN 0 means no
+            data only (the ``reserve_zero`` option).
     """
 
     dn: NDArray[np.unsignedinteger[Any]]
     valid: NDArray[np.bool_]
+    saturated: NDArray[np.bool_]
+    zero_reserved: bool
 
 
 # --------------------------------------------------------------------------- fixed patterns
@@ -137,27 +155,49 @@ def _float_dtype(dtype: object) -> type[np.floating[Any]]:
     return np.float32 if resolved == np.dtype(np.float32) else np.float64
 
 
+_AMOUNT_LIMIT: dict[str, float | None] = {
+    "prnu": MAX_PRNU_RELATIVE_STD,
+    "dark_current": MAX_DRNU_RELATIVE_STD,
+    "offset": None,
+}
+
+
 @dataclass(frozen=True)
 class FixedPatternMap:
     """A fixed-pattern map that is generated block by block, never stored whole.
 
-    The value in a pixel depends only on ``seed``, the map's kind, the pixel's absolute row and
-    its position within the row, so a block of rows can be generated on its own and equals the
-    same rows of the whole map, bit for bit (:mod:`orss.instrument.streams`). Build one with
-    :func:`prnu_pattern`, :func:`dark_current_pattern` or :func:`offset_pattern`; pass it
-    wherever a map array is accepted (:func:`detect_block`, :func:`~orss.instrument.simulate_dn`).
+    The value in a pixel depends only on ``seed``, the map's kind, the pixel's absolute row,
+    its absolute column group (256 columns) and its position within the group, so a block of
+    rows (and, from a column that is a multiple of 256, of columns) can be generated on its own
+    and equals the same part of the whole map, bit for bit (:mod:`orss.instrument.streams`).
+    Build one with :func:`prnu_pattern`, :func:`dark_current_pattern` or :func:`offset_pattern`
+    (or directly: the fields are validated exactly as the factories validate their arguments);
+    pass it wherever a map array is accepted (:func:`detect_block`,
+    :func:`~orss.instrument.simulate_dn`).
+
+    **Pushbroom sensors.** A pushbroom detector is one row of pixels that every image line
+    reads again, so its pattern is the same on every line. A ``FixedPatternMap`` is generated
+    per image row (axis 0 of the cube), so it would give every line its own pattern, which is
+    a framing camera's. For a pushbroom give the array of one detector row, shape ``(1,
+    columns, n_bands)`` (``make_prnu_map((1, columns, n_bands), ...)``), which broadcasts over
+    the lines; ``FixedPatternMap.block(0, 1)`` generates the same row lazily.
 
     Attributes:
         kind: ``"prnu"`` (gain, mean 1), ``"dark_current"`` (factor, mean 1) or ``"offset"``
             (electrons, mean 0).
-        amount: relative standard deviation (PRNU, dark current) or standard deviation in
-            electrons (offset).
-        seed: the root seed sequence.
-        row_shape: shape of one row, normally ``(columns, n_bands)``.
+        amount: relative standard deviation (PRNU, dark current; at most 0.1 and 2) or standard
+            deviation in electrons (offset); finite and non-negative.
+        seed: the root seed sequence (an int or a sequence of ints is converted).
+        row_shape: shape of one row, normally ``(columns, n_bands)``; the first axis is the
+            column axis.
         dtype: storage type of generated blocks, ``float32`` (default) or ``float64``. The
             values are computed in float64 and rounded once, so float32 holds each to a relative
             error of at most 2^-24 = 6e-8: about 6e-5 of the spread of a PRNU of 0.1 % and far
             below any larger pattern (a standard deviation of exactly 0 gives exactly 1 or 0).
+
+    Raises:
+        InvalidInstrumentParameterError: unknown ``kind``, ``amount`` outside its range or not
+            finite, an invalid seed or dtype. InstrumentShapeError: an invalid ``row_shape``.
     """
 
     kind: _MapKind
@@ -166,39 +206,66 @@ class FixedPatternMap:
     row_shape: tuple[int, ...]
     dtype: type[np.floating[Any]] = np.float32
 
+    def __post_init__(self) -> None:
+        set_ = object.__setattr__
+        if self.kind not in _AMOUNT_LIMIT:
+            raise InvalidInstrumentParameterError(
+                f"kind must be one of {sorted(_AMOUNT_LIMIT)}, got {self.kind!r}"
+            )
+        limit = _AMOUNT_LIMIT[self.kind]
+        set_(self, "amount", finite_non_negative("amount", self.amount, maximum=limit))
+        set_(self, "seed", as_seed_sequence("seed", self.seed))
+        set_(self, "row_shape", shape_tuple("row_shape", self.row_shape))
+        set_(self, "dtype", _float_dtype(self.dtype))
+
     def block(
         self,
         row_start: int,
         n_rows: int,
         *,
+        column_start: int = 0,
+        n_columns: int | None = None,
         max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
     ) -> NDArray[np.floating[Any]]:
         """Rows ``row_start`` to ``row_start + n_rows`` of the map, shape ``(n_rows, *row_shape)``.
 
+        With ``column_start`` (a multiple of 256) and ``n_columns`` the block holds those
+        columns only, shape ``(n_rows, n_columns, *row_shape[1:])``; ``n_columns`` defaults to
+        all the columns from ``column_start`` on.
+
         Raises:
             InstrumentOutputTooLargeError: the block would exceed ``max_output_bytes``.
-            InvalidInstrumentParameterError: invalid ``row_start`` or ``n_rows``.
+            InvalidInstrumentParameterError: invalid ``row_start``, ``n_rows``,
+                ``column_start`` or ``n_columns`` (outside the map's columns).
         """
         start = integer("row_start", row_start, minimum=0)
         count = integer("n_rows", n_rows, minimum=1)
+        col0 = check_column_start(column_start)
+        total = self.row_shape[0]
+        n_cols = total - col0 if n_columns is None else integer("n_columns", n_columns, minimum=1)
+        if n_cols < 1 or col0 + n_cols > total:
+            raise InvalidInstrumentParameterError(
+                f"columns {col0} to {col0 + n_cols} are outside the map's {total} columns "
+                "(row_shape[0])"
+            )
+        shape = (n_cols, *self.row_shape[1:])
         itemsize = int(np.dtype(self.dtype).itemsize)
         check_output_bytes(
-            f"the {self.kind} map block",
-            count * math.prod(self.row_shape),
-            itemsize,
-            max_output_bytes,
+            f"the {self.kind} map block", count * math.prod(shape), itemsize, max_output_bytes
         )
-        out = np.empty((count, *self.row_shape), dtype=self.dtype)
+        out = np.empty((count, *shape), dtype=self.dtype)
         stream = _STREAM_OF_KIND[self.kind]
         sigma2 = math.log1p(self.amount**2)
         for i in range(count):
-            z = row_generator(self.seed, stream, start + i).standard_normal(self.row_shape)
-            if self.kind == "prnu":
-                out[i] = 1.0 + self.amount * z
-            elif self.kind == "offset":
-                out[i] = self.amount * z
-            else:
-                out[i] = np.exp(-0.5 * sigma2 + math.sqrt(sigma2) * z)
+            for group, sel in column_groups(n_cols, col0):
+                shape_g = (sel.stop - sel.start, *shape[1:])
+                z = row_generator(self.seed, stream, start + i, group).standard_normal(shape_g)
+                if self.kind == "prnu":
+                    out[i, sel] = 1.0 + self.amount * z
+                elif self.kind == "offset":
+                    out[i, sel] = self.amount * z
+                else:
+                    out[i, sel] = np.exp(-0.5 * sigma2 + math.sqrt(sigma2) * z)
         return out
 
 
@@ -414,18 +481,24 @@ def make_offset_map(
 
 
 def _stream_args(
-    noise_seed: object, row_start: object, frame: object
-) -> tuple[SeedSequence, int, int]:
+    noise_seed: object, row_start: object, frame: object, column_start: object = 0
+) -> tuple[SeedSequence, int, int, int]:
     root = as_seed_sequence("noise_seed", noise_seed)
     return (
         root,
         integer("row_start", row_start, minimum=0),
         integer("frame", frame, minimum=0),
+        check_column_start(column_start),
     )
 
 
 def _signal(
-    name: str, value: object, *, bytes_per_element: int = 0, max_output_bytes: object = None
+    name: str,
+    value: object,
+    *,
+    bytes_per_element: int = 0,
+    max_output_bytes: object = None,
+    label: str | None = None,
 ) -> FloatArray:
     """A validated float64 signal of at least one dimension (NaN allowed, checked by caller).
 
@@ -440,7 +513,7 @@ def _signal(
         )
     if bytes_per_element:
         check_output_bytes(
-            "the digital-number block", array.size, bytes_per_element, max_output_bytes
+            label or f"the result for {name}", array.size, bytes_per_element, max_output_bytes
         )
     result: FloatArray = np.asarray(array, dtype=np.float64)
     return result
@@ -457,12 +530,15 @@ def _resolve_map(
     kind: _MapKind,
     shape: tuple[int, ...],
     row_start: int,
+    column_start: int = 0,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> FloatArray | None:
     """A map as an array broadcast to ``shape`` (a view, no copy), or None.
 
     Accepts an array that broadcasts to ``shape``, or a :class:`FixedPatternMap` (its rows
-    ``row_start`` onward are generated here). NaN and infinity are refused in every map;
-    negative values in the PRNU and dark-current maps (offsets may be negative).
+    ``row_start`` onward and columns ``column_start`` onward are generated here). NaN and
+    infinity are refused in every map; negative values in the PRNU and dark-current maps
+    (offsets may be negative).
     """
     if map_ is None:
         return None
@@ -472,13 +548,24 @@ def _resolve_map(
                 f"{name} is a {map_.kind!r} FixedPatternMap but a {kind!r} map is needed"
             )
         rest = shape[1:] if len(shape) >= 2 else shape
-        if map_.row_shape != rest:
+        if (
+            len(map_.row_shape) != len(rest)
+            or map_.row_shape[1:] != rest[1:]
+            or column_start + rest[0] > map_.row_shape[0]
+        ):
             raise InstrumentShapeError(
                 f"{name} has row shape {map_.row_shape}, but the rows of the signal have shape "
-                f"{rest}"
+                f"{rest} starting at column {column_start}; build the map with the image's "
+                "(columns, n_bands) as row_shape"
             )
         n_rows = shape[0] if len(shape) >= 2 else 1
-        generated = map_.block(row_start, n_rows)
+        generated = map_.block(
+            row_start,
+            n_rows,
+            column_start=column_start,
+            n_columns=rest[0],
+            max_output_bytes=max_output_bytes,
+        )
         array: NDArray[Any] = generated if len(shape) >= 2 else generated[0]
     else:
         array = as_real_array(name, map_, error=InvalidInstrumentParameterError)
@@ -502,6 +589,10 @@ def _resolve_map(
 
 # --------------------------------------------------------------------------- stages
 
+#: Bytes allocated per element by the charge stage: the float64 copy of the input and the
+#: float64 charge (plus the boolean clip flag of the pipeline, which is counted by its caller).
+_CHARGE_BYTES = 16
+
 
 def _collect(
     signal: FloatArray,
@@ -511,14 +602,18 @@ def _collect(
     frame: int,
     gain: FloatArray | None,
     dark_factor: FloatArray | None,
-) -> FloatArray:
-    """Shot + dark charge, clipped at the full well; ``signal`` validated, rows on axis 0."""
+    column_start: int = 0,
+) -> tuple[FloatArray, NDArray[np.bool_]]:
+    """Shot + dark charge, clipped at the full well, and where the clip acted.
+
+    ``signal`` validated, rows on axis 0, columns on axis 1 (axis 0 of a 1-D array).
+    """
     sig = _rows(signal)
     gain_rows = None if gain is None else _rows(gain)
     dark_rows = None if dark_factor is None else _rows(dark_factor)
     dark_mean = params.dark_electrons
     charge = np.empty(sig.shape, dtype=np.float64)
-    row_shape = sig.shape[1:]
+    clipped = np.zeros(sig.shape, dtype=np.bool_)
     for i in range(sig.shape[0]):
         row = row_start + i
         mean = sig[i] if gain_rows is None else sig[i] * gain_rows[i]
@@ -527,11 +622,8 @@ def _collect(
                 f"mean signal above {MAX_POISSON_MEAN:g} electrons cannot be sampled; check the "
                 "radiance units (W m^-2 sr^-1 nm^-1) and the aperture"
             )
-        shot = row_generator(root, STREAM_FRAME, frame, row, COMPONENT_SHOT).poisson(mean)
-        dark_gen = row_generator(root, STREAM_FRAME, frame, row, COMPONENT_DARK)
-        if dark_rows is None:
-            dark = dark_gen.poisson(dark_mean, size=row_shape)
-        else:
+        dark_lam = None
+        if dark_rows is not None:
             dark_lam = dark_mean * dark_rows[i]
             if (dark_lam > MAX_POISSON_MEAN).any():
                 raise InvalidInstrumentParameterError(
@@ -539,10 +631,22 @@ def _collect(
                     f"{MAX_POISSON_MEAN:g}, which cannot be sampled; check "
                     "dark_current_electrons_per_s and integration_time_s"
                 )
-            dark = dark_gen.poisson(dark_lam)
-        charge[i] = np.minimum(shot.astype(np.float64) + dark, params.full_well_electrons)
-    result: FloatArray = charge if signal.ndim >= 2 else charge[0]
-    return result
+        for group, sel in column_groups(mean.shape[0], column_start):
+            mean_g = mean[sel]
+            shot = row_generator(root, STREAM_FRAME, frame, row, group, COMPONENT_SHOT).poisson(
+                mean_g
+            )
+            dark_gen = row_generator(root, STREAM_FRAME, frame, row, group, COMPONENT_DARK)
+            if dark_lam is None:
+                dark = dark_gen.poisson(dark_mean, size=mean_g.shape)
+            else:
+                dark = dark_gen.poisson(dark_lam[sel])
+            raw = shot.astype(np.float64) + dark
+            charge[i][sel] = np.minimum(raw, params.full_well_electrons)
+            clipped[i][sel] = raw > params.full_well_electrons
+    if signal.ndim >= 2:
+        return charge, clipped
+    return charge[0], clipped[0]
 
 
 def collect_charge(
@@ -551,9 +655,11 @@ def collect_charge(
     noise_seed: SeedLike,
     *,
     row_start: int = 0,
+    column_start: int = 0,
     frame: int = 0,
     prnu_gain: ArrayLike | FixedPatternMap | None = None,
     dark_current_gain: ArrayLike | FixedPatternMap | None = None,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> FloatArray:
     """Charge in the well after one exposure: fixed pattern, shot noise, dark current, saturation.
 
@@ -563,10 +669,12 @@ def collect_charge(
         N_dark ~ Poisson(k * D)                  D = dark rate * t, k = DRNU factor (>= 0)
         Q      = min(N_sig + N_dark, full_well)  [electrons]
 
-    Row ``r`` (absolute: ``row_start`` plus its index in the array) draws ``N_sig`` and
-    ``N_dark`` from two independent streams of ``(noise_seed, frame, r)``
-    (:mod:`orss.instrument.streams`), so the result for a row does not depend on the other rows
-    in the array: blocks of rows computed separately, in any order, equal the whole.
+    Row ``r`` and column group ``c`` (absolute: ``row_start`` plus the index of the row,
+    ``(column_start + column) // 256``) draw ``N_sig`` and ``N_dark`` from two independent
+    streams of ``(noise_seed, frame, r, c)`` (:mod:`orss.instrument.streams`), so the result
+    for a row and group does not depend on the other rows or groups in the array: tiles
+    computed separately, in any order, equal the whole (tiles start at a column that is a
+    multiple of 256).
 
     Poisson draws use ``numpy.random.Generator.poisson``: for a mean below 10 it multiplies
     uniforms (exact), and for a mean of 10 or more it uses the PTRS transformed-rejection
@@ -574,16 +682,19 @@ def collect_charge(
     as a mean of 10 and cannot overflow (counts are int64; means above 9e18 are refused).
 
     Args:
-        mean_signal_electrons: ``S``, electrons, finite and >= 0, shape ``(rows, ...)`` (normally
-            ``(rows, columns, n_bands)``); a 1-D array is one row.
+        mean_signal_electrons: ``S``, electrons, finite and >= 0, shape ``(rows, columns,
+            ...)`` (normally ``(rows, columns, n_bands)``); a 1-D array is one row of columns.
         params: detector values.
         noise_seed: seed of the frame noise (int, sequence of ints or ``SeedSequence``).
         row_start: absolute index of the first row of the array within the image.
+        column_start: absolute index of the first column of the array; a multiple of 256.
         frame: exposure number (independent noise per frame); default 0.
         prnu_gain: optional ``g`` from :func:`make_prnu_map` (array broadcasting to the
             signal's shape) or a :func:`prnu_pattern`; default none (g = 1). Finite,
             non-negative.
         dark_current_gain: optional ``k``, as above; default none (k = 1).
+        max_output_bytes: refuse an input above this many bytes at 16 bytes per element (the
+            float64 copy and the charge), before allocating anything (default 8 GiB).
 
     Returns:
         Electrons, float64 holding integers, same shape as the signal, at most the full well.
@@ -593,7 +704,9 @@ def collect_charge(
             masked) or above 9e18 electrons.
         InstrumentShapeError: a 0-d or empty signal; a map that does not broadcast to it.
         InvalidInstrumentParameterError: a map is negative or not finite; ``params`` or the
-            seed is of the wrong type; ``dark_current_gain`` times ``D`` above 9e18.
+            seed is of the wrong type; ``column_start`` not a multiple of 256;
+            ``dark_current_gain`` times ``D`` above 9e18.
+        InstrumentOutputTooLargeError: the arrays would exceed ``max_output_bytes``.
 
     Validity: the Poisson model assumes independent photon arrivals and photo-conversions
     (no photon-number squeezing, no charge-transfer or blooming effects).
@@ -603,31 +716,49 @@ def collect_charge(
     Reference: J. R. Janesick, *Photon Transfer* (SPIE Press, 2007), chapters 3 and 4.
     """
     require_instance("params", params, DetectorParameters, "see detector_parameters_from_spec")
-    root, row0, frame_no = _stream_args(noise_seed, row_start, frame)
-    signal = _signal("mean_signal_electrons", mean_signal_electrons)
+    root, row0, frame_no, col0 = _stream_args(noise_seed, row_start, frame, column_start)
+    signal = _signal(
+        "mean_signal_electrons",
+        mean_signal_electrons,
+        bytes_per_element=_CHARGE_BYTES,
+        max_output_bytes=max_output_bytes,
+    )
     if not np.isfinite(signal).all() or (signal < 0).any():
         raise InvalidSignalError(
             "mean_signal_electrons must be finite and non-negative; NaN marks a missing value "
             "(use detect_block, which masks it) and negative radiance has no Poisson "
             "distribution: mask or fix those pixels first"
         )
-    gain = _resolve_map("prnu_gain", prnu_gain, "prnu", signal.shape, row0)
+    gain = _resolve_map("prnu_gain", prnu_gain, "prnu", signal.shape, row0, col0, max_output_bytes)
     dark_factor = _resolve_map(
-        "dark_current_gain", dark_current_gain, "dark_current", signal.shape, row0
+        "dark_current_gain",
+        dark_current_gain,
+        "dark_current",
+        signal.shape,
+        row0,
+        col0,
+        max_output_bytes,
     )
-    return _collect(signal, params, root, row0, frame_no, gain, dark_factor)
+    return _collect(signal, params, root, row0, frame_no, gain, dark_factor, col0)[0]
 
 
 def _add_read_noise(
-    values: FloatArray, sigma: float, root: SeedSequence, row_start: int, frame: int
+    values: FloatArray,
+    sigma: float,
+    root: SeedSequence,
+    row_start: int,
+    frame: int,
+    column_start: int = 0,
 ) -> None:
-    """In place: ``values += sigma z``, one stream per row."""
+    """In place: ``values += sigma z``, one stream per row and column group."""
     if sigma == 0.0:
         return
     rows = _rows(values)
     for i in range(rows.shape[0]):
-        gen = row_generator(root, STREAM_FRAME, frame, row_start + i, COMPONENT_READ)
-        rows[i] += sigma * gen.standard_normal(rows.shape[1:])
+        for group, sel in column_groups(rows.shape[1], column_start):
+            gen = row_generator(root, STREAM_FRAME, frame, row_start + i, group, COMPONENT_READ)
+            part = rows[i][sel]
+            part += sigma * gen.standard_normal(part.shape)
 
 
 def add_read_noise(
@@ -636,18 +767,22 @@ def add_read_noise(
     noise_seed: SeedLike,
     *,
     row_start: int = 0,
+    column_start: int = 0,
     frame: int = 0,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> FloatArray:
     """Add Gaussian read noise: ``E = Q + sigma_read z`` with ``z`` standard normal.
 
-    ``z`` of row ``r`` comes from its own stream of ``(noise_seed, frame, r)``
-    (:mod:`orss.instrument.streams`), independent of the shot and dark streams and of other rows.
+    ``z`` of row ``r`` and column group ``c`` comes from its own stream of ``(noise_seed,
+    frame, r, c)`` (:mod:`orss.instrument.streams`), independent of the shot and dark streams
+    and of other rows and groups.
 
     Args:
-        charge_electrons: ``Q``, electrons, finite, shape ``(rows, ...)``; a 1-D array is one
-            row.
+        charge_electrons: ``Q``, electrons, finite, shape ``(rows, columns, ...)``; a 1-D array
+            is one row.
         params: detector values (``read_noise_electrons`` is ``sigma_read``, electrons).
-        noise_seed, row_start, frame: as for :func:`collect_charge`.
+        noise_seed, row_start, column_start, frame: as for :func:`collect_charge`.
+        max_output_bytes: refuse an input above this many bytes at 16 bytes per element.
 
     Returns:
         Electrons, float64, a new array of the input's shape; may be below 0 or above the full
@@ -657,6 +792,7 @@ def add_read_noise(
         InvalidSignalError: the charge is not finite or not real.
         InstrumentShapeError: a 0-d or empty array.
         InvalidInstrumentParameterError: ``params`` or the seed is of the wrong type.
+        InstrumentOutputTooLargeError: the arrays would exceed ``max_output_bytes``.
 
     Validity: Gaussian, signal-independent and uncorrelated between pixels (no 1/f or row noise).
 
@@ -665,12 +801,17 @@ def add_read_noise(
     Reference: J. R. Janesick, *Photon Transfer* (SPIE Press, 2007), chapter 3.
     """
     require_instance("params", params, DetectorParameters, "see detector_parameters_from_spec")
-    root, row0, frame_no = _stream_args(noise_seed, row_start, frame)
-    charge = _signal("charge_electrons", charge_electrons)
+    root, row0, frame_no, col0 = _stream_args(noise_seed, row_start, frame, column_start)
+    charge = _signal(
+        "charge_electrons",
+        charge_electrons,
+        bytes_per_element=_CHARGE_BYTES,
+        max_output_bytes=max_output_bytes,
+    )
     if not np.isfinite(charge).all():
         raise InvalidSignalError("charge_electrons must be finite; it contains NaN or infinity")
     result = charge.copy()
-    _add_read_noise(result, params.read_noise_electrons, root, row0, frame_no)
+    _add_read_noise(result, params.read_noise_electrons, root, row0, frame_no, col0)
     return result
 
 
@@ -679,6 +820,8 @@ def add_offset_pattern(
     offset_electrons: ArrayLike | FixedPatternMap | None,
     *,
     row_start: int = 0,
+    column_start: int = 0,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> FloatArray:
     """Add the fixed per-pixel offset (offset non-uniformity).
 
@@ -691,7 +834,9 @@ def add_offset_pattern(
         electrons: ``E``, shape ``(rows, ...)``.
         offset_electrons: ``o`` from :func:`make_offset_map` (broadcasting to ``electrons``) or
             an :func:`offset_pattern`; ``None`` means no offset pattern. Finite.
-        row_start: absolute index of the first row (used by a ``FixedPatternMap``).
+        row_start, column_start: absolute index of the first row and column (used by a
+            ``FixedPatternMap``; ``column_start`` is a multiple of 256).
+        max_output_bytes: refuse an input above this many bytes at 16 bytes per element.
 
     Returns:
         Electrons, float64, a new array.
@@ -700,6 +845,7 @@ def add_offset_pattern(
         InstrumentShapeError: the map does not broadcast to the shape of ``electrons``.
         InvalidInstrumentParameterError: the map is not finite or not real.
         InvalidSignalError: ``electrons`` is not real.
+        InstrumentOutputTooLargeError: the arrays would exceed ``max_output_bytes``.
 
     Validity: an additive electronic offset, independent of the signal and of the frame.
 
@@ -707,13 +853,17 @@ def add_offset_pattern(
 
     Reference: EMVA Standard 1288, Release 4.0 Linear (2021), section 3.1.
     """
-    values = _signal("electrons", electrons)
+    values = _signal(
+        "electrons", electrons, bytes_per_element=_CHARGE_BYTES, max_output_bytes=max_output_bytes
+    )
     offset = _resolve_map(
         "offset_electrons",
         offset_electrons,
         "offset",
         values.shape,
         integer("row_start", row_start, minimum=0),
+        check_column_start(column_start),
+        max_output_bytes,
     )
     if offset is None:
         return values.copy()
@@ -729,29 +879,55 @@ def _dn_dtype(bit_depth: int) -> Any:
     return np.uint32
 
 
+def _reserve_zero_flag(reserve_zero: object, params: DetectorParameters) -> bool:
+    if not isinstance(reserve_zero, bool | np.bool_):
+        raise InvalidInstrumentParameterError(
+            f"reserve_zero must be True or False, got {reserve_zero!r}"
+        )
+    if reserve_zero and params.bit_depth < 2:
+        raise InvalidInstrumentParameterError(
+            "reserve_zero=True needs a bit_depth of at least 2 (a 1-bit detector has only the "
+            "codes 0 and 1, so reserving 0 for no-data would leave one code); pass "
+            "reserve_zero=False"
+        )
+    return bool(reserve_zero)
+
+
 def electrons_to_dn(
-    electrons: ArrayLike, params: DetectorParameters
+    electrons: ArrayLike,
+    params: DetectorParameters,
+    *,
+    reserve_zero: bool = True,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> NDArray[np.unsignedinteger[Any]]:
     """Electrons to digital numbers: gain, rounding, clipping, unsigned integer type.
 
     Equation::
 
-        DN = clip(rint(E / gain + bias_dn), 0, 2**bits - 1)     gain in electrons per DN
+        DN = clip(rint(E / gain + bias_dn), lo, 2**bits - 1)     gain in electrons per DN
 
     ``E`` is the reading in electrons (charge plus read noise plus offset, electrons), ``gain``
     ``params.gain_electrons_per_dn`` in electrons per DN, ``bias_dn`` the electronics offset in
-    DN, ``bits`` the bit depth. ``bias_dn`` is added before rounding and clipping so that read
-    noise on a dark pixel is not clipped at DN 0 (EMVA 1288 Release 4.0, 2.7 and 6.5).
+    DN, ``bits`` the bit depth, ``lo`` the lowest valid code: **1 when ``reserve_zero`` is True
+    (the default), else 0**. Reserving 0 makes DN 0 mean no-data and nothing else (as
+    Sentinel-2 Level 1C does: its DN 0 is no-data and valid readings are at least 1); a valid
+    reading that would be 0 reads 1, a bias of 1 DN lower than the unclipped model, which with
+    the default bias (:func:`~orss.instrument.default_bias_dn`) affects fewer than 0.5 % of
+    dark pixels. ``bias_dn`` is added before rounding and clipping so that read noise on a dark
+    pixel is not clipped at the lowest code (EMVA 1288 Release 4.0, 2.7 and 6.5).
     ``rint`` rounds half to even (``numpy.rint``). Reason: round-to-nearest has zero mean
     error, so the quantiser adds no bias and its noise is the Δ²/12 of a uniform error, where
     ``floor`` would bias every reading by -0.5 DN; half-to-even (not half-up) keeps the
-    remaining bias on exact halves at zero as well. Values below 0 clip to 0 and values above
-    the largest code clip to it; these are the only clips, and the analytic SNR flags the
+    remaining bias on exact halves at zero as well. Values below ``lo`` clip to it and values
+    above the largest code clip to it; these are the only clips, and the analytic SNR flags the
     regimes where they bite.
 
     Args:
         electrons: ``E``, electrons, finite, any non-empty array.
         params: detector values (``gain_electrons_per_dn``, ``bias_dn`` and ``bit_depth``).
+        reserve_zero: clip valid readings to at least 1 (default); needs ``bit_depth >= 2``.
+        max_output_bytes: refuse an input whose float64 working copy plus output would exceed
+            this many bytes (default 8 GiB), before allocating anything.
 
     Returns:
         Unsigned integer array, ``uint8`` for up to 8 bits, ``uint16`` up to 16, else
@@ -759,7 +935,9 @@ def electrons_to_dn(
 
     Raises:
         InvalidSignalError: non-finite or non-real electrons.
-        InvalidInstrumentParameterError: ``params`` is not a :class:`DetectorParameters`.
+        InvalidInstrumentParameterError: ``params`` is not a :class:`DetectorParameters`;
+            ``reserve_zero`` not a bool, or True with a 1-bit detector.
+        InstrumentOutputTooLargeError: the arrays would exceed ``max_output_bytes``.
 
     Validity: the uniform-error quantisation model needs noise of at least 0.5 DN (see
     :class:`~orss.instrument.SnrResult`); the conversion itself is exact for any input.
@@ -770,19 +948,31 @@ def electrons_to_dn(
     W. F. Sheppard (1898), Proc. London Math. Soc. 29, 353 (quantisation error).
     """
     require_instance("params", params, DetectorParameters, "see detector_parameters_from_spec")
-    values: FloatArray = np.asarray(as_real_array("electrons", electrons), dtype=np.float64)
+    reserve = _reserve_zero_flag(reserve_zero, params)
+    raw = as_real_array("electrons", electrons)
+    check_output_bytes(
+        "the digital-number array",
+        raw.size,
+        8 + int(np.dtype(_dn_dtype(params.bit_depth)).itemsize),
+        max_output_bytes,
+    )
+    values: FloatArray = np.asarray(raw, dtype=np.float64)
     if not np.isfinite(values).all():
         raise InvalidSignalError("electrons must be finite to be converted to digital numbers")
-    return _to_dn(values, params)
+    return _to_dn(values, params, reserve)[0]
 
 
-def _to_dn(values: FloatArray, params: DetectorParameters) -> NDArray[np.unsignedinteger[Any]]:
+def _to_dn(
+    values: FloatArray, params: DetectorParameters, reserve_zero: bool
+) -> tuple[NDArray[np.unsignedinteger[Any]], NDArray[np.bool_]]:
+    """Digital numbers and where the converter's upper clip acted; ``values`` is consumed."""
     codes = values / params.gain_electrons_per_dn
     codes += params.bias_dn
     np.rint(codes, out=codes)
-    np.clip(codes, 0.0, float(params.max_dn), out=codes)
+    over = codes > params.max_dn
+    np.clip(codes, 1.0 if reserve_zero else 0.0, float(params.max_dn), out=codes)
     result: NDArray[np.unsignedinteger[Any]] = codes.astype(_dn_dtype(params.bit_depth))
-    return result
+    return result, over
 
 
 def _as_mask(name: str, value: object, shape: tuple[int, ...]) -> NDArray[np.bool_]:
@@ -792,6 +982,12 @@ def _as_mask(name: str, value: object, shape: tuple[int, ...]) -> NDArray[np.boo
     if array.dtype != np.bool_:
         raise InvalidInstrumentParameterError(
             f"{name} must be a boolean array (True marks a usable pixel), got dtype {array.dtype}"
+        )
+    if array.ndim != len(shape):
+        raise InstrumentShapeError(
+            f"{name} has {array.ndim} dimension(s) but the signal has {len(shape)} (shape "
+            f"{shape}); give one flag per pixel and band (add a trailing axis of length 1 for a "
+            "pixel mask)"
         )
     try:
         ok = np.broadcast_shapes(array.shape, shape) == shape
@@ -811,105 +1007,139 @@ def detect_block(
     noise_seed: SeedLike,
     *,
     row_start: int = 0,
+    column_start: int = 0,
     frame: int = 0,
     prnu_gain: ArrayLike | FixedPatternMap | None = None,
     dark_current_gain: ArrayLike | FixedPatternMap | None = None,
     offset_electrons: ArrayLike | FixedPatternMap | None = None,
     valid: ArrayLike | None = None,
     invalid: Literal["mask", "raise"] = "mask",
+    reserve_zero: bool = True,
     max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
     out_dn: NDArray[np.unsignedinteger[Any]] | None = None,
     out_valid: NDArray[np.bool_] | None = None,
+    out_saturated: NDArray[np.bool_] | None = None,
 ) -> DnResult:
-    """Mean signal electrons of a block of rows to digital numbers, with a validity mask.
+    """Mean signal electrons of a tile to digital numbers, with validity and saturation masks.
 
     Equations: those of the stages, ``Q = min(N_sig + N_dark, full_well)``, ``E = Q + sigma_read z
-    + o`` (electrons) and ``DN = clip(rint(E / gain + bias_dn), 0, 2**bits - 1)``. The chain is
-    (:func:`collect_charge`, :func:`add_read_noise`,
-    :func:`add_offset_pattern`, :func:`electrons_to_dn`; the module docstring gives the order and
-    reasons) on rows ``row_start`` onward of an image. **The result for a row depends only on
-    the row's inputs, the seeds, ``frame`` and the absolute row index**, so any split of the
-    image into blocks, processed in any order or in parallel, gives bit-identical DN.
+    + o`` (electrons) and ``DN = clip(rint(E / gain + bias_dn), lo, 2**bits - 1)`` with ``lo``
+    1 (``reserve_zero``, default) or 0. The chain is (:func:`collect_charge`,
+    :func:`add_read_noise`, :func:`add_offset_pattern`, :func:`electrons_to_dn`; the module
+    docstring gives the order and reasons) on rows ``row_start`` onward and columns
+    ``column_start`` onward of an image. **The result for a row and column group depends only
+    on its inputs, the seeds, ``frame`` and the absolute row and group**, so any split of the
+    image into tiles that start at a multiple of 256 columns, processed in any order or in
+    parallel, gives bit-identical DN.
 
     **No-data pixels.** A pixel is invalid where the signal is NaN (missing radiance) or where
-    the caller's ``valid`` is False. It is simulated as a signal of 0 (so the random streams of
-    the other pixels do not move), its DN is then replaced by :data:`NO_DATA_DN`, and the
-    returned ``valid`` is False there. With ``invalid="raise"`` any invalid pixel raises instead
-    (strict mode).
+    the caller's ``valid`` is False. ``valid`` is applied first: an invalid element may hold
+    any value, including negative or infinite. It is simulated as a signal of 0, its DN is then
+    replaced by :data:`NO_DATA_DN`, and the returned ``valid`` is False there. With
+    ``invalid="raise"`` any invalid pixel raises before anything is simulated (strict mode).
+    The noise of the *other* elements: those of other rows, other column groups and other
+    frames are unchanged; within the same row and column group the later elements' draws shift
+    (a Poisson draw uses a number of uniforms that depends on its mean), so they are
+    statistically equivalent but not bitwise equal to those of the unmasked image. Masking a
+    pixel gives exactly the DN of the same image with 0 electrons at that pixel on every valid
+    element.
 
     Args:
-        mean_signal_electrons: ``S``, electrons, ``(rows, ...)`` (normally ``(rows, columns,
-            n_bands)``), non-negative; NaN marks missing values. A 1-D array is one row.
+        mean_signal_electrons: ``S``, electrons, ``(rows, columns, ...)`` (normally ``(rows,
+            columns, n_bands)``), non-negative where valid; NaN marks missing values. A 1-D
+            array is one row.
         params: detector values.
         noise_seed: seed of the frame noise (int, sequence of ints or ``SeedSequence``).
-        row_start: absolute index of the first row of the block within the image.
+        row_start: absolute index of the first row of the tile within the image.
+        column_start: absolute index of the first column of the tile; a multiple of 256.
         frame: exposure number; default 0.
-        prnu_gain, dark_current_gain, offset_electrons: optional fixed-pattern maps for these
-            rows (arrays broadcasting to the block's shape) or :class:`FixedPatternMap` objects
-            (their rows ``row_start`` onward are generated).
-        valid: optional boolean array broadcasting to the block's shape; False marks an
-            invalid element. Add a trailing axis to give one flag per pixel.
+        prnu_gain, dark_current_gain, offset_electrons: optional fixed-pattern maps for this
+            tile (arrays broadcasting to its shape) or :class:`FixedPatternMap` objects (their
+            rows and columns from ``row_start`` and ``column_start`` on are generated).
+        valid: optional boolean array with the signal's number of dimensions (size-1 axes
+            broadcast); False marks an invalid element. Add a trailing axis of length 1 for one
+            flag per pixel. A mask of another number of dimensions is refused.
         invalid: ``"mask"`` (default) or ``"raise"``.
-        max_output_bytes: refuse a block whose DN plus mask exceed this many bytes.
-        out_dn, out_valid: optional preallocated outputs of the block's shape and of the DN
-            dtype / bool; written in place and returned.
+        reserve_zero: clip valid readings to at least 1 so that DN 0 means no-data only
+            (default; see :func:`electrons_to_dn`). Recorded on the result.
+        max_output_bytes: refuse a tile whose DN plus masks exceed this many bytes.
+        out_dn, out_valid, out_saturated: optional preallocated outputs of the tile's shape and
+            of the DN dtype / bool / bool; written in place and returned (a caller fills a
+            memory-mapped or stored array block by block).
 
     Returns:
-        :class:`DnResult` with ``dn`` (unsigned integer) and ``valid`` (bool).
+        :class:`DnResult` with ``dn`` (unsigned integer), ``valid`` and ``saturated`` (bool;
+        True where the full-well or the converter clip acted) and ``zero_reserved``.
 
     Raises:
-        InvalidSignalError: infinite or negative signal; strict mode and an invalid pixel (the
-            message gives the count).
-        InstrumentShapeError, InvalidInstrumentParameterError: as for :func:`collect_charge`.
-        InstrumentOutputTooLargeError: the block would exceed ``max_output_bytes``.
+        InvalidSignalError: infinite or negative signal on a valid element; strict mode and an
+            invalid pixel (the message gives the count).
+        InstrumentShapeError, InvalidInstrumentParameterError: as for :func:`collect_charge`;
+            a ``valid`` of the wrong number of dimensions or shape.
+        InstrumentOutputTooLargeError: the tile would exceed ``max_output_bytes``.
 
     Validity: see :func:`collect_charge`, :func:`add_read_noise` and :func:`electrons_to_dn`.
 
     Thread safety: pure; safe to call concurrently on different or the same inputs. Output
-    arrays passed as ``out_dn`` / ``out_valid`` must not be shared between concurrent calls.
+    arrays passed as ``out_dn`` / ``out_valid`` / ``out_saturated`` must not be shared between
+    concurrent calls.
 
     Reference: see the functions named above.
     """
     require_instance("params", params, DetectorParameters, "see detector_parameters_from_spec")
-    root, row0, frame_no = _stream_args(noise_seed, row_start, frame)
+    root, row0, frame_no, col0 = _stream_args(noise_seed, row_start, frame, column_start)
     if invalid not in ("mask", "raise"):
         raise InvalidInstrumentParameterError(f"invalid must be 'mask' or 'raise', got {invalid!r}")
+    reserve = _reserve_zero_flag(reserve_zero, params)
     dn_dtype = _dn_dtype(params.bit_depth)
     signal = _signal(
         "mean_signal_electrons",
         mean_signal_electrons,
-        bytes_per_element=int(np.dtype(dn_dtype).itemsize) + 1,
+        bytes_per_element=int(np.dtype(dn_dtype).itemsize) + 2,
         max_output_bytes=max_output_bytes,
+        label="the digital-number block",
     )
-    missing = np.isnan(signal)
-    if np.isinf(signal).any() or (signal < 0).any():
-        raise InvalidSignalError(
-            "mean_signal_electrons must be non-negative and finite (NaN marks a missing pixel); "
-            "negative radiance has no Poisson distribution and infinity cannot be sampled"
-        )
-    ok = ~missing
+    ok = ~np.isnan(signal)
     if valid is not None:
         ok &= _as_mask("valid", valid, signal.shape)
     n_invalid = int(ok.size - np.count_nonzero(ok))
+    if n_invalid and invalid == "raise":
+        raise InvalidSignalError(
+            f"{n_invalid} of {ok.size} elements are invalid (NaN signal or masked out by "
+            "valid); pass invalid='mask' to simulate the rest and get a validity mask"
+        )
+    if (ok & (np.isinf(signal) | (signal < 0))).any():
+        raise InvalidSignalError(
+            "mean_signal_electrons must be non-negative and finite where valid (NaN, or "
+            "valid=False, marks a missing pixel); negative radiance has no Poisson "
+            "distribution and infinity cannot be sampled"
+        )
     if n_invalid:
-        if invalid == "raise":
-            raise InvalidSignalError(
-                f"{n_invalid} of {ok.size} elements are invalid (NaN signal or masked out by "
-                "valid); pass invalid='mask' to simulate the rest and get a validity mask"
-            )
         signal = np.where(ok, signal, 0.0)
-    gain = _resolve_map("prnu_gain", prnu_gain, "prnu", signal.shape, row0)
+    gain = _resolve_map("prnu_gain", prnu_gain, "prnu", signal.shape, row0, col0, max_output_bytes)
     dark_factor = _resolve_map(
-        "dark_current_gain", dark_current_gain, "dark_current", signal.shape, row0
+        "dark_current_gain",
+        dark_current_gain,
+        "dark_current",
+        signal.shape,
+        row0,
+        col0,
+        max_output_bytes,
     )
-    offset = _resolve_map("offset_electrons", offset_electrons, "offset", signal.shape, row0)
-    electrons = _collect(signal, params, root, row0, frame_no, gain, dark_factor)
-    _add_read_noise(electrons, params.read_noise_electrons, root, row0, frame_no)
+    offset = _resolve_map(
+        "offset_electrons", offset_electrons, "offset", signal.shape, row0, col0, max_output_bytes
+    )
+    electrons, well_clipped = _collect(
+        signal, params, root, row0, frame_no, gain, dark_factor, col0
+    )
+    _add_read_noise(electrons, params.read_noise_electrons, root, row0, frame_no, col0)
     if offset is not None:
         electrons += offset
-    dn = _to_dn(electrons, params)
+    dn, converter_clipped = _to_dn(electrons, params, reserve)
+    saturated = well_clipped | converter_clipped
     if n_invalid:
         dn[~ok] = NO_DATA_DN
+        saturated &= ok
     if out_dn is not None:
         _check_out("out_dn", out_dn, signal.shape, dn_dtype)
         out_dn[...] = dn
@@ -918,7 +1148,11 @@ def detect_block(
         _check_out("out_valid", out_valid, signal.shape, np.bool_)
         out_valid[...] = ok
         ok = out_valid
-    return DnResult(dn=dn, valid=ok)
+    if out_saturated is not None:
+        _check_out("out_saturated", out_saturated, signal.shape, np.bool_)
+        out_saturated[...] = saturated
+        saturated = out_saturated
+    return DnResult(dn=dn, valid=ok, saturated=saturated, zero_reserved=reserve)
 
 
 def _check_out(name: str, array: object, shape: tuple[int, ...], dtype: Any) -> None:
@@ -939,22 +1173,26 @@ def detect(
     noise_seed: SeedLike,
     *,
     row_start: int = 0,
+    column_start: int = 0,
     frame: int = 0,
     prnu_gain: ArrayLike | FixedPatternMap | None = None,
     dark_current_gain: ArrayLike | FixedPatternMap | None = None,
     offset_electrons: ArrayLike | FixedPatternMap | None = None,
+    reserve_zero: bool = True,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> NDArray[np.unsignedinteger[Any]]:
     """Mean signal electrons to digital numbers for one exposure: the whole detector chain.
 
     Equations: the chain of :func:`detect_block` (shot and dark Poisson draws, full-well clip,
-    Gaussian read noise, additive offset, ``DN = clip(rint(E / gain + bias_dn), 0, 2**bits-1)``),
-    with electrons for ``S``, ``E`` and the offset, gain in electrons per DN and bias in DN.
-    Strict: a NaN signal raises (use :func:`detect_block` to mask missing pixels).
+    Gaussian read noise, additive offset, ``DN = clip(rint(E / gain + bias_dn), lo,
+    2**bits-1)``), with electrons for ``S``, ``E`` and the offset, gain in electrons per DN and
+    bias in DN; ``lo`` is 1 with ``reserve_zero`` (default), else 0. Strict: a NaN signal
+    raises (use :func:`detect_block` to mask missing pixels).
 
     Args:
         mean_signal_electrons: ``S``, electrons, finite and >= 0, shape ``(rows, ...)``.
-        params, noise_seed, row_start, frame, prnu_gain, dark_current_gain, offset_electrons:
-            as for :func:`detect_block`.
+        params, noise_seed, row_start, column_start, frame, prnu_gain, dark_current_gain,
+            offset_electrons, reserve_zero, max_output_bytes: as for :func:`detect_block`.
 
     Returns:
         Unsigned integer DN array, same shape as ``mean_signal_electrons``.
@@ -974,9 +1212,12 @@ def detect(
         params,
         noise_seed,
         row_start=row_start,
+        column_start=column_start,
         frame=frame,
         prnu_gain=prnu_gain,
         dark_current_gain=dark_current_gain,
         offset_electrons=offset_electrons,
         invalid="raise",
+        reserve_zero=reserve_zero,
+        max_output_bytes=max_output_bytes,
     ).dn

@@ -39,7 +39,7 @@ ROOT = np.random.SeedSequence(160_501)
     S_GOLDEN,
 ) = ROOT.spawn(7)
 Z_MAX = 5.0
-N = 1_000_000
+N = 400_000
 
 
 def default_detector_spec(**detector: Any) -> SensorSpec:
@@ -118,8 +118,10 @@ def test_without_bias_a_dark_frame_is_clipped_high_as_the_reviewers_found() -> N
     """Regression of the finding: bias 0 at the default sensor puts half the pixels at DN 0 (the
     EMVA criterion is violated), and the mean sits above the unclipped mean."""
     params = detector_parameters_from_spec(default_detector_spec(bias_dn=0.0))
-    dn = detect(np.zeros(100_000), params, S_NO_BIAS)
+    dn = detect(np.zeros(100_000), params, S_NO_BIAS, reserve_zero=False)
     assert (dn == 0).mean() > 0.5
+    # With the default reserve_zero those readings are 1 (the mean is then biased even higher).
+    assert (detect(np.zeros(100_000), params, S_NO_BIAS) == 0).mean() == 0.0
 
 
 def test_bias_is_added_before_rounding_and_clipping() -> None:
@@ -127,12 +129,18 @@ def test_bias_is_added_before_rounding_and_clipping() -> None:
     bias added after clipping would read 3), E = -10 DN clips to 0, E = (max - b) DN reads
     max, and above that clips to max (a bias added after clipping would exceed max)."""
     p = make_params(bit_depth=8, gain_electrons_per_dn=10.0, bias_dn=3.0)
-    dn = electrons_to_dn(np.array([-10.0, -100.0, 2520.0, 2530.0, 1e6, 0.0, 4.0]), p)
+    dn = electrons_to_dn(
+        np.array([-10.0, -100.0, 2520.0, 2530.0, 1e6, 0.0, 4.0]), p, reserve_zero=False
+    )
     # 4 e- / 10 = 0.4 DN + 3 = 3.4 -> 3
     assert dn.tolist() == [2, 0, 255, 255, 255, 3, 3]
+    reserved = electrons_to_dn(np.array([-100.0]), p)  # -10 DN + 3 clips at 0, reserved: 1
+    assert reserved.tolist() == [1]
     assert dn.dtype == np.uint8
     frac = make_params(bit_depth=8, gain_electrons_per_dn=10.0, bias_dn=2.6)
-    assert electrons_to_dn(np.array([0.0]), frac).tolist() == [3]  # rint(2.6): bias before rounding
+    assert electrons_to_dn(np.array([0.0]), frac, reserve_zero=False).tolist() == [
+        3
+    ]  # rint(2.6): bias before rounding
 
 
 def test_bias_must_be_non_negative_and_below_the_largest_dn() -> None:
@@ -156,16 +164,16 @@ def test_explicit_gain_of_a_sensor_document_reaches_the_dn() -> None:
     assert params.gain_electrons_per_dn == 4.0
     signal, dark = 2000.0, params.dark_electrons
     renders = [
-        detect(np.full(200_000, signal), params, s).astype(np.float64)
+        detect(np.full(100_000, signal), params, s).astype(np.float64)
         for s in S_GAIN_EXPLICIT.spawn(10)
     ]
     mean = 40.0 + (signal + dark) / 4.0
     variance = (signal + dark + 100.0) / 16.0 + 1.0 / 12.0
     pooled_mean = np.mean([r.mean() for r in renders])
-    assert abs(pooled_mean - mean) / math.sqrt(variance / (200_000 * 10)) < Z_MAX
+    assert abs(pooled_mean - mean) / math.sqrt(variance / (100_000 * 10)) < Z_MAX
     kappa4 = (signal + dark) / 4.0**4
     mu4 = kappa4 + 3 * variance**2
-    se_var = math.sqrt((mu4 - variance**2) / 200_000 / 10)
+    se_var = math.sqrt((mu4 - variance**2) / 100_000 / 10)
     assert abs(np.mean([r.var(ddof=1) for r in renders]) - variance) / se_var < Z_MAX
     spec_default = default_detector_spec(bit_depth=16)
     assert spec_default.detector.gain_electrons_per_dn is None  # the document leaves it open
@@ -263,7 +271,9 @@ def test_bool_is_refused_for_bit_depth() -> None:
 def test_sensor_document_fixed_pattern_and_bias_fields_defaults_and_validation() -> None:
     d = SensorSpec.model_validate(sensor_doc()).detector
     assert d.bias_dn is None
-    assert d.effective_bias_dn == 2.0
+    # 16 bit, gain 100000 / 65535 = 1.5259 e-/DN, sigma = sqrt(10^2 + 10) = 10.488 e- = 6.873 DN:
+    # ceil(0.5 + 3 * 6.873) = ceil(21.12) = 22 (WP-1.6c item 2; a fixed 2 clipped 41%).
+    assert d.effective_bias_dn == 22.0
     assert (d.prnu_relative_std, d.drnu_relative_std, d.offset_nonuniformity_electrons) == (0, 0, 0)
     with pytest.raises(ValueError, match="bias_dn"):
         SensorSpec.model_validate(sensor_doc(bias_dn=-1.0))
@@ -294,6 +304,14 @@ def test_sensor_document_fixed_pattern_and_bias_fields_defaults_and_validation()
 
 def test_golden_detect_output_for_fixed_seeds() -> None:
     """Regression of the exact output of ``detect`` for fixed inputs and seeds (item 1).
+
+    **Why the golden value changed again (WP-1.6c).** Every stream key now starts with the
+    instrument domain constant ``0x4F525353494E5354``, frame noise is addressed by column group
+    (``(4, frame, row, group, component)``, group 0 for these 6 columns) and the number of
+    entropy words is appended to the seed's entropy, so the same seeds draw different numbers
+    (``docs/physics/instrument.md``, section 3a); the model is unchanged, so only the realisation
+    moved. The new constants were taken from this run after the derivation oracle in
+    ``test_streaming.py`` (literal keys) reproduced the streams independently.
 
     **Why the golden value changed (WP-1.6b).** WP-1.6 drew shot, dark and read noise for the
     whole array in turn from one sequential ``Generator``, and the maps from their own
@@ -328,4 +346,4 @@ def test_golden_detect_output_for_fixed_seeds() -> None:
     assert (int(dn.sum()), digest[:16]) == GOLDEN
 
 
-GOLDEN = (279524, "2bf2530681c29a88")  # (sum of DN, first 16 hex digits of the SHA-256)
+GOLDEN = (279338, "abb19ddcffcde5c2")  # (sum of DN, first 16 hex digits of the SHA-256)

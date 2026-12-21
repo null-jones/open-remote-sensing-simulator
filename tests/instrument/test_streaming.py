@@ -35,13 +35,6 @@ from orss.instrument import (
     simulate_dn,
     simulate_dn_block,
 )
-from orss.instrument.streams import (
-    COMPONENT_DARK,
-    COMPONENT_READ,
-    COMPONENT_SHOT,
-    STREAM_FRAME,
-    STREAM_PRNU,
-)
 
 (
     S_FRAME,
@@ -229,18 +222,28 @@ def test_int_seed_and_seed_sequence_agree() -> None:
 # ------------------------------------------------------------------- the documented derivation
 
 
+ORACLE_DOMAIN = 0x4F525353494E5354  # "ORSS" "INST": the first element of every key (literal)
+
+
 def stream(root: np.random.SeedSequence, *key: int) -> np.random.Generator:
-    """The documented derivation, written out with NumPy only (independent of streams.py)."""
+    """The documented derivation, written out with NumPy only and with the literal domain
+    constant (independent of streams.py: nothing is imported from the implementation): the
+    entropy words plus their number, and the spawn key ``root.spawn_key + (DOMAIN, *key)``."""
+    entropy = root.entropy
+    words = [entropy] if isinstance(entropy, int) else [int(w) for w in entropy]
     child = np.random.SeedSequence(
-        entropy=root.entropy, spawn_key=(*root.spawn_key, *key), pool_size=root.pool_size
+        entropy=[*words, len(words)],
+        spawn_key=(*root.spawn_key, ORACLE_DOMAIN, *key),
+        pool_size=root.pool_size,
     )
     return np.random.Generator(np.random.PCG64(child))
 
 
 def test_noise_rows_follow_the_documented_stream_derivation() -> None:
-    """Item 1: row ``r`` of frame ``f`` draws shot from ``(FRAME, f, r, SHOT)``, dark from
-    ``(FRAME, f, r, DARK)`` and read noise from ``(FRAME, f, r, READ)``; reproduced here with
-    plain NumPy generators, for rows starting at an offset."""
+    """WP-1.6c item 1: row ``r`` of frame ``f`` and column group ``g`` draws shot from the literal
+    key ``(4, f, r, g, 0)``, dark from ``(4, f, r, g, 1)`` and read noise from
+    ``(4, f, r, g, 2)`` (after the domain constant); reproduced here with plain NumPy generators
+    and literal numbers, for rows starting at an offset (4 columns: one group, number 0)."""
     root = S_DERIVATION
     params = make_params(read_noise_electrons=7.0, dark_current_electrons_per_s=5_000.0)  # D = 10
     signal = np.random.default_rng(root).uniform(1.0, 5_000.0, (3, 4))
@@ -249,20 +252,21 @@ def test_noise_rows_follow_the_documented_stream_derivation() -> None:
     noisy = add_read_noise(charge, params, root, row_start=row_start, frame=frame)
     for i in range(3):
         row = row_start + i
-        shot = stream(root, STREAM_FRAME, frame, row, COMPONENT_SHOT).poisson(signal[i])
-        dark = stream(root, STREAM_FRAME, frame, row, COMPONENT_DARK).poisson(10.0, size=4)
+        shot = stream(root, 4, frame, row, 0, 0).poisson(signal[i])
+        dark = stream(root, 4, frame, row, 0, 1).poisson(10.0, size=4)
         expected_charge = np.minimum(shot + dark, params.full_well_electrons)
         assert np.array_equal(charge[i], expected_charge)
-        z = stream(root, STREAM_FRAME, frame, row, COMPONENT_READ).standard_normal(4)
+        z = stream(root, 4, frame, row, 0, 2).standard_normal(4)
         assert np.array_equal(noisy[i], charge[i] + 7.0 * z)
 
 
 def test_map_rows_follow_the_documented_stream_derivation() -> None:
-    """Item 1: row ``r`` of a PRNU map is ``1 + s z`` with ``z`` from ``(PRNU, r)``; the block
-    starting at row 3 reproduces rows 3.. of the whole map."""
+    """Row ``r`` of a PRNU map is ``1 + s z`` with ``z`` from the literal key ``(1, r, 0)``
+    (PRNU tag 1, row, column group 0); the block starting at row 3 reproduces rows 3.. of the
+    whole map."""
     prnu = make_prnu_map((6, 4, 2), relative_std=0.05, seed=S_PRNU, dtype=np.float64)
     for row in range(6):
-        z = stream(S_PRNU, STREAM_PRNU, row).standard_normal((4, 2))
+        z = stream(S_PRNU, 1, row, 0).standard_normal((4, 2))
         assert np.array_equal(prnu[row], 1.0 + 0.05 * z)
     block = prnu_pattern((4, 2), relative_std=0.05, seed=S_PRNU, dtype=np.float64).block(3, 2)
     assert np.array_equal(block, prnu[3:5])
@@ -377,12 +381,12 @@ def _peak_extra_bytes(rows: int, cols: int, chunk_bytes: int, n_wavelengths: int
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
-    output = result.dn.nbytes + result.valid.nbytes
+    output = result.dn.nbytes + result.valid.nbytes + result.saturated.nbytes
     return peak - output, output
 
 
 def test_peak_memory_is_a_small_multiple_of_one_block_whatever_the_cube_size() -> None:
-    """Item 1 (memory): beyond the output (DN + mask, 3 bytes per element), the peak traced
+    """Item 1 (memory): beyond the output (DN + two masks, 4 bytes per element), the peak traced
     memory is at most ``(1 + 8 n_bands / n_wavelengths) * block + 256 KiB``, where ``block`` is
     the float64 radiance bytes of one block of rows, and it does **not grow with the number of
     rows**. Measured: 1.2 to 1.6 blocks (the float64 copy of the block, the band integral and
@@ -397,7 +401,7 @@ def test_peak_memory_is_a_small_multiple_of_one_block_whatever_the_cube_size() -
         extra, output = _peak_extra_bytes(rows, cols, block, n_wavelengths, n_bands)
         extras.append(extra)
         assert extra < allowed, (rows, extra / block)
-        assert output == rows * cols * n_bands * 3
+        assert output == rows * cols * n_bands * 4
     # No growth with the cube: quadrupling the rows changes the extra peak by a few percent.
     assert max(extras) < 1.1 * min(extras)
     # Per output element the extra memory *falls* as the cube grows; the old stage was constant 48.
