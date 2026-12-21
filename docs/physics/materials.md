@@ -79,7 +79,7 @@ columns it does not read:
 | Not checked | Why | Fixtures |
 |---|---|---|
 | Rule F13 for `values_stddev` (length, finite, non-negative, no null elements) | The column is not read. (F13 for `bandpass_fwhm` **is** checked: that column is read and exposed.) | `f13_negative_stddev`, `f13_null_element` |
-| A corrupt data page in an extension column that is not read (`quality_notes`, the `sample_*` columns, `measurement_*` columns other than the three it reads, `material_subcategory`, `material_formula`, `values_stddev`) | Decoding it costs memory and time and no value reaches the pack. | `f1_corrupt_extension_page` |
+| A corrupt data page in an extension column that is not read (`quality_notes`, the `sample_*` columns other than `sample_description`, `measurement_*` columns other than the seven it reads (WP-1.3k added `measurement_laboratory`, `measurement_venue` and `measurement_foreoptic`), `material_formula`, `values_stddev`) | Decoding it costs memory and time and no value reaches the pack. | `f1_corrupt_extension_page` |
 | Bytes that are not UTF-8 inside an `x_` column or an unread extension column | Same: never decoded. (Invalid UTF-8 in a *column name*, in a core string column and in `extra` is refused.) | `f3_invalid_utf8_x_column` |
 | The recommendations R1 to R5 | Not conformance rules. | `r*` fixtures are conformant |
 
@@ -140,7 +140,8 @@ code (section 7):
 | Criterion | Default | Meaning |
 |---|---|---|
 | `quantity` | `reflectance` | One of `reflectance`, `transmittance`, `emissivity`. Absorbance is a logarithm, not a fraction, and cannot be packed. |
-| `geometries` | directional-hemispherical, bihemispherical, biconical, hemispherical-conical, hemispherical-directional | Allowlist of the library's `geometry` values. `unknown` (and `bidirectional`, `directional`) is excluded unless listed. |
+| `geometries` | directional-hemispherical, bihemispherical, biconical, hemispherical-conical, hemispherical-directional | Allowlist of the library's `geometry` values. `unknown` (and `bidirectional`, `directional`) is excluded unless listed, except for a laboratory measurement of unknown geometry (next row). |
+| `assume_laboratory_geometry` | `True` | Owner decision of 2026-12-21 (WP-1.3k). A spectrum whose geometry is `unknown` is admitted, as a **reflectance factor**, if it is a laboratory measurement and is not simulated; its record says `geometry_assumed` (the spectrum's `geometry` stays `unknown`, its `reflectance_kind` is `reflectance_factor`, its tier `B` and its scale `sample`, all assumed). See "Unknown geometry" below. No effect if `unknown` is in `geometries`. |
 | `include_simulated` | `False` | A spectrum whose source row is flagged `simulated` (a modelled or synthetic spectrum, not a measurement) is excluded as `simulated_excluded`; `True` keeps it. A row that states no processing is not flagged. |
 | `categories` | all | Allowed `material_category` values. |
 | `name_patterns` | all | Glob patterns (`*`, `?`, `[...]`), case-insensitive, matched against the whole `material_name`; any match keeps the spectrum. |
@@ -163,6 +164,35 @@ The pack carries each spectrum's `geometry` and a `reflectance_kind` (`albedo`,
 `reflectance_factor`, or the geometry itself for anything else), so a consumer can filter or
 warn. A reflectance factor above 1 beyond the clip tolerance is excluded (section 4.3), because
 the pack's values are used as an albedo in a Lambertian material.
+
+**Unknown geometry (WP-1.3k).** OpenSpecLib records `unknown` for 3,852 spectra of v0.3.0 (the
+format's rule is that a geometry is stated only when the source documents the setup). The default
+used to exclude all of them. A laboratory spectrum of unknown geometry is a reflectance factor in
+all but name (a lamp, a probe or a bench instrument, a conical view), so the default now admits
+**measured laboratory** spectra of unknown geometry with `geometry_assumed = True`
+(`Selection.assume_laboratory_geometry`), and a run can leave them out
+(`pack.for_run(..., include_geometry_assumed=False)`; they are counted in `view.skipped` with the
+reason `geometry_assumed_excluded`). What identifies a laboratory measurement
+(`orss.materials.is_laboratory_measurement`, using no collection identity), by the first matching
+rule:
+
+1. `measurement_venue` is `outdoor`, `outdoors`, `field`, `airborne`, `spaceborne` or
+   `greenhouse`: not laboratory.
+2. `measurement_venue` is `laboratory` or `indoors`: laboratory.
+3. `measurement_instrument_type` is `imaging_spectrometer`: not laboratory.
+4. `measurement_instrument_type` is `laboratory_spectrometer` or `ftir`: laboratory.
+5. Otherwise laboratory if `measurement_laboratory` names a laboratory. The instrument type says
+   what an instrument is, not where it was used: USGS's ASD FieldSpec spectra are typed
+   `field_spectrometer` and name the USGS Spectroscopy Lab.
+
+A spectrum flagged `simulated` is not a measurement and is never admitted this way. In v0.3.0
+3,852 spectra are of unknown geometry; 733 enter the default pack (689 USGS, 40 ECOSTRESS, 4
+MADLIB, whose venue is `indoors`; 418 of the USGS ones are ASD spectra typed `field_spectrometer`
+and admitted by the named-laboratory rule 5). The rest stay out: simulated spectra (1,999 EcoSIS
+and 32 USGS), field spectra (GHISA 357 and 600 airborne or image EcoSIS pixels), transmittance,
+and spectra the ordinary coverage and range rules refuse. The flag is the
+caveat: the geometry is **assumed**, not documented, and the real source (for example some USGS
+vegetation measured as a plant sample) may differ from a laboratory reflectance factor.
 
 ```python
 from orss.materials import ALBEDO_GEOMETRIES, build_pack
@@ -283,6 +313,29 @@ Any identifier not in the table is not admitted by the default; add it to a copy
 only after reading its terms. The table describes what the pack's own rules admit. **It is not
 legal advice**; whether a licence's conditions are met by a particular use is for the user (and
 their lawyer) to decide. The policy used and every excluded licence are recorded in the pack.
+
+**Attributions and notices (3.1, WP-1.3k).** Some admitted licences oblige whoever holds the
+spectra to carry a citation or a notice. `orss.materials.ATTRIBUTION_RULES` lists them
+(`AttributionRule`), keyed by the SPDX leaf identifier of the licence that admitted the spectrum
+(so `MPL-2.0+` is also covered; of `A OR B` the first admitted operand counts, of `A AND B` every
+one). `required_attributions` derives, from the pack's records and sources, one entry per such
+licence: `licence`, `licence_url`, `collections`, `spectra` (the number in the pack),
+`citations` (the collection's own citation from OpenSpecLib's footer, then the rule's fixed
+ones), `source_urls` and `notice`. The list is the footer key `attributions` (pack format 2.2.0),
+is empty if no such spectrum is in the pack, and is **checked on load**: a footer whose
+`attributions` differs from the derived list is refused, so a pack cannot drop the citation by
+editing the footer. `render_ready` recomputes it for the spectra it keeps.
+
+* ECOSTRESS terms: the footer citation of v0.3.0 names Meerdink et al. 2019, Remote Sensing of
+  Environment 230, 111196 only; the owner's instruction adds Baldridge et al. 2009, Remote Sensing
+  of Environment 113, 711-715 (the ASTER library, `BALDRIDGE_2009`), so both are listed. The DOI
+  in the Baldridge reference was written from memory and has not been checked against the
+  publisher.
+* MPL-2.0: the notice says the spectra remain under the Mozilla Public License 2.0, gives
+  the licence URL and the source location. MPL-2.0 is **file-level** copyleft: a pack file that
+  contains SLUM spectra is itself a file containing MPL-covered material, so it must be
+  distributed under MPL-2.0 with the notice kept; other files, such as other packs, are not
+  affected. This is a consequence for distributing the default pack, for the owner to confirm.
 
 ```python
 from orss.materials import ANY_STATED
@@ -596,9 +649,53 @@ laboratory data see 4.4 (relative threshold: USGS laboratory windows 1,786 to 63
 
 Each spectrum gets a **class**. By default it is its `material_category`
 (`mineral`, `soil`, `vegetation`, `water`, ...). Ordered `ClassRule`s override that: a rule has a
-class name and either or both of `categories` and `name_patterns`; a spectrum takes the class of
+class name and at least one criterion; a spectrum takes the class of
 the **first** rule that matches (all of its criteria), and a spectrum no rule matches keeps its
-category. A class holds many spectra, and **no class is empty**: classes are derived from the
+category. A criterion a spectrum has no value for (a missing subcategory, no `extra` key) does not
+match. The criteria (all optional, patterns are case-insensitive `*?[]` globs on the whole value):
+
+| Criterion | Matches against |
+|---|---|
+| `categories` | `material_category` (exact, as before) |
+| `name_patterns` | `material_name` |
+| `full_name_patterns` | `name`, the spectrum's full name, which can carry sensor, site and stage ("Corn, harvest stage (EO-1 Hyperion, ...)") |
+| `subcategories` | `material_subcategory` (exact, case-insensitive) |
+| `collections` | the collection id |
+| `description_patterns` | `sample_description` |
+| `extra` | a mapping key to patterns, on the value of that key in the row's `extra` JSON as text (strings as they are, other values as compact JSON); **every** key listed must be present and match |
+| `foreoptics` | `measurement_foreoptic` (exact, case-insensitive) |
+| `scales` | the measurement scale of 5.2 (`sample`, `canopy`, `unknown`) |
+
+A rule may carry an `unless` block with the same criteria (at least one): the rule does not match a
+spectrum that matches **all** the criteria of `unless`. A criterion of `unless` the spectrum has no
+value for does not match, so such a spectrum is not left out (`extra={"aqueous_state": ["Wet"]}`
+leaves out wet spectra and keeps those without the key). A rule with only `unless` is refused. In
+JSON the same keys are accepted by `ClassRuleRequest` (the build request's schema, exported by
+`orss schema export`); rules recorded by earlier packs, without the new keys, are read as before.
+
+Values in v0.3.0 that these criteria can use (counts are spectra in the release):
+
+* SLUM (`collections: ["slum"]`): `Road asphalt` 18, `Asphalt roofing` 2, `Concrete` 8, `Stone` 6;
+  `sample_description` ends in `Status: New`, `Status: Weathered` or `Status: Weathered/rough`
+  ("Road asphalt: Tarmac. Colour: Black. Status: Weathered. ..."), so
+  `subcategories` plus `description_patterns: ["*Status: New*"]` separates new from aged asphalt
+  and concrete (the new ones are the roofing shingle A007 and concrete C002).
+* ECOSTRESS: `Paving Asphalt` 3, `Paving Concrete` 4, `Construction Concrete` 1, `Cement
+  Cinderblock` 1, `Shingle` 3, `Roofing Shingle` 1; the description says "weathered", "soiled"
+  or "approximately 30-year-old" for some.
+* DLR image pixels: `Asphalt` 339, `Bitumen` 400, `Concrete` 519, soil `Mineral` 127: no age
+  or state information, no description. EcoSIS: `Asphalt` 32. MADLIB: `asphalt` 1, `concrete` 1.
+* Soil and sand: ECOSTRESS soil subcategories are USDA suborders (sandy ones: `Quartzipsamment`
+  1, `Torripsamment` 2; `Sandstone` 28 is a rock); USGS soil has no subcategory. No field states
+  dry or moist: ECOSTRESS descriptions mention "dry" 4, "wet" 20, "moist" 1 times, too few and too
+  irregular for a reliable rule. **Dry against moist soil or sand cannot be separated from the
+  metadata.**
+* MADLIB `extra`: `aqueous_state` (Submerged 1,292, Dry 805, Floating 334, Wet 245),
+  `weathering_state` (Pristine 1,024, Lab Weathered 835, Naturally Weathered 808), `setting`
+  (Indoors 2,058, Outdoors 622), `polymer_type`, `object_type`, `water_type`.
+* GHISA `extra`: `crop`, `crop_class`, `growth_stage` (Critical 1,926, Emerge_VEarly 1,297,
+  Mature_Senesc 1,237, Early_Mid 1,227, Late 1,075, Harvest 226), `sensor_product`.
+ A class holds many spectra, and **no class is empty**: classes are derived from the
 spectra, so a rule that matches nothing creates no class (asking for it raises
 `UnknownMaterialClassError`). The class rules are recorded in the pack.
 
@@ -620,6 +717,13 @@ and share of each class's spectra that come from each dataset (derived from the 
 stored).
 
 ### 5.2 Reflectance tier and measurement scale
+
+A spectrum of **assumed geometry** (`geometry_assumed`, section 2) is a laboratory spectrum whose
+geometry the source does not state: it gets tier **B** (a laboratory reflectance factor, as a
+`biconical` one), scale `sample` and `reflectance_kind` `reflectance_factor`. The assumption
+is the flag's meaning; the tier says how good the spectrum is as a Lambertian reflectance **if**
+the assumption holds. A spectrum of unknown geometry that is admitted because `unknown` is listed
+in `geometries` is not flagged and keeps tier `unknown`.
 
 A pack value is used as a **Lambertian reflectance** by the renderer. How good that is depends on
 how the spectrum was measured, so every record carries two labels derived by rule from the source
@@ -701,7 +805,10 @@ the pack range, in nm (converted from the source's unit: `um` times 1000; `cm-1`
 
 A pack keeps partly measured spectra on **its** grid. A run has **its own** spectral grid and a
 sensor that needs only some wavelengths. `pack.for_run(grid, needed, leave_out_nm=(), fill=None,
-progress=None)` returns a `RunView` of the spectra that can be used for that run.
+progress=None, include_geometry_assumed=True)` returns a `RunView` of the spectra that can be used
+for that run. With `include_geometry_assumed=False` the spectra flagged `geometry_assumed` are
+left out and listed in `view.skipped` with the reason `geometry_assumed_excluded` (checked before
+the spectral ranges).
 
 ```python
 from orss.materials import OPAQUE_WATER_VAPOUR_NM
@@ -867,7 +974,15 @@ print(view.probabilities("vegetation"))
 
 ### 5.5 Measured on the OpenSpecLib v0.3.0 release
 
-Default pack (`SpectralGrid.regular(400, 2500, 5)`, default selection, policy and processing,
+**Since WP-1.3k the default pack is larger: 27,668 spectra** (24,956 after WP-1.3i; the tables
+below were measured before WP-1.3k and are kept for the unchanged part). The 2,712 spectra
+added: ECOSTRESS terms 1,905 (known geometry) plus 40 (unknown geometry, laboratory, flagged),
+SLUM (MPL-2.0) 74, USGS laboratory of unknown geometry 689 (flagged), MADLIB 4 (flagged, an ASD
+spectrum named a laboratory measurement by its venue `indoors`). Built separately: the licences
+alone give 26,935 (+1,979), the geometry rule alone 25,649 (+693; the overlap of the two is 40).
+Reproduced by `tests/materials/test_pack_policy_external.py`.
+
+Default pack before WP-1.3k (`SpectralGrid.regular(400, 2500, 5)`, default selection, policy and processing,
 `ORSS_OPENSPECLIB_DIR` pointing at the release): 24,654 spectra, built in 12 s. Reproduced with
 margins by `tests/materials/test_run_view_external.py`.
 
@@ -995,7 +1110,7 @@ entry; the 4.9 MB exclusion report is 78 KB as a section).
 
 | Key | Content |
 |---|---|
-| `pack_format_version` | `"2.1.1"`; see 6.3. |
+| `pack_format_version` | `"2.2.0"`; see 6.3. |
 | `software` | `{"name": "orss", "version": ...}`. |
 | `created` | The RFC 3339 time given to `build_pack(created=...)`, or null. |
 | `grid_wavelength_nm` | The pack grid, nm (float64). Stored here only. |
@@ -1004,6 +1119,7 @@ entry; the 4.9 MB exclusion report is 78 KB as a section).
 | `processing` | The `ProcessingOptions`. |
 | `class_rules` | The ordered class rules. |
 | `licences_included` | Licence to number of spectra in the pack. |
+| `attributions` | (2.2.0) The citations and notices the pack's licences require (3.1); derived from the records and checked on load. |
 | `content_sha256` | The content hash (6.4). |
 
 Each piece of metadata is stored once. `pack.metadata` returns all of the above plus `sources`,
@@ -1070,7 +1186,16 @@ A patch changes no field.
 | 2.1.0 | **Minor** (WP-1.3h). Added record columns: `reflectance_tier`, `scale`, `measurement_instrument_type`, `simulated`, `bandpass_fwhm_nm`, `bin_mean_count`, `point_value_count`, `point_value_low_nm`, `point_value_high_nm`, `point_ranges_recorded` (10 of the 48 record columns); no footer key. The selection records `include_simulated`. |
 | 2.1.1 | **Patch** (WP-1.11). No change to the file: the record fields `missing_ranges_nm` and `clip_ranges_nm` are renamed `missing_ranges_nm` and `clip_ranges_nm` in the API (the unit is in the name); the columns `missing_low_nm`, `missing_high_nm`, `missing_reason`, `clip_first_nm`, `clip_last_nm` and `clip_sign` are the same as in 2.1.0. A 2.1.0 file is read as it is (any patch of 2.1 is); a reader of 2.1.0 reads a 2.1.1 file. The old field names are not kept as aliases. |
 
-A change that adds a field in a later release is a new minor (2.2.0), with its row added here.
+| 2.2.0 | **Minor** (WP-1.3k). Added record column `geometry_assumed` (bool, not null, last; 49 record columns) and footer key `attributions`; the selection records `assume_laboratory_geometry`. Additive, so a minor: a 2.1.x reader would not understand either and refuses the file. |
+
+A change that adds a field in a later release is a new minor (2.3.0), with its row added here.
+
+**Upgrading a 2.1.x file.** `geometry_assumed` is false for every spectrum (a 2.1 pack never
+admitted unknown geometry unless it was listed, and then it was not an assumption), and
+`attributions` is derived from the records and sources (so a 2.1 pack built with `ANY_STATED` that
+holds ECOSTRESS or SLUM spectra gains them). The selection of an older pack is read with
+`assume_laboratory_geometry` false, which is what it did. A 2.1 file with a `geometry_assumed`
+column or an `attributions` key is refused, as is a 2.2 file missing either.
 
 **Reading an older minor version.** A file of format 2.0.x is read: its recorded hash is checked
 with the 2.0 encoding (the 38 record columns it had), then the new columns are filled from what
