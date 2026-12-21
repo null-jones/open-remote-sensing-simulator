@@ -1116,12 +1116,13 @@ def test_the_class_docstring_states_the_measured_accuracy_and_the_nature_of_the_
         "review of 2026-12-20",
         "21 % low at 550 nm",
         "30 % low at 450 nm",
-        "16 to 27 %",
+        "16 to 42 %",
+        "64 % low at the limit",
         "30 degree slope by 20 to 65 %",
         "factor of 2 to 4",
         "previews and tests",
         "refusal limits",
-        "say nothing about accuracy",
+        "not accuracy guarantees",
     ):
         assert text in doc, text
 
@@ -1135,9 +1136,9 @@ def test_the_physics_document_states_the_same_numbers() -> None:
     )
     for needle in (
         "review of 2026-12-20",
-        "21 % low at 550 nm",
-        "30 % low at 450 nm",
-        "16 to 27 %",
+        "| reference, 550 nm | 0.23 | \u221221 | \u221216 |",
+        "reference case",
+        "64 % low at the limit",
         "20 to 65 %",
         "factor of 2 to 4",
         "refusal limits, not accuracy guarantees",

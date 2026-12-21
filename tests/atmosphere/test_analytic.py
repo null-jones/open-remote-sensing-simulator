@@ -1147,7 +1147,7 @@ def test_tables_carry_the_new_fields() -> None:
     the diffuse upward transmittance is no longer zero: it is positive for a state with
     scatterers."""
     tables = BACKEND.compute(state(), geometry(), GRID)
-    assert tables.approximation == "single-scattering"
+    assert tables.approximation.startswith("single-scattering; estimated accuracy")
     assert tables.solar_label == SOLAR.label
     assert tables.solar_is_synthetic is True
     assert (tables.transmittance_up_diffuse > 0.0).all()
@@ -1156,8 +1156,9 @@ def test_tables_carry_the_new_fields() -> None:
 
 def test_version_is_the_algorithm_version_plus_the_spectrum_digest() -> None:
     """WP-1.4e item 1/10: the backend version uses SolarSpectrum.digest(). WP-1.4f: the
-    algorithm version is 2 because output values changed (finding 1 and 3)."""
-    assert BACKEND.version == f"2+{SOLAR.digest()[:12]}"
+    algorithm version is 2 because output values changed (finding 1 and 3); 3 since WP-1.4i
+    changed the approximation text."""
+    assert BACKEND.version == f"3+{SOLAR.digest()[:12]}"
 
 
 def test_the_earth_sun_distance_is_applied_once() -> None:
