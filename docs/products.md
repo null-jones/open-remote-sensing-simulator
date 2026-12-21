@@ -47,8 +47,16 @@ band count. 2-D layers have no band table.
 ```python
 import numpy as np
 from orss.io import (
-    BandTable, Layer, LayerKind, Product, Provenance, SpectrumSource,
-    read_envi, read_zarr, write_envi, write_zarr,
+    BandTable,
+    Layer,
+    LayerKind,
+    Product,
+    Provenance,
+    SpectrumSource,
+    read_envi,
+    read_zarr,
+    write_envi,
+    write_zarr,
 )
 
 rows, cols, n_bands = 8, 10, 4
@@ -188,7 +196,9 @@ nodata, and the provenance file name with its SHA-256 (the reader checks it).
 ```python
 bundle = write_envi(product, "radiance", workdir, "radiance.envi", interleave="bil")
 assert sorted(p.name for p in bundle.iterdir()) == [
-    "radiance.hdr", "radiance.img", "radiance.provenance.json",
+    "radiance.hdr",
+    "radiance.img",
+    "radiance.provenance.json",
 ]
 header_text = (bundle / "radiance.hdr").read_text()
 assert "interleave = bil" in header_text and "data type = 4" in header_text
