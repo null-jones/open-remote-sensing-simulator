@@ -50,6 +50,8 @@ __all__ = [
     "BATCH_ROWS",
     "MAX_FOOTER_BYTES",
     "MAX_LIST_EXPANSION_BYTES",
+    "MAX_PARQUET_FOOTER_BYTES",
+    "MAX_ROWS_PER_FILE",
     "MAX_ROW_GROUP_BYTES",
     "MAX_ROW_GROUP_SAMPLES",
     "MAX_SAMPLES_PER_SPECTRUM",
@@ -92,6 +94,19 @@ MAX_LIST_EXPANSION_BYTES: Final = 64 * 2**20
 #: Largest ``openspeclib`` footer in bytes. Largest in v0.3.0: 32 340 (EcoSIS, 238 datasets).
 #: 8 MiB is 259 times that.
 MAX_FOOTER_BYTES: Final = 8 * 2**20
+#: Most rows (spectra) one file may hold, from the Parquet metadata. Largest in v0.3.0: 23 761
+#: (EcoSIS). 250 000 is 10.5 times that. Every row is checked whether or not it is selected, and
+#: a row costs about 80 microseconds even when tiny (measured: 300 000 one-sample rows took
+#: 24 s and 401 MB), so the cap bounds the time and the per-row bookkeeping (the id set) that a
+#: file of excluded rows can cost.
+MAX_ROWS_PER_FILE: Final = 250_000
+#: Largest Parquet footer (schema, row-group and column-chunk metadata, key-value pairs) in
+#: bytes, checked from its length word before it is parsed. Largest in v0.3.0: 645 694 bytes
+#: (EcoSIS, 238 row groups). 24 MiB is 39 times that and leaves room for a footer that carries the
+#: largest ``openspeclib`` JSON the reader accepts (``MAX_FOOTER_BYTES``, 8 MiB), which pyarrow
+#: stores twice (in the key-value metadata and inside the serialised Arrow schema): about 19.6 MB.
+#: Parsing a footer that size costs about 450 MB (measured: 559 MB for 30 MB).
+MAX_PARQUET_FOOTER_BYTES: Final = 24 * 2**20
 _HASH_CHUNK: Final = 4 * 2**20
 
 
@@ -120,6 +135,10 @@ class SourceRow:
     # Optional provenance (extension columns; None when the column is absent or null).
     measurement_instrument_type: str | None = None
     measurement_reference: str | None = None
+    #: ``measurement_light_source`` as stored (for example ``"sun"``, ``"lamp"``, ``"laser"``);
+    #: None when the column is absent or null. Decides the water-vapour-band rule
+    #: (``sunlit_water_bands``).
+    measurement_light_source: str | None = None
     measurement_processing: tuple[str, ...] | None = None
     #: ``bandpass_fwhm`` in ``wavelength_unit`` (float32; NaN where unknown), same length as
     #: ``wavelengths``.
@@ -422,6 +441,7 @@ _READ_OPTIONAL: Final = (
     "extra",
     "measurement_instrument_type",
     "measurement_reference",
+    "measurement_light_source",
     "measurement_processing",
     "bandpass_fwhm",
     "material_keywords",
@@ -504,7 +524,11 @@ class _RefName(str):
 
 
 #: Optional columns whose contents become :class:`SourceRow` fields.
-_OPTIONAL_STRING_FIELDS: Final = ("measurement_instrument_type", "measurement_reference")
+_OPTIONAL_STRING_FIELDS: Final = (
+    "measurement_instrument_type",
+    "measurement_reference",
+    "measurement_light_source",
+)
 #: Columns of lists of samples: their length limits are checked before decoding and expansion.
 _SAMPLE_COLUMNS: Final = ("wavelengths", "values", "bandpass_fwhm")
 #: Columns of lists of strings (read as plain strings: pyarrow has no nested dictionaries).
@@ -535,6 +559,7 @@ class CollectionFile:
         if not path.is_file():
             raise self._check.fail("F1", "not a file")
         self.sha256 = _sha256(path)
+        self._check_footer_length(path)
         try:
             # pre_buffer=False: with the default, iter_batches reads ahead and pyarrow
             # retains memory of the order of the whole file while streaming (measured:
@@ -568,10 +593,42 @@ class CollectionFile:
             strict=self._minor <= _spec.KNOWN_MINOR,
         )
         self.num_rows: int = probe.metadata.num_rows
+        if self.num_rows > MAX_ROWS_PER_FILE:
+            raise self._check.fail(
+                "limit",
+                f"the file has {self.num_rows} rows, above MAX_ROWS_PER_FILE "
+                f"({MAX_ROWS_PER_FILE}); split the collection",
+            )
         self._check_limits(probe.metadata)
         self._parquet = pq.ParquetFile(
             path, pre_buffer=False, read_dictionary=_dictionary_paths(probe, self._columns)
         )
+
+    def _check_footer_length(self, path: Path) -> None:
+        """Refuse a file whose Parquet footer is larger than ``MAX_PARQUET_FOOTER_BYTES``,
+        from the length word in the last 8 bytes, before pyarrow parses (and expands) it.
+
+        A 30 MB footer costs 559 MB to parse before any other check can run. A file too short
+        or without the Parquet magic is left to pyarrow, which reports it as unreadable.
+        """
+        try:
+            size = path.stat().st_size
+            if size < 12:
+                return
+            with path.open("rb") as handle:
+                handle.seek(size - 8)
+                tail = handle.read(8)
+        except OSError as exc:
+            raise self._check.fail("F1", f"not a readable Parquet file: {exc}") from exc
+        if tail[4:] != b"PAR1":
+            return
+        length = int.from_bytes(tail[:4], "little")
+        if length > MAX_PARQUET_FOOTER_BYTES:
+            raise self._check.fail(
+                "limit",
+                f"the Parquet footer is {length} bytes, above MAX_PARQUET_FOOTER_BYTES "
+                f"({MAX_PARQUET_FOOTER_BYTES})",
+            )
 
     def _check_limits(self, metadata: pq.FileMetaData) -> None:
         """Refuse the file, from Parquet metadata alone, if a row group is too big to decode.
@@ -673,11 +730,17 @@ class CollectionFile:
         id_pattern = re.compile(re.escape(self.collection_id) + ":" + _spec.LOCAL_ID_PATTERN)
         strict = self._minor <= _spec.KNOWN_MINOR
         try:
-            batches = self._parquet.iter_batches(batch_size=BATCH_ROWS, columns=list(self._columns))
-            for batch in batches:
-                yield from self._batch_rows(
-                    batch, seen, dataset_counts, refs, licences, id_pattern, strict
+            # One row group at a time: iter_batches over the whole file lets a batch span row
+            # groups, so a batch of 256 rows could hold the decoded columns of several groups
+            # (measured: 1.06 GB from a 13 MB file although every group passed its limit).
+            for group in range(self._parquet.metadata.num_row_groups):
+                batches = self._parquet.iter_batches(
+                    batch_size=BATCH_ROWS, row_groups=[group], columns=list(self._columns)
                 )
+                for batch in batches:
+                    yield from self._batch_rows(
+                        batch, seen, dataset_counts, refs, licences, id_pattern, strict
+                    )
         except UnicodeDecodeError as exc:
             raise self._check.fail("F1", f"the Parquet data is not valid UTF-8: {exc}") from exc
         except (pa.ArrowException, OSError) as exc:
@@ -923,6 +986,11 @@ class CollectionFile:
                 measurement_reference=(
                     optional_text["measurement_reference"][row]
                     if "measurement_reference" in optional_text
+                    else None
+                ),
+                measurement_light_source=(
+                    optional_text["measurement_light_source"][row]
+                    if "measurement_light_source" in optional_text
                     else None
                 ),
                 measurement_processing=flags,

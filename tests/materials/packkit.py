@@ -7,6 +7,7 @@ interpolation with no resampling error, and values are chosen by the test.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,14 @@ N = len(AXIS)
 #: Spectra made by :func:`flat` differ from their level by at most this (a constant spectrum is
 #: refused by the build as ``constant_values``).
 RIPPLE = 1.0e-3
+
+
+def curved(level: float, wavelength_nm: float) -> float:
+    """``level`` rising 1e-5 per nm with a ripple of amplitude 1e-3 and period 107 nm: nearly a
+    straight line (the curvature guard fills across it) but not on one: a perfectly straight run
+    of more than 20 nm is a provider's interpolation and is marked ``interpolated_by_provider``
+    (WP-1.3i)."""
+    return level + 1.0e-5 * (wavelength_nm - 400.0) + 1.0e-3 * math.sin(wavelength_nm / 17.0)
 
 
 def flat(level: float) -> list[float]:
@@ -82,7 +91,7 @@ FINE_AXIS = [400.0 + 5.0 * i for i in range(421)]
 
 
 def _fine_with_gap() -> list[float]:
-    values = [0.4 + 1.0e-5 * (w - 400.0) for w in FINE_AXIS]  # a straight line: no curvature
+    values = [curved(0.4, w) for w in FINE_AXIS]  # nearly straight: curvature 3.5e-6 per nm^2
     values[FINE_AXIS.index(1000.0)] = float("nan")
     return values
 
@@ -287,12 +296,12 @@ def rich_collections(tmp_path: Path) -> tuple[Path, Path]:
         "dsa": {"title": "A", "citation": "Dataset A citation.", "spectra_included": 1},
         "dsb": {"title": "B", "spectra_included": 1},
     }
-    fine = [0.3 + 1.0e-5 * (w - 400.0) for w in FINE_AXIS]  # a straight line
+    fine = [curved(0.3, w) for w in FINE_AXIS]  # nearly straight
     fine[FINE_AXIS.index(1000.0)] = float("nan")
     for w in range(470, 531, 5):  # a whole 50 nm pack bin above 1: clipped after averaging
-        fine[FINE_AXIS.index(float(w))] = 1.015
+        fine[FINE_AXIS.index(float(w))] = 1.015 - 0.0005 * (w // 5 % 2)  # alternating: not flat
     for w in range(570, 631, 5):  # and one below 0
-        fine[FINE_AXIS.index(float(w))] = -0.01
+        fine[FINE_AXIS.index(float(w))] = -0.01 + 0.0005 * (w // 5 % 2)
     rows_a = [
         row("aa", 0, 0.2),
         row(

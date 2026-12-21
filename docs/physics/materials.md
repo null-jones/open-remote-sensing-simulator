@@ -65,8 +65,9 @@ normative text is the OpenSpecLib specification (`docs/spec/format-v1.md` in the
 project, version 1.0.0, transcribed in `src/orss/materials/_spec.py`). The reader uses `pyarrow`
 only, checks every row of every file against the specification's conformance rules (whether or
 not the row is later selected) and refuses a non-conformant file with a `CollectionFormatError`
-naming the rule. Files are read in batches of 256 rows, so memory does not grow with the
-library.
+naming the rule. Files are read one row group at a time, in batches of at most 256 rows that
+never span two row groups, so memory is bounded by one row group's limits (below), not by the
+library or the file.
 
 **What the reader checks, and what it does not.** The reader is a *safe consumer*, not a
 validator: it checks what the pack needs, and everything it decodes, and it does not decode the
@@ -117,11 +118,18 @@ largest values in the OpenSpecLib v0.3.0 release (seven files, 47 552 spectra):
 | `MAX_LIST_EXPANSION_BYTES` | 64 MiB | 1 138 992 | 59 x | what a string-list column can expand to (elements x bytes if dictionary-encoded) |
 | `MAX_FOOTER_BYTES` | 8 MiB | 32 340 | 259 x | the `openspeclib` footer |
 | `MAX_ROW_GROUP_BYTES` | 2 GiB | 6 563 290 | 327 x | `total_byte_size` of a row group (the earlier limit) |
+| `MAX_PARQUET_FOOTER_BYTES` | 24 MiB | 645 694 (EcoSIS) | 39 x | the Parquet footer, from its length word in the last 8 bytes, before pyarrow parses it |
+| `MAX_ROWS_PER_FILE` | 250 000 | 23 761 (EcoSIS) | 10.5 x | rows in one file, from the metadata |
 
 The metadata is written by the file's producer; the batch checks bound the work after each
 decoded batch whatever the metadata says, but a producer that lies in its metadata can still make
-the reader decode one batch (at most 256 rows, and in practice one row group) before it is
-refused. Measured peak memory of a refused read: under 7 MB for the four hostile files of
+the reader decode one batch (at most 256 rows of one row group) before it is refused: the bound
+on peak memory is one row group's limits, because batches no longer span row groups (measured
+before: a batch of 256 rows over several row groups reached 1.06 GB from a 13 MB file although
+every group passed its limit). The Parquet footer is checked from its length word before it is
+parsed (a 30 MB footer used to cost 559 MB before refusal), and the row count from the metadata
+(300 000 one-sample rows used to cost 24 s and 401 MB, because every row is checked whether or
+not it is selected). Measured peak memory of a refused read: under 7 MB for the four hostile files of
 `tests/materials/test_collection_limits.py` (5 million constant wavelengths in a 5 kB file; a
 one-million-sample spectrum; a 30 MB name; 64 rows sharing a 1.2 MB name), against 71 to 253 MB
 for the reader before.

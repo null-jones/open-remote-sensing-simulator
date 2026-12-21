@@ -26,6 +26,7 @@ from orss.materials.processing import (
     assess_pack_row,
     axis_to_nm,
     bandpass_median_nm,
+    is_sunlit,
     point_value_ranges_nm,
     prepare,
     resample_to_grid,
@@ -171,6 +172,7 @@ class _Builder:
             grid=self.grid,
             coverage_nm=self.coverage,
             options=self.processing,
+            sunlit=is_sunlit(row.measurement_light_source, row.geometry),
         )
         if isinstance(result, Rejected):
             self.exclude(row, source, result.reason, result.detail)

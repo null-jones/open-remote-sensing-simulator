@@ -67,21 +67,42 @@ def reference_noise(
 
 
 def reference_holes(wavelength_nm: NDArray[np.float64], max_gap_nm: float) -> NDArray[np.intp]:
-    """``find_axis_holes`` with ``np.nanmedian``, as before the rewrite."""
-    steps = np.diff(wavelength_nm)
-    candidates = np.flatnonzero(steps > max_gap_nm * (1.0 + SNAP_RTOL))
-    if candidates.size == 0:
-        return candidates
-    offsets = np.concatenate([np.arange(-HOLE_NEIGHBOURS, 0), np.arange(1, HOLE_NEIGHBOURS + 1)])
-    index = candidates[:, None] + offsets[None, :]
-    inside = (index >= 0) & (index < steps.size)
-    neighbours = np.where(inside, steps[np.clip(index, 0, steps.size - 1)], np.nan)
-    has_neighbours = inside.any(axis=1)
-    local = np.full(candidates.size, np.inf)
-    if has_neighbours.any():
-        local[has_neighbours] = np.nanmedian(neighbours[has_neighbours], axis=1)
-    holes: NDArray[np.intp] = candidates[has_neighbours & (steps[candidates] > HOLE_RATIO * local)]
-    return holes
+    """``find_axis_holes`` (WP-1.3i rule) as plain loops: a step above the gap limit is a
+    candidate; in a maximal run of candidates that does not touch an end of the axis a step is a
+    hole when it exceeds 2.5 times the larger of the medians of up to 5 steps just before and just
+    after the run; in a run that touches an end, when it exceeds 2.5 times the median of the (up
+    to 10) steps among the 5 before and the 5 after it, itself left out."""
+    steps = [float(d) for d in np.diff(wavelength_nm)]
+    n = len(steps)
+    wide = [d > max_gap_nm * (1.0 + SNAP_RTOL) for d in steps]
+    holes: list[int] = []
+    k = 0
+    while k < n:
+        if not wide[k]:
+            k += 1
+            continue
+        first = k
+        while k + 1 < n and wide[k + 1]:
+            k += 1
+        last = k
+        k += 1
+        if first > 0 and last < n - 1:
+            sides = [
+                steps[max(first - HOLE_NEIGHBOURS, 0) : first],
+                steps[last + 1 : last + 1 + HOLE_NEIGHBOURS],
+            ]
+            reference = max(float(np.median(side)) for side in sides if side)
+            holes.extend(i for i in range(first, last + 1) if steps[i] > HOLE_RATIO * reference)
+        else:
+            for i in range(first, last + 1):
+                around = [
+                    steps[j]
+                    for j in range(i - HOLE_NEIGHBOURS, i + HOLE_NEIGHBOURS + 1)
+                    if j != i and 0 <= j < n
+                ]
+                if around and steps[i] > HOLE_RATIO * float(np.median(around)):
+                    holes.append(i)
+    return np.array(holes, dtype=np.intp)
 
 
 def random_axis(rng: np.random.Generator) -> NDArray[np.float64]:
@@ -117,8 +138,8 @@ def test_estimate_noise_equals_the_loop_over_windows(
     assert compared > 1000  # the comparison is not vacuous: many windows had an estimate
 
 
-def test_find_axis_holes_equals_the_nanmedian_version() -> None:
-    """Seeds from ``SeedSequence(42)``; 600 irregular axes, three gap limits."""
+def test_find_axis_holes_equals_the_loop_version() -> None:
+    """WP-1.3i item 4a: the vectorised rule equals the plain loops above. Seeds from ``SeedSequence(42)``; 600 irregular axes, three gap limits."""
     found = 0
     for child in np.random.SeedSequence(42).spawn(600):
         rng = np.random.default_rng(child)

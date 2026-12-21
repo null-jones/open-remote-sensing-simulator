@@ -18,7 +18,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from packfile import forge, read_parts, with_column
-from packkit import FINE_AXIS, GRID, collection, rich_collections, row
+from packkit import FINE_AXIS, GRID, collection, curved, rich_collections, row
 from synthetic import make_footer, make_row, write_collection
 
 from orss.errors import MaterialPackFormatError, PackVersionError
@@ -314,7 +314,7 @@ def test_counts_and_point_value_ranges_follow_the_resampling_rule(tmp_path: Path
         id="fx:s1",
         collection="fx",
         wavelengths=FINE_AXIS,
-        values=[0.4 + 1e-5 * (w - 400.0) for w in FINE_AXIS],
+        values=[curved(0.4, w) for w in FINE_AXIS],
     )
     pack = build_pack([collection(tmp_path, "fx", [on_grid, fine])], GRID)
     first, second = pack.records

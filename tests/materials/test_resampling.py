@@ -63,6 +63,9 @@ def pack_of(
         0, id="tt:s0", collection="tt", wavelengths=axis.tolist(), values=values.tolist()
     )
     path = write_collection(tmp_path / "tt.parquet", [row], footer=make_footer(id="tt"))
+    # These tests use exactly straight synthetic lines (oracles by hand); WP-1.3i marks a perfectly
+    # straight run of more than 20 nm as a provider's interpolation, so the rule is off here.
+    options = options or ProcessingOptions(bridge_max_residual=0.0)
     pack = build_pack([path], grid, processing=options)
     assert len(pack.records) == 1, pack.exclusions
     return pack

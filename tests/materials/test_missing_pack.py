@@ -100,11 +100,13 @@ def test_every_record_field_survives_save_and_load(partly: Path, tmp_path: Path)
     """R7: each field of the record, including missing ranges with reasons, clipping ranges with
     sign and null noise estimates, round-trips; no field is silently dropped by ``save``."""
     fine = [400.0 + 1.0 * i for i in range(2101)]
-    ripple = [0.3 + 0.1 * float(np.sin(w / 300.0)) for w in fine]
+    ripple = [
+        0.3 + 0.1 * float(np.sin(w / 300.0)) + 0.01 * float(np.sin(w / 37.0)) for w in fine
+    ]  # no straight stretch
     for i in range(
         470, 531
     ):  # (870 to 930 nm) a whole 50 nm pack bin above 1, within tolerance: clipped
-        ripple[i] = 1.01
+        ripple[i] = 1.01 - 0.0002 * (i % 2)  # alternating: a flat run would be a provider bridge
     rows = [
         row("ff", 0, wavelengths=fine, values=ripple),
         row("ff", 1, wavelengths=[w for w in fine if not 1000.0 < w < 1200.0],
