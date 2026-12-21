@@ -240,3 +240,16 @@ def test_a_mapping_that_is_not_a_dict_is_accepted() -> None:
 
     data: Mapping[str, Any] = MappingProxyType(CASES["Selection"][1])
     assert Selection.from_dict(data) == Selection.from_dict(dict(data))
+
+
+def test_a_selection_recorded_before_include_simulated_kept_simulated_spectra() -> None:
+    data = {k: v for k, v in CASES["Selection"][1].items() if k != "include_simulated"}
+    assert Selection.from_dict(data).include_simulated is True
+    assert Selection.from_dict({**data, "include_simulated": False}).include_simulated is False
+
+
+@pytest.mark.parametrize("bad", [5, 1.5, object()])
+def test_the_selection_constructor_refuses_a_coverage_that_is_not_a_pair(bad: object) -> None:
+    """Not only ``from_dict``: ``coverage_nm=5`` is InvalidSelectionError, not TypeError."""
+    with pytest.raises(InvalidSelectionError, match="coverage_nm"):
+        Selection(coverage_nm=bad)  # type: ignore[arg-type]
