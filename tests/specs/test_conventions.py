@@ -34,8 +34,11 @@ DIMENSIONLESS = {
     "samples_per_pixel",
     "seed",
     "schema_version",
+    "count",  # copies of a scatter
+    "weight",  # relative frequency
 }
 UNIT_SUFFIXES = (
+    "_per_ha",  # per hectare (scatter density)
     "_deg",
     "_nm",
     "_m",

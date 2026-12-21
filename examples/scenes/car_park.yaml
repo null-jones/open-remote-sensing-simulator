@@ -1,0 +1,24 @@
+# 200 cars on a car park, each with its own paint drawn from the automotive paint classes.
+kind: scene
+schema_version: 0
+metadata:
+  name: Car park with 200 cars
+sun: {type: angles, solar_zenith_deg: 40, solar_azimuth_deg: 150}
+ground: {material: asphalt, semantic_class: road}
+materials:
+  asphalt: {reflectance: 0.08}
+  car_paint:
+    reflectance: {type: class, class: "paint.automotive.*", draw: per_instance}
+scatter:
+  cars:
+    count: 200
+    region: {type: rectangle, size_m: [120, 90]}
+    seed: 7
+    choices:
+      - geometry: {type: box, size_m: [4.5, 1.8, 1.5]}
+        material: car_paint
+        semantic_class: vehicle
+        weight: 4
+      - geometry: {type: box, size_m: [5.2, 2.0, 2.1]}
+        material: car_paint
+        semantic_class: van

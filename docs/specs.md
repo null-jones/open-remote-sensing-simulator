@@ -170,12 +170,79 @@ optional; the default is the identity.
 
 | `type` | Fields | Notes |
 |---|---|---|
-| `library` | `spectrum_ids` | One or more spectral-library ids `collection:local_id`, each once. Several ids give a set of spectra for within-class variability. Whether they exist is checked when material packs are built |
+| `class` | `class`, `draw` | A material class or pool; see [materials by class](#materials-by-class) |
+| `library` | `spectrum_ids` | One or more spectral-library ids `collection:local_id`, each once. Several ids give a set of spectra for within-class variability. Without a material pack they cannot be checked (`unverified_reference` warning); with one, a missing id is an error |
 | `constant` | `value` | The same fraction at every wavelength |
 | `tabulated` | `wavelength_nm`, `values` | 2 to 10 000 points; wavelengths strictly increasing; linearly interpolated, never extrapolated |
 
 A Lambertian reflectance is an albedo, so values lie in [0, 1]; slightly negative values from
 noisy measurements are rejected in v0 (clip them before use).
+
+A plain number is a constant: `reflectance: 0.05` means `{type: constant, value: 0.05}`.
+
+### Materials by class
+
+```yaml
+materials:
+  roof: {reflectance: {type: class, class: roof.clay_tile, draw: per_scene}}
+  paint: {reflectance: {type: class, class: "paint.automotive.*"}}   # quote the '*'
+```
+
+`class` is a dotted class id of at least two parts, or a pool `branch.*` (every class below it),
+the syntax of the asset repository's manifests. `draw` is `per_instance` (default: each object
+instance using the material gets its own spectrum; the ground is instance 0) or `per_scene`
+(one spectrum for every use). Draws come from the run's seed. Whether a class exists is checked
+when a taxonomy or material pack is supplied (`catalog=MaterialCatalog.of(classes=pack.classes,
+spectrum_ids=pack.ids)` to `check_data`, `check_text`, `check_file` or `load_run_bundle`), with
+near matches suggested; without one only the syntax is checked.
+
+### Material slots of a mesh
+
+```yaml
+objects:
+  car:
+    geometry: {type: mesh, path: meshes/car.glb}
+    slots: {paint: car_paint, glazing: glass}   # slot name in the file: material id
+    material: trim                              # optional: for every other slot
+    semantic_class: vehicle
+    instance_id: 1
+```
+
+A slot is the name of an OBJ `usemtl` or of a glTF material used by the mesh (PLY has none).
+`material` is optional only with `slots`. Loading a run (or `crosscheck.check_mesh_slots`) reads
+each mesh whose slots are mapped: a slot the file does not have is an error; a slot left out is a
+warning when `material` covers it and an error otherwise.
+
+### Scatter
+
+One entry places many copies of a few objects:
+
+```yaml
+scatter:
+  cars:                       # copies are cars-0001, cars-0002, ...
+    count: 200                # or density_per_ha
+    region: {type: rectangle, center_m: [0, 0], size_m: [120, 90], rotation_deg: 0}
+    # or  {type: polygon, vertices_m: [[0, 0], [100, 0], [0, 80]]}
+    min_spacing_m: 5.5        # between origins; default: the largest footprint diameter
+    rotation_deg: [0, 360]    # heading range; [90, 90] aligns them
+    scale: [0.95, 1.05]       # uniform scale range
+    seed: 7                   # default 0
+    choices:
+      - {geometry: {type: box, size_m: [4.5, 1.8, 1.5]}, material: car_paint,
+         semantic_class: vehicle, weight: 4}
+      - {geometry: {type: box, size_m: [5.2, 2, 2.1]}, material: car_paint,
+         semantic_class: van}
+```
+
+A choice takes `geometry`, `material` and/or `slots`, `semantic_class`, `weight` (default 1) and
+`z_m` (height of the origin; default: resting on the ground). `orss.scene.scatter.expand_scatter`
+turns entries into ordinary objects, deterministically: instance ids follow the largest in
+`objects`, entry by entry in id order, and raising `count` leaves earlier copies where they were.
+Copies of spacing `s` stay `(s + s_other)/2` apart, and `s/2` clear of explicit boxes, spheres and
+cylinders (planes and meshes are not obstacles). `min_spacing_m` is required with a mesh choice;
+below the footprint diameter it warns `overlap_possible`. A region too full is an error when the
+scene is checked. Limits: 100 entries, 5000 instances in all (objects and copies), 100 polygon
+vertices; placement work is bounded.
 
 **Checks within a scene:** every `material` reference (ground and objects) is in the table
 (`unknown_reference`, with a suggestion); instance ids are unique (`duplicate_value`, naming the
@@ -366,8 +433,35 @@ seed: 7                       # required; 0 to 2**63 - 1
 outputs: [radiance, dn, material_id, class_mask, instance_mask]   # default [radiance]
 ```
 
+### Acquisition
+
+One optional block says when, where and from where, overriding the scene's sun and origin and the
+sensor's platform for this run. Every field is optional.
+
+```yaml
+acquisition:
+  time_utc: "2024-06-21T10:30:00Z"     # or solar_zenith_deg and solar_azimuth_deg
+  place: {latitude_deg: 51.5, longitude_deg: -0.1, height_m: 40}
+  view_zenith_deg: 10
+  view_azimuth_deg: 90
+  sensor_altitude_m: 180
+  scene_centre_offset_m: [20, -5]      # [east, north]; default [0, 0]
+```
+
+`earth_sun_distance_au` may be given with a sun by angles. Errors, each naming both places:
+`time_utc` with solar angles or a distance; one solar angle without the other; a time with no
+place in either document; a distance when the scene's sun is a time; and `place.height_m` more
+than 200 m from the atmosphere's `surface_elevation_m` (between the scene origin and the
+atmosphere this stays a warning).
+
+`services.specs.acquisition.effective_acquisition(run.acquisition, scene, sensor)` returns the
+values a run uses and the source of each; `load_run_bundle` records it as `bundle.acquisition`.
+Renderers and product metadata read these, not the documents.
+
 Outputs: `radiance`, `dn`, `toa_reflectance`, `surface_reflectance`, `material_id`,
-`class_mask`, `instance_mask`; each at most once. `dn` needs the sensor's
+`class_mask`, `instance_mask`, `instance_id`, `abundance` (material fractions per pixel),
+`shadow_fraction`, `height`; each at most once. `instance_id` and `instance_mask` name the same
+layer. `dn` needs the sensor's
 `optics.aperture_diameter_mm`.
 
 **Spectral sampling** follows [ADR-0001](adr/0001-render-decomposition.md). The renderer
@@ -452,7 +546,8 @@ documents are passed to `validate_run_documents`, these rules apply:
 
 An omitted grid is derived so that the band rules hold. When a band of a *preset* sensor is not
 covered, one more issue at `run:/spectral_grid` says what range is needed, since a preset cannot
-be edited. Library spectra are checked when material packs are built.
+be edited. Material classes and library spectra are checked when a catalog is given. Mesh files
+are read only for objects that map slots.
 
 ---
 
@@ -502,7 +597,7 @@ materials:
 ```
 
 ```json
-{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/colour", "line": 11, "severity": "error", "code": "unknown_field", "message": "'colour' is not a field here; valid fields are geometry, transform, material, semantic_class, instance_id", "value": "red"}
+{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/colour", "line": 11, "severity": "error", "code": "unknown_field", "message": "'colour' is not a field here; valid fields are geometry, transform, material, slots, semantic_class, instance_id", "value": "red"}
 {"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/geometry/size_m", "line": 7, "severity": "error", "code": "wrong_length", "message": "must be a list of exactly 3 numbers [x, y, z]; got 2 items", "value": "[4.5, 1.8]"}
 {"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/material", "line": 8, "severity": "error", "code": "unknown_reference", "message": "material 'red_pain' is not in the materials table; defined materials are 'grass', 'red_paint'; did you mean 'red_paint'?", "value": "red_pain"}
 {"document": "scene", "source": "scene.yaml", "path": "/sun/solar_zenith_deg", "line": 3, "severity": "error", "code": "out_of_range", "message": "must be at least 0 and less than 90 degrees; got 123.0", "value": 123.0}
