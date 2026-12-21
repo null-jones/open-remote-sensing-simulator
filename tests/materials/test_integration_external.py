@@ -9,6 +9,7 @@ Without the variable the test is skipped. It is excluded from the default run by
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 import numpy as np
@@ -119,3 +120,116 @@ def test_dlr_axis_holes_are_missing_not_bridged() -> None:
         assert (nearest[finite] <= 10.0 + 1e-9).all(), spectrum_id
         checked += 1
     assert checked >= 20
+
+
+# ------------------------------------------------------------------ WP-1.3g finding 8
+#
+# An oracle for the licence rule that shares no code with the package: a denylist written here,
+# applied to the licence of each admitted spectrum as read from the source files with pyarrow.
+
+#: The three LicenseRef- identifiers reviewed in WP-1.3d (the only ones a default pack may hold).
+REVIEWED_REFS = frozenset(
+    {
+        "LicenseRef-USGS-PublicDomain",
+        "LicenseRef-NASA-EOSDIS-Open",
+        "LicenseRef-EcoSIS-CC-BY",
+    }
+)
+#: An SPDX token (split at '-', '.', '+' and spaces) that is a non-commercial, share-alike or
+#: no-derivatives marker, in any case (CC-BY-NC-4.0, CC-BY-SA-3.0, CC-BY-ND-4.0, GPL-style SA).
+MARKER_TOKENS = frozenset({"NC", "SA", "ND"})
+#: Whole-identifier substrings that are refused whatever the tokens: unknown, database-share-alike
+#: and weak-copyleft licences.
+DENIED_SUBSTRINGS = ("NOASSERTION", "ODBL", "MPL")
+
+
+def alternative_is_denied(alternative: str) -> bool:
+    """True if one OR-alternative (possibly ``A AND B``, possibly parenthesised) is on the
+    denylist. Case-insensitive."""
+    for part in re.split(r"\s+AND\s+", alternative.strip(" ()")):
+        part = part.strip(" ()")
+        upper = part.upper()
+        if any(bad in upper for bad in DENIED_SUBSTRINGS):
+            return True
+        if upper.startswith("LICENSEREF-") and part not in REVIEWED_REFS:
+            return True
+        if MARKER_TOKENS & set(re.split(r"[-.+\s]+", upper)):
+            return True
+    return False
+
+
+def denied(licence: str) -> bool:
+    """True if every OR-alternative of ``licence`` is on the denylist: no way to take the data
+    under a licence outside it. (A licence expression ``A OR B`` is open to a user who takes the
+    allowed one of the two.)"""
+    return all(alternative_is_denied(a) for a in re.split(r"\s+OR\s+", licence))
+
+
+def test_the_denylist_oracle_itself() -> None:
+    """WP-1.3g finding 8: the test's own denylist flags what it should and passes what it should."""
+    for bad in (
+        "CC-BY-NC-4.0",
+        "CC-BY-SA-4.0",
+        "CC-BY-ND-4.0",
+        "CC-BY-NC-SA-4.0",
+        "NOASSERTION",
+        "ODbL-1.0",
+        "MPL-2.0",
+        "LicenseRef-EcoSIS-CC-NC",
+        "CC0-1.0 AND CC-BY-NC-4.0",
+        "CC-BY-NC-4.0 OR MPL-2.0",
+    ):
+        assert denied(bad), bad
+    for good in (
+        "CC-BY-4.0",
+        "CC0-1.0",
+        "MIT",
+        "Apache-2.0",
+        "BSD-3-Clause",
+        "ODC-By-1.0",
+        "PDDL-1.0",
+        "CDLA-Permissive-2.0",
+        "LicenseRef-USGS-PublicDomain",
+        "CC0-1.0 OR CC-BY-NC-4.0",
+    ):
+        assert not denied(good), good
+
+
+@pytest.mark.external
+def test_no_admitted_spectrum_has_a_denylisted_licence() -> None:
+    """WP-1.3g finding 8: the licence check of the real-data test is independent of the policy's
+    own code. A default-policy pack built from the full release (grid 400 to 2500 nm at 50 nm: the
+    licence rule does not depend on the grid) admits no spectrum whose licence, read directly from
+    the source files with pyarrow (not through the package's reader), is on this test's denylist;
+    and the pack's recorded licence of every spectrum is the one in its source row."""
+    directory = os.environ.get(ENVIRONMENT_VARIABLE)
+    if not directory:
+        pytest.skip(f"{ENVIRONMENT_VARIABLE} is not set")
+    files = collection_files(Path(directory))
+    if not files:
+        pytest.skip(f"no OpenSpecLib collection files in {directory}")
+
+    source_licence: dict[str, str] = {}
+    for path in files:
+        table = pq.read_table(path, columns=["id", "license"])
+        source_licence.update(
+            zip(table["id"].to_pylist(), table["license"].to_pylist(), strict=True)
+        )
+    assert len(source_licence) == sum(pq.read_metadata(p).num_rows for p in files)
+
+    pack = build_pack(files, SpectralGrid.regular(400.0, 2500.0, 50.0))
+    assert len(pack) > 1000
+    admitted_denied = [
+        (r.spectrum_id, source_licence[r.spectrum_id])
+        for r in pack.records
+        if denied(source_licence[r.spectrum_id])
+    ]
+    assert admitted_denied == []
+    assert [r.spectrum_id for r in pack.records if r.license != source_licence[r.spectrum_id]] == []
+
+    # the oracle is not vacuous: the release does contain licences it denies, and they were all
+    # excluded (the pack and the exclusion report together account for every source row)
+    refused = {i: lic for i, lic in source_licence.items() if denied(lic)}
+    assert refused
+    kept = {r.spectrum_id for r in pack.records}
+    assert not (set(refused) & kept)

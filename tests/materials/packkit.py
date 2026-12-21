@@ -358,9 +358,9 @@ def direct_pack(
 ) -> Any:
     """A consistent pack of ``n`` spectra of one collection ``sp`` made directly (no collection
     file is read): fast for large ``n``. Values are uniform in [0.1, 0.9] from ``seed`` (or all
-    ``level``); the recorded policy is ``policy`` (default :data:`COMMERCIAL_REDISTRIBUTABLE`), every spectrum
-    has ``license`` (which that policy must admit), and ``n_excluded`` exclusion entries are
-    recorded so that spectra plus exclusions equal the source's ``num_rows``."""
+    ``level``); the recorded policy is ``policy`` (default :data:`COMMERCIAL_REDISTRIBUTABLE`),
+    every spectrum has ``license`` (which that policy must admit), and ``n_excluded`` exclusion
+    entries are recorded so that spectra plus exclusions equal the source's ``num_rows``."""
     from orss.materials import COMMERCIAL_REDISTRIBUTABLE, MaterialPack
     from orss.materials.pack import SpectrumRecord
     from orss.materials.report import Exclusion, ExclusionReport, ReasonCode

@@ -452,7 +452,11 @@ import pyarrow.parquet as pq
 
 path = pack.save(out_dir / "materials.parquet")
 footer = json.loads(pq.read_metadata(path).metadata[b"orss_material_pack"])
-print(pq.read_metadata(path).num_rows - 2, footer["pack_format_version"], footer["content_sha256"][:12])
+print(
+    pq.read_metadata(path).num_rows - 2,
+    footer["pack_format_version"],
+    footer["content_sha256"][:12],
+)
 assert MaterialPack.load(path) == pack
 ```
 

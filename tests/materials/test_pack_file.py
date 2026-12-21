@@ -519,7 +519,7 @@ def test_a_malformed_version_string_is_refused(
         footer=lambda f: f.update(pack_format_version=version),
         rehash=True,
     )
-    with pytest.raises(PackVersionError, match="MAJOR.MINOR.PATCH"):
+    with pytest.raises(PackVersionError, match=r"MAJOR\.MINOR\.PATCH"):
         MaterialPack.load(edited)
 
 
@@ -548,7 +548,7 @@ def test_page_checksums_are_written_and_verified_on_load(tmp_path: Path) -> None
             target.write_bytes(flipped)
             try:
                 lenient = pq.read_table(target, page_checksum_verification=False)
-            except Exception:
+            except Exception:  # noqa: S112 - a flip the library cannot read at all is not wanted
                 continue
             if lenient.equals(pq.read_table(path)):
                 try:
@@ -559,7 +559,7 @@ def test_page_checksums_are_written_and_verified_on_load(tmp_path: Path) -> None
         if found:
             break
     assert found is not None, "no flip of the page header changes only the stored CRC"
-    with pytest.raises(MaterialPackFormatError, match="(?i)crc|checksum"):
+    with pytest.raises(MaterialPackFormatError, match=r"(?i)crc|checksum"):
         MaterialPack.load(found)
 
 

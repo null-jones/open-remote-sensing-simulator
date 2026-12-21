@@ -83,7 +83,7 @@ def test_limits_are_validated_and_the_tight_preset_is_tighter() -> None:
         assert tight <= default, field.name
         tighter += tight < default
     assert tighter == len(fields(PackLimits))
-    assert DEFAULT_PACK_LIMITS == PackLimits()
+    assert PackLimits() == DEFAULT_PACK_LIMITS
 
 
 def test_default_limits_are_documented_with_their_origin() -> None:
@@ -241,7 +241,8 @@ def test_an_oversize_grid_is_refused_in_a_few_megabytes(warmup: Path, big_grid_f
     default limit of 10,000 points the file is refused as ``max_grid_points`` and the load adds
     under 20 MB of peak memory; the same file with the limit raised is a valid pack that loads, and
     the load adds more than 30 MB (the 24 MB of values and their copy), so the bound is not
-    vacuous. (Bound 20 MB: measured about 2 MB, ten times; control bound 30 MB: measured above 60.)"""
+    vacuous.
+    (Bound 20 MB: measured about 2 MB, ten times; control bound 30 MB: measured above 60.)"""
     refused = probe(warmup, big_grid_file)
     assert refused["outcome"] == "PackLimitError"
     assert refused["limit"] == "max_grid_points"
