@@ -115,8 +115,12 @@ def tiny_pack() -> MaterialPack:
         clip_max_excursion=0.125,
         measured_ranges_nm=((550.0, 750.0),),
         has_missing=True,
-        # The 2.1.0 fields, non-null here and null in the first record.
-        scale="canopy",
+        # The 2.1.0 fields, non-null here and null in the first record; and the 2.2.0 flag: a
+        # laboratory spectrum of unknown geometry admitted as a reflectance factor (tier B).
+        geometry="unknown",
+        reflectance_kind="reflectance_factor",
+        geometry_assumed=True,
+        scale="sample",
         measurement_instrument_type="imaging_spectrometer",
         simulated=True,
         bandpass_fwhm_nm=12.5,
@@ -134,7 +138,7 @@ def tiny_pack() -> MaterialPack:
 
 #: SHA-256 of ``tiny_pack()`` by the encoding of docs/physics/materials.md section 6.4, computed
 #: by ``packfile.reference_hash`` (an independent implementation) and recorded here as a literal.
-TINY_PACK_SHA256 = "e003e628385ecc65837d1a464532b0c6b1194732a444479d24056f2e79aee799"
+TINY_PACK_SHA256 = "f64cbbc0d339fe450b18a6f391c8beac7e79fb8d7b8f7f4aed7774445e60857c"
 
 
 def test_hash_is_a_recorded_literal_by_an_independent_encoding() -> None:
@@ -452,11 +456,12 @@ def test_format_version_is_major_minor_patch_and_documented() -> None:
     """Finding 5: the version is MAJOR.MINOR.PATCH, bumped for this package to 2.1.0 by WP-1.3h
     (a minor version: it only adds record fields), and the documentation states the rule and
     lists what each version added."""
-    assert PACK_FORMAT_VERSION == "2.1.1"
+    assert PACK_FORMAT_VERSION == "2.2.0"
     text = DOCS.read_text(encoding="utf-8")
     section = text[text.index("## 6. The pack file") : text.index("## 7. The exclusion report")]
     for needle in (
         "MAJOR.MINOR.PATCH",
+        "2.2.0",
         "2.1.0",
         "2.0.0",
         "1.1.0",
@@ -467,11 +472,11 @@ def test_format_version_is_major_minor_patch_and_documented() -> None:
         assert needle in section, needle
 
 
-@pytest.mark.parametrize("version", ["2.1.0", "2.1.1", "2.1.17"])
+@pytest.mark.parametrize("version", ["2.2.0", "2.2.1", "2.2.17"])
 def test_a_reader_accepts_its_own_major_and_minor_with_any_patch(
     rich_file: tuple[MaterialPack, Path], tmp_path: Path, version: str
 ) -> None:
-    """Finding 5: major 2, minor 1, any patch loads (the version is in the hashed footer, so the
+    """Finding 5: major 2, minor 2, any patch loads (the version is in the hashed footer, so the
     file is written with a recomputed hash, as another writer of the same format would)."""
     pack, path = rich_file
     edited = forge(
@@ -488,7 +493,7 @@ def test_a_reader_accepts_its_own_major_and_minor_with_any_patch(
 @pytest.mark.parametrize(
     ("version", "fragment"),
     [
-        ("2.2.0", "minor version 2"),
+        ("2.3.0", "minor version 3"),
         ("2.9.9", "minor version 9"),
         ("3.0.0", "major version 3"),
         ("1.1.0", "major version 1"),
@@ -697,7 +702,7 @@ def test_wp_1_11_item_1_pack_file_columns_are_unchanged_by_the_range_field_renam
     from orss.materials._pack_schema import RANGE_COLUMNS
 
     pack, path = rich_file
-    assert PACK_FORMAT_VERSION == "2.1.1"
+    assert PACK_FORMAT_VERSION == "2.2.0"
     assert set(RANGE_COLUMNS) == {
         "measured_ranges_nm",
         "filled_ranges_nm",
@@ -717,11 +722,14 @@ def test_wp_1_11_item_1_pack_file_columns_are_unchanged_by_the_range_field_renam
     old = forge(
         path,
         tmp_path / "old.parquet",
-        footer=lambda f: f.update(pack_format_version="2.1.0"),
+        footer=lambda f: (f.update(pack_format_version="2.1.0"), f.pop("attributions")),
+        table=lambda t: t.drop_columns(["geometry_assumed"]),
         rehash=True,
     )
     loaded = MaterialPack.load(old)
-    assert loaded.metadata["pack_format_version"] == "2.1.0"
+    # A file of an older minor is read as the current format (its new fields filled).
+    assert loaded.metadata["file_format_version"] == "2.1.0"
+    assert loaded.metadata["pack_format_version"] == "2.2.0"
     for new_record, old_record in zip(pack.records, loaded.records, strict=True):
         assert old_record.missing_ranges_nm == new_record.missing_ranges_nm
         assert old_record.clip_ranges_nm == new_record.clip_ranges_nm

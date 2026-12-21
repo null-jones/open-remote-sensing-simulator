@@ -143,6 +143,20 @@ class SourceRow:
     #: None when the column is absent or null. Decides the water-vapour-band rule
     #: (``sunlit_water_bands``).
     measurement_light_source: str | None = None
+    #: ``measurement_laboratory``, ``measurement_venue`` (for example ``"laboratory"``,
+    #: ``"outdoor"``, ``"airborne"``), ``material_subcategory`` and ``sample_description`` as
+    #: stored; None when the column is absent or null. They decide whether a spectrum of unknown
+    #: geometry is a laboratory measurement (:func:`orss.materials.is_laboratory_measurement`)
+    #: and let a class rule match on subcategory or description.
+    measurement_laboratory: str | None = None
+    measurement_venue: str | None = None
+    material_subcategory: str | None = None
+    sample_description: str | None = None
+    #: ``measurement_foreoptic`` as stored ("integrating sphere", "leaf clip", ...), and the
+    #: row's ``extra`` object, parsed (collection-specific keys), or None; both are what a class
+    #: rule may test (``orss.materials.ClassRule``).
+    measurement_foreoptic: str | None = None
+    extra: Mapping[str, Any] | None = None
     measurement_processing: tuple[str, ...] | None = None
     #: ``bandpass_fwhm`` in ``wavelength_unit`` (float32; NaN where unknown), same length as
     #: ``wavelengths``.
@@ -446,6 +460,11 @@ _READ_OPTIONAL: Final = (
     "measurement_instrument_type",
     "measurement_reference",
     "measurement_light_source",
+    "measurement_laboratory",
+    "measurement_venue",
+    "measurement_foreoptic",
+    "material_subcategory",
+    "sample_description",
     "measurement_processing",
     "bandpass_fwhm",
     "material_keywords",
@@ -532,6 +551,11 @@ _OPTIONAL_STRING_FIELDS: Final = (
     "measurement_instrument_type",
     "measurement_reference",
     "measurement_light_source",
+    "measurement_laboratory",
+    "measurement_venue",
+    "measurement_foreoptic",
+    "material_subcategory",
+    "sample_description",
 )
 #: Columns of lists of samples: their length limits are checked before decoding and expansion.
 _SAMPLE_COLUMNS: Final = ("wavelengths", "values", "bandpass_fwhm")
@@ -909,6 +933,7 @@ class CollectionFile:
             bandpass, bandpass_offsets, bandpass_present = self._lists(
                 batch, "bandpass_fwhm", ids, allow_null=True
             )
+        parsed_extras: list[Any] = [None] * len(ids)
         if "extra" in names:
             self._check_string_lengths(batch.column("extra"), "extra")
             try:
@@ -923,6 +948,7 @@ class CollectionFile:
                 parsed = check.json(extra, f"{ids[row]}: extra", "F4")
                 if not isinstance(parsed, dict):
                     raise check.fail("F4", f"{ids[row]}: extra is not a JSON object")
+                parsed_extras[row] = parsed
         for row, sid in enumerate(ids):
             if id_pattern.fullmatch(sid) is None:
                 raise check.fail(
@@ -997,6 +1023,32 @@ class CollectionFile:
                     if "measurement_light_source" in optional_text
                     else None
                 ),
+                measurement_laboratory=(
+                    optional_text["measurement_laboratory"][row]
+                    if "measurement_laboratory" in optional_text
+                    else None
+                ),
+                measurement_venue=(
+                    optional_text["measurement_venue"][row]
+                    if "measurement_venue" in optional_text
+                    else None
+                ),
+                material_subcategory=(
+                    optional_text["material_subcategory"][row]
+                    if "material_subcategory" in optional_text
+                    else None
+                ),
+                sample_description=(
+                    optional_text["sample_description"][row]
+                    if "sample_description" in optional_text
+                    else None
+                ),
+                measurement_foreoptic=(
+                    optional_text["measurement_foreoptic"][row]
+                    if "measurement_foreoptic" in optional_text
+                    else None
+                ),
+                extra=parsed_extras[row],
                 measurement_processing=flags,
                 bandpass_fwhm=fwhm,
                 simulated=None if flags is None else "simulated" in flags,

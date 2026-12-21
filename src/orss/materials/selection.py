@@ -14,15 +14,17 @@ All three are frozen and validated on construction; invalid values raise
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from fnmatch import fnmatchcase
 from typing import Any, Final
 
 from orss.errors import InvalidSelectionError
 from orss.materials import _spec
+from orss.materials.tiers import SCALES
 
 __all__ = [
     "ALBEDO_GEOMETRIES",
@@ -32,7 +34,10 @@ __all__ = [
     "SELECTABLE_QUANTITIES",
     "ClassRule",
     "ProcessingOptions",
+    "RuleCriteria",
     "Selection",
+    "SpectrumFacts",
+    "assign_class",
     "reflectance_kind",
 ]
 
@@ -60,6 +65,11 @@ DEFAULT_GEOMETRIES: Final = ALBEDO_GEOMETRIES | frozenset(
 SELECTABLE_QUANTITIES: Final = frozenset({"reflectance", "transmittance", "emissivity"})
 
 _CLASS_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}")
+#: A ``material_subcategory`` as OpenSpecLib writes it: printable text, at most 128 characters
+#: (the format fixes no vocabulary for it).
+_SUBCATEGORY = re.compile(r"[^\s][^\x00-\x1f]{0,127}")
+#: A collection id (``slum``, ``usgs_splib07``).
+_COLLECTION_ID = re.compile(r"[a-z0-9][a-z0-9_.\-]{0,63}")
 
 
 def reflectance_kind(geometry: str) -> str:
@@ -89,6 +99,24 @@ def _vocabulary_set(values: object, name: str, vocabulary: frozenset[str]) -> fr
         )
     if not result:
         raise InvalidSelectionError(f"{name} must not be empty; valid: {sorted(vocabulary)}")
+    return result
+
+
+def _names(values: object, name: str, pattern: re.Pattern[str]) -> frozenset[str]:
+    """A non-empty set of strings that each fully match ``pattern``."""
+    if isinstance(values, str) or not isinstance(values, Iterable):
+        raise InvalidSelectionError(f"{name} must be a set of strings, got {values!r}")
+    try:
+        result = frozenset(values)
+    except TypeError:
+        raise InvalidSelectionError(f"{name} must hold strings, got {values!r}") from None
+    if not result:
+        raise InvalidSelectionError(f"{name} must not be empty (use null for no criterion)")
+    bad = sorted(repr(v) for v in result if not isinstance(v, str) or not pattern.fullmatch(v))
+    if bad:
+        raise InvalidSelectionError(
+            f"{name}: {bad} are not valid; each must match {pattern.pattern!r}"
+        )
     return result
 
 
@@ -172,6 +200,16 @@ class Selection:
         include_simulated: keep spectra whose source row is flagged ``simulated`` (a modelled
             or synthetic spectrum, not a measurement). Default False: they are excluded as
             ``simulated_excluded``. A row that does not state its processing is not flagged.
+        assume_laboratory_geometry: admit a spectrum whose geometry OpenSpecLib records as
+            ``unknown`` when it is a laboratory measurement
+            (:func:`orss.materials.is_laboratory_measurement`) and not simulated, as a
+            **reflectance factor** (``reflectance_kind`` ``"reflectance_factor"``, tier ``"B"``,
+            scale ``"sample"``), with the record flag ``geometry_assumed`` set so that a run can
+            leave such spectra out (``pack.for_run(include_geometry_assumed=False)``). Field and
+            airborne spectra and simulated spectra of unknown geometry stay excluded. Default
+            True (owner decision of 2026-12-21, WP-1.3k). It has no effect when ``"unknown"`` is
+            in ``geometries``: every spectrum of unknown geometry is then admitted as it is,
+            unflagged.
     """
 
     quantity: str = "reflectance"
@@ -180,11 +218,17 @@ class Selection:
     categories: frozenset[str] | None = None
     name_patterns: tuple[str, ...] | None = None
     include_simulated: bool = False
+    assume_laboratory_geometry: bool = True
 
     def __post_init__(self) -> None:
         if not isinstance(self.include_simulated, bool):
             raise InvalidSelectionError(
                 f"include_simulated must be True or False, got {self.include_simulated!r}"
+            )
+        if not isinstance(self.assume_laboratory_geometry, bool):
+            raise InvalidSelectionError(
+                "assume_laboratory_geometry must be True or False, got "
+                f"{self.assume_laboratory_geometry!r}"
             )
         if not isinstance(self.quantity, str) or self.quantity not in SELECTABLE_QUANTITIES:
             raise InvalidSelectionError(
@@ -234,6 +278,7 @@ class Selection:
             "categories": sorted(self.categories) if self.categories is not None else None,
             "name_patterns": list(self.name_patterns) if self.name_patterns else None,
             "include_simulated": self.include_simulated,
+            "assume_laboratory_geometry": self.assume_laboratory_geometry,
         }
 
     @classmethod
@@ -242,15 +287,16 @@ class Selection:
 
         Raises:
             InvalidSelectionError: ``data`` is not a mapping, lacks one of the keys of
-                :meth:`to_dict` (``include_simulated`` may be left out: a selection recorded
-                before it existed kept simulated spectra), has another key, or a value is
+                :meth:`to_dict` (``include_simulated`` and ``assume_laboratory_geometry`` may
+                be left out: a selection recorded before them kept simulated spectra and
+                excluded unknown geometry), has another key, or a value is
                 invalid; the message names the field and what would be valid.
         """
         fields = _fields(
             data,
             "selection",
             ("quantity", "geometries", "coverage_nm", "categories", "name_patterns"),
-            ("include_simulated",),
+            ("include_simulated", "assume_laboratory_geometry"),
         )
         coverage = fields["coverage_nm"]
         if coverage is not None:
@@ -271,6 +317,8 @@ class Selection:
             else tuple(_members(patterns, "name_patterns", "a list of glob patterns or null")),
             # A selection recorded before the option existed kept simulated spectra.
             include_simulated=fields.get("include_simulated", True),
+            # A selection recorded before the option existed excluded unknown geometry.
+            assume_laboratory_geometry=fields.get("assume_laboratory_geometry", False),
         )
 
 
@@ -549,32 +597,108 @@ class ProcessingOptions:
         return cls(**{key: fields[key] if key in fields else _LEGACY_OPTIONS[key] for key in names})
 
 
-@dataclass(frozen=True)
-class ClassRule:
-    """Assign matching spectra to ``class_name``. Rules are tried in order; first match wins.
+@dataclass(frozen=True, slots=True)
+class SpectrumFacts:
+    """What a class rule can see of one source spectrum (all but the first two optional).
 
-    A rule matches when every criterion it sets matches: ``categories`` (the spectrum's
-    ``material_category`` is one of them) and ``name_patterns`` (a glob matches the whole
-    ``material_name``, case-insensitively). At least one criterion is required.
-
-    Args:
-        class_name: ``[A-Za-z0-9][A-Za-z0-9_.-]*``, at most 128 characters.
-        categories: OpenSpecLib ``material_category`` values, or None.
-        name_patterns: glob patterns on ``material_name``, or None.
+    Attributes:
+        material_category, material_name: the row's ``material_category`` and ``material_name``.
+        material_subcategory: its ``material_subcategory``, or None.
+        collection_id: the collection the row is from.
+        sample_description: its ``sample_description``, or None.
+        name: the full ``name`` of the row (not ``material_name``): GHISA writes the sensor and
+            growth stage here ("Corn, critical stage (EO-1 Hyperion, ...)").
+        extra: the row's parsed ``extra`` object (collection-specific keys such as MADLib's
+            ``aqueous_state`` or GHISA's ``growth_stage``), or None.
+        measurement_foreoptic: its ``measurement_foreoptic`` ("integrating sphere", "leaf clip",
+            ...), or None.
+        scale: the measurement scale the pack records (``"sample"``, ``"canopy"`` or
+            ``"unknown"``; :func:`orss.materials.measurement_scale`), or None if not known.
     """
 
-    class_name: str
+    material_category: str
+    material_name: str
+    material_subcategory: str | None = None
+    collection_id: str | None = None
+    sample_description: str | None = None
+    name: str | None = None
+    extra: Mapping[str, Any] | None = None
+    measurement_foreoptic: str | None = None
+    scale: str | None = None
+
+
+def _extra_text(value: Any) -> str:
+    """An ``extra`` value as the text that ``extra`` globs are matched against: a string as it
+    is, ``true``/``false`` for a boolean, JSON for a number, list or object."""
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+def _extra_criteria(value: object) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """``extra`` criteria as a sorted tuple of ``(key, patterns)``, from a mapping of key to a
+    glob pattern or a list of them."""
+    if not isinstance(value, Mapping) or not value:
+        raise InvalidSelectionError(
+            "extra must be a non-empty mapping of an `extra` key to a list of glob patterns, "
+            f"such as {{'aqueous_state': ['Submerged', 'Floating']}}, got {value!r}"
+        )
+    result = []
+    for key in sorted(value, key=str):
+        if not isinstance(key, str) or not key or len(key) > 128:
+            raise InvalidSelectionError(
+                f"extra: a key must be a non-empty string of at most 128 characters, got {key!r}"
+            )
+        patterns = value[key]
+        if isinstance(patterns, str):
+            patterns = (patterns,)
+        result.append((key, _patterns(patterns, f"extra[{key!r}]")))
+    return tuple(result)
+
+
+@dataclass(frozen=True)
+class RuleCriteria:
+    """The criteria of a class rule (and of its ``unless`` block): all optional, at least one
+    required. A spectrum matches when **every** criterion that is set matches; a spectrum that
+    lacks the field a criterion tests (no subcategory, no description, no such ``extra`` key,
+    no foreoptic) does not match it.
+
+    Args:
+        categories: OpenSpecLib ``material_category`` values.
+        name_patterns: glob patterns (``*``, ``?``, ``[...]``; case-insensitive; the whole text
+            must match, so use ``*moist*`` for "contains") on ``material_name``; any matches.
+        subcategories: ``material_subcategory`` values (exact, case-insensitive), for example
+            ``("Road asphalt",)`` (SLUM). The values of a release are in
+            ``docs/physics/materials.md`` section 5.1.
+        collections: collection ids (``"slum"``).
+        description_patterns: globs on the whole ``sample_description`` (free text of the
+            sample, for example SLUM's "... Status: Weathered. ...").
+        full_name_patterns: globs on the whole ``name`` of the spectrum (GHISA: "Corn, critical
+            stage (EO-1 Hyperion, ...)"), which ``name_patterns`` does not see.
+        extra: ``{key: globs}``: the row's ``extra`` object must have each key, with a value
+            whose text (:func:`_extra_text`) matches one of that key's globs, for example
+            ``{"aqueous_state": ["Submerged", "Floating", "Wet"]}``. A missing key does not
+            match.
+        foreoptics: ``measurement_foreoptic`` values (exact, case-insensitive), for example
+            ``("integrating sphere", "leaf clip")``.
+        scales: measurement scales the pack records: ``sample`` (laboratory sample),
+            ``canopy`` (field plot or image pixel) or ``unknown``.
+    """
+
     categories: frozenset[str] | None = None
     name_patterns: tuple[str, ...] | None = None
+    subcategories: frozenset[str] | None = None
+    collections: frozenset[str] | None = None
+    description_patterns: tuple[str, ...] | None = None
+    full_name_patterns: tuple[str, ...] | None = None
+    extra: tuple[tuple[str, tuple[str, ...]], ...] | None = None
+    foreoptics: frozenset[str] | None = None
+    scales: frozenset[str] | None = None
 
     def __post_init__(self) -> None:
-        if not isinstance(self.class_name, str) or _CLASS_NAME.fullmatch(self.class_name) is None:
+        if all(getattr(self, f.name) is None for f in fields(self)):
             raise InvalidSelectionError(
-                f"class_name must match [A-Za-z0-9][A-Za-z0-9_.-]{{0,127}}, got {self.class_name!r}"
-            )
-        if self.categories is None and self.name_patterns is None:
-            raise InvalidSelectionError(
-                f"class rule {self.class_name!r} needs categories, name_patterns or both"
+                f"a rule needs at least one criterion of: {[f.name for f in fields(self)]}"
             )
         if self.categories is not None:
             object.__setattr__(
@@ -582,23 +706,218 @@ class ClassRule:
                 "categories",
                 _vocabulary_set(self.categories, "categories", _spec.MATERIAL_CATEGORIES),
             )
-        if self.name_patterns is not None:
+        for name in ("name_patterns", "description_patterns", "full_name_patterns"):
+            value = getattr(self, name)
+            if value is not None:
+                object.__setattr__(self, name, _patterns(value, name))
+        if self.subcategories is not None:
             object.__setattr__(
-                self, "name_patterns", _patterns(self.name_patterns, "name_patterns")
+                self, "subcategories", _names(self.subcategories, "subcategories", _SUBCATEGORY)
+            )
+        if self.collections is not None:
+            object.__setattr__(
+                self, "collections", _names(self.collections, "collections", _COLLECTION_ID)
+            )
+        if self.foreoptics is not None:
+            object.__setattr__(
+                self, "foreoptics", _names(self.foreoptics, "foreoptics", _SUBCATEGORY)
+            )
+        if self.scales is not None:
+            object.__setattr__(self, "scales", _vocabulary_set(self.scales, "scales", _SCALES))
+        if self.extra is not None:
+            object.__setattr__(self, "extra", _extra_criteria(dict(self.extra)))
+
+    def matches(self, facts: SpectrumFacts) -> bool:
+        """True if every criterion this object sets matches ``facts``."""
+        if self.categories is not None and facts.material_category not in self.categories:
+            return False
+        if self.name_patterns is not None and not _matches(self.name_patterns, facts.material_name):
+            return False
+        if not _in_names(self.subcategories, facts.material_subcategory):
+            return False
+        if self.collections is not None and facts.collection_id not in self.collections:
+            return False
+        if not _glob_matches(self.description_patterns, facts.sample_description):
+            return False
+        if not _glob_matches(self.full_name_patterns, facts.name):
+            return False
+        if self.extra is not None:
+            if facts.extra is None:
+                return False
+            for key, patterns in self.extra:
+                if key not in facts.extra or not _matches(patterns, _extra_text(facts.extra[key])):
+                    return False
+        if not _in_names(self.foreoptics, facts.measurement_foreoptic):
+            return False
+        return self.scales is None or facts.scale in self.scales
+
+    def to_dict(self) -> dict[str, Any]:
+        """JSON-ready form, as recorded in a pack (unset criteria are null)."""
+        return {
+            "categories": sorted(self.categories) if self.categories is not None else None,
+            "name_patterns": list(self.name_patterns) if self.name_patterns else None,
+            "subcategories": sorted(self.subcategories) if self.subcategories else None,
+            "collections": sorted(self.collections) if self.collections else None,
+            "description_patterns": (
+                list(self.description_patterns) if self.description_patterns else None
+            ),
+            "full_name_patterns": (
+                list(self.full_name_patterns) if self.full_name_patterns else None
+            ),
+            "extra": {k: list(v) for k, v in self.extra} if self.extra else None,
+            "foreoptics": sorted(self.foreoptics) if self.foreoptics else None,
+            "scales": sorted(self.scales) if self.scales else None,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any], what: str = "criteria") -> RuleCriteria:
+        """Inverse of :meth:`to_dict`; every key is optional (absent means not set).
+
+        Raises:
+            InvalidSelectionError: ``data`` is not a mapping, has an unknown key, or a value is
+                invalid; the message names the field and what would be valid.
+        """
+        names = tuple(f.name for f in fields(cls))
+        given = _fields(data, what, (), names)
+        try:
+            return cls(**_criteria_arguments(given))
+        except InvalidSelectionError as exc:
+            raise InvalidSelectionError(f"{what}: {exc}") from None
+
+
+#: Criteria keys whose JSON value is a list that becomes a frozenset, and those that become a
+#: tuple of patterns.
+_SET_CRITERIA: Final = ("categories", "subcategories", "collections", "foreoptics", "scales")
+_PATTERN_CRITERIA: Final = ("name_patterns", "description_patterns", "full_name_patterns")
+
+
+def _criteria_arguments(given: Mapping[str, Any]) -> dict[str, Any]:
+    """The constructor arguments for the criteria a JSON-like mapping gives (lists to sets and
+    tuples; ``extra`` kept as the mapping); null and absent keys are left out."""
+    out: dict[str, Any] = {}
+    for key in _SET_CRITERIA:
+        if given.get(key) is not None:
+            out[key] = _members(given[key], key, "a list of strings or null")
+    for key in _PATTERN_CRITERIA:
+        if given.get(key) is not None:
+            out[key] = _members(given[key], key, "a list of glob patterns or null")
+    if given.get("extra") is not None:
+        out["extra"] = _extra_criteria(given["extra"])
+    return out
+
+
+def _in_names(wanted: frozenset[str] | None, value: str | None) -> bool:
+    """True if there is no criterion, or ``value`` is one of ``wanted`` (case-insensitive)."""
+    if wanted is None:
+        return True
+    return value is not None and value.casefold() in {w.casefold() for w in wanted}
+
+
+def _glob_matches(patterns: tuple[str, ...] | None, text: str | None) -> bool:
+    if patterns is None:
+        return True
+    return text is not None and _matches(patterns, text)
+
+
+@dataclass(frozen=True)
+class ClassRule:
+    """Assign matching spectra to ``class_name``. Rules are tried in order; first match wins.
+
+    A rule matches a spectrum when every criterion it sets matches (see :class:`RuleCriteria`
+    for each criterion: ``categories``, ``name_patterns``, ``subcategories``, ``collections``,
+    ``description_patterns``, ``full_name_patterns``, ``extra``, ``foreoptics``, ``scales``) and
+    **none of the spectrum matches the** ``unless`` block: ``unless`` is a
+    :class:`RuleCriteria` with the same criteria, and a spectrum that satisfies all of them is
+    left out of the rule ("this class, except where ``extra.aqueous_state`` is Submerged,
+    Floating or Wet"). A spectrum that lacks a field an ``unless`` criterion tests does not
+    match the block, so the rule applies to it. At least one criterion is required outside
+    ``unless``.
+
+    Args:
+        class_name: ``[A-Za-z0-9][A-Za-z0-9_.-]*``, at most 128 characters.
+        categories, name_patterns, subcategories, collections, description_patterns,
+            full_name_patterns, extra, foreoptics, scales: the criteria, each None if unset.
+            ``extra`` is a mapping ``{key: pattern or list of patterns}``.
+        unless: a :class:`RuleCriteria` (or None): the spectra to leave out of the rule.
+    """
+
+    class_name: str
+    categories: frozenset[str] | None = None
+    name_patterns: tuple[str, ...] | None = None
+    subcategories: frozenset[str] | None = None
+    collections: frozenset[str] | None = None
+    description_patterns: tuple[str, ...] | None = None
+    full_name_patterns: tuple[str, ...] | None = None
+    extra: tuple[tuple[str, tuple[str, ...]], ...] | None = None
+    foreoptics: frozenset[str] | None = None
+    scales: frozenset[str] | None = None
+    unless: RuleCriteria | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.class_name, str) or _CLASS_NAME.fullmatch(self.class_name) is None:
+            raise InvalidSelectionError(
+                f"class_name must match [A-Za-z0-9][A-Za-z0-9_.-]{{0,127}}, got {self.class_name!r}"
+            )
+        names = [f.name for f in fields(RuleCriteria)]
+        if all(getattr(self, name) is None for name in names):
+            raise InvalidSelectionError(
+                f"class rule {self.class_name!r} needs at least one criterion of {names}"
+                " (unless alone is not enough)"
+            )
+        criteria = RuleCriteria(**{name: getattr(self, name) for name in names})
+        for name in names:
+            object.__setattr__(self, name, getattr(criteria, name))
+        if self.unless is not None and not isinstance(self.unless, RuleCriteria):
+            raise InvalidSelectionError(
+                f"class rule {self.class_name!r}: unless must be a RuleCriteria, got "
+                f"{type(self.unless).__name__}"
             )
 
-    def matches(self, material_category: str, material_name: str) -> bool:
+    @property
+    def criteria(self) -> RuleCriteria:
+        """The criteria of the rule proper (without ``unless``)."""
+        return RuleCriteria(**{f.name: getattr(self, f.name) for f in fields(RuleCriteria)})
+
+    def matches(
+        self,
+        material_category: str,
+        material_name: str,
+        material_subcategory: str | None = None,
+        collection_id: str | None = None,
+        sample_description: str | None = None,
+        *,
+        name: str | None = None,
+        extra: Mapping[str, Any] | None = None,
+        measurement_foreoptic: str | None = None,
+        scale: str | None = None,
+    ) -> bool:
         """True if the spectrum falls under this rule."""
-        if self.categories is not None and material_category not in self.categories:
-            return False
-        return self.name_patterns is None or _matches(self.name_patterns, material_name)
+        return self.matches_facts(
+            SpectrumFacts(
+                material_category,
+                material_name,
+                material_subcategory,
+                collection_id,
+                sample_description,
+                name,
+                extra,
+                measurement_foreoptic,
+                scale,
+            )
+        )
+
+    def matches_facts(self, facts: SpectrumFacts) -> bool:
+        """:meth:`matches` for a :class:`SpectrumFacts`."""
+        return self.criteria.matches(facts) and not (
+            self.unless is not None and self.unless.matches(facts)
+        )
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-ready form, as recorded in a pack."""
         return {
             "class_name": self.class_name,
-            "categories": sorted(self.categories) if self.categories is not None else None,
-            "name_patterns": list(self.name_patterns) if self.name_patterns else None,
+            **self.criteria.to_dict(),
+            "unless": None if self.unless is None else self.unless.to_dict(),
         }
 
     @classmethod
@@ -606,26 +925,58 @@ class ClassRule:
         """Inverse of :meth:`to_dict`.
 
         Raises:
-            InvalidSelectionError: ``data`` is not a mapping, lacks a key, has another key, or
-                a value is invalid; the message names the field and what would be valid.
+            InvalidSelectionError: ``data`` is not a mapping, lacks ``class_name``,
+                ``categories`` or ``name_patterns``, has another key, or a value is invalid; the
+                message names the field and what would be valid. The criteria added after
+                ``categories`` and ``name_patterns`` and ``unless`` may be left out (a rule
+                recorded before them set none).
         """
-        fields = _fields(data, "class rule", ("class_name", "categories", "name_patterns"))
-        categories = fields["categories"]
-        patterns = fields["name_patterns"]
-        return cls(
-            class_name=fields["class_name"],
-            categories=None
-            if categories is None
-            else _vocabulary_set(categories, "categories", _spec.MATERIAL_CATEGORIES),
-            name_patterns=None
-            if patterns is None
-            else tuple(_members(patterns, "name_patterns", "a list of glob patterns or null")),
-        )
+        optional = tuple(f.name for f in fields(RuleCriteria) if f.name not in _FIRST_CRITERIA)
+        given = _fields(data, "class rule", ("class_name", *_FIRST_CRITERIA), (*optional, "unless"))
+        unless = given.get("unless")
+        try:
+            criteria = _criteria_arguments(given)
+            return cls(
+                class_name=given["class_name"],
+                unless=None
+                if unless is None
+                else RuleCriteria.from_dict(unless, "class rule unless"),
+                **criteria,
+            )
+        except TypeError as exc:  # a value of the wrong type in a criterion
+            raise InvalidSelectionError(f"class rule: {exc}") from exc
 
 
-def assign_class(rules: tuple[ClassRule, ...], material_category: str, material_name: str) -> str:
+_FIRST_CRITERIA: Final = ("categories", "name_patterns")
+_SCALES: Final = frozenset(SCALES)
+
+
+def assign_class(
+    rules: tuple[ClassRule, ...],
+    material_category: str,
+    material_name: str,
+    material_subcategory: str | None = None,
+    collection_id: str | None = None,
+    sample_description: str | None = None,
+    *,
+    name: str | None = None,
+    extra: Mapping[str, Any] | None = None,
+    measurement_foreoptic: str | None = None,
+    scale: str | None = None,
+) -> str:
     """The class of a spectrum: the first matching rule's, else its ``material_category``."""
+    facts = SpectrumFacts(
+        material_category,
+        material_name,
+        material_subcategory,
+        collection_id,
+        sample_description,
+        name,
+        extra,
+        measurement_foreoptic,
+        scale,
+    )
     for rule in rules:
-        if rule.matches(material_category, material_name):
+        if rule.matches_facts(facts):
             return rule.class_name
     return material_category

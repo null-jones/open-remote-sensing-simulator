@@ -91,7 +91,7 @@ def test_request_and_arguments_together_are_refused(files) -> None:
         ({"processing": {"max_gap": 3}}, "processing.max_gap", "valid fields: ['max_gap_nm'"),
         ({"processing": {"min_source_samples": 1.5}}, "processing.min_source_samples", "integer"),
         ({"class_rules": [{"categories": ["soil"]}]}, "class_rules[0].class_name", "missing"),
-        ({"class_rules": [{"class_name": "x"}]}, "class_rules[0]", "needs categories"),
+        ({"class_rules": [{"class_name": "x"}]}, "class_rules[0]", "needs at least one criterion"),
         ({"licence_policy": "public"}, "licence_policy", "commercial_redistributable"),
         ({"schema_version": "9.0.0"}, "schema_version", "1.0.0"),
         (

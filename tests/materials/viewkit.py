@@ -115,6 +115,7 @@ def make_pack(grid: SpectralGrid, specs: Sequence[Spec]) -> MaterialPack:
         "processing": {},
         "class_rules": [],
         "licences_included": {"CC0-1.0": len(records)},
+        "attributions": [],
         "sources": [
             {
                 "file_name": f"{cid}.parquet",

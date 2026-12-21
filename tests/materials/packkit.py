@@ -461,6 +461,7 @@ def valid_metadata(
         "processing": {},
         "class_rules": [],
         "licences_included": dict(sorted(Counter(r.license for r in records).items())),
+        "attributions": [],
         "sources": [
             {
                 "file_name": files[cid],
