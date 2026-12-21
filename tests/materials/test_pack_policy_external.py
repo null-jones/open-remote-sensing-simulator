@@ -18,6 +18,7 @@ from orss.materials import (
     ClassRule,
     MaterialPack,
     ReasonCode,
+    RuleCriteria,
     SpectrumFacts,
     assign_class,
     build_pack,
@@ -64,6 +65,10 @@ def unknown_rows() -> dict[str, dict[str, Any]]:
                 "measurement_laboratory",
                 "measurement_venue",
                 "measurement_processing",
+                "measurement_instrument",
+                "wavelength_unit",
+                "wavelengths",
+                "values",
             )
             if c in names
         ]
@@ -74,11 +79,27 @@ def unknown_rows() -> dict[str, dict[str, Any]]:
     return out
 
 
+def independent_lacks_water_bands(row: dict[str, Any]) -> bool:
+    """More than 30% of the samples missing in both 1360-1410 nm and 1820-1930 nm."""
+    scale = {"nm": 1.0, "um": 1000.0}[row["wavelength_unit"]]
+    for low, high in ((1360.0, 1410.0), (1820.0, 1930.0)):
+        inside = [
+            v is None or v != v
+            for w, v in zip(row["wavelengths"], row["values"], strict=True)
+            if low <= w * scale <= high
+        ]
+        if not inside or sum(inside) <= 0.3 * len(inside):
+            return False
+    return True
+
+
 def independent_is_laboratory(row: dict[str, Any]) -> bool:
     """The rule written again from the description in docs/physics/materials.md 2."""
     venue = (row.get("measurement_venue") or "").strip().lower()
     kind = row.get("measurement_instrument_type")
     lab = row.get("measurement_laboratory")
+    if str(row.get("measurement_instrument") or "").upper().startswith("AVIRIS"):
+        return False
     if venue in NON_LAB_VENUES:
         return False
     if venue in {"laboratory", "indoors"}:
@@ -87,7 +108,9 @@ def independent_is_laboratory(row: dict[str, Any]) -> bool:
         return False
     if kind in {"laboratory_spectrometer", "ftir"}:
         return True
-    return bool(lab and lab.strip())
+    if not (lab and lab.strip()):
+        return False
+    return not (kind == "field_spectrometer" and independent_lacks_water_bands(row))
 
 
 def test_the_new_licences_are_admitted_with_their_attributions(pack: MaterialPack) -> None:
@@ -129,7 +152,7 @@ def test_unknown_geometry_laboratory_spectra_are_admitted_and_flagged(
     refused = {e.spectrum_id for e in pack.exclusions.entries} & expected
     assert set(assumed) | refused == expected  # nothing else is lost
     assert len(refused) < 0.1 * len(expected)  # by coverage and range rules only
-    assert 650 < len(assumed) < 800
+    assert len(assumed) == 583
     for record in assumed.values():
         assert record.reflectance_kind == "reflectance_factor"
         assert record.reflectance_tier == "B"
@@ -138,6 +161,33 @@ def test_unknown_geometry_laboratory_spectra_are_admitted_and_flagged(
     reasons = {e.spectrum_id: e.reason for e in pack.exclusions.entries}
     for sid in expected & refused:
         assert reasons[sid] is not ReasonCode.GEOMETRY_NOT_ALLOWED
+
+
+def test_no_flagged_field_spectrometer_spectrum_lacks_both_water_bands(
+    pack: MaterialPack, unknown_rows: dict[str, dict[str, Any]]
+) -> None:
+    """H1: read from the source samples, no flagged ``field_spectrometer`` spectrum has the
+    signature of sunlight, and none is from AVIRIS; some rows of the release do have it."""
+    flagged = [
+        r
+        for r in pack.records
+        if r.geometry_assumed and r.measurement_instrument_type == "field_spectrometer"
+    ]
+    assert len(flagged) > 200
+    for record in flagged:
+        row = unknown_rows[record.spectrum_id]
+        assert not independent_lacks_water_bands(row), record.spectrum_id
+        assert not str(row.get("measurement_instrument")).startswith("AVIRIS")
+    sunlit = [
+        sid
+        for sid, row in unknown_rows.items()
+        if row.get("measurement_instrument_type") == "field_spectrometer"
+        and row["quantity"] == "reflectance"
+        and row["wavelength_unit"] in ("nm", "um")
+        and independent_lacks_water_bands(row)
+    ]
+    assert len(sunlit) >= 150
+    assert not {r.spectrum_id for r in pack.records} & set(sunlit)
 
 
 def test_simulated_and_field_spectra_of_unknown_geometry_stay_excluded(
@@ -171,9 +221,9 @@ def test_simulated_and_field_spectra_of_unknown_geometry_stay_excluded(
 
 
 def test_the_default_pack_size_and_round_trip(pack: MaterialPack, tmp_path: Path) -> None:
-    """The default pack on the release: 27,668 spectra (24,956 before WP-1.3k), and it saves and
+    """The default pack on the release: 27,518 spectra (24,956 before WP-1.3k), and it saves and
     loads back equal."""
-    assert 27_500 < len(pack) < 27_800
+    assert len(pack) == 27_518
     assert pack.metadata["pack_format_version"] == "2.2.0"
     again = MaterialPack.load(pack.save(tmp_path / "default.parquet"))
     assert again == pack
@@ -210,3 +260,44 @@ def test_slum_status_and_the_description_separate_new_from_weathered_materials()
         classes[cls] = classes.get(cls, 0) + 1
     assert classes["new_paving"] > 0
     assert classes["aged_paving"] > classes["new_paving"]
+
+
+def test_class_rules_on_the_release_count_what_they_match() -> None:
+    """M1 and M3 on the real data: dry HDPE with water states and partial cover left out is 24
+    spectra (19 with no stated coverage, 5 at 100%); ``*weathered*`` also matches "unweathered";
+    SLUM has no new road asphalt; ``*ground*`` on the name takes nearly all the EcoSIS litter."""
+    water = RuleCriteria(extra={"aqueous_state": ["Submerged", "Floating", "Wet"]})
+    cover = RuleCriteria(extra={"pixel_coverage_percent": ["?", "??", "0.*"]})
+    rules = [
+        ClassRule(
+            "dry_hdpe",
+            extra={"polymer_type": ["HDPE"], "aqueous_state": ["Dry"]},
+            unless=[water, cover],
+        ),
+        ClassRule(
+            "weathered",
+            description_patterns=["*weathered*"],
+            unless=[RuleCriteria(description_patterns=["*unweathered*"])],
+        ),
+        ClassRule("unweathered", description_patterns=["*unweathered*"]),
+        ClassRule(
+            "new_road_asphalt",
+            subcategories=["Road asphalt"],
+            description_patterns=["*Status: New*"],
+        ),
+        ClassRule("ground_name", full_name_patterns=["*ground*"]),
+    ]
+    built = build_pack(release_files(), GRID, class_rules=rules)
+    assert built.metadata["class_rule_matches"] == [24, 72, 3, 0, 659]
+    from orss.materials import open_collection
+
+    path = next(p for p in release_files() if p.name.startswith("madlib"))
+    coverage = [
+        row.extra.get("pixel_coverage_percent")
+        for row in open_collection(path).rows()
+        if row.extra is not None
+        and rules[0].matches(
+            SpectrumFacts(row.material_category, row.material_name, extra=row.extra)
+        )
+    ]
+    assert sorted(coverage, key=str) == [100] * 5 + [None] * 19
