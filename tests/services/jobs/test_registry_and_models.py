@@ -298,3 +298,20 @@ def test_all_errors_are_job_errors_with_codes() -> None:
         if isinstance(obj, type) and issubclass(obj, JobError) and obj is not JobError:
             codes.add(obj.code)
     assert len(codes) == 9  # every subclass has its own stable code
+
+
+def test_services_package_exports_the_runner_without_importing_pydantic_eagerly(
+    run_python: Callable[[str, list[str]], str],
+) -> None:
+    script = (
+        "import sys\n"
+        "import orss.services as s\n"
+        "assert 'pydantic' not in sys.modules, 'importing orss.services must stay light'\n"
+        "assert s.JobRunner.__name__ == 'JobRunner'\n"
+        "assert 'JobRunner' in dir(s)\n"
+        "try:\n"
+        "    s.Nothing\n"
+        "except AttributeError as exc:\n"
+        "    print(exc)\n"
+    )
+    assert "has no attribute 'Nothing'" in run_python(script, [])
