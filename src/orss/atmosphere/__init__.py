@@ -1,6 +1,84 @@
-"""Atmosphere: backend interface, radiative-transfer adapters, LUT cache and sky.
+"""Atmosphere: data model, backends, solar models and the table cache.
 
-Holds the atmosphere backend interface, the libRadtran, 6S and Eradiate
-adapters plus an analytic test backend, the look-up-table cache keyed by
-atmosphere state and geometry, and the sun and sky-dome models.
+**Data model** (:mod:`orss.atmosphere.model`)
+
+* :class:`AtmosphereState`: surface pressure and aerosol parameters (keyword-only, validated).
+* :class:`SunViewGeometry`: sun and view directions, Earth-Sun distance, sensor altitude;
+  build it from a solar position with :meth:`SunViewGeometry.from_solar_position`.
+* :class:`AtmosphereTables`: the atmosphere's side of the ADR-0001 assembly on one spectral
+  grid (immutable, validated, serialisable, content-hashed).
+* :class:`Backend`: the protocol every atmosphere code implements;
+  :class:`NoAtmosphereBackend` is the no-atmosphere limit and
+  :class:`~orss.atmosphere.analytic.AnalyticBackend` the analytic single-scattering backend.
+* :class:`SkyBasis`, :class:`IsotropicSky` and the registry :func:`register_sky_basis` /
+  :func:`sky_basis_from_spec`: the angular sky shapes, identified by name and spec.
+
+**Sun** (:mod:`orss.atmosphere.solar_position`, :mod:`orss.atmosphere.solar_irradiance`)
+
+* :func:`solar_position` (returns a :class:`SolarPosition`), :func:`direction_vector`,
+  :func:`angles_from_vector` and the constant :data:`DEFAULT_DELTA_T_S` (the default
+  Delta T, seconds, of the position algorithm).
+* :class:`SolarSpectrum` (always the irradiance at 1 AU; only the backends apply the
+  Earth-Sun distance) and its constructors :func:`synthetic_solar_irradiance`,
+  :func:`solar_irradiance_from_arrays` and :func:`load_solar_irradiance_text`.
+
+**Cache** (:mod:`orss.atmosphere.cache`)
+
+* :class:`TableCache`, :func:`cache_key` and the constant :data:`CACHE_FORMAT_VERSION` (the
+  version tag of the key and the file format).
+
+Every exception raised on purpose derives from :class:`orss.errors.AtmosphereError`. The
+physics, equations and references are in ``docs/physics/atmosphere.md``.
 """
+
+from orss.atmosphere.analytic import AnalyticBackend
+from orss.atmosphere.cache import CACHE_FORMAT_VERSION, TableCache, cache_key
+from orss.atmosphere.model import (
+    AtmosphereState,
+    AtmosphereTables,
+    Backend,
+    IsotropicSky,
+    NoAtmosphereBackend,
+    SkyBasis,
+    SunViewGeometry,
+    register_sky_basis,
+    sky_basis_from_spec,
+)
+from orss.atmosphere.solar_irradiance import (
+    SolarSpectrum,
+    load_solar_irradiance_text,
+    solar_irradiance_from_arrays,
+    synthetic_solar_irradiance,
+)
+from orss.atmosphere.solar_position import (
+    DEFAULT_DELTA_T_S,
+    SolarPosition,
+    angles_from_vector,
+    direction_vector,
+    solar_position,
+)
+
+__all__ = [
+    "CACHE_FORMAT_VERSION",
+    "DEFAULT_DELTA_T_S",
+    "AnalyticBackend",
+    "AtmosphereState",
+    "AtmosphereTables",
+    "Backend",
+    "IsotropicSky",
+    "NoAtmosphereBackend",
+    "SkyBasis",
+    "SolarPosition",
+    "SolarSpectrum",
+    "SunViewGeometry",
+    "TableCache",
+    "angles_from_vector",
+    "cache_key",
+    "direction_vector",
+    "load_solar_irradiance_text",
+    "register_sky_basis",
+    "sky_basis_from_spec",
+    "solar_irradiance_from_arrays",
+    "solar_position",
+    "synthetic_solar_irradiance",
+]
