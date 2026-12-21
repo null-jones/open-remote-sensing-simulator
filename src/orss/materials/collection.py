@@ -8,11 +8,17 @@ naming the rule; a ``format_version`` with a major version other than 1 raises
 :class:`~orss.errors.UnsupportedFormatVersionError`. Every row is checked, whether or not it
 is later selected, so the verdict on a file does not depend on the selection.
 
-Not checked: F13 (``bandpass_fwhm`` and ``values_stddev`` contents; ORSS does not read those
-columns) and the recommendations R1 to R5. A file whose ``format_version`` has a minor
-version above the one transcribed in :mod:`orss.materials._spec` may carry columns, footer
-members and vocabulary values this reader does not know (spec section 11); they are ignored,
-and unknown vocabulary values simply fail the selection.
+Resource limits (section "Limits" of ``docs/physics/materials.md``) are checked before data is
+expanded: from the Parquet metadata when the file is opened, and from list offsets and string
+lengths of each decoded batch before any value reaches Python or NumPy.
+
+This reader is a safe consumer, not a validator. It does not check: F13 for ``values_stddev``
+(it does not read that column), a corrupt page in, or invalid UTF-8 in, a column it does not
+read (extension columns other than the few listed in :class:`SourceRow`, and ``x_`` columns),
+and the recommendations R1 to R5. A file whose ``format_version`` has a minor version above
+the one transcribed in :mod:`orss.materials._spec` may carry columns, footer members and
+vocabulary values this reader does not know (spec section 11); they are ignored, and unknown
+vocabulary values simply fail the selection.
 """
 
 from __future__ import annotations
@@ -40,12 +46,52 @@ from orss.errors import CollectionFormatError, UnsupportedFormatVersionError
 from orss.materials import _spec
 from orss.materials._spdx import LicenceSyntaxError, licence_refs, parse_licence
 
-__all__ = ["BATCH_ROWS", "MAX_ROW_GROUP_BYTES", "CollectionFile", "SourceRow", "open_collection"]
+__all__ = [
+    "BATCH_ROWS",
+    "MAX_FOOTER_BYTES",
+    "MAX_LIST_EXPANSION_BYTES",
+    "MAX_ROW_GROUP_BYTES",
+    "MAX_ROW_GROUP_SAMPLES",
+    "MAX_SAMPLES_PER_SPECTRUM",
+    "MAX_STRING_BYTES",
+    "MAX_TEXT_CHUNK_BYTES",
+    "CollectionFile",
+    "SourceRow",
+    "open_collection",
+]
 
 #: Rows decoded at a time. OpenSpecLib recommends row groups of at most 250 spectra (R2).
 BATCH_ROWS: Final = 256
 #: Refuse row groups whose uncompressed size (from the Parquet metadata) exceeds this.
 MAX_ROW_GROUP_BYTES: Final = 2 * 2**30
+# The limits below are checked before data is expanded. Values come from the OpenSpecLib
+# v0.3.0 release (seven files, 47 552 spectra):
+#: Most samples one spectrum may have (``wavelengths``, ``values``, ``bandpass_fwhm``). Largest
+#: in v0.3.0: 4 595 (USGS ASD spectra). 100 000 is 21.8 times that, and covers a 1 cm-1 FTIR
+#: spectrum from 400 to 4000 cm-1 many times over; one spectrum then costs about 1.2 MB.
+MAX_SAMPLES_PER_SPECTRUM: Final = 100_000
+#: Longest string field in bytes of UTF-8 (every string column, every element of a string
+#: list, the ``extra`` JSON). Largest in v0.3.0: 2 594 (an ``extra`` object); every other field
+#: is at most 609. 65 536 is 25 times that.
+MAX_STRING_BYTES: Final = 65_536
+#: Most samples in one row group's ``wavelengths`` (or ``values``) column chunk, from the Parquet
+#: metadata. Largest in v0.3.0: 408 443 (100 rows). 4 194 304 is 10 times that and bounds the
+#: decoded axis of a group to 32 MiB.
+MAX_ROW_GROUP_SAMPLES: Final = 4_194_304
+#: Most uncompressed bytes of one text column chunk (one string, string-list or ``extra`` column
+#: of one row group), from the Parquet metadata; it includes a dictionary page. Largest in
+#: v0.3.0: 101 740 (``extra``; the next is 40 504). 8 MiB is 82 times that and keeps a hostile
+#: file that passes this check to a few tens of MB of decoding.
+MAX_TEXT_CHUNK_BYTES: Final = 8 * 2**20
+#: Most bytes a string-list column chunk (``measurement_processing``, ``material_keywords``) may
+#: expand to. pyarrow cannot keep list elements as a dictionary, so a dictionary entry used by
+#: many elements is copied once per element; the bound is (elements x uncompressed bytes) for a
+#: dictionary-encoded chunk, which no entry can exceed, and the uncompressed bytes otherwise.
+#: Largest in v0.3.0: 1 138 992 (389 elements x 2 928 bytes). 64 MiB is 59 times that.
+MAX_LIST_EXPANSION_BYTES: Final = 64 * 2**20
+#: Largest ``openspeclib`` footer in bytes. Largest in v0.3.0: 32 340 (EcoSIS, 238 datasets).
+#: 8 MiB is 259 times that.
+MAX_FOOTER_BYTES: Final = 8 * 2**20
 _HASH_CHUNK: Final = 4 * 2**20
 
 
@@ -54,7 +100,9 @@ class SourceRow:
     """One validated row of a collection file, with its axis and values as stored.
 
     ``wavelengths`` is in ``wavelength_unit``, strictly monotonic (either direction);
-    ``values`` is float32 with NaN for missing values.
+    ``values`` is float32 with NaN for missing values. The last five fields are the
+    optional source metadata of the ``measurement`` and ``bandpass`` extensions (spec section
+    5), which the pack needs to describe a spectrum.
     """
 
     id: str
@@ -69,6 +117,16 @@ class SourceRow:
     dataset_id: str | None
     wavelengths: NDArray[np.float64]
     values: NDArray[np.float32]
+    # Optional provenance (extension columns; None when the column is absent or null).
+    measurement_instrument_type: str | None = None
+    measurement_reference: str | None = None
+    measurement_processing: tuple[str, ...] | None = None
+    #: ``bandpass_fwhm`` in ``wavelength_unit`` (float32; NaN where unknown), same length as
+    #: ``wavelengths``.
+    bandpass_fwhm: NDArray[np.float32] | None = None
+    #: True if ``measurement_processing`` contains ``simulated`` (a synthetic or modelled
+    #: spectrum); False if it is stated and does not; None if processing is not stated.
+    simulated: bool | None = None
 
 
 def _canonical_type(t: pa.DataType) -> str:
@@ -111,8 +169,55 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+class _JsonRefusedError(ValueError):
+    """Valid-looking JSON that this reader refuses (duplicate key, NaN, Infinity)."""
+
+
+def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise _JsonRefusedError(
+                f"object member {key!r} is defined more than once; the last would silently "
+                "win, so the file is ambiguous"
+            )
+        result[key] = value
+    return result
+
+
+def _no_constants(name: str) -> Any:
+    raise _JsonRefusedError(f"{name} is not valid JSON (RFC 8259 has no NaN or Infinity)")
+
+
+def _parse_json(text: str) -> Any:
+    """``json.loads`` that refuses duplicate keys at any level, NaN and Infinity.
+
+    Raises:
+        ValueError: on invalid JSON or a refused construct (:class:`_JsonRefusedError`).
+        RecursionError: if the nesting is deeper than the interpreter allows; callers turn this
+            into a format error.
+    """
+    return json.loads(text, object_pairs_hook=_no_duplicate_keys, parse_constant=_no_constants)
+
+
 class _Checker:
     """Raises CollectionFormatError for one file."""
+
+    def json(self, raw: bytes | str, what: str, rule: str) -> Any:
+        """Parse JSON strictly (see :func:`_parse_json`); every failure is a format error."""
+        try:
+            text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+            return _parse_json(text)
+        except UnicodeDecodeError as exc:
+            raise self.fail(rule, f"{what} is not valid UTF-8: {exc}") from exc
+        except RecursionError as exc:
+            raise self.fail(
+                rule,
+                f"{what} is nested too deeply to parse (deeper than the Python recursion limit "
+                "allows, a few hundred levels; real files nest 3 or 4)",
+            ) from exc
+        except ValueError as exc:
+            raise self.fail(rule, f"{what} is not valid JSON: {exc}") from exc
 
     def __init__(self, path: str) -> None:
         self.path = path
@@ -169,6 +274,12 @@ def _check_created(check: _Checker, value: object) -> None:
     text = check.string(value, "created", required_non_empty=True)
     if re.fullmatch(_spec.DATE_TIME_PATTERN, text) is None:
         raise check.fail("F1", f"footer created {text!r} is not an RFC 3339 date-time")
+    # Spec section 3: offsets beyond +-23:59 are impossible, whatever datetime accepts.
+    offset = re.search(r"[+-]([0-9]{2}):([0-9]{2})$", text)
+    if offset is not None and (int(offset.group(1)) > 23 or int(offset.group(2)) > 59):
+        raise check.fail(
+            "F1", f"footer created {text!r} has the offset {offset.group(0)}; offsets run to 23:59"
+        )
     # RFC 3339 allows second 60 (leap seconds); datetime does not, so check 59 instead.
     candidate = text[:17] + "59" + text[19:] if text[17:19] == "60" else text
     try:
@@ -179,10 +290,13 @@ def _check_created(check: _Checker, value: object) -> None:
 
 def _check_footer(check: _Checker, raw: bytes) -> tuple[dict[str, Any], int]:
     """Validate the ``openspeclib`` footer; return it and its minor version."""
-    try:
-        footer = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise check.fail("F1", f"footer key 'openspeclib' is not UTF-8 JSON: {exc}") from exc
+    if len(raw) > MAX_FOOTER_BYTES:
+        raise check.fail(
+            "limit",
+            f"footer key 'openspeclib' is {len(raw)} bytes, above MAX_FOOTER_BYTES "
+            f"({MAX_FOOTER_BYTES})",
+        )
+    footer = check.json(raw, "footer key 'openspeclib'", "F1")
     if not isinstance(footer, dict):
         raise check.fail("F1", "footer 'openspeclib' must be a JSON object")
     version = footer.get("format_version")
@@ -268,8 +382,14 @@ def _check_footer(check: _Checker, raw: bytes) -> tuple[dict[str, Any], int]:
             _check_inclusion(check, dataset, where)
         for count in ("spectra_available", "spectra_included"):
             value = dataset.get(count, 0)
+            # JSON Schema's "integer" includes 99.0 (spec rule F12's fixture
+            # f12_spectra_included_float): an integral float is a valid count.
+            if isinstance(value, float) and value.is_integer():
+                dataset[count] = value = int(value)
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                raise check.fail("F1", f"{where}.{count} must be a non-negative integer")
+                raise check.fail(
+                    "F1", f"{where}.{count} must be a non-negative integer, got {value!r}"
+                )
 
     extensions = footer["extensions"]
     if not isinstance(extensions, list) or not all(isinstance(e, str) for e in extensions):
@@ -293,6 +413,19 @@ def _check_inclusion(check: _Checker, obj: Mapping[str, Any], where: str) -> Non
         )
     if obj["inclusion"] == "subset" and "inclusion_notes" not in obj:
         raise check.fail("F1", f"{where} is a subset, so inclusion_notes is required")
+
+
+#: Columns beyond the core ones that the reader decodes: ``extra`` (rule F4), the two string
+#: fields and the processing flags exposed on :class:`SourceRow`, the bandpass (exposed, and
+#: rule F13 checked) and ``material_keywords`` (null elements, rule F2).
+_READ_OPTIONAL: Final = (
+    "extra",
+    "measurement_instrument_type",
+    "measurement_reference",
+    "measurement_processing",
+    "bandpass_fwhm",
+    "material_keywords",
+)
 
 
 def _check_schema(
@@ -327,10 +460,25 @@ def _check_schema(
             raise check.fail(
                 "F3", f"column {name!r} is not defined by Format v1.0 and does not start with x_"
             )
+        elif not _is_flat(field.type):
+            # A newer minor version may add columns, but every column is flat (spec section 6).
+            raise check.fail("F3", f"column {name!r} must be flat (no structs, maps)")
     columns = [*_spec.CORE_COLUMNS]
-    if "extra" in names:
-        columns.append("extra")
+    columns.extend(name for name in _READ_OPTIONAL if name in names)
     return tuple(columns)
+
+
+def _dictionary_paths(parquet: pq.ParquetFile, columns: tuple[str, ...]) -> list[str]:
+    """Names of the top-level string-like columns among ``columns``, to read as dictionaries
+    (not expanded to one string per row)."""
+    schema = parquet.schema
+    paths: list[str] = []
+    for index in range(len(schema)):
+        leaf = schema.column(index)
+        # Top-level columns only: pyarrow cannot read the elements of a list as a dictionary.
+        if leaf.physical_type == "BYTE_ARRAY" and leaf.path in columns:
+            paths.append(leaf.path)
+    return paths
 
 
 def _as_list(column: pa.Array) -> pa.Array:
@@ -339,10 +487,38 @@ def _as_list(column: pa.Array) -> pa.Array:
     return column.cast(pa.list_(column.type.value_type))
 
 
+class _RefName(str):
+    """The ``name`` of a ``license_refs`` definition, carrying the whole definition.
+
+    It behaves as the plain name (comparison, hashing, formatting), so existing callers that
+    pass :attr:`CollectionFile.licence_ref_names` to ``LicencePolicy.decide`` keep working,
+    and ``decide`` finds the full definition in :attr:`definition`.
+    """
+
+    definition: Mapping[str, Any]
+
+    def __new__(cls, definition: Mapping[str, Any]) -> _RefName:
+        obj = super().__new__(cls, definition["name"])
+        obj.definition = definition
+        return obj
+
+
+#: Optional columns whose contents become :class:`SourceRow` fields.
+_OPTIONAL_STRING_FIELDS: Final = ("measurement_instrument_type", "measurement_reference")
+#: Columns of lists of samples: their length limits are checked before decoding and expansion.
+_SAMPLE_COLUMNS: Final = ("wavelengths", "values", "bandpass_fwhm")
+#: Columns of lists of strings (read as plain strings: pyarrow has no nested dictionaries).
+_STRING_LIST_COLUMNS: Final = ("measurement_processing", "material_keywords")
+
+
 class CollectionFile:
     """An opened, footer- and schema-checked OpenSpecLib collection file.
 
     Use :func:`open_collection` to create one.
+
+    Strings are read as dictionaries where the file stores them that way, so that a
+    dictionary entry referenced by many rows is not copied once per row (pyarrow otherwise
+    expands a 4 MiB entry used by 128 rows to 512 MiB).
 
     Attributes:
         path: the file.
@@ -364,9 +540,13 @@ class CollectionFile:
             # retains memory of the order of the whole file while streaming (measured:
             # 460 MB of retained buffers for a 300 MB file); without it, memory stays at a
             # few row groups, which is what "streams in batches" promises.
-            self._parquet = pq.ParquetFile(path, pre_buffer=False)
-            metadata = self._parquet.metadata.metadata or {}
-            schema = self._parquet.schema_arrow
+            probe = pq.ParquetFile(path, pre_buffer=False)
+            metadata = probe.metadata.metadata or {}
+            schema = probe.schema_arrow
+        except UnicodeDecodeError as exc:
+            raise self._check.fail(
+                "F1", f"a column name in the Parquet schema is not valid UTF-8: {exc}"
+            ) from exc
         except (pa.ArrowException, OSError) as exc:
             raise self._check.fail("F1", f"not a readable Parquet file: {exc}") from exc
         if _spec.FOOTER_KEY not in metadata:
@@ -387,22 +567,88 @@ class CollectionFile:
             frozenset(self.footer["extensions"]),
             strict=self._minor <= _spec.KNOWN_MINOR,
         )
-        self.num_rows: int = self._parquet.metadata.num_rows
-        for index in range(self._parquet.metadata.num_row_groups):
-            size = self._parquet.metadata.row_group(index).total_byte_size
-            if size > MAX_ROW_GROUP_BYTES:
+        self.num_rows: int = probe.metadata.num_rows
+        self._check_limits(probe.metadata)
+        self._parquet = pq.ParquetFile(
+            path, pre_buffer=False, read_dictionary=_dictionary_paths(probe, self._columns)
+        )
+
+    def _check_limits(self, metadata: pq.FileMetaData) -> None:
+        """Refuse the file, from Parquet metadata alone, if a row group is too big to decode.
+
+        The metadata is written by the file's producer, so these checks bound honest files
+        and the accidents of careless writers; the per-batch checks in :meth:`rows` bound the
+        work after each batch is decoded whatever the metadata says.
+        """
+        for index in range(metadata.num_row_groups):
+            group = metadata.row_group(index)
+            if group.total_byte_size > MAX_ROW_GROUP_BYTES:
                 raise self._check.fail(
                     "limit",
-                    f"row group {index} is {size} bytes uncompressed, above the "
-                    f"{MAX_ROW_GROUP_BYTES}-byte limit; rewrite it with smaller row groups "
-                    "(OpenSpecLib recommends at most 250 spectra per group)",
+                    f"row group {index} is {group.total_byte_size} bytes uncompressed, above "
+                    f"the {MAX_ROW_GROUP_BYTES}-byte limit (MAX_ROW_GROUP_BYTES); rewrite it "
+                    "with smaller row groups (OpenSpecLib recommends at most 250 spectra per "
+                    "group)",
                 )
+            for position in range(group.num_columns):
+                chunk = group.column(position)
+                column = chunk.path_in_schema.split(".")[0]
+                if column not in self._columns:
+                    continue
+                if (
+                    column not in _SAMPLE_COLUMNS
+                    and chunk.total_uncompressed_size > MAX_TEXT_CHUNK_BYTES
+                ):
+                    raise self._check.fail(
+                        "limit",
+                        f"column {column!r} of row group {index} is "
+                        f"{chunk.total_uncompressed_size} bytes uncompressed, above "
+                        f"MAX_TEXT_CHUNK_BYTES ({MAX_TEXT_CHUNK_BYTES})",
+                    )
+                if column in _STRING_LIST_COLUMNS:
+                    expanded = chunk.total_uncompressed_size
+                    if chunk.has_dictionary_page:
+                        expanded *= chunk.num_values
+                    if expanded > MAX_LIST_EXPANSION_BYTES:
+                        raise self._check.fail(
+                            "limit",
+                            f"column {column!r} of row group {index} could expand to "
+                            f"{expanded} bytes ({chunk.num_values} elements, "
+                            f"{chunk.total_uncompressed_size} bytes uncompressed), above "
+                            f"MAX_LIST_EXPANSION_BYTES ({MAX_LIST_EXPANSION_BYTES})",
+                        )
+                if column in _SAMPLE_COLUMNS and chunk.num_values > MAX_ROW_GROUP_SAMPLES:
+                    raise self._check.fail(
+                        "limit",
+                        f"column {column!r} of row group {index} holds {chunk.num_values} "
+                        f"samples, above MAX_ROW_GROUP_SAMPLES ({MAX_ROW_GROUP_SAMPLES}); "
+                        "rewrite it with smaller row groups",
+                    )
+                if column in _SAMPLE_COLUMNS and (
+                    chunk.num_values > group.num_rows * MAX_SAMPLES_PER_SPECTRUM
+                ):
+                    raise self._check.fail(
+                        "limit",
+                        f"column {column!r} of row group {index} holds {chunk.num_values} "
+                        f"samples for {group.num_rows} spectra, more than "
+                        f"MAX_SAMPLES_PER_SPECTRUM ({MAX_SAMPLES_PER_SPECTRUM}) each",
+                    )
 
     @property
     def licence_ref_names(self) -> dict[str, str]:
-        """``LicenseRef-`` identifier -> the ``name`` of its definition in this file."""
+        """``LicenseRef-`` identifier -> the ``name`` of its definition in this file.
+
+        Each value is a ``str`` equal to the name that also carries the whole definition, so
+        passing this mapping to ``LicencePolicy.decide`` checks the text and url as well.
+        """
         refs = self.footer["collection"].get("license_refs", {})
-        return {key: value["name"] for key, value in refs.items()}
+        return {key: _RefName(value) for key, value in refs.items()}
+
+    @property
+    def licence_ref_definitions(self) -> dict[str, dict[str, Any]]:
+        """``LicenseRef-`` identifier -> its definition (``name``, ``text``, ``url``) as stored."""
+        refs = self.footer["collection"].get("license_refs", {})
+        return {key: dict(value) for key, value in refs.items()}
 
     def citation_for(self, dataset_id: str | None) -> str:
         """The dataset's citation if it has one, else the collection's."""
@@ -432,6 +678,8 @@ class CollectionFile:
                 yield from self._batch_rows(
                     batch, seen, dataset_counts, refs, licences, id_pattern, strict
                 )
+        except UnicodeDecodeError as exc:
+            raise self._check.fail("F1", f"the Parquet data is not valid UTF-8: {exc}") from exc
         except (pa.ArrowException, OSError) as exc:
             raise self._check.fail("F1", f"the Parquet data cannot be decoded: {exc}") from exc
         self._check_datasets(dataset_counts)
@@ -455,11 +703,40 @@ class CollectionFile:
                     f"{counts[key]} rows reference it",
                 )
 
+    def _check_string_lengths(self, column: pa.Array, name: str) -> None:
+        """Refuse a string (or list of strings) column with a field over MAX_STRING_BYTES.
+
+        Measures bytes from the Arrow offsets; nothing is copied into Python objects. A
+        dictionary column is measured on its dictionary, which also covers entries this batch
+        does not use (they are bounded by the column chunk limit anyway).
+        """
+        if pa.types.is_dictionary(column.type):
+            column = column.dictionary
+        if pa.types.is_list(column.type) or pa.types.is_large_list(column.type):
+            column = column.flatten()
+            if pa.types.is_dictionary(column.type):
+                column = column.dictionary
+        if pa.types.is_null(column.type):
+            return  # an all-null column of the Arrow null type (spec section 4)
+        longest = pc.max(pc.binary_length(column)).as_py()
+        if longest is not None and longest > MAX_STRING_BYTES:
+            raise self._check.fail(
+                "limit",
+                f"column {name!r} has a string of {longest} bytes, above MAX_STRING_BYTES "
+                f"({MAX_STRING_BYTES})",
+            )
+
     def _strings(self, batch: pa.RecordBatch, name: str, nullable: bool) -> list[Any]:
         column = batch.column(name)
         if column.null_count and not nullable:
             raise self._check.fail("F2", f"column {name!r} contains nulls")
-        values: list[Any] = column.to_pylist()
+        self._check_string_lengths(column, name)
+        try:
+            values: list[Any] = column.to_pylist()
+        except UnicodeDecodeError as exc:
+            raise self._check.fail(
+                "F2", f"column {name!r} holds bytes that are not UTF-8: {exc}"
+            ) from exc
         if name in _spec.NON_EMPTY_COLUMNS:
             for row, value in enumerate(values):
                 if value is not None and not value.strip():
@@ -470,21 +747,55 @@ class CollectionFile:
                     )
         return values
 
-    def _lists(
-        self, batch: pa.RecordBatch, name: str, ids: list[str]
-    ) -> tuple[NDArray[Any], NDArray[np.int64]]:
-        column = _as_list(batch.column(name))
-        if column.null_count:
-            raise self._check.fail("F2", f"column {name!r} contains null lists")
+    def _string_lists(self, batch: pa.RecordBatch, name: str) -> list[tuple[str, ...] | None]:
+        """A list<string> column: null elements are refused (F2); a null list is None."""
+        column = batch.column(name)
+        self._check_string_lengths(column, name)
         flat = column.flatten()
-        lengths = pc.list_value_length(column).to_numpy(zero_copy_only=False).astype(np.int64)
+        if flat.null_count:
+            raise self._check.fail("F2", f"{name!r} contains null elements")
+        try:
+            lists: list[Any] = column.to_pylist()
+        except UnicodeDecodeError as exc:
+            raise self._check.fail(
+                "F2", f"column {name!r} holds bytes that are not UTF-8: {exc}"
+            ) from exc
+        return [None if item is None else tuple(item) for item in lists]
+
+    def _lists(
+        self,
+        batch: pa.RecordBatch,
+        name: str,
+        ids: list[str],
+        *,
+        allow_null: bool = False,
+    ) -> tuple[NDArray[Any], NDArray[np.int64], NDArray[np.bool_]]:
+        """The flat samples of a list column, the row offsets into them, and which rows are set.
+
+        The length of every list is checked against MAX_SAMPLES_PER_SPECTRUM from the Arrow
+        offsets first; only then are the samples copied into NumPy.
+        """
+        column = _as_list(batch.column(name))
+        if column.null_count and not allow_null:
+            raise self._check.fail("F2", f"column {name!r} contains null lists")
+        raw_lengths = pc.list_value_length(column)
+        longest = pc.max(raw_lengths).as_py()
+        if longest is not None and longest > MAX_SAMPLES_PER_SPECTRUM:
+            raise self._check.fail(
+                "limit",
+                f"column {name!r} has a list of {longest} samples, above "
+                f"MAX_SAMPLES_PER_SPECTRUM ({MAX_SAMPLES_PER_SPECTRUM})",
+            )
+        present = ~column.is_null().to_numpy(zero_copy_only=False)
+        lengths = raw_lengths.fill_null(0).to_numpy(zero_copy_only=False).astype(np.int64)
         offsets = np.concatenate(([0], np.cumsum(lengths)))
+        flat = column.flatten()
         if flat.null_count:
             first = int(np.flatnonzero(flat.is_null().to_numpy(zero_copy_only=False))[0])
             row = int(np.searchsorted(offsets, first, side="right") - 1)
-            rule = "F8" if name == "wavelengths" else "F9"
+            rule = {"wavelengths": "F8", "values": "F9"}.get(name, "F13")
             raise self._check.fail(rule, f"{ids[row]}: {name} contains null elements")
-        return flat.to_numpy(zero_copy_only=False), offsets
+        return flat.to_numpy(zero_copy_only=False), offsets, present
 
     def _batch_rows(
         self,
@@ -497,28 +808,52 @@ class CollectionFile:
         strict: bool,
     ) -> Iterator[SourceRow]:
         check = self._check
+        names = batch.schema.names
         text = {
             name: self._strings(batch, name, _spec.COLUMNS[name][1])
             for name in _spec.CORE_COLUMNS
             if _spec.COLUMNS[name][0] == "string"
         }
         ids: list[str] = text["id"]
+        optional_text = {
+            name: self._strings(batch, name, True)
+            for name in _OPTIONAL_STRING_FIELDS
+            if name in names
+        }
+        processing = (
+            self._string_lists(batch, "measurement_processing")
+            if "measurement_processing" in names
+            else None
+        )
+        if "material_keywords" in names:
+            self._string_lists(batch, "material_keywords")  # rule F2 only; not exposed
         extents = {}
         for name in ("wavelength_min_nm", "wavelength_max_nm"):
             column = batch.column(name)
             if column.null_count:
                 raise check.fail("F2", f"column {name!r} contains nulls")
             extents[name] = column.to_numpy(zero_copy_only=False)
-        wavelengths, wl_offsets = self._lists(batch, "wavelengths", ids)
-        values, v_offsets = self._lists(batch, "values", ids)
-        if "extra" in batch.schema.names:
-            for row, extra in enumerate(batch.column("extra").to_pylist()):
+        wavelengths, wl_offsets, _ = self._lists(batch, "wavelengths", ids)
+        values, v_offsets, _ = self._lists(batch, "values", ids)
+        bandpass: NDArray[Any] | None = None
+        bandpass_offsets = np.empty(0, np.int64)
+        bandpass_present = np.empty(0, np.bool_)
+        if "bandpass_fwhm" in names:
+            bandpass, bandpass_offsets, bandpass_present = self._lists(
+                batch, "bandpass_fwhm", ids, allow_null=True
+            )
+        if "extra" in names:
+            self._check_string_lengths(batch.column("extra"), "extra")
+            try:
+                extras = batch.column("extra").to_pylist()
+            except UnicodeDecodeError as exc:
+                raise check.fail(
+                    "F4", f"column 'extra' holds bytes that are not UTF-8: {exc}"
+                ) from exc
+            for row, extra in enumerate(extras):
                 if extra is None:
                     continue
-                try:
-                    parsed = json.loads(extra)
-                except ValueError:
-                    parsed = None
+                parsed = check.json(extra, f"{ids[row]}: extra", "F4")
                 if not isinstance(parsed, dict):
                     raise check.fail("F4", f"{ids[row]}: extra is not a JSON object")
         for row, sid in enumerate(ids):
@@ -557,9 +892,16 @@ class CollectionFile:
             data = np.asarray(values[v_offsets[row] : v_offsets[row + 1]], np.float32)
             unit = text["wavelength_unit"][row]
             self._check_axis(sid, axis, data, unit, extents, row)
+            fwhm = None
+            if bandpass is not None and bandpass_present[row]:
+                fwhm = np.asarray(
+                    bandpass[bandpass_offsets[row] : bandpass_offsets[row + 1]], np.float32
+                )
+                self._check_bandpass(sid, fwhm, axis.size)
             dataset_id = text["dataset_id"][row]
             if dataset_id is not None:
                 dataset_counts[dataset_id] += 1
+            flags = None if processing is None else processing[row]
             yield SourceRow(
                 id=sid,
                 original_id=text["original_id"][row],
@@ -573,6 +915,30 @@ class CollectionFile:
                 dataset_id=dataset_id,
                 wavelengths=axis,
                 values=data,
+                measurement_instrument_type=(
+                    optional_text["measurement_instrument_type"][row]
+                    if "measurement_instrument_type" in optional_text
+                    else None
+                ),
+                measurement_reference=(
+                    optional_text["measurement_reference"][row]
+                    if "measurement_reference" in optional_text
+                    else None
+                ),
+                measurement_processing=flags,
+                bandpass_fwhm=fwhm,
+                simulated=None if flags is None else "simulated" in flags,
+            )
+
+    def _check_bandpass(self, sid: str, fwhm: NDArray[np.float32], samples: int) -> None:
+        """Rule F13 for ``bandpass_fwhm``: as long as the axis, finite and >= 0 or NaN."""
+        if fwhm.size != samples:
+            raise self._check.fail(
+                "F13", f"{sid}: bandpass_fwhm has {fwhm.size} elements, wavelengths {samples}"
+            )
+        if np.isinf(fwhm).any() or (fwhm[np.isfinite(fwhm)] < 0.0).any():
+            raise self._check.fail(
+                "F13", f"{sid}: bandpass_fwhm must be finite and non-negative, or NaN"
             )
 
     def _check_axis(

@@ -68,6 +68,63 @@ not the row is later selected) and refuses a non-conformant file with a `Collect
 naming the rule. Files are read in batches of 256 rows, so memory does not grow with the
 library.
 
+**What the reader checks, and what it does not.** The reader is a *safe consumer*, not a
+validator: it checks what the pack needs, and everything it decodes, and it does not decode the
+rest. It agrees with the OpenSpecLib conformance suite (120 collection fixtures, checked by
+`tests/materials/test_conformance_external.py` when `ORSS_OPENSPECLIB_CONFORMANCE_DIR` points at
+the suite) on 116 of them. Exactly four defects it does **not** detect, because they sit in
+columns it does not read:
+
+| Not checked | Why | Fixtures |
+|---|---|---|
+| Rule F13 for `values_stddev` (length, finite, non-negative, no null elements) | The column is not read. (F13 for `bandpass_fwhm` **is** checked: that column is read and exposed.) | `f13_negative_stddev`, `f13_null_element` |
+| A corrupt data page in an extension column that is not read (`quality_notes`, the `sample_*` columns, `measurement_*` columns other than the three it reads, `material_subcategory`, `material_formula`, `values_stddev`) | Decoding it costs memory and time and no value reaches the pack. | `f1_corrupt_extension_page` |
+| Bytes that are not UTF-8 inside an `x_` column or an unread extension column | Same: never decoded. (Invalid UTF-8 in a *column name*, in a core string column and in `extra` is refused.) | `f3_invalid_utf8_x_column` |
+| The recommendations R1 to R5 | Not conformance rules. | `r*` fixtures are conformant |
+
+Rules F1 to F12 are otherwise enforced on every row, selected or not, with these specifics: footer
+JSON is parsed strictly (a member defined twice at any depth, `NaN`, `Infinity`, or nesting
+deeper than the interpreter allows is rule F1; the same for each `extra`, rule F4); a licence
+field's special values are case-exact (`noassertion`, `licenseref-lab` are rule F11) and its
+parentheses nest at most 32 deep (the suite refuses 200; no field of v0.3.0 uses any);
+`created` offsets run to 23:59; an integral float is a valid `spectra_included` (99.0 is an
+integer in JSON Schema) and so a mismatch with the row count is F12; `bandpass_fwhm`
+(rule F13), `material_keywords` and `measurement_processing` (no null elements, rule F2) are
+checked because they are read.
+
+**What a row exposes** beyond identity, axis and values (all `None` when the extension column is
+absent or null for that row): `measurement_instrument_type`, `measurement_reference`,
+`measurement_processing` (a tuple, in the order applied), `bandpass_fwhm` (float32 in
+`wavelength_unit`, NaN where unknown) and `simulated` (`True` if the processing flags contain
+`simulated`, spec section 5, `False` if they are stated without it, `None` if not stated). The
+pack does not use them yet.
+
+**Resource limits.** A small file can describe a huge array or string, so the reader bounds what
+it decodes. Each limit is a constant in `orss.materials.collection`, checked from the Parquet
+metadata when the file is opened (nothing is decoded) and again on each decoded batch from the
+Arrow offsets, before any value is copied to NumPy or Python (strings are read as dictionaries,
+so a dictionary entry used by many rows is not copied once per row). A file over a limit is
+refused with rule `limit` and a message naming the constant. The defaults come from the
+largest values in the OpenSpecLib v0.3.0 release (seven files, 47 552 spectra):
+
+| Constant | Default | Largest in v0.3.0 | Margin | Bounds |
+|---|---|---|---|---|
+| `MAX_SAMPLES_PER_SPECTRUM` | 100 000 | 4 595 | 21.8 x | samples in one `wavelengths`, `values` or `bandpass_fwhm` list |
+| `MAX_STRING_BYTES` | 65 536 | 2 594 (`extra`; every other field at most 609) | 25 x | UTF-8 bytes of any string field, any string-list element, any `extra` |
+| `MAX_ROW_GROUP_SAMPLES` | 4 194 304 | 408 443 | 10 x | samples in one row group's sample column |
+| `MAX_TEXT_CHUNK_BYTES` | 8 MiB | 101 740 | 82 x | uncompressed bytes of one non-sample column of one row group |
+| `MAX_LIST_EXPANSION_BYTES` | 64 MiB | 1 138 992 | 59 x | what a string-list column can expand to (elements x bytes if dictionary-encoded) |
+| `MAX_FOOTER_BYTES` | 8 MiB | 32 340 | 259 x | the `openspeclib` footer |
+| `MAX_ROW_GROUP_BYTES` | 2 GiB | 6 563 290 | 327 x | `total_byte_size` of a row group (the earlier limit) |
+
+The metadata is written by the file's producer; the batch checks bound the work after each
+decoded batch whatever the metadata says, but a producer that lies in its metadata can still make
+the reader decode one batch (at most 256 rows, and in practice one row group) before it is
+refused. Measured peak memory of a refused read: under 7 MB for the four hostile files of
+`tests/materials/test_collection_limits.py` (5 million constant wavelengths in a 5 kB file; a
+one-million-sample spectrum; a 30 MB name; 64 rows sharing a 1.2 MB name), against 71 to 253 MB
+for the reader before.
+
 **Selection** (`Selection`), checked in this order; the first failure is the spectrum's reason
 code (section 7):
 
@@ -107,8 +164,13 @@ print(albedos_only.metadata["selection"]["geometries"])
 ## 3. Licence policies
 
 A **policy** (`LicencePolicy`) is data: a name, an allowlist of exact SPDX licence keys, an
-allowlist of `LicenseRef-` identifiers each pinned to the definition name that was reviewed, and
+allowlist of `LicenseRef-` identifiers each pinned to the whole definition that was reviewed, and
 an `admit_any_stated` switch. It is applied to each row's `license` field, an SPDX expression.
+**The row's `license` is authoritative.** A collection-level (`collection.license`) or
+dataset-level (`datasets.*.license`) licence that disagrees with a row's licence is ignored: the
+specification makes the per-row column the licence of the spectrum (spec section 3), so an
+aggregated collection that states `NOASSERTION` at the top and `CC-BY-4.0` on a row is judged by
+the row. The footer licences are still checked for syntax (rule F11) and are not otherwise used.
 
 * `NOASSERTION` (no licence stated) is **never** admitted by any policy: with no licence all
   rights are reserved.
@@ -117,9 +179,21 @@ an `admit_any_stated` switch. It is applied to each row's `license` field, an SP
 * `A AND B` is admitted if every operand is; `A OR B` if at least one is (the licensee may choose);
   the licence keys that admitted a spectrum are recorded as its `license_basis`.
 * A `LicenseRef-` identifier is local to the file that defines it (SPDX 2.3, annex D), so the same
-  identifier could mean different terms in another file. It is admitted only if the file's footer
-  defines it with exactly the definition name the policy pins; otherwise the spectrum is excluded
-  as `licence_ref_definition_mismatch`.
+  identifier could mean different terms in another file, or in the next release of the same
+  collection. It is admitted only if the file's footer defines it with exactly the definition the
+  policy pins: `name`, `text` and `url` together. A pin (`LicenceRefPin`) stores the SHA-256 of
+  the canonical definition (JSON with sorted keys, no insignificant whitespace, absent members
+  as `null`, UTF-8; strings compared exactly, so case, trailing spaces and invisible characters
+  all matter), the name, the url and the SHA-256 of the text, and the release the definition was
+  read from. A definition that differs in any part, even with the same name, is excluded as
+  `licence_ref_definition_mismatch`, and the message names the parts that differ. The three
+  pins of the default policy were read from OpenSpecLib v0.3.0 (`usgs_splib07`, `ghisa`,
+  `ecosis`); a later release that rewords a definition is excluded until someone reads the new
+  wording and re-pins it.
+* Case variants of `NOASSERTION` and of the `LicenseRef-` prefix (`noassertion`,
+  `licenseref-lab`) are not licence identifiers: the reader refuses the file (rule F11, as the
+  specification and its conformance suite require), so no policy, including `ANY_STATED`, can
+  admit one.
 
 Two policies are built in:
 
@@ -148,9 +222,9 @@ Contents of the default policy (read from `src/orss/materials/licence.py`):
 | `BSD-2-Clause` | yes | Permissive; attribution (notice) only. |
 | `BSD-3-Clause` | yes | Permissive; attribution (notice) only; no endorsement. |
 | `Apache-2.0` | yes | Permissive; attribution and notice only. |
-| `LicenseRef-USGS-PublicDomain` | yes, if defined as "U.S. Government work, public domain" | A US-government work in the public domain; admitted only with the reviewed definition. |
-| `LicenseRef-NASA-EOSDIS-Open` | yes, if defined as "NASA EOSDIS data: openly shared, without restriction" | Stated to be open without restriction; admitted only with the reviewed definition. |
-| `LicenseRef-EcoSIS-CC-BY` | yes, if defined as "Creative Commons Attribution (version not stated)" | An attribution-only licence whose version is unstated; admitted only with the reviewed definition. |
+| `LicenseRef-USGS-PublicDomain` | yes, if defined as "U.S. Government work, public domain" | A work of the US Government, in the public domain in the United States (the definition's text says it is not subject to copyright protection in the United States; it says nothing of other countries). The collection's definition also records the USGS's request that users who modify the data describe their modifications. Admitted only with the whole reviewed definition. |
+| `LicenseRef-NASA-EOSDIS-Open` | yes, if defined as "NASA EOSDIS data: openly shared, without restriction" | Stated to be open without restriction; admitted only with the whole reviewed definition. |
+| `LicenseRef-EcoSIS-CC-BY` | yes, if defined as "Creative Commons Attribution (version not stated)" | An attribution-only licence whose version is unstated; admitted only with the whole reviewed definition. |
 | `CC-BY-SA-4.0` | no | Share-alike: derived data would have to be released under the same terms. |
 | `CC-BY-NC-4.0` | no | Non-commercial use only. |
 | `CC-BY-ND-4.0` | no | No derivatives: resampling and gap filling make adapted material. |
@@ -357,7 +431,7 @@ Reason codes, in the order the checks run:
 | `name_not_selected` | Its `material_name` matches none of the name patterns. |
 | `licence_noassertion` | No licence is stated. |
 | `licence_not_allowed` | The licence is not admitted by the policy. |
-| `licence_ref_definition_mismatch` | A `LicenseRef-` whose definition in the file is not the reviewed one. |
+| `licence_ref_definition_mismatch` | A `LicenseRef-` whose definition in the file (name, text or url) is not the reviewed one. |
 | `unsupported_wavelength_unit` | A unit other than `nm`, `um`, `cm-1`; only possible in a file of a newer minor format version. |
 | `insufficient_coverage` | The measured range does not cover the required range (or every value is NaN). |
 | `scale_suspect` | Median above `scale_median_limit`: percent or scaled integers. |

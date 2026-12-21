@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from reviewed_refs import REVIEWED_DEFINITIONS
 from synthetic import DEFAULT_AXIS_NM, make_footer, make_row, write_collection
 
 from orss.core import SpectralGrid
@@ -95,7 +96,10 @@ def reasons_collection(tmp_path: Path, collection_id: str = "reasons") -> tuple[
     nan = float("nan")
     footer = make_footer(
         id=collection_id,
-        license_refs={USGS: {"name": USGS_NAME}, NASA: {"name": "Some other, unreviewed name"}},
+        license_refs={
+            USGS: dict(REVIEWED_DEFINITIONS[USGS]),  # the reviewed definition, whole
+            NASA: {"name": "Some other, unreviewed name"},
+        },
     )
     footer["datasets"] = {
         "dsa": {

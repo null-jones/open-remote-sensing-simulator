@@ -53,8 +53,10 @@ def test_real_collections_build_a_sane_pack(tmp_path: Path) -> None:
 
     definitions = pack.metadata["licence_definitions"]
     for record in pack.records:
-        refs = {k: v["name"] for k, v in definitions[record.collection_id].items()}
-        decision = COMMERCIAL_REDISTRIBUTABLE.decide(record.license, refs)
+        # the whole definitions: the policy pins name, text and url (WP-1.3d)
+        decision = COMMERCIAL_REDISTRIBUTABLE.decide(
+            record.license, definitions[record.collection_id]
+        )
         assert decision.admitted, (record.spectrum_id, record.license)
         assert record.license != "NOASSERTION"
 

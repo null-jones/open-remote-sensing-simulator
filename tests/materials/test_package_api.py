@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from packkit import AXIS
+from reviewed_refs import REVIEWED_DEFINITIONS
 from synthetic import make_footer, make_row, write_collection
 
 import orss.materials as materials
@@ -200,10 +201,11 @@ def test_licence_table_in_the_page_matches_the_default_policy() -> None:
     )
     for identifier, answer in documented.items():
         if identifier.startswith("LicenseRef-") and answer.startswith("yes"):
-            definition = policy.allowed_refs[identifier]
-            assert f'"{definition}"' in answer, identifier
-            assert policy.decide(identifier, {identifier: definition}).admitted
-            assert not policy.decide(identifier, {identifier: "something else"}).admitted
+            pin = policy.allowed_refs[identifier]
+            assert f'"{pin.name}"' in answer, identifier
+            reviewed = REVIEWED_DEFINITIONS[identifier]
+            assert policy.decide(identifier, {identifier: reviewed}).admitted
+            assert not policy.decide(identifier, {identifier: {"name": "something else"}}).admitted
             assert not policy.decide(identifier, {}).admitted
         else:
             assert policy.decide(identifier, {}).admitted is answer.startswith("yes"), identifier

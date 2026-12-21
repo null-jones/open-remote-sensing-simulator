@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from reviewed_refs import REVIEWED_DEFINITIONS, REVIEWED_RELEASE
 from synthetic import make_footer, make_row, write_collection
 
 from orss.errors import CollectionFormatError, InvalidSelectionError
@@ -16,15 +17,29 @@ from orss.materials.licence import (
     COMMERCIAL_REDISTRIBUTABLE,
     LicenceOutcome,
     LicencePolicy,
+    LicenceRefPin,
+    definition_sha256,
 )
 
 USGS = "LicenseRef-USGS-PublicDomain"
 USGS_NAME = "U.S. Government work, public domain"
-DEFINED = {USGS: USGS_NAME}
+#: The reviewed definition, whole, as the v0.3.0 file has it.
+DEFINED = {USGS: REVIEWED_DEFINITIONS[USGS]}
 
 
-def decide(licence: str, refs: dict[str, str] | None = None, policy: LicencePolicy | None = None):
+def decide(licence: str, refs: dict[str, Any] | None = None, policy: LicencePolicy | None = None):
     return (policy or COMMERCIAL_REDISTRIBUTABLE).decide(licence, refs or {})
+
+
+def altered(ref: str = USGS, **changes: str | None) -> dict[str, Any]:
+    """The reviewed definition of ``ref`` with some members replaced (None deletes one)."""
+    definition: dict[str, Any] = dict(REVIEWED_DEFINITIONS[ref])
+    for key, value in changes.items():
+        if value is None:
+            del definition[key]
+        else:
+            definition[key] = value
+    return definition
 
 
 # ------------------------------------------------------------------ default policy: admitted
@@ -52,11 +67,38 @@ def test_default_allowlist_contains_no_restricted_identifier() -> None:
 @pytest.mark.parametrize("ref", sorted(COMMERCIAL_REDISTRIBUTABLE.allowed_refs))
 def test_default_admits_pinned_refs_with_reviewed_definition(ref: str) -> None:
     """WP-1.3 AC3: a pinned LicenseRef- is admitted when the file defines it with the reviewed
-    name."""
-    name = COMMERCIAL_REDISTRIBUTABLE.allowed_refs[ref]
-    decision = decide(ref, {ref: name})
+    definition (name, text and url, whole)."""
+    decision = decide(ref, {ref: REVIEWED_DEFINITIONS[ref]})
     assert decision.admitted
     assert decision.basis == (ref,)
+
+
+@pytest.mark.parametrize("ref", sorted(COMMERCIAL_REDISTRIBUTABLE.allowed_refs))
+def test_pins_record_their_release_and_match_the_reviewed_definitions(ref: str) -> None:
+    """WP-1.3d finding 1: each pin of the default policy carries the release it was read from
+    and hashes (name, text, url; canonical JSON, SHA-256) to the v0.3.0 definition in
+    ``reviewed_refs`` (a copy of the release's footer text; ``test_pins_equal_the_release``
+    checks that copy against the real files when they are available)."""
+    pin = COMMERCIAL_REDISTRIBUTABLE.allowed_refs[ref]
+    definition = REVIEWED_DEFINITIONS[ref]
+    assert pin.release == REVIEWED_RELEASE == "v0.3.0"
+    assert pin == LicenceRefPin.from_definition(definition, "v0.3.0")
+    assert pin.definition_sha256 == definition_sha256(definition)
+    assert len(pin.definition_sha256) == 64
+
+
+def test_canonical_definition_hash_is_stable_and_exact() -> None:
+    """WP-1.3d finding 1: the canonical form is JSON with sorted keys and no whitespace, the
+    absent members as null, UTF-8 not escaped. Oracle: the digest computed independently here
+    with hashlib on the literal bytes."""
+    import hashlib
+
+    literal = b'{"name":"N","text":"T \xc3\xa9","url":null}'
+    expected = hashlib.sha256(literal).hexdigest()
+    assert definition_sha256({"name": "N", "text": "T é"}) == expected
+    assert definition_sha256({"text": "T é", "url": None, "name": "N"}) == expected
+    # absent is not the same as empty
+    assert definition_sha256({"name": "N", "text": "T é", "url": ""}) != expected
 
 
 # ------------------------------------------------------------------ default policy: excluded
@@ -121,10 +163,91 @@ def test_default_excludes_unpinned_licence_ref() -> None:
 def test_default_excludes_pinned_ref_whose_definition_differs() -> None:
     """WP-1.3 AC3: LicenseRef- ids are file-local, so a pinned id with another definition is
     excluded."""
-    decision = decide(USGS, {USGS: "Research use only, no redistribution"})
+    decision = decide(USGS, {USGS: {"name": "Research use only, no redistribution"}})
     assert not decision.admitted
     assert decision.outcome is LicenceOutcome.REF_MISMATCH
     assert "Research use only" in decision.detail
+
+
+def test_same_name_but_changed_text_is_excluded() -> None:
+    """WP-1.3d finding 1 (the blocker): a definition that keeps the reviewed name but whose
+    text says non-commercial is excluded with the definition-mismatch reason, and the message
+    says the text differs and the name does not."""
+    hostile = altered(text="Non-commercial use only. No redistribution.")
+    assert hostile["name"] == USGS_NAME
+    decision = decide(USGS, {USGS: hostile})
+    assert not decision.admitted
+    assert decision.outcome is LicenceOutcome.REF_MISMATCH
+    assert "its text differ" in decision.detail
+    assert "name" not in decision.detail.split("its ")[1].split(" differ")[0]
+
+
+def test_same_name_and_text_but_changed_url_is_excluded() -> None:
+    """WP-1.3d finding 1: the url is pinned too, and only the url is named as differing."""
+    decision = decide(USGS, {USGS: altered(url="https://example.org/terms")})
+    assert decision.outcome is LicenceOutcome.REF_MISMATCH
+    assert "its url differ" in decision.detail
+
+
+def test_added_or_removed_url_and_text_are_excluded() -> None:
+    """WP-1.3d finding 1: a missing url or text, and an added url where the review had none
+    (EcoSIS), are differences. Absent and empty are different."""
+    assert decide(USGS, {USGS: altered(url=None)}).outcome is LicenceOutcome.REF_MISMATCH
+    assert decide(USGS, {USGS: altered(text=None)}).outcome is LicenceOutcome.REF_MISMATCH
+    assert decide(USGS, {USGS: altered(text="")}).outcome is LicenceOutcome.REF_MISMATCH
+    ecosis = "LicenseRef-EcoSIS-CC-BY"
+    assert "url" not in REVIEWED_DEFINITIONS[ecosis]
+    with_url = decide(ecosis, {ecosis: altered(ecosis, url="https://example.org")})
+    assert with_url.outcome is LicenceOutcome.REF_MISMATCH
+    assert "url" in with_url.detail
+
+
+def test_changed_name_with_same_text_names_only_the_name() -> None:
+    """WP-1.3d finding 1: the message names the part that differs."""
+    decision = decide(USGS, {USGS: altered(name="Something else")})
+    assert decision.outcome is LicenceOutcome.REF_MISMATCH
+    assert "its name differ" in decision.detail
+
+
+def test_all_three_parts_changed_are_all_named() -> None:
+    """WP-1.3d finding 1: when several parts differ the message lists them."""
+    decision = decide(USGS, {USGS: {"name": "x", "text": "y", "url": "z"}})
+    assert "name, url, text differ" in decision.detail
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        USGS_NAME.upper(),
+        USGS_NAME.lower(),
+        USGS_NAME.swapcase(),
+        "u.S. Government work, public domain",
+    ],
+)
+def test_ref_name_comparison_is_case_exact(name: str) -> None:
+    """WP-1.3d finding 1: a case variant of the reviewed name is a different definition."""
+    decision = decide(USGS, {USGS: altered(name=name)})
+    assert decision.outcome is LicenceOutcome.REF_MISMATCH
+    assert "name" in decision.detail
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"text": " "}, {"name": USGS_NAME + " "}, {"name": USGS_NAME + "\u200b"}],
+)
+def test_whitespace_and_invisible_changes_are_differences(change: dict[str, str]) -> None:
+    """WP-1.3d finding 1: no trimming and no Unicode normalisation: a trailing space or a
+    zero-width space makes a different definition."""
+    definition = altered(**change)
+    assert decide(USGS, {USGS: definition}).outcome is LicenceOutcome.REF_MISMATCH
+
+
+def test_text_only_pin_check_is_not_satisfied_by_equal_text_alone() -> None:
+    """WP-1.3d finding 1: text equal, name and url both wrong, is still excluded (a check on
+    the text alone would admit it)."""
+    definition = altered(name="Other", url="https://example.org")
+    assert definition["text"] == REVIEWED_DEFINITIONS[USGS]["text"]
+    assert decide(USGS, {USGS: definition}).outcome is LicenceOutcome.REF_MISMATCH
 
 
 def test_default_excludes_pinned_ref_with_no_definition() -> None:
@@ -171,6 +294,29 @@ def test_or_needs_one_operand_admitted() -> None:
     assert not decide("CC-BY-NC-4.0 OR GPL-3.0-only").admitted
 
 
+@pytest.mark.parametrize(
+    ("expression", "basis"),
+    [
+        ("CC-BY-NC-4.0 OR MIT", ("MIT",)),
+        ("GPL-3.0-only OR ODbL-1.0 OR Apache-2.0", ("Apache-2.0",)),
+        ("(CC-BY-NC-4.0 AND MIT) OR (CC0-1.0 AND BSD-2-Clause)", ("CC0-1.0", "BSD-2-Clause")),
+        ("MIT AND (CC-BY-SA-4.0 OR CC-BY-4.0)", ("MIT", "CC-BY-4.0")),
+        ("(GPL-3.0-only OR (ODbL-1.0 OR CC0-1.0)) AND MIT", ("CC0-1.0", "MIT")),
+    ],
+)
+def test_or_basis_holds_only_the_operands_that_admitted_it(
+    expression: str, basis: tuple[str, ...]
+) -> None:
+    """WP-1.3d finding 9 (found by mutation): the basis returned through the policy is the
+    admitting operands, never the whole expression and never an operand that was refused. The
+    basis is what a pack records as the spectrum's licence, so naming a refused operand there
+    would misstate the terms the spectrum was admitted under."""
+    decision = decide(expression)
+    assert decision.admitted
+    assert decision.basis == basis
+    assert expression not in decision.basis
+
+
 def test_or_records_first_admitted_operand_as_basis() -> None:
     """WP-1.3 AC3: with several admitted operands the first one is the basis."""
     assert decide("CC-BY-4.0 OR MIT").basis == ("CC-BY-4.0",)
@@ -199,8 +345,8 @@ def test_licence_refs_inside_expressions() -> None:
     """WP-1.3 AC3: pinned refs combine with ids in AND/OR using the file's definitions."""
     assert decide(f"{USGS} AND MIT", DEFINED).admitted
     assert decide(f"{USGS} AND MIT", DEFINED).basis == (USGS, "MIT")
-    assert not decide(f"{USGS} AND MIT", {USGS: "other"}).admitted
-    assert decide(f"{USGS} OR CC-BY-NC-4.0", {USGS: "other"}).admitted is False
+    assert not decide(f"{USGS} AND MIT", {USGS: {"name": "other"}}).admitted
+    assert decide(f"{USGS} OR CC-BY-NC-4.0", {USGS: {"name": "other"}}).admitted is False
     assert decide(f"CC-BY-NC-4.0 OR {USGS}", DEFINED).basis == (USGS,)
 
 
@@ -278,14 +424,50 @@ def test_custom_policy_with_exception_and_or_later_keys() -> None:
     assert not decide("Apache-2.0 WITH Other-exception", policy=policy).admitted
 
 
-def test_custom_policy_pins_refs_by_definition_name() -> None:
-    """WP-1.3 AC3: a custom policy admits a LicenseRef- only with the definition name it
-    reviewed."""
-    policy = LicencePolicy(name="mine", allowed_refs={"LicenseRef-Lab": "Lab terms v2"})
-    assert decide("LicenseRef-Lab", {"LicenseRef-Lab": "Lab terms v2"}, policy).admitted
-    assert not decide("LicenseRef-Lab", {"LicenseRef-Lab": "Lab terms v3"}, policy).admitted
+LAB = {"name": "Lab terms v2", "text": "Use freely.", "url": "https://example.org/lab"}
+
+
+def test_custom_policy_pins_refs_by_whole_definition() -> None:
+    """WP-1.3 AC3 / WP-1.3d finding 1: a custom policy admits a LicenseRef- only with the
+    whole definition it reviewed."""
+    pin = LicenceRefPin.from_definition(LAB, "lab-2026")
+    policy = LicencePolicy(name="mine", allowed_refs={"LicenseRef-Lab": pin})
+    assert decide("LicenseRef-Lab", {"LicenseRef-Lab": LAB}, policy).admitted
+    assert not decide(
+        "LicenseRef-Lab", {"LicenseRef-Lab": {**LAB, "name": "Lab terms v3"}}, policy
+    ).admitted
+    assert not decide(
+        "LicenseRef-Lab", {"LicenseRef-Lab": {**LAB, "text": "Non-commercial."}}, policy
+    ).admitted
     assert not decide("LicenseRef-Lab", {}, policy).admitted
-    assert not decide("LicenseRef-Other", {"LicenseRef-Other": "Lab terms v2"}, policy).admitted
+    assert not decide("LicenseRef-Other", {"LicenseRef-Other": LAB}, policy).admitted
+    assert "lab-2026" in decide("LicenseRef-Lab", {}, policy).detail
+
+
+def test_a_bare_name_is_not_a_pin() -> None:
+    """WP-1.3d finding 1: allowed_refs no longer accepts id -> name; that is the trust-the-name
+    form of the blocker, and the error says what to pass instead."""
+    with pytest.raises(InvalidSelectionError, match="LicenceRefPin"):
+        LicencePolicy(name="mine", allowed_refs={"LicenseRef-Lab": "Lab terms v2"})  # type: ignore[dict-item]
+
+
+def test_pin_serialisation_round_trips_and_is_validated() -> None:
+    """WP-1.3d finding 1: a pack records the pins; to_dict/from_dict round-trips them, and a
+    malformed pin is refused."""
+    pin = LicenceRefPin.from_definition(LAB, "lab-2026")
+    assert LicenceRefPin.from_dict(pin.to_dict()) == pin
+    assert set(pin.to_dict()) == {"name", "url", "text_sha256", "definition_sha256", "release"}
+    good = pin.to_dict()
+    for bad in (
+        {**good, "definition_sha256": "ABC"},
+        {**good, "definition_sha256": "0" * 63},
+        {**good, "text_sha256": "x"},
+        {**good, "release": ""},
+        {**good, "name": " "},
+        {**good, "url": 3},
+    ):
+        with pytest.raises(InvalidSelectionError):
+            LicenceRefPin.from_dict(bad)
 
 
 def test_custom_policy_cannot_admit_noassertion() -> None:
@@ -320,7 +502,8 @@ def test_empty_policy_admits_nothing() -> None:
         {"name": "ok", "allowed": frozenset({1})},
         {"name": "ok", "allowed_refs": {"NotARef": "n"}},
         {"name": "ok", "allowed_refs": {"LicenseRef-X": ""}},
-        {"name": "ok", "allowed_refs": {"LicenseRef-X": "  "}},
+        {"name": "ok", "allowed_refs": {"LicenseRef-X": "a name"}},
+        {"name": "ok", "allowed_refs": {"LicenseRef-X": {"name": "a name"}}},
         {"name": "ok", "allowed_refs": {"LicenseRef-X": 3}},
         {"name": "ok", "allowed_refs": ["LicenseRef-X"]},
         {"name": "ok", "admit_any_stated": "yes"},
@@ -335,9 +518,10 @@ def test_invalid_policies_are_refused(kwargs: dict[str, Any]) -> None:
 
 def test_policy_allowed_refs_is_read_only_and_policy_is_frozen() -> None:
     """WP-1.3 AC3: a policy cannot be changed after construction."""
-    policy = LicencePolicy(name="p", allowed_refs={"LicenseRef-X": "x"})
+    pin = LicenceRefPin.from_definition({"name": "x"}, "r")
+    policy = LicencePolicy(name="p", allowed_refs={"LicenseRef-X": pin})
     with pytest.raises(TypeError):
-        policy.allowed_refs["LicenseRef-Y"] = "y"  # type: ignore[index]
+        policy.allowed_refs["LicenseRef-Y"] = pin  # type: ignore[index]
     with pytest.raises(AttributeError):
         policy.name = "q"  # type: ignore[misc]
 
@@ -384,14 +568,19 @@ def test_reader_and_policy_together_on_footer_definitions(tmp_path: Path) -> Non
     good = write_collection(
         tmp_path / "good.parquet",
         rows,
-        footer=make_footer(license_refs={USGS: {"name": USGS_NAME}}),
+        footer=make_footer(license_refs={USGS: dict(REVIEWED_DEFINITIONS[USGS])}),
     )
     bad = write_collection(
         tmp_path / "bad.parquet",
         rows,
-        footer=make_footer(license_refs={USGS: {"name": "Something else"}}),
+        footer=make_footer(license_refs={USGS: altered(name="Something else")}),
     )
-    for path, expected in ((good, True), (bad, False)):
+    same_name_other_text = write_collection(
+        tmp_path / "text.parquet",
+        rows,
+        footer=make_footer(license_refs={USGS: altered(text="Non-commercial use only.")}),
+    )
+    for path, expected in ((good, True), (bad, False), (same_name_other_text, False)):
         collection = open_collection(path)
         (row,) = collection.rows()
         decision = COMMERCIAL_REDISTRIBUTABLE.decide(row.license, collection.licence_ref_names)

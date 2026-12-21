@@ -69,6 +69,12 @@ WP-2.x interfaces               (need 1.8)       → M2
 
 ---
 
+### WP-0.4 Spike S1c: common random numbers across wavelengths · `science`
+
+Added after S1b found that Mitsuba's spectral variants do not share Monte Carlo noise between bands for a pixel that mixes materials (adjacent bands correlate at -0.26; 2.8% band-to-band jitter in one 1024-sample render). Hypothesis: because transfer sources are spectrally flat, render the scene once per transfer wavelength in a monochrome variant with the same sampler seed, so every wavelength follows identical paths.
+
+Questions: are paths identical (single and multiple bounce, Russian roulette, `blendbsdf` choice); is noise shared in practice; is it unbiased; does it reproduce the spectral variant; does it work with the directional, constant and textured-dome sources; what does it cost for about 421 wavelengths; which surface models break it. Deliverable: `spikes/s1c_common_random_numbers/RESULT.md` with tests.
+
 ## Phase 1: radiometric core
 
 ### WP-1.1 Spectral core · `science`
@@ -125,6 +131,17 @@ WP-2.x interfaces               (need 1.8)       → M2
 10. Save and load round-trip exactly. Building twice from the same inputs gives identical content. A render-ready view guarantees values in [0, 1] and no NaN.
 11. An exclusion report lists every rejected spectrum with a reason code, and totals by reason.
 12. Tests use small synthetic collection files written in the tests; an optional integration test marked `external` runs against a real release directory when one is supplied by environment variable.
+
+**Change of rule: flexible wavelength coverage (owner, 2026-12-20; revised the same day after scientific review).** Criterion 7's "spectra that do not cover the pack grid are excluded" is replaced. A spectrum that lacks some wavelengths is kept when its overall coverage is good:
+
+- **What counts as measured.** A wavelength is missing when the source has no finite value near it. That includes NaN runs and holes in the source's wavelength axis: a source step wider than the gap limit, and more than about 2.5 times the local median step, is a hole, not something to interpolate across. Samples that are not credible are also marked missing, with their ranges recorded: values outside the clip tolerance, runs of three or more exact zeros, and windows whose sample-to-sample noise is far above the instrument's (unremoved water-vapour bands in field spectra).
+- **Floor.** A spectrum is kept when its measured share of the pack range, weighted by nanometres, is at least a configurable fraction (default 0.6). A pack may also name regions that must be measured.
+- **Missing wavelengths stay NaN.** Gaps are filled only when narrow (default limit 10 nm) and the flanks show no curvature the fill would erase. Nothing is extended beyond the measured range by default.
+- **Per-run view.** A run asks the pack for spectra on its own grid and for the wavelengths its sensor needs. A spectrum is used only if it is measured over all of them; others are skipped and counted, and the change in each class's make-up is reported. The "values in [0, 1], no NaN" guarantee applies to this view. The caller may leave out wavelengths where the atmosphere is opaque.
+
+Why 0.6 and not 0.8. Measured on the OpenSpecLib v0.3.0 release (45,027 reflectance spectra): by wavelength extent alone, 80% coverage of 400–2500 nm keeps 35,209 spectra and the count barely moves between 60% and 90%. But that hides holes inside the axis. With holes counted, every DLR urban spectrum measures 77% of the range (holes at 1329–1390 and 1776–2086 nm) and the median GHISA spectrum 60%, so a 0.8 floor would drop all 5,102 DLR spectra and 96% of GHISA. Counts with holes counted: 13,291 at full coverage, 21,066 at 0.8, 28,149 at 0.7, 35,302 at 0.6. The current code interpolates straight across those holes without recording it (review blocker); a 310 nm bridge is wrong by a median 0.15 in reflectance for leaves.
+
+Real data for integration tests: the public release is downloaded to `data/openspeclib/v0.3.0/` (ignored by git; set `ORSS_OPENSPECLIB_DIR` to it).
 
 ### WP-1.4 Atmosphere interface, solar model, analytic backend · `science`
 

@@ -1,0 +1,27 @@
+# A generic airborne imaging spectrometer with regularly spaced bands.
+kind: sensor
+schema_version: 0
+metadata:
+  name: Airborne VNIR-SWIR spectrometer, 5 nm
+  description: 421 bands from 400 to 2500 nm every 5 nm, 6 nm FWHM, flown at 2000 m.
+bands:
+  type: regular
+  start_nm: 400
+  stop_nm: 2500
+  step_nm: 5
+  fwhm_nm: 6
+camera:
+  type: framing
+  focal_length_mm: 60
+  pixel_pitch_um: 30
+  columns: 640
+  rows: 640
+platform:
+  altitude_m: 2000          # GSD = 2000 m * 30 um / 60 mm = 1 m
+  view_zenith_deg: 10
+  view_azimuth_deg: 90      # sensor east of the scene, looking west
+detector:
+  integration_time_s: 0.01
+  bit_depth: 14
+optics:
+  aperture_diameter_mm: 25
