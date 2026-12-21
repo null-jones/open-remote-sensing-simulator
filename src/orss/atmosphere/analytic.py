@@ -22,7 +22,6 @@ Rayleigh fit.
 
 from __future__ import annotations
 
-import hashlib
 import itertools
 import math
 from dataclasses import dataclass
@@ -38,9 +37,9 @@ from orss.atmosphere.model import (
     IsotropicSky,
     SunViewGeometry,
 )
-from orss.atmosphere.solar_irradiance import SolarSpectrum, _to_grid
+from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.core import SpectralGrid
-from orss.errors import InvalidSolarSpectrumError, OutsideAnalyticValidityError
+from orss.errors import InvalidAtmosphereStateError, OutsideAnalyticValidityError
 
 __all__ = [
     "MAX_SLANT_OPTICAL_DEPTH",
@@ -139,14 +138,14 @@ def rayleigh_optical_depth(wavelength_nm: ArrayLike, surface_pressure_hpa: float
 
     Raises:
         OutsideAnalyticValidityError: a wavelength outside [250, 2600] nm or non-finite.
-        ValueError: ``surface_pressure_hpa`` negative or non-finite.
+        InvalidAtmosphereStateError: ``surface_pressure_hpa`` negative or non-finite.
 
     Reference: B. A. Bodhaine, N. B. Wood, E. G. Dutton and J. R. Slusser, "On Rayleigh optical
     depth calculations", J. Atmos. Oceanic Technol. 16, 1854-1861 (1999),
     doi:10.1175/1520-0426(1999)016<1854:ORODC>2.0.CO;2.
     """
     if not math.isfinite(surface_pressure_hpa) or surface_pressure_hpa < 0.0:
-        raise ValueError(
+        raise InvalidAtmosphereStateError(
             f"surface_pressure_hpa must be finite and >= 0, got {surface_pressure_hpa}"
         )
     x = _wavelength_array(wavelength_nm) * 1e-3
@@ -613,9 +612,10 @@ class AnalyticBackend:
     products of tabulated values are exact for this backend).
 
     Attributes:
-        solar_1au: the solar irradiance at 1 AU, resampled to the requested grid with the rule
-            of :func:`~orss.atmosphere.solar_irradiance.solar_irradiance_from_arrays`; its
-            grid must span the requested grid.
+        solar_1au: the solar irradiance at 1 AU, brought onto the requested grid with
+            :meth:`~orss.atmosphere.solar_irradiance.SolarSpectrum.on_grid` (it must cover
+            every bin of the grid, half a step beyond each end, unless it is already on the
+            grid); the backend applies the Earth-Sun distance, once.
     """
 
     solar_1au: SolarSpectrum
@@ -628,11 +628,7 @@ class AnalyticBackend:
     def version(self) -> str:
         """``"1"`` plus a digest of the solar spectrum, so a different spectrum gives a
         different cache key."""
-        digest = hashlib.sha256()
-        digest.update(self.solar_1au.label.encode("utf-8"))
-        digest.update(self.solar_1au.spectrum.grid.wavelength_nm.astype("<f8").tobytes())
-        digest.update(self.solar_1au.spectrum.values.astype("<f8").tobytes())
-        return f"1+{digest.hexdigest()[:12]}"
+        return f"1+{self.solar_1au.digest()[:12]}"
 
     def compute(
         self, state: AtmosphereState, geometry: SunViewGeometry, grid: SpectralGrid
@@ -646,16 +642,18 @@ class AnalyticBackend:
         kept.
 
         Raises:
-            InvalidSolarSpectrumError: the solar spectrum does not span ``grid``.
+            InvalidSolarSpectrumError: the solar spectrum does not cover the bins of ``grid``.
+            OutsideAnalyticValidityError: ``geometry.sensor_altitude_m`` is not ``None`` (only
+                a sensor above the atmosphere is supported), and the cases below.
             OutsideAnalyticValidityError: a zenith angle above :data:`MAX_ZENITH_DEG`, a
                 wavelength outside the supported range, or a slant optical depth
                 ``tau / cos(zenith)`` above :data:`MAX_SLANT_OPTICAL_DEPTH` at any wavelength.
         """
-        source = self.solar_1au.spectrum
-        if source.grid.start_nm > grid.start_nm or source.grid.stop_nm < grid.stop_nm:
-            raise InvalidSolarSpectrumError(
-                f"the solar spectrum spans {source.grid.start_nm!r}-{source.grid.stop_nm!r} nm "
-                f"but the grid spans {grid.start_nm!r}-{grid.stop_nm!r} nm"
+        at_1au = self.solar_1au.on_grid(grid)
+        if geometry.sensor_altitude_m is not None:
+            raise OutsideAnalyticValidityError(
+                "the analytic backend supports only a sensor above the whole atmosphere "
+                f"(sensor_altitude_m=None), got {geometry.sensor_altitude_m!r} m"
             )
         for label, zenith in (
             ("solar_zenith_deg", geometry.solar_zenith_deg),
@@ -681,7 +679,6 @@ class AnalyticBackend:
                 "(use a thinner atmosphere, smaller zenith angles or a longer wavelength range)"
             )
 
-        at_1au = source if source.grid == grid else _to_grid(source, grid)
         toa = at_1au.values / geometry.earth_sun_distance_au**2
         omega = layer.single_scattering_albedo
         phase = layer.phase_function(geometry.scattering_angle_deg)
@@ -693,10 +690,15 @@ class AnalyticBackend:
             sky_bases=(IsotropicSky(),),
             sky_radiance_coeff_w_m2_sr_nm=(e_diff / math.pi)[np.newaxis, :],
             transmittance_up=upward_transmittance(tau, mu),
+            # TODO(WP-1.4f): the diffuse upward transmittance of the single-scattering model.
+            transmittance_up_diffuse=np.zeros(grid.size),
             path_radiance_w_m2_sr_nm=path_radiance(toa, tau, omega, phase, mu0, mu),
             spherical_albedo=spherical_albedo(layer),
             state=state,
             geometry=geometry,
             backend_name=self.name,
             backend_version=self.version,
+            solar_label=self.solar_1au.label,
+            solar_is_synthetic=self.solar_1au.is_synthetic,
+            approximation="single-scattering",
         )
