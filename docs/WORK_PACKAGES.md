@@ -184,7 +184,19 @@ Real data for integration tests: the public release is downloaded to `data/opens
 
 ### WP-1.6 Instrument model v0 · `science`
 
-**Outline.** Band integration with the sensor's responses; radiance to electrons; shot, read and dark noise; PRNU and DSNU; saturation; gain and quantisation; analytic SNR; photon-transfer and SNR tests. Spatial effects (PSF, smile, keystone, pushbroom) are WP-3.x.
+**Goal.** Turn an at-aperture spectral radiance cube into the detector signal a sensor described by a sensor document would record: band integration, radiance to electrons, noise, fixed-pattern non-uniformity, saturation and quantisation, plus the analytic signal-to-noise ratio. Spatial effects (point spread function, smile, keystone, pushbroom geometry) are WP-3.x.
+
+**Paths.** `src/orss/instrument/` (not `spec/`), `tests/instrument/`, `docs/physics/instrument.md`.
+
+**Acceptance criteria.**
+1. Band radiance: for each band, the response-weighted mean radiance (W m⁻² sr⁻¹ nm⁻¹) and the band-integrated radiance (W m⁻² sr⁻¹), using `orss.core.BandSet`; the input grid must resolve the bands (the core's guard is not bypassed).
+2. Radiance to electrons, from the radiometric equation stated with its assumptions (on-axis, no cos⁴ fall-off, uniform scene over the pixel's field of view): electrons = t · QE · τ_optics · A_aperture · Ω_pixel · ∫ R(λ) L(λ) λ/(h c) dλ, with Ω_pixel from focal length and pitch (framing camera) or from GSD and altitude (GSD camera). Proven against a hand-computed case and against an independent implementation of the equation in the test, for both camera kinds.
+3. Noise, all randomness from a `numpy.random.Generator` passed in: photon shot noise (Poisson on signal electrons), dark current (Poisson on dark electrons), read noise (Gaussian), applied in that order; seeds derived with `SeedSequence`; identical outputs for identical inputs and seed.
+4. Fixed-pattern noise: photo-response non-uniformity (multiplicative per pixel and band) and dark-signal non-uniformity (additive), each a map generated once from its own seed and reusable across frames.
+5. Saturation at the full well, then gain and quantisation to digital numbers with the sensor's bit depth (clipping to the representable range), with an explicit rounding rule.
+6. Analytic SNR per band for a given radiance: shot, dark and read terms, and quantisation noise (Δ²/12).
+7. Tests: (a) the Monte Carlo mean and variance of electrons and DN against the analytic values with |z| < 5 from independent seeds, across signal levels from read-noise-limited to near full well; (b) a photon-transfer curve recovered from simulated flat fields gives back the configured gain and read noise within stated tolerances; (c) saturation and clipping at the exact limits; (d) a published SNR or noise-equivalent radiance figure for a real sensor reproduced within a stated tolerance, with the citation, or, if none can be reproduced from the parameters available, an explanation of why and a check against a hand calculation instead.
+8. Units in every name; docstrings give equation, units, validity and reference; `docs/physics/instrument.md` gives the derivations.
 
 ### WP-1.8 Services, project store, jobs · `code`
 
