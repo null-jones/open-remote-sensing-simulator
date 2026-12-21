@@ -22,6 +22,7 @@ import pyarrow.parquet as pq
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from packfile import forge, read_parts, values_array, with_column, write_parts
 from packkit import AXIS, FINE_AXIS, GRID, NASA, USGS, USGS_NAME, N, collection, flat, row
 from reviewed_refs import REVIEWED_DEFINITIONS
 from synthetic import make_footer, make_row
@@ -500,7 +501,8 @@ def test_nothing_machine_specific_is_stored(
     same inputs in another directory give the same pack."""
     pack, a, b = rich
     saved = pack.save(tmp_path / "pack.parquet")
-    footer = pq.read_schema(saved).metadata[PACK_FOOTER_KEY].decode()
+    parts = read_parts(saved)
+    footer = json.dumps(parts.footer) + json.dumps(parts.sections)
     assert str(tmp_path) not in footer
     assert str(tmp_path.resolve()) not in footer
     assert socket.gethostname() not in footer
@@ -662,7 +664,7 @@ def test_failed_write_leaves_the_target_and_no_temporary(
     def explode(*args: Any, **kwargs: Any) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr(pq, "write_table", explode)
+    monkeypatch.setattr(pq, "ParquetWriter", explode)
     with pytest.raises(OSError, match="disk full"):
         pack.save(target, overwrite=True)
     assert target.read_bytes() == original
@@ -672,24 +674,35 @@ def test_failed_write_leaves_the_target_and_no_temporary(
 def test_file_layout_is_documented_parquet(
     rich: tuple[MaterialPack, Path, Path], tmp_path: Path
 ) -> None:
-    """WP-1.3 AC10: a pack file is ordinary Parquet: one row per spectrum, values as
-    fixed-size list<float32> of the grid's length, and the JSON footer under
-    ``orss_material_pack`` that any reader can parse."""
+    """WP-1.3 AC10 (layout of format 2.0): a pack file is ordinary Parquet: one row per spectrum
+    with ``values`` as list<float32> of the grid's length, then two one-row section row groups
+    (the sources, the exclusion report) whose spectrum columns are null; the footer's
+    ``orss_material_pack`` key holds the small JSON that any reader can parse."""
     pack = rich[0]
     saved = pack.save(tmp_path / "pack.parquet")
     schema = pq.read_schema(saved)
-    assert schema.field("values").type == pa.list_(pa.float32(), GRID.size)
+    assert schema.field("values").type == pa.list_(pa.float32())
     assert schema.field("spectrum_id").type == pa.string()
     assert schema.field("license_basis").type == pa.list_(pa.string())
     assert schema.field("has_missing").type == pa.bool_()
     assert schema.field("source_samples").type == pa.int64()
-    assert schema.names[-1] == "values"
+    assert schema.names[-3:] == ["values", "section_name", "section_data"]
+    metadata = pq.read_metadata(saved)
+    assert metadata.num_row_groups == 1 + 2  # five-plus spectra in one group, two sections
+    assert metadata.num_rows == len(pack) + 2
     table = pq.read_table(saved)
-    assert table.num_rows == len(pack)
-    assert table.column("spectrum_id").to_pylist() == list(pack.ids)
-    footer = json.loads(schema.metadata[PACK_FOOTER_KEY])
-    assert footer == pack.metadata
+    assert table.column("spectrum_id").to_pylist()[: len(pack)] == list(pack.ids)
+    assert table.column("spectrum_id").to_pylist()[len(pack) :] == [None, None]
+    assert table.column("section_name").to_pylist()[len(pack) :] == ["sources", "exclusions"]
+    assert pa.types.is_floating(table.schema.field("values").type.value_type)
+    footer = json.loads(metadata.metadata[PACK_FOOTER_KEY])
+    assert set(metadata.metadata) == {PACK_FOOTER_KEY}
     assert footer["content_sha256"] == pack.content_sha256
+    full = pack.metadata
+    assert {k: v for k, v in full.items() if k in footer} == footer
+    parts = read_parts(saved)
+    assert parts.sections["sources"] == full["sources"]
+    assert parts.sections["exclusions"] == full["exclusions"]
 
 
 # ---------------------------------------------------------------- constructor invariants
@@ -781,28 +794,12 @@ def rewrite(
     table: Callable[[pa.Table], pa.Table] | None = None,
     footer: Callable[[dict[str, Any]], Any] | None = None,
 ) -> Path:
-    """Write a modified copy of a pack file: edit its table and/or its footer."""
-    data = pq.read_table(source)
-    meta = json.loads(data.schema.metadata[PACK_FOOTER_KEY])
-    if footer is not None:
-        replaced = footer(meta)
-        meta = meta if replaced is None else replaced
-    if table is not None:
-        data = table(data)
-    data = data.replace_schema_metadata({PACK_FOOTER_KEY: json.dumps(meta).encode()})
-    pq.write_table(data, target)
-    return target
-
-
-def with_column(data: pa.Table, name: str, column: pa.Array | pa.ChunkedArray) -> pa.Table:
-    return data.set_column(data.schema.get_field_index(name), name, column)
+    """Write a modified copy of a pack file (the old content hash is kept: a corruption)."""
+    return forge(source, target, table=table, footer=footer)
 
 
 def values_column(array: np.ndarray, dtype: pa.DataType | None = None) -> pa.Array:
-    dtype = pa.float32() if dtype is None else dtype
-    return pa.FixedSizeListArray.from_arrays(
-        pa.array(array.reshape(-1), type=dtype), array.shape[1]
-    )
+    return values_array(array, dtype)
 
 
 @pytest.fixture
@@ -859,13 +856,14 @@ def test_load_refuses_a_footer_that_is_not_a_json_object(
     """WP-1.3 AC10: a footer that is not JSON, or not a JSON object, raises
     MaterialPackFormatError (never AttributeError or JSONDecodeError)."""
     good, _ = saved
-    target = tmp_path / "bad.parquet"
-    pq.write_table(pq.read_table(good).replace_schema_metadata({PACK_FOOTER_KEY: raw}), target)
+    target = write_parts(read_parts(good), tmp_path / "bad.parquet", raw_footer=raw)
     with pytest.raises(MaterialPackFormatError):
         MaterialPack.load(target)
 
 
-@pytest.mark.parametrize("version", ["2.0.0", "0.9.0", "", None, 1, ["1.0.0"]])
+@pytest.mark.parametrize(
+    "version", ["3.0.0", "1.1.0", "0.9.0", "", None, 1, ["1.0.0"], "2.0", "v2.0.0"]
+)
 def test_load_refuses_another_pack_format_version(
     tmp_path: Path, saved: Any, version: object
 ) -> None:
@@ -923,18 +921,13 @@ def test_load_refuses_values_of_the_wrong_length_or_type(tmp_path: Path, saved: 
             MaterialPack.load(rewrite(good, tmp_path / f"{name}.parquet", table=edit))
 
 
-def test_load_accepts_variable_length_list_values_of_the_right_length(
-    tmp_path: Path, saved: Any
-) -> None:
-    """WP-1.3 AC10: a list<float32> (not fixed-size) column whose rows all have the grid's
-    length is accepted, since any Parquet writer may produce it; the content hash still
-    holds because it is over the values."""
+def test_load_accepts_other_row_group_sizes(tmp_path: Path, saved: Any) -> None:
+    """WP-1.3 AC10: the spectra may be split into row groups of any size (any Parquet writer
+    chooses its own); the loaded pack is the same."""
     good, pack = saved
-    array = np.array(pack.values)
-    edit = lambda t: with_column(  # noqa: E731
-        t, "values", pa.array([list(map(float, r)) for r in array], pa.list_(pa.float32()))
-    )
-    assert_same_pack(MaterialPack.load(rewrite(good, tmp_path / "var.parquet", table=edit)), pack)
+    for size in (1, 2, 1000):
+        other = write_parts(read_parts(good), tmp_path / f"rg{size}.parquet", row_group_size=size)
+        assert_same_pack(MaterialPack.load(other), pack)
 
 
 def test_load_refuses_values_outside_the_range(tmp_path: Path, saved: Any) -> None:
@@ -1054,9 +1047,6 @@ def test_load_refuses_a_tampered_footer(tmp_path: Path, saved: Any) -> None:
     def no_grid(meta: dict[str, Any]) -> None:
         del meta["grid_wavelength_nm"]
 
-    def no_exclusions(meta: dict[str, Any]) -> None:
-        del meta["exclusions"]
-
     for edit in (
         selection,
         checksum,
@@ -1065,7 +1055,6 @@ def test_load_refuses_a_tampered_footer(tmp_path: Path, saved: Any) -> None:
         grid_text,
         grid_short,
         no_grid,
-        no_exclusions,
     ):
         bad = rewrite(good, tmp_path / f"{edit.__name__}.parquet", footer=edit)
         with pytest.raises(MaterialPackFormatError):

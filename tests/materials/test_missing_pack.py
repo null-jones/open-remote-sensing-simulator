@@ -8,13 +8,14 @@ from __future__ import annotations
 
 from dataclasses import fields
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pyarrow.parquet as pq
 import pytest
 from packkit import AXIS, GRID, collection, flat, row
 
-from orss.errors import InvalidSelectionError
+from orss.errors import InvalidSelectionError, MaterialPackFormatError
 from orss.materials import MaterialPack, ProcessingOptions, build_pack
 from orss.materials.pack import SpectrumRecord
 
@@ -166,16 +167,17 @@ def test_every_record_field_survives_save_and_load(partly: Path, tmp_path: Path)
 def test_a_dropped_noise_value_is_detected_on_load(partly: Path, tmp_path: Path) -> None:
     """R7: the noise fields are part of the content checksum; a file edited to change one is
     refused on load."""
-    from orss.errors import MaterialPackFormatError
+    from packfile import forge, with_column
 
     pack = build_pack([partly], GRID)
     saved = pack.save(tmp_path / "p.parquet")
-    table = pq.read_table(saved)
-    index = table.schema.get_field_index("measured_fraction")
-    edited = table.set_column(index, "measured_fraction", table.column(index).take([0, 0, 0]))
-    forged = tmp_path / "forged.parquet"
-    pq.write_table(edited.replace_schema_metadata(table.schema.metadata), forged)
-    if np.ptp(table.column(index).to_numpy()) > 0:
-        with pytest.raises(MaterialPackFormatError):
-            MaterialPack.load(forged)
+
+    def edit(table: Any) -> Any:
+        return with_column(
+            table, "measured_fraction", table.column("measured_fraction").take([0, 0, 0])
+        )
+
+    assert len({pack.records[i].measured_fraction for i in range(3)}) > 1
+    with pytest.raises(MaterialPackFormatError):
+        MaterialPack.load(forge(saved, tmp_path / "forged.parquet", table=edit))
     assert flat(0.5)  # keep the shared helper import used

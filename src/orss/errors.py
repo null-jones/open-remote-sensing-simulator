@@ -31,6 +31,10 @@ __all__ = [
     "OrssError",
     "OutputTooLargeError",
     "PackExistsError",
+    "PackLicenceError",
+    "PackLimitError",
+    "PackVersionError",
+    "PackWriteError",
     "QuantityMismatchError",
     "ResponseOutsideGridError",
     "ResponseTruncatedError",
@@ -178,6 +182,56 @@ class MaterialPackFormatError(MaterialError, ValueError):
 
 class PackExistsError(MaterialError, FileExistsError):
     """Saving a material pack would overwrite an existing file and ``overwrite`` is False."""
+
+
+class PackWriteError(MaterialError, OSError):
+    """Saving a material pack failed in the file system (missing directory, a directory where
+    the file should go, permissions, a full disk). The operating-system error is ``__cause__``;
+    nothing is left behind."""
+
+
+class PackVersionError(MaterialPackFormatError):
+    """A pack file declares a format version this reader does not read.
+
+    Attributes:
+        file_version: the version the file declares.
+        reader_version: the version this ORSS reads and writes.
+    """
+
+    def __init__(self, message: str, *, file_version: str, reader_version: str) -> None:
+        super().__init__(message)
+        self.file_version = file_version
+        self.reader_version = reader_version
+
+
+class PackLimitError(MaterialPackFormatError):
+    """A pack file is larger than a :class:`~orss.materials.pack.PackLimits` bound; it was
+    refused before its data was decoded.
+
+    Attributes:
+        limit: the name of the :class:`~orss.materials.pack.PackLimits` field that was exceeded.
+        value: the size the file declares or contains.
+        bound: the limit in force.
+    """
+
+    def __init__(self, message: str, *, limit: str, value: int, bound: int) -> None:
+        super().__init__(message)
+        self.limit = limit
+        self.value = value
+        self.bound = bound
+
+
+class PackLicenceError(MaterialPackFormatError):
+    """A spectrum in a pack file is not admitted by the pack's recorded licence policy, its
+    recorded licence basis is not what that policy returns, or the caller's policy refuses it.
+
+    Attributes:
+        spectrum_id: the first offending spectrum.
+    """
+
+    def __init__(self, message: str, *, spectrum_id: str) -> None:
+        super().__init__(message)
+        self.spectrum_id = spectrum_id
 
 
 class UnknownMaterialClassError(MaterialError, KeyError):
