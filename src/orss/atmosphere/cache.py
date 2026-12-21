@@ -8,11 +8,12 @@ after it has been validated against the request (see :meth:`TableCache.get`).
 
 **Key encoding** (:func:`cache_key`): SHA-256 over, in this order,
 
-1. text ``"orss.atmosphere.cache.v1"`` (the cache format version),
+1. text ``"orss.atmosphere.cache.v2"`` (the cache format version),
 2. text backend name, text backend version,
 3. the five :class:`AtmosphereState` fields in declaration order, each a little-endian
    float64,
-4. the five :class:`SunViewGeometry` fields in declaration order, each a little-endian
+4. the :class:`SunViewGeometry` (:meth:`SunViewGeometry.canonical_bytes`): five
+   little-endian float64, then ``sensor_altitude_m`` as a presence byte and, if present, a
    float64,
 5. the grid wavelengths as an array.
 
@@ -22,8 +23,10 @@ float64 in C order. Every float is first normalised (``-0.0`` becomes ``0.0``).
 
 **File layout**: ``<directory>/<key>.npz``, an *uncompressed* ``numpy.savez`` archive (the
 tables are small, and uncompressed keeps writes fast and byte-deterministic) holding the
-eight table arrays under their field names, ``grid_wavelength_nm``, and ``metadata_json``, a
-1-D ``uint8`` array of the UTF-8 JSON metadata. Loaded with ``allow_pickle=False`` only.
+nine table arrays under their field names, ``grid_wavelength_nm``, and ``metadata_json``, a
+1-D ``uint8`` array of the UTF-8 JSON metadata (``format_version``, ``key``, ``content_hash``
+and :meth:`AtmosphereTables.to_metadata`; sky bases are rebuilt from the registry of
+:func:`orss.atmosphere.register_sky_basis`). Loaded with ``allow_pickle=False`` only.
 
 Entries are written with permissions ``0600`` (``mkstemp``); a cache is private to its user.
 """
@@ -37,7 +40,6 @@ import os
 import re
 import struct
 import tempfile
-from collections.abc import Callable
 from dataclasses import fields
 from pathlib import Path
 from typing import IO, Any
@@ -46,11 +48,10 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orss.atmosphere.model import (
+    TABLE_ARRAY_FIELDS,
     AtmosphereState,
     AtmosphereTables,
     Backend,
-    IsotropicSky,
-    SkyBasis,
     SunViewGeometry,
 )
 from orss.core import SpectralGrid
@@ -58,44 +59,20 @@ from orss.errors import (
     BackendResultMismatchError,
     CacheDirectoryError,
     CacheEntryPathError,
-    UnsupportedSkyBasisError,
 )
 
 __all__ = ["CACHE_FORMAT_VERSION", "TableCache", "cache_key"]
 
-CACHE_FORMAT_VERSION = "orss.atmosphere.cache.v1"
+CACHE_FORMAT_VERSION = "orss.atmosphere.cache.v2"
 
-_ARRAY_FIELDS = (
-    "solar_irradiance_toa_w_m2_nm",
-    "direct_irradiance_normal_w_m2_nm",
-    "sky_radiance_coeff_w_m2_sr_nm",
-    "transmittance_up",
-    "path_radiance_w_m2_sr_nm",
-    "spherical_albedo",
-    "two_way_direct_w_m2_nm",
-    "two_way_sky_w_m2_sr_nm",
-)
+_ARRAY_FIELDS = TABLE_ARRAY_FIELDS
 _GRID_MEMBER = "grid_wavelength_nm"
 _METADATA_MEMBER = "metadata_json"
 _MEMBERS = (*_ARRAY_FIELDS, _GRID_MEMBER, _METADATA_MEMBER)
-_METADATA_KEYS = frozenset(
-    {
-        "format_version",
-        "key",
-        "backend_name",
-        "backend_version",
-        "state",
-        "geometry",
-        "sky_basis_names",
-        "two_way_resolved",
-        "content_hash",
-    }
-)
+# The cache's own keys; the rest of the metadata is AtmosphereTables.to_metadata().
+_CACHE_META_KEYS = frozenset({"format_version", "key", "content_hash"})
 _ENTRY_NAME = re.compile(r"[0-9a-f]{64}\.npz")
 _F8 = np.dtype("<f8")
-
-# Sky bases are rebuilt from their names; only value objects without parameters belong here.
-_SKY_BASIS_REGISTRY: dict[str, Callable[[], SkyBasis]] = {"isotropic": IsotropicSky}
 
 
 def _update_text(digest: Any, value: str) -> None:
@@ -132,15 +109,14 @@ def cache_key(
     _update_text(digest, CACHE_FORMAT_VERSION)
     _update_text(digest, backend_name)
     _update_text(digest, backend_version)
-    for group in (state, geometry):
-        for f in fields(group):
-            digest.update(struct.pack("<d", getattr(group, f.name) + 0.0))
+    digest.update(state.canonical_bytes())
+    digest.update(geometry.canonical_bytes())
     _update_array(digest, grid.wavelength_nm)
     return digest.hexdigest()
 
 
-def _group_dict(group: AtmosphereState | SunViewGeometry) -> dict[str, float]:
-    return {f.name: float(getattr(group, f.name)) for f in fields(group)}
+def _group_dict(group: AtmosphereState | SunViewGeometry) -> dict[str, float | None]:
+    return {f.name: getattr(group, f.name) for f in fields(group)}
 
 
 def _write_npz(file: IO[bytes], arrays: dict[str, NDArray[Any]]) -> None:
@@ -153,13 +129,8 @@ def _entry_arrays(tables: AtmosphereTables, key: str) -> dict[str, NDArray[Any]]
     metadata = {
         "format_version": CACHE_FORMAT_VERSION,
         "key": key,
-        "backend_name": tables.backend_name,
-        "backend_version": tables.backend_version,
-        "state": _group_dict(tables.state),
-        "geometry": _group_dict(tables.geometry),
-        "sky_basis_names": [b.name for b in tables.sky_bases],
-        "two_way_resolved": tables.two_way_resolved,
         "content_hash": tables.content_hash(),
+        **tables.to_metadata(),
     }
     text = json.dumps(metadata, sort_keys=True, allow_nan=False, separators=(",", ":"))
     arrays: dict[str, NDArray[Any]] = {
@@ -253,17 +224,13 @@ class TableCache:
         written, flushed and fsynced, then moved into place with :func:`os.replace`; on any
         failure (including ``KeyboardInterrupt``) it is removed. The tables are not modified.
 
+        Every sky basis of the tables is reproducible from the registry of
+        :func:`orss.atmosphere.register_sky_basis` (the tables' constructor guarantees it),
+        so the entry can always be read back.
+
         Raises:
-            UnsupportedSkyBasisError: a sky basis name is not in the registry (the entry
-                could never be read back).
             CacheEntryPathError: the entry path is a symlink.
         """
-        for basis in tables.sky_bases:
-            if basis.name not in _SKY_BASIS_REGISTRY:
-                raise UnsupportedSkyBasisError(
-                    f"sky basis {basis.name!r} is not registered in the cache; "
-                    f"registered: {sorted(_SKY_BASIS_REGISTRY)}"
-                )
         key = cache_key(
             tables.backend_name, tables.backend_version, tables.state, tables.geometry, tables.grid
         )
@@ -294,7 +261,6 @@ class TableCache:
         Raises:
             BackendResultMismatchError: the computed tables' backend name, version, state,
                 geometry or grid differ from the request; nothing is stored.
-            UnsupportedSkyBasisError: the computed tables use an unregistered sky basis.
         """
         cached = self.get(backend, state, geometry, grid)
         if cached is not None:
@@ -363,38 +329,22 @@ def _validate(
     if meta_raw.dtype != np.uint8 or meta_raw.ndim != 1:
         return None
     meta = json.loads(meta_raw.tobytes().decode("utf-8"))
-    if not isinstance(meta, dict) or set(meta) != _METADATA_KEYS:
+    if not isinstance(meta, dict) or not set(meta) >= _CACHE_META_KEYS:
         return None
     if meta["format_version"] != CACHE_FORMAT_VERSION or meta["key"] != key:
         return None
     if meta["backend_name"] != backend_name or meta["backend_version"] != backend_version:
         return None
-    if meta["state"] != _group_dict(state) or meta["geometry"] != _group_dict(geometry):
+    if meta.get("state") != _group_dict(state) or meta.get("geometry") != _group_dict(geometry):
         return None
     if not np.array_equal(members[_GRID_MEMBER], grid.wavelength_nm):
         return None
-    names = meta["sky_basis_names"]
-    two_way_resolved = meta["two_way_resolved"]
     stored_hash = meta["content_hash"]
-    if (
-        not isinstance(names, list)
-        or not all(isinstance(n, str) and n in _SKY_BASIS_REGISTRY for n in names)
-        or not isinstance(two_way_resolved, bool)
-        or not isinstance(stored_hash, str)
-    ):
+    if not isinstance(stored_hash, str):
         return None
-    bases = tuple(_SKY_BASIS_REGISTRY[n]() for n in names)
-    if [b.name for b in bases] != names:
-        return None
-    tables = AtmosphereTables(
-        grid=grid,
-        sky_bases=bases,
-        two_way_resolved=two_way_resolved,
-        state=state,
-        geometry=geometry,
-        backend_name=backend_name,
-        backend_version=backend_version,
-        **{name: members[name] for name in _ARRAY_FIELDS},
+    tables_meta = {k: v for k, v in meta.items() if k not in _CACHE_META_KEYS}
+    tables = AtmosphereTables.from_arrays_and_metadata(
+        {name: members[name] for name in _ARRAY_FIELDS}, tables_meta, grid
     )
     if tables.content_hash() != stored_hash:
         return None

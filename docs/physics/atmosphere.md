@@ -33,8 +33,18 @@ for the details; this page does not restate them.
 `synthetic_solar_irradiance` (a 5772 K Planck shape scaled to a stated total solar irradiance,
 default 1361 W m⁻²; no Fraunhofer lines, up to tens of percent from the measured spectrum at
 single wavelengths) and a loader for a user-supplied measured spectrum. No measured spectrum is
-bundled. Irradiance scales as `1/d²` with `d` the Earth-Sun distance in AU; the atmosphere
-backends divide the 1 AU spectrum by `d²`.
+bundled. Irradiance scales as `1/d²` with `d` the Earth-Sun distance in AU. A `SolarSpectrum` is
+**always the spectrum at 1 AU** (the three constructors take no distance); only the atmosphere
+backends divide it by `d²`, once.
+
+`SolarSpectrum.on_grid(grid)` brings it onto a grid. Each grid point owns a full bin, its edges
+at the midpoints to its neighbours (symmetric about the point at the two ends); the value is the
+exact average over that bin of the source's piecewise-linear interpolant. It is the bin average
+where the source is finer than the grid and tends to the interpolated value where it is coarser,
+with no switch between methods, and a value depends only on the source and its own bin. The
+source must cover every bin, including half a step beyond each end, else
+`InvalidSolarSpectrumError` names the range needed; a spectrum already on the grid is returned
+unchanged.
 
 ## 4. The table data model and the assembly equation
 
@@ -52,9 +62,17 @@ S_b = ∫ SRF_b(λ) · [ L_path(λ) + T_up(λ) · ( E_dir(λ)·K_dir(λ) + Σ_j 
 | `direct_irradiance_normal_w_m2_nm` | `E_dir` | direct beam at the surface on a plane normal to the beam |
 | `sky_bases`, `sky_radiance_coeff_w_m2_sr_nm` | `E_sky,j` | the sky as `L_sky(λ, ω) = Σ_j coeff_j(λ) basis_j(ω)`; the coefficient times the basis's `horizontal_irradiance_factor` is the sky's horizontal irradiance |
 | `transmittance_up` | `T_up` | direct transmittance from surface to sensor along the view path |
+| `transmittance_up_diffuse` | `t_d` | diffuse upward transmittance for the view geometry (ADR-0001, Amendment 1); `T_up + t_d <= 1` |
 | `path_radiance_w_m2_sr_nm` | `L_path` | radiance scattered into the view direction without touching the surface |
 | `spherical_albedo` | | `s`, for the surface-atmosphere multiple-reflection factor `1 / (1 - ρ s)` (not in the equation above, which is first order in the surface) |
 | `two_way_direct_w_m2_nm`, `two_way_sky_w_m2_sr_nm` | `T_up·E_dir`, `T_up·E_sky,j` | the products formed by the backend |
+| `solar_label`, `solar_is_synthetic`, `approximation` | | which solar spectrum and which method produced the tables, for provenance |
+
+The assembly equation above is first order in the surface; ADR-0001 Amendment 1 adds `t_d` and
+the coupling through the spherical albedo. The geometry carries the sensor position
+(`sensor_altitude_m`, `None` for a sensor above the atmosphere, the only case the current
+backends support). A sky basis is identified by its name and spec and must be reproducible
+from the registry (`register_sky_basis`); tables refuse any other.
 
 **Why the two-way products are stored separately.** Gas absorption lines are far narrower than
 the grid. The band average of a product is not the product of band averages: `<T_up E_dir> ≠
@@ -63,7 +81,8 @@ transmittance, 7 % at 80 % and 29 % at 50 %, and it does not shrink with a finer
 line-resolving backend must form the product at its own spectral resolution and average
 afterwards, so it hands over the product. A backend with no line structure, such as the analytic
 one, has no such bias and uses `AtmosphereTables.from_simple_products` (`two_way_resolved =
-False`).
+False`); that constructor is correct only for such a backend, and assembly must always use the
+two-way fields.
 
 The isotropic sky basis has `horizontal_irradiance_factor = π sr`, so `E_diff = π · coeff`.
 
@@ -290,8 +309,9 @@ the signal. Use a multiple-scattering backend when that matters.
 3. **Wavelengths outside 250-2600 nm** (the range of the Rayleigh fit and its harmless
    extrapolation, §5.1).
 
-No warnings are issued. The solar spectrum must span the grid (`InvalidSolarSpectrumError`,
-as for `NoAtmosphereBackend`).
+No warnings are issued. The solar spectrum must cover every bin of the grid (`InvalidSolarSpectrumError`, as for
+`NoAtmosphereBackend`), and a geometry with a finite `sensor_altitude_m` is refused
+(`OutsideAnalyticValidityError`).
 
 ### 5.10 What the backend omits, and how large it is
 

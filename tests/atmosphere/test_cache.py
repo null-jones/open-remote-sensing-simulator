@@ -23,6 +23,7 @@ from orss.atmosphere import cache as cache_module
 from orss.atmosphere import model as model_module
 from orss.atmosphere.cache import CACHE_FORMAT_VERSION, TableCache, cache_key
 from orss.atmosphere.model import (
+    TABLE_ARRAY_FIELDS,
     AtmosphereState,
     AtmosphereTables,
     IsotropicSky,
@@ -40,7 +41,9 @@ from orss.errors import (
 )
 
 GRID = SpectralGrid.regular(400.0, 410.0, 1.0)
-BACKEND = NoAtmosphereBackend(synthetic_solar_irradiance(GRID))
+# The solar spectrum must cover every bin of the grids it is used on (half a step beyond each end).
+SOLAR_GRID = SpectralGrid.regular(390.0, 420.0, 0.5)
+BACKEND = NoAtmosphereBackend(synthetic_solar_irradiance(SOLAR_GRID))
 
 
 def make_state(**overrides: float) -> AtmosphereState:
@@ -55,8 +58,8 @@ def make_state(**overrides: float) -> AtmosphereState:
     return AtmosphereState(**values)
 
 
-def make_geometry(**overrides: float) -> SunViewGeometry:
-    values = {
+def make_geometry(**overrides: float | None) -> SunViewGeometry:
+    values: dict[str, float | None] = {
         "solar_zenith_deg": 35.0,
         "solar_azimuth_deg": 150.0,
         "view_zenith_deg": 10.0,
@@ -171,14 +174,14 @@ class TestRoundTrip:
         assert found is not None
         assert found == original
         assert found.content_hash() == original.content_hash() == hash_before
-        for name in cache_module._ARRAY_FIELDS:
+        for name in TABLE_ARRAY_FIELDS:
             assert not getattr(found, name).flags.writeable
         assert not found.grid.wavelength_nm.flags.writeable
 
     def test_put_does_not_mutate_the_tables(self, tmp_path: Path) -> None:
         """WP-1.4 AC9: the cache never mutates the tables it is given."""
         original = good_tables()
-        snapshot = {n: getattr(original, n).copy() for n in cache_module._ARRAY_FIELDS}
+        snapshot = {n: getattr(original, n).copy() for n in TABLE_ARRAY_FIELDS}
         TableCache(tmp_path).put(original)
         for name, before in snapshot.items():
             assert np.array_equal(getattr(original, name), before)
@@ -188,6 +191,24 @@ class TestRoundTrip:
         """WP-1.4 AC9: the entry lives on disk, not in the object."""
         TableCache(tmp_path).put(good_tables())
         assert get(TableCache(tmp_path)) == good_tables()
+
+    def test_sensor_altitude_and_new_fields_round_trip(self, tmp_path: Path) -> None:
+        """Items 4, 5: tables for a sensor at 700 m, with their solar label, flag and
+        approximation, come back equal, and are not mistaken for the sensor-at-infinity tables."""
+        cache = TableCache(tmp_path)
+        low = make_geometry(sensor_altitude_m=700.0)
+        tables = BACKEND.compute(STATE, low, GRID)
+        cache.put(tables)
+        found = cache.get(BACKEND, STATE, low, GRID)
+        assert found == tables
+        assert found is not None
+        assert found.geometry.sensor_altitude_m == 700.0
+        assert (found.solar_label, found.solar_is_synthetic, found.approximation) == (
+            BACKEND.solar_1au.label,
+            True,
+            "none",
+        )
+        assert get(cache) is None  # the request with sensor_altitude_m=None is a different key
 
     def test_miss_on_empty_cache(self, tmp_path: Path) -> None:
         """WP-1.4 AC9: an empty cache answers None."""
@@ -238,8 +259,9 @@ class TestRoundTrip:
         assert get(cache) is None
         assert (tmp_path / "notes.txt").read_text() == "keep"
 
-    def test_unregistered_sky_basis_is_refused(self, tmp_path: Path) -> None:
-        """WP-1.4 AC9: tables the cache could not read back are not written."""
+    def test_unregistered_sky_basis_cannot_reach_the_cache(self, tmp_path: Path) -> None:
+        """WP-1.4 AC9, item 6: tables the registry cannot rebuild cannot be constructed, so
+        nothing the cache could not read back is ever written."""
 
         @dataclasses.dataclass(frozen=True)
         class Zonal(IsotropicSky):
@@ -247,10 +269,9 @@ class TestRoundTrip:
             def name(self) -> str:
                 return "zonal"
 
-        tables = dataclasses.replace(good_tables(), sky_bases=(Zonal(),))
         cache = TableCache(tmp_path)
         with pytest.raises(UnsupportedSkyBasisError, match="zonal"):
-            cache.put(tables)
+            dataclasses.replace(good_tables(), sky_bases=(Zonal(),))
         assert len(cache) == 0
         assert temp_files(tmp_path) == []
 
@@ -282,6 +303,15 @@ class TestKeySensitivity:
     @pytest.mark.parametrize("field", [f.name for f in dataclasses.fields(SunViewGeometry)])
     def test_each_geometry_field(self, field: str) -> None:
         """WP-1.4 AC9: one ulp in any geometry field changes the key."""
+        if field == "sensor_altitude_m":
+            # None (above the atmosphere), 0.0 and 100.0 m are three different requests, and
+            # so are 100.0 and its successor.
+            keys = {
+                key_of(geometry=make_geometry(sensor_altitude_m=h))
+                for h in (None, 0.0, 100.0, one_ulp_up(100.0))
+            }
+            assert len(keys) == 4
+            return
         changed = make_geometry(**{field: one_ulp_up(getattr(GEOMETRY, field))})
         assert key_of(geometry=changed) != key_of()
 
@@ -312,9 +342,9 @@ class TestKeySensitivity:
 
 class TestKeyStability:
     def test_literal_key(self) -> None:
-        """WP-1.4 AC9: the key of a fixed input equals a recorded literal (format v1)."""
+        """WP-1.4 AC9: the key of a fixed input equals a recorded literal (format v2)."""
         key = cache_key("test-backend", "1.0", STATE, GEOMETRY, GRID)
-        assert key == "507e9c0cb935f18b1eb5746d3f4317b4a832e0c2073b29c2b7780e13159045b6"
+        assert key == "ceae5070b9ee74fa6a9c68689a6cea60f88f4f5f84a130a8c0c232ea473c474f"
 
     def test_key_matches_an_independent_byte_encoding(self) -> None:
         """WP-1.4 AC9: the key equals SHA-256 over the documented encoding, built by hand."""
@@ -325,9 +355,10 @@ class TestKeyStability:
             raw = v.encode()
             return struct.pack(">Q", len(raw)) + raw
 
-        blob = text("orss.atmosphere.cache.v1") + text("test-backend") + text("1.0")
+        blob = text("orss.atmosphere.cache.v2") + text("test-backend") + text("1.0")
         for v in (1013.25, 0.1, 1.3, 0.95, 0.7, 35.0, 150.0, 10.0, 20.0, 0.983):
             blob += struct.pack("<d", v)
+        blob += b"\x00"  # sensor_altitude_m is None: presence byte 0
         blob += struct.pack(">QQ", 1, 11)
         for i in range(11):
             blob += struct.pack("<d", 400.0 + i)
@@ -337,7 +368,7 @@ class TestKeyStability:
 
     def test_format_version_constant(self) -> None:
         """WP-1.4 AC9: the format version is part of the key and of the file."""
-        assert CACHE_FORMAT_VERSION == "orss.atmosphere.cache.v1"
+        assert CACHE_FORMAT_VERSION == "orss.atmosphere.cache.v2"
 
     def test_key_is_identical_in_another_process(self) -> None:
         """WP-1.4 AC9: the key does not depend on PYTHONHASHSEED or the process."""
@@ -345,8 +376,11 @@ class TestKeyStability:
             "from orss.atmosphere.cache import cache_key\n"
             "from orss.atmosphere.model import AtmosphereState, SunViewGeometry\n"
             "from orss.core import SpectralGrid\n"
-            "s = AtmosphereState(1013.25, 0.1, 1.3, 0.95, 0.7)\n"
-            "g = SunViewGeometry(35.0, 150.0, 10.0, 20.0, 0.983)\n"
+            "s = AtmosphereState(surface_pressure_hpa=1013.25, aod_550nm=0.1, "
+            "angstrom_exponent=1.3, aerosol_single_scattering_albedo=0.95, "
+            "aerosol_asymmetry=0.7)\n"
+            "g = SunViewGeometry(solar_zenith_deg=35.0, solar_azimuth_deg=150.0, "
+            "view_zenith_deg=10.0, view_azimuth_deg=20.0, earth_sun_distance_au=0.983)\n"
             "grid = SpectralGrid.regular(400.0, 410.0, 1.0)\n"
             "print(cache_key('test-backend', '1.0', s, g, grid))\n"
         )
@@ -360,11 +394,11 @@ class TestKeyStability:
         """WP-1.4 AC9: -0.0 and 0.0 in a field give the same key."""
         zero = make_state(aod_550nm=0.0)
         neg = make_state(aod_550nm=-0.0)
-        assert np.signbit(neg.aod_550nm)
+        assert not np.signbit(neg.aod_550nm)  # normalised on construction
         assert key_of(state=zero) == key_of(state=neg)
         g0 = make_geometry(view_zenith_deg=0.0)
         g1 = make_geometry(view_zenith_deg=-0.0)
-        assert np.signbit(g1.view_zenith_deg)
+        assert not np.signbit(g1.view_zenith_deg)
         assert key_of(geometry=g0) == key_of(geometry=g1)
 
 
@@ -529,11 +563,23 @@ CORRUPTIONS: dict[str, Callable[[Path], None]] = {
     "meta-json-list": set_meta_bytes(b"[1, 2]"),
     "meta-wrong-dtype": member_edit(replace_member("metadata_json", np.zeros(4))),
     "meta-2d": member_edit(replace_member("metadata_json", np.zeros((2, 2), dtype=np.uint8))),
-    "unknown-basis": meta_edit(lambda m: m.update(sky_basis_names=["zonal"])),
-    "basis-count-mismatch": meta_edit(lambda m: m.update(sky_basis_names=["isotropic"] * 2)),
-    "basis-names-not-a-list": meta_edit(lambda m: m.update(sky_basis_names="isotropic")),
-    "basis-name-not-str": meta_edit(lambda m: m.update(sky_basis_names=[1])),
-    "future-format": meta_edit(lambda m: m.update(format_version="orss.atmosphere.cache.v2")),
+    "unknown-basis": meta_edit(lambda m: m.update(sky_bases=[{"name": "zonal", "spec": {}}])),
+    "basis-count-mismatch": meta_edit(
+        lambda m: m.update(sky_bases=[{"name": "isotropic", "spec": {}}] * 2)
+    ),
+    "basis-list-not-a-list": meta_edit(lambda m: m.update(sky_bases="isotropic")),
+    "basis-name-not-str": meta_edit(lambda m: m.update(sky_bases=[{"name": 1, "spec": {}}])),
+    "basis-spec-rejected": meta_edit(
+        lambda m: m.update(sky_bases=[{"name": "isotropic", "spec": {"lobes": 3}}])
+    ),
+    "altitude-tampered": meta_edit(lambda m: m["geometry"].update(sensor_altitude_m=500.0)),
+    "solar-label-tampered": meta_edit(lambda m: m.update(solar_label="forged")),
+    "solar-flag-tampered": meta_edit(lambda m: m.update(solar_is_synthetic=False)),
+    "approximation-tampered": meta_edit(lambda m: m.update(approximation="single-scattering")),
+    "diffuse-array-tampered": member_edit(
+        replace_member("transmittance_up_diffuse", np.full(GRID.size, 0.01))
+    ),
+    "future-format": meta_edit(lambda m: m.update(format_version="orss.atmosphere.cache.v3")),
     "meta-extra-key": meta_edit(lambda m: m.update(extra=1)),
     "meta-missing-key": meta_edit(lambda m: m.pop("content_hash")),
     "resolved-not-bool": meta_edit(lambda m: m.update(two_way_resolved="yes")),
@@ -579,9 +625,9 @@ class TestCorruption:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """WP-1.4 AC9: a rebuilt basis whose name is not the stored name is a miss."""
-        monkeypatch.setitem(cache_module._SKY_BASIS_REGISTRY, "alias", IsotropicSky)
+        monkeypatch.setitem(model_module._SKY_BASIS_FACTORIES, "alias", lambda spec: IsotropicSky())
         cache, path = stored(tmp_path)
-        edit_meta(path, lambda m: m.update(sky_basis_names=["alias"]))
+        edit_meta(path, lambda m: m.update(sky_bases=[{"name": "alias", "spec": {}}]))
         assert get(cache) is None
 
     def test_directory_in_place_of_entry_is_a_miss(self, tmp_path: Path) -> None:
@@ -736,9 +782,13 @@ class TestAtomicity:
             "from orss.atmosphere.solar_irradiance import synthetic_solar_irradiance\n"
             "from orss.core import SpectralGrid\n"
             "grid = SpectralGrid.regular(400.0, 410.0, 1.0)\n"
-            "b = NoAtmosphereBackend(synthetic_solar_irradiance(grid))\n"
-            "s = AtmosphereState(1013.25, 0.1, 1.3, 0.95, 0.7)\n"
-            "g = SunViewGeometry(35.0, 150.0, 10.0, 20.0, 0.983)\n"
+            "solar = synthetic_solar_irradiance(SpectralGrid.regular(390.0, 420.0, 0.5))\n"
+            "b = NoAtmosphereBackend(solar)\n"
+            "s = AtmosphereState(surface_pressure_hpa=1013.25, aod_550nm=0.1, "
+            "angstrom_exponent=1.3, aerosol_single_scattering_albedo=0.95, "
+            "aerosol_asymmetry=0.7)\n"
+            "g = SunViewGeometry(solar_zenith_deg=35.0, solar_azimuth_deg=150.0, "
+            "view_zenith_deg=10.0, view_azimuth_deg=20.0, earth_sun_distance_au=0.983)\n"
             "t = b.compute(s, g, grid)\n"
             "c = TableCache(sys.argv[1])\n"
             "for _ in range(15):\n"
@@ -841,7 +891,7 @@ class TestDeterminism:
 
     def test_array_members_match_the_model(self) -> None:
         """WP-1.4 AC9: the cache stores exactly the model's array fields."""
-        assert cache_module._ARRAY_FIELDS == model_module._ARRAY_FIELDS
+        assert cache_module._ARRAY_FIELDS == TABLE_ARRAY_FIELDS
 
 
 # ------------------------------------------------------------------ property test

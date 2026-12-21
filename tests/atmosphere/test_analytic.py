@@ -48,6 +48,7 @@ from orss.atmosphere.solar_irradiance import synthetic_solar_irradiance
 from orss.core import SpectralGrid
 from orss.errors import (
     AtmosphereError,
+    InvalidAtmosphereStateError,
     InvalidSolarSpectrumError,
     OutsideAnalyticValidityError,
 )
@@ -220,6 +221,9 @@ def test_rayleigh_optical_depth_rejects_wavelengths_outside_the_range(bad: float
 @pytest.mark.parametrize("bad", [-1.0, float("nan"), float("inf")])
 def test_rayleigh_optical_depth_rejects_bad_pressure(bad: float) -> None:
     with pytest.raises(ValueError, match="surface_pressure_hpa"):
+        rayleigh_optical_depth(550.0, bad)
+    # WP-1.4e item 7: and it is the package's own error (still a ValueError)
+    with pytest.raises(InvalidAtmosphereStateError, match="surface_pressure_hpa"):
         rayleigh_optical_depth(550.0, bad)
 
 
@@ -1080,7 +1084,13 @@ def test_reference_case_table() -> None:
     E_diff and the albedo (brute-force grids, see their docstrings)."""
     grid = SpectralGrid(REFERENCE_WAVELENGTHS_NM)
     solar = synthetic_solar_irradiance(grid)
-    geom = SunViewGeometry(30.0, 0.0, 0.0, 0.0, 1.0)
+    geom = SunViewGeometry(
+        solar_zenith_deg=30.0,
+        solar_azimuth_deg=0.0,
+        view_zenith_deg=0.0,
+        view_azimuth_deg=0.0,
+        earth_sun_distance_au=1.0,
+    )
     tables = AnalyticBackend(solar).compute(state(), geom, grid)
     ref = reference_case()
     assert geom.scattering_angle_deg == pytest.approx(150.0, rel=1e-12, abs=0)
@@ -1095,3 +1105,40 @@ def test_reference_case_table() -> None:
         ref["e_diff"], rel=1e-7, abs=0
     )
     assert tables.spherical_albedo == pytest.approx(ref["albedo"], rel=1e-7, abs=0)
+
+
+# ------------------------------------------------------------- WP-1.4e: model changes
+
+
+def test_a_finite_sensor_altitude_is_refused() -> None:
+    """WP-1.4e item 10: the backend supports only a sensor above the atmosphere; a geometry
+    with a finite sensor_altitude_m raises the backend's validity error, any value."""
+    for altitude in (0.0, 700.0, 1e6):
+        with pytest.raises(OutsideAnalyticValidityError, match="sensor_altitude_m"):
+            BACKEND.compute(state(), geometry(sensor_altitude_m=altitude), GRID)
+    assert BACKEND.compute(state(), geometry(sensor_altitude_m=None), GRID) is not None
+
+
+def test_tables_carry_the_new_fields() -> None:
+    """WP-1.4e item 10: the approximation, the solar provenance and (for now) a zero diffuse
+    upward transmittance are set; the sum rule T_dir + t_d <= 1 holds trivially."""
+    tables = BACKEND.compute(state(), geometry(), GRID)
+    assert tables.approximation == "single-scattering"
+    assert tables.solar_label == SOLAR.label
+    assert tables.solar_is_synthetic is True
+    assert not tables.transmittance_up_diffuse.any()
+    assert tables.transmittance_up_diffuse.shape == (GRID.size,)
+
+
+def test_version_is_the_algorithm_version_plus_the_spectrum_digest() -> None:
+    """WP-1.4e item 1/10: the backend version uses SolarSpectrum.digest()."""
+    assert BACKEND.version == f"1+{SOLAR.digest()[:12]}"
+
+
+def test_the_earth_sun_distance_is_applied_once() -> None:
+    """WP-1.4e item 1: the top-of-atmosphere irradiance is the 1 AU spectrum over d^2."""
+    tables = BACKEND.compute(state(), geometry(earth_sun_distance_au=0.983), GRID)
+    # One division per element: rounding 1e-16; 1e-14 is margin.
+    assert tables.solar_irradiance_toa_w_m2_nm == pytest.approx(
+        SOLAR.spectrum.values / 0.983**2, rel=1e-14, abs=0
+    )
