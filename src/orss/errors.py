@@ -314,4 +314,9 @@ class InstrumentOutputTooLargeError(InstrumentError, OutputTooLargeError):
     """An instrument-model call would allocate more output than its ``max_output_bytes`` limit
     (a digital-number cube, its validity mask or a fixed-pattern map). The message names the
     size and the limit; process the scene in row blocks with
-    :func:`orss.instrument.simulate_dn_block` or raise ``max_output_bytes``."""
+    :func:`orss.instrument.simulate_dn_block` or raise ``max_output_bytes``.
+
+    Through :class:`OutputTooLargeError` this is also a :class:`SpectralError` (and a
+    ``ValueError``), because the spectral core's own tests require ``OutputTooLargeError`` to be
+    a ``SpectralError``, so the base was not moved. Catch :class:`InstrumentError` or
+    :class:`OrssError` to handle instrument-model errors only."""

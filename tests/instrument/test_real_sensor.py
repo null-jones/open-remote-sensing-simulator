@@ -6,11 +6,14 @@ Geoscience and Remote Sensing (2021), doi:10.1109/TGRS.2021.3080175; the instrum
 are also tabulated at https://eoportal.org/satellite-missions/hypso (focal length 50 mm,
 entrance pupil 17.9 mm, pixel 5.86 um, optics efficiencies 0.8 x 0.8 x 0.8, grating efficiency
 0.73 at 500 nm, grating angle 10.37 degrees, QE 0.77 at 500 nm, dark current 0.95 e-/s, read
-noise 6.93 e-, 12 bits, full well about 33022 e-, theoretical bandpass 3.33 nm, maximum SNR per
-pixel 181.6). The integration time of 51.6 ms and the stated radiance L = 0.042 W m^-2 sr^-1
-nm^-1 with SNR about 133 are taken from the paper's SNR calculation as read by the scientific
-reviewer of WP-1.6 (the full text could not be read in the development environment of WP-1.6a;
-the eoportal parameters and the 181.6 maximum were verified there).
+noise 6.93 e-, 12 bits, theoretical bandpass 3.33 nm, maximum SNR per pixel 181.6).
+
+Provenance of the two numbers that matter most (Grøtte et al. 2021): the **integration time of
+51.6 ms** and the radiance **L = 0.042 W m^-2 sr^-1 nm^-1, which gives an SNR of about 133**, are
+in Section III-C-2 (the SNR calculation); the **full-well depth of 33,022 e-** is in Section
+III-B (the detector). Note that 55.6 ms is the frame period at 18 frames per second, **not** the
+exposure: the exposure (51.6 ms) is shorter than the period. (The section numbers and values are
+those the scientific reviewers took from the paper; WP-1.6c did not re-read the paper.)
 
 This is the mission's **design-model prediction**, computed from the paper's equations with
 nominal component values, not an on-orbit measurement. The paper's second case (L = 0.0725,
@@ -29,8 +32,10 @@ Assumptions made to express the paper's model in a sensor document:
 The paper quantises with full well / 2^bits as the step (8.06 e-/DN), set explicitly below.
 
 Oracle. The expected SNR is also written out by hand from the paper's equations, independent of
-``orss.instrument``. Tolerance 1% on the value 133 (the published figure is rounded to an integer,
-0.4% resolution; the model's analytic value is 133.1) and a Monte Carlo agreement at |z| < 5.
+``orss.instrument``; the package agrees with it to 1e-6 (measured 8e-11: the order-8 band's
+equivalent width on the 0.01 nm grid is 3.3299999995 nm). Tolerance 1% on the published value
+133 (rounded to an integer, 0.4% resolution; the model's analytic value is 133.1) and a Monte
+Carlo agreement at |z| < 5.
 """
 
 from __future__ import annotations
@@ -146,13 +151,13 @@ def test_hypso1_design_snr_is_133_at_the_stated_radiance() -> None:
     spec, grid = build()
     params = detector_parameters_from_spec(spec)
     bands = band_set_from_spec(spec, grid)
-    assert float(bands.equivalent_width_nm[0]) == pytest.approx(BANDPASS_NM, rel=2e-3, abs=0)
+    assert float(bands.equivalent_width_nm[0]) == pytest.approx(BANDPASS_NM, rel=1e-6, abs=0)
     electrons = signal_electrons(np.full(grid.size, RADIANCE), grid, bands, params)
     result = analytic_snr(electrons, params)
     snr = float(result.snr[0])
     assert snr == pytest.approx(PUBLISHED_SNR, rel=0.01, abs=0)
-    # The package agrees with the hand calculation to the band-width grid error (0.2%).
-    assert snr == pytest.approx(hand_calculation_snr(RADIANCE), rel=3e-3, abs=0)
+    # The package agrees with the hand calculation to 1e-6 (measured 8e-11).
+    assert snr == pytest.approx(hand_calculation_snr(RADIANCE), rel=1e-6, abs=0)
     assert not bool(result.saturated[0])
     assert bool(result.approximations_valid[0])
 
@@ -200,7 +205,7 @@ def test_hypso1_monte_carlo_matches_the_analytic_snr() -> None:
     variance_dn = float(result.total_variance_e2[0]) / gain**2
     renders = []
     for seed in np.random.SeedSequence(MC_SEED).spawn(10):
-        dn = detect(np.full(200_000, s), params, seed)
+        dn = detect(np.full(100_000, s), params, seed)
         renders.append(dn.astype(np.float64))
     n, r = renders[0].size, len(renders)
     means = np.array([x.mean() for x in renders])

@@ -636,11 +636,14 @@ def _collect(
             shot = row_generator(root, STREAM_FRAME, frame, row, group, COMPONENT_SHOT).poisson(
                 mean_g
             )
-            dark_gen = row_generator(root, STREAM_FRAME, frame, row, group, COMPONENT_DARK)
-            if dark_lam is None:
-                dark = dark_gen.poisson(dark_mean, size=mean_g.shape)
+            if dark_lam is None and dark_mean == 0.0:
+                dark: Any = 0.0  # Poisson(0) draws nothing: skip creating the stream
             else:
-                dark = dark_gen.poisson(dark_lam[sel])
+                dark_gen = row_generator(root, STREAM_FRAME, frame, row, group, COMPONENT_DARK)
+                if dark_lam is None:
+                    dark = dark_gen.poisson(dark_mean, size=mean_g.shape)
+                else:
+                    dark = dark_gen.poisson(dark_lam[sel])
             raw = shot.astype(np.float64) + dark
             charge[i][sel] = np.minimum(raw, params.full_well_electrons)
             clipped[i][sel] = raw > params.full_well_electrons

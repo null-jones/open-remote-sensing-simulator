@@ -5,6 +5,9 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+import numpy as np
+from scipy.stats import chi2, norm
+
 from orss.instrument import DetectorParameters
 from orss.instrument.spec import SensorSpec
 
@@ -21,6 +24,35 @@ FRAMING_CAMERA = {
     "rows": 48,
 }
 GSD_CAMERA = {"type": "gsd", "gsd_m": 10, "swath_m": 640}
+
+
+def explicit_seed(
+    root: np.random.SeedSequence, test_id: int, param_index: int, i: int
+) -> np.random.SeedSequence:
+    """The seed of render ``i`` of case ``param_index`` of test ``test_id``, built by an explicit
+    key (``SeedSequence(root.entropy, spawn_key=(test_id, param_index, i))``), so a failing case
+    reproduces under ``-k`` and in any test order. ``SeedSequence.spawn`` on a module-level
+    object would hand out different children depending on how many cases ran before."""
+    return np.random.SeedSequence(root.entropy, spawn_key=(test_id, param_index, i))
+
+
+def se_ratio_bounds(n_renders: int = 10, sigmas: float = 5.0) -> tuple[float, float]:
+    """Bounds on ``se_ratio`` = (analytic SE of the variance) / (empirical SE from the spread of
+    ``n_renders`` per-render variances), equivalent to ``sigmas`` standard deviations.
+
+    Derivation: the per-render variances are (nearly) normal with the analytic SE ``sigma_v``,
+    so the sample variance ``s^2`` of ``n_renders`` of them obeys ``(n-1) s^2 / sigma_v^2 ~
+    chi2(n - 1)`` and ``se_ratio = sigma_v / s``. A two-sided ``sigmas``-sigma event has
+    probability ``p = 2 * norm.sf(sigmas)`` (5.7e-7 at 5), so ``s / sigma_v`` lies within
+    ``[sqrt(q_lo / (n-1)), sqrt(q_hi / (n-1))]`` with ``q_lo`` and ``q_hi`` the chi2 quantiles
+    at ``p / 2`` and ``1 - p / 2``; ``se_ratio`` is the reciprocal. For 10 renders (9 degrees of
+    freedom) and 5 sigma: 0.434 to 7.23.
+    """
+    dof = n_renders - 1
+    p = 2.0 * float(norm.sf(sigmas))
+    low = float(np.sqrt(chi2.ppf(p / 2.0, dof) / dof))
+    high = float(np.sqrt(chi2.isf(p / 2.0, dof) / dof))
+    return 1.0 / high, 1.0 / low
 
 
 def sensor_doc(

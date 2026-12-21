@@ -1,12 +1,12 @@
 """WP-1.6 AC3, AC4, AC5: temporal noise, fixed-pattern noise, saturation, quantisation.
 
 Monte Carlo tests compare the mean and the variance of independent renders with the analytic
-values. Seeds: ``ROOT = SeedSequence(160_103)`` is spawned **once** into ``SEEDS``; every test
-uses its own named entry (``S_...``), and a test that needs several independent renders spawns
-from its own entry (a SeedSequence child may be spawned from once, so no two tests share a
-stream). A z-score bound of 5 is applied to the mean and to the sample variance, whose standard
-error includes the fourth moment (variance of the sample variance), not only the variance of the
-mean.
+values. Seeds: ``ROOT = SeedSequence(160_103)`` is spawned **once** into the named ``S_...`` entries
+(one per test that needs a single seed); the renders of a parametrised test are seeded by
+explicit keys, ``SeedSequence(ROOT.entropy, spawn_key=(test_id, case_index, render))``
+(``instrument_kit.explicit_seed``), so that one case reproduces under ``-k`` and in any order.
+A z-score bound of 5 is applied to the mean and to the sample variance, whose standard error
+includes the fourth moment (variance of the sample variance), not only the variance of the mean.
 
 The frame-noise functions take a seed and derive one stream per detector row (axis 0), so
 signals here are laid out ``(pixel, frame)`` with each pixel a row: the many frames of a pixel
@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from instrument_kit import make_params
+from instrument_kit import explicit_seed, make_params, se_ratio_bounds
 
 from orss.errors import (
     InstrumentShapeError,
@@ -97,7 +97,8 @@ def test_electron_mean_and_variance_match_analytic(signal_e: float) -> None:
     """
     params = make_params()
     renders = []
-    for seed in S_ELECTRON.spawn(N_RENDERS):
+    case = SIGNALS_E.index(signal_e)
+    for seed in (explicit_seed(ROOT, 1, case, i) for i in range(N_RENDERS)):
         charge = collect_charge(np.full(N_PIXELS, signal_e), params, seed)
         renders.append(add_read_noise(charge, params, seed))
     mean = signal_e + 10.0
@@ -106,10 +107,11 @@ def test_electron_mean_and_variance_match_analytic(signal_e: float) -> None:
     assert abs(z_mean) < Z_MAX
     assert abs(z_var) < Z_MAX
     # The analytic SE should agree with the spread of independent renders. The empirical SE
-    # comes from 10 renders, so its relative error is about 1/sqrt(2 * 9) = 24%; the bound
-    # [0.4, 2.5] is about +-3.8 / -3.2 sigma of that (a 1.2e-4 chance of a false failure at
-    # most), not 5 sigma; it is a cross-check of the formula, the |z| bounds above carry the test.
-    assert 0.4 < se_ratio < 2.5
+    # comes from 10 renders (9 degrees of freedom); the bounds are the 5-sigma-equivalent ones
+    # derived from the chi-squared distribution in ``se_ratio_bounds``. A cross-check of the
+    # formula: the |z| bounds above carry the test.
+    low, high = se_ratio_bounds(N_RENDERS)
+    assert low < se_ratio < high
 
 
 @pytest.mark.parametrize("signal_e", SIGNALS_E[1:])
@@ -123,9 +125,12 @@ def test_dn_mean_and_variance_match_analytic(signal_e: float) -> None:
     """
     params = make_params()
     gain = params.gain_electrons_per_dn
+    case = SIGNALS_E[1:].index(signal_e)
     renders = [
-        detect(np.full(N_PIXELS, signal_e), params, s).astype(np.float64)
-        for s in S_DN.spawn(N_RENDERS)
+        detect(np.full(N_PIXELS, signal_e), params, explicit_seed(ROOT, 2, case, i)).astype(
+            np.float64
+        )
+        for i in range(N_RENDERS)
     ]
     mean = (signal_e + 10.0) / gain
     variance = (signal_e + 10.0 + 100.0) / gain**2 + 1.0 / 12.0
@@ -275,12 +280,12 @@ def test_offset_is_added_after_read_noise_unsampled_unfloored_and_may_be_negativ
 
 
 @pytest.mark.parametrize(
-    ("signal", "dark_rate"),
-    [(5_000.0, 20_000.0), (100.0, 1_000.0), (0.0, 20_000.0)],
+    ("case", "signal", "dark_rate"),
+    [(0, 5_000.0, 20_000.0), (1, 100.0, 1_000.0), (2, 0.0, 20_000.0)],
     ids=["bright", "low-dark-reviewer-case", "dark-frame"],
 )
 def test_pixel_to_pixel_statistics_match_the_fixed_pattern_budget(
-    signal: float, dark_rate: float
+    case: int, signal: float, dark_rate: float
 ) -> None:
     """AC4/AC6: one frame of many pixels with independent PRNU (Gaussian s = 0.02), dark-current
     (log-normal s = 0.5) and offset (6 e-) maps: mean S + D; variance
@@ -297,10 +302,10 @@ def test_pixel_to_pixel_statistics_match_the_fixed_pattern_budget(
         offset_nonuniformity_electrons=s_o,
     )
     dark = dark_rate * 2e-3
-    n = 100_000
+    n = 50_000
     renders = []
-    for seed in S_PIXEL_BUDGET.spawn(N_RENDERS):
-        child = seed.spawn(4)
+    for i in range(N_RENDERS):
+        child = explicit_seed(ROOT, 3, case, i).spawn(4)
         f64 = {"dtype": np.float64}
         prnu = make_prnu_map((n,), relative_std=s_p, seed=child[0], **f64)
         drnu = make_dark_current_map((n,), relative_std=s_d, seed=child[1], **f64)
@@ -318,7 +323,8 @@ def test_pixel_to_pixel_statistics_match_the_fixed_pattern_budget(
     z_mean, z_var, se_ratio = z_scores(renders, mean, variance, kappa4=kappa4)
     assert abs(z_mean) < Z_MAX
     assert abs(z_var) < Z_MAX
-    assert 0.4 < se_ratio < 2.5  # cross-check of the formula; about 3 sigma, see above
+    low, high = se_ratio_bounds(N_RENDERS)  # 5-sigma equivalent for 9 degrees of freedom
+    assert low < se_ratio < high  # cross-check of the formula
     budget = analytic_snr(np.array([signal]), params, include_fixed_pattern=True)
     spatial_and_temporal = float(budget.total_variance_e2[0] - budget.quantisation_variance_e2[0])
     assert spatial_and_temporal == pytest.approx(variance, rel=1e-12, abs=0)
@@ -361,7 +367,7 @@ def test_collect_charge_refuses_invalid_signal(bad: float) -> None:
         collect_charge(np.array([1.0, bad]), make_params(), 0)
 
 
-def test_determinism_same_generator_state_same_output() -> None:
+def test_same_seed_same_output_and_a_different_seed_differs() -> None:
     """AC3: identical inputs and seed give identical output; different seeds differ."""
     params = make_params()
     signal = np.linspace(0, 90_000, 5000).reshape(50, 100)

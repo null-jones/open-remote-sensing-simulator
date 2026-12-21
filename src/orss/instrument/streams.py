@@ -48,10 +48,12 @@ offset map           ``(STREAM_OFFSET, row, group)``              standard norma
 group in C order over ``(columns in the group, bands)``; a group is therefore drawn whole, bands
 included, in a fixed order. A tile whose first column is a multiple of 256 and whose last column
 is a multiple of 256 minus one, or the end of the image, gives bit-identical results to the whole
-image. Why 256: a stream costs about 11 microseconds to create and three are created per row and
-group, so narrower groups would make the stream set-up dominate (at 16 columns it costs more
-than the draws), while wider ones would force the renderer to use wide tiles; 256 columns is a
-common tile width and keeps the set-up under a few percent of the draws of a row. Because the
+image. Why 256: creating the three streams of a row and group costs about 50 microseconds
+(measured: a stream takes 17 microseconds), which is a fixed cost per group. A row of 256
+pixels with 10 bands takes 0.30 ms, so the set-up is 17 % of it, and with 200 bands the row takes
+5.5 ms and the set-up 1 %; with groups of 16 pixels the set-up would be about three quarters of
+the time at 10 bands. Wider groups would cost nothing more but would force every tile to be a
+multiple of that width; 256 columns is a common tile width. Because the
 stream tag is part of the key, the same seed may safely be used for several maps and the frames:
 they are independent, not copies of each other.
 

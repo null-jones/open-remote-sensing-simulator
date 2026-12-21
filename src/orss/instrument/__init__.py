@@ -19,7 +19,8 @@ smile, keystone, pushbroom geometry) are not modelled here.
 * :func:`detector_parameters_from_spec`, :func:`band_set_from_spec`: inputs from a sensor
   document.
 
-Random streams (one per detector row, derived from the seed): :mod:`orss.instrument.streams`.
+Random streams (one per detector row and column group, derived from the seed):
+:mod:`orss.instrument.streams`.
 Equations, assumptions and what is not modelled: ``docs/physics/instrument.md``. The sensor
 document models are in :mod:`orss.instrument.spec`; sensor presets are YAML in
 ``spec/presets/``.
@@ -54,6 +55,7 @@ if TYPE_CHECKING:
     from orss.instrument.params import (
         DetectorParameters,
         band_set_from_spec,
+        default_bias_dn,
         default_gain_electrons_per_dn,
         detector_parameters_from_spec,
         max_dn_for_bit_depth,
@@ -101,6 +103,7 @@ _MODULE_OF = {
     "prnu_pattern": "orss.instrument.noise",
     "DetectorParameters": "orss.instrument.params",
     "band_set_from_spec": "orss.instrument.params",
+    "default_bias_dn": "orss.instrument.params",
     "default_gain_electrons_per_dn": "orss.instrument.params",
     "detector_parameters_from_spec": "orss.instrument.params",
     "max_dn_for_bit_depth": "orss.instrument.params",
@@ -140,6 +143,7 @@ __all__ = [
     "band_set_from_spec",
     "collect_charge",
     "dark_current_pattern",
+    "default_bias_dn",
     "default_gain_electrons_per_dn",
     "detect",
     "detect_block",

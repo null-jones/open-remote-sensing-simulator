@@ -1,6 +1,6 @@
 # Instrument model v0: radiance to digital numbers
 
-Code: `orss.instrument` (`radiance.py`, `noise.py`, `snr.py`, `pipeline.py`, `params.py`, `streams.py`).
+Code: `orss.instrument` (`radiance.py`, `noise.py`, `snr.py`, `pipeline.py`, `params.py`, `streams.py`, `_defaults.py`).
 Spatial effects (point spread function, smile, keystone, pushbroom geometry) are not modelled.
 
 ## 1. Band radiance
@@ -87,19 +87,32 @@ sampled from a Poisson distribution here. Per pixel and band, in this order:
    the bias. There is **no floor anywhere**: the previous model (a Gaussian offset on the mean dark
    electrons, floored at 0 and then Poisson-sampled) conflated the two effects and was wrong in the
    mean and variance (at `D = 2`, `s_o = 6`: dark mean +76%, offset variance −52%).
-7. **Bias, gain, quantisation**: `DN = clip(rint(E / gain + bias_dn), 0, 2^bits − 1)`.
+7. **Bias, gain, quantisation**: `DN = clip(rint(E / gain + bias_dn), lo, 2^bits − 1)`, with `lo = 1` by default (DN 0 is reserved for no-data, section 3b) and `lo = 0` with `reserve_zero=False`.
 
 **Bias (offset level).** Real converters add a positive offset so that read noise on a dark pixel is
 not clipped at DN 0. EMVA 1288 (sections 2.7, 6.5) requires the mean dark value to be high enough
-that fewer than about 0.5% of pixels read zero. Without a bias, half of the dark pixels read 0 and
-the dark mean is biased high (2.7 e⁻ at the default sensor; 58% zeros at 12 bits). The sensor
-document's `detector.bias_dn` defaults (null) to **2 DN**. Choice: for Gaussian noise of `σ_dn` DN a pixel
-reads 0 when `E/gain + bias < 0.5`, so 0.5% zeros needs `bias − 0.5 ≥ 2.58 σ_dn`. The default
-detector (12 bits, gain 24.4 e⁻/DN, read 10 e⁻) has `σ_dn = 0.41`, so `bias ≥ 1.56`; 2 gives
-`(2 − 0.5)/0.41 = 3.7 σ`, 1.3×10⁻⁴ of pixels. A detector with more noise in DN needs a larger bias
-(about `0.5 + 2.6 σ_dn`); the document does not adjust it. `DetectorParameters.bias_dn` itself
-defaults to 0. `bias_dn` must be below the largest DN; the default resolves to 0 for a 1-bit detector, whose largest DN is 1. The
-signal `S` of the budget is the signal above the bias.
+that fewer than about 0.5% of pixels read zero. A dark pixel reads 0 when `E/gain + bias < 0.5`
+(rounding), so for dark noise `σ_dn` DN the bias must be `0.5 + k σ_dn` for a margin of `k`
+standard deviations. **Rule (WP-1.6c)**, used when `bias_dn` is not given (sensor document
+`detector.bias_dn: null`, `DetectorParameters(bias_dn=None)`; `default_bias_dn` in `_defaults.py` is
+the one implementation both use):
+
+```
+σ_dark  = sqrt(σ_read² + D + s_o² + (s_d D)²)        [e⁻]  read, Poisson dark, offset and dark-current non-uniformity
+bias_dn = min( max( ceil(0.5 + 3 σ_dark / gain), 2 ), 2^bits − 2 )     [DN, a whole number]
+```
+
+`k = 3` leaves at most 0.13% of a Gaussian dark pixel below the clip (fewer for the right-skewed
+dark counts), inside the EMVA 0.5%; the floor of 2 is the earlier default; the cap keeps `bias_dn`
+below the largest code (a 1-bit detector gets 0). The earlier fixed 2 DN clipped 0.0%, 18% and 41%
+of dark pixels at 12, 14 and 16 bits, because the noise in DN grows as the gain `full well /
+(2^bits − 1)` falls (default detector: read 10 e⁻, dark 0.01 e⁻, 100 ke⁻ well): with the rule the bias
+is 2, 6 and 21 DN and the fractions of dark pixels at DN 0 are 1.2e-4, 4.0e-4 and 8.7e-4 (4e6
+pixels each; `test_wp16c_final_fixes.py` asserts below 0.5%). **Effect on existing documents: a sensor document without `bias_dn`
+now gets a larger bias above 12 bits (for example 22 DN instead of 2 at 16 bits and the default
+detector with 10 e⁻ dark), so the DN of existing documents change.** An explicit `bias_dn` is never
+changed. `bias_dn` must be below the largest DN. The signal `S` of the budget is the signal above
+the bias.
 
 Poisson sampling uses `Generator.poisson`: exact multiplication of uniforms below a mean of 10, the
 PTRS transformed-rejection algorithm (Hörmann 1993) from 10 up, whose cost does not depend on the
@@ -111,50 +124,91 @@ The PRNU relative std is limited to 0.1 so that a Gaussian gain is never negativ
 `offset_nonuniformity_electrons` (sensor document and `DetectorParameters`) describe the maps the
 caller builds; they are what the analytic SNR uses.
 
-### 3a. Random streams: bit-identical at any block size (WP-1.6b)
+### 3a. Random streams: bit-identical at any tile size (WP-1.6b, WP-1.6c)
 
 A single sequential `Generator` makes the noise of a pixel depend on how many numbers were drawn
 before it, so a cube could only be processed whole (about 48 bytes per output element, 1 TB for
 10 000 × 10 000 × 200) and threads sharing one generator gave non-reproducible output. Every random
-quantity is now drawn from a stream **derived from the caller's seed and the detector row alone**:
+quantity is now drawn from a stream **derived from the caller's seed, the frame, the detector row and
+the column group**:
 
 ```
-root   = SeedSequence(seed)                  # int, sequence of ints, or a SeedSequence (used as is)
-stream = Generator(PCG64(SeedSequence(entropy=root.entropy,
-                                       spawn_key=root.spawn_key + key,
-                                       pool_size=root.pool_size)))
+root    = SeedSequence(seed)                 # int, sequence of ints, or a SeedSequence (used as is)
+words   = entropy words of root, then their number          # [5] -> [5, 1];  [5, 0] -> [5, 0, 2]
+stream  = Generator(PCG64(SeedSequence(entropy=words,
+                                        spawn_key=root.spawn_key + (DOMAIN, *key),
+                                        pool_size=root.pool_size)))
 
-frame noise, shot   key = (FRAME=4, frame, row, SHOT=0)    Poisson on the signal
-frame noise, dark   key = (FRAME=4, frame, row, DARK=1)    Poisson on the dark mean
-frame noise, read   key = (FRAME=4, frame, row, READ=2)    standard normal
-PRNU map            key = (PRNU=1, row)                    standard normal
-dark-current map    key = (DRNU=2, row)                    standard normal
-offset map          key = (OFFSET=3, row)                  standard normal
+DOMAIN = 0x4F525353_494E5354  ("ORSS" "INST")
+
+frame noise, shot   key = (4, frame, row, group, 0)    Poisson on the signal
+frame noise, dark   key = (4, frame, row, group, 1)    Poisson on the dark mean
+frame noise, read   key = (4, frame, row, group, 2)    standard normal
+PRNU map            key = (1, row, group)              standard normal
+dark-current map    key = (2, row, group)              standard normal
+offset map          key = (3, row, group)              standard normal
 ```
 
-`row` is the **absolute** detector row (axis 0 of the cube; a 1-D array is one row) and `frame` the
-exposure number (default 0); each stream draws its row's values in C order over `(columns,
-n_bands)`. Properties:
+`row` is the **absolute** detector row (axis 0 of the cube; a 1-D array is one row of columns),
+`group = column // 256` the **absolute** column group (axis 1 is the column axis; the width of 256
+pixels is the module constant `COLUMN_GROUP_WIDTH`) and `frame` the exposure number (default 0).
+Each stream draws the values of its row and group in C order over `(columns in the group, bands)`,
+so a group is drawn whole, bands included, in a fixed order. **Why 256:** the three streams of a
+row and group cost about 50 µs to create, a fixed cost per group; a row of 256 pixels with 10 bands
+takes 0.30 ms, so the set-up is 17% of it (1% with 200 bands); groups of 16 pixels would spend three
+quarters of the time on set-up at 10 bands; 256 is also a common tile width.
 
-* The value in a row depends only on the seed, the frame, the row and that row's inputs. Any split
-  into blocks (1 row, a few rows, the whole image), any order of the blocks and any number of
-  threads give **bit-identical** results (`tests/instrument/test_streaming.py`).
-* No global counter: `SeedSequence.spawn` is not used (it hands out children in call order, which
-  would make the result depend on the order of the blocks), so spawning from the seed elsewhere
-  does not change the output. The stream tag separates the three maps and the frames, so one seed
-  may safely feed all of them; they are independent, not copies.
+**Reserved top-level domains.** The first element of every key is a 64-bit domain constant (the
+ASCII bytes of `ORSS` and a four-letter package tag), so that nothing that `SeedSequence.spawn`
+produces can equal it (spawn builds keys from the counters 0, 1, 2, …: reaching `0x494E5354` takes
+1.2 billion children at one level) and so that stages that share the run seed (one integer in the
+provenance) are independent. Other packages take their own constant and list it here:
+
+| Domain constant | Package | Tags below it |
+|---|---|---|
+| `0x4F525353_494E5354` (`ORSSINST`) | `orss.instrument` | 1 PRNU map, 2 dark-current map, 3 offset map, 4 frame noise |
+| (next package adds its row) | | |
+
+**Sequence seeds.** NumPy pads the entropy of a seed with zeros, so `5`, `[5, 0]` and `[5, 0, 0, 0]`
+would be one seed. The number of entropy words is appended to the entropy (it is at least 1, so the
+last word is never 0): `5`, `[5, 0]` and `[5, 0, 0, 0]` are three different seeds, and `5`, `[5]` and
+`SeedSequence(5)` remain one.
+
+Properties:
+
+* The value in a row and group depends only on the seed, the frame, the row, the group and that
+  row's inputs. Any split into **tiles whose first column is a multiple of 256** (whole rows,
+  groups, any block of rows), any order and any number of threads give **bit-identical** results
+  (`tests/instrument/test_streaming.py`, `test_wp16c_final_fixes.py`). A tile starting inside a
+  group is refused (`column_start` must be a multiple of 256).
+* No global counter: `SeedSequence.spawn` is not used on the seed, so spawning from the seed
+  elsewhere does not change the output; and, because of the domain constant, no key coincides with
+  one that `spawn` chains produce (tested: depth up to 3, counters below 1000).
 * Noise of different frames is independent (the frame is in the key). Different seeds give
-  independent streams as usual.
+  independent streams as usual. The tag separates the three maps and the frames, so one seed may
+  safely feed all of them; they are independent, not copies.
 * **Not pixel-addressable.** A Poisson draw consumes a number of uniforms that depends on its
   mean, so changing the signal of one pixel changes the noise realisation of the *later elements
-  of the same row*. Other rows are untouched. (The distribution is unchanged; this matters only
-  for bitwise comparisons, e.g. a masked pixel in `test_nodata.py`.)
-* Cost: three stream creations per row (about 11 µs each) and three generator calls: about
-  0.1 ms per row, negligible beside the draws of a row of hundreds of pixels and bands. Lay
-  signals out with the detector row first.
+  of the same row and column group*. Other groups, rows and frames are untouched. (The distribution
+  is unchanged.) A masked pixel is simulated as signal 0 (section 3b), so masking shifts the later
+  draws of its row and group but gives exactly the DN of the same image with 0 radiance there.
+* **Cost**: about 50 µs of stream set-up per row and column group plus the draws. Measured on the
+  development machine: a row of 1 pixel × 10 bands costs 0.05 ms, a row of 256 pixels × 10 bands
+  0.30 ms (1.2 µs per spectrum), a row of 256 pixels × 200 bands 5.5 ms (21 µs per spectrum). **A
+  table of many spectra should therefore be laid out as the rows of an image (256 or more spectra
+  per row), not as one spectrum per row**: 1 000 000 spectra of 10 bands cost about 1.2 s as
+  `(3907, 256, 10)` and about 50 s as `(1 000 000, 1, 10)`. Lay signals out with the detector row
+  first and the columns second.
 
-**Fixed-pattern maps** use the same scheme (`FixedPatternMap`, `make_*_map`): a block of rows can be
-generated alone and equals the same rows of the whole map, so a map never has to exist whole.
+**Fixed-pattern maps** use the same scheme (`FixedPatternMap`, `make_*_map`): a block of rows (and of
+columns from a multiple of 256, `FixedPatternMap.block(row_start, n_rows, column_start=, n_columns=)`)
+can be generated alone and equals the same part of the whole map, so a map never has to exist whole.
+A `FixedPatternMap` built directly is validated like the factories (kind, amount limits, seed, shape,
+dtype). **Pushbroom sensors.** A pushbroom detector is one row of pixels that every image line reads
+again, so its pattern is the same on every line; a `FixedPatternMap` is generated per image row
+(axis 0), which would give every line its own pattern. For a pushbroom pass the array of one
+detector row, shape `(1, columns, n_bands)` (`make_prnu_map((1, columns, n_bands), ...)`), which
+broadcasts over the lines.
 `make_prnu_map(shape, relative_std=, seed=)` returns the whole map; `prnu_pattern(row_shape, ...)`
 returns a lazily generated `FixedPatternMap` whose `.block(row_start, n_rows)` generates a block;
 both are accepted wherever a map array is (`detect_block`, `simulate_dn`). **Storage is float32**
@@ -163,36 +217,76 @@ by default: the value is computed in float64 and rounded once, so its relative e
 is available. A 1-D map shape is one row (broadcast over the image). NaN, infinity and negative
 values are refused in PRNU gains and dark factors (offsets may be negative).
 
-**Streaming.** `simulate_dn_block(radiance_block, ..., row_start)` simulates a tile (what the render
-backend calls); `simulate_dn` walks the cube in blocks of at most `max_chunk_bytes` of radiance (never
-less than one row), doing band integration and noise per block and writing into a preallocated
-output. Peak memory beyond the output (3 bytes per element: DN plus a validity mask) and any
-whole-array maps passed in is at most `(1 + 8 n_bands/n_wavelengths) × block + 256 KiB`, with `block`
-the float64 radiance bytes of one block: measured 1.2–1.6 blocks (the float64 copy of the block, the
-band integral, the noise arrays of the block). It does not grow with the cube
-(`test_peak_memory_is_a_small_multiple_of_one_block_whatever_the_cube_size`).
+**Streaming.** `simulate_dn_block(radiance_tile, ..., row_start, column_start)` simulates a tile (what the
+render backend calls); `simulate_dn` walks the cube in blocks of at most `max_chunk_bytes` of radiance
+(never less than one row), doing band integration and noise per block and writing into a preallocated
+output. `simulate_dn_block` also takes `out_dn`, `out_valid` and `out_saturated` (preallocated or
+memory-mapped arrays, written in place) so that a caller fills a stored array tile by tile. Peak memory
+beyond the output (itemsize + 2 bytes per element: the DN and two boolean masks) and any whole-array
+maps passed in is at most `(1 + 8 n_bands/n_wavelengths) × block + 256 KiB`, with `block` the float64
+radiance bytes of one block: measured 1.2 to 1.6 blocks (the float64 copy of the block, the band
+integral, the noise arrays of the block). It does not grow with the cube
+(`test_peak_memory_is_a_small_multiple_of_one_block_whatever_the_cube_size`). In strict mode
+(`invalid="raise"`) `simulate_dn` checks the whole cube for invalid pixels (NaN radiance in a used
+wavelength, masked pixels, bad values) **before** any noise is drawn.
 
-**Size guard.** `simulate_dn`, `detect_block`, `simulate_dn_block`, the map builders and
-`FixedPatternMap.block` refuse, before allocating, an output above `max_output_bytes` (default
-8 GiB, as `BandSet.apply`) with `InstrumentOutputTooLargeError` naming the size and the limit.
+**Size guard.** `simulate_dn`, `detect_block`, `simulate_dn_block`, `signal_electrons`, `band_radiance`,
+`band_photon_radiance`, `analytic_snr`, `snr_for_radiance`, `collect_charge`, `add_read_noise`,
+`add_offset_pattern`, `electrons_to_dn`, the map builders and `FixedPatternMap.block` refuse, before
+allocating, an output above `max_output_bytes` (default 8 GiB, as `BandSet.apply`) with
+`InstrumentOutputTooLargeError` naming the size and the limit (each function documents its bytes
+per element). `InstrumentOutputTooLargeError` is an `InstrumentError` and, through
+`OutputTooLargeError`, also a `SpectralError` (and a `ValueError`): `orss.core` has its own test that
+`OutputTooLargeError` is a `SpectralError`, so the base was not moved; catch `InstrumentError` (or
+`OrssError`) to treat instrument-model errors alone.
 
 **Thread safety.** Every public function is pure: it reads its arguments, creates its generators
 inside the call and shares no state, so any may be called from several threads at once; arrays
 passed in are never modified. Output arrays passed as `out_dn`/`out_valid` must not be shared
 between concurrent calls.
 
-### 3b. No-data pixels (WP-1.6b)
+### 3b. No-data pixels (WP-1.6b, WP-1.6c)
 
 NaN radiance (the missing-value convention) marks the pixel and band invalid (NaN propagates through
-the band integral only to the bands that use the wavelength); so does `valid=False` in a mask
-given per pixel or per pixel and band. **Decision: the DN of an invalid element is `NO_DATA_DN = 0`
-and the boolean mask is returned beside the DN (`DnResult.dn`, `.valid`).** Not the largest code,
-because that is what a saturated pixel reads, so missing data would look like the brightest data;
-and the mask, not `dn == 0`, is authoritative, because a valid dark pixel can also read 0 on a
-detector with no bias. An invalid element is simulated as a signal of 0 and then overwritten, so the
-streams of other rows do not move. `invalid="raise"` (strict) raises `InvalidSignalError` naming
-the number of invalid elements; `detect` is strict. Infinity and negative values are errors, never
-no-data.
+the band integral only to the bands that use the wavelength); so does `valid=False` in a mask. The
+mask has one dimension fewer than the radiance (one flag per pixel) or as many as the output
+(per pixel and band); **any other number of dimensions is refused** (a 1-D mask used to be read per
+band). **`valid` is applied before the sign and finiteness check**: a masked pixel may hold negative
+or infinite radiance (atmospheric correction produces negative radiance) and is simulated as 0; a pixel
+with such values is accepted only if it is masked in every band, otherwise it is refused as before.
+**Decision: the DN of an invalid element is `NO_DATA_DN = 0` and the boolean mask is returned beside
+the DN (`DnResult.dn`, `.valid`).** Not the largest code, because that is what a saturated pixel
+reads, so missing data would look like the brightest data.
+
+**DN 0 is reserved for no-data (`reserve_zero=True`, the default).** A valid reading can be 0
+(a dark pixel with read noise below the bias), and a reader that treats DN 0 as missing would
+discard real pixels. With the option on, valid readings are clipped to at least 1, as Sentinel-2
+Level 1C does (its DN 0 is no-data): `DN = clip(rint(E/gain + bias), 1, 2^bits − 1)`. With the default
+bias this changes under 0.5% of dark pixels (`DnResult.zero_reserved` records the option;
+`test_wp16c_final_fixes.py`). With `reserve_zero=False` a valid pixel can read 0 and the mask is
+the only authority. A 1-bit detector has no code left, so the option needs at least 2 bits.
+
+An invalid element is simulated as a signal of 0 and then overwritten, so the streams of other
+rows, other column groups and other frames do not move; within the **same row and column group the
+later elements' draws shift** (a Poisson draw uses a number of uniforms that depends on its mean):
+statistically equivalent, not bitwise equal. A masked cube equals the same cube with zero radiance
+at the masked pixels on every valid element, bit for bit. `invalid="raise"` (strict) raises
+`InvalidSignalError` naming the number of invalid elements, before anything is simulated; `detect`
+is strict. Infinity and negative values on valid pixels are errors, never no-data.
+
+### 3c. A `DnResult` as an `orss.io` product (WP-1.6c)
+
+| `DnResult` field | `orss.io` layer | dtype |
+|---|---|---|
+| `dn` | `LayerKind.DIGITAL_NUMBER`, unit `"DN"`, band table `BandTable.from_band_set`, `nodata=0` **only if `zero_reserved`** (otherwise a valid reading can be 0 and no value may be declared no-data) | unsigned integer: `uint8` (≤ 8 bits), `uint16` (9–16), `uint32` (17–32) |
+| `valid` | `LayerKind.MASK`, unit `"1"` | `bool` for Zarr; `uint8` for ENVI (cannot store bool) |
+| `saturated` | `LayerKind.MASK`, unit `"1"` | as `valid` |
+
+ENVI stores `uint8`, `uint16` and `int32` DN: DN of **17 to 31 bits are cast to `int32`** (the largest
+code, 2^31 − 1, fits), and **32-bit DN cannot be stored in ENVI** (`uint32` is not an ENVI type;
+use Zarr). `saturated` is True where the full-well clip or the converter's upper clip acted on the
+reading, recorded when the clip is applied (not inferred from the DN: read noise can take a clipped
+well back below the largest code). `tests/instrument/test_wp16c_final_fixes.py` builds the layers.
 
 **Rounding rule: round half to even (`numpy.rint`).** Round-to-nearest has zero mean error and error
 variance Δ²/12; `floor` would add a −Δ/2 bias to every reading. Ties go to even so that exact halves
@@ -200,11 +294,13 @@ variance Δ²/12; `floor` would add a −Δ/2 bias to every reading. Ties go to 
 full well is the largest DN; a smaller gain makes the DN clip before the well is full.
 
 **One gain field.** `DetectorParameters.gain_electrons_per_dn` is the only gain name and always
-holds the resolved float (`default_gain_electrons_per_dn(full_well, bits)` when none is given, as in
-the sensor document). The default rule and the largest code (`max_dn_for_bit_depth`) are computed in
+holds the resolved float (`default_gain_electrons_per_dn(full_well, bits)` when `None` is given, as in
+the sensor document; NaN and values outside 1e-6 to 1e9 e⁻/DN are refused). `bias_dn` works the same
+way (`None` resolves by the rule of section 3). The default rule and the largest code (`max_dn_for_bit_depth`) are computed in
 one place in the package (`params.py`); the sensor-document models (`spec/`, which must import
 without this package) state the same rule in their field description and evaluate `2**bit_depth - 1`
-inline, and `test_package_api.py` checks that the two agree for bit depths 1 to 32.
+inline, and `test_package_api.py` checks that the two agree for bit depths 1 to 32. The default bias
+rule is one function (`_defaults.default_bias_dn`, standard library only) used by both.
 
 ## 4. Analytic SNR
 
@@ -267,7 +363,10 @@ parameters also at eoportal.org/satellite-missions/hypso) from a sensor document
 paper's design SNR of about 133 at L = 0.042 W m⁻² sr⁻¹ nm⁻¹ within 1%, and the full-well SNR of
 181.6. This is the mission's design-model prediction, not an on-orbit measurement. Assumptions:
 500 nm, cos β folded into the transmission (0.8³ × 0.73 × 0.984 = 0.3677), an order-8
-super-Gaussian band of equivalent width 3.33 nm.
+super-Gaussian band of equivalent width 3.33 nm. The package agrees with the hand calculation of the
+paper's equations to 1e-6. Provenance (Grøtte et al. 2021): exposure 51.6 ms and L = 0.042 giving SNR
+about 133 are in Section III-C-2, the 33,022 e⁻ well depth in Section III-B; 55.6 ms is the frame
+period at 18 frames per second, not the exposure.
 
 ## References
 
