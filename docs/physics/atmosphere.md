@@ -147,8 +147,8 @@ S_b      = ∫ SRF_b(λ) · L_sensor(λ) dλ
 | `solar_label`, `solar_is_synthetic`, `approximation` | | which solar spectrum and which method produced the tables, for provenance |
 
 The geometry carries the sensor position
-(`sensor_altitude_m`, `None` for a sensor above the atmosphere, the only case the current
-backends support). A sky basis is identified by its name and spec and must be reproducible
+(`sensor_altitude_m`, `None` for a sensor above the atmosphere; the multiple-scattering
+backend of §7 also takes a height inside it, the analytic backend does not). A sky basis is identified by its name and spec and must be reproducible
 from the registry (`register_sky_basis`); tables refuse any other.
 
 **Why the two-way products are stored separately.** Gas absorption lines are far narrower than
@@ -164,6 +164,10 @@ two-way fields.
 The isotropic sky basis has `horizontal_irradiance_factor = π sr`, so `E_diff = π · coeff`.
 
 ## 5. The analytic backend (`analytic.py`)
+
+**This backend is the explicit preview; the default is §7.** §5.1 to §5.4 (optical depths and
+phase functions) apply to both backends. §5.5 applies to both (the air mass and direct beam).
+§5.6 to §5.12 (single-scattering solutions, limits and omissions) are the analytic backend only.
 
 A deliberately simple model for tests, previews and the first validation suite: one homogeneous,
 plane-parallel, non-absorbing-by-gas layer containing molecules (Rayleigh) and aerosol, treated in
@@ -279,15 +283,15 @@ consulted for the law.
 Both are normalised so that `(1/4π) ∮ P dΩ = 1`:
 
 ```
-Rayleigh:            P_R(Θ)  = (3/4)(1 + cos²Θ)
+Rayleigh:            P_R(Θ)  = 1 + 5 χ₂ P₂(cos Θ) = 0.76 + 0.72 cos²Θ,   χ₂ = 0.096
 Henyey-Greenstein:   P_HG(Θ) = (1 − g²) / (1 + g² − 2 g cos Θ)^(3/2),    <cos Θ> = g
 layer:               P = (τ_R P_R + ω_a τ_a P_HG) / τ_s       (P_R where τ_s = 0)
 ```
 
 and `ω P = (τ_R P_R + ω_a τ_a P_HG) / τ` is the combination that appears in every formula below.
 The tests verify normalisation and `<cos Θ> = g` by quadrature for `g ∈ {−0.5, 0, 0.3, 0.7,
-0.9}`. The Rayleigh function ignores the depolarisation of air (about 1 % in shape); the
-depolarisation factor is included in the cross-section (§5.1). The Henyey-Greenstein shape has
+0.9}`. The Rayleigh function includes the depolarisation of air (`χ₂ = 0.1` without it), as
+the cross-section (§5.1) does. The Henyey-Greenstein shape has
 no rainbow or glory and typically underestimates aerosol backscatter. (Henyey and Greenstein 1941:
 the DOI resolves; I did not read the paper.)
 
@@ -353,7 +357,7 @@ downward hemisphere, `E_diff = ∫ I_down μ_d dΩ`. The azimuth mean of the pha
 computed analytically: with `cos Θ = A + B cos φ`,
 
 ```
-(1/2π) ∫ P_R dφ  = (3/4)(1 + A² + B²/2)
+(1/2π) ∫ P_R dφ  = 0.76 + 0.72 (A² + B²/2)
 (1/2π) ∫ P_HG dφ = (1 − g²) (2/π) E(m) / ((a − b) √(a + b)),   a = 1 + g² − 2gA,  b = 2g|B|,  m = 2b/(a + b)
 ```
 
@@ -578,11 +582,11 @@ out; `quad` for the path radiance; a brute-force grid for `E_diff` and `s`):
 
 | λ (nm) | τ_R | τ_a | E0 (W m⁻² nm⁻¹) | E_dir | T_up | L_path (W m⁻² sr⁻¹ nm⁻¹) | E_diff | s |
 |---|---|---|---|---|---|---|---|---|
-| 450 | 0.221106 | 0.129806 | 1.729736 | 1.153465 | 0.704046 | 2.939436e-02 | 0.2187570 | 0.110883 |
-| 550 | 0.097065 | 0.100000 | 1.748291 | 1.392481 | 0.821137 | 1.567805e-02 | 0.1699808 | 0.072517 |
-| 865 | 0.015490 | 0.055507 | 0.9919065 | 0.9138337 | 0.931465 | 1.931079e-03 | 0.0487778 | 0.026531 |
-| 1610 | 0.001290 | 0.024751 | 0.2019797 | 0.1959967 | 0.974295 | 6.865214e-05 | 0.00422211 | 0.009300 |
-| 2200 | 0.000383 | 0.016494 | 0.07458258 | 0.07314322 | 0.983265 | 1.341263e-05 | 0.00103704 | 0.006114 |
+| 450 | 0.221106 | 0.129806 | 1.729736 | 1.153465 | 0.704046 | 2.878841e-02 | 0.2160616 | 0.110857 |
+| 550 | 0.097065 | 0.100000 | 1.748291 | 1.392481 | 0.821137 | 1.448667e-02 | 0.1583972 | 0.072508 |
+| 865 | 0.015490 | 0.055507 | 0.9919065 | 0.9138337 | 0.931465 | 1.589227e-03 | 0.04043665 | 0.026531 |
+| 1610 | 0.001290 | 0.024751 | 0.2019797 | 0.1959967 | 0.974295 | 7.988038e-05 | 0.00493071 | 0.009300 |
+| 2200 | 0.000383 | 0.016494 | 0.07458258 | 0.07314322 | 0.983265 | 1.394502e-05 | 0.001080449 | 0.006114 |
 
 ### 5.12 Diffuse upward transmittance `t_d` (WP-1.4f)
 
@@ -703,9 +707,12 @@ absorption** and **ignores polarisation**.
 functions are those of §5.1 to §5.4. The column is divided at 0, 2, 5, 9, 15, 25 and 100 km, at
 the heights where 75, 50, 25, 10 and 2 % of the aerosol lies above, and at the sensor. Rayleigh
 is shared by the pressure of the US Standard Atmosphere 1976; aerosol as `exp(-h / H)`, `H`
-2 km by default. Each layer is homogeneous. Against 49 layers the outputs change by less than
-0.06 %. The surface is taken at sea level of the standard atmosphere: the surface pressure sets
-the Rayleigh column, not the shape of its profile.
+2 km by default (`aerosol_scale_height_m` in the atmosphere document). Each layer is
+homogeneous. Against 49 layers the outputs change by less than 0.06 %. The Rayleigh profile is
+taken from the site upwards: `h0` with `p(h0)` equal to the surface pressure (0 above
+1013.25 hPa), and the share below `h` is `(p(h0) − p(h0+h)) / (p(h0) − p(h0+top))`. Below
+about 3 km with `aod_550nm` above 0.3 the scale height can change at-sensor radiance by up to
+14 % (a run is warned).
 
 **Solves.** Per wavelength, with 32 streams, delta-M scaling and the Nakajima-Tanaka correction:
 
@@ -721,7 +728,8 @@ With a uniform Lambertian surface the assembly of §4 then equals a solve with t
 
 **Wavelength.** Without gases everything else is smooth, so 32 geometrically spaced wavelengths
 are solved and interpolated (cubic spline of `ln Q` against `ln lambda`). Against solving 210
-wavelengths the error is below 0.01 % (0.2 % in the sky radiance of one direction). 400 to
+wavelengths the error is below 0.01 %, except the sky radiance in one direction, which can be
+1 to 4 % off (the fitted coefficients are less smooth than their sum). 400 to
 2500 nm at 1 nm takes about 3.5 to 4 s on one core of an Apple laptop.
 
 **Sky radiance basis.** Six non-negative shapes (`radial * angular`, table in `sky.py`):

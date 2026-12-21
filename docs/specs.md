@@ -449,6 +449,7 @@ documents are passed to `validate_run_documents`, these rules apply:
 | `spectrum_outside_grid` | a tabulated material does not cover the bands' core supports | it does not cover the whole grid |
 | `missing_dependency` | `dn` requested, the sensor has no aperture | |
 | `elevation_mismatch` | | scene origin height and atmosphere surface elevation differ by more than 200 m |
+| `aerosol_profile_sensitive` | | sensor below 3000 m and `aod_550nm` above 0.3, and no `aerosol_scale_height_m` given: the aerosol scale height can change at-sensor radiance by up to 14 % |
 
 An omitted grid is derived so that the band rules hold. When a band of a *preset* sensor is not
 covered, one more issue at `run:/spectral_grid` says what range is needed, since a preset cannot

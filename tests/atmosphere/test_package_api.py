@@ -39,6 +39,7 @@ EXPECTED = {
     "AnalyticBackend",
     "DiscreteOrdinatesBackend",
     "SunSkyShape",
+    "default_backend",
     "TableCache",
     "cache_key",
     "CACHE_FORMAT_VERSION",

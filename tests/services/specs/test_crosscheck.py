@@ -271,6 +271,28 @@ def test_elevation_mismatch_is_a_warning() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("altitude_m", "aod", "warned"),
+    [(1500, 0.5, True), (2999, 0.31, True), (3000, 0.5, False), (1500, 0.3, False)],
+)
+def test_low_sensor_in_haze_is_warned_about_the_aerosol_profile(
+    altitude_m: float, aod: float, warned: bool
+) -> None:
+    """WP-1.4j: the aerosol scale height matters below about 3 km at AOD above 0.3."""
+    sensor = {**SENSOR, "platform": {**SENSOR["platform"], "altitude_m": altitude_m}}
+    model = {"type": "standard_profile", "profile": "tropical", "aod_550nm": aod}
+    found = check(make_run(), sensor=sensor, atmosphere={**ATMOSPHERE, "model": model})
+    expected = (
+        "atmosphere",
+        "/model/aerosol_scale_height_m",
+        IssueCode.AEROSOL_PROFILE_SENSITIVE,
+        W,
+    )
+    assert found == ([expected] if warned else [])
+    stated = {**model, "aerosol_scale_height_m": 2000}
+    assert check(make_run(), sensor=sensor, atmosphere={**ATMOSPHERE, "model": stated}) == []
+
+
 # --------------------------------------------------------------------------- run bundles
 
 

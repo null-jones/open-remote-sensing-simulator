@@ -8,11 +8,12 @@ Oracles, none of them the backend's own output:
   **numbers recalled from memory, citation unverified**;
 * reference numbers from an independent adding-doubling solver written for the project's
   atmosphere review (not part of the repository); SASKTRAN2 2026.11.0 (MIT), run once by hand,
-  agreed with the same cases to 0.003 %;
+  agreed to 0.003 % with the same cases before depolarisation was added;
 * closed forms: the single-scattering analytic backend in the thin limit, energy conservation
   and reciprocity.
 """
 
+import importlib.metadata
 import itertools
 import math
 import pickle
@@ -33,11 +34,16 @@ from orss.atmosphere import (
     SunSkyShape,
     SunViewGeometry,
     TableCache,
+    default_backend,
     sky_basis_from_spec,
     synthetic_solar_irradiance,
 )
 from orss.atmosphere import discrete_ordinates as do
-from orss.atmosphere.analytic import diffuse_radiance_downward, layer_optics
+from orss.atmosphere.analytic import (
+    diffuse_radiance_downward,
+    layer_optics,
+    rayleigh_phase_function,
+)
 from orss.core import SpectralGrid
 from orss.errors import (
     InvalidAnalyticArgumentError,
@@ -172,10 +178,10 @@ def test_disort_test_problems_recalled_values(
 @pytest.mark.parametrize(
     ("wavelength", "aod", "sza", "vza", "view_azimuth", "path", "e_diff", "t_d", "albedo"),
     [
-        (450, 0.0, 30, 0, 0, 0.02284660, 0.09669033, 0.09844052, 0.16340409),
-        (550, 0.1, 30, 0, 0, 0.01135804, 0.11595473, 0.11942904, 0.10448106),
-        (450, 0.5, 30, 40, 90, 0.03881098, 0.36119429, 0.43278449, 0.24357430),
-        (450, 0.1, 60, 60, 180, 0.04282306, 0.14080460, 0.28160921, 0.18354008),
+        (450, 0.0, 30, 0, 0, 0.02270239, 0.09668820, 0.09843745, 0.16340132),
+        (550, 0.1, 30, 0, 0, 0.01128598, 0.11595287, 0.11942610, 0.10447991),
+        (450, 0.5, 30, 40, 90, 0.03880195, 0.36118256, 0.43277650, 0.24357051),
+        (450, 0.1, 60, 60, 180, 0.04284382, 0.14080692, 0.28161385, 0.18353676),
     ],
     ids=["rayleigh", "clear", "hazy-side-view", "towards-the-sun"],
 )
@@ -213,10 +219,10 @@ def test_gas_absorption_seam_matches_adding_doubling() -> None:
     """Rayleigh with a gas of optical depth 0.1 mixed like the molecules, at 550 nm."""
     core = solver(state(aod_550nm=0.0), geometry())
     node = core.solve(550.0, 0.1 * core.share_r)
-    assert node.path == pytest.approx(0.00901742, rel=1e-4, abs=0)
-    assert node.diffuse_irradiance == pytest.approx(0.03707574, rel=1e-4, abs=0)
-    assert node.upward_diffuse == pytest.approx(0.03798384, rel=1e-4, abs=0)
-    assert node.spherical_albedo == pytest.approx(0.06268682, rel=1e-4, abs=0)
+    assert node.path == pytest.approx(0.00894402, rel=1e-4, abs=0)
+    assert node.diffuse_irradiance == pytest.approx(0.03705576, rel=1e-4, abs=0)
+    assert node.upward_diffuse == pytest.approx(0.03795086, rel=1e-4, abs=0)
+    assert node.spherical_albedo == pytest.approx(0.06268315, rel=1e-4, abs=0)
     assert core.factors @ node.sky_coeff == pytest.approx(node.diffuse_irradiance, rel=1e-12, abs=0)
 
 
@@ -401,6 +407,51 @@ def test_layer_levels_include_the_sensor_and_fractions_run_from_zero_to_one() ->
         assert fraction(0.0) == 0.0
         assert fraction(do.TOP_OF_ATMOSPHERE_M) == pytest.approx(1.0, abs=1e-12)
     assert profile.aerosol_fraction_below(2000.0) == pytest.approx(1 - math.exp(-1), rel=1e-6)
+
+
+def test_airborne_sensor_over_a_site_at_3000_m() -> None:
+    """Rayleigh only, surface pressure 701.08 hPa (3000 m), sensor 3000 m above, 450 nm, sun 30
+    degrees, nadir. The air between holds (701.08 - 471.81) / 701.08 of the column (tabulated
+    US Standard Atmosphere pressures at 3000 and 6000 m); the path radiance is from the
+    independent adding-doubling solver with two layers. Taking the share from sea level would
+    give a value several percent low."""
+    view = geometry(altitude=3000.0)
+    atmosphere = state(aod_550nm=0.0, surface_pressure_hpa=701.08)
+    tables = BACKEND.compute(atmosphere, view, around(450.0))
+    found = tables.path_radiance_w_m2_sr_nm[1] / tables.solar_irradiance_toa_w_m2_nm[1]
+    assert found == pytest.approx(0.0051469649511253985, rel=2e-4, abs=0)
+
+
+def test_site_altitude_follows_the_surface_pressure() -> None:
+    assert do.LayeredAtmosphere(2000.0, 1013.25).site_altitude_m == 0.0
+    assert do.LayeredAtmosphere(2000.0, 1050.0).site_altitude_m == 0.0
+    assert do.LayeredAtmosphere(2000.0, 701.08).site_altitude_m == pytest.approx(3000.0, abs=1.0)
+
+
+def test_low_sensor_tables_say_what_was_assumed() -> None:
+    wavelengths = grid(500.0, 600.0)
+    space = BACKEND.compute(state(), geometry(), wavelengths).approximation
+    low = BACKEND.compute(state(), geometry(altitude=1000.0), wavelengths).approximation
+    for words in ("polarisation ignored", "2 to 4.5 percent", "no gas absorption", "sky radiance"):
+        assert words in space
+    assert "scale height 2000 m" in low
+    assert "scale height" not in space
+
+
+def test_version_names_the_solver_release() -> None:
+    assert f"PythonicDISORT{importlib.metadata.version('PythonicDISORT')}" in BACKEND.version
+
+
+def test_molecular_phase_function_includes_depolarisation() -> None:
+    """``chi_2 = 0.096``: ``P = 0.76 + 0.72 cos^2``, mean 1 over the sphere."""
+    assert rayleigh_phase_function([0.0, 90.0]) == pytest.approx([1.48, 0.76], rel=1e-12, abs=0)
+    assert solver(state(), geometry()).chi_r[2] == 0.096
+
+
+def test_default_backend_is_multiple_scattering() -> None:
+    backend = default_backend(SUN, aerosol_scale_height_m=1500.0)
+    assert isinstance(backend, DiscreteOrdinatesBackend)
+    assert backend.aerosol_scale_height_m == 1500.0
 
 
 def test_aerosol_scale_height_moves_path_radiance_below_an_aircraft() -> None:

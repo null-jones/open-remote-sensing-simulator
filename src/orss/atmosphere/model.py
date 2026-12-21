@@ -209,8 +209,9 @@ class SunViewGeometry:
     **Sensor position.** ``sensor_altitude_m`` is the height of the sensor above the scene.
     ``None`` means the sensor is above the whole atmosphere (a satellite). The upward
     transmittance and the path radiance in any :class:`AtmosphereTables` are for a sensor at
-    this position. The current backends support only ``None`` (the analytic backend refuses
-    any other value; the no-atmosphere backend does not depend on it). A finite altitude is
+    this position. The multiple-scattering backend takes any height (at or above the top of its
+    atmosphere is the same as ``None``); the analytic backend refuses any value but ``None``; the
+    no-atmosphere backend does not depend on it. A finite altitude is
     refused because top-of-atmosphere tables are badly wrong for an airborne sensor: the path
     radiance would be 2 to 3 times too high for a sensor at 3 km and about 30 % too high at
     10 km (reviewer's two-layer multiple-scattering calculation, AOD 0.1, sun 30 degrees, nadir).

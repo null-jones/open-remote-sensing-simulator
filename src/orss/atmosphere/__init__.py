@@ -9,9 +9,10 @@
   grid (immutable, validated, serialisable, content-hashed).
 * :class:`Backend`: the protocol every atmosphere code implements;
   :class:`NoAtmosphereBackend` is the no-atmosphere limit and
-  :class:`~orss.atmosphere.analytic.AnalyticBackend` the analytic single-scattering backend and
-  :class:`~orss.atmosphere.discrete_ordinates.DiscreteOrdinatesBackend` the multiple-scattering
-  one, with the sun-relative sky shapes :class:`~orss.atmosphere.sky.SunSkyShape`.
+  :class:`~orss.atmosphere.discrete_ordinates.DiscreteOrdinatesBackend`, the multiple-scattering
+  backend and the default (:func:`default_backend`), with the sun-relative sky shapes
+  :class:`~orss.atmosphere.sky.SunSkyShape`; and
+  :class:`~orss.atmosphere.analytic.AnalyticBackend`, the single-scattering **preview**.
 * :class:`SkyBasis`, :class:`IsotropicSky` and the registry :func:`register_sky_basis` /
   :func:`sky_basis_from_spec`: the angular sky shapes, identified by name and spec.
 
@@ -47,7 +48,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from orss.atmosphere.analytic import AnalyticBackend
     from orss.atmosphere.cache import CACHE_FORMAT_VERSION, TableCache, cache_key
-    from orss.atmosphere.discrete_ordinates import DiscreteOrdinatesBackend
+    from orss.atmosphere.discrete_ordinates import DiscreteOrdinatesBackend, default_backend
     from orss.atmosphere.model import (
         AtmosphereState,
         AtmosphereTables,
@@ -92,6 +93,7 @@ __all__ = [
     "TableCache",
     "angles_from_vector",
     "cache_key",
+    "default_backend",
     "direction_vector",
     "load_solar_irradiance_text",
     "register_sky_basis",
@@ -106,6 +108,7 @@ _EXPORTS: dict[str, str] = {
     "AnalyticBackend": "orss.atmosphere.analytic",
     "DiscreteOrdinatesBackend": "orss.atmosphere.discrete_ordinates",
     "SunSkyShape": "orss.atmosphere.sky",
+    "default_backend": "orss.atmosphere.discrete_ordinates",
     "CACHE_FORMAT_VERSION": "orss.atmosphere.cache",
     "TableCache": "orss.atmosphere.cache",
     "cache_key": "orss.atmosphere.cache",

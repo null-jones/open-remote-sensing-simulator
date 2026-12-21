@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from importlib.metadata import version as package_version
 
 import numpy as np
 from numpy.polynomial.legendre import leggauss
@@ -31,6 +32,7 @@ from scipy.optimize import nnls
 from orss.atmosphere._common import real_scalar
 from orss.atmosphere.analytic import (
     MAX_ZENITH_DEG,
+    RAYLEIGH_SECOND_MOMENT,
     aerosol_optical_depth,
     rayleigh_optical_depth,
 )
@@ -56,6 +58,7 @@ __all__ = [
     "TOP_OF_ATMOSPHERE_M",
     "DiscreteOrdinatesBackend",
     "LayeredAtmosphere",
+    "default_backend",
     "standard_pressure_hpa",
 ]
 
@@ -71,6 +74,11 @@ _MAX_OMEGA = 1.0 - 1e-6
 _BASE_LEVELS_M = (0.0, 2e3, 5e3, 9e3, 15e3, 25e3, TOP_OF_ATMOSPHERE_M)
 _AEROSOL_QUANTILES = (0.75, 0.5, 0.25, 0.1, 0.02)
 _LEVEL_MERGE_M = 1.0
+
+_SKY_ERROR_TEXT = (
+    "sky radiance fitted by six shapes (rms about 20 to 30 percent in radiance; a shaded "
+    "surface can be a third wrong)"
+)
 
 # US Standard Atmosphere 1976: base geopotential height (m) and lapse rate (K/m) of each layer.
 _USSA_LAYERS = (
@@ -130,26 +138,55 @@ def standard_pressure_hpa(altitude_m: float) -> float:
     return pressure
 
 
+def default_backend(
+    solar_1au: SolarSpectrum, aerosol_scale_height_m: float = 2000.0
+) -> DiscreteOrdinatesBackend:
+    """The atmosphere backend to use unless a preview is asked for: multiple scattering.
+
+    ``aerosol_scale_height_m`` is the atmosphere document's field of the same name.
+    :class:`~orss.atmosphere.analytic.AnalyticBackend` is the explicit preview: faster, single
+    scattering, and tens of percent low.
+    """
+    return DiscreteOrdinatesBackend(solar_1au, aerosol_scale_height_m=aerosol_scale_height_m)
+
+
 @dataclass(frozen=True)
 class LayeredAtmosphere:
     """The vertical distribution: fractions of each column that lie below a height.
 
-    Rayleigh: ``(p(0) - p(h)) / (p(0) - p(top))`` of :func:`standard_pressure_hpa`, with the
-    ground taken at sea level of the standard atmosphere (the column total follows the surface
-    pressure; only its shape is assumed). Aerosol:
-    ``(1 - exp(-h / H)) / (1 - exp(-top / H))``.
+    Rayleigh: ``(p(h0) - p(h0 + h)) / (p(h0) - p(h0 + top))`` of :func:`standard_pressure_hpa`,
+    with ``h0`` the height at which the standard atmosphere has the surface pressure (0 at
+    1013.25 hPa and above), so that a high site sees the profile above itself. Aerosol, from
+    the surface: ``(1 - exp(-h / H)) / (1 - exp(-top / H))``.
 
     Attributes:
         aerosol_scale_height_m: ``H``, m.
+        surface_pressure_hpa: hPa, > 0.
     """
 
     aerosol_scale_height_m: float
+    surface_pressure_hpa: float = 1013.25
+
+    @property
+    def site_altitude_m(self) -> float:
+        """``h0``, m above sea level of the standard atmosphere, >= 0."""
+        if self.surface_pressure_hpa >= standard_pressure_hpa(0.0):
+            return 0.0
+        low, high = 0.0, TOP_OF_ATMOSPHERE_M
+        for _ in range(60):
+            middle = 0.5 * (low + high)
+            if standard_pressure_hpa(middle) > self.surface_pressure_hpa:
+                low = middle
+            else:
+                high = middle
+        return 0.5 * (low + high)
 
     def rayleigh_fraction_below(self, altitude_m: float) -> float:
         """Fraction of the Rayleigh optical depth below ``altitude_m`` (above the surface)."""
-        ground = standard_pressure_hpa(0.0)
-        here = standard_pressure_hpa(min(altitude_m, TOP_OF_ATMOSPHERE_M))
-        return (ground - here) / (ground - standard_pressure_hpa(TOP_OF_ATMOSPHERE_M))
+        site = self.site_altitude_m
+        ground = standard_pressure_hpa(site)
+        here = standard_pressure_hpa(site + min(altitude_m, TOP_OF_ATMOSPHERE_M))
+        return (ground - here) / (ground - standard_pressure_hpa(site + TOP_OF_ATMOSPHERE_M))
 
     def aerosol_fraction_below(self, altitude_m: float) -> float:
         """Fraction of the aerosol optical depth below ``altitude_m``."""
@@ -261,11 +298,28 @@ class DiscreteOrdinatesBackend:
 
     @property
     def version(self) -> str:
-        """Algorithm version, every setting that changes the output, and the solar digest."""
+        """Algorithm version, the solver's version, every setting that changes the output, and
+        the solar digest."""
         return (
-            f"1+H{self.aerosol_scale_height_m!r}+s{self.streams}+n{self.wavelength_nodes}"
+            f"2+PythonicDISORT{package_version('PythonicDISORT')}"
+            f"+H{self.aerosol_scale_height_m!r}+s{self.streams}+n{self.wavelength_nodes}"
             f"+{self.solar_1au.digest()[:12]}"
         )
+
+    def _approximation(self, sensor_altitude_m: float | None) -> str:
+        """The tables' account of what was left out, with the sizes measured for it."""
+        parts = [
+            "multiple scattering (discrete ordinates)",
+            "polarisation ignored (blue path radiance typically 2 to 4.5 percent low)",
+            "no gas absorption",
+            _SKY_ERROR_TEXT,
+        ]
+        if sensor_altitude_m is not None:
+            parts.append(
+                f"sensor inside the atmosphere, assumed aerosol scale height "
+                f"{self.aerosol_scale_height_m:g} m"
+            )
+        return "; ".join(parts)
 
     def _sky_bases(self, state: AtmosphereState, geometry: SunViewGeometry) -> tuple[SkyBasis, ...]:
         def shape(radial: str, angular: str) -> SunSkyShape:
@@ -320,7 +374,7 @@ class DiscreteOrdinatesBackend:
             )
         wavelength = grid.wavelength_nm
         toa = self.solar_1au.on_grid(grid).values / geometry.earth_sun_distance_au**2
-        profile = LayeredAtmosphere(self.aerosol_scale_height_m)
+        profile = LayeredAtmosphere(self.aerosol_scale_height_m, state.surface_pressure_hpa)
         altitude = geometry.sensor_altitude_m
         if altitude is not None and altitude >= TOP_OF_ATMOSPHERE_M:
             altitude = None
@@ -376,7 +430,7 @@ class DiscreteOrdinatesBackend:
             backend_version=self.version,
             solar_label=self.solar_1au.label,
             solar_is_synthetic=self.solar_1au.is_synthetic,
-            approximation="multiple-scattering, scalar, no gas absorption",
+            approximation=self._approximation(altitude),
         )
 
 
@@ -423,7 +477,7 @@ class _Solver:
             count = max(count, math.ceil(math.log(1e-7) / math.log(abs(g))) + 1)
         self.chi_a = g ** np.arange(count, dtype=np.float64)
         self.chi_r = np.zeros(count)
-        self.chi_r[0], self.chi_r[2] = 1.0, 0.1
+        self.chi_r[0], self.chi_r[2] = 1.0, RAYLEIGH_SECOND_MOMENT
 
         # Quadrature of the sky over (mu, azimuth from the sun in (0, pi); the sky is even).
         x_mu, w_mu = leggauss(32)
