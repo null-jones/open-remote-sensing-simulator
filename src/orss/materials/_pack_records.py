@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, overload
+from typing import Any, Final, overload
 
 import numpy as np
 import pyarrow as pa
@@ -120,6 +120,42 @@ class SpectrumRecord:
     def __post_init__(self) -> None:
         if not self.reflectance_tier:  # derived from the geometry unless given
             object.__setattr__(self, "reflectance_tier", reflectance_tier(self.geometry))
+
+    @property
+    def missing_ranges_nm(self) -> tuple[tuple[float, float, str], ...]:
+        """``(low_nm, high_nm, reason)`` of each range of the source marked missing (the
+        wavelength unit is in the name; :attr:`missing_ranges` is the same value under the name
+        the dataclass field still has until ``build.py`` constructs records with
+        ``missing_ranges_nm=``)."""
+        return self.missing_ranges
+
+    @property
+    def clip_ranges_nm(self) -> tuple[tuple[float, float, int], ...]:
+        """``(first_nm, last_nm, sign)`` of each run of clipped pack values (see
+        :attr:`missing_ranges_nm` for why :attr:`clip_ranges` still exists)."""
+        return self.clip_ranges
+
+
+_UNIT_NAMES: Final = {"missing_ranges_nm": "missing_ranges", "clip_ranges_nm": "clip_ranges"}
+_generated_init = SpectrumRecord.__init__
+
+
+def _init_with_unit_names(self: SpectrumRecord, *args: Any, **kwargs: Any) -> None:
+    """Accept the keyword names ``missing_ranges_nm`` and ``clip_ranges_nm`` (units in names,
+    CLAUDE.md) for the fields that are still stored as ``missing_ranges`` and ``clip_ranges``:
+    ``build.py`` is not in this work package's scope, and mypy checks its calls against the
+    dataclass fields, so the fields keep their names until it constructs records with the new
+    ones. The record columns of the pack file already carry ``_nm``."""
+    for new, old in _UNIT_NAMES.items():
+        if new in kwargs:
+            if old in kwargs:
+                raise TypeError(f"give {new!r}, not both it and {old!r}")
+            kwargs[old] = kwargs.pop(new)
+    _generated_init(self, *args, **kwargs)
+
+
+_init_with_unit_names.__doc__ = _generated_init.__doc__
+SpectrumRecord.__init__ = _init_with_unit_names  # type: ignore[method-assign]
 
 
 @dataclass(frozen=True, slots=True)

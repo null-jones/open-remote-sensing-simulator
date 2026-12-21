@@ -23,8 +23,17 @@ Public API::
     # What a run uses: spectra measured over every wavelength the run needs, on its grid.
     view = pack.for_run(run_grid, band_set, leave_out_nm=OPAQUE_WATER_VAPOUR_NM)
     view.skipped_by_class, view.composition  # what was skipped and why; class make-up by dataset
-    sampler = view.sampler(numpy.random.SeedSequence(seed))  # hierarchical, one stream per class
-    sampler.draw("vegetation", 10)
+    sampler = view.sampler(
+        numpy.random.SeedSequence(seed),  # hierarchical, one stream per class
+        options_by_class={  # options per class (and per draw: draw(name, n, options=...))
+            "vegetation": SamplingOptions(scale="canopy"),
+            "soil": SamplingOptions(scale="sample"),
+        },
+    )
+    sampler.draw("vegetation", 10)  # ViewSpectrum: values on the run grid, run-grid has_missing
+
+    # Services build packs from JSON (a BuildRequest, with a JSON Schema):
+    pack = build_pack(paths, grid, request={"selection": {"categories": ["soil"]}})
 
 Rules, thresholds and their justification: ``docs/physics/materials.md``.
 
@@ -47,6 +56,8 @@ Constants:
 * ``ANY_STATED``: the :class:`LicencePolicy` that admits every stated licence.
 
 Errors (all derive from :class:`MaterialError`): :class:`CollectionFormatError`,
+:class:`PackNotFoundError` (also a ``FileNotFoundError``), :class:`PackIntegrityError`,
+:class:`InvalidBuildRequestError`,
 :class:`UnsupportedFormatVersionError`, :class:`DuplicateCollectionError`,
 :class:`UnusableAxisError`, :class:`InvalidSelectionError`, :class:`MaterialPackFormatError`,
 :class:`PackExistsError`, :class:`PackVersionError`, :class:`PackLimitError`,
@@ -58,14 +69,17 @@ Errors (all derive from :class:`MaterialError`): :class:`CollectionFormatError`,
 from orss.errors import (
     CollectionFormatError,
     DuplicateCollectionError,
+    InvalidBuildRequestError,
     InvalidRunRequestError,
     InvalidSelectionError,
     MaterialError,
     MaterialPackFormatError,
     MixedScaleError,
     PackExistsError,
+    PackIntegrityError,
     PackLicenceError,
     PackLimitError,
+    PackNotFoundError,
     PackVersionError,
     PackWriteError,
     SamplingError,
@@ -74,7 +88,8 @@ from orss.errors import (
     UnsupportedFormatVersionError,
     UnusableAxisError,
 )
-from orss.materials.build import build_pack
+from orss.materials._build_entry import build_pack
+from orss.materials._progress import ProgressCallback
 from orss.materials.collection import CollectionFile, SourceRow, open_collection
 from orss.materials.licence import (
     ANY_STATED,
@@ -92,6 +107,16 @@ from orss.materials.pack import (
     SpectrumRecord,
 )
 from orss.materials.report import Exclusion, ExclusionReport, ReasonCode
+from orss.materials.request import (
+    BUILD_REQUEST_SCHEMA_VERSION,
+    BuildArguments,
+    BuildRequest,
+    ClassRuleRequest,
+    ProcessingRequest,
+    SelectionRequest,
+    build_request_json_schema,
+    parse_build_request,
+)
 from orss.materials.runview import (
     OPAQUE_WATER_VAPOUR_NM,
     FillPolicy,
@@ -128,6 +153,7 @@ from orss.materials.tiers import (
 __all__ = [
     "ALBEDO_GEOMETRIES",
     "ANY_STATED",
+    "BUILD_REQUEST_SCHEMA_VERSION",
     "COMMERCIAL_REDISTRIBUTABLE",
     "DEFAULT_GEOMETRIES",
     "DEFAULT_PACK_LIMITS",
@@ -137,7 +163,10 @@ __all__ = [
     "SELECTABLE_QUANTITIES",
     "TIERS",
     "TIGHT_PACK_LIMITS",
+    "BuildArguments",
+    "BuildRequest",
     "ClassRule",
+    "ClassRuleRequest",
     "ClassSampler",
     "CollectionFile",
     "CollectionFormatError",
@@ -145,6 +174,7 @@ __all__ = [
     "Exclusion",
     "ExclusionReport",
     "FillPolicy",
+    "InvalidBuildRequestError",
     "InvalidRunRequestError",
     "InvalidSelectionError",
     "LicenceDecision",
@@ -155,13 +185,17 @@ __all__ = [
     "MaterialPackFormatError",
     "MixedScaleError",
     "PackExistsError",
+    "PackIntegrityError",
     "PackLicenceError",
     "PackLimitError",
     "PackLimits",
+    "PackNotFoundError",
     "PackSpectrum",
     "PackVersionError",
     "PackWriteError",
     "ProcessingOptions",
+    "ProcessingRequest",
+    "ProgressCallback",
     "ReasonCode",
     "ReflectanceTier",
     "RunView",
@@ -169,6 +203,7 @@ __all__ = [
     "SamplingMode",
     "SamplingOptions",
     "Selection",
+    "SelectionRequest",
     "SkipReason",
     "SkippedSpectrum",
     "SourceRow",
@@ -179,9 +214,11 @@ __all__ = [
     "UnusableAxisError",
     "ViewSpectrum",
     "build_pack",
+    "build_request_json_schema",
     "class_generator",
     "measurement_scale",
     "open_collection",
+    "parse_build_request",
     "reflectance_tier",
     "selection_probabilities",
     "tier_info",

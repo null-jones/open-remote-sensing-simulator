@@ -168,7 +168,13 @@ class LicenceRefPin:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> LicenceRefPin:
-        """Inverse of :meth:`to_dict`."""
+        """Inverse of :meth:`to_dict`.
+
+        Raises:
+            InvalidSelectionError: ``data`` is not a mapping, lacks a key or has another one
+                (the message names it and lists the valid keys).
+        """
+        _check_keys(data, ("name", "url", "text_sha256", "definition_sha256", "release"), "pin")
         return cls(
             name=data["name"],
             url=data["url"],
@@ -176,6 +182,23 @@ class LicenceRefPin:
             definition_sha256=data["definition_sha256"],
             release=data["release"],
         )
+
+
+def _check_keys(data: object, keys: tuple[str, ...], what: str) -> None:
+    """Refuse a non-mapping, a missing key and an unknown key, naming them."""
+    if not isinstance(data, Mapping):
+        raise InvalidSelectionError(
+            f"{what} must be an object with the keys {list(keys)}, got {type(data).__name__}"
+        )
+    missing = [key for key in keys if key not in data]
+    unknown = sorted(str(key) for key in data if key not in keys)
+    if missing or unknown:
+        parts = []
+        if missing:
+            parts.append(f"missing {missing}")
+        if unknown:
+            parts.append(f"unknown {unknown}")
+        raise InvalidSelectionError(f"{what}: {'; '.join(parts)}; valid keys are {list(keys)}")
 
 
 def _definition_of(value: Any) -> Mapping[str, Any]:
@@ -314,7 +337,22 @@ class LicencePolicy:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> LicencePolicy:
-        """Inverse of :meth:`to_dict`."""
+        """Inverse of :meth:`to_dict`.
+
+        Raises:
+            InvalidSelectionError: ``data`` is not a mapping, lacks a key or has another one
+                (the message names it and lists the valid keys), or a value is invalid.
+        """
+        _check_keys(
+            data,
+            ("name", "allowed", "allowed_refs", "admit_any_stated", "description"),
+            "licence policy",
+        )
+        if not isinstance(data["allowed_refs"], Mapping):
+            raise InvalidSelectionError(
+                f"licence policy: allowed_refs must be an object {{LicenseRef-name: pin}}, got "
+                f"{type(data['allowed_refs']).__name__}"
+            )
         return cls(
             name=data["name"],
             allowed=frozenset(data["allowed"]),

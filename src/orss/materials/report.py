@@ -37,9 +37,51 @@ class ReasonCode(StrEnum):
     CONSTANT_VALUES = "constant_values"
     OUT_OF_RANGE = "out_of_range"
     TOO_FEW_SAMPLES = "too_few_samples"
-    GAP_TOO_WIDE = "gap_too_wide"  # no longer produced: wide gaps stay missing (WP-1.3e)
+    GAP_TOO_WIDE = "gap_too_wide"  # legacy: nothing produces it; read from old packs (WP-1.3e)
     AXIS_UNUSABLE = "axis_unusable"
     UNFILLED_GAP = "unfilled_gap"
+
+    @property
+    def description(self) -> str:
+        """One sentence saying what the reason means, for a person or a language model."""
+        return _DESCRIPTIONS[self]
+
+    @property
+    def is_legacy(self) -> bool:
+        """True for a reason that no code produces any more but that old packs may contain
+        (:attr:`GAP_TOO_WIDE`: wide gaps are kept as missing values since WP-1.3e)."""
+        return self is ReasonCode.GAP_TOO_WIDE
+
+
+_DESCRIPTIONS = {
+    ReasonCode.QUANTITY_NOT_SELECTED: "the spectrum measures a quantity the selection did not "
+    "ask for (the pack holds reflectance)",
+    ReasonCode.GEOMETRY_NOT_ALLOWED: "its measurement geometry is not in the selection's "
+    "allowed geometries",
+    ReasonCode.SIMULATED_EXCLUDED: "it is a simulated spectrum and the selection excludes "
+    "simulated ones",
+    ReasonCode.CATEGORY_NOT_SELECTED: "its material category is not in the selection",
+    ReasonCode.NAME_NOT_SELECTED: "its material name is not in the selection",
+    ReasonCode.LICENCE_NOASSERTION: "its licence is not stated (NOASSERTION), so it cannot be "
+    "redistributed",
+    ReasonCode.LICENCE_NOT_ALLOWED: "its licence is not allowed by the pack's licence policy",
+    ReasonCode.LICENCE_REF_DEFINITION_MISMATCH: "its licence reference is defined differently "
+    "in the file than in the pinned list, so it is not trusted",
+    ReasonCode.UNSUPPORTED_WAVELENGTH_UNIT: "its wavelength unit is not nm or um and is not "
+    "converted",
+    ReasonCode.INSUFFICIENT_COVERAGE: "it does not measure enough of the pack range, or leaves "
+    "a required range unmeasured",
+    ReasonCode.SCALE_SUSPECT: "its values look like percent or scaled integers, not fractions",
+    ReasonCode.CONSTANT_VALUES: "every value is the same, which is a placeholder, not a "
+    "measurement",
+    ReasonCode.OUT_OF_RANGE: "too many values lie outside 0 to 1 beyond the clip tolerance",
+    ReasonCode.TOO_FEW_SAMPLES: "it has too few valid samples to interpolate",
+    ReasonCode.GAP_TOO_WIDE: "legacy: an old pack left it out for a gap too wide to fill; "
+    "such gaps now stay as missing values",
+    ReasonCode.AXIS_UNUSABLE: "its wavelength axis is not usable (not strictly increasing or "
+    "not finite)",
+    ReasonCode.UNFILLED_GAP: "it has missing values and a render-ready pack allows none",
+}
 
 
 @dataclass(frozen=True, slots=True)
