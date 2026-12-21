@@ -164,7 +164,7 @@ class StressParameters(BaseModel):
     )
     size_bytes: int = Field(default=1000, ge=0, le=200_000_000, description="size of the output")
     interval_s: float = Field(
-        default=0.0, ge=0, le=10, description="pause between 1 KiB chunks of noisy output"
+        default=0.0, ge=0, le=60, description="pause between 1 KiB chunks of noisy output"
     )
     delay_s: float = Field(default=0.0, ge=0, le=60, description="wait before acting, seconds")
     factor: float = Field(default=1.0, description="an unbounded number (tests of NaN and inf)")
