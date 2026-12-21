@@ -1,0 +1,530 @@
+"""Sensor spec v0: bands, camera geometry, platform, detector and optics.
+
+Each band has a centre, a full width at half maximum (FWHM) and a shape:
+
+- ``gaussian``: R(λ) = exp(-ln 2 · (2 (λ - c) / FWHM)²), the default;
+- ``super_gaussian`` of order n: R(λ) = exp(-ln 2 · |2 (λ - c) / FWHM|ⁿ), flatter
+  topped and steeper sided, closer to the filter bands of multispectral imagers.
+
+Both are 1/2 at λ = c ± FWHM/2. A band's *support* at level 2^-L is
+c ± (FWHM/2) · L^(1/n): ±1.5 FWHM for a Gaussian at 2^-9, ±0.66 FWHM for order 8.
+
+Angles follow the scene conventions: zenith from the local vertical (geometric),
+azimuth clockwise from north, both in degrees. ``altitude_m`` with
+``view_zenith_deg`` is flat-Earth geometry in v0.
+"""
+
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Annotated, Any, Literal, Self
+
+from pydantic import AllowInfNan, Field, Strict, model_validator
+
+from orss.specs.base import (
+    FiniteFloat,
+    Id,
+    Metadata,
+    Name,
+    Problem,
+    SchemaVersion,
+    SpecModel,
+    StrictInt,
+    duplicate_problems,
+    raise_problems,
+    range_problems,
+    safe_count,
+)
+from orss.specs.codes import IssueCode, Severity
+
+__all__ = [
+    "CORE_SUPPORT_LOG2",
+    "FULL_SUPPORT_LOG2",
+    "HIGH_ZENITH_DEG",
+    "MAX_BANDS",
+    "MAX_PIXELS_PER_SIDE",
+    "BandList",
+    "BandShape",
+    "Bands",
+    "Camera",
+    "Detector",
+    "FramingCamera",
+    "GaussianShape",
+    "GsdCamera",
+    "ListedBand",
+    "Optics",
+    "Platform",
+    "RegularBands",
+    "ResolvedBand",
+    "SensorSpec",
+    "SuperGaussianShape",
+    "support_half_width_nm",
+]
+
+MAX_BANDS = 4096
+"""Most bands a sensor may have."""
+MAX_PIXELS_PER_SIDE = 65_536
+"""Most detector columns or rows."""
+MIN_F_NUMBER = 0.5
+"""The smallest f-number an imaging system in air can have (numerical aperture 1)."""
+HIGH_ZENITH_DEG = 80.0
+"""Above this view zenith angle plane-parallel geometry degrades; a warning is given."""
+FULL_SUPPORT_LOG2 = 9.0
+"""A band's full support reaches down to a response of 2^-9."""
+CORE_SUPPORT_LOG2 = 4.0
+"""A band's core support reaches down to a response of 2^-4 (±1 FWHM for a Gaussian)."""
+
+CenterNm = Annotated[float, Strict(), AllowInfNan(False), Field(ge=100, le=100_000)]
+FwhmNm = Annotated[float, Strict(), AllowInfNan(False), Field(ge=0.001, le=10_000)]
+PixelCount = Annotated[int, Strict(), Field(ge=1, le=MAX_PIXELS_PER_SIDE)]
+
+
+def support_half_width_nm(fwhm_nm: float, order: float, log2_level: float) -> float:
+    """Half-width (nm) of the interval where a band's response is at least 2^-log2_level.
+
+    For R = exp(-ln 2 · |2x/FWHM|ⁿ): R = 2^-L at |x| = (FWHM/2) · L^(1/n).
+    """
+    # sqrt is correctly rounded everywhere; pow need not be, so the Gaussian case avoids it.
+    root = math.sqrt(log2_level) if order == 2 else log2_level ** (1.0 / order)
+    return float(fwhm_nm / 2.0 * root)
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedBand:
+    """One band as returned by :meth:`SensorSpec.band_table`.
+
+    ``order`` is 2 for a Gaussian. ``path`` locates the band's definition in the
+    sensor document (the generator for regular bands).
+    """
+
+    id: str
+    center_nm: float
+    fwhm_nm: float
+    order: float = 2.0
+    name: str | None = None
+    path: tuple[str | int, ...] = ()
+
+    def support_nm(self, log2_level: float = FULL_SUPPORT_LOG2) -> tuple[float, float]:
+        """The interval where the response is at least 2^-log2_level, in nm."""
+        half = support_half_width_nm(self.fwhm_nm, self.order, log2_level)
+        return self.center_nm - half, self.center_nm + half
+
+
+# --------------------------------------------------------------------------- band shapes
+
+
+class GaussianShape(SpecModel):
+    """R(λ) = exp(-ln 2 · (2 (λ - centre) / FWHM)²)."""
+
+    type: Literal["gaussian"] = Field(description="Selects a Gaussian response.")
+
+
+class SuperGaussianShape(SpecModel):
+    """R(λ) = exp(-ln 2 · |2 (λ - centre) / FWHM|^order): flat-topped for large orders."""
+
+    type: Literal["super_gaussian"] = Field(description="Selects a super-Gaussian response.")
+    order: FiniteFloat = Field(
+        ge=2,
+        le=32,
+        description="Exponent n; 2 is a Gaussian, 8 approximates a filter band's flat top.",
+    )
+
+
+BandShape = Annotated[GaussianShape | SuperGaussianShape, Field(discriminator="type")]
+"""A band's response shape: ``gaussian`` or ``super_gaussian``."""
+
+
+def _order(shape: GaussianShape | SuperGaussianShape) -> float:
+    return shape.order if isinstance(shape, SuperGaussianShape) else 2.0
+
+
+# --------------------------------------------------------------------------- bands
+
+
+class ListedBand(SpecModel):
+    """One band given by its centre, FWHM and (optionally) its own shape."""
+
+    id: Id = Field(description="Unique band id (id rule), for example 'b04'.")
+    name: Name | None = Field(default=None, description="Optional label, for example 'Red'.")
+    center_nm: CenterNm = Field(description="Centre wavelength in nm.")
+    fwhm_nm: FwhmNm = Field(description="Full width at half maximum in nm, at least 0.001.")
+    shape: BandShape | None = Field(
+        default=None, description="Response shape of this band; defaults to the list's shape."
+    )
+
+
+class BandList(SpecModel):
+    """Bands listed one by one. Order is free; bands may overlap and differ in width."""
+
+    type: Literal["list"] = Field(description="Selects an explicit list of bands.")
+    shape: BandShape = Field(
+        default=GaussianShape(type="gaussian"),
+        description="Response shape of every band that does not give its own.",
+    )
+    items: tuple[ListedBand, ...] = Field(
+        min_length=1, max_length=MAX_BANDS, description="The bands, each with a unique id."
+    )
+
+
+class RegularBands(SpecModel):
+    """Evenly spaced bands of equal width, as in an imaging spectrometer.
+
+    Centres are ``start_nm + k * step_nm`` for k = 0 ... (stop_nm - start_nm) /
+    step_nm, which must be a whole number (within 1e-6 of a step): ``stop_nm`` is
+    the last centre, with the same meaning as in the run's spectral grid. Band ids
+    are ``b001``, ``b002``, ...
+    """
+
+    type: Literal["regular"] = Field(description="Selects evenly spaced bands.")
+    start_nm: CenterNm = Field(description="Centre of the first band in nm.")
+    stop_nm: CenterNm = Field(
+        description="Centre of the last band in nm; start_nm plus a whole number of steps."
+    )
+    step_nm: FwhmNm = Field(description="Spacing between band centres in nm, at least 0.001.")
+    fwhm_nm: FwhmNm = Field(description="FWHM of every band in nm, at least 0.001.")
+    shape: BandShape = Field(
+        default=GaussianShape(type="gaussian"), description="Response shape of every band."
+    )
+
+    def count(self) -> int:
+        """Number of bands generated."""
+        return safe_count((self.stop_nm - self.start_nm) / self.step_nm + 0.5, MAX_BANDS) + 1
+
+    @model_validator(mode="after")
+    def _check_range(self) -> Self:
+        raise_problems(
+            range_problems(self.start_nm, self.stop_nm, self.step_nm, MAX_BANDS, "bands")
+        )
+        return self
+
+
+Bands = Annotated[BandList | RegularBands, Field(discriminator="type")]
+"""How the bands are given: ``list`` or ``regular``."""
+
+
+# --------------------------------------------------------------------------- camera
+
+
+class FramingCamera(SpecModel):
+    """A frame camera: a 2D detector array behind a lens, imaging in one exposure."""
+
+    type: Literal["framing"] = Field(description="Selects a framing camera from its optics.")
+    focal_length_mm: FiniteFloat = Field(
+        ge=0.01, le=100_000, description="Effective focal length in mm."
+    )
+    pixel_pitch_um: FiniteFloat = Field(
+        ge=0.1, le=1000, description="Detector pixel pitch (centre-to-centre spacing) in µm."
+    )
+    columns: PixelCount = Field(description="Detector columns (across track).")
+    rows: PixelCount = Field(description="Detector rows (along track).")
+
+
+class GsdCamera(SpecModel):
+    """An ideal camera given directly by its ground sampling distance and swath.
+
+    The image has ``round(swath_m / gsd_m)`` columns and
+    ``round(along_track_m / gsd_m)`` rows (halves round up).
+    """
+
+    type: Literal["gsd"] = Field(description="Selects a camera given by GSD and swath.")
+    gsd_m: FiniteFloat = Field(
+        ge=0.001, le=100_000, description="Ground sampling distance at nadir in metres."
+    )
+    swath_m: FiniteFloat = Field(gt=0, le=1.0e7, description="Image width across track in metres.")
+    along_track_m: FiniteFloat | None = Field(
+        default=None,
+        gt=0,
+        le=1.0e7,
+        description="Image length along track in metres. Defaults to swath_m (a square image).",
+    )
+
+    def columns(self) -> int:
+        """Image columns: ``swath_m / gsd_m`` rounded half up."""
+        return safe_count(self.swath_m / self.gsd_m + 0.5, MAX_PIXELS_PER_SIDE)
+
+    def rows(self) -> int:
+        """Image rows: ``along_track_m / gsd_m`` rounded half up."""
+        length = self.swath_m if self.along_track_m is None else self.along_track_m
+        return safe_count(length / self.gsd_m + 0.5, MAX_PIXELS_PER_SIDE)
+
+    @model_validator(mode="after")
+    def _check_size(self) -> Self:
+        problems: list[Problem] = []
+        checks: list[tuple[str, int, float]] = [("swath_m", self.columns(), self.swath_m)]
+        if self.along_track_m is not None:
+            checks.append(("along_track_m", self.rows(), self.along_track_m))
+        for name, count, value in checks:
+            if not 1 <= count <= MAX_PIXELS_PER_SIDE:
+                problems.append(
+                    Problem(
+                        (name,),
+                        IssueCode.TOO_MANY if count > 1 else IssueCode.INVALID_RANGE,
+                        f"gives {'more than ' + str(MAX_PIXELS_PER_SIDE) if count > 1 else '0'} "
+                        f"pixels at gsd_m = {self.gsd_m!r}; it must give between 1 and "
+                        f"{MAX_PIXELS_PER_SIDE} pixels (between {0.5 * self.gsd_m:.6g} and "
+                        f"{(MAX_PIXELS_PER_SIDE + 0.5) * self.gsd_m:.6g} m)",
+                        value,
+                    )
+                )
+        raise_problems(problems)
+        return self
+
+
+Camera = Annotated[FramingCamera | GsdCamera, Field(discriminator="type")]
+"""The camera geometry: ``framing`` (optics) or ``gsd`` (ground sampling)."""
+
+
+# ------------------------------------------------------------------ platform and radiometry
+
+
+class Platform(SpecModel):
+    """Where the sensor is and where it looks (flat-Earth geometry in v0)."""
+
+    type: Literal["fixed"] = Field(
+        default="fixed",
+        description="Platform model. Only 'fixed' (one position for the whole image) exists in "
+        "v0; orbits and trajectories will be added.",
+    )
+    altitude_m: FiniteFloat = Field(
+        ge=0.1,
+        le=4.0e7,
+        description="Height of the sensor above the scene's ground plane (z = 0) in metres. With "
+        "view_zenith_deg this is flat-Earth geometry in v0.",
+    )
+    view_zenith_deg: FiniteFloat = Field(
+        default=0.0,
+        ge=0,
+        lt=90,
+        description="Geometric angle between the local vertical at the scene centre and the line "
+        "of sight to the sensor, in degrees, below 90; 0 is nadir viewing. Above 80 degrees a "
+        "warning is given.",
+    )
+    view_azimuth_deg: FiniteFloat = Field(
+        default=0.0,
+        ge=0,
+        lt=360,
+        description="Direction from the scene centre to the sensor, in degrees clockwise from "
+        "north. Ignored when view_zenith_deg is 0.",
+    )
+
+
+class Detector(SpecModel):
+    """Detector radiometry.
+
+    The defaults describe a generic silicon VNIR area-array detector class; they are
+    not appropriate beyond about 1000 nm, where silicon stops responding, and are
+    not the values of any real instrument.
+    """
+
+    quantum_efficiency: FiniteFloat = Field(
+        default=0.7, gt=0, le=1, description="Electrons per incident photon, 0 to 1 (flat in v0)."
+    )
+    integration_time_s: FiniteFloat = Field(
+        default=0.001, ge=1e-7, le=3600, description="Exposure (integration) time in seconds."
+    )
+    full_well_electrons: FiniteFloat = Field(
+        default=100_000.0, ge=1, le=1.0e9, description="Full-well capacity in electrons."
+    )
+    read_noise_electrons: FiniteFloat = Field(
+        default=10.0, ge=0, le=1.0e6, description="Read noise in electrons RMS."
+    )
+    dark_current_electrons_per_s: FiniteFloat = Field(
+        default=10.0, ge=0, le=1.0e9, description="Dark current in electrons per second."
+    )
+    bit_depth: StrictInt = Field(
+        default=12, ge=1, le=32, description="Bits per digital number (DN)."
+    )
+    gain_electrons_per_dn: FiniteFloat | None = Field(
+        default=None,
+        ge=1e-6,
+        le=1.0e9,
+        description="Electrons per DN. Defaults to full_well_electrons / (2**bit_depth - 1), so "
+        "a full well maps to the largest DN.",
+    )
+
+    @model_validator(mode="after")
+    def _check_noise(self) -> Self:
+        if self.read_noise_electrons >= self.full_well_electrons:
+            raise_problems(
+                [
+                    Problem(
+                        ("read_noise_electrons",),
+                        IssueCode.PHYSICALLY_IMPOSSIBLE,
+                        "must be less than full_well_electrons "
+                        f"({self.full_well_electrons!r}); got {self.read_noise_electrons!r}",
+                        self.read_noise_electrons,
+                    )
+                ]
+            )
+        return self
+
+    def detector_warnings(self) -> list[Problem]:
+        """Saturation by dark current alone, and a full well beyond the DN range."""
+        problems = []
+        dark = self.dark_current_electrons_per_s * self.integration_time_s
+        if dark >= self.full_well_electrons:
+            problems.append(
+                Problem(
+                    ("dark_current_electrons_per_s",),
+                    IssueCode.DETECTOR_SATURATION,
+                    f"times integration_time_s gives {dark:.6g} electrons, at or above the full "
+                    f"well of {self.full_well_electrons:.6g}: every pixel saturates from dark "
+                    "current alone",
+                    self.dark_current_electrons_per_s,
+                    severity=Severity.WARNING,
+                )
+            )
+        max_dn = 2**self.bit_depth - 1
+        if self.gain_electrons_per_dn is not None and (
+            self.full_well_electrons / self.gain_electrons_per_dn > max_dn * (1 + 1e-9)
+        ):
+            problems.append(
+                Problem(
+                    ("gain_electrons_per_dn",),
+                    IssueCode.DN_RANGE_EXCEEDED,
+                    "maps the full well to "
+                    f"{self.full_well_electrons / self.gain_electrons_per_dn:.6g} "
+                    f"DN, above the largest {self.bit_depth}-bit DN ({max_dn}); bright pixels clip "
+                    "before the detector saturates",
+                    self.gain_electrons_per_dn,
+                    severity=Severity.WARNING,
+                )
+            )
+        return problems
+
+
+class Optics(SpecModel):
+    """Fore-optics radiometry."""
+
+    aperture_diameter_mm: FiniteFloat | None = Field(
+        default=None,
+        gt=0,
+        le=100_000,
+        description="Entrance pupil diameter in mm. Needed to convert radiance to electrons and "
+        "DN: a run asking for 'dn' without it is an error.",
+    )
+    transmission: FiniteFloat = Field(
+        default=0.9, gt=0, le=1, description="Optical transmission, 0 to 1 (flat in v0)."
+    )
+
+
+# --------------------------------------------------------------------------- the document
+
+
+def sensor_problems(data: Mapping[str, Any]) -> list[Problem]:
+    """Duplicate band ids in raw sensor data, found tolerantly."""
+    bands = data.get("bands")
+    if not isinstance(bands, Mapping) or bands.get("type") != "list":
+        return []
+    items = bands.get("items")
+    if not isinstance(items, list | tuple):
+        return []
+    ids = [
+        (("bands", "items", i, "id"), item.get("id"))
+        for i, item in enumerate(items)
+        if isinstance(item, Mapping) and isinstance(item.get("id"), str)
+    ]
+    return duplicate_problems(ids, what="band id")
+
+
+class SensorSpec(SpecModel):
+    """Sensor spec v0: what the instrument measures and how."""
+
+    kind: Literal["sensor"] = Field(description="Document kind; always 'sensor'.")
+    schema_version: SchemaVersion = Field(description="Version of the sensor spec; 0.")
+    metadata: Metadata = Field(default=Metadata(), description="Name, description and references.")
+    bands: Bands = Field(description="The spectral bands.")
+    camera: Camera = Field(description="Image geometry.")
+    platform: Platform = Field(description="Sensor height and viewing direction.")
+    detector: Detector = Field(default=Detector(), description="Detector radiometry.")
+    optics: Optics = Field(default=Optics(), description="Optics radiometry.")
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        problems = sensor_problems(self.model_dump())
+        aperture = self.optics.aperture_diameter_mm
+        if isinstance(self.camera, FramingCamera) and aperture is not None:
+            limit = self.camera.focal_length_mm / MIN_F_NUMBER
+            if aperture > limit:
+                problems.append(
+                    Problem(
+                        ("optics", "aperture_diameter_mm"),
+                        IssueCode.PHYSICALLY_IMPOSSIBLE,
+                        f"gives f-number {self.camera.focal_length_mm / aperture:.4g}; "
+                        "the f-number "
+                        f"(focal length / aperture) must be at least {MIN_F_NUMBER}, so with "
+                        f"focal_length_mm = {self.camera.focal_length_mm!r} "
+                        "the aperture must be at "
+                        f"most {limit!r} mm",
+                        aperture,
+                    )
+                )
+        raise_problems(problems)
+        return self
+
+    @classmethod
+    def raw_problems(cls, data: Mapping[str, Any]) -> list[Problem]:
+        """Duplicate band ids in raw data."""
+        return sensor_problems(data)
+
+    def spec_warnings(self) -> list[Problem]:
+        """High view zenith and detector warnings."""
+        problems: list[Problem] = []
+        if self.platform.view_zenith_deg > HIGH_ZENITH_DEG:
+            problems.append(
+                Problem(
+                    ("platform", "view_zenith_deg"),
+                    IssueCode.HIGH_ZENITH,
+                    f"is above {HIGH_ZENITH_DEG:g} degrees; plane-parallel geometry is inaccurate "
+                    f"here; got {self.platform.view_zenith_deg!r}",
+                    self.platform.view_zenith_deg,
+                    severity=Severity.WARNING,
+                )
+            )
+        for problem in self.detector.detector_warnings():
+            problems.append(
+                Problem(
+                    ("detector", *problem.path),
+                    problem.code,
+                    problem.message,
+                    problem.value,
+                    severity=problem.severity,
+                )
+            )
+        return problems
+
+    def band_table(self) -> tuple[ResolvedBand, ...]:
+        """The bands sorted by centre (then id), each with its shape order and location.
+
+        The document keeps bands in the order written; this is the resolved,
+        sorted view. Regular centres are rounded to 1e-9 nm.
+        """
+        bands = self.bands
+        if isinstance(bands, BandList):
+            table = [
+                ResolvedBand(
+                    b.id,
+                    b.center_nm,
+                    b.fwhm_nm,
+                    _order(b.shape or bands.shape),
+                    b.name,
+                    ("bands", "items", i),
+                )
+                for i, b in enumerate(bands.items)
+            ]
+        else:
+            count = bands.count()
+            width = max(3, len(str(count)))
+            order = _order(bands.shape)
+            table = [
+                ResolvedBand(
+                    f"b{k + 1:0{width}d}",
+                    round(bands.start_nm + k * bands.step_nm, 9),
+                    bands.fwhm_nm,
+                    order,
+                    None,
+                    ("bands",),
+                )
+                for k in range(count)
+            ]
+        return tuple(sorted(table, key=lambda band: (band.center_nm, band.id)))

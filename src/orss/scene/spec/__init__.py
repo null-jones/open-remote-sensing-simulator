@@ -1,0 +1,41 @@
+"""Scene spec: the declarative scene document (see :mod:`orss.scene.spec.models`)."""
+
+from orss.scene.spec.models import (
+    Box,
+    ConstantSpectrum,
+    Cylinder,
+    FlatGround,
+    GeodeticOrigin,
+    LambertianBrdf,
+    LibrarySpectrum,
+    Material,
+    Mesh,
+    Plane,
+    SceneObject,
+    SceneSpec,
+    Sphere,
+    SunAngles,
+    SunFromTime,
+    TabulatedSpectrum,
+    Transform,
+)
+
+__all__ = [
+    "Box",
+    "ConstantSpectrum",
+    "Cylinder",
+    "FlatGround",
+    "GeodeticOrigin",
+    "LambertianBrdf",
+    "LibrarySpectrum",
+    "Material",
+    "Mesh",
+    "Plane",
+    "SceneObject",
+    "SceneSpec",
+    "Sphere",
+    "SunAngles",
+    "SunFromTime",
+    "TabulatedSpectrum",
+    "Transform",
+]

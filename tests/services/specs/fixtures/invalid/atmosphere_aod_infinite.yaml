@@ -1,0 +1,4 @@
+# expect: atmosphere /model/aod_550nm not_finite
+kind: atmosphere
+schema_version: 0
+model: {type: standard_profile, profile: tropical, aod_550nm: .inf}

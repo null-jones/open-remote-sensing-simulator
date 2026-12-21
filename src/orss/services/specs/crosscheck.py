@@ -1,0 +1,419 @@
+"""Checks across a run's documents, and loading a run with everything it references.
+
+Single-document rules live in the models. The rules here need more than one
+document. Band supports follow each band's shape (see
+:mod:`orss.instrument.spec.models`): the *core* support reaches down to a
+response of 2^-4 (±1 FWHM for a Gaussian) and the *full* support to 2^-9 (±1.5
+FWHM for a Gaussian, ±0.66 FWHM for a super-Gaussian of order 8).
+
+=====================  =========================================  ==================================
+Code                   Error                                      Warning
+=====================  =========================================  ==================================
+band_outside_grid      core support not covered by the grid       full support not covered
+grid_too_coarse        step > narrowest FWHM / 2                  step > narrowest FWHM / 3
+spectrum_outside_grid  tabulated material misses the bands' core  misses part of the grid
+missing_dependency     'dn' requested, sensor has no aperture
+elevation_mismatch                                                scene origin and atmosphere
+                                                                  surface differ by > 200 m
+=====================  =========================================  ==================================
+
+When the run omits ``spectral_grid`` it is derived from the sensor
+(:func:`effective_grid`), so the band coverage rules hold by construction. When a
+preset sensor's band is not covered, one more issue at the run's grid states the
+range needed, since a preset cannot be edited. Library spectra are checked when
+material packs are built.
+"""
+
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from orss.atmosphere.spec.models import AtmosphereSpec, StandardProfileAtmosphere
+from orss.errors import SpecError, SpecLoadError, SpecValidationError
+from orss.instrument.spec.models import (
+    CORE_SUPPORT_LOG2,
+    FULL_SUPPORT_LOG2,
+    RegularBands,
+    ResolvedBand,
+    SensorSpec,
+)
+from orss.scene.spec.models import SceneSpec, TabulatedSpectrum
+from orss.services.specs.documents import (
+    AnySpec,
+    CheckResult,
+    DocumentKind,
+    check_data,
+    format_for_path,
+    parse_text,
+    read_bounded,
+    with_source,
+)
+from orss.services.specs.files import FileProblem, read_relative_file
+from orss.services.specs.presets import load_preset
+from orss.services.specs.run import RegularGrid, RunSpec
+from orss.services.specs.serialization import MAX_DOCUMENT_BYTES
+from orss.specs.codes import IssueCode, Severity
+from orss.specs.issues import Issue, cap_issues, json_pointer, sort_issues
+
+__all__ = [
+    "ELEVATION_TOLERANCE_M",
+    "RunBundle",
+    "effective_grid",
+    "load_run_bundle",
+    "validate_run_documents",
+]
+
+ELEVATION_TOLERANCE_M = 200.0
+"""Largest accepted difference between the scene origin's height and the atmosphere's surface
+elevation. The first is ellipsoidal and the second above mean sea level; geoid undulation is
+within about ±100 m, so a larger difference means the two documents disagree."""
+
+GRID_ERROR_SAMPLES = 2.0
+"""Fewest grid steps per narrowest FWHM before ``grid_too_coarse`` is an error."""
+GRID_WARNING_SAMPLES = 3.0
+"""Fewest grid steps per narrowest FWHM before ``grid_too_coarse`` is a warning."""
+DERIVED_MAX_STEP_NM = 1.0
+"""Largest step of a derived spectral grid."""
+
+
+def _g(value: float) -> str:
+    return f"{value:.10g}"
+
+
+def effective_grid(run: RunSpec, sensor: SensorSpec) -> RegularGrid:
+    """The run's spectral grid, or the one derived from the sensor when it is omitted.
+
+    Derived: from the lowest to the highest full band support (2^-9), on multiples
+    of the step min(1 nm, narrowest FWHM / 3), clamped to 100 to 100 000 nm.
+    Raises ``ValueError`` if no valid grid can be derived.
+    """
+    if run.spectral_grid is not None:
+        return run.spectral_grid
+    table = sensor.band_table()
+    low = min(b.support_nm(FULL_SUPPORT_LOG2)[0] for b in table)
+    high = max(b.support_nm(FULL_SUPPORT_LOG2)[1] for b in table)
+    step = min(DERIVED_MAX_STEP_NM, min(b.fwhm_nm for b in table) / GRID_WARNING_SAMPLES)
+    start = max(100.0, math.floor(low / step) * step)
+    steps = max(1, math.ceil((min(high, 100_000.0) - start) / step - 1e-9))
+    try:
+        return RegularGrid(
+            start_nm=round(start, 9), stop_nm=round(start + steps * step, 9), step_nm=step
+        )
+    except ValidationError as exc:
+        raise ValueError(
+            f"no valid spectral grid covers the sensor's bands: {exc.errors()[0]['msg']}"
+        ) from None
+
+
+def _covers(grid: RegularGrid, interval: tuple[float, float]) -> bool:
+    return grid.start_nm <= interval[0] and interval[1] <= grid.stop_nm
+
+
+def _band_issues(
+    run: RunSpec, sensor: SensorSpec, grid: RegularGrid, *, preset: bool
+) -> list[Issue]:
+    table = sensor.band_table()
+    covered = f"the run's spectral grid covers {_g(grid.start_nm)} to {_g(grid.stop_nm)} nm"
+    issues: list[Issue] = []
+    worst: dict[tuple[str | int, ...], tuple[Severity, ResolvedBand]] = {}
+    for band in table:
+        core, full = band.support_nm(CORE_SUPPORT_LOG2), band.support_nm(FULL_SUPPORT_LOG2)
+        if not _covers(grid, core):
+            severity = Severity.ERROR
+        elif not _covers(grid, full):
+            severity = Severity.WARNING
+        else:
+            continue
+        previous = worst.get(band.path)
+        if previous is None or (severity is Severity.ERROR and previous[0] is Severity.WARNING):
+            worst[band.path] = (severity, band)
+    needed_low, needed_high = grid.start_nm, grid.stop_nm
+    for path, (severity, band) in worst.items():
+        level = CORE_SUPPORT_LOG2 if severity is Severity.ERROR else FULL_SUPPORT_LOG2
+        low, high = band.support_nm(level)
+        needed_low, needed_high = min(needed_low, low), max(needed_high, high)
+        what = "must" if severity is Severity.ERROR else "should"
+        if isinstance(sensor.bands, RegularBands):
+            subject = f"the generated band {band.id!r}"
+        else:
+            subject = f"band {band.id!r}"
+        issues.append(
+            Issue(
+                "sensor",
+                json_pointer(path),
+                IssueCode.BAND_OUTSIDE_GRID,
+                f"{subject} (centre {_g(band.center_nm)} nm, FWHM {_g(band.fwhm_nm)} nm) {what} be "
+                f"covered from {_g(low)} to {_g(high)} nm (response down to 2^-{level:g}), but "
+                f"{covered}; widen the run's spectral_grid or omit it to derive one",
+                band.id,
+                severity=severity,
+            )
+        )
+    if worst and preset and run.spectral_grid is not None:
+        severity = (
+            Severity.ERROR
+            if any(s is Severity.ERROR for s, _ in worst.values())
+            else Severity.WARNING
+        )
+        issues.append(
+            Issue(
+                "run",
+                "/spectral_grid",
+                IssueCode.BAND_OUTSIDE_GRID,
+                f"the preset sensor's bands need the grid to cover {_g(needed_low)} to "
+                f"{_g(needed_high)} nm, but {covered}; change start_nm and stop_nm or omit "
+                "spectral_grid to derive it",
+                None,
+                severity=severity,
+            )
+        )
+    narrowest = min(table, key=lambda band: band.fwhm_nm)
+    for samples, severity in (
+        (GRID_ERROR_SAMPLES, Severity.ERROR),
+        (GRID_WARNING_SAMPLES, Severity.WARNING),
+    ):
+        limit = narrowest.fwhm_nm / samples
+        if grid.step_nm > limit and run.spectral_grid is not None:
+            issues.append(
+                Issue(
+                    "run",
+                    "/spectral_grid/step_nm",
+                    IssueCode.GRID_TOO_COARSE,
+                    f"{'must' if severity is Severity.ERROR else 'should'} be at most "
+                    f"{_g(limit)} nm so that the narrowest band ({narrowest.id!r}, "
+                    f"FWHM {_g(narrowest.fwhm_nm)} nm) "
+                    f"gets at least {samples:g} samples per FWHM; got {_g(grid.step_nm)} nm",
+                    grid.step_nm,
+                    severity=severity,
+                )
+            )
+            break
+    return issues
+
+
+def _material_issues(scene: SceneSpec, sensor: SensorSpec, grid: RegularGrid) -> list[Issue]:
+    table = sensor.band_table()
+    need_low = min(b.support_nm(CORE_SUPPORT_LOG2)[0] for b in table)
+    need_high = max(b.support_nm(CORE_SUPPORT_LOG2)[1] for b in table)
+    issues = []
+    for name, material in scene.materials.items():
+        spectrum = material.reflectance
+        if not isinstance(spectrum, TabulatedSpectrum):
+            continue
+        low, high = spectrum.wavelength_nm[0], spectrum.wavelength_nm[-1]
+        if low > need_low or high < need_high:
+            severity, needed, why = Severity.ERROR, (need_low, need_high), "the sensor's bands need"
+        elif low > grid.start_nm or high < grid.stop_nm:
+            severity, needed, why = (
+                Severity.WARNING,
+                (grid.start_nm, grid.stop_nm),
+                "the spectral grid spans",
+            )
+        else:
+            continue
+        issues.append(
+            Issue(
+                "scene",
+                json_pointer(["materials", name, "reflectance", "wavelength_nm"]),
+                IssueCode.SPECTRUM_OUTSIDE_GRID,
+                f"material {name!r} is tabulated from {_g(low)} to {_g(high)} nm but {why} "
+                f"{_g(needed[0])} to {_g(needed[1])} nm; spectra are never extrapolated",
+                name,
+                severity=severity,
+            )
+        )
+    return issues
+
+
+def _output_issues(run: RunSpec, sensor: SensorSpec) -> list[Issue]:
+    if "dn" not in run.outputs or sensor.optics.aperture_diameter_mm is not None:
+        return []
+    index = run.outputs.index("dn")
+    return [
+        Issue(
+            "run",
+            f"/outputs/{index}",
+            IssueCode.MISSING_DEPENDENCY,
+            "'dn' needs the sensor's optics.aperture_diameter_mm to convert radiance to electrons; "
+            "add it to the sensor (presets have none) or remove 'dn'",
+            "dn",
+        )
+    ]
+
+
+def _elevation_issues(scene: SceneSpec, atmosphere: AtmosphereSpec) -> list[Issue]:
+    model = atmosphere.model
+    if scene.origin is None or not isinstance(model, StandardProfileAtmosphere):
+        return []
+    elevation = model.surface_elevation_m
+    if elevation is None or abs(elevation - scene.origin.height_m) <= ELEVATION_TOLERANCE_M:
+        return []
+    return [
+        Issue(
+            "atmosphere",
+            "/model/surface_elevation_m",
+            IssueCode.ELEVATION_MISMATCH,
+            f"is {_g(elevation)} m but the scene origin's height is {_g(scene.origin.height_m)} m; "
+            f"they should agree within {ELEVATION_TOLERANCE_M:g} m (origin height is above the "
+            "ellipsoid, surface elevation above mean sea level)",
+            elevation,
+            severity=Severity.WARNING,
+        )
+    ]
+
+
+def validate_run_documents(
+    run: RunSpec,
+    scene: SceneSpec,
+    sensor: SensorSpec,
+    atmosphere: AtmosphereSpec,
+    *,
+    sensor_is_preset: bool | None = None,
+) -> list[Issue]:
+    """Every cross-document issue (errors and warnings) for a run and its documents, sorted.
+
+    ``sensor_is_preset`` defaults to whether the run names a sensor preset.
+    """
+    preset = run.sensor.preset is not None if sensor_is_preset is None else sensor_is_preset
+    try:
+        grid = effective_grid(run, sensor)
+    except ValueError as exc:
+        return [Issue("run", "/spectral_grid", IssueCode.INVALID_RANGE, str(exc))]
+    return sort_issues(
+        [
+            *_band_issues(run, sensor, grid, preset=preset),
+            *_material_issues(scene, sensor, grid),
+            *_output_issues(run, sensor),
+            *_elevation_issues(scene, atmosphere),
+        ]
+    )
+
+
+# --------------------------------------------------------------------------- loading a run
+
+
+@dataclass(frozen=True, slots=True)
+class RunBundle:
+    """A validated run with the documents it references, its grid and any warnings."""
+
+    run: RunSpec
+    scene: SceneSpec
+    sensor: SensorSpec
+    atmosphere: AtmosphereSpec
+    spectral_grid: RegularGrid
+    warnings: tuple[Issue, ...] = ()
+
+
+def _load_path(
+    relative: str, kind: DocumentKind, base_dir: Path, run_source: str
+) -> tuple[AnySpec | None, list[Issue], str]:
+    pointer = f"/{kind}/path"
+    source = str(base_dir / relative)
+    try:
+        text_format = format_for_path(Path(relative))
+        raw = read_relative_file(base_dir, relative, MAX_DOCUMENT_BYTES + 1)
+        parsed = parse_text(raw, text_format, kind)
+    except FileProblem as problem:
+        return (
+            None,
+            [Issue("run", pointer, problem.code, problem.message, relative, source=run_source)],
+            source,
+        )
+    except SpecLoadError as exc:
+        if exc.issues and exc.issues[0].code is IssueCode.UNSUPPORTED_FILE_TYPE:
+            issue = exc.issues[0]
+            return (
+                None,
+                [Issue("run", pointer, issue.code, issue.message, relative, source=run_source)],
+                source,
+            )
+        return None, with_source(exc.issues, source), source
+    result: CheckResult = check_data(
+        parsed.data, kind, lines=parsed.lines, source=source, _from_text=True
+    )
+    return (result.spec if result.ok else None), list(result.issues), source
+
+
+def _load_ref(
+    kind: DocumentKind, path: str | None, preset: str | None, base_dir: Path, run_source: str
+) -> tuple[AnySpec | None, list[Issue], str]:
+    if preset is not None:
+        source = f"preset:{preset}"
+        try:
+            return load_preset(kind, preset), [], source
+        except SpecError as exc:
+            return None, with_source(exc.issues, source), source
+    return _load_path(path or "", kind, base_dir, run_source)
+
+
+def load_run_bundle(run_path: Path) -> RunBundle:
+    """Load a run file and every document it references, then check them together.
+
+    Paths are resolved against the run file's directory without following any
+    symbolic link; presets by id. Raises :class:`~orss.errors.SpecLoadError` if the
+    run itself cannot be read, and :class:`~orss.errors.SpecValidationError`
+    listing every issue (errors and warnings, each with its source) otherwise.
+    Warnings of a valid bundle are in :attr:`RunBundle.warnings`.
+    """
+    run_source = str(run_path)
+    raw = read_bounded(run_path, "run")
+    try:
+        parsed = parse_text(raw, format_for_path(run_path), "run")
+    except SpecLoadError as exc:
+        raise SpecLoadError(with_source(exc.issues, run_source)) from None
+    run_result = check_data(
+        parsed.data, "run", lines=parsed.lines, source=run_source, _from_text=True
+    )
+    if not run_result.ok or not isinstance(run_result.spec, RunSpec):
+        raise SpecValidationError(run_result.issues)
+    run = run_result.spec
+    base_dir = run_path.parent
+    issues: list[Issue] = list(run_result.issues)
+    scene, found, _ = _load_path(run.scene.path, "scene", base_dir, run_source)
+    issues += found
+    sensor, found, sensor_source = _load_ref(
+        "sensor", run.sensor.path, run.sensor.preset, base_dir, run_source
+    )
+    issues += found
+    atmosphere, found, atmosphere_source = _load_ref(
+        "atmosphere", run.atmosphere.path, run.atmosphere.preset, base_dir, run_source
+    )
+    issues += found
+    if (
+        isinstance(scene, SceneSpec)
+        and isinstance(sensor, SensorSpec)
+        and isinstance(atmosphere, AtmosphereSpec)
+        and not any(i.is_error for i in issues)
+    ):
+        sources: Mapping[str, str] = {
+            "run": run_source,
+            "scene": str(base_dir / run.scene.path),
+            "sensor": sensor_source,
+            "atmosphere": atmosphere_source,
+        }
+        cross = validate_run_documents(run, scene, sensor, atmosphere)
+        issues += [
+            Issue(
+                i.document,
+                i.path,
+                i.code,
+                i.message,
+                i.value,
+                i.line,
+                i.severity,
+                sources.get(i.document, ""),
+            )
+            for i in cross
+        ]
+        if not any(i.is_error for i in issues):
+            return RunBundle(
+                run, scene, sensor, atmosphere, effective_grid(run, sensor), tuple(_sorted(issues))
+            )
+    raise SpecValidationError(_sorted(issues))
+
+
+def _sorted(issues: Sequence[Issue]) -> list[Issue]:
+    return cap_issues(sort_issues(issues))

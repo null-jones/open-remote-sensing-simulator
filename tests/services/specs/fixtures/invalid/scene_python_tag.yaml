@@ -1,0 +1,4 @@
+# expect:  / tag_not_allowed
+kind: scene
+schema_version: 0
+sun: !!python/object/apply:os.system ["echo pwned"]

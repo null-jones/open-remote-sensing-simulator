@@ -1,0 +1,604 @@
+# Spec documents
+
+ORSS simulations are described by four small, versioned documents written in YAML or JSON:
+
+| Document | `kind` | Describes |
+|---|---|---|
+| Scene | `scene` | The ground, the objects on it, their materials, and where the sun is |
+| Sensor | `sensor` | Spectral bands, camera geometry, platform, detector and optics |
+| Atmosphere | `atmosphere` | The atmospheric state (profile, aerosol, water vapour, ozone, surface) |
+| Run | `run` | Which scene, sensor and atmosphere to simulate, on what spectral grid, with which seed and outputs |
+
+People, LLMs (through the MCP server) and the Web Studio (through forms generated from the
+JSON Schemas) all edit these documents. Every document is checked before anything uses it, and
+every problem comes back as a structured issue that says where it is and what would be valid.
+
+Valid examples of every document are in [`examples/`](../examples/). Generated JSON Schemas are in
+[`schemas/`](../schemas/).
+
+Contents: [conventions](#conventions) · [scene](#scene) · [sensor](#sensor) ·
+[atmosphere](#atmosphere) · [run](#run) · [ids, paths and text](#ids-paths-and-text) ·
+[checks across documents](#checks-across-documents) · [issues](#issues) ·
+[reading and writing](#reading-and-writing) · [versioning](#versioning-and-additive-growth) ·
+[JSON Schema](#json-schema) · [Python API](#python-api)
+
+---
+
+## Conventions
+
+**Every document** starts with `kind` and `schema_version` (the integer `0` for all four) and
+may have a `metadata` block:
+
+```yaml
+kind: scene              # scene | sensor | atmosphere | run
+schema_version: 0        # the integer 0; false, 0.0 and "0" are wrong_type, 1 is unsupported_version
+metadata:                # optional, has no effect on the simulation
+  name: Flat calibration site          # one line of visible text, at most 200 characters
+  description: |-                      # may span lines, at most 4000 characters
+    Free text.
+  references:                          # sources for the values, one per entry, at most 50
+    - "Author, Title, https://..."
+```
+
+**Units are in field names.** `altitude_m` is metres, `center_nm` nanometres,
+`solar_zenith_deg` degrees, `pixel_pitch_um` micrometres, `integration_time_s` seconds,
+`ozone_du` Dobson units, `surface_pressure_hpa` hectopascals, `earth_sun_distance_au`
+astronomical units. Fields without a unit suffix are dimensionless: `value`, `values`,
+`transmission` and `quantum_efficiency` are fractions from 0 to 1, `aod_550nm` is an optical
+depth (550 nm is where it is measured, not a unit), `scale` is a ratio, `order` an exponent.
+
+**Frame.** A scene uses a local east-north-up (ENU) Cartesian frame in metres: x east, y north,
+z up. The ground plane is z = 0. When the scene has a geodetic `origin`, that point is the
+frame's origin.
+
+**Angles.** Zenith angles are geometric (unrefracted), measured from the local vertical (+z),
+and must be below 90 degrees: 0 is straight up (sun overhead, or a sensor looking straight
+down). Above 80 degrees a `high_zenith` warning is given because plane-parallel geometry
+degrades (sec θ is 2% from a spherical shell at 80 degrees and 7.6% at 85). Azimuths are degrees
+**clockwise from north**: 0 north, 90 east, 180 south, 270 west. Solar azimuth is the direction
+from the scene to the sun; view azimuth is the direction from the scene to the sensor. The
+sensor's `altitude_m` with `view_zenith_deg` is flat-Earth geometry in v0.
+
+**Numbers** must be finite: NaN and infinity are rejected everywhere. A number is never
+accepted as a string (`"1.5"`), and `true`/`false` are never numbers. Integer fields
+(`bit_depth`, `columns`, `seed`, ...) reject `12.0`. Every numeric field has bounds, stated in
+the error message; quantities used as divisors (steps, widths, GSD, pixel pitch, focal length,
+gain) have physical minimums such as 0.001 nm, so a tiny value cannot overflow a calculation.
+Integers have at most 30 digits.
+
+**Optional blocks have defaults**, documented in the field descriptions and in the JSON
+Schemas. Writing an optional block as `null` (for example `optics: null`) means "use the
+default". When a document is written back, fields equal to their default are left out.
+
+**Maps** (`materials`, `objects`) are keyed by id and kept sorted by id. Models that contain
+maps are not hashable.
+
+---
+
+## Scene
+
+A flat ground (z = 0) with one material, any number of objects, a table of materials, and the
+sun. Based on [`examples/scenes/vehicles.yaml`](../examples/scenes/vehicles.yaml):
+
+```yaml
+kind: scene
+schema_version: 0
+metadata:
+  name: Car park
+sun:                          # either angles ...
+  type: angles
+  solar_zenith_deg: 50        # 0 (inclusive) to 90 (exclusive)
+  solar_azimuth_deg: 220      # 0 (inclusive) to 360 (exclusive), clockwise from north
+  earth_sun_distance_au: 1.0  # 0.97 to 1.03; default 1.0; irradiance scales as 1/d^2
+ground:
+  type: flat                  # the default and only ground in v0
+  material: asphalt           # an id from the materials table below
+  semantic_class: road        # default "ground"; the ground's instance id is always 0
+objects:                      # keyed by object id
+  car_1:
+    geometry: {type: box, size_m: [4.5, 1.8, 1.5]}
+    transform:
+      translation_m: [10, 5, 0.75]                # [east, north, up]; boxes are centred, so z = height / 2
+      rotation_deg: [0, 0, 30]                    # about fixed x, then y, then z
+      scale: [1, 1, 1]                            # each > 0
+    material: red_paint
+    semantic_class: vehicle                       # written to the class mask
+    instance_id: 1                                # written to the instance mask; unique, >= 1
+  shed:
+    geometry: {type: mesh, path: meshes/shed.obj} # relative to this file's directory
+    material: white_paint
+    semantic_class: building
+    instance_id: 5
+materials:                    # keyed by material id
+  asphalt:
+    reflectance: {type: constant, value: 0.08}
+  red_paint:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350, 550, 600, 650, 1100]   # strictly increasing
+      values: [0.05, 0.06, 0.25, 0.55, 0.60]      # one value per wavelength, 0 to 1
+  white_paint:
+    reflectance:
+      type: library
+      spectrum_ids: ["usgs_splib07:paint_white_1", "usgs_splib07:paint_white_2"]
+    brdf: {type: lambertian}                      # the default; the only model in v0
+```
+
+**Sun.** Give it one of two ways:
+
+- `type: angles` with `solar_zenith_deg`, `solar_azimuth_deg` and optionally
+  `earth_sun_distance_au` (default 1.0; the true value spans 0.983 to 1.017 over the year).
+- `type: time` with `time_utc`, an ISO 8601 UTC instant such as `"2024-06-21T19:00:00Z"`
+  (seconds required, up to 6 fractional digits, `Z` or `+00:00`; local times and other offsets
+  are rejected). UTC is treated as UT1 for solar position (they differ by under a second). The
+  angles and the Earth-sun distance are computed later from this time and the scene's
+  `origin`, which is then required:
+
+```yaml
+origin:
+  latitude_deg: 35.2          # -90 to 90, north positive
+  longitude_deg: -115.6       # -180 to 180, east positive
+  height_m: 1500              # WGS 84 ellipsoidal height of the ground plane; default 0
+sun:
+  type: time
+  time_utc: "2024-06-21T19:00:00Z"
+```
+
+Giving fields of both forms is an `unknown_field` error on the extra field.
+
+**Geometry.** All primitives are centred on the object's local origin.
+
+| `type` | Fields | Shape |
+|---|---|---|
+| `box` | `size_m: [x, y, z]` | Box with edges along the local axes |
+| `plane` | `size_m: [x, y]` | Rectangle in the local xy plane, facing +z |
+| `sphere` | `radius_m` | Sphere |
+| `cylinder` | `radius_m`, `height_m` | Closed cylinder, axis along local +z |
+| `mesh` | `path` | Triangle mesh file: `.obj`, `.ply`, `.gltf` or `.glb`, coordinates in metres |
+
+Sizes are > 0 and at most 1 000 000 m; coordinates are within ±1 000 000 m. A scene has at most
+5000 objects (larger scenes will use instancing in the scene contract) and 1000 materials.
+
+**Transform.** Scale, then rotate, then translate. `rotation_deg: [x, y, z]` rotates about the
+fixed scene axes in the order x, then y, then z (R = Rz·Ry·Rx), each angle within ±360.
+Positive is counter-clockwise looking down the axis towards the origin, so a positive z
+rotation turns east towards north: the opposite sense to azimuth. Every part of the transform is
+optional; the default is the identity.
+
+**Materials.** Each material has a `reflectance` and a `brdf` (default `{type: lambertian}`;
+`brdf: {}` also means Lambertian). The reflectance is a *spectrum source*:
+
+| `type` | Fields | Notes |
+|---|---|---|
+| `library` | `spectrum_ids` | One or more spectral-library ids `collection:local_id`, each once. Several ids give a set of spectra for within-class variability. Whether they exist is checked when material packs are built |
+| `constant` | `value` | The same fraction at every wavelength |
+| `tabulated` | `wavelength_nm`, `values` | 2 to 10 000 points; wavelengths strictly increasing; linearly interpolated, never extrapolated |
+
+A Lambertian reflectance is an albedo, so values lie in [0, 1]; slightly negative values from
+noisy measurements are rejected in v0 (clip them before use).
+
+**Checks within a scene:** every `material` reference (ground and objects) is in the table
+(`unknown_reference`, with a suggestion); instance ids are unique (`duplicate_value`, naming the
+first); `sun.type: time` requires `origin` (`missing_dependency`). Duplicate object ids are
+duplicate keys and rejected when the text is read.
+
+---
+
+## Sensor
+
+This is [`examples/sensors/airborne_spectrometer.yaml`](../examples/sensors/airborne_spectrometer.yaml)
+with the optional blocks written out:
+
+```yaml
+kind: sensor
+schema_version: 0
+metadata:
+  name: Airborne VNIR-SWIR spectrometer, 5 nm
+bands:
+  type: regular               # evenly spaced bands
+  start_nm: 400               # first centre
+  stop_nm: 2500               # last centre: start_nm plus a whole number of steps
+  step_nm: 5
+  fwhm_nm: 6
+  shape: {type: gaussian}     # the default
+camera:
+  type: framing
+  focal_length_mm: 60
+  pixel_pitch_um: 30
+  columns: 640                # across track, 1 to 65 536
+  rows: 640                   # along track, 1 to 65 536
+platform:
+  type: fixed                 # the default and only platform in v0
+  altitude_m: 2000            # above the scene's ground plane
+  view_zenith_deg: 10         # 0 (nadir, default) to below 90
+  view_azimuth_deg: 90        # scene-to-sensor direction, clockwise from north; default 0
+detector:                     # optional; defaults (a silicon VNIR class) except where set
+  quantum_efficiency: 0.7     # (0, 1]
+  integration_time_s: 0.01
+  full_well_electrons: 100000
+  read_noise_electrons: 10    # must be below the full well
+  dark_current_electrons_per_s: 10
+  bit_depth: 14               # 1 to 32
+  gain_electrons_per_dn: null # default: full well / (2**bit_depth - 1)
+optics:                       # optional
+  aperture_diameter_mm: 25    # needed for DN; f-number must be >= 0.5
+  transmission: 0.9           # (0, 1]
+```
+
+**Bands** are given one of two ways:
+
+| `bands.type` | Fields | Notes |
+|---|---|---|
+| `list` | `items: [{id, center_nm, fwhm_nm, name?, shape?}, ...]`, `shape?` | 1 to 4096 bands with unique ids, in any order; they may overlap and have different widths. The list's `shape` is the default for every band without its own |
+| `regular` | `start_nm`, `stop_nm`, `step_nm`, `fwhm_nm`, `shape?` | Centres `start + k·step` up to and including `stop`, which must be a whole number of steps from `start` (the same rule as the run's grid); ids `b001`, `b002`, ... (wider beyond 999 bands); at most 4096 |
+
+**Band shapes.** Each band is 1/2 at centre ± FWHM/2:
+
+- `{type: gaussian}`: R(λ) = exp(−ln 2 · (2(λ − c)/FWHM)²), the default.
+- `{type: super_gaussian, order: n}` with 2 ≤ n ≤ 32: R(λ) = exp(−ln 2 · |2(λ − c)/FWHM|ⁿ),
+  flat-topped and steep-sided for large n. Filter bands of multispectral imagers are much closer
+  to order 8 than to a Gaussian: a Gaussian with the published bandwidth as FWHM biases band
+  averages over vegetation against a flat-topped band by about +17% for the Landsat
+  panchromatic band, −5 to −7% for Sentinel-2 B12 and +7% for B02; order 8 stays within 0.3%.
+
+A band's *support* at response level 2⁻ᴸ is c ± (FWHM/2)·L^(1/n): ±1.5 FWHM for a Gaussian and
+±0.66 FWHM for order 8 at 2⁻⁹ (the full support), ±1 FWHM for a Gaussian at 2⁻⁴ (the core
+support). Centres are 100 to 100 000 nm, widths 0.001 to 10 000 nm. The document keeps bands in
+the order written; `SensorSpec.band_table()` returns them sorted by centre (then id), each with
+its shape order. Tabulated (measured) response functions will be added as an option of a band
+list.
+
+**Camera** is one of:
+
+- `type: framing`: `focal_length_mm` (at least 0.01), `pixel_pitch_um` (at least 0.1),
+  `columns`, `rows`. The nadir GSD is `altitude_m × pixel_pitch_um / focal_length_mm` (in
+  consistent units).
+- `type: gsd`: `gsd_m` (at least 0.001), `swath_m` and optionally `along_track_m` (default: equal
+  to the swath). The image has `swath_m / gsd_m` columns and `along_track_m / gsd_m` rows,
+  rounded half up, each 1 to 65 536.
+
+**Detector.** The defaults describe a generic silicon VNIR area-array class; they are not
+appropriate beyond about 1000 nm, where silicon stops responding. Give a SWIR detector its own
+values.
+
+**Checks within a sensor:** band ids are unique (also reported alongside field errors); a
+regular generator has `start_nm < stop_nm`, whole steps and at most 4096 bands; a GSD camera
+gives 1 to 65 536 pixels per side; the aperture is at most twice the focal length (f-number ≥
+0.5, the limit for an imaging system in air); the read noise is below the full well.
+**Warnings:** view zenith above 80 degrees (`high_zenith`); dark current × integration time at
+or above the full well (`detector_saturation`); full well / gain above 2^bits − 1
+(`dn_range_exceeded`).
+
+**Presets** (use them from a run as `sensor: {preset: <id>}`):
+
+| Preset | Source |
+|---|---|
+| `sentinel2a_msi`, `sentinel2b_msi`, `sentinel2c_msi` | ESA SentiWiki, S2 Mission, Spectral Resolution, Tables 3 and 4 (reflecting S2-SRF COPE-GSEG-EOPG-TN-15-0007 issue 4.0) |
+| `landsat8_oli` | Barsi et al. (2014), *Remote Sensing* 6(10):10232, Table 4 (centre and bandwidth columns) |
+| `generic_vnir_swir_10nm` | Synthetic: 211 Gaussian bands, 400 to 2500 nm every 10 nm, 10 nm FWHM, illustrative SWIR-capable detector |
+
+Sentinel-2 centres are response barycentres ("equivalent wavelengths"); Landsat centres are
+FWHM midpoints. The Sentinel-2 and Landsat presets use order-8 super-Gaussians. They are nominal
+approximations, not the measured spectral response functions; ESA's published bandwidths for B8
+and B12 differ between its own tables. Preset cameras cover a 256-pixel chip, not the full
+swath. The real-sensor presets have no aperture, so a run cannot ask them for `dn`.
+
+---
+
+## Atmosphere
+
+[`examples/atmospheres/high_altitude_site.yaml`](../examples/atmospheres/high_altitude_site.yaml):
+
+```yaml
+kind: atmosphere
+schema_version: 0
+metadata:
+  name: High desert site
+model:
+  type: standard_profile
+  profile: us_standard_1976   # tropical | midlatitude_summer | midlatitude_winter |
+                              # subarctic_summer | subarctic_winter | us_standard_1976
+  aerosol_type: desert        # continental (default) | maritime | urban | desert
+  aod_550nm: 0.05             # 0 to 5; default 0.1
+  water_vapour_cm: 0.6        # column above the surface, 0 to 10; default: the profile's
+  ozone_du: 290               # column above the surface, 0 to 1000; default: the profile's
+  surface_elevation_m: 1500   # ground above mean sea level, -500 to 9000;
+                              # or surface_pressure_hpa (300 to 1100), not both
+```
+
+`model.type: none` means no atmosphere at all (unattenuated sun, no sky light, no path
+radiance), for analytic validation cases.
+
+- **Profiles** are the six standard atmospheres of Anderson et al. (1986), AFGL-TR-86-0110.
+  Carbon dioxide and the other well-mixed gases take the profile's values in v0.
+- **Aerosol types** name the 6S tropospheric models: continental, maritime and urban mix the
+  dust-like, water-soluble, oceanic and soot components of the WMO/IAMAP Radiation Commission
+  (WCP-55, 1983), and desert is the background model of Shettle (1984); see the 6S User Guide
+  Version 2 (July 1997), Appendix III, subroutine AEROSO, pp. 88–91. Each backend maps these to
+  its nearest model.
+- **Surface.** `surface_elevation_m` is the ground's height above mean sea level. If neither it
+  nor `surface_pressure_hpa` is given, it defaults to the scene origin's height when a scene is
+  present, else to sea level. Water vapour and ozone are total columns above that surface.
+
+The document describes the atmospheric state only; which radiative-transfer backend computes it
+is chosen elsewhere.
+
+**Presets:** `midlatitude_summer_clear`, `midlatitude_summer_hazy`, `midlatitude_winter_clear`,
+`tropical_maritime`, `us_standard_clear` and `none`. Their aerosol loads are nominal scenario
+choices, not measurements.
+
+---
+
+## Run
+
+[`examples/vehicles_uav.run.yaml`](../examples/vehicles_uav.run.yaml):
+
+```yaml
+kind: run
+schema_version: 0
+metadata:
+  name: Car park, UAV camera, hazy
+scene: {path: scenes/vehicles.yaml}                 # relative to this file's directory
+sensor: {path: sensors/uav_multispectral.yaml}      # a path ... or {preset: sentinel2a_msi}
+atmosphere: {path: atmospheres/hazy_urban.yaml}     # exactly one of path and preset
+spectral_grid: {type: regular, start_nm: 400, stop_nm: 1000, step_nm: 1}   # optional
+transfer_step_nm: 5           # default 5; at least the grid step
+samples_per_pixel: 128        # 1 to 65 536; default 64
+seed: 7                       # required; 0 to 2**63 - 1
+outputs: [radiance, dn, material_id, class_mask, instance_mask]   # default [radiance]
+```
+
+Outputs: `radiance`, `dn`, `toa_reflectance`, `surface_reflectance`, `material_id`,
+`class_mask`, `instance_mask`; each at most once. `dn` needs the sensor's
+`optics.aperture_diameter_mm`.
+
+**Spectral sampling** follows [ADR-0001](adr/0001-render-decomposition.md). The renderer
+computes scene transfer (K_dir for the sun, K_sky for the sky) on a *transfer grid* with step
+`transfer_step_nm`, chosen from the smoothness of the material spectra. The at-sensor signal is
+assembled and integrated against the band responses on the *spectral grid*, onto which transfer
+is interpolated; the atmosphere backend forms its two-way gas terms at its own resolution before
+they are sampled there. When `spectral_grid` is omitted it is derived from the sensor: from the
+lowest to the highest full band support, with step min(1 nm, narrowest FWHM / 3), on multiples
+of the step. Sentinel-2A gives 428 to 2321 nm at 1 nm.
+
+**Checks within a run:** a sensor or atmosphere reference has exactly one of `path` and
+`preset`; a preset must exist (`reference_not_found` at `/sensor/preset` or
+`/atmosphere/preset`, listing the available presets); the grid has `start_nm < stop_nm`, whole
+steps (to within 1e-6 of a step) and at most 100 000 wavelengths; `transfer_step_nm` is at least
+the grid step; outputs are not repeated.
+
+---
+
+## Ids, paths and text
+
+**Id rule.** Material, object, band, semantic class and preset ids: 1 to 64 characters of
+lowercase ASCII letters, digits, `_` and `-`, starting with a letter (`^[a-z][a-z0-9_-]{0,63}$`).
+ASCII only, so look-alike characters (a Cyrillic `а` in `grаss`) cannot create two ids that
+print the same.
+
+**Spectrum id rule.** `collection:local_id`: the collection uses lowercase letters, digits and
+`_` (up to 64, starting with a letter); the local id is one or more parts separated by `/`, each
+using `A-Z a-z 0-9 . _ -`, starting with a letter, digit or `_` and not ending in `.`; no `..`,
+no URL; at most 256 characters.
+
+**Path rule.** Mesh files and run references are relative POSIX paths, resolved against the
+directory of the document that contains them. Each component uses only `A-Z a-z 0-9 . _ -`,
+starts with a letter, digit or `_`, does not end in `.` and is not a Windows device name (`CON`,
+`PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, with or without an extension); at most 1024
+characters. Rejected:
+
+| Example | Code |
+|---|---|
+| `/home/me/car.obj`, `~/car.obj`, `C:/car.obj` | `absolute_path` |
+| `https://host/car.obj`, `file:car.obj`, `s3://b/car.obj` | `url_not_allowed` |
+| `../car.obj`, `meshes/../../car.obj` | `path_traversal` |
+| `meshes\car.obj`, `./car.obj`, `a//b.obj`, `a/`, `.hidden/x.obj`, `a b.obj`, `car.obj.`, `nul.obj`, control or invisible characters | `invalid_path` |
+
+Files are never opened during validation. When a run is loaded with its documents, each
+referenced file is opened once, component by component, without following any symbolic link
+(a link anywhere in the path is `invalid_path`), non-blocking, and must be a regular file (a
+directory or FIFO is `invalid_path`); problems are reported at the referencing path, for example
+`run:/sensor/path`.
+
+**Text rule.** `name` (one line, at most 200 characters) and `description` (at most 4000, newlines
+and tabs allowed) may use any language, but must contain visible text and may not contain
+control, format (zero-width, bidirectional override, BOM), line or paragraph separator,
+surrogate, private-use or unassigned characters (which include the noncharacters).
+
+---
+
+## Checks across documents
+
+When a run is loaded with the documents it references (`load_run_bundle`), or the loaded
+documents are passed to `validate_run_documents`, these rules apply:
+
+| Code | Error | Warning |
+|---|---|---|
+| `band_outside_grid` | a band's core support (2⁻⁴; ±1 FWHM for a Gaussian) is not covered by the grid | its full support (2⁻⁹; ±1.5 FWHM Gaussian, ±0.66 FWHM order 8) is not covered |
+| `grid_too_coarse` | grid step > FWHM / 2 of the narrowest band | grid step > FWHM / 3 |
+| `spectrum_outside_grid` | a tabulated material does not cover the bands' core supports | it does not cover the whole grid |
+| `missing_dependency` | `dn` requested, the sensor has no aperture | |
+| `elevation_mismatch` | | scene origin height and atmosphere surface elevation differ by more than 200 m |
+
+An omitted grid is derived so that the band rules hold. When a band of a *preset* sensor is not
+covered, one more issue at `run:/spectral_grid` says what range is needed, since a preset cannot
+be edited. Library spectra are checked when material packs are built.
+
+---
+
+## Issues
+
+Every problem is an **issue**:
+
+| Field | Meaning |
+|---|---|
+| `document` | `scene`, `sensor`, `atmosphere` or `run` (empty if the kind is unknown) |
+| `source` | Where that document came from: a file path or `preset:<id>` (empty if not known) |
+| `path` | JSON Pointer (RFC 6901) to the offending value; `""` is the whole document |
+| `line` | 1-based source line when the document was read from YAML, else `null` |
+| `severity` | `error` or `warning`; a document with only warnings is valid |
+| `code` | A stable machine-readable code (see `orss.specs.codes.IssueCode`) |
+| `message` | What is valid and what was found |
+| `value` | The offending value as a JSON scalar; lists and mappings as JSON text; at most 120 characters |
+
+Issues are sorted by document, then path (list indices numerically), then errors before
+warnings, then code. At most 1000 are returned; the last then has code `too_many_issues` and
+says how many more there were. Every text field is valid UTF-8. Field errors and the rules that
+relate fields (references, duplicates, conflicts) are reported in the same pass: a bad angle
+does not hide an unknown material.
+
+A scene with four mistakes:
+
+```yaml
+kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 123.0, solar_azimuth_deg: 150}
+ground: {material: grass}
+objects:
+  car_1:
+    geometry: {type: box, size_m: [4.5, 1.8]}
+    material: red_pain
+    semantic_class: vehicle
+    instance_id: 1
+    colour: red
+materials:
+  grass: {reflectance: {type: constant, value: 0.2}}
+  red_paint: {reflectance: {type: constant, value: 0.4}}
+```
+
+```json
+{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/colour", "line": 11, "severity": "error", "code": "unknown_field", "message": "'colour' is not a field here; valid fields are geometry, transform, material, semantic_class, instance_id", "value": "red"}
+{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/geometry/size_m", "line": 7, "severity": "error", "code": "wrong_length", "message": "must be a list of exactly 3 numbers [x, y, z]; got 2 items", "value": "[4.5, 1.8]"}
+{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/material", "line": 8, "severity": "error", "code": "unknown_reference", "message": "material 'red_pain' is not in the materials table; defined materials are 'grass', 'red_paint'; did you mean 'red_paint'?", "value": "red_pain"}
+{"document": "scene", "source": "scene.yaml", "path": "/sun/solar_zenith_deg", "line": 3, "severity": "error", "code": "out_of_range", "message": "must be at least 0 and less than 90 degrees; got 123.0", "value": 123.0}
+```
+
+A warning, across documents:
+
+```json
+{"document": "sensor", "source": "sensors/uav.yaml", "path": "/bands/items/1", "line": null, "severity": "warning", "code": "band_outside_grid", "message": "band 'blue' (centre 475 nm, FWHM 30 nm) should be covered from 430 to 520 nm (response down to 2^-9), but the run's spectral grid covers 440 to 1000 nm; widen the run's spectral_grid or omit it to derive one", "value": "blue"}
+```
+
+---
+
+## Reading and writing
+
+**YAML is read** with PyYAML's safe parser (libyaml when installed, which is about ten times
+faster; both give the same results) and the YAML 1.2 core schema's `null`, `true`/`false` and
+float forms, with *decimal integers only*: `no`, `yes`, `on` and `off` are strings; `1e3` is
+1000.0; `012` is 12; `0x1F`, `0o17` and `1_000` stay strings (the safe direction); dates and
+timestamps are strings (the models parse them). The reader refuses, each with its own code:
+
+| Input | Code |
+|---|---|
+| More than 4 MiB, or more than 200 000 values (counted before anything is built) | `too_large` |
+| Mappings and lists nested more than 32 deep | `too_deep` |
+| Anchors (`&a`) and aliases (`*a`) | `alias_not_allowed` |
+| Tags other than `!!str` on a scalar (`!!python/...`, `!!binary`, `!!set`, `!custom`) | `tag_not_allowed` |
+| The same key twice in one mapping (message names both lines) | `duplicate_key` |
+| A list or mapping used as a key | `invalid_key` |
+| An integer longer than 30 digits | `number_too_long` |
+| An unpaired UTF-16 surrogate, raw or escaped | `invalid_unicode` |
+| Several documents in one text, or an empty text | `not_a_document` |
+| Anything else that is not YAML, or bytes that are not UTF-8 | `syntax_error` |
+
+Keys are always strings, exactly as written. A merge key `<<` is an ordinary (unknown) key.
+JSON gets the same size, value-count, depth, duplicate-key, integer and surrogate checks, with a
+single linear pre-scan before parsing. `NaN` and `Infinity` in JSON and `.nan` and `.inf` in
+YAML are read as numbers, so the models report them as `not_finite` at their path. A file is
+read through one descriptor, at most 4 MiB + 1 byte, and must be a regular file.
+
+**Writing is canonical**: fields in model order, fields equal to their defaults left out, maps
+sorted by id, no anchors, strings that another reader might retype (`"yes"`, `"1e3"`, `"null"`)
+quoted, lists of numbers in flow style, and floats written with Python's `repr`, so they read
+back exactly. Reading a dump and dumping it again gives identical text, and YAML and JSON dumps
+read back to equal documents.
+
+---
+
+## Versioning and additive growth
+
+Each document has `schema_version`. Version 0 covers Phase 1 of the
+[development plan](DEVELOPMENT_PLAN.md#62-what-is-modelled-by-phase).
+
+Changes that keep every valid version-0 document valid and meaning the same do **not** change
+the version:
+
+- a new optional field with a default (for example per-band GSD, or tabulated band responses);
+- a new variant in a `type` union (a new BRDF model such as `rpv`, terrain ground, an orbit
+  platform, a pushbroom camera, a new atmosphere model);
+- a new enum value (a new aerosol type or output product);
+- a new issue code.
+
+This is why every choice between kinds of thing is a mapping with a `type` field. Where v0 has
+only one kind (`brdf`, `ground`, `platform`, `spectral_grid`), `type` has a default and may be
+omitted; where it has several, `type` is required.
+
+A change that would make a valid document invalid or change its meaning (renaming or removing a
+field, changing a unit, a default or a convention) increments `schema_version`, and a
+**migration** is registered in `orss.services.specs.migrations.MIGRATIONS` under `(kind,
+old_version)`: a function from plain data of the old version to plain data of the next. Every
+document is migrated to the current version before validation. There are no migrations yet.
+Documents for a version this ORSS does not know are rejected with `unsupported_version` rather
+than half understood.
+
+---
+
+## JSON Schema
+
+```bash
+orss schema export                 # writes schemas/{scene,sensor,atmosphere,run}.schema.json
+orss schema export --out DIR       # somewhere else
+orss schema export --check         # writes nothing; exit 1 if any file is missing, stale or extra
+```
+
+An unusable output directory (a file, a symbolic link, a read-only directory, a directory named
+like a schema file) gives a one-line `error:` and exit code 2. Each file is written to a
+temporary file and renamed, so a failure never leaves a half-written schema.
+
+The schemas are JSON Schema 2020-12 in validation mode. Every property has a `title` (a form
+label with its unit, such as "Solar zenith (degrees)", "BRDF", "AOD at 550 nm") and a
+`description`; enums, bounds, defaults and the `type` discriminator of every union are present.
+They also carry the cross-field rules JSON Schema can express: unique outputs, exactly one of
+`path` and `preset`, not both surface pressure and elevation, and `origin` required for a `time`
+sun. Id-keyed maps use `additionalProperties` with a `propertyNames` pattern. Output is
+deterministic byte for byte, and a test fails if the committed files are stale.
+
+The other cross-field and cross-document rules are enforced only by ORSS validation, whose
+issues say what to change.
+
+---
+
+## Python API
+
+```python
+from pathlib import Path
+from orss.services.specs.documents import (
+    check_text,
+    check_file,
+    load_file,
+    dump_text,
+    validate_data,
+)
+from orss.services.specs.crosscheck import load_run_bundle, validate_run_documents
+from orss.services.specs.presets import list_presets, load_preset
+
+result = check_text(text, source="scene.yaml")  # never raises for a bad document
+if not result.ok:  # ok: no errors (warnings allowed)
+    for issue in result.issues:
+        print(issue.to_dict())
+
+scene = load_file(
+    Path("examples/scenes/flat_site.yaml"), "scene"
+)  # raises SpecLoadError / SpecValidationError
+print(dump_text(scene, "yaml"))
+
+bundle = load_run_bundle(Path("examples/flat_site_sentinel2.run.yaml"))
+print(bundle.spectral_grid, bundle.warnings)
+sensor = load_preset("sensor", "sentinel2a_msi")
+print(list_presets("atmosphere"))
+```
+
+`SpecLoadError` and `SpecValidationError` (both `OrssError`) carry the same `issues` list. The
+model base, rules and issue types are in `orss.specs`; the service functions above are in
+`orss.services.specs`.
