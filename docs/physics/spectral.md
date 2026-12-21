@@ -247,9 +247,12 @@ L_band = ∫ L(λ) R(λ) dλ / ∫ R(λ) dλ
 
 Band weights qᵢ on the grid are non-negative and sum to 1, so `L_band = Σ_i q_i L_i` lies
 between the minimum and maximum of L over the wavelengths where qᵢ > 0, and a constant
-spectrum is returned exactly. Two rules, chosen explicitly with `quadrature=`:
+spectrum is returned exactly. `quadrature=` is `"auto"` (the default everywhere), `"nodal"` or
+`"projected"`. `"auto"` means nodal for Gaussian and super-Gaussian responses and projected for
+tabulated ones; a `BandSet` may therefore mix rules, `BandSet.quadratures` reports the rule used
+per band and `BandSet.quadrature` what the caller asked for.
 
-**Nodal** (default): R is evaluated at the grid wavelengths and both integrals use the
+**Nodal** (`"auto"` for analytic bands): R is evaluated at the grid wavelengths and both integrals use the
 trapezoid rule on the products,
 
 ```
@@ -260,7 +263,8 @@ with wᵢ the bin widths of section 2. Exact whenever L·R is linear between gri
 On a **uniform** grid, for a smooth response a few steps wide, its error falls faster than any
 power of the step. On **non-uniform** grids it is only second order: inside a band where the
 step doubles abruptly (FWHM/step ≈ 3) the reviewer measured a 0.33 nm centroid error and a
-2.1 % band value error; such bands are now refused by the guard (5.3).
+2.1 % band value error; such bands are refused by the guard (5.3). It is also only second
+order at a hard cut by a grid end, so truncated bands are often refused (5.7).
 
 **Projected**: qᵢ is the exact integral of the response against the grid's hat function φᵢ
 (1 at λᵢ, 0 at its neighbours, linear between),
@@ -274,7 +278,12 @@ piecewise-linear interpolant of the spectrum exactly against the true response. 
 Σ qᵢ λᵢ equals the response's exactly on any grid (measured 1e-13 nm). But because it
 linearly interpolates the spectrum, the effective response is wider: Σ qᵢ λᵢ² exceeds ∫ λ² R
 by ∫ (λ − λₖ)(λₖ₊₁ − λ) R, about h²/6 in variance on a uniform grid. Use it for steep-edged
-responses, non-uniform grids, and FWHM/step below about 1.5.
+responses, non-uniform grids, bands cut by a grid end, and FWHM/step below the nodal threshold
+(1.51 for a Gaussian, 5.3). **The guard does not protect this rule**: its centroid is exact by
+construction and its expected width already includes its own broadening, so the comparison could
+never fail (20,000 of 20,000 random cases were accepted, including a 1 nm Gaussian on a 10 nm
+grid). The band value is exact *for the linearly interpolated spectrum*; that the spectrum is
+resolved by the grid is the caller's responsibility (section 6).
 
 **Trade-off, measured.** Gaussian band of FWHM 10 nm at 710 nm on a red-edge-like spectrum
 (0.05 + 0.45 / (1 + exp(−(λ − 715 nm)/12 nm))), worst case over 20 grid offsets per step,
@@ -282,9 +291,9 @@ truth from `scipy.integrate.quad`:
 
 | FWHM/step | nodal: band error | nodal: centroid error (nm) | nodal guard | projected: band error | projected guard |
 |---|---|---|---|---|---|
-| 0.5 | 2.5e-1 | 6.3 | refuses 20/20 | 3.0e-2 | accepts |
-| 1 | 2.6e-2 | 0.65 | refuses 20/20 | 5.2e-3 | accepts |
-| 1.5 | 5.0e-4 | 1.1e-2 | refuses 6/20 | 2.2e-3 | accepts |
+| 0.5 | 2.5e-1 | 6.3 | refuses 20/20 | 3.0e-2 | accepts (unguarded) |
+| 1 | 2.6e-2 | 0.65 | refuses 20/20 | 5.2e-3 | accepts (unguarded) |
+| 1.5 | 5.0e-4 | 1.1e-2 | refuses 20/20 (5.3) | 2.2e-3 | accepts (unguarded) |
 | 2 | 1.5e-6 | 3.0e-5 | accepts | 1.2e-3 | accepts |
 | 3 | 3.7e-9 | 1.2e-7 | accepts | 5.5e-4 | accepts |
 | 5 | 1.9e-9 | 5.7e-8 | accepts | 2.0e-4 | accepts |
@@ -298,24 +307,55 @@ of the two piecewise-linear interpolants exactly (a "mass matrix"), was rejected
 second-order accurate for a Gaussian R, with errors up to 3.9e-3 on the AC7 test where the
 nodal rule reaches 1e-8.
 
-### 5.3 The resolution guard
+### 5.3 The resolution guard (nodal rule)
 
-Every band's weights are checked before use. The realised centroid Σ qᵢ λᵢ and rms width
-of the weights are compared with the response's own exact values over the grid's span
-(for projected weights, the expected variance includes the exact interpolation term above).
-A band is refused with `ResponseUndersampledError`, whose message gives the local step and
-suggests a finer grid or `quadrature="projected"`, if
+Every nodal band's weights are checked before use. The realised centroid Σ qᵢ λᵢ and rms width
+of the weights are compared with the response's own exact values over the grid's span. A band is
+refused with `ResponseUndersampledError`, whose message gives the local step and suggests a finer
+grid or `quadrature="projected"`, if
 
 - the centroid differs by more than **10⁻³ FWHM**, or
 - the rms width differs by more than **5 %**.
 
-The width tolerance sits between two measured regimes: a Gaussian at FWHM/step 2 is realised
-to 2 × 10⁻⁵ and at FWHM/step 1 is off by up to 20 %. It must also tolerate a property of
-tabulated responses: a table is a piecewise-linear model, and sampled on a grid aligned with
-its own table it is realised narrower by h_table²/6 in variance (1.8 % in rms for a 5 nm
-Gaussian tabulated every 1 nm). For a band cut by a grid end and accepted with a lowered
-`min_coverage`, the nodal rule is second order at the cut, so the tolerances are relaxed to
-0.05 FWHM and 15 % (which still refuse FWHM/step 1.5 and below).
+These tolerances apply to **every** band, cut by a grid end or not. For a band cut by a grid end
+(accepted with a lowered `min_coverage`) the realised moments are compared with the exact moments
+of the truncated, renormalised response over the grid span. The nodal rule is only second order at
+a hard cut (centroid error about h²R(cut)/(12 ∫R), 1.6 × 10⁻³ FWHM for a Gaussian cut at its peak
+at FWHM/step 10, 6 × 10⁻³ at FWHM/step 5), so many truncated bands are refused; the message then
+says that the band is cut by the grid end and recommends `quadrature="projected"` (exact in
+centroid at a cut, measured 2 × 10⁻¹³ nm) or extending the grid. An earlier version relaxed the
+tolerances to 0.05 FWHM and 15 % for such bands and thereby switched the guard off: a Gaussian at
+FWHM/step 1.1 with coverage 0.998 was accepted with a 0.023 FWHM centroid error.
+
+**Acceptance does not depend on where the band sits relative to the nodes.** The check is made
+for the band as given and for the band shifted by 16 equally spaced sub-step offsets (j/16 of
+the local grid step, j = 0…15), against the exact moments of the shifted response over the span;
+the band is refused if any offset fails. The offsets are evaluated together as one vectorised
+array operation per band, at construction. Without this a Gaussian centred exactly on a node or
+exactly midway between two has zero centroid error by symmetry and passed on width alone down to
+FWHM/step 1.21, while the same band at other offsets was refused below 1.5; a `BandSet` could be
+accepted and then raise when shifted by a fraction of a nanometre (30 of 101 smile shifts between
+0 and 1 nm for a 1.5 nm band on a 1 nm grid).
+
+**Threshold.** With this rule a nodal Gaussian is accepted at every offset from **FWHM/step
+about 1.51** upward (measured 1.512) and refused at every offset below it (tested: refused at all
+of 40 offsets for FWHM/step 1.2, 1.3, 1.4, 1.45; accepted at all of 40 for 1.6, 2, 3). The limit
+is set by the centroid (worst node phase, a quarter step from a node); the width is within about a
+tenth of its tolerance there.
+
+The width tolerance sits between two measured regimes: a Gaussian at FWHM/step 2 is realised to
+2 × 10⁻⁵ and at FWHM/step 1 is off by up to 20 %. It must also tolerate a property of tabulated
+responses requested with the nodal rule: a table is a piecewise-linear model, and sampled on a
+grid aligned with its own table it is realised narrower by h_table²/6 in variance (1.8 % in rms
+for a 5 nm Gaussian tabulated every 1 nm).
+
+**Limits.** The guard compares whole-band moments, so it can miss sub-structure whose errors
+cancel between parts of a band; this is why a table defaults to the projected rule. A table
+requested explicitly with `"nodal"` is not reliably protected (the shifted offsets catch most
+cases: a two-lobed table of 1.2 nm lobes 40 nm apart on a 1 nm grid, whose unshifted nodal band
+was off by 0.031 of the spectrum amplitude although the whole-band moments agreed, is now refused;
+the worst accepted case among 160 random comb-like tables was 0.4 % of the amplitude). Under the
+projected rule there is no guard at all (5.2).
 
 ### 5.4 Gaussian responses
 
@@ -374,7 +414,10 @@ The integrals run over the grid's span only. `SpectralResponse.coverage(grid)` a
 computed exactly from its definition.
 
 - **Below `min_coverage`** (default 0.999): `ResponseTruncatedError`, stating the coverage and
-  how far the grid must extend (computed by bisection on the exact integral). A 10 nm Gaussian
+  how far the grid must extend (computed by bisection on the exact integral, with the printed
+  start rounded down and the end rounded up at the 6 digits shown, so that a grid extended to
+  the advised value is accepted; the coverage and `min_coverage` are printed with enough digits
+  to tell them apart). A 10 nm Gaussian
   band centred on the grid start has coverage 0.5, and renormalising it moves its effective
   centre 3.4 nm inwards (σ√(2/π)), a 3.4 % bias on a 1 %/nm slope;
   this is the same no-silent-renormalisation rule as for NaN and for partly covered `rebin`
@@ -383,11 +426,11 @@ computed exactly from its definition.
   effective centre moved.
 - **Wholly outside** (coverage 0): `ResponseOutsideGridError`, saying whether the support
   misses the grid or overlaps it only where R is zero or negligible.
-- **Unresolved**: `ResponseUndersampledError` (5.3).
+- **Unresolved**: `ResponseUndersampledError` (5.3), nodal rule only.
 
 ### 5.8 BandSet and smile
 
-`BandSet(responses, grid, *, quadrature="nodal", min_coverage=0.999)` and
+`BandSet(responses, grid, *, quadrature="auto", min_coverage=0.999)` and
 `BandSet.from_gaussians(grid, *, centre_nm, fwhm_nm, order=2, ...)` compile all bands into a
 dense weight matrix Q of shape (n_bands, n), rows summing to 1, and are immutable.
 `apply(values)` on an array of shape (…, n) (any real dtype or memory order, masked elements
@@ -397,7 +440,9 @@ inputs are zeroed for the product and a second product of the NaN mask with the
 positive-weight pattern marks the affected bands. A (512, 512, 2101) float32 cube through 200
 bands takes 0.63 s with a peak of 0.4 GiB above the input (the previous sparse implementation
 took 12.9 s and peaked 6.6 GiB above it). `BandSet` also exposes per-band `coverage`,
-`centroid_nm`, `fwhm_nm` and `equivalent_width_nm`, all read-only.
+`centroid_nm`, `fwhm_nm` and `equivalent_width_nm`, all read-only, and `quadratures`, the rule
+used for each band. A `BandSet` pickles (it is rebuilt from its responses, grid and options) and
+compares and hashes by those and the requested quadrature and `min_coverage`.
 
 Spectral smile is modelled by `BandSet.shifted(shift_nm)`, which returns a new band set with
 band *b* moved by `shift_nm[b]` nm (or one scalar for all bands), keeping the quadrature and
@@ -408,10 +453,10 @@ or `ResponseTruncatedError`.
 
 | Situation | Rule |
 |---|---|
-| Gaussian band, uniform grid, nodal | FWHM/step ≥ 2, 3 recommended; refused below about 1.5 |
-| Below that | use `quadrature="projected"` or a finer grid |
+| Gaussian band, uniform grid, nodal | FWHM/step ≥ 2, 3 recommended; refused below 1.51 (the nodal threshold, 5.3) |
+| Below the nodal threshold | use `quadrature="projected"` or a finer grid; the projected rule is not guarded, so the *spectrum* must be resolved by the grid |
 | Spectral features (lines, edges) | at least 2 steps per feature FWHM, or compute on a finer grid and `rebin` first; neither quadrature can recover structure the grid does not resolve |
-| Tabulated or steep-edged responses (nodal) | step no larger than the narrowest edge (rise or fall) of the response |
+| Tabulated or steep-edged responses (nodal) | step no larger than the narrowest edge (rise or fall) of the response; tables default to projected |
 | Non-uniform grids | the nodal rule is second order; prefer projected, or a uniform grid |
 | Grid ends | extend the grid at least 1.3 FWHM beyond the outermost band centres (coverage 0.999 for a Gaussian, at 3.09σ), preferably 2.55 FWHM (the full ±6σ support) |
 | Simulation grid | the plan's 1 nm grid from 400 to 2500 nm (section 6.3) resolves Gaussian bands of FWHM ≥ 3 nm (≥ 2 nm at the minimum); it must be extended for bands centred within 1.3 FWHM of its ends (13 nm for a 10 nm band) |
