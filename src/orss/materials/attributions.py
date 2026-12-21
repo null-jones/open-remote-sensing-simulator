@@ -40,9 +40,9 @@ __all__ = [
     "required_attributions",
 ]
 
-#: Baldridge et al. (2009), required with the ECOSTRESS library by the owner's decision of
-#: 2026-12-21 in addition to the library's own citation. OpenSpecLib's footer names only
-#: Meerdink et al. (2019); this entry is added to it, not instead of it.
+#: Baldridge et al. (2009) describe the ASTER spectral library, which the ECOSTRESS library
+#: contains. OpenSpecLib's footer names only Meerdink et al. (2019); this project adds the
+#: earlier paper to that citation, not instead of it.
 BALDRIDGE_2009: Final = (
     "Baldridge, A.M., Hook, S.J., Grove, C.I., Rivera, G., 2009. The ASTER spectral library "
     "version 2.0. Remote Sensing of Environment, 113, 711-715. "
