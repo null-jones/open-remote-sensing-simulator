@@ -395,13 +395,14 @@ def _invalid_result(
     errors = sum(i.is_error for i in issues)
     head = head_revision(layout, kind, name)
     prefix = "Dry run: the" if dry_run else "Nothing was saved: the"
+    outcome = "" if verb == "nothing was saved" else f"; {verb}"
     return SaveResult(
         kind=kind,
         name=name,
         created=False,
         revision=None,
         previous_revision_id=None if head is None else head.revision_id,
-        message=f"{prefix} {kind} is not valid ({errors} error(s)); {verb}. Fix the issues "
+        message=f"{prefix} {kind} is not valid ({errors} error(s)){outcome}. Fix the issues "
         "listed in 'issues' and try again.",
         dry_run=dry_run,
         valid=False,

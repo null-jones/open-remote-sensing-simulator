@@ -67,8 +67,8 @@ ORSS simulates spectral imagery. A PROJECT holds four kinds of DOCUMENT (YAML):
 5. An edit of a scene, sensor or atmosphere is accepted even if it breaks a saved run; the
    result then lists runs_now_invalid. check_documents(project) checks everything again.
 
-A clean check (no errors; read the warnings) means the documents are complete and
-consistent. Nothing checks geometry: that
+A clean check (no errors; read any issues with severity warning) means the documents are
+complete and consistent. Nothing checks geometry: that
 objects do not overlap or sink into the ground, that the platform is above them, or that they
 are inside the camera's view. Work that out yourself. The image covers about
 altitude_m * pixel_pitch_um / focal_length_mm / 1000 metres per pixel, times columns and rows.

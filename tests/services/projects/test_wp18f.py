@@ -296,13 +296,14 @@ def test_snapshot_retries_when_a_pinned_document_changes(
     real = documents_module._check_pinned_set
     calls: list[int] = []
 
-    def check(layout: store.Layout, run: object, pins: object) -> None:
-        real(layout, run, pins)  # type: ignore[arg-type]
+    def check(layout: store.Layout, run: object, pins: object) -> object:
+        found = real(layout, run, pins)  # type: ignore[arg-type]
         if not calls:
             save_document(
                 full, "scene", "flat", scene_text.replace("Flat calibration", "X"), base_revision=1
             )
         calls.append(1)
+        return found
 
     monkeypatch.setattr(documents_module, "_check_pinned_set", check)
     snap = snapshot_run(full, "main")

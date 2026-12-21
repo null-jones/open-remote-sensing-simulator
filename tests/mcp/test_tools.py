@@ -529,7 +529,7 @@ def test_a_patch_names_the_revision_it_was_applied_to(project: Call) -> None:
         name="main",
         patch={"sun": {"solar_zenith_deg": 30}},
     )
-    assert patched.data["applied_to"] == 1
+    assert patched.data["applied_to_revision"] == 1
     assert patched.data["revision"] == 2
     typo = project(
         "patch_document",
@@ -539,3 +539,21 @@ def test_a_patch_names_the_revision_it_was_applied_to(project: Call) -> None:
         patch=[{"op": "replace", "path": "/sun/solar_zenit_deg", "value": 1}],
     )
     assert "did you mean 'solar_zenith_deg'?" in typo.data["error"]["message"]
+
+
+def test_a_draft_of_an_existing_document_asks_for_and_accepts_the_revision(project: Call) -> None:
+    text = content.example("scene", "full").replace("material: concrete", "material: concrte")
+    rejected = project("write_document", project="demo", kind="scene", name="main", content=text)
+    assert "base_revision=1" in rejected.data["next"]
+    fix = {"objects": {"office": {"material": "concrete"}}, "sun": {"solar_zenith_deg": 30}}
+    fixed = project(
+        "patch_document",
+        project="demo",
+        kind="scene",
+        name="main",
+        draft_id=rejected.data["draft_id"],
+        patch=fix,
+        base_revision=1,
+    )
+    assert fixed.data["saved"]
+    assert fixed.data["revision"] == 2

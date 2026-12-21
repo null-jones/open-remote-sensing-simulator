@@ -130,13 +130,17 @@ def patch_draft(
     patch: object,
     *,
     patch_format: PatchFormat = "json_patch",
+    base_revision: RevisionRef | None = None,
     dry_run: bool = False,
     author: str = "anonymous",
     message: str = "",
 ) -> SaveResult:
     """Apply ``patch`` to a draft as it was written (defaults are not filled in) and save the
     outcome like :func:`~orss.services.projects.save_document`. A result that is still invalid
-    updates the draft under the same id; a saved one removes it."""
+    updates the draft under the same id; a saved one removes it.
+
+    ``base_revision`` replaces the one the draft was written with (needed when an existing
+    document was written without one)."""
     draft = store.get(root, kind, name, draft_id)
     if isinstance(patch, str):
         patch = load_patch_text(patch)
@@ -149,7 +153,7 @@ def patch_draft(
         kind,
         name,
         patched,
-        base_revision=draft.base_revision,
+        base_revision=draft.base_revision if base_revision is None else base_revision,
         author=author,
         message=message,
         dry_run=dry_run,
@@ -158,5 +162,6 @@ def patch_draft(
         if saved.valid:
             store.drop(draft_id)
         else:
-            store.keep(root, kind, name, patched, draft.base_revision, draft_id=draft_id)
+            base = draft.base_revision if base_revision is None else base_revision
+            store.keep(root, kind, name, patched, base, draft_id=draft_id)
     return saved

@@ -140,7 +140,9 @@ class PatchDocument(_Args):
         "(an object holding only what changes; null deletes a key)."
     )
     base_revision: int | str | None = Field(
-        default=None, description="Optional: fail if the current revision is not this one."
+        default=None,
+        description="Optional: fail if the current revision is not this one. With draft_id "
+        "of an existing document: the revision you read.",
     )
     dry_run: bool = Field(default=False, description="Only validate; save nothing.")
     message: str = Message
@@ -354,6 +356,13 @@ def _write_document(context: Context, args: WriteDocument) -> types.CallToolResu
         data["draft_id"] = draft
         if draft is not None:
             data["next"] = "fix it with patch_document and this draft_id; no need to resend"
+            exists = list_documents(root, args.kind, limit=1000).documents
+            current = next((d.revision_count for d in exists if d.name == args.name), None)
+            if current is not None and args.base_revision is None:
+                data["next"] += (
+                    f". The {args.kind} {args.name!r} already exists (revision {current}): pass "
+                    f"base_revision={current} with that patch"
+                )
     return results.result(data)
 
 
@@ -371,6 +380,7 @@ def _patch_document(context: Context, args: PatchDocument) -> types.CallToolResu
             args.draft_id,
             patch,
             patch_format=patch_format,
+            base_revision=args.base_revision,
             dry_run=args.dry_run,
             author=context.author,
             message=args.message,
@@ -397,7 +407,7 @@ def _patch_document(context: Context, args: PatchDocument) -> types.CallToolResu
             "saved": done.saved,
             "changed": done.changed if done.valid else None,
             "dry_run": done.dry_run or None,
-            "applied_to": done.base_revision_number,
+            "applied_to_revision": done.base_revision_number,
             "revision": None if done.revision is None else done.revision.number,
             "message": done.message,
             **_after_edit(root, args.kind, args.name, done.saved),
@@ -714,8 +724,9 @@ TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "patch_document",
         "Change part of a saved document without resending it. Validated first and saved only if "
-        "valid; dry_run=true tries it out. Returns valid, saved, revision, issues and runs that "
-        "stopped being valid. With draft_id it fixes a rejected write.",
+        "valid. Returns valid, saved, revision, issues and the runs that are now invalid; "
+        "dry_run=true checks the document but not the runs that use it. With draft_id it fixes "
+        "a rejected write.",
         PatchDocument,
         _patch_document,
         read_only=False,

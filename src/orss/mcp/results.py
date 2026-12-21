@@ -144,6 +144,7 @@ def service_error(exc: OrssError) -> types.CallToolResult:
         )
     current = info.details.get("current_number")
     if info.code == "revision_conflict" and current is not None:
+        data["details"] = {"current_number": current}
         # The service names the revision by its long id; these tools speak in numbers.
         data["message"] = (
             "Nothing was saved: the document has changed, or no base_revision was given. The "
