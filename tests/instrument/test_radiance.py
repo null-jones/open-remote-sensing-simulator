@@ -10,7 +10,7 @@ import math
 
 import numpy as np
 import pytest
-from tests.instrument.builders import C_M_S, H_J_S, make_params, sensor_spec
+from instrument_kit import C_M_S, H_J_S, make_params, sensor_spec
 
 from orss.core import BandSet, GaussianResponse, SpectralGrid, SuperGaussianResponse
 from orss.errors import (
@@ -30,6 +30,7 @@ from orss.instrument import (
 )
 
 GRID = SpectralGrid.regular(400.0, 900.0, 1.0)
+SEEDS = np.random.SeedSequence(160_001).spawn(5)  # 0-3: random band sets; 4: chunking test
 
 
 def test_hand_computed_electrons() -> None:
@@ -94,9 +95,10 @@ def test_random_band_sets_match_independent_implementation(camera: str, seed_ind
 
     Tolerance 2e-4 relative: the difference between the core's nodal rule on a 1 nm grid and a
     0.02 nm trapezoid for a band at least 15 nm wide and a radiance varying over >= 100 nm
-    (measured about 1e-6; 200 times margin). Seeds from SeedSequence(1_6_0001), spawned.
+    (measured about 1e-6; 200 times margin). Seeds: one root SeedSequence(160_001), spawned once
+    into ``SEEDS``.
     """
-    rng = np.random.default_rng(np.random.SeedSequence(160_001).spawn(8)[seed_index])
+    rng = np.random.default_rng(SEEDS[seed_index])
     n_bands = 5
     centres = np.sort(rng.uniform(480.0, 820.0, n_bands))
     fwhm = rng.uniform(15.0, 45.0, n_bands)
@@ -177,7 +179,7 @@ def test_chunking_does_not_change_results_and_one_dimensional_input() -> None:
     """The result is independent of the block size (rows are independent; only BLAS summation
     order differs, so 1e-12 relative, about 1e4 times the rounding error); a single spectrum
     (1-D) gives a ``(n_bands,)`` result."""
-    rng = np.random.default_rng(np.random.SeedSequence(160_002))
+    rng = np.random.default_rng(SEEDS[4])
     bands = BandSet.from_gaussians(GRID, centre_nm=[500.0, 700.0], fwhm_nm=30.0)
     cube = rng.uniform(0.0, 1.0, (7, 5, GRID.size))
     params = make_params()
@@ -217,7 +219,7 @@ def test_parameters_from_spec_values_and_default_gain() -> None:
     params = detector_parameters_from_spec(spec)
     assert params.pixel_solid_angle_sr == pytest.approx(4e-10, rel=1e-12, abs=0)
     assert params.aperture_area_m2 == pytest.approx(math.pi * 0.05**2, rel=1e-12, abs=0)
-    assert params.gain_e_per_dn == pytest.approx(40_950 / 4095, rel=1e-12, abs=0)
+    assert params.gain_electrons_per_dn == pytest.approx(40_950 / 4095, rel=1e-12, abs=0)
     assert params.max_dn == 4095
     assert params.dark_electrons == pytest.approx(10.0, rel=1e-12, abs=0)
 

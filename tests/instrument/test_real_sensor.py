@@ -196,11 +196,11 @@ def test_hypso1_monte_carlo_matches_the_analytic_snr() -> None:
     bands = band_set_from_spec(spec, grid)
     s = float(signal_electrons(np.full(grid.size, RADIANCE), grid, bands, params)[0])
     result = analytic_snr(np.array([s]), params)
-    gain = params.gain_e_per_dn
+    gain = params.gain_electrons_per_dn
     variance_dn = float(result.total_variance_e2[0]) / gain**2
     renders = []
     for seed in np.random.SeedSequence(MC_SEED).spawn(10):
-        dn = detect(np.full(400_000, s), params, np.random.default_rng(seed))
+        dn = detect(np.full(400_000, s), params, seed)
         renders.append(dn.astype(np.float64))
     n, r = renders[0].size, len(renders)
     means = np.array([x.mean() for x in renders])

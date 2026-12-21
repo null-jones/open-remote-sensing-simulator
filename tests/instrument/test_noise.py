@@ -1,17 +1,23 @@
 """WP-1.6 AC3, AC4, AC5: temporal noise, fixed-pattern noise, saturation, quantisation.
 
 Monte Carlo tests compare the mean and the variance of independent renders with the analytic
-values. Seeds: ``np.random.SeedSequence(ROOT_SEED).spawn(...)``; the root seeds are recorded
-as constants. A z-score bound of 5 is applied to the mean and to the sample variance, whose
-standard error includes the fourth moment (variance of the sample variance), not only the
-variance of the mean.
+values. Seeds: ``ROOT = SeedSequence(160_103)`` is spawned **once** into ``SEEDS``; every test
+uses its own named entry (``S_...``), and a test that needs several independent renders spawns
+from its own entry (a SeedSequence child may be spawned from once, so no two tests share a
+stream). A z-score bound of 5 is applied to the mean and to the sample variance, whose standard
+error includes the fourth moment (variance of the sample variance), not only the variance of the
+mean.
+
+The frame-noise functions take a seed and derive one stream per detector row (axis 0), so
+signals here are laid out ``(pixel, frame)`` with each pixel a row: the many frames of a pixel
+are then one row's draw, which is both fast and a valid independent sample.
 """
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
-from tests.instrument.builders import make_params
+from instrument_kit import make_params
 
 from orss.errors import (
     InstrumentShapeError,
@@ -31,9 +37,20 @@ from orss.instrument import (
     make_prnu_map,
 )
 
-ELECTRON_SEED = 160_101  # root SeedSequence entropy, electron-level Monte Carlo
-DN_SEED = 160_102
-FPN_SEED = 160_103
+ROOT = np.random.SeedSequence(160_103)  # the one root of every seed in this module
+(
+    S_ELECTRON,
+    S_DN,
+    S_MAPS,
+    S_MULTIPLICATIVE,
+    S_OFFSET,
+    S_PIXEL_BUDGET,
+    S_LARGE,
+    S_QUANT,
+    S_READ_AFTER_SAT,
+    S_MISC,
+    S_REPRO,
+) = ROOT.spawn(11)
 N_PIXELS = 100_000
 N_RENDERS = 10
 Z_MAX = 5.0
@@ -79,18 +96,20 @@ def test_electron_mean_and_variance_match_analytic(signal_e: float) -> None:
     Poisson with the summed mean (fourth cumulant S + D); read noise is Gaussian (cumulant 0).
     """
     params = make_params()
-    seeds = np.random.SeedSequence(ELECTRON_SEED).spawn(N_RENDERS)
     renders = []
-    for seed in seeds:
-        rng = np.random.default_rng(seed)
-        charge = collect_charge(np.full(N_PIXELS, signal_e), params, rng)
-        renders.append(add_read_noise(charge, params, rng))
+    for seed in S_ELECTRON.spawn(N_RENDERS):
+        charge = collect_charge(np.full(N_PIXELS, signal_e), params, seed)
+        renders.append(add_read_noise(charge, params, seed))
     mean = signal_e + 10.0
     variance = signal_e + 10.0 + 100.0
     z_mean, z_var, se_ratio = z_scores(renders, mean, variance, kappa4=signal_e + 10.0)
     assert abs(z_mean) < Z_MAX
     assert abs(z_var) < Z_MAX
-    assert 0.4 < se_ratio < 2.5  # the analytic SE agrees with the spread of independent renders
+    # The analytic SE should agree with the spread of independent renders. The empirical SE
+    # comes from 10 renders, so its relative error is about 1/sqrt(2 * 9) = 24%; the bound
+    # [0.4, 2.5] is about +-3.8 / -3.2 sigma of that (a 1.2e-4 chance of a false failure at
+    # most), not 5 sigma; it is a cross-check of the formula, the |z| bounds above carry the test.
+    assert 0.4 < se_ratio < 2.5
 
 
 @pytest.mark.parametrize("signal_e", SIGNALS_E[1:])
@@ -103,11 +122,10 @@ def test_dn_mean_and_variance_match_analytic(signal_e: float) -> None:
     negligible (2e-8 of pixels). SE of the variance uses the DN-scale fourth cumulant.
     """
     params = make_params()
-    gain = params.gain_e_per_dn
-    seeds = np.random.SeedSequence(DN_SEED).spawn(N_RENDERS)
+    gain = params.gain_electrons_per_dn
     renders = [
-        detect(np.full(N_PIXELS, signal_e), params, np.random.default_rng(s)).astype(np.float64)
-        for s in seeds
+        detect(np.full(N_PIXELS, signal_e), params, s).astype(np.float64)
+        for s in S_DN.spawn(N_RENDERS)
     ]
     mean = (signal_e + 10.0) / gain
     variance = (signal_e + 10.0 + 100.0) / gain**2 + 1.0 / 12.0
@@ -121,7 +139,7 @@ def test_mean_signal_zero_gives_dark_only_statistics() -> None:
     """S = 0: only dark and read noise; mean D, variance D + sigma_read^2 (covered above too,
     this one checks DN is a plain unsigned type and not all zero)."""
     params = make_params(read_noise_electrons=0.0, dark_current_electrons_per_s=5e5)
-    dn = detect(np.zeros(1000), params, np.random.default_rng(1))
+    dn = detect(np.zeros(1000), params, S_MISC)
     assert dn.dtype == np.uint16
     assert dn.mean() > 0
 
@@ -170,14 +188,12 @@ def test_fixed_pattern_maps_statistics() -> None:
     the mean is s/sqrt(N) and of the std sqrt((mu4 - s^4 (N-3)/(N-1)) / N) / (2 s) with mu4 the
     distribution's fourth central moment (3 s^4 for a Gaussian, from the log-normal moments for
     the dark-current map); |z| < 5."""
-    root = np.random.SeedSequence(FPN_SEED)
-    child = root.spawn(3)
+    child = S_MAPS.spawn(3)
     s_prnu, s_off, s_drnu, n = 0.02, 3.5, 0.5, 1_000_000
-    prnu = make_prnu_map((1000, 1000), relative_std=s_prnu, rng=np.random.default_rng(child[0]))
-    offset = make_offset_map((1000, 1000), std_electrons=s_off, rng=np.random.default_rng(child[1]))
-    drnu = make_dark_current_map(
-        (1000, 1000), relative_std=s_drnu, rng=np.random.default_rng(child[2])
-    )
+    f64 = {"dtype": np.float64}  # float64 here: the statistics are those of the distribution
+    prnu = make_prnu_map((1000, 1000), relative_std=s_prnu, seed=child[0], **f64)
+    offset = make_offset_map((1000, 1000), std_electrons=s_off, seed=child[1], **f64)
+    drnu = make_dark_current_map((1000, 1000), relative_std=s_drnu, seed=child[2], **f64)
     assert abs(prnu.mean() - 1.0) / (s_prnu / np.sqrt(n)) < Z_MAX
     assert abs(prnu.std(ddof=1) - s_prnu) / (s_prnu / np.sqrt(2 * n)) < Z_MAX
     assert abs(offset.mean()) / (s_off / np.sqrt(n)) < Z_MAX
@@ -193,28 +209,23 @@ def test_fixed_pattern_maps_statistics() -> None:
 
 
 def test_dark_current_map_cannot_be_negative_at_its_limit() -> None:
-    drnu = make_dark_current_map(
-        (200_000,), relative_std=MAX_DRNU_RELATIVE_STD, rng=np.random.default_rng(1)
-    )
+    drnu = make_dark_current_map((200_000,), relative_std=MAX_DRNU_RELATIVE_STD, seed=S_MISC)
     assert drnu.min() > 0
     assert np.isfinite(drnu).all()
 
 
 def test_fixed_pattern_maps_are_reusable_and_reproducible() -> None:
-    """AC4: a map depends only on its own generator; drawing frames does not change it."""
-    a = make_prnu_map((8, 8, 2), relative_std=0.01, rng=np.random.default_rng(5))
-    frames_rng = np.random.default_rng(6)
-    detect(np.full((8, 8, 2), 100.0), make_params(), frames_rng, prnu_gain=a)
-    b = make_prnu_map((8, 8, 2), relative_std=0.01, rng=np.random.default_rng(5))
+    """AC4: a map depends only on its own seed; drawing frames does not change it; with a
+    standard deviation of 0 it is exactly uniform."""
+    a = make_prnu_map((8, 8, 2), relative_std=0.01, seed=5)
+    detect(np.full((8, 8, 2), 100.0), make_params(), 6, prnu_gain=a)
+    b = make_prnu_map((8, 8, 2), relative_std=0.01, seed=5)
     assert np.array_equal(a, b)
+    assert not np.array_equal(a, make_prnu_map((8, 8, 2), relative_std=0.01, seed=6))
+    assert np.array_equal(make_prnu_map((4, 4), relative_std=0.0, seed=1), np.ones((4, 4)))
+    assert np.array_equal(make_offset_map((4, 4), std_electrons=0.0, seed=1), np.zeros((4, 4)))
     assert np.array_equal(
-        make_prnu_map((4, 4), relative_std=0.0, rng=np.random.default_rng(1)), np.ones((4, 4))
-    )
-    assert np.array_equal(
-        make_offset_map((4, 4), std_electrons=0.0, rng=np.random.default_rng(1)), np.zeros((4, 4))
-    )
-    assert np.array_equal(
-        make_dark_current_map((4, 4), relative_std=0.0, rng=np.random.default_rng(1)),
+        make_dark_current_map((4, 4), relative_std=0.0, seed=1),
         np.ones((4, 4)),
     )
 
@@ -225,20 +236,20 @@ def test_prnu_and_dark_factor_are_multiplicative_in_the_frame_statistics() -> No
     the per-pixel Poisson standard error sqrt(mean / frames). Additive-gain and additive-offset
     alternatives differ by far more than 5 SE (asserted)."""
     params = make_params(read_noise_electrons=0.0, dark_current_electrons_per_s=20_000.0)  # D = 40
-    seeds = np.random.SeedSequence(FPN_SEED + 1).spawn(3)
-    prnu = make_prnu_map((16,), relative_std=0.1, rng=np.random.default_rng(seeds[0]))
-    drnu = make_dark_current_map((16,), relative_std=1.0, rng=np.random.default_rng(seeds[1]))
+    seeds = S_MULTIPLICATIVE.spawn(3)
+    prnu = make_prnu_map((16, 1), relative_std=0.1, seed=seeds[0], dtype=np.float64)
+    drnu = make_dark_current_map((16, 1), relative_std=1.0, seed=seeds[1], dtype=np.float64)
     signal, frames, dark = 400.0, 4000, 40.0
-    rng = np.random.default_rng(seeds[2])
+    # Layout (pixel, frame): 16 rows (pixels) of 4000 frames; the maps are per row.
     charge = collect_charge(
-        np.full((frames, 16), signal), params, rng, prnu_gain=prnu, dark_current_gain=drnu
+        np.full((16, frames), signal), params, seeds[2], prnu_gain=prnu, dark_current_gain=drnu
     )
-    mean = charge.mean(axis=0)
-    expected = signal * prnu + dark * drnu
+    mean = charge.mean(axis=1)
+    expected = signal * prnu[:, 0] + dark * drnu[:, 0]
     se = np.sqrt(expected / frames)
     assert np.all(np.abs(mean - expected) / se < Z_MAX)
-    wrong_additive_gain = signal + (prnu - 1.0) + dark * drnu
-    wrong_additive_dark = signal * prnu + dark + (drnu - 1.0)
+    wrong_additive_gain = signal + (prnu[:, 0] - 1.0) + dark * drnu[:, 0]
+    wrong_additive_dark = signal * prnu[:, 0] + dark + (drnu[:, 0] - 1.0)
     assert np.abs(wrong_additive_gain - expected).max() > 20 * se.max()
     assert np.abs(wrong_additive_dark - expected).max() > 20 * se.max()
 
@@ -251,16 +262,14 @@ def test_offset_is_added_after_read_noise_unsampled_unfloored_and_may_be_negativ
     20000 frames x 8 pixels; |z| < 5 on mean and on the sample variance (fourth cumulant D)."""
     params = make_params(dark_current_electrons_per_s=250.0)  # D = 0.5 e-
     offsets = np.array([-30.0, -20.0, -10.0, -5.0, 0.0, 5.0, 20.0, 30.0])
-    rng = np.random.default_rng(np.random.SeedSequence(FPN_SEED + 6))
     frames = 20_000
-    charge = collect_charge(np.zeros((frames, 8)), params, rng)
-    noisy = add_offset_pattern(add_read_noise(charge, params, rng), offsets)
+    # Layout (pixel, frame): one row of 20000 frames per offset value.
+    charge = collect_charge(np.zeros((8, frames)), params, S_OFFSET)
+    noisy = add_offset_pattern(add_read_noise(charge, params, S_OFFSET), offsets[:, np.newaxis])
     assert noisy.min() < -30.0  # negative electrons survive: no floor
     variance = 0.5 + 100.0
     for i, o in enumerate(offsets):
-        z_mean, z_var, _ = z_scores(
-            list(noisy[:, i].reshape(10, -1)), 0.5 + o, variance, kappa4=0.5
-        )
+        z_mean, z_var, _ = z_scores(list(noisy[i].reshape(10, -1)), 0.5 + o, variance, kappa4=0.5)
         assert abs(z_mean) < Z_MAX, (o, z_mean)
         assert abs(z_var) < Z_MAX, (o, z_var)
 
@@ -290,16 +299,16 @@ def test_pixel_to_pixel_statistics_match_the_fixed_pattern_budget(
     dark = dark_rate * 2e-3
     n = 200_000
     renders = []
-    for seed in np.random.SeedSequence(FPN_SEED + 3).spawn(N_RENDERS):
+    for seed in S_PIXEL_BUDGET.spawn(N_RENDERS):
         child = seed.spawn(4)
-        prnu = make_prnu_map((n,), relative_std=s_p, rng=np.random.default_rng(child[0]))
-        drnu = make_dark_current_map((n,), relative_std=s_d, rng=np.random.default_rng(child[1]))
-        offset = make_offset_map((n,), std_electrons=s_o, rng=np.random.default_rng(child[2]))
-        rng = np.random.default_rng(child[3])
+        f64 = {"dtype": np.float64}
+        prnu = make_prnu_map((n,), relative_std=s_p, seed=child[0], **f64)
+        drnu = make_dark_current_map((n,), relative_std=s_d, seed=child[1], **f64)
+        offset = make_offset_map((n,), std_electrons=s_o, seed=child[2], **f64)
         charge = collect_charge(
-            np.full(n, signal), params, rng, prnu_gain=prnu, dark_current_gain=drnu
+            np.full(n, signal), params, child[3], prnu_gain=prnu, dark_current_gain=drnu
         )
-        renders.append(add_offset_pattern(add_read_noise(charge, params, rng), offset))
+        renders.append(add_offset_pattern(add_read_noise(charge, params, child[3]), offset))
     mean = signal + dark
     variance = signal + (s_p * signal) ** 2 + dark + (s_d * dark) ** 2 + s_o**2 + 100.0
     _, var_sig, mu4_sig = mixed_poisson_central_moments(gaussian_gain_raw_moments(s_p, signal))
@@ -309,7 +318,7 @@ def test_pixel_to_pixel_statistics_match_the_fixed_pattern_budget(
     z_mean, z_var, se_ratio = z_scores(renders, mean, variance, kappa4=kappa4)
     assert abs(z_mean) < Z_MAX
     assert abs(z_var) < Z_MAX
-    assert 0.4 < se_ratio < 2.5
+    assert 0.4 < se_ratio < 2.5  # cross-check of the formula; about 3 sigma, see above
     budget = analytic_snr(np.array([signal]), params, include_fixed_pattern=True)
     spatial_and_temporal = float(budget.total_variance_e2[0] - budget.quantisation_variance_e2[0])
     assert spatial_and_temporal == pytest.approx(variance, rel=1e-12, abs=0)
@@ -317,11 +326,11 @@ def test_pixel_to_pixel_statistics_match_the_fixed_pattern_budget(
 
 def test_dark_current_gain_negative_or_non_finite_refused() -> None:
     params = make_params()
-    rng = np.random.default_rng(0)
+    seed = 0
     with pytest.raises(InvalidInstrumentParameterError, match="non-negative"):
-        collect_charge(np.ones(4), params, rng, dark_current_gain=np.array([1, 1, -0.1, 1.0]))
+        collect_charge(np.ones(4), params, seed, dark_current_gain=np.array([1, 1, -0.1, 1.0]))
     with pytest.raises(InvalidInstrumentParameterError, match="finite"):
-        collect_charge(np.ones(4), params, rng, prnu_gain=np.array([1, 1, np.nan, 1.0]))
+        collect_charge(np.ones(4), params, seed, prnu_gain=np.array([1, 1, np.nan, 1.0]))
     with pytest.raises(InstrumentShapeError, match="offset_electrons"):
         add_offset_pattern(np.ones((4, 4)), np.ones((5, 4)))
     assert np.array_equal(add_offset_pattern(np.ones(3), None), np.ones(3))
@@ -332,33 +341,33 @@ def test_large_poisson_mean_is_fast_and_correct() -> None:
     the result is the full well after clipping, and unclipped statistics at 5e8 match
     sqrt(mean): mean within z < 5 of 5e8, std within 5 SE of sqrt(5e8)."""
     params = make_params(full_well_electrons=1e9)
-    rng = np.random.default_rng(np.random.SeedSequence(FPN_SEED + 4))
-    big = collect_charge(np.full(50_000, 5e8), params, rng)
+    seed = S_LARGE
+    big = collect_charge(np.full(50_000, 5e8), params, seed)
     n = big.size
     assert abs(big.mean() - (5e8 + 10.0)) / np.sqrt(5e8 / n) < Z_MAX
     assert abs(big.std(ddof=1) - np.sqrt(5e8)) / (np.sqrt(5e8) / np.sqrt(2 * n)) < Z_MAX
-    clipped = collect_charge(np.full(10, 1e12), params, rng)
+    clipped = collect_charge(np.full(10, 1e12), params, seed)
     assert np.all(clipped == 1e9)
 
 
 def test_poisson_mean_above_limit_refused() -> None:
     with pytest.raises(InvalidSignalError, match="cannot be sampled"):
-        collect_charge(np.array([1e19]), make_params(), np.random.default_rng(0))
+        collect_charge(np.array([1e19]), make_params(), 0)
 
 
 @pytest.mark.parametrize("bad", [np.nan, np.inf, -1.0])
 def test_collect_charge_refuses_invalid_signal(bad: float) -> None:
     with pytest.raises(InvalidSignalError, match="finite and non-negative"):
-        collect_charge(np.array([1.0, bad]), make_params(), np.random.default_rng(0))
+        collect_charge(np.array([1.0, bad]), make_params(), 0)
 
 
 def test_determinism_same_generator_state_same_output() -> None:
-    """AC3: identical inputs and generator state give identical output; different seeds differ."""
+    """AC3: identical inputs and seed give identical output; different seeds differ."""
     params = make_params()
     signal = np.linspace(0, 90_000, 5000).reshape(50, 100)
-    first = detect(signal, params, np.random.default_rng(42))
-    second = detect(signal, params, np.random.default_rng(42))
-    other = detect(signal, params, np.random.default_rng(43))
+    first = detect(signal, params, 42)
+    second = detect(signal, params, 42)
+    other = detect(signal, params, 43)
     assert np.array_equal(first, second)
     assert not np.array_equal(first, other)
 
@@ -367,41 +376,47 @@ def test_global_numpy_state_is_not_used() -> None:
     params = make_params()
     signal = np.full(100, 1000.0)
     np.random.seed(0)
-    a = detect(signal, params, np.random.default_rng(7))
+    a = detect(signal, params, 7)
     np.random.seed(999)
-    b = detect(signal, params, np.random.default_rng(7))
+    b = detect(signal, params, 7)
     assert np.array_equal(a, b)
 
 
-def test_rng_must_be_a_generator() -> None:
-    with pytest.raises(InvalidInstrumentParameterError, match=r"numpy\.random\.Generator"):
-        collect_charge(np.ones(3), make_params(), 5)  # type: ignore[arg-type]
-    with pytest.raises(InvalidInstrumentParameterError, match="rng"):
-        add_read_noise(np.ones(3), make_params(), np.random.RandomState(1))  # type: ignore[arg-type]
+@pytest.mark.parametrize(
+    "bad_seed",
+    [np.random.default_rng(1), np.random.RandomState(1), None, 1.5, "7", True, -1, []],
+    ids=["Generator", "RandomState", "None", "float", "str", "bool", "negative", "empty"],
+)
+def test_noise_seed_must_be_a_seed(bad_seed: object) -> None:
+    """Item 1: a stateful generator (or None, a float, ...) is refused, naming ``noise_seed``."""
+    with pytest.raises(InvalidInstrumentParameterError, match="noise_seed"):
+        collect_charge(np.ones(3), make_params(), bad_seed)  # type: ignore[arg-type]
+    with pytest.raises(InvalidInstrumentParameterError, match="noise_seed"):
+        add_read_noise(np.ones(3), make_params(), bad_seed)  # type: ignore[arg-type]
 
 
 def test_map_shape_errors_and_parameter_errors() -> None:
     params = make_params()
-    rng = np.random.default_rng(0)
+    seed = 0
     with pytest.raises(InstrumentShapeError, match="prnu_gain"):
-        collect_charge(np.ones((4, 4)), params, rng, prnu_gain=np.ones((5, 4)))
+        collect_charge(np.ones((4, 4)), params, seed, prnu_gain=np.ones((5, 4)))
     with pytest.raises(InstrumentShapeError, match="dark_current_gain"):
-        collect_charge(np.ones(4), params, rng, dark_current_gain=np.ones((2, 4)))
-    assert collect_charge(np.ones((4, 3)), params, rng, prnu_gain=np.ones(3)).shape == (4, 3)
+        collect_charge(np.ones(4), params, seed, dark_current_gain=np.ones((2, 4)))
+    assert collect_charge(np.ones((4, 3)), params, seed, prnu_gain=np.ones(3)).shape == (4, 3)
     with pytest.raises(InstrumentShapeError, match="shape"):
-        make_prnu_map((), relative_std=0.01, rng=rng)
+        make_prnu_map((), relative_std=0.01, seed=seed)
     with pytest.raises(InstrumentShapeError, match="shape"):
-        make_prnu_map((3, 0), relative_std=0.01, rng=rng)
-    with pytest.raises(InstrumentShapeError, match="sequence of integers"):
-        make_offset_map(5, std_electrons=1.0, rng=rng)  # type: ignore[arg-type]
+        make_prnu_map((3, 0), relative_std=0.01, seed=seed)
+    with pytest.raises(InstrumentShapeError, match="sequence of positive integers"):
+        make_offset_map(5, std_electrons=1.0, seed=seed)  # type: ignore[arg-type]
     with pytest.raises(InvalidInstrumentParameterError, match="relative_std"):
-        make_prnu_map((2,), relative_std=0.5, rng=rng)
+        make_prnu_map((2,), relative_std=0.5, seed=seed)
     with pytest.raises(InvalidInstrumentParameterError, match="std_electrons"):
-        make_offset_map((2,), std_electrons=-1.0, rng=rng)
+        make_offset_map((2,), std_electrons=-1.0, seed=seed)
     with pytest.raises(InvalidInstrumentParameterError, match="relative_std"):
-        make_dark_current_map((2,), relative_std=MAX_DRNU_RELATIVE_STD * 1.0001, rng=rng)
+        make_dark_current_map((2,), relative_std=MAX_DRNU_RELATIVE_STD * 1.0001, seed=seed)
     with pytest.raises(InvalidInstrumentParameterError, match="relative_std"):
-        make_prnu_map((2,), relative_std=float("nan"), rng=rng)
+        make_prnu_map((2,), relative_std=float("nan"), seed=seed)
 
 
 # ------------------------------------------------------------------ saturation, gain, quantisation
@@ -411,7 +426,7 @@ def test_saturation_clips_at_exactly_the_full_well() -> None:
     """AC5 / AC7c: charge never exceeds the full well; a hugely overexposed pixel is exactly
     the full well (no noise margin: the clip is applied to the integer charge)."""
     params = make_params(full_well_electrons=50_000.0)
-    charge = collect_charge(np.array([49_000.0, 1e7, 1e7, 5e4]), params, np.random.default_rng(3))
+    charge = collect_charge(np.array([49_000.0, 1e7, 1e7, 5e4]), params, 3)
     assert charge.max() <= 50_000.0
     assert np.all(charge[1:3] == 50_000.0)
 
@@ -422,7 +437,7 @@ def test_dn_saturates_at_largest_code_with_default_gain() -> None:
     (100000 / 65535) = 65535 up to a rounding error of 1e-11 DN, which rint removes (margin
     0.5 DN)."""
     params = make_params(read_noise_electrons=0.0)
-    dn = detect(np.full(10, 1e9), params, np.random.default_rng(0))
+    dn = detect(np.full(10, 1e9), params, 0)
     assert dn.dtype == np.uint16
     assert np.all(dn == 65_535)
 
@@ -469,8 +484,7 @@ def test_quantisation_is_unbiased_with_variance_one_twelfth() -> None:
     g^2 sqrt(4/(5 N))/12... bounded here with |z| < 5 using the uniform's fourth moment."""
     gain = 2.0
     params = make_params(bit_depth=16, gain_electrons_per_dn=gain)
-    rng = np.random.default_rng(np.random.SeedSequence(FPN_SEED + 5))
-    e = rng.uniform(1000.0, 3000.0, 1_000_000)
+    e = np.random.default_rng(S_QUANT).uniform(1000.0, 3000.0, 1_000_000)
     err = electrons_to_dn(e, params).astype(np.float64) * gain - e
     n = err.size
     var = gain**2 / 12.0
@@ -489,8 +503,7 @@ def test_read_noise_added_after_saturation() -> None:
     noise has electrons full_well + sigma z, i.e. exceeds the well about half the time; if the
     noise were added before the clip, no value would exceed the well."""
     params = make_params(read_noise_electrons=500.0, dark_current_electrons_per_s=0.0)
-    rng = np.random.default_rng(11)
-    charge = collect_charge(np.full(20_000, 1e8), params, rng)
-    noisy = add_read_noise(charge, params, rng)
+    charge = collect_charge(np.full(20_000, 1e8), params, S_READ_AFTER_SAT)
+    noisy = add_read_noise(charge, params, S_READ_AFTER_SAT)
     above = float((noisy > 100_000.0).mean())
     assert abs(above - 0.5) < 5 * np.sqrt(0.25 / 20_000)

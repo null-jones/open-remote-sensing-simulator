@@ -1,4 +1,4 @@
-"""Shared builders for the instrument model tests."""
+"""Shared helpers for the instrument model tests (imported via ``conftest.py``)."""
 
 from __future__ import annotations
 

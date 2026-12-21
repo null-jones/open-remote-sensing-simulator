@@ -8,7 +8,8 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orss.core import BandSet, SpectralGrid
-from orss.errors import InvalidSignalError
+from orss.errors import InvalidInstrumentParameterError, InvalidSignalError
+from orss.instrument._validate import as_real_array, require_instance
 from orss.instrument.params import DetectorParameters
 from orss.instrument.radiance import DEFAULT_MAX_CHUNK_BYTES, signal_electrons
 
@@ -106,10 +107,29 @@ class SnrResult:
                 ``signal_electrons`` (from :func:`orss.instrument.band_radiance`), broadcasting
                 to the result's shape.
 
+        Returns:
+            NEΔL, W m^-2 sr^-1 nm^-1, shape of the broadcast of the arguments. **Where the
+            mean signal is 0 (``snr`` = 0) it is infinity** (no radiance difference can be
+            detected from a signal that does not change with radiance), and **where the band is
+            saturated (``snr`` NaN) it is NaN**: the budget is not valid there.
+
         Raises:
-            InvalidSignalError: a radiance that is negative or not finite.
+            InvalidSignalError: a radiance that is negative, not finite or not real.
+
+        Validity: the signal is taken proportional to the band-mean radiance (no offset), and
+        the noise as that of the budget (:func:`analytic_snr`); the spectral shape of the scene
+        is held fixed.
+
+        Reference: EMVA Standard 1288, Release 4.0 Linear (2021), section 6; J. R. Schott,
+        *Remote Sensing: The Image Chain Approach*, 2nd ed. (2007), chapter on sensor
+        performance (NEΔL).
+
+        Thread safety: pure.
         """
-        radiance: FloatArray = np.asarray(band_mean_radiance_w_m2_sr_nm, dtype=np.float64)
+        radiance: FloatArray = np.asarray(
+            as_real_array("band_mean_radiance_w_m2_sr_nm", band_mean_radiance_w_m2_sr_nm),
+            dtype=np.float64,
+        )
         if not np.isfinite(radiance).all() or (radiance < 0).any():
             raise InvalidSignalError("band mean radiance must be finite and non-negative")
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -157,7 +177,11 @@ def analytic_snr(
         :class:`SnrResult`, including the ``saturated`` and ``approximations_valid`` flags.
 
     Raises:
-        InvalidSignalError: negative or non-finite signal.
+        InvalidSignalError: negative, non-finite or non-real signal; a signal so large that
+            the variance overflows float64.
+        InvalidInstrumentParameterError: ``params`` of the wrong type.
+
+    Thread safety: pure.
 
     Validity: see ``SnrResult.saturated`` and ``SnrResult.approximations_valid``. In
     addition the Poisson terms are treated as Gaussian, which needs ``S + D`` of at least
@@ -167,10 +191,26 @@ def analytic_snr(
     C.4; J. R. Janesick, *Photon Transfer* (SPIE Press, 2007), chapter 3; W. F. Sheppard
     (1898), Proc. London Math. Soc. 29, 353 (quantisation variance).
     """
-    signal: FloatArray = np.asarray(signal_electrons_per_pixel, dtype=np.float64)
+    require_instance("params", params, DetectorParameters, "see detector_parameters_from_spec")
+    if not isinstance(include_fixed_pattern, bool | np.bool_):
+        raise InvalidInstrumentParameterError(
+            f"include_fixed_pattern must be True or False, got {include_fixed_pattern!r}"
+        )
+    signal: FloatArray = np.asarray(
+        as_real_array("signal_electrons_per_pixel", signal_electrons_per_pixel),
+        dtype=np.float64,
+    )
     if not np.isfinite(signal).all() or (signal < 0).any():
         raise InvalidSignalError("signal electrons must be finite and non-negative")
-    gain = params.gain_e_per_dn
+    gain = params.gain_electrons_per_dn
+    with np.errstate(all="ignore"):
+        return _budget(signal, params, gain, include_fixed_pattern)
+
+
+def _budget(
+    signal: FloatArray, params: DetectorParameters, gain: float, include_fixed_pattern: bool
+) -> SnrResult:
+    """The noise budget; overflow is reported once, after the arrays are built."""
     dark_mean = params.dark_electrons
     shot = signal.copy()
     dark = np.full_like(signal, dark_mean)
@@ -193,6 +233,13 @@ def analytic_snr(
         params.bias_dn * gain + signal + dark_mean - 0.5 * gain
         >= SATURATION_MARGIN_SIGMA * noise_before_quantisation
     )
+
+    if not (np.isfinite(total).all() and np.isfinite(temporal + spatial).all()):
+        raise InvalidSignalError(
+            "the noise variance overflows float64 (signal_electrons_per_pixel above about "
+            f"1e150 electrons, or a detector gain of {gain:g} electrons per DN): check the "
+            "signal's units and the detector values"
+        )
 
     def ratio(variance: FloatArray) -> FloatArray:
         return np.where(saturated, np.nan, signal / np.sqrt(variance))
@@ -233,8 +280,13 @@ def snr_for_radiance(
     :func:`analytic_snr`. ``noise_equivalent_radiance`` of the result needs the band-mean
     radiance from :func:`orss.instrument.band_radiance`.
 
+    Equations, units, validity and references: those of :func:`signal_electrons` (radiance in
+    W m^-2 sr^-1 nm^-1 to electrons) and :func:`analytic_snr` (electrons to SNR, dimensionless).
+
     Raises:
         As :func:`signal_electrons` and :func:`analytic_snr`.
+
+    Thread safety: pure.
     """
     signal = signal_electrons(
         radiance_w_m2_sr_nm, grid, band_set, params, max_chunk_bytes=max_chunk_bytes

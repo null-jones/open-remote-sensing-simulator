@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from tests.instrument.builders import make_params
+from instrument_kit import make_params
 
 from orss.core import BandSet, SpectralGrid
 from orss.errors import InvalidSignalError
@@ -127,9 +127,9 @@ def test_saturation_flag_boundary_converter_limited() -> None:
 
 def test_saturation_flag_boundary_full_well_limited() -> None:
     p = make_params(read_noise_electrons=0.0, dark_current_electrons_per_s=0.0)
-    limit = min(100_000.0, p.gain_e_per_dn * (65_535 + 0.5))
+    limit = min(100_000.0, p.gain_electrons_per_dn * (65_535 + 0.5))
     assert limit == 100_000.0  # the full well limits (the converter range is just above it)
-    s0 = _boundary_signal(limit, p.gain_e_per_dn**2 / 12.0)
+    s0 = _boundary_signal(limit, p.gain_electrons_per_dn**2 / 12.0)
     flags = analytic_snr(np.array([s0 * (1 - 1e-9), s0 * (1 + 1e-9)]), p).saturated
     assert flags.tolist() == [False, True]
 
@@ -143,7 +143,7 @@ def test_saturation_flag_uses_the_dn_range_when_the_gain_is_explicit() -> None:
     r = analytic_snr(np.array([20_000.0, 50_000.0]), p)
     assert r.saturated.tolist() == [False, True]
     assert np.isnan(r.snr[1])
-    dn = detect(np.full(100, 50_000.0), p, np.random.default_rng(0))
+    dn = detect(np.full(100, 50_000.0), p, 0)
     assert (dn == 255).all()
     biased = make_params(bit_depth=8, gain_electrons_per_dn=100.0, bias_dn=10.0)
     s0 = 24_300.0  # + dark 10 + 3 sigma (about 500) is above 24 550; without the bias it is not

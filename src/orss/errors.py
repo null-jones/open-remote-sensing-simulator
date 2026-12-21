@@ -19,6 +19,7 @@ __all__ = [
     "BandCoverageError",
     "GridMismatchError",
     "InstrumentError",
+    "InstrumentOutputTooLargeError",
     "InstrumentShapeError",
     "InvalidGridError",
     "InvalidInstrumentParameterError",
@@ -159,3 +160,10 @@ class InstrumentShapeError(InstrumentError, ValueError):
 class InvalidSignalError(InstrumentError, ValueError):
     """A signal given to the noise stage is not finite and non-negative (NaN marks a missing
     value and cannot be given a Poisson distribution), or is too large to sample."""
+
+
+class InstrumentOutputTooLargeError(InstrumentError, OutputTooLargeError):
+    """An instrument-model call would allocate more output than its ``max_output_bytes`` limit
+    (a digital-number cube, its validity mask or a fixed-pattern map). The message names the
+    size and the limit; process the scene in row blocks with
+    :func:`orss.instrument.simulate_dn_block` or raise ``max_output_bytes``."""

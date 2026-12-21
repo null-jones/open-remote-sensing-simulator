@@ -1,5 +1,17 @@
 """Band radiance and the radiometric equation (radiance to signal electrons).
 
+The radiometric equation is split in two so that a later step (the spatial blur of WP-3.x) can
+sit between them, and so that a user interface can show the sensitivity of each band:
+
+* :func:`band_photon_radiance`: the **photon-weighted band integration**, per band the
+  response-weighted mean of the *photon* radiance, ``sum_i q_i L_i lambda_i / (h c)``; the
+  factor ``lambda/(h c)`` is folded into the weights once (:func:`photon_band_weights`), not
+  applied to each block of the cube.
+* :func:`band_responsivity_electrons`: the **per-band responsivity**
+  ``t QE tau A Omega W_eff`` in electrons per unit band-mean photon radiance.
+
+:func:`signal_electrons` is their product.
+
 Both functions take an at-aperture spectral radiance array of shape ``(..., n)`` on a
 :class:`~orss.core.SpectralGrid` and a :class:`~orss.core.BandSet` compiled on that grid.
 The band set's constructor already refused grids that do not resolve the bands, so the
@@ -9,8 +21,11 @@ that failed it.
 **Memory.** The cube is processed in blocks of whole leading-axis slices (rows). A block holds
 at most ``max_chunk_bytes`` of float64 radiance (default 32 MiB, but never less than one row),
 and the functions allocate, besides the output, at most about three such blocks (the float64
-copy, the photon radiance, and the core's own working copy), so peak extra memory is
+copy, one temporary for the checks and the product), so peak extra memory is
 ``~3 * max(max_chunk_bytes, one row)`` plus the output, whatever the cube's size.
+
+**Thread safety.** All functions are pure (no shared state; the band set and grid are
+immutable), so they may be called from several threads at once.
 """
 
 from __future__ import annotations
@@ -22,21 +37,34 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
+from scipy import constants
 
-from orss.core import BandSet, SpectralGrid, radiance_to_photon_radiance
+from orss.core import BandSet, SpectralGrid
 from orss.errors import (
     BandCoverageError,
     GridMismatchError,
     InstrumentShapeError,
-    InvalidInstrumentParameterError,
+    InvalidSignalError,
 )
+from orss.instrument._validate import as_real_array, integer, require_instance
 from orss.instrument.params import DetectorParameters
 
-__all__ = ["BandRadiance", "band_radiance", "signal_electrons"]
+__all__ = [
+    "DEFAULT_MAX_CHUNK_BYTES",
+    "BandRadiance",
+    "band_photon_radiance",
+    "band_radiance",
+    "band_responsivity_electrons",
+    "photon_band_weights",
+    "signal_electrons",
+]
 
 FloatArray = NDArray[np.float64]
 
 DEFAULT_MAX_CHUNK_BYTES = 32 * 2**20
+
+_HC_J_M = constants.h * constants.c  # J m (exact SI values)
+_NM_TO_M = 1e-9
 
 #: Smallest band coverage the radiometry accepts, whatever ``min_coverage`` the band set was
 #: built with. The band integral needs the radiance of the whole band; a band cut by the grid
@@ -60,9 +88,9 @@ class BandRadiance:
     integrated_radiance_w_m2_sr: FloatArray
 
 
-def _check_inputs(
-    cube: ArrayLike, grid: SpectralGrid, band_set: BandSet, max_chunk_bytes: int
-) -> NDArray[Any]:
+def _check_setup(grid: Any, band_set: Any) -> tuple[SpectralGrid, BandSet]:
+    require_instance("grid", grid, SpectralGrid, "build one with SpectralGrid.regular")
+    require_instance("band_set", band_set, BandSet, "see band_set_from_spec")
     if band_set.grid != grid:
         raise GridMismatchError(
             f"the band set was compiled on {band_set.grid!r} but the radiance is on {grid!r}; "
@@ -77,19 +105,20 @@ def _check_inputs(
             f"{MIN_BAND_COVERAGE:g}: the radiance beyond the grid is unknown, so the band "
             "integral would be biased low. Extend the grid so that every band lies inside it"
         )
-    array: NDArray[Any] = np.asanyarray(cube)
-    if array.ndim < 1 or array.shape[-1] != grid.size:
+    return grid, band_set
+
+
+def _check_inputs(
+    cube: object, grid: object, band_set: object, max_chunk_bytes: object
+) -> NDArray[Any]:
+    checked_grid, _ = _check_setup(grid, band_set)
+    array = as_real_array("radiance_w_m2_sr_nm", cube)
+    if array.ndim < 1 or array.shape[-1] != checked_grid.size:
         raise InstrumentShapeError(
-            f"radiance must have shape (..., {grid.size}) to match the grid; got {array.shape}"
+            f"radiance must have shape (..., {checked_grid.size}) to match the grid; got "
+            f"{array.shape}"
         )
-    if isinstance(max_chunk_bytes, bool) or not isinstance(max_chunk_bytes, int):
-        raise InvalidInstrumentParameterError(
-            f"max_chunk_bytes must be an integer number of bytes, got {max_chunk_bytes!r}"
-        )
-    if max_chunk_bytes < 1:
-        raise InvalidInstrumentParameterError(
-            f"max_chunk_bytes must be at least 1, got {max_chunk_bytes!r}"
-        )
+    integer("max_chunk_bytes", max_chunk_bytes, minimum=1)
     return array
 
 
@@ -101,17 +130,16 @@ def _blocks(array: NDArray[Any], max_chunk_bytes: int) -> Iterator[slice]:
         yield slice(start, min(start + step, array.shape[0]))
 
 
-def _photon_mean(
-    array: NDArray[Any], grid: SpectralGrid, band_set: BandSet, max_chunk_bytes: int
-) -> FloatArray:
-    """Per band, the weighted mean of photon radiance, chunked, photons s^-1 m^-2 sr^-1 nm^-1."""
-    work = array[np.newaxis] if array.ndim == 1 else array
-    photon_mean = np.empty((*work.shape[:-1], band_set.n_bands), dtype=np.float64)
-    for rows in _blocks(work, max_chunk_bytes):
-        block = np.asarray(work[rows], dtype=np.float64)
-        photon = radiance_to_photon_radiance(radiance=block, wavelength_nm=grid.wavelength_nm)
-        photon_mean[rows] = band_set.apply(photon)
-    return photon_mean[0] if array.ndim == 1 else photon_mean
+def _real_block(block: NDArray[Any]) -> FloatArray:
+    """A float64 block, refusing infinity and negative radiance (NaN stays: it marks missing)."""
+    values: FloatArray = np.asarray(block, dtype=np.float64)
+    if np.isinf(values).any() or (values < 0).any():
+        raise InvalidSignalError(
+            "radiance_w_m2_sr_nm must be non-negative and finite (NaN marks a missing value): "
+            "negative radiance has no photon count; check the units (W m^-2 sr^-1 nm^-1) and "
+            "any atmospheric correction that produced it"
+        )
+    return values
 
 
 def _band_integral_nm(band_set: BandSet) -> FloatArray:
@@ -119,6 +147,147 @@ def _band_integral_nm(band_set: BandSet) -> FloatArray:
     with ``R`` peak-normalised."""
     result: FloatArray = np.asarray(band_set.coverage * band_set.equivalent_width_nm)
     return result
+
+
+def photon_band_weights(grid: SpectralGrid, band_set: BandSet) -> FloatArray:
+    """Weights that turn an energy radiance spectrum into band-mean photon radiance.
+
+    Equation: ``w[b, i] = q[b, i] * lambda_i / (h c)`` with ``q`` the core's band weights
+    (non-negative, each band summing to 1) and ``lambda_i`` in metres, so that
+    ``sum_i w[b, i] L_i`` is the response-weighted mean of the photon radiance of band ``b``.
+    The conversion ``lambda/(h c)`` is folded into the weights once, instead of being applied
+    to every spectrum of the cube.
+
+    Args:
+        grid: the wavelength grid, nm.
+        band_set: bands compiled on ``grid``.
+
+    Returns:
+        Shape ``(n_bands, n)``, photons per joule (``lambda/(h c)`` has units photons J^-1).
+
+    Raises:
+        InvalidInstrumentParameterError: ``grid`` or ``band_set`` of the wrong type.
+        GridMismatchError, BandCoverageError: as for :func:`band_radiance`.
+
+    Thread safety: pure.
+
+    Reference: J. R. Schott, *Remote Sensing: The Image Chain Approach*, 2nd ed. (2007).
+    """
+    checked_grid, checked_bands = _check_setup(grid, band_set)
+    per_joule = np.asarray(checked_grid.wavelength_nm, dtype=np.float64) * (_NM_TO_M / _HC_J_M)
+    weights: FloatArray = np.asarray(checked_bands.weights, dtype=np.float64) * per_joule
+    return weights
+
+
+def band_responsivity_electrons(band_set: BandSet, params: DetectorParameters) -> FloatArray:
+    """Per-band responsivity: electrons per unit band-mean photon radiance.
+
+    Equation::
+
+        K_b = t * QE * tau * A * Omega * W_eff_b
+
+    in electrons per (photons s^-1 m^-2 sr^-1 nm^-1), with ``t`` the integration time (s),
+    ``QE`` the quantum efficiency (electrons per photon), ``tau`` the
+    optics transmission, ``A`` entrance-pupil area (m^2), ``Omega`` pixel solid angle (sr),
+    ``W_eff_b = coverage * equivalent width`` the band's integral of its peak-normalised
+    response (nm). The mean electrons of a pixel are ``K_b`` times the band-mean photon
+    radiance (:func:`band_photon_radiance`).
+
+    Returns:
+        Shape ``(n_bands,)``, float64.
+
+    Raises:
+        InvalidInstrumentParameterError: ``band_set`` or ``params`` of the wrong type.
+
+    Validity: as :func:`signal_electrons` (flat QE and transmission across each band).
+
+    Thread safety: pure.
+
+    Reference: J. R. Schott, *Remote Sensing: The Image Chain Approach*, 2nd ed. (2007);
+    J. R. Janesick, *Photon Transfer* (SPIE Press, 2007), chapter 3.
+    """
+    require_instance("band_set", band_set, BandSet, "see band_set_from_spec")
+    require_instance("params", params, DetectorParameters, "see detector_parameters_from_spec")
+    scale = (
+        params.etendue_time_m2_sr_s
+        * params.quantum_efficiency
+        * params.optics_transmission
+        * _band_integral_nm(band_set)
+    )
+    result: FloatArray = np.asarray(scale, dtype=np.float64)
+    return result
+
+
+def _integrate_block(
+    block: FloatArray, weights_t: FloatArray, pattern_t: NDArray[np.float32]
+) -> FloatArray:
+    """``block @ weights_t`` (``weights_t`` is ``(n, n_bands)``) with the core's NaN rule: a
+    band is NaN where an input with positive weight is NaN (``pattern_t`` is the float32
+    indicator of positive weights, also ``(n, n_bands)``). ``block`` is float64, no infinity."""
+    leading = block.shape[:-1]
+    flat = block.reshape(-1, block.shape[-1])
+    missing = np.isnan(flat)
+    if missing.any():
+        hit = (missing.astype(np.float32) @ pattern_t) > 0
+        result = np.where(missing, 0.0, flat) @ weights_t
+        result[hit] = np.nan
+    else:
+        result = flat @ weights_t
+    if np.isinf(result).any():
+        raise InvalidSignalError(
+            "the photon radiance overflows float64; check the radiance units (W m^-2 sr^-1 nm^-1)"
+        )
+    out: FloatArray = result.reshape((*leading, weights_t.shape[1]))
+    return out
+
+
+def _photon_mean_blocks(
+    array: NDArray[Any], weights: FloatArray, max_chunk_bytes: int
+) -> FloatArray:
+    work = array[np.newaxis] if array.ndim == 1 else array
+    weights_t = np.ascontiguousarray(weights.T)
+    pattern_t = (weights_t > 0).astype(np.float32)
+    result = np.empty((*work.shape[:-1], weights.shape[0]), dtype=np.float64)
+    for rows in _blocks(work, max_chunk_bytes):
+        result[rows] = _integrate_block(_real_block(work[rows]), weights_t, pattern_t)
+    return result[0] if array.ndim == 1 else result
+
+
+def band_photon_radiance(
+    radiance_w_m2_sr_nm: ArrayLike,
+    grid: SpectralGrid,
+    band_set: BandSet,
+    *,
+    max_chunk_bytes: int = DEFAULT_MAX_CHUNK_BYTES,
+) -> FloatArray:
+    """Photon-weighted band integration: band-mean photon radiance of a radiance cube.
+
+    Equation::
+
+        P_b = sum_i q[b, i] * L_i * lambda_i / (h c)     [photons s^-1 m^-2 sr^-1 nm^-1]
+
+    one dot product with :func:`photon_band_weights` (``lambda/(h c)`` folded in once). NaN
+    where an input with positive weight is NaN (the core's rule), so a missing wavelength
+    marks only the bands that depend on it.
+
+    Args:
+        radiance_w_m2_sr_nm: ``L``, W m^-2 sr^-1 nm^-1, ``(..., n)``, non-negative; NaN marks
+            missing values.
+        grid, band_set, max_chunk_bytes: as for :func:`band_radiance`.
+
+    Returns:
+        Shape ``(..., n_bands)``, float64, photons s^-1 m^-2 sr^-1 nm^-1.
+
+    Raises:
+        As :func:`band_radiance`; infinite or negative radiance is ``InvalidSignalError``.
+
+    Thread safety: pure.
+
+    Reference: J. R. Schott, *Remote Sensing: The Image Chain Approach*, 2nd ed. (2007).
+    """
+    array = _check_inputs(radiance_w_m2_sr_nm, grid, band_set, max_chunk_bytes)
+    weights = photon_band_weights(grid, band_set)
+    return _photon_mean_blocks(array, weights, max_chunk_bytes)
 
 
 def band_radiance(
@@ -141,7 +310,7 @@ def band_radiance(
 
     Args:
         radiance_w_m2_sr_nm: at-aperture spectral radiance, W m^-2 sr^-1 nm^-1, shape
-            ``(..., n)``; typically ``(rows, columns, n)``. Any real dtype.
+            ``(..., n)``; typically ``(rows, columns, n)``. Any real dtype, non-negative.
         grid: the wavelength grid of the last axis; must equal ``band_set.grid``.
         band_set: the sensor's bands compiled on ``grid``.
         max_chunk_bytes: block size bound, see the module docstring.
@@ -152,12 +321,16 @@ def band_radiance(
     Raises:
         GridMismatchError: ``band_set`` was compiled on another grid.
         BandCoverageError: a band has coverage below 0.999 (cut by the grid edge).
-        InstrumentShapeError: the last axis is not ``grid.size``.
-        InvalidInstrumentParameterError: invalid ``max_chunk_bytes``.
-        InvalidSpectrumError: infinite values (from the core).
+        InstrumentShapeError: the last axis is not ``grid.size``, or an axis is empty.
+        InvalidInstrumentParameterError: ``grid``, ``band_set`` or ``max_chunk_bytes`` of the
+            wrong type or value.
+        InvalidSignalError: not a real array (strings, complex, masked, ragged), or infinite or
+            negative values.
 
     Validity: bands resolved by the grid (guaranteed by the BandSet), radiance smooth enough
     that the grid resolves it (the quadrature is exact for L·R linear between grid points).
+
+    Thread safety: pure.
 
     Reference: J. R. Schott, *Remote Sensing: The Image Chain Approach*, 2nd ed. (2007);
     ``docs/physics/spectral.md`` section 5.
@@ -166,7 +339,7 @@ def band_radiance(
     work = array[np.newaxis] if array.ndim == 1 else array
     mean = np.empty((*work.shape[:-1], band_set.n_bands), dtype=np.float64)
     for rows in _blocks(work, max_chunk_bytes):
-        mean[rows] = band_set.apply(np.asarray(work[rows], dtype=np.float64))
+        mean[rows] = band_set.apply(_real_block(work[rows]))
     if array.ndim == 1:
         mean = mean[0]
     return BandRadiance(
@@ -196,17 +369,19 @@ def signal_electrons(
     peak of 1** (dimensionless): the quantum efficiency ``QE`` is then the band's peak value
     and ``∫ R dλ`` is the equivalent width in nm. ``R`` normalised to unit area would absorb a
     factor ``W_eff`` into ``R``'s units and the equation would give the wrong number.
-    Implemented as::
+    Implemented as the product of two public pieces::
 
-        N_e = t QE tau A Omega * W_eff * Σ_i q_i L_i λ_i / (h c)
+        N_e = K_b * P_b
+        K_b = t QE tau A Omega W_eff_b          band_responsivity_electrons
+        P_b = sum_i q_i L_i lambda_i / (h c)    band_photon_radiance
 
-    with ``q_i`` the core's band weights (non-negative, summing to 1), ``W_eff = coverage *
-    equivalent width`` in nm, and the photon conversion from
-    :func:`~orss.core.radiance_to_photon_radiance`.
+    with ``q_i`` the core's band weights (non-negative, summing to 1) and ``W_eff = coverage *
+    equivalent width`` in nm.
 
     Args:
-        radiance_w_m2_sr_nm: at-aperture spectral radiance, W m^-2 sr^-1 nm^-1, ``(..., n)``.
-            NaN marks missing values and propagates to the bands that depend on them.
+        radiance_w_m2_sr_nm: at-aperture spectral radiance, W m^-2 sr^-1 nm^-1, ``(..., n)``,
+            non-negative. NaN marks missing values and propagates to the bands that depend on
+            them.
         grid: wavelength grid of the last axis; must equal ``band_set.grid``.
         band_set: bands compiled on ``grid`` (the core's resolution guard has already run).
         params: detector and optics values, see :class:`DetectorParameters`.
@@ -217,23 +392,21 @@ def signal_electrons(
         the full well: saturation is a detector effect applied in :mod:`orss.instrument.noise`.
 
     Raises:
-        GridMismatchError, BandCoverageError, InstrumentShapeError,
-        InvalidInstrumentParameterError: as for :func:`band_radiance`.
+        As :func:`band_radiance`, and ``InvalidInstrumentParameterError`` for ``params`` of the
+        wrong type.
 
     Validity: on-axis; small-angle field of view; no cos^4 fall-off, vignetting or stray light;
     radiance uniform over the pixel's field of view; QE and transmission flat across each band;
     no spectral dependence of the detector beyond ``R``; no polarisation sensitivity.
 
+    Thread safety: pure.
+
     Reference: J. R. Schott, *Remote Sensing: The Image Chain Approach*, 2nd ed. (2007);
     J. R. Janesick, *Photon Transfer* (SPIE Press, 2007), chapter 3.
     """
-    array = _check_inputs(radiance_w_m2_sr_nm, grid, band_set, max_chunk_bytes)
-    photon_mean = _photon_mean(array, grid, band_set, max_chunk_bytes)
-    scale = (
-        params.etendue_time_m2_sr_s
-        * params.quantum_efficiency
-        * params.optics_transmission
-        * _band_integral_nm(band_set)
+    require_instance("params", params, DetectorParameters, "see detector_parameters_from_spec")
+    photon_mean = band_photon_radiance(
+        radiance_w_m2_sr_nm, grid, band_set, max_chunk_bytes=max_chunk_bytes
     )
-    result: FloatArray = photon_mean * scale
+    result: FloatArray = photon_mean * band_responsivity_electrons(band_set, params)
     return result

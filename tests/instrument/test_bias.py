@@ -1,7 +1,8 @@
 """WP-1.6a: bias (offset) level, the explicit gain of a sensor document, parameter limits and a
 golden-output regression of ``detect``.
 
-Seeds are spawned from one root ``SeedSequence`` per test (roots recorded as constants).
+Seeds: ``ROOT = SeedSequence(160_501)`` is spawned once into ``SEEDS``; every test uses its own
+named entry, and a test that needs independent renders spawns from its own entry.
 """
 
 from __future__ import annotations
@@ -12,8 +13,8 @@ from typing import Any
 
 import numpy as np
 import pytest
+from instrument_kit import make_params, sensor_doc
 from scipy.stats import norm
-from tests.instrument.builders import make_params, sensor_doc
 
 from orss.errors import InvalidInstrumentParameterError
 from orss.instrument import (
@@ -27,8 +28,16 @@ from orss.instrument import (
 )
 from orss.instrument.spec import SensorSpec
 
-BIAS_SEED = 160_501
-GAIN_SEED = 160_502
+ROOT = np.random.SeedSequence(160_501)
+(
+    S_DARK_DEFAULT,
+    S_DARK_VALID,
+    S_NO_BIAS,
+    S_GAIN_EXPLICIT,
+    S_GAIN_SATURATED,
+    S_LIMITS,
+    S_GOLDEN,
+) = ROOT.spawn(7)
 Z_MAX = 5.0
 N = 1_000_000
 
@@ -66,10 +75,9 @@ def test_default_sensor_dark_frame_has_a_bias_and_almost_no_zero_pixels() -> Non
     assert spec.detector.effective_bias_dn == 2.0
     params = detector_parameters_from_spec(spec)
     assert params.bias_dn == 2.0
-    gain = params.gain_e_per_dn
+    gain = params.gain_electrons_per_dn
     assert gain == pytest.approx(100_000 / 4095, rel=1e-12, abs=0)
-    rng = np.random.default_rng(np.random.SeedSequence(BIAS_SEED))
-    dn = detect(np.zeros(N), params, rng)
+    dn = detect(np.zeros(N), params, S_DARK_DEFAULT)
     assert (dn == 0).mean() < 0.005
     sigma_dn = math.sqrt(10.0**2 + params.dark_electrons) / gain
     mean_dn = 2.0 + params.dark_electrons / gain
@@ -93,10 +101,10 @@ def test_default_sensor_dark_frame_matches_the_analytic_budget_when_valid() -> N
     e^(-2 pi^2 sigma^2) / pi^2 = 1e-10 DN^2."""
     spec = default_detector_spec(read_noise_electrons=25.0, bias_dn=8.0)
     params = detector_parameters_from_spec(spec)
-    gain = params.gain_e_per_dn
+    gain = params.gain_electrons_per_dn
     budget = analytic_snr(np.array([0.0]), params)
     assert bool(budget.approximations_valid[0])
-    dn = detect(np.zeros(N), params, np.random.default_rng(np.random.SeedSequence(BIAS_SEED + 1)))
+    dn = detect(np.zeros(N), params, S_DARK_VALID)
     assert (dn == 0).mean() < 0.005
     values = dn.astype(np.float64)
     variance = float(budget.total_variance_e2[0]) / gain**2
@@ -110,7 +118,7 @@ def test_without_bias_a_dark_frame_is_clipped_high_as_the_reviewers_found() -> N
     """Regression of the finding: bias 0 at the default sensor puts half the pixels at DN 0 (the
     EMVA criterion is violated), and the mean sits above the unclipped mean."""
     params = detector_parameters_from_spec(default_detector_spec(bias_dn=0.0))
-    dn = detect(np.zeros(100_000), params, np.random.default_rng(1))
+    dn = detect(np.zeros(100_000), params, S_NO_BIAS)
     assert (dn == 0).mean() > 0.5
 
 
@@ -146,12 +154,10 @@ def test_explicit_gain_of_a_sensor_document_reaches_the_dn() -> None:
     spec = default_detector_spec(gain_electrons_per_dn=4.0, bit_depth=16, bias_dn=40.0)
     params = detector_parameters_from_spec(spec)
     assert params.gain_electrons_per_dn == 4.0
-    assert params.gain_e_per_dn == 4.0
     signal, dark = 2000.0, params.dark_electrons
-    seeds = np.random.SeedSequence(GAIN_SEED).spawn(10)
     renders = [
-        detect(np.full(200_000, signal), params, np.random.default_rng(s)).astype(np.float64)
-        for s in seeds
+        detect(np.full(200_000, signal), params, s).astype(np.float64)
+        for s in S_GAIN_EXPLICIT.spawn(10)
     ]
     mean = 40.0 + (signal + dark) / 4.0
     variance = (signal + dark + 100.0) / 16.0 + 1.0 / 12.0
@@ -161,9 +167,12 @@ def test_explicit_gain_of_a_sensor_document_reaches_the_dn() -> None:
     mu4 = kappa4 + 3 * variance**2
     se_var = math.sqrt((mu4 - variance**2) / 200_000 / 10)
     assert abs(np.mean([r.var(ddof=1) for r in renders]) - variance) / se_var < Z_MAX
-    default_gain = detector_parameters_from_spec(default_detector_spec(bit_depth=16))
-    assert default_gain.gain_electrons_per_dn is None
-    assert default_gain.gain_e_per_dn == pytest.approx(100_000 / 65_535, rel=1e-12, abs=0)
+    spec_default = default_detector_spec(bit_depth=16)
+    assert spec_default.detector.gain_electrons_per_dn is None  # the document leaves it open
+    default_gain = detector_parameters_from_spec(spec_default)
+    # Item 7: the one field holds the *resolved* float (full well / (2^bits - 1)).
+    assert isinstance(default_gain.gain_electrons_per_dn, float)
+    assert default_gain.gain_electrons_per_dn == pytest.approx(100_000 / 65_535, rel=1e-12, abs=0)
 
 
 def test_explicit_large_gain_at_saturation_dn_spread_is_read_noise_over_gain() -> None:
@@ -178,8 +187,7 @@ def test_explicit_large_gain_at_saturation_dn_spread_is_read_noise_over_gain() -
         dark_current_electrons_per_s=0.0,
         bias_dn=0.0,
     )
-    rng = np.random.default_rng(np.random.SeedSequence(GAIN_SEED + 1))
-    dn = detect(np.full(N, 5e6), params, rng).astype(np.float64)
+    dn = detect(np.full(N, 5e6), params, S_GAIN_SATURATED).astype(np.float64)
     sigma = math.sqrt(3.0**2 + 1.0 / 12.0)
     assert abs(dn.mean() - 1000.0) / (sigma / math.sqrt(N)) < Z_MAX
     assert abs(dn.std(ddof=1) - sigma) / (sigma / math.sqrt(2 * N)) < Z_MAX
@@ -213,10 +221,9 @@ def test_prnu_and_drnu_limits_accepted_at_the_limit_refused_just_above() -> None
         make_params(drnu_relative_std=2.0000001)
     with pytest.raises(InvalidInstrumentParameterError, match="prnu_relative_std"):
         make_params(prnu_relative_std=-0.01)
-    rng = np.random.default_rng(0)
-    assert make_prnu_map((3,), relative_std=0.1, rng=rng).shape == (3,)
+    assert make_prnu_map((3,), relative_std=0.1, seed=S_LIMITS).shape == (3,)
     with pytest.raises(InvalidInstrumentParameterError, match="relative_std"):
-        make_prnu_map((3,), relative_std=0.1000001, rng=rng)
+        make_prnu_map((3,), relative_std=0.1000001, seed=S_LIMITS)
     doc = sensor_doc(prnu_relative_std=0.1, drnu_relative_std=2.0)
     spec = SensorSpec.model_validate(doc)
     assert detector_parameters_from_spec(spec).prnu_relative_std == 0.1
@@ -286,12 +293,20 @@ def test_sensor_document_fixed_pattern_and_bias_fields_defaults_and_validation()
 
 
 def test_golden_detect_output_for_fixed_seeds() -> None:
-    """Regression of the exact output of ``detect`` for fixed inputs and seed. The hash changes
-    only if the draw order or the algorithm changes (shot, dark, read, each C order over the
-    whole array; offset after read; bias before rounding), which must be a deliberate decision:
-    then update the constants below and say so in the commit. Cross-platform: the draws come
-    from PCG64 and are bit-exact; the DN differ from a platform's rounding only by an exact
-    half, which has probability zero for continuous read noise."""
+    """Regression of the exact output of ``detect`` for fixed inputs and seeds (item 1).
+
+    **Why the golden value changed (WP-1.6b).** WP-1.6 drew shot, dark and read noise for the
+    whole array in turn from one sequential ``Generator``, and the maps from their own
+    ``Generator``s. WP-1.6b derives an independent stream per detector row from the seed, the
+    frame and the row (and the three noise components and the three maps get separate keys), so
+    the same seeds now give different numbers: the old hash cannot be kept, and the new one is
+    the value of the new, block-size-independent scheme (``docs/physics/instrument.md``,
+    section 3). The hash changes again only if the derivation, the draw order within a row or
+    the algorithm changes, which must be a deliberate decision: then update the constants below
+    and say so in the commit. Cross-platform: the draws come from PCG64 and are bit-exact; the
+    DN differ from a platform's rounding only by an exact half, which has probability zero for
+    continuous read noise.
+    """
     params = make_params(
         bit_depth=12,
         read_noise_electrons=12.0,
@@ -299,22 +314,18 @@ def test_golden_detect_output_for_fixed_seeds() -> None:
         bias_dn=6.0,
         prnu_relative_std=0.02,
     )
-    seeds = np.random.SeedSequence(160_599).spawn(4)
+    seeds = S_GOLDEN.spawn(5)
     shape = (8, 6, 3)
     signal = np.random.default_rng(seeds[0]).uniform(0.0, 90_000.0, shape)
     maps = {
-        "prnu_gain": make_prnu_map(shape, relative_std=0.02, rng=np.random.default_rng(seeds[1])),
-        "dark_current_gain": make_dark_current_map(
-            shape, relative_std=0.5, rng=np.random.default_rng(seeds[2])
-        ),
-        "offset_electrons": make_offset_map(
-            shape, std_electrons=5.0, rng=np.random.default_rng(seeds[3])
-        ),
+        "prnu_gain": make_prnu_map(shape, relative_std=0.02, seed=seeds[1]),
+        "dark_current_gain": make_dark_current_map(shape, relative_std=0.5, seed=seeds[2]),
+        "offset_electrons": make_offset_map(shape, std_electrons=5.0, seed=seeds[3]),
     }
-    dn = detect(signal, params, np.random.default_rng(160_598), **maps)
+    dn = detect(signal, params, seeds[4], **maps)
     digest = hashlib.sha256(np.ascontiguousarray(dn).tobytes()).hexdigest()
     assert dn.dtype == np.uint16
     assert (int(dn.sum()), digest[:16]) == GOLDEN
 
 
-GOLDEN = (254406, "f85adebf405a894d")  # (sum of DN, first 16 hex digits of the SHA-256)
+GOLDEN = (279524, "2bf2530681c29a88")  # (sum of DN, first 16 hex digits of the SHA-256)

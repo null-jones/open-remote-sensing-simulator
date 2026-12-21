@@ -9,9 +9,8 @@ the matching :class:`~orss.core.BandSet`, so the core's resolution guard applies
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
-
-import numpy as np
+import numbers
+from dataclasses import dataclass, field
 
 from orss.core import (
     DEFAULT_MIN_COVERAGE,
@@ -23,19 +22,40 @@ from orss.core import (
     SuperGaussianResponse,
 )
 from orss.errors import InvalidInstrumentParameterError, MissingApertureError
-from orss.instrument.limits import MAX_DRNU_RELATIVE_STD, MAX_PRNU_RELATIVE_STD
+from orss.instrument import _validate
+from orss.instrument.limits import MAX_DRNU_RELATIVE_STD, MAX_POISSON_MEAN, MAX_PRNU_RELATIVE_STD
 from orss.instrument.spec import FramingCamera, SensorSpec
 
-__all__ = ["DetectorParameters", "band_set_from_spec", "detector_parameters_from_spec"]
+__all__ = [
+    "DetectorParameters",
+    "band_set_from_spec",
+    "default_gain_electrons_per_dn",
+    "detector_parameters_from_spec",
+    "max_dn_for_bit_depth",
+]
 
 _M_PER_MM = 1e-3
 _M_PER_UM = 1e-6
 
 
-def _finite(name: str, value: float, *, minimum: float, strict: bool) -> float:
-    if isinstance(value, bool) or not isinstance(value, int | float | np.floating | np.integer):
-        raise InvalidInstrumentParameterError(f"{name} must be a real number, got {value!r}")
-    number = float(value)
+def max_dn_for_bit_depth(bit_depth: int) -> int:
+    """Largest digital number of a ``bit_depth``-bit converter, ``2**bit_depth - 1``.
+
+    The one place in the instrument package where this is computed (the sensor document's
+    validators, which must not import this package, evaluate the same expression inline).
+    """
+    return int(2**bit_depth - 1)
+
+
+def default_gain_electrons_per_dn(full_well_electrons: float, bit_depth: int) -> float:
+    """The conversion gain used when none is given: ``full_well / (2**bit_depth - 1)``
+    electrons per DN, so that a full well is the largest DN (the sensor document's rule,
+    ``detector.gain_electrons_per_dn``; the one place the package computes it)."""
+    return float(full_well_electrons) / max_dn_for_bit_depth(bit_depth)
+
+
+def _finite(name: str, value: object, *, minimum: float, strict: bool) -> float:
+    number = _validate.real(name, value)
     bad = number <= minimum if strict else number < minimum
     if not math.isfinite(number) or bad:
         relation = "greater than" if strict else "at least"
@@ -59,9 +79,11 @@ class DetectorParameters:
         read_noise_electrons: RMS Gaussian read noise, electrons, >= 0.
         dark_current_electrons_per_s: mean dark generation rate, electrons s^-1, >= 0.
         bit_depth: bits per digital number, 1 to 32.
-        gain_electrons_per_dn: conversion gain, electrons per DN, > 0. ``None`` means
-            ``full_well_electrons / (2**bit_depth - 1)``, so that a full well is the largest DN
-            (the sensor document's default).
+        gain_electrons_per_dn: conversion gain, electrons per DN, > 0. NaN (the default; ``None``
+            is accepted as well) means :func:`default_gain_electrons_per_dn`,
+            ``full_well_electrons / (2**bit_depth - 1)``, so that a full well is the largest
+            DN (the sensor document's default). **The attribute always holds the resolved
+            value** (a float), so ``params.gain_electrons_per_dn`` is what the model uses.
         bias_dn: offset level in DN added before rounding and clipping, ``0 <= bias_dn <
             2**bit_depth - 1``. Default 0 here; the sensor document's default is 2 (see
             ``docs/physics/instrument.md``).
@@ -73,9 +95,14 @@ class DetectorParameters:
         offset_nonuniformity_electrons: standard deviation of the additive per-pixel offset,
             electrons, >= 0; see :func:`~orss.instrument.make_offset_map`.
 
+    Every numeric field also accepts a NumPy scalar and is stored as a Python ``float`` (or
+    ``int`` for ``bit_depth``), so equal parameters compare and hash equal.
+
     Raises:
         InvalidInstrumentParameterError: any value outside its range, non-finite, or not a
-            real number (the message names the field).
+            real number (the message names the field); ``dark_current_electrons_per_s *
+            integration_time_s`` above 9e18 electrons, the largest mean the Poisson sampler
+            accepts.
     """
 
     quantum_efficiency: float
@@ -87,13 +114,14 @@ class DetectorParameters:
     read_noise_electrons: float
     dark_current_electrons_per_s: float
     bit_depth: int
-    gain_electrons_per_dn: float | None = None
+    gain_electrons_per_dn: float = field(default=math.nan)
     bias_dn: float = 0.0
     prnu_relative_std: float = 0.0
     drnu_relative_std: float = 0.0
     offset_nonuniformity_electrons: float = 0.0
 
     def __post_init__(self) -> None:
+        set_ = object.__setattr__  # frozen: normalise NumPy scalars to Python numbers
         for name, low in (
             ("quantum_efficiency", 0.0),
             ("optics_transmission", 0.0),
@@ -103,20 +131,21 @@ class DetectorParameters:
                 raise InvalidInstrumentParameterError(
                     f"{name} must be a fraction in (0, 1], got {value!r}"
                 )
+            set_(self, name, value)
         for name in (
             "integration_time_s",
             "aperture_area_m2",
             "pixel_solid_angle_sr",
             "full_well_electrons",
         ):
-            _finite(name, getattr(self, name), minimum=0.0, strict=True)
+            set_(self, name, _finite(name, getattr(self, name), minimum=0.0, strict=True))
         for name in (
             "read_noise_electrons",
             "dark_current_electrons_per_s",
             "bias_dn",
             "offset_nonuniformity_electrons",
         ):
-            _finite(name, getattr(self, name), minimum=0.0, strict=False)
+            set_(self, name, _finite(name, getattr(self, name), minimum=0.0, strict=False))
         for name, limit in (
             ("prnu_relative_std", MAX_PRNU_RELATIVE_STD),
             ("drnu_relative_std", MAX_DRNU_RELATIVE_STD),
@@ -126,33 +155,36 @@ class DetectorParameters:
                 raise InvalidInstrumentParameterError(
                     f"{name} must be within 0 to {limit:g}, got {value!r}"
                 )
-        if (
-            isinstance(self.bit_depth, bool)
-            or not isinstance(self.bit_depth, int)
-            or not 1 <= self.bit_depth <= 32
-        ):
+            set_(self, name, value)
+        bit_depth = _validate.integer("bit_depth", self.bit_depth)
+        if not 1 <= bit_depth <= 32:
             raise InvalidInstrumentParameterError(
                 f"bit_depth must be an integer from 1 to 32, got {self.bit_depth!r}"
             )
-        if self.bias_dn >= 2**self.bit_depth - 1:
+        set_(self, "bit_depth", bit_depth)
+        if self.bias_dn >= max_dn_for_bit_depth(bit_depth):
             raise InvalidInstrumentParameterError(
-                f"bias_dn must be below the largest {self.bit_depth}-bit DN "
-                f"({2**self.bit_depth - 1}), got {self.bias_dn!r}"
+                f"bias_dn must be below the largest {bit_depth}-bit DN "
+                f"({max_dn_for_bit_depth(bit_depth)}), got {self.bias_dn!r}"
             )
-        if self.gain_electrons_per_dn is not None:
-            _finite("gain_electrons_per_dn", self.gain_electrons_per_dn, minimum=0.0, strict=True)
+        if self.dark_current_electrons_per_s * self.integration_time_s > MAX_POISSON_MEAN:
+            raise InvalidInstrumentParameterError(
+                f"dark_current_electrons_per_s * integration_time_s = "
+                f"{self.dark_current_electrons_per_s * self.integration_time_s:g} electrons "
+                f"exceeds {MAX_POISSON_MEAN:g}, the largest mean the Poisson sampler accepts; "
+                "check dark_current_electrons_per_s and integration_time_s"
+            )
+        raw_gain: object = self.gain_electrons_per_dn  # None and NaN both mean "the default"
+        if raw_gain is None or (isinstance(raw_gain, numbers.Real) and math.isnan(float(raw_gain))):
+            gain = default_gain_electrons_per_dn(self.full_well_electrons, bit_depth)
+        else:
+            gain = _finite("gain_electrons_per_dn", raw_gain, minimum=0.0, strict=True)
+        set_(self, "gain_electrons_per_dn", gain)
 
     @property
     def max_dn(self) -> int:
         """Largest representable digital number, ``2**bit_depth - 1``."""
-        return int(2**self.bit_depth - 1)
-
-    @property
-    def gain_e_per_dn(self) -> float:
-        """The gain actually used, electrons per DN (the default if none was given)."""
-        if self.gain_electrons_per_dn is None:
-            return self.full_well_electrons / self.max_dn
-        return float(self.gain_electrons_per_dn)
+        return max_dn_for_bit_depth(self.bit_depth)
 
     @property
     def dark_electrons(self) -> float:
@@ -205,7 +237,9 @@ def detector_parameters_from_spec(spec: SensorSpec) -> DetectorParameters:
         read_noise_electrons=det.read_noise_electrons,
         dark_current_electrons_per_s=det.dark_current_electrons_per_s,
         bit_depth=det.bit_depth,
-        gain_electrons_per_dn=det.gain_electrons_per_dn,
+        gain_electrons_per_dn=(
+            math.nan if det.gain_electrons_per_dn is None else det.gain_electrons_per_dn
+        ),
         bias_dn=det.effective_bias_dn,
         prnu_relative_std=det.prnu_relative_std,
         drnu_relative_std=det.drnu_relative_std,

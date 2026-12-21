@@ -11,7 +11,7 @@ relative error of a variance estimated from N pixels, sqrt(2 / N).
 from __future__ import annotations
 
 import numpy as np
-from tests.instrument.builders import make_params
+from instrument_kit import make_params
 
 from orss.instrument import detect, make_dark_current_map, make_offset_map, make_prnu_map
 
@@ -44,17 +44,17 @@ def flat_field_pairs(single_frames: bool = False) -> tuple[np.ndarray, np.ndarra
     root = np.random.SeedSequence(SEED)
     maps_seed, frames_seed = root.spawn(2)
     m1, m2, m3 = maps_seed.spawn(3)
-    prnu = make_prnu_map((SIDE, SIDE), relative_std=0.015, rng=np.random.default_rng(m1))
-    offset = make_offset_map((SIDE, SIDE), std_electrons=4.0, rng=np.random.default_rng(m2))
-    drnu = make_dark_current_map((SIDE, SIDE), relative_std=0.5, rng=np.random.default_rng(m3))
+    prnu = make_prnu_map((SIDE, SIDE), relative_std=0.015, seed=m1)
+    offset = make_offset_map((SIDE, SIDE), std_electrons=4.0, seed=m2)
+    drnu = make_dark_current_map((SIDE, SIDE), relative_std=0.5, seed=m3)
     levels = np.geomspace(60.0, 90_000.0, 20)
     means, variances = [], []
     for level, seed in zip(levels, frames_seed.spawn(20), strict=True):
-        rng = np.random.default_rng(seed)
         signal = np.full((SIDE, SIDE), level)
         maps = {"prnu_gain": prnu, "dark_current_gain": drnu, "offset_electrons": offset}
-        f1 = detect(signal, params, rng, **maps).astype(np.float64)
-        f2 = detect(signal, params, rng, **maps).astype(np.float64)
+        # Two frames of the same seed are independent: the frame number is part of the stream key.
+        f1 = detect(signal, params, seed, frame=0, **maps).astype(np.float64)
+        f2 = detect(signal, params, seed, frame=1, **maps).astype(np.float64)
         # The mean above the bias level: the PTC's linear relation is in signal DN.
         means.append(0.5 * (f1.mean() + f2.mean()) - BIAS_DN)
         variances.append(f1.var(ddof=1) if single_frames else np.var(f1 - f2, ddof=1) / 2.0)
