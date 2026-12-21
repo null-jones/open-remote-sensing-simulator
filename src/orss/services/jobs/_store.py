@@ -383,6 +383,7 @@ class JobStore:
                         if version < JOB_SCHEMA_VERSION
                         else " (written by a newer version: upgrade ORSS)"
                     )
+                    + "; remove the job directory if the job is not needed"
                 )
         try:
             return model.model_validate_json(text)

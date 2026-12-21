@@ -26,12 +26,13 @@ def terminal(prepare: Prepare, jobs: Path, job_id: str, seq: int = 1) -> Any:
 @pytest.mark.parametrize(
     ("content", "expected"),
     [
-        ('{"schema_version": 1, "state": "succ', "truncated or invalid"),
+        ('{"schema_version": 2, "state": "succ', "truncated or invalid"),
         ("", "truncated or invalid"),
         ("\x00\xff\xfe binary garbage", "truncated or invalid"),
-        ('{"schema_version": 1, "state": "paused"}', "state"),
-        ('{"schema_version": 2, "state": "queued"}', "schema_version"),
-        ('{"schema_version": 1, "state": "queued", "surprise": 1}', "surprise"),
+        ('{"schema_version": 2, "state": "paused"}', "state"),
+        ('{"schema_version": 3, "state": "queued"}', "newer version"),
+        ('{"schema_version": 1, "state": "queued"}', "older version"),
+        ('{"schema_version": 2, "state": "queued", "surprise": 1}', "surprise"),
         ("[1, 2, 3]", "truncated or invalid"),
     ],
 )
@@ -99,7 +100,7 @@ def test_progress_and_log_of_a_job_that_never_reported(runner: JobRunner, prepar
     prepare(runner.jobs_dir, "j1", state="succeeded")
     status = runner.status("j1")
     assert status.progress.fraction == 1.0
-    assert status.progress.updated_at is None
+    assert status.progress.updated_utc is None
     assert status.log_tail == ()
     assert status.warnings == ()
 
@@ -155,7 +156,7 @@ def test_result_of_a_succeeded_job_without_its_result_file(
     paths = prepare(runner.jobs_dir, "j1", state="succeeded")
     with pytest.raises(CorruptJobStateError, match=r"result file .*outcome\.json"):
         runner.result("j1")
-    paths.outcome.write_text('{"schema_version": 1, "kind": "succ')
+    paths.outcome.write_text('{"schema_version": 2, "kind": "succ')
     with pytest.raises(CorruptJobStateError, match="missing or unreadable"):
         runner.result("j1")
 
@@ -213,10 +214,11 @@ def test_state_file_rewritten_atomically_leaves_no_temporary_files(runner: JobRu
         "outcome.json",
         "progress.json",
         "state.json",
+        "supervisor.lock",
         "worker.lock",
         "worker.log",
     ]
-    assert not [p for p in runner.jobs_dir.iterdir() if p.name.startswith(".new-")]
+    assert list((runner.jobs_dir / ".staging").iterdir()) == []
 
 
 def test_project_dir_output_is_not_created_for_a_job_that_fails_to_start(

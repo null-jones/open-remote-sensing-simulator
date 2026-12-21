@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,9 @@ import pytest
 
 from orss.errors import InvalidJobRequestError, JobNotFinishedError
 from orss.services.jobs import JobErrorInfo, JobRunner, JobStatus
+from orss.services.projects import create_project
 
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 LONG = {"steps": 100_000, "step_interval_s": 0.05}  # runs for over an hour unless stopped
 Wait = Callable[[JobRunner, str], JobStatus]
 Step = Callable[[JobRunner, str, int], JobStatus]
@@ -45,7 +48,11 @@ def test_submit_progress_and_complete(runner: JobRunner) -> None:
     assert status.log_tail == ("finished step 1", "finished step 2", "finished step 3")
     assert status.error is None
     assert status.exit_code == 0
-    assert status.submitted_at <= (status.started_at or 0) <= (status.finished_at or 0)
+    assert (
+        status.submitted_utc
+        <= (status.started_utc or status.submitted_utc)
+        <= (status.finished_utc or status.submitted_utc)
+    )
     assert status.worker_pid is not None
     assert status.worker_pid != os.getpid()
     outcome = runner.result(submitted.job_id)
@@ -107,16 +114,17 @@ def test_progress_is_visible_from_another_process(
 
 def test_project_root_outputs_stay_inside_the_project(runner: JobRunner, tmp_path: Path) -> None:
     root = tmp_path / "project"
-    root.mkdir()
+    create_project(root, "p")
     job = runner.submit(
         "test.sleep_count",
         {"steps": 1, "step_interval_s": 0, "write_files": True},
         project_root=root,
-        outputs_subdir="out/jobs",
     )
     status = runner.wait(job.job_id, 60).status
     assert status.state == "succeeded"
-    assert status.output_dir == str(root.resolve() / "out" / "jobs" / job.job_id)
+    assert status.output_dir == str(root.resolve() / "outputs" / job.job_id)
+    assert status.output_path == f"outputs/{job.job_id}"
+    assert status.project_root == str(root.resolve())
     assert (Path(status.output_dir) / "step_00001.txt").is_file()
     assert not status.outputs_partial
     assert runner.result(job.job_id).result == {
@@ -141,7 +149,7 @@ def test_cancel_before_start_never_runs_the_job(
     cancelled = runner.cancel(queued.job_id)
     assert cancelled.state == "cancelled"
     assert cancelled.cancel_mode == "before_start"
-    assert cancelled.started_at is None
+    assert cancelled.started_utc is None
     assert cancelled.worker_pid is None
     assert cancelled.queue_position is None
     assert not out.exists()
@@ -291,8 +299,8 @@ def test_supervisor_and_worker_both_killed_is_failed_with_unknown_status(
 
 SUBMIT_AND_EXIT = (
     "import sys\n"
-    "from orss.services.jobs import JobRunner\n"
-    "r = JobRunner(sys.argv[1])\n"
+    "from orss.services.jobs import JobRunner, OperationRegistry\n"
+    "r = JobRunner(sys.argv[1], registry=OperationRegistry.with_builtins())\n"
     "print(r.submit('test.sleep_count', "
     "{'steps': int(sys.argv[2]), 'step_interval_s': 0.05}).job_id)\n"
 )
@@ -316,8 +324,8 @@ def test_job_survives_the_submitting_process(
 
 TWO_PROCESS_SCRIPT = (
     "import json, sys\n"
-    "from orss.services.jobs import JobRunner\n"
-    "r = JobRunner(sys.argv[1], max_concurrent=3)\n"
+    "from orss.services.jobs import JobRunner, OperationRegistry\n"
+    "r = JobRunner(sys.argv[1], max_concurrent=3, registry=OperationRegistry.with_builtins())\n"
     "ids = []\n"
     "for i in range(3):\n"
     "    ids.append(r.submit('test.sleep_count', {'steps': 2, 'step_interval_s': 0.02},\n"
@@ -360,8 +368,8 @@ def test_two_processes_submit_and_list_at_once(
     assert len(order) == 6
     # No more than 3 jobs ever ran at the same time.
     events = sorted(
-        [(s.started_at or 0.0, 1) for s in statuses]
-        + [(s.finished_at or 0.0, -1) for s in statuses],
+        [(s.started_utc or _EPOCH, 1) for s in statuses]
+        + [(s.finished_utc or _EPOCH, -1) for s in statuses],
         key=lambda e: (e[0], e[1]),
     )
     running = peak = 0
@@ -408,17 +416,18 @@ def test_queue_starts_jobs_in_submission_order(
     runner.cancel(blocker.job_id)
     done = [runner.wait(q.job_id, 60).status for q in queued]
     assert [d.state for d in done] == ["succeeded"] * 3
-    starts = [d.started_at or 0.0 for d in done]
+    starts = [d.started_utc or _EPOCH for d in done]
     assert starts == sorted(starts)
     for before, after in itertools.pairwise(done):
-        assert (before.finished_at or 0.0) <= (after.started_at or 0.0)  # one at a time
+        assert (before.finished_utc or _EPOCH) <= (after.started_utc or _EPOCH)  # one at a time
 
 
 def test_listing_filters_by_state_and_is_most_recent_first(
     make_runner: Callable[..., JobRunner],
 ) -> None:
     ids = iter([f"job-{n}" for n in range(10)])
-    runner = make_runner(max_concurrent=4, id_factory=lambda: next(ids), clock=lambda: 5.0)
+    fixed = datetime(2026, 5, 6, 7, 8, 9, tzinfo=UTC)
+    runner = make_runner(max_concurrent=4, id_factory=lambda: next(ids), clock=lambda: fixed)
     first = runner.submit("test.fail", {}, label="first")
     second = runner.submit("test.sleep_count", {"steps": 1, "step_interval_s": 0}, label="second")
     third = runner.submit("test.fail", {"mode": "exit"}, label="third")
@@ -429,7 +438,7 @@ def test_listing_filters_by_state_and_is_most_recent_first(
     assert [j.label for j in runner.list_jobs(states={"succeeded"}).jobs] == ["second"]
     assert runner.list_jobs(states=["running", "queued"]).jobs == ()
     assert [j.label for j in runner.list_jobs(limit=2).jobs] == ["third", "second"]
-    assert runner.list_jobs().jobs[0].submitted_at == 5.0  # injected clock
+    assert runner.list_jobs().jobs[0].submitted_utc == fixed  # injected clock
     assert not runner.list_jobs().problems
     with pytest.raises(InvalidJobRequestError, match="'job-2' already exists"):
         make_runner(id_factory=lambda: "job-2").submit("test.fail", {})
