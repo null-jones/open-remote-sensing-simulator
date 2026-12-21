@@ -29,6 +29,7 @@ from orss.render.assembly import (
     EnvironmentAccumulator,
     assemble_block,
     assemble_radiance,
+    combine_provenance,
     surface_leaving_radiance,
 )
 from orss.render.transfer import TransferBlock
@@ -406,13 +407,14 @@ def test_provenance_states_approximation_solar_sky_and_gases() -> None:
     tables = analytic_tables()
     out = assemble_radiance(flat_block(uniform(0.3, (1, 1), GRID.size), 35.0, GRID), tables)
     record = out.provenance.to_dict()
-    assert record["approximation"] == "single-scattering"
+    assert record["approximation"] == tables.approximation
+    assert record["approximation"].startswith("single-scattering; estimated accuracy")
     assert record["solar_label"] == tables.solar_label
     assert record["solar_is_synthetic"] is True
     assert record["sky"] == [{"name": "isotropic", "spec": {}}]
     assert record["gas_absorption"] == "none: no gas absorption"
     assert record["environment"] == "scene mean"
-    assert record["tables_sha256"] == tables.content_hash()
+    assert record["tables_sha256"] == [tables.content_hash()]
     stored = Provenance(
         renderer_name="test",
         renderer_version="1",
@@ -428,6 +430,33 @@ def test_provenance_does_not_claim_no_gases_for_an_unknown_backend() -> None:
         flat_block(uniform(0.3, (1, 1), 2), 60.0, hand_tables().grid), hand_tables()
     )
     assert out.provenance.gas_absorption == "not stated by the tables"
+
+
+def test_spectral_chunks_keep_the_least_favourable_accuracy_statement() -> None:
+    blue, red = SpectralGrid([420.0, 550.0]), SpectralGrid([670.0, 2200.0])
+    parts = [
+        assemble_radiance(
+            flat_block(uniform(0.3, (1, 1), 2), 35.0, grid), analytic_tables(grid=grid)
+        ).provenance
+        for grid in (red, blue)
+    ]
+    assert parts[0].approximation != parts[1].approximation
+    # 420 nm: the largest optical depth, so the smallest transmittance.
+    tables = analytic_tables(grid=blue)
+    assert parts[1].min_transmittance == pytest.approx(
+        tables.direct_irradiance_normal_w_m2_nm[0] / tables.solar_irradiance_toa_w_m2_nm[0],
+        rel=1e-12,
+        abs=0,
+    )
+    for ordered in (parts, parts[::-1]):
+        combined = combine_provenance(ordered)
+        assert combined.approximation == parts[1].approximation
+        assert set(combined.tables_sha256) == {parts[0].tables_sha256[0], tables.content_hash()}
+    assert combine_provenance([parts[0], parts[0]]) == parts[0]
+    with pytest.raises(AssemblyMismatchError, match="solar_label"):
+        combine_provenance([parts[0], dataclasses.replace(parts[1], solar_label="other")])
+    with pytest.raises(AssemblyMismatchError, match="at least one"):
+        combine_provenance([])
 
 
 # ------------------------------------------------------------------------------- instrument

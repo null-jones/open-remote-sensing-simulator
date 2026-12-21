@@ -46,6 +46,12 @@ wavelength with no valid pixel is NaN everywhere.
 - The extra sky radiance from coupling is isotropic.
 - With the analytic backend: single scattering, no gas absorption, isotropic sky.
 
+## Spectral chunks
+
+An image assembled in spectral chunks has one set of tables and one environment per chunk. The
+analytic tables' `approximation` text depends on the chunk's wavelengths, so
+`combine_provenance` keeps the statement of the chunk with the smallest direct transmittance.
+
 ## Resolving an atmosphere document
 
 `orss.services.atmosphere.resolve_atmosphere`, analytic backend:
@@ -58,7 +64,7 @@ wavelength with no valid pixel is NaN everywhere.
 | `aerosol_type` | nominal ORSS Ångström exponent, single-scattering albedo and asymmetry (`AEROSOL_OPTICS`), **not** the 6S models and not checked against a source; `approximated` |
 | `profile` | gases and temperature unused; `not_honoured` |
 | `water_vapour_cm`, `ozone_du` | `not_honoured` |
-| sensor below 100 km | refused; with `airborne_as_spaceborne=True`, `not_honoured` |
+| sensor below 100 km | refused; with `airborne_as_spaceborne=True`, `not_honoured` (path radiance then 2 to 3 times too high at 3 km, about 30 % at 10 km) |
 | synthetic solar spectrum | `approximated` |
 
 The analytic backend refuses slant optical depths above 1 when the tables are computed. Hazy

@@ -27,8 +27,8 @@ if no pixel is valid there, everything is NaN at that wavelength.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -49,6 +49,7 @@ __all__ = [
     "RadianceBlock",
     "assemble_block",
     "assemble_radiance",
+    "combine_provenance",
     "surface_leaving_radiance",
 ]
 
@@ -71,18 +72,23 @@ class AssemblyProvenance:
     """What an assembled radiance was made with.
 
     Attributes:
-        approximation: the tables' method label (``"single-scattering"``, ``"none"``).
+        approximation: the tables' text naming the method and, for the analytic backend, its
+            estimated accuracy. Prose: do not parse it.
+        min_transmittance: smallest direct transmittance, sun or view path, on the tables' grid,
+            fraction. It ranks how unfavourable a spectral chunk is (the slant depth behind the
+            accuracy estimate is its negative logarithm).
         backend_name, backend_version: the atmosphere backend.
         solar_label: the solar spectrum; ``solar_is_synthetic`` if not a measurement.
         sky: ``(name, spec)`` of every sky basis used.
         gas_absorption: ``"none: no gas absorption"`` or ``"not stated by the tables"``.
         environment: how the environment average was formed.
         two_way_resolved: whether the two-way products were formed at higher resolution.
-        tables_sha256: :meth:`AtmosphereTables.content_hash`.
+        tables_sha256: :meth:`AtmosphereTables.content_hash` of each set of tables used.
         warnings: warnings from resolving the documents (see ``orss.services.atmosphere``).
     """
 
     approximation: str
+    min_transmittance: float
     backend_name: str
     backend_version: str
     solar_label: str
@@ -91,13 +97,14 @@ class AssemblyProvenance:
     gas_absorption: str
     environment: str
     two_way_resolved: bool
-    tables_sha256: str
+    tables_sha256: tuple[str, ...]
     warnings: tuple[Issue, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-serialisable form, for ``orss.io.Provenance.extra``."""
         return {
             "approximation": self.approximation,
+            "min_transmittance": self.min_transmittance,
             "backend_name": self.backend_name,
             "backend_version": self.backend_version,
             "solar_label": self.solar_label,
@@ -106,7 +113,7 @@ class AssemblyProvenance:
             "gas_absorption": self.gas_absorption,
             "environment": self.environment,
             "two_way_resolved": self.two_way_resolved,
-            "tables_sha256": self.tables_sha256,
+            "tables_sha256": list(self.tables_sha256),
             "warnings": [issue.to_dict() for issue in self.warnings],
         }
 
@@ -117,8 +124,12 @@ def _provenance(tables: AtmosphereTables, warnings: tuple[Issue, ...]) -> Assemb
         if tables.backend_name in _GAS_FREE_BACKENDS
         else "not stated by the tables"
     )
+    toa = tables.solar_irradiance_toa_w_m2_nm
+    lit = toa > 0.0
+    down = tables.direct_irradiance_normal_w_m2_nm[lit] / toa[lit]
     return AssemblyProvenance(
         approximation=tables.approximation,
+        min_transmittance=float(min(down.min(initial=1.0), tables.transmittance_up.min())),
         backend_name=tables.backend_name,
         backend_version=tables.backend_version,
         solar_label=tables.solar_label,
@@ -127,8 +138,42 @@ def _provenance(tables: AtmosphereTables, warnings: tuple[Issue, ...]) -> Assemb
         gas_absorption=gas,
         environment="scene mean",
         two_way_resolved=tables.two_way_resolved,
-        tables_sha256=tables.content_hash(),
+        tables_sha256=(tables.content_hash(),),
         warnings=warnings,
+    )
+
+
+def combine_provenance(parts: Sequence[AssemblyProvenance]) -> AssemblyProvenance:
+    """One provenance for radiance assembled in spectral chunks, each with its own tables.
+
+    The chunks must share the backend, solar spectrum, sky, gas statement, environment and
+    two-way flag. ``approximation`` may differ (the analytic backend's accuracy estimate depends
+    on the chunk's wavelengths): the one of the least favourable chunk (smallest
+    ``min_transmittance``) is kept. Table hashes and warnings are collected without repeats.
+
+    Raises:
+        AssemblyMismatchError: no parts, or parts that differ in anything else.
+    """
+    if not parts:
+        raise AssemblyMismatchError("combine_provenance needs at least one provenance")
+    shared = (
+        "backend_name",
+        "backend_version",
+        "solar_label",
+        "solar_is_synthetic",
+        "sky",
+        "gas_absorption",
+        "environment",
+        "two_way_resolved",
+    )
+    for name in shared:
+        if any(getattr(part, name) != getattr(parts[0], name) for part in parts):
+            raise AssemblyMismatchError(f"the chunks differ in {name}")
+    worst = min(parts, key=lambda part: part.min_transmittance)
+    return replace(
+        worst,
+        tables_sha256=tuple(dict.fromkeys(h for part in parts for h in part.tables_sha256)),
+        warnings=tuple(dict.fromkeys(w for part in parts for w in part.warnings)),
     )
 
 
@@ -155,6 +200,7 @@ class Environment:
     coupling_gain: FloatArray
     sky_increment_w_m2_sr_nm: FloatArray
     provenance: AssemblyProvenance
+    tables_sha256: str
 
 
 @dataclass(frozen=True, eq=False, kw_only=True)
@@ -343,6 +389,7 @@ class EnvironmentAccumulator:
             coupling_gain=gain,
             sky_increment_w_m2_sr_nm=s * gain * mean,
             provenance=_provenance(tables, self._warnings),
+            tables_sha256=tables.content_hash(),
         )
 
 
@@ -374,7 +421,7 @@ def assemble_block(
     and the coupling term are products of band values, exact only without gas line structure;
     flat mean reflectance in the coupling gain. Reference: ADR-0001, Amendment 1.
     """
-    if tables.content_hash() != environment.provenance.tables_sha256:
+    if tables.content_hash() != environment.tables_sha256:
         raise AssemblyMismatchError("the environment was accumulated with other tables")
     if not np.array_equal(block.wavelength_nm, environment.transfer_wavelength_nm):
         raise AssemblyMismatchError("the environment was accumulated on another transfer grid")

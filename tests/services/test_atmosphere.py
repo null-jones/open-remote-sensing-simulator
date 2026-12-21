@@ -67,7 +67,7 @@ def test_every_preset_and_example_resolves_and_computes(document: AtmosphereSpec
     setup = resolve(document)
     tables = setup.compute_tables(GRID)
     none = document.model.type == "none"
-    assert tables.approximation == ("none" if none else "single-scattering")
+    assert tables.approximation.startswith("none" if none else "single-scattering;")
     assert tables.geometry == setup.geometry
     assert tables.state == setup.state
 

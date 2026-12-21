@@ -223,8 +223,9 @@ def resolve_atmosphere(
             surface elevation.
         airborne_as_spaceborne: for a sensor below :data:`SPACE_ALTITUDE_M`, compute as if it
             were above the atmosphere (with a warning) instead of refusing. The path radiance
-            and attenuation are then those of the whole atmosphere, far too large for a low
-            sensor.
+            and attenuation are then those of the whole atmosphere: path radiance is 2 to 3
+            times too high at 3 km and about 30 % too high at 10 km (see
+            :class:`~orss.atmosphere.model.SunViewGeometry`).
 
     Returns:
         State, geometry, backend and warnings.
@@ -264,8 +265,9 @@ def resolve_atmosphere(
                     "sensor",
                     "/platform/altitude_m",
                     IssueCode.NOT_HONOURED,
-                    "computed as if the sensor were above the whole atmosphere: path radiance "
-                    "and upward attenuation are overstated",
+                    "computed as if the sensor were above the whole atmosphere: path radiance is "
+                    "2 to 3 times too high at 3 km and about 30% too high at 10 km, and upward "
+                    "attenuation is overstated",
                     platform.altitude_m,
                 )
             )
