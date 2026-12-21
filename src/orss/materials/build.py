@@ -13,12 +13,19 @@ from numpy.typing import NDArray
 
 import orss
 from orss.core import SpectralGrid, interpolate_array, rebin_array
-from orss.errors import DuplicateCollectionError, InvalidSelectionError, MaterialError
+from orss.errors import DuplicateCollectionError, InvalidSelectionError
 from orss.materials import _spec
 from orss.materials.collection import CollectionFile, SourceRow, open_collection
 from orss.materials.licence import COMMERCIAL_REDISTRIBUTABLE, LicenceOutcome, LicencePolicy
 from orss.materials.pack import PACK_FORMAT_VERSION, MaterialPack, SpectrumRecord
-from orss.materials.processing import REBIN, Prepared, Rejected, axis_to_nm, prepare
+from orss.materials.processing import (
+    REBIN,
+    Prepared,
+    Rejected,
+    assess_pack_row,
+    axis_to_nm,
+    prepare,
+)
 from orss.materials.report import Exclusion, ExclusionReport, ReasonCode, truncate
 from orss.materials.selection import (
     ClassRule,
@@ -34,9 +41,6 @@ __all__ = ["build_pack"]
 _FLUSH_ROWS: Final = 512
 #: Plausible extent of a pack grid (OpenSpecLib quality rule Q4: 100 nm to 1 mm).
 _GRID_LIMITS_NM: Final = (100.0, 1.0e6)
-#: Rounding allowed in resampled values before they are clipped back into [0, 1]: weights
-#: that sum to 1 within a few ulp can give 1 + 4.4e-16 from values of exactly 1.
-_RESAMPLE_ROUNDING: Final = 1e-12
 
 _LICENCE_REASON: Final = {
     LicenceOutcome.NOASSERTION: ReasonCode.LICENCE_NOASSERTION,
@@ -52,6 +56,8 @@ _RELEASED: Final = np.empty(0, dtype=np.float32)
 class _Pending:
     record: dict[str, Any]
     prepared: Prepared
+    collection_id: str
+    license: str
 
 
 class _Builder:
@@ -62,7 +68,7 @@ class _Builder:
         policy: LicencePolicy,
         processing: ProcessingOptions,
         class_rules: tuple[ClassRule, ...],
-        coverage: tuple[float, float],
+        coverage: tuple[float, float] | None,
     ) -> None:
         self.grid = grid
         self.selection = selection
@@ -178,13 +184,13 @@ class _Builder:
             "source_samples": int(row.wavelengths.size),
             "resampling": result.method,
             "step_ratio": result.step_ratio,
-            "gaps_filled_nm": result.gaps_filled_nm,
-            "gaps_kept_nm": result.gaps_kept_nm,
-            "clipped_samples": result.clipped_samples,
-            "clip_max_excursion": result.clip_max_excursion,
-            "has_missing": False,  # decided from the resampled row in flush()
+            "source_max_step_nm": result.source_max_step_nm,
+            "missing_ranges": result.missing_ranges,
+            "filled_ranges_nm": result.filled_ranges_nm,
+            "noise_sigma_median": result.noise_sigma_median,
+            "noise_sigma_max": result.noise_sigma_max,
         }
-        self.pending.append(_Pending(record, result))
+        self.pending.append(_Pending(record, result, source.collection_id, row.license))
         if len(self.pending) >= _FLUSH_ROWS:
             self.flush()
 
@@ -198,19 +204,32 @@ class _Builder:
             resample = rebin_array if method == REBIN else interpolate_array
             result = resample(stack, source_grid, self.grid)
             for item, out in zip(items, result, strict=True):
-                # Whether the pack row has NaN is decided from the resampled values, not from
-                # the gap record: a kept gap narrower than the pack grid step can vanish in
-                # resampling. The record keeps the gap as provenance either way.
-                missing = bool(np.isnan(out).any())
-                valid = out[~np.isnan(out)]
-                if valid.size and not (
-                    valid.min() >= -_RESAMPLE_ROUNDING and valid.max() <= 1.0 + _RESAMPLE_ROUNDING
-                ):
-                    raise MaterialError(
-                        f"internal error: {item.record['spectrum_id']} left [0, 1] in resampling"
+                # Rules R4 and R5 are decided on the resampled pack values: clipping after the
+                # averaging, and the measured share in nanometres.
+                row = assess_pack_row(out, self.grid, self.processing)
+                if isinstance(row, Rejected):
+                    self.exclusions.append(
+                        Exclusion(
+                            item.record["spectrum_id"],
+                            item.collection_id,
+                            row.reason,
+                            item.license,
+                            truncate(row.detail),
+                        )
                     )
-                self.records.append(SpectrumRecord(**{**item.record, "has_missing": missing}))
-                self.blocks.append(np.clip(out, 0.0, 1.0).astype(np.float32))
+                    continue
+                self.records.append(
+                    SpectrumRecord(
+                        **item.record,
+                        measured_ranges_nm=row.measured_ranges_nm,
+                        measured_fraction=row.measured_fraction,
+                        clipped_samples=row.clipped_samples,
+                        clip_max_excursion=row.clip_max_excursion,
+                        clip_ranges=row.clip_ranges,
+                        has_missing=bool(np.isnan(row.values).any()),
+                    )
+                )
+                self.blocks.append(row.values.astype(np.float32))
         self.pending.clear()
 
     def finish(self) -> tuple[NDArray[np.float32], list[SpectrumRecord]]:
@@ -238,15 +257,14 @@ def _check_grid(grid: object) -> SpectralGrid:
     return grid
 
 
-def _coverage(selection: Selection, grid: SpectralGrid) -> tuple[float, float]:
+def _coverage(selection: Selection, grid: SpectralGrid) -> tuple[float, float] | None:
     if selection.coverage_nm is None:
-        return grid.start_nm, grid.stop_nm
+        return None
     lo, hi = selection.coverage_nm
     if lo > grid.start_nm or hi < grid.stop_nm:
         raise InvalidSelectionError(
             f"selection coverage_nm {selection.coverage_nm!r} must contain the pack grid's "
-            f"span [{grid.start_nm!r}, {grid.stop_nm!r}] nm, because a pack never "
-            "extrapolates; widen it or leave it as None"
+            f"span [{grid.start_nm!r}, {grid.stop_nm!r}] nm; widen it or leave it as None"
         )
     return lo, hi
 
@@ -275,10 +293,13 @@ def build_pack(
     """Build a material pack from OpenSpecLib Format v1 collection files.
 
     Every row of every file is checked for conformance; then each spectrum passes, in
-    order, the quantity, geometry, category and name filters, the licence policy, the
-    coverage check, the scale and range checks and the gap rule, and is resampled onto
-    ``grid`` (``docs/physics/materials.md``). Spectra that fail are listed in
-    :attr:`MaterialPack.exclusions` with a reason code.
+    order, the quantity, geometry, category and name filters, the licence policy, the scale,
+    constant-value and out-of-range checks, the marking of untrustworthy samples as missing,
+    the narrow-gap fill, resampling onto ``grid``, and the coverage floor
+    (``docs/physics/materials.md`` section 4). A spectrum that is only partly measured is kept
+    when its measured share of the grid span reaches ``processing.min_measured_fraction``: its
+    pack values are NaN where it is not measured and its record says where. Spectra that fail
+    are listed in :attr:`MaterialPack.exclusions` with a reason code.
 
     The result does not depend on the order of ``paths`` or of the rows in a file: files
     are processed in collection-id order and spectra are sorted by id. It contains no
@@ -323,6 +344,12 @@ def build_pack(
     if isinstance(paths, str | bytes | os.PathLike) or len(paths) == 0:
         raise InvalidSelectionError("paths must be a non-empty sequence of collection files")
     coverage = _coverage(selection, grid)
+    for low, high in processing.required_ranges_nm:
+        if low < grid.start_nm or high > grid.stop_nm:
+            raise InvalidSelectionError(
+                f"required_ranges_nm entry ({low!r}, {high!r}) must lie inside the pack grid's "
+                f"span [{grid.start_nm!r}, {grid.stop_nm!r}] nm"
+            )
 
     sources = [open_collection(path) for path in paths]
     by_id: dict[str, CollectionFile] = {}
@@ -348,7 +375,7 @@ def build_pack(
         "created": created,
         "grid_wavelength_nm": grid.wavelength_nm.tolist(),
         "selection": selection.to_dict(),
-        "required_coverage_nm": list(coverage),
+        "required_coverage_nm": list(coverage) if coverage is not None else None,
         "licence_policy": policy.to_dict(),
         "processing": processing.to_dict(),
         "class_rules": [rule.to_dict() for rule in rules],
