@@ -1,0 +1,379 @@
+"""Building a material pack from OpenSpecLib collection files: :func:`build_pack`."""
+
+from __future__ import annotations
+
+import os
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any, Final
+
+import numpy as np
+from numpy.typing import NDArray
+
+import orss
+from orss.core import SpectralGrid, interpolate_array, rebin_array
+from orss.errors import DuplicateCollectionError, InvalidSelectionError, MaterialError
+from orss.materials import _spec
+from orss.materials.collection import CollectionFile, SourceRow, open_collection
+from orss.materials.licence import COMMERCIAL_REDISTRIBUTABLE, LicenceOutcome, LicencePolicy
+from orss.materials.pack import PACK_FORMAT_VERSION, MaterialPack, SpectrumRecord
+from orss.materials.processing import REBIN, Prepared, Rejected, axis_to_nm, prepare
+from orss.materials.report import Exclusion, ExclusionReport, ReasonCode, truncate
+from orss.materials.selection import (
+    ClassRule,
+    ProcessingOptions,
+    Selection,
+    assign_class,
+    reflectance_kind,
+)
+
+__all__ = ["build_pack"]
+
+#: Prepared spectra resampled together (grouped by source axis and method).
+_FLUSH_ROWS: Final = 512
+#: Plausible extent of a pack grid (OpenSpecLib quality rule Q4: 100 nm to 1 mm).
+_GRID_LIMITS_NM: Final = (100.0, 1.0e6)
+#: Rounding allowed in resampled values before they are clipped back into [0, 1]: weights
+#: that sum to 1 within a few ulp can give 1 + 4.4e-16 from values of exactly 1.
+_RESAMPLE_ROUNDING: Final = 1e-12
+
+_LICENCE_REASON: Final = {
+    LicenceOutcome.NOASSERTION: ReasonCode.LICENCE_NOASSERTION,
+    LicenceOutcome.NOT_ALLOWED: ReasonCode.LICENCE_NOT_ALLOWED,
+    LicenceOutcome.REF_MISMATCH: ReasonCode.LICENCE_REF_DEFINITION_MISMATCH,
+}
+
+
+_RELEASED: Final = np.empty(0, dtype=np.float32)
+
+
+@dataclass(frozen=True, slots=True)
+class _Pending:
+    record: dict[str, Any]
+    prepared: Prepared
+
+
+class _Builder:
+    def __init__(
+        self,
+        grid: SpectralGrid,
+        selection: Selection,
+        policy: LicencePolicy,
+        processing: ProcessingOptions,
+        class_rules: tuple[ClassRule, ...],
+        coverage: tuple[float, float],
+    ) -> None:
+        self.grid = grid
+        self.selection = selection
+        self.policy = policy
+        self.processing = processing
+        self.class_rules = class_rules
+        self.coverage = coverage
+        self.grid_min_step = float(np.diff(grid.wavelength_nm).min())
+        self.exclusions: list[Exclusion] = []
+        self.records: list[SpectrumRecord] = []
+        self.blocks: list[NDArray[np.float32]] = []
+        self.pending: list[_Pending] = []
+
+    def exclude(
+        self, row: SourceRow, source: CollectionFile, reason: ReasonCode, detail: str
+    ) -> None:
+        self.exclusions.append(
+            Exclusion(row.id, source.collection_id, reason, row.license, truncate(detail))
+        )
+
+    def select(
+        self, row: SourceRow, source: CollectionFile, refs: dict[str, str]
+    ) -> tuple[str, ...] | None:
+        """Metadata checks in report order; the licence basis if the row passes."""
+        sel = self.selection
+        if row.quantity != sel.quantity:
+            self.exclude(
+                row,
+                source,
+                ReasonCode.QUANTITY_NOT_SELECTED,
+                f"quantity {row.quantity!r}; selected {sel.quantity!r}",
+            )
+            return None
+        if row.geometry not in sel.geometries:
+            note = (
+                " (unknown geometry is excluded unless the allowlist names it)"
+                if (row.geometry == "unknown")
+                else ""
+            )
+            self.exclude(
+                row,
+                source,
+                ReasonCode.GEOMETRY_NOT_ALLOWED,
+                f"geometry {row.geometry!r} not in {sorted(sel.geometries)}{note}",
+            )
+            return None
+        if sel.categories is not None and row.material_category not in sel.categories:
+            self.exclude(
+                row,
+                source,
+                ReasonCode.CATEGORY_NOT_SELECTED,
+                f"material_category {row.material_category!r} not in {sorted(sel.categories)}",
+            )
+            return None
+        if not sel.name_selected(row.material_name):
+            self.exclude(
+                row,
+                source,
+                ReasonCode.NAME_NOT_SELECTED,
+                f"material_name {row.material_name!r} matches none of "
+                f"{list(sel.name_patterns or ())}",
+            )
+            return None
+        decision = self.policy.decide(row.license, refs)
+        if not decision.admitted:
+            self.exclude(row, source, _LICENCE_REASON[decision.outcome], decision.detail)
+            return None
+        if row.wavelength_unit not in _spec.WAVELENGTH_UNITS:
+            self.exclude(
+                row,
+                source,
+                ReasonCode.UNSUPPORTED_WAVELENGTH_UNIT,
+                f"wavelength_unit {row.wavelength_unit!r} is not nm, um or cm-1",
+            )
+            return None
+        return decision.basis
+
+    def add(self, row: SourceRow, source: CollectionFile, refs: dict[str, str]) -> None:
+        basis = self.select(row, source, refs)
+        if basis is None:
+            return
+        axis, values = axis_to_nm(row.wavelengths, row.values, row.wavelength_unit, row.quantity)
+        result = prepare(
+            axis,
+            values,
+            grid=self.grid,
+            coverage_nm=self.coverage,
+            options=self.processing,
+            grid_min_step_nm=self.grid_min_step,
+        )
+        if isinstance(result, Rejected):
+            self.exclude(row, source, result.reason, result.detail)
+            return
+        record = {
+            "spectrum_id": row.id,
+            "class_name": assign_class(self.class_rules, row.material_category, row.material_name),
+            "collection_id": source.collection_id,
+            "original_id": row.original_id,
+            "name": row.name,
+            "material_name": row.material_name,
+            "material_category": row.material_category,
+            "quantity": row.quantity,
+            "geometry": row.geometry,
+            "reflectance_kind": reflectance_kind(row.geometry),
+            "license": row.license,
+            "license_basis": basis,
+            "dataset_id": row.dataset_id,
+            "citation": source.citation_for(row.dataset_id),
+            "source_file": source.path.name,
+            "source_wavelength_unit": row.wavelength_unit,
+            "source_min_nm": result.source_min_nm,
+            "source_max_nm": result.source_max_nm,
+            "source_samples": int(row.wavelengths.size),
+            "resampling": result.method,
+            "step_ratio": result.step_ratio,
+            "gaps_filled_nm": result.gaps_filled_nm,
+            "gaps_kept_nm": result.gaps_kept_nm,
+            "clipped_samples": result.clipped_samples,
+            "clip_max_excursion": result.clip_max_excursion,
+            "has_missing": False,  # decided from the resampled row in flush()
+        }
+        self.pending.append(_Pending(record, result))
+        if len(self.pending) >= _FLUSH_ROWS:
+            self.flush()
+
+    def flush(self) -> None:
+        """Resample pending spectra, grouped by (source axis, method), with orss.core."""
+        groups: dict[tuple[SpectralGrid, str], list[_Pending]] = {}
+        for item in self.pending:
+            groups.setdefault((item.prepared.grid, item.prepared.method), []).append(item)
+        for (source_grid, method), items in groups.items():
+            stack = np.stack([item.prepared.values for item in items])
+            resample = rebin_array if method == REBIN else interpolate_array
+            result = resample(stack, source_grid, self.grid)
+            for item, out in zip(items, result, strict=True):
+                # Whether the pack row has NaN is decided from the resampled values, not from
+                # the gap record: a kept gap narrower than the pack grid step can vanish in
+                # resampling. The record keeps the gap as provenance either way.
+                missing = bool(np.isnan(out).any())
+                valid = out[~np.isnan(out)]
+                if valid.size and not (
+                    valid.min() >= -_RESAMPLE_ROUNDING and valid.max() <= 1.0 + _RESAMPLE_ROUNDING
+                ):
+                    raise MaterialError(
+                        f"internal error: {item.record['spectrum_id']} left [0, 1] in resampling"
+                    )
+                self.records.append(SpectrumRecord(**{**item.record, "has_missing": missing}))
+                self.blocks.append(np.clip(out, 0.0, 1.0).astype(np.float32))
+        self.pending.clear()
+
+    def finish(self) -> tuple[NDArray[np.float32], list[SpectrumRecord]]:
+        self.flush()
+        order = sorted(range(len(self.records)), key=lambda i: self.records[i].spectrum_id)
+        values = np.empty((len(order), self.grid.size), dtype=np.float32)
+        for position, index in enumerate(order):
+            values[position] = self.blocks[index]
+            self.blocks[index] = _RELEASED  # peak memory: the blocks are freed as they are copied
+        self.blocks.clear()
+        return values, [self.records[i] for i in order]
+
+
+def _check_grid(grid: object) -> SpectralGrid:
+    if not isinstance(grid, SpectralGrid):
+        raise InvalidSelectionError(
+            f"grid must be an orss.core.SpectralGrid, got {type(grid).__name__}"
+        )
+    lo, hi = _GRID_LIMITS_NM
+    if grid.start_nm < lo or grid.stop_nm > hi:
+        raise InvalidSelectionError(
+            f"grid [{grid.start_nm!r}, {grid.stop_nm!r}] nm is outside {lo:g} nm to {hi:g} nm; "
+            "wavelengths must be in nm (micrometres passed as nanometres?)"
+        )
+    return grid
+
+
+def _coverage(selection: Selection, grid: SpectralGrid) -> tuple[float, float]:
+    if selection.coverage_nm is None:
+        return grid.start_nm, grid.stop_nm
+    lo, hi = selection.coverage_nm
+    if lo > grid.start_nm or hi < grid.stop_nm:
+        raise InvalidSelectionError(
+            f"selection coverage_nm {selection.coverage_nm!r} must contain the pack grid's "
+            f"span [{grid.start_nm!r}, {grid.stop_nm!r}] nm, because a pack never "
+            "extrapolates; widen it or leave it as None"
+        )
+    return lo, hi
+
+
+def _source_entry(source: CollectionFile) -> dict[str, Any]:
+    return {
+        "file_name": source.path.name,
+        "sha256": source.sha256,
+        "collection_id": source.collection_id,
+        "format_version": source.format_version,
+        "num_rows": source.num_rows,
+        "footer": source.footer,
+    }
+
+
+def build_pack(
+    paths: Sequence[str | os.PathLike[str]],
+    grid: SpectralGrid,
+    *,
+    selection: Selection | None = None,
+    policy: LicencePolicy = COMMERCIAL_REDISTRIBUTABLE,
+    processing: ProcessingOptions | None = None,
+    class_rules: Sequence[ClassRule] = (),
+    created: str | None = None,
+) -> MaterialPack:
+    """Build a material pack from OpenSpecLib Format v1 collection files.
+
+    Every row of every file is checked for conformance; then each spectrum passes, in
+    order, the quantity, geometry, category and name filters, the licence policy, the
+    coverage check, the scale and range checks and the gap rule, and is resampled onto
+    ``grid`` (``docs/physics/materials.md``). Spectra that fail are listed in
+    :attr:`MaterialPack.exclusions` with a reason code.
+
+    The result does not depend on the order of ``paths`` or of the rows in a file: files
+    are processed in collection-id order and spectra are sorted by id. It contains no
+    timestamp unless ``created`` is given.
+
+    Args:
+        paths: one or more collection files; each collection id may appear once.
+        grid: the pack grid, nm, within 100 nm to 1 mm.
+        selection: what to select; default :class:`Selection` ``()``.
+        policy: licence policy; default :data:`COMMERCIAL_REDISTRIBUTABLE`.
+        processing: thresholds; default :class:`ProcessingOptions` ``()``.
+        class_rules: ordered rules assigning material classes; unmatched spectra take
+            their ``material_category``.
+        created: optional RFC 3339 timestamp to record.
+
+    Returns:
+        The pack, spectra sorted by id.
+
+    Raises:
+        CollectionFormatError: a file does not conform to OpenSpecLib Format v1.
+        UnsupportedFormatVersionError: a file is not Format 1.x.
+        DuplicateCollectionError: two files hold the same collection.
+        InvalidSelectionError: invalid grid, selection, policy, rules or arguments.
+    """
+    grid = _check_grid(grid)
+    selection = Selection() if selection is None else selection
+    processing = ProcessingOptions() if processing is None else processing
+    for name, value, kind in (
+        ("selection", selection, Selection),
+        ("policy", policy, LicencePolicy),
+        ("processing", processing, ProcessingOptions),
+    ):
+        if not isinstance(value, kind):
+            raise InvalidSelectionError(f"{name} must be a {kind.__name__}, got {value!r}")
+    rules = tuple(class_rules)
+    if not all(isinstance(rule, ClassRule) for rule in rules):
+        raise InvalidSelectionError("class_rules must be ClassRule instances")
+    if created is not None and (
+        not isinstance(created, str) or re.fullmatch(_spec.DATE_TIME_PATTERN, created) is None
+    ):
+        raise InvalidSelectionError(f"created must be an RFC 3339 date-time, got {created!r}")
+    if isinstance(paths, str | bytes | os.PathLike) or len(paths) == 0:
+        raise InvalidSelectionError("paths must be a non-empty sequence of collection files")
+    coverage = _coverage(selection, grid)
+
+    sources = [open_collection(path) for path in paths]
+    by_id: dict[str, CollectionFile] = {}
+    for source in sources:
+        if source.collection_id in by_id:
+            raise DuplicateCollectionError(
+                f"collection {source.collection_id!r} is in both {by_id[source.collection_id].path}"
+                f" and {source.path}; a collection is one file, pass it once"
+            )
+        by_id[source.collection_id] = source
+    ordered = [by_id[key] for key in sorted(by_id)]
+
+    builder = _Builder(grid, selection, policy, processing, rules, coverage)
+    for source in ordered:
+        refs = source.licence_ref_names
+        for row in source.rows():
+            builder.add(row, source, refs)
+    values, records = builder.finish()
+    report = ExclusionReport.from_entries(builder.exclusions)
+    metadata = {
+        "pack_format_version": PACK_FORMAT_VERSION,
+        "software": {"name": "orss", "version": orss.__version__},
+        "created": created,
+        "grid_wavelength_nm": grid.wavelength_nm.tolist(),
+        "selection": selection.to_dict(),
+        "required_coverage_nm": list(coverage),
+        "licence_policy": policy.to_dict(),
+        "processing": processing.to_dict(),
+        "class_rules": [rule.to_dict() for rule in rules],
+        "sources": [_source_entry(source) for source in ordered],
+        "licence_definitions": {
+            s.collection_id: s.footer["collection"].get("license_refs", {}) for s in ordered
+        },
+        "citations": {
+            s.collection_id: {
+                "collection": s.footer["collection"]["citation"],
+                "datasets": {
+                    key: dataset.get("citation")
+                    for key, dataset in sorted(s.footer.get("datasets", {}).items())
+                },
+            }
+            for s in ordered
+        },
+        "licences_included": _count(r.license for r in records),
+        "exclusions": report.to_dict(),
+    }
+    return MaterialPack(grid, values, records, metadata)
+
+
+def _count(items: Any) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for item in items:
+        counts[item] = counts.get(item, 0) + 1
+    return dict(sorted(counts.items()))
