@@ -54,6 +54,7 @@ class TraceScene:
     ground_class: int
     #: index into the scene's material names of each material in the table
     material_name: NDArray[np.int64]
+    second_name: NDArray[np.int64]  # of a mixture's second component
     n_material_names: int
     n_classes: int
     top_m: float  # highest point of any object
@@ -380,7 +381,7 @@ def _scatter(
     if bounce == 0:
         reflected = np.zeros(len(material), bool)
         reflected[index] = True
-        truth.first_hit(paths.pixel, surface, reflected & lit)
+        truth.first_hit(paths.pixel, surface, reflected & lit, mix)
     share = np.full((len(index), 1), 1.0 / settings.samples_per_pixel, np.float32)
     _light_records(tracer, histories, vertex, index, sun[index], 0, share)
 
@@ -701,13 +702,17 @@ class _TruthSums:
     def miss(self, pixel: np.ndarray) -> None:
         self.missed[pixel] = True
 
-    def first_hit(self, pixel: np.ndarray, surface: _Surface, lit: np.ndarray) -> None:
+    def first_hit(
+        self, pixel: np.ndarray, surface: _Surface, lit: np.ndarray, mix: np.ndarray
+    ) -> None:
         scene, n = self.scene, self.n_pix
         slot = np.where(surface.instance < 0, len(self.ids) - 1, surface.instance)
-        name = scene.material_name[surface.material]
-        self.material += np.bincount(
-            pixel * scene.n_material_names + name, minlength=self.material.size
-        )
+        for names, share in ((scene.material_name, 1 - mix), (scene.second_name, mix)):
+            self.material += np.bincount(
+                pixel * scene.n_material_names + names[surface.material],
+                weights=share,
+                minlength=self.material.size,
+            )
         self.classes += np.bincount(
             pixel * scene.n_classes + self.classes_of[slot], minlength=self.classes.size
         )

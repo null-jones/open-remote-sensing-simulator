@@ -10,7 +10,7 @@ materials directly, for what the document format cannot say yet (leaves, texture
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -18,6 +18,10 @@ from typing import Protocol
 import numpy as np
 
 from orss.errors import RenderError
+from orss.materials.pack import MaterialPack
+from orss.materials.runview import RunView
+from orss.materials.sampling import SamplingOptions, draw_rows
+from orss.materials.starter import load_starter_definition
 from orss.render.geometry import (
     Geometry,
     Instance,
@@ -28,7 +32,15 @@ from orss.render.geometry import (
     sphere_mesh,
     transform_matrix,
 )
-from orss.render.materials import Curve, Lambertian, Material, MaterialTable, constant_curve
+from orss.render.materials import (
+    BiLambertian,
+    Curve,
+    Lambertian,
+    Material,
+    MaterialTable,
+    Mixture,
+    constant_curve,
+)
 from orss.render.meshio import load_mesh
 from orss.scene.spec.models import (
     Box,
@@ -58,7 +70,12 @@ MAX_MESH_BYTES = 512 * 2**20
 
 
 class SpectrumResolver(Protocol):
-    """Where ``library`` and ``class`` spectra come from."""
+    """Where ``library`` and ``class`` spectra come from.
+
+    A resolver may also have ``transmittance(reflectance: Curve) -> Curve | None``: the
+    transmittance of the same leaf. Planes and meshes (thin surfaces) with such a spectrum are
+    then rendered as two-sided leaves; solid primitives stay opaque.
+    """
 
     def spectrum(self, spectrum_id: str) -> Curve:
         """The reflectance of a library id."""
@@ -70,29 +87,79 @@ class SpectrumResolver(Protocol):
 
 
 class PackResolver:
-    """Spectra from a :class:`~orss.materials.pack.MaterialPack`, drawn uniformly in a class."""
+    """Spectra from a material pack, drawn as its sampler does (datasets balanced).
 
-    def __init__(self, pack: object) -> None:
-        self.pack = pack
+    Args:
+        pack: a :class:`~orss.materials.pack.MaterialPack` or a
+            :class:`~orss.materials.runview.RunView` of one (the way to choose the run's grid,
+            needed wavelengths and gap filling).
+        transmittance: the pack (or view) of leaf transmittances, for two-sided leaves.
+        pairs: ``{reflectance id: transmittance id}``; default the starter pack's.
+        needed_nm, fill: for a pack, the range a spectrum must be measured over and the
+            explicit gap fill of :meth:`~orss.materials.pack.MaterialPack.for_run` (default
+            none: unmeasured wavelengths give NaN pixels).
+        options: :class:`~orss.materials.sampling.SamplingOptions` of the class draws.
+
+    A pool ``branch.*`` picks one of its classes with equal chance, then a spectrum.
+    """
+
+    def __init__(
+        self,
+        pack: object,
+        *,
+        transmittance: object | None = None,
+        pairs: Mapping[str, str] | None = None,
+        needed_nm: tuple[float, float] = (450.0, 900.0),
+        fill: str | None = None,
+        options: SamplingOptions | None = None,
+    ) -> None:
+        def view(source: object) -> RunView:
+            if isinstance(source, RunView):
+                return source
+            if not isinstance(source, MaterialPack):
+                raise RenderError("PackResolver needs a MaterialPack or a RunView")
+            return source.for_run(source.grid, [needed_nm], fill=fill)
+
+        self.view = view(pack)
+        self.leaves = None if transmittance is None else view(transmittance)
+        if pairs is None:
+            pairs = load_starter_definition().leaf_pairs() if transmittance is not None else {}
+        self.pairs = dict(pairs)
+        self.options = options or SamplingOptions()
+
+    def _curve(self, view: RunView, spectrum_id: str, limit: np.ndarray | None = None) -> Curve:
+        values = np.clip(np.array(view.get(spectrum_id).values, np.float64), 0.0, 1.0)
+        if limit is not None:
+            # measurement noise can leave reflectance + transmittance a little above 1
+            values = np.fmin(values, 1.0 - limit)
+            values[np.isnan(view.get(spectrum_id).values)] = np.nan
+        return Curve(spectrum_id, view.grid.wavelength_nm, values)
 
     def spectrum(self, spectrum_id: str) -> Curve:
-        entry = self.pack.get(spectrum_id)  # type: ignore[attr-defined]
-        return Curve(
-            f"pack:{spectrum_id}",
-            entry.spectrum.grid.wavelength_nm,
-            np.clip(entry.spectrum.values, 0.0, 1.0),
-        )
+        """The reflectance of a library id."""
+        return self._curve(self.view, spectrum_id)
 
     def draw(self, class_id: str, rng: np.random.Generator) -> Curve:
-        pack = self.pack
+        """One reflectance of a class or pool."""
         if class_id.endswith(".*"):
-            names = [c for c in pack.classes if c.startswith(class_id[:-1])]  # type: ignore[attr-defined]
-            members = sorted({m for c in names for m in pack.members(c)})  # type: ignore[attr-defined]
-        else:
-            members = list(pack.members(class_id))  # type: ignore[attr-defined]
-        if not members:
-            raise RenderError(f"the material pack has no spectrum of class {class_id!r}")
-        return self.spectrum(members[int(rng.integers(len(members)))])
+            names = sorted(c for c in self.view.classes if c.startswith(class_id[:-1]))
+            if not names:
+                raise RenderError(f"the material pack has no class under {class_id!r}")
+            class_id = names[int(rng.integers(len(names)))]
+        row = int(draw_rows(self.view, class_id, rng, 1, self.options)[0])
+        return self.spectrum(self.view.spectrum(row).record.spectrum_id)
+
+    def transmittance(self, reflectance: Curve) -> Curve | None:
+        """The transmittance measured on the same leaf, or ``None``."""
+        paired = self.pairs.get(reflectance.key)
+        if self.leaves is None or paired is None:
+            return None
+        limit = np.interp(
+            self.leaves.grid.wavelength_nm,
+            reflectance.wavelength_nm if reflectance.wavelength_nm is not None else [0.0],
+            np.nan_to_num(reflectance.values),
+        )
+        return self._curve(self.leaves, paired, limit)
 
 
 @dataclass(frozen=True)
@@ -113,6 +180,7 @@ class RenderScene:
     instances: tuple[Instance, ...]
     materials: MaterialTable
     material_name: np.ndarray  # index into labels.materials of each table entry
+    second_name: np.ndarray  # that of a mixture's second component (else the same)
     ground_material: int
     ground_class: int
     labels: SceneLabels
@@ -129,11 +197,15 @@ def build_scene(
     *,
     ground_material: int,
     ground_class: int = 0,
-    material_names: Sequence[str] | None = None,
+    material_names: Sequence[str | tuple[str, str]] | None = None,
     classes: Sequence[str] = ("ground",),
     instance_names: dict[int, str] | None = None,
 ) -> RenderScene:
-    """A scene from parts. Materials with the same name share a truth label."""
+    """A scene from parts. Materials with the same name share a truth label.
+
+    A :class:`~orss.render.materials.Mixture` may be named by a pair: the abundance truth is
+    then split between the two names by the weight at each point.
+    """
     names = list(material_names or [f"material_{i}" for i in range(len(materials))])
     if len(names) != len(materials):
         raise RenderError("give one material name for each material")
@@ -142,13 +214,18 @@ def build_scene(
         raise RenderError("a material index is out of range")
     if max([i.class_index for i in instances] + [ground_class]) >= len(classes):
         raise RenderError("a class index is out of range")
-    labels = sorted(set(names))
+    pairs = [(n, n) if isinstance(n, str) else n for n in names]
+    for material, (first, second) in zip(materials, pairs, strict=True):
+        if first != second and not isinstance(material, Mixture):
+            raise RenderError("only a Mixture may have two names")
+    labels = sorted({n for pair in pairs for n in pair})
     table = MaterialTable(list(materials))
     return RenderScene(
         tuple(meshes),
         tuple(instances),
         table,
-        np.array([labels.index(n) for n in names], np.int64),
+        np.array([labels.index(a) for a, _ in pairs], np.int64),
+        np.array([labels.index(b) for _, b in pairs], np.int64),
         ground_material,
         ground_class,
         SceneLabels(
@@ -265,14 +342,16 @@ def compile_scene(
     mesh_index: dict[str, int] = {}
     materials: list[Material] = []
     names: list[str] = []
-    material_index: dict[tuple[str, str], int] = {}
+    material_index: dict[tuple[str, str, bool], int] = {}
 
-    def material(name: str, instance_id: int) -> int:
+    def material(name: str, instance_id: int, thin: bool = False) -> int:
         curve = spectra.curve(name, instance_id)
-        key = (name, curve.key)
+        paired = getattr(resolver, "transmittance", None) if thin else None
+        through = None if paired is None else paired(curve)
+        key = (name, curve.key, through is not None)
         if key not in material_index:
             material_index[key] = len(materials)
-            materials.append(Lambertian(curve))
+            materials.append(Lambertian(curve) if through is None else BiLambertian(curve, through))
             names.append(name)
         return material_index[key]
 
@@ -319,7 +398,8 @@ def compile_scene(
             if chosen is None:
                 what = "faces without a named material" if slot is None else f"slot {slot!r}"
                 raise RenderError(f"object {object_id!r}: no material for its {what}")
-            per_slot.append(material(chosen, obj.instance_id))
+            thin = isinstance(geometry, Plane | Mesh)
+            per_slot.append(material(chosen, obj.instance_id, thin))
         instances.append(
             Instance(
                 index,
