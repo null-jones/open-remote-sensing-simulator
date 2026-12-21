@@ -27,6 +27,7 @@ Live state of the work packages in [WORK_PACKAGES.md](WORK_PACKAGES.md). Updated
 
 ## Unverified or deferred
 
+- **Second interruption, 2026-12-20:** the usage limit stopped all agents again at about 20:00; resumed at 22:35 with fewer agents running at once (at most four on the larger models).
 - **Interruption, 2026-12-20:** the account usage limit stopped all agents at about 15:18. Work in progress was saved in each worktree and resumed at 17:35: the WP-1.2 fix round, WP-0.3, WP-1.3, WP-1.4, WP-1.7 and the two delta re-reviews of WP-1.1.
 - **CI failure on `main`, 2026-12-20:** the WP-1.1 merge passed on macOS but failed on Ubuntu. One test (`test_super_gaussian_is_flat_topped_and_close_to_a_boxcar`) used a spectrum antisymmetric about the band centre, so every symmetric response averaged to exactly 0.5 and the final comparison turned on rounding. The test was vacuous as well as fragile; it now uses an off-centre edge with wide margins (order 8 within 0.23% of a boxcar, Gaussian 9.2% off). Process change: a merge is not complete until CI on `main` is green.
 
@@ -50,4 +51,5 @@ Live state of the work packages in [WORK_PACKAGES.md](WORK_PACKAGES.md). Updated
 | 2026-12-20 | Owner requirement: plan and build an asset library binding 3D objects to spectral materials; plan and initial list in ASSET_LIBRARY.md. |
 | 2026-12-20 | Owner decisions on the asset library: airborne and satellite scale; a separate repository (`null-jones/open-remote-sensing-assets`, created); military assets included. |
 | 2026-12-20 | Owner decision: project-built assets are licensed CC BY 4.0. |
+| 2026-12-20 | Owner instructions: use the public OpenSpecLib release from GitHub (v0.3.0 downloaded to `data/openspeclib/v0.3.0/`, checksums verified); be flexible on wavelength coverage, keeping spectra with good overall coverage (see WP-1.3 in WORK_PACKAGES.md). |
 | 2026-12-20 | Development agents changed from Opus 5.5 High to Sonnet, with smaller scopes (owner's instruction after the usage limit was reached). Review stays at package level. In-flight Opus work on WP-1.2 and WP-0.3 finishes as started. |
