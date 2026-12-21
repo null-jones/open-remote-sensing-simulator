@@ -17,6 +17,7 @@ from orss.services.specs.preset_catalog import (
     list_presets,
     preset_file,
 )
+from orss.specs.base import name_listing
 from orss.specs.codes import IssueCode
 from orss.specs.issues import Issue
 
@@ -39,7 +40,7 @@ def load_preset(kind: PresetKind, preset_id: str) -> SensorSpec | AtmosphereSpec
                     "",
                     IssueCode.REFERENCE_NOT_FOUND,
                     f"there is no {kind} preset {preset_id[:80]!r}; {kind} presets are "
-                    f"{', '.join(repr(p) for p in available)}",
+                    f"{name_listing(available)}",
                     preset_id[:80],
                 )
             ]

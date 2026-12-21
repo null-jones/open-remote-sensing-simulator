@@ -12,7 +12,7 @@ translates.
 """
 
 import difflib
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
@@ -39,7 +39,9 @@ from orss.specs.base import (
     custom_error,
     duplicate_problems,
     fixed_length,
+    name_listing,
     raise_problems,
+    shorten_name,
     suffix_extension,
 )
 from orss.specs.codes import IssueCode, Severity
@@ -406,20 +408,16 @@ def _items(value: object) -> Iterator[tuple[str, Mapping[str, Any]]]:
                 yield key, item
 
 
-def _material_listing(known: Sequence[str]) -> str:
-    listing = ", ".join(repr(k) for k in known[:20])
-    return listing + (f", ... ({len(known)} in all)" if len(known) > 20 else "")
-
-
 MAX_SUGGESTIONS = 50
 """Most distinct unknown names for which a "did you mean" suggestion is computed."""
 
 
-def scene_problems(data: Mapping[str, Any]) -> list[Problem]:
+def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
     """Reference, uniqueness and dependency problems in raw scene data, found tolerantly.
 
     Runs on the validated model and, when other fields are invalid, on the raw
-    input, so these problems are reported in the same pass as field errors.
+    input, so these problems are reported in the same pass as field errors. Stops
+    after ``limit`` + 1 problems.
     """
     problems: list[Problem] = []
     materials = data.get("materials")
@@ -427,16 +425,19 @@ def scene_problems(data: Mapping[str, Any]) -> list[Problem]:
         sorted(k for k in materials if isinstance(k, str)) if isinstance(materials, Mapping) else []
     )
     known_set = set(known)
-    listing = _material_listing(known)
+    short_known = [shorten_name(k) for k in known]  # difflib cost grows with name length
+    listing = name_listing(known)
     suggestions: dict[str, str] = {}
 
     def check_material(path: tuple[str | int, ...], name: object) -> None:
         if not isinstance(name, str) or name in known_set or not isinstance(materials, Mapping):
             return
+        if len(problems) > limit:
+            return
         if name not in suggestions:
             hint = ""
             if len(suggestions) < MAX_SUGGESTIONS:
-                match = difflib.get_close_matches(name[:64], known, n=1)
+                match = difflib.get_close_matches(name[:64], short_known, n=1)
                 hint = f"; did you mean {match[0]!r}?" if match else ""
             suggestions[name] = hint
         problems.append(
@@ -454,11 +455,18 @@ def scene_problems(data: Mapping[str, Any]) -> list[Problem]:
         check_material(("ground", "material"), ground.get("material"))
     instances: list[tuple[tuple[str | int, ...], object]] = []
     for key, obj in _items(data.get("objects")):
+        if len(problems) > limit:
+            return problems
         check_material(("objects", key, "material"), obj.get("material"))
         instance = obj.get("instance_id")
         if type(instance) is int:
             instances.append((("objects", key, "instance_id"), instance))
-    problems += duplicate_problems(instances, what="instance id", code=IssueCode.DUPLICATE_VALUE)
+    problems += duplicate_problems(
+        instances,
+        what="instance id",
+        code=IssueCode.DUPLICATE_VALUE,
+        limit=max(0, limit - len(problems)),
+    )
     sun = data.get("sun")
     if isinstance(sun, Mapping) and sun.get("type") == "time" and data.get("origin") is None:
         problems.append(
@@ -522,9 +530,9 @@ class SceneSpec(SpecModel):
         return self
 
     @classmethod
-    def raw_problems(cls, data: Mapping[str, Any]) -> list[Problem]:
+    def raw_problems(cls, data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
         """Reference and uniqueness problems in raw data (see :func:`scene_problems`)."""
-        return scene_problems(data)
+        return scene_problems(data, limit)
 
     def spec_warnings(self) -> list[Problem]:
         """A sun more than 80 degrees from the zenith."""

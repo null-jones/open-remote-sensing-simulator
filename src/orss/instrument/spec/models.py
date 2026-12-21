@@ -9,6 +9,10 @@ Each band has a centre, a full width at half maximum (FWHM) and a shape:
 Both are 1/2 at λ = c ± FWHM/2. A band's *support* at level 2^-L is
 c ± (FWHM/2) · L^(1/n): ±1.5 FWHM for a Gaussian at 2^-9, ±0.66 FWHM for order 8.
 
+A band's full support must lie within 100 to 100 000 nm, the range of a run's spectral grid, so
+a centre must be at least 1.5 FWHM (a Gaussian) from either end; each band's FWHM is at least
+0.003 nm, so that the grid derived from the sensor (step FWHM / 3, at least 0.001 nm) is valid.
+
 Angles follow the scene conventions: zenith from the local vertical (geometric),
 azimuth clockwise from north, both in degrees. ``altitude_m`` with
 ``view_zenith_deg`` is flat-Earth geometry in v0.
@@ -22,6 +26,8 @@ from typing import Annotated, Any, Literal, Self
 from pydantic import AllowInfNan, Field, Strict, model_validator
 
 from orss.specs.base import (
+    MIN_FWHM_NM,
+    MIN_GRID_STEP_NM,
     FiniteFloat,
     Id,
     Metadata,
@@ -74,8 +80,18 @@ FULL_SUPPORT_LOG2 = 9.0
 CORE_SUPPORT_LOG2 = 4.0
 """A band's core support reaches down to a response of 2^-4 (±1 FWHM for a Gaussian)."""
 
-CenterNm = Annotated[float, Strict(), AllowInfNan(False), Field(ge=100, le=100_000)]
-FwhmNm = Annotated[float, Strict(), AllowInfNan(False), Field(ge=0.001, le=10_000)]
+MIN_WAVELENGTH_NM = 100.0
+"""Shortest wavelength of a run's spectral grid, and so of any band's support."""
+MAX_WAVELENGTH_NM = 100_000.0
+"""Longest wavelength of a run's spectral grid, and so of any band's support."""
+
+CenterNm = Annotated[
+    float, Strict(), AllowInfNan(False), Field(ge=MIN_WAVELENGTH_NM, le=MAX_WAVELENGTH_NM)
+]
+FwhmNm = Annotated[float, Strict(), AllowInfNan(False), Field(ge=MIN_FWHM_NM, le=10_000)]
+BandStepNm = Annotated[
+    float, Strict(), AllowInfNan(False), Field(ge=MIN_GRID_STEP_NM, le=10_000)
+]
 PixelCount = Annotated[int, Strict(), Field(ge=1, le=MAX_PIXELS_PER_SIDE)]
 
 
@@ -141,13 +157,35 @@ def _order(shape: GaussianShape | SuperGaussianShape) -> float:
 # --------------------------------------------------------------------------- bands
 
 
+def _centre_problem(
+    path: tuple[str | int, ...], center_nm: float, fwhm_nm: float, order: float
+) -> Problem | None:
+    """A problem if the band's full support (response down to 2^-9) leaves 100 to 100 000 nm.
+
+    The run's spectral grid, derived or explicit, lies within that range, so a band whose
+    support does not could never be part of a valid run.
+    """
+    half = support_half_width_nm(fwhm_nm, order, FULL_SUPPORT_LOG2)
+    if center_nm - half >= MIN_WAVELENGTH_NM and center_nm + half <= MAX_WAVELENGTH_NM:
+        return None
+    return Problem(
+        path,
+        IssueCode.OUT_OF_RANGE,
+        f"must be between {MIN_WAVELENGTH_NM + half:.10g} and {MAX_WAVELENGTH_NM - half:.10g} nm so "
+        f"that the band's full support (response down to 2^-9, the centre plus or minus "
+        f"{half:.6g} nm at FWHM {fwhm_nm!r} nm) lies within {MIN_WAVELENGTH_NM:g} to "
+        f"{MAX_WAVELENGTH_NM:g} nm, the range of a spectral grid; got {center_nm!r} nm",
+        center_nm,
+    )
+
+
 class ListedBand(SpecModel):
     """One band given by its centre, FWHM and (optionally) its own shape."""
 
     id: Id = Field(description="Unique band id (id rule), for example 'b04'.")
     name: Name | None = Field(default=None, description="Optional label, for example 'Red'.")
     center_nm: CenterNm = Field(description="Centre wavelength in nm.")
-    fwhm_nm: FwhmNm = Field(description="Full width at half maximum in nm, at least 0.001.")
+    fwhm_nm: FwhmNm = Field(description="Full width at half maximum in nm, at least 0.003.")
     shape: BandShape | None = Field(
         default=None, description="Response shape of this band; defaults to the list's shape."
     )
@@ -165,6 +203,24 @@ class BandList(SpecModel):
         min_length=1, max_length=MAX_BANDS, description="The bands, each with a unique id."
     )
 
+    @model_validator(mode="after")
+    def _check_centres(self) -> Self:
+        problems = [
+            problem
+            for index, band in enumerate(self.items)
+            if (
+                problem := _centre_problem(
+                    ("items", index, "center_nm"),
+                    band.center_nm,
+                    band.fwhm_nm,
+                    _order(band.shape or self.shape),
+                )
+            )
+            is not None
+        ]
+        raise_problems(problems)
+        return self
+
 
 class RegularBands(SpecModel):
     """Evenly spaced bands of equal width, as in an imaging spectrometer.
@@ -180,8 +236,10 @@ class RegularBands(SpecModel):
     stop_nm: CenterNm = Field(
         description="Centre of the last band in nm; start_nm plus a whole number of steps."
     )
-    step_nm: FwhmNm = Field(description="Spacing between band centres in nm, at least 0.001.")
-    fwhm_nm: FwhmNm = Field(description="FWHM of every band in nm, at least 0.001.")
+    step_nm: BandStepNm = Field(
+        description="Spacing between band centres in nm, at least 0.001."
+    )
+    fwhm_nm: FwhmNm = Field(description="FWHM of every band in nm, at least 0.003.")
     shape: BandShape = Field(
         default=GaussianShape(type="gaussian"), description="Response shape of every band."
     )
@@ -192,9 +250,13 @@ class RegularBands(SpecModel):
 
     @model_validator(mode="after")
     def _check_range(self) -> Self:
-        raise_problems(
-            range_problems(self.start_nm, self.stop_nm, self.step_nm, MAX_BANDS, "bands")
-        )
+        problems = range_problems(self.start_nm, self.stop_nm, self.step_nm, MAX_BANDS, "bands")
+        order = _order(self.shape)
+        for name, centre in (("start_nm", self.start_nm), ("stop_nm", self.stop_nm)):
+            problem = _centre_problem((name,), centre, self.fwhm_nm, order)
+            if problem is not None:
+                problems.append(problem)
+        raise_problems(problems)
         return self
 
 
@@ -411,8 +473,8 @@ class Optics(SpecModel):
 # --------------------------------------------------------------------------- the document
 
 
-def sensor_problems(data: Mapping[str, Any]) -> list[Problem]:
-    """Duplicate band ids in raw sensor data, found tolerantly."""
+def sensor_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
+    """Duplicate band ids in raw sensor data, found tolerantly (at most ``limit`` + 1)."""
     bands = data.get("bands")
     if not isinstance(bands, Mapping) or bands.get("type") != "list":
         return []
@@ -424,7 +486,7 @@ def sensor_problems(data: Mapping[str, Any]) -> list[Problem]:
         for i, item in enumerate(items)
         if isinstance(item, Mapping) and isinstance(item.get("id"), str)
     ]
-    return duplicate_problems(ids, what="band id")
+    return duplicate_problems(ids, what="band id", limit=limit)
 
 
 class SensorSpec(SpecModel):
@@ -463,9 +525,9 @@ class SensorSpec(SpecModel):
         return self
 
     @classmethod
-    def raw_problems(cls, data: Mapping[str, Any]) -> list[Problem]:
+    def raw_problems(cls, data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
         """Duplicate band ids in raw data."""
-        return sensor_problems(data)
+        return sensor_problems(data, limit)
 
     def spec_warnings(self) -> list[Problem]:
         """High view zenith and detector warnings."""

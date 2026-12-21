@@ -7,6 +7,15 @@ non-blocking (a FIFO cannot stall the reader), ``fstat``-ed, required to be a
 regular file, and read through the same descriptor, at most
 :data:`~orss.services.specs.serialization.MAX_DOCUMENT_BYTES` + 1 bytes.
 
+After a component opens, its spelling is compared with the directory's real entry, so a
+reference that differs only in letter case (``Scenes/Flat_Site.yaml`` for
+``scenes/flat_site.yaml``, which a case-insensitive file system such as macOS's default
+opens) is reported as ``path_case_mismatch``: the bundle would fail on Linux.
+
+Limit: a *hard link* inside the directory to a file outside it cannot be told from an
+ordinary file (it is a second name for the same data) and is followed. Only symbolic
+links are detected. Keep untrusted bundles on a file system where you control the links.
+
 Every failure is an :class:`FileProblem` with a stable issue code and a message,
 so callers can report it at the path of the reference.
 """
@@ -35,7 +44,12 @@ class FileProblem(Exception):  # noqa: N818 - carries an issue, not an error con
         self.message = message
 
 
+def _short(name: str) -> str:
+    return name if len(name) <= 120 else name[:119] + "\u2026"
+
+
 def _explain(exc: OSError, name: str) -> FileProblem:
+    name = _short(name)
     if exc.errno in (errno.ELOOP, errno.EMLINK):
         return FileProblem(
             IssueCode.INVALID_PATH,
@@ -68,10 +82,35 @@ def _explain_at(exc: OSError, directory: int, part: str, relative: str) -> FileP
     return _explain(exc, relative)
 
 
+def _case_problem(directory: int, part: str, relative: str) -> FileProblem | None:
+    """A problem if ``part`` is not spelled exactly like its entry in ``directory``.
+
+    A case-sensitive file system never opens a misspelled name, so a cheap probe
+    (the name with its letter case swapped) skips the directory scan there.
+    """
+    swapped = part.swapcase()
+    if swapped == part:
+        return None
+    try:
+        os.stat(swapped, dir_fd=directory, follow_symlinks=False)
+    except OSError:
+        return None
+    with os.scandir(directory) as entries:
+        names = [entry.name for entry in entries if entry.name.casefold() == part.casefold()]
+    if part in names or not names:
+        return None
+    return FileProblem(
+        IssueCode.PATH_CASE_MISMATCH,
+        f"{_short(relative)!r} spells {part[:60]!r} with different letter case than the file "
+        f"system's {names[0][:60]!r}; use the exact case so the bundle also loads on "
+        "case-sensitive systems (Linux)",
+    )
+
+
 def _read_fd(fd: int, name: str, limit: int) -> bytes:
     info = os.fstat(fd)
     if not stat.S_ISREG(info.st_mode):
-        raise FileProblem(IssueCode.INVALID_PATH, f"{name!r} is not a regular file")
+        raise FileProblem(IssueCode.INVALID_PATH, f"{_short(name)!r} is not a regular file")
     chunks: list[bytes] = []
     remaining = limit
     while remaining > 0:
@@ -111,7 +150,7 @@ def read_relative_file(base_dir: Path, relative: str, limit: int) -> bytes:
         target = base_dir.joinpath(*parts)
         if target.is_symlink() or not target.resolve().is_relative_to(base_dir.resolve()):
             raise FileProblem(
-                IssueCode.INVALID_PATH, f"{relative!r} leaves the document's directory"
+                IssueCode.INVALID_PATH, f"{_short(relative)!r} leaves the document's directory"
             )
         return read_regular_file(target, limit)
     try:
@@ -124,13 +163,19 @@ def read_relative_file(base_dir: Path, relative: str, limit: int) -> bytes:
                 child = os.open(part, _BASE_FLAGS | _DIRECTORY | _NOFOLLOW, dir_fd=directory)
             except OSError as exc:
                 raise _explain_at(exc, directory, part, relative) from None
+            problem = _case_problem(directory, part, relative)
             os.close(directory)
             directory = child
+            if problem is not None:
+                raise problem
         try:
             fd = os.open(parts[-1], _BASE_FLAGS | _NOFOLLOW | _NONBLOCK, dir_fd=directory)
         except OSError as exc:
             raise _explain_at(exc, directory, parts[-1], relative) from None
         try:
+            problem = _case_problem(directory, parts[-1], relative)
+            if problem is not None:
+                raise problem
             return _read_fd(fd, relative, limit)
         finally:
             os.close(fd)

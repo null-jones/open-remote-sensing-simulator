@@ -388,9 +388,15 @@ _JSON_TOKEN = re.compile(r'"(?:[^"\\]++|\\.)*+(?:"|\\?\Z)|[\[\]{},]', re.DOTALL)
 
 
 def _json_prescan(text: str, document: str) -> None:
-    """Bound nesting depth and value count in one linear pass, before parsing."""
+    """Bound nesting depth and value count in one linear pass, before parsing.
+
+    Values are counted as the YAML pre-pass counts them: every scalar, list and mapping once.
+    With one value per comma plus one for the first value of each non-empty container (and the
+    root), an empty container adds nothing beyond itself.
+    """
     depth = 0
     nodes = 1
+    opened_at = -1  # end of the last opening bracket, or -1 if the previous token was not one
     for match in _JSON_TOKEN.finditer(text):
         char = match.group()[0]
         if char in "[{":
@@ -398,10 +404,17 @@ def _json_prescan(text: str, document: str) -> None:
             nodes += 1
             if depth > MAX_DEPTH:
                 raise _too_deep(None, document)
-        elif char in "]}":
+            if nodes > MAX_NODES:
+                raise _too_large_nodes(document)
+            opened_at = match.end()
+            continue
+        if char in "]}":
             depth -= 1
+            if opened_at >= 0 and not text[opened_at : match.start()].strip():
+                nodes -= 1  # an empty container: not counted as a parent of a first value
         elif char == ",":
             nodes += 1
+        opened_at = -1
         if nodes > MAX_NODES:
             raise _too_large_nodes(document)
 

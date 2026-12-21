@@ -143,8 +143,9 @@ class AtmosphereSpec(SpecModel):
     model: AtmosphereModel = Field(description="The atmosphere model and its parameters.")
 
     @classmethod
-    def raw_problems(cls, data: Mapping[str, Any]) -> list[Problem]:
+    def raw_problems(cls, data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
         """Surface pressure and elevation given together, in raw data."""
+        del limit
         model = data.get("model")
         if not isinstance(model, Mapping):
             return []

@@ -53,10 +53,11 @@ from orss.services.specs.documents import (
 )
 from orss.services.specs.files import FileProblem, read_relative_file
 from orss.services.specs.presets import load_preset
-from orss.services.specs.run import RegularGrid, RunSpec
+from orss.services.specs.run import MAX_GRID_POINTS, RegularGrid, RunSpec
 from orss.services.specs.serialization import MAX_DOCUMENT_BYTES
+from orss.specs.base import DERIVED_GRID_SAMPLES, MIN_GRID_STEP_NM
 from orss.specs.codes import IssueCode, Severity
-from orss.specs.issues import Issue, cap_issues, json_pointer, sort_issues
+from orss.specs.issues import MAX_ISSUES, Issue, cap_issues, json_pointer, sort_issues
 
 __all__ = [
     "ELEVATION_TOLERANCE_M",
@@ -73,10 +74,14 @@ within about ±100 m, so a larger difference means the two documents disagree.""
 
 GRID_ERROR_SAMPLES = 2.0
 """Fewest grid steps per narrowest FWHM before ``grid_too_coarse`` is an error."""
-GRID_WARNING_SAMPLES = 3.0
+GRID_WARNING_SAMPLES = DERIVED_GRID_SAMPLES
 """Fewest grid steps per narrowest FWHM before ``grid_too_coarse`` is a warning."""
 DERIVED_MAX_STEP_NM = 1.0
 """Largest step of a derived spectral grid."""
+
+
+class GridError(ValueError):
+    """No valid spectral grid can be derived for a sensor."""
 
 
 def _g(value: float) -> str:
@@ -87,23 +92,34 @@ def effective_grid(run: RunSpec, sensor: SensorSpec) -> RegularGrid:
     """The run's spectral grid, or the one derived from the sensor when it is omitted.
 
     Derived: from the lowest to the highest full band support (2^-9), on multiples
-    of the step min(1 nm, narrowest FWHM / 3), clamped to 100 to 100 000 nm.
-    Raises ``ValueError`` if no valid grid can be derived.
+    of the step min(1 nm, narrowest FWHM / 3), clamped to 100 to 100 000 nm. The step is
+    at least the run's minimum step (the sensor's minimum FWHM makes that hold up to
+    rounding). Raises :class:`GridError` if the derived grid would have more than
+    :data:`~orss.services.specs.run.MAX_GRID_POINTS` points.
     """
     if run.spectral_grid is not None:
         return run.spectral_grid
     table = sensor.band_table()
     low = min(b.support_nm(FULL_SUPPORT_LOG2)[0] for b in table)
     high = max(b.support_nm(FULL_SUPPORT_LOG2)[1] for b in table)
-    step = min(DERIVED_MAX_STEP_NM, min(b.fwhm_nm for b in table) / GRID_WARNING_SAMPLES)
+    narrowest = min(table, key=lambda b: b.fwhm_nm)
+    step = max(MIN_GRID_STEP_NM, min(DERIVED_MAX_STEP_NM, narrowest.fwhm_nm / DERIVED_GRID_SAMPLES))
     start = max(100.0, math.floor(low / step) * step)
     steps = max(1, math.ceil((min(high, 100_000.0) - start) / step - 1e-9))
+    if steps + 1 > MAX_GRID_POINTS:
+        raise GridError(
+            f"the sensor's bands span {_g(low)} to {_g(high)} nm and its narrowest band "
+            f"({narrowest.id!r}, FWHM {_g(narrowest.fwhm_nm)} nm) needs a grid step of "
+            f"{_g(step)} nm; together they need about {steps + 1} spectral grid points, more than "
+            f"the {MAX_GRID_POINTS} allowed. Narrow the sensor's span, widen its narrowest "
+            "band, or give the run an explicit spectral_grid with a larger step"
+        )
     try:
         return RegularGrid(
             start_nm=round(start, 9), stop_nm=round(start + steps * step, 9), step_nm=step
         )
-    except ValidationError as exc:
-        raise ValueError(
+    except ValidationError as exc:  # pragma: no cover - the checks above leave a valid grid
+        raise GridError(
             f"no valid spectral grid covers the sensor's bands: {exc.errors()[0]['msg']}"
         ) from None
 
@@ -117,6 +133,11 @@ def _band_issues(
 ) -> list[Issue]:
     table = sensor.band_table()
     covered = f"the run's spectral grid covers {_g(grid.start_nm)} to {_g(grid.stop_nm)} nm"
+    hint = (
+        "widen the run's spectral_grid or omit it to derive one"
+        if run.spectral_grid is not None
+        else "the grid was derived from the sensor, so this should not happen; please report it"
+    )
     issues: list[Issue] = []
     worst: dict[tuple[str | int, ...], tuple[Severity, ResolvedBand]] = {}
     for band in table:
@@ -132,6 +153,8 @@ def _band_issues(
             worst[band.path] = (severity, band)
     needed_low, needed_high = grid.start_nm, grid.stop_nm
     for path, (severity, band) in worst.items():
+        if len(issues) > MAX_ISSUES:
+            break  # more than can be shown; the caller's cap says so
         level = CORE_SUPPORT_LOG2 if severity is Severity.ERROR else FULL_SUPPORT_LOG2
         low, high = band.support_nm(level)
         needed_low, needed_high = min(needed_low, low), max(needed_high, high)
@@ -147,7 +170,7 @@ def _band_issues(
                 IssueCode.BAND_OUTSIDE_GRID,
                 f"{subject} (centre {_g(band.center_nm)} nm, FWHM {_g(band.fwhm_nm)} nm) {what} be "
                 f"covered from {_g(low)} to {_g(high)} nm (response down to 2^-{level:g}), but "
-                f"{covered}; widen the run's spectral_grid or omit it to derive one",
+                f"{covered}; {hint}",
                 band.id,
                 severity=severity,
             )
@@ -200,6 +223,8 @@ def _material_issues(scene: SceneSpec, sensor: SensorSpec, grid: RegularGrid) ->
     need_high = max(b.support_nm(CORE_SUPPORT_LOG2)[1] for b in table)
     issues = []
     for name, material in scene.materials.items():
+        if len(issues) > MAX_ISSUES:
+            break
         spectrum = material.reflectance
         if not isinstance(spectrum, TabulatedSpectrum):
             continue
@@ -280,8 +305,8 @@ def validate_run_documents(
     preset = run.sensor.preset is not None if sensor_is_preset is None else sensor_is_preset
     try:
         grid = effective_grid(run, sensor)
-    except ValueError as exc:
-        return [Issue("run", "/spectral_grid", IssueCode.INVALID_RANGE, str(exc))]
+    except GridError as exc:
+        return [Issue("run", "/spectral_grid", IssueCode.TOO_MANY, str(exc))]
     return sort_issues(
         [
             *_band_issues(run, sensor, grid, preset=preset),
@@ -416,4 +441,4 @@ def load_run_bundle(run_path: Path) -> RunBundle:
 
 
 def _sorted(issues: Sequence[Issue]) -> list[Issue]:
-    return cap_issues(sort_issues(issues))
+    return cap_issues(sort_issues(issues), at_least=len(issues) > MAX_ISSUES)

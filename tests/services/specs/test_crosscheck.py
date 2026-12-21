@@ -122,19 +122,28 @@ def test_derived_grid() -> None:
 
 
 def test_derived_grid_failure_is_an_issue() -> None:
-    """WP-1.2: if no grid can be derived (bands beyond 100 000 nm), the run says so."""
+    """WP-1.2b: a span and narrowest band that need too many grid points give one run issue."""
     far = with_bands(
         {
             "type": "list",
             "items": [
-                {"id": "x", "center_nm": 100_000, "fwhm_nm": 10_000},
-                {"id": "y", "center_nm": 100, "fwhm_nm": 0.001},
+                {"id": "x", "center_nm": 99_990, "fwhm_nm": 2.9},
+                {"id": "y", "center_nm": 110, "fwhm_nm": 2.9},
             ],
         }
     )
     assert check(make_run(grid=None), sensor=far) == [
-        ("run", "/spectral_grid", IssueCode.INVALID_RANGE, E)
+        ("run", "/spectral_grid", IssueCode.TOO_MANY, E)
     ]
+    (issue,) = validate_run_documents(
+        make_run(grid=None),
+        SceneSpec.model_validate(SCENE),
+        SensorSpec.model_validate(far),
+        AtmosphereSpec.model_validate(ATMOSPHERE),
+    )
+    # The message gives the span, the narrowest band, the step and the number of points.
+    for fragment in ("99994.35", "x", "2.9", "0.9666666667", "103", "100000"):
+        assert fragment in issue.message
 
 
 @pytest.mark.parametrize(

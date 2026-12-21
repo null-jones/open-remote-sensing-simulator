@@ -266,15 +266,15 @@
         },
         "center_nm": {
           "description": "Centre wavelength in nm.",
-          "maximum": 100000,
-          "minimum": 100,
+          "maximum": 100000.0,
+          "minimum": 100.0,
           "title": "Center (nm)",
           "type": "number"
         },
         "fwhm_nm": {
-          "description": "Full width at half maximum in nm, at least 0.001.",
+          "description": "Full width at half maximum in nm, at least 0.003.",
           "maximum": 10000,
-          "minimum": 0.001,
+          "minimum": 0.003,
           "title": "FWHM (nm)",
           "type": "number"
         },
@@ -448,15 +448,15 @@
         },
         "start_nm": {
           "description": "Centre of the first band in nm.",
-          "maximum": 100000,
-          "minimum": 100,
+          "maximum": 100000.0,
+          "minimum": 100.0,
           "title": "Start (nm)",
           "type": "number"
         },
         "stop_nm": {
           "description": "Centre of the last band in nm; start_nm plus a whole number of steps.",
-          "maximum": 100000,
-          "minimum": 100,
+          "maximum": 100000.0,
+          "minimum": 100.0,
           "title": "Stop (nm)",
           "type": "number"
         },
@@ -468,9 +468,9 @@
           "type": "number"
         },
         "fwhm_nm": {
-          "description": "FWHM of every band in nm, at least 0.001.",
+          "description": "FWHM of every band in nm, at least 0.003.",
           "maximum": 10000,
-          "minimum": 0.001,
+          "minimum": 0.003,
           "title": "FWHM (nm)",
           "type": "number"
         },

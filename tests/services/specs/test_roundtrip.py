@@ -177,8 +177,9 @@ def sensors(draw: st.DrawFn) -> dict[str, Any]:
         for b in band_ids:
             item = {
                 "id": b,
-                "center_nm": draw(numbers(100, 100_000)),
-                "fwhm_nm": draw(numbers(0.001, 10_000)),
+                # a band's full support (at most +-1.5 FWHM = 15 000 nm here) must lie in 100..100 000
+                "center_nm": draw(numbers(20_000, 80_000)),
+                "fwhm_nm": draw(numbers(0.003, 10_000)),
             }
             if draw(st.booleans()):
                 item["name"] = draw(names)
@@ -187,7 +188,7 @@ def sensors(draw: st.DrawFn) -> dict[str, Any]:
             items.append(item)
         bands: dict[str, Any] = {"type": "list", "items": items}
     else:
-        start = draw(st.integers(100, 2000))
+        start = draw(st.integers(300, 2000))  # FWHM up to 100 nm: support reaches 150 nm below
         step = draw(st.sampled_from([0.5, 1, 2, 5, 10]))
         bands = {
             "type": "regular",

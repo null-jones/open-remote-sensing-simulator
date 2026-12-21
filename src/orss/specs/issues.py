@@ -15,6 +15,14 @@ inconsistency between documents, becomes an :class:`Issue` with:
 Every text field of an issue is guaranteed to encode as UTF-8 (unpaired
 surrogates are escaped), so issues can always be serialised.
 
+Every issue is also bounded, whatever its caller passes: ``message`` is cut to
+:data:`MAX_MESSAGE_CHARS` (ending in :data:`TRUNCATION_MARK`), each segment of
+``path`` is abbreviated beyond :data:`~orss.specs.base.MAX_SEGMENT_CHARS`
+characters, a path beyond :data:`MAX_PATH_CHARS` characters drops its middle
+segments, and ``value`` is cut to :data:`MAX_VALUE_CHARS`. One issue is therefore
+at most about 2.4 KB as UTF-8 JSON, and a check returns at most
+:data:`MAX_ISSUES` of them (about 2.5 MB).
+
 :func:`issues_from_validation_error` converts a pydantic ``ValidationError``.
 It walks the model types along each error's location so that it can drop the
 union tags pydantic inserts, name the valid fields for an unknown one, and state
@@ -27,7 +35,7 @@ import math
 import reprlib
 import types
 import typing
-from collections.abc import Iterable, Mapping, Sequence, Sized
+from collections.abc import Collection, Iterable, Mapping, Sequence, Sized
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal, get_args, get_origin
 
@@ -35,13 +43,26 @@ import annotated_types
 from pydantic import BaseModel, ValidationError
 from pydantic.fields import FieldInfo
 
-from orss.specs.base import CROSS_FIELD_ERROR_TYPE, Problem, pointer_of, unit_of
+from orss.specs.base import (
+    CROSS_FIELD_ERROR_TYPE,
+    MAX_SEGMENT_CHARS,
+    Problem,
+    abbreviate_segment,
+    name_listing,
+    pointer_of,
+    unit_of,
+)
 from orss.specs.codes import IssueCode, Severity
 
 __all__ = [
     "MAX_ISSUES",
+    "MAX_MESSAGE_CHARS",
+    "MAX_PATH_CHARS",
     "MAX_VALUE_CHARS",
+    "TRUNCATION_MARK",
     "Issue",
+    "IssueSink",
+    "add_validation_issues",
     "JsonScalar",
     "cap_issues",
     "issues_from_problems",
@@ -59,6 +80,15 @@ MAX_VALUE_CHARS = 120
 MAX_ISSUES = 1000
 """Most issues returned for one check; the last one then says how many were left out."""
 
+MAX_MESSAGE_CHARS = 1000
+"""Longest :attr:`Issue.message`; a longer one is cut and ends in :data:`TRUNCATION_MARK`."""
+
+TRUNCATION_MARK = " \u2026 [truncated]"
+"""What a cut message ends with."""
+
+MAX_PATH_CHARS = 1024
+"""Longest :attr:`Issue.path`; beyond it the middle segments are replaced by a count."""
+
 _LARGEST_EXACT_INT = 2**53
 
 json_pointer = pointer_of
@@ -72,6 +102,40 @@ def _utf8_safe(text: str) -> str:
     except UnicodeEncodeError:
         return text.encode("utf-8", "backslashreplace").decode("utf-8")
     return text
+
+
+def _bound_message(text: str) -> str:
+    if len(text) > MAX_MESSAGE_CHARS:
+        text = text[: MAX_MESSAGE_CHARS - len(TRUNCATION_MARK)] + TRUNCATION_MARK
+    return text
+
+
+def _bound_path(path: str) -> str:
+    """``path`` with long segments abbreviated and, if still long, its middle dropped."""
+    if len(path) <= MAX_SEGMENT_CHARS:
+        return path
+    segments = [abbreviate_segment(segment) for segment in path.split("/")]
+    joined = "/".join(segments)
+    if len(joined) <= MAX_PATH_CHARS:
+        return joined
+    budget = MAX_PATH_CHARS // 2 - 32
+    head: list[str] = []
+    used = 0
+    for segment in segments:
+        if used + len(segment) + 1 > budget:
+            break
+        head.append(segment)
+        used += len(segment) + 1
+    tail: list[str] = []
+    used = 0
+    for segment in reversed(segments[len(head) :]):
+        if used + len(segment) + 1 > budget:
+            break
+        tail.append(segment)
+        used += len(segment) + 1
+    tail.reverse()
+    dropped = len(segments) - len(head) - len(tail)
+    return "/".join([*head, f"\u2026({dropped} segments omitted)", *tail])
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,8 +152,12 @@ class Issue:
     source: str = ""
 
     def __post_init__(self) -> None:
-        for name in ("document", "path", "message", "source"):
+        for name in ("document", "source"):
             object.__setattr__(self, name, _utf8_safe(getattr(self, name)))
+        # Bound first (so a huge text is never scanned whole by the UTF-8 check), then again
+        # because escaping an unpaired surrogate makes the text longer.
+        object.__setattr__(self, "message", _bound_message(_utf8_safe(_bound_message(self.message))))
+        object.__setattr__(self, "path", _bound_path(_utf8_safe(_bound_path(self.path))))
         if isinstance(self.value, str):
             object.__setattr__(self, "value", _utf8_safe(self.value))
 
@@ -166,7 +234,16 @@ def _json_text(value: object) -> str:
         return str(item)
 
     try:
-        return json.dumps(value, ensure_ascii=False, default=default)
+        # Stop encoding as soon as enough text exists: a huge value is never fully dumped.
+        encoder = json.JSONEncoder(ensure_ascii=False, default=default)
+        pieces: list[str] = []
+        size = 0
+        for piece in encoder.iterencode(value):
+            pieces.append(piece)
+            size += len(piece)
+            if size > MAX_VALUE_CHARS:
+                break
+        return "".join(pieces)
     except (RecursionError, ValueError, TypeError):
         try:
             return _repr.repr(value)
@@ -227,25 +304,80 @@ def sort_issues(issues: Iterable[Issue]) -> list[Issue]:
     )
 
 
-def cap_issues(issues: Sequence[Issue], limit: int = MAX_ISSUES) -> list[Issue]:
-    """At most ``limit`` issues; the last one then says how many more there were."""
-    if len(issues) <= limit:
+def _summary_issue(errors: int, warnings: int, *, at_least: bool = False) -> Issue:
+    total = errors + warnings
+    count = f"at least {total}" if at_least else str(total)
+    return Issue(
+        "",
+        "",
+        IssueCode.TOO_MANY_ISSUES,
+        f"{count} more issues are not shown ({errors} errors, {warnings} "
+        "warnings); fix the ones above and check again",
+        total,
+        severity=Severity.ERROR if errors else Severity.WARNING,
+    )
+
+
+def cap_issues(
+    issues: Sequence[Issue], limit: int = MAX_ISSUES, *, at_least: bool = False
+) -> list[Issue]:
+    """At most ``limit`` issues; the last one then says how many more there were.
+
+    ``at_least`` says that ``issues`` was itself cut short while it was collected, so
+    the count of the rest is a lower bound.
+    """
+    if len(issues) <= limit and not at_least:
         return list(issues)
     kept = list(issues[: limit - 1])
     rest = issues[limit - 1 :]
     errors = sum(1 for i in rest if i.is_error)
-    return [
-        *kept,
-        Issue(
-            "",
-            "",
-            IssueCode.TOO_MANY_ISSUES,
-            f"{len(rest)} more issues are not shown ({errors} errors, {len(rest) - errors} "
-            "warnings); fix the ones above and check again",
-            len(rest),
-            severity=Severity.ERROR if errors else Severity.WARNING,
-        ),
-    ]
+    return [*kept, _summary_issue(errors, len(rest) - errors, at_least=at_least)]
+
+
+class IssueSink:
+    """Collects issues up to a limit, then only counts what does not fit.
+
+    Work that would produce further issues should check :attr:`full` and call
+    :meth:`omit` instead, so a hostile document cannot make the checker convert,
+    format and keep a million issues only to drop them. :meth:`result` returns the
+    kept issues sorted, with the "N more issues" summary last when some were left out.
+    ``limit=None`` keeps everything.
+    """
+
+    def __init__(self, limit: int | None = MAX_ISSUES) -> None:
+        self.limit = limit
+        self.issues: list[Issue] = []
+        self.omitted_errors = 0
+        self.omitted_warnings = 0
+        self.partial = False
+        """True if a source stopped collecting early, so the omitted count is a lower bound."""
+
+    @property
+    def full(self) -> bool:
+        """True once no further issue can be kept."""
+        return self.limit is not None and len(self.issues) >= self.limit
+
+    def add(self, issue: Issue) -> None:
+        """Keep ``issue``, or count it if the sink is full."""
+        if self.full:
+            self.omit(errors=1 if issue.is_error else 0, warnings=0 if issue.is_error else 1)
+        else:
+            self.issues.append(issue)
+
+    def omit(self, errors: int = 0, warnings: int = 0) -> None:
+        """Count issues that were not built because the sink is full."""
+        self.omitted_errors += errors
+        self.omitted_warnings += warnings
+
+    def result(self) -> list[Issue]:
+        """The kept issues sorted; if any were left out the last one summarises them."""
+        ordered = sort_issues(self.issues)
+        if self.limit is None or (not self.omitted_errors and not self.omitted_warnings):
+            return ordered
+        kept, rest = ordered[: self.limit - 1], ordered[self.limit - 1 :]
+        errors = self.omitted_errors + sum(1 for i in rest if i.is_error)
+        warnings = self.omitted_warnings + sum(1 for i in rest if not i.is_error)
+        return [*kept, _summary_issue(errors, warnings, at_least=self.partial)]
 
 
 def issues_from_problems(
@@ -378,7 +510,7 @@ def _expected(where: _Location) -> str:
     if origin is dict:
         return "a mapping of ids to entries"
     if _is_model(leaf):
-        return f"a mapping with fields {', '.join(leaf.model_fields)}"
+        return f"a mapping with fields {name_listing(list(leaf.model_fields), quote=False)}"
     if _union_variants(leaf) is not None:
         return "a mapping with a 'type' field"
     if origin is Literal:
@@ -465,23 +597,25 @@ def _convert(error: Mapping[str, Any], root: type[BaseModel], document: str) -> 
     if kind == "extra_forbidden":
         name = str(loc[-1]) if loc else ""
         valid = list(where.model.model_fields) if where.model is not None else []
-        close = difflib.get_close_matches(name, valid, n=1)
+        close = difflib.get_close_matches(name[:64], valid, n=1)
         hint = f"; did you mean {close[0]!r}?" if close else ""
         return [
             issue(
                 IssueCode.UNKNOWN_FIELD,
-                f"{name[:80]!r} is not a field here; valid fields are {', '.join(valid)}{hint}",
+                f"{name[:80]!r} is not a field here; valid fields are "
+                f"{name_listing(valid, quote=False)}{hint}",
             )
         ]
     if kind in ("union_tag_invalid", "union_tag_not_found"):
         variants = _union_variants(where.leaf) or {}
-        choices = ", ".join(repr(t) for t in variants)
+        choices = name_listing(list(variants))
         if kind == "union_tag_invalid":
             tag = ctx.get("tag")
+            shown = repr(tag[:80]) if isinstance(tag, str) else _show(tag)
             return [
                 issue(
                     IssueCode.INVALID_CHOICE,
-                    f"type must be one of {choices}; got {tag!r}",
+                    f"type must be one of {choices}; got {shown}",
                     parts=[*where.parts, "type"],
                     val=tag,
                 )
@@ -536,11 +670,49 @@ def _convert(error: Mapping[str, Any], root: type[BaseModel], document: str) -> 
     return [issue(IssueCode.INVALID_VALUE, str(error["msg"]))]
 
 
+def _issue_count(error: Mapping[str, Any]) -> int:
+    """How many issues :func:`_convert` would make for ``error``, without making them."""
+    if error["type"] == CROSS_FIELD_ERROR_TYPE:
+        return len((error.get("ctx") or {}).get("problems", ()))
+    if error["type"] == "too_short":
+        ctx = error.get("ctx") or {}
+        value = error.get("input")
+        length = len(value) if isinstance(value, Sized) else ctx.get("actual_length")
+        bound = ctx.get("min_length")
+        if isinstance(length, int) and isinstance(bound, int) and length >= bound:
+            return 0  # an item failed; the item has its own issue
+    return 1
+
+
+def add_validation_issues(
+    error: ValidationError,
+    model: type[BaseModel],
+    document: str,
+    sink: IssueSink,
+    *,
+    ignore_missing: Collection[str] = (),
+) -> None:
+    """Convert a pydantic error into ``sink``, and stop converting once the sink is full.
+
+    The errors after that point are only counted (every pydantic error is an error
+    severity issue), so a document with a million bad fields costs what the first
+    :data:`MAX_ISSUES` cost. ``ignore_missing`` lists pointers whose ``required``
+    issue is dropped: fields the caller removed itself (an over-long collection).
+    """
+    for item in error.errors(include_url=False):
+        if sink.full:
+            sink.omit(errors=_issue_count(item))
+            continue
+        for issue in _convert(item, model, document):
+            if ignore_missing and issue.code is IssueCode.REQUIRED and issue.path in ignore_missing:
+                continue
+            sink.add(issue)
+
+
 def issues_from_validation_error(
     error: ValidationError, model: type[BaseModel], document: str
 ) -> list[Issue]:
     """Convert a pydantic error raised while validating ``model`` into sorted issues."""
-    issues: list[Issue] = []
-    for item in error.errors(include_url=False):
-        issues.extend(_convert(item, model, document))
-    return sort_issues(issues)
+    sink = IssueSink(None)
+    add_validation_issues(error, model, document, sink)
+    return sink.result()

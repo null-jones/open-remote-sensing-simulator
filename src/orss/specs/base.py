@@ -18,13 +18,19 @@ Rules defined here and applied everywhere:
 - **Path rule** (:data:`RelativePath`): a relative POSIX path of portable
   file-name characters (``A-Z a-z 0-9 . _ -``). No leading ``/``, drive letter,
   ``~``, URL scheme, backslash, ``.`` or ``..`` component, empty component,
-  component ending in ``.``, Windows device name (``CON``, ``NUL``, ``COM1``...)
-  or control character. Files are never opened here.
+  component ending in ``.``, Windows device name (``CON``, ``NUL``, ``COM0`` to
+  ``COM9``, ``LPT0`` to ``LPT9``...) or control character. Files are never opened here.
 - **Spectrum id rule** (:data:`SpectrumId`): ``collection:local_id``.
-- **Text rule** (:data:`Name`, :data:`Description`): not blank, bounded length,
-  no control, format (zero-width, bidirectional, BOM), line-separator,
+- **Text rule** (:data:`Name`, :data:`Description`): bounded length, at least one
+  *visible* character (after removing whitespace, combining marks and the
+  invisible fillers U+115F, U+1160, U+3164, U+FFA0 and U+2800 nothing may be left
+  empty), no control, format (zero-width, bidirectional, BOM), line-separator,
   surrogate, private-use or unassigned characters (``Description`` allows newline
   and tab).
+- **Bounded output** (:func:`pointer_of`, :func:`name_listing`): a JSON-Pointer
+  segment longer than :data:`MAX_SEGMENT_CHARS` characters is abbreviated, and a
+  listing of names in a message shows at most :data:`MAX_LISTED_NAMES` names of at
+  most :data:`MAX_NAME_CHARS` characters each, so no message grows with a hostile key.
 
 Errors raised here use the stable codes in :mod:`orss.specs.codes`.
 """
@@ -59,6 +65,12 @@ __all__ = [
     "ID_MAX_LENGTH",
     "ID_PATTERN",
     "MAX_INT_DIGITS",
+    "DERIVED_GRID_SAMPLES",
+    "MAX_LISTED_NAMES",
+    "MAX_NAME_CHARS",
+    "MAX_SEGMENT_CHARS",
+    "MIN_FWHM_NM",
+    "MIN_GRID_STEP_NM",
     "PATH_MAX_LENGTH",
     "PATH_PATTERN",
     "SPECTRUM_ID_MAX_LENGTH",
@@ -81,10 +93,12 @@ __all__ = [
     "duplicate_problems",
     "field_title",
     "fixed_length",
+    "name_listing",
     "pointer_of",
     "raise_problems",
     "range_problems",
     "safe_count",
+    "shorten_name",
     "suffix_extension",
     "unit_of",
 ]
@@ -103,8 +117,8 @@ PATH_PATTERN = f"^{_COMPONENT}(?:/{_COMPONENT})*$"
 """The path rule's character set as a regular expression (published in the JSON Schemas)."""
 _WINDOWS_DEVICES = frozenset(
     {"con", "prn", "aux", "nul"}
-    | {f"com{i}" for i in range(1, 10)}
-    | {f"lpt{i}" for i in range(1, 10)}
+    | {f"com{i}" for i in range(10)}
+    | {f"lpt{i}" for i in range(10)}
 )
 
 SPECTRUM_ID_MAX_LENGTH = 256
@@ -114,6 +128,19 @@ _SPECTRUM_ID_RE = re.compile(SPECTRUM_ID_PATTERN)
 
 NAME_MAX_LENGTH = 200
 DESCRIPTION_MAX_LENGTH = 4000
+
+MIN_GRID_STEP_NM = 0.001
+"""Smallest step of a run's spectral grid, in nm."""
+DERIVED_GRID_SAMPLES = 3.0
+"""Steps per narrowest FWHM in a spectral grid derived from the sensor."""
+MIN_FWHM_NM = 0.003
+"""Narrowest band FWHM a sensor may have, in nm.
+
+The derived spectral grid has step FWHM / :data:`DERIVED_GRID_SAMPLES`, and a run's grid step is at
+least :data:`MIN_GRID_STEP_NM`, so a band must have ``FWHM >= DERIVED_GRID_SAMPLES *
+MIN_GRID_STEP_NM`` (= 0.003 nm) for a valid grid to exist for it. An explicit grid then needs
+step <= FWHM / 2, which 0.003 nm also allows.
+"""
 
 MAX_INT_DIGITS = 30
 """Most decimal digits an integer may have anywhere in a document."""
@@ -142,9 +169,68 @@ def custom_error(code: IssueCode, message: str, **context: Any) -> PydanticCusto
     return PydanticCustomError(code.value, "{message}", {"message": message, **context})
 
 
+MAX_SEGMENT_CHARS = 128
+"""Longest JSON-Pointer segment kept whole; a longer one is abbreviated (see :func:`pointer_of`)."""
+SEGMENT_PREFIX_CHARS = 64
+"""How many characters of an abbreviated segment are kept."""
+MAX_NAME_CHARS = 64
+"""Longest name shown whole in a listing of names inside a message."""
+MAX_LISTED_NAMES = 20
+"""Most names shown in a listing inside a message; the rest are counted."""
+
+
+def _escape(segment: str) -> str:
+    return segment.replace("~", "~0").replace("/", "~1")
+
+
+def abbreviate_segment(segment: str, original_length: int | None = None) -> str:
+    """``segment`` unchanged if it has at most :data:`MAX_SEGMENT_CHARS` characters.
+
+    Otherwise its first :data:`SEGMENT_PREFIX_CHARS` characters, then ``…(N chars)``
+    with N the segment's original length, so the node is still recognisable.
+    """
+    if len(segment) <= MAX_SEGMENT_CHARS:
+        return segment
+    length = len(segment) if original_length is None else original_length
+    return f"{segment[:SEGMENT_PREFIX_CHARS]}\u2026({length} chars)"
+
+
 def pointer_of(parts: Iterable[str | int]) -> str:
-    """Join path parts into an RFC 6901 JSON Pointer (``""`` for no parts)."""
-    return "".join("/" + str(p).replace("~", "~0").replace("/", "~1") for p in parts)
+    """Join path parts into an RFC 6901 JSON Pointer (``""`` for no parts).
+
+    A part longer than :data:`MAX_SEGMENT_CHARS` characters is abbreviated to its
+    first 64 characters, ``…`` and ``(N chars)`` with its length N, so a hostile key
+    cannot make a path (and every issue at it) huge. Such a pointer names the node
+    approximately; keys that differ only after the prefix and have equal length
+    share one.
+    """
+    out: list[str] = []
+    for part in parts:
+        text = part if type(part) is str else str(part)
+        if len(text) > MAX_SEGMENT_CHARS:
+            text = _escape(text[:SEGMENT_PREFIX_CHARS]) + f"\u2026({len(text)} chars)"
+        elif "~" in text or "/" in text:
+            text = _escape(text)
+        out.append("/")
+        out.append(text)
+    return "".join(out)
+
+
+def shorten_name(name: str) -> str:
+    """``name`` cut to :data:`MAX_NAME_CHARS` characters, ending in ``…`` if it was cut."""
+    return name if len(name) <= MAX_NAME_CHARS else name[: MAX_NAME_CHARS - 1] + "\u2026"
+
+
+def name_listing(names: Sequence[str], *, quote: bool = True) -> str:
+    """A comma-separated listing of names for a message, bounded in size.
+
+    At most :data:`MAX_LISTED_NAMES` names, each cut to :data:`MAX_NAME_CHARS`
+    characters, then ``, ... (N in all)`` when there are more. Names are shown with
+    :func:`repr` unless ``quote`` is false.
+    """
+    shown = [shorten_name(n) for n in names[:MAX_LISTED_NAMES]]
+    text = ", ".join(repr(n) if quote else n for n in shown)
+    return text + (f", ... ({len(names)} in all)" if len(names) > MAX_LISTED_NAMES else "")
 
 
 RELATED_PLACEHOLDER = "{related}"
@@ -187,7 +273,8 @@ def raise_problems(problems: Sequence[Problem]) -> None:
     errors = tuple(p for p in problems if p.severity is Severity.ERROR)
     if not errors:
         return
-    summary = "; ".join(f"{pointer_of(p.path) or '/'}: {p.render()}" for p in errors)
+    shown = "; ".join(f"{pointer_of(p.path) or '/'}: {p.render()}" for p in errors[:5])
+    summary = shown + (f"; and {len(errors) - 5} more" if len(errors) > 5 else "")
     raise PydanticCustomError(
         CROSS_FIELD_ERROR_TYPE, "{message}", {"message": summary, "problems": errors}
     )
@@ -198,15 +285,19 @@ def duplicate_problems(
     *,
     what: str,
     code: IssueCode = IssueCode.DUPLICATE_ID,
+    limit: int | None = None,
 ) -> list[Problem]:
     """Report every repeat of a value, naming the first occurrence.
 
     ``values`` yields ``(path, value)`` pairs; unhashable values are skipped (they
-    are reported as type errors elsewhere).
+    are reported as type errors elsewhere). With ``limit`` it stops after
+    ``limit`` + 1 problems.
     """
     first_seen: dict[object, tuple[str | int, ...]] = {}
     problems: list[Problem] = []
     for path, value in values:
+        if limit is not None and len(problems) > limit:
+            break
         try:
             first = first_seen.get(value)
         except TypeError:
@@ -387,9 +478,13 @@ class SpecModel(BaseModel):
         return {k: v for k, v in data.items() if not (v is None and k in names)}
 
     @classmethod
-    def raw_problems(cls, data: Mapping[str, Any]) -> list[Problem]:
-        """Cross-field problems found tolerantly in raw (possibly invalid) data."""
-        del data
+    def raw_problems(cls, data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
+        """Cross-field problems found tolerantly in raw (possibly invalid) data.
+
+        Collects at most ``limit`` + 1 problems and then stops: a list longer than
+        ``limit`` means "and more".
+        """
+        del data, limit
         return []
 
     def spec_warnings(self) -> list[Problem]:
@@ -521,6 +616,20 @@ SpectrumId = Annotated[
 """An opaque spectral-library id ``collection:local_id``; existence is checked later."""
 
 
+_INVISIBLE_FILLERS = frozenset("\u115f\u1160\u3164\uffa0\u2800")
+"""Characters that draw nothing but are letters or symbols to Unicode: the Hangul fillers and the
+braille blank. (Zero-width and other format characters are banned outright.)"""
+
+
+def _is_visible(char: str) -> bool:
+    """Whether ``char`` can be seen: not whitespace, a combining mark or an invisible filler."""
+    return not (
+        char.isspace()
+        or char in _INVISIBLE_FILLERS
+        or unicodedata.category(char) in ("Mn", "Mc", "Me")
+    )
+
+
 def _text_checker(max_length: int, *, multiline: bool) -> Callable[[str], str]:
     allowed = "\n\t" if multiline else ""
 
@@ -530,10 +639,11 @@ def _text_checker(max_length: int, *, multiline: bool) -> Callable[[str], str]:
                 IssueCode.WRONG_LENGTH,
                 f"must be at most {max_length} characters; got {len(value)} characters",
             )
-        if not value.strip():
+        if not any(_is_visible(char) for char in value):
             raise custom_error(
                 IssueCode.INVALID_TEXT,
-                "must contain visible text; omit the field instead of leaving it blank",
+                "must contain at least one visible character (not only spaces, combining marks "
+                "or invisible fillers); omit the field instead of leaving it blank",
             )
         for char in value:
             if char not in allowed and unicodedata.category(char) in _BANNED_CATEGORIES:

@@ -42,13 +42,17 @@ from orss.services.specs.serialization import (
 )
 from orss.specs.codes import IssueCode
 from orss.specs.issues import (
+    MAX_ISSUES,
     Issue,
+    IssueSink,
+    add_validation_issues,
     cap_issues,
     issues_from_problems,
-    issues_from_validation_error,
+    json_pointer,
     sort_issues,
     summarize_value,
 )
+from orss.specs.limits import sanitize
 
 __all__ = [
     "SPEC_MODELS",
@@ -173,6 +177,14 @@ def _finish(
     return CheckResult(spec, tuple(found))
 
 
+def _finish_sink(
+    spec: AnySpec | None, sink: IssueSink, lines: Mapping[str, int], source: str
+) -> CheckResult:
+    """Like :func:`_finish` for issues already sorted and capped by ``sink``."""
+    found = with_source(_with_lines(sink.result(), lines), source)
+    return CheckResult(spec, tuple(found))
+
+
 def check_data(
     data: object,
     kind: DocumentKind | None = None,
@@ -197,19 +209,48 @@ def check_data(
     if model is None:
         return _finish(None, issues, lines, source)
     document = _KIND_OF_MODEL[model]
+    sink = IssueSink(MAX_ISSUES)
+    # Collections over their limit are reported here and never validated; keys too long to be
+    # valid anywhere are abbreviated (see orss.specs.limits).
+    data, oversize = sanitize(model, data)
+    for item in oversize:
+        sink.add(
+            Issue(
+                document,
+                json_pointer(item.path),
+                IssueCode.WRONG_LENGTH,
+                f"must have at most {item.limit} items; got {item.length}",
+                item.length,
+            )
+        )
     try:
-        spec = model.model_validate(data)
+        spec: AnySpec | None = model.model_validate(data)
     except ValidationError as exc:
-        found = issues_from_validation_error(exc, model, document)
-        if isinstance(data, Mapping):
-            taken = {issue.path for issue in found}
-            found += [
-                issue
-                for issue in issues_from_problems(model.raw_problems(data), document)
-                if issue.path not in taken
-            ]
-        return _finish(None, found, lines, source)
-    return _finish(spec, issues_from_problems(spec.spec_warnings(), document), lines, source)
+        add_validation_issues(
+            exc,
+            model,
+            document,
+            sink,
+            ignore_missing={json_pointer(item.path) for item in oversize},
+        )
+        spec = None
+    if spec is None:
+        if isinstance(data, Mapping) and not sink.full:
+            taken = {issue.path for issue in sink.issues}
+            raw = model.raw_problems(data, MAX_ISSUES)
+            if len(raw) > MAX_ISSUES:
+                sink.partial = True
+            for problem in raw:
+                if not sink.full and json_pointer([*problem.path]) in taken:
+                    continue
+                for issue in issues_from_problems([problem], document):
+                    sink.add(issue)
+        return _finish_sink(None, sink, lines, source)
+    if oversize:
+        return _finish_sink(None, sink, lines, source)
+    for issue in issues_from_problems(spec.spec_warnings(), document):
+        sink.add(issue)
+    return _finish_sink(spec, sink, lines, source)
 
 
 def parse_text(

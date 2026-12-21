@@ -21,6 +21,7 @@ from pydantic_core import PydanticCustomError
 
 from orss.services.specs.preset_catalog import PresetKind, list_presets
 from orss.specs.base import (
+    MIN_GRID_STEP_NM,
     Metadata,
     Problem,
     RelativePath,
@@ -30,6 +31,7 @@ from orss.specs.base import (
     check_id,
     custom_error,
     duplicate_problems,
+    name_listing,
     raise_problems,
     range_problems,
     safe_count,
@@ -54,7 +56,7 @@ MAX_SEED = 2**63 - 1
 """Largest seed (fits a signed 64-bit integer)."""
 
 GridNm = Annotated[float, Strict(), AllowInfNan(False), Field(ge=100, le=100_000)]
-StepNm = Annotated[float, Strict(), AllowInfNan(False), Field(ge=0.001, le=1000)]
+StepNm = Annotated[float, Strict(), AllowInfNan(False), Field(ge=MIN_GRID_STEP_NM, le=1000)]
 
 OutputName = Literal[
     "radiance",
@@ -81,7 +83,7 @@ class SceneRef(SpecModel):
 
 def _check_preset(kind: PresetKind, value: str) -> str:
     available = list_presets(kind)
-    listing = ", ".join(repr(p) for p in available)
+    listing = name_listing(available)
     try:
         check_id(value)
     except PydanticCustomError as exc:
@@ -89,11 +91,11 @@ def _check_preset(kind: PresetKind, value: str) -> str:
             IssueCode.INVALID_ID, f"{exc.message()}; {kind} presets are {listing}"
         ) from None
     if value not in available:
-        match = difflib.get_close_matches(value, available, n=1)
+        match = difflib.get_close_matches(value[:64], available, n=1)
         hint = f"; did you mean {match[0]!r}?" if match else ""
         raise custom_error(
             IssueCode.REFERENCE_NOT_FOUND,
-            f"there is no {kind} preset {value!r}; {kind} presets are {listing}{hint}",
+            f"there is no {kind} preset {value[:80]!r}; {kind} presets are {listing}{hint}",
         )
     return value
 
@@ -261,6 +263,6 @@ class RunSpec(SpecModel):
         return self
 
     @classmethod
-    def raw_problems(cls, data: Mapping[str, Any]) -> list[Problem]:
+    def raw_problems(cls, data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
         """Duplicate outputs and transfer-step problems in raw data."""
-        return run_problems(data)
+        return run_problems(data)[: limit + 1]
