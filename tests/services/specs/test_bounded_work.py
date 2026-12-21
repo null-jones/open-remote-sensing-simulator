@@ -54,7 +54,7 @@ def scene(materials: dict[str, Any] | None = None, objects: dict[str, Any] | Non
         "schema_version": 0,
         "sun": {"type": "angles", "solar_zenith_deg": 30, "solar_azimuth_deg": 0},
         "ground": {"material": "x"},
-        "materials": {"x": MATERIAL} if materials is None else materials,
+        "materials": {"x": copy.deepcopy(MATERIAL)} if materials is None else materials,
         "objects": {} if objects is None else objects,
     }
 
@@ -352,6 +352,16 @@ def test_other_problems_are_still_reported_beside_an_over_long_collection() -> N
 # --------------------------------------------------------------------------- every level
 
 
+def test_built_documents_do_not_share_the_material_constant() -> None:
+    """WP-0.5 item 1: tests add huge keys to built documents, so a build must copy ``MATERIAL``.
+
+    When it did not, later tests in the same process failed, depending on test order.
+    """
+    for data in (scene(), full_scene_doc()):
+        data["materials"]["x"]["extra"] = 1
+        assert "extra" not in MATERIAL
+
+
 def sensor_doc() -> dict[str, Any]:
     return {
         "kind": "sensor",
@@ -380,7 +390,7 @@ def sensor_doc() -> dict[str, Any]:
 def full_scene_doc() -> dict[str, Any]:
     data = scene(
         {
-            "x": MATERIAL,
+            "x": copy.deepcopy(MATERIAL),
             "t": {
                 "reflectance": {
                     "type": "tabulated",
