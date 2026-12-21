@@ -3,30 +3,111 @@
 Both functions return a new document and never modify their input, so a failed patch leaves
 nothing half-applied. Errors name the operation and path and, for a path that does not exist,
 list what does exist at its parent, so a language model can correct the path.
+
+A patch is untrusted input, so it is bounded before anything is copied or built: at most
+:data:`MAX_PATCH_OPERATIONS` operations, patch values that are plain JSON (objects with string
+keys, arrays, strings, finite numbers, booleans, null) no deeper than the document limit, and a
+document whose number of values and approximate size are re-checked after every operation, so
+twenty ``copy`` operations cannot multiply a document into gigabytes. Every violation is an
+:class:`~orss.errors.InvalidPatchError`.
 """
 
 import copy
+import json
+import math
 import re
 from collections.abc import Mapping, Sequence
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, NoReturn
 
 from orss.errors import InvalidPatchError, PatchPathError, PatchTestFailedError
+from orss.services.specs.serialization import MAX_DEPTH, MAX_DOCUMENT_BYTES, MAX_NODES
+from orss.specs.base import MAX_INT_DIGITS
 
-__all__ = ["apply_json_patch", "apply_merge_patch", "parse_pointer"]
+__all__ = [
+    "MAX_PATCH_OPERATIONS",
+    "apply_json_patch",
+    "apply_merge_patch",
+    "load_patch_text",
+    "parse_pointer",
+]
+
+MAX_PATCH_OPERATIONS = 500
+"""A JSON Patch may hold at most this many operations."""
 
 _OPS = ("add", "remove", "replace", "move", "copy", "test")
-_INDEX = re.compile(r"0|[1-9][0-9]*")
+_INDEX = re.compile(r"0|[1-9][0-9]{0,8}")
+_BAD_ESCAPE = re.compile(r"~(?![01])")
+_MAX_POINTER_CHARS = 2048
 _LISTED = 30
+_INT_LIMIT = 10**MAX_INT_DIGITS
+
+
+def _show(value: object) -> str:
+    text = repr(value)
+    return text if len(text) <= 80 else text[:79] + "\u2026"
+
+
+# ---------------------------------------------------------------------- reading patch text
+
+
+def load_patch_text(text: str) -> object:
+    """Parse patch text as strict JSON: ``NaN``/``Infinity``, duplicate keys and nesting deeper
+    than the document limit are refused.
+
+    Raises:
+        InvalidPatchError: the text is not acceptable JSON.
+    """
+
+    def constant(name: str) -> NoReturn:
+        raise InvalidPatchError(
+            f"the patch contains {name}, which is not valid JSON; use a finite number or null"
+        )
+
+    def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
+        found: dict[str, Any] = {}
+        for key, value in items:
+            if key in found:
+                raise InvalidPatchError(f"the patch repeats the key {key!r} in one object")
+            found[key] = value
+        return found
+
+    try:
+        return json.loads(text, parse_constant=constant, object_pairs_hook=pairs)
+    except InvalidPatchError:
+        raise
+    except RecursionError:
+        raise InvalidPatchError(
+            f"the patch nests objects or arrays more than about {MAX_DEPTH} levels"
+        ) from None
+    except ValueError as exc:
+        raise InvalidPatchError(f"the patch is a string but not valid JSON: {exc}") from None
 
 
 def parse_pointer(pointer: str) -> list[str]:
-    """Split an RFC 6901 JSON Pointer into unescaped tokens (``""`` gives ``[]``)."""
+    """Split an RFC 6901 JSON Pointer into unescaped tokens (``""`` gives ``[]``).
+
+    ``~`` must be followed by ``0`` (a literal ``~``) or ``1`` (a ``/``); ``~2`` and a trailing
+    ``~`` are errors.
+
+    Raises:
+        InvalidPatchError: the pointer is malformed.
+    """
+    if len(pointer) > _MAX_POINTER_CHARS:
+        raise InvalidPatchError(
+            f"path of {len(pointer)} characters is too long; at most {_MAX_POINTER_CHARS}"
+        )
     if pointer == "":
         return []
     if not pointer.startswith("/"):
         raise InvalidPatchError(
-            f"path {pointer!r} is not a JSON Pointer: it must be '' (the whole document) or "
-            "start with '/', for example '/objects/0/name'"
+            f"path {_show(pointer)} is not a JSON Pointer: it must be '' (the whole document) "
+            "or start with '/', for example '/objects/0/name'"
+        )
+    if _BAD_ESCAPE.search(pointer) or pointer.endswith("~"):
+        raise InvalidPatchError(
+            f"path {_show(pointer)} is not a JSON Pointer: '~' must be followed by 0 or 1 "
+            "('~0' is a literal '~', '~1' is a '/')"
         )
     return [t.replace("~1", "/").replace("~0", "~") for t in pointer[1:].split("/")]
 
@@ -35,9 +116,113 @@ def _pointer(tokens: Sequence[str]) -> str:
     return "".join("/" + t.replace("~", "~0").replace("/", "~1") for t in tokens)
 
 
-def _show(value: object) -> str:
-    text = repr(value)
-    return text if len(text) <= 80 else text[:79] + "\u2026"
+# ---------------------------------------------------------------------- bounds
+
+
+def _weigh(value: object, who: str, *, extra_depth: int = 0) -> tuple[int, int]:
+    """``(nodes, approximate JSON bytes)`` of plain data; refuses anything that is not JSON.
+
+    Iterative (no recursion), so a hostile depth cannot overflow the stack, and it stops as soon
+    as a limit is passed, so a hostile size cannot use memory or time. ``extra_depth`` is the
+    depth of the place the value will be put.
+    """
+    nodes = size = 0
+    stack: list[tuple[object, int]] = [(value, 1 + extra_depth)]
+    while stack:
+        item, depth = stack.pop()
+        nodes += 1
+        if nodes > MAX_NODES or size > MAX_DOCUMENT_BYTES:
+            raise InvalidPatchError(
+                f"{who}: more than {MAX_NODES} values or {MAX_DOCUMENT_BYTES} bytes; "
+                "use a smaller patch"
+            )
+        if depth > MAX_DEPTH + 1:
+            raise InvalidPatchError(
+                f"{who}: nests objects and arrays more than {MAX_DEPTH} levels deep"
+            )
+        if item is None or isinstance(item, bool):
+            size += 5
+        elif isinstance(item, int):
+            if abs(item) >= _INT_LIMIT:
+                raise InvalidPatchError(f"{who}: an integer has more than {MAX_INT_DIGITS} digits")
+            size += 8
+        elif isinstance(item, float):
+            if not math.isfinite(item):
+                raise InvalidPatchError(
+                    f"{who}: {item!r} is not a finite number; JSON has no NaN or Infinity"
+                )
+            size += 24
+        elif isinstance(item, str):
+            size += len(item) + 2
+        elif isinstance(item, list):
+            size += 2 + len(item)
+            stack.extend((child, depth + 1) for child in item)
+        elif isinstance(item, dict):
+            size += 2 + 2 * len(item)
+            for key, child in item.items():
+                if not isinstance(key, str):
+                    raise InvalidPatchError(
+                        f"{who}: object keys must be strings; got {type(key).__name__} {_show(key)}"
+                    )
+                size += len(key) + 2
+                stack.append((child, depth + 1))
+        else:
+            raise InvalidPatchError(
+                f"{who}: {type(item).__name__} is not a JSON value; use objects, arrays, "
+                "strings, numbers, booleans and null"
+            )
+    return nodes, size
+
+
+@dataclass(slots=True)
+class _Budget:
+    """Running size of the document being patched, checked after every operation."""
+
+    nodes: int
+    size: int
+
+    def charge(self, nodes: int, size: int, who: str) -> None:
+        self.nodes += nodes
+        self.size += size
+        if self.nodes > MAX_NODES or self.size > MAX_DOCUMENT_BYTES:
+            raise InvalidPatchError(
+                f"{who}: the patched document would have more than {MAX_NODES} values or "
+                f"{MAX_DOCUMENT_BYTES} bytes; use a smaller patch"
+            )
+
+
+# ---------------------------------------------------------------------- navigation
+
+
+@dataclass(frozen=True, slots=True)
+class _Op:
+    """Which operation is running, for error messages and their structured details."""
+
+    index: int
+    name: str
+
+    @property
+    def who(self) -> str:
+        return f"operation {self.index} ({self.name})"
+
+    def path_error(
+        self, message: str, path: Sequence[str] | str, container: object = None
+    ) -> PatchPathError:
+        return PatchPathError(
+            message,
+            op_index=self.index,
+            op=self.name,
+            path=path if isinstance(path, str) else _pointer(path),
+            existing=_existing(container),
+        )
+
+
+def _existing(container: object) -> list[str]:
+    if isinstance(container, dict):
+        return [str(k) for k in list(container)[:_LISTED]]
+    if isinstance(container, list) and container:
+        return [f"0-{len(container) - 1}"]
+    return []
 
 
 def _describe(container: object, at: Sequence[str]) -> str:
@@ -53,71 +238,112 @@ def _describe(container: object, at: Sequence[str]) -> str:
     return f"{where} is a {type(container).__name__} value, not an object or array"
 
 
-def _step(container: Any, token: str, tokens: Sequence[str], depth: int, who: str) -> Any:
+def _step(container: Any, token: str, tokens: Sequence[str], depth: int, op: _Op) -> Any:
     """Child ``token`` of ``container`` (which sits at ``tokens[:depth]``) or a path error."""
     here = tokens[:depth]
     full = _pointer(tokens)
     if isinstance(container, dict):
         if token not in container:
-            raise PatchPathError(
-                f"{who}: path {full!r} does not exist: no key {token!r}; "
-                f"{_describe(container, here)}"
+            raise op.path_error(
+                f"{op.who}: path {full!r} does not exist: no key {token!r}; "
+                f"{_describe(container, here)}",
+                full,
+                container,
             )
         return container[token]
     if isinstance(container, list):
         if not _INDEX.fullmatch(token) or int(token) >= len(container):
-            raise PatchPathError(
-                f"{who}: path {full!r} does not exist: {token!r} is not an index of the array; "
-                f"{_describe(container, here)}"
+            raise op.path_error(
+                f"{op.who}: path {full!r} does not exist: {_show(token)} is not an index of the "
+                f"array; {_describe(container, here)}",
+                full,
+                container,
             )
         return container[int(token)]
-    raise PatchPathError(
-        f"{who}: path {full!r} does not exist: cannot step into {token!r}; "
-        f"{_describe(container, here)}"
+    raise op.path_error(
+        f"{op.who}: path {full!r} does not exist: cannot step into {token!r}; "
+        f"{_describe(container, here)}",
+        full,
+        container,
     )
 
 
-def _get(doc: Any, tokens: Sequence[str], who: str) -> Any:
+def _get(doc: Any, tokens: Sequence[str], op: _Op) -> Any:
     node = doc
     for depth, token in enumerate(tokens):
-        node = _step(node, token, tokens, depth, who)
+        node = _step(node, token, tokens, depth, op)
     return node
 
 
-def _parent(doc: Any, tokens: Sequence[str], who: str) -> Any:
-    return _get(doc, tokens[:-1], who)
+def _parent(doc: Any, tokens: Sequence[str], op: _Op) -> Any:
+    return _get(doc, tokens[:-1], op)
 
 
-def _add(doc: Any, tokens: list[str], value: Any, who: str) -> Any:
+def _check_place(tokens: Sequence[str], value_depth: int, op: _Op) -> None:
+    if len(tokens) + value_depth > MAX_DEPTH + 1:
+        raise InvalidPatchError(
+            f"{op.who}: the value would be nested more than {MAX_DEPTH} levels deep"
+        )
+
+
+def _depth_of(value: Any) -> int:
+    depth, stack = 0, [(value, 1)]
+    while stack:
+        item, level = stack.pop()
+        depth = max(depth, level)
+        if isinstance(item, dict):
+            stack.extend((c, level + 1) for c in item.values())
+        elif isinstance(item, list):
+            stack.extend((c, level + 1) for c in item)
+    return depth
+
+
+def _add(doc: Any, tokens: list[str], value: Any, op: _Op, budget: _Budget) -> Any:
+    nodes, size = _weigh(value, op.who, extra_depth=len(tokens))
     if not tokens:
+        budget.nodes, budget.size = 0, 0
+        budget.charge(nodes, size, op.who)
         return value
-    parent = _parent(doc, tokens, who)
+    parent = _parent(doc, tokens, op)
     last = tokens[-1]
     if isinstance(parent, dict):
+        replaced = parent.get(last)
+        if last in parent:
+            old_nodes, old_size = _weigh(replaced, op.who)
+            budget.charge(-old_nodes, -old_size, op.who)
+        budget.charge(nodes, size + len(last) + 4, op.who)
         parent[last] = value
     elif isinstance(parent, list):
         if last == "-":
-            parent.append(value)
+            at = len(parent)
         elif _INDEX.fullmatch(last) and int(last) <= len(parent):
-            parent.insert(int(last), value)
+            at = int(last)
         else:
-            raise PatchPathError(
-                f"{who}: cannot add at {_pointer(tokens)!r}: {last!r} is not a valid position; "
-                f"use '-' to append or an index 0-{len(parent)}; "
-                f"{_describe(parent, tokens[:-1])}"
+            raise op.path_error(
+                f"{op.who}: cannot add at {_pointer(tokens)!r}: {_show(last)} is not a valid "
+                f"position; use '-' to append or an index 0-{len(parent)}; "
+                f"{_describe(parent, tokens[:-1])}",
+                tokens,
+                parent,
             )
+        budget.charge(nodes, size + 1, op.who)
+        parent.insert(at, value)
     else:
-        raise PatchPathError(
-            f"{who}: cannot add at {_pointer(tokens)!r}; {_describe(parent, tokens[:-1])}"
+        raise op.path_error(
+            f"{op.who}: cannot add at {_pointer(tokens)!r}; {_describe(parent, tokens[:-1])}",
+            tokens,
+            parent,
         )
     return doc
 
 
-def _remove(doc: Any, tokens: list[str], who: str) -> Any:
+def _remove(doc: Any, tokens: list[str], op: _Op, budget: _Budget) -> Any:
     if not tokens:
-        raise InvalidPatchError(f"{who}: cannot remove the whole document (path '')")
-    _get(doc, tokens, who)  # existence, with a helpful message
-    parent = _parent(doc, tokens, who)
+        raise InvalidPatchError(f"{op.who}: cannot remove the whole document (path '')")
+    old = _get(doc, tokens, op)  # existence, with a helpful message
+    nodes, size = _weigh(old, op.who)
+    budget.charge(-nodes, -size - len(tokens[-1]) - 4, op.who)
+    parent = _parent(doc, tokens, op)
     if isinstance(parent, dict):
         del parent[tokens[-1]]
     else:
@@ -125,11 +351,16 @@ def _remove(doc: Any, tokens: list[str], who: str) -> Any:
     return doc
 
 
-def _replace(doc: Any, tokens: list[str], value: Any, who: str) -> Any:
+def _replace(doc: Any, tokens: list[str], value: Any, op: _Op, budget: _Budget) -> Any:
+    nodes, size = _weigh(value, op.who, extra_depth=len(tokens))
     if not tokens:
+        budget.nodes, budget.size = 0, 0
+        budget.charge(nodes, size, op.who)
         return value
-    _get(doc, tokens, who)
-    parent = _parent(doc, tokens, who)
+    old = _get(doc, tokens, op)
+    old_nodes, old_size = _weigh(old, op.who)
+    budget.charge(nodes - old_nodes, size - old_size, op.who)
+    parent = _parent(doc, tokens, op)
     if isinstance(parent, dict):
         parent[tokens[-1]] = value
     else:
@@ -169,15 +400,19 @@ def _operation(op: object, index: int) -> Mapping[str, Any]:
     return op
 
 
+# ---------------------------------------------------------------------- public
+
+
 def apply_json_patch(document: object, operations: object) -> Any:
     """Apply an RFC 6902 JSON Patch and return the new document.
 
-    ``operations`` is a list of objects with ``op`` (add, remove, replace, move, copy, test),
-    ``path``, and ``value`` or ``from``. Operations apply in order; if any fails nothing is
-    returned (the input is untouched).
+    ``operations`` is a list of at most :data:`MAX_PATCH_OPERATIONS` objects with ``op`` (add,
+    remove, replace, move, copy, test), ``path``, and ``value`` or ``from``. Operations apply in
+    order; if any fails nothing is returned (the input is untouched). The document's number of
+    values and size are checked after every operation.
 
     Raises:
-        InvalidPatchError: the patch is malformed.
+        InvalidPatchError: the patch is malformed or would make the document too large or deep.
         PatchPathError: a path does not exist (the message lists what exists at its parent).
         PatchTestFailedError: a ``test`` operation did not match.
     """
@@ -187,36 +422,64 @@ def apply_json_patch(document: object, operations: object) -> Any:
             '[{"op": "replace", "path": "/seed", "value": 7}]; '
             f"got {type(operations).__name__}"
         )
+    if len(operations) > MAX_PATCH_OPERATIONS:
+        raise InvalidPatchError(
+            f"the patch has {len(operations)} operations; at most {MAX_PATCH_OPERATIONS} are "
+            "accepted, split it into several patches"
+        )
+    nodes, size = _weigh(document, "the document")
+    budget = _Budget(nodes, size)
     doc = copy.deepcopy(document)
     for index, raw in enumerate(operations):
-        op = _operation(raw, index)
-        name = op["op"]
-        who = f"operation {index} ({name})"
-        tokens = parse_pointer(op["path"])
-        if name == "add":
-            doc = _add(doc, tokens, copy.deepcopy(op["value"]), who)
-        elif name == "remove":
-            doc = _remove(doc, tokens, who)
-        elif name == "replace":
-            doc = _replace(doc, tokens, copy.deepcopy(op["value"]), who)
-        elif name == "test":
-            found = _get(doc, tokens, who)
-            if not _same(found, op["value"]):
+        spec = _operation(raw, index)
+        op = _Op(index, spec["op"])
+        tokens = parse_pointer(spec["path"])
+        if op.name == "add":
+            doc = _add(doc, tokens, copy.deepcopy(_checked(spec["value"], op)), op, budget)
+        elif op.name == "remove":
+            doc = _remove(doc, tokens, op, budget)
+        elif op.name == "replace":
+            doc = _replace(doc, tokens, copy.deepcopy(_checked(spec["value"], op)), op, budget)
+        elif op.name == "test":
+            _checked(spec["value"], op)
+            found = _get(doc, tokens, op)
+            if not _same(found, spec["value"]):
                 raise PatchTestFailedError(
-                    f"{who}: the value at {op['path']!r} is {_show(found)}, "
-                    f"not the expected {_show(op['value'])}"
+                    f"{op.who}: the value at {spec['path']!r} is {_show(found)}, "
+                    f"not the expected {_show(spec['value'])}",
+                    op_index=op.index,
+                    op=op.name,
+                    path=spec["path"],
                 )
         else:  # move, copy
-            source = parse_pointer(op["from"])
-            value = copy.deepcopy(_get(doc, source, who))
-            if name == "move":
+            source = parse_pointer(spec["from"])
+            found = _get(doc, source, op)
+            if op.name == "move":
                 if tokens[: len(source)] == source and len(tokens) > len(source):
                     raise InvalidPatchError(
-                        f"{who}: cannot move {op['from']!r} into its own child {op['path']!r}"
+                        f"{op.who}: cannot move {spec['from']!r} into its own child "
+                        f"{spec['path']!r}"
                     )
-                doc = _remove(doc, source, who)
-            doc = _add(doc, tokens, value, who)
+                _check_place(tokens, _depth_of(found), op)
+                value = found
+                doc = _remove(doc, source, op, budget)
+            else:
+                nodes, size = _weigh(found, op.who)
+                if budget.nodes + nodes > MAX_NODES or budget.size + size > MAX_DOCUMENT_BYTES:
+                    raise InvalidPatchError(
+                        f"{op.who}: copying {spec['from']!r} would make the document larger "
+                        f"than {MAX_NODES} values or {MAX_DOCUMENT_BYTES} bytes"
+                    )
+                _check_place(tokens, _depth_of(found), op)
+                value = copy.deepcopy(found)
+            doc = _add(doc, tokens, value, op, budget)
     return doc
+
+
+def _checked(value: object, op: _Op) -> Any:
+    """``value`` after checking it is bounded plain JSON (before it is copied)."""
+    _weigh(value, f"{op.who}: 'value'")
+    return value
 
 
 def apply_merge_patch(document: object, patch: object) -> Any:
@@ -224,9 +487,18 @@ def apply_merge_patch(document: object, patch: object) -> Any:
 
     Objects merge recursively; a ``null`` value deletes the key; any other value (including a
     list) replaces. A patch that is not an object replaces the whole document. Because ``null``
-    means delete, a merge patch cannot set a value to null: use a JSON Patch for that.
+    means delete, a merge patch cannot set a value to null: use a JSON Patch for that. The patch
+    must be plain JSON no deeper than the document limit, and the merged document is checked
+    against the size limits.
+
+    Raises:
+        InvalidPatchError: the patch is not plain JSON, or the result would be too large.
     """
-    return _merge(copy.deepcopy(document), copy.deepcopy(patch))
+    _weigh(document, "the document")
+    _weigh(patch, "the merge patch")
+    result = _merge(copy.deepcopy(document), copy.deepcopy(patch))
+    _weigh(result, "the merged document")
+    return result
 
 
 def _merge(target: Any, patch: Any) -> Any:

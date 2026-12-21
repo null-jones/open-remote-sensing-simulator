@@ -165,10 +165,18 @@ def test_other_documents_are_unaffected(three: Path, atmosphere_text: str) -> No
     _record(three, 2).write_text("x")
     assert get_document(three, "atmosphere", "clear").revision.number == 1
     assert verify_project(three).revisions_checked == 1
-    with pytest.raises(CorruptRevisionError):
-        list_documents(three)
-    with pytest.raises(CorruptRevisionError):
-        describe_project(three)
+    # Listing reads only each head (so it stays fast with long histories); damage to an older
+    # record is found by verify_project, shown above, and by reading that revision.
+    assert list_documents(three).documents[0].problem is None
+    _record(three, 3).write_text("x")
+    # One damaged document does not break the listing of the others (item 7): it is listed with
+    # a problem.
+    listing = list_documents(three)
+    by_name = {d.name: d for d in listing.documents}
+    assert by_name["clear"].problem is None
+    assert by_name["flat"].problem is not None
+    assert by_name["flat"].current is None
+    assert describe_project(three).problems
 
 
 def test_a_healed_blob_after_resave(three: Path, scene_text: str) -> None:

@@ -12,13 +12,14 @@ documents with :func:`orss.services.specs.crosscheck.validate_run_documents`.
 """
 
 import difflib
-import json
 import os
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal, cast
 
 from orss.errors import (
+    DocumentNotFoundError,
     InvalidPatchError,
     InvalidProjectError,
     OrssError,
@@ -26,21 +27,26 @@ from orss.errors import (
     SpecValidationError,
 )
 from orss.scene.spec.models import SceneSpec
+from orss.services.projects._guard import check_limit, public
 from orss.services.projects._paths import check_document_name
 from orss.services.projects._store import (
     Clock,
     Layout,
+    canonical_size_issue,
     check_kind,
     commit_revision,
     conflict,
     find_revision,
     head_revision,
     list_document_names,
-    materialise,
+    names_head,
     open_layout,
     read_history,
+    read_page,
     read_text,
+    refresh_view,
     require_head,
+    scan_documents,
     utc_now,
 )
 from orss.services.projects.models import (
@@ -54,10 +60,17 @@ from orss.services.projects.models import (
     HistoryResult,
     IssueInfo,
     PatchResult,
+    PinnedReference,
+    RunSnapshot,
     SaveResult,
     VerifyResult,
+    strict_json,
 )
-from orss.services.projects.patching import apply_json_patch, apply_merge_patch
+from orss.services.projects.patching import (
+    apply_json_patch,
+    apply_merge_patch,
+    load_patch_text,
+)
 from orss.services.specs.crosscheck import validate_run_documents
 from orss.services.specs.documents import (
     AnySpec,
@@ -80,6 +93,7 @@ __all__ = [
     "patch_document",
     "restore_revision",
     "save_document",
+    "snapshot_run",
     "verify_project",
 ]
 
@@ -88,6 +102,8 @@ PatchFormat = Literal["json_patch", "merge_patch"]
 
 _AUTHOR_MAX = 200
 _MESSAGE_MAX = 2000
+_BIDI = frozenset("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+_FORBIDDEN_CATEGORIES = frozenset({"Cc", "Cs", "Zl", "Zp"})
 _REFERENCE = re.compile(r"(scenes|sensors|atmospheres)/([a-z0-9][a-z0-9_-]*)\.yaml")
 _PLURAL_KIND = {"scenes": "scene", "sensors": "sensor", "atmospheres": "atmosphere"}
 
@@ -101,16 +117,19 @@ def _check_text_field(value: object, field: str, limit: int, *, multiline: bool)
         raise InvalidProjectError(f"{field} must be a string; got {type(value).__name__}")
     if len(value) > limit:
         raise InvalidProjectError(f"{field} has {len(value)} characters; at most {limit} allowed")
-    bad = [c for c in value if (ord(c) < 32 and not (multiline and c in "\n\t")) or ord(c) == 127]
-    if bad or "\ud800" <= max(value, default="a") <= "\udfff":
-        raise InvalidProjectError(
-            f"{field} contains control or invalid characters; use plain "
-            f"{'text' if multiline else 'single-line text'}"
-        )
-    try:
-        value.encode("utf-8")
-    except UnicodeEncodeError:
-        raise InvalidProjectError(f"{field} contains an unpaired surrogate") from None
+    for char in value:
+        if multiline and char in "\n\t":
+            continue
+        if char in _BIDI:
+            raise InvalidProjectError(
+                f"{field} contains the bidirectional control character U+{ord(char):04X}, which "
+                "can make text display differently from what it says; remove it"
+            )
+        if unicodedata.category(char) in _FORBIDDEN_CATEGORIES:
+            raise InvalidProjectError(
+                f"{field} contains the control or invalid character U+{ord(char):04X}; use plain "
+                f"{'text (newlines and tabs are allowed)' if multiline else 'single-line text'}"
+            )
     return value
 
 
@@ -244,9 +263,37 @@ def _infos(issues: Sequence[Issue]) -> tuple[IssueInfo, ...]:
     return tuple(IssueInfo.from_issue(i) for i in issues)
 
 
+def _canonical(
+    spec: AnySpec | None, kind: DocumentKind, name: str, issues: list[Issue]
+) -> tuple[AnySpec | None, str | None]:
+    """The canonical text of a validated spec, or ``(None, None)`` after adding a ``too_large``
+    issue to ``issues`` when that text is over the size limit."""
+    if spec is None:
+        return None, None
+    text = dump_text(spec)
+    too_large = canonical_size_issue(kind, name, text)
+    if too_large is not None:
+        issues.append(too_large)
+        return None, None
+    return spec, text
+
+
+def _view_warning(done_warning: str | None, kind: DocumentKind) -> tuple[IssueInfo, ...]:
+    if done_warning is None:
+        return ()
+    return (IssueInfo.warning(kind, "view_not_updated", done_warning),)
+
+
+def _check_text_format(text_format: object) -> TextFormat:
+    if text_format not in ("yaml", "json"):
+        raise InvalidProjectError(f"text_format must be 'yaml' or 'json'; got {text_format!r}")
+    return text_format
+
+
 # ---------------------------------------------------------------------- public API
 
 
+@public
 def save_document(
     root: str | os.PathLike[str],
     kind: str,
@@ -257,6 +304,7 @@ def save_document(
     author: str = "anonymous",
     message: str = "",
     text_format: TextFormat = "yaml",
+    dry_run: bool = False,
     clock: Clock | None = None,
 ) -> SaveResult:
     """Validate a document and save it as a new revision.
@@ -264,48 +312,85 @@ def save_document(
     The document is validated as a spec of ``kind`` (and, for a run, against the documents it
     references); if it has errors nothing is saved and :class:`SpecValidationError` lists them.
     The canonical YAML text is stored; its SHA-256 is the revision's ``content_hash``. If that
-    equals the current revision's, no revision is created and the result says so.
+    equals the current revision's, no revision is created and the result says so. A document
+    whose canonical text is larger than the size limit (4 MiB) is refused with a ``too_large``
+    issue, since it could not be read back.
+
+    Once the revision is saved the save has succeeded: if ``documents/`` cannot be updated
+    afterwards the result carries a ``view_not_updated`` warning instead of raising.
+
+    With ``dry_run`` everything is checked and nothing is written: the result has
+    ``dry_run=True``, ``valid``, and every error and warning in ``issues`` (an invalid document
+    is reported there, not raised); a wrong ``base_revision`` still raises the conflict.
 
     Args:
         root: the project directory.
         kind: ``scene``, ``sensor``, ``atmosphere`` or ``run``.
         name: document name, ``[a-z0-9][a-z0-9_-]{0,63}``.
         content: YAML or JSON text (see ``text_format``), or an already parsed mapping.
-        base_revision: the revision this edit is based on (number, id or id prefix); ``None``
-            only when the document does not exist yet.
-        author: who saves (at most 200 characters, one line).
+        base_revision: the revision this edit is based on (number, id or id prefix); it must be
+            the current revision, and is required unless the document does not exist yet.
+        author: who saves (at most 200 characters, one line, no control or bidirectional
+            characters).
         message: why (at most 2000 characters).
         text_format: ``"yaml"`` or ``"json"``, for text content.
-        clock: returns the time (UTC); defaults to the system clock.
+        dry_run: validate and report without saving.
+        clock: returns the time (a timezone-aware ``datetime``); defaults to the system clock.
 
     Raises:
         SpecValidationError: the document is invalid (``issues`` lists every problem).
         RevisionConflictError: ``base_revision`` is not the current revision (names it).
-        InvalidDocumentNameError, InvalidProjectError, ProjectNotFoundError, UnsafePathError.
+        InvalidDocumentNameError, InvalidProjectError, ProjectNotFoundError, UnsafePathError,
+        ProjectIOError.
     """
     layout = open_layout(root)
     doc_kind = _kind(kind)
     check_document_name(name)
     author, message = _who(author, message)
-    spec, issues = _validated(layout, doc_kind, name, content, text_format)
-    if spec is None:
-        raise SpecValidationError([i for i in issues if i.is_error])
+    fmt = _check_text_format(text_format)
+    spec, issues = _validated(layout, doc_kind, name, content, fmt)
+    spec, text = _canonical(spec, doc_kind, name, issues)
+    errors = [i for i in issues if i.is_error]
+    if spec is None or text is None:
+        if dry_run:
+            return SaveResult(
+                kind=doc_kind,
+                name=name,
+                created=False,
+                revision=None,
+                previous_revision_id=None,
+                message=f"Dry run: the {kind} is not valid ({len(errors)} error(s)); nothing "
+                "was saved.",
+                dry_run=True,
+                valid=False,
+                issues=_infos(issues),
+            )
+        raise SpecValidationError(errors)
     done = commit_revision(
         layout,
         doc_kind,
         name,
-        dump_text(spec),
+        text,
         base=base_revision,
         author=author,
         message=message,
         restored_from=None,
         clock=clock or utc_now,
+        dry_run=dry_run,
     )
     warnings = _infos([i for i in issues if not i.is_error])
-    if done.created:
-        text = f"Saved {kind} {name!r} as revision {done.revision.number}."
+    if dry_run:
+        if done.revision is not None:
+            note = f"no revision would be created: revision {done.revision.number} has this content"
+        else:
+            note = f"it would be saved as revision {done.next_number}"
+        sentence = f"Dry run: the {kind} {name!r} is valid; {note}. Nothing was saved."
+    elif done.created:
+        assert done.revision is not None  # noqa: S101
+        sentence = f"Saved {kind} {name!r} as revision {done.revision.number}."
     else:
-        text = (
+        assert done.revision is not None  # noqa: S101
+        sentence = (
             f"No change: {kind} {name!r} already has exactly this content in its current "
             f"revision {done.revision.number}; no revision was created."
         )
@@ -315,17 +400,26 @@ def save_document(
         created=done.created,
         revision=done.revision,
         previous_revision_id=done.previous.revision_id if done.previous else None,
-        message=text,
-        warnings=warnings,
+        message=sentence,
+        warnings=warnings + _view_warning(done.view_warning, doc_kind),
+        dry_run=dry_run,
+        valid=True,
+        issues=_infos(issues) if dry_run else (),
     )
 
 
+@public
 def get_document(
     root: str | os.PathLike[str], kind: str, name: str, revision: RevisionRef | None = None
 ) -> DocumentContent:
     """The text of a document's current revision, or of ``revision`` (number, id or prefix).
 
-    The content is verified against its recorded SHA-256 on every read.
+    ``text`` is the exact stored canonical YAML, verified against its recorded SHA-256 on every
+    read. ``data`` is the same document as plain data with every default filled in, the form
+    that :func:`patch_document` addresses (and ``diff_documents(..., filled=True)`` compares);
+    integers beyond +-(2^53 - 1) appear there as decimal strings (see
+    ``stringified_integers``). If the stored text no longer validates, ``data`` is null and
+    ``data_issues`` says why; the text is still returned.
 
     Raises:
         DocumentNotFoundError, RevisionNotFoundError, CorruptRevisionError, and the project
@@ -335,53 +429,116 @@ def get_document(
     doc_kind = _kind(kind)
     head = require_head(layout, doc_kind, name)
     info = head if revision is None else find_revision(layout, doc_kind, name, revision)
+    text = read_text(layout, info)
+    result = check_text(text, kind=doc_kind)
+    data: Any = None
+    stringified: tuple[str, ...] = ()
+    if result.spec is not None:
+        data, stringified = strict_json(result.spec.model_dump(mode="json"))
     return DocumentContent(
         kind=doc_kind,
         name=name,
         revision=info,
         is_current=info.revision_id == head.revision_id,
-        text=read_text(layout, info),
+        text=text,
+        data=data,
+        data_issues=() if result.spec is not None else _infos(result.issues),
+        stringified_integers=stringified,
     )
 
 
-def list_documents(root: str | os.PathLike[str], kind: str | None = None) -> DocumentList:
-    """The documents of the project (of one ``kind`` if given), each with its current revision."""
+def _summary(layout: Layout, kind: DocumentKind, name: str) -> DocumentSummary:
+    try:
+        head = head_revision(layout, kind, name)
+    except OrssError as exc:
+        return DocumentSummary(
+            kind=kind, name=name, revision_count=None, current=None, problem=str(exc)
+        )
+    if head is None:  # pragma: no cover - raced with a removal
+        return DocumentSummary(
+            kind=kind, name=name, revision_count=None, current=None, problem="no revisions"
+        )
+    return DocumentSummary(kind=kind, name=name, revision_count=head.number, current=head)
+
+
+@public
+def list_documents(
+    root: str | os.PathLike[str],
+    kind: str | None = None,
+    *,
+    limit: int | None = None,
+    after: str | None = None,
+) -> DocumentList:
+    """The documents of the project (of one ``kind`` if given), each with its current revision.
+
+    Sorted by kind (scene, sensor, atmosphere, run) then name. At most ``limit`` (default 50,
+    at most 1000) are returned; ``total`` counts all, and a non-null ``next_cursor`` goes in
+    ``after`` for the next page. Only the newest record of each document is read, so the call
+    does not slow down as histories grow. A document whose records are damaged is listed with
+    ``problem`` set instead of failing the call, and entries of the revision store that cannot
+    be documents (a symbolic link, a stray file) are named in ``problems``.
+    """
     layout = open_layout(root)
     kinds = [_kind(kind)] if kind is not None else list(KIND_DIRECTORIES)
-    found: list[DocumentSummary] = []
+    size = check_limit(limit)
+    if after is not None and (not isinstance(after, str) or "/" not in after):
+        raise InvalidProjectError(
+            f"after must be the next_cursor of a previous page, such as 'scene/flat'; got {after!r}"
+        )
+    entries: list[tuple[DocumentKind, str]] = []
+    problems: list[str] = []
     for k in kinds:
-        for name in list_document_names(layout, k):
-            history = read_history(layout, k, name)
-            found.append(
-                DocumentSummary(
-                    kind=cast(DocumentKind, k),
-                    name=name,
-                    revision_count=len(history),
-                    current=history[-1],
-                )
-            )
-    return DocumentList(documents=tuple(found))
+        names, found = scan_documents(layout, k)
+        entries += [(cast(DocumentKind, k), n) for n in names]
+        problems += found
+    total = len(entries)
+    if after is not None:
+        order = {k: i for i, k in enumerate(KIND_DIRECTORIES)}
+        a_kind, _, a_name = after.partition("/")
+        if a_kind not in order:
+            raise InvalidProjectError(f"after {after!r} does not start with a document kind")
+        entries = [e for e in entries if (order[e[0]], e[1]) > (order[a_kind], a_name)]
+    page = entries[:size]
+    documents = tuple(_summary(layout, k, n) for k, n in page)
+    more = len(entries) > size
+    return DocumentList(
+        documents=documents,
+        total=total,
+        next_cursor=f"{page[-1][0]}/{page[-1][1]}" if more else None,
+        problems=tuple(problems),
+    )
 
 
+@public
 def document_history(
-    root: str | os.PathLike[str], kind: str, name: str, limit: int | None = None
+    root: str | os.PathLike[str],
+    kind: str,
+    name: str,
+    limit: int | None = None,
+    *,
+    before: int | None = None,
 ) -> HistoryResult:
-    """A document's revisions, newest first (at most ``limit``), with ``total`` counting all.
+    """A page of a document's revisions, newest first.
 
-    The parent links and every record's hash are verified.
+    At most ``limit`` (default 50, at most 1000) revisions are returned, older than revision
+    number ``before`` (default: from the newest). ``total`` is the number of revisions; a
+    non-null ``next_cursor`` goes in ``before`` for the next page. Only the records of the page
+    are read, and the parent links inside it are checked; ``verify_project`` checks the whole
+    chain.
     """
     layout = open_layout(root)
     doc_kind = _kind(kind)
-    check_document_name(name)
-    if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
-        raise InvalidProjectError(f"limit must be a positive integer or null; got {limit!r}")
-    history = read_history(layout, doc_kind, name)
-    newest_first = list(reversed(history))
+    head = require_head(layout, doc_kind, name)
+    size = check_limit(limit)
+    if before is not None and (
+        isinstance(before, bool) or not isinstance(before, int) or before < 1
+    ):
+        raise InvalidProjectError(
+            f"before must be a revision number (1 or more) or null; got {before!r}"
+        )
+    page, cursor = read_page(layout, doc_kind, name, head, before=before, limit=size)
     return HistoryResult(
-        kind=doc_kind,
-        name=name,
-        total=len(history),
-        revisions=tuple(newest_first if limit is None else newest_first[:limit]),
+        kind=doc_kind, name=name, total=head.number, revisions=tuple(page), next_cursor=cursor
     )
 
 
@@ -392,7 +549,7 @@ def _plain(text: str, kind: str) -> object:
 def _full(text: str, kind: str) -> Any:
     """The document as plain data with every default filled in (what patches address)."""
     result = check_text(text, kind=cast(DocumentKind, kind))
-    if result.spec is None:  # pragma: no cover - stored documents were valid when saved
+    if result.spec is None:
         raise SpecValidationError(result.errors)
     return result.spec.model_dump(mode="json")
 
@@ -423,18 +580,26 @@ def _changes(old: object, new: object, path: str, out: list[Change]) -> None:
         out.append(Change(op="changed", path=path, before=old, after=new))  # type: ignore[arg-type]
 
 
+@public
 def diff_documents(
     root: str | os.PathLike[str],
     kind: str,
     name: str,
     from_revision: RevisionRef,
     to_revision: RevisionRef | None = None,
+    *,
+    filled: bool = False,
 ) -> DiffResult:
     """Compare two revisions (``to_revision`` defaults to the current one).
 
     ``changes`` lists each added, removed or changed value by RFC 6901 JSON Pointer (arrays are
     compared index by index, so inserting an item shifts the items after it);
     ``unified_diff`` is the line diff of the canonical YAML.
+
+    By default the stored (canonical) forms are compared, in which a field at its default value
+    is absent. With ``filled=True`` the forms with every default filled in are compared, so the
+    pointers are exactly the ones :func:`patch_document` addresses (and ``get_document(...).data``
+    shows). Integers beyond +-(2^53 - 1) are given as strings (``stringified_integers``).
     """
     layout = open_layout(root)
     doc_kind = _kind(kind)
@@ -446,7 +611,17 @@ def diff_documents(
     )
     old_text, new_text = read_text(layout, old), read_text(layout, new)
     changes: list[Change] = []
-    _changes(_plain(old_text, doc_kind), _plain(new_text, doc_kind), "", changes)
+    if filled:
+        _changes(_full(old_text, doc_kind), _full(new_text, doc_kind), "", changes)
+    else:
+        _changes(_plain(old_text, doc_kind), _plain(new_text, doc_kind), "", changes)
+    stringified: list[str] = []
+    safe: list[Change] = []
+    for change in changes:
+        before, a = strict_json(change.before, change.path)
+        after, b = strict_json(change.after, change.path)
+        stringified += [*a, *b]
+        safe.append(Change(op=change.op, path=change.path, before=before, after=after))
     unified = "".join(
         difflib.unified_diff(
             old_text.splitlines(keepends=True),
@@ -461,11 +636,14 @@ def diff_documents(
         from_revision=old,
         to_revision=new,
         identical=old.content_hash == new.content_hash,
-        changes=tuple(changes),
+        filled=filled,
+        changes=tuple(safe),
         unified_diff=unified,
+        stringified_integers=tuple(stringified),
     )
 
 
+@public
 def restore_revision(
     root: str | os.PathLike[str],
     kind: str,
@@ -491,19 +669,21 @@ def restore_revision(
     old = find_revision(layout, doc_kind, name, revision)
     text = read_text(layout, old)
     spec, issues = _validated(layout, doc_kind, name, text, "yaml")
-    if spec is None:
+    spec, canonical = _canonical(spec, doc_kind, name, issues)
+    if spec is None or canonical is None:
         raise SpecValidationError([i for i in issues if i.is_error])
     done = commit_revision(
         layout,
         doc_kind,
         name,
-        text,
+        canonical,
         base=head.revision_id if base_revision is None else base_revision,
         author=author,
         message=message or f"Restore revision {old.number}",
         restored_from=old.revision_id,
         clock=clock or utc_now,
     )
+    assert done.revision is not None  # noqa: S101
     sentence = (
         f"Restored {kind} {name!r} to the content of revision {old.number} as revision "
         f"{done.revision.number}."
@@ -518,10 +698,12 @@ def restore_revision(
         revision=done.revision,
         previous_revision_id=done.previous.revision_id if done.previous else None,
         message=sentence,
-        warnings=_infos([i for i in issues if not i.is_error]),
+        warnings=_infos([i for i in issues if not i.is_error])
+        + _view_warning(done.view_warning, doc_kind),
     )
 
 
+@public
 def patch_document(
     root: str | os.PathLike[str],
     kind: str,
@@ -545,11 +727,17 @@ def patch_document(
     patched ``document`` so the next patch can fix it. A path that does not exist raises
     :class:`PatchPathError` listing what exists at its parent.
 
+    A patch is bounded: at most 500 operations, plain JSON values, and the patched document
+    must stay within the document limits after every operation (more than that is an
+    :class:`InvalidPatchError`). A valid patched document whose canonical text exceeds the size
+    limit is reported as invalid with a ``too_large`` issue.
+
     Args:
         patch: for ``json_patch``, a list of operations such as
             ``[{"op": "replace", "path": "/seed", "value": 7}]``; for ``merge_patch`` an object
             such as ``{"metadata": {"name": "New"}}`` (``null`` deletes a key). A JSON string
-            holding either is also accepted.
+            holding either is also accepted (strict JSON: no ``NaN``/``Infinity``, no
+            duplicate keys).
         base_revision: optionally require the patch to apply to this revision; it must be the
             current one, else :class:`RevisionConflictError`.
         dry_run: validate and return the would-be document without saving.
@@ -566,14 +754,10 @@ def patch_document(
             f"patch_format must be 'json_patch' or 'merge_patch'; got {patch_format!r}"
         )
     if isinstance(patch, str):
-        try:
-            patch = json.loads(patch)
-        except ValueError as exc:
-            raise InvalidPatchError(f"the patch is a string but not valid JSON: {exc}") from None
+        patch = load_patch_text(patch)
     head = require_head(layout, doc_kind, name)
-    if base_revision is not None and (
-        find_revision(layout, doc_kind, name, base_revision).revision_id != head.revision_id
-    ):
+    if base_revision is not None and not names_head(head, base_revision):
+        find_revision(layout, doc_kind, name, base_revision)  # an unusable reference is not this
         raise conflict(doc_kind, name, head, base_revision)
     current = _full(read_text(layout, head), doc_kind)
     patched: Any = (
@@ -582,15 +766,18 @@ def patch_document(
         else apply_merge_patch(current, patch)
     )
     spec, issues = _validated(layout, doc_kind, name, patched, "yaml")
+    spec, text = _canonical(spec, doc_kind, name, issues)
+    shown, stringified = strict_json(patched)
     base: dict[str, Any] = {
         "kind": doc_kind,
         "name": name,
         "dry_run": dry_run,
         "base_revision_id": head.revision_id,
         "issues": _infos(issues),
-        "document": patched,
+        "document": shown,
+        "stringified_integers": stringified,
     }
-    if spec is None:
+    if spec is None or text is None:
         return PatchResult(
             **base,
             valid=False,
@@ -601,7 +788,6 @@ def patch_document(
             message=f"The patched {kind} is not valid ({sum(i.is_error for i in issues)} "
             "error(s)); nothing was saved. Fix the issues and patch again.",
         )
-    text = dump_text(spec)
     changed = text != read_text(layout, head)
     if not changed:
         return PatchResult(
@@ -634,6 +820,9 @@ def patch_document(
         restored_from=None,
         clock=clock or utc_now,
     )
+    if done.view_warning is not None:
+        base["issues"] = base["issues"] + _view_warning(done.view_warning, doc_kind)
+    assert done.revision is not None  # noqa: S101
     return PatchResult(
         **base,
         valid=True,
@@ -645,29 +834,97 @@ def patch_document(
     )
 
 
+def _pin(
+    layout: Layout, run: RunSpec, which: Literal["scene", "sensor", "atmosphere"]
+) -> PinnedReference:
+    ref = getattr(run, which)
+    preset = getattr(ref, "preset", None)
+    if preset is not None:
+        return PinnedReference(kind=which, source="preset", reference=preset, revision=None)
+    path = ref.path
+    match = _REFERENCE.fullmatch(path)
+    if match is None or _PLURAL_KIND[match.group(1)] != which:
+        raise SpecValidationError(
+            [
+                Issue(
+                    "run",
+                    f"/{which}/path",
+                    IssueCode.INVALID_PATH,
+                    f"inside a project a {which} reference must be "
+                    f"'{KIND_DIRECTORIES[which]}/<name>.yaml', the name of a saved {which} "
+                    f"document; got {path!r}",
+                    path,
+                )
+            ]
+        )
+    head = require_head(layout, which, match.group(2))
+    return PinnedReference(kind=which, source="document", reference=path, revision=head)
+
+
+@public
+def snapshot_run(root: str | os.PathLike[str], run_name: str) -> RunSnapshot:
+    """The run document's current revision and the revisions of the scene, sensor and atmosphere
+    it references, pinned.
+
+    A job that records the snapshot can read exactly these revisions later with
+    ``get_document(root, kind, name, revision=<revision_id>)`` whatever is saved meanwhile. A
+    reference to a preset is pinned as the preset id (``revision`` null). The snapshot is
+    consistent: if the run document changes while it is being taken, it is taken again.
+
+    Raises:
+        DocumentNotFoundError: the run, or a document it references, does not exist.
+        SpecValidationError: the run document does not validate, or a reference is not of the
+            form ``scenes/<name>.yaml`` (``sensors/``, ``atmospheres/``).
+    """
+    layout = open_layout(root)
+    for _ in range(5):
+        head = require_head(layout, "run", run_name)
+        result = check_text(read_text(layout, head), kind="run")
+        if not isinstance(result.spec, RunSpec):
+            raise SpecValidationError(result.errors)
+        pins = {w: _pin(layout, result.spec, w) for w in ("scene", "sensor", "atmosphere")}
+        again = head_revision(layout, "run", run_name)
+        if again is not None and again.revision_id == head.revision_id:
+            return RunSnapshot(
+                run=head, scene=pins["scene"], sensor=pins["sensor"], atmosphere=pins["atmosphere"]
+            )
+    raise DocumentNotFoundError(  # pragma: no cover - needs a writer that never stops
+        f"run {run_name!r} kept changing while it was being read; try again"
+    )
+
+
+@public
 def verify_project(root: str | os.PathLike[str], *, repair_views: bool = False) -> VerifyResult:
     """Check every revision record and content file against its hash, every parent link, and
     that each ``documents/`` file equals the current revision.
 
-    Problems are listed, not raised. With ``repair_views`` an out-of-date or missing
-    ``documents/`` file is rewritten from the current revision (revision data is never changed).
+    Problems are listed, not raised: damaged records, files and views, and entries of the
+    revision store that cannot be documents (a symbolic link, a stray file). With
+    ``repair_views`` an out-of-date or missing ``documents/`` file is rewritten from the
+    current revision (revision data is never changed). See ``docs/projects.md`` for what a
+    passing check does and does not prove.
     """
     layout = open_layout(root)
     problems: list[str] = []
     repaired: list[str] = []
     checked = 0
     for kind in KIND_DIRECTORIES:
-        for name in list_document_names(layout, kind):
+        names, found = scan_documents(layout, kind)
+        problems += found
+        for name in names:
             try:
                 history = read_history(layout, kind, name)
                 for info in history:
                     read_text(layout, info)
                 checked += len(history)
+                expected = read_text(layout, history[-1])
             except OrssError as exc:
                 problems.append(str(exc))
                 continue
+            except OSError as exc:
+                problems.append(f"{kind} {name!r}: {exc.strerror or exc}")
+                continue
             view = layout.documents_dir(kind) / f"{name}.yaml"
-            expected = read_text(layout, history[-1])
             try:
                 actual = (
                     view.read_text("utf-8") if view.is_file() and not view.is_symlink() else None
@@ -677,8 +934,11 @@ def verify_project(root: str | os.PathLike[str], *, repair_views: bool = False) 
             if actual != expected:
                 label = f"documents/{KIND_DIRECTORIES[kind]}/{name}.yaml"
                 if repair_views:
-                    materialise(layout, kind, name)
-                    repaired.append(label)
+                    why = refresh_view(layout, kind, name)
+                    if why is None:
+                        repaired.append(label)
+                    else:
+                        problems.append(f"{label} could not be repaired: {why}")
                 else:
                     problems.append(
                         f"{label} does not match the current revision {history[-1].number}; "

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from orss.errors import InvalidDocumentNameError, UnsafePathError
+from orss.errors import InvalidDocumentNameError, ProjectNotFoundError, UnsafePathError
 from orss.services.projects import (
     check_document_name,
     get_document,
@@ -83,7 +83,7 @@ def test_unicode_normalisation_collision_cannot_arise() -> None:
     for name in (nfc, nfd):
         with pytest.raises(InvalidDocumentNameError):
             check_document_name(name)
-        with pytest.raises(UnsafePathError):
+        with pytest.raises(ProjectNotFoundError):  # the project is opened first (item 6)
             resolve_in_project("/nonexistent", "outputs", name + ".zarr")
 
 
@@ -170,7 +170,7 @@ def test_symlink_out_of_the_project_is_refused(root: Path, tmp_path: Path) -> No
 
 def test_file_in_the_middle_of_a_path_is_refused(root: Path) -> None:
     (root / "outputs" / "file").write_text("x")
-    with pytest.raises(UnsafePathError, match="not a usable directory"):
+    with pytest.raises(UnsafePathError, match="a directory is needed there"):
         resolve_in_project(root, "outputs", "file/child")
 
 
@@ -215,10 +215,10 @@ def test_symlinked_view_and_objects_directories_are_refused(
 
 
 def test_overlong_and_nul_roots_are_refused(tmp_path: Path) -> None:
-    from orss.errors import InvalidProjectError
+    from orss.errors import InvalidProjectError, ProjectIOError
     from orss.services.projects import create_project
 
     with pytest.raises(InvalidProjectError):
         create_project(str(tmp_path) + "/a\x00b", "x")
-    with pytest.raises(InvalidProjectError, match="cannot create the project"):
+    with pytest.raises(ProjectIOError, match="cannot create the project"):
         create_project(tmp_path / ("x" * 300), "x")

@@ -9,6 +9,7 @@ from orss.errors import (
     ProjectExistsError,
     ProjectNotFoundError,
     UnsafePathError,
+    UnsupportedProjectVersionError,
 )
 from orss.services.projects import (
     create_project,
@@ -98,8 +99,8 @@ def test_open_refuses_an_invalid_manifest(root: Path) -> None:
     manifest.write_text(
         manifest.read_text("utf-8").replace("schema_version: 0", "schema_version: 9")
     )
-    with pytest.raises(InvalidProjectError, match=r"schema_version"):
-        open_project(root)
+    with pytest.raises(UnsupportedProjectVersionError, match=r"schema_version 9"):
+        open_project(root)  # newer ORSS: not "damaged" (WP-1.8c item 11)
     manifest.write_text("kind: project\nsurprise: 1\n")
     with pytest.raises(InvalidProjectError, match="surprise"):
         open_project(root)

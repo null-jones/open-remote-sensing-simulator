@@ -8,10 +8,14 @@ Two kinds of name:
   an accent are the same file on macOS). Windows device names (``con``, ``nul``, ``com1`` ...)
   are refused because ``con.yaml`` is a device there.
 * **Project-relative paths** (:func:`resolve_in_project`) for files under ``outputs/`` and
-  ``cache/``: POSIX separators, each component ``[A-Za-z0-9_][A-Za-z0-9._-]{0,127}`` not ending
-  in a dot and not a Windows device name; no absolute path, no ``..``, no NUL, no backslash.
-  The existing part of the path is walked with ``lstat`` and a symbolic link anywhere in it is
-  refused, and a name that differs from an existing sibling only in letter case is refused.
+  ``cache/`` (the only areas jobs write to): POSIX separators, each component
+  ``[A-Za-z0-9_][A-Za-z0-9._-]{0,127}`` not ending in a dot and not a Windows device name; no
+  absolute path, no ``..``, no NUL, no backslash. The project is opened first (its manifest and
+  layout are checked, so the area directory itself cannot be a symbolic link). Then every
+  existing component is examined with ``lstat``: a symbolic link, a hard-linked file (link
+  count above one: another name for data possibly outside the project), a file where a
+  directory is needed, or an entry that is neither a regular file nor a directory is refused, and
+  so is a name that differs from an existing sibling only in letter case.
 """
 
 import os
@@ -19,7 +23,7 @@ import re
 import stat
 from pathlib import Path
 
-from orss.errors import InvalidDocumentNameError, UnsafePathError
+from orss.errors import InvalidDocumentNameError, InvalidProjectError, UnsafePathError
 
 __all__ = [
     "DOCUMENT_NAME_MAX",
@@ -41,7 +45,7 @@ _VALID_NAME_TEXT = (
     "use 1-64 characters from a-z 0-9 _ -, starting with a letter or digit (lowercase ASCII "
     "only), and not a Windows device name such as con, nul, com1"
 )
-_AREAS = ("documents", "revisions", "outputs", "cache")
+_AREAS = ("outputs", "cache")
 
 
 def _shown(value: object) -> str:
@@ -119,19 +123,25 @@ def _check_component(part: str, relative: str) -> None:
 def resolve_in_project(root: str | os.PathLike[str], area: str, relative: str) -> Path:
     """The absolute path of ``relative`` inside ``root/<area>``, checked to stay inside.
 
-    ``area`` is one of ``documents``, ``revisions``, ``outputs``, ``cache`` (jobs write under
-    ``outputs`` and ``cache``). Nothing is created. The result is never a path through a symbolic
-    link, and never differs only in letter case from an existing entry.
+    ``area`` is ``outputs`` or ``cache`` (the places jobs write). ``root`` must be a valid
+    project (it is opened, so a symbolic-link area directory is refused). Nothing is created.
+    The result never passes through a symbolic link, never names a hard-linked file, and never
+    differs only in letter case from an existing entry.
 
     Raises:
+        InvalidProjectError: ``area`` is not ``outputs`` or ``cache``, or ``root`` is not a
+            usable path or project.
+        ProjectNotFoundError: there is no project at ``root``.
         UnsafePathError: ``relative`` is absolute, contains ``..``, NUL, a backslash, a Windows
             device name or any non-portable component; or the existing part of the path passes
-            through a symbolic link or a file where a directory is needed; or a sibling exists
-            whose name differs only in letter case.
-        ValueError: ``area`` is not one of the four project directories.
+            through a symbolic link, a hard-linked file, a file where a directory is needed or
+            a special file; or a sibling exists whose name differs only in letter case.
     """
-    if area not in _AREAS:
-        raise ValueError(f"area must be one of {', '.join(_AREAS)}; got {area!r}")
+    from orss.services.projects._store import open_layout  # import cycle
+
+    if not isinstance(area, str) or area not in _AREAS:
+        raise InvalidProjectError(f"area must be one of {', '.join(_AREAS)}; got {_shown(area)}")
+    layout = open_layout(root)
     if not isinstance(relative, str) or not relative:
         raise UnsafePathError(
             f"unsafe path {_shown(relative)}: give a non-empty relative POSIX path such as "
@@ -151,8 +161,8 @@ def resolve_in_project(root: str | os.PathLike[str], area: str, relative: str) -
     parts = relative.split("/")
     for part in parts:
         _check_component(part, relative)
-    current = Path(root) / area
-    for part in parts:
+    current = layout.root / area
+    for index, part in enumerate(parts):
         try:
             with os.scandir(current) as entries:
                 names = [entry.name for entry in entries]
@@ -178,4 +188,21 @@ def resolve_in_project(root: str | os.PathLike[str], area: str, relative: str) -
                 f"unsafe path {_shown(relative)}: {part!r} is a symbolic link; symbolic links "
                 "are refused inside a project"
             )
-    return Path(root) / area / Path(*parts)
+        if stat.S_ISREG(info.st_mode):
+            if info.st_nlink > 1:
+                raise UnsafePathError(
+                    f"unsafe path {_shown(relative)}: {part!r} is a hard link (it has "
+                    f"{info.st_nlink} names), so it may be the same data as a file outside the "
+                    "project; hard links are refused"
+                )
+            if index < len(parts) - 1:
+                raise UnsafePathError(
+                    f"unsafe path {_shown(relative)}: {part!r} is a file, but a directory is "
+                    "needed there"
+                )
+        elif not stat.S_ISDIR(info.st_mode):
+            raise UnsafePathError(
+                f"unsafe path {_shown(relative)}: {part!r} is a special file (a device, socket "
+                "or pipe), which a project must not contain"
+            )
+    return layout.root / area / Path(*parts)
