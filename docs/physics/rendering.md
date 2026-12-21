@@ -5,8 +5,12 @@
 is traced once, and the spectra are multiplied in afterwards.
 
 ```python
-renderer = renderer_for_run(bundle, assets_dir=scene_dir, sky_bases=tables.sky_bases,
-                            resolver=PackResolver(pack, transmittance=transmittance_pack))
+renderer = renderer_for_run(
+    bundle,
+    assets_dir=scene_dir,
+    sky_bases=tables.sky_bases,
+    resolver=PackResolver(pack, transmittance=transmittance_pack),
+)
 for tile in renderer.tiles():
     block, truth = tile.transfer(wavelength_nm), tile.truth
 ```
