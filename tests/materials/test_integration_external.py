@@ -81,8 +81,8 @@ def test_dlr_axis_holes_are_missing_not_bridged() -> None:
       61 + 310 = 371 nm of 2100, 0.823 by axis alone, less the bins touching them and the ends).
     """
     from orss.materials import ANY_STATED
-    from orss.materials.processing import axis_to_nm
     from orss.materials.collection import open_collection
+    from orss.materials.processing import axis_to_nm
 
     directory = os.environ.get(ENVIRONMENT_VARIABLE)
     if not directory:
