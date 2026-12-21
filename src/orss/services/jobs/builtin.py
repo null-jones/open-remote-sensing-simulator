@@ -141,6 +141,11 @@ class StressParameters(BaseModel):
         )
     )
     size_bytes: int = Field(default=1000, ge=0, le=200_000_000, description="size of the output")
+    interval_s: float = Field(
+        default=0.0, ge=0, le=10, description="pause between 1 KiB chunks of noisy output"
+    )
+    factor: float = Field(default=1.0, description="an unbounded number (tests of NaN and inf)")
+    note: str = Field(default="", description="free text carried in the parameters")
 
 
 class StressResult(BaseModel):
@@ -166,6 +171,8 @@ def stress(parameters: StressParameters, context: JobContext) -> StressResult:
         chunk = "n" * 1023 + "\n"
         for _ in range(parameters.size_bytes // 1024):
             os.write(1, chunk.encode())
+            if parameters.interval_s:
+                time.sleep(parameters.interval_s)
         return StressResult(text="done")
     if mode == "slow_log":
         context.progress.log("l" * parameters.size_bytes)

@@ -29,8 +29,6 @@ from orss.services.jobs.models import JobErrorInfo, utc_now
 
 __all__ = ["main", "supervise"]
 
-_LOG_CHECK_EVERY = 10
-"""Check the size of ``worker.log`` every this many polls."""
 
 
 def _signal_group(pid: int, sig: signal.Signals) -> None:
@@ -81,11 +79,8 @@ def supervise(
         store.note_worker_pid(job_id, child.pid, os.getpid())
         cancel_seen: float | None = None
         hard_cancelled = False
-        polls = 0
         while child.poll() is None:
-            polls += 1
-            if polls % _LOG_CHECK_EVERY == 0:
-                _bound_log(paths.worker_log, MAX_WORKER_LOG_BYTES)
+            _bound_log(paths.worker_log, MAX_WORKER_LOG_BYTES)
             if paths.cancel_marker.exists():
                 now = time.monotonic()
                 if cancel_seen is None:
