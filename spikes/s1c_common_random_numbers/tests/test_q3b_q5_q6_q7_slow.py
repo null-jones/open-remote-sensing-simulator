@@ -122,9 +122,9 @@ def test_q6_in_place_update_equals_reload():
     sp = crn.library()
     r = crn.rho_at(sp, 1234.0)
     sc, p, _, present = crn.mixed_pixel_scene("B2")
-    keys_before = set(p.keys())  # noqa: SIM118
+    keys_before = set(p.keys())
     crn.set_reflectances(p, {k: r[k] for k in present})
-    assert set(p.keys()) == keys_before  # noqa: SIM118
+    assert set(p.keys()) == keys_before
     a = crn.render(sc, 8, 77)
     sc2, p2, _, present2 = crn.mixed_pixel_scene("B2")
     crn.set_reflectances(p2, {k: r[k] for k in present2})

@@ -36,7 +36,7 @@ def _max_rel(a: np.ndarray, ref: np.ndarray) -> float:
 def _rgb_groove(left: list[float], right: list[float]):
     scene, params = crn.groove_scene("constant", 100, 9, "independent", bsdf_left=crn.rgb_bsdf(0.41), bsdf_right=crn.rgb_bsdf(0.62))
     crn.set_reflectances_by_key(params, {"face_l": left, "face_r": right})
-    return scene, params
+    return scene
 
 
 def measure(variant: str) -> dict:
@@ -58,15 +58,15 @@ def measure(variant: str) -> dict:
         }
         if variant == "scalar_rgb":
             # keep-alive: channel 0 true values (left exactly 0), channel 1 the same as channel 0's right value, channel 2 constant 0.5
-            sc3, p3 = _rgb_groove([0.0, 0.0, 0.5], [0.6, 0.6, 0.5])
+            sc3 = _rgb_groove([0.0, 0.0, 0.5], [0.6, 0.6, 0.5])
             packed = crn.render(sc3, SPP, seed, channels=True)
             row["keepalive_ch0_vs_ref_max_rel"] = _max_rel(packed[..., 0][RIGHT_FACE], ref[RIGHT_FACE])
             # packing with a zero in the left material in every channel (no keep-alive): fails like the plain zero render
-            sc0, p0 = _rgb_groove([0.0, 0.0, 0.0], [0.6, 0.6, 0.6])
+            sc0 = _rgb_groove([0.0, 0.0, 0.0], [0.6, 0.6, 0.6])
             packed0 = crn.render(sc0, SPP, seed, channels=True)
             row["packed_all_zero_left_vs_ref_rms_rel"] = _rms_rel(packed0[..., 0][RIGHT_FACE], ref[RIGHT_FACE])
             # one zero channel among positive ones: throughput_max stays > 0, so nothing breaks
-            sc1, p1 = _rgb_groove([0.0, 1e-3, 1e-6], [0.6, 0.6, 0.6])
+            sc1 = _rgb_groove([0.0, 1e-3, 1e-6], [0.6, 0.6, 0.6])
             packed1 = crn.render(sc1, SPP, seed, channels=True)
             row["packed_one_zero_channel_ch0_vs_ref_rms_rel"] = _rms_rel(packed1[..., 0][RIGHT_FACE], ref[RIGHT_FACE])
         rows.append(row)

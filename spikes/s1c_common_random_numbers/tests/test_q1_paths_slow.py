@@ -8,12 +8,12 @@ import sys
 
 import numpy as np
 import pytest
+from conftest import run_spike_script
 
 import crn
-import q1c_zero as Q1C
 import q1_paths as Q1
+import q1c_zero as Q1C
 import s1lib
-from conftest import run_spike_script
 
 pytestmark = pytest.mark.slow
 SEEDS = s1lib.derive_seeds(20270401, 64)
@@ -76,7 +76,9 @@ def test_q1b_exact_zero_reflectance_decorrelates_scalar_rgb_and_the_keep_alive_c
 def test_q1b_exact_zero_reflectance_is_harmless_in_the_wavefront_variant(tmp_path):
     """Q1c: in ``metal_ad_mono`` every sample has its own random stream, so a zero reflectance does not shift anything: RMS relative difference
     to the 1e-6 reference < 1e-5 (observed 9e-7, float32). Own process (one Mitsuba variant per process); skipped when Metal is unavailable."""
-    probe = subprocess.run([sys.executable, "-c", "import mitsuba as mi; mi.set_variant('metal_ad_mono')"], capture_output=True, check=False)
+    probe = subprocess.run(
+        [sys.executable, "-c", "import mitsuba as mi; mi.set_variant('metal_ad_mono')"], capture_output=True, check=False
+    )
     if probe.returncode != 0:
         pytest.skip("metal_ad_mono is not available on this machine")
     run_spike_script(["q1c_zero.py", "metal_ad_mono"], tmp_path)
