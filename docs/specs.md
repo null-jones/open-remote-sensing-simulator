@@ -450,6 +450,10 @@ documents are passed to `validate_run_documents`, these rules apply:
 | `missing_dependency` | `dn` requested, the sensor has no aperture | |
 | `elevation_mismatch` | | scene origin height and atmosphere surface elevation differ by more than 200 m |
 
+Resolving an atmosphere for a backend (`orss.services.atmosphere.resolve_atmosphere`) adds
+`not_honoured` and `approximated` warnings and `unsupported_by_backend` errors; see
+[physics/assembly.md](physics/assembly.md).
+
 An omitted grid is derived so that the band rules hold. When a band of a *preset* sensor is not
 covered, one more issue at `run:/spectral_grid` says what range is needed, since a preset cannot
 be edited. Library spectra are checked when material packs are built.
