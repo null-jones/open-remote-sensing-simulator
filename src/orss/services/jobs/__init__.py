@@ -6,6 +6,7 @@ build or render. State is kept on disk, so jobs survive the submitting process. 
 ``docs/jobs.md``.
 """
 
+from orss.services.jobs._layout import PARTIAL_MARKER_NAME
 from orss.services.jobs.context import (
     CancellationToken,
     JobContext,
@@ -19,6 +20,7 @@ from orss.services.jobs.models import (
     JobErrorInfo,
     JobInput,
     JobListing,
+    JobLog,
     JobOutcome,
     JobProgress,
     JobState,
@@ -38,6 +40,7 @@ from orss.services.jobs.runner import JobRunner, delete_project
 
 __all__ = [
     "DEFAULT_REGISTRY",
+    "PARTIAL_MARKER_NAME",
     "CancellationToken",
     "CostEstimate",
     "FieldIssue",
@@ -46,6 +49,7 @@ __all__ = [
     "JobErrorInfo",
     "JobInput",
     "JobListing",
+    "JobLog",
     "JobOutcome",
     "JobProgress",
     "JobRunner",

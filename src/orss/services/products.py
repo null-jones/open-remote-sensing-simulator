@@ -7,12 +7,17 @@ A *product* is a Zarr store written by :func:`orss.io.write_zarr` somewhere unde
 Every function takes the project directory (resolved from a workspace slug by the caller),
 treats the store as untrusted, reads only what it needs, and returns frozen models with no
 absolute path. Values that are not finite, or equal a layer's ``nodata``, are ``None``.
+
+**Class names.** A writer may record the names of a label layer's ids in the provenance:
+``extra["class_names"] = {"<layer name>": {"<id as a decimal string>": "<name>"}}``. The legend
+returns them; without them ``name`` is ``None``.
 """
 
+import hashlib
 import io
 import math
 import os
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -29,7 +34,7 @@ from orss.errors import (
     ProductError,
     ProductNotFoundError,
 )
-from orss.io import Quicklook, ZarrLayer, ZarrProduct, read_zarr, render_quicklook
+from orss.io import ZarrLayer, ZarrProduct, read_zarr, render_quicklook
 from orss.services._common import (
     DEFAULT_PAGE,
     check_page_limit,
@@ -37,13 +42,15 @@ from orss.services._common import (
     encode_cursor,
     escape_text,
 )
-from orss.services.jobs._layout import PARTIAL_MARKER_NAME
+from orss.services.jobs import PARTIAL_MARKER_NAME
 from orss.services.projects import resolve_in_project
 
 __all__ = [
     "MAX_LABEL_CLASSES",
     "MAX_REGION_SAMPLES",
+    "ImageInfo",
     "LabelLegend",
+    "LayerImage",
     "LayerInfo",
     "ProductDetails",
     "ProductList",
@@ -55,6 +62,7 @@ __all__ = [
     "label_legend",
     "list_products",
     "pixel_spectrum",
+    "product_revision",
     "region_spectrum",
     "render_layer",
 ]
@@ -148,8 +156,33 @@ class RegionSpectrum(_Model):
     count: tuple[int, ...] = Field(description="Per band, number of valid pixels.")
 
 
+class ImageInfo(_Model):
+    """What an image shows. Image pixel ``i`` is centred on source pixel
+    ``row + i * f + (f - 1) / 2`` (``col`` likewise), ``f`` being ``downsample_factor``; the last
+    block holds only what is left of the window."""
+
+    band_indices: tuple[int, ...] = Field(description="One (grey), three (RGB) or none (2-D).")
+    wavelength_nm: tuple[float, ...] | None
+    stretch: tuple[tuple[float | None, float | None], ...] = Field(
+        description="(lo, hi) actually used per channel, in data units; null without data."
+    )
+    downsample_factor: int
+    row: int = Field(description="Top row of the window shown.")
+    col: int
+    rows: int = Field(description="Source rows shown (not image pixels).")
+    cols: int
+    width: int = Field(description="Image width, pixels.")
+    height: int
+
+
+class LayerImage(_Model):
+    png: bytes
+    info: ImageInfo
+
+
 class LabelClass(_Model):
     value: int
+    name: str | None = Field(description="Class name, if the product records one.")
     color: str = Field(description="#rrggbb, the colour of this value in the label image.")
     pixel_count: int
 
@@ -161,12 +194,15 @@ class LabelLegend(_Model):
     nodata: int | None = Field(description="Drawn transparent, not listed in classes.")
 
 
-def _color(value: int) -> tuple[int, int, int]:
-    return _PALETTE[value % len(_PALETTE)]
-
-
-def _hex(value: int) -> str:
-    return "#" + bytes(_color(value)).hex()
+def _colors(values: NDArray[np.int64]) -> NDArray[np.uint8]:
+    """RGB per value, depending on the value only: 0 to 19 take the palette; any other value is
+    scrambled by an odd multiplier modulo 2**24, which gives different colours to any two values
+    less than 2**24 apart."""
+    mixed = (values * 0x9E3779) & 0xFFFFFF
+    rgb = np.stack((mixed >> 16, (mixed >> 8) & 0xFF, mixed & 0xFF), axis=-1).astype(np.uint8)
+    listed = (values >= 0) & (values < len(_PALETTE))
+    rgb[listed] = np.array(_PALETTE, dtype=np.uint8)[values[listed]]
+    return rgb
 
 
 # ---------------------------------------------------------------------- finding and opening
@@ -227,6 +263,25 @@ def _open(project: Path, product_id: str) -> Iterator[ZarrProduct]:
             yield product
     except ProductError as exc:
         raise _scrubbed(exc, project) from None
+
+
+def product_revision(project: str | os.PathLike[str], product_id: str) -> str:
+    """A token that changes when the store is replaced or its metadata rewritten (from the file
+    identities of its directory and ``zarr.json`` files), for caches. A chunk edited in place
+    does not change it.
+
+    Raises:
+        ProductNotFoundError, UnsafePathError.
+    """
+    root = Path(project)
+    with _open(root, product_id):
+        pass
+    store = resolve_in_project(root, "outputs", _relative(product_id))
+    digest = hashlib.sha256()
+    for path in (store, store / "zarr.json", *sorted(store.glob("*/zarr.json"))):
+        info = path.lstat()
+        digest.update(f"{info.st_dev}:{info.st_ino}:{info.st_mtime_ns}:{info.st_size};".encode())
+    return digest.hexdigest()
 
 
 def _layer(product: ZarrProduct, name: str) -> ZarrLayer:
@@ -369,17 +424,19 @@ def _wavelengths(layer: ZarrLayer) -> tuple[float, ...] | None:
 def pixel_spectrum(
     project: str | os.PathLike[str], product_id: str, layer: str, row: int, col: int
 ) -> Spectrum:
-    """The values of one pixel in every band (one chunk is read).
+    """The values of one pixel in every band (one chunk is read). A 2-D layer gives one value
+    and no wavelength.
 
     Raises:
-        ProductNotFoundError (no product or layer), InvalidProductError (2-D layer, or a pixel
-        outside the image).
+        ProductNotFoundError (no product or layer), InvalidProductError (a pixel outside the
+        image).
     """
     with _open(Path(project), product_id) as product:
-        cube = _cube(product, layer)
+        cube = _layer(product, layer)
         _check_index(row, "row", cube.shape[0])
         _check_index(col, "col", cube.shape[1])
-        values = cube[row, col, :]
+        # A slice keeps the 2-D case an array of one value.
+        values = cube[row, col, :] if len(cube.shape) == 3 else cube[row, col : col + 1]
         return Spectrum(
             layer=layer,
             unit=cube.unit,
@@ -468,24 +525,52 @@ def render_layer(
     bands: tuple[int, ...] | None = None,
     wavelength_nm: tuple[float, ...] | None = None,
     percentiles: tuple[float, float] = (2.0, 98.0),
+    stretch: Sequence[tuple[float, float]] | None = None,
     gamma: float = 1.0,
+    window: tuple[int | None, int | None, int | None, int | None] = (None, None, None, None),
     max_dim: int = 1024,
-) -> Quicklook:
-    """:func:`orss.io.render_quicklook` of one layer (no-data transparent).
+) -> LayerImage:
+    """:func:`orss.io.render_quicklook` of one layer (no-data transparent), or of the window
+    ``(row, col, rows, cols)`` of it (``None``: from the top left, to the far edge).
 
     Raises:
-        ProductNotFoundError, InvalidProductError (bad bands or options).
+        ProductNotFoundError, InvalidProductError (bad bands, window or options).
     """
     with _open(Path(project), product_id) as product:
-        return render_quicklook(
-            _layer(product, layer),
+        source = _layer(product, layer)
+        height, width = source.shape[:2]
+        row = 0 if window[0] is None else window[0]
+        col = 0 if window[1] is None else window[1]
+        rows = height - row if window[2] is None else window[2]
+        cols = width - col if window[3] is None else window[3]
+        whole = (row, col, rows, cols) == (0, 0, height, width)
+        look = render_quicklook(
+            source,
             bands=bands,
             wavelength_nm=wavelength_nm,
             percentiles=percentiles,
+            stretch=stretch,
             gamma=gamma,
+            window=None if whole else (row, col, rows, cols),
             max_dim=max_dim,
             transparent_nodata=True,
         )
+    info = ImageInfo(
+        band_indices=look.band_indices,
+        wavelength_nm=look.wavelength_nm,
+        stretch=tuple(
+            (None if math.isnan(lo) else lo, None if math.isnan(hi) else hi)
+            for lo, hi in look.stretch
+        ),
+        downsample_factor=look.downsample_factor,
+        row=row,
+        col=col,
+        rows=rows,
+        cols=cols,
+        width=look.width,
+        height=look.height,
+    )
+    return LayerImage(png=look.png, info=info)
 
 
 def _label_plane(layer: ZarrLayer, band: int | None) -> NDArray[Any]:
@@ -516,7 +601,8 @@ def label_image(
     max_dim: int = 1024,
 ) -> tuple[bytes, int]:
     """A label layer as an RGBA PNG coloured by value (see :func:`label_legend`), downsampled by
-    taking the centre sample of each block; returns ``(png, downsample_factor)``."""
+    taking the centre sample of each block, as quick-looks of masks do; returns
+    ``(png, downsample_factor)``."""
     if not 1 <= max_dim <= 8192:
         raise InvalidProductError(f"max_dim must be from 1 to 8192; got {max_dim}")
     with _open(Path(project), product_id) as product:
@@ -524,11 +610,13 @@ def label_image(
         plane = _label_plane(source, band)
         nodata = _nodata_int(source)
     factor = max(1, -(-max(plane.shape) // max_dim))
-    picks = [np.minimum(np.arange(0, size, factor) + factor // 2, size - 1) for size in plane.shape]
+    picks = []
+    for size in plane.shape:
+        starts = np.arange(0, size, factor)
+        picks.append(starts + np.minimum(factor, size - starts) // 2)
     small = plane[np.ix_(*picks)].astype(np.int64)
-    palette = np.array(_PALETTE, dtype=np.uint8)
     rgba = np.empty((*small.shape, 4), dtype=np.uint8)
-    rgba[..., :3] = palette[small % len(_PALETTE)]
+    rgba[..., :3] = _colors(small)
     rgba[..., 3] = 255
     if nodata is not None:
         rgba[small == nodata] = 0
@@ -537,11 +625,17 @@ def label_image(
     return buffer.getvalue(), factor
 
 
+def _class_names(extra: Mapping[str, Any], layer: str) -> Mapping[str, Any]:
+    tables = extra.get("class_names")
+    table = tables.get(layer) if isinstance(tables, Mapping) else None
+    return table if isinstance(table, Mapping) else {}
+
+
 def label_legend(
     project: str | os.PathLike[str], product_id: str, layer: str, *, band: int | None = None
 ) -> LabelLegend:
-    """The values present in a label layer, their colours and pixel counts. Products record no
-    class names, so none are given.
+    """The values present in a label layer, their colours, pixel counts and, where the product
+    records them (see the module docstring), names.
 
     Raises:
         LimitExceededError: more than ``MAX_LABEL_CLASSES`` distinct values.
@@ -550,18 +644,24 @@ def label_legend(
         source = _layer(product, layer)
         values, counts = np.unique(_label_plane(source, band), return_counts=True)
         nodata = _nodata_int(source)
+        names = _class_names(product.provenance.extra, layer)
     if len(values) > MAX_LABEL_CLASSES:
         raise LimitExceededError(
             f"layer {layer!r} has {len(values)} distinct values; a legend holds at most "
             f"{MAX_LABEL_CLASSES}"
         )
-    return LabelLegend(
-        layer=layer,
-        band=band,
-        nodata=nodata,
-        classes=tuple(
-            LabelClass(value=int(v), color=_hex(int(v)), pixel_count=int(c))
-            for v, c in zip(values, counts, strict=True)
-            if nodata is None or int(v) != nodata
-        ),
-    )
+    colors = _colors(values.astype(np.int64))
+    classes = []
+    for value, count, color in zip(values, counts, colors, strict=True):
+        if nodata is not None and int(value) == nodata:
+            continue
+        name = names.get(str(int(value)))
+        classes.append(
+            LabelClass(
+                value=int(value),
+                name=escape_text(name, 200) if isinstance(name, str) else None,
+                color="#" + color.tobytes().hex(),
+                pixel_count=int(count),
+            )
+        )
+    return LabelLegend(layer=layer, band=band, nodata=nodata, classes=tuple(classes))

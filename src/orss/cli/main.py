@@ -4,6 +4,7 @@ Commands only parse arguments, call a service function and format its result.
 """
 
 import json
+import secrets
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated
@@ -199,10 +200,14 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         from orss.api.security import LOOPBACK_HOSTS
         from orss.errors import OrssError
 
+        token = None
         if host not in LOOPBACK_HOSTS:
+            token = secrets.token_urlsafe(32)
+            names = [n for n in (allow_host or ()) if n] or [host]
             typer.echo(
-                f"warning: listening on {host}. There is no authentication: anyone who can "
-                "reach this port can read, change and delete the workspace.",
+                f"Listening on {host}, so every request needs a token. Open\n"
+                f"  http://{names[0]}:{port}/?token={token}\n"
+                "or send 'Authorization: Bearer <token>'. The connection is not encrypted.",
                 err=True,
             )
         settings = ServerSettings(
@@ -211,6 +216,7 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
             allowed_origins=tuple(allow_origin or ()),
             studio_dir=studio,
             test_operations=test_operations,
+            token=token,
         )
         try:
             application = create_app(settings)

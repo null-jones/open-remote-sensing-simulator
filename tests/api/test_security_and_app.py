@@ -127,13 +127,22 @@ def test_openapi_is_current_and_usable(client: httpx.Client) -> None:
 
 def test_cli_serve_and_openapi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[dict[str, Any]] = []
-    monkeypatch.setattr(api_server, "serve", lambda app, **kwargs: calls.append(kwargs))
+    served: list[Any] = []
+
+    def fake_serve(app: Any, **kwargs: Any) -> None:
+        served.append(app)
+        calls.append(kwargs)
+
+    monkeypatch.setattr(api_server, "serve", fake_serve)
     runner = CliRunner()
     workspace = str(tmp_path / "ws")
     assert runner.invoke(cli, ["serve", "--workspace", workspace]).exit_code == 0
     assert (calls[-1]["host"], calls[-1]["port"]) == ("127.0.0.1", 8000)
     exposed = runner.invoke(cli, ["serve", "--workspace", workspace, "--host", "0.0.0.0"])  # noqa: S104
-    assert "no authentication" in exposed.output
+    token = served[-1].state.context.token
+    assert token
+    assert f"?token={token}" in exposed.output
+    assert served[0].state.context.token is None
     (tmp_path / "file").write_text("")
     bad = runner.invoke(cli, ["serve", "--workspace", str(tmp_path / "file")])
     assert bad.exit_code == 2, bad.output

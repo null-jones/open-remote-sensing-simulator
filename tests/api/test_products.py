@@ -107,7 +107,7 @@ def test_images_and_labels(client: httpx.Client, outputs: Path) -> None:
         (f"{URL}/layers/nope/pixel?row=0&col=0", 404, "product_not_found"),
         (f"{LAYER}/pixel?row=40&col=0", 422, "invalid_product"),
         (f"{LAYER}/pixel?row=-1&col=0", 422, "invalid_product"),
-        (f"{URL}/layers/class_mask/pixel?row=0&col=0", 422, "invalid_product"),
+        (f"{URL}/layers/class_mask/region?row=0&col=0&rows=1&cols=1", 422, "invalid_product"),
         (f"{LAYER}/region?row=0&col=0&rows=0&cols=1", 422, "invalid_product"),
         (f"{LAYER}/region?row=39&col=0&rows=2&cols=1", 422, "invalid_product"),
         (f"{LAYER}/image.png?band=99", 422, "invalid_product"),
@@ -148,7 +148,7 @@ def test_banded_mask_limits_and_damaged_products(
     assert damaged["problem"]
     assert str(server.workspace) not in json.dumps(listed)
     response = client.get("/projects/survey/products/job-2~small.zarr")
-    assert response.status_code == 500  # our own data is damaged
+    assert (response.status_code, response.json()["code"]) == (422, "corrupt_product")
     assert str(server.workspace) not in response.text
 
 

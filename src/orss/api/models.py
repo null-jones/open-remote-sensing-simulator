@@ -13,8 +13,6 @@ __all__ = [
     "EstimateRequest",
     "Info",
     "JobSubmit",
-    "PresetInfo",
-    "PresetText",
     "ProjectCreate",
     "SchemaList",
 ]
@@ -59,7 +57,9 @@ class DocumentWrite(_Body):
 class DocumentPatch(_Body):
     patch: JsonValue
     patch_format: Literal["json_patch", "merge_patch"] = "json_patch"
-    base_revision: _Revision = None
+    base_revision: _Revision = Field(
+        description="The revision the patch was made against; null: whatever is current."
+    )
     author: str = "anonymous"
     message: str = ""
     dry_run: StrictBool = False
@@ -67,14 +67,18 @@ class DocumentPatch(_Body):
     model_config = ConfigDict(
         extra="forbid",
         json_schema_extra={
-            "examples": [{"patch": [{"op": "replace", "path": "/seed", "value": 99}]}]
+            "examples": [
+                {"patch": [{"op": "replace", "path": "/seed", "value": 99}], "base_revision": 1}
+            ]
         },
     )
 
 
 class DocumentRestore(_Body):
     revision: StrictInt | StrictStr
-    base_revision: _Revision = None
+    base_revision: _Revision = Field(
+        description="The revision you believe is current; null: whatever is current."
+    )
     author: str = "anonymous"
     message: str = ""
 
@@ -107,12 +111,3 @@ class Info(BaseModel):
 
 class SchemaList(BaseModel):
     kinds: tuple[str, ...]
-
-
-class PresetInfo(BaseModel):
-    kind: Literal["sensor", "atmosphere"]
-    id: str
-
-
-class PresetText(PresetInfo):
-    text: str

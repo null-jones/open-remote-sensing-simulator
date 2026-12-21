@@ -14,7 +14,14 @@ from orss.api.errors import ApiError
 from orss.api.models import EstimateRequest, JobSubmit
 from orss.errors import OrssError
 from orss.services.errors_info import error_info
-from orss.services.jobs import CostEstimate, JobListing, JobOutcome, JobStatus, OperationInfo
+from orss.services.jobs import (
+    CostEstimate,
+    JobListing,
+    JobLog,
+    JobOutcome,
+    JobStatus,
+    OperationInfo,
+)
 
 __all__ = ["MAX_EVENT_STREAMS", "router"]
 
@@ -74,6 +81,12 @@ def project_jobs(
 @router.get("/jobs/{job_id}", operation_id="getJob")
 def job(job_id: str, context: ContextDep, log_lines: int = 20) -> JobStatus:
     return context.runner.status(job_id, log_lines=log_lines)
+
+
+@router.get("/jobs/{job_id}/log", operation_id="getJobLog")
+def log(job_id: str, context: ContextDep, offset: int = 0) -> JobLog:
+    """The whole log in pieces: pass ``next_offset`` back until ``complete``."""
+    return context.runner.read_log(job_id, offset)
 
 
 @router.get("/jobs/{job_id}/result", operation_id="getJobResult")
