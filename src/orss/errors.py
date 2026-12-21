@@ -128,6 +128,7 @@ __all__ = [
     "ProjectNotEmptyError",
     "ProjectNotFoundError",
     "QuantityMismatchError",
+    "RenderError",
     "ResponseOutsideGridError",
     "ResponseTruncatedError",
     "ResponseUndersampledError",
@@ -1372,6 +1373,13 @@ class UnphysicalEnvironmentError(AssemblyError):
     surface-atmosphere coupling series does not converge."""
 
     code = "unphysical_environment"
+
+
+class RenderError(OrssError, ValueError):
+    """The renderer was asked for something it does not do (an unsupported material, camera or
+    geometry, an unknown backend) or could not do it; the message names what would be valid."""
+
+    code = "render_error"
 
 
 class RunOutputError(OrssError):
