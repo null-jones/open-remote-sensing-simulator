@@ -294,6 +294,29 @@ def test_or_needs_one_operand_admitted() -> None:
     assert not decide("CC-BY-NC-4.0 OR GPL-3.0-only").admitted
 
 
+@pytest.mark.parametrize(
+    ("expression", "basis"),
+    [
+        ("CC-BY-NC-4.0 OR MIT", ("MIT",)),
+        ("GPL-3.0-only OR ODbL-1.0 OR Apache-2.0", ("Apache-2.0",)),
+        ("(CC-BY-NC-4.0 AND MIT) OR (CC0-1.0 AND BSD-2-Clause)", ("CC0-1.0", "BSD-2-Clause")),
+        ("MIT AND (CC-BY-SA-4.0 OR CC-BY-4.0)", ("MIT", "CC-BY-4.0")),
+        ("(GPL-3.0-only OR (ODbL-1.0 OR CC0-1.0)) AND MIT", ("CC0-1.0", "MIT")),
+    ],
+)
+def test_or_basis_holds_only_the_operands_that_admitted_it(
+    expression: str, basis: tuple[str, ...]
+) -> None:
+    """WP-1.3d finding 9 (found by mutation): the basis returned through the policy is the
+    admitting operands, never the whole expression and never an operand that was refused. The
+    basis is what a pack records as the spectrum's licence, so naming a refused operand there
+    would misstate the terms the spectrum was admitted under."""
+    decision = decide(expression)
+    assert decision.admitted
+    assert decision.basis == basis
+    assert expression not in decision.basis
+
+
 def test_or_records_first_admitted_operand_as_basis() -> None:
     """WP-1.3 AC3: with several admitted operands the first one is the basis."""
     assert decide("CC-BY-4.0 OR MIT").basis == ("CC-BY-4.0",)

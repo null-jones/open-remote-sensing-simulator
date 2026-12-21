@@ -48,12 +48,13 @@ from orss.materials._spdx import LicenceSyntaxError, licence_refs, parse_licence
 
 __all__ = [
     "BATCH_ROWS",
-    "MAX_COLUMN_CHUNK_BYTES",
     "MAX_FOOTER_BYTES",
+    "MAX_LIST_EXPANSION_BYTES",
     "MAX_ROW_GROUP_BYTES",
     "MAX_ROW_GROUP_SAMPLES",
     "MAX_SAMPLES_PER_SPECTRUM",
     "MAX_STRING_BYTES",
+    "MAX_TEXT_CHUNK_BYTES",
     "CollectionFile",
     "SourceRow",
     "open_collection",
@@ -77,10 +78,17 @@ MAX_STRING_BYTES: Final = 65_536
 #: metadata. Largest in v0.3.0: 408 443 (100 rows). 4 194 304 is 10 times that and bounds the
 #: decoded axis of a group to 32 MiB.
 MAX_ROW_GROUP_SAMPLES: Final = 4_194_304
-#: Most uncompressed bytes of one column chunk (one column of one row group), from the Parquet
-#: metadata. Largest in v0.3.0: 3 268 195. 64 MiB is 20 times that. Dictionary-encoded strings
-#: are not expanded when read (see ``CollectionFile``), so this also bounds a dictionary page.
-MAX_COLUMN_CHUNK_BYTES: Final = 64 * 2**20
+#: Most uncompressed bytes of one text column chunk (one string, string-list or ``extra`` column
+#: of one row group), from the Parquet metadata; it includes a dictionary page. Largest in
+#: v0.3.0: 101 740 (``extra``; the next is 40 504). 8 MiB is 82 times that and keeps a hostile
+#: file that passes this check to a few tens of MB of decoding.
+MAX_TEXT_CHUNK_BYTES: Final = 8 * 2**20
+#: Most bytes a string-list column chunk (``measurement_processing``, ``material_keywords``) may
+#: expand to. pyarrow cannot keep list elements as a dictionary, so a dictionary entry used by
+#: many elements is copied once per element; the bound is (elements x uncompressed bytes) for a
+#: dictionary-encoded chunk, which no entry can exceed, and the uncompressed bytes otherwise.
+#: Largest in v0.3.0: 1 138 992 (389 elements x 2 928 bytes). 64 MiB is 59 times that.
+MAX_LIST_EXPANSION_BYTES: Final = 64 * 2**20
 #: Largest ``openspeclib`` footer in bytes. Largest in v0.3.0: 32 340 (EcoSIS, 238 datasets).
 #: 8 MiB is 259 times that.
 MAX_FOOTER_BYTES: Final = 8 * 2**20
@@ -461,13 +469,14 @@ def _check_schema(
 
 
 def _dictionary_paths(parquet: pq.ParquetFile, columns: tuple[str, ...]) -> list[str]:
-    """Parquet column paths of the string-like leaves among ``columns``, to read as
-    dictionaries (not expanded to one string per row)."""
+    """Names of the top-level string-like columns among ``columns``, to read as dictionaries
+    (not expanded to one string per row)."""
     schema = parquet.schema
     paths: list[str] = []
     for index in range(len(schema)):
         leaf = schema.column(index)
-        if leaf.physical_type == "BYTE_ARRAY" and leaf.path.split(".")[0] in columns:
+        # Top-level columns only: pyarrow cannot read the elements of a list as a dictionary.
+        if leaf.physical_type == "BYTE_ARRAY" and leaf.path in columns:
             paths.append(leaf.path)
     return paths
 
@@ -498,6 +507,8 @@ class _RefName(str):
 _OPTIONAL_STRING_FIELDS: Final = ("measurement_instrument_type", "measurement_reference")
 #: Columns of lists of samples: their length limits are checked before decoding and expansion.
 _SAMPLE_COLUMNS: Final = ("wavelengths", "values", "bandpass_fwhm")
+#: Columns of lists of strings (read as plain strings: pyarrow has no nested dictionaries).
+_STRING_LIST_COLUMNS: Final = ("measurement_processing", "material_keywords")
 
 
 class CollectionFile:
@@ -584,13 +595,28 @@ class CollectionFile:
                 column = chunk.path_in_schema.split(".")[0]
                 if column not in self._columns:
                     continue
-                if chunk.total_uncompressed_size > MAX_COLUMN_CHUNK_BYTES:
+                if (
+                    column not in _SAMPLE_COLUMNS
+                    and chunk.total_uncompressed_size > MAX_TEXT_CHUNK_BYTES
+                ):
                     raise self._check.fail(
                         "limit",
                         f"column {column!r} of row group {index} is "
                         f"{chunk.total_uncompressed_size} bytes uncompressed, above "
-                        f"MAX_COLUMN_CHUNK_BYTES ({MAX_COLUMN_CHUNK_BYTES})",
+                        f"MAX_TEXT_CHUNK_BYTES ({MAX_TEXT_CHUNK_BYTES})",
                     )
+                if column in _STRING_LIST_COLUMNS:
+                    expanded = chunk.total_uncompressed_size
+                    if chunk.has_dictionary_page:
+                        expanded *= chunk.num_values
+                    if expanded > MAX_LIST_EXPANSION_BYTES:
+                        raise self._check.fail(
+                            "limit",
+                            f"column {column!r} of row group {index} could expand to "
+                            f"{expanded} bytes ({chunk.num_values} elements, "
+                            f"{chunk.total_uncompressed_size} bytes uncompressed), above "
+                            f"MAX_LIST_EXPANSION_BYTES ({MAX_LIST_EXPANSION_BYTES})",
+                        )
                 if column in _SAMPLE_COLUMNS and chunk.num_values > MAX_ROW_GROUP_SAMPLES:
                     raise self._check.fail(
                         "limit",
