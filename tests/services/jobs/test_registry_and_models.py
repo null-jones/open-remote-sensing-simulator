@@ -55,7 +55,7 @@ def roundtrip(model: BaseModel) -> None:
 
 def test_builtins_registered_and_described() -> None:
     registry = OperationRegistry.with_builtins()
-    assert registry.names() == ("test.fail", "test.sleep_count", "test.stress")
+    assert registry.names() == ("test.echo_inputs", "test.fail", "test.sleep_count", "test.stress")
     infos = {i.name: i for i in registry.infos()}
     assert infos["test.sleep_count"].has_cost_estimate
     assert not infos["test.fail"].has_cost_estimate
@@ -66,7 +66,7 @@ def test_builtins_registered_and_described() -> None:
 def test_unknown_operation_lists_registered_ones() -> None:
     with pytest.raises(UnknownOperationError) as info:
         OperationRegistry.with_builtins().get("render")
-    assert info.value.valid == ("test.fail", "test.sleep_count", "test.stress")
+    assert info.value.valid == ("test.echo_inputs", "test.fail", "test.sleep_count", "test.stress")
     assert "test.fail, test.sleep_count" in str(info.value)
     assert "'render'" in str(info.value)
 
@@ -172,7 +172,12 @@ def test_unknown_operation_on_submit_names_the_valid_ones(runner: JobRunner) -> 
     with pytest.raises(UnknownOperationError) as info:
         runner.submit("render.scene", {})
     assert "test.fail" in str(info.value)
-    assert error_info(info.value).valid == ("test.fail", "test.sleep_count", "test.stress")
+    assert error_info(info.value).valid == (
+        "test.echo_inputs",
+        "test.fail",
+        "test.sleep_count",
+        "test.stress",
+    )
     assert list(runner.jobs_dir.glob("job-*")) == []  # nothing was written
 
 

@@ -71,16 +71,28 @@ cancellation: the operation's own outcome wins, also when the hard deadline had 
 ## Submitting
 
 ```python
-submit(operation, parameters, *, project_root=None, area=None, output_dir=None,
-       inputs=(), idempotency_key=None, label=None, cancel_grace_s=None)
+submit(operation, parameters, *, project=None, project_root=None, area=None, output_dir=None,
+       inputs=(), run_name=None, idempotency_key=None, label=None, cancel_grace_s=None)
 ```
+
+**Who calls what.** An HTTP or MCP adapter makes its runner with
+`JobRunner.for_workspace(workspace)` and submits with `project="<slug>"` only: the slug is
+resolved with `Workspace.path`, so no client-supplied path ever reaches the file system. The
+adapter must never pass `project_root` or `output_dir` from a client. Those two stay for library
+use (scripts, tests, a trusted caller), where a path is a normal thing to hold. A runner made
+with `for_workspace` keeps its jobs in `<workspace root>/.orss-jobs` (a name that starts with a
+dot, so it is not a project slug and `Workspace.list` never shows it). `for_workspace` accepts
+the other `JobRunner` arguments (`max_concurrent`, `registry`, ...). A slug that is invalid or
+unknown, or `project` on a runner without a workspace, is an `InvalidJobRequestError` with the
+field error `project`.
 
 * **Parameters.** Validated against the operation's model before anything is written. NaN and
   infinite numbers are refused (`InvalidJobParametersError`, naming `parameters.<path>`): JSON
   cannot carry them and they used to be stored as `null`, so the operation ran with `None`. The
   job record (parameters included) is limited to 512 KiB; larger parameters are refused. Keep
   large data in a project document or a file and pass its name.
-* **Jobs in a project.** `project_root` (validated with `open_project`) and `area`
+* **Jobs in a project.** `project` (a slug, see above) or `project_root` (validated with
+  `open_project`; not both) and `area`
   (`"outputs"`, the default, or `"cache"`). The output directory is
   `<project_root>/<area>/<job_id>`, computed with `resolve_in_project` at submit and again in
   the worker immediately before it creates the directory; a symbolic link anywhere on the way
@@ -96,6 +108,19 @@ submit(operation, parameters, *, project_root=None, area=None, output_dir=None,
   recorded in `job.json`, shown in `JobStatus.inputs` and given to the operation as
   `context.inputs`, so the job states exactly which versions it ran on whatever happens to the
   documents later. A revision prefix is not accepted.
+* **Pinned runs.** `run_name="main"` takes `snapshot_run` of that run document at submit and
+  records the pinned revisions of the run, its scene, its sensor and its atmosphere as the job's
+  `inputs` (a reference to a preset is not a document and is not recorded: presets never change).
+  Edit the scene afterwards and the job still states, and the operation still receives in
+  `context.inputs`, the revision it was submitted with; read it with
+  `get_document(root, kind, name, revision=<revision_id>)`. Explicit `inputs` are added to these;
+  naming one document twice is refused. A run that is missing or invalid is an
+  `InvalidJobRequestError` with the field error `run_name`. Design choice: this is one argument of
+  `submit`, not a second function, so the idempotency fingerprint and the checks are the ones of
+  every other submit. The fingerprint includes the pinned revisions, so repeating a submit with
+  `run_name` and the same `idempotency_key` after one of the documents changed raises
+  `IdempotencyConflictError` (its `details["existing_job_id"]` names the first job) instead of
+  silently running on new versions; to repeat a request safely, pass the first status's `inputs`.
 * **Idempotency.** `idempotency_key` (1 to 128 characters from `A-Z a-z 0-9 . _ : -`), scoped to
   the project. Submitting the same key with the same request returns the existing job; with a
   different operation, parameters, inputs or output location it raises
@@ -226,8 +251,12 @@ directory with a `JobRunner` sees every job and can cancel it.
     worker.log                stdout and stderr of the workers (bounded)
 ```
 
-Every JSON file carries `schema_version` (**2**) and is written to a temporary sibling and
-renamed, so a reader sees the old or the new content, never half. Times are ISO 8601 UTC strings
+Every JSON file carries `schema_version` (**2**) and is written with `orss._fsutil.atomic_write`
+(a temporary sibling, then a rename), so a reader sees the old or the new content, never half;
+state, record, outcome, sequence and idempotency files are also synced to disk (file and
+directory), progress reports are not (`durable=False`: they are disposable and frequent). A
+symbolic link or directory where one of these files belongs is refused, never followed; reads go
+through `read_untrusted` (bounded, no symbolic link). Times are ISO 8601 UTC strings
 in fields named `*_utc` (`submitted_utc`, `started_utc`, `finished_utc`, `updated_utc`,
 `requested_utc`), as in the project store. Files of schema 1 (epoch-second times) are refused:
 opening a jobs directory that holds version-1 jobs raises `CorruptJobStateError` saying so, and
@@ -383,6 +412,25 @@ Use the service, not the files. For all of these the typed models are JSON.
   `idempotency_conflict` has `existing_job_id` and `idempotency_key` (so a client can fetch the
   job that holds the key), `job_storage_error` has `path` and `os_error`, `unsafe_job_output`
   has `path` when known. The full error-code table is in [projects.md](projects.md#error-codes).
+  The `JobErrorInfo` stored in a failed job uses the same codes: a `JobError` raised inside an
+  operation or by the worker (`unsafe_job_output` when the output directory is refused) is stored
+  with its own `code`; any other exception, including a project error such as `unsafe_path`, is
+  `operation_failed` and `exception_type` names the class. A test checks every job and project
+  error class: `error_info(exc)` is strict JSON with the class's code and the runner's
+  `JobErrorInfo` agrees.
+
+## Worker start-up
+
+A worker (`python -P -m orss.services.jobs._child`) imports the runner's own modules and pydantic.
+A job in a project also needs `resolve_in_project`: `orss.services.projects` loads its names on
+first use, so the worker imports only the path checks and the manifest reader
+(`orss.services.projects._paths`, `_store`, `models`: pydantic and YAML), not the document store,
+the scene, sensor and atmosphere spec models, `orss.io`, numpy or zarr. A test
+(`test_item3_...`) starts a fresh interpreter and asserts the module list. Measured with
+`python -X importtime` on a warm cache (median of five): importing the worker modules plus
+`resolve_in_project` took 0.13 s before and 0.12 s after (the project part 40 ms before, 22 ms
+after; 23 modules fewer). Numpy and zarr had already left the path when the project store moved to
+`orss._fsutil`.
 
 ## Limits
 

@@ -12,15 +12,18 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from orss.services.jobs.context import JobContext
-from orss.services.jobs.models import CostEstimate
+from orss.services.jobs.models import CostEstimate, JobInput
 
 __all__ = [
+    "EchoInputsParameters",
+    "EchoInputsResult",
     "FailParameters",
     "FailResult",
     "SleepCountParameters",
     "SleepCountResult",
     "StressParameters",
     "StressResult",
+    "echo_inputs",
     "estimate_sleep_count",
     "fail",
     "sleep_count",
@@ -178,3 +181,24 @@ def stress(parameters: StressParameters, context: JobContext) -> StressResult:
         context.progress.log("l" * parameters.size_bytes)
         return StressResult(text="done")
     raise RuntimeError("\x1b[31mred\x1b[0m \u202eevil" + "z" * 10_000)
+
+
+class EchoInputsParameters(BaseModel):
+    """Parameters of ``test.echo_inputs`` (none)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class EchoInputsResult(BaseModel):
+    """Result of ``test.echo_inputs``: what the operation was given."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    inputs: tuple[JobInput, ...]
+    output_dir_name: str | None
+
+
+def echo_inputs(parameters: EchoInputsParameters, context: JobContext) -> EchoInputsResult:
+    """Return the job's pinned ``inputs`` and the name of its output directory."""
+    name = None if context.output_dir is None else context.output_dir.name
+    return EchoInputsResult(inputs=context.inputs, output_dir_name=name)

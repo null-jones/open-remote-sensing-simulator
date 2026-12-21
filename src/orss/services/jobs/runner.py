@@ -25,13 +25,14 @@ import hashlib
 import json
 import math
 import os
+import re
 import secrets
 import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
 
 from pydantic import BaseModel, ValidationError
 
@@ -78,12 +79,16 @@ from orss.services.jobs.models import (
 )
 from orss.services.jobs.registry import DEFAULT_REGISTRY, OperationRegistry, ResolvedOperation
 
+if TYPE_CHECKING:
+    from orss.services.projects import Workspace
+
 __all__ = [
     "DEFAULT_LIST_LIMIT",
     "DEFAULT_LOG_LINES",
     "MAX_INPUTS",
     "MAX_LABEL_CHARS",
     "MAX_LIST_LIMIT",
+    "WORKSPACE_JOBS_DIR",
     "JobRunner",
 ]
 
@@ -93,6 +98,9 @@ DEFAULT_LIST_LIMIT = 100
 MAX_LIST_LIMIT = 1000
 MAX_LABEL_CHARS = 200
 MAX_INPUTS = 100
+WORKSPACE_JOBS_DIR = ".orss-jobs"
+"""Name of the jobs directory :meth:`JobRunner.for_workspace` creates inside the workspace."""
+_JOBS_DIR_NAME = re.compile(r"\.[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 MAX_GRACE_S = 7 * 24 * 3600.0
 _ALL_STATES: tuple[str, ...] = (
     "queued",
@@ -220,6 +228,8 @@ class JobRunner:
         sleep, monotonic: used by :meth:`wait`; injectable so tests need not really wait.
         default_cancel_grace_s: seconds a running job gets to stop cooperatively after a cancel
             before its worker is terminated.
+        workspace: the :class:`~orss.services.projects.Workspace` that ``submit(project=...)``
+            resolves slugs in; set by :meth:`for_workspace`.
     """
 
     def __init__(
@@ -233,6 +243,7 @@ class JobRunner:
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
         default_cancel_grace_s: float = 30.0,
+        workspace: "Workspace | None" = None,
     ) -> None:
         try:
             if max_concurrent is not None and (
@@ -270,6 +281,7 @@ class JobRunner:
                 f"cannot use the jobs directory {jobs_dir!r}: {exc}",
                 details={"path": str(jobs_dir), "os_error": f"{type(exc).__name__}: {exc}"},
             ) from exc
+        self._workspace = workspace
         self._registry = registry if registry is not None else DEFAULT_REGISTRY
         self._clock = clock
         self._id_factory = id_factory
@@ -283,6 +295,53 @@ class JobRunner:
     def _store_root(self) -> Path:
         store = getattr(self, "_store", None)
         return store.root if store is not None else Path("(not opened)")
+
+    @classmethod
+    def for_workspace(
+        cls, workspace: "Workspace", *, jobs_dir_name: str = WORKSPACE_JOBS_DIR, **kwargs: Any
+    ) -> "JobRunner":
+        """A runner whose jobs directory is ``<workspace root>/.orss-jobs`` and that accepts
+        ``submit(project=<slug>)``.
+
+        This is the way an HTTP API or MCP server makes a runner: a client then names projects
+        by slug only, and no client-supplied path reaches the file system (``project_root`` and
+        ``output_dir`` stay for library use, where the caller is trusted). The jobs directory
+        is not a project slug (it starts with a dot), so ``Workspace.list`` never shows it.
+
+        Args:
+            workspace: the configured workspace.
+            jobs_dir_name: name of the jobs directory inside the workspace; it must start with
+                a dot so that it cannot be mistaken for a project.
+            **kwargs: any other :class:`JobRunner` argument (``max_concurrent``, ``registry``,
+                ...), except ``jobs_dir`` and ``workspace``.
+
+        Raises:
+            InvalidJobRequestError: ``workspace`` is not a ``Workspace``, ``jobs_dir_name`` is
+                not a dotted plain name, or ``jobs_dir`` / ``workspace`` was passed in kwargs.
+            JobStorageError: the jobs directory cannot be used.
+        """
+        from orss.services.projects import Workspace
+
+        if not isinstance(workspace, Workspace):
+            raise InvalidJobRequestError(
+                f"workspace must be an orss.services.projects.Workspace, got "
+                f"{type(workspace).__name__}"
+            )
+        if not isinstance(jobs_dir_name, str) or not _JOBS_DIR_NAME.fullmatch(jobs_dir_name):
+            raise InvalidJobRequestError(
+                f"jobs_dir_name {jobs_dir_name!r} must be a dot and a plain name such as "
+                f"{WORKSPACE_JOBS_DIR!r} (a name starting with a dot cannot be a project slug)"
+            )
+        if "jobs_dir" in kwargs or "workspace" in kwargs:
+            raise InvalidJobRequestError(
+                "for_workspace sets jobs_dir and workspace itself; do not pass them"
+            )
+        return cls(workspace.root / jobs_dir_name, workspace=workspace, **kwargs)
+
+    @property
+    def workspace(self) -> "Workspace | None":
+        """The workspace this runner resolves project slugs in (``None`` if it has none)."""
+        return self._workspace
 
     @property
     def jobs_dir(self) -> Path:
@@ -401,10 +460,12 @@ class JobRunner:
         operation: str,
         parameters: Mapping[str, object] | BaseModel | None = None,
         *,
+        project: str | None = None,
         project_root: str | os.PathLike[str] | None = None,
         area: Literal["outputs", "cache"] | None = None,
         output_dir: str | os.PathLike[str] | None = None,
         inputs: Iterable[JobInput | Mapping[str, str]] = (),
+        run_name: str | None = None,
         idempotency_key: str | None = None,
         label: str | None = None,
         cancel_grace_s: float | None = None,
@@ -416,6 +477,10 @@ class JobRunner:
             parameters: mapping or the operation's parameter model; validated before anything
                 is written. NaN and infinite numbers are refused; the serialised job record
                 (parameters included) is limited to 512 KiB.
+            project: the slug of the project the job belongs to, resolved with
+                ``Workspace.path`` (needs a runner made by :meth:`for_workspace`). This is what
+                an HTTP or MCP adapter passes. Exclusive with ``project_root``; the rest is as
+                for ``project_root``.
             project_root: the project the job belongs to (validated as a project). The job's
                 output directory is ``<project_root>/<area>/<job_id>``, computed with
                 ``resolve_in_project`` at submit and again in the worker immediately before
@@ -427,7 +492,17 @@ class JobRunner:
                 existing directory that is not empty (a job never writes into existing data).
             inputs: pinned document revisions (:class:`JobInput` or mappings with ``kind``,
                 ``name``, ``revision_id``), checked to exist in the project; recorded in the
-                job and shown in its status. Needs ``project_root``.
+                job and shown in its status. Needs a project.
+            run_name: the name of a run document of the project. The runner takes
+                ``snapshot_run`` of it at submit and records the pinned run, scene, sensor and
+                atmosphere revisions as the job's ``inputs`` (a reference to a preset is not a
+                document and is not recorded: presets never change). Later edits of the
+                documents do not change what the job was given. Explicit ``inputs`` are added
+                to these (naming the same document twice is refused). Needs a project. The
+                idempotency fingerprint includes the pinned revisions, so repeating a
+                submit with the same key after one of the documents changed raises
+                ``IdempotencyConflictError``; to repeat a request safely, pass the first
+                status's ``inputs`` instead.
             idempotency_key: 1-128 characters from ``A-Z a-z 0-9 . _ : -``. A second submit with
                 the same key (in the same project) and the same request returns the existing
                 job; the same key with a different request raises ``IdempotencyConflictError``.
@@ -484,14 +559,20 @@ class JobRunner:
             raise InvalidJobRequestError(
                 f"area must be 'outputs' or 'cache', got {area!r}", valid=("outputs", "cache")
             )
+        if project is not None:
+            if project_root is not None:
+                raise InvalidJobRequestError(
+                    "give project (a slug in the workspace) or project_root (a directory), not both"
+                )
+            project_root = self._project_path(project)
         if project_root is not None and output_dir is not None:
             raise InvalidJobRequestError(
-                "give project_root (the output goes to <project>/<area>/<job_id>) or "
+                "give project or project_root (the output goes to <project>/<area>/<job_id>) or "
                 "output_dir (a job without a project), not both"
             )
-        if project_root is None and (area is not None or inputs):
-            raise InvalidJobRequestError("area and inputs need project_root")
-        root, area_name, job_inputs = self._check_project(project_root, area, inputs)
+        if project_root is None and (area is not None or inputs or run_name is not None):
+            raise InvalidJobRequestError("area, inputs and run_name need project or project_root")
+        root, area_name, job_inputs = self._check_project(project_root, area, inputs, run_name)
         free_dir = self._check_free_dir(output_dir)
         estimate = self._estimate(op, instance)
         parameters_size = len(json.dumps(data, allow_nan=False).encode("utf-8"))
@@ -606,11 +687,46 @@ class JobRunner:
             )
         return existing
 
+    def _project_path(self, project: object) -> Path:
+        """The directory of project ``project`` (a slug) in this runner's workspace."""
+        if self._workspace is None:
+            raise InvalidJobRequestError(
+                "project (a slug) needs a runner made with JobRunner.for_workspace(workspace); "
+                "this runner has no workspace. Use project_root with a directory instead"
+            )
+        try:
+            return self._workspace.path(project)  # type: ignore[arg-type]
+        except OrssError as exc:
+            raise InvalidJobRequestError(
+                f"project {escape_text(project, 100)!r} is not usable: {escape_text(exc, 500)}",
+                field_errors=[("project", escape_text(exc, 300))],
+            ) from exc
+
+    @staticmethod
+    def _run_inputs(root: str, run_name: object) -> list[JobInput]:
+        """The pinned run, scene, sensor and atmosphere revisions of run ``run_name``."""
+        from orss.services.projects import snapshot_run
+
+        _check_text(run_name, "run_name")
+        try:
+            snapshot = snapshot_run(root, run_name)  # type: ignore[arg-type]
+        except OrssError as exc:
+            raise InvalidJobRequestError(
+                f"cannot pin run {escape_text(run_name, 100)!r}: {escape_text(exc, 500)}",
+                field_errors=[("run_name", escape_text(exc, 300))],
+            ) from exc
+        revisions = [snapshot.run]
+        for reference in (snapshot.scene, snapshot.sensor, snapshot.atmosphere):
+            if reference.revision is not None:  # a preset is not a document
+                revisions.append(reference.revision)
+        return [JobInput(kind=r.kind, name=r.name, revision_id=r.revision_id) for r in revisions]
+
     def _check_project(
         self,
         project_root: object,
         area: str | None,
         inputs: Iterable[JobInput | Mapping[str, str]],
+        run_name: str | None = None,
     ) -> tuple[str | None, Area | None, tuple[JobInput, ...]]:
         if project_root is None:
             return None, None, ()
@@ -631,7 +747,7 @@ class JobRunner:
         area_name = cast("Area", area or "outputs")
         if isinstance(inputs, str | bytes | Mapping) or not isinstance(inputs, Iterable):
             raise InvalidJobRequestError("inputs must be a list of {kind, name, revision_id} items")
-        pinned: list[JobInput] = []
+        pinned: list[JobInput] = [] if run_name is None else self._run_inputs(root, run_name)
         for index, item in enumerate(inputs):
             if len(pinned) >= MAX_INPUTS:
                 raise InvalidJobRequestError(f"at most {MAX_INPUTS} inputs are allowed")

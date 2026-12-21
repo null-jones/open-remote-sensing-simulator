@@ -50,6 +50,13 @@ BUILTIN_SPECS: tuple[OperationSpec, ...] = (
         ),
     ),
     OperationSpec(
+        name="test.echo_inputs",
+        function="orss.services.jobs.builtin:echo_inputs",
+        parameters="orss.services.jobs.builtin:EchoInputsParameters",
+        result="orss.services.jobs.builtin:EchoInputsResult",
+        description="Test operation: returns the pinned inputs and output directory it was given.",
+    ),
+    OperationSpec(
         name="test.stress",
         function="orss.services.jobs.builtin:stress",
         parameters="orss.services.jobs.builtin:StressParameters",

@@ -168,7 +168,7 @@ overwrite.
   the conflict.
 * `snapshot_run(root, run_name)` returns a `RunSnapshot`: the run document's current revision and, for
   its `scene`, `sensor` and `atmosphere`, a `PinnedReference` (`source: "document"` with the pinned
-  `RevisionInfo`, or `source: "preset"` with the preset id). The job runner records it; the pinned
+  `RevisionInfo`, or `source: "preset"` with the preset id). The job runner records it (`submit(..., run_name=...)`); the pinned
   revisions are immutable, so `get_document(root, kind, name, revision=<revision_id>)` returns the
   exact input later whatever has been saved since. The snapshot is retaken if the run changes while
   it is being read.
@@ -213,6 +213,11 @@ the document functions; **they must never accept a directory path from a client.
 project that holds documents or anything in `outputs/` or `cache/` (`ProjectNotEmptyError` says what
 it holds) unless `force=True`; the directory is renamed out of sight first (atomic disappearance) and
 removed without following links. Deletion is permanent.
+
+Jobs follow the same rule: an adapter makes its runner with `JobRunner.for_workspace(ws)` (jobs
+directory `<root>/.orss-jobs`) and submits with `project="<slug>"` and, to pin a run,
+`run_name="main"`; see [jobs.md](jobs.md#submitting). `project_root=` and `output_dir=` take
+directories and are for library callers only.
 
 ## What a reader trusts
 
@@ -491,5 +496,10 @@ changed once released) and may carry structured data in `details`.
 `orss._fsutil` (standard library plus `orss.errors`; no numpy, zarr or pydantic) holds the atomic
 write (`atomic_file`, `atomic_write`: hidden temporary sibling, fsync, directory fsync, rename or
 exclusive hard link), `check_hard_links`, and bounded readers (`read_untrusted`). The project store
-uses it, so `import orss.services.projects` does not import `orss.io` (numpy and zarr); the job
-runner can use the same helpers.
+uses it, so `import orss.services.projects` does not import `orss.io` (numpy and zarr). The job
+runner uses it for every file it writes and reads in the jobs directory: `durable=False` skips the
+fsyncs (progress reports only) and `allow_hidden=True` accepts a name with one leading dot
+(`.config.json`, `.seq`).
+
+`orss.services.projects` itself loads its names on first use (PEP 562), so a job worker that needs
+only `resolve_in_project` does not import the document store or the spec models.
