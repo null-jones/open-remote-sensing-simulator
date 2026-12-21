@@ -7,8 +7,8 @@ from typing import Literal, get_args
 import mcp_types as types
 from mcp.shared.exceptions import MCPError
 
-from orss.services.specs.preset_catalog import PresetKind, list_presets, preset_file
-from orss.services.specs.schema_export import json_schema
+from orss.services.catalog import PresetKind, get_preset, get_schema
+from orss.services.specs.preset_catalog import list_presets
 
 __all__ = [
     "EXAMPLE_NOTES",
@@ -121,7 +121,7 @@ def example(kind: DocumentKind, size: ExampleSize) -> str:
 
 
 def _schema_text(kind: DocumentKind) -> str:
-    return json.dumps(json_schema(kind), separators=(",", ":"))
+    return json.dumps(get_schema(kind), separators=(",", ":"))
 
 
 def _catalogue() -> dict[str, tuple[str, str]]:
@@ -166,7 +166,7 @@ def read_resource(uri: str) -> types.ReadResourceResult:
     elif parts[0] == "examples":
         text = example(parts[1], parts[2])  # type: ignore[arg-type]
     else:
-        text = preset_file(parts[1], parts[2]).read_text("utf-8")  # type: ignore[arg-type]
+        text = get_preset(parts[1], parts[2]).text
     return types.ReadResourceResult(
         contents=[types.TextResourceContents(uri=uri, mime_type=found[1], text=text)]
     )
