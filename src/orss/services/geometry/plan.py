@@ -6,7 +6,6 @@ spheres and cylinders look square-cornered and meshes are approximate.
 
 import io
 import math
-from collections.abc import Sequence
 
 import numpy as np
 from numpy.typing import NDArray
@@ -99,7 +98,8 @@ def _arrow(
     draw.line([start, end], fill=colour, width=3)
     angle = math.atan2(end[1] - start[1], end[0] - start[0])
     head = [
-        (end[0] - 11 * math.cos(angle - a), end[1] - 11 * math.sin(angle - a)) for a in (0.45, -0.45)
+        (end[0] - 11 * math.cos(angle - a), end[1] - 11 * math.sin(angle - a))
+        for a in (0.45, -0.45)
     ]
     draw.polygon([end, *head], fill=colour)
 
@@ -166,15 +166,19 @@ def draw_plan(
         if max(max(xs) - min(xs), max(ys) - min(ys)) < 3:
             cx, cy = to(float(items.center[k, 0]), float(items.center[k, 1]))
             r = 3 if bad else 1.5
-            draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=_RED if bad else colour[items.classes[k]])
+            draw.ellipse(
+                [cx - r, cy - r, cx + r, cy + r], fill=_RED if bad else colour[items.classes[k]]
+            )
         else:
             edge = _RED if bad else (50, 50, 50)
+            # A thick outline would hide the colour of a small object.
+            width = 1 if not bad else 2 if min(max(xs) - min(xs), max(ys) - min(ys)) < 14 else 3
             fill = colour[items.classes[k]]
             if items.kind[k] in (SPHERE, CYLINDER) and not np.isnan(items.round_radius[k]):
                 box = [min(xs), min(ys), max(xs), max(ys)]
-                draw.ellipse(box, fill=fill, outline=edge, width=3 if bad else 1)
+                draw.ellipse(box, fill=fill, outline=edge, width=width)
             else:
-                draw.polygon(_hull(pixel), fill=fill, outline=edge, width=3 if bad else 1)
+                draw.polygon(_hull(pixel), fill=fill, outline=edge, width=width)
         if bad and len(labels) < _MOST_LABELS:
             labels.append(((max(xs) + 3, min(ys) - 3), name))
 
@@ -196,8 +200,13 @@ def draw_plan(
         top = ((outline[0][0] + outline[1][0]) / 2, (outline[0][1] + outline[1][1]) / 2)
         if 0 <= top[0] <= _MAP and 0 <= top[1] <= _MAP:
             text((top[0] - 40, top[1] + 4), "image top", _BLUE)
+    placed: list[tuple[float, float]] = []
     for at, name in labels:
-        text((min(at[0], _MAP - 110), max(at[1], 2.0)), name, _RED, small)
+        x, y = min(at[0], _MAP - 110), max(at[1], 2.0)
+        while any(abs(x - px) < 60 and abs(y - py) < 14 for px, py in placed):
+            y += 14
+        placed.append((x, y))
+        text((x, y), name, _RED, small)
 
     position = camera.position_m
     centre, _ = to.clamp(*camera.target_m)
@@ -222,9 +231,7 @@ def draw_plan(
         at_sun = (hub[0] + 45 * step[0], hub[1] + 45 * step[1])
         _arrow(draw, hub, (hub[0] - 45 * step[0], hub[1] - 45 * step[1]), (60, 60, 80))
         draw.line([hub, at_sun], fill=_SUN, width=3)
-        draw.ellipse(
-            [at_sun[0] - 9, at_sun[1] - 9, at_sun[0] + 9, at_sun[1] + 9], fill=_SUN
-        )
+        draw.ellipse([at_sun[0] - 9, at_sun[1] - 9, at_sun[0] + 9, at_sun[1] + 9], fill=_SUN)
         text((_MAP - 130, 128), "sun / shadow", face=small)
 
     bar = _nice(to.span / 4)
@@ -236,7 +243,9 @@ def draw_plan(
     draw.rectangle([_MAP, 0, canvas.width, canvas.height], fill=(255, 255, 255))
     lines: list[tuple[str, tuple[int, int, int] | None, tuple[int, int, int]]] = []
     lines.append(("Image", _BLUE, _INK))
-    lines.append((f"{camera.columns} x {camera.rows} px, GSD {camera.nadir_gsd_m:.3g} m", None, _INK))
+    lines.append(
+        (f"{camera.columns} x {camera.rows} px, GSD {camera.nadir_gsd_m:.3g} m", None, _INK)
+    )
     lines.append((f"camera {camera.altitude_m:g} m up", None, _INK))
     if camera.view_zenith_deg:
         lines.append(

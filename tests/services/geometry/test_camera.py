@@ -5,10 +5,10 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-
-from orss.services.geometry.camera import Camera
 from validation.l1.cases import all_cases
 from validation.l1.geometry import View
+
+from orss.services.geometry.camera import Camera
 
 # Validation cases use heading 0 (north up) except the orientation case, and a target on the
 # ground except the two-plate cases; both are changed to what a sensor document can say.
@@ -82,9 +82,7 @@ def test_off_nadir_centre_pixel_is_stretched_by_the_cosine() -> None:
 
 
 def test_the_horizon_has_no_footprint() -> None:
-    camera = Camera(
-        rows=100, columns=100, nadir_gsd_m=2.0, altitude_m=100.0, view_zenith_deg=75.0
-    )
+    camera = Camera(rows=100, columns=100, nadir_gsd_m=2.0, altitude_m=100.0, view_zenith_deg=75.0)
     assert camera.footprint() is None
     # The camera is north of the target looking south, so the far side is the bottom.
     assert camera.ground(50, 100) is None

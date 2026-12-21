@@ -112,9 +112,7 @@ def test_an_object_across_the_edge_is_partly_in_view_and_not_reported() -> None:
 
 
 def test_positions_in_the_wrong_unit_spread_the_scene() -> None:
-    cars = {
-        f"car_{k}": (box(4, 2, 2), at(k * 400.0, 0, 1), "vehicle") for k in range(-2, 3)
-    }
+    cars = {f"car_{k}": (box(4, 2, 2), at(k * 400.0, 0, 1), "vehicle") for k in range(-2, 3)}
     report = check(cars)
     assert set(codes(report)) == {"out_of_view", "scene_much_larger_than_image"}
 

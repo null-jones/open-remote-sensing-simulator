@@ -66,6 +66,9 @@ _FLAGGED = 2000
 _VEGETATION = frozenset(
     {"tree", "trees", "canopy", "crown", "vegetation", "shrub", "bush", "foliage"}
 )
+_ON_POSTS = frozenset({"solar", "pv"})
+"""Solar panels stand on posts that scenes leave out."""
+POST_HEIGHT_M = 3.0
 _AIRBORNE = frozenset(
     {"aircraft", "airplane", "aeroplane", "drone", "uav", "helicopter", "bird", "cloud", "balloon"}
 )
@@ -161,13 +164,13 @@ def _below_ground(items: Instances, z_of: Mapping[str, float], found: _Found) ->
             f"{_plural(len(indices))} {words}",
             [items.names[k] for k in indices],
             examples,
-            "Primitives are centred on their origin: a box stands on the ground at "
-            "z = height / 2",
+            "Primitives are centred on their origin: a box stands on the ground at z = height / 2",
         )
 
 
-def _floating(items: Instances, i: NDArray[np.intp], j: NDArray[np.intp], found: _Found,
-              touching: BoolArray) -> None:
+def _floating(
+    items: Instances, i: NDArray[np.intp], j: NDArray[np.intp], found: _Found, touching: BoolArray
+) -> None:
     count = len(items)
     low, high = items.low[:, 2], items.high[:, 2]
     height = high - low
@@ -187,8 +190,10 @@ def _floating(items: Instances, i: NDArray[np.intp], j: NDArray[np.intp], found:
         below = high[b] <= low[a] + CONTACT_TOLERANCE_M
         np.maximum.at(under, a[below], high[b[below]])
     gap = low - under
-    exempt = _kinds(items.classes, _AIRBORNE) | (
-        _kinds(items.classes, _VEGETATION) & (gap <= height)
+    exempt = (
+        _kinds(items.classes, _AIRBORNE)
+        | (_kinds(items.classes, _VEGETATION) & (gap <= height))
+        | (_kinds(items.classes, _ON_POSTS) & (gap <= POST_HEIGHT_M))
     )
     # A group floats unless all of it is meant to; its lowest member names it.
     order = np.flatnonzero(adrift)
@@ -319,7 +324,9 @@ def _view_of(corners: FloatArray, camera: Camera) -> _View:
     low, high = uv.min(axis=1), uv.max(axis=1)
     size = np.array([camera.columns, camera.rows], dtype=np.float64)
     outside = behind | (~crossing & (np.any(high <= 0, axis=1) | np.any(low >= size, axis=1)))
-    inside = ~crossing & ~outside & np.all(low >= -1e-6, axis=1) & np.all(high <= size + 1e-6, axis=1)
+    inside = (
+        ~crossing & ~outside & np.all(low >= -1e-6, axis=1) & np.all(high <= size + 1e-6, axis=1)
+    )
     pixels = np.where(crossing | behind, np.nan, (high - low).max(axis=1, initial=0.0))
     return _View(inside, outside, pixels)
 
@@ -340,8 +347,8 @@ def _visibility(
         middle = (items.low.min(axis=0) + items.high.max(axis=0)) / 2
         found.add(
             "nothing_in_view",
-            f"none of the {_plural(len(items))} is in the image; {where or 'the camera sees past them'}, "
-            f"and the objects are centred at {_at(middle)}",
+            f"none of the {_plural(len(items))} is in the image; "
+            f"{where or 'the camera sees past them'}, and the objects are centred at {_at(middle)}",
             list(items.names),
             [],
             f"Set acquisition.scene_centre_offset_m to [{_n(middle[0])}, {_n(middle[1])}] or "
@@ -551,10 +558,14 @@ def check_geometry(
                 partly_in_view=total - inside - outside,
                 out_of_view=outside,
             )
-            entry_of = [
-                head if (head := n.rpartition("-")[0]) in set(scatter_ids) else None
-                for n in items.names
-            ] if scatter_ids else [None] * total
+            entry_of = (
+                [
+                    head if (head := n.rpartition("-")[0]) in set(scatter_ids) else None
+                    for n in items.names
+                ]
+                if scatter_ids
+                else [None] * total
+            )
             _visibility(items, camera, view, entry_of, found)
             if not view.outside.all():
                 _scale(items, camera, found)

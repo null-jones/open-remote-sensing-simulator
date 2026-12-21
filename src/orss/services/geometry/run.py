@@ -87,11 +87,11 @@ def check_project_run(root: str | os.PathLike[str], run_name: str) -> RunCheck:
         DocumentNotFoundError, SpecValidationError, RevisionConflictError: as
             :func:`~orss.services.projects.snapshot_run`.
     """
+    from orss.atmosphere.spec.models import AtmosphereSpec
     from orss.services.projects import get_document, snapshot_run
     from orss.services.specs.documents import check_text
     from orss.services.specs.presets import load_preset
     from orss.services.specs.run import RunSpec
-    from orss.atmosphere.spec.models import AtmosphereSpec
 
     snapshot = snapshot_run(root, run_name)
     run_text = get_document(root, "run", run_name, snapshot.run.revision_id).text

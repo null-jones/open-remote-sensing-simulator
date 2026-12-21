@@ -84,7 +84,5 @@ def render_check(check: RunCheck) -> str:
         lines += [f"  [{p.code}] {p.message}" for p in g.problems]
     if check.warnings:
         lines.append(f"Document warnings ({len(check.warnings)}):")
-        lines += [
-            f"  [{w.code.value}] {w.document}{w.path}: {w.message}" for w in check.warnings
-        ]
+        lines += [f"  [{w.code.value}] {w.document}{w.path}: {w.message}" for w in check.warnings]
     return "\n".join(lines)

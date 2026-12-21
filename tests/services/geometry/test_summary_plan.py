@@ -50,7 +50,9 @@ def test_summary_of_the_uav_run_by_hand() -> None:
 def test_summary_off_nadir_with_a_timed_sun_and_many_bands() -> None:
     result = check_run_file(EXAMPLES / "field_spectrometer.run.yaml")
     summary = result.summary
-    assert summary.camera.position_m[0] == pytest.approx(2000 * math.tan(math.radians(10)), abs=0.01)
+    assert summary.camera.position_m[0] == pytest.approx(
+        2000 * math.tan(math.radians(10)), abs=0.01
+    )
     size = summary.pixel.at_centre
     assert size is not None
     cos = math.cos(math.radians(10))
@@ -58,7 +60,9 @@ def test_summary_off_nadir_with_a_timed_sun_and_many_bands() -> None:
     assert size.vertical_m == pytest.approx(1 / cos, abs=1e-3)
     assert summary.pixel.smallest is not None
     assert summary.pixel.largest is not None
-    assert summary.pixel.smallest.horizontal_m < size.horizontal_m < summary.pixel.largest.horizontal_m
+    assert (
+        summary.pixel.smallest.horizontal_m < size.horizontal_m < summary.pixel.largest.horizontal_m
+    )
     assert len(summary.bands.bands) == 6
     assert summary.sun is not None
     assert summary.sun.solar_zenith_deg == pytest.approx(15.21, abs=0.05)
@@ -79,9 +83,7 @@ def plan_of(objects: dict[str, tuple[dict[str, object], dict[str, object], str]]
     built, camera = scene(objects), sensor()
     report = check(objects)
     acquisition = effective_acquisition(None, built, camera)
-    png = draw_plan(
-        instances_of(built, {}), Camera.of(camera, acquisition), (40.0, 90.0), report
-    )
+    png = draw_plan(instances_of(built, {}), Camera.of(camera, acquisition), (40.0, 90.0), report)
     return Image.open(io.BytesIO(png)).convert("RGB")
 
 
@@ -114,7 +116,9 @@ def test_the_plan_is_deterministic_and_copes_with_the_extremes() -> None:
     assert draw_plan(instances_of(built, {}), camera, None, report)
     wide = sensor()
     camera = Camera.of(wide, effective_acquisition(None, built, wide))
-    assert draw_plan(instances_of(built, {}), camera, (95.0, 0.0), check_geometry(built, sensor=wide))
+    assert draw_plan(
+        instances_of(built, {}), camera, (95.0, 0.0), check_geometry(built, sensor=wide)
+    )
 
 
 def test_a_saved_project_run_gives_the_same_result(tmp_path: Path) -> None:

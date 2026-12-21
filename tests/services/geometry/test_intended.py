@@ -91,6 +91,13 @@ def test_canopies_and_aircraft_may_be_in_the_air_and_canopies_may_interlock() ->
     assert codes(high) == ["floating"]
 
 
+def test_solar_panels_on_unmodelled_posts() -> None:
+    panels = {
+        f"p{k}": (plane(4, 2), at(k * 5.0, 0, 1.5, rx=30), "solar_panel") for k in range(-4, 5)
+    }
+    assert codes(check(panels)) == []
+
+
 def test_parts_resting_on_parts_are_supported_through_the_chain() -> None:
     report = check(
         {

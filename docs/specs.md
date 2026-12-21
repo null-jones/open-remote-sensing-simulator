@@ -782,7 +782,7 @@ with north at the top of the image as nearly as the line of sight allows.
 | `camera_inside_object`, `object_above_camera` | The camera is inside an object, or an object reaches its height |
 | `below_ground`, `partly_below_ground` | An object is under z = 0; partly means deeper than 2 cm and 2% of its height |
 | `coplanar_with_ground` | A plane or flat mesh within 0.5 mm of the ground |
-| `floating` | A gap over 10 cm (and 2% of the height) with nothing touching that reaches the ground. `aircraft`, `drone`, `bird`, `cloud` and similar classes are exempt; `tree`, `canopy` and similar are exempt while the gap is at most their height |
+| `floating` | A gap over 10 cm (and 2% of the height) with nothing touching that reaches the ground. `aircraft`, `drone`, `bird`, `cloud` and similar classes are exempt; `tree`, `canopy` and similar are exempt while the gap is at most their height, and `solar`/`pv` panels up to 3 m |
 | `objects_overlap` | Solid objects reach into each other by more than 5 cm and 10% of the smaller one's smallest side (25% for a mesh). Touching, stacking, sitting up to 20% into the object below and interlocking vegetation are not reported |
 | `nothing_in_view`, `out_of_view` | Objects entirely outside the image; scattered copies only when most of their entry is outside |
 | `smaller_than_a_pixel` | An object whose outline is under one pixel |
