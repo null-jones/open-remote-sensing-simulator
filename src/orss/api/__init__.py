@@ -1,4 +1,8 @@
-"""API: the HTTP API (FastAPI).
+"""The HTTP API: a FastAPI adapter over :mod:`orss.services` for one workspace.
 
-Holds the HTTP adapter over the service layer that the Web Studio talks to.
+Nothing here holds behaviour; see ``docs/http-api.md``.
 """
+
+from orss.api.app import API_PREFIX, ServerSettings, create_app
+
+__all__ = ["API_PREFIX", "ServerSettings", "create_app"]

@@ -1,0 +1,105 @@
+"""Building the application: routes, errors, security and the built Studio."""
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI
+from fastapi.responses import FileResponse, HTMLResponse, Response
+
+import orss
+from orss.api import routes_catalog, routes_documents, routes_jobs, routes_products
+from orss.api.context import Context
+from orss.api.errors import ApiError, install_error_handlers
+from orss.api.security import MAX_BODY_BYTES, SecurityMiddleware
+from orss.services.errors_info import ServiceErrorInfo
+from orss.services.jobs import JobRunner, OperationRegistry
+from orss.services.projects import Workspace
+
+__all__ = ["API_PREFIX", "ServerSettings", "create_app", "default_studio_dir"]
+
+API_PREFIX = "/api/v1"
+
+_NOT_BUILT = """<!doctype html><title>ORSS</title>
+<h1>The Web Studio has not been built</h1>
+<p>Build it (<code>cd studio &amp;&amp; npm install &amp;&amp; npm run build</code>), or start
+the server with <code>--studio DIR</code> pointing at a built Studio.</p>
+<p>The API is running: <a href="/api/docs">/api/docs</a>.</p>
+"""
+
+
+@dataclass(frozen=True)
+class ServerSettings:
+    workspace: Path
+    allowed_hosts: tuple[str, ...] = ()
+    """Host names accepted besides the loopback ones."""
+    allowed_origins: tuple[str, ...] = ()
+    """Web origins accepted besides the server's own, for example a development server's."""
+    studio_dir: Path | None = None
+    test_operations: bool = False
+    """Offer the job runner's ``test.*`` operations, for trying out an interface."""
+    max_concurrent_jobs: int | None = None
+    max_body_bytes: int = field(default=MAX_BODY_BYTES)
+
+
+def default_studio_dir() -> Path:
+    """``studio/dist`` of a source checkout."""
+    return Path(orss.__file__).parents[2] / "studio" / "dist"
+
+
+def _serve_studio(app: FastAPI, directory: Path) -> None:
+    @app.get("/{path:path}", include_in_schema=False)
+    def studio(path: str) -> Response:
+        if path == "api" or path.startswith("api/"):
+            raise ApiError(404, "not_found", "No such API route; see /api/openapi.json.")
+        index = directory / "index.html"
+        if not index.is_file():
+            return HTMLResponse(_NOT_BUILT, status_code=404)
+        root = directory.resolve()
+        try:
+            target = (root / path).resolve()
+            found = target.is_relative_to(root) and target.is_file()
+        except (OSError, ValueError):  # a NUL byte, a name that is too long
+            found = False
+        # Any other path is a client-side route of the single-page application.
+        return FileResponse(target if found else index)
+
+
+def create_app(settings: ServerSettings) -> FastAPI:
+    """The application for one workspace (created if it does not exist)."""
+    workspace = Workspace(settings.workspace, create=True)
+    options: dict[str, Any] = {}
+    if settings.test_operations:
+        options["registry"] = OperationRegistry.with_builtins()
+    runner = JobRunner.for_workspace(
+        workspace, max_concurrent=settings.max_concurrent_jobs, **options
+    )
+    app = FastAPI(
+        title="ORSS",
+        version=routes_catalog.API_VERSION,
+        description="Projects, documents, jobs and products of one ORSS workspace.",
+        openapi_url="/api/openapi.json",
+        docs_url="/api/docs",
+        redoc_url=None,
+        responses={
+            "4XX": {"model": ServiceErrorInfo, "description": "The request was refused."},
+            "5XX": {"model": ServiceErrorInfo, "description": "The server failed."},
+        },
+    )
+    app.state.context = Context(workspace, runner)
+    for module, tag in (
+        (routes_catalog, "catalog"),
+        (routes_documents, "projects"),
+        (routes_jobs, "jobs"),
+        (routes_products, "products"),
+    ):
+        app.include_router(module.router, prefix=API_PREFIX, tags=[tag])
+    _serve_studio(app, settings.studio_dir or default_studio_dir())
+    install_error_handlers(app, workspace.root)
+    app.add_middleware(
+        SecurityMiddleware,
+        allowed_hosts=settings.allowed_hosts,
+        allowed_origins=settings.allowed_origins,
+        max_body_bytes=settings.max_body_bytes,
+    )
+    return app

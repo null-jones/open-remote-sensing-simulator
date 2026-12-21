@@ -1,0 +1,118 @@
+"""Request bodies, and the few responses that are the adapter's own."""
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool
+
+from orss.services.jobs import JobInput
+
+__all__ = [
+    "DocumentPatch",
+    "DocumentRestore",
+    "DocumentWrite",
+    "EstimateRequest",
+    "Info",
+    "JobSubmit",
+    "PresetInfo",
+    "PresetText",
+    "ProjectCreate",
+    "SchemaList",
+]
+
+
+class _Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ProjectCreate(_Body):
+    slug: str
+    name: str
+    description: str = ""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={"examples": [{"slug": "survey-1", "name": "Survey 1"}]},
+    )
+
+
+_Revision = int | str | None
+
+
+class DocumentWrite(_Body):
+    content: str | dict[str, JsonValue] = Field(description="YAML or JSON text, or the object.")
+    text_format: Literal["yaml", "json"] = "yaml"
+    base_revision: _Revision = Field(
+        default=None, description="Required to change an existing document."
+    )
+    author: str = "anonymous"
+    message: str = ""
+    dry_run: StrictBool = False
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "examples": [{"content": "kind: scene\n...", "base_revision": 1, "author": "studio"}]
+        },
+    )
+
+
+class DocumentPatch(_Body):
+    patch: JsonValue
+    patch_format: Literal["json_patch", "merge_patch"] = "json_patch"
+    base_revision: _Revision = None
+    author: str = "anonymous"
+    message: str = ""
+    dry_run: StrictBool = False
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "examples": [{"patch": [{"op": "replace", "path": "/seed", "value": 99}]}]
+        },
+    )
+
+
+class DocumentRestore(_Body):
+    revision: int | str
+    base_revision: _Revision = None
+    author: str = "anonymous"
+    message: str = ""
+
+
+class EstimateRequest(_Body):
+    operation: str
+    parameters: dict[str, JsonValue] = Field(default_factory=dict)
+
+
+class JobSubmit(EstimateRequest):
+    run_name: str | None = Field(default=None, description="Pin this run and what it refers to.")
+    inputs: tuple[JobInput, ...] = ()
+    area: Literal["outputs", "cache"] | None = None
+    idempotency_key: str | None = None
+    label: str | None = None
+    cancel_grace_s: float | None = None
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "examples": [{"operation": "test.sleep_count", "parameters": {"steps": 5}}]
+        },
+    )
+
+
+class Info(BaseModel):
+    orss_version: str
+    api_version: str
+
+
+class SchemaList(BaseModel):
+    kinds: tuple[str, ...]
+
+
+class PresetInfo(BaseModel):
+    kind: Literal["sensor", "atmosphere"]
+    id: str
+
+
+class PresetText(PresetInfo):
+    text: str
