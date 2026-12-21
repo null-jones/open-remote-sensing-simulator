@@ -1,0 +1,123 @@
+# Level L1 validation: scenes with known answers
+
+Expected transfer (`K_dir`, `K_sky`) for scenes simple enough to solve without a renderer (development plan, section 8; conventions from ADR-0001, Amendment 1). Written without sight of the renderer, so that the answers cannot share its mistakes.
+
+## Using it
+
+A renderer plugs in as one function:
+
+```python
+from validation.l1.cases import Case, all_cases
+from validation.l1.checks import Transfer, run_case, summary
+
+
+def render(case: Case, seed: np.random.SeedSequence) -> Transfer:
+    # case.scene          a SceneSpec document (case.write_assets(directory) writes its meshes)
+    # case.view           the camera: view.rays(u, v), view.axes, view.position_m
+    # case.wavelength_nm  channels
+    # case.sky            sky shapes; shape.evaluate(zenith_deg, azimuth_deg), the first is 1
+    # case.vertices       reflections in a path; None means all
+    return Transfer(k_dir_per_sr, k_sky, samples)  # (rows, cols, bands), (skies, rows, cols, bands)
+
+
+for case in all_cases():
+    results = run_case(render, case.with_vertices(8), np.random.SeedSequence(1))
+    assert all(r.passed for r in results), summary(results)
+```
+
+`validation/l1/reference.py` is a working example. `Transfer` can also carry `abundance` and `shadow_fraction` truth layers, which are then compared too.
+
+Give `with_vertices` the renderer's real path limit. The expected values of the interreflecting cases change with it: for the ported sphere in the brightest channel, 24 reflections instead of all is 0.4% low, and the comparison sees that. If the renderer uses Russian roulette without a limit, leave `None`.
+
+`run_case` renders 16 times with independent seeds and makes two tests per image: each pixel, and the image mean. Both need `|z| < 5` after subtracting the case's own bound. The standard error is converted from Student's t, because 5 "sigma" from 8 or 16 renders is not rare. The image mean must also be precise enough to see a 1% error (`resolution`); otherwise a noisy renderer would pass everything. Pixels with a sliver of another surface that few paths hit are left out of the per-pixel test only (`Oracle.testable`).
+
+## Conventions fixed here
+
+* Row 0 is the top of the image, column 0 the left, seen from the camera, not mirrored. The top points towards `heading_deg`; at heading 0 and nadir, row 0 is north and column 0 west. **The sensor document does not define this yet.**
+* The boresight passes through `target_m`; `altitude_m` is above the target. For targets on the ground this is the platform block of a sensor document, with `nadir_gsd_m = altitude x pitch / focal length`.
+* Pixels average over their area with equal weight (box filter).
+* The sun is a point. `sunlit_fraction` gives the penumbra for a disc.
+* The ground is endless. Planes block light from both sides. No expected value depends on how the back of a plane reflects.
+* The ported sphere needs flat (not smoothed) mesh normals. Its triangles face inwards.
+
+## Cases
+
+Bounds are the largest error of the expected value itself. `rho` is reflectance, `n` the surface normal, `s` the direction to the sun.
+
+| Case (`validation/l1/cases.py`) | Expected value | Evidence besides the tracer | Bound |
+|---|---|---|---|
+| 1a `horizontal_plate` | `K_dir = rho cos(zenith)/pi`, `K_sky,0 = rho` | Closed form | 1e-12; 1e-10 for other skies |
+| 1b `tilted_plate` | `rho max(0, n.s)/pi`; `rho (1 + cos tilt)/2`; closed form for a sky gradient; quadrature for a lobe | Closed forms; plain hemisphere sum to 1e-5 | 1e-12, 1e-10 |
+| 2a `white_open_furnace` | `K_sky,0 = 1` everywhere when every surface is white and the sky isotropic; lower with a path limit | Zero-variance trace gives exactly 1 | exact |
+| 2b `ported_sphere` | Integrating sphere, port share `f`: `rho f sum (rho(1-f))^k`; sun term likewise | Energy balance; limits | 0.1% (mesh facets) |
+| 2c `closed_enclosure_radiance` | `L_e (1 - rho^(N+1))/(1 - rho)`. Formula only: ORSS transfer has no emitting surface | Closed box traced without variance | exact |
+| 3 `perpendicular_plates` | Radiosity equation solved at Gauss nodes, any path limit | Form factors against published cube values; refinement | 1e-6 |
+| 3b `coloured_shadow` | As 3, with the floor in the shadow of a black screen: its `K_dir` is all light from the sunlit wall | Wall radiance x form factor at one pixel, two reflections | 1e-6 |
+| 4 `shadow_edge` | Umbra from projection; `K_dir = 0` inside; `K_sky,0 = rho (1 - F(slab))` | Edges by hand; Lambert's polygon formula | 1e-12 sun, 2e-5 sky |
+| 5a `diagonal_mixture` | Area fractions by clipping; exactly one half at 45 degrees | Trapezium areas by hand | 1e-12 |
+| 5b, 8 `panel_mosaic` | `cos(zenith)/pi x sum(abundance x reflectance)` | Fractions add to 1; random points | 1e-12 |
+| 6 `sloped_receiver` | `rho/pi x` direct integral of sky x cosine over the visible sky | Endless-wall closed form; polygon formula; refinement | 1e-6 |
+| 7 `orientation_scene` | Panels, post and shadow projected to the image | Each of the eight orientations recovered | 1.7% of the peak, from 1 mm panel height |
+| 9 `oblique_box` (`"box"`, `"ground"`) | Projected faces, hidden ground, shadow | Face areas and displacement `H tan(zenith)` by hand | 1e-12 sun, 2e-5 sky |
+
+Every case is also compared with `validation/l1/tracer.py`, a brute-force path tracer that uses no form factors, clipping or area formulas. It does share the camera and the scene-to-polygon code with the oracles. Those are tested against hand coordinates instead (`tests/validation/test_geometry.py`).
+
+Tools for cases 7 and 8:
+
+* `orientation.match_orientation(image, expected)` names which of the eight orientations an image has. It ignores gain and offset, so it also works on a radiance product or a quick-look. `orientation.diagnose(k_dir)` also tries three wrong sun-azimuth conventions and a reversed heading.
+* `alignment.ShiftFinder(case)` measures the displacement of a radiance image or of abundance maps, each on its own, in pixels. `alignment.mixture_residual` compares the two directly.
+
+Checks that need no expected image (case 10, `validation/l1/checks.py`):
+
+* `check_sky_superposition`: the transfer of a combined sky is the combination of transfers.
+* `check_reflectance_linearity`: half the reflectance gives half the signal, where nothing interreflects.
+* `check_reciprocity`: swapping sun and camera leaves the light sent out by a finite object unchanged, interreflection included.
+* `check_sky_from_sun`: the sky transfer is the sun transfer integrated over the hemisphere. This ties the two units together on any scene.
+
+## What each case finds, and what it cannot
+
+Each row is a deliberately wrong renderer run by `tests/validation/test_checks.py`. "Cannot" means the wrong renderer passes that case.
+
+| Fault | Found by | Cannot be found by |
+|---|---|---|
+| `K_dir` per unit horizontal irradiance | plates, mosaic | a receiver in shadow |
+| `K_sky` per unit irradiance (factor of pi) | plates, receiver, shadow edge | |
+| Sun azimuth counter-clockwise | tilted plate, shadow edge, box | horizontal plate, mosaic |
+| Sky azimuth counter-clockwise | tilted plate, receiver, box | horizontal plate, and any case with only an isotropic sky |
+| Anisotropic sky treated as isotropic | tilted plate, receiver, horizontal plate (through the lobe) | any case with only an isotropic sky |
+| Sky factor of a slope left out | receiver | |
+| Sun and sky pass through objects | receiver, shadow edge | horizontal plate |
+| One reflection only | ported sphere, two plates, coloured shadow | every other case |
+| Eight reflections where all are expected | ported sphere | two plates (the rest is too small) |
+| Channels reversed | plates, two plates, sphere | |
+| Image transposed | mosaic, shadow edge, box | horizontal plate |
+| Shift of half a pixel | mosaic, diagonal, shadow edge, box | horizontal plate |
+| Pixel centres instead of pixel averages | mosaic, slanted line, box | horizontal plate |
+| 0.5% too bright | plates, mosaic, two plates, sphere | |
+
+Limits of the individual cases:
+
+* 1, 5, 8: flat and shadow-free, so blind to visibility, sky direction (except 1b) and interreflection.
+* 2a: blind to any error that conserves energy, including wrong directions of scattering, wrong visibility and wrong geometry. It says nothing about the sun.
+* 2b: averages over the whole sphere, so it is nearly blind to the angular distribution of scattering.
+* 3: 4 to 7% of the signal is interreflected, so an error in that part is diluted about twentyfold. In 3b the floor's `K_dir` is nothing else.
+* 4, 6, 9: everything that casts a shadow is black. They cannot find a wrong colour of light reflected into a shadow; 3b can.
+* 7: judged by correlation, so blind to brightness, to spectral errors that leave the pattern, and to shifts below about a pixel.
+* 8: `mixture_residual` is blind to a shift shared by radiance and labels. `ShiftFinder` is not.
+* 10: every check passes for a renderer that is wrong in a linear and reciprocal way, for example one that renders the wrong geometry.
+
+## Blind spots: effects in the first image that nothing here tests
+
+1. **Reflection off the object that casts the shadow.** Every occluder is black. 3b tests light from a sunlit wall into a shadow cast by something else, for the sun and an isotropic sky. A car that shades the ground and also lights it, standing on it, is not tested.
+2. **Curved primitives.** Spheres appear only in the white furnace, where shape does not matter, and cylinders nowhere. The first example scene has both.
+3. **Meshes.** One mesh, without materials per face, texture or smooth normals. Import scale, axis order (glTF is y-up) and winding are not tested.
+4. **Object scale and combined rotations in the renderer.** The scenes rotate about one or two axes and never scale. `examples/scenes/vehicles.yaml` scales its shed.
+5. **The sun's disc.** The oracle is a sharp edge. `sunlit_fraction` gives the penumbra, but no case uses it. At 0.1 m pixels a 10 m building has a penumbra of about 0.2 m at 45 degrees.
+6. **Spectra between channels.** Three wavelengths at table nodes. Interpolation of reflectance and of `K` between transfer nodes (0.6% at a red edge, per ADR-0001) is not tested.
+7. **Many materials and objects.** At most 81 objects and 6 materials, so index overflow, id mix-ups beyond that and instancing are not tested. Instance and class masks are not compared at all.
+8. **Everything after transfer:** path radiance, transmittance, adjacency, coupling, band integration, noise and the written file. `match_orientation` can be applied to the final file, and should be.
+9. **Precision far from the origin.** All scenes are within 50 m of it, with the camera 50 to 500 m up. Single-precision self-intersection at orbital altitude or with coordinates of kilometres is not tested.
+10. **Wide fields of view.** Pixels are equal in image coordinates. The change of ground area and view angle across a wide image is tested only through the camera's own geometry, one or two degrees at most.
+11. **Non-Lambertian and transmitting surfaces**, terrain, and thin-leaf canopies: not in the scene format yet.
+12. **Sky from below the horizon.** All scenes have ground. A renderer that lights scenes from below would be hidden by it.
+13. **The scene document's meaning.** Oracles and tracer share one reading of transforms and of the camera. If the specification itself is ambiguous (image orientation, back faces of planes), both sides could agree on a reading that users do not expect.

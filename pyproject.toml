@@ -121,6 +121,7 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["tests"]
+pythonpath = ["."]  # `validation` is not part of the installed package
 addopts = [
   "-ra",
   "--strict-markers",

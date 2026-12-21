@@ -73,6 +73,7 @@ HASH_COLUMNS: tuple[tuple[str, str], ...] = (
     ("has_missing", "bool"),
     ("simulated", "bool?"),
     ("point_ranges_recorded", "bool"),
+    ("geometry_assumed", "bool"),
 )
 
 #: The columns added by format 2.1.0 (WP-1.3h).
@@ -90,8 +91,12 @@ NEW_IN_2_1 = frozenset(
         "point_ranges_recorded",
     }
 )
+#: The column added by format 2.2.0 (WP-1.3k).
+NEW_IN_2_2 = frozenset({"geometry_assumed"})
+#: The columns of format 2.1.x: without the 2.2.0 column.
+HASH_COLUMNS_2_1 = tuple(c for c in HASH_COLUMNS if c[0] not in NEW_IN_2_2)
 #: The columns of format 2.0.0: the same list without the new ones.
-HASH_COLUMNS_2_0 = tuple(c for c in HASH_COLUMNS if c[0] not in NEW_IN_2_1)
+HASH_COLUMNS_2_0 = tuple(c for c in HASH_COLUMNS_2_1 if c[0] not in NEW_IN_2_1)
 
 
 def canonical_json(value: object) -> bytes:
@@ -187,6 +192,8 @@ class Parts:
             values,
             HASH_COLUMNS_2_0
             if str(self.footer["pack_format_version"]).startswith("2.0.")
+            else HASH_COLUMNS_2_1
+            if str(self.footer["pack_format_version"]).startswith("2.1.")
             else HASH_COLUMNS,
         )
 
