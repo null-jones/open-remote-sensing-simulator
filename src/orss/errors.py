@@ -7,6 +7,12 @@ packages add specific subclasses here.
 The spectral core (:mod:`orss.core`) raises subclasses of :class:`SpectralError`,
 which also derives from :class:`ValueError` because every one of them reports an
 argument with an invalid value.
+
+Product I/O (:mod:`orss.io`) raises subclasses of :class:`ProductError`: invalid
+containers and options (:class:`InvalidProductError`, also a ``ValueError``), unsafe
+or occupied write targets, failed writes, and files that a reader refuses
+(:class:`ProductReadError` and its subclasses). Readers never let a bare library
+exception escape.
 """
 
 from collections.abc import Iterable
@@ -16,23 +22,45 @@ if TYPE_CHECKING:
     from orss.specs.issues import Issue
 
 __all__ = [
+    "CompressedChunkError",
+    "CorruptProductError",
     "GridMismatchError",
     "InvalidGridError",
     "InvalidPhysicalInputError",
+    "InvalidProductError",
     "InvalidResponseError",
     "InvalidSpectrumError",
+    "LimitExceededError",
+    "MissingChunkError",
+    "MissingProvenanceError",
     "OrssError",
     "OutputTooLargeError",
+    "ProductAccessError",
+    "ProductClosedError",
+    "ProductError",
+    "ProductNotFoundError",
+    "ProductReadError",
+    "ProductWriteError",
     "QuantityMismatchError",
     "ResponseOutsideGridError",
     "ResponseTruncatedError",
     "ResponseUndersampledError",
     "SchemaExportError",
+    "SourceOverwriteError",
     "SpecError",
     "SpecLoadError",
     "SpecValidationError",
     "SpectralError",
     "SpectrumShapeError",
+    "StoreChangedError",
+    "TargetExistsError",
+    "TruncatedDataError",
+    "UnknownMetadataKeyError",
+    "UnreplaceableTargetError",
+    "UnsafePathError",
+    "UnsupportedCodecError",
+    "UnsupportedProductError",
+    "WorkingDirectoryTargetError",
 ]
 
 
@@ -122,3 +150,117 @@ class OutputTooLargeError(SpectralError):
 
 class InvalidPhysicalInputError(SpectralError):
     """A wavelength, wavenumber or temperature is non-finite or not strictly positive."""
+
+
+# ---------------------------------------------------------------------- product I/O
+
+
+class ProductError(OrssError):
+    """Base class for errors raised by product I/O (:mod:`orss.io`)."""
+
+
+class InvalidProductError(ProductError, ValueError):
+    """A product, layer, band table, provenance block or writer/quick-look option has an
+    invalid value (the message names the field and what would be valid)."""
+
+
+class MissingProvenanceError(InvalidProductError):
+    """A writer was given a product without provenance; every written product needs one."""
+
+
+class UnsafePathError(ProductError):
+    """A path is refused for safety: a symlink, a name that is not a single plain file name,
+    a location outside the given directory, or a non-regular file where a file is needed."""
+
+
+class TargetExistsError(ProductError):
+    """The write target already exists and ``overwrite`` was not requested, or it exists as
+    a different kind of object (a file where a directory is needed, or the reverse)."""
+
+
+class UnreplaceableTargetError(TargetExistsError):
+    """``overwrite=True`` was given but the existing target is not recognisably an ORSS product
+    of the format being written (another kind of directory, a product of the other format, a
+    directory with extra entries). The writer refuses so that it never deletes user data;
+    nothing was changed."""
+
+
+class WorkingDirectoryTargetError(UnsafePathError):
+    """The write target is, or contains, the current working directory; replacing it would pull
+    the directory out from under the process. Nothing was written."""
+
+
+class ProductWriteError(ProductError):
+    """Writing failed for an operating-system reason (permissions, disk full, ...). The
+    partial output has been removed and any existing target left untouched."""
+
+
+class ProductReadError(ProductError):
+    """Base class for files and stores that a reader refuses."""
+
+
+class ProductAccessError(ProductReadError):
+    """The operating system refused or failed a read (no permission to search a directory,
+    an I/O error); the original ``OSError`` is the ``__cause__``."""
+
+
+class ProductNotFoundError(ProductReadError):
+    """The file or store to read does not exist."""
+
+
+class CorruptProductError(ProductReadError):
+    """A file or store is malformed or inconsistent: a header that does not parse, a size
+    that does not match the header, missing or damaged chunks, invalid metadata."""
+
+
+class LimitExceededError(ProductReadError):
+    """A file declares dimensions or sizes beyond the reader's limits (``orss.io.ReadLimits``);
+    nothing was allocated."""
+
+
+class UnsupportedProductError(ProductReadError):
+    """A well-formed file uses a feature this reader does not support (a data type, a
+    wavelength unit, a newer format version)."""
+
+
+class UnknownMetadataKeyError(UnsupportedProductError):
+    """A Zarr metadata document has a key outside the allow-list (for example
+    ``consolidated_metadata``, which would replace the documents the reader validated). The
+    message names the key and the document."""
+
+
+class UnsupportedCodecError(UnsupportedProductError):
+    """A Zarr array declares a codec chain other than the one ORSS writes (``bytes``, ``zstd``,
+    ``crc32c``), for example ``sharding_indexed``."""
+
+
+class MissingChunkError(CorruptProductError):
+    """A chunk file of a Zarr layer is absent. ORSS writes every chunk, so an absent chunk is
+    never read as the fill value."""
+
+
+class CompressedChunkError(CorruptProductError):
+    """A Zarr chunk's compressed frame is not exactly one zstd frame that declares the chunk's
+    decoded size (a decompression bomb, an unsized or concatenated frame, a skippable frame)."""
+
+
+class StoreChangedError(ProductReadError):
+    """The Zarr store that a lazy layer was opened from has been replaced, deleted or edited
+    since it was opened, so reading would return data that does not belong to the opened
+    product."""
+
+
+class ProductClosedError(ProductReadError):
+    """A layer of a lazy product was read after the product was closed (``close()`` or leaving
+    its ``with`` block). Reopen the store with ``read_zarr``."""
+
+
+class TruncatedDataError(CorruptProductError):
+    """Data ends before the metadata says it should: an ENVI data file shorter than its header
+    declares, or a Zarr chunk cut short. Raised alike by both readers."""
+
+
+class SourceOverwriteError(TargetExistsError):
+    """A writer was asked to write a lazy product over the very store it reads from. The source
+    would be replaced while it is being read; nothing was written. Write to another name and
+    rename it afterwards."""
