@@ -280,9 +280,9 @@ class Geometry:
             self.masks += mesh.masks
             own = np.asarray(mesh.face_mask)
             face_mask.append(np.where(own >= 0, own + start, -1))
-        self.face_mask = (
-            np.concatenate(face_mask) if face_mask else np.zeros(0, np.int64)
-        ).astype(np.int64)
+        self.face_mask = (np.concatenate(face_mask) if face_mask else np.zeros(0, np.int64)).astype(
+            np.int64
+        )
         self.v0, self.e1, self.e2 = join(v0, (3,)), join(e1, (3,)), join(e2, (3,))
         self.slot = join(slot, ()).astype(np.int64)
         self.normals = join(normals, (3, 3))

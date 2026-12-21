@@ -31,7 +31,7 @@ import json
 import os
 import re
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
 
@@ -394,8 +394,17 @@ class MaterialPack:
         try:
             return self._classes[class_name]
         except (KeyError, TypeError):
+            from orss.materials.taxonomy import load_taxonomy
+
+            cls = load_taxonomy().classes.get(class_name) if isinstance(class_name, str) else None
+            hint = (
+                f" ({class_name} is a physical {cls.model} model, not a diffuse albedo: no pack "
+                "holds reflectance for it)"
+                if cls is not None and cls.model != "reflectance"
+                else ""
+            )
             raise UnknownMaterialClassError(
-                f"no material class {class_name!r}; classes: {list(self._classes)}"
+                f"no material class {class_name!r}{hint}; classes: {list(self._classes)}"
             ) from None
 
     def get(self, spectrum_id: str) -> PackSpectrum:
@@ -531,6 +540,38 @@ class MaterialPack:
             for r in self.records
             if r.has_missing
         ]
+        return self._without(keep, dropped)
+
+    def subset(self, spectrum_ids: Iterable[str]) -> MaterialPack:
+        """The pack holding only these spectra (class names, values and records unchanged).
+
+        The others are added to the exclusion report with reason ``name_not_selected``.
+
+        Args:
+            spectrum_ids: ids of spectra in this pack.
+
+        Raises:
+            UnknownSpectrumError: an id is not in the pack.
+        """
+        wanted = set(spectrum_ids)
+        for spectrum_id in sorted(wanted):
+            self.get(spectrum_id)
+        keep = [row for row, r in enumerate(self.records) if r.spectrum_id in wanted]
+        dropped = [
+            Exclusion(
+                r.spectrum_id,
+                r.collection_id,
+                ReasonCode.NAME_NOT_SELECTED,
+                r.license,
+                "not in the list of spectrum ids of this subset",
+            )
+            for r in self.records
+            if r.spectrum_id not in wanted
+        ]
+        return self._without(keep, dropped)
+
+    def _without(self, keep: list[int], dropped: list[Exclusion]) -> MaterialPack:
+        """The pack of rows ``keep``, with ``dropped`` added to the exclusion report."""
         meta = self.metadata
         report = ExclusionReport.from_entries([*self.exclusions.entries, *dropped])
         meta["exclusions"] = report.to_dict()

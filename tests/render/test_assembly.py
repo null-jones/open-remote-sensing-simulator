@@ -654,3 +654,21 @@ def test_uniform_field_through_assembly_and_instrument() -> None:
             response, grid.wavelength_nm
         )
         np.testing.assert_allclose(measured[..., index], expected, rtol=1e-3)
+
+
+def test_a_prepared_environment_can_be_passed_on() -> None:
+    tables = analytic_tables()
+    wavelength_nm = tables.grid.wavelength_nm
+    background = ReflectanceBackground(
+        name="field", wavelength_nm=wavelength_nm, reflectance=np.full(len(wavelength_nm), 0.45)
+    )
+    block = TransferBlock(
+        wavelength_nm=wavelength_nm,
+        k_dir=np.full((2, 2, len(wavelength_nm)), 0.01),
+        k_sky=np.full((len(tables.sky_bases), 2, 2, len(wavelength_nm)), 0.05),
+    )
+    prepared = environment_from(tables, background, image_shape=(2, 2))
+    np.testing.assert_array_equal(
+        assemble_radiance(block, tables, environment=prepared).radiance_w_m2_sr_nm,
+        assemble_radiance(block, tables, environment=background).radiance_w_m2_sr_nm,
+    )

@@ -54,7 +54,7 @@ def scene(materials: dict[str, Any] | None = None, objects: dict[str, Any] | Non
         "schema_version": 0,
         "sun": {"type": "angles", "solar_zenith_deg": 30, "solar_azimuth_deg": 0},
         "ground": {"material": "x"},
-        "materials": {"x": MATERIAL} if materials is None else materials,
+        "materials": {"x": copy.deepcopy(MATERIAL)} if materials is None else materials,
         "objects": {} if objects is None else objects,
     }
 
@@ -184,6 +184,7 @@ CASES: list[Any] = [
         blocker_long_material_keys,
         Bound(2.0, 150, "0.10 s, 8 MB"),
         id="blocker-a-long-material-keys",
+        marks=pytest.mark.exhaustive,
     ),
     pytest.param(
         blocker_long_object_key_json, Bound(2.0, 150, "0.04 s, 3 MB"), id="blocker-b-long-key-json"
@@ -192,18 +193,28 @@ CASES: list[Any] = [
         blocker_long_object_key_yaml, Bound(2.0, 150, "0.05 s, 3 MB"), id="blocker-b-long-key-yaml"
     ),
     pytest.param(
-        unknown_fields_18000_by_10, Bound(5.0, 100, "0.22 s, 9 MB"), id="unknown-fields-18000x10"
+        unknown_fields_18000_by_10,
+        Bound(5.0, 100, "0.22 s, 9 MB"),
+        id="unknown-fields-18000x10",
+        marks=pytest.mark.exhaustive,
     ),
     pytest.param(
-        many_unknown_field_names, Bound(5.0, 250, "0.24 s, 44 MB"), id="many-unknown-field-names"
+        many_unknown_field_names,
+        Bound(5.0, 250, "0.24 s, 44 MB"),
+        id="many-unknown-field-names",
+        marks=pytest.mark.exhaustive,
     ),
     pytest.param(
-        many_unknown_references, Bound(5.0, 100, "0.13 s, 12 MB"), id="many-unknown-references"
+        many_unknown_references,
+        Bound(5.0, 100, "0.13 s, 12 MB"),
+        id="many-unknown-references",
+        marks=pytest.mark.exhaustive,
     ),
     pytest.param(
         objects_at_limit_all_invalid,
         Bound(5.0, 150, "0.14 s, 23 MB"),
         id="objects-at-limit-invalid",
+        marks=pytest.mark.exhaustive,
     ),
     pytest.param(
         materials_at_limit_all_invalid,
@@ -211,17 +222,22 @@ CASES: list[Any] = [
         id="materials-at-limit-invalid",
     ),
     pytest.param(
-        bands_at_limit_all_invalid, Bound(5.0, 100, "0.07 s, 15 MB"), id="bands-at-limit-invalid"
+        bands_at_limit_all_invalid,
+        Bound(5.0, 100, "0.07 s, 15 MB"),
+        id="bands-at-limit-invalid",
+        marks=pytest.mark.exhaustive,
     ),
     pytest.param(
         spectrum_at_limit_all_invalid,
         Bound(5.0, 100, "0.08 s, 14 MB"),
         id="spectrum-at-limit-invalid",
+        marks=pytest.mark.exhaustive,
     ),
     pytest.param(
         many_distinct_bad_values_yaml,
         Bound(10.0, 250, "0.42 s, 37 MB"),
         id="objects-over-limit-yaml",
+        marks=pytest.mark.exhaustive,
     ),
     pytest.param(
         bad_fields_45000_by_3_yaml,
@@ -336,6 +352,16 @@ def test_other_problems_are_still_reported_beside_an_over_long_collection() -> N
 # --------------------------------------------------------------------------- every level
 
 
+def test_built_documents_do_not_share_the_material_constant() -> None:
+    """WP-0.5 item 1: tests add huge keys to built documents, so a build must copy ``MATERIAL``.
+
+    When it did not, later tests in the same process failed, depending on test order.
+    """
+    for data in (scene(), full_scene_doc()):
+        data["materials"]["x"]["extra"] = 1
+        assert "extra" not in MATERIAL
+
+
 def sensor_doc() -> dict[str, Any]:
     return {
         "kind": "sensor",
@@ -364,7 +390,7 @@ def sensor_doc() -> dict[str, Any]:
 def full_scene_doc() -> dict[str, Any]:
     data = scene(
         {
-            "x": MATERIAL,
+            "x": copy.deepcopy(MATERIAL),
             "t": {
                 "reflectance": {
                     "type": "tabulated",
@@ -525,6 +551,7 @@ def test_pure_python_yaml_long_explicit_key_is_bounded(pure_python_yaml: Any) ->
     assert_bounded_issues(result)
 
 
+@pytest.mark.exhaustive
 def test_pure_python_yaml_over_long_collection_is_bounded(pure_python_yaml: Any) -> None:
     """WP-1.2b: with the pure-Python parser 6 000 objects give one wrong_length issue."""
     text, fmt = yaml_scene("".join(f"  o{i}: {{material: unknown{i}}}\n" for i in range(6000)))

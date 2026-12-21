@@ -460,16 +460,6 @@ changed once released) and may carry structured data in `details`.
 | `unknown_operation` | `UnknownOperationError` | No operation is registered under the given name; `valid` lists the registered names. |
 | `unsafe_job_output` | `UnsafeJobOutputError` | A job's output location is not safe to write: it left its project, passes through a symbolic link, or (without a project) is a protected or non-empty directory. `details`: `path` when known. |
 
-**Rendering and radiance assembly**
-
-| Code | Error | Meaning |
-|---|---|---|
-| `assembly_error` | `AssemblyError` | Base class for errors of radiance assembly. |
-| `assembly_mismatch` | `AssemblyMismatchError` | Transfer blocks, atmosphere tables or environment do not belong together. |
-| `invalid_transfer` | `InvalidTransferError` | A transfer block has a wrong shape, offset, grid or value. |
-| `render_error` | `RenderError` | The renderer does not do what was asked (material, camera, geometry, backend); the message names what would be valid. |
-| `unphysical_environment` | `UnphysicalEnvironmentError` | The surface-atmosphere coupling series does not converge. |
-
 **Product I/O**
 
 | code | class | when |
@@ -543,6 +533,21 @@ changed once released) and may carry structured data in `details`.
 | `unsupported_array_type` | `UnsupportedArrayTypeError` | A table array is a masked array (its hidden values would be used silently) or a complex array (its imaginary part would be dropped); only plain real arrays are accepted. |
 | `unsupported_sky_basis` | `UnsupportedSkyBasisError` | A sky basis cannot be rebuilt exactly from its name and spec through the registry of `orss.atmosphere.register_sky_basis`: its name is not registered, or the registered factory returns something different. Register the basis before building tables with it. |
 | `year_out_of_range` | `YearOutOfRangeError` | A year lies outside the validity of the solar position algorithm. |
+
+**Rendering**
+
+| Code | Error | Meaning |
+|---|---|---|
+| `render_error` | `RenderError` | The renderer does not do what was asked (material, camera, geometry, backend); the message names what would be valid. |
+
+**Radiance assembly**
+
+| code | class | when |
+|---|---|---|
+| `assembly_mismatch` | `AssemblyMismatchError` | Blocks, tables or environment do not belong together (sky bases, wavelength grids, image coverage, tables hash), or the tables' grid lies outside the transfer grid. |
+| `assembly` | `AssemblyError` | Base class for errors of radiance assembly (`orss.render`). |
+| `invalid_transfer` | `InvalidTransferError` | A `orss.render.transfer.TransferBlock` has a wrong shape, offset, wavelength grid or value (infinite or negative; NaN is allowed and means missing). |
+| `unphysical_environment` | `UnphysicalEnvironmentError` | The product of spherical albedo and environment reflectance is 1 or more, so the surface-atmosphere coupling series does not converge. |
 
 **Spectral core**
 

@@ -693,7 +693,7 @@ def assemble_radiance(
     transfer: TransferBlock,
     tables: AtmosphereTables,
     *,
-    environment: MeanTransfer | ReflectanceBackground | None = None,
+    environment: Environment | MeanTransfer | ReflectanceBackground | None = None,
     image_extent_m: tuple[float, float] | None = None,
     warnings: Iterable[Issue] = (),
 ) -> RadianceBlock:
@@ -705,10 +705,12 @@ def assemble_radiance(
     Args:
         transfer: the whole image.
         tables: the atmosphere tables.
-        environment: the surroundings; ``None`` takes the image's own mean.
+        environment: the surroundings, or a prepared :class:`Environment`; ``None`` takes the
+            image's own mean.
         image_extent_m: ``(height, width)`` on the ground, metres; used only with the image's
             own mean, see :meth:`EnvironmentAccumulator.finalize`.
-        warnings: warnings to carry into the provenance.
+        warnings: warnings to carry into the provenance; a prepared :class:`Environment`
+            already carries its own.
 
     Raises:
         AssemblyMismatchError: a non-zero offset, or as for the two passes.
@@ -720,6 +722,8 @@ def assemble_radiance(
         accumulator = EnvironmentAccumulator(transfer.shape)
         accumulator.add(transfer)
         terms = accumulator.finalize(tables, image_extent_m=image_extent_m, warnings=warnings)
+    elif isinstance(environment, Environment):
+        terms = environment
     else:
         terms = environment_from(tables, environment, image_shape=transfer.shape, warnings=warnings)
     return assemble_block(transfer, tables, terms)

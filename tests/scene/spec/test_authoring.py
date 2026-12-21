@@ -521,7 +521,7 @@ TEN_WRONG: list[tuple[str, Any, str, str]] = [
 
 
 @pytest.mark.parametrize(
-    ("name", "edit", "path", "help_text"), TEN_WRONG, ids=lambda v: str(v)[:30]
+    ("name", "edit", "path", "help_text"), TEN_WRONG, ids=[case[0] for case in TEN_WRONG]
 )
 def test_plausible_mistakes_name_the_path_and_the_fix(
     name: str, edit: Any, path: str, help_text: str

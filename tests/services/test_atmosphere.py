@@ -190,6 +190,8 @@ EXAMPLE_RUNS = {
     "flat_site_sentinel2": None,
     "vehicles_uav": ("sensor", "/platform/altitude_m"),
     "field_spectrometer": ("sensor", "/platform/altitude_m"),
+    # These two set the altitude in the run document. WP-1.10a passes the effective acquisition
+    # here, and the issue should then point at run:/acquisition/sensor_altitude_m.
     "car_park": ("sensor", "/platform/altitude_m"),
     "orchard": ("sensor", "/platform/altitude_m"),
 }
