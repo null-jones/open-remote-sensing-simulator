@@ -191,7 +191,16 @@ nodata, and the provenance file name with its SHA-256 (the reader checks it).
 * **Interleaves:** `bsq` (default), `bil`, `bip`. **Byte orders:** `little` (default),
   `big`. The data type is written unchanged.
 * `read_envi` reads these bundles back exactly, and third-party ENVI files (kind `other`,
-  unit `unknown`, no provenance; wavelengths in micrometres are converted to nm).
+  unit `unknown`, no provenance; wavelengths in micrometres are converted to nm). The data
+  are read into memory by default; `mmap=True` maps the file instead, which is only for
+  local files nobody else can change (a file truncated under a live map kills the process
+  with `SIGBUS`). A header may start with a UTF-8 byte-order mark. `wavelength units =
+  Unknown` means no unit is stated: the layer gets no band table (units are never guessed).
+  `data ignore value` is honoured (an integer file's value may be written `0` or `0.0`; in a
+  float file `nan` is nodata and a finite value becomes NaN, which needs `mmap=False`). A
+  directory is read only if it holds exactly one bundle; a provenance file that the header
+  does not bind with an `orss provenance sha256` line is refused unless
+  `ignore_unbound_provenance=True`.
 
 ```python
 bundle = write_envi(product, "radiance", workdir, "radiance.envi", interleave="bil")
@@ -295,7 +304,22 @@ assert quicklook(product["radiance"], bands=0).png == quicklook(product["radianc
   `keep_dtype=True` for exact float64 round trips.
 * Writers never write outside the target directory, refuse to overwrite unless asked,
   refuse symlinks, build the output in a hidden temporary sibling and rename it into place;
-  a failed write leaves no partial output.
+  a failed write leaves no partial output. File-system failures (permissions, path too
+  long) are raised as ORSS errors with the `OSError` as `__cause__`.
+* `overwrite=True` replaces a directory only if it is recognisably a product of the same
+  format: for Zarr, a store whose `zarr.json` carries the ORSS product marker and holds
+  nothing but its layer directories; for ENVI, a bundle of exactly `<layer>.img`,
+  `<layer>.hdr` and `<layer>.provenance.json` with an ORSS header. Anything else (user files,
+  an empty directory, extra or hidden entries, symlinks, a product of the other format) is
+  refused with `UnreplaceableTargetError` and left untouched. A target that is, or contains,
+  the current working directory is refused (`WorkingDirectoryTargetError`).
+* **After a hard kill.** An overwrite moves the old product to `.<name>.<16 hex>.old`,
+  renames the new one (built as `.<name>.<16 hex>.tmp`) into place, then deletes the backup.
+  A normal failure or `KeyboardInterrupt` cleans up and restores. If the process is killed
+  (power loss, `SIGKILL`) it can leave a `.<name>.<16 hex>.tmp` (a partial new product) or
+  `.<name>.<16 hex>.old` (the complete old product) next to the target, and, if the kill
+  fell between the two renames, no target at all. Both hidden names are safe to delete; if
+  the target is missing, rename the `.old` directory back to the target name first.
 
 ## 7. Read limits: untrusted files
 
