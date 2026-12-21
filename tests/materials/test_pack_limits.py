@@ -249,7 +249,9 @@ def test_an_oversize_grid_is_refused_in_a_few_megabytes(warmup: Path, big_grid_f
     assert refused["delta_mb"] < 20
     loaded = probe(warmup, big_grid_file, json.dumps({"max_grid_points": 30_000}))
     assert loaded["outcome"] == "loaded 300 spectra"
-    assert loaded["delta_mb"] > 30
+    # Either measure shows the 24 MB of values; the resident delta alone can stay at 0 where the
+    # allocator reuses memory freed during the imports (glibc on Linux CI).
+    assert max(loaded["delta_mb"], loaded["traced_mb"]) > 20
 
 
 def test_the_tight_preset_refuses_the_oversize_grid_too(warmup: Path, big_grid_file: Path) -> None:
