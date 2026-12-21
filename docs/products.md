@@ -131,7 +131,7 @@ assert '"seed":"1234"' in text
 assert provenance.spectra[0].license == "CC0-1.0"
 ```
 
-## 3. Zarr layout (layout as implemented; under test by another work package)
+## 3. Zarr layout
 
 `write_zarr(product, directory, name)` writes a Zarr **v3** group at `directory/name`
 (atomically; it refuses to overwrite unless `overwrite=True`):
@@ -145,7 +145,8 @@ assert provenance.spectra[0].license == "CC0-1.0"
 * `orss_product` holds `format` (`orss.product`), `format_version` (1) and the ordered list
   of layer names.
 * `provenance` (group attribute) is the provenance block as JSON.
-* `georeference` is reserved for later work packages (`null` unless given).
+* `georeference` is an opaque JSON object the caller supplies (the geometry work packages will
+  define its content), stored and returned unchanged; `null` if none was given.
 * Each array's `orss_layer` attribute holds `kind`, `unit`, `nodata` (`"NaN"` for float
   layers, an integer, or null), `description`, `source_dtype` and `bands`
   (`{"centre_nm": [...], "fwhm_nm": [...] | null, "names": [...] | null}` or null).
@@ -183,6 +184,47 @@ opened = read_zarr(store_path)
 assert opened.provenance == product.provenance
 assert np.array_equal(opened["radiance"][...], radiance, equal_nan=True)
 assert opened.load()["labels"].nodata == -1
+opened.close()  # release the store's directory handle now (see below)
+```
+
+**Closing.** An opened product holds one directory handle on its store until it is closed.
+Use `with read_zarr(path) as product:` or call `product.close()`; closing twice is harmless,
+and after it any read of a layer raises `ProductClosedError` (layers already loaded into
+memory stay usable, and so do `names` and `provenance`). A product that is never closed
+releases its handle when it is garbage-collected, but only then.
+
+**Copying and converting without loading.** `write_zarr` and `write_envi` accept a lazy
+`ZarrProduct` as well as an in-memory `Product`, and read it block by block, so a product far
+larger than memory can be copied, re-chunked (`chunk_side=`) or converted. A layer needs only
+the small `LayerSource` interface (`orss.io.product.LayerSource`): `shape`, `dtype`, `name`,
+`kind`, `unit`, `bands`, `nodata`, `description` and
+`read_block(rows, cols=slice(None), bands=slice(None))`, which both `Layer` and `ZarrLayer`
+provide.
+
+| Writer | Block | Peak extra memory | Source reads |
+|---|---|---|---|
+| `write_zarr` | the rows of one output chunk row, and as many whole chunk columns as fit in `ZARR_WRITE_BLOCK_BYTES` (16 MiB), at least one chunk | about the block, plus a converted copy of one chunk and the encoder's buffers (a few chunks) | every sample once; every row once when a chunk row of full width fits the block budget, else once per group of chunk columns |
+| `write_envi`, `bil` / `bip` | whole rows, up to `WRITE_BLOCK_BYTES` (16 MiB), rounded to the source's chunk rows when that fits twice the budget; a single row longer than the budget in column pieces | about the block (`bil` also holds its transposed copy) | every sample once; every row once |
+| `write_envi`, `bsq` | one band of up to `WRITE_BLOCK_BYTES` of rows | one band of the block | every sample once, but **every row is read once per band** (each read decodes the chunks holding that band), so a `bsq` conversion costs `bands` times the decoding work of `bil`/`bip` |
+
+On top of the block, reading a Zarr layer decodes up to 10 source chunks at a time (Zarr's
+default concurrency), so the bound is independent of the layer's size but not of the source's
+chunk size. Measured on a 205 MB layer in 64 x 64 chunks: the peak resident size grows by 25
+to 53 MB (see `tests/io/test_bounded_conversion.py`).
+
+Writing a lazy product over the store it is read from (same target, `overwrite=True`) raises
+`SourceOverwriteError` before anything is written, since the source would be replaced while it
+is read; write to another name and rename. If the source changes while it is copied, the
+reader's check raises `StoreChangedError`, and the writer, being atomic, leaves no partial
+output and an existing target untouched.
+
+```python
+with read_zarr(store_path) as lazy:
+    copied = write_zarr(lazy, workdir, "copy.zarr", keep_dtype=True, chunk_side=4)
+    converted = write_envi(lazy, "radiance", workdir, "from_zarr.envi", interleave="bip")
+with read_zarr(copied) as again:
+    assert np.array_equal(again["radiance"][...], radiance, equal_nan=True)
+assert np.array_equal(read_envi(converted)["radiance"].data, radiance, equal_nan=True)
 ```
 
 ## 4. ENVI layout
@@ -206,6 +248,11 @@ of the data file (`orss data sha256`). The reader checks both.
 
 * **Data types:** 1 uint8, 2 int16, 3 int32, 4 float32, 5 float64, 12 uint16. Layers of any
   other dtype are refused (`InvalidProductError`).
+* **Source.** The layer may be in memory or a lazy `ZarrLayer` (see section 3 for how it is
+  read in blocks and how often).
+* **What is not carried.** See the table "What each format preserves" below: ENVI writes one
+  layer, no georeference (a product that has one is refused unless `drop_georeference=True`)
+  and refuses what it cannot hold.
 * **Interleaves:** `bsq` (default), `bil`, `bip`. **Byte orders:** `little` (default),
   `big`. The data type is written unchanged.
 * `read_envi` reads these bundles back exactly, and third-party ENVI files (kind `other`,
@@ -218,7 +265,8 @@ of the data file (`orss data sha256`). The reader checks both.
   float file `nan` is nodata and a finite value becomes NaN, which needs `mmap=False`). A
   directory is read only if it holds exactly one bundle; a provenance file that the header
   does not bind with an `orss provenance sha256` line is refused unless
-  `ignore_unbound_provenance=True`.
+  `ignore_unbound_provenance=True`. A header whose `orss format version` is newer than this
+  reader's is refused (`UnsupportedProductError`).
 * **The data file is bound to its header.** Reading into memory (the default) hashes the
   data file while it is read (one pass) and refuses a file whose SHA-256 differs from the
   header's `orss data sha256` (hex in either case), so a replaced `.img` under an intact header
@@ -250,7 +298,35 @@ assert again["radiance"].unit == "W m-2 sr-1 nm-1"
 assert again.provenance == product.provenance
 ```
 
-## 5. Quick-looks
+## 5. What each format preserves
+
+What a write followed by a read gives back, per property. "Refused" means the writer raises
+`InvalidProductError` before writing anything; nothing is dropped without a refusal or a
+statement in this table. Each row id is tested by the test of that name in
+`tests/io/test_preservation.py`.
+
+| Row | Zarr (whole product) | ENVI (one 3-D layer) |
+|---|---|---|
+| `values-exact` | every value bit for bit (NaN, -0.0, extremes) in every dtype | the same, in its six dtypes (below) |
+| `float64-narrowing` | float64 is stored as float32 unless `keep_dtype=True`; the original dtype is recorded (`source_dtype`); a finite value beyond float32 is an error | float64 is written as float64 |
+| `dtype-refused` | stores bool, int8-int64, uint8-uint64, float32, float64 | **refused:** bool, int8, uint32, int64, uint64 (stores uint8, int16, uint16, int32, float32, float64) |
+| `name-kind-unit` | preserved | preserved (`orss layer name`, `kind`, `unit` header keys) |
+| `nodata` | preserved: an integer, NaN, or none | preserved (also as ENVI's `data ignore value` for integers) |
+| `description` | preserved | preserved if ASCII without leading or trailing spaces |
+| `description-refused` | any text | **refused:** a non-ASCII description, or one with leading or trailing spaces |
+| `band-table` | centres, FWHM, names, in the given order | the same (`wavelength`, `fwhm`, `band names`, in nm) |
+| `provenance` | complete, in the group's attributes | complete, in `<layer>.provenance.json` bound by SHA-256 |
+| `georeference` | preserved | **refused** unless `drop_georeference=True`, then not written (no ENVI field) |
+| `other-layers` | all layers | only the layer named in the call is written; the others are not (an explicit argument, not a surprise) |
+| `layer-order` | preserved | not applicable (one layer) |
+| `two-d-refused` | 2-D layers stored | **refused:** a 2-D layer (ENVI needs rows, columns, bands) |
+| `byte-order` | little-endian always | little or big as asked, recorded in the header |
+| `data-digest` | crc32c per chunk, checked on every read | SHA-256 of the data file in the header, checked when read into memory (not with `mmap=True`) |
+
+No layer carries a georeference of its own: it belongs to the product (`Product.georeference`,
+an opaque JSON object), which is why the ENVI writer checks the product.
+
+## 6. Quick-looks
 
 A quick-look is an 8-bit PNG for people and for language models to look at: three bands as
 RGB, or one band as grey. `render_quicklook(source, ...)` returns a `Quicklook` (the PNG bytes plus
@@ -296,8 +372,8 @@ lazily read `ZarrLayer` or a NumPy array `(rows, cols[, bands])`.
   (mean) unless you pass `categorical=True`; `categorical=False` forces the mean for a mask.
   The result's `downsample` field says which was used.
 * **Memory.** The bands shown are read together in blocks of whole source rows (about 4
-  million samples, at least one row; each row is read once, so a lazily read Zarr chunk is
-  decoded once) and reduced as they are read, by summing rows and then columns: no `f x f`
+  million samples, at least one row; each row is read once; a Zarr chunk that straddles two
+  blocks is decoded for both) and reduced as they are read, by summing rows and then columns: no `f x f`
   expansion is ever built. Peak working memory is a small multiple (about 5 x 8 bytes per
   sample) of one block, or of one row if a row is longer than a block, plus the output
   image, whatever the aspect ratio or `max_dim`.
@@ -328,12 +404,13 @@ assert (
 )
 ```
 
-## 6. Determinism and its limits
+## 7. Determinism and its limits
 
 * **Provenance** is canonical JSON: equal content gives equal bytes. No clock, host name or
   path is recorded unless you put it in `extra`.
 * **ENVI** bundles contain no timestamps; the same product and options give the same bytes
-  (header, data and provenance files).
+  (header, data and provenance files), whether the layer is written from memory or from a
+  lazy Zarr layer.
 * **Zarr** stores contain no timestamps; two writes of the same product with the same
   options gave identical files in the repository's tests of the current Zarr and zstd
   versions. The guaranteed property is that reading gives back the same arrays and
@@ -365,7 +442,7 @@ assert (
   fell between the two renames, no target at all. Both hidden names are safe to delete; if
   the target is missing, rename the `.old` directory back to the target name first.
 
-## 7. Read limits: untrusted files
+## 8. Read limits and errors: untrusted files
 
 Every file or store given to a reader is treated as untrusted, because a hostile or damaged
 file can declare absurd sizes. Before anything is allocated or memory-mapped, readers check
@@ -404,3 +481,35 @@ except LimitExceededError as error:
 else:
     raise AssertionError("the limit should have been enforced")
 ```
+
+**Which error for which failure.** Both readers raise the same class for the same defect
+(`tests/io/test_reader_consistency.py` builds each defect in both formats and compares the
+exact class). The classes are subclasses of `orss.errors.ProductReadError` unless noted.
+
+| Defect | Class (both readers) |
+|---|---|
+| path does not exist | `ProductNotFoundError` |
+| a plain file that is not a product (a file where the Zarr store directory is expected; a non-header file given to ENVI) | `CorruptProductError` |
+| a directory where a file is expected (`zarr.json`, the ENVI data or provenance file) | `UnsafePathError` |
+| a symlink inside the product | `UnsafePathError` |
+| a product of the other format | `UnsupportedProductError` |
+| data cut short (a chunk, the data file) | `TruncatedDataError` (a `CorruptProductError`) |
+| declared size beyond the limits | `LimitExceededError` |
+| provenance missing (key null, sidecar file gone) | `CorruptProductError` |
+| provenance that fails validation | `CorruptProductError` |
+| newer format version, newer provenance schema | `UnsupportedProductError` |
+| the operating system refuses or fails an access (permissions, path too long, I/O error), also on a chunk at read time | `ProductAccessError`, the `OSError` as `__cause__` |
+| a read after `close()` | `ProductClosedError` |
+
+Changed by this table: `read_zarr` on a store directory without search permission, on a path
+over the system limit, and on a chunk that cannot be read now raise `ProductAccessError`
+(they raised `ProductNotFoundError`, a bare `OSError` and `CorruptProductError`); a truncated
+Zarr chunk and a short ENVI data file both raise `TruncatedDataError` (they raised
+`CompressedChunkError` and `CorruptProductError`); an ENVI bundle whose header names a missing
+provenance file raises `CorruptProductError` (it was `ProductNotFoundError`); an ENVI header
+with a newer `orss format version` is refused (it was read); each reader recognises a product
+of the other format (`UnsupportedProductError`, it was a not-found or "not an ORSS product"
+error). The two formats must differ in how a defect is made (a Zarr store keeps its provenance
+in `zarr.json`, an ENVI bundle in a sidecar file), never in the class it raises. One remaining
+difference: an ENVI header without any `orss` provenance keys is a third-party file and reads
+with no provenance, whereas a Zarr store always has provenance.

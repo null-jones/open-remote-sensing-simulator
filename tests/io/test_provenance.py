@@ -21,8 +21,8 @@ from orss.errors import (
     UnsupportedProductError,
 )
 from orss.io import PROVENANCE_SCHEMA_VERSION, Product, Provenance, SpectrumSource
+from orss.io.product import require_provenance
 from orss.io.provenance import MAX_SEED
-from orss.io.zarr_io import require_provenance
 
 PROFILE = settings(
     derandomize=True,
@@ -431,7 +431,7 @@ def test_loading_rejects_bad_value_types() -> None:
 
 
 def test_writers_refuse_a_product_without_provenance(product: Product) -> None:
-    """WP-1.7 AC2: the check every writer calls (require_provenance in zarr_io, also used by the
+    """WP-1.7 AC2: the check every writer calls (require_provenance in product.py, also used by the
     ENVI writer) refuses a product with no provenance with MissingProvenanceError, and returns
     the provenance when present."""
     assert require_provenance(product) is product.provenance

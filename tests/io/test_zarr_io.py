@@ -268,10 +268,11 @@ def test_float64_inf_and_nan_survive_float32_default(tmp_path: Path) -> None:
 # --------------------------------------------------------------------- task 3: independent reader
 
 
-def test_independent_reader_values_chunks_codecs_attrs(tmp_path: Path, product: Product) -> None:
+def test_independent_reader_values_chunks_codecs_attrs(tmp_path: Path) -> None:
     """WP-1.7 AC3: plain zarr calls (not the ORSS reader) see the documented layout: values,
     chunk shape, codec chain (bytes little-endian, zstd, crc32c), fill value, dimension names,
     band tables, units, kinds and provenance in attributes."""
+    product = make_product(georeference=True)
     out = write_zarr(product, tmp_path, "p.zarr")
     group = zarr.open_group(out, mode="r")
     assert group.metadata.zarr_format == 3

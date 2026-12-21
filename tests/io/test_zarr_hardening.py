@@ -34,6 +34,7 @@ from orss.errors import (
     LimitExceededError,
     MissingChunkError,
     StoreChangedError,
+    TruncatedDataError,
     UnknownMetadataKeyError,
     UnsafePathError,
     UnsupportedCodecError,
@@ -400,8 +401,12 @@ def test_b2_frames_that_are_not_one_sized_frame_are_refused(
     """B2(b): a frame declaring another size, declaring none, followed by more frames or bytes,
     preceded by a skippable frame, truncated, with an oversized block, with more blocks than
     the chunk can need, or regenerating more than declared is refused by check_zstd_frame."""
-    with pytest.raises(CompressedChunkError, match=fragment):
+    # WP-1.7h item 4: a frame that is cut short is TruncatedDataError (the class the ENVI reader
+    # raises for a short data file); every other refusal stays CompressedChunkError.
+    expected = TruncatedDataError if "truncated" in fragment else CompressedChunkError
+    with pytest.raises(expected, match=fragment) as caught:
         check_zstd_frame(data, decoded, "t")
+    assert type(caught.value) is expected
 
 
 def test_b2_frame_header_flags_are_refused() -> None:
