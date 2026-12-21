@@ -1,10 +1,14 @@
 """Tests for orss.core.spectrum: Quantity, Spectrum, integrate (WP-1.1 AC2)."""
 
 import copy
+import inspect
 import math
 import operator
 import pickle
+import re
+import textwrap
 from collections.abc import Callable
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -165,9 +169,9 @@ def test_arithmetic_quantity_rules() -> None:
     with pytest.raises(QuantityMismatchError, match="cannot be divided by a spectral density"):
         _ = trans / irr
     for a, b in ((refl, trans), (trans, refl)):
-        with pytest.raises(QuantityMismatchError, match="with_quantity"):
+        with pytest.raises(QuantityMismatchError, match=r"\.multiply\(other, quantity"):
             _ = a * b
-        with pytest.raises(QuantityMismatchError, match="with_quantity"):
+        with pytest.raises(QuantityMismatchError, match=r"\.divide\(other, quantity"):
             _ = a / b
 
 
@@ -388,3 +392,252 @@ def test_integrate_propagates_nan() -> None:
     result = integrate(spec([[1.0, np.nan, 3.0, 4.0], [1.0, 2.0, 3.0, 4.0]]))
     assert np.isnan(result[0])
     assert np.isfinite(result[1])
+
+
+# ------------------------------------------------------------------ explicit-result methods
+
+PHYSICS_DOC = Path(__file__).parents[2] / "docs" / "physics" / "spectral.md"
+
+
+def _literal_blocks(docstring: str) -> list[str]:
+    """Indented code blocks that follow a line ending in '::' in a docstring."""
+    blocks: list[str] = []
+    lines = inspect.cleandoc(docstring).splitlines()
+    i = 0
+    while i < len(lines):
+        if lines[i].rstrip().endswith("::"):
+            j = i + 1
+            block: list[str] = []
+            while j < len(lines) and (lines[j].startswith("    ") or not lines[j].strip()):
+                block.append(lines[j])
+                j += 1
+            blocks.append(textwrap.dedent("\n".join(block)))
+            i = j
+        else:
+            i += 1
+    return blocks
+
+
+def test_docstring_and_doc_examples_run() -> None:
+    """Every example in the with_quantity/multiply/divide/complement docstrings and the python
+    block in docs/physics/spectral.md section 1 executes, and gives the stated results."""
+    namespace: dict[str, object] = {
+        "math": math,
+        "np": np,
+        "L": spec([1.0, 2.0, 3.0, 4.0], Quantity.RADIANCE),
+        "E": spec([2.0, 4.0, 5.0, 8.0], Quantity.IRRADIANCE),
+        "rho": spec([0.1, 0.2, 0.3, 0.4], Quantity.REFLECTANCE),
+        "reflectance": spec([0.1, 0.2, 0.3, 0.4], Quantity.REFLECTANCE),
+    }
+    ran = 0
+    for method in (Spectrum.with_quantity, Spectrum.multiply, Spectrum.divide, Spectrum.complement):
+        for block in _literal_blocks(method.__doc__ or ""):
+            exec(block, dict(namespace))  # noqa: S102 - our own docstring examples
+            ran += 1
+    assert ran == 4  # with_quantity, multiply, divide, complement: one example each
+    section = PHYSICS_DOC.read_text(encoding="utf-8")
+    blocks = re.findall(r"```python\n(.*?)```", section.split("## 2. Grids")[0], re.S)
+    assert len(blocks) == 1
+    doc_ns: dict[str, object] = {}
+    exec(blocks[0], doc_ns)  # noqa: S102 - our own doc example
+    # Independent oracle: L = E rho / pi, and pi L / E gives rho back.
+    np.testing.assert_allclose(
+        doc_ns["L"].values,  # type: ignore[attr-defined]
+        np.array([1.5, 1.8, 1.7]) * np.array([0.2, 0.3, 0.4]) / math.pi,
+        rtol=1e-15,
+        atol=0,
+    )
+    np.testing.assert_allclose(
+        doc_ns["rho_back"].values,  # type: ignore[attr-defined]
+        [0.2, 0.3, 0.4],
+        rtol=1e-14,
+        atol=0,
+    )
+    assert doc_ns["rho_tau"].quantity is Quantity.REFLECTANCE  # type: ignore[attr-defined]
+    np.testing.assert_allclose(
+        doc_ns["emissivity"].values,  # type: ignore[attr-defined]
+        [0.8, 0.7, 0.6],
+        rtol=1e-15,
+        atol=0,
+    )
+
+
+def test_multiply_and_divide_values_and_labels() -> None:
+    """multiply/divide reproduce hand values and carry the requested label, for a spectrum
+    and a scalar operand and for leading-axis broadcasting."""
+    rho = spec([0.1, 0.2, 0.4, 0.5], Quantity.REFLECTANCE)
+    tau = spec([0.5, 0.25, 0.5, 0.2], Quantity.TRANSMITTANCE)
+    product = rho.multiply(tau, quantity="reflectance")
+    assert product.quantity is Quantity.REFLECTANCE
+    # hand products: 0.05, 0.05, 0.2, 0.1 (each within one rounding of the float64 product)
+    np.testing.assert_allclose(product.values, [0.05, 0.05, 0.2, 0.1], rtol=1e-15, atol=0)
+    quotient = rho.divide(tau, quantity=Quantity.TRANSMITTANCE)
+    assert quotient.quantity is Quantity.TRANSMITTANCE
+    np.testing.assert_allclose(quotient.values, [0.2, 0.8, 0.8, 2.5], rtol=1e-15, atol=0)
+    # reflectance factor from radiance and irradiance: pi L / E.
+    radiance = spec([1.0, 2.0, 3.0, 4.0], Quantity.RADIANCE)
+    irradiance = spec([2.0, 4.0, 5.0, 8.0], Quantity.IRRADIANCE)
+    factor = radiance.multiply(math.pi, quantity="radiance").divide(
+        irradiance, quantity="reflectance"
+    )
+    assert factor.quantity is Quantity.REFLECTANCE
+    np.testing.assert_allclose(
+        factor.values, [math.pi / 2, math.pi / 2, 3 * math.pi / 5, math.pi / 2], rtol=1e-15, atol=0
+    )
+    # radiance from irradiance and reflectance: E rho / pi
+    out = irradiance.multiply(rho / math.pi, quantity="radiance")
+    assert out.quantity is Quantity.RADIANCE
+    np.testing.assert_allclose(
+        out.values, [0.2 / math.pi, 0.8 / math.pi, 2.0 / math.pi, 4.0 / math.pi], rtol=1e-15, atol=0
+    )
+    # scalars of every real kind; broadcasting of leading axes
+    np.testing.assert_allclose(
+        rho.multiply(np.float32(2), quantity="response").values,
+        [0.2, 0.4, 0.8, 1.0],
+        rtol=1e-15,
+        atol=0,
+    )
+    np.testing.assert_allclose(
+        rho.divide(4, quantity="response").values, [0.025, 0.05, 0.1, 0.125], rtol=1e-15, atol=0
+    )
+    stack = spec(np.arange(1.0, 9.0).reshape(2, 4), Quantity.REFLECTANCE)
+    np.testing.assert_allclose(
+        stack.multiply(tau, quantity="reflectance").values,
+        np.arange(1.0, 9.0).reshape(2, 4) * [0.5, 0.25, 0.5, 0.2],
+        rtol=1e-15,
+        atol=0,
+    )
+    # the operators keep their strictness
+    with pytest.raises(QuantityMismatchError):
+        _ = rho * tau
+
+
+def test_multiply_divide_complement_are_immutable_and_nan_propagates() -> None:
+    """Results are ordinary immutable Spectrums; NaN propagates; inputs are untouched."""
+    a = spec([0.1, math.nan, 0.4, 0.5], Quantity.REFLECTANCE)
+    b = spec([0.5, 0.5, 0.5, 0.5], Quantity.TRANSMITTANCE)
+    for result in (
+        a.multiply(b, quantity="reflectance"),
+        a.divide(b, quantity="reflectance"),
+        a.complement(quantity="emissivity"),
+    ):
+        assert isinstance(result, Spectrum)
+        assert np.isnan(result.values[1])
+        assert np.isfinite(result.values[[0, 2, 3]]).all()
+        with pytest.raises(ValueError, match="WRITEABLE"):
+            result.values.flags.writeable = True
+        with pytest.raises(AttributeError, match="immutable"):
+            result._quantity = Quantity.RADIANCE  # type: ignore[misc]
+    assert a.values[0] == 0.1
+    assert a.multiply(b, quantity="reflectance").values.base is not a.values.base
+
+
+def test_complement_values_labels_and_refusals() -> None:
+    """complement gives 1 - values with the requested label for every dimensionless quantity
+    and refuses spectral densities."""
+    rho = spec([0.0, 0.25, 0.5, 1.5], Quantity.REFLECTANCE)
+    eps = rho.complement(quantity="emissivity")
+    assert eps.quantity is Quantity.EMISSIVITY
+    np.testing.assert_allclose(eps.values, [1.0, 0.75, 0.5, -0.5], rtol=1e-15, atol=0)
+    for quantity in (Quantity.TRANSMITTANCE, Quantity.EMISSIVITY, Quantity.RESPONSE):
+        assert spec([0.25] * 4, quantity).complement(quantity="response").values[0] == 0.75
+    for density in (Quantity.RADIANCE, Quantity.IRRADIANCE):
+        with pytest.raises(QuantityMismatchError, match="dimensionless"):
+            spec([0.25] * 4, density).complement(quantity="emissivity")
+    with pytest.raises(InvalidSpectrumError, match="valid quantities"):
+        rho.complement(quantity="albedo")
+    with pytest.raises(TypeError):
+        rho.complement()  # type: ignore[call-arg]
+
+
+def test_multiply_and_divide_errors_are_specific() -> None:
+    """Mismatched grids, non-broadcastable shapes, division by zero, non-finite scalars,
+    unknown labels and a missing quantity each raise the specific exception."""
+    a = spec([1.0, 2.0, 3.0, 4.0])
+    for method in (a.multiply, a.divide):
+        with pytest.raises(GridMismatchError):
+            method(spec([1.0, 2.0, 3.0, 4.0], grid=OTHER_GRID), quantity="radiance")
+        for bad in (math.inf, -math.inf, math.nan, 10**400):
+            with pytest.raises(InvalidSpectrumError, match="scalar"):
+                method(bad, quantity="radiance")
+        with pytest.raises(InvalidSpectrumError, match="valid quantities"):
+            method(2.0, quantity="albedo")
+        with pytest.raises(TypeError):
+            method(2.0)  # type: ignore[call-arg]
+        with pytest.raises(TypeError):
+            method(2.0, "radiance")  # type: ignore[misc]
+    wide, tall = spec(np.ones((2, 4))), spec(np.ones((3, 4)))
+    with pytest.raises(SpectrumShapeError, match="broadcast"):
+        wide.multiply(tall, quantity="radiance")
+    with pytest.raises(SpectrumShapeError, match="broadcast"):
+        wide.divide(tall, quantity="radiance")
+    # division by zero: a zero scalar and a zero element, and 0/0
+    with pytest.raises(InvalidSpectrumError, match="division by zero"):
+        a.divide(0.0, quantity="radiance")
+    with pytest.raises(InvalidSpectrumError, match="division by zero"):
+        a.divide(0, quantity="radiance")
+    with pytest.raises(InvalidSpectrumError, match="division by zero"):
+        a.divide(spec([1.0, 0.0, 1.0, 1.0], Quantity.IRRADIANCE), quantity="reflectance")
+    with pytest.raises(InvalidSpectrumError, match="division by zero"):
+        spec([0.0] * 4).divide(spec([0.0] * 4), quantity="reflectance")
+    # overflow is refused, not turned into inf
+    with pytest.raises(InvalidSpectrumError, match="overflows"):
+        spec([1e300] * 4).multiply(1e10, quantity="radiance")
+    with pytest.raises(InvalidSpectrumError, match="overflows"):
+        spec([1e300] * 4).divide(1e-10, quantity="radiance")
+
+
+# ------------------------------------------------------------------ non-Spectrum operands
+
+BAD_OPERANDS: list[tuple[str, object]] = [
+    ("masked", np.ma.masked_array([2.0, 2.0, 2.0, 2.0], mask=[True, False, False, False])),
+    ("masked-nomask", np.ma.masked_array([2.0, 2.0, 2.0, 2.0])),
+    ("ndarray", np.array([2.0, 2.0, 2.0, 2.0])),
+    ("ndarray-0d", np.array(2.0)),
+    ("list", [2.0, 2.0, 2.0, 2.0]),
+    ("tuple", (2.0, 2.0)),
+    ("complex", 2 + 0j),
+    ("np-complex", np.complex128(2)),
+    ("bool", True),
+    ("np-bool", np.bool_(True)),
+    ("str", "2"),
+    ("none", None),
+]
+
+
+@pytest.mark.parametrize(("label", "operand"), BAD_OPERANDS, ids=[b[0] for b in BAD_OPERANDS])
+def test_non_scalar_operands_raise_type_error_on_both_sides(label: str, operand: object) -> None:
+    """Operators and the explicit methods accept only a Spectrum or a real scalar: every other
+    operand (masked array, array, list, complex, bool, ...) raises TypeError on either side of
+    each operator, never returning a MaskedArray."""
+    s = spec([1.0, 2.0, 3.0, 4.0], Quantity.RADIANCE)
+    for op in (operator.add, operator.sub, operator.mul, operator.truediv):
+        with pytest.raises(TypeError):
+            op(s, operand)
+        with pytest.raises(TypeError):
+            op(operand, s)
+    with pytest.raises(TypeError, match="Spectrum"):
+        s.multiply(operand, quantity="radiance")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="Spectrum"):
+        s.divide(operand, quantity="radiance")  # type: ignore[arg-type]
+
+
+def test_masked_operand_message_comes_from_spectrum() -> None:
+    """Spectrum * masked and Spectrum / masked raise TypeError with Spectrum's own message."""
+    s = spec([1.0, 2.0, 3.0, 4.0], Quantity.RADIANCE)
+    masked = np.ma.masked_array([2.0] * 4, mask=[True, False, False, False])
+    for op in (operator.add, operator.sub, operator.mul, operator.truediv):
+        with pytest.raises(TypeError, match="wrap an array in a Spectrum"):
+            op(s, masked)
+    with pytest.raises(TypeError, match="wrap an array in a Spectrum"):
+        s.__rmul__(masked)
+
+
+def test_real_scalars_of_every_kind_are_accepted_on_both_sides() -> None:
+    """int, float and NumPy real scalars work with * and /, so the TypeError guard does not
+    reject legitimate scalars."""
+    s = spec([1.0, 2.0, 3.0, 4.0], Quantity.RADIANCE)
+    for scalar in (2, 2.0, np.float32(2), np.float64(2), np.int64(2), np.uint8(2)):
+        np.testing.assert_array_equal((s * scalar).values, [2.0, 4.0, 6.0, 8.0])
+        np.testing.assert_array_equal((scalar * s).values, [2.0, 4.0, 6.0, 8.0])
+        np.testing.assert_array_equal((s / scalar).values, [0.5, 1.0, 1.5, 2.0])

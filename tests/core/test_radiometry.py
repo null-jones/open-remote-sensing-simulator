@@ -7,6 +7,7 @@ figures), so the tests are independent of both the implementation and scipy.cons
 """
 
 import math
+import warnings
 
 import numpy as np
 import pytest
@@ -108,13 +109,13 @@ def test_planck_reference_magnitude_at_500_nm_5772_k() -> None:
     assert planck_spectral_radiance(500.0, 5772.0) == pytest.approx(2.624e4, rel=1e-2, abs=0)
 
 
-@pytest.mark.parametrize("wavelength_nm", [1e9, 1e10, 1e11, 1e12, 1e13])
+@pytest.mark.parametrize("wavelength_nm", [1e9, 1e10, 1e11, 1e12])
 def test_rayleigh_jeans_limit_is_accurate(wavelength_nm: float) -> None:
     """WP-1.1 AC8: for x = hc/(λkT) << 1, B = (2 c k T / λ^4)(1 - x/2 + x^2/12) to O(x^4).
 
-    Wavelengths 1 m to 10 km at 300 K give x from 4.8e-5 to 4.8e-9. Tolerance 1e-11
+    Wavelengths 1 m to 1 km at 300 K give x from 4.8e-5 to 4.8e-8. Tolerance 1e-11
     relative: the series truncation is < x^4/720 and rounding is ~1e-15; computing e^x - 1
-    instead of expm1 loses ~eps/x, i.e. 5e-12 to 5e-8 here, and fails.
+    instead of expm1 loses ~eps/x, i.e. 5e-12 to 5e-9 here, and fails.
     """
     temp_k = 300.0
     lam_m = wavelength_nm * 1e-9
@@ -143,7 +144,7 @@ def test_planck_broadcasts_and_has_no_warnings_at_extremes() -> None:
     valid inputs produce finite non-negative values without warnings (the suite turns
     warnings into errors); a radiance beyond float64 raises instead of returning inf;
     shapes that do not broadcast raise SpectrumShapeError."""
-    wavelengths = np.array([1e-300, 1e-3, 1.0, 500.0, 1e6, 1e12, 1e300])
+    wavelengths = np.array([1e-6, 1e-3, 1.0, 500.0, 1e6, 1e11, 1e12])
     temperatures = np.array([1e-300, 1e-3, 1.0, 300.0, 5772.0, 1e8])[:, None]
     values = planck_spectral_radiance(wavelengths, temperatures)
     assert values.shape == (6, 7)
@@ -160,14 +161,15 @@ def test_planck_broadcasts_and_has_no_warnings_at_extremes() -> None:
 
 @pytest.mark.parametrize(
     ("wavelength_nm", "temperature_k"),
-    [(1e23, 1e308), (1e21, 1e306), (1e20, 1e300)],
+    [(1e12, 1e308), (1e12, 1e306), (1e12, 1e303)],
 )
 def test_rayleigh_jeans_branch_at_extreme_arguments(
     wavelength_nm: float, temperature_k: float
 ) -> None:
-    """WP-1.1 AC8 (item 18): where x = hc/(λkT) underflows to 0 or to a subnormal (λT above
-    ~1e321 nm K), B is the Rayleigh-Jeans value 2 c k T / λ^4 (closed form, exact to O(x)),
-    not inf or NaN. Tolerance 1e-11: the log form's rounding on exponents near 500."""
+    """WP-1.1 AC8 (item 18): where x = hc/(λkT) is a subnormal (λT above ~1e312 nm K; the
+    largest accepted wavelength is 1e12 nm), B is the Rayleigh-Jeans value
+    2 c k T / λ^4 (closed form, exact to O(x)), not inf or NaN.
+    Tolerance 1e-11: the log form's rounding on exponents near 500."""
     lam_m = wavelength_nm * 1e-9
     expected = 2 * C * K * temperature_k / lam_m**4 * 1e-9
     got = planck_spectral_radiance(wavelength_nm, temperature_k)
@@ -275,5 +277,75 @@ def test_photon_conversion_propagates_nan_and_rejects_bad_input() -> None:
         radiance_to_photon_radiance(radiance=[np.inf], wavelength_nm=500.0)
     with pytest.raises(InvalidSpectrumError, match="overflows"):
         radiance_to_photon_radiance(radiance=1e300, wavelength_nm=1e6)
-    with pytest.raises(InvalidSpectrumError, match="overflows"):
-        photon_radiance_to_radiance(photon_radiance=1e308, wavelength_nm=1e-20)
+
+
+# ------------------------------------------------------------------ extreme wavelengths
+
+
+def test_ordinary_inputs_are_unchanged_by_the_range_check() -> None:
+    """WP-1.1c item 6: on 200 nm to 100 um and 150 K to 6000 K the result equals an independent
+    Planck expression (frequency form, written above) to 1e-10 relative. Tolerance: the two
+    forms differ by a few roundings (~1e-15); 1e-10 leaves room for exp(-x) at x up to 480."""
+    wavelengths = np.geomspace(200.0, 1e5, 25)
+    temperatures = np.geomspace(150.0, 6000.0, 13)
+    got = planck_spectral_radiance(wavelengths, temperatures[:, None])
+    expected = np.array(
+        [[planck_from_frequency_form(w, t) for w in wavelengths] for t in temperatures]
+    )
+    assert expected.min() > 0.0  # no point is trivially 0 == 0
+    np.testing.assert_allclose(got, expected, rtol=1e-10, atol=0)
+
+
+@pytest.mark.parametrize("bad_nm", [1e-320, 1e-300, 1e-7, 1e13, 1e300, 5e-324])
+def test_out_of_range_wavelengths_are_refused_without_warnings(bad_nm: float) -> None:
+    """WP-1.1c item 6: wavelengths outside 1e-6 to 1e12 nm raise InvalidPhysicalInputError in
+    all three functions, and no path emits a warning (the cases that used to give a
+    divide-by-zero warning, a misleading overflow error or a silent NaN)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(InvalidPhysicalInputError, match="1e-06 to 1e\\+12 nm"):
+            planck_spectral_radiance(bad_nm, 300.0)
+        for photon in (1.0, 1e-320, 0.0):
+            with pytest.raises(InvalidPhysicalInputError, match="1e-06 to 1e\\+12 nm"):
+                photon_radiance_to_radiance(photon_radiance=photon, wavelength_nm=bad_nm)
+            with pytest.raises(InvalidPhysicalInputError, match="1e-06 to 1e\\+12 nm"):
+                radiance_to_photon_radiance(radiance=photon, wavelength_nm=bad_nm)
+        # an array with one bad element is refused as a whole
+        with pytest.raises(InvalidPhysicalInputError):
+            planck_spectral_radiance([500.0, bad_nm], 300.0)
+
+
+def test_range_ends_are_accepted_and_warning_free() -> None:
+    """WP-1.1c item 6: the documented end points 1e-6 nm and 1e12 nm (inclusive) give finite
+    values in all three functions, with no warning, also for subnormal inputs."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for nm in (1e-6, 1e12):
+            assert np.isfinite(planck_spectral_radiance(nm, 300.0))
+            for value in (1.0, 1e-320):
+                assert np.isfinite(
+                    photon_radiance_to_radiance(photon_radiance=value, wavelength_nm=nm)
+                )
+                assert np.isfinite(radiance_to_photon_radiance(radiance=value, wavelength_nm=nm))
+        assert np.isfinite(photon_radiance_to_radiance(photon_radiance=1e300, wavelength_nm=1e12))
+        # tiny value times tiny conversion factor underflows to 0, not a warning or NaN
+        assert photon_radiance_to_radiance(photon_radiance=1e-320, wavelength_nm=1e12) == 0.0
+        # 0 photons stay 0, NaN stays NaN
+        assert photon_radiance_to_radiance(photon_radiance=0.0, wavelength_nm=500.0) == 0.0
+        assert np.isnan(photon_radiance_to_radiance(photon_radiance=np.nan, wavelength_nm=500.0))
+
+
+def test_extreme_but_accepted_planck_inputs_do_not_warn() -> None:
+    """WP-1.1c item 6: the corners of the accepted range with extreme temperatures raise no
+    warning: the Wien tail underflows to exactly 0 (a value, not an error), the far
+    Rayleigh-Jeans corner equals 2 c k T / λ^4 (closed form, 1e-11 relative), and a radiance
+    beyond float64 raises the specific error."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert planck_spectral_radiance(1e-6, 5e-324) == 0.0
+        assert planck_spectral_radiance(1e12, 5e-324) == 0.0
+        corner = planck_spectral_radiance(1e12, 1e308)
+        with pytest.raises(InvalidPhysicalInputError, match="overflows"):
+            planck_spectral_radiance(1e-6, 1e308)
+    expected = 2 * C * K * 1e308 / (1e12 * 1e-9) ** 4 * 1e-9
+    assert corner == pytest.approx(expected, rel=1e-11, abs=0)

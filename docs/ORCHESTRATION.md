@@ -8,17 +8,18 @@ ORSS is developed by AI agents under an orchestrator, with the project owner ver
 |---|---|
 | Owner | Sets goals, answers feature questions, verifies each milestone |
 | Orchestrator | Owns scope. Breaks the plan into work packages, briefs agents, triages review findings, merges, keeps status and docs current, tells the owner when to verify |
-| Development agent | Builds exactly one work package on its own branch and reports against its acceptance criteria |
+| Development agent | Builds exactly one work package, or one sub-package of it, on its own branch and reports against its acceptance criteria. From 2026-12-20 development agents are Sonnet with deliberately small scopes: typically one module or one group of related acceptance criteria |
 | Scientific reviewer | Checks physics, mathematics and numerical method against published sources |
 | Code reviewer | Checks structure, clarity, conventions, tests and coverage |
 | Adversarial reviewer | Tries to break the code and the tests |
+| Usability reviewer | For user-interface packages only: uses the running app to complete user tasks without reading the code, and reports what failed or confused |
 
 ## Life of a work package
 
 1. **Brief.** The orchestrator writes a scope, the paths the agent may touch, numbered acceptance criteria that can each be tested, and what is out of scope.
 2. **Build.** One development agent works in an isolated git worktree on branch `wp/<id>-<slug>`.
 3. **Self-check.** `mise run check` passes; each acceptance criterion maps to a named test.
-4. **Review.** Reviewers run in parallel on the branch diff and do not see each other's findings. Scientific review applies to work packages tagged `science`; code and adversarial review apply to all.
+4. **Review.** Reviewers run in parallel on the branch diff and do not see each other's findings. Where a package is built as sub-packages, the orchestrator checks each sub-package (full check, spot checks) as it merges into the package's integration branch, and the reviewers review the assembled package once. Scientific review applies to work packages tagged `science`; code and adversarial review apply to all.
 5. **Triage.** The orchestrator classifies every finding and decides what blocks the merge.
 6. **Fix.** Blocking findings go back to the development agent. The reviewer who raised a blocker re-checks the fix.
 7. **Merge.** The orchestrator merges to `main`, pushes, and updates STATUS.md. The merge is complete only when CI on `main` is green: development and review run on macOS, CI runs on Ubuntu, and results can differ in the last bit.
@@ -38,6 +39,18 @@ ORSS is developed by AI agents under an orchestrator, with the project owner ver
 - No open blocker or unexplained major finding.
 - Public behaviour is documented; physics has its equation and reference.
 - Anything unverified (for example GPU paths) is stated in STATUS.md, not hidden.
+
+## User-interface work is verified by using the app
+
+Required by the owner (2026-12-20) for the Web Studio and for any more advanced interface that follows it. Reading code and passing unit tests is not evidence that an interface works.
+
+- **Development.** A UI work package is not done until its developer has started the real application, carried out each acceptance criterion as a user would in a browser, and attached evidence: a screenshot or recording per criterion, and an automated end-to-end test (Playwright) that repeats the same steps against the running app with its real backend. Mocked-backend component tests do not count towards this.
+- **Review.** UI packages get a fourth reviewer, the **usability reviewer**, who does not read the code first. They receive only the user-facing task ("create a scene with three objects, assign materials, run a preview, read a spectrum from a pixel"), drive the running app, and report where they got stuck, what broke, what was slow, and what was confusing, with screenshots. They test at desktop and narrow widths, by keyboard alone, with an empty project and with a large one, and with the backend slow or failing.
+- **Adversarial review** of UI packages is also done through the app: invalid input in every field, rapid repeated actions, navigation mid-operation, reload during a running job, two tabs on one project.
+- **Orchestrator.** Before a UI milestone is announced, the orchestrator walks the milestone's user journeys in the app and includes the screenshots in the milestone notice.
+- **Owner.** Milestone verification for UI work is a list of journeys to try in the app, not a list of commands.
+
+The same rule applies to the MCP server: its packages are verified by a real model session using the tools to complete a task end to end, not only by tool-contract tests.
 
 ## Reviewer charters
 

@@ -51,6 +51,8 @@ Tool versions (Python, uv, ruff) are pinned by mise. For anything that has no ta
 
 **Service layer.** Behaviour lives in `orss.services`. The CLI, HTTP API, MCP server and Studio only adapt it. No logic in an adapter.
 
+**User interfaces.** A UI change is verified by running the app and using it, not by reading code. Each acceptance criterion needs a Playwright end-to-end test against the real backend and a screenshot in your report. See "User-interface work is verified by using the app" in `docs/ORCHESTRATION.md`.
+
 **Licences.** Project code is Apache-2.0. Do not import, vendor or link GPL or LGPL code. GPL tools (libRadtran) are run as external processes behind an optional backend. Do not commit third-party data unless its licence allows redistribution and you record it.
 
 **Physics code.** Each public function's docstring gives the equation, the units of every argument and return value, the validity range and a reference. Longer derivations go in `docs/physics/`.
@@ -62,4 +64,6 @@ Tool versions (Python, uv, ruff) are pinned by mise. For anything that has no ta
 1. Your brief names one work package from [docs/WORK_PACKAGES.md](docs/WORK_PACKAGES.md). Stay inside its scope and its listed paths. If something outside is broken or missing, report it; do not fix it.
 2. Work on the branch you were given. Commit in small steps with Conventional Commit messages (`feat(core): ...`, `test(core): ...`).
 3. Before reporting: `mise run check` passes, every acceptance criterion has a test that names it, and docs are updated.
-4. Report: what you built, each acceptance criterion with the test that proves it, anything you could not do or verify, new dependencies, and open questions. Say plainly if something is unverified.
+4. Do not download files (archives, PDFs, datasets, binaries) from the internet unless your brief says so. Reading web pages is fine. Spectral-library data is already in `data/openspeclib/` (not in git).
+5. Keep scratch files (mutation scripts, probes, hostile inputs) in a directory of your own named after your branch, never loose in a shared scratch directory: several agents work at once and one agent's script has already been run by another by mistake.
+6. Report: what you built, each acceptance criterion with the test that proves it, anything you could not do or verify, new dependencies, and open questions. Say plainly if something is unverified.

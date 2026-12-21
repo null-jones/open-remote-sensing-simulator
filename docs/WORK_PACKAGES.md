@@ -126,6 +126,16 @@ WP-2.x interfaces               (need 1.8)       → M2
 11. An exclusion report lists every rejected spectrum with a reason code, and totals by reason.
 12. Tests use small synthetic collection files written in the tests; an optional integration test marked `external` runs against a real release directory when one is supplied by environment variable.
 
+**Change of rule: flexible wavelength coverage (owner, 2026-12-20).** Criterion 7's "spectra that do not cover the pack grid are excluded" is replaced. A spectrum that lacks some wavelengths is kept when its overall coverage is good:
+
+- A spectrum is kept when it has valid values over at least a configurable fraction of the pack grid (default 0.8). Wavelengths it lacks, at the ends or in gaps too wide to fill, stay NaN. Nothing is extrapolated by default.
+- The pack records each spectrum's valid fraction and missing ranges.
+- At use, a run asks the pack for spectra on its own grid and required range (the sensor's band supports). A spectrum is used for that run only if it is valid over the whole required range; others are skipped and counted. The "values in [0, 1], no NaN" guarantee applies to this per-run view.
+
+Why 0.8: in the OpenSpecLib v0.3.0 release, 45,027 spectra are reflectance. Requiring full 400–2500 nm coverage keeps 13,686 of them (30%); requiring 80% keeps 35,209 (78%), and the count barely moves between 60% and 90%. Strict coverage loses every DLR urban and GHISA crop spectrum and most water and man-made spectra.
+
+Real data for integration tests: the public release is downloaded to `data/openspeclib/v0.3.0/` (ignored by git; set `ORSS_OPENSPECLIB_DIR` to it).
+
 ### WP-1.4 Atmosphere interface, solar model, analytic backend · `science`
 
 **Scope.** `orss.atmosphere`: the backend protocol and table data model that [ADR-0001](adr/0001-render-decomposition.md) requires; solar position and Earth–Sun distance; extraterrestrial solar irradiance; an analytic clear-sky backend with no gas line structure, for tests, previews and the L1 suite; the table cache. The config-document adapter and the libRadtran backend are later packages.
@@ -183,6 +193,26 @@ WP-2.x interfaces               (need 1.8)       → M2
 
 ---
 
+## Sub-packages (from 2026-12-20)
+
+Development moved to smaller packages built by Sonnet agents. A package above is now an *integration branch*; each sub-package below is one agent's scope and merges into that branch. The three reviewers review the assembled package once, against the package's acceptance criteria (AC).
+
+| Sub-package | Scope | Covers | Needs |
+|---|---|---|---|
+| **WP-1.3a** | Reader, licence policy, selection: make `collection.py`, `_spdx.py`, `licence.py`, `selection.py` pass lint and types; a synthetic collection-file factory for tests; tests; fix what the tests find | AC 1–3, class rules of AC 8 | saved implementation |
+| **WP-1.3b** | Per-spectrum processing (`processing.py`): unit conversion, gap fill, range check, resampling; tests against independent oracles; fixes | AC 4–7 | saved implementation |
+| **WP-1.3c** | Pack, build, exclusion report: tests, public API, determinism, optional integration test, `docs/physics/materials.md`, throughput | AC 8–12 | 1.3a, 1.3b |
+| **WP-1.4a** | Solar position, Earth–Sun distance, direction vectors | AC 1–2 | — |
+| **WP-1.4b** | Solar irradiance; `AtmosphereState`, geometry, `AtmosphereTables`, sky basis, backend protocol | AC 3–6 | — |
+| **WP-1.4c** | Analytic clear-sky backend and `docs/physics/atmosphere.md` | AC 7, 8, 10 | 1.4b |
+| **WP-1.4d** | Table cache | AC 9 | 1.4b |
+| **WP-1.7a** | Product container, provenance, canonical JSON, read limits, safe-write helpers: tests and fixes | AC 1, 2, 6 | saved implementation |
+| **WP-1.7b** | Zarr store: tests and fixes, large-cube memory test | AC 3, 7, 8 | saved implementation |
+| **WP-1.7c** | ENVI writer and reader: tests against an independent reader, hostile inputs, fixes | AC 4 | saved implementation |
+| **WP-1.7d** | Quick-look PNG: tests and fixes; `docs/products.md` | AC 5, 9 | saved implementation |
+
+"Saved implementation" means code written by the first development agent before re-scoping: complete or nearly so, untested and unreviewed. Sub-package agents test it against the acceptance criteria and fix what they find; they do not redesign it.
+
 ## Phase 2: interfaces (LLM-first and interactive)
 
 | ID | Package | Tag |
@@ -193,6 +223,8 @@ WP-2.x interfaces               (need 1.8)       → M2
 | WP-2.4 | Web Studio results viewer: band selection, click-for-spectrum, truth overlays, comparison | `ui` |
 | WP-2.5 | Web Studio 3D viewport: scene preview, selection, placement, sun and view gizmos | `ui` |
 | WP-2.6 | User documentation: tutorials, LLM usage guide, tool reference, `llms.txt` | `code` |
+
+Every package in this phase is verified by using the running app or, for the MCP server, by a real model session completing a task with the tools (see ORCHESTRATION.md). Each gets end-to-end tests against the real backend and a usability review.
 
 **Milestone M2.**
 
