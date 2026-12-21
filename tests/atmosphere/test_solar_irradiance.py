@@ -210,6 +210,8 @@ class TestMeasuredSpectrum:
         ("wl", "irr", "match"),
         [
             (np.arange(400.0, 900.0, 1.0), np.ones(500), "cover"),  # does not cover 300-1000
+            (np.arange(310.0, 1100.0, 1.0), None, "cover"),  # starts after the grid start
+            (np.arange(200.0, 990.0, 1.0), None, "cover"),  # ends before the grid end
             (np.arange(290.0, 1011.0, 1.0), -np.ones(721), "irradiance_w_m2_nm"),  # negative
             (np.arange(290.0, 1011.0, 1.0), np.full(721, np.nan), "finite"),  # NaN irradiance
             (np.r_[np.nan, np.arange(291.0, 1011.0, 1.0)], np.ones(721), "finite"),  # NaN axis
