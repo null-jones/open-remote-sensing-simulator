@@ -152,6 +152,9 @@ class SelectionRequest(_Model):
         )
 
 
+_DEFAULT_PROCESSING: Final = ProcessingOptions()
+
+
 class ProcessingRequest(_Model):
     """Thresholds of the processing rules (see :class:`orss.materials.ProcessingOptions`; the
     defaults are justified in docs/physics/materials.md section 4)."""
@@ -187,7 +190,7 @@ class ProcessingRequest(_Model):
         default=2.0, gt=0, description="Largest sample step, nm, at which noise is estimated."
     )
     min_measured_fraction: float = Field(
-        default=0.6,
+        default=_DEFAULT_PROCESSING.min_measured_fraction,
         gt=0,
         le=1,
         description="Share of the pack range, by nanometres, that must be measured.",
@@ -204,6 +207,50 @@ class ProcessingRequest(_Model):
         gt=1,
         description="Median value above which a spectrum is refused as percent or scaled integers.",
     )
+    sunlit_water_bands_nm: list[Annotated[list[float], Field(min_length=2, max_length=2)]] = Field(
+        default_factory=lambda: [list(b) for b in _DEFAULT_PROCESSING.sunlit_water_bands_nm],
+        description="[low_nm, high_nm] water-vapour bands marked missing in spectra measured "
+        "under sunlight (a convention; see docs/physics/materials.md). [] turns the rule off.",
+    )
+    bridge_max_residual: float = Field(
+        default=_DEFAULT_PROCESSING.bridge_max_residual,
+        ge=0,
+        description="Largest departure (reflectance) from a straight line for a run of samples "
+        "to count as drawn in by the provider. 0 turns the rule off.",
+    )
+    bridge_min_width_nm: float = Field(
+        default=_DEFAULT_PROCESSING.bridge_min_width_nm,
+        ge=0,
+        description="Narrowest straight run, nm, that counts as drawn in by the provider.",
+    )
+    noise_relative_threshold: float = Field(
+        default=_DEFAULT_PROCESSING.noise_relative_threshold,
+        ge=0,
+        description="Noise must also exceed this fraction of the local reflectance for a window "
+        "to be marked noisy.",
+    )
+    coarse_noise_lag_nm: float = Field(
+        default=_DEFAULT_PROCESSING.coarse_noise_lag_nm,
+        ge=0,
+        description="Lag, nm, of the noise screen for coarse or resampled data. 0 turns it off.",
+    )
+    spike_sigma: float = Field(
+        default=_DEFAULT_PROCESSING.spike_sigma,
+        gt=0,
+        description="Robust standard deviations by which an isolated sample must depart to be a "
+        "spike.",
+    )
+    spike_min_amplitude: float = Field(
+        default=_DEFAULT_PROCESSING.spike_min_amplitude,
+        ge=0,
+        description="Smallest departure (reflectance) of a spike.",
+    )
+    zero_pair_min_median: float = Field(
+        default=_DEFAULT_PROCESSING.zero_pair_min_median,
+        ge=0,
+        description="Median of a spectrum's non-zero values above which two consecutive exact "
+        "zeros are a zero run.",
+    )
 
     def to_options(self) -> ProcessingOptions:
         """The internal :class:`~orss.materials.ProcessingOptions`."""
@@ -211,6 +258,7 @@ class ProcessingRequest(_Model):
             **{
                 **self.model_dump(),
                 "required_ranges_nm": tuple((r[0], r[1]) for r in self.required_ranges_nm),
+                "sunlit_water_bands_nm": tuple((r[0], r[1]) for r in self.sunlit_water_bands_nm),
             }
         )
 

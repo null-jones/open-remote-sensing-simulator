@@ -202,3 +202,17 @@ def test_record_range_names_carry_the_unit() -> None:
     assert rebuilt.missing_ranges_nm == ((1.0, 2.0, "x"),)
     with pytest.raises(TypeError, match="not both"):
         SpectrumRecord(**new, missing_ranges_nm=(), missing_ranges=(), clip_ranges=())
+
+
+def test_the_request_model_covers_every_processing_option_with_the_same_default() -> None:
+    """Integration of WP-1.3i and WP-1.3j: every field of ProcessingOptions is a field of the
+    request model, and an empty request gives exactly the dataclass defaults, so the two
+    cannot drift apart when an option is added."""
+    import dataclasses
+
+    from orss.materials.request import ProcessingRequest
+
+    assert {f.name for f in dataclasses.fields(ProcessingOptions)} == set(
+        ProcessingRequest.model_fields
+    )
+    assert ProcessingRequest().to_options() == ProcessingOptions()
