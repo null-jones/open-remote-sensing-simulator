@@ -574,7 +574,7 @@ class JobStore:
                 update={"outputs_partial": partial, "notes": (*final.notes, *note)}
             )
         self.write_state(job_id, final, record)
-        return final
+        return self.read_state(job_id)
 
     @staticmethod
     def _mark_partial(record: JobRecord, state: StateFile) -> tuple[bool, tuple[str, ...]]:
