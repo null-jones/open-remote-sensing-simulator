@@ -39,6 +39,12 @@ orss = "orss.cli.main:main"
 [project.urls]
 Repository = "https://github.com/null-jones/open-remote-sensing-simulator"
 
+[project.optional-dependencies]
+gas-table = [
+    "hitran-api>=1.3.0.0",
+    "sasktran2>=2026.11.0",
+]
+
 [dependency-groups]
 dev = [
     "hatchling>=1.27",
@@ -109,7 +115,7 @@ warn_unreachable = true
 # Libraries that ship no type information. Missing stubs only: errors in our
 # own code are never ignored.
 [[tool.mypy.overrides]]
-module = ["pyarrow", "pyarrow.*"]
+module = ["pyarrow", "pyarrow.*", "hapi", "sasktran2", "sasktran2.*"]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------- pytest

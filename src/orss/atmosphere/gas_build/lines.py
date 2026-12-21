@@ -1,0 +1,207 @@
+"""Downloading the line lists and collision files once, with a manifest.
+
+HITRAN states no terms for redistribution, so what is downloaded stays in the data directory
+(ignored by git) and is never committed or uploaded.
+"""
+
+from __future__ import annotations
+
+import datetime
+import hashlib
+import json
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from orss._fsutil import atomic_write
+from orss.atmosphere.gas_build.hitran import HitranClient
+from orss.errors import GasBuildError
+
+__all__ = [
+    "CIA_FILES",
+    "MOLECULES",
+    "NUMAX_CM1",
+    "NUMIN_CM1",
+    "REDISTRIBUTION_NOTICE",
+    "Molecule",
+    "download_all",
+    "read_manifest",
+]
+
+REDISTRIBUTION_NOTICE = (
+    "HITRAN's terms on redistribution are unknown: do not commit or upload the line lists, "
+    "the collision files or the table built from them."
+)
+
+#: Requested range, cm-1: 400 to 2500 nm (399.5 to 2500.5 nm cells) plus the 25 cm-1 wings.
+NUMIN_CM1 = 3965.0
+NUMAX_CM1 = 25060.0
+
+#: HITRAN's collision files (no key needed): O2 with dry air (1300 to 13839 cm-1) and O2 with
+#: O2, which also covers the visible O4 bands (to 33670 cm-1).
+CIA_FILES = ("O2-air_2024.cia", "O2-O2_2024.cia")
+
+
+@dataclass(frozen=True)
+class Molecule:
+    """A molecule to download: HITRAN molecule number and the global isotopologue ids of the
+    isotopologues with a natural abundance above about 1e-6."""
+
+    name: str
+    number: int
+    iso_ids: tuple[int, ...]
+
+
+MOLECULES = (
+    Molecule("H2O", 1, (1, 2, 3, 4)),
+    Molecule("CO2", 2, (7, 8, 9, 10, 11, 12)),
+    Molecule("N2O", 4, (21, 22, 23, 24, 25)),
+    Molecule("CO", 5, (26, 27, 28, 29, 30, 31)),
+    Molecule("CH4", 6, (32, 33, 34, 35)),
+    Molecule("O2", 7, (36, 37, 38)),
+)
+
+
+def _sha256(path: Path) -> str:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def read_manifest(directory: Path) -> dict[str, Any]:
+    """The manifest of ``directory``; empty when there is none yet.
+
+    Raises:
+        GasBuildError: the manifest cannot be read.
+    """
+    path = directory / "manifest.json"
+    if not path.exists():
+        return {"files": {}}
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(document["files"], dict):
+            raise TypeError
+    except (OSError, ValueError, KeyError, TypeError):
+        raise GasBuildError(f"{path} is damaged; delete it and the files it describes") from None
+    return dict(document)
+
+
+def _write_manifest(directory: Path, manifest: dict[str, Any]) -> None:
+    manifest["notice"] = REDISTRIBUTION_NOTICE
+    manifest["source"] = "HITRANonline (https://hitran.org), API v2"
+    manifest["edition"] = "as served on the download date; the server states no edition"
+    text = json.dumps(manifest, indent=2, sort_keys=True)
+    atomic_write(directory, "manifest.json", text.encode(), overwrite=True)
+
+
+def _have(directory: Path, manifest: dict[str, Any], name: str) -> bool:
+    entry = manifest["files"].get(name)
+    path = directory / name
+    if entry is None or not path.is_file():
+        return False
+    if _sha256(path) != entry["sha256"]:
+        raise GasBuildError(
+            f"{path} does not match its manifest checksum; delete it to download it again"
+        )
+    return True
+
+
+def _check_lines(path: Path, molecule: Molecule) -> tuple[int, float, float]:
+    """Rows and first and last wavenumber of a ``.par`` file.
+
+    Raises:
+        GasBuildError: empty, or a row that is not a 160-character record of the molecule in
+            the requested range.
+    """
+    rows, low, high = 0, float("inf"), float("-inf")
+    with path.open(encoding="ascii", errors="replace") as handle:
+        for line in handle:
+            record = line.rstrip("\r\n")
+            if not record:
+                continue
+            try:
+                number, wavenumber = int(record[:2]), float(record[3:15])
+            except ValueError:
+                number, wavenumber = -1, 0.0
+            if (
+                len(record) != 160
+                or number != molecule.number
+                or not NUMIN_CM1 - 1 <= wavenumber <= NUMAX_CM1 + 1
+            ):
+                raise GasBuildError(f"{path}: row {rows + 1} is not a {molecule.name} line record")
+            rows += 1
+            low, high = min(low, wavenumber), max(high, wavenumber)
+    if rows == 0:
+        raise GasBuildError(f"{path} holds no lines")
+    return rows, low, high
+
+
+def _write_header(path: Path, name: str, rows: int) -> None:
+    """The HAPI header beside a ``.par`` file, which SASKTRAN2 and HAPI read it through."""
+    import contextlib
+    import io
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        import hapi
+
+        header = hapi.prepareHeader(hapi.prepareParlist(dotpar=True))
+    header["table_name"] = name
+    header["number_of_rows"] = rows
+    atomic_write(path.parent, f"{name}.header", json.dumps(header).encode(), overwrite=True)
+
+
+def download_all(
+    directory: Path, client: HitranClient | None = None, report: Callable[[str], None] = print
+) -> dict[str, Any]:
+    """Fetch every line list and collision file not already in ``directory``.
+
+    Each molecule is requested once. The first failure stops the run; nothing is retried.
+
+    Raises:
+        GasBuildError: no key, a failed request, or an unusable file.
+    """
+    client = HitranClient() if client is None else client
+    directory.mkdir(parents=True, exist_ok=True)
+    manifest = read_manifest(directory)
+    today = datetime.datetime.now(tz=datetime.UTC).date().isoformat()
+    report(REDISTRIBUTION_NOTICE)
+    results_dir: str | None = None
+    for molecule in MOLECULES:
+        name = f"{molecule.name}.data"
+        if _have(directory, manifest, name):
+            report(f"{molecule.name}: already downloaded")
+            continue
+        target = directory / name
+        if not target.exists():
+            if results_dir is None:
+                results_dir = client.results_dir()
+            report(f"{molecule.name}: requesting {NUMIN_CM1:g} to {NUMAX_CM1:g} cm-1")
+            client.transitions(molecule.iso_ids, NUMIN_CM1, NUMAX_CM1, results_dir, target)
+        rows, low, high = _check_lines(target, molecule)
+        _write_header(target, molecule.name, rows)
+        manifest["files"][name] = {
+            "date": today,
+            "sha256": _sha256(target),
+            "bytes": target.stat().st_size,
+            "rows": rows,
+            "requested_cm1": [NUMIN_CM1, NUMAX_CM1],
+            "found_cm1": [low, high],
+            "isotopologue_ids": list(molecule.iso_ids),
+        }
+        _write_manifest(directory, manifest)
+        report(f"{molecule.name}: {rows} lines, {low:.1f} to {high:.1f} cm-1")
+    for name in CIA_FILES:
+        if _have(directory, manifest, name):
+            report(f"{name}: already downloaded")
+            continue
+        target = directory / name
+        if not target.exists():
+            client.cia_file(name, target)
+        manifest["files"][name] = {
+            "date": today,
+            "sha256": _sha256(target),
+            "bytes": target.stat().st_size,
+        }
+        _write_manifest(directory, manifest)
+        report(f"{name}: downloaded")
+    return manifest

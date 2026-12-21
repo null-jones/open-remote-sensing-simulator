@@ -48,6 +48,10 @@ run = [
   { task = "test" },
 ]
 
+[tasks.build-gas-table]
+description = "Download HITRAN lines once and build the gas absorption table (needs a HITRAN key)"
+run = "uv run --locked --extra gas-table python -W ignore::SyntaxWarning -m orss.atmosphere.gas_build"
+
 [tasks.doctor]
 description = "Report Python, platform and optional components (Mitsuba, libRadtran, CUDA)"
 run = "uv run --locked orss doctor"
