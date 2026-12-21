@@ -267,9 +267,6 @@ class ProcessingOptions:
         scale_median_limit: a spectrum whose median measured value exceeds this is refused as
             percent-scaled or scaled-integer data. Default 1.5, OpenSpecLib's hard upper
             bound for reflectance (quality rule Q1).
-        rebin_min_step_ratio: ``rebin`` is used when the pack grid's smallest step is at
-            least this many times the source's largest step in the grid span; otherwise
-            ``interpolate``. Default 3.
     """
 
     max_gap_nm: float = 10.0
@@ -282,7 +279,6 @@ class ProcessingOptions:
     required_ranges_nm: tuple[tuple[float, float], ...] = ()
     min_source_samples: int = 10
     scale_median_limit: float = 1.5
-    rebin_min_step_ratio: float = 3.0
 
     def __post_init__(self) -> None:
         gap = _number(self.max_gap_nm, "max_gap_nm")
@@ -317,11 +313,6 @@ class ProcessingOptions:
             raise InvalidSelectionError(
                 f"scale_median_limit must exceed 1 + clip_tolerance = {1.0 + tol!r}, got {scale!r}"
             )
-        ratio = _number(self.rebin_min_step_ratio, "rebin_min_step_ratio")
-        if ratio < 1.0:
-            raise InvalidSelectionError(
-                f"rebin_min_step_ratio must be >= 1 (rebin only onto coarser grids), got {ratio!r}"
-            )
         object.__setattr__(self, "max_gap_nm", gap)
         object.__setattr__(self, "max_fill_error", fill_error)
         object.__setattr__(self, "clip_tolerance", tol)
@@ -332,7 +323,6 @@ class ProcessingOptions:
         object.__setattr__(self, "required_ranges_nm", required)
         object.__setattr__(self, "min_source_samples", samples)
         object.__setattr__(self, "scale_median_limit", scale)
-        object.__setattr__(self, "rebin_min_step_ratio", ratio)
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-ready form, as recorded in a pack."""
@@ -347,7 +337,6 @@ class ProcessingOptions:
             "required_ranges_nm": [list(pair) for pair in self.required_ranges_nm],
             "min_source_samples": self.min_source_samples,
             "scale_median_limit": self.scale_median_limit,
-            "rebin_min_step_ratio": self.rebin_min_step_ratio,
         }
 
     @classmethod

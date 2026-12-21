@@ -323,17 +323,65 @@ the guard are counted. Nothing is filled beyond the first or last valid sample.
 
 ### 4.5 Resampling
 
-The pack grid's smallest step is compared with the working window's largest source step. If
-their ratio (`step_ratio`) is at least `rebin_min_step_ratio` (default **3**) the spectrum is
-**rebinned** (`orss.core.rebin`: the average over each grid sample's bin), otherwise
-**interpolated** (`orss.core.interpolate`: linear). Physical justification: onto a grid much
-coarser than the source, averaging over the bin is the quantity a coarse sampling of the true
-spectrum represents and avoids aliasing narrow features into wrong values, while on a grid as
-fine as the source, averaging would only smear. The method and the ratio are recorded per
-spectrum. The result is stored as `float32`. This step's method is unchanged by gap handling:
-only missing values pass through it as missing (NaN wherever a source sample a grid value
-depends on is missing, and outside the measured range; each hole in the axis is bounded by two
-NaN margin samples 1e-6 nm inside it so both methods give NaN across it).
+Each pack value is decided on its own (`processing.resample_to_grid`); there is no switch for
+the whole spectrum. Let `f` be the **piecewise-linear interpolant** of the source's valid
+samples, `λ_j` a pack wavelength and `[a_j, b_j]` its **full bin**: edges at the midpoints to
+its neighbours, `a_j = (λ_{j-1} + λ_j) / 2`, `b_j = (λ_j + λ_{j+1}) / 2`; the first and last
+points get a bin symmetric about the point, using the adjacent step (`a_0 = λ_0 - (λ_1 - λ_0) / 2`,
+and likewise at the end). These are *not* the half bins `orss.core.rebin` uses at the ends of a
+grid (`spectral.md` section 4). For each point, in this order:
+
+1. **Bin mean.** If the whole bin is measured and at least two source samples `a_j <= λ_i <= b_j`
+   lie in it, the value is the mean of `f` over the bin, exactly:
+   `F_j = (1 / (b_j - a_j)) ∫ f dλ` (trapezoids between the samples plus the two partial
+   intervals at the bin edges). *Measured* means: the bin lies inside the source axis
+   (`a_j >= λ_first`, `b_j <= λ_last`, so at a grid end the source must reach the outer edge of
+   the end bin) and no missing sample (NaN, including the margin samples of an axis hole) belongs
+   to an interval of `f` that overlaps the bin by a positive length. An interval touching the
+   bin at a single point does not count; an interval that only partly overlaps it does, so a
+   missing sample just outside a bin edge removes the bin mean when the interval that contains
+   the edge depends on it.
+2. **Point value.** Otherwise, if `λ_j` lies within measured data (inside the source axis and the
+   one or two valid samples that bracket it are not missing), the value is the linear
+   interpolation at `λ_j`; a grid wavelength that coincides with a sample takes that sample
+   alone, so a missing neighbour does not affect it. Nothing is extrapolated.
+3. **Missing.** Otherwise NaN.
+
+Why this rule. A grid sample stands for the average over its bin when the source resolves
+the bin (several samples inside it); averaging then avoids aliasing a narrow line into the wrong
+value and reduces white noise. Where the source is as coarse as the grid or coarser, the bin
+holds at most one sample and averaging would only smear it: the point value is the right
+answer. Deciding per point matters because real axes mix both (USGS Beckman spectra step from
+1.6 nm to 32 nm, so a global rule classed the whole spectrum by its one coarse step and gave
+members of one class different definitions). The two-sample condition also makes a source that
+sits on the pack grid come back unchanged (one sample per bin: rule 2 at its own wavelength).
+The full end bins remove a bias of the old end values: a half bin averages the function
+`Δ/4` inside the grid (1.25 nm at a 5 nm step, 2.5 nm at 10 nm, 12.5 nm at 50 nm), and with a
+smooth slope `s` the first and last values were off by `s Δ/4`: on real spectra a median 1 to 2 %
+and a 95th percentile up to 9 % at a 10 nm step, and about 35 % noisier end values.
+
+Consequences. (a) A value next to a missing run can now be a point value where the bin average
+would have needed the missing sample (the old bin average was NaN there): the grid wavelength is
+measured, so the value is. The record's measured ranges are computed from the bin edges as
+before (section 4.6), so such a point counts as measured over its whole bin. (b) A source that
+stops exactly at the grid end, or whose first valid sample lies even 1e-5 nm after it, has no
+full end bin, and a point value only if the end wavelength lies inside measured data: a spectrum
+whose first valid sample is 400.00001 nm has NaN at 400 nm on a grid starting at 400 nm (10 of
+the 1 123 USGS spectra at a 10 nm step). (c) The noise of a bin mean is that of the mean of
+the piecewise-linear interpolant, not `1/sqrt(n)` of the `n` samples inside: 0.427 σ for a 1 nm source on a
+5 nm grid (weights `[1/8, 7/8, 1, 1, 1, 7/8, 1/8] / 5`), tested in `test_resampling.py`.
+
+**Record.** `SpectrumRecord.resampling` is `"bin_mean"` if every finite pack value came from rule 1,
+`"point_value"` if every one came from rule 2, and `"mixed"` otherwise. `step_ratio` keeps its
+column but now holds the **bin-mean share**: the fraction (0 to 1) of the finite pack values that
+are bin means (it was the grid-step to source-step ratio before the rule became per point).
+The number of values from each rule follows from the share and the number of finite values; the
+ranges of rule-2 values are not in the record (`processing.point_value_ranges_nm` computes them;
+a new record field is needed to store them). The option `rebin_min_step_ratio` no longer exists:
+the per-point rule has no threshold. Packs written earlier carry it in their `processing`
+metadata; reading them ignores it. The result is stored as `float32`. Missing values pass
+through as missing: a pack value depending on a missing sample under rule 1 is not a bin mean, and each hole in the axis is bounded by two
+NaN margin samples 1e-6 nm inside it so both rules give NaN across it.
 
 ### 4.6 Coverage floor and the record
 
@@ -685,7 +733,10 @@ for entry in report.by_reason("licence_not_allowed"):
   (`Selection(quantity="transmittance")`), but nothing in ORSS consumes one yet; a pack holds a
   single quantity.
 * **Point samples.** Source spectral resolution (bandpass) and measurement uncertainty are not
-  read or propagated; values are treated as point samples at the source wavelengths.
+  read or propagated; values are treated as point samples at the source wavelengths, joined by
+  straight lines. A pack value is a bin mean where the source resolves the bin and a point value
+  elsewhere (section 4.5): the two are different definitions of the same grid sample, told
+  apart per spectrum only by `resampling` and the bin-mean share in `step_ratio`.
 * **Gap filling is linear**, only for gaps up to 10 nm that pass the curvature guard; no
   spectral-library-based or physics-based reconstruction.
 * **The noise screen is blind on coarse sampling.** Where source steps exceed `noise_max_step_nm`
