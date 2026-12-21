@@ -9,8 +9,8 @@ mise exec -- uv run orss serve --workspace ./workspace \
 ```
 
 Routes are under `/api/v1`. Interactive documentation is at `/api/docs`. The committed
-[`schemas/openapi.json`](../schemas/openapi.json) is the contract to generate a client from; after
-changing a route run `mise exec -- uv run orss openapi --out schemas/openapi.json`.
+[`docs/openapi.json`](openapi.json) is the contract to generate a client from; after
+changing a route run `mise exec -- uv run orss openapi --out docs/openapi.json`.
 
 ## Security
 

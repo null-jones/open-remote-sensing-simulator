@@ -26,8 +26,6 @@ O(k) reads; ``cancel`` O(r); ``delete`` O(1); ``prune`` O(final jobs) reads. See
 for measurements.
 """
 
-import base64
-import binascii
 import bisect
 import contextlib
 import functools
@@ -43,7 +41,7 @@ import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, cast
 
 from pydantic import BaseModel, JsonValue, ValidationError
 
@@ -52,14 +50,17 @@ from orss.errors import (
     IdempotencyConflictError,
     InvalidJobParametersError,
     InvalidJobRequestError,
+    InvalidProjectError,
     JobError,
     JobNotFinishedError,
     JobStorageError,
     OrssError,
     ProductError,
+    ProjectBusyError,
     UnknownJobError,
     UnsafeJobOutputError,
 )
+from orss.services._common import check_flag, check_page_limit, decode_cursor, encode_cursor
 from orss.services.jobs import _store as _store_module
 from orss.services.jobs._files import read_small_text, tail_lines, write_text
 from orss.services.jobs._layout import (
@@ -143,6 +144,7 @@ _ALL_STATES: tuple[str, ...] = (
 )
 _FINAL_STATES: tuple[str, ...] = ("succeeded", "failed", "cancelled")
 
+_CURSOR_SCOPE: Final = "jobs"
 _QUEUE_CAP = 2**40
 """A queued job's ``change_counter`` includes ``_QUEUE_CAP - queue_position`` (every other job
 includes ``_QUEUE_CAP``), so a job moving up the queue, and then starting, only increases it."""
@@ -188,15 +190,6 @@ def _check_text(value: object, name: str, *, allow_none: bool = False) -> None:
         return
     if not isinstance(value, str):
         raise InvalidJobRequestError(f"{name} must be text, got {type(value).__name__}")
-
-
-def _check_bool(value: object, name: str) -> bool:
-    """``value`` if it is exactly ``True`` or ``False`` (not 1, 0, "yes" or None)."""
-    if not isinstance(value, bool):
-        raise InvalidJobRequestError(
-            f"{name} must be true or false (a boolean), got {type(value).__name__} {_show(value)}"
-        )
-    return value
 
 
 def _check_number(
@@ -253,26 +246,12 @@ def _check_states(states: object, allowed: Sequence[str]) -> frozenset[str] | No
     return wanted
 
 
-def _encode_cursor(seq: int) -> str:
-    return base64.urlsafe_b64encode(f"s1:{seq}".encode()).decode().rstrip("=")
-
-
 def _decode_cursor(cursor: object) -> int:
     """The sequence number inside an opaque ``cursor`` of :meth:`JobRunner.list_jobs`."""
-    bad = InvalidJobRequestError(
-        f"cursor must be the next_cursor of a previous listing, got {_show(cursor)}; omit it "
-        "to start from the newest job"
-    )
-    if not isinstance(cursor, str) or not 1 <= len(cursor) <= 64:
-        raise bad
-    try:
-        text = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode("ascii")
-    except (binascii.Error, UnicodeDecodeError):
-        raise bad from None
-    prefix, _, number = text.partition(":")
-    if prefix != "s1" or not number.isascii() or not number.isdigit() or len(number) > 15:
-        raise bad
-    return int(number)
+    position = decode_cursor(cursor, _CURSOR_SCOPE, error=InvalidJobRequestError)
+    if not isinstance(position, int) or position < 0:
+        raise InvalidJobRequestError("cursor must be the next_cursor of a previous listing")
+    return position
 
 
 class _Scrub:
@@ -1187,7 +1166,10 @@ class JobRunner:
             orss.errors.ProjectError: ``project`` is not a valid slug or names no project.
         """
         wanted = _check_states(states, _ALL_STATES)
-        _check_int(limit, "limit", minimum=1, maximum=MAX_LIST_LIMIT)
+        try:
+            check_page_limit(limit)
+        except InvalidProjectError as exc:
+            raise InvalidJobRequestError(str(exc)) from None
         _check_int(log_lines, "log_lines", minimum=0, maximum=1000)
         after_seq = _decode_cursor(cursor) if cursor is not None else None
         if project is not None and project_root is not None:
@@ -1235,7 +1217,9 @@ class JobRunner:
             if wanted is not None and not self._may_match(hint, wanted):
                 continue
             if len(jobs) >= limit:
-                next_cursor = _encode_cursor(last_seq)  # another candidate follows this page
+                next_cursor = encode_cursor(
+                    _CURSOR_SCOPE, last_seq
+                )  # another candidate follows this page
                 break
             try:
                 if (
@@ -1530,9 +1514,9 @@ def delete_project(
     """Delete the project ``slug`` of ``workspace``, refusing while a job of the project has not
     ended.
 
-    This is ``workspace.delete(slug, force=force, busy=runner.project_is_busy)``: the project
-    store asks the runner before it removes anything (it raises its own error, with the jobs
-    named, when the answer is yes). An adapter's delete endpoint calls this function, not
+    A busy project is refused with :class:`~orss.errors.ProjectBusyError` before anything is
+    touched; then ``workspace.delete(slug, force=force, busy=runner.project_is_busy)`` asks once
+    more, for a job submitted in between. An adapter's delete endpoint calls this function, not
     ``Workspace.delete`` directly, so a running render cannot lose its project.
 
     Args:
@@ -1543,21 +1527,23 @@ def delete_project(
             the user has agreed); exactly ``True`` or ``False``.
 
     Raises:
-        InvalidJobRequestError: ``force`` is not a boolean, ``runner`` is not a runner or
-            belongs to another workspace.
-        orss.errors.ProjectError: as ``Workspace.delete`` (not found, not empty, busy, ...).
+        InvalidJobRequestError: ``runner`` is not a runner or belongs to another workspace.
+        orss.errors.ProjectError: busy, or as ``Workspace.delete`` (``force`` not a boolean,
+            not found, not empty, ...).
     """
     if not isinstance(runner, JobRunner):
         raise InvalidJobRequestError(f"runner must be a JobRunner, got {type(runner).__name__}")
-    _check_bool(force, "force")
+    check_flag(force, "force")
     if runner.workspace is None or runner.workspace.root != workspace.root:
         raise InvalidJobRequestError(
             "runner must be the JobRunner.for_workspace(...) runner of this workspace, so that "
             "it knows the jobs of the project"
         )
-    # ``busy`` is the project store's hook for this check (WP-1.8 project-store branch); a
-    # ``cast`` keeps the call type-correct until both branches are merged.
-    result: DeleteResult = cast("Any", workspace).delete(
-        slug, force=force, busy=runner.project_is_busy
-    )
-    return result
+    # Refuse before the store renames the project out of sight to count it, so that a refused
+    # delete never disturbs a running job; ``busy`` still covers a job submitted meanwhile.
+    if runner.project_is_busy(slug):
+        raise ProjectBusyError(
+            f"project {slug!r} is in use (a job of it is queued or running); nothing was "
+            "deleted. Wait for the job to finish or cancel it, then delete again"
+        )
+    return workspace.delete(slug, force=force, busy=runner.project_is_busy)

@@ -492,6 +492,12 @@ changed once released) and may carry structured data in `details`.
 | code | class | when |
 |---|---|---|
 | `atmosphere_error` | `AtmosphereError` | Base class for invalid values given to the atmosphere data model (`orss.atmosphere`). |
+| `gas_error` | `GasError` | Base class for errors of the gas-absorption modules (`orss.atmosphere.gas`). |
+| `invalid_gas_argument` | `InvalidGasArgumentError` | An argument of a gas-absorption function has the wrong type, shape or value. |
+| `invalid_gas_profile` | `InvalidGasProfileError` | An atmospheric profile is inconsistent or cannot be scaled as requested. |
+| `invalid_gas_table` | `InvalidGasTableError` | A gas absorption table or its file is malformed, of an unsupported version, or fails its checksum. |
+| `outside_gas_table` | `OutsideGasTableError` | A layer's pressure, temperature or water fraction lies outside the grid of the absorption table. |
+| `gas_fit_failed` | `GasFitError` | No set of representative points meets the requested accuracy for a spectral cell. |
 | `backend_result_mismatch` | `BackendResultMismatchError` | A backend returned tables whose backend name, version, state, geometry or grid differ from the request; nothing is cached. |
 | `cache_directory` | `CacheDirectoryError` | The cache directory path exists and is not a directory, or cannot be created. |
 | `cache_entry_path` | `CacheEntryPathError` | A cache entry path is a symbolic link; the cache never follows or replaces one. |

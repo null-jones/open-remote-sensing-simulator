@@ -13,7 +13,7 @@ from orss.api import server as api_server
 from orss.api.openapi import render_openapi
 from orss.cli.main import app as cli
 
-COMMITTED = Path(__file__).parents[2] / "schemas" / "openapi.json"
+COMMITTED = Path(__file__).parents[2] / "docs" / "openapi.json"
 
 
 @pytest.mark.parametrize(
@@ -112,7 +112,7 @@ def test_studio_is_served_and_confined(start_server: Callable[..., Server], tmp_
 def test_openapi_is_current_and_usable(client: httpx.Client) -> None:
     text = render_openapi()
     assert COMMITTED.read_text() == text, (
-        "run: mise exec -- uv run orss openapi --out schemas/openapi.json"
+        "run: mise exec -- uv run orss openapi --out docs/openapi.json"
     )
     document = client.get(str(client.base_url).replace("/api/v1/", "/api/openapi.json")).json()
     operations = [

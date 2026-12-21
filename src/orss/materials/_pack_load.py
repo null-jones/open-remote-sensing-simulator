@@ -47,6 +47,7 @@ from orss.materials._pack_verify import (
 )
 from orss.materials._parquet_footer import ChunkSize, read_row_group_sizes
 from orss.materials._progress import ProgressCallback, report
+from orss.materials.attributions import required_attributions
 from orss.materials.licence import LicencePolicy
 from orss.materials.report import ExclusionReport
 from orss.materials.tiers import reflectance_tier
@@ -458,7 +459,10 @@ def upgrade_pack(
     the two resampling counts from the bin-mean share and the number of finite values; the
     scale ``"unknown"`` (the instrument type was not recorded), no instrument type, no
     ``simulated`` flag, no bandpass, and no point-value ranges (``point_ranges_recorded`` is
-    False). The footer's version becomes the current one, so the upgraded pack has the
+    False); from format 2.2.0, ``geometry_assumed`` is False (an older pack never assumed a
+    geometry) and the footer's ``attributions`` are derived from the records and sources, as
+    ``build_pack`` derives them (a pack of ``ANY_STATED`` may hold ECOSTRESS or SLUM spectra).
+    The footer's version becomes the current one, so the upgraded pack has the
     current content hash, not the file's. Raises if the old hash does not match.
     """
     stored = footer["content_sha256"]
@@ -487,12 +491,29 @@ def upgrade_pack(
         "point_value_high_nm": empty,
         "simulated": pa.nulls(n, pa.bool_()),
         "point_ranges_recorded": pa.array([False] * n, pa.bool_()),
+        "geometry_assumed": pa.array([False] * n, pa.bool_()),
     }
     columns = [
         table.column(name) if name in table.column_names else new[name] for name in RECORD_NAMES
     ]
     upgraded = {**footer, "pack_format_version": PACK_FORMAT_VERSION}
+    rules = footer["class_rules"]
+    # Which rule gave a class was never recorded: null, not a guessed count.
+    upgraded["class_rule_matches"] = [None] * len(rules) if isinstance(rules, list) else []
     upgraded["content_sha256"] = "0" * 64  # replaced: the pack hashes its own new content
+    try:
+        upgraded["attributions"] = required_attributions(
+            zip(
+                table.column("collection_id").to_pylist(),
+                [tuple(b) for b in table.column("license_basis").to_pylist()],
+                strict=True,
+            ),
+            json.loads(blobs["sources"]),
+        )
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise MaterialPackFormatError(
+            f"sources[].footer does not have the OpenSpecLib footer shape: {exc!r}"
+        ) from exc
     return pa.table(columns, names=list(RECORD_NAMES)), upgraded
 
 
@@ -527,7 +548,7 @@ def _load_unchecked(
     footer = _parse_footer(raw)
     layout = LAYOUTS[check_version(footer)]
     declared: str = footer["pack_format_version"]
-    check_footer_keys(footer)
+    check_footer_keys(footer, layout.minor)
     if expected_sha256 is not None and footer["content_sha256"] != expected_sha256:
         raise PackIntegrityError(
             f"the file records content_sha256 {footer['content_sha256']!r}, not the "

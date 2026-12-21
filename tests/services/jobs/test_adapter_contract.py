@@ -14,8 +14,11 @@ import pytest
 from orss.errors import (
     InvalidJobParametersError,
     InvalidJobRequestError,
+    InvalidProjectError,
     OrssError,
+    ProjectBusyError,
     ProjectError,
+    ProjectNotEmptyError,
     ProjectNotFoundError,
 )
 from orss.services.errors_info import error_info
@@ -283,13 +286,45 @@ def test_delete_project_checks_its_arguments(tmp_path: Path, workspace: Workspac
     ws.calls = []
     runner = JobRunner.for_workspace(ws, registry=OperationRegistry.with_builtins())
     for bad in (1, "yes", None):
-        with pytest.raises(InvalidJobRequestError, match="boolean"):
+        with pytest.raises(InvalidProjectError, match="boolean"):
             delete_project(ws, runner, "site", force=bad)  # type: ignore[arg-type]
     with pytest.raises(InvalidJobRequestError, match="JobRunner"):
         delete_project(ws, object(), "site")  # type: ignore[arg-type]
     with pytest.raises(InvalidJobRequestError, match="of this workspace"):
         delete_project(workspace, runner, "site")
     assert ws.calls == []
+
+
+def test_delete_project_refuses_a_busy_project_and_leaves_its_job_undisturbed(
+    workspace: Workspace, ws_runner: JobRunner, poll: Callable[..., Any]
+) -> None:
+    job = ws_runner.submit(
+        "test.sleep_count",
+        {"steps": 40, "step_interval_s": 0.05, "write_files": True},
+        project="site",
+    )
+    poll(lambda: ws_runner.status(job.job_id).progress.stage)
+    for force in (False, True):
+        with pytest.raises(ProjectBusyError):
+            delete_project(workspace, ws_runner, "site", force=force)
+    assert workspace.path("site").is_dir()
+    assert ws_runner.wait(job.job_id, 60).status.state == "succeeded"
+    with pytest.raises(ProjectNotEmptyError):  # ended: the ordinary rules apply again
+        delete_project(workspace, ws_runner, "site")
+    assert delete_project(workspace, ws_runner, "site", force=True).deleted
+    with pytest.raises(ProjectNotFoundError):
+        delete_project(workspace, ws_runner, "site")
+
+
+def test_a_job_submitted_after_the_first_busy_check_still_stops_the_delete(
+    workspace: Workspace, ws_runner: JobRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers = [False, True]
+    monkeypatch.setattr(ws_runner, "project_is_busy", lambda slug: answers.pop(0))
+    with pytest.raises(ProjectBusyError):
+        delete_project(workspace, ws_runner, "site", force=True)
+    assert answers == []  # the workspace asked through its ``busy`` hook
+    assert workspace.open("site").name == "Site"  # renamed back
 
 
 # ----------------------------------------------------------------- workspace runner and raw paths
@@ -431,16 +466,6 @@ def test_programming_errors_are_not_client_errors(
     with pytest.raises(TypeError, match="a bug in the runner"):
         runner.submit("test.sleep_count", QUICK)
     assert runner.list_jobs().jobs == ()  # nothing was created
-
-
-def test_flags_are_exactly_booleans() -> None:
-    from orss.services.jobs.runner import _check_bool
-
-    assert _check_bool(True, "force") is True
-    assert _check_bool(False, "force") is False
-    for bad in (0, 1, "true", None, [], 1.0):
-        with pytest.raises(InvalidJobRequestError, match="boolean"):
-            _check_bool(bad, "force")
 
 
 # ----------------------------------------------------------------- stored errors
