@@ -1,0 +1,4 @@
+  128^2 texels (   32768 tri): load   0.10 s (5.9 us/texel), RSS 72 -> 84 MB (768 B/texel), first render 0.02 s, 0.251 us/sample
+  256^2 texels (  131072 tri): load   0.21 s (3.2 us/texel), RSS 68 -> 97 MB (464 B/texel), first render 0.01 s, 0.250 us/sample
+  512^2 texels (  524288 tri): load   0.82 s (3.1 us/texel), RSS 78 -> 171 MB (371 B/texel), first render 0.02 s, 0.428 us/sample
+ 1024^2 texels ( 2097152 tri): load   2.93 s (2.8 us/texel), RSS 70 -> 431 MB (361 B/texel), first render 0.03 s, 0.445 us/sample

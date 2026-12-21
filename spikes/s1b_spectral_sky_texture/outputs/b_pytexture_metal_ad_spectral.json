@@ -1,0 +1,90 @@
+{
+  "script": "b_material_checks.py",
+  "args": {
+    "mechanism": "pytexture",
+    "variant": "metal_ad_spectral",
+    "n_seeds": 16,
+    "spp": 1024,
+    "cases": null
+  },
+  "seed_base": 20261230,
+  "seeds": [
+    3998477591,
+    234120107,
+    402507367,
+    1535691196,
+    3084694120,
+    1312580067,
+    2068597798,
+    1556837007,
+    2351975188,
+    458420173,
+    4250865381,
+    2236030995,
+    2073233287,
+    1280171218,
+    149586528,
+    3426331485
+  ],
+  "map_seed": 7,
+  "material_library_seed": 20261220,
+  "environment": {
+    "mitsuba_version": "3.9.1",
+    "drjit_version": "1.5.0",
+    "variant": "metal_ad_spectral",
+    "python": "3.12.10",
+    "machine": "arm64",
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "processor": "arm"
+  },
+  "results": {
+    "B1": {
+      "build_s": 0.4184815839980729,
+      "render_s": 0.1570580409897957,
+      "samples": 4194304,
+      "us_per_sample": 0.03744555496926205,
+      "cpu_s_per_wall_s": 0.3553781751526265,
+      "n_pixels": 256,
+      "n_mixed_pixels": 0,
+      "pixel_z_rms_all_bands": 1.041246862188853,
+      "pixel_z_max_all_bands": 5.417249642405326,
+      "fraction_pixels_abs_z_gt_3": 0.0078125,
+      "pixel_rel_err_max_all_bands": 0.041077413253366446,
+      "pixel_rel_se_median": 0.012173891656920932,
+      "image_mean_rel_err_max": 0.0015692588299016652,
+      "image_mean_z_max": 3.799759001918317
+    },
+    "B2": {
+      "build_s": 0.30864620801003184,
+      "render_s": 0.17990308300068136,
+      "samples": 4194304,
+      "us_per_sample": 0.042892237425012913,
+      "cpu_s_per_wall_s": 0.2711015241457275,
+      "n_pixels": 256,
+      "n_mixed_pixels": 256,
+      "pixel_z_rms_all_bands": 1.062856359440751,
+      "pixel_z_max_all_bands": 4.384834603322392,
+      "fraction_pixels_abs_z_gt_3": 0.008649553571428572,
+      "pixel_rel_err_max_all_bands": 0.06958184684928337,
+      "pixel_rel_se_median": 0.014790753836638085,
+      "image_mean_rel_err_max": 0.0020870837608775172,
+      "image_mean_z_max": 2.6002464958365055
+    },
+    "B3": {
+      "build_s": 0.29375133400026243,
+      "render_s": 0.17807416700816248,
+      "samples": 4194304,
+      "us_per_sample": 0.04245618987278044,
+      "cpu_s_per_wall_s": 0.27070181379981073,
+      "n_pixels": 256,
+      "n_mixed_pixels": 256,
+      "pixel_z_rms_all_bands": 1.0509327176005732,
+      "pixel_z_max_all_bands": 5.276038239542394,
+      "fraction_pixels_abs_z_gt_3": 0.006975446428571429,
+      "pixel_rel_err_max_all_bands": 0.07132568533457007,
+      "pixel_rel_se_median": 0.015898328274860596,
+      "image_mean_rel_err_max": 0.0019692439408520723,
+      "image_mean_z_max": 3.289168945708429
+    }
+  }
+}

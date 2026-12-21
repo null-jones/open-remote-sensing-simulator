@@ -1,0 +1,49 @@
+parallax cusp 5.0 deg open   d/R 0.001: +x -0.0010 -x +0.0010 +y -0.0000
+parallax cusp 5.0 deg open   d/R 0.010: +x -0.0097 -x +0.0099 +y -0.0000
+parallax cusp 5.0 deg open   d/R 0.050: +x -0.0454 -x +0.0525 +y -0.0004
+parallax cusp 5.0 deg open   d/R 0.100: +x -0.0832 -x +0.1117 +y -0.0013
+parallax cusp 5.0 deg well45 d/R 0.001: +x -0.0037 -x +0.0037 +y -0.0000
+parallax cusp 5.0 deg well45 d/R 0.010: +x -0.0367 -x +0.0365 +y -0.0003
+parallax cusp 5.0 deg well45 d/R 0.050: +x -0.1851 -x +0.1802 +y -0.0078
+parallax cusp 5.0 deg well45 d/R 0.100: +x -0.3722 -x +0.3549 +y -0.0309
+parallax cusp 1.0 deg open   d/R 0.001: +x -0.0001 -x +0.0001 +y +0.0000
+parallax cusp 1.0 deg open   d/R 0.010: +x -0.0007 -x +0.0010 +y +0.0002
+parallax cusp 1.0 deg open   d/R 0.050: +x +0.0001 -x +0.0086 +y +0.0040
+parallax cusp 1.0 deg open   d/R 0.100: +x +0.0091 -x +0.0261 +y +0.0162
+parallax cusp 1.0 deg well45 d/R 0.001: +x -0.0019 -x +0.0019 +y +0.0000
+parallax cusp 1.0 deg well45 d/R 0.010: +x -0.0193 -x +0.0190 +y -0.0001
+parallax cusp 1.0 deg well45 d/R 0.050: +x -0.1078 -x +0.0955 +y -0.0022
+parallax cusp 1.0 deg well45 d/R 0.100: +x -0.3190 -x +0.1971 +y -0.0083
+parallax cusp 5 deg open: receiver at height +0.01 R: -0.0370
+parallax cusp 5 deg open: receiver at height +0.05 R: -0.1502
+parallax cusp 5 deg open: receiver at height -0.01 R: +0.0388
+parallax cusp 5 deg open: receiver at height -0.05 R: +0.1886
+cusp sun   40 deg e-fold 5.00 deg: rel err sub8 +0.0004 sub16 +0.0004 (G cont 3.557e-02 sr)
+cusp sun   40 deg e-fold 1.00 deg: rel err sub8 -0.0005 sub16 -0.0005 (G cont 1.464e-03 sr)
+cusp sun   40 deg e-fold 0.25 deg: rel err sub8 -0.0409 sub16 -0.0409 (G cont 9.163e-05 sr)
+cusp sun   75 deg e-fold 5.00 deg: rel err sub8 +0.0003 sub16 +0.0003 (G cont 1.221e-02 sr)
+cusp sun   75 deg e-fold 1.00 deg: rel err sub8 -0.0019 sub16 -0.0019 (G cont 4.948e-04 sr)
+cusp sun   75 deg e-fold 0.25 deg: rel err sub8 -0.1101 sub16 -0.1101 (G cont 3.096e-05 sr)
+cusp sun   10 deg e-fold 5.00 deg: rel err sub8 +0.0054 sub16 +0.0054 (G cont 4.573e-02 sr)
+cusp sun   10 deg e-fold 1.00 deg: rel err sub8 +0.2197 sub16 +0.2196 (G cont 1.883e-03 sr)
+cusp sun   10 deg e-fold 0.25 deg: rel err sub8 -0.0912 sub16 -0.0913 (G cont 1.178e-04 sr)
+cusp sun    2 deg e-fold 5.00 deg: rel err sub8 -0.1572 sub16 -0.1573 (G cont 4.641e-02 sr)
+cusp sun    2 deg e-fold 1.00 deg: rel err sub8 -0.7722 sub16 -0.7722 (G cont 1.910e-03 sr)
+cusp sun    2 deg e-fold 0.25 deg: rel err sub8 -0.9901 sub16 -0.9901 (G cont 1.195e-04 sr)
+texel at zenith    0 deg: row  5.066 deg, column arc  0.000 deg
+texel at zenith    2 deg: row  5.066 deg, column arc  0.025 deg
+texel at zenith    5 deg: row  5.066 deg, column arc  0.061 deg
+texel at zenith   10 deg: row  1.289 deg, column arc  0.122 deg
+texel at zenith   20 deg: row  0.654 deg, column arc  0.240 deg
+texel at zenith   40 deg: row  0.348 deg, column arc  0.452 deg
+texel at zenith   60 deg: row  0.258 deg, column arc  0.609 deg
+texel at zenith   80 deg: row  0.227 deg, column arc  0.692 deg
+top texture row spans theta in [0, 5.07] deg; top mesh ring spans [0, 10.14] deg
+quadrature n_mu    4 (  1 in cone): iso -0.353 zenith -0.324
+quadrature n_mu    8 (  3 in cone): iso +0.077 zenith +0.070
+quadrature n_mu   16 (  6 in cone): iso +0.060 zenith +0.054
+quadrature n_mu   32 ( 12 in cone): iso +0.052 zenith +0.047
+quadrature n_mu   64 ( 23 in cone): iso -0.014 zenith -0.013
+quadrature n_mu  128 ( 47 in cone): iso +0.015 zenith +0.013
+quadrature n_mu  256 ( 93 in cone): iso -0.002 zenith -0.002
+mise exec -- uv run --project spikes/s1b_spectral_sky_texture python   19.80s user 6.37s system 95% cpu 27.407 total

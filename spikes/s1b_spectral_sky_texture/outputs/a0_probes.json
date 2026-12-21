@@ -1,0 +1,154 @@
+{
+  "script": "a0_probes.py",
+  "environment": {
+    "mitsuba_version": "3.9.1",
+    "drjit_version": "1.5.0",
+    "variant": "scalar_spectral",
+    "python": "3.12.10",
+    "machine": "arm64",
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "processor": "arm"
+  },
+  "rho": 0.5,
+  "spp": 256,
+  "seed": 2660818979,
+  "constant_tabulated": {
+    "white_tabulated_ratio_per_band": {
+      "450.0": 0.9944289326667786,
+      "550.0": 1.010642409324646,
+      "700.0": 0.99262535572052,
+      "800.0": 1.0056750774383545,
+      "900.0": 1.0014679431915283,
+      "1650.0": 0.9937341809272766,
+      "2200.0": 1.0129786729812622
+    }
+  },
+  "envmap": {
+    "white_rgb_bitmap_ratio_per_band": {
+      "450.0": 1.1328659057617188,
+      "550.0": 1.0517280101776123,
+      "700.0": 0.7175707817077637,
+      "800.0": 0.5990325212478638,
+      "900.0": 0.0,
+      "1650.0": 0.0,
+      "2200.0": 0.0
+    },
+    "spectral_data_tensor_shape": [
+      16,
+      34,
+      4
+    ],
+    "flat_coefficients_ratio_per_band": {
+      "450.0": 1.1325514316558838,
+      "550.0": 1.0514363050460815,
+      "700.0": 0.7173716425895691,
+      "800.0": 0.5988662838935852,
+      "900.0": 0.0,
+      "1650.0": 0.0,
+      "2200.0": 0.0
+    },
+    "note": "spectral envmap = srgb_model(coefficients) * scale * D65; D65 is 0 beyond 830 nm"
+  },
+  "sunsky": {
+    "film_per_band_W_m2_sr": {
+      "450.0": 4.52972412109375,
+      "550.0": 4.431507110595703,
+      "700.0": 3.5432333946228027,
+      "800.0": 0.0,
+      "900.0": 0.0,
+      "1650.0": 0.0,
+      "2200.0": 0.0
+    },
+    "band_avg_radiance_W_m2_sr_nm": {
+      "450.0": 0.21277013421058655,
+      "550.0": 0.20815669000148773,
+      "700.0": 0.1664327085018158,
+      "800.0": 0.0,
+      "900.0": 0.0,
+      "1650.0": 0.0,
+      "2200.0": 0.0
+    },
+    "note": "sunsky tabulates 11 wavelengths 320-720 nm (include/mitsuba/render/sunsky.h) and returns 0 outside"
+  },
+  "two_environment_emitters": {
+    "loads": false,
+    "error": "[parser.cpp:1720] At dictionary node \"root\": failed to instantiate scene plugin of type \"scene\": [Scene] Only one environment emitter can be specified per scene."
+  },
+  "zero_regular_spectrum": {
+    "loads": false,
+    "error": "[parser.cpp:1720] At dictionary node \"reflectance\": failed to instantiate texture plugin of type \"regular\": [distr_1d.h:586] ContinuousDistribution: no probability mass found!",
+    "workaround": "{'type': 'uniform', 'value': 0.0} is exactly 0 at every wavelength"
+  },
+  "dome_default_bsdf": {
+    "dome_projected_solid_angle_sr": 3.141592653589792,
+    "pi": 3.141592653589793,
+    "black_bsdf": {
+      "ratio_per_band": {
+        "450.0": 1.0110002756118774,
+        "550.0": 0.9935275912284851,
+        "700.0": 1.0052365064620972,
+        "800.0": 0.9957584738731384,
+        "900.0": 1.0047346353530884,
+        "1650.0": 0.9972440600395203,
+        "2200.0": 1.004205346107483
+      },
+      "expected_black_ratio": 0.9999999999999996
+    },
+    "default_bsdf": {
+      "ratio_per_band": {
+        "450.0": 1.0110002756118774,
+        "550.0": 0.9935275912284851,
+        "700.0": 1.0052365064620972,
+        "800.0": 0.9957584738731384,
+        "900.0": 1.0047346353530884,
+        "1650.0": 0.9972440600395203,
+        "2200.0": 1.004205346107483
+      },
+      "expected_black_ratio": 0.9999999999999996
+    }
+  },
+  "python_plugin_determinism": {
+    "sha256_prefix": {
+      "threads_default": "dc2c4fb0d6bad6d0",
+      "threads_1": "dc2c4fb0d6bad6d0",
+      "threads_3": "dc2c4fb0d6bad6d0",
+      "threads_3_repeat": "dc2c4fb0d6bad6d0"
+    },
+    "all_identical": true,
+    "control_without_block_size": {
+      "no_block_size_threads_1": "dc2c4fb0d6bad6d0",
+      "no_block_size_threads_8": "101a70e43c7fcd89"
+    },
+    "control_differs": true
+  },
+  "metal_python_emitter": [
+    {
+      "status": "did not finish within 120 s (killed)",
+      "direction_sampler": "discrete_distribution",
+      "integrator": "direct",
+      "symbolic_loops": true,
+      "wall_s": 120.009222416993
+    },
+    {
+      "status": "did not finish within 120 s (killed)",
+      "direction_sampler": "alias",
+      "integrator": "direct",
+      "symbolic_loops": true,
+      "wall_s": 120.0080754590017
+    },
+    {
+      "status": "did not finish within 120 s (killed)",
+      "direction_sampler": "alias",
+      "integrator": "path",
+      "symbolic_loops": true,
+      "wall_s": 120.00959299999522
+    },
+    {
+      "status": "did not finish within 120 s (killed)",
+      "direction_sampler": "alias",
+      "integrator": "path",
+      "symbolic_loops": false,
+      "wall_s": 120.00775954200071
+    }
+  ]
+}

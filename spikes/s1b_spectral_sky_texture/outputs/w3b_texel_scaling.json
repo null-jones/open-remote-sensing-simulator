@@ -1,0 +1,73 @@
+{
+  "script": "w3b_texel_scaling.py",
+  "settings": {
+    "K": 32,
+    "image_px": 64,
+    "spp": 16,
+    "map_seed": 11,
+    "base_seed": 20263160,
+    "seeds": [
+      470693365,
+      3739413646,
+      127993609,
+      4225205231,
+      3341143326
+    ]
+  },
+  "machine": "Apple M2, scalar_spectral, mitsuba 3.9.1",
+  "note": "timed while other agents shared the machine",
+  "rows": [
+    {
+      "texels_per_side": 128,
+      "texels": 16384,
+      "triangles": 32768,
+      "load_s": 0.09681004199956078,
+      "first_render_s": 0.017975416994886473,
+      "us_per_sample": 0.2509829216124082,
+      "rss_mb_after_import": 71.6875,
+      "rss_mb_after_load": 83.6875,
+      "rss_mb_end": 87.734375,
+      "load_us_per_texel": 5.908816040012255,
+      "rss_bytes_per_texel": 768.0
+    },
+    {
+      "texels_per_side": 256,
+      "texels": 65536,
+      "triangles": 131072,
+      "load_s": 0.21011795800586697,
+      "first_render_s": 0.01435191699420102,
+      "us_per_sample": 0.24976062779069608,
+      "rss_mb_after_import": 68.03125,
+      "rss_mb_after_load": 97.0625,
+      "rss_mb_end": 101.390625,
+      "load_us_per_texel": 3.206145599454757,
+      "rss_bytes_per_texel": 464.5
+    },
+    {
+      "texels_per_side": 512,
+      "texels": 262144,
+      "triangles": 524288,
+      "load_s": 0.8170245829969645,
+      "first_render_s": 0.024027417006436735,
+      "us_per_sample": 0.4279220924274796,
+      "rss_mb_after_import": 77.9375,
+      "rss_mb_after_load": 170.6875,
+      "rss_mb_end": 170.6875,
+      "load_us_per_texel": 3.116701442706926,
+      "rss_bytes_per_texel": 371.0
+    },
+    {
+      "texels_per_side": 1024,
+      "texels": 1048576,
+      "triangles": 2097152,
+      "load_s": 2.9256209999875864,
+      "first_render_s": 0.027213459004997276,
+      "us_per_sample": 0.4452082291162007,
+      "rss_mb_after_import": 70.171875,
+      "rss_mb_after_load": 431.265625,
+      "rss_mb_end": 431.265625,
+      "load_us_per_texel": 2.790089607226931,
+      "rss_bytes_per_texel": 361.09375
+    }
+  ]
+}

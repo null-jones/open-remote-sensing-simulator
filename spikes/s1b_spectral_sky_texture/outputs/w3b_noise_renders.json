@@ -1,0 +1,120 @@
+{
+  "script": "w3b_noise_renders.py",
+  "seed_base": 20263102,
+  "seeds": [
+    3793289137,
+    3782830438,
+    379418457,
+    1933855965,
+    2326905784,
+    2018692301,
+    170673144,
+    1262440038,
+    3984315922,
+    491924237,
+    3077036739,
+    1297853698,
+    1886265895,
+    2046495524,
+    655594407,
+    2352681506
+  ],
+  "spp": 1024,
+  "n_seeds": 16,
+  "environment": {
+    "mitsuba_version": "3.9.1",
+    "drjit_version": "1.5.0",
+    "variant": "scalar_spectral",
+    "python": "3.12.10",
+    "machine": "arm64",
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "processor": "arm"
+  },
+  "rows": [
+    {
+      "rel_sd_one_render_median": 0.027356304537571794,
+      "corr_adjacent": -0.2669255117488379,
+      "corr_adjacent_ci95": [
+        -0.2788135576521959,
+        -0.2551729256020806
+      ],
+      "corr_lag7": -0.1531276306326428,
+      "corr_lag7_ci95": [
+        -0.17780657248801282,
+        -0.12749969473773956
+      ],
+      "shape_jitter_median": 0.02846174514436576,
+      "span_residual_rms_rel_median": 0.04704006375745867,
+      "image_mean_max_abs_rel_err": 0.000805036694864425,
+      "sampler": "stratified",
+      "estimator": "hero_one_multichannel_render",
+      "wall_s": 2.5214878330007195
+    },
+    {
+      "rel_sd_one_render_median": 0.004626625744660453,
+      "corr_adjacent": 0.7258091913581143,
+      "corr_adjacent_ci95": [
+        0.7204954376219748,
+        0.7308244807459093
+      ],
+      "corr_lag7": -0.19974589827857023,
+      "corr_lag7_ci95": [
+        -0.23168920651726524,
+        -0.1657599185965887
+      ],
+      "shape_jitter_median": 0.0037592942516501307,
+      "span_residual_rms_rel_median": 0.0007624292505734492,
+      "image_mean_max_abs_rel_err": 0.00025984938466305785,
+      "sampler": "stratified",
+      "estimator": "one_render_per_channel_shared_seed",
+      "wall_s": 29.229590292001376
+    },
+    {
+      "rel_sd_one_render_median": 0.05808865126182855,
+      "corr_adjacent": -0.2729464180550721,
+      "corr_adjacent_ci95": [
+        -0.2833739354545411,
+        -0.2608372239601306
+      ],
+      "corr_lag7": 0.6228241478110785,
+      "corr_lag7_ci95": [
+        0.6084791541971787,
+        0.6365915805850745
+      ],
+      "shape_jitter_median": 0.05517420044299782,
+      "span_residual_rms_rel_median": 0.11172725268047562,
+      "image_mean_max_abs_rel_err": 0.0016309494198372132,
+      "sampler": "independent",
+      "estimator": "hero_one_multichannel_render",
+      "wall_s": 2.325104499992449
+    },
+    {
+      "rel_sd_one_render_median": 0.016508885902153846,
+      "corr_adjacent": 0.7340355495840541,
+      "corr_adjacent_ci95": [
+        0.7283027364681918,
+        0.7393760661251625
+      ],
+      "corr_lag7": -0.20558890789956225,
+      "corr_lag7_ci95": [
+        -0.23652606476921845,
+        -0.17487776686994683
+      ],
+      "shape_jitter_median": 0.013156901339024921,
+      "span_residual_rms_rel_median": 0.0011247705397449527,
+      "image_mean_max_abs_rel_err": 0.00030993817008018176,
+      "sampler": "independent",
+      "estimator": "one_render_per_channel_shared_seed",
+      "wall_s": 27.31691170799604
+    }
+  ],
+  "same_seed_other_emitter": {
+    "spp": 64,
+    "same_seed_max_abs_rel_dev_of_ratio": 4.4302376966953716e-07,
+    "other_seed_rms_rel_dev_of_ratio": 0.41171972750736313,
+    "seeds": [
+      956881450,
+      2495042710
+    ]
+  }
+}

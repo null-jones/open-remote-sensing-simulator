@@ -1,0 +1,119 @@
+{
+  "script": "a5_sky_basis.py",
+  "args": {
+    "mechanism": "constant",
+    "variant": "scalar_spectral",
+    "n_seeds": 32,
+    "spp": 1024
+  },
+  "seed_base": 20261260,
+  "seeds": [
+    990992437,
+    1509622033,
+    943523390,
+    1855879861,
+    2644558452,
+    1846191024,
+    2714679501,
+    1005622523,
+    2198186049,
+    2111874154,
+    27770724,
+    1626662687,
+    2270415527,
+    1512700147,
+    4252469172,
+    3934164149,
+    1518251290,
+    2865072751,
+    2601397389,
+    1791119209,
+    692214614,
+    3732338444,
+    2921639335,
+    4036776983,
+    1218736416,
+    3775182926,
+    1495912554,
+    1895341459,
+    2891736168,
+    3324946356,
+    640541294,
+    457702156
+  ],
+  "environment": {
+    "mitsuba_version": "3.9.1",
+    "drjit_version": "1.5.0",
+    "variant": "scalar_spectral",
+    "python": "3.12.10",
+    "machine": "arm64",
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "processor": "arm"
+  },
+  "settings": {
+    "dome_rings_sectors_radius_m": [
+      64,
+      128,
+      1000.0
+    ],
+    "texture_h_mu_w_phi": [
+      256,
+      512
+    ],
+    "pyemitter_knots_mu_phi": [
+      129,
+      256
+    ],
+    "sun_zenith_azimuth_deg": [
+      40.0,
+      180.0
+    ],
+    "cs_width_deg": 5.0,
+    "horizon_weight_mu": [
+      0.5,
+      0.1
+    ],
+    "well_alpha_deg": 45.0
+  },
+  "horizon_term_check": {
+    "closed_form_sr": 0.0628004748929165,
+    "midpoint_2048_sr": 0.0628005373361282,
+    "rel_diff": 9.943111387578085e-07
+  },
+  "results": {
+    "iso_open": {
+      "G_continuous_sr": 3.141592653589793,
+      "G_discretised_sr": 3.141592653589793,
+      "G_discretised_refined_sr": 3.141592653589793,
+      "representation_error": 0.0,
+      "max_abs_rel_err_vs_discretised": 0.0010621422899023125,
+      "max_abs_z_vs_discretised": 1.5213614102580968,
+      "max_abs_rel_err_vs_continuous": 0.0010621422899023125,
+      "max_abs_z_vs_continuous": 1.5213614102580968,
+      "worst_band_rel_se": 0.0007014071406053325,
+      "per_sample_rel_sd": 2.0314920775462784,
+      "us_per_sample": 0.5296579400296958,
+      "cpu_s_per_wall_s": 1.007669920094915,
+      "build_s": 0.03180383300059475,
+      "samples": 8388608,
+      "effective_dof": 6
+    },
+    "iso_well": {
+      "G_continuous_sr": 1.5707963267948961,
+      "G_discretised_sr": 1.5707963267948961,
+      "G_discretised_refined_sr": 1.5707963267948961,
+      "representation_error": 0.0,
+      "max_abs_rel_err_vs_discretised": 0.0010885081543678954,
+      "max_abs_z_vs_discretised": 1.4514436153914387,
+      "max_abs_rel_err_vs_continuous": 0.0010885081543678954,
+      "max_abs_z_vs_continuous": 1.4514436153914387,
+      "worst_band_rel_se": 0.0008458301401175091,
+      "per_sample_rel_sd": 2.449785765105903,
+      "us_per_sample": 0.7716279575818719,
+      "cpu_s_per_wall_s": 1.0080468827063203,
+      "build_s": 0.005902459000935778,
+      "samples": 8388608,
+      "effective_dof": 5
+    }
+  }
+}
