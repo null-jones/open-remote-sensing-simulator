@@ -7,8 +7,8 @@ test_run_view_external.py``. Without the variable the tests are skipped.
 Measured on v0.3.0 (default policy, pack grid 400 to 2500 nm at 5 nm, 24,654 spectra), Sentinel-2A
 view with the opaque ranges left out: vegetation 6,507, man_made 775, mixture 1,716, mineral 597,
 npv 650, soil 62, water 4. Largest dataset share under uniform sampling: vegetation 0.308,
-man_made 0.729. Under hierarchical sampling: vegetation 1/7 = 0.143 (largest draw share measured 0.152),
-man_made 1/9 = 0.111 (0.115).
+man_made 0.729. Under hierarchical sampling: vegetation 1/7 = 0.143 (largest draw share
+measured 0.152), man_made 1/9 = 0.111 (0.115).
 """
 
 from __future__ import annotations
