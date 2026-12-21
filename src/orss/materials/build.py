@@ -38,8 +38,8 @@ from orss.materials.selection import (
 
 __all__ = ["build_pack"]
 
-#: Prepared spectra resampled together (grouped by source axis and method).
-_FLUSH_ROWS: Final = 512
+#: Prepared spectra resampled together (grouped by source axis); few, to bound peak memory.
+_FLUSH_ROWS: Final = 64
 #: Plausible extent of a pack grid (OpenSpecLib quality rule Q4: 100 nm to 1 mm).
 _GRID_LIMITS_NM: Final = (100.0, 1.0e6)
 

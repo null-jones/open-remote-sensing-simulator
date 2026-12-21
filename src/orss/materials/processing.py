@@ -229,8 +229,27 @@ def axis_to_nm(
     return axis, data
 
 
+#: Upper bound on the source samples of the rows resampled at once.
+_RESAMPLE_BLOCK_ELEMENTS: Final = 400_000
+#: Upper bound on the elements of the padded block used for vectorised medians.
+_MEDIAN_BLOCK_ELEMENTS: Final = 2_000_000
+
+
+def _row_medians(block: NDArray[np.float64], counts: NDArray[np.intp]) -> NDArray[np.float64]:
+    """Median of the first ``counts[i]`` entries of each row (the rest is padding that sorts
+    after any value: NaN or +inf), sorted in place. Equal to ``np.median`` of those entries:
+    the mean of the two middle values, ``(a + b) / 2``, is exact for ``a == b`` and the same
+    sum and halving as ``np.mean``."""
+    block.sort(axis=1)
+    low = np.take_along_axis(block, ((counts - 1) // 2)[:, None], axis=1)[:, 0]
+    high = np.take_along_axis(block, (counts // 2)[:, None], axis=1)[:, 0]
+    return np.asarray(0.5 * (low + high))
+
+
 def _runs(mask: NDArray[np.bool_]) -> list[tuple[int, int]]:
     """``(first, last)`` index of each run of True."""
+    if not mask.any():
+        return []
     padded = np.concatenate(([False], mask, [False])).astype(np.int8)
     edges = np.diff(padded)
     starts = np.flatnonzero(edges == 1)
@@ -278,7 +297,9 @@ def find_axis_holes(wavelength_nm: NDArray[np.float64], max_gap_nm: float) -> ND
     has_neighbours = inside.any(axis=1)
     local = np.full(candidates.size, np.inf)
     if has_neighbours.any():
-        local[has_neighbours] = np.nanmedian(neighbours[has_neighbours], axis=1)
+        local[has_neighbours] = _row_medians(
+            neighbours[has_neighbours], inside[has_neighbours].sum(axis=1)
+        )
     holes: NDArray[np.intp] = candidates[has_neighbours & (steps[candidates] > HOLE_RATIO * local)]
     return holes
 
@@ -328,10 +349,14 @@ def estimate_noise(
         return ks, sigma
     steps = np.diff(x)
     widest = np.maximum.reduce([steps[:-3], steps[1:-2], steps[2:-1], steps[3:]])
-    centre = x[2:-2]
-    neighbours_x = (x[:-4], x[1:-3], x[3:-1], x[4:])
-    neighbours_y = (y[:-4], y[1:-3], y[3:-1], y[4:])
-    residual = y[2:-2].copy()
+    usable = widest <= max_step_nm * (1.0 + 1e-6)
+    if not usable.any():
+        return ks, sigma
+    # Only the usable samples are fitted (a coarsely sampled spectrum costs nothing here).
+    centre = x[2:-2][usable]
+    neighbours_x = tuple(a[usable] for a in (x[:-4], x[1:-3], x[3:-1], x[4:]))
+    neighbours_y = tuple(a[usable] for a in (y[:-4], y[1:-3], y[3:-1], y[4:]))
+    residual = y[2:-2][usable]
     norm = np.ones_like(residual)
     for j in range(4):
         weight = np.ones_like(centre)
@@ -340,14 +365,21 @@ def estimate_noise(
                 weight *= (centre - neighbours_x[k]) / (neighbours_x[j] - neighbours_x[k])
         residual -= weight * neighbours_y[j]
         norm += weight * weight
-    usable = widest <= max_step_nm * (1.0 + 1e-6)
-    centre = centre[usable]
-    scaled = np.abs(residual[usable]) / np.sqrt(norm[usable])
+    scaled = np.abs(residual) / np.sqrt(norm)
     margin = 0.5 * (NOISE_WINDOW_NM - NOISE_SEGMENT_NM)
     first = np.searchsorted(centre, ks * NOISE_SEGMENT_NM - margin, side="left")
     last = np.searchsorted(centre, (ks + 1) * NOISE_SEGMENT_NM + margin, side="right")
-    for w in np.flatnonzero(last - first >= NOISE_MIN_RESIDUALS):
-        sigma[w] = 1.4826 * float(np.median(scaled[first[w] : last[w]]))
+    counts = last - first
+    enough = np.flatnonzero(counts >= NOISE_MIN_RESIDUALS)
+    if enough.size:
+        width = int(counts[enough].max())
+        chunk = max(1, _MEDIAN_BLOCK_ELEMENTS // width)
+        columns = np.arange(width)
+        for begin in range(0, enough.size, chunk):
+            w = enough[begin : begin + chunk]
+            index = np.minimum(first[w][:, None] + columns[None, :], scaled.size - 1)
+            block = np.where(columns[None, :] < counts[w][:, None], scaled[index], np.inf)
+            sigma[w] = 1.4826 * _row_medians(block, counts[w])
     return ks, sigma
 
 
@@ -633,7 +665,7 @@ def resample_to_grid(
     Args:
         source: the source axis (with NaN margin samples at holes).
         values: ``(S, n)`` with ``n = source.size``; NaN for missing.
-        target: the pack grid, at least 2 points.
+        target: the pack grid (a :class:`SpectralGrid` has at least 2 points).
 
     Returns:
         ``(resampled, rule)``: float64 ``(S, m)`` (NaN where missing) and int8 ``(S, m)``
@@ -642,14 +674,25 @@ def resample_to_grid(
     Reference: the mean of a piecewise-linear interpolant is the trapezoid-weighted mean
     (Press et al., *Numerical Recipes*, 3rd ed. 2007, section 4.1).
     """
+    data = np.asarray(values, dtype=np.float64)
+    rows_per_chunk = max(1, _RESAMPLE_BLOCK_ELEMENTS // source.size)  # bounds peak memory
+    resampled = np.empty((data.shape[0], target.size))
+    rule = np.empty((data.shape[0], target.size), dtype=np.int8)
+    for begin in range(0, data.shape[0], rows_per_chunk):
+        part = slice(begin, begin + rows_per_chunk)
+        resampled[part], rule[part] = _resample_rows(source, data[part], target)
+    return resampled, rule
+
+
+def _resample_rows(
+    source: SpectralGrid, data: NDArray[np.float64], target: SpectralGrid
+) -> tuple[NDArray[np.float64], NDArray[np.int8]]:
+    """The body of :func:`resample_to_grid` for a block of rows."""
     x = source.wavelength_nm
     g = target.wavelength_nm
     n = x.size
-    if g.size < 2:
-        raise InvalidGridError("the pack grid needs at least 2 points to define bins")
     edges = _full_bin_edges(g)
     lo, hi = edges[:-1], edges[1:]
-    data = np.asarray(values, dtype=np.float64)
     rows = data.shape[0]
     dx = np.diff(x)
 
