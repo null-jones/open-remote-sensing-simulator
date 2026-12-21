@@ -41,6 +41,7 @@ from orss.render.assembly import (
     environment_from,
 )
 from orss.render.transfer import TransferBlock
+from orss.services.run.notes import key_notes, material_sources
 from orss.services.run.plan import RunPlan
 from orss.services.run.renderer import Renderer, RenderRequest, Window
 from orss.specs.issues import Issue
@@ -86,6 +87,8 @@ class RunReport:
     atmosphere: str
     warnings: tuple[str, ...]
     seconds: dict[str, float]
+    #: the few limits that matter most, also in ``summary.json``
+    notes: tuple[str, ...] = ()
 
     def lines(self) -> list[str]:
         """A short summary for a terminal."""
@@ -101,6 +104,9 @@ class RunReport:
         if self.warnings:
             lines.append(f"Warnings ({len(self.warnings)}):")
             lines += [f"  - {text}" for text in self.warnings]
+        if self.notes:
+            lines.append("Before you rely on this picture:")
+            lines += [f"  * {text}" for text in self.notes]
         return lines
 
 
@@ -287,6 +293,19 @@ def _execute(
     layers = _layers(plan, spectral, truth, outputs)
     write_zarr(Product(layers, provenance), staging, PRODUCT_NAME)
     warnings = _warning_texts(plan, environment)
+    warnings += [f"renderer: {text}" for text in renderer.provenance().get("issues", [])]
+    materials = material_sources(plan.bundle)
+    provenance_record = environment.provenance
+    notes = key_notes(
+        materials,
+        sun_override=plan.sun_override,
+        no_gas_absorption=provenance_record.gas_absorption.startswith("none")
+        and plan.bundle.atmosphere.model.type != "none",
+        synthetic_sun=provenance_record.solar_is_synthetic,
+        image_surroundings=plan.surroundings is None
+        and plan.bundle.atmosphere.model.type != "none",
+        preview=plan.preview,
+    )
     summary = {
         "kind": _MARKER,
         "schema_version": 0,
@@ -302,6 +321,8 @@ def _execute(
         "seed": str(run.seed),
         "labels": labels,
         "warnings": warnings,
+        "key_warnings": list(notes),
+        "materials": materials,
     }
     (staging / SUMMARY_NAME).write_text(
         json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -323,6 +344,7 @@ def _execute(
         environment.provenance.approximation,
         tuple(warnings),
         clock.seconds,
+        notes,
     )
 
 
@@ -592,7 +614,7 @@ def _quicklook(
             f"{', '.join(f'{centres[i]:g}' for i in chosen)} nm (red, green, blue), 0 to "
             f"{white:.3f} (the 99th percentile of the three together, at least "
             f"{_LOWEST_WHITE:g}) shown with gamma {_GAMMA}; "
-            "no atmospheric correction; magenta is missing"
+            "no atmospheric correction; magenta marks values that are missing"
         ),
         "white": round(white, 6),
         "gamma": _GAMMA,

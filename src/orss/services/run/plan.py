@@ -28,6 +28,7 @@ from orss.services.atmosphere import AtmosphereSetup, resolve_atmosphere
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_run
 from orss.services.run.materials import RunSpectra, needs_pack
+from orss.services.run.notes import sun_override_warning
 from orss.services.run.renderer import RenderBackend, default_backend
 from orss.services.specs.crosscheck import RunBundle, load_run_bundle
 from orss.services.specs.files import read_relative_file
@@ -81,6 +82,8 @@ class RunPlan:
     warnings: tuple[Issue, ...]
     geometry_problems: tuple[str, ...]
     preview: bool
+    #: the run's sun replaced the scene's (the warning's text), or None
+    sun_override: str | None = None
 
     @property
     def image_extent_m(self) -> tuple[float, float]:
@@ -195,6 +198,9 @@ def plan_run(
     backend = backend or default_backend()
     settings = preview_settings or PreviewSettings()
     warnings: list[Issue] = list(bundle.warnings)
+    sun_warning = sun_override_warning(bundle)
+    if sun_warning is not None:
+        warnings.insert(0, sun_warning)
 
     camera = Camera.of(sensor, bundle.acquisition)
     if camera.footprint() is None:
@@ -291,4 +297,5 @@ def plan_run(
         tuple(dict.fromkeys(warnings)),
         tuple(f"{p.code}: {p.message}" for p in geometry.problems),
         preview,
+        None if sun_warning is None else sun_warning.message,
     )

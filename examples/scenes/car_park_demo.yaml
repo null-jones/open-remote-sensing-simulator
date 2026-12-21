@@ -25,32 +25,32 @@ materials:
       values: [0.05, 0.06, 0.25, 0.55, 0.60]
 objects:
   lawn_north:
-    geometry: {type: plane, size_m: [170, 22]}
+    geometry: {type: plane, size_m: [300, 22]}
     transform: {translation_m: [0, 50, 0.02]}
     material: lawn
     semantic_class: grass
     instance_id: 1
   lawn_south:
-    geometry: {type: plane, size_m: [170, 20]}
+    geometry: {type: plane, size_m: [300, 20]}
     transform: {translation_m: [0, -50, 0.02]}
     material: lawn
     semantic_class: grass
     instance_id: 2
   walk_north:
-    geometry: {type: plane, size_m: [170, 3]}
+    geometry: {type: plane, size_m: [300, 3]}
     transform: {translation_m: [0, 37.5, 0.03]}
     material: concrete
     semantic_class: pavement
     instance_id: 3
   walk_south:
-    geometry: {type: plane, size_m: [170, 3]}
+    geometry: {type: plane, size_m: [300, 3]}
     transform: {translation_m: [0, -38.5, 0.03]}
     material: concrete
     semantic_class: pavement
     instance_id: 4
   lawn_west:
-    geometry: {type: plane, size_m: [24, 74]}
-    transform: {translation_m: [-62, -0.5, 0.02]}
+    geometry: {type: plane, size_m: [80, 74]}
+    transform: {translation_m: [-90, -0.5, 0.02]}
     material: lawn
     semantic_class: grass
     instance_id: 5

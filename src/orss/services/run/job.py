@@ -66,6 +66,7 @@ class RenderRunResult(BaseModel):
     preview: bool
     warnings: tuple[str, ...]
     warning_count: int
+    key_warnings: tuple[str, ...] = ()
 
 
 def _in_project(directory: Path) -> bool:
@@ -132,6 +133,7 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
         preview=report.preview,
         warnings=report.warnings[:_MAX_RESULT_WARNINGS],
         warning_count=len(report.warnings),
+        key_warnings=report.notes,
     )
 
 

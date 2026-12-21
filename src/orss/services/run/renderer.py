@@ -6,6 +6,7 @@ it window by window. :func:`default_backend` is the only place that names the im
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -158,7 +159,7 @@ class _PathHistories:
             ),
         )
         # Embree queries release the GIL and may run from several threads.
-        self.workers = 4 if self.renderer.intersector.thread_safe else 1
+        self.workers = min(os.cpu_count() or 1, 8) if self.renderer.intersector.thread_safe else 1
         self._origin = np.array([camera.target_m[0], camera.target_m[1], 0.0])
         self._geometry = scene.geometry(self._origin) if request.surface_reflectance else None
         self._spectra = (
