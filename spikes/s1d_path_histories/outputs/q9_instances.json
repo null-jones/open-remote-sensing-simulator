@@ -1,0 +1,40 @@
+{
+  "res": 256,
+  "spp": 64,
+  "depth": 4,
+  "small_mesh": {
+    "triangles_per_mesh": 2000,
+    "instances": 300,
+    "build_and_first_trace_s": 5.628535666008247,
+    "trace_s_each_repeat": [
+      21.8457125829882,
+      23.94158441599575,
+      24.253036584006622
+    ],
+    "records": 6181380,
+    "distinct_histories": 10,
+    "instances_visible": 268,
+    "process_max_rss_MB": 1273.69216,
+    "load_average": 9.857421875
+  },
+  "large_mesh": {
+    "triangles_per_mesh": 500000,
+    "instances": 300,
+    "build_and_first_trace_s": 4.921908791991882,
+    "trace_s_each_repeat": [
+      22.61429662501905,
+      25.643901083007222,
+      27.101014499989105
+    ],
+    "records": 5438635,
+    "distinct_histories": 10,
+    "instances_visible": 269,
+    "process_max_rss_MB": 1273.69216,
+    "load_average": 16.12109375
+  },
+  "load_average_1_5_15_min_when_saved": [
+    16.12109375,
+    10.38525390625,
+    20.4560546875
+  ]
+}
