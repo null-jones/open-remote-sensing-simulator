@@ -217,6 +217,7 @@ def test_gas_absorption_seam_matches_adding_doubling() -> None:
     assert node.diffuse_irradiance == pytest.approx(0.03707574, rel=1e-4, abs=0)
     assert node.upward_diffuse == pytest.approx(0.03798384, rel=1e-4, abs=0)
     assert node.spherical_albedo == pytest.approx(0.06268682, rel=1e-4, abs=0)
+    assert core.factors @ node.sky_coeff == pytest.approx(node.diffuse_irradiance, rel=1e-12, abs=0)
 
 
 def test_very_strong_absorption_is_dark_and_finite() -> None:

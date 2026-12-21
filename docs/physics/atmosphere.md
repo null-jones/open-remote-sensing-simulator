@@ -693,6 +693,81 @@ treats an entry that uses it as a miss and **keeps the file** (another process n
   locally in functions of the same name, share cache entries. A backend defined in a script must
   therefore change its `version` whenever its output changes.
 
+## 7. The multiple-scattering backend (`discrete_ordinates.py`, `sky.py`)
+
+`DiscreteOrdinatesBackend` solves the scalar plane-parallel transfer equation with the discrete
+ordinates method (PythonicDISORT 2.0.3, MIT; depends on NumPy and SciPy only). It has **no gas
+absorption** and **ignores polarisation**.
+
+**Optics and layers.** Column Rayleigh and aerosol optical depths, `omega_a`, `g` and the phase
+functions are those of §5.1 to §5.4. The column is divided at 0, 2, 5, 9, 15, 25 and 100 km, at
+the heights where 75, 50, 25, 10 and 2 % of the aerosol lies above, and at the sensor. Rayleigh
+is shared by the pressure of the US Standard Atmosphere 1976; aerosol as `exp(-h / H)`, `H`
+2 km by default. Each layer is homogeneous. Against 49 layers the outputs change by less than
+0.06 %. The surface is taken at sea level of the standard atmosphere: the surface pressure sets
+the Rayleigh column, not the shape of its profile.
+
+**Solves.** Per wavelength, with 32 streams, delta-M scaling and the Nakajima-Tanaka correction:
+
+1. The sun on a black surface gives `L_path` (upward radiance at the sensor's height), the
+   diffuse irradiance `E_diff` and the sky radiance at the surface.
+2. A unit isotropic radiance from below, no sun: the upward radiance at the sensor along the view
+   is `T_dir + t_d` (computed directly, at any height; for a sensor in space it agrees with the
+   reciprocal form, flux transmittance of a sun at the view zenith, to 0.01 %), and the returning
+   flux over `pi` is the spherical albedo `s`.
+
+With a uniform Lambertian surface the assembly of §4 then equals a solve with that surface to
+0.2 % at 0.5, 3 and 12 km and in space. `E_dir` and `T_dir` are exact at every wavelength.
+
+**Wavelength.** Without gases everything else is smooth, so 32 geometrically spaced wavelengths
+are solved and interpolated (cubic spline of `ln Q` against `ln lambda`). Against solving 210
+wavelengths the error is below 0.01 % (0.2 % in the sky radiance of one direction). 400 to
+2500 nm at 1 nm takes about 3.5 to 4 s on one core of an Apple laptop.
+
+**Sky radiance basis.** Six non-negative shapes (`radial * angular`, table in `sky.py`):
+isotropic; horizon-brightened aureole; horizon; sun dipole `1 + cos Psi`; grazing aureole;
+low-sky aureole. The aureole is Henyey-Greenstein with the aerosol's `g`. Coefficients are a
+non-negative least-squares fit over the hemisphere, scaled so that `E_diff` is exact. Worst
+values over 400 to 2200 nm and sun zenith 0 to 70 degrees, for irradiance on planes tilted 15 to
+90 degrees at five azimuths, and relative rms radiance:
+
+| sky | tilted-plane error / `E_diff` | / global horizontal | radiance rms | isotropic sky: tilt / `E_diff`, rms |
+|---|---|---|---|---|
+| AOD 0.1 | 30 % | 2.6 % | 21 % | 313 %, 97 % |
+| AOD 0.6, omega 0.9, g 0.7 | 8 % | 4.0 % | 28 % | 227 %, 93 % |
+
+At 550 nm, sun 30 degrees, the tilted-plane error is 1 to 2 % of `E_diff`. The large clear-sky
+figure is in the infrared, where the diffuse light is a small part of the total. The rms is
+dominated by the narrow aureole and horizon; a renderer that needs radiance in single
+directions to better than 30 % needs more shapes.
+
+**Evidence** (tests in `tests/atmosphere/test_discrete_ordinates.py`).
+
+| comparison | largest difference |
+|---|---|
+| Chandrasekhar `H` function, thick isotropic layer (arXiv:1611.10197, Tables 2 and 3) | 0.01 % |
+| DISORT test problems 1a, 1b, 2a, 2b (**recalled from memory, unverified**) | 0.002 % |
+| independent adding-doubling (review), nine cases of §5 made homogeneous | 0.02 % |
+| SASKTRAN2 2026.11.0 scalar (MIT, run once, not a dependency), four cases | 0.003 % |
+
+The same nine cases with the layered atmosphere differ from the homogeneous ones by up to 0.4 %
+in `L_path` (2.8 % looking towards the sun), 0.4 % in `E_diff` and `t_d` and 1.4 % in `s`. The
+single-scattering shortfalls of §5 are reproduced.
+
+**Polarisation** (ignored). SASKTRAN2 with three Stokes components against one, nadir view, sun
+30 degrees: scalar `L_path` is 4.5 % low for a molecular atmosphere at 450 nm, 3.3 % low at
+450 nm and 2.1 % low at 550 nm with AOD 0.1, 0.7 % low at AOD 0.5; with sun and view at 60
+degrees it is 4.0 % low on one side of the principal plane and 1.1 % high on the other. The
+aerosol was given no polarising terms of its own. Over a bright surface the relative error in the
+at-sensor radiance is smaller.
+
+**Limits.** Zenith angles up to 70 degrees (plane parallel), `|g|` up to 0.95, 250 to 2600 nm.
+The adjacency kernel, terrain, sphericity, refraction and gases are not modelled.
+
+**For a gas model.** `_Solver.solve(wavelength_nm, absorption)` takes the gas optical depth of
+each layer. It is private and not batched: one point is about 80 ms with 32 streams, 16 ms with
+16 (path radiance within 0.01 % of 48 streams) and 5 ms with 8 (within 1.3 %).
+
 ## References
 
 Only works that I consulted, or whose existence a DOI resolver confirmed, are listed.
