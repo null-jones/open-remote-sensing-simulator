@@ -1504,6 +1504,40 @@ def test_gaussian_above_the_nodal_threshold_is_accepted_at_every_offset(ratio: f
         assert response.weights(grid).sum() == pytest.approx(1.0, rel=1e-14, abs=0)
 
 
+def test_guard_offsets_are_dense_enough_whatever_the_bands_own_phase() -> None:
+    """WP-1.1b item 2: just below the threshold (FWHM/step 1.5; the worst node phase gives a
+    centroid error 1.13 times the tolerance, independent oracle) the band is refused at each
+    of 40 own phases, because the guard's sub-step offsets come within 1/32 of a step of the
+    worst phase wherever the band starts (with 4 offsets a band at phase 0.1 reaches only
+    0.81 of the worst error and is wrongly accepted); just above (1.55, worst error 0.68 of
+    the tolerance) it is accepted at each."""
+    assert 1.1 < _worst_centroid_ratio(1.5) < 1.2
+    assert _worst_centroid_ratio(1.55) < 0.75
+    for j in range(40):
+        response, grid = _gaussian_on_offset_grid(1.5, j / 40)
+        with pytest.raises(ResponseUndersampledError):
+            response.weights(grid)
+        response, grid = _gaussian_on_offset_grid(1.55, j / 40)
+        response.weights(grid)
+
+
+def test_well_sampled_truncated_band_is_accepted_by_the_nodal_rule() -> None:
+    """WP-1.1b items 1 and 9: a band cut by the grid start at its centre (coverage 0.5) at
+    FWHM/step 20 is accepted by the nodal rule, because the guard compares it with the exact
+    moments of the truncated, renormalised response (including those of the sub-step shifted
+    bands, which are cut at a different place): the nodal centroid error h²R(cut)/(12 ∫R) is
+    0.4 of the 1e-3 FWHM tolerance (margin 2.5; 1.6 at FWHM/step 10, where it is refused).
+    The nodal centroid agrees with the exact (projected) one to 1e-2 nm = the guard's own
+    tolerance 1e-3 FWHM (measured 3.9e-3 nm)."""
+    response = GaussianResponse(500.0, 10.0)
+    grid = SpectralGrid(500.0 + 0.5 * np.arange(300))
+    nodal = response.weights(grid, min_coverage=0.4, quadrature="nodal")
+    projected = response.weights(grid, min_coverage=0.4, quadrature="projected")
+    assert float(nodal @ grid.wavelength_nm) == pytest.approx(
+        float(projected @ grid.wavelength_nm), abs=1e-2
+    )
+
+
 def test_accepted_band_set_survives_every_smile_shift() -> None:
     """WP-1.1b item 2: a BandSet of 1.6 nm FWHM bands on a 1 nm grid (FWHM/step 1.6, above the
     1.51 threshold) can be shifted by each of 101 shifts between 0 and 1 nm without raising
@@ -1821,6 +1855,10 @@ def test_coverage_threshold_boundary_and_zero_min_coverage() -> None:
             else:
                 with pytest.raises(ResponseTruncatedError):
                     response.weights(grid, quadrature=rule)
+    # A fully covered band has coverage exactly 1.0, which meets min_coverage=1.0.
+    inside = SpectralGrid(400.0 + 0.5 * np.arange(400))
+    assert GaussianResponse(500.0, 10.0).coverage(inside) == 1.0
+    GaussianResponse(500.0, 10.0).weights(inside, min_coverage=1.0)
     cut = SpectralGrid(500.0 + 0.5 * np.arange(300))
     GaussianResponse(500.0, 10.0).weights(cut, min_coverage=0.0, quadrature="projected")
     with pytest.raises(ResponseTruncatedError):
