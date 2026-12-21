@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -240,11 +241,11 @@ def test_load_file_errors(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
-def test_fifo_is_refused_without_blocking(tmp_path: Path) -> None:
-    """WP-1.2: a FIFO named as a spec file is refused immediately, not read (which would block)."""
+def test_fifo_is_refused_without_blocking(tmp_path: Path, hang_guard: Any) -> None:
+    """WP-1.2: a FIFO named as a spec file is refused at once, not read (10 s watchdog)."""
     fifo = tmp_path / "run.yaml"
     os.mkfifo(fifo)
-    with pytest.raises(SpecLoadError) as caught:
+    with hang_guard(10), pytest.raises(SpecLoadError) as caught:
         load_file(fifo)
     assert caught.value.issues[0].code == IssueCode.INVALID_PATH
 

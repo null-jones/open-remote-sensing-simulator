@@ -477,14 +477,12 @@ def test_long_and_odd_references(project: Path) -> None:
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
-def test_fifo_reference_does_not_block(project: Path) -> None:
-    """WP-1.2: a FIFO named as a referenced document is refused immediately."""
+def test_fifo_reference_does_not_block(project: Path, hang_guard: Any) -> None:
+    """WP-1.2: a FIFO named as a referenced document is refused immediately (10 s watchdog)."""
     os.mkfifo(project / "docs" / "pipe.yaml")
-    assert reference_issue(project, "docs/pipe.yaml") == (
-        "run",
-        "/sensor/path",
-        IssueCode.INVALID_PATH,
-    )
+    with hang_guard(10):
+        found = reference_issue(project, "docs/pipe.yaml")
+    assert found == ("run", "/sensor/path", IssueCode.INVALID_PATH)
 
 
 def test_omit_hint_is_given_only_when_a_grid_was_supplied() -> None:

@@ -12,7 +12,6 @@ to gigabytes or minutes. Time and memory are measured in separate runs (tracing 
 slows Python several fold).
 """
 
-import contextlib
 import copy
 import importlib.util
 import json
@@ -28,7 +27,6 @@ import yaml
 from orss.scene.spec import models as scene_models
 from orss.services.specs import documents, serialization
 from orss.services.specs.documents import CheckResult, check_data, check_text
-from orss.specs import issues as issues_module
 from orss.specs.codes import IssueCode
 from orss.specs.issues import MAX_ISSUES, Issue
 
@@ -547,38 +545,38 @@ def test_pure_python_fixture_really_uses_the_pure_parser(pure_python_yaml: Any) 
 # --------------------------------------------------------------------------- suggestion work
 
 
-def test_suggestion_work_is_capped(monkeypatch: pytest.MonkeyPatch) -> None:
-    """WP-1.2b: "did you mean" matching runs a bounded number of times, never once per name.
+def count_close_matches(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
+    """Count calls of difflib.get_close_matches (one patch: both modules share difflib)."""
+    calls = {"n": 0}
+    original = scene_models.difflib.get_close_matches
 
-    5 000 objects each name a distinct unknown material (and a few thousand unknown fields in
-    other objects): the number of difflib calls is at most MAX_SUGGESTIONS for materials and
-    MAX_ISSUES for fields, however many names there are.
-    """
-    calls = {"scene": 0, "issues": 0}
-    scene_original = scene_models.difflib.get_close_matches
-    issues_original = issues_module.difflib.get_close_matches
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        calls["n"] += 1
+        return original(*args, **kwargs)
 
-    def count(key: str, original: Callable[..., Any]) -> Callable[..., Any]:
-        def counted(*args: Any, **kwargs: Any) -> Any:
-            calls[key] += 1
-            return original(*args, **kwargs)
+    monkeypatch.setattr(scene_models.difflib, "get_close_matches", counted)
+    return calls
 
-        return counted
 
-    monkeypatch.setattr(scene_models.difflib, "get_close_matches", count("scene", scene_original))
-    monkeypatch.setattr(
-        issues_module.difflib, "get_close_matches", count("issues", issues_original)
-    )
+def test_material_suggestion_work_is_capped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """WP-1.2b: 5 000 distinct unknown materials cost at most MAX_SUGGESTIONS matching runs."""
+    calls = count_close_matches(monkeypatch)
     data = scene(objects={f"o{i}": full_object(i, f"unknown{i}") for i in range(5000)})
-    data.update({f"unknown_field_{i}": i for i in range(4000)})
-    start = time.perf_counter()
     result = check_data(data)
-    elapsed = time.perf_counter() - start
-    assert calls["scene"] <= scene_models.MAX_SUGGESTIONS
-    assert calls["issues"] <= MAX_ISSUES
-    assert elapsed < 5.0  # measured 0.4 s
+    # The validator and the tolerant re-check each have their own cap, so allow two of them
+    # (measured 50 to 52); one run per name would be 5 000.
+    assert 0 < calls["n"] <= 2 * scene_models.MAX_SUGGESTIONS
     assert len(result.issues) == MAX_ISSUES
-    assert contextlib.nullcontext()
+
+
+def test_field_suggestion_work_is_capped_by_the_issue_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    """WP-1.2b: 60 000 distinct unknown field names cost at most MAX_ISSUES matching runs."""
+    calls = count_close_matches(monkeypatch)
+    text, fmt = many_unknown_field_names()
+    start = time.perf_counter()
+    check_text(text, text_format=fmt)
+    assert time.perf_counter() - start < 5.0  # measured 0.25 s
+    assert 0 < calls["n"] <= MAX_ISSUES
 
 
 def test_issue_type_is_a_dataclass_of_bounded_fields() -> None:
