@@ -149,7 +149,9 @@ def test_dry_run_and_text_return(project: Call) -> None:
     assert reply.data["valid"]
     assert not reply.data["saved"]
     assert "solar_zenith_deg: 30.0" in reply.blocks[0]
-    assert "runs_checked" not in reply.data
+    # A dry run also says what the runs that use the document would think of it.
+    assert reply.data["runs_checked"] == ["main"]
+    assert "runs_would_break" not in reply.data
 
 
 def test_a_long_document_is_paged(project: Call) -> None:
