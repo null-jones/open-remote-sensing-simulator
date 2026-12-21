@@ -1,0 +1,47 @@
+"""Gas absorption at run time: profiles, representative-point tables, lookup and band averages.
+
+See ``docs/physics/gas-absorption.md``. A radiative-transfer solver needs only
+:func:`layer_optical_depth`, which returns a :class:`GasOpticalDepth`: vertical gas optical
+depth per layer (top of the atmosphere first) at each representative wavelength of a table.
+The solver runs once per point and averages its *results* (never transmittances of parts of
+a path) with :func:`cell_mean`.
+"""
+
+from orss.atmosphere.gas.bands import (
+    BeamCellTables,
+    cell_mean,
+    cell_solar_irradiance,
+    cells_to_grid,
+    direct_beam,
+)
+from orss.atmosphere.gas.fit import CellFit, fit_cell
+from orss.atmosphere.gas.lookup import GasOpticalDepth, cross_sections, layer_optical_depth
+from orss.atmosphere.gas.profiles import (
+    GASES,
+    AtmosphereProfile,
+    LayerColumns,
+    layer_columns,
+    standard_profile,
+)
+from orss.atmosphere.gas.table import GasTable, load_gas_table, save_gas_table
+
+__all__ = [
+    "GASES",
+    "AtmosphereProfile",
+    "BeamCellTables",
+    "CellFit",
+    "GasOpticalDepth",
+    "GasTable",
+    "LayerColumns",
+    "cell_mean",
+    "cell_solar_irradiance",
+    "cells_to_grid",
+    "cross_sections",
+    "direct_beam",
+    "fit_cell",
+    "layer_columns",
+    "layer_optical_depth",
+    "load_gas_table",
+    "save_gas_table",
+    "standard_profile",
+]
