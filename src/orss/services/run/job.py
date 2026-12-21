@@ -1,0 +1,185 @@
+"""``render.run``: a simulation as a job, with progress by tile and cancellation between tiles.
+
+Submit it for a project's run, which pins the document revisions::
+
+    register_run_operation()
+    runner.submit("render.run", {"preview": True}, project=slug, run_name="car_park")
+
+or, outside a project (library use), with ``run_path`` and an ``output_dir``.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from orss.errors import RunRequestError, OrssError
+from orss.services.jobs.context import JobContext
+from orss.services.jobs.models import CostEstimate, OperationSpec
+from orss.services.jobs.registry import DEFAULT_REGISTRY, OperationRegistry
+
+__all__ = [
+    "RENDER_RUN_SPEC",
+    "RenderRunParameters",
+    "RenderRunResult",
+    "estimate_render_run",
+    "register_run_operation",
+    "render_run",
+]
+
+_MAX_RESULT_WARNINGS = 50
+
+#: Seconds for the atmosphere tables, and pixel samples rendered per second: see
+#: ``estimate_render_run``.
+_ATMOSPHERE_S = 8.0
+_SAMPLES_PER_S = 2.0e5
+
+
+class RenderRunParameters(BaseModel):
+    """Parameters of ``render.run``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    preview: bool = Field(
+        default=False, description="quick low-quality version, at most 320 pixels a side"
+    )
+    run_path: str | None = Field(
+        default=None,
+        description="run document file; only for jobs without a project (in a project, submit "
+        "with run_name instead)",
+    )
+
+
+class RenderRunResult(BaseModel):
+    """What the job wrote into its output directory."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    product: str
+    quicklook: str
+    summary: str
+    layers: tuple[str, ...]
+    rows: int
+    columns: int
+    bands: int
+    preview: bool
+    warnings: tuple[str, ...]
+    warning_count: int
+
+
+def _in_project(directory: Path) -> bool:
+    from orss.services.projects import open_project
+
+    try:
+        open_project(directory.parent.parent)
+    except OrssError:
+        return False
+    return True
+
+
+def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRunResult:
+    """Simulate the pinned run (or ``run_path``) into the job's output directory."""
+    from orss.services.run.api import run_simulation
+    from orss.services.run.pipeline import SUMMARY_NAME
+    from orss.services.run.plan import load_run, needs_pack, open_materials
+    from orss.services.run.project import load_project_bundle
+
+    output = context.output_dir
+    if output is None:
+        raise RunRequestError("render.run needs an output directory")
+    context.progress.report(0.0, "reading the documents")
+    if context.inputs:
+        if parameters.run_path is not None:
+            raise RunRequestError("give run_name or run_path, not both")
+        bundle, base = load_project_bundle(output.parent.parent, context.inputs)
+        surroundings = bundle.run.surroundings
+        source = None if surroundings is None else surroundings.reflectance
+        pack = open_materials(None) if needs_pack(bundle.expanded_scene, source) else None
+    else:
+        if parameters.run_path is None:
+            raise RunRequestError("submit with run_name, or give run_path")
+        if _in_project(output):
+            raise RunRequestError(
+                "a project's job takes its run by run_name, not by a file path"
+            )
+        bundle, pack = load_run(parameters.run_path)
+        base = Path(parameters.run_path).parent
+
+    def progress(fraction: float, stage: str) -> None:
+        context.check_output_dir()
+        context.progress.report(fraction, stage)
+
+    report = run_simulation(
+        bundle,
+        base,
+        output,
+        pack=pack,
+        preview=parameters.preview,
+        into_existing=True,
+        progress=progress,
+        check_cancelled=context.cancel.raise_if_cancelled,
+    )
+    for warning in report.warnings:
+        context.progress.log(warning)
+    return RenderRunResult(
+        product=report.product,
+        quicklook=report.quicklook,
+        summary=SUMMARY_NAME,
+        layers=report.layers,
+        rows=report.rows,
+        columns=report.columns,
+        bands=report.bands,
+        preview=report.preview,
+        warnings=report.warnings[:_MAX_RESULT_WARNINGS],
+        warning_count=len(report.warnings),
+    )
+
+
+def estimate_render_run(parameters: RenderRunParameters) -> CostEstimate:
+    """Time and disk of a run.
+
+    With ``run_path``, from the resolved plan: a fixed time for the atmosphere plus pixel
+    samples at a nominal rate (low confidence: it depends on the scene and the machine). A
+    project job's parameters do not say which run it is, so only that is stated.
+    """
+    if parameters.run_path is None:
+        return CostEstimate(
+            time_s=60.0 if parameters.preview else 600.0,
+            confidence="low",
+            basis="order of magnitude only: the parameters do not say which run it is",
+        )
+    from orss.services.run.pipeline import disk_bytes
+    from orss.services.run.plan import load_run, plan_run
+
+    bundle, pack = load_run(parameters.run_path)
+    plan = plan_run(
+        bundle, Path(parameters.run_path).parent, pack=pack, preview=parameters.preview
+    )
+    samples = plan.camera.rows * plan.camera.columns * plan.samples_per_pixel
+    return CostEstimate(
+        time_s=_ATMOSPHERE_S + samples / _SAMPLES_PER_S,
+        disk_bytes=disk_bytes(plan),
+        confidence="low",
+        basis=f"{plan.camera.columns} x {plan.camera.rows} pixels at "
+        f"{plan.samples_per_pixel} samples, {_SAMPLES_PER_S:g} samples/s, plus "
+        f"{_ATMOSPHERE_S:g} s of atmosphere; disk is the peak while running",
+    )
+
+
+RENDER_RUN_SPEC = OperationSpec(
+    name="render.run",
+    function="orss.services.run.job:render_run",
+    parameters="orss.services.run.job:RenderRunParameters",
+    result="orss.services.run.job:RenderRunResult",
+    estimator="orss.services.run.job:estimate_render_run",
+    description=(
+        "Simulate a run: at-sensor spectral cube, true-colour picture and labels. Submit with "
+        "run_name; preview gives a quick low-quality version."
+    ),
+)
+
+
+def register_run_operation(registry: OperationRegistry = DEFAULT_REGISTRY) -> None:
+    """Offer ``render.run`` in ``registry`` (the runner's default); safe to call twice."""
+    registry.register(RENDER_RUN_SPEC, replace=True)
