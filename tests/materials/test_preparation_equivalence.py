@@ -139,7 +139,8 @@ def test_estimate_noise_equals_the_loop_over_windows(
 
 
 def test_find_axis_holes_equals_the_loop_version() -> None:
-    """WP-1.3i item 4a: the vectorised rule equals the plain loops above. Seeds from ``SeedSequence(42)``; 600 irregular axes, three gap limits."""
+    """WP-1.3i item 4a: the vectorised rule equals the plain loops above. Seeds from
+    ``SeedSequence(42)``; 600 irregular axes, three gap limits."""
     found = 0
     for child in np.random.SeedSequence(42).spawn(600):
         rng = np.random.default_rng(child)
