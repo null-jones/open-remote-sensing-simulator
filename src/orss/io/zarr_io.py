@@ -456,8 +456,9 @@ def write_zarr(
         SourceOverwriteError (``product`` is lazy and ``directory / name`` is its own store),
         UnreplaceableTargetError, ProductWriteError (also: the new store is in place but the
         old one could not be removed completely). Any :class:`~orss.errors.ProductReadError`
-        that reading a lazy layer raises (a closed product, a store changed while it is copied) is passed on. On any
-        failure nothing partial remains and an existing store is unchanged.
+        that reading a lazy layer raises (a closed product, a store changed while it is copied)
+        is passed on. On any failure nothing partial remains and an existing store is
+        unchanged.
     """
     directory = check_path_arg(directory, "directory")
     provenance = require_provenance(product)
