@@ -63,6 +63,7 @@ __all__ = [
     "assess_pack_row",
     "axis_to_nm",
     "clip_limit",
+    "coarse_noisy_mask",
     "coverage_span_nm",
     "estimate_coarse_noise",
     "estimate_noise",
@@ -818,6 +819,33 @@ def clip_limit(options: ProcessingOptions) -> float:
     return float(options.clip_tolerance * (1.0 + SNAP_RTOL))
 
 
+def coarse_noisy_mask(
+    sigma: NDArray[np.float64],
+    ratio_up: NDArray[np.float64],
+    ratio_down: NDArray[np.float64],
+    level: NDArray[np.float64],
+    options: ProcessingOptions,
+) -> NDArray[np.bool_]:
+    """Which windows of :func:`estimate_coarse_noise` are noise (``docs/physics/materials.md``
+    section 4.4): ``sigma`` above ``COARSE_THRESHOLD_FACTOR * noise_threshold`` and
+    ``COARSE_RELATIVE_FACTOR * noise_relative_threshold * level``; ``ratio_up`` below
+    ``COARSE_SCALE_RATIO``, or below ``COARSE_SCALE_RATIO_UNTESTED`` where ``ratio_down`` does
+    not exist (NaN); and ``ratio_down``, where it exists, below ``COARSE_SCALE_RATIO``. A NaN
+    estimate is never noisy."""
+    estimate = np.nan_to_num(sigma, nan=0.0)
+    relative = (
+        COARSE_RELATIVE_FACTOR * options.noise_relative_threshold * np.nan_to_num(level, nan=0.0)
+    )
+    up_limit = np.where(np.isfinite(ratio_down), COARSE_SCALE_RATIO, COARSE_SCALE_RATIO_UNTESTED)
+    mask: NDArray[np.bool_] = (
+        (estimate > COARSE_THRESHOLD_FACTOR * options.noise_threshold)
+        & (estimate > relative)
+        & (np.nan_to_num(ratio_up, nan=np.inf) < up_limit)
+        & (np.nan_to_num(ratio_down, nan=0.0) < COARSE_SCALE_RATIO)
+    )
+    return mask
+
+
 def _noisy_segments(
     segments: NDArray[np.int64],
     sigma: NDArray[np.float64],
@@ -1010,26 +1038,7 @@ def prepare(
         coarse_k, coarse_sigma, coarse_up, coarse_down, coarse_level = estimate_coarse_noise(
             axis, data, options.coarse_noise_lag_nm
         )
-        coarse_bad = (
-            (
-                np.nan_to_num(coarse_sigma, nan=0.0)
-                > COARSE_THRESHOLD_FACTOR * options.noise_threshold
-            )
-            & (
-                np.nan_to_num(coarse_sigma, nan=0.0)
-                > COARSE_RELATIVE_FACTOR
-                * options.noise_relative_threshold
-                * np.nan_to_num(coarse_level, nan=0.0)
-            )
-            & (
-                np.nan_to_num(coarse_up, nan=np.inf)
-                < np.where(
-                    np.isfinite(coarse_down), COARSE_SCALE_RATIO, COARSE_SCALE_RATIO_UNTESTED
-                )
-            )
-            # the finer lag is tested where the data allow it (NaN: a stricter up-ratio instead)
-            & (np.nan_to_num(coarse_down, nan=0.0) < COARSE_SCALE_RATIO)
-        )
+        coarse_bad = coarse_noisy_mask(coarse_sigma, coarse_up, coarse_down, coarse_level, options)
         noisy_segments = np.union1d(noisy_segments, coarse_k[coarse_bad])
         if not np.isfinite(sigma).any():
             segments, estimated_sigma = coarse_k, coarse_sigma

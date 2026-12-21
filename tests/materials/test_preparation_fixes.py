@@ -22,6 +22,7 @@ from orss.materials.processing import (
     Rejected,
     assess_pack_row,
     clip_limit,
+    coarse_noisy_mask,
     estimate_coarse_noise,
     estimate_noise,
     find_axis_holes,
@@ -662,3 +663,54 @@ class TestMissingReasonVocabulary:
         assert MissingReason.OPAQUE_ATMOSPHERE == "opaque_atmosphere"
         assert MissingReason.INTERPOLATED_BY_PROVIDER == "interpolated_by_provider"
         assert MissingReason.SPIKE == "spike"
+
+
+class TestCoarseDecision:
+    """Item 1(c): the decision on the windows of the coarse screen, with its boundaries."""
+
+    OPTIONS = ProcessingOptions()  # noise 0.002 (x6 = 0.012), relative 0.01 (x3 = 0.03)
+
+    def decide(self, sigma: float, up: float, down: float, level: float = 0.3) -> bool:
+        mask = coarse_noisy_mask(
+            np.array([sigma]), np.array([up]), np.array([down]), np.array([level]), self.OPTIONS
+        )
+        return bool(mask[0])
+
+    def test_up_ratio_limits_with_and_without_the_finer_lag(self) -> None:
+        """Item 1c: with a finer-lag ratio (finite) the up-ratio limit is 1.5; where the data
+        are too coarse for it (NaN) the limit is 1.25 (a 10 nm dickite doublet has 1.36)."""
+        assert self.decide(0.02, 1.49, 1.0)
+        assert not self.decide(0.02, 1.51, 1.0)
+        assert self.decide(0.02, 1.24, float("nan"))
+        assert not self.decide(0.02, 1.26, float("nan"))
+        assert not self.decide(0.02, 1.36, float("nan"))
+
+    def test_down_ratio_limit(self) -> None:
+        """Item 1c: a finer-lag ratio of 1.5 or more is a feature."""
+        assert self.decide(0.02, 1.0, 1.49)
+        assert not self.decide(0.02, 1.0, 1.51)
+
+    def test_absolute_and_relative_thresholds(self) -> None:
+        """Item 1c: sigma above 0.012 (6 x 0.002) and above 3 % of the level."""
+        assert self.decide(0.0121, 1.0, 1.0, level=0.3)
+        assert not self.decide(0.0119, 1.0, 1.0, level=0.3)
+        assert self.decide(0.0301, 1.0, 1.0, level=1.0)  # 3 % of 1.0
+        assert not self.decide(0.0299, 1.0, 1.0, level=1.0)
+
+    def test_nan_is_never_noisy(self) -> None:
+        """Item 1c: no estimate, no flag."""
+        nan = float("nan")
+        assert not self.decide(nan, 1.0, 1.0)
+        assert not self.decide(0.02, nan, nan)
+
+    def test_a_monotone_staircase_is_not_a_spike(self) -> None:
+        """Item 4b: ``..., 0.3, 0.3, 0.4, 0.6, 0.7, 0.7, ...`` (a smooth rise): the sample 0.6
+        has the largest cubic residual (0.033, above the amplitude 0.03) and departs from its
+        neighbours by 0.2 and 0.1, but in opposite directions (up from 0.4, down from 0.7): it
+        is not isolated, so it is not a spike. (Mutant: without the same-direction test it is.)"""
+        wl = axis(1000.0, 1100.0, 1.0)
+        values = np.where(wl < 1050.0, 0.3, 0.7)
+        values[wl == 1050.0] = 0.4
+        values[wl == 1051.0] = 0.6
+        values = values + 1e-5 * np.sin(wl)
+        assert not find_spikes(wl, values, 2.0, sigma_factor=8.0, min_amplitude=0.03).any()
