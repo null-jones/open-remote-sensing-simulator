@@ -7,6 +7,8 @@ packages add specific subclasses here.
 The spectral core (:mod:`orss.core`) raises subclasses of :class:`SpectralError`,
 which also derives from :class:`ValueError` because every one of them reports an
 argument with an invalid value.
+
+Material packs (:mod:`orss.materials`) raise subclasses of :class:`MaterialError`.
 """
 
 from collections.abc import Iterable
@@ -16,13 +18,23 @@ if TYPE_CHECKING:
     from orss.specs.issues import Issue
 
 __all__ = [
+    "CollectionFormatError",
+    "DuplicateCollectionError",
     "GridMismatchError",
     "InvalidGridError",
     "InvalidPhysicalInputError",
     "InvalidResponseError",
+    "InvalidSelectionError",
     "InvalidSpectrumError",
+    "MaterialError",
+    "MaterialPackFormatError",
     "OrssError",
     "OutputTooLargeError",
+    "PackExistsError",
+    "PackLicenceError",
+    "PackLimitError",
+    "PackVersionError",
+    "PackWriteError",
     "QuantityMismatchError",
     "ResponseOutsideGridError",
     "ResponseTruncatedError",
@@ -33,6 +45,10 @@ __all__ = [
     "SpecValidationError",
     "SpectralError",
     "SpectrumShapeError",
+    "UnknownMaterialClassError",
+    "UnknownSpectrumError",
+    "UnsupportedFormatVersionError",
+    "UnusableAxisError",
 ]
 
 
@@ -122,3 +138,111 @@ class OutputTooLargeError(SpectralError):
 
 class InvalidPhysicalInputError(SpectralError):
     """A wavelength, wavenumber or temperature is non-finite or not strictly positive."""
+
+
+class MaterialError(OrssError):
+    """Base class for errors raised by the material-pack builder (:mod:`orss.materials`)."""
+
+
+class CollectionFormatError(MaterialError, ValueError):
+    """An OpenSpecLib collection file does not conform to OpenSpecLib Format v1.
+
+    Attributes:
+        rule: the conformance rule of the specification that failed (``"F1"`` to ``"F12"``),
+            or ``"limit"`` for a file ORSS refuses to read for size.
+        path: the file, as given by the caller.
+    """
+
+    def __init__(self, message: str, *, rule: str, path: str) -> None:
+        super().__init__(f"{path}: rule {rule}: {message}")
+        self.rule = rule
+        self.path = path
+
+
+class UnsupportedFormatVersionError(CollectionFormatError):
+    """A collection file declares a ``format_version`` whose major version is not 1."""
+
+
+class DuplicateCollectionError(MaterialError, ValueError):
+    """Two input files hold the same OpenSpecLib collection id (one collection is one file)."""
+
+
+class UnusableAxisError(MaterialError, ValueError):
+    """A spectrum's wavelength axis is not strictly monotonic, is too short, or does not match
+    its values (:func:`orss.materials.processing.axis_to_nm`)."""
+
+
+class InvalidSelectionError(MaterialError, ValueError):
+    """A selection, licence policy, class rule or processing option is invalid."""
+
+
+class MaterialPackFormatError(MaterialError, ValueError):
+    """A material pack file is malformed, inconsistent or fails its content checksum."""
+
+
+class PackExistsError(MaterialError, FileExistsError):
+    """Saving a material pack would overwrite an existing file and ``overwrite`` is False."""
+
+
+class PackWriteError(MaterialError, OSError):
+    """Saving a material pack failed in the file system (missing directory, a directory where
+    the file should go, permissions, a full disk). The operating-system error is ``__cause__``;
+    nothing is left behind."""
+
+
+class PackVersionError(MaterialPackFormatError):
+    """A pack file declares a format version this reader does not read.
+
+    Attributes:
+        file_version: the version the file declares.
+        reader_version: the version this ORSS reads and writes.
+    """
+
+    def __init__(self, message: str, *, file_version: str, reader_version: str) -> None:
+        super().__init__(message)
+        self.file_version = file_version
+        self.reader_version = reader_version
+
+
+class PackLimitError(MaterialPackFormatError):
+    """A pack file is larger than a :class:`~orss.materials.pack.PackLimits` bound; it was
+    refused before its data was decoded.
+
+    Attributes:
+        limit: the name of the :class:`~orss.materials.pack.PackLimits` field that was exceeded.
+        value: the size the file declares or contains.
+        bound: the limit in force.
+    """
+
+    def __init__(self, message: str, *, limit: str, value: int, bound: int) -> None:
+        super().__init__(message)
+        self.limit = limit
+        self.value = value
+        self.bound = bound
+
+
+class PackLicenceError(MaterialPackFormatError):
+    """A spectrum in a pack file is not admitted by the pack's recorded licence policy, its
+    recorded licence basis is not what that policy returns, or the caller's policy refuses it.
+
+    Attributes:
+        spectrum_id: the first offending spectrum.
+    """
+
+    def __init__(self, message: str, *, spectrum_id: str) -> None:
+        super().__init__(message)
+        self.spectrum_id = spectrum_id
+
+
+class UnknownMaterialClassError(MaterialError, KeyError):
+    """A material pack has no class of the requested name."""
+
+    def __str__(self) -> str:
+        return str(self.args[0]) if self.args else ""
+
+
+class UnknownSpectrumError(MaterialError, KeyError):
+    """A material pack holds no spectrum with the requested id."""
+
+    def __str__(self) -> str:
+        return str(self.args[0]) if self.args else ""
