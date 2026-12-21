@@ -289,6 +289,9 @@ def verify_consistency(
                 f"{by_collection[collection_id]['file_name']!r} recorded for {collection_id!r}"
             )
 
+    _verify_geometry(footer["selection"], table, ids)
+    _verify_rule_matches(footer, len(ids) + len(exclusions["entries"]))
+
     expected_attributions = required_attributions(zip(collections, bases, strict=True), sources)
     if footer["attributions"] != expected_attributions:
         raise MaterialPackFormatError(
@@ -306,6 +309,64 @@ def verify_consistency(
             f"{footer['licences_included']!r}"
         )
     _verify_accounting(exclusions, by_collection, ids, collections)
+
+
+def _verify_geometry(selection: Any, table: pa.Table, ids: list[str]) -> None:
+    """What the selection admits agrees with the rows' geometry: a row of ``unknown`` geometry
+    that is not flagged needs ``unknown`` in ``geometries``; a flagged one needs
+    ``assume_laboratory_geometry``, ``unknown`` not listed, no ``simulated`` flag and no imaging
+    instrument. A selection that records no ``geometries`` (hand-built metadata) is not checked."""
+    if not isinstance(selection, Mapping) or "geometries" not in selection:
+        return
+    geometries = selection["geometries"]
+    if not isinstance(geometries, list):
+        raise MaterialPackFormatError("selection geometries must be a list")
+    listed = "unknown" in geometries
+    enabled = selection.get("assume_laboratory_geometry", False) is True
+    columns = zip(
+        ids,
+        table.column("geometry").to_pylist(),
+        table.column("geometry_assumed").to_pylist(),
+        table.column("simulated").to_pylist(),
+        table.column("measurement_instrument_type").to_pylist(),
+        strict=True,
+    )
+    for spectrum_id, geometry, assumed, simulated, instrument_type in columns:
+        problem = None
+        if not assumed:
+            if geometry == "unknown" and not listed:
+                problem = (
+                    "has geometry 'unknown', is not flagged geometry_assumed, and the recorded "
+                    "selection does not list 'unknown' in geometries"
+                )
+        elif not enabled:
+            problem = "is geometry_assumed but the selection has assume_laboratory_geometry off"
+        elif listed:
+            problem = "is geometry_assumed but the selection lists 'unknown' in geometries"
+        elif simulated is True:
+            problem = "is geometry_assumed but flagged simulated: it is not a measurement"
+        elif str(instrument_type).casefold() == "imaging_spectrometer":
+            problem = "is geometry_assumed but measured by an imaging spectrometer"
+        if problem is not None:
+            raise MaterialPackFormatError(f"spectrum {spectrum_id!r} {problem}")
+
+
+def _verify_rule_matches(footer: Mapping[str, Any], spectra: int) -> None:
+    """``class_rule_matches`` has one entry per class rule: a count from 0, or null where it was
+    not recorded; together no more than the spectra the build saw."""
+    rules, matches = footer["class_rules"], footer["class_rule_matches"]
+    if (
+        not isinstance(rules, list)
+        or not isinstance(matches, list)
+        or len(matches) != len(rules)
+        or not all(m is None or (type(m) is int and m >= 0) for m in matches)
+        or sum(m or 0 for m in matches) > spectra
+    ):
+        raise MaterialPackFormatError(
+            "class_rule_matches must hold, for each of the class_rules, the number of spectra it "
+            f"matched (0 or more, or null if not recorded), {spectra} at most in all; got "
+            f"{matches!r}"
+        )
 
 
 def _expected_citation(recorded: Mapping[str, Any], dataset_id: str | None) -> str:

@@ -497,6 +497,9 @@ def upgrade_pack(
         table.column(name) if name in table.column_names else new[name] for name in RECORD_NAMES
     ]
     upgraded = {**footer, "pack_format_version": PACK_FORMAT_VERSION}
+    rules = footer["class_rules"]
+    # Which rule gave a class was never recorded: null, not a guessed count.
+    upgraded["class_rule_matches"] = [None] * len(rules) if isinstance(rules, list) else []
     upgraded["content_sha256"] = "0" * 64  # replaced: the pack hashes its own new content
     try:
         upgraded["attributions"] = required_attributions(

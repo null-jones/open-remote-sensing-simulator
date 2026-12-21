@@ -23,6 +23,7 @@ policy is built in Python with :class:`~orss.materials.LicencePolicy`.
 
 from __future__ import annotations
 
+import contextlib
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -35,6 +36,7 @@ from pydantic import (
     Field,
     StrictBool,
     ValidationError,
+    field_validator,
     model_validator,
 )
 
@@ -42,6 +44,7 @@ from orss.errors import InvalidBuildRequestError, InvalidSelectionError
 from orss.materials import _spec
 from orss.materials.licence import ANY_STATED, COMMERCIAL_REDISTRIBUTABLE, LicencePolicy
 from orss.materials.selection import (
+    COLLECTION_ID,
     DEFAULT_GEOMETRIES,
     SELECTABLE_QUANTITIES,
     ClassRule,
@@ -306,7 +309,9 @@ class ClassCriteriaRequest(_Model):
         "'Road asphalt' (SLUM) or 'Paving Concrete' (ECOSTRESS).",
     )
     collections: list[str] | None = Field(
-        default=None, description="Collection ids the rule matches, for example 'slum'."
+        default=None,
+        description="Collection ids the rule matches: lower case, for example 'slum' or "
+        "'usgs_splib07'.",
     )
     description_patterns: list[str] | None = Field(
         default=None,
@@ -337,6 +342,17 @@ class ClassCriteriaRequest(_Model):
         description="Measurement scales the pack records: sample (laboratory sample), canopy "
         "(field plot or image pixel) or unknown.",
     )
+
+    @field_validator("collections")
+    @classmethod
+    def _collection_ids(cls, value: list[str] | None) -> list[str] | None:
+        bad = [v for v in value or () if not COLLECTION_ID.fullmatch(v)]
+        if bad:
+            raise ValueError(
+                f"{bad} are not collection ids; a collection id is lower case (a-z, 0-9, '_', "
+                "'.', '-'), such as 'slum' or 'usgs_splib07'"
+            )
+        return value
 
     def _arguments(self) -> dict[str, Any]:
         out: dict[str, Any] = {}
@@ -376,19 +392,33 @@ class ClassRuleRequest(ClassCriteriaRequest):
     class_name: str = Field(
         description="Class name: [A-Za-z0-9][A-Za-z0-9_.-]*, at most 128 characters."
     )
-    unless: ClassCriteriaRequest | None = Field(
+    unless: list[ClassCriteriaRequest] | None = Field(
         default=None,
-        description="Spectra to leave out of this rule: a spectrum that matches every "
-        "criterion here is not given the class by this rule (it falls to the next rule). "
-        "Example: {'extra': {'aqueous_state': ['Submerged', 'Floating', 'Wet']}}. A spectrum "
-        "that lacks the field an unless criterion tests is not left out.",
+        min_length=1,
+        description="Spectra to leave out of this rule: a list of criteria blocks, ANY one of "
+        "which leaves a spectrum out (it falls to the next rule); a block matches only when ALL "
+        "its criteria do, so give alternatives as separate blocks. For dry HDPE that covers the "
+        "whole field of view: rule {'extra': {'polymer_type': ['HDPE'], 'aqueous_state': "
+        "['Dry']}, 'unless': [{'extra': {'aqueous_state': ['Submerged', 'Floating', 'Wet']}}, "
+        "{'extra': {'pixel_coverage_percent': ['?', '??', '0.*']}}]} (HDPE of MADLib). A "
+        "spectrum that lacks the field a criterion tests does not match that block.",
     )
+
+    @field_validator("unless", mode="before")
+    @classmethod
+    def _unless_is_a_list(cls, value: object) -> object:
+        if isinstance(value, Mapping | BaseModel):
+            raise ValueError(
+                "unless must be a list of criteria blocks, such as "
+                "[{'scales': ['canopy']}]; got a single object (wrap it in a list)"
+            )
+        return value
 
     def to_rule(self) -> ClassRule:
         """The internal :class:`~orss.materials.ClassRule`."""
         return ClassRule(
             self.class_name,
-            unless=None if self.unless is None else self.unless.to_criteria(),
+            unless=None if self.unless is None else [b.to_criteria() for b in self.unless],
             **self._arguments(),
         )
 
@@ -476,20 +506,28 @@ def _path(location: tuple[int | str, ...]) -> str:
     return out or "(request)"
 
 
+def _model_in(annotation: Any) -> type[BaseModel] | None:
+    """The model class inside ``Model``, ``Model | None``, ``list[Model] | None`` and so on."""
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return annotation
+    for arg in getattr(annotation, "__args__", ()):
+        found = _model_in(arg)
+        if found is not None:
+            return found
+    return None
+
+
 def _valid_fields(model: type[BaseModel], location: tuple[int | str, ...]) -> list[str] | None:
-    current: Any = model
+    current: type[BaseModel] = model
     for part in location:
         if isinstance(part, int):
             continue
-        field = current.model_fields.get(part) if hasattr(current, "model_fields") else None
-        if field is None:
+        field = current.model_fields.get(part)
+        inner = None if field is None else _model_in(field.annotation)
+        if inner is None:
             return None
-        annotation = field.annotation
-        args = getattr(annotation, "__args__", ())
-        current = next((a for a in (annotation, *args) if hasattr(a, "model_fields")), None)
-        if current is None:
-            return None
-    return list(current.model_fields) if hasattr(current, "model_fields") else None
+        current = inner
+    return list(current.model_fields)
 
 
 def _issue(error: Any) -> str:
@@ -500,12 +538,29 @@ def _issue(error: Any) -> str:
     if kind == "extra_forbidden":
         valid = _valid_fields(BuildRequest, location[:-1])
         hint = f"; valid fields: {valid}" if valid else ""
+        if location[:1] == ("class_rules",):
+            hint += (
+                "; for collection-specific metadata use extra, such as "
+                "extra: {'aqueous_state': ['Dry']}"
+            )
         return f"{path}: unknown field{hint}"
     if kind == "missing":
         return f"{path}: required field is missing"
     if message.startswith("Value error, "):
         message = message[len("Value error, ") :]
     return f"{path}: {message}"
+
+
+def _no_repeated_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    keys = [key for key, _ in pairs]
+    repeated = sorted({key for key in keys if keys.count(key) > 1})
+    if repeated:
+        raise InvalidBuildRequestError(
+            f"invalid build request: the key {repeated} is given more than once in one object; "
+            "give each key once (for extra, with all its patterns in one list)",
+            issues=(f"(request): repeated keys {repeated}",),
+        )
+    return dict(pairs)
 
 
 def parse_build_request(data: object) -> BuildRequest:
@@ -520,6 +575,10 @@ def parse_build_request(data: object) -> BuildRequest:
         return data
     try:
         if isinstance(data, str | bytes):
+            # JSON parsers keep the last of two equal keys without a word. A syntax error is
+            # left to the model's own parser to report.
+            with contextlib.suppress(json.JSONDecodeError):
+                json.loads(data, object_pairs_hook=_no_repeated_keys)
             return BuildRequest.model_validate_json(data)
         if not isinstance(data, Mapping):
             raise InvalidBuildRequestError(

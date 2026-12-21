@@ -38,6 +38,7 @@ __all__ = [
     "Selection",
     "SpectrumFacts",
     "assign_class",
+    "match_rule",
     "reflectance_kind",
 ]
 
@@ -69,7 +70,7 @@ _CLASS_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}")
 #: (the format fixes no vocabulary for it).
 _SUBCATEGORY = re.compile(r"[^\s][^\x00-\x1f]{0,127}")
 #: A collection id (``slum``, ``usgs_splib07``).
-_COLLECTION_ID = re.compile(r"[a-z0-9][a-z0-9_.\-]{0,63}")
+COLLECTION_ID = re.compile(r"[a-z0-9][a-z0-9_.\-]{0,63}")
 
 
 def reflectance_kind(geometry: str) -> str:
@@ -150,6 +151,7 @@ def _fields(
     what: str,
     required: tuple[str, ...],
     optional: tuple[str, ...] = (),
+    hint: str = "",
 ) -> Mapping[str, Any]:
     """Check the keys of a ``from_dict`` argument: a mapping with every ``required`` key, any
     ``optional`` key and no other, raising :class:`InvalidSelectionError` that names the field
@@ -168,7 +170,9 @@ def _fields(
             parts.append(f"{what}: missing {missing}")
         if unknown:
             parts.append(f"{what}: unknown {unknown}")
-        raise InvalidSelectionError(f"{'; '.join(parts)}; valid keys are {list(valid)}")
+        raise InvalidSelectionError(
+            f"{'; '.join(parts)}; valid keys are {list(valid)}{hint if unknown else ''}"
+        )
     return data
 
 
@@ -638,6 +642,18 @@ def _extra_text(value: Any) -> str:
 def _extra_criteria(value: object) -> tuple[tuple[str, tuple[str, ...]], ...]:
     """``extra`` criteria as a sorted tuple of ``(key, patterns)``, from a mapping of key to a
     glob pattern or a list of them."""
+    if isinstance(value, tuple):  # the stored form: (key, patterns) pairs
+        pairs = value
+        if not all(isinstance(pair, tuple | list) and len(pair) == 2 for pair in pairs):
+            raise InvalidSelectionError(f"extra: expected (key, patterns) pairs, got {value!r}")
+        keys = [pair[0] for pair in pairs]
+        repeated = sorted({repr(k) for k in keys if keys.count(k) > 1})
+        if repeated:
+            raise InvalidSelectionError(
+                f"extra: the key {', '.join(repeated)} is given more than once; give it once "
+                "with all its patterns"
+            )
+        value = dict(pairs)
     if not isinstance(value, Mapping) or not value:
         raise InvalidSelectionError(
             "extra must be a non-empty mapping of an `extra` key to a list of glob patterns, "
@@ -716,7 +732,7 @@ class RuleCriteria:
             )
         if self.collections is not None:
             object.__setattr__(
-                self, "collections", _names(self.collections, "collections", _COLLECTION_ID)
+                self, "collections", _names(self.collections, "collections", COLLECTION_ID)
             )
         if self.foreoptics is not None:
             object.__setattr__(
@@ -725,7 +741,7 @@ class RuleCriteria:
         if self.scales is not None:
             object.__setattr__(self, "scales", _vocabulary_set(self.scales, "scales", _SCALES))
         if self.extra is not None:
-            object.__setattr__(self, "extra", _extra_criteria(dict(self.extra)))
+            object.__setattr__(self, "extra", _extra_criteria(self.extra))
 
     def matches(self, facts: SpectrumFacts) -> bool:
         """True if every criterion this object sets matches ``facts``."""
@@ -778,12 +794,17 @@ class RuleCriteria:
                 invalid; the message names the field and what would be valid.
         """
         names = tuple(f.name for f in fields(cls))
-        given = _fields(data, what, (), names)
+        given = _fields(data, what, (), names, _EXTRA_HINT)
         try:
             return cls(**_criteria_arguments(given))
         except InvalidSelectionError as exc:
             raise InvalidSelectionError(f"{what}: {exc}") from None
 
+
+#: Added to the error for a key that no criterion has.
+_EXTRA_HINT: Final = (
+    "; for collection-specific metadata use extra, such as extra: {'aqueous_state': ['Dry']}"
+)
 
 #: Criteria keys whose JSON value is a list that becomes a frozenset, and those that become a
 #: tuple of patterns.
@@ -819,97 +840,85 @@ def _glob_matches(patterns: tuple[str, ...] | None, text: str | None) -> bool:
     return text is not None and _matches(patterns, text)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class ClassRule:
     """Assign matching spectra to ``class_name``. Rules are tried in order; first match wins.
 
-    A rule matches a spectrum when every criterion it sets matches (see :class:`RuleCriteria`
-    for each criterion: ``categories``, ``name_patterns``, ``subcategories``, ``collections``,
-    ``description_patterns``, ``full_name_patterns``, ``extra``, ``foreoptics``, ``scales``) and
-    **none of the spectrum matches the** ``unless`` block: ``unless`` is a
-    :class:`RuleCriteria` with the same criteria, and a spectrum that satisfies all of them is
-    left out of the rule ("this class, except where ``extra.aqueous_state`` is Submerged,
-    Floating or Wet"). A spectrum that lacks a field an ``unless`` criterion tests does not
-    match the block, so the rule applies to it. At least one criterion is required outside
-    ``unless``.
+    A rule matches a spectrum when every one of its ``criteria`` matches (see
+    :class:`RuleCriteria`) and **no** block of ``unless`` does. ``unless`` is a list of
+    :class:`RuleCriteria` blocks, **any one** of which takes the spectrum out of the rule; a
+    block matches only when **all** its criteria do. So "except submerged, and except partial
+    cover" is two blocks, one for each; put into one block it would leave out only spectra that
+    are both. A spectrum that lacks a field a block tests does not match the block. At least one
+    criterion is required outside ``unless``.
 
     Args:
         class_name: ``[A-Za-z0-9][A-Za-z0-9_.-]*``, at most 128 characters.
         categories, name_patterns, subcategories, collections, description_patterns,
-            full_name_patterns, extra, foreoptics, scales: the criteria, each None if unset.
-            ``extra`` is a mapping ``{key: pattern or list of patterns}``.
-        unless: a :class:`RuleCriteria` (or None): the spectra to leave out of the rule.
+            full_name_patterns, extra, foreoptics, scales: the criteria of
+            :class:`RuleCriteria`, each None if unset; they are held as ``criteria``.
+        unless: a list of :class:`RuleCriteria` (or None): the spectra to leave out.
     """
 
     class_name: str
-    categories: frozenset[str] | None = None
-    name_patterns: tuple[str, ...] | None = None
-    subcategories: frozenset[str] | None = None
-    collections: frozenset[str] | None = None
-    description_patterns: tuple[str, ...] | None = None
-    full_name_patterns: tuple[str, ...] | None = None
-    extra: tuple[tuple[str, tuple[str, ...]], ...] | None = None
-    foreoptics: frozenset[str] | None = None
-    scales: frozenset[str] | None = None
-    unless: RuleCriteria | None = None
+    criteria: RuleCriteria
+    unless: tuple[RuleCriteria, ...] | None
 
-    def __post_init__(self) -> None:
-        if not isinstance(self.class_name, str) or _CLASS_NAME.fullmatch(self.class_name) is None:
+    def __init__(
+        self,
+        class_name: str,
+        categories: Iterable[str] | None = None,
+        name_patterns: Iterable[str] | None = None,
+        *,
+        subcategories: Iterable[str] | None = None,
+        collections: Iterable[str] | None = None,
+        description_patterns: Iterable[str] | None = None,
+        full_name_patterns: Iterable[str] | None = None,
+        extra: Mapping[str, Any] | tuple[tuple[str, tuple[str, ...]], ...] | None = None,
+        foreoptics: Iterable[str] | None = None,
+        scales: Iterable[str] | None = None,
+        unless: Sequence[RuleCriteria] | None = None,
+    ) -> None:
+        if not isinstance(class_name, str) or _CLASS_NAME.fullmatch(class_name) is None:
             raise InvalidSelectionError(
-                f"class_name must match [A-Za-z0-9][A-Za-z0-9_.-]{{0,127}}, got {self.class_name!r}"
+                f"class_name must match [A-Za-z0-9][A-Za-z0-9_.-]{{0,127}}, got {class_name!r}"
             )
-        names = [f.name for f in fields(RuleCriteria)]
-        if all(getattr(self, name) is None for name in names):
+        given: dict[str, Any] = {
+            "categories": categories,
+            "name_patterns": name_patterns,
+            "subcategories": subcategories,
+            "collections": collections,
+            "description_patterns": description_patterns,
+            "full_name_patterns": full_name_patterns,
+            "extra": extra,
+            "foreoptics": foreoptics,
+            "scales": scales,
+        }
+        if all(value is None for value in given.values()):
             raise InvalidSelectionError(
-                f"class rule {self.class_name!r} needs at least one criterion of {names}"
+                f"class rule {class_name!r} needs at least one criterion of {list(given)}"
                 " (unless alone is not enough)"
             )
-        criteria = RuleCriteria(**{name: getattr(self, name) for name in names})
-        for name in names:
-            object.__setattr__(self, name, getattr(criteria, name))
-        if self.unless is not None and not isinstance(self.unless, RuleCriteria):
-            raise InvalidSelectionError(
-                f"class rule {self.class_name!r}: unless must be a RuleCriteria, got "
-                f"{type(self.unless).__name__}"
-            )
+        blocks: tuple[RuleCriteria, ...] | None = None
+        if unless is not None:
+            if not isinstance(unless, list | tuple) or not unless:
+                raise InvalidSelectionError(
+                    f"class rule {class_name!r}: unless must be a non-empty list of "
+                    f"RuleCriteria blocks, got {type(unless).__name__}"
+                )
+            if not all(isinstance(block, RuleCriteria) for block in unless):
+                raise InvalidSelectionError(
+                    f"class rule {class_name!r}: every unless block must be a RuleCriteria"
+                )
+            blocks = tuple(unless)
+        object.__setattr__(self, "class_name", class_name)
+        object.__setattr__(self, "criteria", RuleCriteria(**given))
+        object.__setattr__(self, "unless", blocks)
 
-    @property
-    def criteria(self) -> RuleCriteria:
-        """The criteria of the rule proper (without ``unless``)."""
-        return RuleCriteria(**{f.name: getattr(self, f.name) for f in fields(RuleCriteria)})
-
-    def matches(
-        self,
-        material_category: str,
-        material_name: str,
-        material_subcategory: str | None = None,
-        collection_id: str | None = None,
-        sample_description: str | None = None,
-        *,
-        name: str | None = None,
-        extra: Mapping[str, Any] | None = None,
-        measurement_foreoptic: str | None = None,
-        scale: str | None = None,
-    ) -> bool:
+    def matches(self, facts: SpectrumFacts) -> bool:
         """True if the spectrum falls under this rule."""
-        return self.matches_facts(
-            SpectrumFacts(
-                material_category,
-                material_name,
-                material_subcategory,
-                collection_id,
-                sample_description,
-                name,
-                extra,
-                measurement_foreoptic,
-                scale,
-            )
-        )
-
-    def matches_facts(self, facts: SpectrumFacts) -> bool:
-        """:meth:`matches` for a :class:`SpectrumFacts`."""
-        return self.criteria.matches(facts) and not (
-            self.unless is not None and self.unless.matches(facts)
+        return self.criteria.matches(facts) and not any(
+            block.matches(facts) for block in self.unless or ()
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -917,7 +926,7 @@ class ClassRule:
         return {
             "class_name": self.class_name,
             **self.criteria.to_dict(),
-            "unless": None if self.unless is None else self.unless.to_dict(),
+            "unless": None if self.unless is None else [b.to_dict() for b in self.unless],
         }
 
     @classmethod
@@ -932,15 +941,29 @@ class ClassRule:
                 recorded before them set none).
         """
         optional = tuple(f.name for f in fields(RuleCriteria) if f.name not in _FIRST_CRITERIA)
-        given = _fields(data, "class rule", ("class_name", *_FIRST_CRITERIA), (*optional, "unless"))
+        given = _fields(
+            data,
+            "class rule",
+            ("class_name", *_FIRST_CRITERIA),
+            (*optional, "unless"),
+            _EXTRA_HINT,
+        )
         unless = given.get("unless")
+        if unless is not None and not isinstance(unless, list | tuple):
+            raise InvalidSelectionError(
+                "class rule unless must be a list of criteria blocks such as "
+                f"[{{'scales': ['canopy']}}], got {type(unless).__name__} {unless!r}"
+            )
         try:
             criteria = _criteria_arguments(given)
             return cls(
                 class_name=given["class_name"],
                 unless=None
                 if unless is None
-                else RuleCriteria.from_dict(unless, "class rule unless"),
+                else [
+                    RuleCriteria.from_dict(block, f"class rule unless[{i}]")
+                    for i, block in enumerate(unless)
+                ],
                 **criteria,
             )
         except TypeError as exc:  # a value of the wrong type in a criterion
@@ -951,32 +974,15 @@ _FIRST_CRITERIA: Final = ("categories", "name_patterns")
 _SCALES: Final = frozenset(SCALES)
 
 
-def assign_class(
-    rules: tuple[ClassRule, ...],
-    material_category: str,
-    material_name: str,
-    material_subcategory: str | None = None,
-    collection_id: str | None = None,
-    sample_description: str | None = None,
-    *,
-    name: str | None = None,
-    extra: Mapping[str, Any] | None = None,
-    measurement_foreoptic: str | None = None,
-    scale: str | None = None,
-) -> str:
+def assign_class(rules: Sequence[ClassRule], facts: SpectrumFacts) -> str:
     """The class of a spectrum: the first matching rule's, else its ``material_category``."""
-    facts = SpectrumFacts(
-        material_category,
-        material_name,
-        material_subcategory,
-        collection_id,
-        sample_description,
-        name,
-        extra,
-        measurement_foreoptic,
-        scale,
-    )
-    for rule in rules:
-        if rule.matches_facts(facts):
-            return rule.class_name
-    return material_category
+    index = match_rule(rules, facts)
+    return facts.material_category if index is None else rules[index].class_name
+
+
+def match_rule(rules: Sequence[ClassRule], facts: SpectrumFacts) -> int | None:
+    """The position of the first rule that matches ``facts``, or None."""
+    for index, rule in enumerate(rules):
+        if rule.matches(facts):
+            return index
+    return None

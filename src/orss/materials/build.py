@@ -38,11 +38,13 @@ from orss.materials.selection import (
     ClassRule,
     ProcessingOptions,
     Selection,
-    assign_class,
+    SpectrumFacts,
+    match_rule,
     reflectance_kind,
 )
 from orss.materials.tiers import (
     is_laboratory_measurement,
+    lacks_water_bands,
     measurement_scale,
     reflectance_tier,
 )
@@ -61,6 +63,15 @@ _LICENCE_REASON: Final = {
 }
 
 
+def _lacks_water_bands(row: SourceRow) -> bool:
+    """:func:`~orss.materials.lacks_water_bands` of a source row; False for an axis unit this
+    package does not read (such a row is excluded for its unit)."""
+    if row.wavelength_unit not in _spec.WAVELENGTH_UNITS:
+        return False
+    axis_nm, values = axis_to_nm(row.wavelengths, row.values, row.wavelength_unit, row.quantity)
+    return lacks_water_bands(axis_nm, values)
+
+
 _RELEASED: Final = np.empty(0, dtype=np.float32)
 
 
@@ -70,6 +81,7 @@ class _Pending:
     prepared: Prepared
     collection_id: str
     license: str
+    rule_index: int | None
 
 
 class _Builder:
@@ -92,6 +104,8 @@ class _Builder:
         self.records: list[SpectrumRecord] = []
         self.blocks: list[NDArray[np.float32]] = []
         self.pending: list[_Pending] = []
+        #: Per class rule, the number of spectra in the pack that it gave their class.
+        self.rule_matches = [0] * len(class_rules)
 
     def exclude(
         self, row: SourceRow, source: CollectionFile, reason: ReasonCode, detail: str
@@ -110,7 +124,11 @@ class _Builder:
             and self.selection.assume_laboratory_geometry
             and row.simulated is not True
             and is_laboratory_measurement(
-                row.measurement_instrument_type, row.measurement_laboratory, row.measurement_venue
+                row.measurement_instrument_type,
+                row.measurement_laboratory,
+                row.measurement_venue,
+                row.measurement_instrument,
+                _lacks_water_bands(row),
             )
         )
 
@@ -199,19 +217,24 @@ class _Builder:
             return
         assumed = self.assumes_geometry(row)
         scale = measurement_scale(row.geometry, row.measurement_instrument_type, assumed)
+        facts = SpectrumFacts(
+            material_category=row.material_category,
+            material_name=row.material_name,
+            material_subcategory=row.material_subcategory,
+            collection_id=source.collection_id,
+            sample_description=row.sample_description,
+            name=row.name,
+            extra=row.extra,
+            measurement_foreoptic=row.measurement_foreoptic,
+            scale=scale,
+        )
+        rule_index = match_rule(self.class_rules, facts)
         record = {
             "spectrum_id": row.id,
-            "class_name": assign_class(
-                self.class_rules,
-                row.material_category,
-                row.material_name,
-                row.material_subcategory,
-                source.collection_id,
-                row.sample_description,
-                name=row.name,
-                extra=row.extra,
-                measurement_foreoptic=row.measurement_foreoptic,
-                scale=scale,
+            "class_name": (
+                row.material_category
+                if rule_index is None
+                else self.class_rules[rule_index].class_name
             ),
             "collection_id": source.collection_id,
             "original_id": row.original_id,
@@ -248,7 +271,7 @@ class _Builder:
             "noise_sigma_median": result.noise_sigma_median,
             "noise_sigma_max": result.noise_sigma_max,
         }
-        self.pending.append(_Pending(record, result, source.collection_id, row.license))
+        self.pending.append(_Pending(record, result, source.collection_id, row.license, rule_index))
         if len(self.pending) >= _FLUSH_ROWS:
             self.flush()
 
@@ -295,6 +318,8 @@ class _Builder:
                     )
                 )
                 self.blocks.append(row.values.astype(np.float32))
+                if item.rule_index is not None:
+                    self.rule_matches[item.rule_index] += 1
         self.pending.clear()
 
     def finish(self) -> tuple[NDArray[np.float32], list[SpectrumRecord]]:
@@ -445,6 +470,7 @@ def build_pack(
         "licence_policy": policy.to_dict(),
         "processing": processing.to_dict(),
         "class_rules": [rule.to_dict() for rule in rules],
+        "class_rule_matches": list(builder.rule_matches),
         "sources": sources_entries,
         "licence_definitions": {
             s.collection_id: s.footer["collection"].get("license_refs", {}) for s in ordered

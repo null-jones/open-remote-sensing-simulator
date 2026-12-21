@@ -212,11 +212,12 @@ FOOTER_KEYS: Final = (
     "licence_policy",
     "processing",
     "class_rules",
+    "class_rule_matches",
     "licences_included",
     "attributions",
 )
-#: The footer key that format 2.2.0 added (a footer of an older minor has none).
-NEW_FOOTER_KEYS_2_2: Final = frozenset({"attributions"})
+#: The footer keys that format 2.2.0 added (a footer of an older minor has none).
+NEW_FOOTER_KEYS_2_2: Final = frozenset({"attributions", "class_rule_matches"})
 #: Metadata keys derived from the sources, never stored.
 DERIVED_KEYS: Final = ("licence_definitions", "citations")
 
