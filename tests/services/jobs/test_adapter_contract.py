@@ -111,8 +111,7 @@ def test_error_texts_in_a_client_view_name_placeholders_not_server_paths(
             "error": {
                 "code": "unsafe_job_output",
                 "message": (
-                    f"refused {record.output_dir} in {record.project_root} "
-                    f"({ws_runner.jobs_dir})"
+                    f"refused {record.output_dir} in {record.project_root} ({ws_runner.jobs_dir})"
                 ),
                 "details": {"path": record.output_dir, "nested": [record.project_root]},
                 "detail": f"File {ws_runner.jobs_dir}/x.py",
