@@ -14,6 +14,7 @@ A tile keeps its histories, so new spectra need only shading.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
@@ -58,7 +59,8 @@ class RenderSettings:
         samples_per_batch: samples traced at once (memory).
         buffer_limit: history records held before merging (memory).
         backend: ``"auto"``, ``"embree"`` or ``"mitsuba"``.
-        workers: tiles traced at the same time (threads; only with the embree backend).
+        workers: tiles traced at the same time (threads; only with the embree backend). 0 (the
+            default): one per processor, at most 8. Results do not depend on it.
     """
 
     samples_per_pixel: int = 64
@@ -72,7 +74,7 @@ class RenderSettings:
     samples_per_batch: int = 16
     buffer_limit: int = 2_000_000
     backend: str = "auto"
-    workers: int = 1
+    workers: int = 0
 
     def __post_init__(self) -> None:
         for name in (
@@ -81,12 +83,11 @@ class RenderSettings:
             "max_depth",
             "samples_per_batch",
             "buffer_limit",
-            "workers",
         ):
             if getattr(self, name) < 1:
                 raise RenderError(f"{name} must be at least 1, got {getattr(self, name)}")
-        if self.seed < 0 or self.roulette_from < 0:
-            raise RenderError("seed and roulette_from must not be negative")
+        if min(self.seed, self.roulette_from, self.workers) < 0:
+            raise RenderError("seed, roulette_from and workers must not be negative")
         if not 0 < self.roulette_survival <= 1:
             raise RenderError(f"roulette_survival must be in (0, 1]: {self.roulette_survival}")
 
@@ -282,7 +283,9 @@ class Renderer:
     def tiles(self) -> Iterator[Tile]:
         """Trace the image tile by tile, in row order, holding few tiles at a time."""
         blocks = self.blocks()
-        workers = self.settings.workers if self.intersector.thread_safe else 1
+        workers = self.settings.workers or min(os.cpu_count() or 1, 8)
+        if not self.intersector.thread_safe:
+            workers = 1
         if workers == 1:
             for block in blocks:
                 yield self.trace_tile(block)
