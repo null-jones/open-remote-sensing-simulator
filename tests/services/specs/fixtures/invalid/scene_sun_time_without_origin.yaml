@@ -1,0 +1,7 @@
+# expect: scene /origin missing_dependency
+kind: scene
+schema_version: 0
+sun: {type: time, time_utc: "2024-06-21T10:30:00Z"}
+ground: {material: soil}
+materials:
+  soil: {reflectance: {type: constant, value: 0.2}}

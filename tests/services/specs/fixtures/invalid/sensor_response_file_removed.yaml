@@ -1,0 +1,6 @@
+# expect: sensor /bands/type invalid_choice
+kind: sensor
+schema_version: 0
+bands: {type: response_file, path: srf.csv}
+camera: {type: gsd, gsd_m: 10, swath_m: 1000}
+platform: {altitude_m: 1000}

@@ -1,0 +1,7 @@
+# expect: scene /sun/solar_zenith_deg out_of_range
+kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 123.0, solar_azimuth_deg: 10}
+ground: {material: soil}
+materials:
+  soil: {reflectance: {type: constant, value: 0.2}}

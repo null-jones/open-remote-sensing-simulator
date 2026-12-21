@@ -5,6 +5,7 @@ Commands only parse arguments, call a service function and format its result.
 
 import json
 from collections.abc import Callable
+from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -121,6 +122,53 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
             render_report(report, Console())
         if not report.ok:
             raise typer.Exit(code=1)
+
+    schema_app = typer.Typer(
+        name="schema",
+        help="JSON Schemas of the spec documents.",
+        no_args_is_help=True,
+        add_completion=False,
+        pretty_exceptions_enable=False,
+    )
+    app.add_typer(schema_app)
+
+    @schema_app.command("export")
+    def schema_export(
+        out: Annotated[
+            Path, typer.Option("--out", help="Directory to write the schema files into.")
+        ] = Path("schemas"),
+        check: Annotated[
+            bool,
+            typer.Option(
+                "--check", help="Write nothing; exit 1 if any file in --out is missing or stale."
+            ),
+        ] = False,
+    ) -> None:
+        """Write one JSON Schema file per spec document (scene, sensor, atmosphere, run)."""
+        # Imported here so that commands such as `orss doctor` do not load the models.
+        from orss.errors import SchemaExportError
+        from orss.services.specs.schema_export import check_json_schemas, export_json_schemas
+
+        try:
+            if check:
+                result = check_json_schemas(out)
+                if result.stale:
+                    typer.echo(f"Stale or missing in {out}: {', '.join(result.stale)}", err=True)
+                if result.extra:
+                    typer.echo(
+                        f"Not produced by any document in {out}: {', '.join(result.extra)}",
+                        err=True,
+                    )
+                if not result.ok:
+                    typer.echo("Run `orss schema export` to update them.", err=True)
+                    raise typer.Exit(code=1)
+                typer.echo(f"Schemas in {out} are up to date.")
+                return
+            for path in export_json_schemas(out):
+                typer.echo(f"wrote {path}")
+        except SchemaExportError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=2) from None
 
     return app
 

@@ -1,0 +1,321 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/null-jones/open-remote-sensing-simulator/schemas/run.schema.json",
+  "$defs": {
+    "AtmosphereRef": {
+      "additionalProperties": false,
+      "description": "Where to find the atmosphere document: a file or an atmosphere preset, exactly one.",
+      "oneOf": [
+        {
+          "required": [
+            "path"
+          ]
+        },
+        {
+          "required": [
+            "preset"
+          ]
+        }
+      ],
+      "properties": {
+        "path": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "pattern": "^[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?(?:/[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Relative POSIX path to the document, resolved against the run document's directory. Give this or preset.",
+          "title": "Path"
+        },
+        "preset": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Id of a preset shipped with ORSS. Give this or path.",
+          "title": "Preset"
+        }
+      },
+      "title": "AtmosphereRef",
+      "type": "object"
+    },
+    "Metadata": {
+      "additionalProperties": false,
+      "description": "Human-facing description of a document. Has no effect on the simulation.",
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Short human-readable name.",
+          "title": "Name"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "maxLength": 4000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Longer free-text description; may span lines.",
+          "title": "Description"
+        },
+        "references": {
+          "default": [],
+          "description": "Sources for the values in this document, one per entry, each with a title and a URL or DOI. Required in practice for presets.",
+          "items": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "References",
+          "type": "array"
+        }
+      },
+      "title": "Metadata",
+      "type": "object"
+    },
+    "RegularGrid": {
+      "additionalProperties": false,
+      "description": "Evenly spaced wavelengths from ``start_nm`` to ``stop_nm`` inclusive.",
+      "properties": {
+        "type": {
+          "const": "regular",
+          "default": "regular",
+          "description": "Grid type. Only 'regular' exists in v0.",
+          "title": "Type",
+          "type": "string"
+        },
+        "start_nm": {
+          "description": "First wavelength in nm.",
+          "maximum": 100000,
+          "minimum": 100,
+          "title": "Start (nm)",
+          "type": "number"
+        },
+        "stop_nm": {
+          "description": "Last wavelength in nm; start_nm plus a whole number of steps.",
+          "maximum": 100000,
+          "minimum": 100,
+          "title": "Stop (nm)",
+          "type": "number"
+        },
+        "step_nm": {
+          "description": "Spacing in nm, at least 0.001.",
+          "maximum": 1000,
+          "minimum": 0.001,
+          "title": "Step (nm)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "start_nm",
+        "stop_nm",
+        "step_nm"
+      ],
+      "title": "RegularGrid",
+      "type": "object"
+    },
+    "SceneRef": {
+      "additionalProperties": false,
+      "description": "Where to find the scene document.",
+      "properties": {
+        "path": {
+          "description": "Relative POSIX path to the scene document, resolved against the run document's directory.",
+          "maxLength": 1024,
+          "pattern": "^[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?(?:/[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?)*$",
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "SceneRef",
+      "type": "object"
+    },
+    "SensorRef": {
+      "additionalProperties": false,
+      "description": "Where to find the sensor document: a file or a sensor preset, exactly one.",
+      "oneOf": [
+        {
+          "required": [
+            "path"
+          ]
+        },
+        {
+          "required": [
+            "preset"
+          ]
+        }
+      ],
+      "properties": {
+        "path": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "pattern": "^[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?(?:/[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Relative POSIX path to the document, resolved against the run document's directory. Give this or preset.",
+          "title": "Path"
+        },
+        "preset": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Id of a preset shipped with ORSS. Give this or path.",
+          "title": "Preset"
+        }
+      },
+      "title": "SensorRef",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Run spec v0: one simulation of a scene by a sensor through an atmosphere.",
+  "properties": {
+    "kind": {
+      "const": "run",
+      "description": "Document kind; always 'run'.",
+      "title": "Kind",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 0,
+      "description": "Version of the run spec; 0.",
+      "title": "Schema version",
+      "type": "integer"
+    },
+    "metadata": {
+      "$ref": "#/$defs/Metadata",
+      "default": {
+        "name": null,
+        "description": null,
+        "references": []
+      },
+      "description": "Name, description and references.",
+      "title": "Metadata"
+    },
+    "scene": {
+      "$ref": "#/$defs/SceneRef",
+      "description": "The scene document.",
+      "title": "Scene"
+    },
+    "sensor": {
+      "$ref": "#/$defs/SensorRef",
+      "description": "The sensor document or preset.",
+      "title": "Sensor"
+    },
+    "atmosphere": {
+      "$ref": "#/$defs/AtmosphereRef",
+      "description": "The atmosphere document or preset.",
+      "title": "Atmosphere"
+    },
+    "spectral_grid": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RegularGrid"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Wavelengths on which the at-sensor signal is assembled and integrated against the band responses (ADR-0001). If omitted it is derived from the sensor: from the lowest to the highest band support (response 2^-9), step min(1 nm, narrowest FWHM / 3).",
+      "title": "Spectral grid"
+    },
+    "transfer_step_nm": {
+      "default": 5.0,
+      "description": "Step of the transfer grid on which the renderer computes scene transfer (K_dir, K_sky; ADR-0001), in nm; at least the spectral grid's step. Transfer is as smooth as the material spectra, so a coarse step suffices.",
+      "maximum": 100,
+      "minimum": 0.001,
+      "title": "Transfer step (nm)",
+      "type": "number"
+    },
+    "samples_per_pixel": {
+      "default": 64,
+      "description": "Monte Carlo samples per pixel.",
+      "maximum": 65536,
+      "minimum": 1,
+      "title": "Samples per pixel",
+      "type": "integer"
+    },
+    "seed": {
+      "description": "Seed for every random choice in the run; the same seed reproduces the run.",
+      "maximum": 9223372036854775807,
+      "minimum": 0,
+      "title": "Seed",
+      "type": "integer"
+    },
+    "outputs": {
+      "default": [
+        "radiance"
+      ],
+      "description": "Products to write, each at most once. 'dn' needs the sensor's optics.aperture_diameter_mm.",
+      "items": {
+        "enum": [
+          "radiance",
+          "dn",
+          "toa_reflectance",
+          "surface_reflectance",
+          "material_id",
+          "class_mask",
+          "instance_mask"
+        ],
+        "type": "string"
+      },
+      "maxItems": 64,
+      "minItems": 1,
+      "title": "Outputs",
+      "type": "array",
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "kind",
+    "schema_version",
+    "scene",
+    "sensor",
+    "atmosphere",
+    "seed"
+  ],
+  "title": "RunSpec",
+  "type": "object"
+}

@@ -1,0 +1,14 @@
+# expect: scene /objects/flat/transform/scale/2 out_of_range
+kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 30, solar_azimuth_deg: 10}
+ground: {material: soil}
+objects:
+  flat:
+    geometry: {type: sphere, radius_m: 1}
+    transform: {scale: [1, 1, 0]}
+    material: soil
+    semantic_class: thing
+    instance_id: 1
+materials:
+  soil: {reflectance: {type: constant, value: 0.2}}

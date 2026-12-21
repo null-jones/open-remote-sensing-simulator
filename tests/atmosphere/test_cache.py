@@ -21,7 +21,12 @@ from numpy.typing import ArrayLike, NDArray
 
 from orss.atmosphere import cache as cache_module
 from orss.atmosphere import model as model_module
-from orss.atmosphere.cache import CACHE_FORMAT_VERSION, TableCache, cache_key
+from orss.atmosphere.cache import (
+    CACHE_FORMAT_VERSION,
+    TableCache,
+    backend_class_name,
+    cache_key,
+)
 from orss.atmosphere.model import (
     TABLE_ARRAY_FIELDS,
     AtmosphereState,
@@ -37,6 +42,8 @@ from orss.errors import (
     BackendResultMismatchError,
     CacheDirectoryError,
     CacheEntryPathError,
+    CacheStoreError,
+    CacheStoreWarning,
     UnsupportedSkyBasisError,
 )
 
@@ -44,6 +51,7 @@ GRID = SpectralGrid.regular(400.0, 410.0, 1.0)
 # The solar spectrum must cover every bin of the grids it is used on (half a step beyond each end).
 SOLAR_GRID = SpectralGrid.regular(390.0, 420.0, 0.5)
 BACKEND = NoAtmosphereBackend(synthetic_solar_irradiance(SOLAR_GRID))
+CLS = backend_class_name(BACKEND)
 
 
 def make_state(**overrides: float) -> AtmosphereState:
@@ -75,7 +83,15 @@ GEOMETRY = make_geometry()
 
 
 class CountingBackend:
-    """Delegates to a real backend and counts the calls to ``compute``."""
+    """Delegates to a real backend and counts the calls to ``compute``.
+
+    It borrows the wrapped backend's class identity, so its cache entries are those of
+    ``NoAtmosphereBackend`` (the cache key covers the class name); tests that need a different
+    identity define their own class.
+    """
+
+    __module__ = NoAtmosphereBackend.__module__
+    __qualname__ = NoAtmosphereBackend.__qualname__
 
     def __init__(self, inner: Any = BACKEND) -> None:
         self.inner = inner
@@ -124,13 +140,13 @@ def good_tables() -> AtmosphereTables:
 
 def entry_path(cache: TableCache, tables: AtmosphereTables | None = None) -> Path:
     t = tables or good_tables()
-    key = cache_key(t.backend_name, t.backend_version, t.state, t.geometry, t.grid)
+    key = cache_key(t.backend_name, t.backend_version, CLS, t.state, t.geometry, t.grid)
     return cache.directory / f"{key}.npz"
 
 
 def stored(tmp_path: Path) -> tuple[TableCache, Path]:
     cache = TableCache(tmp_path / "c")
-    cache.put(good_tables())
+    cache.put(good_tables(), BACKEND)
     return cache, entry_path(cache)
 
 
@@ -169,7 +185,7 @@ class TestRoundTrip:
         cache = TableCache(tmp_path)
         original = good_tables()
         hash_before = original.content_hash()
-        cache.put(original)
+        cache.put(original, BACKEND)
         found = get(cache)
         assert found is not None
         assert found == original
@@ -182,14 +198,14 @@ class TestRoundTrip:
         """WP-1.4 AC9: the cache never mutates the tables it is given."""
         original = good_tables()
         snapshot = {n: getattr(original, n).copy() for n in TABLE_ARRAY_FIELDS}
-        TableCache(tmp_path).put(original)
+        TableCache(tmp_path).put(original, BACKEND)
         for name, before in snapshot.items():
             assert np.array_equal(getattr(original, name), before)
             assert not getattr(original, name).flags.writeable
 
     def test_second_cache_object_sees_the_entry(self, tmp_path: Path) -> None:
         """WP-1.4 AC9: the entry lives on disk, not in the object."""
-        TableCache(tmp_path).put(good_tables())
+        TableCache(tmp_path).put(good_tables(), BACKEND)
         assert get(TableCache(tmp_path)) == good_tables()
 
     def test_sensor_altitude_and_new_fields_round_trip(self, tmp_path: Path) -> None:
@@ -198,7 +214,7 @@ class TestRoundTrip:
         cache = TableCache(tmp_path)
         low = make_geometry(sensor_altitude_m=700.0)
         tables = BACKEND.compute(STATE, low, GRID)
-        cache.put(tables)
+        cache.put(tables, BACKEND)
         found = cache.get(BACKEND, STATE, low, GRID)
         assert found == tables
         assert found is not None
@@ -226,7 +242,7 @@ class TestRoundTrip:
             two_way_resolved=True,
         )
         cache = TableCache(tmp_path)
-        cache.put(two)
+        cache.put(two, BACKEND)
         found = get(cache)
         assert found == two
         assert found is not None
@@ -248,8 +264,8 @@ class TestRoundTrip:
         cache = TableCache(tmp_path)
         (tmp_path / "notes.txt").write_text("keep")
         assert len(cache) == 0
-        cache.put(good_tables())
-        cache.put(BACKEND.compute(STATE, make_geometry(solar_zenith_deg=40.0), GRID))
+        cache.put(good_tables(), BACKEND)
+        cache.put(BACKEND.compute(STATE, make_geometry(solar_zenith_deg=40.0), GRID), BACKEND)
         assert len(cache) == 2
         listed = cache.keys()
         assert listed == tuple(sorted(listed))
@@ -286,7 +302,7 @@ def key_of(
     name: str = "b",
     version: str = "1",
 ) -> str:
-    return cache_key(name, version, state, geometry, grid)
+    return cache_key(name, version, CLS, state, geometry, grid)
 
 
 def one_ulp_up(value: float) -> float:
@@ -342,9 +358,12 @@ class TestKeySensitivity:
 
 class TestKeyStability:
     def test_literal_key(self) -> None:
-        """WP-1.4 AC9: the key of a fixed input equals a recorded literal (format v2)."""
-        key = cache_key("test-backend", "1.0", STATE, GEOMETRY, GRID)
-        assert key == "ceae5070b9ee74fa6a9c68689a6cea60f88f4f5f84a130a8c0c232ea473c474f"
+        """WP-1.4 AC9: the key of a fixed input equals a recorded literal (format v3).
+
+        The literal was produced by the independent encoder in the next test, not by cache_key.
+        """
+        key = cache_key("test-backend", "1.0", "pkg.mod.Backend", STATE, GEOMETRY, GRID)
+        assert key == "90c293cc35f128b21ce8672f47f57d0be7e0925d0187c7f3f35109862eec7d71"
 
     def test_key_matches_an_independent_byte_encoding(self) -> None:
         """WP-1.4 AC9: the key equals SHA-256 over the documented encoding, built by hand."""
@@ -355,20 +374,21 @@ class TestKeyStability:
             raw = v.encode()
             return struct.pack(">Q", len(raw)) + raw
 
-        blob = text("orss.atmosphere.cache.v2") + text("test-backend") + text("1.0")
+        blob = text("orss.atmosphere.cache.v3") + text("test-backend") + text("1.0")
+        blob += text("pkg.mod.Backend")
         for v in (1013.25, 0.1, 1.3, 0.95, 0.7, 35.0, 150.0, 10.0, 20.0, 0.983):
             blob += struct.pack("<d", v)
         blob += b"\x00"  # sensor_altitude_m is None: presence byte 0
         blob += struct.pack(">QQ", 1, 11)
         for i in range(11):
             blob += struct.pack("<d", 400.0 + i)
-        assert cache_key("test-backend", "1.0", STATE, GEOMETRY, GRID) == (
+        assert cache_key("test-backend", "1.0", "pkg.mod.Backend", STATE, GEOMETRY, GRID) == (
             hashlib.sha256(blob).hexdigest()
         )
 
     def test_format_version_constant(self) -> None:
         """WP-1.4 AC9: the format version is part of the key and of the file."""
-        assert CACHE_FORMAT_VERSION == "orss.atmosphere.cache.v2"
+        assert CACHE_FORMAT_VERSION == "orss.atmosphere.cache.v3"
 
     def test_key_is_identical_in_another_process(self) -> None:
         """WP-1.4 AC9: the key does not depend on PYTHONHASHSEED or the process."""
@@ -382,13 +402,13 @@ class TestKeyStability:
             "g = SunViewGeometry(solar_zenith_deg=35.0, solar_azimuth_deg=150.0, "
             "view_zenith_deg=10.0, view_azimuth_deg=20.0, earth_sun_distance_au=0.983)\n"
             "grid = SpectralGrid.regular(400.0, 410.0, 1.0)\n"
-            "print(cache_key('test-backend', '1.0', s, g, grid))\n"
+            "print(cache_key('test-backend', '1.0', 'pkg.mod.Backend', s, g, grid))\n"
         )
         env = {**os.environ, "PYTHONHASHSEED": "12345"}
         out = subprocess.run(
             [sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True
         ).stdout.strip()
-        assert out == cache_key("test-backend", "1.0", STATE, GEOMETRY, GRID)
+        assert out == cache_key("test-backend", "1.0", "pkg.mod.Backend", STATE, GEOMETRY, GRID)
 
     def test_negative_zero_equals_zero(self) -> None:
         """WP-1.4 AC9: -0.0 and 0.0 in a field give the same key."""
@@ -410,7 +430,7 @@ class TestNeverAWrongHit:
         """WP-1.4 AC9: a file copied to another request's key is never returned, and is removed."""
         cache, path_a = stored(tmp_path)
         geom_b = make_geometry(solar_zenith_deg=40.0)
-        key_b = cache_key(BACKEND.name, BACKEND.version, STATE, geom_b, GRID)
+        key_b = cache_key(BACKEND.name, BACKEND.version, CLS, STATE, geom_b, GRID)
         path_b = cache.directory / f"{key_b}.npz"
         path_b.write_bytes(path_a.read_bytes())
         assert cache.get(BACKEND, STATE, geom_b, GRID) is None
@@ -579,7 +599,7 @@ CORRUPTIONS: dict[str, Callable[[Path], None]] = {
     "diffuse-array-tampered": member_edit(
         replace_member("transmittance_up_diffuse", np.full(GRID.size, 0.01))
     ),
-    "future-format": meta_edit(lambda m: m.update(format_version="orss.atmosphere.cache.v3")),
+    "future-format": meta_edit(lambda m: m.update(format_version="orss.atmosphere.cache.v4")),
     "meta-extra-key": meta_edit(lambda m: m.update(extra=1)),
     "meta-missing-key": meta_edit(lambda m: m.pop("content_hash")),
     "resolved-not-bool": meta_edit(lambda m: m.update(two_way_resolved="yes")),
@@ -695,8 +715,11 @@ class TestAtomicity:
         cache, path = stored(tmp_path)
         before = path.read_bytes()
         monkeypatch.setattr(cache_module, "_write_npz", partial_writer(exc))
-        with pytest.raises(type(exc)):
-            cache.put(good_tables())
+        expected = CacheStoreError if isinstance(exc, OSError) else type(exc)
+        with pytest.raises(expected) as info:
+            cache.put(good_tables(), BACKEND)
+        if isinstance(exc, OSError):
+            assert info.value.__cause__ is exc
         assert path.read_bytes() == before
         assert temp_files(cache.directory) == []
         monkeypatch.undo()
@@ -708,8 +731,8 @@ class TestAtomicity:
         """WP-1.4 AC9: a failed first write leaves an empty directory."""
         cache = TableCache(tmp_path)
         monkeypatch.setattr(cache_module, "_write_npz", partial_writer(OSError("x")))
-        with pytest.raises(OSError, match="x"):
-            cache.put(good_tables())
+        with pytest.raises(CacheStoreError, match="x"):
+            cache.put(good_tables(), BACKEND)
         assert list(tmp_path.iterdir()) == []
 
     def test_failed_replace_removes_the_temporary_file(
@@ -722,8 +745,8 @@ class TestAtomicity:
 
         monkeypatch.setattr(os, "replace", boom)
         cache = TableCache(tmp_path)
-        with pytest.raises(OSError, match="rename failed"):
-            cache.put(good_tables())
+        with pytest.raises(CacheStoreError, match="rename failed"):
+            cache.put(good_tables(), BACKEND)
         assert list(tmp_path.iterdir()) == []
 
     def test_temporary_file_is_in_the_cache_directory(
@@ -739,7 +762,7 @@ class TestAtomicity:
             real(file, arrays)
 
         monkeypatch.setattr(cache_module, "_write_npz", spy)
-        TableCache(tmp_path).put(good_tables())
+        TableCache(tmp_path).put(good_tables(), BACKEND)
         assert len(seen) == 1
         assert len(seen[0]) == 1
         assert seen[0][0].startswith(".tmp-")
@@ -792,7 +815,7 @@ class TestAtomicity:
             "t = b.compute(s, g, grid)\n"
             "c = TableCache(sys.argv[1])\n"
             "for _ in range(15):\n"
-            "    c.put(t)\n"
+            "    c.put(t, b)\n"
         )
         procs = [subprocess.Popen([sys.executable, "-c", code, str(tmp_path)]) for _ in range(2)]
         assert [p.wait(timeout=120) for p in procs] == [0, 0]
@@ -818,16 +841,18 @@ class TestSymlinksAndPaths:
         assert outside.exists()
 
     def test_symlinked_entry_is_not_overwritten(self, tmp_path: Path) -> None:
-        """WP-1.4 AC9: put and get_or_compute refuse a symlinked entry and leave the target."""
+        """WP-1.4 AC9: put refuses a symlinked entry; get_or_compute returns the tables with a
+        warning (WP-1.4g A2); the target is left alone."""
         cache = TableCache(tmp_path / "c")
         outside = tmp_path / "outside.txt"
         outside.write_text("precious")
         path = entry_path(cache)
         path.symlink_to(outside)
         with pytest.raises(CacheEntryPathError, match="symlink"):
-            cache.put(good_tables())
-        with pytest.raises(CacheEntryPathError):
-            cache.get_or_compute(BACKEND, STATE, GEOMETRY, GRID)
+            cache.put(good_tables(), BACKEND)
+        with pytest.warns(CacheStoreWarning, match="symlink"):
+            tables = cache.get_or_compute(BACKEND, STATE, GEOMETRY, GRID)
+        assert tables == good_tables()  # the result is not lost
         assert outside.read_text() == "precious"
         assert path.is_symlink()
         assert [n for n in temp_files(cache.directory) if n != path.name] == []
@@ -848,7 +873,7 @@ class TestSymlinksAndPaths:
         cache = TableCache(target)
         assert target.is_dir()
         assert cache.directory == target
-        cache.put(good_tables())
+        cache.put(good_tables(), BACKEND)
         assert get(cache) == good_tables()
 
     def test_str_path_is_accepted(self, tmp_path: Path) -> None:
@@ -874,11 +899,11 @@ class TestDeterminism:
         (no timestamps: numpy writes zip entries with the fixed zip epoch)."""
         a = TableCache(tmp_path / "a")
         b = TableCache(tmp_path / "b")
-        a.put(good_tables())
-        b.put(good_tables())
+        a.put(good_tables(), BACKEND)
+        b.put(good_tables(), BACKEND)
         first = entry_path(a).read_bytes()
         assert first == entry_path(b).read_bytes()
-        a.put(good_tables())
+        a.put(good_tables(), BACKEND)
         assert entry_path(a).read_bytes() == first
 
     def test_archive_members_use_fixed_timestamps(self, tmp_path: Path) -> None:
@@ -927,7 +952,7 @@ class TestProperties:
         with tempfile.TemporaryDirectory() as directory:
             cache = TableCache(directory)
             tables = BACKEND.compute(state, geometry, GRID)
-            cache.put(tables)
+            cache.put(tables, BACKEND)
             found = cache.get(BACKEND, state, geometry, GRID)
             assert found == tables
             assert found is not None
@@ -939,6 +964,6 @@ class TestProperties:
         self, a: tuple[AtmosphereState, SunViewGeometry], b: tuple[AtmosphereState, SunViewGeometry]
     ) -> None:
         """WP-1.4 AC9: requests that differ in any value have different keys; equal ones agree."""
-        key_a = cache_key("b", "1", a[0], a[1], GRID)
-        key_b = cache_key("b", "1", b[0], b[1], GRID)
+        key_a = cache_key("b", "1", CLS, a[0], a[1], GRID)
+        key_b = cache_key("b", "1", CLS, b[0], b[1], GRID)
         assert (key_a == key_b) == (a == b)

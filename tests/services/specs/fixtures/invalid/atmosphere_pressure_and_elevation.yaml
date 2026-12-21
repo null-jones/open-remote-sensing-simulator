@@ -1,0 +1,8 @@
+# expect: atmosphere /model/surface_elevation_m conflicting_fields
+kind: atmosphere
+schema_version: 0
+model:
+  type: standard_profile
+  profile: tropical
+  surface_pressure_hpa: 1000
+  surface_elevation_m: 100

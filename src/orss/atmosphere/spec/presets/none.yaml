@@ -1,0 +1,13 @@
+# ORSS atmosphere preset: no atmosphere.
+#
+# Sunlight reaches the ground unattenuated and there is no sky light and no path
+# radiance. Used by analytic validation cases, where L = rho * E * cos(theta) / pi.
+kind: atmosphere
+schema_version: 0
+metadata:
+  name: No atmosphere
+  description: |-
+    Vacuum: unattenuated direct sun, no sky irradiance, no path radiance. For analytic
+    validation cases only.
+model:
+  type: none

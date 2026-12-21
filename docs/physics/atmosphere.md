@@ -27,6 +27,23 @@ the default ΔT is a constant 69 s, which the module estimates is adequate at th
 2000-2050. No refraction correction is applied (consistent with §1). Read the module docstring
 for the details; this page does not restate them.
 
+**Input ranges and errors.** `height_m` is the height of an *observer* and is limited to
+[-500, 100 000] m: the lower end is just below the Dead Sea shore (-430 m, the lowest exposed
+land), the upper end is beyond any aircraft or balloon sensor (the balloon record is about
+53 km). A satellite's position is not an observer height for the parallax correction (Eqs.
+34-36), so use the sub-satellite point instead. `delta_t_s` is limited to |ΔT| ≤ 86 400 s: the
+long-term parabola ΔT = −20 + 32 u² s (u in centuries from 1820; Morrison and Stephenson 2004, quoted from memory and not checked against the paper here)
+gives about 1.1e4 s at year 1 and 5.6e4 s at year 6000, the ends of the accepted years, so one
+day covers them with margin and refuses unit mistakes. Booleans, strings, `None` and complex
+numbers are refused for every numeric argument (numpy would convert `True` and `"1.5"`
+silently); arguments that do not broadcast raise `InputShapeError` naming the shapes;
+`numpy.datetime64` times are refused with their own message (they carry no timezone). At the
+zenith and nadir the azimuth is exactly 0.0, whatever the signs of the zero horizontal
+components; `angles_from_vector` rescales by a power of two before taking norms, so vectors
+near the float maximum give no overflow warning. All of these raise subclasses of
+`SolarPositionError`. The azimuth of `solar_position` needs no wrap guard: `degrees(γ) + 180`
+with γ from `atan2` lies in [0, 360] exactly, so the modulo cannot round up to 360.0.
+
 ## 3. Solar irradiance (`solar_irradiance.py`)
 
 `E0(λ)` is the extraterrestrial spectral irradiance on a plane normal to the beam. Two sources:
@@ -364,6 +381,32 @@ out; `quad` for the path radiance; a brute-force grid for `E_diff` and `s`):
 | 865 | 0.015490 | 0.055507 | 0.9919065 | 0.9138337 | 0.931465 | 1.931079e-03 | 0.0487778 | 0.026531 |
 | 1610 | 0.001290 | 0.024751 | 0.2019797 | 0.1959967 | 0.974295 | 6.865214e-05 | 0.00422211 | 0.009300 |
 | 2200 | 0.000383 | 0.016494 | 0.07458258 | 0.07314322 | 0.983265 | 1.341263e-05 | 0.00103704 | 0.006114 |
+
+## 6. The table cache and the backend version rule (`cache.py`)
+
+`TableCache` stores `AtmosphereTables` on disk, one `<key>.npz` per entry. The key is SHA-256
+over the format version (`orss.atmosphere.cache.v3`), the backend **name, version and fully
+qualified class name** (`<module>.<qualname>`), the atmosphere state, the sun-view geometry and
+the grid; the byte encoding is in the module docstring. The class name keeps a subclass from
+receiving its parent's tables when it inherits `name` and `version`.
+
+**Rule for backend authors.** `Backend.version` identifies the backend's *output*: *any change
+that can alter an output value — a coefficient, a table, a solver setting, the bundled solar
+spectrum, a bug fix — requires a new `version`.* The cache cannot see code: if you change the
+physics and keep the version string, every existing entry (same class, same name, same
+version) is still a valid hit and **the old tables are served silently**. The only protection is
+the format version, which the cache's authors bump when the *key encoding* changes; it does not
+track backend code. A change to the class's module or name also changes the key, but that is a
+side effect, not a mechanism to rely on.
+
+**Failures.** An entry that cannot be read or fails validation is a miss and is deleted; other
+errors (`MemoryError`, `KeyboardInterrupt`, bugs) propagate. A failed store never loses a
+computed result: `get_or_compute` returns the tables and emits `CacheStoreWarning`; `put` raises
+`CacheStoreError` (original `OSError` as `__cause__`). A deleted directory reads as empty and is
+recreated on write; a relative directory is made absolute at construction. Text that cannot be
+encoded (lone surrogates) is refused with `CacheKeyError` naming the field. Within one process
+threads asking for the same missing key compute it once; if that computation raises, each waiter
+computes for itself. Across processes duplicate computation is possible and harmless.
 
 ## References
 

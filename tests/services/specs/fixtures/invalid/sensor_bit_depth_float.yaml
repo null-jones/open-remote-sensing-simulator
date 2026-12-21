@@ -1,0 +1,7 @@
+# expect: sensor /detector/bit_depth wrong_type
+kind: sensor
+schema_version: 0
+bands: {type: regular, start_nm: 400, stop_nm: 1000, step_nm: 10, fwhm_nm: 10}
+camera: {type: gsd, gsd_m: 10, swath_m: 1000}
+platform: {altitude_m: 1000}
+detector: {bit_depth: 12.0}

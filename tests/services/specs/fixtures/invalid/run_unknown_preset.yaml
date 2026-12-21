@@ -1,0 +1,7 @@
+# expect: run /sensor/preset reference_not_found
+kind: run
+schema_version: 0
+scene: {path: scene.yaml}
+sensor: {preset: worldview3}
+atmosphere: {preset: none}
+seed: 1
