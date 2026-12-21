@@ -295,10 +295,43 @@ def _newer_provenance_envi(tmp_path: Path) -> tuple[Path, None]:
     return bundle, None
 
 
+LOCKED: list[Path] = []
+
+
+@pytest.fixture(autouse=True)
+def _unlock_directories() -> Any:
+    yield
+    for directory in LOCKED:
+        directory.chmod(0o755)
+    LOCKED.clear()
+
+
+def _locked(make: Callable[[Path], Path]) -> Builder:
+    """The product sits in a directory this process may not search (mode 000)."""
+
+    def build(tmp_path: Path) -> tuple[Path, None]:
+        outer = tmp_path / "locked"
+        outer.mkdir()
+        product = make(outer)
+        outer.chmod(0)
+        LOCKED.append(outer)
+        return product, None
+
+    return build
+
+
 type Builder = Callable[[Path], tuple[Path, ReadLimits | None]]
 
-CASES: list[tuple[str, Builder, Builder, type[Exception]]] = [
+CASES: list[Any] = [
     ("missing", _missing, _missing, ProductNotFoundError),
+    pytest.param(
+        "no-permission",
+        _locked(_zarr),
+        _locked(_envi),
+        ProductAccessError,
+        marks=not_root,
+        id="no-permission",
+    ),
     ("plain-file", _plain_file, _plain_file, CorruptProductError),
     (
         "directory-for-a-file",

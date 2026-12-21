@@ -49,7 +49,7 @@ not_root = pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory 
 def other_product() -> Product:
     """A product that differs from :func:`make_product` (so replacement is observable)."""
     base = make_product(rows=3, cols=3, bands=2)
-    return Product(base.layers, base.provenance, georeference={"note": "second"})
+    return Product(base.layers, base.provenance)
 
 
 def listing(directory: Path) -> list[str]:
