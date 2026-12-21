@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import math
-import time
 
 import numpy as np
 import pytest
@@ -116,23 +115,21 @@ def test_q5_units_film_value_over_response_integral_is_the_transfer(tmp_path):
     assert min(r["integral_R_nm"] for r in rows) > 20.0  # film_j itself is ~21x the transfer
 
 
-def test_q6_in_place_update_equals_reload_and_is_much_cheaper():
+def test_q6_in_place_update_equals_reload():
     """Q6. Image after params.update() of the reflectances equals (bit for bit, same seed) the image of a freshly loaded scene with those
-    reflectances; the update itself is > 20x cheaper than a reload at this 7200-triangle scene (observed ~100x)."""
+    reflectances, and the update leaves the set of traverse keys unchanged (no structural change). The cost claim (update ~0.2 ms against a
+    14-40 ms reload) is a measurement in ``q6_cost.py`` / RESULT.md, not asserted here: a timing ratio is flaky on a loaded runner."""
     sp = crn.library()
     r = crn.rho_at(sp, 1234.0)
     sc, p, _, present = crn.mixed_pixel_scene("B2")
-    t0 = time.perf_counter()
+    keys_before = set(p.keys())  # noqa: SIM118
     crn.set_reflectances(p, {k: r[k] for k in present})
-    t_update = time.perf_counter() - t0
+    assert set(p.keys()) == keys_before  # noqa: SIM118
     a = crn.render(sc, 8, 77)
-    t0 = time.perf_counter()
     sc2, p2, _, present2 = crn.mixed_pixel_scene("B2")
-    t_load = time.perf_counter() - t0
     crn.set_reflectances(p2, {k: r[k] for k in present2})
     b = crn.render(sc2, 8, 77)
     assert np.array_equal(a, b)
-    assert t_load > 20 * t_update
 
 
 @pytest.mark.parametrize("name", [n for n, v in Q7.CASES.items() if v[2] == "safe"])

@@ -298,6 +298,19 @@ def set_groove(params, rho_left: float, rho_right: float) -> None:
     params.update()
 
 
+def set_reflectances_by_key(params, values_by_face: dict) -> None:
+    """Set the reflectance of the groove faces (``face_l``, ``face_r``) to scalars or to three-channel values (an `rgb` BSDF), then update."""
+    import drjit as dr
+    import mitsuba as mi
+
+    for face, v in values_by_face.items():
+        if np.ndim(v) == 1:
+            params[_gkey(params, face)] = mi.Color3f(*[float(x) for x in v])
+        else:
+            params[_gkey(params, face)] = mi.Float(float(v)) if dr.is_jit_v(mi.Float) else float(v)
+    params.update()
+
+
 def _gkey(params, face: str) -> str:
     """Traverse key of the reflectance value of a face, whether its BSDF is a plain diffuse or a blendbsdf's second child."""
     keys = [k for k in params.keys() if k.startswith(face + ".") and k.endswith("reflectance.value")]  # noqa: SIM118
