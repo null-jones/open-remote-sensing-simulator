@@ -27,11 +27,14 @@ into memory.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import errno
 import hashlib
 import math
 import os
+import re
 import stat
+import threading
 import weakref
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
@@ -67,12 +70,19 @@ from orss.errors import (
 )
 from orss.io._fs import (
     atomic_directory,
+    check_path_arg,
     read_untrusted,
     resolve_target,
     untrusted_directory,
 )
 from orss.io._json import JSONValue, freeze_json, strict_loads, thaw_json
-from orss.io.limits import DEFAULT_READ_LIMITS, ReadLimits, check_layer_size
+from orss.io.limits import (
+    DEFAULT_READ_LIMITS,
+    ReadLimits,
+    check_layer_size,
+    check_writable_layer,
+    stored_chunk_limit,
+)
 from orss.io.product import (
     ALLOWED_DTYPES,
     BandTable,
@@ -81,7 +91,10 @@ from orss.io.product import (
     LayerSource,
     Product,
     ProductSource,
+    check_layer_metadata,
     check_layer_name,
+    check_layer_source,
+    read_block_checked,
     require_provenance,
 )
 from orss.io.provenance import Provenance
@@ -180,36 +193,88 @@ def _fill_value(layer: LayerSource, dtype: np.dtype[Any]) -> Any:
     return 0 if layer.nodata is None else int(layer.nodata)
 
 
+_CHUNK_NAME = re.compile(r"0|[1-9][0-9]*")
+"""A chunk key component: a canonical non-negative integer (the only names under ``c/``)."""
+
+
+def _strict_store_listing(path: Path, limits: ReadLimits) -> str | None:
+    """Why the tree under ``path`` is not exactly what :func:`write_zarr` writes, or ``None``.
+
+    The whole tree is inspected (bounded by ``limits.max_files`` entries): the root holds
+    ``zarr.json`` and the layer directories the group lists, nothing else (not even hidden
+    files); each layer directory holds ``zarr.json`` and ``c``; everything under ``c`` is a
+    regular file or directory named as a canonical integer; no symlinks, no special files.
+    """
+    meta = strict_loads(read_untrusted(path / "zarr.json", "Zarr metadata", 1 << 24), "zarr.json")
+    layers = meta["attributes"]["orss_product"]["layers"]
+    if not isinstance(layers, list) or not layers or not all(isinstance(n, str) for n in layers):
+        return "its zarr.json lists no ORSS layers"
+    count = 0
+    seen_layers: set[str] = set()
+    stack: list[tuple[Path, tuple[str, ...]]] = [(path, ())]
+    while stack:
+        current, rel = stack.pop()
+        names: set[str] = set()
+        with os.scandir(current) as scan:
+            for entry in scan:
+                count += 1
+                if count > limits.max_files:
+                    return f"it holds more than {limits.max_files} entries"
+                names.add(entry.name)
+                info = entry.stat(follow_symlinks=False)
+                kind = stat.S_IFMT(info.st_mode)
+                where = (*rel, entry.name)
+                if kind not in (stat.S_IFDIR, stat.S_IFREG):
+                    return f"{'/'.join(where)!r} is a symlink or special file"
+                if len(rel) == 0:
+                    if entry.name == "zarr.json" and kind == stat.S_IFREG:
+                        continue
+                    if entry.name not in layers or kind != stat.S_IFDIR:
+                        return (
+                            f"it holds {entry.name!r}, which a Zarr product written by ORSS "
+                            "does not"
+                        )
+                    seen_layers.add(entry.name)
+                    stack.append((Path(entry.path), where))
+                elif len(rel) == 1:
+                    if not (
+                        (entry.name == "zarr.json" and kind == stat.S_IFREG)
+                        or (entry.name == "c" and kind == stat.S_IFDIR)
+                    ):
+                        return f"layer {rel[0]!r} holds {entry.name!r}, not written by ORSS"
+                    if kind == stat.S_IFDIR:
+                        stack.append((Path(entry.path), where))
+                else:  # below <layer>/c
+                    if not _CHUNK_NAME.fullmatch(entry.name):
+                        return f"{'/'.join(where)!r} is not a chunk name"
+                    if kind == stat.S_IFDIR:
+                        stack.append((Path(entry.path), where))
+        if len(rel) == 1 and names != {"zarr.json", "c"}:
+            return f"layer {rel[0]!r} must hold exactly 'zarr.json' and 'c'"
+    if seen_layers != set(layers):
+        return "a layer the product lists has no directory"
+    return None
+
+
 def _replaceable_store(path: Path) -> str | None:
     """Why ``path`` is not a store :func:`write_zarr` produced, or ``None`` if it is one.
 
-    The rule: ``zarr.json`` is a regular file holding a Zarr v3 group whose attributes carry
-    ``orss_product`` with ``format == "orss.product"`` and a ``layers`` list; the only other
-    entries are directories named in that list, each a real directory holding at most
-    ``zarr.json`` and ``c`` (the chunks). Anything else (extra files, hidden files, symlinks)
-    means someone else's data may be in there.
+    The rule is the reader's, plus strictness about what a deletion may take: the tree is
+    exactly what the writer writes (:func:`_strict_store_listing`: nothing hidden, nothing
+    foreign, every name under ``c/`` a chunk name, no symlinks or special files, bounded by the
+    default read limits), and :func:`read_zarr` opens it with the default limits (a group with
+    the ORSS marker and at least one layer, each layer with valid metadata and all its chunks).
+    A store the reader refuses is never replaced, and neither is one that merely has an ORSS
+    marker.
     """
     try:
-        meta = strict_loads(
-            read_untrusted(path / "zarr.json", "Zarr metadata", 1 << 24), "zarr.json"
-        )
-        marker = meta["attributes"]["orss_product"]
-        layers = marker["layers"]
-        if meta["node_type"] != "group" or marker["format"] != ZARR_FORMAT_NAME:
-            return "its zarr.json is not an ORSS product group"
-        if not isinstance(layers, list) or not all(isinstance(n, str) for n in layers):
-            return "its zarr.json lists no ORSS layers"
-        with os.scandir(path) as scan:
-            for entry in scan:
-                if entry.name == "zarr.json":
-                    continue
-                if entry.name not in layers or not entry.is_dir(follow_symlinks=False):
-                    return f"it holds {entry.name!r}, which a Zarr product written by ORSS does not"
-                with os.scandir(entry.path) as inner:
-                    for item in inner:
-                        if item.name not in ("zarr.json", "c") or item.is_symlink():
-                            return f"layer {entry.name!r} holds {item.name!r}, not written by ORSS"
-    except (OrssError, OSError, LookupError, TypeError):
+        reason = _strict_store_listing(path, DEFAULT_READ_LIMITS)
+        if reason is not None:
+            return reason
+        read_zarr(path).close()
+    except OrssError as exc:
+        return f"it does not open as an ORSS Zarr product ({type(exc).__name__}: {exc})"
+    except (OSError, LookupError, TypeError):
         return "it is not a Zarr product written by ORSS (no readable ORSS marker in zarr.json)"
     return None
 
@@ -232,28 +297,90 @@ def _copy_layer(
     layer: LayerSource, array: Any, chunks: tuple[int, ...], dtype: np.dtype[Any]
 ) -> None:
     """Write ``layer`` into ``array`` block by block: each block is the rows of one chunk row
-    and a whole number of chunk columns, read once, converted and written chunk by chunk."""
+    and a whole number of chunk columns, read once, converted and written chunk by chunk.
+
+    Every block is checked (:func:`~orss.io.product.read_block_checked`: the requested shape
+    and the layer's declared dtype, never converted), and the number of samples written is
+    checked against the layer's shape before the caller commits.
+    """
     rows_total, cols_total = layer.shape[0], layer.shape[1]
     row_step, col_step = _read_steps(
         layer.shape, chunks, layer.dtype.itemsize, ZARR_WRITE_BLOCK_BYTES
     )
+    bands = slice(0, layer.shape[2]) if len(layer.shape) == 3 else None
+    written = 0
     for r0 in range(0, rows_total, row_step):
         rows = slice(r0, min(r0 + row_step, rows_total))
         for g0 in range(0, cols_total, col_step):
             group = slice(g0, min(g0 + col_step, cols_total))
-            block = layer.read_block(rows, group)
-            expected = (rows.stop - rows.start, group.stop - group.start, *layer.shape[2:])
-            if tuple(block.shape) != expected:
-                raise InvalidProductError(
-                    f"layer {layer.name!r}: reading rows {rows.start}:{rows.stop}, columns "
-                    f"{group.start}:{group.stop} returned shape {tuple(block.shape)}, "
-                    f"expected {expected}"
-                )
+            block = read_block_checked(layer, rows, group, bands)
             for c0 in range(g0, group.stop, chunks[1]):
                 cols = slice(c0, min(c0 + chunks[1], group.stop))
                 piece = block[:, c0 - g0 : cols.stop - g0]
                 array[rows, cols] = _convert_block(piece, dtype, layer.name)
+                written += piece.size
             del block
+    if written != math.prod(layer.shape):
+        raise InvalidProductError(
+            f"layer {layer.name!r}: {written} samples were written but its shape "
+            f"{tuple(layer.shape)} holds {math.prod(layer.shape)}; the source did not deliver "
+            "the layer it declares"
+        )
+
+
+def _chunks_for(
+    layer: LayerSource, dtype: np.dtype[Any], chunk_side: int | None
+) -> tuple[int, ...]:
+    if chunk_side is None:
+        return default_chunk_shape(layer.shape, dtype.itemsize)
+    side = (min(chunk_side, layer.shape[0]), min(chunk_side, layer.shape[1]))
+    return (*side, *layer.shape[2:])
+
+
+def _store_entries(shape: tuple[int, ...], chunks: tuple[int, ...]) -> int:
+    """Files and directories one layer adds to a store: the layer directory, its ``zarr.json``,
+    ``c``, the directories of the chunk key tree and the chunk files."""
+    grid = [-(-n // c) for n, c in zip(shape, chunks, strict=True)]
+    dirs = grid[0] + (grid[0] * grid[1] if len(grid) == 3 else 0)
+    return 3 + dirs + math.prod(grid)
+
+
+def _check_writable(
+    product: ProductSource, keep_dtype: bool, chunk_side: int | None
+) -> dict[str, tuple[np.dtype[Any], tuple[int, ...]]]:
+    """Everything a reader would refuse, found before anything is written: layer metadata (the
+    same function the reader uses), dimensions and sizes, chunk sizes and the number of files,
+    all against :data:`~orss.io.limits.DEFAULT_READ_LIMITS`. Returns each layer's stored dtype
+    and chunk shape."""
+    limits = DEFAULT_READ_LIMITS
+    if len(product.layers) > limits.max_layers:
+        raise InvalidProductError(
+            f"{len(product.layers)} layers exceed ReadLimits.max_layers = {limits.max_layers}, "
+            "which readers apply by default; this product could not be read back"
+        )
+    plan: dict[str, tuple[np.dtype[Any], tuple[int, ...]]] = {}
+    entries = 1  # the group's zarr.json
+    for layer in product.layers:
+        check_layer_source(layer)
+        dtype = _stored_dtype(layer, keep_dtype)
+        check_writable_layer(layer.name, tuple(layer.shape), dtype.itemsize)
+        chunks = _chunks_for(layer, dtype, chunk_side)
+        chunk_bytes = math.prod(chunks) * dtype.itemsize
+        if chunk_bytes > limits.max_chunk_bytes:
+            raise InvalidProductError(
+                f"layer {layer.name!r}: chunks of {chunks} are {chunk_bytes} bytes, above "
+                f"ReadLimits.max_chunk_bytes = {limits.max_chunk_bytes}, which readers apply by "
+                "default; use a smaller chunk_side"
+            )
+        entries += _store_entries(tuple(layer.shape), chunks)
+        if entries > limits.max_files:
+            raise InvalidProductError(
+                f"layer {layer.name!r}: the store would hold more than ReadLimits.max_files = "
+                f"{limits.max_files} files and directories (chunks of {chunks}), which readers "
+                "apply by default; use a larger chunk_side"
+            )
+        plan[layer.name] = (dtype, chunks)
+    return plan
 
 
 def _refuse_source_overwrite(product: ProductSource, target: Path) -> None:
@@ -322,9 +449,11 @@ def write_zarr(
         raises (a closed product, a store changed while it is copied) is passed on. On any
         failure nothing partial remains and an existing store is unchanged.
     """
+    directory = check_path_arg(directory, "directory")
     provenance = require_provenance(product)
     if chunk_side is not None and (type(chunk_side) is not int or chunk_side < 1):
         raise InvalidProductError(f"chunk_side must be a positive int, got {chunk_side!r}")
+    plan = _check_writable(product, keep_dtype, chunk_side)
     group_attrs: dict[str, Any] = {
         "georeference": None if product.georeference is None else thaw_json(product.georeference),
         "orss_product": {
@@ -342,12 +471,7 @@ def write_zarr(
         store = LocalStore(tmp)
         group = zarr.open_group(store=store, mode="w-", zarr_format=3, attributes=group_attrs)
         for layer in product.layers:
-            dtype = _stored_dtype(layer, keep_dtype)
-            if chunk_side is None:
-                chunks = default_chunk_shape(layer.shape, dtype.itemsize)
-            else:
-                chunks = (min(chunk_side, layer.shape[0]), min(chunk_side, layer.shape[1]))
-                chunks = (*chunks, *layer.shape[2:])
+            dtype, chunks = plan[layer.name]
             array = group.create_array(
                 name=layer.name,
                 shape=layer.shape,
@@ -597,25 +721,55 @@ class _StoreGuard:
         self._fd = os.open(root, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_BINARY)
         self._finalizer = weakref.finalize(self, os.close, self._fd)
         self.closed = False
-        info = os.fstat(self._fd)
-        self.identity = (info.st_dev, info.st_ino)
+        self._lock = threading.Lock()
+        self._in_flight = 0
         self.documents: dict[str, bytes] = {}
         self._digests: dict[str, str] = {}
         self.chunk_specs: dict[str, _ChunkSpec] = {}
         self._metadata_total = 0
-        self.check_identity()
+        try:
+            info = os.fstat(self._fd)
+            self.identity = (info.st_dev, info.st_ino)
+            self.check_identity()
+        except BaseException:
+            self._finalizer()  # a guard that never finished opening must not keep the handle
+            raise
 
     def close(self) -> None:
-        """Release the directory handle now (also done when the guard is collected). Idempotent.
-        Later reads raise :class:`~orss.errors.ProductClosedError`."""
-        self.closed = True
-        self._finalizer()
+        """Mark the guard closed and release the directory handle: at once if no read is in
+        flight, otherwise when the last one finishes (a read that was already running completes
+        with the data of the opened store; reads started afterwards raise
+        :class:`~orss.errors.ProductClosedError`). The handle's number is never released while a
+        read can still use it, so it cannot be reused by another file under a running read.
+        Idempotent."""
+        with self._lock:
+            self.closed = True
+            release = self._in_flight == 0
+        if release:
+            self._finalizer()
 
-    def ensure_open(self) -> None:
-        if self.closed:
-            raise ProductClosedError(
-                f"the product at {str(self.root)!r} is closed; reopen it with read_zarr"
-            )
+    @contextlib.contextmanager
+    def hold(self, *, nested: bool = False) -> Iterator[None]:
+        """Keep the directory handle open for the duration of a read.
+
+        Raises :class:`~orss.errors.ProductClosedError` if the guard is closed, unless
+        ``nested`` and a read is already in flight (a chunk fetched by the read that holds the
+        guard; Zarr runs those in other threads).
+        """
+        with self._lock:
+            if self.closed and not (nested and self._in_flight > 0):
+                raise ProductClosedError(
+                    f"the product at {str(self.root)!r} is closed; reopen it with read_zarr"
+                )
+            self._in_flight += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._in_flight -= 1
+                release = self.closed and self._in_flight == 0
+            if release:
+                self._finalizer()
 
     def check_identity(self) -> None:
         try:
@@ -654,8 +808,7 @@ class _StoreGuard:
 
     def check_unchanged(self, layer: str) -> None:
         """Raise StoreChangedError unless the store and the group and layer metadata are the
-        ones recorded at open."""
-        self.ensure_open()
+        ones recorded at open. The caller holds the guard (:meth:`hold`)."""
         self.check_identity()
         for key in ("zarr.json", f"{layer}/zarr.json"):
             try:
@@ -669,7 +822,10 @@ class _StoreGuard:
 
     def read_chunk(self, key: str) -> bytes:
         """Return the validated stored bytes of chunk ``key`` (``<layer>/c/<i>/<j>[/<k>]``)."""
-        self.ensure_open()
+        with self.hold(nested=True):
+            return self._read_chunk(key)
+
+    def _read_chunk(self, key: str) -> bytes:
         parts = key.split("/")
         spec = self.chunk_specs.get(parts[0])
         indices = parts[2:]
@@ -686,7 +842,9 @@ class _StoreGuard:
         self.check_identity()
         what = f"chunk {key!r}"
         try:
-            data = _read_beneath(self._fd, parts, self.limits.max_chunk_bytes, what)
+            data = _read_beneath(
+                self._fd, parts, stored_chunk_limit(self.limits.max_chunk_bytes), what
+            )
         except FileNotFoundError as exc:
             raise MissingChunkError(
                 f"{what} is missing from {str(self.root)!r}; ORSS writes every chunk, so the "
@@ -790,17 +948,20 @@ class ZarrLayer:
         return self[rows, cols, bands]
 
     def __getitem__(self, key: Any) -> NDArray[Any]:
-        self._guard.check_unchanged(self.name)
-        try:
-            return np.asarray(self._array[key])
-        except OrssError:
-            raise
-        except (IndexError, TypeError) as exc:
-            raise InvalidProductError(
-                f"layer {self.name!r}: invalid selection {key!r}: {exc}"
-            ) from exc
-        except Exception as exc:
-            raise CorruptProductError(f"layer {self.name!r}: reading chunks failed: {exc}") from exc
+        with self._guard.hold():  # close() from another thread waits for this read
+            self._guard.check_unchanged(self.name)
+            try:
+                return np.asarray(self._array[key])
+            except OrssError:
+                raise
+            except (IndexError, TypeError) as exc:
+                raise InvalidProductError(
+                    f"layer {self.name!r}: invalid selection {key!r}: {exc}"
+                ) from exc
+            except Exception as exc:
+                raise CorruptProductError(
+                    f"layer {self.name!r}: reading chunks failed: {exc}"
+                ) from exc
 
     def load(self) -> Layer:
         """Read the whole layer into memory (one allocation of its size)."""
@@ -896,7 +1057,11 @@ def _corrupt(what: str, exc: Exception) -> CorruptProductError:
 class _WalkResult:
     chunk_files: Mapping[str, Counter[int]]
     """Per top-level directory: regular files by depth below the store root (a chunk of a
-    3-D layer is at depth 5: ``<layer>/c/<i>/<j>/<k>``), excluding ``<layer>/zarr.json``."""
+    3-D layer is at depth 5: ``<layer>/c/<i>/<j>/<k>``), excluding ``<layer>/zarr.json``.
+    Hidden regular files (names starting with ``.``, such as macOS ``.DS_Store``) are not
+    counted: the reader ignores them."""
+    chunk_dirs: Mapping[str, Counter[int]]
+    """Per top-level directory: directories by depth below the store root."""
 
 
 def _walk_store(root: Path, limits: ReadLimits) -> _WalkResult:
@@ -905,6 +1070,7 @@ def _walk_store(root: Path, limits: ReadLimits) -> _WalkResult:
     count = 0
     metadata_total = 0
     chunk_files: dict[str, Counter[int]] = {}
+    chunk_dirs: dict[str, Counter[int]] = {}
     stack: list[tuple[Path, tuple[str, ...]]] = [(root, ())]
     while stack:
         current, rel = stack.pop()
@@ -924,8 +1090,33 @@ def _walk_store(root: Path, limits: ReadLimits) -> _WalkResult:
                 raise UnsafePathError(f"store contains a symlink: {entry.path!r}")
             if stat.S_ISDIR(info.st_mode):
                 stack.append((Path(entry.path), entry_rel))
+                if len(entry_rel) >= 2:
+                    chunk_dirs.setdefault(entry_rel[0], Counter())[len(entry_rel)] += 1
+                    if (
+                        len(entry_rel) >= 3
+                        and entry_rel[1] == "c"
+                        and not _CHUNK_NAME.fullmatch(entry.name)
+                    ):
+                        raise CorruptProductError(
+                            f"{entry.path!r} is not a chunk key: only integers are named below c/"
+                        )
             elif not stat.S_ISREG(info.st_mode):
                 raise UnsafePathError(f"store contains a special file: {entry.path!r}")
+            elif entry.name.startswith("."):
+                continue  # hidden regular file (.DS_Store): not part of the product, ignored
+            elif entry.name == "zarr.json" and len(entry_rel) > 2:
+                raise CorruptProductError(
+                    f"{entry.path!r}: a zarr.json below a layer's c/ directory is not part of "
+                    "an ORSS product (nested Zarr nodes are refused)"
+                )
+            elif (
+                len(entry_rel) >= 3
+                and entry_rel[1] == "c"
+                and not _CHUNK_NAME.fullmatch(entry.name)
+            ):
+                raise CorruptProductError(
+                    f"{entry.path!r} is not a chunk file: only integers are named below c/"
+                )
             elif entry.name == "zarr.json" and len(entry_rel) <= 2:
                 if info.st_size > limits.max_metadata_bytes:
                     raise LimitExceededError(
@@ -939,14 +1130,16 @@ def _walk_store(root: Path, limits: ReadLimits) -> _WalkResult:
                         f"{limits.max_total_metadata_bytes} bytes"
                     )
             else:
-                if info.st_size > limits.max_chunk_bytes:
+                stored_limit = stored_chunk_limit(limits.max_chunk_bytes)
+                if info.st_size > stored_limit:
                     raise LimitExceededError(
-                        f"{entry.path!r} is {info.st_size} bytes; the chunk limit is "
-                        f"{limits.max_chunk_bytes}"
+                        f"{entry.path!r} is {info.st_size} bytes; the stored-chunk limit is "
+                        f"{stored_limit} (the zstd worst case for ReadLimits.max_chunk_bytes = "
+                        f"{limits.max_chunk_bytes}, plus the 4-byte checksum)"
                     )
                 if len(entry_rel) >= 2:
                     chunk_files.setdefault(entry_rel[0], Counter())[len(entry_rel)] += 1
-    return _WalkResult(chunk_files)
+    return _WalkResult(chunk_files, chunk_dirs)
 
 
 def _read_metadata(guard: _StoreGuard, key: str, node_type: str) -> Mapping[str, Any]:
@@ -1108,18 +1301,16 @@ def _parse_layer(
         bands = None if info["bands"] is None else BandTable.from_dict(info["bands"])
         nodata = _parse_nodata(info["nodata"], what)
         # Validate kind, unit, bands, nodata and description against the declared dtype and
-        # shape with a one-element stand-in, before any data is read.
-        stand_in = np.zeros((1,) * len(shape), dtype=dtype)
-        stand_in = np.broadcast_to(stand_in, shape)
-        Layer(
+        # shape, before any data is read: the same function the writers call.
+        check_layer_metadata(
             name,
-            stand_in,
+            shape,
+            dtype,
             info["kind"],
             info["unit"],
             bands,
             nodata,
             info["description"],
-            copy=False,
         )
     except InvalidProductError as exc:
         raise _corrupt(f"invalid metadata for {what}", exc) from exc
@@ -1127,6 +1318,11 @@ def _parse_layer(
     _check_fill(meta.get("fill_value"), fill_value, what)
     present = walk.chunk_files.get(name, Counter())
     depth = 2 + len(shape)
+    if walk.chunk_dirs.get(name, Counter())[depth]:
+        raise UnsafePathError(
+            f"{what}: a directory sits where a chunk file is expected "
+            f"(at depth {depth} below {name!r}/c)"
+        )
     if present[depth] < n_chunks:
         raise MissingChunkError(
             f"{what}: {n_chunks - present[depth]} of {n_chunks} chunks are missing"
@@ -1226,6 +1422,7 @@ def read_zarr(
             unsupported data type or grid, or a directory that is an ENVI bundle or a Zarr
             v2 store.
     """
+    path = check_path_arg(path, "path")
     try:
         return _read_zarr(path, limits)
     except OSError as exc:
@@ -1245,6 +1442,10 @@ def _read_zarr(path: str | os.PathLike[str], limits: ReadLimits) -> ZarrProduct:
     except (FileNotFoundError, NotADirectoryError) as exc:
         raise ProductNotFoundError(f"Zarr store {str(path)!r} does not exist") from exc
     # any other OSError (permission, path too long, ...) propagates to read_zarr's wrapper
+    if not (stat.S_ISDIR(mode) or stat.S_ISLNK(mode) or stat.S_ISREG(mode)):
+        raise UnsafePathError(
+            f"{str(path)!r} is a special file (a FIFO, device or socket), not a store"
+        )
     if not stat.S_ISDIR(mode) and not stat.S_ISLNK(mode):
         raise CorruptProductError(
             f"{str(path)!r} is not a directory; a Zarr product is a directory (a .zarr store)"
@@ -1255,6 +1456,14 @@ def _read_zarr(path: str | os.PathLike[str], limits: ReadLimits) -> ZarrProduct:
             f"{str(root)!r} is an ENVI bundle, not a Zarr product; read it with read_envi"
         )
     guard = _StoreGuard(root, limits)
+    try:
+        return _open_store(root, guard, limits)
+    except BaseException:
+        guard.close()  # the exception (and its traceback) must not keep the handle alive
+        raise
+
+
+def _open_store(root: Path, guard: _StoreGuard, limits: ReadLimits) -> ZarrProduct:
     walk = _walk_store(root, limits)
     if not (root / "zarr.json").exists() and any(
         (root / marker).exists() for marker in (".zgroup", ".zarray", ".zmetadata")

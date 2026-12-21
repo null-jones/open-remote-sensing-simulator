@@ -5,6 +5,7 @@ Every test names the finding it closes. Expected images are computed by hand in 
 
 from __future__ import annotations
 
+import contextlib
 import io
 import platform
 import subprocess
@@ -166,6 +167,9 @@ class _UnchangedGuard:
 
     def check_unchanged(self, name: str) -> None:
         del name
+
+    def hold(self) -> contextlib.AbstractContextManager[None]:
+        return contextlib.nullcontext()
 
 
 UNCHANGED = _UnchangedGuard()

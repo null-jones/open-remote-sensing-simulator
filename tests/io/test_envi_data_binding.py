@@ -90,7 +90,8 @@ def test_uppercase_digest_is_accepted_and_a_wrong_one_is_not(tmp_path: Path) -> 
 
 def test_third_party_header_without_the_line_reads_as_before(tmp_path: Path) -> None:
     """WP-1.7g finding 8: a header written by other software (no ORSS lines) reads, data
-    unverified; so does an ORSS header whose digest line was removed."""
+    unverified. (WP-1.7i item 9: an ORSS header whose digest line was removed no longer does:
+    see test_orss_header_without_the_digest_line_is_refused.)"""
     header = tmp_path / "h.hdr"
     header.write_text(
         "ENVI\nsamples = 3\nlines = 2\nbands = 1\nheader offset = 0\nfile type = ENVI Standard\n"
@@ -98,13 +99,31 @@ def test_third_party_header_without_the_line_reads_as_before(tmp_path: Path) -> 
     )
     (tmp_path / "h.img").write_bytes(bytes(range(6)))
     assert read_envi(header)["h"].data[1, 2, 0] == 5
-    folder = tmp_path / "x"
-    folder.mkdir()
-    out = bundle(folder)
+
+
+def test_orss_header_without_the_digest_line_is_refused(tmp_path: Path) -> None:
+    """WP-1.7i item 9: deleting the 'orss data sha256' line from an ORSS header (so foreign
+    data could be read under the original provenance) is refused with CorruptProductError that
+    says what to do; a header with no 'orss' line at all still reads."""
+    out = bundle(tmp_path)
     text = (out / "radiance.hdr").read_text()
     (out / "radiance.hdr").write_text(DIGEST_LINE.sub("", text))
     (out / "radiance.img").write_bytes(bytes((out / "radiance.img").stat().st_size))
-    assert read_envi(out)["radiance"].data.shape == (6, 5, 4)  # no line, no check
+    with pytest.raises(CorruptProductError, match="orss data sha256"):
+        read_envi(out)
+    with pytest.raises(CorruptProductError, match="orss data sha256"):
+        read_envi(out, mmap=True)  # the rule is about the header, not about hashing
+    # the same with any one orss line left (a partial edit): still refused
+    lines = [x for x in text.splitlines() if not x.startswith("orss data sha256")]
+    only_name = [x for x in lines if not x.startswith("orss ") or x.startswith("orss provenance")]
+    (out / "radiance.hdr").write_text("\n".join(only_name) + "\n")
+    with pytest.raises(CorruptProductError, match="orss data sha256"):
+        read_envi(out)
+    # removing every orss line makes it a third-party file: reads, without provenance
+    third = [x for x in lines if not x.startswith("orss ")]
+    (out / "radiance.hdr").write_text("\n".join(third) + "\n")
+    (out / "radiance.provenance.json").unlink()
+    assert read_envi(out)["radiance"].data.shape == (6, 5, 4)
 
 
 def test_mmap_does_not_verify_the_data_file(tmp_path: Path) -> None:

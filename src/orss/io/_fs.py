@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from orss.errors import (
+    InvalidProductError,
     LimitExceededError,
     OrssError,
     ProductAccessError,
@@ -62,6 +63,7 @@ __all__ = [
     "atomic_directory",
     "atomic_file",
     "check_file_name",
+    "check_path_arg",
     "open_untrusted",
     "read_untrusted",
     "resolve_target",
@@ -89,6 +91,35 @@ _OCCUPIED_ERRNOS = (errno.EEXIST, errno.ENOTEMPTY)
 """``rename`` onto a non-empty directory: at that instant a directory with content was there."""
 
 
+def check_path_arg(value: object, argument: str) -> str:
+    """Return ``value`` (a ``str`` or ``os.PathLike`` giving ``str``) as a ``str``.
+
+    ``argument`` names the parameter in the message. A NUL character, an empty string, bytes,
+    an integer (which the operating system would take as a file descriptor), ``None`` and every
+    other type are refused here, before any system call, so no caller sees a raw
+    ``ValueError`` or ``TypeError``.
+
+    Raises:
+        InvalidProductError: ``value`` is not a usable path.
+    """
+    try:
+        text = os.fspath(value)  # type: ignore[call-overload]
+    except TypeError:
+        raise InvalidProductError(
+            f"{argument} must be a str or os.PathLike path, got {type(value).__name__}"
+        ) from None
+    if not isinstance(text, str):
+        raise InvalidProductError(
+            f"{argument} must be a str or os.PathLike path, not {type(text).__name__}; "
+            "decode bytes paths yourself"
+        )
+    if "\x00" in text:
+        raise InvalidProductError(f"{argument} contains a NUL character, which no path can hold")
+    if not text:
+        raise InvalidProductError(f"{argument} is empty; give a path")
+    return text
+
+
 def check_file_name(name: object, *, error: type[OrssError] = UnsafePathError) -> str:
     """Return ``name`` if it is a single plain file name (:data:`FILE_NAME_PATTERN`).
 
@@ -113,6 +144,7 @@ def _os_errors(what: str) -> Iterator[None]:
 
 
 def _resolve_parent(directory: str | os.PathLike[str]) -> Path:
+    directory = check_path_arg(directory, "directory")
     try:
         parent = Path(directory).resolve(strict=True)
     except FileNotFoundError as exc:
@@ -188,11 +220,49 @@ def _refusal(target: Path, reason: str, *, kept: str = "Nothing was changed") ->
     )
 
 
-def _check_replaceable(path: Path, replaceable: Replaceable, shown_as: Path) -> None:
+_MAX_TREE_ENTRIES = 1_000_000
+"""Most entries :func:`_other_device` inspects before refusing (a recognised product is far
+smaller: the predicates bound the tree by the read limits)."""
+
+
+def _other_device(root: Path, root_device: int) -> str | None:
+    """Why the tree under ``root`` is not entirely on device ``root_device`` (a mount point
+    somewhere below, which deleting would cross), or ``None``. Does not follow symlinks."""
+    count = 0
+    stack = [root]
+    while stack:
+        with os.scandir(stack.pop()) as scan:
+            for entry in scan:
+                count += 1
+                if count > _MAX_TREE_ENTRIES:
+                    return f"it holds more than {_MAX_TREE_ENTRIES} entries"
+                info = entry.stat(follow_symlinks=False)
+                if info.st_dev != root_device:
+                    return f"{entry.path!r} is on another file system (a mount point)"
+                if stat.S_ISDIR(info.st_mode):
+                    stack.append(Path(entry.path))
+    return None
+
+
+def _check_replaceable(
+    path: Path, replaceable: Replaceable, shown_as: Path, *, raced: bool = False
+) -> None:
     info = os.lstat(path)
-    if not stat.S_ISDIR(info.st_mode):
-        raise UnreplaceableTargetError(_refusal(shown_as, "it is not a plain directory"))
-    reason = replaceable(path)
+    reason = None if stat.S_ISDIR(info.st_mode) else "it is not a plain directory"
+    if reason is None:
+        reason = replaceable(path)
+    if reason is None:  # deleting must never cross into another file system
+        try:
+            reason = _other_device(path, info.st_dev)
+        except OSError as exc:
+            reason = f"it cannot be inspected completely ({exc})"
+    if reason is not None and raced:
+        raise UnreplaceableTargetError(
+            f"refusing to replace {str(shown_as)!r}: another process swapped it for something "
+            f"else between the first check and the moment it was moved aside, and what was "
+            f"moved is not a product this writer produced ({reason}). It is being put back "
+            "unchanged and nothing was written. Look at who else writes there, then retry"
+        )
     if reason is not None:
         raise UnreplaceableTargetError(_refusal(shown_as, reason))
 
@@ -284,24 +354,49 @@ def atomic_directory(
     _fsync_path(parent, directory=True)
 
 
+def _remove_backup(backup: Path, target: Path) -> None:
+    """Delete the backup directory; if any of it cannot be removed, raise
+    :class:`ProductWriteError` naming what is left (never report success for it)."""
+    problems: list[BaseException] = []
+    shutil.rmtree(backup, onexc=lambda _func, _path, exc: problems.append(exc))
+    try:
+        os.lstat(backup)
+    except FileNotFoundError:
+        if not problems:
+            return
+        left = "parts of it"
+    except OSError as exc:
+        problems.append(exc)
+        left = "it"
+    else:
+        left = "it"
+    detail = f": {problems[0]}" if problems else ""
+    raise ProductWriteError(
+        f"the new product is in place at {str(target)!r}, but the previous one could not be "
+        f"removed completely ({left} remain at {str(backup)!r}){detail}. Delete "
+        f"{str(backup)!r} yourself"
+    )
+
+
 def _restore(backup: Path, target: Path, cause: BaseException, *, superseded_ok: bool) -> None:
     """Put the backup back as ``target``; delete it only if that loses nothing.
 
     ``superseded_ok`` says the backup is a product this writer was about to delete anyway.
-    Then, if the rename back fails because a non-empty directory occupies ``target`` (another
-    writer committed), the backup is superseded and goes. The *error number* of that rename
-    decides, never a separate look at whether ``target`` exists: with concurrent writers the
-    target comes and goes, so a look can disagree with the rename that just failed and the
-    backup would be left behind. In every other failure the backup may be the only copy: it
-    is kept and named in the error.
+    Then, if the rename back fails with ``ENOTEMPTY`` or ``EEXIST`` (a non-empty *directory*
+    occupies ``target``: another writer committed), the backup is superseded and goes. Only the
+    *error number* of that rename decides, never a separate look at whether ``target`` exists:
+    with concurrent writers the target comes and goes, so a look can disagree with the rename
+    that just failed. Every other failure, in particular ``ENOTDIR`` (something that is not a
+    directory, such as a file, a FIFO or a symlink, was put at ``target``), leaves the backup
+    as the only copy of the old product: it is kept and named in the error.
     """
     try:
         backup.rename(target)
         return
     except OSError as exc:
         restore_error = exc
-    if superseded_ok and (restore_error.errno in _OCCUPIED_ERRNOS or os.path.lexists(target)):
-        shutil.rmtree(backup, ignore_errors=True)
+    if superseded_ok and restore_error.errno in _OCCUPIED_ERRNOS:
+        _remove_backup(backup, target)
         return
     raise ProductWriteError(
         f"could not put the previous {str(target)!r} back ({restore_error}); it is kept at "
@@ -329,7 +424,7 @@ def _commit_directory(
         except FileNotFoundError:
             continue  # the target vanished meanwhile (another writer); re-inspect
         try:
-            _check_replaceable(backup, replaceable, target)  # what we really moved
+            _check_replaceable(backup, replaceable, target, raced=True)  # what we really moved
         except BaseException as exc:
             _restore(backup, target, exc, superseded_ok=False)
             raise
@@ -341,14 +436,14 @@ def _commit_directory(
                 # committed first. Our backup is the old product we were about to delete, and
                 # the target holds data, so nothing is lost. Do not look at the target again
                 # to decide: it may have moved on already. Replace theirs.
-                shutil.rmtree(backup, ignore_errors=True)
+                _remove_backup(backup, target)
                 continue
             _restore(backup, target, exc, superseded_ok=True)
             raise
         except BaseException as exc:
             _restore(backup, target, exc, superseded_ok=True)
             raise
-        shutil.rmtree(backup, ignore_errors=True)
+        _remove_backup(backup, target)
         return
     raise ProductWriteError(  # pragma: no cover - needs sustained concurrent interference
         f"could not commit {str(target)!r}: it kept changing during the write"

@@ -785,7 +785,7 @@ def test_m4_nchunks_initialized_is_no_longer_used(
 def test_m4_extra_files_in_a_layer_are_refused(store: Path) -> None:
     """M4: a stray file inside a layer's chunk tree (so the count of files is wrong) is
     refused at open."""
-    (store / "labels" / "c" / "0" / "stray").write_bytes(b"x")
+    (store / "labels" / "c" / "0" / "7").write_bytes(b"x")  # chunk-shaped name, one too many
     with pytest.raises(CorruptProductError, match="expected"):
         read_zarr(store)
 
@@ -866,7 +866,7 @@ def test_review_plain_file_is_not_a_product(tmp_path: Path) -> None:
         read_zarr(f)
     fifo = tmp_path / "fifo.zarr"
     os.mkfifo(fifo)
-    with pytest.raises(CorruptProductError, match="not a directory"):
+    with pytest.raises(UnsafePathError, match="special file"):  # WP-1.7i item 6
         read_zarr(fifo)
 
 

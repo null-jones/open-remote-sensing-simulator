@@ -21,6 +21,7 @@ from orss.errors import (
     CorruptProductError,
     InvalidProductError,
     LimitExceededError,
+    MissingDataError,
     MissingProvenanceError,
     ProductNotFoundError,
     ProductWriteError,
@@ -533,8 +534,9 @@ def test_data_file_too_short_for_offset(tmp_path: Path) -> None:
 
 
 def test_missing_data_file(tmp_path: Path) -> None:
-    """WP-1.7 AC4: a missing data file raises ProductNotFoundError."""
-    with pytest.raises(ProductNotFoundError):
+    """WP-1.7 AC4 (WP-1.7i item 6: MissingDataError, the class a missing Zarr chunk also is):
+    a missing data file raises MissingDataError."""
+    with pytest.raises(MissingDataError):
         read_envi(put(tmp_path, header_text(), None))
 
 

@@ -234,7 +234,13 @@ class UnsupportedCodecError(UnsupportedProductError):
     ``crc32c``), for example ``sharding_indexed``."""
 
 
-class MissingChunkError(CorruptProductError):
+class MissingDataError(CorruptProductError):
+    """A product's metadata is there but the data it describes is not: an ENVI bundle or header
+    whose data file is absent, or (as :class:`MissingChunkError`) a Zarr chunk. Raised alike by
+    both readers; catch this class for "incomplete product"."""
+
+
+class MissingChunkError(MissingDataError):
     """A chunk file of a Zarr layer is absent. ORSS writes every chunk, so an absent chunk is
     never read as the fill value."""
 

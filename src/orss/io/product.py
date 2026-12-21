@@ -42,7 +42,10 @@ __all__ = [
     "LayerSource",
     "Product",
     "ProductSource",
+    "check_layer_metadata",
     "check_layer_name",
+    "check_layer_source",
+    "read_block_checked",
     "require_provenance",
 ]
 
@@ -511,6 +514,105 @@ def require_provenance(product: ProductSource) -> Provenance:
             "(product.with_provenance(Provenance(...)))"
         )
     return provenance
+
+
+def check_layer_metadata(
+    name: object,
+    shape: object,
+    dtype: np.dtype[Any],
+    kind: object,
+    unit: object,
+    bands: BandTable | None,
+    nodata: object,
+    description: object,
+) -> None:
+    """Refuse a layer's declared metadata exactly as :class:`Layer` would: name, kind, unit,
+    dtype, shape, band table, nodata, description, and the rules that tie them together (an
+    int16 layer of kind ``radiance`` is refused, a 2-D layer has no bands, ...).
+
+    Writers call it on what they are about to write and readers on what they read, so the two
+    can never accept different things. It builds a zero-stride stand-in of the declared shape,
+    so it allocates nothing proportional to the layer.
+
+    Raises:
+        InvalidProductError: any rule broken (the message names the layer and the rule).
+    """
+    try:
+        dims: tuple[Any, ...] = tuple(shape)  # type: ignore[call-overload]
+        if not all(type(n) is int and n >= 1 for n in dims):
+            raise ValueError("every dimension must be a positive int")
+        stand_in = np.broadcast_to(np.zeros((1,) * len(dims), dtype=dtype), dims)
+    except (TypeError, ValueError) as exc:
+        raise InvalidProductError(
+            f"layer {name!r}: invalid shape {shape!r} or dtype {dtype!r}: {exc}"
+        ) from exc
+    Layer(name, stand_in, kind, unit, bands, nodata, description, copy=False)  # type: ignore[arg-type]
+
+
+def check_layer_source(layer: LayerSource) -> None:
+    """:func:`check_layer_metadata` for a layer a writer is given (a :class:`Layer` or a lazy
+    layer), so a source that reports what no reader would accept is refused before anything is
+    written.
+
+    Raises:
+        InvalidProductError: the layer's declared metadata breaks a rule.
+    """
+    try:
+        check_layer_metadata(
+            layer.name,
+            layer.shape,
+            layer.dtype,
+            layer.kind,
+            layer.unit,
+            layer.bands,
+            layer.nodata,
+            layer.description,
+        )
+    except AttributeError as exc:
+        raise InvalidProductError(f"a layer source lacks an attribute: {exc}") from exc
+
+
+def _extent(selection: slice, size: int) -> int:
+    return len(range(*selection.indices(size)))
+
+
+def read_block_checked(
+    layer: LayerSource, rows: slice, cols: slice, bands: slice | None = None
+) -> NDArray[Any]:
+    """``layer.read_block(rows, cols[, bands])``, refusing a block that is not what was asked.
+
+    A writer trusts nothing a source returns: the block must be a NumPy array of exactly the
+    requested shape and of the layer's declared dtype (byte order aside); it is never converted
+    here. ``bands`` is ``None`` for a 2-D layer.
+
+    Raises:
+        InvalidProductError: the shape or dtype differs (the message gives both).
+    """
+    block = layer.read_block(rows, cols) if bands is None else layer.read_block(rows, cols, bands)
+    shape = layer.shape
+    expected: tuple[int, ...] = (_extent(rows, shape[0]), _extent(cols, shape[1]))
+    if bands is not None:
+        expected = (*expected, _extent(bands, shape[2]))
+    where = f"rows {rows.start}:{rows.stop}, columns {cols.start}:{cols.stop}" + (
+        "" if bands is None else f", bands {bands.start}:{bands.stop}"
+    )
+    if not isinstance(block, np.ndarray):
+        raise InvalidProductError(
+            f"layer {layer.name!r}: reading {where} returned a {type(block).__name__}, "
+            "not a numpy.ndarray"
+        )
+    if tuple(block.shape) != expected:
+        raise InvalidProductError(
+            f"layer {layer.name!r}: reading {where} returned shape {tuple(block.shape)}, "
+            f"expected {expected}; the source's declared shape is {tuple(shape)}"
+        )
+    if block.dtype.newbyteorder("=") != layer.dtype.newbyteorder("="):
+        raise InvalidProductError(
+            f"layer {layer.name!r}: reading {where} returned dtype {block.dtype.name}, but the "
+            f"layer declares {layer.dtype.name}; a writer does not convert what a source "
+            "returns"
+        )
+    return block
 
 
 def _kind_words(kinds: frozenset[str]) -> str:

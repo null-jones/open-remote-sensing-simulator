@@ -298,7 +298,7 @@ def test_directory_with_a_zarr_store_and_a_header_is_refused(tmp_path: Path) -> 
     folder.mkdir()
     put(folder)
     write_zarr(make_product(), folder, "s.zarr")
-    with pytest.raises(UnsupportedProductError, match=r"s\.zarr"):
+    with pytest.raises(CorruptProductError, match=r"s\.zarr"):  # WP-1.7i item 6: extra entry
         read_envi(folder)
     assert read_envi(folder / "h.hdr")["h"].shape == (2, 3, 2)  # the file itself still reads
 
@@ -308,7 +308,7 @@ def test_directory_with_extra_file_or_two_bundles_is_refused(tmp_path: Path) -> 
     out = bundle(tmp_path)
     assert read_envi(out)["radiance"].shape == (6, 5, 4)
     (out / "notes.txt").write_bytes(b"x")
-    with pytest.raises(UnsupportedProductError, match=r"notes\.txt"):
+    with pytest.raises(CorruptProductError, match=r"notes\.txt"):  # WP-1.7i item 6
         read_envi(out)
     (out / "notes.txt").unlink()
     for index in range(10):

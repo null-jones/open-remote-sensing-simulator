@@ -39,13 +39,19 @@ distinct. Encoding is pinned (Pillow PNG, ``compress_level`` :data:`PNG_COMPRESS
 optimisation, no text, time, gamma or colour-profile chunks), so the same input and options
 give the same bytes with the same NumPy, Pillow and zlib builds.
 
-Memory: the bands to show are read together in blocks of whole source rows (about
-:data:`_BLOCK_SAMPLES` samples per block, at least one row, each row read exactly once) and
-reduced as they are read: rows are summed with ``numpy.add.reduceat``, then columns, so no
-``f x f`` expansion exists and a block that holds fewer rows than ``f`` adds into running
-per-output-pixel sums. Peak working memory is a small multiple (about 5) of one block of
-source samples plus the output image, for every aspect ratio and ``max_dim``; for a layer
-with a very wide single row, a block is that one row.
+Memory and reads: the bands to show are read together in blocks and reduced as they are read:
+rows are summed with ``numpy.add.reduceat``, then columns, so no ``f x f`` expansion exists and
+a block that begins or ends inside an output pixel adds its partial sums into running
+per-output-pixel sums. Peak working memory is a small multiple (about 5) of one block of source
+samples plus the output image, for every aspect ratio and ``max_dim``.
+
+* A layer in memory is read in blocks of whole source rows of about :data:`_BLOCK_SAMPLES`
+  samples (at least one row), each row once.
+* A lazy layer stored in chunks is read in blocks of whole chunk rows (and, if one chunk row
+  of the shown bands exceeds twice :data:`_BLOCK_SAMPLES` samples, one chunk row at a time in
+  groups of whole chunk columns), so that **every chunk is decoded at most once**. A block holds
+  at most ``max(_BLOCK_SAMPLES, chunk_rows x chunk_cols x shown-band span)`` samples. (Zarr also
+  holds each decoded chunk, all bands of it, while serving a block.)
 """
 
 from __future__ import annotations
@@ -63,6 +69,7 @@ from numpy.typing import NDArray
 from PIL import Image
 
 from orss.errors import InvalidProductError
+from orss.io._blocks import aligned_rows, column_group
 from orss.io._fs import atomic_file
 from orss.io.product import BandTable, Layer, LayerKind
 from orss.io.zarr_io import ZarrLayer
@@ -123,20 +130,26 @@ class Quicklook:
     downsample: Literal["mean", "nearest"] = "mean"
 
 
-type _Read = Callable[[int, int, int | None, int | None], Any]
-"""``read(r0, r1, b0, b1)``: rows ``r0:r1``, all columns, bands ``b0:b1`` (``None`` for 2-D)."""
+type _Read = Callable[[int, int, int, int, int | None, int | None], Any]
+"""``read(r0, r1, c0, c1, b0, b1)``: rows ``r0:r1``, columns ``c0:c1`` (``None`` for 2-D: the
+bands ``b0:b1``). A block that spans every column is read with ``:`` for the columns."""
 
 
-def _reader(data: Any, three_d: bool) -> _Read:
-    if three_d:
-        return lambda r0, r1, b0, b1: data[r0:r1, :, b0:b1]
-    return lambda r0, r1, b0, b1: data[r0:r1]
+def _reader(data: Any, three_d: bool, cols: int) -> _Read:
+    def read(r0: int, r1: int, c0: int, c1: int, b0: int | None, b1: int | None) -> Any:
+        columns = slice(None) if c0 == 0 and c1 == cols else slice(c0, c1)
+        if three_d:
+            return data[r0:r1, columns, b0:b1]
+        return data[r0:r1] if columns == slice(None) else data[r0:r1, columns]
+
+    return read
 
 
 def _source_parts(
     source: object, band_table: BandTable | None, nodata: int | None
-) -> tuple[tuple[int, ...], BandTable | None, int | None, _Read, bool]:
-    """Shape, band table, integer nodata, reader and whether the source is categorical."""
+) -> tuple[tuple[int, ...], BandTable | None, int | None, _Read, bool, tuple[int, int] | None]:
+    """Shape, band table, integer nodata, reader, whether the source is categorical, and the
+    source's (chunk rows, chunk columns) when it is stored in chunks (a lazy layer)."""
     if isinstance(source, Layer | ZarrLayer):
         if band_table is not None or nodata is not None:
             raise InvalidProductError(
@@ -145,12 +158,18 @@ def _source_parts(
         layer_nodata = source.nodata if isinstance(source.nodata, int) else None
         categorical = source.kind is LayerKind.MASK
         target = source.data if isinstance(source, Layer) else source
+        chunks = (
+            (int(source.chunks[0]), int(source.chunks[1]))
+            if isinstance(source, ZarrLayer)
+            else None
+        )
         return (
             source.shape,
             source.bands,
             layer_nodata,
-            _reader(target, len(source.shape) == 3),
-            (categorical),
+            _reader(target, len(source.shape) == 3, source.shape[1]),
+            categorical,
+            chunks,
         )
     if isinstance(source, np.ndarray):
         if source.ndim not in (2, 3) or min(source.shape) < 1:
@@ -170,7 +189,7 @@ def _source_parts(
         if nodata is not None and (isinstance(nodata, bool) or not isinstance(nodata, int)):
             raise InvalidProductError(f"nodata must be an int (floats use NaN), got {nodata!r}")
         shape = tuple(int(n) for n in source.shape)
-        return shape, band_table, nodata, _reader(source, source.ndim == 3), False
+        return shape, band_table, nodata, _reader(source, source.ndim == 3, shape[1]), False, None
     raise InvalidProductError(
         f"quick-look source must be a Layer, ZarrLayer or numpy array, got {type(source).__name__}"
     )
@@ -237,10 +256,12 @@ class _Plane:
 
 
 def _row_blocks(rows: int, cols: int, span: int, factor: int) -> Iterator[tuple[int, int]]:
-    """``(r0, r1)`` row blocks of at most ``_BLOCK_SAMPLES`` samples (at least one row).
+    """``(r0, r1)`` row blocks of at most ``_BLOCK_SAMPLES`` samples (at least one row), for a
+    source without chunks (an in-memory array).
 
-    A block never straddles an output row unless it holds whole output rows: its length is
-    a multiple of ``factor``, or it is shorter than ``factor`` and ends at a multiple.
+    A block's length is a multiple of ``factor``, or it is shorter than ``factor`` and ends at
+    a multiple (so that, for the in-memory sources, a block is whole output rows whenever it
+    can be).
     """
     per_block = max(1, _BLOCK_SAMPLES // (cols * span))
     step = per_block // factor * factor if per_block >= factor else per_block
@@ -251,6 +272,35 @@ def _row_blocks(rows: int, cols: int, span: int, factor: int) -> Iterator[tuple[
             r1 = min(r1, (r0 // factor + 1) * factor)
         yield r0, r1
         r0 = r1
+
+
+def _blocks(
+    rows: int, cols: int, span: int, factor: int, chunks: tuple[int, int] | None
+) -> Iterator[tuple[int, int, int, int]]:
+    """``(r0, r1, c0, c1)`` blocks that cover the layer once, in reading order.
+
+    Without chunks: :func:`_row_blocks` with every column. With the source's chunks
+    ``(chunk_rows, chunk_cols)``: blocks of whole chunk rows (:func:`aligned_rows`) holding
+    every column while that fits the budget, otherwise one chunk row at a time in groups of
+    whole chunk columns (:func:`column_group`). Every block then lies within whole chunks, so a
+    source chunk is decoded for one block only. A block holds at most
+    ``max(_BLOCK_SAMPLES, chunk_rows * chunk_cols * span)`` samples (one chunk row of
+    one chunk column, when a single chunk column of the shown bands is above the budget).
+    """
+    if chunks is None:
+        for r0, r1 in _row_blocks(rows, cols, span, factor):
+            yield r0, r1, 0, cols
+        return
+    chunk_rows, chunk_cols = chunks
+    step = aligned_rows(chunk_rows, cols * span, _BLOCK_SAMPLES, allow_unaligned=False)
+    if step is not None:
+        for r0 in range(0, rows, step):
+            yield r0, min(r0 + step, rows), 0, cols
+        return
+    group = column_group(chunk_rows, chunk_cols, span, _BLOCK_SAMPLES)
+    for r0 in range(0, rows, chunk_rows):
+        for c0 in range(0, cols, group):
+            yield r0, min(r0 + chunk_rows, rows), c0, min(c0 + group, cols)
 
 
 def _valid_mask(values: NDArray[Any], nodata: int | None) -> NDArray[np.bool_]:
@@ -276,8 +326,9 @@ def _reduce_planes(
     nodata: int | None,
     *,
     nearest: bool,
+    chunks: tuple[int, int] | None = None,
 ) -> list[_Plane]:
-    """Reduce the shown bands together, reading every source row once (see module doc)."""
+    """Reduce the shown bands together, reading every source sample once (see module doc)."""
     rows, cols = shape
     out_rows, out_cols = -(-rows // factor), -(-cols // factor)
     chosen: tuple[int | None, ...] = (None,) if bands is None else bands
@@ -296,8 +347,8 @@ def _reduce_planes(
     counts = [np.zeros((out_rows, out_cols), np.int64) for _ in range(n)] if sums else []
     direct = identity or pick_rows is not None
     planes: list[_Plane] = []
-    for r0, r1 in _row_blocks(rows, cols, span, factor):
-        block = np.asarray(read(r0, r1, b0, b1))
+    for r0, r1, c0, c1 in _blocks(rows, cols, span, factor, chunks):
+        block = np.asarray(read(r0, r1, c0, c1, b0, b1))
         if block.dtype == np.bool_:
             block = block.view(np.uint8)
         if direct and not planes:
@@ -311,15 +362,16 @@ def _reduce_planes(
         for k, band in enumerate(chosen):
             sub = block if band is None or b0 is None else block[:, :, band - b0]
             if identity:
-                planes[k].values[r0:r1] = sub
-                planes[k].valid[r0:r1] = _valid_mask(sub, nodata)
+                planes[k].values[r0:r1, c0:c1] = sub
+                planes[k].valid[r0:r1, c0:c1] = _valid_mask(sub, nodata)
             elif pick_rows is not None and pick_cols is not None:
                 i0, i1 = np.searchsorted(pick_rows, [r0, r1])
-                picked = sub[pick_rows[i0:i1] - r0][:, pick_cols]
-                planes[k].values[i0:i1] = picked
-                planes[k].valid[i0:i1] = _valid_mask(picked, nodata)
+                j0, j1 = np.searchsorted(pick_cols, [c0, c1])
+                picked = sub[pick_rows[i0:i1] - r0][:, pick_cols[j0:j1] - c0]
+                planes[k].values[i0:i1, j0:j1] = picked
+                planes[k].valid[i0:i1, j0:j1] = _valid_mask(picked, nodata)
             else:
-                _accumulate(sub, nodata, factor, scale, r0 // factor, sums[k], counts[k])
+                _accumulate(sub, nodata, factor, scale, (r0, c0), sums[k], counts[k])
     if direct:
         return planes
     result = []
@@ -331,32 +383,45 @@ def _reduce_planes(
     return result
 
 
+def _group_starts(origin: int, length: int, factor: int) -> NDArray[np.intp]:
+    """Starts, within a block that begins at source index ``origin``, of the groups of
+    ``factor`` source samples that make one output sample each (the first group may be partial
+    when the block begins inside an output sample)."""
+    starts = np.arange((-origin) % factor, length, factor, dtype=np.intp)
+    if starts.size == 0 or starts[0] != 0:
+        starts = np.concatenate([np.zeros(1, dtype=np.intp), starts])
+    return starts
+
+
 def _accumulate(
     sub: NDArray[Any],
     nodata: int | None,
     factor: int,
     scale: float,
-    out_row0: int,
+    origin: tuple[int, int],
     sums: NDArray[np.float64],
     counts: NDArray[np.int64],
 ) -> None:
     """Add a block's per-output-pixel sums and counts of valid samples into the accumulators.
 
-    Rows are summed in groups of ``factor`` with ``add.reduceat``, then columns; the largest
-    temporaries are one float64 copy of the block and its validity mask.
+    ``origin`` is the block's first (row, column) in the source. Samples are summed in the
+    groups of ``factor`` that make one output pixel (a block may begin or end inside one: its
+    partial sum is added to the running sum), rows first with ``add.reduceat``, then columns;
+    the largest temporaries are one float64 copy of the block and its validity mask.
     """
     valid = _valid_mask(sub, nodata)
     values = sub.astype(np.float64)
     values[~valid] = 0.0
     values *= scale
-    row_starts = np.arange(0, values.shape[0], factor)
-    col_starts = np.arange(0, values.shape[1], factor)
+    row_starts = _group_starts(origin[0], values.shape[0], factor)
+    col_starts = _group_starts(origin[1], values.shape[1], factor)
     by_row = np.add.reduceat(values, row_starts, axis=0)
     del values
     count_by_row = np.add.reduceat(valid, row_starts, axis=0, dtype=np.int64)
-    n_out = by_row.shape[0]
-    sums[out_row0 : out_row0 + n_out] += np.add.reduceat(by_row, col_starts, axis=1)
-    counts[out_row0 : out_row0 + n_out] += np.add.reduceat(count_by_row, col_starts, axis=1)
+    r0, c0 = origin[0] // factor, origin[1] // factor
+    n_rows, n_cols = row_starts.size, col_starts.size
+    sums[r0 : r0 + n_rows, c0 : c0 + n_cols] += np.add.reduceat(by_row, col_starts, axis=1)
+    counts[r0 : r0 + n_rows, c0 : c0 + n_cols] += np.add.reduceat(count_by_row, col_starts, axis=1)
 
 
 def _percentile(ordered: NDArray[np.float64], percent: float) -> float:
@@ -463,14 +528,16 @@ def render_quicklook(
         CorruptProductError: a lazy Zarr layer's chunks cannot be read.
     """
     (plo, phi), gamma_value, rgb = _check_options(percentiles, gamma, nodata_rgb, max_dim)
-    shape, table, invalid_value, read, is_mask = _source_parts(source, band_table, nodata)
+    shape, table, invalid_value, read, is_mask, chunks = _source_parts(source, band_table, nodata)
     if categorical is not None and not isinstance(categorical, bool):
         raise InvalidProductError(f"categorical must be True, False or None, got {categorical!r}")
     nearest = is_mask if categorical is None else categorical
     channels = _select_bands(shape, table, bands, wavelength_nm)
     rows, cols = shape[0], shape[1]
     factor = max(1, -(-max(rows, cols) // max_dim))
-    reduced = _reduce_planes(read, channels, (rows, cols), factor, invalid_value, nearest=nearest)
+    reduced = _reduce_planes(
+        read, channels, (rows, cols), factor, invalid_value, nearest=nearest, chunks=chunks
+    )
     stretched = [_stretch(plane, (plo, phi), gamma_value) for plane in reduced]
     planes = [plane for plane, _ in stretched]
     if len(planes) == 1:

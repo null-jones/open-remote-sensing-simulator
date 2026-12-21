@@ -11,7 +11,15 @@ from dataclasses import dataclass, fields
 
 from orss.errors import CorruptProductError, InvalidProductError, LimitExceededError
 
-__all__ = ["DEFAULT_READ_LIMITS", "ReadLimits", "check_layer_size"]
+__all__ = [
+    "DEFAULT_READ_LIMITS",
+    "ZSTD_FRAME_OVERHEAD_BYTES",
+    "ReadLimits",
+    "check_layer_size",
+    "check_writable_layer",
+    "stored_chunk_limit",
+    "zstd_compress_bound",
+]
 
 _MIB = 2**20
 _GIB = 2**30
@@ -33,7 +41,10 @@ class ReadLimits:
         max_total_metadata_bytes: most bytes of all ``zarr.json`` files of one Zarr store
             together. Default 32 MiB (parsing JSON takes several times its size in memory,
             so 32 layers of 16 MiB used to cost 3 GB).
-        max_chunk_bytes: largest Zarr chunk, decoded or stored. Default 256 MiB.
+        max_chunk_bytes: largest Zarr chunk *decoded* (``prod(chunk shape) x item size``).
+            Default 256 MiB. The largest *stored* chunk file allowed is
+            :func:`stored_chunk_limit` of it: the zstd worst case plus the crc32c trailer, so
+            an incompressible chunk at the decoded limit is still readable.
         max_files: most files and directories in a Zarr store, and so most chunks. Default
             200 000: the largest legitimate layer under the other defaults (65 536 x 65 536
             float32 in 256 x 256 chunks) has 65 536 chunk files, and opening is linear in
@@ -129,3 +140,53 @@ def check_layer_size(shape: tuple[int, ...], itemsize: int, limits: ReadLimits, 
             f"{what}: {total} bytes exceeds the per-layer limit of {limits.max_layer_bytes}"
         )
     return total
+
+
+ZSTD_FRAME_OVERHEAD_BYTES = 4
+"""The crc32c checksum Zarr's ``crc32c`` codec appends to every stored chunk."""
+
+
+def zstd_compress_bound(n: int) -> int:
+    """zstd's documented worst-case compressed size of ``n`` bytes in one frame
+    (``ZSTD_COMPRESSBOUND`` in ``zstd.h``): ``n + n // 256 + (128 KiB - n) // 2048`` for
+    ``n < 128 KiB`` (the last term is 0 from there on). It includes the frame header, block
+    headers and checksum.
+    """
+    small = ((128 * 1024 - n) >> 11) if n < 128 * 1024 else 0
+    return n + (n >> 8) + small
+
+
+def stored_chunk_limit(max_chunk_bytes: int) -> int:
+    """Largest stored chunk file for a decoded limit: :func:`zstd_compress_bound` of it plus
+    the crc32c trailer (:data:`ZSTD_FRAME_OVERHEAD_BYTES`). Data that does not compress grows
+    by well under this (about 0.003 %), so a chunk at the decoded limit is always readable."""
+    return zstd_compress_bound(max_chunk_bytes) + ZSTD_FRAME_OVERHEAD_BYTES
+
+
+def check_writable_layer(
+    name: str, shape: tuple[int, ...], itemsize: int, limits: ReadLimits = DEFAULT_READ_LIMITS
+) -> None:
+    """Refuse a layer that a reader with ``limits`` (default: :data:`DEFAULT_READ_LIMITS`) would
+    refuse, naming the limit, so a writer never produces a product nobody can read back.
+
+    Raises:
+        InvalidProductError: a dimension or the layer's byte count is above its limit.
+    """
+    names = ("max_rows", "max_cols", "max_bands")
+    for axis, size in enumerate(shape):
+        bound = getattr(limits, names[axis])
+        if size > bound:
+            raise InvalidProductError(
+                f"layer {name!r}: {size} {('rows', 'columns', 'bands')[axis]} exceeds "
+                f"ReadLimits.{names[axis]} = {bound}, which readers apply by default; this "
+                "product could not be read back"
+            )
+    total = itemsize
+    for size in shape:
+        total *= size
+    if total > limits.max_layer_bytes:
+        raise InvalidProductError(
+            f"layer {name!r}: {total} bytes exceeds ReadLimits.max_layer_bytes = "
+            f"{limits.max_layer_bytes}, which readers apply by default; this product could not "
+            "be read back"
+        )

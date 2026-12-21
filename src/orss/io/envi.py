@@ -41,21 +41,30 @@ from orss.errors import (
     CorruptProductError,
     InvalidProductError,
     LimitExceededError,
+    MissingDataError,
     OrssError,
     ProductAccessError,
     ProductNotFoundError,
+    StoreChangedError,
     TruncatedDataError,
     UnsupportedProductError,
 )
+from orss.io._blocks import aligned_rows
 from orss.io._fs import (
     atomic_directory,
     check_file_name,
+    check_path_arg,
     open_untrusted,
     read_untrusted,
     resolve_target,
     untrusted_directory,
 )
-from orss.io.limits import DEFAULT_READ_LIMITS, ReadLimits, check_layer_size
+from orss.io.limits import (
+    DEFAULT_READ_LIMITS,
+    ReadLimits,
+    check_layer_size,
+    check_writable_layer,
+)
 from orss.io.product import (
     LAYER_NAME_PATTERN,
     BandTable,
@@ -65,6 +74,8 @@ from orss.io.product import (
     Product,
     ProductSource,
     check_layer_name,
+    check_layer_source,
+    read_block_checked,
     require_provenance,
 )
 from orss.io.provenance import Provenance
@@ -121,6 +132,7 @@ _INT_PATTERN = re.compile(r"[0-9]{1,15}")
 _LONG_INT_PATTERN = re.compile(r"[0-9]{16,}")
 _THIRD_PARTY_DATA_SUFFIXES = ("", ".img", ".dat", ".raw", ".bin")
 _MAX_BUNDLE_ENTRIES = 8
+_MAX_HIDDEN_ENTRIES = 32
 _INT_TEXT = re.compile(r"[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]{1,3})?")
 _FLOAT_TEXT = _INT_TEXT
 
@@ -192,29 +204,24 @@ def _header_text(
 
 
 def _aligned_rows(layer: LayerSource, row_bytes: int, budget: int) -> int:
-    """Rows per block: as many as fit in ``budget``, rounded down to a whole number of the
-    source's chunk rows when it has chunks (``layer.chunks``) and one such multiple still fits
-    in twice the budget, so that no source chunk is decoded for two blocks."""
-    fit = max(1, budget // row_bytes)
+    """Rows per block (:func:`orss.io._blocks.aligned_rows`, shared with the quick-look): as
+    many as fit in ``budget``, rounded down to whole chunk rows when the source has chunks."""
     chunks = getattr(layer, "chunks", None)
-    if not chunks:
-        return fit
-    chunk_rows = int(chunks[0])
-    if fit >= chunk_rows:
-        return fit // chunk_rows * chunk_rows
-    if chunk_rows * row_bytes <= 2 * budget:
-        return chunk_rows
-    return fit
+    rows = aligned_rows(int(chunks[0]) if chunks else None, row_bytes, budget)
+    assert rows is not None  # noqa: S101 - allow_unaligned=True always returns a count
+    return rows
 
 
 def _write_data(
     handle: BinaryIO, layer: LayerSource, dtype: np.dtype[Any], interleave: Interleave
-) -> str:
-    """Write the samples in file order and return the SHA-256 (hex) of the bytes written.
+) -> tuple[str, int]:
+    """Write the samples in file order; return the SHA-256 (hex) and the number of bytes written.
 
     Every piece is written strictly sequentially, so the digest is computed from the bytes
     already in hand: no second pass over the file and no second copy in memory. Blocks are at
     most :data:`WRITE_BLOCK_BYTES` (in the layer's dtype), unless that is below one sample.
+    Every block the source returns is checked against the requested shape and the layer's
+    declared dtype (:func:`~orss.io.product.read_block_checked`).
     Source reads (``layer.read_block``): ``bil`` and ``bip`` read each source row exactly once
     (a row larger than the budget is read in column pieces, still once per piece; ``bil`` then
     once per band as well); ``bsq`` needs band after band, so it reads each band's blocks
@@ -224,43 +231,52 @@ def _write_data(
     itemsize = dtype.itemsize
     budget = WRITE_BLOCK_BYTES
     digest = hashlib.sha256()
+    written = 0
 
     def emit(chunk: NDArray[Any]) -> None:
+        nonlocal written
         raw = np.ascontiguousarray(chunk, dtype=dtype)
         digest.update(raw.data)
         handle.write(raw.data)
+        written += raw.nbytes
 
     def span(start: int, step: int, stop: int) -> slice:
         return slice(start, min(start + step, stop))
 
+    every_band = slice(0, bands)
     if interleave == "bsq":
         band_rows = _aligned_rows(layer, cols * itemsize, budget)
         for band in range(bands):
             for r0 in range(0, rows, band_rows):
-                block = layer.read_block(
-                    span(r0, band_rows, rows), slice(0, cols), span(band, 1, bands)
+                block = read_block_checked(
+                    layer, span(r0, band_rows, rows), slice(0, cols), span(band, 1, bands)
                 )
                 emit(block[:, :, 0])
     elif cols * bands * itemsize <= budget:
         block_rows = _aligned_rows(layer, cols * bands * itemsize, budget)
         for r0 in range(0, rows, block_rows):
-            block = layer.read_block(span(r0, block_rows, rows))
+            block = read_block_checked(
+                layer, span(r0, block_rows, rows), slice(0, cols), every_band
+            )
             emit(block if interleave == "bip" else block.transpose(0, 2, 1))
     elif interleave == "bip":  # a single row exceeds the budget: write it in column pieces
         per_piece = max(1, budget // (bands * itemsize))
         for r in range(rows):
             for c0 in range(0, cols, per_piece):
-                emit(layer.read_block(span(r, 1, rows), span(c0, per_piece, cols))[0])
+                piece = read_block_checked(
+                    layer, span(r, 1, rows), span(c0, per_piece, cols), every_band
+                )
+                emit(piece[0])
     else:
         per_piece = max(1, budget // itemsize)
         for r in range(rows):
             for band in range(bands):
                 for c0 in range(0, cols, per_piece):
-                    piece = layer.read_block(
-                        span(r, 1, rows), span(c0, per_piece, cols), span(band, 1, bands)
+                    piece = read_block_checked(
+                        layer, span(r, 1, rows), span(c0, per_piece, cols), span(band, 1, bands)
                     )
                     emit(piece[0, :, 0])
-    return digest.hexdigest()
+    return digest.hexdigest(), written
 
 
 def write_envi(
@@ -313,6 +329,7 @@ def write_envi(
         raises is passed on. On failure nothing partial remains and an existing bundle is
         unchanged.
     """
+    directory = check_path_arg(directory, "directory")
     provenance = require_provenance(product)
     if layer not in product:
         raise InvalidProductError(f"no layer {layer!r}; layers are {list(product.names)}")
@@ -327,6 +344,8 @@ def write_envi(
             f"layer {layer!r} has dtype {selected.dtype.name}, which ENVI cannot store here; "
             f"supported: {sorted(_CODE_BY_NAME)}"
         )
+    check_layer_source(selected)  # the metadata rules the reader applies
+    check_writable_layer(layer, tuple(selected.shape), selected.dtype.itemsize)
     if product.georeference is not None and not drop_georeference:
         raise InvalidProductError(
             "the product has a georeference, which ENVI bundles written by ORSS cannot carry; "
@@ -367,12 +386,27 @@ def write_envi(
             f"layer {layer!r}: the description must be ASCII to be written to an ENVI header "
             f"({exc.reason} at position {exc.start})"
         ) from exc
+    header_size = len(header_bytes_for("0" * 64))
+    if header_size > DEFAULT_READ_LIMITS.max_header_bytes:
+        raise InvalidProductError(
+            f"layer {layer!r}: the ENVI header would be {header_size} bytes, above "
+            f"ReadLimits.max_header_bytes = {DEFAULT_READ_LIMITS.max_header_bytes}, which "
+            "readers apply by default; this bundle could not be read back"
+        )
     target = resolve_target(directory, name)  # before the commit: nothing can fail after it
+    expected_bytes = math.prod(selected.shape) * selected.dtype.itemsize
     with atomic_directory(
         target.parent, name, overwrite=overwrite, replaceable=_replaceable_bundle
     ) as tmp:
         with (tmp / (selected.name + DATA_SUFFIX)).open("xb") as handle:
-            data_sha256 = _write_data(handle, selected, file_dtype, interleave)
+            data_sha256, written = _write_data(handle, selected, file_dtype, interleave)
+            on_disk = handle.tell()
+        if written != expected_bytes or on_disk != expected_bytes:
+            raise InvalidProductError(
+                f"layer {layer!r}: {written} bytes were written ({on_disk} in the file) but its "
+                f"header declares {expected_bytes} (lines x samples x bands x item size); the "
+                "source did not deliver the layer it declares"
+            )
         (tmp / provenance_file).write_bytes(provenance_bytes)
         (tmp / (selected.name + HEADER_SUFFIX)).write_bytes(header_bytes_for(data_sha256))
     return target
@@ -415,6 +449,10 @@ def _replaceable_bundle(path: Path) -> str | None:
         or fields.get("orss provenance file") != stem + PROVENANCE_SUFFIX
     ):
         return "its header was not written by ORSS for this layer"
+    try:  # what the reader refuses is never replaced (a memory map: no data is read or hashed)
+        read_envi(path, mmap=True)
+    except OrssError as exc:
+        return f"it does not read as an ORSS ENVI bundle ({type(exc).__name__}: {exc})"
     return None
 
 
@@ -612,8 +650,19 @@ def _find_header(path: Path) -> Path:
         return path
     directory = untrusted_directory(path, "ENVI bundle")
     entries: list[str] = []
+    hidden = 0
     with os.scandir(directory) as scan:
         for entry in scan:
+            if entry.name.startswith("."):
+                # Hidden entries (.DS_Store, ._name from copies made on macOS) are not part of
+                # the bundle and are never opened; they are ignored, within a bound.
+                hidden += 1
+                if hidden > _MAX_HIDDEN_ENTRIES:
+                    raise UnsupportedProductError(
+                        f"{str(path)!r} holds more than {_MAX_HIDDEN_ENTRIES} hidden entries; "
+                        "pass the .hdr file itself to read one"
+                    )
+                continue
             entries.append(entry.name)
             if len(entries) > _MAX_BUNDLE_ENTRIES:
                 raise UnsupportedProductError(
@@ -637,9 +686,10 @@ def _find_header(path: Path) -> Path:
     }
     extra = sorted(set(entries) - allowed)
     if extra:
-        raise UnsupportedProductError(
+        raise CorruptProductError(
             f"{str(path)!r} is not a single ENVI bundle: besides {headers[0]!r} and its data "
-            f"and provenance files it holds {extra[:5]}; pass the .hdr file itself to read one"
+            f"and provenance files it holds {extra[:5]}; remove them, or pass the .hdr file "
+            "itself to read one"
         )
     return directory / headers[0]
 
@@ -656,8 +706,9 @@ def _data_path(header_path: Path, is_orss: bool) -> Path:
         candidate = directory / (stem + suffix)
         if candidate != header_path and os.path.lexists(candidate):
             return candidate
-    raise ProductNotFoundError(
-        f"no ENVI data file for {str(header_path)!r} (tried suffixes {list(suffixes)})"
+    raise MissingDataError(
+        f"no ENVI data file for {str(header_path)!r} (tried suffixes {list(suffixes)}): the "
+        "bundle is incomplete"
     )
 
 
@@ -725,11 +776,29 @@ def _check_format_version(fields: Mapping[str, str | tuple[str, ...]]) -> None:
 _SHA256_HEX = re.compile(r"[0-9a-fA-F]{64}")
 
 
+def _is_orss_header(fields: Mapping[str, str | tuple[str, ...]]) -> bool:
+    """Whether the header carries any ``orss ...`` line (it was written by ORSS)."""
+    return any(key.startswith("orss ") for key in fields)
+
+
 def _expected_data_digest(fields: Mapping[str, str | tuple[str, ...]]) -> str | None:
-    """The data file's SHA-256 recorded by ORSS (lower case), or ``None`` if the header has none
-    (third-party headers and headers from before the line existed)."""
+    """The data file's SHA-256 recorded by ORSS (lower case); ``None`` for a third-party header
+    (no ``orss`` line at all).
+
+    An ORSS-written header (one with any ``orss ...`` line) must carry ``orss data sha256``:
+    without it a data file could be exchanged under the original provenance by deleting one
+    line, so such a header is refused. Every ORSS bundle written by this module has the line,
+    whatever ``orss format version`` it states.
+    """
     text = _scalar(fields, "orss data sha256")
     if text is None:
+        if _is_orss_header(fields):
+            raise CorruptProductError(
+                "the header has 'orss' lines but no 'orss data sha256' line, so its data file "
+                "is not bound to it (the line was removed, or the bundle was not written by "
+                "write_envi). Re-write the bundle, or delete every 'orss ...' line to read the "
+                "file as a third-party ENVI file without ORSS metadata"
+            )
         return None
     if not _SHA256_HEX.fullmatch(text.strip()):
         raise CorruptProductError(
@@ -883,6 +952,7 @@ def read_envi(
         ProductAccessError: the operating system refused or failed a read (permissions, I/O);
             the ``OSError`` is the ``__cause__``.
     """
+    path = check_path_arg(path, "path")
     try:
         return _read_envi(
             path,
@@ -894,6 +964,15 @@ def read_envi(
         raise ProductAccessError(f"cannot read ENVI product {str(path)!r}: {exc}") from exc
 
 
+def _identity(directory: Path) -> tuple[int, int] | None:
+    """``(st_dev, st_ino)`` of ``directory``, or ``None`` if it cannot be inspected."""
+    try:
+        info = directory.stat()
+    except OSError:
+        return None
+    return (info.st_dev, info.st_ino)
+
+
 def _read_envi(
     path: str | os.PathLike[str],
     *,
@@ -903,7 +982,10 @@ def _read_envi(
 ) -> Product:
     if not isinstance(limits, ReadLimits):
         raise InvalidProductError("limits must be a ReadLimits")
-    header_path = _find_header(Path(path)).absolute()
+    start = Path(path)
+    directory = start if start.is_dir() else start.parent
+    before = _identity(directory)
+    header_path = _find_header(start).absolute()
     header = parse_envi_header(read_untrusted(header_path, "ENVI header", limits.max_header_bytes))
     _check_format_version(header.fields)
     shape_file = {
@@ -921,11 +1003,11 @@ def _read_envi(
             f"ENVI 'data ignore value' {meta.ignore_sentinel!r} of a float layer must be turned "
             "into NaN, which needs the data in memory: read with mmap=False"
         )
-    expected_digest = _expected_data_digest(header.fields)
     provenance = _read_provenance(
         header_path, header.fields, limits, ignore_unbound=ignore_unbound_provenance
     )
-    is_orss = "orss provenance file" in header.fields
+    expected_digest = _expected_data_digest(header.fields)
+    is_orss = _is_orss_header(header.fields)
     data_path = _data_path(header_path, is_orss)
     handle, size = open_untrusted(data_path, "ENVI data file")
     with handle:
@@ -984,6 +1066,11 @@ def _read_envi(
                     raw[raw == marker] = np.nan
         except OSError as exc:
             raise ProductAccessError(f"cannot read {str(data_path)!r}: {exc}") from exc
+    if _identity(directory) != before:
+        raise StoreChangedError(
+            f"the directory {str(directory)!r} was replaced while the product was being read; "
+            "read it again"
+        )
     axes = {"bsq": (1, 2, 0), "bil": (0, 2, 1), "bip": (0, 1, 2)}[header.interleave]
     cube = raw.view(np.ndarray).transpose(axes)
     try:
