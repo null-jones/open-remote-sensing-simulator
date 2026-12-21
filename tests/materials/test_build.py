@@ -1,0 +1,348 @@
+"""Tests for orss.materials.build (WP-1.3c): the builder's decisions and its known bug.
+
+Oracles are the values written into the synthetic collection files and the specification of
+the rules in ``docs/physics/materials.md``; nothing is compared with the builder's earlier
+output.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+from packkit import (
+    AXIS,
+    GRID,
+    N,
+    REASONS_CATEGORIES,
+    REASONS_NAMES,
+    collection,
+    flat,
+    reasons_collection,
+    row,
+)
+from synthetic import make_footer, make_row, write_collection
+
+from orss.core import SpectralGrid
+from orss.errors import DuplicateCollectionError, InvalidSelectionError
+from orss.materials import (
+    ANY_STATED,
+    ClassRule,
+    ProcessingOptions,
+    ReasonCode,
+    Selection,
+    build_pack,
+)
+from orss.materials.build import _Builder
+from orss.materials.collection import open_collection
+from orss.materials.licence import COMMERCIAL_REDISTRIBUTABLE
+
+
+def fine_axis_row(collection_id: str, values: list[float], axis: list[float]) -> dict:
+    return make_row(
+        0, id=f"{collection_id}:s0", collection=collection_id, wavelengths=axis, values=values
+    )
+
+
+def test_kept_gap_that_vanishes_in_resampling_is_not_missing(tmp_path: Path) -> None:
+    """WP-1.3 AC4/AC10 (regression): a kept gap narrower than the pack grid step can vanish in
+    resampling; ``has_missing`` follows the resampled row, the gap record stays as provenance.
+
+    Source: 5 nm step, one NaN at 405 nm; ``max_gap_nm=1`` so the gap (400 to 410 nm between
+    the bracketing samples) is kept; pack grid 10 nm, so both 400 and 410 nm are measured
+    source samples and nothing is NaN there.
+    """
+    axis = [400.0 + 5.0 * i for i in range(421)]
+    values = [0.3] * len(axis)
+    values[axis.index(405.0)] = float("nan")
+    path = write_collection(
+        tmp_path / "fine.parquet",
+        [fine_axis_row("fine", values, axis)],
+        footer=make_footer(id="fine"),
+    )
+    pack = build_pack(
+        [path],
+        SpectralGrid.regular(400.0, 2500.0, 10.0),
+        processing=ProcessingOptions(max_gap_nm=1.0, keep_wide_gaps=True),
+    )
+    (record,) = pack.records
+    assert record.gaps_kept_nm == ((400.0, 410.0),)  # provenance survives
+    assert record.has_missing is False
+    assert not np.isnan(pack.values).any()
+    assert pack.is_render_ready
+    assert len(pack.exclusions) == 0
+    assert pack.render_ready() is pack
+
+
+def test_kept_gap_that_survives_resampling_is_missing(tmp_path: Path) -> None:
+    """WP-1.3 AC4/AC10: a kept gap wider than a pack grid step shows as NaN in the full pack
+    and ``has_missing`` is True; NaN lies exactly inside the gap."""
+    axis = [400.0 + 5.0 * i for i in range(421)]
+    values = [0.3] * len(axis)
+    for wavelength in (405.0, 410.0, 415.0, 420.0, 425.0, 430.0, 435.0, 440.0, 445.0):
+        values[axis.index(wavelength)] = float("nan")  # gap between 400 and 450 nm
+    path = write_collection(
+        tmp_path / "fine.parquet",
+        [fine_axis_row("fine", values, axis)],
+        footer=make_footer(id="fine"),
+    )
+    pack = build_pack(
+        [path],
+        SpectralGrid.regular(400.0, 2500.0, 10.0),
+        processing=ProcessingOptions(keep_wide_gaps=True, max_gap_nm=20.0),
+    )
+    (record,) = pack.records
+    assert record.has_missing is True
+    assert record.gaps_kept_nm == ((400.0, 450.0),)
+    wavelengths = pack.grid.wavelength_nm
+    inside = (wavelengths > 400.0) & (wavelengths < 450.0)  # strictly inside the gap
+    assert np.isnan(pack.values[0][inside]).all()
+    assert not np.isnan(pack.values[0][~inside]).any()
+
+
+def test_builder_has_one_flag_per_row_even_if_other_rows_have_no_gap(tmp_path: Path) -> None:
+    """WP-1.3 AC10: ``has_missing`` is decided per spectrum when rows are resampled together."""
+    axis = [400.0 + 5.0 * i for i in range(421)]
+    gappy = [0.3] * len(axis)
+    for wavelength in (405.0, 410.0, 415.0, 420.0, 425.0, 430.0, 435.0, 440.0, 445.0):
+        gappy[axis.index(wavelength)] = float("nan")
+    rows = [
+        make_row(0, id="fine:a", collection="fine", wavelengths=axis, values=[0.3] * len(axis)),
+        make_row(1, id="fine:b", collection="fine", wavelengths=axis, values=gappy),
+    ]
+    path = write_collection(tmp_path / "fine.parquet", rows, footer=make_footer(id="fine"))
+    pack = build_pack(
+        [path],
+        SpectralGrid.regular(400.0, 2500.0, 10.0),
+        processing=ProcessingOptions(keep_wide_gaps=True),
+    )
+    assert [r.has_missing for r in pack.records] == [False, True]
+    ready = pack.render_ready()
+    assert ready.ids == ("fine:a",)
+    assert ready.exclusions.by_reason(ReasonCode.UNFILLED_GAP)[0].spectrum_id == "fine:b"
+
+
+# ---------------------------------------------------------------- AC11: the exclusion report
+
+
+def test_every_reason_code_is_reported_for_its_spectrum(tmp_path: Path) -> None:
+    """WP-1.3 AC11: one synthetic collection with a spectrum for every reason a file can
+    cause; the exact set of (id, reason) pairs and the totals are as designed."""
+    path, expected = reasons_collection(tmp_path)
+    pack = build_pack(
+        [path],
+        GRID,
+        selection=Selection(categories=REASONS_CATEGORIES, name_patterns=REASONS_NAMES),
+    )
+    report = pack.exclusions
+    got = {(e.spectrum_id, str(e.reason)) for e in report.entries}
+    want = {(sid, reason) for sid, reason in expected.items() if reason is not None}
+    assert got == want
+    assert set(pack.ids) == {sid for sid, reason in expected.items() if reason is None}
+    # Accepted plus excluded is the number of input rows.
+    assert len(pack) + len(report) == open_collection(path).num_rows == len(expected)
+    # Totals by reason, written out by hand from the design of the collection.
+    assert report.totals == {
+        "category_not_selected": 1,
+        "gap_too_wide": 1,
+        "geometry_not_allowed": 1,
+        "insufficient_coverage": 1,
+        "licence_noassertion": 1,
+        "licence_not_allowed": 1,
+        "licence_ref_definition_mismatch": 1,
+        "name_not_selected": 1,
+        "out_of_range": 1,
+        "quantity_not_selected": 1,
+        "scale_suspect": 1,
+    }
+    assert report.excluded_licences == {
+        "CC-BY-NC-4.0": 1,
+        "LicenseRef-NASA-EOSDIS-Open": 1,
+        "NOASSERTION": 1,
+    }
+    for entry in report.entries:
+        assert entry.detail  # every exclusion says why
+        assert entry.collection_id == "reasons"
+    assert len(report.by_reason("gap_too_wide")) == 1
+
+
+def test_reason_codes_not_reachable_from_a_file_are_covered_separately(tmp_path: Path) -> None:
+    """WP-1.3 AC11: ``unfilled_gap`` comes from ``render_ready``; ``unsupported_wavelength_unit``
+    cannot come from a conformant file (the reader refuses other units), so the builder's own
+    check is exercised directly; ``axis_unusable`` comes from a degenerate axis."""
+    # axis_unusable: two wavelengths one ulp apart cannot form a SpectralGrid (zero-width bin).
+    axis = [400.0, 1000.0, float(np.nextafter(1000.0, 2000.0)), 2500.0]
+    path = write_collection(
+        tmp_path / "degenerate.parquet",
+        [fine_axis_row("degenerate", [0.3] * 4, axis)],
+        footer=make_footer(id="degenerate"),
+    )
+    pack = build_pack([path], GRID)
+    assert [(e.spectrum_id, str(e.reason)) for e in pack.exclusions.entries] == [
+        ("degenerate:s0", "axis_unusable")
+    ]
+    # unsupported_wavelength_unit: a SourceRow as the reader would never produce it.
+    source_path = collection(tmp_path, "unitcheck", [row("unitcheck", 0)])
+    source = open_collection(source_path)
+    source_row = next(iter(source.rows()))
+    bad = type(source_row)(
+        **{
+            **{f: getattr(source_row, f) for f in source_row.__slots__},
+            "wavelength_unit": "angstrom",
+        }
+    )
+    builder = _Builder(
+        GRID,
+        Selection(),
+        COMMERCIAL_REDISTRIBUTABLE,
+        ProcessingOptions(),
+        (),
+        (GRID.start_nm, GRID.stop_nm),
+    )
+    assert builder.select(bad, source, {}) is None
+    assert [str(e.reason) for e in builder.exclusions] == ["unsupported_wavelength_unit"]
+
+
+def test_accepted_spectra_carry_their_processing_record(tmp_path: Path) -> None:
+    """WP-1.3 AC9/AC11: accepted spectra from the reasons collection record what was done."""
+    path, expected = reasons_collection(tmp_path)
+    pack = build_pack(
+        [path],
+        GRID,
+        selection=Selection(categories=REASONS_CATEGORIES, name_patterns=REASONS_NAMES),
+    )
+    clipped = pack.get("reasons:s5").record
+    assert clipped.clipped_samples == 2
+    # float32 stores 1.01 as 1.00999999..., relative error <= 2**-24: abs 1e-6 is generous.
+    assert clipped.clip_max_excursion == pytest.approx(0.01, abs=1e-6)
+    assert pack.get("reasons:s5").values.max() == 1.0 and pack.get("reasons:s5").values.min() == 0.0
+    filled = pack.get("reasons:s6").record
+    assert filled.gaps_filled_nm == ((995.0, 1005.0),)
+    assert not filled.has_missing
+    # a constant 0.4 spectrum, gap interpolated linearly, stays 0.4 (float32 rounding 3e-8).
+    assert pack.get("reasons:s6").values[AXIS.index(1000)] == pytest.approx(0.4, abs=1e-6)
+
+
+# ---------------------------------------------------------------- order and input handling
+
+
+def test_file_order_does_not_change_the_pack(tmp_path: Path) -> None:
+    """WP-1.3 AC10: the order of input files does not matter: files are processed in
+    collection-id order and spectra are sorted by id."""
+    a = collection(tmp_path, "aa", [row("aa", i) for i in range(4)])
+    b = collection(tmp_path, "bb", [row("bb", i) for i in range(3)])
+    forward = build_pack([a, b], GRID)
+    backward = build_pack([b, a], GRID)
+    assert forward == backward
+    assert forward.content_sha256 == backward.content_sha256
+    assert forward.metadata["sources"] == backward.metadata["sources"]
+
+
+def test_row_order_within_a_file_changes_only_the_file_checksum(tmp_path: Path) -> None:
+    """WP-1.3 AC10: shuffling the rows of a file leaves spectra, values, classes and records
+    unchanged; only the source file's own SHA-256 (a different file) differs, honestly."""
+    rows = [row("aa", i) for i in range(6)]
+    (tmp_path / "x").mkdir()
+    (tmp_path / "y").mkdir()
+    # Same file name in two directories: the file name is recorded, the directory is not.
+    one = collection(tmp_path / "x", "aa", rows)
+    two = collection(tmp_path / "y", "aa", rows[::-1])
+    pack_one = build_pack([one], GRID)
+    pack_two = build_pack([two], GRID)
+    assert pack_one.records == pack_two.records
+    assert np.array_equal(pack_one.values, pack_two.values)
+    assert pack_one.classes == pack_two.classes
+    assert pack_one.exclusions == pack_two.exclusions
+    sources_one = pack_one.metadata["sources"][0]
+    sources_two = pack_two.metadata["sources"][0]
+    assert sources_one["sha256"] != sources_two["sha256"]
+    assert {k: v for k, v in sources_one.items() if k != "sha256"} == {
+        k: v for k, v in sources_two.items() if k != "sha256"
+    }
+
+
+def test_same_collection_twice_is_refused_in_either_order(tmp_path: Path) -> None:
+    """WP-1.3 AC10: ids carry the collection id, so a clash across files can only be the same
+    collection in two files. That is refused (never merged or overwritten), in either order."""
+    one = collection(tmp_path, "aa", [row("aa", 0)], file_name="one.parquet")
+    two = collection(tmp_path, "aa", [row("aa", 0, 0.9)], file_name="two.parquet")
+    with pytest.raises(DuplicateCollectionError, match="aa"):
+        build_pack([one, two], GRID)
+    with pytest.raises(DuplicateCollectionError, match="aa"):
+        build_pack([two, one], GRID)
+    with pytest.raises(DuplicateCollectionError):
+        build_pack([one, one], GRID)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"paths": []},
+        {"paths": "a.parquet"},
+        {"grid": [400.0, 500.0]},
+        {"grid": SpectralGrid.regular(0.4, 2.5, 0.1)},  # micrometres passed as nanometres
+        {"selection": "reflectance"},
+        {"policy": "any"},
+        {"processing": 3},
+        {"class_rules": ["vegetation"]},
+        {"created": "yesterday"},
+        {"selection": Selection(coverage_nm=(500.0, 2400.0))},  # does not contain the grid
+    ],
+)
+def test_invalid_arguments_raise_invalid_selection(
+    tmp_path: Path, arguments: dict[str, object]
+) -> None:
+    """WP-1.3 AC8/AC10: bad arguments raise InvalidSelectionError naming what is wrong."""
+    path = collection(tmp_path, "aa", [row("aa", 0)])
+    kwargs: dict[str, object] = {"paths": [path], "grid": GRID}
+    kwargs.update(arguments)
+    with pytest.raises(InvalidSelectionError):
+        build_pack(**kwargs)  # type: ignore[arg-type]
+
+
+def test_created_is_recorded_only_when_given(tmp_path: Path) -> None:
+    """WP-1.3 AC10: no timestamp unless the caller supplies one."""
+    path = collection(tmp_path, "aa", [row("aa", 0)])
+    assert build_pack([path], GRID).metadata["created"] is None
+    stamped = build_pack([path], GRID, created="2026-05-06T07:08:09Z")
+    assert stamped.metadata["created"] == "2026-05-06T07:08:09Z"
+
+
+def test_policy_and_class_rules_reach_the_pack(tmp_path: Path) -> None:
+    """WP-1.3 AC8/AC9: the policy used and the class rules are recorded; ANY_STATED admits a
+    non-commercial licence the default refuses."""
+    rows = [
+        row("aa", 0, license="CC-BY-NC-4.0", material_category="vegetation", material_name="Pine"),
+        row("aa", 1, material_category="vegetation", material_name="Oak"),
+        row("aa", 2, material_category="mineral", material_name="Pine-coloured rock"),
+    ]
+    path = collection(tmp_path, "aa", rows)
+    rules = [ClassRule("conifer", name_patterns=("Pine*",), categories=frozenset({"vegetation"}))]
+    default = build_pack([path], GRID, class_rules=rules)
+    assert default.ids == ("aa:s1", "aa:s2")
+    assert default.metadata["licence_policy"]["name"] == "commercial_redistributable"
+    assert default.metadata["class_rules"] == [rules[0].to_dict()]
+    assert default.classes == ("mineral", "vegetation")  # the rule matched only a refused one
+    anything = build_pack([path], GRID, policy=ANY_STATED, class_rules=rules)
+    assert anything.ids == ("aa:s0", "aa:s1", "aa:s2")
+    assert anything.metadata["licence_policy"]["name"] == "any_stated"
+    assert anything.members("conifer") == ("aa:s0",)
+    assert anything.get("aa:s0").record.license == "CC-BY-NC-4.0"
+    assert anything.metadata["licences_included"] == {"CC-BY-4.0": 2, "CC-BY-NC-4.0": 1}
+
+
+def test_values_are_float32_on_the_pack_grid(tmp_path: Path) -> None:
+    """WP-1.3 AC10: documented dtype: float32, one row per spectrum, one column per grid point."""
+    path = collection(tmp_path, "aa", [row("aa", 0, 0.25)])
+    pack = build_pack([path], GRID)
+    assert pack.values.dtype == np.float32
+    assert pack.values.shape == (1, GRID.size)
+    # 0.25 is exact in binary floating point: a constant spectrum stays 0.25 exactly.
+    assert (pack.values == np.float32(0.25)).all()
+
+
+def test_flat_helper_matches_axis() -> None:
+    """Guard the helper: the synthetic axis and the pack grid agree (so tests are exact)."""
+    assert len(flat(0.5)) == N == GRID.size
+    assert np.array_equal(GRID.wavelength_nm, np.array(AXIS))

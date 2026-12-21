@@ -179,7 +179,7 @@ class _Builder:
             "gaps_kept_nm": result.gaps_kept_nm,
             "clipped_samples": result.clipped_samples,
             "clip_max_excursion": result.clip_max_excursion,
-            "has_missing": bool(result.gaps_kept_nm),
+            "has_missing": False,  # decided from the resampled row in flush()
         }
         self.pending.append(_Pending(record, result))
         if len(self.pending) >= _FLUSH_ROWS:
@@ -195,12 +195,10 @@ class _Builder:
             resample = rebin_array if method == REBIN else interpolate_array
             result = resample(stack, source_grid, self.grid)
             for item, out in zip(items, result, strict=True):
+                # Whether the pack row has NaN is decided from the resampled values, not from
+                # the gap record: a kept gap narrower than the pack grid step can vanish in
+                # resampling. The record keeps the gap as provenance either way.
                 missing = bool(np.isnan(out).any())
-                if missing != item.record["has_missing"]:
-                    raise MaterialError(
-                        f"internal error: {item.record['spectrum_id']} resampled to "
-                        f"{'NaN' if missing else 'no NaN'} against its gap record"
-                    )
                 valid = out[~np.isnan(out)]
                 if valid.size and not (
                     valid.min() >= -_RESAMPLE_ROUNDING and valid.max() <= 1.0 + _RESAMPLE_ROUNDING
@@ -208,7 +206,7 @@ class _Builder:
                     raise MaterialError(
                         f"internal error: {item.record['spectrum_id']} left [0, 1] in resampling"
                     )
-                self.records.append(SpectrumRecord(**item.record))
+                self.records.append(SpectrumRecord(**{**item.record, "has_missing": missing}))
                 self.blocks.append(np.clip(out, 0.0, 1.0).astype(np.float32))
         self.pending.clear()
 
