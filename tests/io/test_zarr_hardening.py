@@ -474,16 +474,19 @@ READ_SCRIPT = textwrap.dedent(
     """
     import resource, sys
     from orss.io.zarr_io import read_zarr
-    product = read_zarr(sys.argv[1])
-    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    try:
-        product["labels"][...]
-        outcome = "ok"
-    except Exception as exc:
-        outcome = type(exc).__name__
-    after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     scale = 1 if sys.platform == "darwin" else 1024  # ru_maxrss: bytes on macOS, KiB on Linux
-    print(outcome, (after - before) * scale)
+    stores = sys.argv[1:]
+    opened = [read_zarr(path) for path in stores]
+    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    outcomes = []
+    for product in opened:
+        try:
+            product["labels"][...]
+            outcomes.append("ok")
+        except Exception as exc:
+            outcomes.append(type(exc).__name__)
+    after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    print(" ".join(outcomes), (after - before) * scale)
     """
 )
 # The maximum a read may add to the process's peak resident set. A legitimate read of a
@@ -493,55 +496,59 @@ READ_SCRIPT = textwrap.dedent(
 MAX_RSS_GROWTH = 12 * MIB
 
 
-def read_in_subprocess(store: Path) -> tuple[str, int]:
+def read_in_subprocess(*stores: Path) -> tuple[list[str], int]:
+    """Read layer ``labels`` of every store in one subprocess; return each outcome (an exception
+    class name or ``ok``) and the growth of the peak resident set over all the reads."""
     done = subprocess.run(
-        [sys.executable, "-c", READ_SCRIPT, str(store)],
+        [sys.executable, "-c", READ_SCRIPT, *map(str, stores)],
         capture_output=True,
         text=True,
         timeout=120,
         check=False,
     )
     assert done.returncode == 0, done.stderr
-    outcome, growth = done.stdout.split()
-    return outcome, int(growth)
+    *outcomes, growth = done.stdout.split()
+    return outcomes, int(growth)
 
 
 def test_b2_memory_baseline_legitimate_read_grows_nothing(tmp_path: Path) -> None:
-    """B2: control for the measurements below: a normal read adds far less than the bound."""
+    """B2: control for the measurement below: a normal read adds far less than the bound."""
     store = write_zarr(make_product(), tmp_path, "ok.zarr")
-    outcome, growth = read_in_subprocess(store)
-    assert outcome == "ok"
+    outcomes, growth = read_in_subprocess(store)
+    assert outcomes == ["ok"]
     assert growth < MAX_RSS_GROWTH // 4
 
 
-@pytest.mark.parametrize(
-    ("label", "frame"),
-    [
-        # declares 48 MiB (the decoder would allocate exactly that)
-        ("declared far more than the chunk", zstd_frame([2**17] * 384, 384 * 2**17)),
-        # no declared size, regenerates 32 MiB (numcodecs grows its buffer geometrically)
-        ("no declared size, expands hugely", zstd_frame([2**17] * 256, None)),
-        # four frames of 12 MiB each, each declaring its own size (numcodecs sums them)
-        ("concatenated frames", b"".join(zstd_frame([2**17] * 96, 96 * 2**17) for _ in range(4))),
-        # a skippable frame first, then a frame declaring 48 MiB
-        (
-            "skippable then declared",
-            struct.pack("<II", 0x184D2A50, 4) + b"abcd" + zstd_frame([2**17] * 384, 384 * 2**17),
-        ),
-        # window descriptor claiming the maximum window (2 GiB+) on a bomb
-        ("huge window", zstd_frame([2**17] * 256, None, window=0xF8)),
-    ],
-)
-def test_b2_decoding_memory_is_bounded_by_the_declared_chunk_size(
-    tmp_path: Path, label: str, frame: bytes
-) -> None:
-    """B2(b): peak resident memory (ru_maxrss in a subprocess) of reading a chunk of 120
-    declared bytes does not grow past 12 MiB for any bomb, and the read raises
-    CompressedChunkError."""
-    store = bomb_store(tmp_path, frame)
-    outcome, growth = read_in_subprocess(store)
-    assert growth < MAX_RSS_GROWTH, f"{label}: peak grew by {growth / MIB:.0f} MiB ({outcome})"
-    assert outcome == "CompressedChunkError", label
+BOMB_FRAMES = [
+    # declares 48 MiB (the decoder would allocate exactly that)
+    ("declared far more than the chunk", zstd_frame([2**17] * 384, 384 * 2**17)),
+    # no declared size, regenerates 32 MiB (numcodecs grows its buffer geometrically)
+    ("no declared size, expands hugely", zstd_frame([2**17] * 256, None)),
+    # four frames of 12 MiB each, each declaring its own size (numcodecs sums them)
+    ("concatenated frames", b"".join(zstd_frame([2**17] * 96, 96 * 2**17) for _ in range(4))),
+    # a skippable frame first, then a frame declaring 48 MiB
+    (
+        "skippable then declared",
+        struct.pack("<II", 0x184D2A50, 4) + b"abcd" + zstd_frame([2**17] * 384, 384 * 2**17),
+    ),
+    # window descriptor claiming the maximum window (2 GiB+) on a bomb
+    ("huge window", zstd_frame([2**17] * 256, None, window=0xF8)),
+]
+
+
+def test_b2_decoding_memory_is_bounded_by_the_declared_chunk_size(tmp_path: Path) -> None:
+    """B2(b) (WP-1.7i item 13: one subprocess reads all five bombs, was five): the peak
+    resident memory (ru_maxrss) of reading chunks of 120 declared bytes does not grow past 12 MiB
+    over all of them (the peak is monotone, so any one bomb that allocated its 32-66 MiB
+    shows), and every read raises CompressedChunkError."""
+    stores = []
+    for index, (_, frame) in enumerate(BOMB_FRAMES):
+        folder = tmp_path / f"s{index}"
+        folder.mkdir()
+        stores.append(bomb_store(folder, frame))
+    outcomes, growth = read_in_subprocess(*stores)
+    assert growth < MAX_RSS_GROWTH, f"peak grew by {growth / MIB:.0f} MiB ({outcomes})"
+    assert outcomes == ["CompressedChunkError"] * len(BOMB_FRAMES), outcomes
 
 
 # ------------------------------------------------------------------ M1: store changes after open
@@ -734,12 +741,37 @@ def many_chunk_store(tmp_path: Path, rows: int, cols: int) -> Path:
     return store
 
 
+def _open_seconds(store: Path) -> float:
+    best = float("inf")
+    for _ in range(3):
+        start = time.perf_counter()
+        read_zarr(store).close()
+        best = min(best, time.perf_counter() - start)
+    return best
+
+
+def test_m4_open_time_is_linear_in_the_number_of_chunks(tmp_path: Path) -> None:
+    """M4 (WP-1.7i item 13: the 20 000-chunk test is ``slow``; this default-run version
+    asserts the scaling it guarded): opening 2 000 and then 4 000 one-pixel chunks takes about
+    twice as long, not four times (quadratic): the best of three opens at 4 000 is under 3.2x
+    the best of three at 2 000, plus 20 ms of noise allowance. Measured ratio about 2.0; the
+    old quadratic code gave about 4."""
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    small = many_chunk_store(tmp_path / "a", 40, 50)  # 2 000 chunks
+    large = many_chunk_store(tmp_path / "b", 80, 50)  # 4 000 chunks
+    t_small, t_large = _open_seconds(small), _open_seconds(large)
+    assert t_large < 3.2 * t_small + 0.02, (t_small, t_large)
+    with read_zarr(large) as opened:
+        assert opened["labels"].shape == (80, 50)
+        assert int(opened["labels"][79, 49]) == 5
+
+
+@pytest.mark.slow
 def test_m4_open_time_with_20000_chunks(tmp_path: Path) -> None:
-    """M4: opening a 20 000-chunk store (one-pixel chunks) completes. Measured: 0.08 s to open
-    (1.6 s including building the store). The bound of 30 s is about 375x the measured open
-    time, so a slow CI machine cannot fail it; it guards against gross regressions only (the
-    old quadratic code would take about 1.5 s at this size, so the specific cause is guarded
-    by test_m4_nchunks_initialized_is_no_longer_used)."""
+    """M4 (slow): opening a 20 000-chunk store (one-pixel chunks) completes. Measured: 0.08 s to
+    open (1.6 s including building the store). The bound of 30 s is about 375x the measured open
+    time, so a slow CI machine cannot fail it; it guards against gross regressions only."""
     store = many_chunk_store(tmp_path, 200, 100)
     start = time.perf_counter()
     opened = read_zarr(store)

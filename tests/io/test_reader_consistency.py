@@ -16,8 +16,11 @@ from tests.io.conftest import make_product
 from orss.errors import (
     CorruptProductError,
     LimitExceededError,
+    MissingChunkError,
+    MissingDataError,
     ProductAccessError,
     ProductNotFoundError,
+    StoreChangedError,
     TruncatedDataError,
     UnsafePathError,
     UnsupportedProductError,
@@ -295,6 +298,48 @@ def _newer_provenance_envi(tmp_path: Path) -> tuple[Path, None]:
     return bundle, None
 
 
+def _fifo_zarr(tmp_path: Path) -> tuple[Path, None]:
+    path = tmp_path / "fifo.zarr"
+    os.mkfifo(path)
+    return path, None
+
+
+def _fifo_envi(tmp_path: Path) -> tuple[Path, None]:
+    path = tmp_path / "fifo.hdr"
+    os.mkfifo(path)
+    return path, None
+
+
+def _chunk_is_a_directory_zarr(tmp_path: Path) -> tuple[Path, None]:
+    store = _zarr(tmp_path)
+    chunk = store / "labels" / "c" / "0" / "0"
+    chunk.unlink()
+    chunk.mkdir()
+    return store, None
+
+
+def _data_is_a_directory_envi(tmp_path: Path) -> tuple[Path, None]:
+    return _directory_for_a_file_envi(tmp_path)
+
+
+def _extra_file_zarr(tmp_path: Path) -> tuple[Path, None]:
+    store = _zarr(tmp_path)
+    (store / "notes.txt").write_text("not part of the product")
+    return store, None
+
+
+def _extra_file_envi(tmp_path: Path) -> tuple[Path, None]:
+    bundle = _envi(tmp_path)
+    (bundle / "notes.txt").write_text("not part of the product")
+    return bundle, None
+
+
+def _extra_file_in_a_layer_zarr(tmp_path: Path) -> tuple[Path, None]:
+    store = _zarr(tmp_path)
+    (store / "labels" / "notes.txt").write_text("not part of the product")
+    return store, None
+
+
 LOCKED: list[Path] = []
 
 
@@ -340,6 +385,19 @@ CASES: list[Any] = [
         UnsafePathError,
     ),
     ("symlink", _symlink_zarr, _symlink_envi, UnsafePathError),
+    # WP-1.7i item 6. A FIFO where the product is expected is a special file: UnsafePathError
+    # (it would block a reader; neither reader opens it for reading).
+    ("fifo-at-the-product-path", _fifo_zarr, _fifo_envi, UnsafePathError),
+    # The data path (a chunk, the .img) is a directory: UnsafePathError, as a symlink there is.
+    (
+        "data-path-is-a-directory",
+        _chunk_is_a_directory_zarr,
+        _data_is_a_directory_envi,
+        UnsafePathError,
+    ),
+    # A file in the product directory that the product does not have: the directory is
+    # inconsistent with its metadata, CorruptProductError (also one level down for Zarr).
+    ("extra-unknown-file", _extra_file_zarr, _extra_file_envi, CorruptProductError),
     ("other-format", _other_format_zarr, _other_format_envi, UnsupportedProductError),
     ("truncated", _truncated_zarr, _truncated_envi, TruncatedDataError),
     ("over-layer-limit", _too_big_zarr, _too_big_envi, LimitExceededError),
@@ -455,3 +513,136 @@ def test_too_short_chunk_is_truncated(tmp_path: Path) -> None:
     (store / "labels" / "c" / "0" / "0").write_bytes(b"\x01\x02\x03\x04\x05\x06\x07\x08")
     with read_zarr(store) as opened, pytest.raises(CorruptProductError):
         opened["labels"][...]
+
+
+# ------------------------------------------------------------------ WP-1.7i item 6: more rows
+
+
+def _missing_chunk_zarr(tmp_path: Path) -> tuple[Path, None]:
+    store = _zarr(tmp_path)
+    (store / "labels" / "c" / "0" / "0").unlink()
+    return store, None
+
+
+def _missing_image_envi(tmp_path: Path) -> tuple[Path, None]:
+    bundle = _envi(tmp_path)
+    (bundle / "dn.img").unlink()
+    return bundle, None
+
+
+def test_missing_data_is_one_class_in_both_readers(tmp_path: Path) -> None:
+    """WP-1.7i item 6: data missing (a Zarr chunk, an ENVI .img) is raised as
+    MissingDataError by both readers: Zarr as its subclass MissingChunkError (kept: it says
+    what is missing), ENVI as MissingDataError itself. The choice: both are a product whose
+    metadata is present and whose data is not, that is, a damaged or incomplete product, so
+    CorruptProductError's family; ProductNotFoundError is for the thing asked for not existing.
+    Catching MissingDataError catches both, and CorruptProductError too."""
+    zarr_dir, envi_dir = tmp_path / "z", tmp_path / "e"
+    zarr_dir.mkdir()
+    envi_dir.mkdir()
+    zarr_path, _ = _missing_chunk_zarr(zarr_dir)
+    envi_path, _ = _missing_image_envi(envi_dir)
+    with pytest.raises(MissingDataError) as from_zarr:
+        _load_zarr(zarr_path)
+    with pytest.raises(MissingDataError) as from_envi:
+        _load_envi(envi_path)
+    assert type(from_zarr.value) is MissingChunkError
+    assert type(from_envi.value) is MissingDataError
+    assert isinstance(from_zarr.value, CorruptProductError)
+    assert isinstance(from_envi.value, CorruptProductError)
+
+
+def test_extra_file_inside_a_zarr_layer_is_corrupt(tmp_path: Path) -> None:
+    """WP-1.7i item 6: the Zarr side of 'extra unknown file' also holds one level down: a
+    file beside a layer's zarr.json and c/ is CorruptProductError."""
+    path, _ = _extra_file_in_a_layer_zarr(tmp_path)
+    with pytest.raises(CorruptProductError):
+        _load_zarr(path)
+
+
+HIDDEN_NAMES = [".DS_Store", "._dn.img", ".hidden"]
+
+
+@pytest.mark.parametrize("name", HIDDEN_NAMES)
+@pytest.mark.parametrize("where", ["", "labels", "labels/c", "labels/c/0"])
+def test_hidden_files_are_accepted_by_the_zarr_reader(
+    tmp_path: Path, where: str, name: str
+) -> None:
+    """WP-1.7i item 6 (decision: both readers ACCEPT hidden regular files): a store copied on
+    macOS carries ``.DS_Store`` (and ``._*`` files) in any folder the Finder opened, so refusing
+    them would refuse products that were fine before they were copied. A hidden regular file is
+    never opened, never counted as a chunk and never part of a digest; the store reads and its
+    data are the same. (Overwriting such a store is refused: see test_overwrite_recognition.)"""
+    store = _zarr(tmp_path)
+    (store / where / name).write_bytes(b"\x00\x00\x00\x01Bud1")
+    with read_zarr(store) as product:
+        assert product.names == ("radiance", "dn", "labels")
+        assert product["labels"][...].shape == (6, 5)
+
+
+@pytest.mark.parametrize("name", HIDDEN_NAMES)
+def test_hidden_files_are_accepted_by_the_envi_reader(tmp_path: Path, name: str) -> None:
+    """WP-1.7i item 6: the ENVI reader ignores hidden entries in a bundle directory too (within a
+    bound of 32), and reads the same data."""
+    bundle = _envi(tmp_path)
+    (bundle / name).write_bytes(b"\x00\x00\x00\x01Bud1")
+    assert read_envi(bundle)["dn"].shape == (6, 5, 4)
+
+
+def test_too_many_hidden_files_in_an_envi_bundle_are_refused(tmp_path: Path) -> None:
+    """WP-1.7i item 6: the tolerance for hidden entries is bounded (32), so the listing stays
+    bounded."""
+    bundle = _envi(tmp_path)
+    for index in range(33):
+        (bundle / f".h{index}").write_bytes(b"x")
+    with pytest.raises(UnsupportedProductError, match="hidden entries"):
+        read_envi(bundle)
+
+
+def test_a_zarr_store_replaced_while_it_is_opened_is_store_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-1.7i item 6: a store renamed away and replaced by another while it is opened is
+    StoreChangedError (the same class the ENVI reader raises, below)."""
+    import orss.io.zarr_io as zio
+
+    store = _zarr(tmp_path)
+    original = zio._open_array
+
+    def swap_then_open(guarded: Any, name: str) -> Any:
+        if name == "labels":
+            store.rename(tmp_path / "old.zarr")
+            write_zarr(make_product(), tmp_path, "p.zarr")
+        return original(guarded, name)
+
+    monkeypatch.setattr(zio, "_open_array", swap_then_open)
+    with pytest.raises(StoreChangedError) as caught:
+        read_zarr(store)
+    assert type(caught.value) is StoreChangedError
+
+
+@pytest.mark.parametrize("by_header", [False, True], ids=["directory", "header-file"])
+def test_an_envi_bundle_replaced_while_it_is_read_is_store_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by_header: bool
+) -> None:
+    """WP-1.7i item 6: a bundle directory renamed away and replaced by a copy (another inode)
+    while its data file is being opened is StoreChangedError, as for Zarr; the reader compares
+    the directory's identity before and after (given the directory or the .hdr inside it)."""
+    import shutil
+
+    import orss.io.envi as envi_mod
+
+    bundle = _envi(tmp_path)
+    real_open = envi_mod.open_untrusted
+
+    def swap_then_open(path: Path, what: str) -> Any:
+        if what == "ENVI data file":
+            moved = tmp_path / "moved.envi"
+            bundle.rename(moved)
+            shutil.copytree(moved, bundle)
+        return real_open(path, what)
+
+    monkeypatch.setattr(envi_mod, "open_untrusted", swap_then_open)
+    with pytest.raises(StoreChangedError) as caught:
+        read_envi(bundle / "dn.hdr" if by_header else bundle)
+    assert type(caught.value) is StoreChangedError

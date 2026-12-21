@@ -386,13 +386,6 @@ def write_envi(
             f"layer {layer!r}: the description must be ASCII to be written to an ENVI header "
             f"({exc.reason} at position {exc.start})"
         ) from exc
-    header_size = len(header_bytes_for("0" * 64))
-    if header_size > DEFAULT_READ_LIMITS.max_header_bytes:
-        raise InvalidProductError(
-            f"layer {layer!r}: the ENVI header would be {header_size} bytes, above "
-            f"ReadLimits.max_header_bytes = {DEFAULT_READ_LIMITS.max_header_bytes}, which "
-            "readers apply by default; this bundle could not be read back"
-        )
     target = resolve_target(directory, name)  # before the commit: nothing can fail after it
     expected_bytes = math.prod(selected.shape) * selected.dtype.itemsize
     with atomic_directory(

@@ -538,7 +538,7 @@ def check_layer_metadata(
         InvalidProductError: any rule broken (the message names the layer and the rule).
     """
     try:
-        dims: tuple[Any, ...] = tuple(shape)  # type: ignore[call-overload]
+        dims: tuple[Any, ...] = tuple(shape)  # type: ignore[arg-type]
         if not all(type(n) is int and n >= 1 for n in dims):
             raise ValueError("every dimension must be a positive int")
         stand_in = np.broadcast_to(np.zeros((1,) * len(dims), dtype=dtype), dims)

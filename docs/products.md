@@ -191,7 +191,11 @@ opened.close()  # release the store's directory handle now (see below)
 Use `with read_zarr(path) as product:` or call `product.close()`; closing twice is harmless,
 and after it any read of a layer raises `ProductClosedError` (layers already loaded into
 memory stay usable, and so do `names` and `provenance`). A product that is never closed
-releases its handle when it is garbage-collected, but only then.
+releases its handle when it is garbage-collected, but only then. `close()` from another
+thread while a read is running does not break that read: the handle is released when the
+last running read ends, the read returns its data, and reads started after the close raise
+`ProductClosedError` (never another error, never data from a different file that reused
+the descriptor number).
 
 **Copying and converting without loading.** `write_zarr` and `write_envi` accept a lazy
 `ZarrProduct` as well as an in-memory `Product`, and read it block by block, so a product far
@@ -271,8 +275,28 @@ of the data file (`orss data sha256`). The reader checks both.
   data file while it is read (one pass) and refuses a file whose SHA-256 differs from the
   header's `orss data sha256` (hex in either case), so a replaced `.img` under an intact header
   and provenance is not returned with the original provenance. `mmap=True` does **not**
-  verify (that needs a full read); a header without the line (third-party files, older
-  bundles) is read as before.
+  verify (that needs a full read): with a memory map the data file could be any file of the
+  right size, so read with `mmap=False` when that matters.
+* **An ORSS header must carry the digest.** A header with any `orss ...` line but no
+  `orss data sha256` line is refused (`CorruptProductError`): deleting the one line would
+  otherwise let foreign data be read under the original provenance. A third-party header (no
+  `orss` line at all) reads as before, without provenance. The rule does not depend on
+  `orss format version`: every bundle `write_envi` has produced carries the line (the format
+  is version 1 and has not shipped without it), so no version bump was needed.
+* **The header is not authenticated.** The SHA-256 lines bind the data and the provenance
+  file to the header, not the header to anyone: whoever can edit the bundle can edit the
+  header and its digests together. They protect against mistakes (a swapped, truncated or
+  half-copied file), not against forgery. Sign or checksum the bundle by other means if
+  that matters.
+* **Hidden files** (names starting with `.`, such as macOS `.DS_Store` and `._name`) in a
+  bundle directory are ignored by `read_envi` (up to 32); any other file that is not the
+  bundle's own (`CorruptProductError`) is not. A bundle whose data file is missing raises
+  `MissingDataError`.
+* **A sparse data file can cost its full size in memory.** The reader checks the data file's
+  *size* against the header, not that it holds data: a sparse file (holes cost no disk) of
+  the layer-size limit (`max_layer_bytes`, 32 GiB by default) read with `mmap=False` allocates
+  and fills that much memory from almost no disk. Tighten `ReadLimits.max_layer_bytes`
+  (`ReadLimits.untrusted()` uses 2 GiB) when the files are not yours.
 
 ```python
 bundle = write_envi(product, "radiance", workdir, "radiance.envi", interleave="bil")
@@ -321,7 +345,14 @@ statement in this table. Each row id is tested by the test of that name in
 | `layer-order` | preserved | not applicable (one layer) |
 | `two-d-refused` | 2-D layers stored | **refused:** a 2-D layer (ENVI needs rows, columns, bands) |
 | `byte-order` | little-endian always | little or big as asked, recorded in the header |
-| `data-digest` | crc32c per chunk, checked on every read | SHA-256 of the data file in the header, checked when read into memory (not with `mmap=True`) |
+| `data-digest` | crc32c per chunk, checked on every read | SHA-256 of the data file in the header, checked when read into memory (not with `mmap=True`; required in an ORSS header) |
+
+**Chunk position is not authenticated.** Zarr's per-chunk crc32c covers a chunk's own bytes,
+not where it sits. Chunks replaced by renaming or hard-linking files inside a store, or
+swapped between positions, are not detected (each is still a valid chunk of the right size);
+only someone with write access to the store can do this. The reader's identity and `zarr.json`
+digest checks catch a replaced store or edited metadata, not rearranged chunks. Treat a store
+that others can write to as untrusted data, not as a verified product.
 
 No layer carries a georeference of its own: it belongs to the product (`Product.georeference`,
 an opaque JSON object), which is why the ENVI writer checks the product.
@@ -371,12 +402,18 @@ lazily read `ZarrLayer` or a NumPy array `(rows, cols[, bands])`.
   sample is no-data; integers are averaged in float64). A plain array is a measurement
   (mean) unless you pass `categorical=True`; `categorical=False` forces the mean for a mask.
   The result's `downsample` field says which was used.
-* **Memory.** The bands shown are read together in blocks of whole source rows (about 4
-  million samples, at least one row; each row is read once; a Zarr chunk that straddles two
-  blocks is decoded for both) and reduced as they are read, by summing rows and then columns: no `f x f`
-  expansion is ever built. Peak working memory is a small multiple (about 5 x 8 bytes per
-  sample) of one block, or of one row if a row is longer than a block, plus the output
-  image, whatever the aspect ratio or `max_dim`.
+* **Memory and reads.** The bands shown are read together in blocks and reduced as they
+  are read, by summing rows and then columns (a block that begins or ends inside an output
+  pixel adds its partial sums): no `f x f` expansion is ever built. A layer in memory is
+  read in blocks of whole source rows (about 4 million samples, at least one row). **A lazy
+  Zarr layer is read in blocks of whole chunk rows, so every chunk is decoded at most
+  once**: all columns while one chunk row of the shown bands fits twice the budget, otherwise
+  one chunk row at a time in groups of whole chunk columns. A block then holds at most
+  `max(4 million, chunk_rows x chunk_cols x shown-band span)` samples (Zarr also holds the
+  chunks it decodes for the block, all bands of each). Peak working memory is a small
+  multiple (about 5 x 8 bytes per sample) of one block plus the output image, whatever the
+  aspect ratio or `max_dim`. (Earlier blocks were not aligned to the chunks: a 128 x 8192 x
+  512 store in (128, 1, 512) chunks took over 4 minutes instead of about 2 s.)
 
 ```python
 from io import BytesIO
@@ -427,13 +464,31 @@ assert (
   refuse symlinks, build the output in a hidden temporary sibling and rename it into place;
   a failed write leaves no partial output. File-system failures (permissions, path too
   long) are raised as ORSS errors with the `OSError` as `__cause__`.
-* `overwrite=True` replaces a directory only if it is recognisably a product of the same
-  format: for Zarr, a store whose `zarr.json` carries the ORSS product marker and holds
-  nothing but its layer directories; for ENVI, a bundle of exactly `<layer>.img`,
-  `<layer>.hdr` and `<layer>.provenance.json` with an ORSS header. Anything else (user files,
-  an empty directory, extra or hidden entries, symlinks, a product of the other format) is
-  refused with `UnreplaceableTargetError` and left untouched. A target that is, or contains,
-  the current working directory is refused (`WorkingDirectoryTargetError`).
+* `overwrite=True` replaces a directory only if it is a product of the same format **that the
+  reader would read**, and nothing else is in it. Zarr: the whole tree (at most 200 000
+  entries) is exactly what `write_zarr` writes (`zarr.json`, one directory per listed layer
+  holding only `zarr.json` and `c/`, chunk-shaped names under `c/`, no hidden file, symlink or
+  special file) and `read_zarr` opens it with the default limits (so at least one layer, each
+  with valid metadata and every chunk present). ENVI: exactly `<layer>.img`, `<layer>.hdr` and
+  `<layer>.provenance.json` with an ORSS header, and `read_envi(mmap=True)` accepts it (the
+  data are not hashed: that would read the whole file). Anything else (user files, a marker
+  with no layers, an empty directory, extra or hidden entries, symlinks, a product of the
+  other format) is refused with `UnreplaceableTargetError` and left untouched. The recognition
+  is stricter than the reader on one point: the readers ignore hidden files such as
+  `.DS_Store`, but an overwrite refuses a directory that has one (it could be someone's file);
+  remove it first. Deletion never crosses a device boundary: every entry's `st_dev` must be
+  the target's. A target that is, or contains, the current working directory is refused
+  (`WorkingDirectoryTargetError`).
+* **Races on an overwrite.** Between the first check and the rename that moves the old
+  product aside another process can replace the target. What was moved is checked again; if it
+  is not a recognisable product (the swap) `UnreplaceableTargetError` says that another
+  process swapped it between the check and the move, and the swapped-in directory is put
+  back. If something that is not a directory (a file, a FIFO, a symlink) appears at the target
+  between the two renames, the backup is the only copy of the old product: it is **kept**, and
+  the `ProductWriteError` names it. Only a non-empty *directory* there (another writer
+  committed) makes the backup superseded and deleted. If a backup cannot be fully removed after
+  the new product is in place (permissions), the call raises `ProductWriteError` saying the
+  new product is in place and naming what is left, instead of reporting success.
 * **After a hard kill.** An overwrite moves the old product to `.<name>.<16 hex>.old`,
   renames the new one (built as `.<name>.<16 hex>.tmp`) into place, then deletes the backup.
   A normal failure or `KeyboardInterrupt` cleans up and restores. If the process is killed
@@ -457,7 +512,13 @@ must also match the file's real size (`CorruptProductError`). Symlinks and speci
 refused (`UnsafePathError`). Defaults (`orss.io.DEFAULT_READ_LIMITS`): 65 536 rows and
 columns, 4 096 bands, 32 GiB per layer, 256 layers, 1 MiB per ENVI header, 16 MiB per JSON
 metadata file (32 MiB for all `zarr.json` files of one Zarr store together), 256 MiB per Zarr
-chunk, 200 000 entries (and so chunks) per Zarr store. Pass `limits=ReadLimits(...)` to
+chunk *decoded* (a stored chunk file may be zstd's documented worst case for that size plus the
+4-byte checksum: `n + n/256 + (128 KiB - n)/2048` for `n < 128 KiB`, plus 4, so an incompressible
+chunk at the limit still reads), 200 000 entries (and so chunks) per Zarr store. **Writers
+apply the default limits too**: `write_zarr` and `write_envi` refuse (`InvalidProductError`,
+naming the limit, before reading or writing anything) a product the default `ReadLimits` would
+refuse: a million columns, 5 000 bands, a layer above 32 GiB, chunks above 256 MiB, a store of
+more than 200 000 entries, more than 256 layers. Pass `limits=ReadLimits(...)` to
 tighten or loosen them. `ReadLimits.untrusted()` is a tighter preset for input from people or
 services you do not control: 16 384 rows and columns, 512 bands, 2 GiB per layer, 32 layers,
 64 KiB per ENVI header, 1 MiB per metadata file (4 MiB per store), 32 MiB per chunk, 20 000
@@ -488,6 +549,12 @@ else:
     raise AssertionError("the limit should have been enforced")
 ```
 
+**Hidden files.** Both readers ignore hidden regular files (names starting with `.`) anywhere
+in the product: a product copied on macOS carries `.DS_Store` and `._*` files, and refusing
+them would refuse products that were valid before the copy. They are never opened, counted as
+chunks or hashed. (Zarr still refuses a hidden symlink or special file, like any other; an
+ENVI bundle ignores at most 32 hidden entries.)
+
 **Which error for which failure.** Both readers raise the same class for the same defect
 (`tests/io/test_reader_consistency.py` builds each defect in both formats and compares the
 exact class). The classes are subclasses of `orss.errors.ProductReadError` unless noted.
@@ -496,6 +563,12 @@ exact class). The classes are subclasses of `orss.errors.ProductReadError` unles
 |---|---|
 | path does not exist | `ProductNotFoundError` |
 | a plain file that is not a product (a file where the Zarr store directory is expected; a non-header file given to ENVI) | `CorruptProductError` |
+| a FIFO or other special file at the product path | `UnsafePathError` |
+| data missing (a Zarr chunk, the ENVI `.img`) | `MissingDataError`: Zarr raises its subclass `MissingChunkError`, ENVI `MissingDataError` itself (both are `CorruptProductError`) |
+| a directory where the data is expected (a chunk, the `.img`) | `UnsafePathError` |
+| a file in the product directory that the product does not have (`notes.txt`) | `CorruptProductError` |
+| a hidden file (`.DS_Store`, `._x`) | accepted by both readers, never read |
+| the product's directory replaced while it is being opened | `StoreChangedError` |
 | a directory where a file is expected (`zarr.json`, the ENVI data or provenance file) | `UnsafePathError` |
 | a symlink inside the product | `UnsafePathError` |
 | a product of the other format | `UnsupportedProductError` |

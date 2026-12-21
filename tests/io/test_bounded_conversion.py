@@ -624,13 +624,14 @@ def test_context_manager_closes_even_on_error(tmp_path: Path) -> None:
     assert open_fd_count() == baseline
 
 
-def test_200_open_close_cycles_leak_no_descriptor(tmp_path: Path) -> None:
-    """WP-1.7h item 2: 200 open/read/close cycles leave the process's descriptor count where
-    it started (the unfixed behaviour held 200 until garbage collection)."""
+def test_50_open_close_cycles_leak_no_descriptor(tmp_path: Path) -> None:
+    """WP-1.7h item 2 (WP-1.7i item 13: 50 cycles instead of 200; a leak of one descriptor per
+    cycle shows at 50 as at 200): open/read/close cycles leave the process's descriptor count
+    where it started (the unfixed behaviour held every one until garbage collection)."""
     store = write_zarr(make_product(), tmp_path, "p.zarr")
     gc.collect()
     baseline = open_fd_count()
-    for _ in range(200):
+    for _ in range(50):
         with read_zarr(store) as product:
             product["labels"][0]
         assert open_fd_count() <= baseline + 1
@@ -638,15 +639,15 @@ def test_200_open_close_cycles_leak_no_descriptor(tmp_path: Path) -> None:
 
 
 def test_unclosed_products_release_their_descriptors_when_collected(tmp_path: Path) -> None:
-    """WP-1.7h item 2: 200 products opened and dropped without close() hold descriptors, and
-    gc.collect() releases all of them."""
+    """WP-1.7h item 2 (WP-1.7i item 13: 50 products): products opened and dropped without
+    close() hold descriptors, and gc.collect() releases all of them."""
     store = write_zarr(make_product(), tmp_path, "p.zarr")
     gc.collect()
     baseline = open_fd_count()
-    products = [read_zarr(store) for _ in range(200)]
+    products = [read_zarr(store) for _ in range(50)]
     for product in products:
         product["labels"][0]
-    assert open_fd_count() >= baseline + 200
+    assert open_fd_count() >= baseline + 50
     del products, product
     gc.collect()
     assert open_fd_count() == baseline
