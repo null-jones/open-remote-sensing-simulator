@@ -446,7 +446,7 @@ One file, two kinds of row group, no sidecar files:
 | `spectrum_id`, `class_name`, `collection_id`, `original_id`, `name`, `material_name`, `material_category`, `quantity`, `geometry`, `reflectance_kind`, `license`, `citation`, `source_file`, `source_wavelength_unit`, `resampling` | `string` | From the source row and the build (`citation` is the dataset's if it has one, else the collection's; `source_file` is the file's base name). |
 | `dataset_id` | `string`, nullable | The row's dataset, or null. |
 | `license_basis` | `list<string>` | The licence keys that admitted the spectrum. |
-| `source_min_nm`, `source_max_nm`, `step_ratio`, `clip_max_excursion` | `double` | Source axis extent, step ratio of section 4.5, largest clipped excursion. |
+| `source_min_nm`, `source_max_nm`, `step_ratio`, `clip_max_excursion` | `double` | Source axis extent, the share of finite pack values that are bin means (`step_ratio`, section 4.5), largest clipped excursion. |
 | `source_samples`, `clipped_samples` | `int64` | Number of source samples; number of pack values clipped. |
 | `source_max_step_nm`, `measured_fraction` | `double` | Largest source step in the pack range; measured fraction (4.6). |
 | `noise_sigma_median`, `noise_sigma_max` | `double`, nullable | Noise estimate of 4.4, or null. |

@@ -181,8 +181,9 @@ class SpectrumRecord:
         source_wavelength_unit: ``nm``, ``um`` or ``cm-1`` as stored.
         source_min_nm, source_max_nm: the source axis extent in nm.
         source_samples: number of samples in the source spectrum.
-        resampling: ``"interpolate"`` or ``"rebin"``.
-        step_ratio: pack grid's smallest step / ``source_max_step_nm``.
+        resampling: ``"bin_mean"``, ``"point_value"`` or ``"mixed"``: how the finite pack values
+            were made (every one a bin mean, every one a point value, or both).
+        step_ratio: the share of the finite pack values that are bin means, in [0, 1].
         source_max_step_nm: largest source step overlapping the pack range, nm, axis holes
             excluded (they are in ``missing_ranges``).
         measured_ranges_nm: ``(low, high)`` nm of each run of finite pack values, from the
