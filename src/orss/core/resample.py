@@ -23,7 +23,7 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import ArrayLike
 
-from orss.core._arrays import FloatArray, SparseWeights
+from orss.core._arrays import DEFAULT_MAX_OUTPUT_BYTES, FloatArray, SparseWeights
 from orss.core.grid import SpectralGrid, require_grid
 from orss.core.spectrum import Spectrum
 from orss.errors import GridMismatchError
@@ -31,14 +31,37 @@ from orss.errors import GridMismatchError
 __all__ = ["interpolate", "interpolate_array", "rebin", "rebin_array"]
 
 
-def _check_grids(source: object, target: object) -> tuple[SpectralGrid, SpectralGrid]:
+def _check_grids(
+    source: object, target: object, *, method: str
+) -> tuple[SpectralGrid, SpectralGrid]:
+    """Validate both grids and refuse a target that cannot receive any value.
+
+    The rule follows each method's own definition of "in range":
+
+    * ``interpolate`` gives a value at every target wavelength inside the closed source span,
+      so spans that share even one point (a single end point) are not disjoint: that point is
+      evaluated and the rest of the result is NaN. Only spans with a gap between them raise.
+    * ``rebin`` needs target bins wholly inside the source span, so the two spans must
+      overlap with positive width; spans that merely touch raise.
+    """
     src = require_grid("the source grid", source)
     tgt = require_grid("the target grid", target)
-    if max(src.start_nm, tgt.start_nm) >= min(src.stop_nm, tgt.stop_nm):
+    low = max(src.start_nm, tgt.start_nm)
+    high = min(src.stop_nm, tgt.stop_nm)
+    spans = (
+        f"the target grid [{tgt.start_nm!r}, {tgt.stop_nm!r}] nm and the source grid "
+        f"[{src.start_nm!r}, {src.stop_nm!r}] nm"
+    )
+    if method == "interpolate" and low > high:
         raise GridMismatchError(
-            f"the target grid [{tgt.start_nm!r}, {tgt.stop_nm!r}] nm does not overlap the "
-            f"source grid [{src.start_nm!r}, {src.stop_nm!r}] nm, so every result would be "
-            "NaN; check the units (micrometres passed as nanometres?)"
+            f"{spans} share no wavelength, so every result would be NaN; check the units "
+            "(micrometres passed as nanometres?)"
+        )
+    if method == "rebin" and low >= high:
+        raise GridMismatchError(
+            f"{spans} do not overlap with positive width, so no target bin lies inside the "
+            "source and every result would be NaN; check the units (micrometres passed as "
+            "nanometres?)"
         )
     return src, tgt
 
@@ -94,7 +117,9 @@ def interpolate(spectrum: Spectrum, target: SpectralGrid) -> Spectrum:
 
     Out of range: a target outside ``[λ_0, λ_{n-1}]`` of the source gives NaN, never an
     extrapolated value. The end points themselves are in range. A target grid whose span
-    does not overlap the source's at all raises (a units mistake, not a partial overlap).
+    shares no wavelength with the source's span (a gap between them) raises: that is a units
+    mistake, not a partial overlap. A target that touches the source at exactly one end point
+    does not raise: that point gets its value and the rest of the result is NaN.
 
     NaN: the result is NaN if a neighbour with non-zero weight is NaN. A target that falls
     exactly on a source wavelength uses that sample alone, so a NaN neighbour does not
@@ -109,11 +134,11 @@ def interpolate(spectrum: Spectrum, target: SpectralGrid) -> Spectrum:
 
     Raises:
         InvalidGridError: ``target`` is not a SpectralGrid.
-        GridMismatchError: the two grids' spans do not overlap.
+        GridMismatchError: the two spans share no wavelength.
 
     Reference: Press et al., *Numerical Recipes*, 3rd ed. (2007).
     """
-    source, target = _check_grids(spectrum.grid, target)
+    source, target = _check_grids(spectrum.grid, target, method="interpolate")
     result = _interpolation_weights(source, target).apply(spectrum.values)
     return Spectrum._trusted(target, result, spectrum.quantity)
 
@@ -139,7 +164,7 @@ def rebin(spectrum: Spectrum, target: SpectralGrid) -> Spectrum:
 
     Out of range: a target bin not wholly inside the source span ``[λ_0, λ_{n-1}]`` gives
     NaN (partial coverage would need extrapolation). A target grid whose span does not
-    overlap the source's at all raises.
+    overlap the source's with positive width (disjoint, or touching at one point) raises.
 
     Use it for targets much coarser than the source, or nested in it. On two grids of
     similar spacing that do not nest it is not exact even for linear spectra (10 nm to
@@ -159,18 +184,22 @@ def rebin(spectrum: Spectrum, target: SpectralGrid) -> Spectrum:
 
     Raises:
         InvalidGridError: ``target`` is not a SpectralGrid.
-        GridMismatchError: the two grids' spans do not overlap.
+        GridMismatchError: the two spans do not overlap with positive width.
 
     Reference: A. C. Carnall, "SpectRes: a fast spectral resampling tool in Python",
     arXiv:1705.05165 (2017), which uses the same bin-overlap scheme.
     """
-    source, target = _check_grids(spectrum.grid, target)
+    source, target = _check_grids(spectrum.grid, target, method="rebin")
     result = _rebin_weights(source, target).apply(spectrum.values)
     return Spectrum._trusted(target, result, spectrum.quantity)
 
 
 def interpolate_array(
-    values: ArrayLike, source_grid: SpectralGrid, target_grid: SpectralGrid
+    values: ArrayLike,
+    source_grid: SpectralGrid,
+    target_grid: SpectralGrid,
+    *,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> FloatArray:
     """:func:`interpolate` for plain arrays such as image cubes, without building a Spectrum.
 
@@ -181,19 +210,28 @@ def interpolate_array(
             order; NaN or masked elements are missing; infinities are refused.
         source_grid: the wavelengths of the last axis of ``values``.
         target_grid: the ``m`` wavelengths to evaluate at.
+        max_output_bytes: refuse inputs whose output would be larger than this (default
+            8 GiB), before allocating anything.
 
     Returns:
-        float64 array of shape ``(..., m)``.
+        float64 array of shape ``(..., m)``, whatever the input dtype (big- or little-endian
+        float32 input is read exactly and the result is native float64).
 
     Raises:
         InvalidGridError, GridMismatchError, SpectrumShapeError, InvalidSpectrumError.
+        OutputTooLargeError: the output would exceed ``max_output_bytes``; process the input
+            in tiles.
     """
-    source, target = _check_grids(source_grid, target_grid)
-    return _interpolation_weights(source, target).apply(values)
+    source, target = _check_grids(source_grid, target_grid, method="interpolate")
+    return _interpolation_weights(source, target).apply(values, max_output_bytes=max_output_bytes)
 
 
 def rebin_array(
-    values: ArrayLike, source_grid: SpectralGrid, target_grid: SpectralGrid
+    values: ArrayLike,
+    source_grid: SpectralGrid,
+    target_grid: SpectralGrid,
+    *,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> FloatArray:
     """:func:`rebin` for plain arrays such as image cubes, without building a Spectrum.
 
@@ -204,12 +242,17 @@ def rebin_array(
             order; NaN or masked elements are missing; infinities are refused.
         source_grid: the wavelengths of the last axis of ``values``.
         target_grid: the ``m`` bin centres to average onto.
+        max_output_bytes: refuse inputs whose output would be larger than this (default
+            8 GiB), before allocating anything.
 
     Returns:
-        float64 array of shape ``(..., m)``.
+        float64 array of shape ``(..., m)``, whatever the input dtype (big- or little-endian
+        float32 input is read exactly and the result is native float64).
 
     Raises:
         InvalidGridError, GridMismatchError, SpectrumShapeError, InvalidSpectrumError.
+        OutputTooLargeError: the output would exceed ``max_output_bytes``; process the input
+            in tiles.
     """
-    source, target = _check_grids(source_grid, target_grid)
-    return _rebin_weights(source, target).apply(values)
+    source, target = _check_grids(source_grid, target_grid, method="rebin")
+    return _rebin_weights(source, target).apply(values, max_output_bytes=max_output_bytes)
