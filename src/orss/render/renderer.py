@@ -14,6 +14,7 @@ A tile keeps its histories, so new spectra need only shading.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
@@ -58,7 +59,8 @@ class RenderSettings:
         samples_per_batch: samples traced at once (memory).
         buffer_limit: history records held before merging (memory).
         backend: ``"auto"``, ``"embree"`` or ``"mitsuba"``.
-        workers: tiles traced at the same time (threads; only with the embree backend).
+        workers: tiles traced at the same time (threads; only with the embree backend). 0 (the
+            default): one per processor, at most 8. Results do not depend on it.
     """
 
     samples_per_pixel: int = 64
@@ -72,7 +74,7 @@ class RenderSettings:
     samples_per_batch: int = 16
     buffer_limit: int = 2_000_000
     backend: str = "auto"
-    workers: int = 1
+    workers: int = 0
 
     def __post_init__(self) -> None:
         for name in (
@@ -81,12 +83,11 @@ class RenderSettings:
             "max_depth",
             "samples_per_batch",
             "buffer_limit",
-            "workers",
         ):
             if getattr(self, name) < 1:
                 raise RenderError(f"{name} must be at least 1, got {getattr(self, name)}")
-        if self.seed < 0 or self.roulette_from < 0:
-            raise RenderError("seed and roulette_from must not be negative")
+        if min(self.seed, self.roulette_from, self.workers) < 0:
+            raise RenderError("seed, roulette_from and workers must not be negative")
         if not 0 < self.roulette_survival <= 1:
             raise RenderError(f"roulette_survival must be in (0, 1]: {self.roulette_survival}")
 
@@ -147,6 +148,7 @@ class Tile:
         wavelength = SpectralGrid(wavelength_nm).wavelength_nm
         if spectra is None:
             table = self.renderer.scene.materials.spectra(wavelength)
+            self.renderer._check_missing(wavelength, table)
         else:
             table = np.asarray(spectra, np.float64)
             if table.ndim != 2 or table.shape[1] != wavelength.size:
@@ -175,6 +177,9 @@ class Renderer:
         sky_bases: the atmosphere tables' ``sky_bases``, isotropic first; default isotropic
             only. Their ``evaluate(zenith_deg, azimuth_deg)`` is all that is used.
         settings: see :class:`RenderSettings`.
+        required_nm: the range over which every spectrum must be known. A transfer that
+            needs a missing value inside it is an error; missing values outside it give NaN
+            and an entry in :attr:`issues`. Default: every wavelength asked for.
     """
 
     def __init__(
@@ -185,10 +190,15 @@ class Renderer:
         sun_azimuth_deg: float,
         sky_bases: Sequence[SkyBasis] | None = None,
         settings: RenderSettings | None = None,
+        *,
+        required_nm: tuple[float, float] | None = None,
     ) -> None:
         if not 0 <= sun_zenith_deg < 90:
             raise RenderError(f"sun_zenith_deg must be in [0, 90), got {sun_zenith_deg}")
         self.scene, self.camera = scene, camera
+        self.required_nm = required_nm
+        #: what the user should know about the result (also in :meth:`provenance`)
+        self.issues: list[str] = list(scene.issues)
         self.sun_zenith_deg, self.sun_azimuth_deg = sun_zenith_deg, sun_azimuth_deg
         self.sun = direction_vector(sun_zenith_deg, sun_azimuth_deg)
         self.sky_bases = tuple(sky_bases) if sky_bases is not None else (IsotropicSky(),)
@@ -282,7 +292,9 @@ class Renderer:
     def tiles(self) -> Iterator[Tile]:
         """Trace the image tile by tile, in row order, holding few tiles at a time."""
         blocks = self.blocks()
-        workers = self.settings.workers if self.intersector.thread_safe else 1
+        workers = self.settings.workers or min(os.cpu_count() or 1, 8)
+        if not self.intersector.thread_safe:
+            workers = 1
         if workers == 1:
             for block in blocks:
                 yield self.trace_tile(block)
@@ -296,6 +308,26 @@ class Renderer:
         for tile in self.tiles():
             yield tile.transfer(wavelength_nm)
 
+    def _check_missing(self, wavelength_nm: np.ndarray, table: np.ndarray) -> None:
+        for name, values in zip(self.labels.spectra, table, strict=True):
+            missing = wavelength_nm[np.isnan(values)]
+            if not missing.size:
+                continue
+            low, high = self.required_nm or (wavelength_nm[0], wavelength_nm[-1])
+            inside = missing[(missing >= low) & (missing <= high)]
+            if inside.size:
+                raise RenderError(
+                    f"spectrum {name!r} has no value from {inside[0]:g} to {inside[-1]:g} nm, "
+                    f"which the run needs; use a spectrum measured there, or a material pack "
+                    "view with an explicit fill"
+                )
+            note = (
+                f"spectrum {name!r} has no value from {missing[0]:g} to {missing[-1]:g} nm "
+                "(outside what the sensor's bands need); the transfer is NaN there"
+            )
+            if note not in self.issues:
+                self.issues.append(note)
+
     def provenance(self) -> dict[str, Any]:
         """What the image depends on besides the documents: JSON serialisable."""
         return {
@@ -308,4 +340,5 @@ class Renderer:
             "camera": asdict(self.camera),
             "sky": [{"name": b.name, "spec": b.to_spec()} for b in self.sky_bases],
             "spectra": list(self.labels.spectra),
+            "issues": list(self.issues),
         }

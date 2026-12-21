@@ -29,6 +29,7 @@ from numpy.typing import NDArray
 from orss.atmosphere.model import SkyBasis
 from orss.render.camera import Camera
 from orss.render.geometry import Geometry
+from orss.render.gloss import TABLE_SIZE
 from orss.render.histories import SYMBOL, Histories, symbol_keys
 from orss.render.intersect import Intersector
 from orss.render.materials import GLOSS, LEAF, NO_SYMBOL, MaterialTable, sample_texture
@@ -41,6 +42,12 @@ FloatArray = NDArray[np.float64]
 
 #: offset of a spawned ray from its surface, relative to 1 m + the largest coordinate
 RAY_OFFSET = 2.0**-20
+
+
+def _dot(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Row-wise dot product of ``(n, 3)`` arrays (much faster than ``np.sum(a * b, axis=1)``)."""
+    out: np.ndarray = np.einsum("ij,ij->i", a, b)
+    return out
 
 
 @dataclass(frozen=True, eq=False)
@@ -206,7 +213,7 @@ class _Tracer:
     def spawn(self, point: FloatArray, normal: Float32, direction: np.ndarray) -> Float32:
         """Ray origins moved off the surface, to the side that ``direction`` leaves from."""
         offset = RAY_OFFSET * (1.0 + np.abs(point).max(axis=1, keepdims=True))
-        side = np.sign(np.sum(normal * direction, axis=1, keepdims=True))
+        side = np.sign(_dot(normal, direction)[:, None])
         out: Float32 = (point + offset * side * normal).astype(np.float32)
         return out
 
@@ -348,11 +355,11 @@ def _scatter(
     material = surface.material
     kind = table.kind[material]
     # both normals towards the side the ray came from
-    back = np.sum(surface.geometric * paths.direction, axis=1) > 0
+    back = _dot(surface.geometric, paths.direction) > 0
     geometric = np.where(back[:, None], -surface.geometric, surface.geometric)
     shading = np.where(back[:, None], -surface.shading, surface.shading)
     wo = -paths.direction
-    cos_o = np.maximum(np.sum(shading * wo, axis=1), 1e-4)
+    cos_o = np.maximum(_dot(shading, wo), 1e-4)
 
     # textures: the fraction of the second spectrum and a factor on the weight
     weight = paths.weight
@@ -411,8 +418,8 @@ def _scatter(
     new_direction, symbol, factor = _sample(table, material, symbol, shading, wo, cos_o, u, rng)
     weight = weight * factor
     # a sample below the true surface (smooth normals) carries nothing
-    above = np.sum(geometric * new_direction, axis=1)
-    leaf_through = (kind == LEAF) & (np.sum(shading * new_direction, axis=1) < 0)
+    above = _dot(geometric, new_direction)
+    leaf_through = (kind == LEAF) & (_dot(shading, new_direction) < 0)
     keep = (factor > 0) & np.where(leaf_through, above < 0, above > 0)
     if bounce >= settings.roulette_from:
         keep &= rng.random(len(keep), dtype=np.float32) < settings.roulette_survival
@@ -466,8 +473,8 @@ def _visible(
 
     A light reaches a surface from its viewed side, and a leaf also from behind.
     """
-    cosine = np.sum(vertex.shading * towards, axis=1)
-    side = np.sum(vertex.geometric * towards, axis=1)
+    cosine = _dot(vertex.shading, towards)
+    side = _dot(vertex.geometric, towards)
     reflects = (side > 0) & (cosine > 0)
     passes = (vertex.kind == LEAF) & (side < 0) & (cosine < 0)
     need = np.flatnonzero(reflects | passes)
@@ -502,17 +509,21 @@ def _light_records(
     material = vertex.material[index]
     kind = vertex.kind[index]
     normal = vertex.shading[index]
-    cosine = np.sum(normal * wi, axis=1)
+    cosine = _dot(normal, wi)
     through = (kind == LEAF) & (cosine < 0)
     first = np.where(through, table.second[material], vertex.symbol_1[index])
     base = vertex.weight[index] * np.abs(cosine) * np.float32(1.0 / math.pi)
+    glossy = np.flatnonzero(kind == GLOSS)
+    if len(glossy):  # the substrate under the gloss gets what the lobe leaves it
+        base[glossy] *= _substrate(
+            table, material[glossy], vertex.cos_o[index][glossy], cosine[glossy]
+        )
     mix = vertex.mix[index]
     paths = vertex.paths.take(index)
     _record(tracer, histories, paths, first, channel, share * (base * (1 - mix))[:, None])
     _record(
         tracer, histories, paths, vertex.symbol_2[index], channel, share * (base * mix)[:, None]
     )
-    glossy = np.flatnonzero(kind == GLOSS)
     if len(glossy):
         value, schlick = _ggx_term(
             normal[glossy],
@@ -553,7 +564,7 @@ def _bsdf_density(
 ) -> Float32:
     """Density per steradian with which :func:`_sample` draws ``wi``."""
     kind = table.kind[material]
-    cosine = np.sum(n * wi, axis=1)
+    cosine = _dot(n, wi)
     out = np.maximum(cosine, 0) * np.float32(1.0 / math.pi)
     leaf = kind == LEAF
     out[leaf] = np.abs(cosine[leaf]) * np.float32(0.5 / math.pi)
@@ -562,11 +573,30 @@ def _bsdf_density(
         normal, view, light = n[gloss], wo[gloss], wi[gloss]
         half = view + light
         half /= np.maximum(np.linalg.norm(half, axis=1, keepdims=True), 1e-12)
-        c_h = np.clip(np.sum(normal * half, axis=1), 0, 1).astype(np.float64)
-        o_h = np.clip(np.sum(view * half, axis=1), 1e-6, 1)
+        c_h = np.clip(_dot(normal, half), 0, 1).astype(np.float64)
+        o_h = np.clip(_dot(view, half), 1e-6, 1)
         a2 = table.alpha[material[gloss]].astype(np.float64) ** 2
         d = a2 / (math.pi * (c_h**2 * (a2 - 1) + 1) ** 2)
         out[gloss] = 0.5 * out[gloss] + 0.5 * d * c_h / (4 * o_h)
+    result: Float32 = out.astype(np.float32)
+    return result
+
+
+def _substrate(
+    table: MaterialTable, material: np.ndarray, cos_o: np.ndarray, cos_i: np.ndarray
+) -> Float32:
+    """``g(cos_o) g(cos_i) / n`` of :mod:`orss.render.gloss`."""
+    rows = table.gloss_row[material]
+
+    def g(mu: np.ndarray) -> np.ndarray:
+        x = np.sqrt(np.clip(mu, 0.0, 1.0).astype(np.float64)) * (TABLE_SIZE - 1)
+        low = np.minimum(x.astype(np.int64), TABLE_SIZE - 2)
+        part = x - low
+        out = table.gloss_g[rows, low] * (1 - part) + table.gloss_g[rows, low + 1] * part
+        return np.asarray(out)
+
+    norm = table.gloss_norm[rows]
+    out = np.where(norm > 1e-6, g(cos_o) * g(cos_i) / np.maximum(norm, 1e-6), 0.0)
     result: Float32 = out.astype(np.float32)
     return result
 
@@ -581,8 +611,8 @@ def _ggx_term(
     """
     h = wo + wi
     h = h / np.maximum(np.linalg.norm(h, axis=1, keepdims=True), 1e-12)
-    cos_i = np.sum(n * wi, axis=1)
-    cos_h = np.sum(n * h, axis=1)
+    cos_i = _dot(n, wi)
+    cos_h = _dot(n, h)
     a2 = alpha.astype(np.float64) ** 2
     d = a2 / (math.pi * (cos_h.astype(np.float64) ** 2 * (a2 - 1) + 1) ** 2)
 
@@ -591,7 +621,7 @@ def _ggx_term(
         return np.asarray(2.0 / (1.0 + np.sqrt(1.0 + a2 * (1.0 / c**2 - 1.0))))
 
     value = np.where(cos_i > 0, d * g1(cos_i) * g1(cos_o) / (4.0 * cos_o), 0.0)
-    s = np.clip(1.0 - np.sum(wo * h, axis=1), 0.0, 1.0) ** 5
+    s = np.clip(1.0 - _dot(wo, h), 0.0, 1.0) ** 5
     return value.astype(np.float32), s.astype(np.float32)
 
 
@@ -630,7 +660,7 @@ def _sample(
     leaf = kind == LEAF
     if leaf.any():
         through = np.flatnonzero(leaf & (u[:, 2] < 0.5))
-        along = np.sum(direction[through] * n[through], axis=1, keepdims=True)
+        along = _dot(direction[through], n[through])[:, None]
         direction[through] -= 2 * along * n[through]
         symbol[through] = table.second[material[through]]
         factor[leaf] = 2.0
@@ -663,15 +693,16 @@ def _sample_gloss(
     u0, u1 = u[index, 0].astype(np.float64), u[index, 1]
     cos_h = np.sqrt((1 - u0) / (1 + (a.astype(np.float64) ** 2 - 1) * u0)).astype(np.float32)
     h = _local_to_world(normal, cos_h, np.float32(2 * math.pi) * u1)
-    reflected = 2 * np.sum(out * h, axis=1, keepdims=True) * h - out
+    reflected = 2 * _dot(out, h)[:, None] * h - out
     specular = u[index, 2] < 0.5
     wi = np.where(specular[:, None], reflected, direction[index]).astype(np.float32)
 
-    cos_i = np.sum(normal * wi, axis=1)
+    cos_i = _dot(normal, wi)
     pdf = _bsdf_density(table, material[index], normal, out, wi)
     value, s = _ggx_term(normal, out, wi, a, cos_o[index])
     ok = cos_i > 0
-    diffuse = np.where(ok, cos_i / math.pi, 0.0)
+    substrate = _substrate(table, material[index], cos_o[index], cos_i)
+    diffuse = np.where(ok, cos_i / math.pi * substrate, 0.0)
     value = np.where(ok, value, 0.0)
     total = diffuse + value
     pick = rng.random(len(index), dtype=np.float32) * total

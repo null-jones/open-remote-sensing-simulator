@@ -64,11 +64,15 @@ def test_exact_zero_reflectance_and_new_spectra_without_tracing():
         tile.transfer([500.0, 600.0], np.ones((2, 3)))
 
 
-def test_wavelengths_outside_a_material_are_missing_not_extrapolated():
+def test_wavelengths_outside_a_material_are_never_silently_missing():
     (tile,) = _plate().tiles()
+    with pytest.raises(RenderError, match="no value from 400 to 2500"):
+        tile.transfer([400.0, 450.0, 2500.0])
+    tile.renderer.required_nm = (450.0, 850.0)
     block = tile.transfer([400.0, 450.0, 2500.0])
     assert np.isnan(block.k_dir[..., [0, 2]]).all()
     assert np.isfinite(block.k_dir[..., 1]).all()
+    assert "outside what the sensor" in tile.renderer.provenance()["issues"][0]
 
 
 def test_tiles_are_independent_of_order_and_workers():

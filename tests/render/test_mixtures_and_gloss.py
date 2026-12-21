@@ -152,7 +152,50 @@ def brdf(wo: np.ndarray, wi: np.ndarray) -> np.ndarray:
     schlick = (1.0 - np.sum(wo * h, axis=-1)) ** 5
     fresnel = F0 + (1.0 - F0) * schlick[..., None]
     lobe = (d * g1(cos_i) * g1(cos_o) / (4.0 * cos_i * cos_o))[..., None] * fresnel
-    return A / math.pi + lobe
+    # the substrate: rho/pi (1 - E(o)) (1 - E(i)) / (1 - mean E), E of the lobe at the largest f0
+    g_o = 1.0 - albedo(ALPHA, F0.max(), np.array([cos_o]))[0]
+    nodes, weights = np.polynomial.legendre.leggauss(48)
+    mu, weights = (nodes + 1) / 2, weights / 2
+    g_mu = 1.0 - albedo(ALPHA, F0.max(), mu)
+    norm = np.sum(2 * mu * g_mu * weights)
+    g_i = np.interp(
+        cos_i, np.concatenate([[0], mu, [1]]), np.concatenate([g_mu[:1], g_mu, g_mu[-1:]])
+    )
+    return A / math.pi * (g_o * g_i / norm)[..., None] + lobe
+
+
+def albedo(alpha: float, f0: float, mu_o: np.ndarray) -> np.ndarray:
+    """Directional albedo of the lobe, by quadrature over incident directions (not over half
+    vectors as the renderer's table is made), in equal steps of the half vector's ``theta``."""
+    n_t, n_p = 600, 400
+    out = []
+    # half-vector angle mapped so that the steps are fine where D is large
+    s = (np.arange(n_t) + 0.5) / n_t
+    theta = np.arctan(alpha * np.tan(s * math.pi / 2))
+    d_theta = (
+        alpha
+        * (math.pi / 2)
+        / np.cos(s * math.pi / 2) ** 2
+        / (1 + (alpha * np.tan(s * math.pi / 2)) ** 2)
+    ) / n_t
+    phi = (np.arange(n_p) + 0.5) * math.pi / n_p
+    t, p = np.meshgrid(theta, phi, indexing="ij")
+    h = np.stack([np.sin(t) * np.cos(p), np.sin(t) * np.sin(p), np.cos(t)], axis=-1)
+    d = alpha**2 / (math.pi * (np.cos(t) ** 2 * (alpha**2 - 1) + 1) ** 2)
+    solid = np.sin(t) * d_theta[:, None] * (2 * math.pi / n_p)
+
+    def g1(c):
+        return 2.0 / (1.0 + np.sqrt(1.0 + alpha**2 * (1.0 / np.maximum(c, 1e-6) ** 2 - 1.0)))
+
+    for m in np.atleast_1d(mu_o):
+        wo = np.array([math.sqrt(1 - m**2), 0.0, m])
+        oh = h @ wo
+        cos_i = 2 * oh * h[..., 2] - m
+        fresnel = f0 + (1 - f0) * np.clip(1 - oh, 0, 1) ** 5
+        # d omega_i = 4 (o.h) d omega_h
+        value = d * g1(cos_i) * g1(m) * fresnel / (4 * m) * 4 * oh
+        out.append(np.sum(np.where((oh > 0) & (cos_i > 0), value, 0.0) * solid))
+    return np.array(out)
 
 
 @pytest.mark.parametrize("view_zenith_deg", [30.0, 60.0])
@@ -183,7 +226,8 @@ def test_a_glossy_plate_matches_the_closed_form_and_quadrature(view_zenith_deg):
 
     k_dir, k_sky = renders(make, 8, 60)
     # the sun term has no randomness on a plate under a parallel view
-    np.testing.assert_allclose(k_dir.mean((0, 1, 2)), want_dir, rtol=1e-4)
+    # the margin on the tabulated albedo darkens the substrate by up to 0.1 per cent
+    np.testing.assert_allclose(k_dir.mean((0, 1, 2)), want_dir, rtol=1e-3)
     values = k_sky[:, 0].mean((1, 2))
     error = values.std(0, ddof=1) / math.sqrt(len(values))
     assert np.all(np.abs(values.mean(0) - want_sky) <= 5 * error + 2e-4 * want_sky)
@@ -239,3 +283,37 @@ def test_gloss_under_a_concentrated_sky_with_next_event_estimation():
     error = values.std(0, ddof=1) / math.sqrt(len(values))
     assert np.all(np.abs(values.mean(0) - want) <= 5 * error + 2e-3 * want)
     np.testing.assert_allclose(values.mean(0), want, rtol=0.02)
+
+
+@pytest.mark.parametrize("alpha", [0.02, 0.2, 1.0])
+@pytest.mark.parametrize("f0", [0.0, 0.04, 0.5, 1.0])
+def test_a_white_glossy_plate_never_returns_more_than_it_receives(alpha, f0):
+    """White furnace: substrate reflectance 1 under a uniform sky of radiance 1."""
+    for view_zenith_deg in (0.0, 60.0, 80.0, 87.0):
+        material = Gloss(curve("white", 1, 1, 1), curve("f0", f0, f0, f0), alpha)
+        camera = {"view_zenith_deg": view_zenith_deg, "projection": "orthographic"}
+        values = []
+        for seed in np.random.SeedSequence(80).generate_state(6):
+            _, k_sky, _ = image(plate(material, int(seed), samples=128, size=200.0, **camera))
+            values.append(k_sky.mean((0, 1))[0])
+        mean = np.mean(values)
+        error = np.std(values, ddof=1) / math.sqrt(len(values))
+        # never more than 1; and here exactly E + (1 - E) = 1, because f0 is its own largest
+        # value and the substrate reflects everything, less the margin on the tabulated albedo
+        assert mean <= 1.0 + 5 * error + 5e-4, (view_zenith_deg, mean, error)
+        assert mean >= 1.0 - 5 * error - 3e-3, (view_zenith_deg, mean, error)
+        mu = math.cos(math.radians(view_zenith_deg))
+        assert mean >= albedo(alpha, f0, np.array([mu]))[0] - 0.02
+
+
+def test_gloss_is_reciprocal():
+    """Swapping sun and view leaves f unchanged (K_dir / cos of the sun)."""
+    values = []
+    for view, sun in ((20.0, 70.0), (70.0, 20.0)):
+        material = Gloss(curve("a", *A), curve("f0", *F0), ALPHA)
+        scene = parts_scene([(*plane(200.0, 0.01), [0])], [material])
+        camera = small_camera(2, 2, view_zenith_deg=view, projection="orthographic")
+        renderer = Renderer(scene, camera, sun, 180.0, settings=settings())
+        k_dir, _, _ = image(renderer)
+        values.append(k_dir.mean((0, 1)) / math.cos(math.radians(sun)))
+    np.testing.assert_allclose(values[0], values[1], rtol=2e-4)
