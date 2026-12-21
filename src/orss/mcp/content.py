@@ -43,7 +43,8 @@ ORSS simulates spectral imagery. A PROJECT holds four kinds of DOCUMENT (YAML):
 1. open_project (no argument lists projects) or create_project.
 2. get_schema(kind) gives a minimal and a full example. Copy and edit them.
 3. write_document for the scene, then sensor and atmosphere (skip for presets), then the run.
-   A run can only be saved after what it refers to.
+   A run can only be saved after what it refers to; it names them as scenes/<name>.yaml,
+   sensors/<name>.yaml and atmospheres/<name>.yaml.
 4. To change part of a document use patch_document; dry_run=true tries it without saving.
 5. check_documents(project) after ANY later change: editing a scene or sensor can break a
    run that was saved earlier, and the edit itself is accepted.

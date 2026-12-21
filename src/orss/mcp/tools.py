@@ -39,6 +39,8 @@ AUTHOR = "mcp"
 """The revision author recorded for writes made through this server."""
 MAX_RUNS_CHECKED = 20
 """Most runs one call checks or names."""
+CHECK_SCOPE = "documents and their consistency only; not geometry, visibility or realism"
+"""Said with every run check, so that ``valid`` is not read as "sensible"."""
 MAX_WAIT_S = 30.0
 """Longest one watch_job call waits, well inside client tool timeouts."""
 
@@ -262,8 +264,8 @@ def _get_document(context: Context, args: GetDocument) -> types.CallToolResult:
     )
 
 
-def _runs_to_check(root: Path, kind: str, saved: bool) -> list[str] | None:
-    """The project's runs, to remind the caller that an edit can break one saved earlier."""
+def _project_runs(root: Path, kind: str, saved: bool) -> list[str] | None:
+    """The project's runs, returned after an edit that may have broken one saved earlier."""
     if not saved or kind == "run":
         return None
     return [d.name for d in list_documents(root, "run", limit=MAX_RUNS_CHECKED).documents] or None
@@ -288,7 +290,7 @@ def _write_document(context: Context, args: WriteDocument) -> types.CallToolResu
             "dry_run": saved.dry_run or None,
             "revision": None if saved.revision is None else saved.revision.number,
             "message": saved.message,
-            "runs_to_check": _runs_to_check(root, args.kind, saved.created),
+            "project_runs": _project_runs(root, args.kind, saved.created),
             **results.issues(saved.issues or saved.warnings),
         }
     )
@@ -318,7 +320,7 @@ def _patch_document(context: Context, args: PatchDocument) -> types.CallToolResu
             "dry_run": done.dry_run or None,
             "revision": None if done.revision is None else done.revision.number,
             "message": done.message,
-            "runs_to_check": _runs_to_check(root, args.kind, done.saved),
+            "project_runs": _project_runs(root, args.kind, done.saved),
             **results.issues(done.issues),
         },
         *blocks,
@@ -341,7 +343,8 @@ def _check_documents(context: Context, args: CheckDocuments) -> types.CallToolRe
         )
     root = context.workspace.path(args.project)
     if args.run is not None:
-        return results.result(_check_run(root, args.run))
+        checked_run = _check_run(root, args.run)
+        return results.result({**checked_run, "scope": CHECK_SCOPE})
     runs = list_documents(root, "run", limit=MAX_RUNS_CHECKED)
     checks = [_check_run(root, d.name) for d in runs.documents]
     if not checks:
@@ -353,6 +356,7 @@ def _check_documents(context: Context, args: CheckDocuments) -> types.CallToolRe
             "valid": all(c["valid"] for c in checks),
             "runs": checks,
             "runs_not_checked": runs.total - len(checks) or None,
+            "scope": CHECK_SCOPE,
         }
     )
 
@@ -517,7 +521,7 @@ def _restore(context: Context, args: Restore) -> types.CallToolResult:
             "saved": saved.created,
             "revision": None if saved.revision is None else saved.revision.number,
             "message": saved.message,
-            "runs_to_check": _runs_to_check(root, args.kind, saved.created),
+            "project_runs": _project_runs(root, args.kind, saved.created),
             **results.issues(saved.issues or saved.warnings),
         }
     )

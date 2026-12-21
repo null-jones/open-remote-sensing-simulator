@@ -9,6 +9,7 @@ from orss.mcp import content, tools
 from orss.services.jobs import JobRunner
 from orss.services.projects import Workspace
 from orss.services.specs.documents import check_text
+from orss.services.specs.preset_catalog import list_presets
 
 from .conftest import Reply
 
@@ -91,7 +92,7 @@ def test_an_edit_that_breaks_a_saved_run_is_noticed_and_repaired(project: Call) 
         ],
     )
     assert edited.data["saved"]
-    assert edited.data["runs_to_check"] == ["main"]
+    assert edited.data["project_runs"] == ["main"]
     broken = project("check_documents", project="demo", run="main")
     assert not broken.data["valid"]
     assert {i["code"] for i in broken.data["issues"]} == {"spectrum_outside_grid"}
@@ -106,7 +107,7 @@ def test_an_edit_that_breaks_a_saved_run_is_noticed_and_repaired(project: Call) 
         base_revision=2,
     )
     assert restored.data["revision"] == 3
-    assert restored.data["runs_to_check"] == ["main"]
+    assert restored.data["project_runs"] == ["main"]
     assert project("check_documents", project="demo").data["valid"]
 
 
@@ -128,7 +129,8 @@ def test_a_stale_base_revision_hints_the_number_to_use(project: Call) -> None:
     )
     assert reply.is_error
     assert reply.data["error"]["code"] == "revision_conflict"
-    assert reply.data["error"]["hint"].endswith("base_revision=2.")
+    assert reply.data["error"]["message"].endswith("base_revision=2.")
+    assert reply.data["error"]["details"]["current_number"] == 2
 
 
 def test_dry_run_and_text_return(project: Call) -> None:
@@ -144,7 +146,7 @@ def test_dry_run_and_text_return(project: Call) -> None:
     assert reply.data["valid"]
     assert not reply.data["saved"]
     assert "solar_zenith_deg: 30.0" in reply.blocks[0]
-    assert "runs_to_check" not in reply.data
+    assert "project_runs" not in reply.data
 
 
 def test_a_long_document_is_paged(project: Call) -> None:
@@ -320,3 +322,22 @@ def test_jobs_are_listed_watched_and_cancelled(project: Call, runner: JobRunner)
     only = project("list_jobs", states=["cancelled"])
     assert [job["job_id"] for job in only.data["jobs"]] == [long.job_id]
     assert project("watch_job", job_id="job-000000000000").data["error"]["code"] == "unknown_job"
+
+
+@pytest.mark.parametrize("preset", list_presets("sensor"))
+def test_the_full_scene_works_with_every_sensor_preset(project: Call, preset: str) -> None:
+    saved = project(
+        "write_document",
+        project="demo",
+        kind="run",
+        name="preset",
+        content={
+            "kind": "run",
+            "schema_version": 0,
+            "scene": {"path": "scenes/main.yaml"},
+            "sensor": {"preset": preset},
+            "atmosphere": {"preset": "us_standard_clear"},
+            "seed": 1,
+        },
+    )
+    assert saved.data["saved"], saved.data

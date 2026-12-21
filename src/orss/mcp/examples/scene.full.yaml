@@ -5,7 +5,8 @@
 #   | cylinder {radius_m, height_m}
 # reflectance.type: constant {value} | tabulated {wavelength_nm, values} | library {spectrum_ids}
 # Reflectances are fractions 0 to 1. A tabulated curve must cover every sensor band
-# (it is never extrapolated). The curves here are illustrative, not measurements.
+# (it is never extrapolated); these reach 2600 nm so that every sensor preset works.
+# The curves here are illustrative, not measurements.
 kind: scene
 schema_version: 0
 metadata:
@@ -52,12 +53,12 @@ materials:                      # keyed by material id
   red_paint:
     reflectance:
       type: tabulated
-      wavelength_nm: [350, 550, 600, 650, 1100]
+      wavelength_nm: [350, 550, 600, 650, 2600]
       values: [0.05, 0.06, 0.25, 0.55, 0.60]
   white_paint:
     reflectance: {type: constant, value: 0.75}
   grass:
     reflectance:
       type: tabulated
-      wavelength_nm: [350, 500, 550, 670, 720, 760, 1100]
-      values: [0.03, 0.05, 0.12, 0.05, 0.25, 0.48, 0.45]
+      wavelength_nm: [350, 500, 550, 670, 720, 760, 1100, 1450, 1650, 1950, 2200, 2600]
+      values: [0.03, 0.05, 0.12, 0.05, 0.25, 0.48, 0.45, 0.12, 0.28, 0.06, 0.15, 0.05]

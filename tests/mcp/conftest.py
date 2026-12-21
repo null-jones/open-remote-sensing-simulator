@@ -7,9 +7,9 @@ from typing import Any
 
 import anyio
 import pytest
-from mcp import Client
 from mcp_types import CallToolResult
 
+from mcp import Client
 from orss.mcp.server import build_server
 from orss.services.jobs import JobRunner, OperationRegistry
 from orss.services.projects import Workspace

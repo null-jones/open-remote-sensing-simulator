@@ -13,11 +13,11 @@ from typing import Any
 
 import anyio
 import pytest
-from mcp import Client, StdioServerParameters
 from mcp.shared.exceptions import MCPError
 from PIL import Image
 from typer.testing import CliRunner
 
+from mcp import Client, StdioServerParameters
 from orss.cli.main import app
 from orss.mcp import content, results, server, tools
 from orss.services.projects import Workspace
@@ -147,7 +147,7 @@ def test_png_becomes_image_content() -> None:
 
 @pytest.mark.parametrize(
     ("host", "loopback"),
-    [("127.0.0.1", True), ("::1", True), ("localhost", True), ("0.0.0.0", False), ("a.b", False)],
+    [("127.0.0.1", True), ("::1", True), ("localhost", True), ("0.0.0.0", False), ("a.b", False)],  # noqa: S104 - a string, nothing is bound
 )
 def test_loopback(host: str, loopback: bool) -> None:
     assert server.is_loopback(host) is loopback
@@ -167,7 +167,7 @@ def test_the_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     missing = cli.invoke(app, ["mcp", "--workspace", workspace])
     assert missing.exit_code == 2
     assert cli.invoke(app, ["mcp", "--workspace", workspace, "--create"]).exit_code == 0
-    exposed = ["mcp", "--workspace", workspace, "--http", "--host", "0.0.0.0"]
+    exposed = ["mcp", "--workspace", workspace, "--http", "--host", "0.0.0.0"]  # noqa: S104 - a string, nothing is bound
     refused = cli.invoke(app, exposed)
     assert refused.exit_code == 2
     assert "no authentication" in refused.output
@@ -176,6 +176,6 @@ def test_the_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert by_env.exit_code == 0
     assert served == [
         ("stdio", {}),
-        ("http", {"host": "0.0.0.0", "port": 8765}),
+        ("http", {"host": "0.0.0.0", "port": 8765}),  # noqa: S104 - a string, nothing is bound
         ("stdio", {}),
     ]
