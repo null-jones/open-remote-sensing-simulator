@@ -12,6 +12,7 @@ oracle (the measurements are tabulated in ``docs/physics/atmosphere.md``).
 
 from __future__ import annotations
 
+import itertools
 import math
 import warnings
 from collections.abc import Callable
@@ -112,10 +113,10 @@ def brute_force_albedo(tau: float, g: float, kind: str, epsrel: float = 2e-8) ->
             return mean * geometric * -math.expm1(-tau * (1.0 / mu_u + 1.0 / mu_d))
 
         edges = _panels(mu_u)  # the backscatter peak of the azimuth mean is at mu_d = mu_u
-        return sum(_quad(integrand, a, b, epsrel) for a, b in zip(edges[:-1], edges[1:]))
+        return sum(_quad(integrand, a, b, epsrel) for a, b in itertools.pairwise(edges))
 
     edges = _panels(1.0)
-    return sum(_quad(inner, a, b, epsrel) for a, b in zip(edges[:-1], edges[1:]))
+    return sum(_quad(inner, a, b, epsrel) for a, b in itertools.pairwise(edges))
 
 
 def brute_force_diffuse(
@@ -138,7 +139,7 @@ def brute_force_diffuse(
         return mu_d * mean * kernel
 
     edges = _panels(mu0)
-    total = sum(_quad(integrand, a, b, epsrel) for a, b in zip(edges[:-1], edges[1:]))
+    total = sum(_quad(integrand, a, b, epsrel) for a, b in itertools.pairwise(edges))
     return 0.5 * total
 
 
@@ -169,7 +170,7 @@ def brute_force_upward_transmittance(
         return mean * over_depth(mu_u)
 
     edges = _panels(mu)
-    integral = sum(_quad(over_mu, a, b, 1e-9) for a, b in zip(edges[:-1], edges[1:]))
+    integral = sum(_quad(over_mu, a, b, 1e-9) for a, b in itertools.pairwise(edges))
     # (1 / 4 pi) * 2 pi (the full azimuth, of which `mean` is the mean) / mu
     return integral / (2.0 * mu)
 
@@ -590,7 +591,7 @@ def test_conservative_thin_hg_layer_has_the_first_order_hemisphere_value() -> No
         return _azimuth_mean(mu * mu_u, sin_v * sin_u, lambda c: p_hg(c, g), 1e-10)
 
     edges = _panels(mu)
-    hemisphere = sum(_quad(mean_phase, a, b, 1e-9) for a, b in zip(edges[:-1], edges[1:]))
+    hemisphere = sum(_quad(mean_phase, a, b, 1e-9) for a, b in itertools.pairwise(edges))
     expected = tau / (2.0 * mu) * hemisphere
     got = float(diffuse_upward_transmittance(aerosol_layer(tau, g), zenith)[0])
     assert got == pytest.approx(expected, rel=1e-3, abs=0)

@@ -93,6 +93,21 @@ plane-parallel, non-absorbing-by-gas layer containing molecules (Rayleigh) and a
 the **single-scattering approximation** (light is scattered at most once). It has no gas
 absorption. Section 5.10 lists what it omits and §5.9 the validity limits.
 
+**Accuracy: this backend is for previews and tests.** The project's review of 2026-12-20
+measured it, inside the accepted range, against a multiple-scattering solver and a published 6S
+run. These are measurements for specific cases, not bounds:
+
+* path radiance is 21 % low at 550 nm and 30 % low at 450 nm;
+* sky (diffuse) irradiance is 16 to 27 % low;
+* an isotropic sky misstates the diffuse irradiance on a 30° slope by 20 to 65 % and in shadow
+  by a factor of 2 to 4.
+
+The 70° zenith limit, the slant-depth limit of 1, the aerosol-asymmetry limit and the
+wavelength range (§5.9) are refusal limits, not accuracy guarantees: they stop cases where the
+model is known to be wrong by a large factor, and say nothing about the error inside them.
+(Quantitative work needs the multiple-scattering backend and a measured solar spectrum;
+ADR-0001, Consequences.)
+
 Notation: `λ` wavelength; `μ0 = cos(solar zenith)`; `μ = cos(view zenith)`; `Θ` scattering
 angle (§1); `E0` extraterrestrial irradiance at the actual Earth-Sun distance; `τ` total
 optical depth; `ω` the layer's single-scattering albedo; `P` its phase function.
@@ -126,7 +141,10 @@ composition,
   Peck and Reeder's stated wavelength range was not checked. It is harmless because the optical
   depth is tiny there: the fit gives `τ_R = 2.4×10⁻⁴` at 2500 nm (1013.25 hPa), so the 8.5 %
   overestimate is an absolute error of 2×10⁻⁵, far below the aerosol term. Wavelengths outside
-  250-2600 nm are refused.
+  250-2600 nm are refused. **The fit is stated for 250-1000 nm; 1000-2600 nm is an
+  extrapolation** whose optical depth is below 0.0087 (1013.25 hPa; 0.0094 at 1100 hPa) and
+  falls steeply: 0.00864 at 1000 nm, 0.00132 at 1600 nm and 0.000238 at 2500 nm. The test
+  asserts that beyond 1000 nm the function is positive, strictly decreasing and below 0.01.
 * **Not modelled:** the variation of gravity with latitude and height (Bodhaine Eqs. 9-11, up
   to about 0.5 % over the globe), water vapour and CO₂ concentration other than 360 ppm
   (0.01 %-0.1 %, per the paper).
@@ -247,10 +265,25 @@ E_diff = (E0/2) ∫₀¹ ω P̄(μ_d) · μ0/(μ0 − μ_d) [e^{−τ/μ0} − e
 
 evaluated by Gauss-Legendre panels (8 nodes each) whose edges are geometrically graded towards
 `μ_d = 0` (the kernel changes character at `μ_d ≈ τ`, as small as 10⁻⁴ in the short-wave
-infrared) and towards `μ_d = μ0` (the forward peak of the aerosol phase function). The result
-was converged to about 10⁻¹² relative against a much finer rule for `|g| ≤ 0.99` in
-development checks; the tests assert 10⁻⁶ for `|g| ≤ 0.95` and 10⁻⁷ against an independent
-two-dimensional grid integral.
+infrared) and towards `μ_d = μ0` (the forward peak of the aerosol phase function), with 20
+refinements on each side of `μ0`.
+
+*Accuracy of this integral, measured* (WP-1.4f) against a brute-force `scipy.integrate.quad`
+integral over `μ_d` and the azimuth of the phase function itself (kernel written out from the
+integral over optical depth; the oracle is converged to 10⁻¹⁰), `ω = 1`, solar zenith 0°, 45°
+and 70°, `τ` = 10⁻⁴ and 0.3 (maximum relative error over those six cases):
+
+| `g` | −0.999 | −0.9 | 0 | 0.9 | 0.99 | 0.999 | 0.9999 |
+|---|---|---|---|---|---|---|---|
+| max error | 1×10⁻¹⁵ | 1×10⁻¹⁵ | 3×10⁻¹⁵ | 5×10⁻¹³ | 1×10⁻¹² | 1.2×10⁻⁹ | 2.6×10⁻⁹ (45°, 70° only) |
+
+The worst case is the forward peak at nadir sun (the peak sits at the end `μ_d = 1`), which at
+`g = 0.999` needs the full 20 refinements: **halving them to 10 changes the nadir result by
+0.30 % at `g = 0.99` and by 71 % at `g = 0.999`** (the 0.29 % that the review found), but changes
+nothing above 10⁻¹¹ at 45° and 70°. At 0.9999 the nadir oracle itself failed (the peak is 10⁻⁸
+wide), so that case is unverified. The earlier claim of 10⁻¹² "up to `g = 0.99`" is therefore
+correct (measured ≤ 10⁻¹²); at 0.999 the accuracy is 1.2×10⁻⁹, not 10⁻¹². The tests assert
+10⁻⁹ at `g = 0.99` and 5×10⁻⁹ at 0.999 against the oracle.
 
 **The sky is then represented as isotropic.** The backend sets the single `IsotropicSky`
 coefficient to `E_diff/π`, so that `AtmosphereTables.diffuse_horizontal_irradiance_w_m2_nm()`
@@ -277,7 +310,59 @@ with `cos Θ = −μ_u μ_d + sin z_u sin z_d cos Δφ` (upward-travelling light
 scattered light) and `P̄` the azimuth mean as in §5.7. In the thin limit `s → ω τ ∫∫P̄ dμ_u
 dμ_d`, and for Rayleigh (and any phase function that sends half its light into each hemisphere)
 that integral is 1, so `s → ω τ`; the first correction is of order `τ ln(1/τ)`. The test checks
-this limit, and the quadrature against an independent three-fold integral to 10⁻⁷.
+this limit, and the quadrature against an independent three-fold integral (§5.8 table).
+
+**Quadrature (changed in WP-1.4f).** The azimuth-mean phase function of a *backscattering*
+aerosol (`g < 0`) has a peak along the diagonal `μ_u = μ_d` of the integration square: for two
+coincident upward directions `cos Θ = −1` and `P_HG = (1 − g²)/(1 − |g|)³`. The previous
+quadrature graded its panels only towards 0 and 1 on each axis, so it missed this ridge:
+at `τ = 0.1` it was wrong by +0.008 % at `g = −0.9`, +0.77 % at −0.95, +69 % at −0.99 and by a
+factor of 14 at −0.999 (where `s` exceeded 1 and `AnalyticBackend.compute` failed with the data
+model's own `TableValueError`). The integrand is symmetric under `μ_u ↔ μ_d`, so the integral is
+twice that over the triangle `μ_u ≤ μ_d`, which is mapped to a square by `μ_d = x`,
+`μ_u = x t` (`dμ_u dμ_d = x dx dt`); the diagonal becomes the edge `t = 1`, and the panels in
+`t` are graded towards 1 and 0 (14 refinements, 6 nodes per panel) as those in `x` are towards 1
+and 0. Positive `g` has its maximum at the corner `μ_u = μ_d = 0` and needed no change.
+
+*Accuracy, measured against brute force.* The oracle is `scipy.integrate.quad` over `μ_u`, `μ_d`
+and the azimuth of the Henyey-Greenstein function itself (`ω = 1`, aerosol only; break points at
+the decades and at the diagonal; converged to 10⁻⁹). Relative error of the default quadrature:
+
+| `g` \ `τ` | 10⁻⁴ | 10⁻² | 0.3 | 1.0 |
+|---|---|---|---|---|
+| −0.999 | 2.0×10⁻⁸ | 2.1×10⁻⁸ | 2.9×10⁻⁸ | 3.7×10⁻⁸ |
+| −0.99 | 6.4×10⁻¹⁰ | 6.5×10⁻¹⁰ | 8.0×10⁻¹⁰ | 8.6×10⁻¹⁰ |
+| −0.95 | 1.5×10⁻¹⁰ | 1.6×10⁻¹⁰ | 2.3×10⁻¹⁰ | 2.8×10⁻¹⁰ |
+| −0.9 | 4.3×10⁻¹¹ | 4.9×10⁻¹¹ | 6.1×10⁻¹¹ | 8.5×10⁻¹¹ |
+| −0.5 | 1.2×10⁻¹¹ | 4.2×10⁻¹² | 3.8×10⁻¹² | 4.0×10⁻¹² |
+| 0 | 3.1×10⁻¹¹ | 1.1×10⁻¹¹ | 2.5×10⁻¹² | 5.5×10⁻¹⁴ |
+| 0.5 | 3.1×10⁻¹¹ | 1.5×10⁻¹¹ | 4.5×10⁻¹² | 5.2×10⁻¹³ |
+| 0.9 | 1.5×10⁻¹⁰ | 1.4×10⁻¹⁰ | 3.1×10⁻¹² | 6.0×10⁻¹² |
+| 0.95 | 9.2×10⁻¹¹ | 1.3×10⁻¹⁰ | 2.3×10⁻¹¹ | 2.2×10⁻¹¹ |
+| 0.99 | 1.9×10⁻¹⁰ | 9.1×10⁻¹² | 6.2×10⁻¹² | 8.3×10⁻¹² |
+| 0.999 | 4.0×10⁻¹⁰ | 6.3×10⁻¹¹ | 2.6×10⁻¹² | 1.1×10⁻¹² |
+| 0.9999 | 3.1×10⁻¹⁰ | 6.2×10⁻¹¹ | 2.5×10⁻¹² | 1.1×10⁻¹² |
+
+For the Rayleigh integral (independent of `g`) the error is below 10⁻¹⁰. The path radiance
+needs no quadrature (closed form of §5.6 with the phase function evaluated at the scattering
+angle), so it is exact for every `g`. See §5.9 for the range the backend accepts.
+
+**Wavelength dependence and the fast path (changed in WP-1.4f).** `ω P = w_R P_R + w_a P_HG`
+with `w_R = τ_R/τ` and `w_a = ω_a τ_a/τ`, so `s(λ) = w_R S_R(τ) + w_a S_a(τ)`, where `S_R` and
+`S_a` are the two double integrals with unit weights and depend on the wavelength only through
+the total optical depth `τ(λ)` (for fixed `g`). They are evaluated at distinct `τ` only; with
+more than 32 distinct values, `S(τ)/τ`, a smooth function of `ln τ` (it tends to a constant for
+small `τ`), is interpolated by a Chebyshev series from 32 nodes in `ln τ` across the range of
+`τ` of the grid; the number of nodes is doubled (at most twice) until the last three
+coefficients are below 10⁻⁹ of the largest, and if that fails every `τ` is evaluated directly.
+The convergence of the series is geometric (measured at 32 nodes over `τ` from 3×10⁻⁵ to 1:
+maximum error 8×10⁻¹², 3×10⁻¹² and 5×10⁻¹⁰ for `g` = 0.7, −0.99 and 0.999; 16 nodes give
+6×10⁻⁶, which is why the default is 32). The stated tolerance is **10⁻⁸ relative change of the
+albedo** with respect to direct evaluation at every wavelength; the test asserts it for
+`g` = −0.999, 0, 0.7 and 0.999 on 211 and 2101 points and for every output table of `compute`
+(all other tables are unaffected). Timing: see the WP-1.4f report; the cost per `compute` fell
+from 38 ms to 10 ms (211 points) and from 277 ms to 39 ms (2101 points), the albedo's share going
+from 95 % to a few percent.
 
 **Confidence.** The derivation is mine and I have not checked the expression against a
 published value or a multiple-scattering code. It is exact *within* single scattering, but
@@ -308,6 +393,24 @@ the signal. Use a multiple-scattering backend when that matters.
    previews.
 3. **Wavelengths outside 250-2600 nm** (the range of the Rayleigh fit and its harmless
    extrapolation, §5.1).
+4. **Aerosol asymmetry with `|g|` above 0.999.** The data model allows any `g` in (−1, 1). The
+   angular quadratures (spherical albedo, diffuse irradiance, diffuse upward transmittance) were
+   verified against brute force (tables in §5.7 and §5.8) for `|g| ≤ 0.999` to better than
+   4×10⁻⁸ for every quantity, both signs. Beyond that the peak of the phase function is narrower
+   than the panels: the diffuse irradiance at nadir sun needs more than the 20 refinements
+   (§5.7), and the verification could not be extended (the brute-force oracle itself fails at
+   `g = 0.9999` at nadir). The backend refuses rather than extrapolate, with a message giving
+   the accepted range `[−0.999, 0.999]`. Aerosol asymmetry is positive and below 0.9 in
+   practice; the whole range of real aerosol is accepted.
+
+All four are **refusal limits, not accuracy guarantees** (see the accuracy statement at the top
+of §5): inside them the backend is still a single-scattering preview model (§5.10).
+
+Every public function of `analytic.py` checks its arguments against the range in its docstring and raises
+`InvalidAnalyticArgumentError` naming the argument and the valid range (no NaN, no infinity, no
+warning, no `ZeroDivisionError`). `compute` raises nothing but `OutsideAnalyticValidityError`
+and `InvalidSolarSpectrumError` for any `AtmosphereState`, `SunViewGeometry` and grid the data
+model accepts (property test, derandomised, over the whole accepted range).
 
 No warnings are issued. The solar spectrum must cover every bin of the grid (`InvalidSolarSpectrumError`, as for
 `NoAtmosphereBackend`), and a geometry with a finite `sensor_altitude_m` is refused
@@ -339,7 +442,12 @@ No warnings are issued. The solar spectrum must cover every bin of the grid (`In
   polarisation in Rayleigh atmospheres is not quantified here and no source was consulted.
 * **Sky anisotropy.** The sky is isotropic (§5.7); the horizontal irradiance is correct (within
   single scattering), the radiance in a given direction is not (aureole around the sun,
-  brighter horizon).
+  brighter horizon). Measured by the review of 2026-12-20 (specific cases, not bounds): an
+  isotropic sky misstates the diffuse irradiance on a 30° slope by 20 to 65 % and in shadow by a
+  factor of 2 to 4.
+* **Measured error of the model inside its range** (review of 2026-12-20, against a
+  multiple-scattering solver and a published 6S run; specific cases, not bounds): path radiance
+  21 % low at 550 nm and 30 % low at 450 nm; sky irradiance 16 to 27 % low.
 * **Adjacency effect and surface coupling.** Only the single-scattering albedo `s` of §5.8
   couples the surface and the atmosphere; there is no adjacency (blurring of the surface
   signal by scattering between neighbouring pixels).
@@ -364,6 +472,65 @@ out; `quad` for the path radiance; a brute-force grid for `E_diff` and `s`):
 | 865 | 0.015490 | 0.055507 | 0.9919065 | 0.9138337 | 0.931465 | 1.931079e-03 | 0.0487778 | 0.026531 |
 | 1610 | 0.001290 | 0.024751 | 0.2019797 | 0.1959967 | 0.974295 | 6.865214e-05 | 0.00422211 | 0.009300 |
 | 2200 | 0.000383 | 0.016494 | 0.07458258 | 0.07314322 | 0.983265 | 1.341263e-05 | 0.00103704 | 0.006114 |
+
+### 5.12 Diffuse upward transmittance `t_d` (WP-1.4f)
+
+ADR-0001 Amendment 1 defines `t_d` as the fraction of the radiance leaving a uniform
+Lambertian surround, in all upward directions, that is scattered once into the view direction
+and reaches the top of the atmosphere, so that the environment adds `t_d · <L_surface>` to the
+at-sensor radiance.
+
+*Derivation.* Let the surround radiate `L_s` in every upward direction `u` (zenith cosine `μ_u`).
+At optical depth `t` below the top (`t = τ` is the surface) this radiance has fallen to
+`L_s e^{−(τ−t)/μ_u}`. The source function in the view direction `v` (zenith cosine `μ`, upward
+propagation) is
+`J(t) = (1/4π) ∮ dΩ_u ω P(Θ) L_s e^{−(τ−t)/μ_u}`, `cos Θ = u·v = μ μ_u + sin z sin z_u cos φ`,
+and the radiance at the top is `L = ∫₀^τ J(t) e^{−t/μ} dt/μ`. The depth integral is
+`∫₀^τ e^{−(τ−t)/μ_u} e^{−t/μ} dt = μ μ_u [e^{−τ/μ} − e^{−τ/μ_u}] / (μ − μ_u)`, so, with the azimuth
+mean `P̄` of §5.7 and `dΩ_u = dμ_u dφ`:
+
+```
+t_d = L / L_s = (ω / 2μ) ∫₀¹ dμ_u  μ_u P̄(μ_u; μ) · μ/(μ − μ_u) [e^{−τ/μ} − e^{−τ/μ_u}]
+```
+
+**Reciprocity.** This is, term by term, the integral of §5.7 with `μ0 → μ` and `μ_d → μ_u`:
+
+```
+t_d(μ) = E_diff(sun at the view zenith) / (E0 μ)
+```
+
+the downward diffuse horizontal irradiance for a unit beam incident along the view direction,
+divided by that beam's horizontal irradiance at the top of the layer (`cos Θ` is symmetric
+under exchanging the beam and view directions). The implementation evaluates that form, which
+shares its quadrature and its accuracy with `E_diff` (§5.7 table); the tests prove the
+equivalence numerically with two independent brute-force oracles (one from the definition above
+with the depth integral done numerically, one the hemisphere integral for the sun at the view
+zenith) agreeing to 10⁻⁶ before comparing either with the code.
+
+*Limits (hand-derived, tested).* `τ = 0` gives `t_d = 0`. For `τ ≪ μ`, `K → τ/μ_u` and
+`t_d → (ω τ / 2μ) ∫₀¹ P̄ dμ_u`; the integral over the upward hemisphere of the azimuth-mean
+Rayleigh phase function is `0.75 [1 + μ²/3 + (1 − μ²)/3] = 1` for every `μ` (and 1 for an
+isotropic phase function), so a conservative thin Rayleigh layer has `t_d = τ/(2μ)`. The sum
+rule `T_up + t_d ≤ 1` holds throughout the validity range, for every `g` accepted (tested on a
+grid of `g`, zenith and `τ` up to the slant limit, `ω = 1`): the sum tends to 1 as `g → 1`
+(forward scattering does not redirect the light) and is at most 1 − 3×10⁻⁸ at `g = 0.999`,
+`τ = 10⁻⁴`.
+
+*Sample values* (`P = 1013.25 hPa`, `AOD_550 = 0.15`, `α = 1.3`, `ω_a = 0.93`, `g = 0.7`, view
+zenith 10°):
+
+| λ (nm) | τ | `T_up` | `t_d` |
+|---|---|---|---|
+| 450 | 0.4158 | 0.6556 | 0.1576 |
+| 550 | 0.2471 | 0.7781 | 0.1266 |
+| 865 | 0.0988 | 0.9046 | 0.0695 |
+| 1600 | 0.0388 | 0.9614 | 0.03124 |
+
+*Validity.* Single scattering, uniform Lambertian surround at the full extent of the layer (the
+real environment is weighted by the atmosphere's point-spread function; the first
+implementation of the assembly uses the scene mean), accuracy degrading as `τ/μ → 1`. Multiply
+scattered light into the line of sight, which for the real atmosphere is a substantial part of
+the adjacency term in the blue, is omitted.
 
 ## References
 
