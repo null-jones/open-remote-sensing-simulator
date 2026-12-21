@@ -37,7 +37,7 @@ class ReadLimits:
         max_files: most files and directories in a Zarr store, and so most chunks. Default
             200 000: the largest legitimate layer under the other defaults (65 536 x 65 536
             float32 in 256 x 256 chunks) has 65 536 chunk files, and opening is linear in
-            the count (about 5 s for 200 000 entries on a laptop, measured in WP-1.7e).
+            the count (measured in WP-1.7e: 0.08 s for 20 000 chunks, 0.3 s for 100 000).
 
     :meth:`untrusted` is a tighter preset for input from people or services you do not
     control (HTTP and MCP adapters).
@@ -76,7 +76,7 @@ class ReadLimits:
         * ``max_metadata_bytes`` = 1 MiB per JSON file and ``max_total_metadata_bytes`` =
           4 MiB for the store: provenance with a few hundred spectra is well below this;
         * ``max_chunk_bytes`` = 32 MiB: twice the writer's default chunk (16 MiB);
-        * ``max_files`` = 20 000: opening such a store takes about 0.5 s and a 16 384 x
+        * ``max_files`` = 20 000: opening such a store takes about 0.1 s and a 16 384 x
           16 384 layer fits in 256 x 256 chunks (4 096 files).
         """
         return cls(
