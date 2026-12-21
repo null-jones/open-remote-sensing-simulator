@@ -1052,6 +1052,7 @@ render = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "embreex" },
     { name = "hatchling" },
     { name = "hypothesis" },
     { name = "mypy" },
@@ -1083,6 +1084,7 @@ provides-extras = ["render"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "embreex", specifier = ">=4.4" },
     { name = "hatchling", specifier = ">=1.27" },
     { name = "hypothesis", specifier = ">=6.177.1" },
     { name = "mypy", specifier = ">=2.5.0" },

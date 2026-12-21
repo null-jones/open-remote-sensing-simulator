@@ -48,6 +48,7 @@ render = [
 
 [dependency-groups]
 dev = [
+    "embreex>=4.4",
     "hatchling>=1.27",
     "hypothesis>=6.177.1",
     "mypy>=2.5.0",
@@ -116,7 +117,18 @@ warn_unreachable = true
 # Libraries that ship no type information. Missing stubs only: errors in our
 # own code are never ignored.
 [[tool.mypy.overrides]]
-module = ["pyarrow", "pyarrow.*", "PythonicDISORT", "PythonicDISORT.*"]
+module = [
+  "pyarrow",
+  "pyarrow.*",
+  "PythonicDISORT",
+  "PythonicDISORT.*",
+  "embreex",
+  "embreex.*",
+  "mitsuba",
+  "drjit",
+  "scipy",
+  "scipy.*",
+]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------- pytest
