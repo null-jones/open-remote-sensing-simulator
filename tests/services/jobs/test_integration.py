@@ -125,9 +125,9 @@ def test_item1_an_unsafe_output_names_the_location(
 
 def test_item1_every_job_error_class_has_details_that_default_to_empty() -> None:
     assert JobError("x").details == {}
-    copy = JobError("x", details={"a": 1}).details
-    copy["b"] = 2  # a copy: the error is not changed
-    assert JobError("x", details={"a": 1}).details == {"a": 1}
+    error = JobError("x", details={"a": 1})
+    error.details["b"] = 2  # what is returned is a copy: the error is not changed
+    assert error.details == {"a": 1}
 
 
 # ----------------------------------------------------------------------------- item 2: atomic write
@@ -206,6 +206,23 @@ def test_item2_an_oversize_or_linked_state_file_reads_as_a_corrupt_job(
     state.write_text(" " * (MAX_STATE_FILE_BYTES + 1))
     with pytest.raises(CorruptJobStateError, match="larger than the limit"):
         runner.status(job.job_id)
+
+
+def test_item2_small_reads_are_bounded_and_do_not_follow_links(tmp_path: Path) -> None:
+    from orss.services.jobs._files import read_small_text, write_text
+
+    write_text(tmp_path / "a", "41\n")
+    assert read_small_text(tmp_path / "a", 32) == "41\n"
+    (tmp_path / "link").symlink_to(tmp_path / "a")
+    with pytest.raises(errors.UnsafePathError, match="symlink"):
+        read_small_text(tmp_path / "link", 32)
+    with pytest.raises(errors.LimitExceededError):
+        read_small_text(tmp_path / "a", 2)
+    with pytest.raises(errors.ProductNotFoundError):
+        read_small_text(tmp_path / "missing", 32)
+    with pytest.raises(errors.UnsafePathError):  # a link is not replaced either
+        write_text(tmp_path / "link", "x")
+    assert (tmp_path / "a").read_text() == "41\n"
 
 
 def test_item2_no_second_atomic_write_remains_in_the_jobs_package() -> None:
