@@ -145,10 +145,13 @@ __all__ = [
     "TableValueError",
     "TargetExistsError",
     "TruncatedDataError",
+    "UnknownExampleError",
     "UnknownJobError",
     "UnknownMaterialClassError",
     "UnknownMetadataKeyError",
     "UnknownOperationError",
+    "UnknownPresetError",
+    "UnknownSchemaError",
     "UnknownSpectrumError",
     "UnreplaceableTargetError",
     "UnsafeJobOutputError",
@@ -1327,3 +1330,21 @@ class UnsafeJobOutputError(JobError):
     ``details``: ``path`` (the location refused) when known."""
 
     code = "unsafe_job_output"
+
+
+class UnknownSchemaError(OrssError):
+    """There is no JSON Schema of that name; the message lists the ones there are."""
+
+    code = "unknown_schema"
+
+
+class UnknownPresetError(OrssError):
+    """There is no preset of that kind and id; the message lists the ones there are."""
+
+    code = "unknown_preset"
+
+
+class UnknownExampleError(OrssError):
+    """There is no example document of that kind and name; the message lists the ones there are."""
+
+    code = "unknown_example"

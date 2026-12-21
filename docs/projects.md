@@ -436,6 +436,9 @@ changed once released) and may carry structured data in `details`.
 
 | code | class | when |
 |---|---|---|
+| `unknown_example` | `UnknownExampleError` | There is no example document of that kind and name; the message lists the ones there are. |
+| `unknown_preset` | `UnknownPresetError` | There is no preset of that kind and id; the message lists the ones there are. |
+| `unknown_schema` | `UnknownSchemaError` | There is no JSON Schema of that name; the message lists the ones there are. |
 | `schema_export_error` | `SchemaExportError` | JSON Schema files could not be written or checked (for example an unusable directory). |
 | `spec_error` | `SpecError` | A spec document is invalid. |
 | `spec_load` | `SpecLoadError` | The text of a spec document could not be read (syntax, size, depth, duplicate keys). |

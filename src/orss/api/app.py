@@ -24,7 +24,12 @@ _NOT_BUILT = """<!doctype html><title>ORSS</title>
 <h1>The Web Studio has not been built</h1>
 <p>Build it (<code>cd studio &amp;&amp; npm install &amp;&amp; npm run build</code>), or start
 the server with <code>--studio DIR</code> pointing at a built Studio.</p>
-<p>The API is running: <a href="/api/docs">/api/docs</a>.</p>
+<p>The API is running: <a href="/api/openapi.json">/api/openapi.json</a>.</p>
+"""
+_NOT_INCLUDED = """<!doctype html><title>ORSS</title>
+<h1>This installation does not include the Web Studio</h1>
+<p>Start the server with <code>--studio DIR</code> pointing at a built Studio.</p>
+<p>The API is running: <a href="/api/openapi.json">/api/openapi.json</a>.</p>
 """
 
 
@@ -36,22 +41,27 @@ class ServerSettings:
     allowed_origins: tuple[str, ...] = ()
     """Web origins accepted besides the server's own, for example a development server's."""
     studio_dir: Path | None = None
+    token: str | None = None
+    """Required of every request when set (see :mod:`orss.api.security`)."""
     test_operations: bool = False
     """Offer the job runner's ``test.*`` operations, for trying out an interface."""
     max_concurrent_jobs: int | None = None
     max_body_bytes: int = field(default=MAX_BODY_BYTES)
 
 
-def default_studio_dir() -> Path:
-    """``studio/dist`` of a source checkout."""
-    return Path(orss.__file__).parents[2] / "studio" / "dist"
+def default_studio_dir() -> Path | None:
+    """``studio/dist`` of a source checkout; ``None`` for an installed package."""
+    root = Path(orss.__file__).parents[2]
+    return root / "studio" / "dist" if (root / "pyproject.toml").is_file() else None
 
 
-def _serve_studio(app: FastAPI, directory: Path) -> None:
+def _serve_studio(app: FastAPI, directory: Path | None) -> None:
     @app.get("/{path:path}", include_in_schema=False)
     def studio(path: str) -> Response:
         if path == "api" or path.startswith("api/"):
             raise ApiError(404, "not_found", "No such API route; see /api/openapi.json.")
+        if directory is None:
+            return HTMLResponse(_NOT_INCLUDED, status_code=404)
         index = directory / "index.html"
         if not index.is_file():
             return HTMLResponse(_NOT_BUILT, status_code=404)
@@ -62,7 +72,10 @@ def _serve_studio(app: FastAPI, directory: Path) -> None:
         except (OSError, ValueError):  # a NUL byte, a name that is too long
             found = False
         # Any other path is a client-side route of the single-page application.
-        return FileResponse(target if found else index)
+        chosen = target if found else index
+        # index.html names the current build's files, so it must be revalidated.
+        headers = {"Cache-Control": "no-cache"} if chosen.name == "index.html" else None
+        return FileResponse(chosen, headers=headers)
 
 
 def create_app(settings: ServerSettings) -> FastAPI:
@@ -79,14 +92,14 @@ def create_app(settings: ServerSettings) -> FastAPI:
         version=routes_catalog.API_VERSION,
         description="Projects, documents, jobs and products of one ORSS workspace.",
         openapi_url="/api/openapi.json",
-        docs_url="/api/docs",
+        docs_url=None,  # the bundled pages load scripts from a public CDN
         redoc_url=None,
         responses={
             "4XX": {"model": ServiceErrorInfo, "description": "The request was refused."},
             "5XX": {"model": ServiceErrorInfo, "description": "The server failed."},
         },
     )
-    app.state.context = Context(workspace, runner)
+    app.state.context = Context(workspace, runner, token=settings.token)
     for module, tag in (
         (routes_catalog, "catalog"),
         (routes_documents, "projects"),
@@ -101,5 +114,6 @@ def create_app(settings: ServerSettings) -> FastAPI:
         allowed_hosts=settings.allowed_hosts,
         allowed_origins=settings.allowed_origins,
         max_body_bytes=settings.max_body_bytes,
+        token=settings.token,
     )
     return app

@@ -71,7 +71,7 @@ def test_two_clients_edit_one_document(server: Server, scene: str, client: httpx
     assert history["has_more"]
     changed = client.get(f"{url}/diff", params={"from": 1, "to": 3}).json()
     assert [c["path"] for c in changed["changes"]] == ["/metadata/name"]
-    restored = client.post(f"{url}/restore", json={"revision": 1}).json()
+    restored = client.post(f"{url}/restore", json={"revision": 1, "base_revision": None}).json()
     assert restored["revision"]["number"] == 4
     assert (
         client.get(url, params={"revision": "4"}).json()["text"]
@@ -96,7 +96,8 @@ def test_dry_run_and_invalid_documents(client: httpx.Client, scene: str) -> None
     assert (dry.status_code, dry.json()["valid"]) == (200, False)
     assert client.get("/projects/survey/documents/scene/other").status_code == 404
 
-    path = client.patch(url, json={"patch": [{"op": "replace", "path": "/sead", "value": 1}]})
+    wrong = {"patch": [{"op": "replace", "path": "/sead", "value": 1}], "base_revision": None}
+    path = client.patch(url, json=wrong)
     assert (path.status_code, path.json()["code"]) == (422, "patch_path")
 
     run_without_scene = put(client, "run", "main", RUN)
@@ -177,3 +178,20 @@ def test_catalog(client: httpx.Client) -> None:
     assert {"kind": "run", "name": "vehicles_uav", "path": "vehicles_uav.run.yaml"} in examples
     assert client.get("/examples/scene/flat_site").json()["text"] == SCENE
     assert client.get("/examples/scene/nope").status_code == 404
+
+
+def test_patch_and_restore_need_a_base_revision(client: httpx.Client, scene: str) -> None:
+    url = "/projects/survey/documents/scene/flat"
+    patch = {"patch": {"metadata": {"name": "Renamed"}}, "patch_format": "merge_patch"}
+    restore = {"revision": 1}
+    for method, path, body in (("PATCH", url, patch), ("POST", f"{url}/restore", restore)):
+        silent = client.request(method, path, json=body)
+        assert (silent.status_code, silent.json()["code"]) == (422, "invalid_request"), silent.text
+    assert client.get(url).json()["revision"]["number"] == 1
+    # null is the explicit "whatever is current"; a stale number is a conflict.
+    assert client.patch(url, json=patch | {"base_revision": None}).json()["saved"]
+    for method, path, body in (("PATCH", url, patch), ("POST", f"{url}/restore", restore)):
+        stale = client.request(method, path, json=body | {"base_revision": 1})
+        assert (stale.status_code, stale.json()["code"]) == (409, "revision_conflict")
+    restored = client.post(f"{url}/restore", json=restore | {"base_revision": None})
+    assert restored.json()["revision"]["number"] == 3, restored.text

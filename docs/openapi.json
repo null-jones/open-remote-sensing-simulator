@@ -302,6 +302,7 @@
         "additionalProperties": false,
         "examples": [
           {
+            "base_revision": 1,
             "patch": [
               {
                 "op": "replace",
@@ -329,6 +330,7 @@
                 "type": "null"
               }
             ],
+            "description": "The revision the patch was made against; null: whatever is current.",
             "title": "Base Revision"
           },
           "dry_run": {
@@ -355,7 +357,8 @@
           }
         },
         "required": [
-          "patch"
+          "patch",
+          "base_revision"
         ],
         "title": "DocumentPatch",
         "type": "object"
@@ -380,6 +383,7 @@
                 "type": "null"
               }
             ],
+            "description": "The revision you believe is current; null: whatever is current.",
             "title": "Base Revision"
           },
           "message": {
@@ -400,7 +404,8 @@
           }
         },
         "required": [
-          "revision"
+          "revision",
+          "base_revision"
         ],
         "title": "DocumentRestore",
         "type": "object"
@@ -696,6 +701,111 @@
         "title": "HistoryResult",
         "type": "object"
       },
+      "ImageInfo": {
+        "additionalProperties": false,
+        "description": "What an image shows. Image pixel ``i`` is centred on source pixel\n``row + i * f + (f - 1) / 2`` (``col`` likewise), ``f`` being ``downsample_factor``; the last\nblock holds only what is left of the window.",
+        "properties": {
+          "band_indices": {
+            "description": "One (grey), three (RGB) or none (2-D).",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Band Indices",
+            "type": "array"
+          },
+          "col": {
+            "title": "Col",
+            "type": "integer"
+          },
+          "cols": {
+            "title": "Cols",
+            "type": "integer"
+          },
+          "downsample_factor": {
+            "title": "Downsample Factor",
+            "type": "integer"
+          },
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "row": {
+            "description": "Top row of the window shown.",
+            "title": "Row",
+            "type": "integer"
+          },
+          "rows": {
+            "description": "Source rows shown (not image pixels).",
+            "title": "Rows",
+            "type": "integer"
+          },
+          "stretch": {
+            "description": "(lo, hi) actually used per channel, in data units; null without data.",
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Stretch",
+            "type": "array"
+          },
+          "wavelength_nm": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wavelength Nm"
+          },
+          "width": {
+            "description": "Image width, pixels.",
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "band_indices",
+          "wavelength_nm",
+          "stretch",
+          "downsample_factor",
+          "row",
+          "col",
+          "rows",
+          "cols",
+          "width",
+          "height"
+        ],
+        "title": "ImageInfo",
+        "type": "object"
+      },
       "Info": {
         "properties": {
           "api_version": {
@@ -968,6 +1078,44 @@
           "jobs"
         ],
         "title": "JobListing",
+        "type": "object"
+      },
+      "JobLog": {
+        "additionalProperties": false,
+        "description": "A piece of a job's log: whole lines from byte ``offset``; pass ``next_offset`` back for\nwhat follows. ``complete`` means the job has ended and nothing follows.",
+        "properties": {
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "next_offset": {
+            "title": "Next Offset",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job_id",
+          "offset",
+          "next_offset",
+          "lines",
+          "complete"
+        ],
+        "title": "JobLog",
         "type": "object"
       },
       "JobOutcome": {
@@ -1463,6 +1611,18 @@
             "title": "Color",
             "type": "string"
           },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Class name, if the product records one.",
+            "title": "Name"
+          },
           "pixel_count": {
             "title": "Pixel Count",
             "type": "integer"
@@ -1474,6 +1634,7 @@
         },
         "required": [
           "value",
+          "name",
           "color",
           "pixel_count"
         ],
@@ -1792,6 +1953,7 @@
         "type": "object"
       },
       "PresetInfo": {
+        "additionalProperties": false,
         "properties": {
           "id": {
             "title": "Id",
@@ -1814,6 +1976,7 @@
         "type": "object"
       },
       "PresetText": {
+        "additionalProperties": false,
         "properties": {
           "id": {
             "title": "Id",
@@ -3246,6 +3409,69 @@
         ]
       }
     },
+    "/api/v1/jobs/{job_id}/log": {
+      "get": {
+        "description": "The whole log in pieces: pass ``next_offset`` back until ``complete``.",
+        "operationId": "getJobLog",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobLog"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Log",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
     "/api/v1/jobs/{job_id}/result": {
       "get": {
         "operationId": "getJobResult",
@@ -3397,10 +3623,6 @@
             "name": "kind",
             "required": true,
             "schema": {
-              "enum": [
-                "sensor",
-                "atmosphere"
-              ],
               "title": "Kind",
               "type": "string"
             }
@@ -4648,6 +4870,261 @@
         ]
       }
     },
+    "/api/v1/projects/{slug}/products/{product_id}/layers/{layer}/image.json": {
+      "get": {
+        "description": "What ``image.png`` with the same parameters shows, including the stretch limits used.",
+        "operationId": "getLayerImageInfo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "title": "Product Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "layer",
+            "required": true,
+            "schema": {
+              "title": "Layer",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "band",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "maxItems": 3,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Band"
+            }
+          },
+          {
+            "in": "query",
+            "name": "wavelength_nm",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wavelength Nm"
+            }
+          },
+          {
+            "in": "query",
+            "name": "p_low",
+            "required": false,
+            "schema": {
+              "default": 2.0,
+              "title": "P Low",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "p_high",
+            "required": false,
+            "schema": {
+              "default": 98.0,
+              "title": "P High",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lo"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hi",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Hi"
+            }
+          },
+          {
+            "in": "query",
+            "name": "gamma",
+            "required": false,
+            "schema": {
+              "default": 1.0,
+              "title": "Gamma",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "row",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Row"
+            }
+          },
+          {
+            "in": "query",
+            "name": "col",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Col"
+            }
+          },
+          {
+            "in": "query",
+            "name": "rows",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Rows"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cols",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cols"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_dim",
+            "required": false,
+            "schema": {
+              "default": 1024,
+              "title": "Max Dim",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Image Info",
+        "tags": [
+          "products"
+        ]
+      }
+    },
     "/api/v1/projects/{slug}/products/{product_id}/layers/{layer}/image.png": {
       "get": {
         "operationId": "getLayerImage",
@@ -4741,12 +5218,116 @@
           },
           {
             "in": "query",
+            "name": "lo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lo"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hi",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Hi"
+            }
+          },
+          {
+            "in": "query",
             "name": "gamma",
             "required": false,
             "schema": {
               "default": 1.0,
               "title": "Gamma",
               "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "row",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Row"
+            }
+          },
+          {
+            "in": "query",
+            "name": "col",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Col"
+            }
+          },
+          {
+            "in": "query",
+            "name": "rows",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Rows"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cols",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cols"
             }
           },
           {
@@ -4772,6 +5353,11 @@
             },
             "description": "Successful Response",
             "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Orss-Bands": {
                 "schema": {
                   "type": "string"
@@ -4794,6 +5380,9 @@
               }
             }
           },
+          "304": {
+            "description": "The client's copy (If-None-Match) is current."
+          },
           "4XX": {
             "content": {
               "application/json": {
@@ -4815,7 +5404,7 @@
             "description": "The server failed."
           }
         },
-        "summary": "Image",
+        "summary": "Image Png",
         "tags": [
           "products"
         ]
@@ -4890,6 +5479,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "304": {
+            "description": "The client's copy (If-None-Match) is current."
           },
           "4XX": {
             "content": {

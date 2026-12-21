@@ -38,6 +38,7 @@ __all__ = [
     "JobErrorInfo",
     "JobInput",
     "JobListing",
+    "JobLog",
     "JobOutcome",
     "JobProgress",
     "JobState",
@@ -373,6 +374,17 @@ class JobListing(_Model):
     next_cursor: str | None = None
     has_more: bool = False
     total: int | None = None
+
+
+class JobLog(_Model):
+    """A piece of a job's log: whole lines from byte ``offset``; pass ``next_offset`` back for
+    what follows. ``complete`` means the job has ended and nothing follows."""
+
+    job_id: str
+    offset: int
+    next_offset: int
+    lines: tuple[str, ...]
+    complete: bool
 
 
 class PruneResult(_Model):

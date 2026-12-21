@@ -274,8 +274,23 @@ def _row_blocks(rows: int, cols: int, span: int, factor: int) -> Iterator[tuple[
         r0 = r1
 
 
+def _segments(length: int, origin: int, step: int) -> Iterator[tuple[int, int]]:
+    """``(a, b)`` covering ``0:length`` of a window that starts at source index ``origin``, cut
+    where the source index is a multiple of ``step``."""
+    a = 0
+    while a < length:
+        b = min(length, ((origin + a) // step + 1) * step - origin)
+        yield a, b
+        a = b
+
+
 def _blocks(
-    rows: int, cols: int, span: int, factor: int, chunks: tuple[int, int] | None
+    rows: int,
+    cols: int,
+    span: int,
+    factor: int,
+    chunks: tuple[int, int] | None,
+    origin: tuple[int, int] = (0, 0),
 ) -> Iterator[tuple[int, int, int, int]]:
     """``(r0, r1, c0, c1)`` blocks that cover the layer once, in reading order.
 
@@ -292,6 +307,12 @@ def _blocks(
             yield r0, r1, 0, cols
         return
     chunk_rows, chunk_cols = chunks
+    if origin != (0, 0):  # a window: one chunk row at a time, cut on the source's chunks
+        width = column_group(chunk_rows, chunk_cols, span, _BLOCK_SAMPLES)
+        for r0, r1 in _segments(rows, origin[0], chunk_rows):
+            for c0, c1 in _segments(cols, origin[1], width):
+                yield r0, r1, c0, c1
+        return
     step = aligned_rows(chunk_rows, cols * span, _BLOCK_SAMPLES, allow_unaligned=False)
     if step is not None:
         for r0 in range(0, rows, step):
@@ -327,6 +348,7 @@ def _reduce_planes(
     *,
     nearest: bool,
     chunks: tuple[int, int] | None = None,
+    origin: tuple[int, int] = (0, 0),
 ) -> list[_Plane]:
     """Reduce the shown bands together, reading every source sample once (see module doc)."""
     rows, cols = shape
@@ -347,8 +369,9 @@ def _reduce_planes(
     counts = [np.zeros((out_rows, out_cols), np.int64) for _ in range(n)] if sums else []
     direct = identity or pick_rows is not None
     planes: list[_Plane] = []
-    for r0, r1, c0, c1 in _blocks(rows, cols, span, factor, chunks):
-        block = np.asarray(read(r0, r1, c0, c1, b0, b1))
+    for r0, r1, c0, c1 in _blocks(rows, cols, span, factor, chunks, origin):
+        oy, ox = origin
+        block = np.asarray(read(r0 + oy, r1 + oy, c0 + ox, c1 + ox, b0, b1))
         if block.dtype == np.bool_:
             block = block.view(np.uint8)
         if direct and not planes:
@@ -434,7 +457,10 @@ def _percentile(ordered: NDArray[np.float64], percent: float) -> float:
 
 
 def _stretch(
-    plane: _Plane, percentiles: tuple[float, float], gamma: float
+    plane: _Plane,
+    percentiles: tuple[float, float],
+    gamma: float,
+    fixed: tuple[float, float] | None = None,
 ) -> tuple[NDArray[np.uint8], tuple[float, float]]:
     """8-bit levels of a plane (0 where invalid) and its ``(lo, hi)`` in data units."""
     valid = plane.valid
@@ -453,8 +479,11 @@ def _stretch(
             shifted = values.astype(np.uint64) - np.asarray(smallest).astype(np.uint64)
         values = shifted.astype(np.float64)
         offset = float(smallest)
-    ordered = np.sort(values[valid])
-    lo, hi = (_percentile(ordered, p) for p in percentiles)
+    if fixed is None:
+        ordered = np.sort(values[valid])
+        lo, hi = (_percentile(ordered, p) for p in percentiles)
+    else:
+        lo, hi = fixed[0] - offset, fixed[1] - offset
     with np.errstate(invalid="ignore", over="ignore"):
         if hi > lo:
             if math.isfinite(hi - lo):
@@ -468,6 +497,38 @@ def _stretch(
         quantised = np.floor(t * 255.0 + 0.5)
     quantised = np.where(valid & np.isfinite(quantised), quantised, 0.0)
     return quantised.astype(np.uint8), (offset + lo, offset + hi)
+
+
+def _fixed_stretch(
+    stretch: Sequence[tuple[float, float]] | None, channels: int
+) -> list[tuple[float, float] | None]:
+    """One ``(lo, hi)`` or ``None`` (use percentiles) per channel."""
+    if stretch is None:
+        return [None] * channels
+    pairs = [(float(lo), float(hi)) for lo, hi in stretch]
+    if len(pairs) == 1:
+        pairs *= channels
+    if len(pairs) != channels:
+        raise InvalidProductError(
+            f"stretch must give one (lo, hi) pair or one per channel ({channels}), got {len(pairs)}"
+        )
+    for lo, hi in pairs:
+        if not (math.isfinite(lo) and math.isfinite(hi) and lo < hi):
+            raise InvalidProductError(f"stretch limits must be finite with lo < hi, got {lo, hi}")
+    return list(pairs)
+
+
+def _check_window(window: Sequence[int], rows: int, cols: int) -> tuple[int, int, int, int]:
+    row, col, height, width = window
+    for name, value, low, high in (
+        ("row", row, 0, rows - 1),
+        ("col", col, 0, cols - 1),
+        ("rows", height, 1, rows - row),
+        ("cols", width, 1, cols - col),
+    ):
+        if type(value) is not int or not low <= value <= high:
+            raise InvalidProductError(f"window {name} must be from {low} to {high}, got {value!r}")
+    return row, col, height, width
 
 
 def _check_options(
@@ -506,6 +567,8 @@ def render_quicklook(
     transparent_nodata: bool = False,
     max_dim: int = DEFAULT_MAX_DIM,
     categorical: bool | None = None,
+    stretch: Sequence[tuple[float, float]] | None = None,
+    window: tuple[int, int, int, int] | None = None,
 ) -> Quicklook:
     """Render a quick-look PNG in memory (see the module docstring for the algorithm).
 
@@ -522,6 +585,10 @@ def render_quicklook(
         max_dim: largest output width or height, default 1024, at most 8192.
         categorical: downsample by nearest sample instead of mean. Default ``None``: true for a
             layer of kind ``mask``, false otherwise (see the module docstring).
+        stretch: fixed ``(lo, hi)`` limits in data units, one pair for every channel or one per
+            channel, instead of ``percentiles``.
+        window: ``(row, col, rows, cols)`` of the part of the source to show; downsampling
+            blocks start at its top left corner. Only the chunks it touches are read.
 
     Raises:
         InvalidProductError: invalid source or options.
@@ -534,11 +601,26 @@ def render_quicklook(
     nearest = is_mask if categorical is None else categorical
     channels = _select_bands(shape, table, bands, wavelength_nm)
     rows, cols = shape[0], shape[1]
+    origin = (0, 0)
+    if window is not None:
+        row, col, rows, cols = _check_window(window, rows, cols)
+        origin = (row, col)
     factor = max(1, -(-max(rows, cols) // max_dim))
     reduced = _reduce_planes(
-        read, channels, (rows, cols), factor, invalid_value, nearest=nearest, chunks=chunks
+        read,
+        channels,
+        (rows, cols),
+        factor,
+        invalid_value,
+        nearest=nearest,
+        chunks=chunks,
+        origin=origin,
     )
-    stretched = [_stretch(plane, (plo, phi), gamma_value) for plane in reduced]
+    fixed = _fixed_stretch(stretch, len(reduced))
+    stretched = [
+        _stretch(plane, (plo, phi), gamma_value, limits)
+        for plane, limits in zip(reduced, fixed, strict=True)
+    ]
     planes = [plane for plane, _ in stretched]
     if len(planes) == 1:
         planes = planes * 3
