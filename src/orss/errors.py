@@ -23,25 +23,46 @@ if TYPE_CHECKING:
     from orss.specs.issues import Issue
 
 __all__ = [
+    "AtmosphereError",
+    "BackendResultMismatchError",
     "BandCoverageError",
+    "CacheDirectoryError",
+    "CacheEntryPathError",
+    "CacheError",
+    "CacheKeyError",
+    "CacheReentryError",
+    "CacheStoreError",
+    "CacheStoreWarning",
     "CollectionFormatError",
     "CompressedChunkError",
     "CorruptProductError",
     "DuplicateCollectionError",
     "GridMismatchError",
+    "InputShapeError",
     "InstrumentError",
     "InstrumentOutputTooLargeError",
     "InstrumentShapeError",
+    "InvalidAnalyticArgumentError",
+    "InvalidAtmosphereStateError",
     "InvalidBuildRequestError",
+    "InvalidDeltaTError",
+    "InvalidGeometryError",
     "InvalidGridError",
+    "InvalidHeightError",
     "InvalidInstrumentParameterError",
+    "InvalidLatitudeError",
+    "InvalidLongitudeError",
     "InvalidPhysicalInputError",
     "InvalidProductError",
     "InvalidResponseError",
     "InvalidRunRequestError",
     "InvalidSelectionError",
     "InvalidSignalError",
+    "InvalidSkyBasisSpecError",
+    "InvalidSolarSpectrumError",
     "InvalidSpectrumError",
+    "InvalidTimeError",
+    "InvalidVectorError",
     "LimitExceededError",
     "MaterialError",
     "MaterialPackFormatError",
@@ -50,8 +71,12 @@ __all__ = [
     "MissingDataError",
     "MissingProvenanceError",
     "MixedScaleError",
+    "NaiveDatetimeError",
+    "NonFiniteInputError",
+    "NonUtcTimezoneError",
     "OrssError",
     "OutputTooLargeError",
+    "OutsideAnalyticValidityError",
     "PackExistsError",
     "PackIntegrityError",
     "PackLicenceError",
@@ -59,6 +84,7 @@ __all__ = [
     "PackNotFoundError",
     "PackVersionError",
     "PackWriteError",
+    "PickleRefusedError",
     "ProductAccessError",
     "ProductClosedError",
     "ProductError",
@@ -71,6 +97,10 @@ __all__ = [
     "ResponseUndersampledError",
     "SamplingError",
     "SchemaExportError",
+    "SkyBasisRegistryError",
+    "SolarPositionError",
+    "SolarSpectrumFileError",
+    "SolarSpectrumFileNotFoundError",
     "SourceOverwriteError",
     "SpecError",
     "SpecLoadError",
@@ -78,6 +108,9 @@ __all__ = [
     "SpectralError",
     "SpectrumShapeError",
     "StoreChangedError",
+    "TableConsistencyError",
+    "TableShapeError",
+    "TableValueError",
     "TargetExistsError",
     "TruncatedDataError",
     "UnknownMaterialClassError",
@@ -85,11 +118,14 @@ __all__ = [
     "UnknownSpectrumError",
     "UnreplaceableTargetError",
     "UnsafePathError",
+    "UnsupportedArrayTypeError",
     "UnsupportedCodecError",
     "UnsupportedFormatVersionError",
     "UnsupportedProductError",
+    "UnsupportedSkyBasisError",
     "UnusableAxisError",
     "WorkingDirectoryTargetError",
+    "YearOutOfRangeError",
 ]
 
 
@@ -506,3 +542,165 @@ class MixedScaleError(SamplingError):
         super().__init__(message)
         self.class_name = class_name
         self.scales = scales
+
+
+class AtmosphereError(OrssError, ValueError):
+    """Base class for invalid values given to the atmosphere data model
+    (:mod:`orss.atmosphere`)."""
+
+
+class SolarPositionError(AtmosphereError):
+    """Base class for invalid values given to the solar position functions
+    (:mod:`orss.atmosphere.sun`); part of the atmosphere family."""
+
+
+class InvalidTimeError(SolarPositionError):
+    """A time argument is not a ``datetime`` (or a sequence or array of them)."""
+
+
+class NaiveDatetimeError(SolarPositionError):
+    """A datetime has no timezone; attach UTC explicitly."""
+
+
+class NonUtcTimezoneError(SolarPositionError):
+    """A datetime has a UTC offset other than zero; ORSS rejects it rather than converting."""
+
+
+class YearOutOfRangeError(SolarPositionError):
+    """A year lies outside the validity of the solar position algorithm."""
+
+
+class InvalidLatitudeError(SolarPositionError):
+    """A latitude is outside [-90, 90] degrees."""
+
+
+class InvalidLongitudeError(SolarPositionError):
+    """A longitude is outside [-180, 360] degrees."""
+
+
+class NonFiniteInputError(SolarPositionError):
+    """A numeric input is NaN, infinite or not a real number."""
+
+
+class InvalidHeightError(SolarPositionError):
+    """An observer height is outside the range the solar position algorithm accepts."""
+
+
+class InvalidDeltaTError(SolarPositionError):
+    """A delta T (TT - UT1) is outside the range the solar position algorithm accepts."""
+
+
+class InputShapeError(SolarPositionError):
+    """Array arguments of a solar position function cannot be broadcast together."""
+
+
+class InvalidVectorError(SolarPositionError):
+    """A direction vector does not have shape (..., 3) or has zero length."""
+
+
+class InvalidAtmosphereStateError(AtmosphereError):
+    """An ``AtmosphereState`` field is non-finite, not a real number, or outside its range."""
+
+
+class InvalidGeometryError(AtmosphereError):
+    """A ``SunViewGeometry`` field is non-finite, not a real number, or outside its range."""
+
+
+class TableShapeError(AtmosphereError):
+    """An ``AtmosphereTables`` array does not have the required shape, or the number of
+    coefficient rows differs from the number of sky bases."""
+
+
+class TableValueError(AtmosphereError):
+    """An ``AtmosphereTables`` array holds non-finite, negative or out-of-range values."""
+
+
+class UnsupportedArrayTypeError(TableValueError):
+    """A table array is a masked array (its hidden values would be used silently) or a complex
+    array (its imaginary part would be dropped); only plain real arrays are accepted."""
+
+
+class TableConsistencyError(AtmosphereError):
+    """Two ``AtmosphereTables`` fields contradict each other: direct irradiance above the
+    top-of-atmosphere value, or a two-way product above its un-attenuated counterpart."""
+
+
+class PickleRefusedError(AtmosphereError):
+    """Pickling or unpickling an atmosphere object was refused: a pickle that restores state
+    directly (instead of going through the constructor, which validates), or an instance of a
+    subclass (which the constructor-based reduction would silently turn into the base class)."""
+
+
+class CacheError(AtmosphereError):
+    """Base class for errors of the atmosphere table cache (:mod:`orss.atmosphere.cache`)."""
+
+
+class CacheDirectoryError(CacheError):
+    """The cache directory path exists and is not a directory, or cannot be created."""
+
+
+class CacheReentryError(CacheError):
+    """``TableCache.get_or_compute`` was called for a key whose computation is already running
+    in the same thread (a backend that asks the cache for its own entry): waiting would never
+    end."""
+
+
+class CacheKeyError(CacheError):
+    """A cache key input (backend name, version or class) is text that cannot be encoded as
+    UTF-8, such as a lone surrogate."""
+
+
+class CacheStoreError(CacheError):
+    """The cache could not write an entry (disk full, permission denied, ...). The original
+    ``OSError`` is ``__cause__``; no temporary file is left behind."""
+
+
+class CacheStoreWarning(UserWarning):
+    """``TableCache.get_or_compute`` computed the tables but could not store them; the tables
+    were returned. The message names the entry and the cause."""
+
+
+class CacheEntryPathError(CacheError):
+    """A cache entry path is a symbolic link; the cache never follows or replaces one."""
+
+
+class UnsupportedSkyBasisError(AtmosphereError):
+    """A sky basis cannot be rebuilt exactly from its name and spec through the registry of
+    :func:`orss.atmosphere.register_sky_basis`: its name is not registered, or the registered
+    factory returns something different. Register the basis before building tables with it."""
+
+
+class SkyBasisRegistryError(AtmosphereError):
+    """A sky basis registration is invalid: an empty name, a factory that is not callable, or a
+    name that is already registered with a different factory."""
+
+
+class InvalidSkyBasisSpecError(AtmosphereError):
+    """A sky basis spec is not a JSON-serialisable dict, or its factory rejected it."""
+
+
+class BackendResultMismatchError(CacheError):
+    """A backend returned tables whose backend name, version, state, geometry or grid differ
+    from the request; nothing is cached."""
+
+
+class InvalidSolarSpectrumError(AtmosphereError):
+    """A solar irradiance spectrum, or the arguments that build one, is invalid."""
+
+
+class InvalidAnalyticArgumentError(AtmosphereError):
+    """An argument of a public function of the analytic backend (``orss.atmosphere.analytic``)
+    is outside the range documented for it. The message names the argument and the valid range."""
+
+
+class OutsideAnalyticValidityError(AtmosphereError):
+    """The analytic single-scattering backend was asked for a case outside its stated validity:
+    a zenith angle, slant optical depth or wavelength beyond the documented limits."""
+
+
+class SolarSpectrumFileError(InvalidSolarSpectrumError):
+    """A solar irradiance text file is too large, has a malformed line, or has too few rows."""
+
+
+class SolarSpectrumFileNotFoundError(SolarSpectrumFileError):
+    """A solar irradiance text file does not exist or is not a regular file."""
