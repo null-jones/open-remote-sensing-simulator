@@ -3,6 +3,7 @@
 import copy
 import math
 import pickle
+import re
 import time
 
 import numpy as np
@@ -10,6 +11,7 @@ import pytest
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 from scipy.integrate import quad, trapezoid
+from scipy.optimize import brentq
 from scipy.special import erf, erfinv
 
 from orss.core import (
@@ -26,8 +28,10 @@ from orss.core import (
     TabulatedResponse,
     _arrays,
 )
+from orss.core import response as response_module
 from orss.core.response import (
     CENTROID_TOLERANCE_FWHM,
+    MAX_TRUNCATION_SIGMA,
     MIN_TRUNCATION_SIGMA,
     RMS_WIDTH_TOLERANCE,
 )
@@ -137,8 +141,11 @@ def test_truncation_sigma_boundary() -> None:
         SuperGaussianResponse(800.0, 20.0, 8.0),
         SuperGaussianResponse(1200.0, 15.0, 3.3),
         TabulatedResponse.from_arrays([600, 603, 612, 628, 631], [0.0, 0.8, 1.0, 0.9, 0.0]),
+        # Strongly skewed: peak at 502 nm, long low tail to 560 nm, so the centroid is neither
+        # the peak nor the midpoint of the support and is genuinely computed.
+        TabulatedResponse.from_arrays([500.0, 502.0, 520.0, 560.0], [0.0, 3.0, 0.5, 0.0]),
     ],
-    ids=["gauss-k4", "gauss", "supergauss8", "supergauss3.3", "table"],
+    ids=["gauss-k4", "gauss", "supergauss8", "supergauss3.3", "table", "skewed-table"],
 )
 def test_exact_moments_match_quad(response: SpectralResponse) -> None:
     """WP-1.1 AC5: integral, centroid, rms width and equivalent width equal scipy quad of
@@ -160,6 +167,26 @@ def test_exact_moments_match_quad(response: SpectralResponse) -> None:
     )
     assert response.integral_nm(hi + 1.0, hi + 5.0) == 0.0
     assert response.integral_nm(mid, mid - 1.0) == 0.0
+
+
+def test_skewed_table_centroid_is_computed_not_stored() -> None:
+    """WP-1.1b item 9: for the skewed table the centroid is the closed-form trapezoid-sum
+    ∫ λ R / ∫ R, and differs from the peak (502 nm) and from the support midpoint (530 nm) by
+    more than 10 nm, so it cannot be returned from a stored value. Oracle: the area and first
+    moment of each linear segment in closed form (tolerance 1e-12 relative: float64)."""
+    x = np.array([500.0, 502.0, 520.0, 560.0])
+    y = np.array([0.0, 3.0, 0.5, 0.0])
+    area = 0.0
+    first = 0.0
+    for a, b, ya, yb in zip(x[:-1], x[1:], y[:-1], y[1:], strict=True):
+        slope = (yb - ya) / (b - a)
+        # ∫_a^b (ya + slope (t - a)) dt and ∫_a^b t (ya + slope (t - a)) dt
+        area += ya * (b - a) + slope * (b - a) ** 2 / 2
+        first += ya * (b**2 - a**2) / 2 + slope * ((b**3 - a**3) / 3 - a * (b**2 - a**2) / 2)
+    centroid = TabulatedResponse.from_arrays(x, y).centroid_nm
+    assert centroid == pytest.approx(first / area, rel=1e-12, abs=0)
+    assert abs(centroid - 502.0) > 10.0
+    assert abs(centroid - 530.0) > 10.0
 
 
 def test_gaussian_rms_and_equivalent_width_closed_forms() -> None:
@@ -193,9 +220,10 @@ def test_gaussian_rms_and_equivalent_width_closed_forms() -> None:
         ((500.0, None), "real number"),
         ((500.0, 10.0, "6"), "real number"),
         ((500.0, 10**400), "float64 range"),
-        ((500.0, 1e-300), "cannot represent"),
-        ((1e6, 1e-11), "cannot represent"),
-        ((500.0, 1e308), "cannot represent"),
+        ((500.0, 1e-300), "fwhm_nm must be between"),
+        ((1e6, 1e-11), "fwhm_nm must be between"),
+        ((500.0, 1e308), "fwhm_nm must be between"),
+        ((1e12, 1e-6), "cannot represent"),  # in range, but 1e-6 nm is below the ulp at 1e12
     ],
 )
 def test_invalid_gaussian_raises(args: tuple[object, ...], match: str) -> None:
@@ -231,8 +259,20 @@ def test_super_gaussian_definition_and_order_two_is_the_gaussian() -> None:
     for order in (2.0, 4.0, 8.0, 20.0):
         r = SuperGaussianResponse(900.0, 30.0, order)
         np.testing.assert_allclose(r.evaluate([885.0, 915.0]), 0.5, rtol=4 * EPS)
-        assert r.fwhm_nm == 30.0
-        assert r.centroid_nm == 900.0
+        # Centroid and FWHM from the evaluated function alone (not the stored fields): the
+        # centroid by scipy quad (breakpoints at the centre and the half-maximum points), the
+        # half-maximum crossings by Brent's root finder on R - 1/2. Tolerance 1e-9 relative:
+        # quad at epsrel 1e-12 / brentq at xtol 1e-12 nm.
+        lo, hi = r.support_nm
+        mass = quad(lambda x: float(r.evaluate(x)), lo, hi, points=[885.0, 900.0, 915.0])[0]
+        first = quad(lambda x: x * float(r.evaluate(x)), lo, hi, points=[885.0, 900.0, 915.0])[0]
+        assert first / mass == pytest.approx(900.0, rel=1e-9, abs=0)
+        left = brentq(lambda x: float(r.evaluate(x)) - 0.5, lo, 900.0, xtol=1e-12)
+        right = brentq(lambda x: float(r.evaluate(x)) - 0.5, 900.0, hi, xtol=1e-12)
+        assert right - left == pytest.approx(30.0, rel=1e-9, abs=0)
+        assert 0.5 * (left + right) == pytest.approx(900.0, rel=1e-9, abs=0)
+        assert r.fwhm_nm == pytest.approx(right - left, rel=1e-9, abs=0)
+        assert r.centroid_nm == pytest.approx(first / mass, rel=1e-9, abs=0)
     g = GaussianResponse(900.0, 30.0, 5.0)
     s2 = SuperGaussianResponse(900.0, 30.0, 2.0, 5.0)
     wl = np.linspace(850.0, 950.0, 1001)
@@ -413,9 +453,11 @@ def test_tabulated_copy_of_gaussian_matches_analytic(
             np.sin(wl_grid / 9.0) + 2.0,
         ]
     )
+    # Both nodal: the comparison is of the same quadrature applied to the table and to the
+    # analytic response (a table defaults to the projected rule, which broadens by h^2/6).
     np.testing.assert_allclose(
-        BandSet([table], GRID_1NM).apply(spectra),
-        BandSet([analytic], GRID_1NM).apply(spectra),
+        BandSet([table], GRID_1NM, quadrature="nodal").apply(spectra),
+        BandSet([analytic], GRID_1NM, quadrature="nodal").apply(spectra),
         rtol=band_rtol,
     )
 
@@ -471,16 +513,16 @@ def test_boxcar_band_average_is_exact_trapezoid_on_non_uniform_grids(
     nodal band average must equal the exact integral of the interpolant over the span divided
     by the span (scipy's trapezoid, an independent implementation), on any non-uniform grid;
     the projected rule gives the same value (the hat functions integrate R = 1 exactly).
-    Tolerance: 1e-12 relative (summation order and width rounding). At least 20 steps with
-    step ratios up to 3, so the boxcar is resolved and the guard accepts it."""
+    Tolerance: 1e-12 relative (summation order and width rounding). The table defaults to the
+    projected rule; the nodal rule is not exercised here because its multi-offset guard
+    (correctly) refuses a hard-edged boxcar whose edge can fall between nodes."""
     wl = 600.0 + np.concatenate(([0.0], np.cumsum(steps)))
     grid = SpectralGrid(wl)
     boxcar = TabulatedResponse.from_arrays(wl, np.ones(wl.size))
     values = np.random.default_rng(seed).uniform(0.5, 2.0, wl.size)
     expected = trapezoid(values, wl) / (wl[-1] - wl[0])
-    for quadrature in ("nodal", "projected"):
-        got = boxcar.band_average(radiance(grid, values), quadrature=quadrature)
-        assert got == pytest.approx(expected, rel=1e-12, abs=0)
+    got = boxcar.band_average(radiance(grid, values))
+    assert got == pytest.approx(expected, rel=1e-12, abs=0)
     assert boxcar.coverage(grid) == 1.0
 
 
@@ -598,8 +640,8 @@ def test_guard_refuses_steep_tabulated_edges_on_a_coarse_grid(offset: float) -> 
     r = TabulatedResponse.from_arrays([600.0, 601.0, 621.0, 622.0], [0.0, 1.0, 1.0, 0.0])
     grid = SpectralGrid.regular(400.0 + offset, 1000.0 + offset, 5.0)
     with pytest.raises(ResponseUndersampledError, match="does not resolve"):
-        r.weights(grid)
-    r.weights(grid, quadrature="projected")
+        r.weights(grid, quadrature="nodal")
+    r.weights(grid)  # a table defaults to the projected rule
 
 
 @pytest.mark.parametrize("offset", [0.25, 0.75])
@@ -647,9 +689,11 @@ def test_response_between_nodes_with_zero_weight_is_undersampled() -> None:
     grid = SpectralGrid.regular(400.0, 1000.0, 10.0)
     narrow = TabulatedResponse.from_arrays([501.0, 505.0, 509.0], [0.0, 1.0, 0.0])
     with pytest.raises(ResponseUndersampledError, match="finer grid"):
-        narrow.weights(grid)
+        narrow.weights(grid, quadrature="nodal")
     with pytest.raises(ResponseUndersampledError, match="band 0"):
-        BandSet([narrow], grid)
+        BandSet([narrow], grid, quadrature="nodal")
+    # The projected rule (the table's default) gives the neighbouring nodes their share.
+    assert narrow.weights(grid).sum() == pytest.approx(1.0, rel=1e-14, abs=0)
 
 
 # ------------------------------------------------------------------ AC5: coverage
@@ -669,12 +713,19 @@ def test_bands_cut_by_a_grid_end_are_refused_unless_accepted() -> None:
     # The response is truncated at 6 sigma; the needed start solves the truncated CDF.
     mass = erf(6 / math.sqrt(2))
     needed = 400.0 - sigma * math.sqrt(2) * float(erfinv(mass * (2 * DEFAULT_MIN_COVERAGE - 1)))
-    assert f"start at {needed:.6g} nm" in str(info.value)
+    # Advice is rounded outward (down for a start) at the printed 6 digits: at or below the
+    # exact start and within one unit of the last printed digit (1e-3 nm at 387 nm).
+    advised = float(re.search(r"start at (\S+) nm", str(info.value)).group(1))  # type: ignore[union-attr]
+    assert needed - 1e-3 < advised <= needed + 1e-6
     with pytest.raises(ResponseTruncatedError, match="end at"):
         GaussianResponse(1000.0, 10.0).weights(grid)
-    weights = r.weights(grid, min_coverage=0.4)
+    # Accepting the truncation: the projected rule (exact in centroid at a cut). The nodal rule
+    # is only second order at a hard cut and is refused here (FWHM/step 10, cut at the peak).
+    with pytest.raises(ResponseUndersampledError, match="cut by the grid end"):
+        r.weights(grid, min_coverage=0.4)
+    weights = r.weights(grid, min_coverage=0.4, quadrature="projected")
     assert weights.sum() == pytest.approx(1.0, rel=1e-14, abs=0)
-    bands = BandSet([r], grid, min_coverage=0.4)
+    bands = BandSet([r], grid, min_coverage=0.4, quadrature="projected")
     assert bands.coverage[0] == pytest.approx(0.5, rel=1e-12, abs=0)
     assert bands.centroid_nm[0] > 400.0
     with pytest.raises(ResponseTruncatedError, match="band 0"):
@@ -785,7 +836,11 @@ def test_nan_at_zero_tabulated_weight_is_ignored() -> None:
     values = np.full(grid.size, 3.0)
     values[5] = np.nan  # 505 nm, R = 0
     values[15] = np.nan  # 515 nm, R = 0
-    assert r.band_average(radiance(grid, values)) == pytest.approx(3.0, rel=1e-14, abs=0)
+    assert r.band_average(radiance(grid, values), quadrature="nodal") == pytest.approx(
+        3.0, rel=1e-14, abs=0
+    )
+    # Under the projected rule the node at 505 nm carries the hat-function share of the ramp.
+    assert np.isnan(r.band_average(radiance(grid, values)))
 
 
 def test_masked_input_is_missing_not_its_fill_value() -> None:
@@ -1056,10 +1111,11 @@ def test_band_set_is_frozen_and_exposes_read_only_arrays() -> None:
     """WP-1.1 AC6 (item 13): no attribute can be set or deleted; every array is read-only;
     per-band coverage, centroid, FWHM and equivalent width are exposed; copies are self."""
     responses = [GaussianResponse(500.0, 10.0), SuperGaussianResponse(2497.0, 10.0, 8.0)]
-    bands = BandSet(responses, GRID_1NM, min_coverage=0.4)
+    bands = BandSet(responses, GRID_1NM, min_coverage=0.4, quadrature="projected")
     assert bands.grid is GRID_1NM
     assert bands.responses == tuple(responses)
-    assert bands.quadrature == "nodal"
+    assert bands.quadrature == "projected"
+    assert bands.quadratures == ("projected", "projected")
     assert bands.min_coverage == 0.4
     with pytest.raises(AttributeError):
         bands._coverage = np.zeros(2)  # type: ignore[misc]
