@@ -114,7 +114,7 @@ class Workspace:
             resolved = path.resolve(strict=True)
         except OSError:
             raise InvalidProjectError(
-                f"workspace root {str(path)!r} does not exist; create it or pass create=True"
+                f"workspace root {str(path)!r} does not exist; create the folder, or use --create (create=True in Python)"
             ) from None
         if not resolved.is_dir():
             raise InvalidProjectError(f"workspace root {str(resolved)!r} is not a directory")

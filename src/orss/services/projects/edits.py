@@ -77,12 +77,12 @@ def _describe(kind: DocumentKind, name: str, number: int | None, state: ViewStat
     if state.holds is not None:
         return (
             f"{path} holds the content of revision {state.holds}, not of the current revision "
-            f"{number}; the next save replaces it (take_in_edits makes it current)"
+            f"{number}; the next save replaces it unless it is taken in as a new revision first"
         )
     return (
         f"{path} was edited by hand and is not what revision {number} holds; the documents here "
         "are the saved revisions, so the edit has no effect and saving is refused until it is "
-        "taken in (take_in_edits) or discarded (discard_document_edit)"
+        "taken in as a new revision or discarded"
     )
 
 
