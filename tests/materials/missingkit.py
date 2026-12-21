@@ -1,7 +1,7 @@
 """Helpers for the missing-data tests (WP-1.3e): synthetic spectra and the preparation pipeline.
 
 ``pipeline`` does what ``materials.build`` does for one spectrum: axis to nm, ``prepare``,
-resampling with ``orss.core`` by the method ``prepare`` chose, then ``assess_pack_row``.
+resampling with ``resample_to_grid``, then ``assess_pack_row``.
 The oracles in the tests are written out from the rule, not taken from these functions.
 """
 
@@ -12,15 +12,15 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from orss.core import SpectralGrid, interpolate_array, rebin_array
+from orss.core import SpectralGrid
 from orss.materials.processing import (
-    REBIN,
     PackRow,
     Prepared,
     Rejected,
     assess_pack_row,
     axis_to_nm,
     prepare,
+    resample_to_grid,
 )
 from orss.materials.selection import ProcessingOptions
 
@@ -81,12 +81,10 @@ def pipeline(
         grid=grid,
         coverage_nm=None,
         options=options,
-        grid_min_step_nm=float(np.diff(grid.wavelength_nm).min()),
     )
     if isinstance(prepared, Rejected):
         return Outcome(None, None, prepared)
-    resample = rebin_array if prepared.method == REBIN else interpolate_array
-    resampled = resample(prepared.values, prepared.grid, grid)
+    resampled = resample_to_grid(prepared.grid, prepared.values[None, :], grid)[0][0]
     row = assess_pack_row(resampled, grid, options)
     if isinstance(row, Rejected):
         return Outcome(prepared, None, row)

@@ -455,4 +455,4 @@ def test_flushing_in_small_groups_gives_the_same_pack(
     small = build_pack([path], GRID)
     assert len(reference) == 8
     assert small == reference
-    assert {r.resampling for r in small.records} == {"interpolate", "rebin"}
+    assert {r.resampling for r in small.records} == {"point_value", "mixed"}

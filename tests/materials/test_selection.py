@@ -249,7 +249,8 @@ def test_processing_options_defaults_and_round_trip() -> None:
     assert not hasattr(options, "keep_wide_gaps")  # removed by WP-1.3e (R5)
     assert options.clip_tolerance == 0.02
     assert options.scale_median_limit == 1.5
-    assert options.rebin_min_step_ratio == 3.0
+    assert not hasattr(options, "rebin_min_step_ratio")  # removed by WP-1.3f: per-point rule
+    assert "rebin_min_step_ratio" not in options.to_dict()
     assert ProcessingOptions.from_dict(options.to_dict()) == options
     custom = ProcessingOptions(
         required_ranges_nm=[(500, 600), (900.0, 950.0)],  # type: ignore[arg-type]
@@ -287,8 +288,6 @@ def test_processing_options_defaults_and_round_trip() -> None:
         {"clip_tolerance": 0.5},
         {"scale_median_limit": 1.0},
         {"scale_median_limit": 1.02},  # must exceed 1 + clip_tolerance (0.02)
-        {"rebin_min_step_ratio": 0.99},
-        {"rebin_min_step_ratio": True},
     ],
 )
 def test_invalid_processing_options_are_refused(kwargs: dict[str, Any]) -> None:
@@ -298,9 +297,9 @@ def test_invalid_processing_options_are_refused(kwargs: dict[str, Any]) -> None:
 
 
 def test_processing_option_boundaries_are_accepted() -> None:
-    """WP-1.3 AC5/AC6: zero gap, zero tolerance, ratio exactly 1 and a limit just above 1+tol
+    """WP-1.3 AC5/AC6: zero gap, zero tolerance and a limit just above 1+tol
     are valid."""
-    ProcessingOptions(max_gap_nm=0.0, clip_tolerance=0.0, rebin_min_step_ratio=1.0)
+    ProcessingOptions(max_gap_nm=0.0, clip_tolerance=0.0)
     ProcessingOptions(clip_tolerance=0.1, scale_median_limit=1.2)
     with pytest.raises(InvalidSelectionError):
         ProcessingOptions(clip_tolerance=0.1, scale_median_limit=1.1)
@@ -589,3 +588,10 @@ def test_class_rules_in_a_build(tmp_path: Path) -> None:
     assert pack.members("soil") == ("synth:s2",)
     reversed_pack = build(tmp_path, rows, class_rules=rules[::-1])
     assert reversed_pack.members("Built") == ("synth:s0", "synth:s1")
+
+
+def test_required_range_entry_that_is_not_a_pair_is_refused() -> None:
+    """WP-1.3f coverage: an entry that is a number, not a (low_nm, high_nm) pair, is refused with
+    the entry in the message."""
+    with pytest.raises(InvalidSelectionError, match=r"must be \(low_nm, high_nm\) pairs, got 5"):
+        ProcessingOptions(required_ranges_nm=[5])  # type: ignore[list-item]
