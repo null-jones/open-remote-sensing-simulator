@@ -1,9 +1,12 @@
 """Reading OpenSpecLib Format v1 collection files with pyarrow, checking conformance.
 
 :func:`open_collection` checks the footer (rule F1) and the schema (F2 types, F3, F4 types)
-without reading any rows. :meth:`CollectionFile.rows` then streams the rows in batches of at
-most :data:`BATCH_ROWS`, checking every row against F2 (nulls, empty strings), F5 to F11 and,
-after the last row, F12. Any violation raises :class:`~orss.errors.CollectionFormatError`
+without reading any rows; before the Parquet footer is parsed its length word is checked against
+:data:`MAX_PARQUET_FOOTER_BYTES`, and the row count against :data:`MAX_ROWS_PER_FILE`.
+:meth:`CollectionFile.rows` then streams the rows one row group at a time, in batches of at
+most :data:`BATCH_ROWS` that never span two row groups (so peak memory is bounded by the limits
+of one row group, not by the batch size), checking every row against F2 (nulls, empty strings),
+F5 to F11 and, after the last row, F12. Any violation raises :class:`~orss.errors.CollectionFormatError`
 naming the rule; a ``format_version`` with a major version other than 1 raises
 :class:`~orss.errors.UnsupportedFormatVersionError`. Every row is checked, whether or not it
 is later selected, so the verdict on a file does not depend on the selection.
