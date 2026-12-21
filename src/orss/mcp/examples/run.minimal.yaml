@@ -1,0 +1,8 @@
+# The scene must already be saved in the project (here under the name "main").
+# A sensor or atmosphere is either {preset: <id>} or {path: sensors/<name>.yaml}.
+kind: run
+schema_version: 0
+scene: {path: scenes/main.yaml}
+sensor: {preset: sentinel2a_msi}
+atmosphere: {preset: us_standard_clear}
+seed: 1          # same seed, same result

@@ -1,0 +1,13 @@
+# The car park seen by a UAV multispectral camera through hazy urban air.
+kind: run
+schema_version: 0
+metadata:
+  name: Car park, UAV camera, hazy
+scene: {path: scenes/vehicles.yaml}
+sensor: {path: sensors/uav_multispectral.yaml}
+atmosphere: {path: atmospheres/hazy_urban.yaml}
+spectral_grid: {type: regular, start_nm: 400, stop_nm: 1000, step_nm: 1}
+transfer_step_nm: 5
+samples_per_pixel: 128
+seed: 7
+outputs: [radiance, dn, material_id, class_mask, instance_mask]

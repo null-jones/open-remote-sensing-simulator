@@ -1,0 +1,184 @@
+"""The guide, the examples, resources and prompts (static content; no behaviour)."""
+
+import json
+from importlib import resources
+from typing import Literal, get_args
+
+import mcp_types as types
+from mcp.shared.exceptions import MCPError
+
+from orss.services.specs.preset_catalog import PresetKind, list_presets, preset_file
+from orss.services.specs.schema_export import json_schema
+
+__all__ = [
+    "GUIDE",
+    "INSTRUCTIONS",
+    "DocumentKind",
+    "ExampleSize",
+    "example",
+    "get_prompt",
+    "list_prompts",
+    "list_resources",
+    "read_resource",
+]
+
+DocumentKind = Literal["scene", "sensor", "atmosphere", "run"]
+ExampleSize = Literal["minimal", "full"]
+
+INSTRUCTIONS = (
+    "ORSS simulates what a sensor sees looking at a 3D scene through an atmosphere. You build "
+    "and check the YAML documents that describe a simulation. Call get_guide first."
+)
+
+GUIDE = """\
+# Working with ORSS
+
+ORSS simulates spectral imagery. A PROJECT holds four kinds of DOCUMENT (YAML):
+- scene: flat ground, objects, their materials, the sun
+- sensor: spectral bands, camera, platform altitude (or use a preset)
+- atmosphere: profile, aerosol, water vapour (or use a preset)
+- run: which scene, sensor and atmosphere to simulate, seed and outputs
+
+## Workflow
+1. open_project (no argument lists projects) or create_project.
+2. get_schema(kind) gives a minimal and a full example. Copy and edit them.
+3. write_document for the scene, then sensor and atmosphere (skip for presets), then the run.
+   A run can only be saved after what it refers to.
+4. To change part of a document use patch_document; dry_run=true tries it without saving.
+5. check_documents(project, run) after ANY later change: editing a scene or sensor can break a
+   run that was saved earlier, and the edit itself is accepted.
+
+## How results work
+- A write that does not validate is NOT saved: valid=false with issues (document, path as a
+  JSON Pointer, message saying what is valid). Fix those paths and try again.
+- Changing an existing document with write_document needs base_revision (the revision number
+  you read). If someone saved in between you get revision_conflict: re-read, redo your change.
+- Every save keeps the old revision: get_history, then restore_revision to go back.
+
+## Conventions
+- Units are in field names (_m, _nm, _deg). Reflectance is a fraction 0 to 1.
+- Frame: x east, y north, z up, metres. Ground is z = 0. Boxes, spheres and cylinders are
+  centred on their origin, so a box standing on the ground has z = height / 2.
+- Solar azimuth is clockwise from north; object rotation about z is counter-clockwise.
+- Names (projects, documents, ids): lowercase letters, digits, _ and -.
+
+## Not available yet
+- Rendering: nothing produces images yet, so no job can be started from here. Say so if the
+  user asks for an image; do not invent results.
+- Spectral-library search: give materials as constant or tabulated reflectance. Library
+  spectrum_ids are accepted but not checked against a library yet.
+- Uploading mesh files: use box, plane, sphere and cylinder geometry.
+"""
+
+
+def example(kind: DocumentKind, size: ExampleSize) -> str:
+    """The text of one packaged example document."""
+    return (resources.files("orss.mcp") / "examples" / f"{kind}.{size}.yaml").read_text("utf-8")
+
+
+def _schema_text(kind: DocumentKind) -> str:
+    return json.dumps(json_schema(kind), separators=(",", ":"))
+
+
+def _catalogue() -> dict[str, tuple[str, str]]:
+    """URI to (description, mime type) of every resource."""
+    found = {"orss://guide": ("How to work with ORSS", "text/markdown")}
+    for kind in get_args(DocumentKind):
+        found[f"orss://schemas/{kind}"] = (f"JSON Schema of a {kind}", "application/schema+json")
+        for size in get_args(ExampleSize):
+            found[f"orss://examples/{kind}/{size}"] = (
+                f"A {size} valid {kind}",
+                "application/yaml",
+            )
+    for preset_kind in get_args(PresetKind):
+        for preset_id in list_presets(preset_kind):
+            found[f"orss://presets/{preset_kind}/{preset_id}"] = (
+                f"The {preset_kind} preset {preset_id}",
+                "application/yaml",
+            )
+    return found
+
+
+def list_resources() -> list[types.Resource]:
+    return [
+        types.Resource(uri=uri, name=uri.removeprefix("orss://"), description=d, mime_type=m)
+        for uri, (d, m) in _catalogue().items()
+    ]
+
+
+def read_resource(uri: str) -> types.ReadResourceResult:
+    """The content of a listed resource. Only listed URIs exist: nothing is resolved as a path."""
+    found = _catalogue().get(uri)
+    if found is None:
+        raise MCPError(
+            code=types.INVALID_PARAMS,
+            message=f"no resource {uri[:200]!r}; list the resources to see the valid URIs",
+        )
+    parts = uri.removeprefix("orss://").split("/")
+    if parts[0] == "guide":
+        text = GUIDE
+    elif parts[0] == "schemas":
+        text = _schema_text(parts[1])  # type: ignore[arg-type]
+    elif parts[0] == "examples":
+        text = example(parts[1], parts[2])  # type: ignore[arg-type]
+    else:
+        text = preset_file(parts[1], parts[2]).read_text("utf-8")  # type: ignore[arg-type]
+    return types.ReadResourceResult(
+        contents=[types.TextResourceContents(uri=uri, mime_type=found[1], text=text)]
+    )
+
+
+_PROMPTS = {
+    "build_scene": (
+        "Build a scene from a description",
+        "description",
+        "What should be in the scene",
+        "Build a simulation in ORSS from this description:\n\n{value}\n\n"
+        "Start with get_guide. Save a scene and a run (use sensor and atmosphere presets unless "
+        "the description asks otherwise), then check_documents on the run. Report what you "
+        "built, the assumptions you made (sizes, positions, reflectances) and any warnings.",
+    ),
+    "check_project": (
+        "Find and repair problems in a project",
+        "project",
+        "The project's slug",
+        "Look for problems in the ORSS project {value!r}: open_project, then check_documents for "
+        "each run. Explain each problem, repair it with patch_document and check again.",
+    ),
+}
+
+
+def list_prompts() -> list[types.Prompt]:
+    return [
+        types.Prompt(
+            name=name,
+            description=title,
+            arguments=[types.PromptArgument(name=arg, description=about, required=True)],
+        )
+        for name, (title, arg, about, _) in _PROMPTS.items()
+    ]
+
+
+def get_prompt(name: str, arguments: dict[str, str] | None) -> types.GetPromptResult:
+    found = _PROMPTS.get(name)
+    if found is None:
+        raise MCPError(
+            code=types.INVALID_PARAMS,
+            message=f"no prompt {name[:100]!r}; prompts are {', '.join(_PROMPTS)}",
+        )
+    title, argument, _, template = found
+    value = (arguments or {}).get(argument, "")
+    if not value or len(value) > 4000:
+        raise MCPError(
+            code=types.INVALID_PARAMS,
+            message=f"prompt {name} needs the argument {argument!r} (1 to 4000 characters)",
+        )
+    return types.GetPromptResult(
+        description=title,
+        messages=[
+            types.PromptMessage(
+                role="user",
+                content=types.TextContent(type="text", text=template.format(value=value)),
+            )
+        ],
+    )
