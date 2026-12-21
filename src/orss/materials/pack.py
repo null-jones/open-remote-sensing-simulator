@@ -29,6 +29,7 @@ from __future__ import annotations
 import itertools
 import json
 import os
+import re
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
@@ -40,7 +41,12 @@ import pyarrow.parquet as pq
 from numpy.typing import NDArray
 
 from orss.core import BandSet, SpectralGrid
-from orss.errors import MaterialPackFormatError, UnknownMaterialClassError, UnknownSpectrumError
+from orss.errors import (
+    MaterialPackFormatError,
+    PackLicenceError,
+    UnknownMaterialClassError,
+    UnknownSpectrumError,
+)
 from orss.materials._composition import class_dataset_shares
 from orss.materials._pack_hash import canonical_json, content_sha256_of
 from orss.materials._pack_limits import DEFAULT_PACK_LIMITS, TIGHT_PACK_LIMITS, PackLimits
@@ -50,6 +56,7 @@ from orss.materials._pack_save import atomic_write
 from orss.materials._pack_schema import (
     CURRENT,
     DERIVED_KEYS,
+    FOOTER_KEYS,
     PACK_FOOTER_KEY,
     PACK_FORMAT_VERSION,
     RECORD_COLUMNS,
@@ -62,7 +69,9 @@ from orss.materials._pack_verify import (
     check_new_fields,
     check_values,
     derived_views,
+    verify_consistency,
 )
+from orss.materials._progress import ProgressCallback
 from orss.materials.licence import LicencePolicy
 from orss.materials.report import Exclusion, ExclusionReport, ReasonCode
 
@@ -84,7 +93,15 @@ __all__ = [
 class MaterialPack:
     """An immutable set of spectra on one grid, grouped into material classes.
 
-    Build one with :func:`orss.materials.build_pack` or read one with :meth:`load`.
+    Build one with :func:`orss.materials.build_pack` or read one with :meth:`load`. The
+    constructor is for code that already holds the parts (the builder, tests); it is **as strict
+    as** :meth:`load`: it sets ``pack_format_version`` itself, requires every footer key and both
+    sections (``sources``, ``exclusions``), re-decides every licence against the recorded policy,
+    and checks the accounting of spectra and exclusions against the sources, so that **every pack
+    that exists can be saved and read back by** :meth:`load` (and is equal to itself after it).
+    Metadata that would not load raises :class:`~orss.errors.MaterialPackFormatError` naming
+    the key. The three ways to make a pack are :func:`~orss.materials.build_pack`,
+    :meth:`load` and :meth:`render_ready`; they all go through this one check.
 
     Invariants (checked on construction and on load): spectra are sorted by id and ids are
     unique; ``values`` has shape ``(n_spectra, grid.size)``, float32, every value in [0, 1]
@@ -103,6 +120,7 @@ class MaterialPack:
         "_columns",
         "_core_json",
         "_digest",
+        "_file_format_version",
         "_index",
         "_missing",
         "_sections",
@@ -118,6 +136,7 @@ class MaterialPack:
     _core_json: str
     _sections: dict[str, bytes]
     _digest: str
+    _file_format_version: str
     _missing: NDArray[np.bool_]
     _classes: dict[str, tuple[int, ...]]
     _index: dict[str, int]
@@ -146,29 +165,83 @@ class MaterialPack:
         array.flags.writeable = False
         core, sections = self._split_metadata(grid, metadata)
         self._assemble(grid, array, columns, core, sections, flags, Records(columns, records))
+        # Everything load checks that does not need the file: the pack must save and load back.
+        sources = json.loads(sections["sources"])
+        exclusions = json.loads(sections["exclusions"])
+        try:
+            ExclusionReport.from_dict(exclusions)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise MaterialPackFormatError(
+                f"metadata 'exclusions' is not an exclusion report "
+                f"(ExclusionReport.to_dict()): {exc!r}"
+            ) from exc
+        try:
+            verify_consistency(
+                {**core, "content_sha256": self._digest}, sources, exclusions, columns, None
+            )
+        except PackLicenceError as exc:
+            raise MaterialPackFormatError(f"metadata: {exc}") from exc
 
     @staticmethod
     def _split_metadata(
         grid: SpectralGrid, metadata: Mapping[str, Any]
     ) -> tuple[dict[str, Any], dict[str, bytes]]:
-        """The footer part and the canonical JSON of each section; every piece stored once."""
+        """The footer part and the canonical JSON of each section; every piece stored once.
+
+        Sets ``pack_format_version``; refuses a different one, a missing key, an unknown key and
+        a value that is not JSON."""
         meta = dict(metadata)
         stored_grid = meta.pop("grid_wavelength_nm", None)
         if stored_grid is not None and not np.array_equal(
             np.asarray(stored_grid, dtype=np.float64), grid.wavelength_nm
         ):
             raise MaterialPackFormatError("metadata grid_wavelength_nm differs from the grid")
-        sections = {name: canonical_json(meta.pop(name, None)) for name in SECTIONS}
+        given_version = meta.pop("pack_format_version", PACK_FORMAT_VERSION)
+        if given_version != PACK_FORMAT_VERSION:
+            raise MaterialPackFormatError(
+                f"metadata pack_format_version is {given_version!r}; the constructor sets it "
+                f"(to {PACK_FORMAT_VERSION!r}), so leave it out"
+            )
+        for key in ("class_dataset_shares", "content_sha256", "file_format_version"):
+            meta.pop(key, None)  # derived or computed, never stored
+        sections: dict[str, bytes] = {}
+        for name in SECTIONS:
+            if meta.get(name) is None:
+                raise MaterialPackFormatError(
+                    f"metadata {name!r} is missing: a pack records the {name} it was built "
+                    "from (see build_pack, or pack.metadata of an existing pack)"
+                )
+            try:
+                sections[name] = canonical_json(meta.pop(name))
+            except (TypeError, ValueError) as exc:
+                raise MaterialPackFormatError(
+                    f"metadata {name!r} is not JSON-serialisable (finite numbers, strings, "
+                    f"lists and objects with string keys only): {exc}"
+                ) from exc
         derived = derived_views(json.loads(sections["sources"]))
-        meta.pop("class_dataset_shares", None)  # derived from the records, never stored
         for key in DERIVED_KEYS:
             given = meta.pop(key, None)
             if given is not None and derived is not None and given != derived[key]:
                 raise MaterialPackFormatError(
                     f"metadata {key!r} disagrees with the sources' footers it is derived from"
                 )
-        meta.pop("content_sha256", None)
+        meta["pack_format_version"] = PACK_FORMAT_VERSION
         meta["grid_wavelength_nm"] = grid.wavelength_nm.tolist()
+        unknown = sorted(set(meta) - set(FOOTER_KEYS))
+        missing = sorted(set(FOOTER_KEYS) - set(meta))
+        if unknown or missing:
+            raise MaterialPackFormatError(
+                f"metadata keys: unknown {unknown}, missing {missing}; a pack has exactly "
+                f"{sorted((*FOOTER_KEYS, *SECTIONS))} (pack_format_version, "
+                "grid_wavelength_nm and the derived views are set or derived by the constructor)"
+            )
+        try:
+            canonical_json(meta)
+        except (TypeError, ValueError) as exc:
+            raise MaterialPackFormatError(
+                f"metadata is not JSON-serialisable (finite numbers, strings, lists and objects "
+                f"with string keys only): {exc}"
+            ) from exc
         return meta, sections
 
     def _assemble(
@@ -181,6 +254,7 @@ class MaterialPack:
         missing: NDArray[np.bool_],
         records: Sequence[SpectrumRecord],
         digest: str | None = None,
+        file_format_version: str = PACK_FORMAT_VERSION,
     ) -> None:
         footer = canonical_json(core)
         computed = content_sha256_of(grid, array, columns, footer, sections)
@@ -201,6 +275,7 @@ class MaterialPack:
         object.__setattr__(self, "_core_json", canonical_json(core).decode("utf-8"))
         object.__setattr__(self, "_sections", sections)
         object.__setattr__(self, "_digest", computed)
+        object.__setattr__(self, "_file_format_version", file_format_version)
         object.__setattr__(self, "_missing", missing)
         object.__setattr__(self, "_index", {sid: row for row, sid in enumerate(ids)})
         object.__setattr__(
@@ -244,9 +319,12 @@ class MaterialPack:
         rules, sources with their footers, licence definitions and citations (derived from the
         sources), ``class_dataset_shares`` (per class, the number and share of its spectra
         from each dataset, derived from the records), exclusion report, software version,
-        ``created`` and ``content_sha256``.
-        Parses the sections each time it is called."""
+        ``created`` and ``content_sha256``; ``file_format_version`` is the format version of the
+        file the pack was read from (the current one for a pack built here), whereas
+        ``pack_format_version`` is the version a :meth:`save` writes. Parses the sections each
+        time it is called."""
         data: dict[str, Any] = json.loads(self._core_json)
+        data["file_format_version"] = self._file_format_version
         for name in SECTIONS:
             value = json.loads(self._sections[name])
             if value is not None:
@@ -256,6 +334,14 @@ class MaterialPack:
             data.update(derived)
         data["class_dataset_shares"] = class_dataset_shares(self.records)
         return data
+
+    @property
+    def format_version(self) -> str:
+        """The format version of the file this pack was read from; :data:`PACK_FORMAT_VERSION` for
+        a pack that was built here. A pack read from an older file of the same major version is
+        upgraded in memory (its new fields filled as ``docs/physics/materials.md`` 6.3 says) and
+        :meth:`save` writes the current version: the original is untouched."""
+        return self._file_format_version
 
     @property
     def content_sha256(self) -> str:
@@ -317,13 +403,18 @@ class MaterialPack:
             raise UnknownSpectrumError(f"no spectrum {spectrum_id!r} in this pack") from None
         return PackSpectrum(self.records[row], self.values[row])
 
-    def sample(self, class_name: str, rng: np.random.Generator) -> PackSpectrum:
-        """Draw one spectrum of a class uniformly at random.
+    def sample_uniform(self, class_name: str, rng: np.random.Generator) -> PackSpectrum:
+        """Draw one spectrum of a class **uniformly over the whole pack**, for tests and
+        exploration. A renderer must not use this: use ``pack.for_run(...).sampler(seed)``.
+
+        Three differences from :meth:`RunView.sampler`: the spectrum may be only partly measured
+        (its values are NaN where it is not: check :attr:`PackSpectrum.has_missing`); it ignores
+        the measurement scale (a leaf spectrum and a canopy spectrum of one class are equally
+        likely); and it is uniform over spectra, which a few large datasets dominate (the default
+        of the sampler is uniform over datasets first, ``docs/physics/materials.md`` 5.4).
 
         The draw is ``members[rng.integers(len(members))]`` over the class's ids in sorted
-        order, so the same generator state gives the same spectrum. The spectrum may be only
-        partly measured: check :attr:`PackSpectrum.has_missing` (its values are NaN where it
-        is not measured); :meth:`render_ready` leaves such spectra out.
+        order, so the same generator state gives the same spectrum.
 
         Args:
             class_name: a name from :attr:`classes`.
@@ -510,6 +601,8 @@ class MaterialPack:
         *,
         policy: LicencePolicy | None = None,
         limits: PackLimits = DEFAULT_PACK_LIMITS,
+        expected_sha256: str | None = None,
+        progress: ProgressCallback | None = None,
     ) -> MaterialPack:
         """Read a pack written by :meth:`save`, refusing a file that is oversized, malformed or
         not self-consistent.
@@ -517,46 +610,85 @@ class MaterialPack:
         What is checked, in order, with :class:`MaterialPackFormatError` (or a subclass)
         naming the file:
 
-        1. *Limits* (``limits``): footer size, rows, grid points, value bytes, section, string
-           and list sizes, from the footer and column metadata, before any data is decoded
-           (:class:`PackLimitError` names the limit).
+        1. *Limits* (``limits``), from the footer alone, before any data page is decoded
+           (:class:`PackLimitError` names the limit): the footer's size; the rows and the
+           decoded value bytes per row group; and, for every column chunk, the number of
+           values it decodes to (read from the footer, see ``docs/physics/materials.md`` 6.5):
+           a scalar column has one per spectrum, the spectrum column one per grid point per
+           spectrum, a list column at most ``max_list_length`` per spectrum, a string column
+           at most ``max_string_bytes`` per string, a section at most ``max_section_bytes``.
+           After a row group is decoded the exact longest list and string are checked and the
+           record columns together against ``max_record_bytes``.
         2. *Structure*: a Parquet file with exactly the documented columns and types, the one
-           footer key, no unknown footer or metadata keys; format version (same major as
-           this reader, minor not greater: :class:`PackVersionError`); a valid grid; Parquet
-           page checksums; values in [0, 1] or NaN with NaN exactly where ``has_missing``;
-           sorted unique ids; finite numbers; the exclusion report parses with consistent
-           totals.
+           footer key, no unknown or repeated footer or metadata keys; format version (same
+           major as this reader, minor not greater: :class:`PackVersionError`) and the columns
+           of exactly that version; a valid grid; Parquet page checksums; values in [0, 1] or
+           NaN with NaN exactly where ``has_missing``; sorted unique ids; finite numbers; the
+           exclusion report parses with consistent totals.
         3. *Content hash*: the SHA-256 recorded in the footer equals the one computed over
            everything the API returns. This detects accidental corruption. It is not tamper
            protection: whoever edits a pack can recompute it.
-        4. *Consistency that does not trust the hash*: every record's licence is re-decided by
-           the pack's recorded policy (with its pinned ``LicenseRef-`` definitions) against
-           the stored licence definitions: a spectrum the policy does not admit, or whose
-           ``license_basis`` differs from the policy's answer, is refused
-           (:class:`PackLicenceError`); a recorded policy named like a built-in policy must
-           not admit anything the built-in does not; the recorded licence counts, citations
-           and source files agree with the records; no id is both in the pack and in the
-           exclusion report; and per collection, spectra plus exclusions equal the rows of the
-           source recorded in ``sources``.
-        5. *Your policy*, if ``policy`` is given: every record must also be admitted by it.
+        4. *Consistency of the file's claims with each other*, which does not trust the hash:
+           every record's licence is re-decided by the pack's **own recorded** policy against
+           the licence definitions the pack **itself** stores; a spectrum that policy does not
+           admit, or whose ``license_basis`` differs from its answer, is refused
+           (:class:`PackLicenceError`); a recorded policy named like a built-in policy must not
+           admit anything the built-in does not; the recorded licence counts, citations and
+           source files agree with the records; no id is both in the pack and in the exclusion
+           report; and per collection, spectra plus exclusions equal the rows of the source
+           recorded in ``sources``.
+        5. ``policy``, if given: every record's licence must also be admitted by it.
+        6. ``expected_sha256``, if given: the content hash the file records must equal it
+           (:class:`PackIntegrityError`), compared before any data is read.
+
+        **What protects against a relabelled pack.** A pack is data: anyone can change a
+        record's ``license`` to ``"CC-BY-4.0"`` and its stored licence definitions to match,
+        save it and recompute the hash. Steps 3 to 5 then pass, because they check the file's
+        claims against the file's own claims: ``policy=`` tells you that the pack *says* every
+        spectrum is admitted by your policy, not that it is true. Only provenance protects:
+        pass ``expected_sha256`` (the ``content_sha256`` of the pack you built or were given by
+        someone you trust, obtained out of band) and any change at all is refused. For a file of
+        an older minor version the hash the file itself records is compared (the upgraded pack
+        has another one).
 
         What it does **not** check: that the file is the one a trusted party wrote (anyone can
         build a self-consistent pack), that ``sources`` match the collection files they name
-        (no such file is read), or the truth of a recorded custom policy.
+        (no such file is read), or the truth of a recorded custom policy. A file whose pages
+        disagree with its own footer is refused when pyarrow reads the page, which is after
+        the page was decoded: for a file from an adversary, also bound the process.
 
         Args:
             path: the file.
-            policy: a policy the caller insists on; ``None`` trusts the recorded one.
+            policy: a policy the file's claims must be consistent with; ``None`` trusts the
+                recorded one. See above: this is not protection against relabelling.
             limits: bounds on the file; :data:`TIGHT_PACK_LIMITS` for untrusted input.
+            expected_sha256: 64 lower-case hex digits: the ``content_sha256`` you expect.
+            progress: called as ``progress(stage, done, total)`` while the file is read
+                (stages ``"reading the footer"``, ``"reading spectra"`` by row group,
+                ``"verifying"``); an exception it raises stops the load.
 
         Raises:
+            PackNotFoundError: there is no file at ``path``.
             MaterialPackFormatError: not a pack, malformed, hash mismatch or inconsistent.
             PackVersionError: another major version or a greater minor version.
             PackLimitError: over a limit.
             PackLicenceError: a licence the recorded policy (or ``policy``) does not admit.
+            PackIntegrityError: the file's hash is not ``expected_sha256``.
+            TypeError, ValueError: an argument has the wrong type or form.
         """
         if policy is not None and not isinstance(policy, LicencePolicy):
             raise TypeError(f"policy must be a LicencePolicy or None, got {type(policy).__name__}")
         if not isinstance(limits, PackLimits):
             raise TypeError(f"limits must be a PackLimits, got {type(limits).__name__}")
-        return load_pack(cls, path, policy, limits)
+        if expected_sha256 is not None:
+            if not isinstance(expected_sha256, str):
+                raise TypeError(
+                    f"expected_sha256 must be a hex string or None, got "
+                    f"{type(expected_sha256).__name__}"
+                )
+            if re.fullmatch(r"[0-9a-f]{64}", expected_sha256) is None:
+                raise ValueError(
+                    "expected_sha256 must be 64 lower-case hexadecimal digits (the "
+                    f"content_sha256 of the pack you expect), got {expected_sha256!r}"
+                )
+        return load_pack(cls, path, policy, limits, expected_sha256, progress)

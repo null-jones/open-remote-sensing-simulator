@@ -17,7 +17,13 @@ import pyarrow.parquet as pq
 from numpy.typing import NDArray
 
 from orss.core import SpectralGrid
-from orss.errors import InvalidGridError, MaterialPackFormatError, PackLimitError
+from orss.errors import (
+    InvalidGridError,
+    MaterialPackFormatError,
+    PackIntegrityError,
+    PackLimitError,
+    PackNotFoundError,
+)
 from orss.materials._pack_hash import canonical_json, content_sha256_of
 from orss.materials._pack_limits import PackLimits, check_limit
 from orss.materials._pack_records import Records
@@ -29,6 +35,7 @@ from orss.materials._pack_schema import (
     RECORD_NAMES,
     SECTIONS,
     Layout,
+    LeafKind,
     check_footer_keys,
     check_version,
 )
@@ -38,6 +45,8 @@ from orss.materials._pack_verify import (
     check_values,
     verify_consistency,
 )
+from orss.materials._parquet_footer import ChunkSize, read_row_group_sizes
+from orss.materials._progress import ProgressCallback, report
 from orss.materials.licence import LicencePolicy
 from orss.materials.report import ExclusionReport
 from orss.materials.tiers import reflectance_tier
@@ -46,7 +55,8 @@ if TYPE_CHECKING:
     from orss.materials.pack import MaterialPack
 
 
-def _read_footer_length(path: str | os.PathLike[str], limits: PackLimits) -> None:
+def _read_footer(path: str | os.PathLike[str], limits: PackLimits) -> bytes:
+    """The raw Thrift footer of the Parquet file, after the footer-size limit is checked."""
     with Path(path).open("rb") as handle:
         size = handle.seek(0, os.SEEK_END)
         if size < 12:
@@ -55,24 +65,47 @@ def _read_footer_length(path: str | os.PathLike[str], limits: PackLimits) -> Non
             )
         handle.seek(size - 8)
         tail = handle.read(8)
-    if tail[4:] != b"PAR1":
-        raise MaterialPackFormatError(
-            "not a readable Parquet file: it does not end with the Parquet magic bytes PAR1 "
-            "(truncated or not Parquet)"
+        if tail[4:] != b"PAR1":
+            raise MaterialPackFormatError(
+                "not a readable Parquet file: it does not end with the Parquet magic bytes PAR1 "
+                "(truncated or not Parquet)"
+            )
+        footer_length = struct.unpack("<I", tail[:4])[0]
+        if footer_length > size - 12:
+            raise MaterialPackFormatError(
+                "not a readable Parquet file: the footer length exceeds the file (truncated)"
+            )
+        check_limit(
+            "max_footer_bytes", footer_length, limits.max_footer_bytes, "the Parquet footer"
         )
-    footer_length = struct.unpack("<I", tail[:4])[0]
-    if footer_length > size - 12:
-        raise MaterialPackFormatError(
-            "not a readable Parquet file: the footer length exceeds the file (truncated)"
-        )
-    check_limit("max_footer_bytes", footer_length, limits.max_footer_bytes, "the Parquet footer")
+        handle.seek(size - 8 - footer_length)
+        return handle.read(footer_length)
 
 
-def _parse_footer(raw: bytes) -> dict[str, Any]:
+def strict_json(raw: bytes | str, what: str) -> Any:
+    """Parse JSON, refusing a repeated object key anywhere (the last would win and a content
+    hash over the parsed value would not notice) and ``NaN`` or ``Infinity``."""
+
     def refuse(token: str) -> Any:
         raise ValueError(f"{token} is not valid JSON")
 
-    footer = json.loads(raw.decode("utf-8"), parse_constant=refuse)
+    def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in items:
+            if key in result:
+                raise MaterialPackFormatError(
+                    f"{what} has the key {key!r} more than once: a pack names each key once "
+                    "(the last would win and the content hash would not show it)"
+                )
+            result[key] = value
+        return result
+
+    text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+    return json.loads(text, parse_constant=refuse, object_pairs_hook=pairs)
+
+
+def _parse_footer(raw: bytes) -> dict[str, Any]:
+    footer = strict_json(raw, "the footer")
     if not isinstance(footer, dict):
         raise MaterialPackFormatError(
             f"the footer must be a JSON object, got {type(footer).__name__}"
@@ -93,23 +126,27 @@ def _grid_of(footer: Mapping[str, Any], limits: PackLimits) -> SpectralGrid:
         raise MaterialPackFormatError(f"the pack grid is not valid: {exc}") from exc
 
 
-def _row_bound(limits: PackLimits, grid_points: int) -> int:
-    """The most bytes one spectrum can occupy, uncompressed, if every string and list is at its
-    limit: values, the 19 string columns, the two string lists, eleven numeric lists, 16 numbers."""
-    text = limits.max_string_bytes + 16
-    lists = limits.max_list_length
-    return 8 * grid_points + 19 * text + 2 * lists * text + 11 * lists * 16 + 16 * 16 + 4096
-
-
 def _chunk_checks(
-    md: Any, limits: PackLimits, grid_points: int, layout: Layout
+    md: Any, raw_footer: bytes, limits: PackLimits, grid_points: int, layout: Layout
 ) -> tuple[list[int], int]:
-    """Check the footer's row-group metadata against ``limits`` before any page is read; return
-    the rows of each spectrum row group and the number of spectrum rows.
+    """Check the footer against ``limits`` before any page is read; return the rows of each
+    spectrum row group and the number of spectrum rows.
 
-    Only the row-group level of the metadata is used (rows, ``total_byte_size`` which is the sum
-    of the uncompressed column-chunk sizes, number of column chunks), never the per-column-chunk
-    objects: in pyarrow 26 building one for a corrupted footer can abort the process.
+    Per column chunk the *decoded* size is known from the footer: ``num_values``, the number of
+    slots the chunk decodes to, whatever its encoding (a run-length encoded page of 25 million
+    zeros is a few bytes in the file). It is read with :mod:`orss.materials._parquet_footer`
+    because pyarrow can abort the process when it builds the object for a corrupted column
+    chunk. Checked here, for every spectrum row group of ``rows`` spectra:
+
+    * a scalar column has ``rows`` slots, ``values`` has ``rows x grid points`` slots;
+    * a list column has at most ``rows x max_list_length`` items (``max_list_length``);
+    * a string column's uncompressed bytes are within ``max_string_bytes`` per slot;
+    * the numeric slots of the record columns fit ``max_record_bytes`` at 8 bytes each;
+    * a section row group has one slot per column and a ``section_data`` chunk of at most
+      ``max_section_bytes`` (plus 4096 bytes of page overhead).
+
+    What this cannot cover is a file whose pages disagree with its own footer: pyarrow refuses
+    it when it reads that page, but it has read the page by then.
     """
     groups = md.num_row_groups
     spectrum_groups = groups - len(SECTIONS)
@@ -130,29 +167,25 @@ def _chunk_checks(
             f"the Parquet columns are {leaves}; expected {list(layout.leaf_paths)} "
             "(unknown or reordered column)"
         )
+    sizes = read_row_group_sizes(raw_footer)
+    if len(sizes) != groups:  # pragma: no cover - the two readers disagree on a corrupt footer
+        raise MaterialPackFormatError(
+            f"the footer lists {len(sizes)} row groups but the Parquet reader finds {groups}"
+        )
     rows_of: list[int] = []
     total = 0
-    per_row = _row_bound(limits, grid_points)
+    declared_record_bytes = 0
     for index in range(groups):
         group = md.row_group(index)
-        rows, size = group.num_rows, group.total_byte_size
-        is_section = index >= spectrum_groups
-        if group.num_columns != len(
-            layout.leaf_paths
-        ):  # pragma: no cover - needs a footer no writer makes; fuzzed
-            raise MaterialPackFormatError(
-                f"row group {index} has {group.num_columns} column chunks; a pack has "
-                f"{len(layout.leaf_paths)}"
+        rows = group.num_rows
+        size = sizes[index]
+        if size.num_rows != rows or len(size.chunks) != len(layout.leaf_kinds):
+            raise MaterialPackFormatError(  # pragma: no cover - fuzzed
+                f"row group {index}: the footer declares {size.num_rows} rows and "
+                f"{len(size.chunks)} column chunks; the Parquet reader finds {rows} rows"
             )
-        if is_section:
-            if rows != 1:  # pragma: no cover - needs a footer no writer makes; fuzzed
-                raise MaterialPackFormatError(f"section row group {index} must have one row")
-            check_limit(
-                "max_section_bytes",
-                size,
-                limits.max_section_bytes + 4096,
-                f"section row group {index} ({SECTIONS[index - spectrum_groups]!r})",
-            )
+        if index >= spectrum_groups:
+            _check_section_group(index, rows, size.chunks, spectrum_groups, limits, layout)
             continue
         if rows < 1:  # pragma: no cover - needs a footer no writer makes; fuzzed
             raise MaterialPackFormatError(f"row group {index} is empty")
@@ -165,29 +198,100 @@ def _chunk_checks(
             limits.max_value_bytes,
             f"the decoded values ({total} spectra x {grid_points} points x 4 bytes)",
         )
-        bound = rows * per_row + 65536
-        if size > bound:  # pragma: no cover - needs a footer no writer makes; fuzzed
-            raise PackLimitError(
-                f"row group {index} ({rows} spectra) declares {size} uncompressed bytes; with "
-                f"max_string_bytes {limits.max_string_bytes}, max_list_length "
-                f"{limits.max_list_length} and {grid_points} grid points it could hold at most "
-                f"{bound}: a string or list is over its limit (max_record_bytes bounds the "
-                "decoded metadata of the whole pack)",
-                limit="max_record_bytes",
-                value=size,
-                bound=bound,
+        for kind, chunk in zip(layout.leaf_kinds, size.chunks, strict=True):
+            declared_record_bytes += _check_chunk(index, rows, kind, chunk, limits, grid_points)
+            check_limit(
+                "max_record_bytes",
+                declared_record_bytes,
+                limits.max_record_bytes,
+                "the decoded metadata columns (from the footer)",
             )
     return rows_of, total
 
 
-def _check_schema(pf: pq.ParquetFile, layout: Layout) -> None:
+def _check_chunk(
+    group: int, rows: int, kind: LeafKind, chunk: ChunkSize, limits: PackLimits, grid_points: int
+) -> int:
+    """Check one column chunk of a spectrum row group; return the bytes it adds to the decoded
+    record columns that the footer already proves (numeric slots at 8 bytes)."""
+    where = f"row group {group}, column {kind.column!r}"
+    slots = chunk.num_values
+    if kind.shape == "section":
+        if slots != rows:
+            raise MaterialPackFormatError(
+                f"{where} holds {slots} values for {rows} spectra; a spectrum row has none here"
+            )
+        return 0
+    if kind.shape == "scalar" and slots != rows:
+        raise MaterialPackFormatError(f"{where} holds {slots} values for {rows} spectra")
+    if kind.shape == "values" and slots != rows * grid_points:
+        raise MaterialPackFormatError(
+            f"values length differs from the grid: {where} holds {slots} items for {rows} "
+            f"spectra, the grid has {grid_points} points ({rows * grid_points} expected)"
+        )
+    if kind.shape == "list":
+        bound = rows * limits.max_list_length
+        if slots < rows:
+            raise MaterialPackFormatError(f"{where} holds {slots} slots for {rows} spectra")
+        if slots > max(bound, rows):
+            raise PackLimitError(
+                f"{where} holds {slots} list items for {rows} spectra; with max_list_length "
+                f"{limits.max_list_length} it can hold at most {bound} (pass a larger "
+                "PackLimits to load if you trust this file)",
+                limit="max_list_length",
+                value=slots,
+                bound=bound,
+            )
+    if kind.text:
+        allowed = slots * (limits.max_string_bytes + 16) + 65_536
+        if chunk.total_uncompressed_size > allowed:
+            raise PackLimitError(
+                f"{where} holds {chunk.total_uncompressed_size} uncompressed bytes of text for "
+                f"{slots} strings; with max_string_bytes {limits.max_string_bytes} it can hold "
+                f"at most {allowed}: a string is over its limit",
+                limit="max_string_bytes",
+                value=chunk.total_uncompressed_size,
+                bound=allowed,
+            )
+        return 0
+    return 0 if kind.shape == "values" else 8 * slots
+
+
+def _check_section_group(
+    index: int,
+    rows: int,
+    chunks: tuple[ChunkSize, ...],
+    spectrum_groups: int,
+    limits: PackLimits,
+    layout: Layout,
+) -> None:
+    name = SECTIONS[index - spectrum_groups]
+    if rows != 1:  # pragma: no cover - needs a footer no writer makes; fuzzed
+        raise MaterialPackFormatError(f"section row group {index} must have one row")
+    for kind, chunk in zip(layout.leaf_kinds, chunks, strict=True):
+        if chunk.num_values != 1:  # pragma: no cover - needs a footer no writer makes; fuzzed
+            raise MaterialPackFormatError(
+                f"section row group {index}: column {kind.column!r} holds {chunk.num_values} "
+                "slots; a section row has one"
+            )
+        if kind.column == "section_data":
+            check_limit(
+                "max_section_bytes",
+                chunk.total_uncompressed_size,
+                limits.max_section_bytes + 4096,
+                f"section row group {index} ({name!r})",
+            )
+
+
+def _check_schema(pf: pq.ParquetFile, layout: Layout, declared: str) -> None:
     schema = pf.schema_arrow
     if schema.names != list(layout.file_names):
         unknown = sorted(set(schema.names) - set(layout.file_names))
         missing = sorted(set(layout.file_names) - set(schema.names))
         raise MaterialPackFormatError(
-            f"the columns are not those of a pack: unknown {unknown}, missing {missing}; "
-            f"expected, in order: {list(layout.file_names)}"
+            f"the columns are not those of a pack of format {declared}: unknown {unknown}, "
+            f"missing {missing}; a file has exactly the columns of the minor version it "
+            f"declares (docs/physics/materials.md 6.3), in order: {list(layout.file_names)}"
         )
     for field in schema:
         expected = layout.file_schema.field(field.name).type
@@ -273,8 +377,8 @@ def _read_sections(
 
 def _parse_section(name: str, blob: bytes) -> Any:
     try:
-        value = json.loads(blob.decode("utf-8"))
-        if canonical_json(value) != blob:  # pragma: no cover - the hash covers these bytes
+        value = strict_json(blob, f"section {name!r}")
+        if canonical_json(value) != blob:
             raise MaterialPackFormatError(f"section {name!r} is not canonical JSON")
     except (UnicodeDecodeError, ValueError) as exc:
         if isinstance(exc, MaterialPackFormatError):
@@ -284,7 +388,12 @@ def _parse_section(name: str, blob: bytes) -> Any:
 
 
 def _read_data(
-    pf: pq.ParquetFile, rows_of: list[int], grid_points: int, limits: PackLimits, layout: Layout
+    pf: pq.ParquetFile,
+    rows_of: list[int],
+    grid_points: int,
+    limits: PackLimits,
+    layout: Layout,
+    progress: ProgressCallback | None = None,
 ) -> tuple[NDArray[np.float32], pa.Table]:
     total = sum(rows_of)
     values = np.empty((total, grid_points), dtype=np.float32)
@@ -292,6 +401,7 @@ def _read_data(
     used = [0]
     row = 0
     for index, rows in enumerate(rows_of):
+        report(progress, "reading spectra", index, len(rows_of))
         group = pf.read_row_group(index, use_threads=False)
         if group.num_rows != rows:  # pragma: no cover - needs a footer no writer makes; fuzzed
             raise MaterialPackFormatError(
@@ -322,6 +432,7 @@ def _read_data(
         )
         tables.append(record_table)
         row += rows
+    report(progress, "reading spectra", len(rows_of), len(rows_of))
     if tables:
         table = pa.concat_tables(tables)
     else:
@@ -390,8 +501,11 @@ def _load_unchecked(
     path: str | os.PathLike[str],
     policy: LicencePolicy | None,
     limits: PackLimits,
+    expected_sha256: str | None,
+    progress: ProgressCallback | None,
 ) -> MaterialPack:
-    _read_footer_length(path, limits)
+    report(progress, "reading the footer", 0, 1)
+    raw_footer = _read_footer(path, limits)
     thrift_limit = min(limits.max_footer_bytes, 1_000_000)
     try:
         pf = pq.ParquetFile(
@@ -412,18 +526,29 @@ def _load_unchecked(
         raise MaterialPackFormatError(f"unknown footer key-value entries {other}")
     footer = _parse_footer(raw)
     layout = LAYOUTS[check_version(footer)]
+    declared: str = footer["pack_format_version"]
     check_footer_keys(footer)
+    if expected_sha256 is not None and footer["content_sha256"] != expected_sha256:
+        raise PackIntegrityError(
+            f"the file records content_sha256 {footer['content_sha256']!r}, not the "
+            f"expected_sha256 {expected_sha256!r}: this is not the pack you expected "
+            "(for a file of an older format version the file's own recorded hash is compared)",
+            expected=expected_sha256,
+            found=str(footer["content_sha256"]),
+        )
     grid = _grid_of(footer, limits)
-    _check_schema(pf, layout)
-    rows_of, _ = _chunk_checks(md, limits, grid.size, layout)
+    _check_schema(pf, layout, declared)
+    rows_of, _ = _chunk_checks(md, raw_footer, limits, grid.size, layout)
+    del raw_footer
     pf = pq.ParquetFile(
         path,
         metadata=md,
         read_dictionary=list(layout.dictionary_paths),
         page_checksum_verification=True,
     )
-    values, table = _read_data(pf, rows_of, grid.size, limits, layout)
+    values, table = _read_data(pf, rows_of, grid.size, limits, layout, progress)
     blobs = _read_sections(pf, len(rows_of), limits, layout)
+    report(progress, "verifying", 0, 1)
     if layout.minor < READ_MINOR:
         table, footer = upgrade_pack(table, values, footer, blobs, grid, layout)
     check_columns(table)
@@ -450,6 +575,7 @@ def _load_unchecked(
         missing,
         Records(table),
         digest=stored,
+        file_format_version=declared,
     )
     check_new_fields(table, values)  # after the checksum: a change is reported as one
     sources = _parse_section("sources", blobs["sources"])
@@ -458,6 +584,7 @@ def _load_unchecked(
         raise MaterialPackFormatError("the pack has no exclusion report")
     ExclusionReport.from_dict(exclusions)
     verify_consistency(footer, sources, exclusions, table, policy)
+    report(progress, "verifying", 1, 1)
     return pack
 
 
@@ -466,13 +593,20 @@ def load_pack(
     path: str | os.PathLike[str],
     policy: LicencePolicy | None,
     limits: PackLimits,
+    expected_sha256: str | None = None,
+    progress: ProgressCallback | None = None,
 ) -> MaterialPack:
     """Read a pack file; every failure is a :class:`~orss.errors.MaterialError` naming ``path``."""
     try:
-        return _load_unchecked(cls, path, policy, limits)
+        return _load_unchecked(cls, path, policy, limits, expected_sha256, progress)
+    except PackIntegrityError as exc:
+        exc.args = (f"{path}: {exc.args[0]}", *exc.args[1:])
+        raise
     except MaterialPackFormatError as exc:
         exc.args = (f"{path}: {exc.args[0]}", *exc.args[1:])
         raise
+    except FileNotFoundError as exc:
+        raise PackNotFoundError(f"no pack file at {str(path)!r}: {exc.strerror or exc}") from exc
     except (
         KeyError,
         TypeError,

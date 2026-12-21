@@ -11,7 +11,7 @@ import numpy as np
 import pyarrow as pa
 import pytest
 from packfile import forge, read_parts, with_column, write_parts
-from packkit import GRID, direct_pack
+from packkit import GRID, direct_pack, valid_metadata
 
 from orss.core import SpectralGrid
 from orss.errors import MaterialPackFormatError
@@ -149,11 +149,20 @@ def test_the_record_sequence_slices_reports_and_compares(plain: Path) -> None:
     assert records == list(records)
 
 
-def test_a_pack_made_without_metadata_has_an_empty_exclusion_report() -> None:
-    """Finding 3: the constructor stays lenient: with no metadata the exclusion report is empty."""
+def test_a_pack_made_without_metadata_is_refused_naming_the_missing_keys() -> None:
+    """WP-1.3j item 6: the constructor is as strict as ``load``: metadata without the sources, the
+    exclusion report or a footer key is refused, naming the key, so that no pack exists that
+    ``save`` writes and ``load`` refuses."""
     grid = SpectralGrid(np.arange(400.0, 700.0, 100.0))
-    pack = MaterialPack(grid, np.zeros((0, 3), dtype=np.float32), [], {})
+    with pytest.raises(MaterialPackFormatError, match="'sources' is missing"):
+        MaterialPack(grid, np.zeros((0, 3), dtype=np.float32), [], {})
+    good = valid_metadata([])
+    pack = MaterialPack(grid, np.zeros((0, 3), dtype=np.float32), [], good)
     assert len(pack.exclusions) == 0
+    for key in ("selection", "licence_policy", "licences_included"):
+        partial = {k: v for k, v in good.items() if k != key}
+        with pytest.raises(MaterialPackFormatError, match=key):
+            MaterialPack(grid, np.zeros((0, 3), dtype=np.float32), [], partial)
 
 
 def test_the_constructor_refuses_metadata_that_disagrees_with_the_grid_or_the_sources(

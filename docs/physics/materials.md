@@ -423,11 +423,11 @@ spectra, so a rule that matches nothing creates no class (asking for it raises
 
 ```python
 rng = np.random.default_rng(42)
-spectrum = pack.sample("vegetation", rng)
+spectrum = pack.sample_uniform("vegetation", rng)
 print(spectrum.record.spectrum_id, spectrum.record.license, spectrum.values.shape)
 ```
 
-`pack.sample(class_name, rng)` draws one spectrum of the class uniformly over **all** its spectra,
+`pack.sample_uniform(class_name, rng)` draws one spectrum of the class uniformly over **all** its spectra,
 partly measured ones included: it returns `members[rng.integers(len(members))]` over the class's
 ids in sorted order, with the caller's `numpy.random.Generator`. The same generator state gives
 the same spectrum; no global random state is used, and passing anything but a `Generator` raises

@@ -35,6 +35,7 @@ from packkit import (
     flat,
     rich_collections,
     row,
+    valid_metadata,
 )
 from reviewed_refs import REVIEWED_DEFINITIONS
 from synthetic import make_footer
@@ -45,6 +46,7 @@ from orss.errors import (
     MaterialError,
     MaterialPackFormatError,
     PackExistsError,
+    PackNotFoundError,
     UnknownMaterialClassError,
     UnknownSpectrumError,
 )
@@ -153,7 +155,7 @@ def test_sampling_is_reproducible_per_seed(tmp_path: Path) -> None:
 
     def draws(seed: int) -> list[str]:
         rng = np.random.default_rng(seed)
-        return [pack.sample("mineral", rng).record.spectrum_id for _ in range(50)]
+        return [pack.sample_uniform("mineral", rng).record.spectrum_id for _ in range(50)]
 
     assert draws(11) == draws(11)
     assert set(draws(11)) <= set(pack.members("mineral"))
@@ -169,7 +171,9 @@ def test_different_seeds_give_different_draws(tmp_path: Path) -> None:
     sequences = []
     for seed in seeds:
         rng = np.random.default_rng(seed)
-        sequences.append(tuple(pack.sample("mineral", rng).record.spectrum_id for _ in range(30)))
+        sequences.append(
+            tuple(pack.sample_uniform("mineral", rng).record.spectrum_id for _ in range(30))
+        )
     assert len(set(sequences)) == len(sequences)
     assert len({s[0] for s in sequences}) > 1
 
@@ -184,7 +188,7 @@ def test_every_member_is_drawn_roughly_uniformly(tmp_path: Path) -> None:
     rng = np.random.default_rng(np.random.SeedSequence(7).spawn(1)[0])
     counts = dict.fromkeys(pack.members("mineral"), 0)
     for _ in range(draws):
-        counts[pack.sample("mineral", rng).record.spectrum_id] += 1
+        counts[pack.sample_uniform("mineral", rng).record.spectrum_id] += 1
     standard_error = np.sqrt(draws * p * (1 - p))
     assert min(counts.values()) > 0
     for member, count in counts.items():
@@ -199,7 +203,10 @@ def test_documented_draw_rule(tmp_path: Path) -> None:
     assert members == tuple(sorted(members))
     for seed in range(5):
         expected = members[int(np.random.default_rng(seed).integers(len(members)))]
-        assert pack.sample("mineral", np.random.default_rng(seed)).record.spectrum_id == expected
+        assert (
+            pack.sample_uniform("mineral", np.random.default_rng(seed)).record.spectrum_id
+            == expected
+        )
 
 
 def test_sampling_ignores_global_random_state(tmp_path: Path) -> None:
@@ -213,12 +220,14 @@ def test_sampling_ignores_global_random_state(tmp_path: Path) -> None:
             np.random.seed(global_seed)
             random.seed(global_seed)
             rng = np.random.default_rng(99)
-            results.append([pack.sample("mineral", rng).record.spectrum_id for _ in range(20)])
+            results.append(
+                [pack.sample_uniform("mineral", rng).record.spectrum_id for _ in range(20)]
+            )
         assert results[0] == results[1] == results[2]
         np.random.seed(5)
         random.seed(5)
         numpy_state, python_state = np.random.get_state(), random.getstate()
-        pack.sample("mineral", np.random.default_rng(1))
+        pack.sample_uniform("mineral", np.random.default_rng(1))
         after = np.random.get_state()
         assert numpy_state[0] == after[0]
         assert np.array_equal(numpy_state[1], after[1])
@@ -235,13 +244,13 @@ def test_sample_errors(rich: tuple[MaterialPack, Path, Path]) -> None:
     pack = rich[0]
     rng = np.random.default_rng(0)
     with pytest.raises(UnknownMaterialClassError, match="no material class 'ice'") as info:
-        pack.sample("ice", rng)
+        pack.sample_uniform("ice", rng)
     assert "vegetation" in str(info.value)
     with pytest.raises(UnknownMaterialClassError):
-        pack.sample(None, rng)  # type: ignore[arg-type]
+        pack.sample_uniform(None, rng)  # type: ignore[arg-type]
     for bad in (np.random.RandomState(0), 12345, None):
         with pytest.raises(TypeError, match=r"numpy\.random\.Generator"):
-            pack.sample("water", bad)  # type: ignore[arg-type]
+            pack.sample_uniform("water", bad)  # type: ignore[arg-type]
     with pytest.raises(UnknownMaterialClassError):
         pack.members("ice")
 
@@ -256,7 +265,7 @@ def test_an_empty_class_cannot_exist(tmp_path: Path) -> None:
     assert pack.ids == ()
     assert pack.values.shape == (0, GRID.size)
     with pytest.raises(UnknownMaterialClassError):
-        pack.sample("mineral", np.random.default_rng(0))
+        pack.sample_uniform("mineral", np.random.default_rng(0))
     assert len(pack.exclusions) == 1
     saved = pack.save(tmp_path / "empty.parquet")
     assert_same_pack(MaterialPack.load(saved), pack)
@@ -473,7 +482,10 @@ def test_arrays_and_metadata_returned_by_the_pack_are_read_only(
     mutating a returned metadata dict does not change the pack."""
     pack = rich[0]
     assert not pack.values.flags.writeable
-    for view in (pack.get("aa:s0").values, pack.sample("water", np.random.default_rng(0)).values):
+    for view in (
+        pack.get("aa:s0").values,
+        pack.sample_uniform("water", np.random.default_rng(0)).values,
+    ):
         assert not view.flags.writeable
         with pytest.raises(ValueError, match="read-only"):
             view[0] = 0.5
@@ -499,7 +511,7 @@ def test_pack_copies_its_input_array() -> None:
     the pack afterwards."""
     values = np.full((1, GRID.size), 0.5, dtype=np.float32)
     record = _record("aa:s0")
-    pack = MaterialPack(GRID, values, [record], {})
+    pack = MaterialPack(GRID, values, [record], valid_metadata([record]))
     values[0, 0] = 0.9
     assert pack.values[0, 0] == np.float32(0.5)
 
@@ -697,27 +709,32 @@ def test_constructor_refuses_inconsistent_content() -> None:
     ids, values in [0, 1] or NaN, and has_missing agreeing with the NaN in the values."""
     good = np.full((2, GRID.size), 0.5, dtype=np.float32)
     records = [_record("aa:s0"), _record("aa:s1")]
-    MaterialPack(GRID, good, records, {})
+
+    def meta(items: Any) -> dict[str, Any]:
+        return valid_metadata(items)
+
+    MaterialPack(GRID, good, records, meta(records))
     with pytest.raises(MaterialPackFormatError, match="shape"):
-        MaterialPack(GRID, good[:1], records, {})
+        MaterialPack(GRID, good[:1], records, meta(records))
     with pytest.raises(MaterialPackFormatError, match="shape"):
-        MaterialPack(GRID, good[:, :-1], records, {})
+        MaterialPack(GRID, good[:, :-1], records, meta(records))
     with pytest.raises(MaterialPackFormatError, match="sorted by id"):
-        MaterialPack(GRID, good, records[::-1], {})
+        MaterialPack(GRID, good, records[::-1], meta(records))
     with pytest.raises(MaterialPackFormatError, match="no duplicates"):
-        MaterialPack(GRID, good, [records[0], records[0]], {})
+        MaterialPack(GRID, good, [records[0], records[0]], meta(records))
     for bad_value in (1.5, -0.1, np.inf):
         bad = good.copy()
         bad[0, 3] = bad_value
         with pytest.raises(MaterialPackFormatError, match=r"\[0, 1\]"):
-            MaterialPack(GRID, bad, records, {})
+            MaterialPack(GRID, bad, records, meta(records))
     nan = good.copy()
     nan[1, 2] = np.nan
     with pytest.raises(MaterialPackFormatError, match="has_missing"):
-        MaterialPack(GRID, nan, records, {})
-    MaterialPack(GRID, nan, [records[0], _record("aa:s1", has_missing=True)], {})
+        MaterialPack(GRID, nan, records, meta(records))
+    partial = [records[0], _record("aa:s1", has_missing=True)]
+    MaterialPack(GRID, nan, partial, meta(partial))
     with pytest.raises(MaterialPackFormatError, match="has_missing"):
-        MaterialPack(GRID, good, [records[0], _record("aa:s1", has_missing=True)], {})
+        MaterialPack(GRID, good, partial, meta(partial))
 
 
 def test_pack_errors_are_material_errors_and_value_errors() -> None:
@@ -757,7 +774,7 @@ def test_load_refuses_a_missing_or_unreadable_file(tmp_path: Path, saved: Any) -
     """WP-1.3 AC10: a missing file, a truncated file and a non-Parquet file each raise
     MaterialPackFormatError (a missing file is reported as not readable, not as OSError)."""
     good, _ = saved
-    with pytest.raises(MaterialPackFormatError, match="not a readable Parquet file"):
+    with pytest.raises(PackNotFoundError, match=r"absent\.parquet"):
         MaterialPack.load(tmp_path / "absent.parquet")
     data = good.read_bytes()
     for name, content in (
@@ -1008,18 +1025,28 @@ def test_load_refuses_a_tampered_footer(tmp_path: Path, saved: Any) -> None:
 
 def test_load_refuses_a_report_whose_totals_disagree(tmp_path: Path) -> None:
     """WP-1.3 AC10/AC11: a pack that carries an exclusion report with wrong totals (written
-    with a consistent content hash, as a hostile writer could) is refused on load."""
+    with a consistent content hash, as a hostile writer could) is refused on load; the
+    constructor refuses the same metadata (WP-1.3j item 6)."""
     path = collection(tmp_path, "aa", [row("aa", 0)])
     pack = build_pack([path], GRID)
     meta = pack.metadata
-    meta["exclusions"] = {"totals": {"gap_too_wide": 3}, "excluded_licences": {}, "entries": []}
-    forged = MaterialPack(pack.grid, pack.values, pack.records, meta)
-    with pytest.raises(MaterialPackFormatError, match="totals"):
-        MaterialPack.load(forged.save(tmp_path / "forged.parquet"))
-    meta["exclusions"] = {"totals": {}, "excluded_licences": {}, "entries": [["a", "b", "c"]]}
-    forged = MaterialPack(pack.grid, pack.values, pack.records, meta)
-    with pytest.raises(MaterialPackFormatError):
-        MaterialPack.load(forged.save(tmp_path / "forged2.parquet"))
+    bad_totals = {"totals": {"gap_too_wide": 3}, "excluded_licences": {}, "entries": []}
+    bad_entry = {"totals": {}, "excluded_licences": {}, "entries": [["a", "b", "c"]]}
+    for index, report in enumerate((bad_totals, bad_entry)):
+
+        def edit(sections: dict[str, Any], report: dict[str, Any] = report) -> None:
+            sections["exclusions"] = report
+
+        forged = forge(
+            pack.save(tmp_path / f"p{index}.parquet"),
+            tmp_path / f"f{index}.parquet",
+            sections=edit,
+            rehash=True,
+        )
+        with pytest.raises(MaterialPackFormatError):
+            MaterialPack.load(forged)
+        with pytest.raises(MaterialPackFormatError, match="exclusions"):
+            MaterialPack(pack.grid, pack.values, pack.records, {**meta, "exclusions": report})
     assert ExclusionReport.from_entries([]).to_dict()["entries"] == []
 
 

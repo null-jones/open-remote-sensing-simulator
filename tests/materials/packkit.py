@@ -16,7 +16,6 @@ from reviewed_refs import REVIEWED_DEFINITIONS
 from synthetic import DEFAULT_AXIS_NM, make_footer, make_row, write_collection
 
 from orss.core import SpectralGrid
-from orss.materials.pack import PACK_FORMAT_VERSION
 
 #: The pack grid used by most tests: the synthetic axis itself.
 GRID = SpectralGrid.regular(400.0, 2500.0, 50.0)
@@ -414,8 +413,37 @@ def direct_pack(
         Exclusion(f"sp:x{i:07d}", "sp", ReasonCode.QUANTITY_NOT_SELECTED, license, "quantity 'x'")
         for i in range(n_excluded)
     )
-    metadata = {
-        "pack_format_version": PACK_FORMAT_VERSION,
+    metadata = valid_metadata(records, policy=policy, n_excluded=n_excluded, excluded=excluded)
+    return MaterialPack(grid, values, records, metadata)
+
+
+def valid_metadata(
+    records: Any,
+    *,
+    policy: Any = None,
+    n_excluded: int = 0,
+    excluded: Any = None,
+    footers: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Metadata that makes ``MaterialPack(grid, values, records, metadata)`` valid, loadable and
+    saveable: one source per collection of ``records`` (``num_rows`` = its spectra plus
+    ``n_excluded`` for the collection ``sp``), the policy (default
+    :data:`COMMERCIAL_REDISTRIBUTABLE`), the licence counts and an exclusion report. ``footers``
+    maps a collection id to its OpenSpecLib footer if the default one will not do."""
+    from collections import Counter
+
+    from orss.materials import COMMERCIAL_REDISTRIBUTABLE
+    from orss.materials.report import ExclusionReport
+
+    policy = COMMERCIAL_REDISTRIBUTABLE if policy is None else policy
+    per_collection = Counter(r.collection_id for r in records)
+    files = {r.collection_id: r.source_file for r in records}
+    if excluded is None:
+        excluded = ExclusionReport.from_entries([])
+    if not per_collection:
+        per_collection["sp"] = 0
+        files["sp"] = "sp.parquet"
+    return {
         "software": {"name": "orss", "version": "test"},
         "created": None,
         "selection": {"quantity": "reflectance"},
@@ -423,20 +451,30 @@ def direct_pack(
         "licence_policy": policy.to_dict(),
         "processing": {},
         "class_rules": [],
-        "licences_included": {license: n} if n else {},
+        "licences_included": dict(sorted(Counter(r.license for r in records).items())),
         "sources": [
             {
-                "file_name": "sp.parquet",
+                "file_name": files[cid],
                 "sha256": "0" * 64,
-                "collection_id": "sp",
+                "collection_id": cid,
                 "format_version": "1.0.0",
-                "num_rows": n + n_excluded,
-                "footer": {
-                    "collection": {"citation": "Synthetic, A. (2026). A test collection."},
-                    "datasets": {},
-                },
+                "num_rows": count + (n_excluded if cid == "sp" else 0),
+                "footer": (footers or {}).get(cid, _footer_for(records, cid)),
             }
+            for cid, count in sorted(per_collection.items())
         ],
         "exclusions": excluded.to_dict(),
     }
-    return MaterialPack(grid, values, records, metadata)
+
+
+def _footer_for(records: Any, collection_id: str) -> dict[str, Any]:
+    """An OpenSpecLib footer whose citations are the ones ``records`` carry: the collection's
+    is that of its records without a dataset, a dataset's that of its records."""
+    mine = [r for r in records if r.collection_id == collection_id]
+    plain = [r.citation for r in mine if r.dataset_id is None]
+    return {
+        "collection": {"citation": plain[0] if plain else "Synthetic, A. (2026). A collection."},
+        "datasets": {
+            r.dataset_id: {"citation": r.citation} for r in mine if r.dataset_id is not None
+        },
+    }

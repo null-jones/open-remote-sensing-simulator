@@ -14,7 +14,9 @@ Public API::
     pack.classes
     pack.members("vegetation")
     pack.get(spectrum_id)
-    pack.sample("vegetation", numpy.random.default_rng(seed))  # uniform, over the whole pack
+    pack.sample_uniform(
+        "vegetation", numpy.random.default_rng(seed)
+    )  # uniform, over the whole pack
     pack.render_ready()  # values in [0, 1], no NaN: spectra measured over the whole pack range
     pack.exclusions  # every rejected spectrum with a reason code
 

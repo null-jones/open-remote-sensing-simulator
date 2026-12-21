@@ -121,6 +121,20 @@ NEW_IN_2_1: Final = frozenset(
 
 
 @dataclass(frozen=True, slots=True)
+class LeafKind:
+    """One Parquet column chunk of the file: which column it belongs to and how it is decoded.
+
+    ``shape`` is ``"scalar"`` (one slot per row), ``"values"`` (the spectrum, one item per grid
+    point per row), ``"list"`` (a list column's items) or ``"section"`` (a one-row section
+    column, null in spectrum rows). ``text`` is True for strings, the leaves read as
+    dictionaries."""
+
+    column: str
+    shape: str
+    text: bool
+
+
+@dataclass(frozen=True, slots=True)
 class Layout:
     """The columns of the file format of one minor version (a file is read with the layout of
     the version it declares)."""
@@ -132,6 +146,18 @@ class Layout:
     file_names: tuple[str, ...]
     dictionary_paths: tuple[str, ...]
     leaf_paths: tuple[str, ...]
+    leaf_kinds: tuple[LeafKind, ...]
+
+
+def _leaf_kind(field: pa.Field) -> LeafKind:
+    kind = field.type
+    if field.name in ("section_name", "section_data"):
+        return LeafKind(field.name, "section", False)
+    if field.name == "values":
+        return LeafKind(field.name, "values", False)
+    if pa.types.is_list(kind):
+        return LeafKind(field.name, "list", pa.types.is_string(kind.value_type))
+    return LeafKind(field.name, "scalar", pa.types.is_string(kind))
 
 
 def layout_of(minor: int) -> Layout:
@@ -157,6 +183,7 @@ def layout_of(minor: int) -> Layout:
         leaf_paths=tuple(
             f"{f.name}.list.element" if pa.types.is_list(f.type) else f.name for f in schema
         ),
+        leaf_kinds=tuple(_leaf_kind(f) for f in schema),
     )
 
 
