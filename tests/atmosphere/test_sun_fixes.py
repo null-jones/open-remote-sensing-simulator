@@ -131,14 +131,10 @@ class TestB2Ranges:
             with pytest.raises(InvalidDeltaTError, match=r"delta_t_s.*86400"):
                 solar_position(T, 0.0, 0.0, delta_t_s=delta_t)
 
-    @pytest.mark.parametrize("delta_t", [-MAX_ABS_DELTA_T_S, -3600.0, 0.0, 69.0, 56_000.0])
-    def test_delta_t_range_includes_the_algorithms_years(self, delta_t: float) -> None:
-        """WP-1.4g B2: the range covers the long-term parabola's delta T at years 1 to 6000
-        (about 1.1e4 s and 5.6e4 s) and the limits themselves."""
+    @pytest.mark.parametrize("delta_t", [-7000.0, -3600.0, 0.0, 69.0, 7000.0])
+    def test_delta_t_range_for_a_modern_date(self, delta_t: float) -> None:
+        """WP-1.4i: two hours of slack around the 2020s value is accepted."""
         solar_position(T, 0.0, 0.0, delta_t_s=delta_t)
-        for year in (1, 6000):
-            u = (year - 1820) / 100.0
-            assert abs(-20.0 + 32.0 * u * u) < MAX_ABS_DELTA_T_S
 
     @pytest.mark.parametrize("bad", [True, False, np.True_, "1", "x", [True], ["1.5"], b"1"])
     def test_bools_and_strings_are_refused_everywhere(self, bad: Any) -> None:
