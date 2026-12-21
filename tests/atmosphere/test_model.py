@@ -799,6 +799,9 @@ class TestTablesConstruction:
         """Item 5: the constructor takes keywords only."""
         with pytest.raises(TypeError, match="positional"):
             AtmosphereTables(GRID2)  # type: ignore[misc]
+        # Every field is keyword-only (a missing-argument TypeError would also mention
+        # 'positional' if the class took positional arguments, so check the fields themselves).
+        assert all(f.kw_only for f in dataclasses.fields(AtmosphereTables))
 
     def test_lists_are_accepted_and_converted_to_float64(self) -> None:
         """WP-1.4 AC5: array-likes, including ints, are stored as float64 arrays."""
