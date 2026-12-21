@@ -200,7 +200,17 @@ Real data for integration tests: the public release is downloaded to `data/opens
 
 ### WP-1.8 Services, project store, jobs · `code`
 
-**Outline.** `orss.services`: project directory layout; scene, sensor and atmosphere documents with revisions, diff and restore; edit operations; a local job runner with submit, status, cancel and progress; cost estimate; path-safety guarantees.
+**Goal.** The service layer every interface calls (CLI, HTTP API, MCP server, Web Studio): projects that hold versioned documents, and a local job runner for long operations. No interface logic here; no rendering (jobs run any registered operation).
+
+**Sub-packages.** WP-1.8a project store and document revisions (`src/orss/services/projects/`); WP-1.8b job runner (`src/orss/services/jobs/`). They share only a small interface: a job may name a project and write its outputs inside it.
+
+**Acceptance criteria.**
+1. A project is a directory with a documented layout (manifest with `schema_version`, documents, revisions, outputs, cache), created, opened, listed and described through `orss.services`; every path is resolved inside the project root, refusing traversal, symlinks out of the project and names unsafe on any of macOS, Linux and Windows.
+2. Scene, sensor, atmosphere and run documents are stored as text (YAML) and validated with `orss.services.specs` on every save; each save creates an immutable revision with a content hash, author string and message; list, get, diff (structured, by JSON pointer, plus a unified text diff) and restore (as a new revision) work; concurrent saves from two processes never lose a revision or corrupt the store.
+3. Edit operations for language models: apply a JSON Patch (RFC 6902) or a merge patch to a document, validated before it is saved, returning the issues in the specs' format if invalid, and the new revision if valid; a "dry run" mode returns the result without saving.
+4. A job runner with submit (operation name, parameters as a validated model, optional project), status, progress (fraction, stage text, log tail), cancel, result and listing; jobs run in worker processes (spawn), survive the submitting process (state persisted on disk), and a crashed worker is reported as failed with its error; cancellation is cooperative with a hard deadline; a cost estimate (time and disk, with stated confidence) is available before submission for operations that provide one.
+5. Every result and error is a typed, JSON-serialisable model, suitable for the HTTP API and MCP server; errors name what was wrong and what would be valid.
+6. Tests: concurrency (several processes saving and submitting), crash and cancel, path-safety attacks, round trips; no network; files only under `tmp_path`.
 
 ### WP-1.9 libRadtran backend · `science`
 
