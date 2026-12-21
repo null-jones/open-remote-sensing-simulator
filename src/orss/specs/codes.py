@@ -132,6 +132,11 @@ class IssueCode(StrEnum):
     PATH_CASE_MISMATCH = "path_case_mismatch"
     """A reference differs in letter case from the file's real name (it fails on Linux)."""
 
+    UNVERIFIED_REFERENCE = "unverified_reference"
+    """A library spectrum id cannot be checked because no material pack was given (warning)."""
+    OVERLAP_POSSIBLE = "overlap_possible"
+    """A scatter's spacing is smaller than its objects, so copies may overlap (warning)."""
+
     # ------------------------------------------------------------ reporting
     TOO_MANY_ISSUES = "too_many_issues"
     """The issue list was cut; this last issue says how many more there were."""

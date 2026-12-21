@@ -2,6 +2,7 @@
 
 from orss.scene.spec.models import (
     Box,
+    ClassSpectrum,
     ConstantSpectrum,
     Cylinder,
     FlatGround,
@@ -11,6 +12,10 @@ from orss.scene.spec.models import (
     Material,
     Mesh,
     Plane,
+    PolygonRegion,
+    RectangleRegion,
+    Scatter,
+    ScatterChoice,
     SceneObject,
     SceneSpec,
     Sphere,
@@ -22,6 +27,7 @@ from orss.scene.spec.models import (
 
 __all__ = [
     "Box",
+    "ClassSpectrum",
     "ConstantSpectrum",
     "Cylinder",
     "FlatGround",
@@ -31,6 +37,10 @@ __all__ = [
     "Material",
     "Mesh",
     "Plane",
+    "PolygonRegion",
+    "RectangleRegion",
+    "Scatter",
+    "ScatterChoice",
     "SceneObject",
     "SceneSpec",
     "Sphere",

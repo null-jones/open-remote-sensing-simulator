@@ -9,18 +9,27 @@ local vertical.
 Primitives are centred on their object's local origin; a cylinder's axis and a
 plane's normal are along local +z. The transform scales, then rotates, then
 translates.
+
+Authoring conveniences (all additive to schema version 0): a reflectance may be
+written as a plain number, a material may bind to a material *class* instead of one
+spectrum, a mesh object may map its named material slots to materials, and a
+``scatter`` entry places many copies of a few objects (expanded by
+:func:`orss.scene.scatter.expand_scatter`).
 """
 
 import difflib
-from collections.abc import Iterator, Mapping
+import re
+from collections.abc import Callable, Iterator, Mapping
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
+    AfterValidator,
     AllowInfNan,
     BeforeValidator,
     ConfigDict,
     Field,
     Strict,
+    WithJsonSchema,
     field_validator,
     model_validator,
 )
@@ -29,6 +38,7 @@ from orss.specs.base import (
     FiniteFloat,
     Id,
     Metadata,
+    Name,
     Problem,
     RelativePath,
     SchemaVersion,
@@ -47,12 +57,16 @@ from orss.specs.base import (
 from orss.specs.codes import IssueCode, Severity
 
 __all__ = [
+    "CLASS_PATTERN",
     "HIGH_ZENITH_DEG",
     "MAX_MATERIALS",
     "MAX_OBJECTS",
+    "MAX_SCATTERS",
+    "MAX_SLOTS",
     "MAX_SPECTRUM_POINTS",
     "MESH_EXTENSIONS",
     "Box",
+    "ClassSpectrum",
     "ConstantSpectrum",
     "Cylinder",
     "FlatGround",
@@ -63,6 +77,11 @@ __all__ = [
     "Material",
     "Mesh",
     "Plane",
+    "PolygonRegion",
+    "RectangleRegion",
+    "Region",
+    "Scatter",
+    "ScatterChoice",
     "SceneObject",
     "SceneSpec",
     "SpectrumSource",
@@ -84,6 +103,20 @@ MAX_EXTENT_M = 1.0e6
 MAX_INSTANCE_ID = 2**31 - 1
 MESH_EXTENSIONS = (".obj", ".ply", ".gltf", ".glb")
 """Mesh file types a scene may reference."""
+MAX_SCATTERS = 100
+"""Most scatter entries in one scene."""
+MAX_SCATTER_CHOICES = 50
+MAX_POLYGON_VERTICES = 100
+MAX_SLOTS = 256
+"""Most material slots one object may map."""
+MAX_SCATTER_ID_CHARS = 58
+"""Longest scatter id: its copies are named ``<id>-NNNN``, which must still be an id."""
+MAX_SEED = 2**63 - 1
+CLASS_PATTERN = r"^[a-z][a-z0-9_]*((\.[a-z0-9_]+)+|(\.[a-z0-9_]+)*\.\*)$"
+"""A material class (``roof.clay_tile``) or a pool of every class below a branch
+(``paint.automotive.*``). The same syntax as the asset repository's manifests."""
+_CLASS_RE = re.compile(CLASS_PATTERN)
+MAX_CLASS_CHARS = 128
 HIGH_ZENITH_DEG = 80.0
 """Above this zenith angle plane-parallel geometry degrades: sec(theta) differs from a
 spherical shell by about 2% at 80 degrees and 7.6% at 85 degrees, so a warning is given."""
@@ -250,10 +283,81 @@ class TabulatedSpectrum(SpecModel):
         return self
 
 
-SpectrumSource = Annotated[
-    LibrarySpectrum | ConstantSpectrum | TabulatedSpectrum, Field(discriminator="type")
+def _check_class(value: str) -> str:
+    if len(value) > MAX_CLASS_CHARS or _CLASS_RE.fullmatch(value) is None:
+        raise custom_error(
+            IssueCode.INVALID_ID,
+            "must be a dotted material class such as 'roof.clay_tile' or 'paint.automotive.red' "
+            "(lowercase letters, digits and '_', at least two parts), or a pool such as "
+            f"'paint.automotive.*'; got {value[:80]!r}",
+        )
+    return value
+
+
+ClassId = Annotated[
+    str,
+    Strict(),
+    AfterValidator(_check_class),
+    WithJsonSchema({"type": "string", "pattern": CLASS_PATTERN, "maxLength": MAX_CLASS_CHARS}),
 ]
-"""Where a spectrum comes from: ``library``, ``constant`` or ``tabulated``."""
+
+
+class ClassSpectrum(SpecModel):
+    """Spectra drawn from a material class of a material pack, instead of one spectrum."""
+
+    model_config = ConfigDict(serialize_by_alias=True)
+
+    type: Literal["class"] = Field(description="Selects a material class.")
+    class_id: ClassId = Field(
+        alias="class",
+        title="Material class",
+        description="A material class such as 'roof.clay_tile', or a pool such as "
+        "'paint.automotive.*' (every class below it). Checked against the taxonomy or material "
+        "pack when one is supplied.",
+    )
+    draw: Literal["per_instance", "per_scene"] = Field(
+        default="per_instance",
+        description="'per_instance': each object instance using this material gets its own "
+        "spectrum drawn from the class (the ground is instance 0). 'per_scene': one spectrum for "
+        "every use of the material in the scene. Draws are made from the run's seed.",
+    )
+
+
+SpectrumSource = Annotated[
+    LibrarySpectrum | ConstantSpectrum | TabulatedSpectrum | ClassSpectrum,
+    Field(discriminator="type"),
+]
+"""Where a spectrum comes from: ``library``, ``constant``, ``tabulated`` or ``class``."""
+
+_REFLECTANCE_HELP = (
+    "a number from 0 to 1 (a constant reflectance, for example 0.05) or a mapping with a 'type' "
+    "of 'constant', 'tabulated', 'library' or 'class'"
+)
+
+
+def _number_means_constant(value: object) -> object:
+    """``reflectance: 0.05`` is ``{type: constant, value: 0.05}``."""
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        if not 0 <= value <= 1:
+            shown = repr(value)[:40]
+            raise custom_error(
+                IssueCode.OUT_OF_RANGE,
+                f"must be {_REFLECTANCE_HELP}; reflectance is a fraction, not a percentage "
+                f"(5% is 0.05); got {shown}",
+            )
+        return {"type": "constant", "value": value}
+    if not isinstance(value, Mapping | SpecModel):
+        raise custom_error(
+            IssueCode.WRONG_TYPE,
+            f"must be {_REFLECTANCE_HELP}; got {type(value).__name__} {str(value)[:60]!r}",
+        )
+    return value
+
+
+def _reflectance_schema(schema: dict[str, Any]) -> None:
+    """Publish the number shorthand beside the tagged union."""
+    union = {k: schema.pop(k) for k in ("oneOf", "discriminator") if k in schema}
+    schema["anyOf"] = [{"type": "number", "minimum": 0, "maximum": 1}, union]
 
 
 class LambertianBrdf(SpecModel):
@@ -268,8 +372,10 @@ class LambertianBrdf(SpecModel):
 class Material(SpecModel):
     """A surface material: a reflectance spectrum and an angular (BRDF) model."""
 
-    reflectance: SpectrumSource = Field(
-        description="Directional-hemispherical reflectance (albedo) spectrum, fractions 0 to 1."
+    reflectance: Annotated[SpectrumSource, BeforeValidator(_number_means_constant)] = Field(
+        description="Directional-hemispherical reflectance (albedo) spectrum, fractions 0 to 1. "
+        "A plain number means a constant: 0.05.",
+        json_schema_extra=_reflectance_schema,
     )
     brdf: LambertianBrdf = Field(
         default=LambertianBrdf(), title="BRDF", description="Angular reflectance model; Lambertian."
@@ -361,12 +467,58 @@ class Transform(SpecModel):
     )
 
 
+SlotName = Name
+"""A material slot of a mesh: the name of an OBJ ``usemtl`` or glTF material."""
+
+
+def _surface_problems(
+    geometry: object, material: str | None, slots: Mapping[str, str] | None
+) -> list[Problem]:
+    if slots is not None and not isinstance(geometry, Mesh):
+        return [
+            Problem(
+                ("slots",),
+                IssueCode.CONFLICTING_FIELDS,
+                "slots apply only to geometry of type 'mesh'; remove slots and give "
+                "'material: <id>' instead",
+            )
+        ]
+    if material is None and slots is None:
+        return [
+            Problem(
+                ("material",),
+                IssueCode.REQUIRED,
+                "is required: give 'material: <id from materials>' (or, for a mesh, "
+                "'slots: {<slot name>: <material id>}')",
+            )
+        ]
+    return []
+
+
+_MATERIAL_OR_SLOTS: dict[str, Any] = {
+    "anyOf": [{"required": ["material"]}, {"required": ["slots"]}]
+}
+_SLOTS_HELP = (
+    "For a mesh only: material id for each named material slot of the file, for example "
+    "{paint: car_paint, glazing: glass}. Slots not listed use 'material'."
+)
+_MATERIAL_HELP = "Id of an entry in the scene's materials table. Optional only with 'slots'."
+
+
 class SceneObject(SpecModel):
     """One placed object with its material and its labels. Its id is its key in ``objects``."""
 
+    model_config = ConfigDict(json_schema_extra=_MATERIAL_OR_SLOTS)
+
     geometry: Geometry = Field(description="The object's shape.")
     transform: Transform = Field(default=Transform(), description="Placement; default identity.")
-    material: Id = Field(description="Id of an entry in the scene's materials table.")
+    material: Id | None = Field(default=None, description=_MATERIAL_HELP)
+    slots: dict[SlotName, Id] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_SLOTS,
+        description=_SLOTS_HELP,
+    )
     semantic_class: Id = Field(
         description="Label class written to the class mask, for example 'vehicle' (id rule)."
     )
@@ -375,6 +527,200 @@ class SceneObject(SpecModel):
         le=MAX_INSTANCE_ID,
         description="Value written to the instance mask; unique per scene. 0 is the ground.",
     )
+
+    @model_validator(mode="after")
+    def _check_surface(self) -> Self:
+        raise_problems(_surface_problems(self.geometry, self.material, self.slots))
+        return self
+
+
+# --------------------------------------------------------------------------- scatter
+
+Point2 = Annotated[tuple[Coordinate, Coordinate], BeforeValidator(fixed_length(2, "[east, north]"))]
+
+
+class RectangleRegion(SpecModel):
+    """A rectangle on the ground."""
+
+    type: Literal["rectangle"] = Field(description="Selects a rectangle.")
+    center_m: Point2 = Field(default=(0.0, 0.0), description="Centre [east, north] in metres.")
+    size_m: Size2 = Field(description="Side lengths [east-west, north-south] in metres.")
+    rotation_deg: Angle = Field(
+        default=0.0, description="Rotation in degrees, counter-clockwise seen from above."
+    )
+
+
+def _segments_cross(
+    a: tuple[float, float],
+    b: tuple[float, float],
+    c: tuple[float, float],
+    d: tuple[float, float],
+) -> bool:
+    def side(p: tuple[float, float], q: tuple[float, float], r: tuple[float, float]) -> float:
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+
+    return side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0
+
+
+def polygon_area_m2(vertices: tuple[tuple[float, float], ...]) -> float:
+    """Area of a simple polygon (shoelace), in m^2."""
+    x0, y0 = vertices[0]
+    total = 0.0
+    for (ax, ay), (bx, by) in zip(vertices, (*vertices[1:], vertices[0]), strict=True):
+        total += (ax - x0) * (by - y0) - (bx - x0) * (ay - y0)
+    return abs(total) / 2
+
+
+class PolygonRegion(SpecModel):
+    """A simple polygon on the ground."""
+
+    type: Literal["polygon"] = Field(description="Selects a polygon.")
+    vertices_m: tuple[Point2, ...] = Field(
+        min_length=3,
+        max_length=MAX_POLYGON_VERTICES,
+        description="Corners [east, north] in metres, in order; edges may not cross.",
+    )
+
+    @model_validator(mode="after")
+    def _simple(self) -> Self:
+        v = self.vertices_m
+        n = len(v)
+        edges = [(v[i], v[(i + 1) % n]) for i in range(n)]
+        crossed = any(
+            _segments_cross(*edges[i], *edges[j]) for i in range(n) for j in range(i + 2, n)
+        )
+        if crossed or not polygon_area_m2(v) > 0:
+            raise_problems(
+                [
+                    Problem(
+                        ("vertices_m",),
+                        IssueCode.INVALID_VALUE,
+                        "must outline a polygon with non-zero area whose edges do not cross; "
+                        "list the corners in order around the boundary",
+                    )
+                ]
+            )
+        return self
+
+
+Region = Annotated[RectangleRegion | PolygonRegion, Field(discriminator="type")]
+"""Where copies are placed: ``rectangle`` or ``polygon``."""
+
+
+class ScatterChoice(SpecModel):
+    """One kind of object a scatter can place."""
+
+    model_config = ConfigDict(json_schema_extra=_MATERIAL_OR_SLOTS)
+
+    geometry: Geometry = Field(description="The object's shape.")
+    material: Id | None = Field(default=None, description=_MATERIAL_HELP)
+    slots: dict[SlotName, Id] | None = Field(
+        default=None, min_length=1, max_length=MAX_SLOTS, description=_SLOTS_HELP
+    )
+    semantic_class: Id = Field(description="Label class of each copy, for example 'vehicle'.")
+    weight: FiniteFloat = Field(
+        default=1.0, gt=0, le=1e6, description="Relative frequency among the choices."
+    )
+    z_m: Coordinate | None = Field(
+        default=None,
+        description="Height of the object's origin above the ground in metres. Default: resting "
+        "on the ground (half the height for a box or cylinder, the radius for a sphere, 0 for a "
+        "plane or mesh).",
+    )
+
+    @model_validator(mode="after")
+    def _check_surface(self) -> Self:
+        raise_problems(_surface_problems(self.geometry, self.material, self.slots))
+        return self
+
+
+HeadingRange = Annotated[
+    tuple[Angle, Angle], BeforeValidator(fixed_length(2, "[minimum, maximum]"))
+]
+ScaleRange = Annotated[
+    tuple[ScaleFactor, ScaleFactor], BeforeValidator(fixed_length(2, "[minimum, maximum]"))
+]
+
+
+class Scatter(SpecModel):
+    """Many copies of a few objects, placed at random in a region. Its id is its key."""
+
+    model_config = ConfigDict(
+        json_schema_extra={"oneOf": [{"required": ["count"]}, {"required": ["density_per_ha"]}]}
+    )
+
+    choices: tuple[ScatterChoice, ...] = Field(
+        min_length=1,
+        max_length=MAX_SCATTER_CHOICES,
+        description="The objects to choose from for each copy, by weight.",
+    )
+    region: Region = Field(description="Where the copies' origins may be.")
+    count: StrictInt | None = Field(
+        default=None,
+        ge=1,
+        le=MAX_OBJECTS,
+        description="Number of copies. Give this or density_per_ha.",
+    )
+    density_per_ha: FiniteFloat | None = Field(
+        default=None,
+        gt=0,
+        le=1e6,
+        description="Copies per hectare (10 000 m^2). Give this or count.",
+    )
+    min_spacing_m: Length | None = Field(
+        default=None,
+        description="Least distance between the origins of two copies, in metres. Default: the "
+        "largest footprint diameter of the choices, so copies never overlap. Required when a "
+        "choice is a mesh.",
+    )
+    rotation_deg: HeadingRange = Field(
+        default=(0.0, 360.0),
+        description="Range [minimum, maximum] of the random rotation about the vertical, in "
+        "degrees counter-clockwise. [90, 90] aligns every copy.",
+    )
+    scale: ScaleRange = Field(
+        default=(1.0, 1.0),
+        description="Range [minimum, maximum] of a random uniform scale factor.",
+    )
+    seed: StrictInt = Field(
+        default=0,
+        ge=0,
+        le=MAX_SEED,
+        description="Seed of this entry's placement; the same scene gives the same copies.",
+    )
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        problems: list[Problem] = []
+        if self.count is None and self.density_per_ha is None:
+            problems.append(
+                Problem(
+                    ("count",),
+                    IssueCode.REQUIRED,
+                    "is required: give either 'count' (number of copies) or 'density_per_ha'",
+                )
+            )
+        if self.count is not None and self.density_per_ha is not None:
+            problems.append(
+                Problem(
+                    ("density_per_ha",),
+                    IssueCode.CONFLICTING_FIELDS,
+                    "give either 'count' or 'density_per_ha', not both; remove one of them",
+                    self.density_per_ha,
+                )
+            )
+        for name, (low, high) in (("rotation_deg", self.rotation_deg), ("scale", self.scale)):
+            if low > high:
+                problems.append(
+                    Problem(
+                        (name,),
+                        IssueCode.INVALID_RANGE,
+                        f"must be [minimum, maximum] with minimum <= maximum; got [{low!r}, "
+                        f"{high!r}]",
+                    )
+                )
+        raise_problems(problems)
+        return self
 
 
 class FlatGround(SpecModel):
@@ -410,6 +756,60 @@ def _items(value: object) -> Iterator[tuple[str, Mapping[str, Any]]]:
 
 MAX_SUGGESTIONS = 50
 """Most distinct unknown names for which a "did you mean" suggestion is computed."""
+
+
+def _raw_scatter_problems(
+    data: Mapping[str, Any],
+    check_surface: Callable[[tuple[str | int, ...], Mapping[str, Any]], None],
+) -> list[Problem]:
+    """Material references in scatter choices, name clashes and the total instance bound."""
+    problems: list[Problem] = []
+    objects = data.get("objects")
+    names = [k for k in objects if isinstance(k, str)] if isinstance(objects, Mapping) else []
+    total = len(names)
+    prefixes: set[str] = set()
+    for key, entry in _items(data.get("scatter")):
+        choices = entry.get("choices")
+        if isinstance(choices, list | tuple):
+            for index, choice in enumerate(choices[:MAX_SCATTER_CHOICES]):
+                if isinstance(choice, Mapping):
+                    check_surface(("scatter", key, "choices", index), choice)
+        count = entry.get("count")
+        if type(count) is int and 0 < count <= MAX_OBJECTS:
+            total += count
+        if len(key) > MAX_SCATTER_ID_CHARS:
+            problems.append(
+                Problem(
+                    ("scatter", key),
+                    IssueCode.INVALID_ID,
+                    f"a scatter id must be at most {MAX_SCATTER_ID_CHARS} characters, because "
+                    "its copies are named '<id>-0001'",
+                )
+            )
+        prefixes.add(key)
+    for name in names:
+        head, _, tail = name.rpartition("-")
+        if head in prefixes and tail.isdigit():
+            problems.append(
+                Problem(
+                    ("objects", name),
+                    IssueCode.DUPLICATE_ID,
+                    f"is a name that scatter entry {head[:64]!r} gives its copies "
+                    f"('{head[:64]}-0001', ...); rename this object",
+                    name,
+                )
+            )
+    if total > MAX_OBJECTS:
+        problems.append(
+            Problem(
+                ("scatter",),
+                IssueCode.TOO_MANY,
+                f"objects and scatter counts together give {total} instances; a scene may have "
+                f"at most {MAX_OBJECTS}",
+                total,
+            )
+        )
+    return problems
 
 
 def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
@@ -450,6 +850,16 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
             )
         )
 
+    def check_surface(path: tuple[str | int, ...], obj: Mapping[str, Any]) -> None:
+        check_material((*path, "material"), obj.get("material"))
+        slots = obj.get("slots")
+        if isinstance(slots, Mapping):
+            for slot, name in slots.items():
+                if len(problems) > limit:
+                    return
+                if isinstance(slot, str):
+                    check_material((*path, "slots", slot), name)
+
     ground = data.get("ground")
     if isinstance(ground, Mapping):
         check_material(("ground", "material"), ground.get("material"))
@@ -457,7 +867,7 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
     for key, obj in _items(data.get("objects")):
         if len(problems) > limit:
             return problems
-        check_material(("objects", key, "material"), obj.get("material"))
+        check_surface(("objects", key), obj)
         instance = obj.get("instance_id")
         if type(instance) is int:
             instances.append((("objects", key, "instance_id"), instance))
@@ -467,6 +877,7 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
         code=IssueCode.DUPLICATE_VALUE,
         limit=max(0, limit - len(problems)),
     )
+    problems += _raw_scatter_problems(data, check_surface)
     sun = data.get("sun")
     if isinstance(sun, Mapping) and sun.get("type") == "time" and data.get("origin") is None:
         problems.append(
@@ -512,6 +923,13 @@ class SceneSpec(SpecModel):
         description="Objects keyed by object id (id rule). Kept sorted by id.",
         json_schema_extra=_table_schema,
     )
+    scatter: dict[Id, Scatter] = Field(
+        default_factory=dict,
+        max_length=MAX_SCATTERS,
+        description="Entries that place many copies of objects, keyed by id. Copies are named "
+        "'<id>-0001', ... and get instance ids above the largest one in objects.",
+        json_schema_extra=_table_schema,
+    )
     materials: dict[Id, Material] = Field(
         min_length=1,
         max_length=MAX_MATERIALS,
@@ -519,7 +937,7 @@ class SceneSpec(SpecModel):
         json_schema_extra=_table_schema,
     )
 
-    @field_validator("materials", "objects")
+    @field_validator("materials", "objects", "scatter")
     @classmethod
     def _sorted(cls, value: dict[str, Any]) -> dict[str, Any]:
         return dict(sorted(value.items()))
