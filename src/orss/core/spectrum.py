@@ -231,7 +231,8 @@ class Spectrum:
     def complement(self, *, quantity: Quantity | str) -> Spectrum:
         """``1 - values`` for a dimensionless spectrum, labelled ``quantity``.
 
-        Example, emissivity of an opaque surface by Kirchhoff's law ``ε = 1 - ρ``::
+        Example, the emissivity of an opaque surface by Kirchhoff's law
+        (``emissivity = 1 - reflectance``)::
 
             emissivity = reflectance.complement(quantity="emissivity")
 

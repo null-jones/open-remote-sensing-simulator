@@ -61,6 +61,7 @@ SPECTRAL_ERRORS = {
     "ResponseTruncatedError",
     "ResponseUndersampledError",
     "InvalidPhysicalInputError",
+    "OutputTooLargeError",
 }
 
 
