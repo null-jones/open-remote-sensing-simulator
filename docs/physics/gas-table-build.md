@@ -50,3 +50,23 @@ SASKTRAN2 against HAPI's Voigt routine on the same lines, in 10 cm-1 windows of 
 at 1013, 100 and 5 hPa: mean cross-sections agree within 0.02 %, and the largest pointwise
 difference is 0.5 % of the window's peak (CH4 at 100 hPa). Sampling at 0.01 instead of
 0.002 cm-1 changes a 50 cm-1 mean transmittance by less than 0.0001.
+
+## Accuracy reached (build of 2026-12-21)
+
+Band-mean transmittance against line-by-line, 3 held-out atmospheres, 6 paths each. Relative
+errors; where T < 0.05 the absolute error is used. "Window" is T >= 0.9.
+
+| Band width | Window: max, share within 0.5 % | Absorption: max, share within 2 % | Max absolute |
+|---|---|---|---|
+| 1 nm | 1.62 %, 99.3 % | 21.9 %, 97.3 % | 0.029 |
+| 3 nm | 0.63 %, 99.9 % | 7.0 %, 98.9 % | 0.017 |
+| 10 nm | 0.43 %, 100 % | 2.8 %, 99.9 % | 0.007 |
+| 30 nm | 0.13 %, 100 % | 1.6 %, 100 % | 0.003 |
+
+The largest 3 nm errors are in the H2O 940, 1130 and 1400 nm bands. The table has 2101 cells and
+10281 points (at most 16 in a cell), 19.6 MB; the build takes about 20 minutes with 2
+processes. 6 cells miss the fit's 0.004 target (worst 0.018). `fit_cell` can stall (more points
+stop lowering the error), so the build retries with other candidate counts.
+
+**Not checked:** path radiance and the diffuse and coupling products against line-by-line solver
+runs. The points are fitted to transmittance only.

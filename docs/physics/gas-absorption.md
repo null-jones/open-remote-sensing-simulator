@@ -1,6 +1,6 @@
 # Gas absorption at run time (`orss.atmosphere.gas`)
 
-This is the run-time half of gas absorption. No real absorption table exists yet: every number here is for synthetic lines. The decision and its limits are in [the research note](../research/gas-absorption-and-solar.md).
+This is the run-time half of gas absorption. The real table is built locally from HITRAN lines ([how, and its measured accuracy](gas-table-build.md)); the numbers in this note are for synthetic lines. The decision and its limits are in [the research note](../research/gas-absorption-and-solar.md).
 
 ## Method
 
