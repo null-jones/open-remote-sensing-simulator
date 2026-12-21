@@ -34,7 +34,8 @@ def test_fsutil_is_cheap_to_import() -> None:
 
 def test_the_project_store_no_longer_imports_orss_io() -> None:
     """Item 10: ``import orss.services.projects`` cost 0.6-0.7 s, mostly numpy and zarr."""
-    modules = _imports("import orss.services.projects")
+    # the package loads its names lazily: use one, so that the document store is imported
+    modules = _imports("from orss.services.projects import save_document")
     assert "orss.io" not in modules
     assert "orss.io._fs" not in modules
     assert not modules & {"zarr", "numpy"}
