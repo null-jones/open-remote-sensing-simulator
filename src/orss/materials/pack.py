@@ -458,7 +458,11 @@ class MaterialPack:
 
     @classmethod
     def _from_parts(cls, table: pa.Table, meta: dict[str, Any]) -> MaterialPack:
-        if not isinstance(meta, dict) or meta.get("pack_format_version") != PACK_FORMAT_VERSION:
+        if not isinstance(meta, dict):
+            raise MaterialPackFormatError(
+                f"the footer must be a JSON object, got {type(meta).__name__}"
+            )
+        if meta.get("pack_format_version") != PACK_FORMAT_VERSION:
             raise MaterialPackFormatError(
                 f"unsupported pack_format_version {meta.get('pack_format_version')!r}; "
                 f"this ORSS reads {PACK_FORMAT_VERSION}"

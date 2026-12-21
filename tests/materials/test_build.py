@@ -14,9 +14,9 @@ import pytest
 from packkit import (
     AXIS,
     GRID,
-    N,
     REASONS_CATEGORIES,
     REASONS_NAMES,
+    N,
     collection,
     flat,
     reasons_collection,
@@ -206,7 +206,7 @@ def test_reason_codes_not_reachable_from_a_file_are_covered_separately(tmp_path:
 
 def test_accepted_spectra_carry_their_processing_record(tmp_path: Path) -> None:
     """WP-1.3 AC9/AC11: accepted spectra from the reasons collection record what was done."""
-    path, expected = reasons_collection(tmp_path)
+    path, _ = reasons_collection(tmp_path)
     pack = build_pack(
         [path],
         GRID,
@@ -216,7 +216,8 @@ def test_accepted_spectra_carry_their_processing_record(tmp_path: Path) -> None:
     assert clipped.clipped_samples == 2
     # float32 stores 1.01 as 1.00999999..., relative error <= 2**-24: abs 1e-6 is generous.
     assert clipped.clip_max_excursion == pytest.approx(0.01, abs=1e-6)
-    assert pack.get("reasons:s5").values.max() == 1.0 and pack.get("reasons:s5").values.min() == 0.0
+    assert pack.get("reasons:s5").values.max() == 1.0
+    assert pack.get("reasons:s5").values.min() == 0.0
     filled = pack.get("reasons:s6").record
     assert filled.gaps_filled_nm == ((995.0, 1005.0),)
     assert not filled.has_missing
