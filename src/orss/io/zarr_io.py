@@ -44,7 +44,7 @@ from orss.errors import (
     UnsafePathError,
     UnsupportedProductError,
 )
-from orss.io._fs import atomic_directory, read_untrusted, untrusted_directory
+from orss.io._fs import atomic_directory, open_untrusted, untrusted_directory
 from orss.io._json import JSONValue, freeze_json, strict_loads, thaw_json
 from orss.io.limits import DEFAULT_READ_LIMITS, ReadLimits, check_layer_size
 from orss.io.product import (
@@ -372,7 +372,18 @@ def _walk_store(root: Path, limits: ReadLimits) -> None:
 
 
 def _read_metadata(path: Path, limits: ReadLimits) -> Mapping[str, Any]:
-    data = read_untrusted(path, "Zarr metadata", limits.max_metadata_bytes)
+    # Read exactly the file's size: BufferedReader.read(n) allocates n bytes up front, so a
+    # read of ``max_metadata_bytes + 1`` would allocate the whole limit for a tiny file.
+    handle, size = open_untrusted(path, "Zarr metadata")
+    with handle:
+        if size > limits.max_metadata_bytes:
+            raise LimitExceededError(
+                f"Zarr metadata {str(path)!r} is {size} bytes; the limit is "
+                f"{limits.max_metadata_bytes}"
+            )
+        data = handle.read(size + 1)
+    if len(data) > size:  # grew after fstat
+        raise LimitExceededError(f"Zarr metadata {str(path)!r} grew while it was being read")
     try:
         parsed = strict_loads(data, f"{str(path)!r}")
     except InvalidProductError as exc:
@@ -431,6 +442,12 @@ def _parse_layer(
     if math.prod(chunks) * dtype.itemsize > limits.max_chunk_bytes:
         raise LimitExceededError(
             f"{what}: chunks of {chunks} exceed the chunk limit of {limits.max_chunk_bytes} bytes"
+        )
+    n_chunks = math.prod(-(-n // c) for n, c in zip(shape, chunks, strict=True))
+    if n_chunks > limits.max_files:
+        raise LimitExceededError(
+            f"{what}: shape {shape} in chunks of {chunks} is {n_chunks} chunks, more than the "
+            f"limit of {limits.max_files} files"
         )
     attributes = meta.get("attributes")
     info = attributes.get("orss_layer") if isinstance(attributes, Mapping) else None
@@ -492,6 +509,12 @@ def read_zarr(
         raise InvalidProductError("limits must be a ReadLimits")
     root = untrusted_directory(path, "Zarr store")
     _walk_store(root, limits)
+    if not (root / "zarr.json").exists() and any(
+        (root / marker).exists() for marker in (".zgroup", ".zarray", ".zmetadata")
+    ):
+        raise UnsupportedProductError(
+            f"{str(root)!r} is a Zarr v2 store; only Zarr format 3 products are supported"
+        )
     meta = _read_metadata(root / "zarr.json", limits)
     if meta.get("node_type") != "group":
         raise CorruptProductError(f"{str(root)!r} is not a Zarr group")
