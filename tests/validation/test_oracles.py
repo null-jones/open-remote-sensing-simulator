@@ -224,6 +224,18 @@ def test_shaded_floor_glows_with_the_colour_of_the_wall():
     assert cases.coloured_shadow(1).oracle().k_dir_per_sr[row, column].max() == 0.0
 
 
+def test_a_plate_that_shades_the_other_is_refused():
+    case = cases.perpendicular_plates()
+    data = case.scene.model_dump()
+    data["objects"]["wall"]["transform"] = {
+        "translation_m": (1.5, 0.0, 1.5),
+        "rotation_deg": (0.0, 0.0, 0.0),
+    }
+    stacked = replace(case, scene=SceneSpec.model_validate(data))
+    with pytest.raises(ValueError, match="not shade each other"):
+        stacked.oracle()
+
+
 def test_a_screen_in_the_wrong_place_is_refused():
     case = cases.coloured_shadow()
 
