@@ -1,6 +1,5 @@
 """WP-1.8 AC1/AC6: every name and path is resolved inside the project; attacks are refused."""
 
-import os
 import unicodedata
 from pathlib import Path
 
@@ -139,14 +138,14 @@ def test_safe_project_paths_resolve_inside(root: Path) -> None:
 
 def test_path_errors_name_the_problem(root: Path) -> None:
     with pytest.raises(UnsafePathError, match="absolute paths are refused"):
-        resolve_in_project(root, "outputs", "/tmp/x")
+        resolve_in_project(root, "outputs", "/elsewhere/x")
     with pytest.raises(UnsafePathError, match="backslash"):
         resolve_in_project(root, "outputs", "a\\b")
     with pytest.raises(UnsafePathError, match="NUL"):
         resolve_in_project(root, "outputs", "a\x00")
     with pytest.raises(UnsafePathError, match="Windows device name"):
         resolve_in_project(root, "outputs", "nul")
-    with pytest.raises(UnsafePathError, match="ends with '.'"):
+    with pytest.raises(UnsafePathError, match=r"ends with '\.'"):
         resolve_in_project(root, "outputs", "x.")
     with pytest.raises(UnsafePathError, match="not portable"):
         resolve_in_project(root, "outputs", "a/../b")
@@ -159,12 +158,12 @@ def test_path_errors_name_the_problem(root: Path) -> None:
 def test_symlink_out_of_the_project_is_refused(root: Path, tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
-    os.symlink(outside, root / "outputs" / "link")
+    (root / "outputs" / "link").symlink_to(outside)
     with pytest.raises(UnsafePathError, match="symbolic link"):
         resolve_in_project(root, "outputs", "link/file.bin")
     with pytest.raises(UnsafePathError, match="symbolic link"):
         resolve_in_project(root, "outputs", "link")
-    os.symlink(outside / "target.bin", root / "outputs" / "dangling")
+    (root / "outputs" / "dangling").symlink_to(outside / "target.bin")
     with pytest.raises(UnsafePathError, match="symbolic link"):
         resolve_in_project(root, "outputs", "dangling")
 
@@ -182,11 +181,13 @@ def test_existing_sibling_differing_only_in_case_is_refused(root: Path) -> None:
     assert resolve_in_project(root, "outputs", "Run1/x").name == "x"
 
 
-def test_symlinked_revision_directory_is_refused(root: Path, scene_text: str, tmp_path: Path) -> None:
+def test_symlinked_revision_directory_is_refused(
+    root: Path, scene_text: str, tmp_path: Path
+) -> None:
     save_document(root, "scene", "flat", scene_text)
     outside = tmp_path / "stolen"
     (root / "revisions" / "scenes" / "flat").rename(outside)
-    os.symlink(outside, root / "revisions" / "scenes" / "flat")
+    (root / "revisions" / "scenes" / "flat").symlink_to(outside)
     with pytest.raises(UnsafePathError, match="symbolic link"):
         get_document(root, "scene", "flat")
     with pytest.raises(UnsafePathError, match="symbolic link"):
@@ -199,7 +200,7 @@ def test_symlinked_view_and_objects_directories_are_refused(
     outside = tmp_path / "outside"
     outside.mkdir()
     (root / "documents" / "scenes").rmdir()
-    os.symlink(outside, root / "documents" / "scenes")
+    (root / "documents" / "scenes").symlink_to(outside)
     with pytest.raises(UnsafePathError, match="symbolic link"):
         save_document(root, "scene", "flat", scene_text)
     assert not any(outside.iterdir())
@@ -208,7 +209,7 @@ def test_symlinked_view_and_objects_directories_are_refused(
     (root / "documents" / "scenes").mkdir()
     save_document(root, "scene", "flat", scene_text)
     (root / "revisions" / "objects").rename(tmp_path / "objects_moved")
-    os.symlink(tmp_path / "objects_moved", root / "revisions" / "objects")
+    (root / "revisions" / "objects").symlink_to(tmp_path / "objects_moved")
     with pytest.raises(UnsafePathError, match="symbolic link"):
         get_document(root, "scene", "flat")
 

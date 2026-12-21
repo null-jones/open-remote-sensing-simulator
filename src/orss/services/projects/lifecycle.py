@@ -126,7 +126,7 @@ def create_project(
             created_root = True
         except FileExistsError:
             info = os.lstat(path)
-            if not stat.S_ISDIR(info.st_mode) or os.listdir(path):
+            if not stat.S_ISDIR(info.st_mode) or any(path.iterdir()):
                 raise ProjectExistsError(
                     f"{str(path)!r} already exists and is not an empty directory; choose a new "
                     "directory (or open the existing project with open_project)"

@@ -539,10 +539,11 @@ def patch_document(
 
     The patch addresses the document *with every default filled in* (so ``/samples_per_pixel``
     can be replaced although the canonical text omits it while it has its default value; fields
-    that are optional and unset are present as ``null``). The patched document is validated. If valid and different, it is saved as a new revision
-    (unless ``dry_run``); if invalid, nothing is saved and ``issues`` lists the problems in the
-    spec issue format, with the patched ``document`` so the next patch can fix it. A path that
-    does not exist raises :class:`PatchPathError` listing what exists at its parent.
+    that are optional and unset are present as ``null``). The patched document is validated.
+    If valid and different, it is saved as a new revision (unless ``dry_run``); if invalid,
+    nothing is saved and ``issues`` lists the problems in the spec issue format, with the
+    patched ``document`` so the next patch can fix it. A path that does not exist raises
+    :class:`PatchPathError` listing what exists at its parent.
 
     Args:
         patch: for ``json_patch``, a list of operations such as

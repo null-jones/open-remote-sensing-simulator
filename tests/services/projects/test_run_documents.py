@@ -44,14 +44,23 @@ def test_a_run_with_a_missing_document_is_refused_listing_what_exists(
     assert paths["/sensor/path"].code == "reference_not_found"
     assert "no sensor document 'uav'" in paths["/sensor/path"].message
     assert "/atmosphere/path" in paths
-    assert "scene" not in " ".join(i.path for i in info.value.issues if i.code == "reference_not_found")
+    assert "scene" not in " ".join(
+        i.path for i in info.value.issues if i.code == "reference_not_found"
+    )
 
 
 def test_a_run_may_not_reach_outside_documents(
     root: Path, scene_text: str, sensor_text: str, atmosphere_text: str
 ) -> None:
     _fill(root, scene_text, sensor_text, atmosphere_text)
-    for path in ("scenes/../project.yaml", "../x.yaml", "/etc/passwd", "other/flat.yaml", "scenes/Flat.yaml", "sensors/uav.yaml"):
+    for path in (
+        "scenes/../project.yaml",
+        "../x.yaml",
+        "/etc/passwd",
+        "other/flat.yaml",
+        "scenes/Flat.yaml",
+        "sensors/uav.yaml",
+    ):
         text = RUN.replace("scenes/flat.yaml", path)
         with pytest.raises(SpecValidationError) as info:
             save_document(root, "run", "main", text)

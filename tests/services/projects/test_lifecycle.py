@@ -1,6 +1,5 @@
 """WP-1.8 AC1: a project is a directory with a documented layout; create, open, list, describe."""
 
-import os
 from pathlib import Path
 
 import pytest
@@ -96,7 +95,9 @@ def test_open_errors_say_what_is_wrong(tmp_path: Path) -> None:
 
 def test_open_refuses_an_invalid_manifest(root: Path) -> None:
     manifest = root / "project.yaml"
-    manifest.write_text(manifest.read_text("utf-8").replace("schema_version: 0", "schema_version: 9"))
+    manifest.write_text(
+        manifest.read_text("utf-8").replace("schema_version: 0", "schema_version: 9")
+    )
     with pytest.raises(InvalidProjectError, match=r"schema_version"):
         open_project(root)
     manifest.write_text("kind: project\nsurprise: 1\n")
@@ -123,7 +124,7 @@ def test_list_projects(tmp_path: Path, clock: FakeClock) -> None:
     (tmp_path / "broken").mkdir()
     (tmp_path / "broken" / "project.yaml").write_text("nonsense: true\n")
     (tmp_path / "a_file").write_text("x")
-    os.symlink(tmp_path / "a", tmp_path / "link_to_a")
+    (tmp_path / "link_to_a").symlink_to(tmp_path / "a")
     result = list_projects(tmp_path)
     assert [p.name for p in result.projects] == ["Alpha", "Bravo"]
     assert len(result.problems) == 1
@@ -134,11 +135,19 @@ def test_list_projects(tmp_path: Path, clock: FakeClock) -> None:
         list_projects("\x00")
 
 
-def test_describe_project(root: Path, scene_text: str, atmosphere_text: str, clock: FakeClock) -> None:
+def test_describe_project(
+    root: Path, scene_text: str, atmosphere_text: str, clock: FakeClock
+) -> None:
     save_document(root, "scene", "flat", scene_text, clock=clock)
     save_document(root, "atmosphere", "clear", atmosphere_text, clock=clock)
-    save_document(root, "atmosphere", "clear", atmosphere_text.replace("Clear", "Very clear"),
-                  base_revision=1, clock=clock)
+    save_document(
+        root,
+        "atmosphere",
+        "clear",
+        atmosphere_text.replace("Clear", "Very clear"),
+        base_revision=1,
+        clock=clock,
+    )
     (root / "outputs" / "x").mkdir()
     description = describe_project(root)
     assert description.manifest.name == "Test project"
@@ -157,7 +166,7 @@ def test_a_symlinked_project_directory_is_refused(tmp_path: Path, root: Path) ->
     outside = tmp_path / "outside"
     outside.mkdir()
     (root / "cache").rmdir()
-    os.symlink(outside, root / "cache")
+    (root / "cache").symlink_to(outside)
     with pytest.raises(UnsafePathError, match="symbolic link"):
         open_project(root)
 
@@ -166,6 +175,6 @@ def test_a_symlinked_manifest_is_refused(tmp_path: Path, root: Path) -> None:
     real = tmp_path / "elsewhere.yaml"
     real.write_text((root / "project.yaml").read_text("utf-8"))
     (root / "project.yaml").unlink()
-    os.symlink(real, root / "project.yaml")
+    (root / "project.yaml").symlink_to(real)
     with pytest.raises(InvalidProjectError, match="regular file"):
         open_project(root)

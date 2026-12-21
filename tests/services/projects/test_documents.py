@@ -118,13 +118,17 @@ def test_second_save_links_to_the_parent(root: Path, scene_text: str) -> None:
     assert second.revision.revision_id != first.revision.revision_id
 
 
-def test_stale_base_is_a_conflict_naming_the_current_revision(
-    root: Path, scene_text: str
-) -> None:
+def test_stale_base_is_a_conflict_naming_the_current_revision(root: Path, scene_text: str) -> None:
     first = save_document(root, "scene", "flat", scene_text)
     second = save_document(root, "scene", "flat", _rename(scene_text, "v2"), base_revision=1)
     with pytest.raises(RevisionConflictError) as info:
-        save_document(root, "scene", "flat", _rename(scene_text, "v3"), base_revision=first.revision.revision_id)
+        save_document(
+            root,
+            "scene",
+            "flat",
+            _rename(scene_text, "v3"),
+            base_revision=first.revision.revision_id,
+        )
     assert info.value.current_revision_id == second.revision.revision_id
     assert info.value.current_number == 2
     assert second.revision.revision_id in str(info.value)
@@ -145,7 +149,9 @@ def test_new_document_with_a_base_is_refused(root: Path, scene_text: str) -> Non
 
 def test_base_can_be_number_id_or_prefix(root: Path, scene_text: str) -> None:
     r1 = save_document(root, "scene", "flat", scene_text).revision
-    r2 = save_document(root, "scene", "flat", _rename(scene_text, "2"), base_revision=r1.revision_id)
+    r2 = save_document(
+        root, "scene", "flat", _rename(scene_text, "2"), base_revision=r1.revision_id
+    )
     r3 = save_document(
         root, "scene", "flat", _rename(scene_text, "3"), base_revision=r2.revision.revision_id[:10]
     )
@@ -156,7 +162,11 @@ def test_base_can_be_number_id_or_prefix(root: Path, scene_text: str) -> None:
 
 def test_unknown_base_is_not_found(root: Path, scene_text: str) -> None:
     save_document(root, "scene", "flat", scene_text)
-    for bad, match in [(7, "no revision 7"), ("deadbeef", "no revision with id"), ("zz", "not a revision number")]:
+    for bad, match in [
+        (7, "no revision 7"),
+        ("deadbeef", "no revision with id"),
+        ("zz", "not a revision number"),
+    ]:
         with pytest.raises(RevisionNotFoundError, match=match):
             save_document(root, "scene", "flat", _rename(scene_text, "x"), base_revision=bad)
     with pytest.raises(RevisionNotFoundError, match="number"):
@@ -182,7 +192,16 @@ def test_list_and_history(root: Path, scene_text: str, sensor_text: str, clock: 
     save_document(root, "sensor", "uav", sensor_text, clock=clock)
     save_document(root, "scene", "b", scene_text, clock=clock)
     save_document(root, "scene", "a", scene_text, clock=clock)
-    save_document(root, "scene", "a", _rename(scene_text, "2"), base_revision=1, clock=clock, author="z", message="m2")
+    save_document(
+        root,
+        "scene",
+        "a",
+        _rename(scene_text, "2"),
+        base_revision=1,
+        clock=clock,
+        author="z",
+        message="m2",
+    )
     listing = list_documents(root)
     assert [(d.kind, d.name, d.revision_count) for d in listing.documents] == [
         ("scene", "a", 2),
@@ -244,9 +263,11 @@ def test_diff_is_structured_by_json_pointer_and_textual(root: Path, scene_text: 
     assert by_path["/metadata/references"].before is None
     assert by_path["/metadata/description"].op == "removed"
     assert by_path["/metadata/description"].after is None
-    assert "-  name:" in diff.unified_diff and "+  name: Renamed" in diff.unified_diff
+    assert "-  name:" in diff.unified_diff
+    assert "+  name: Renamed" in diff.unified_diff
     assert diff.unified_diff.startswith("--- scenes/flat.yaml@1\n+++ scenes/flat.yaml@2\n")
-    assert diff.from_revision.number == 1 and diff.to_revision.number == 2
+    assert diff.from_revision.number == 1
+    assert diff.to_revision.number == 2
 
 
 def test_diff_of_a_revision_with_itself_is_identical(root: Path, scene_text: str) -> None:
@@ -261,7 +282,9 @@ def test_diff_removed_values_and_lists(root: Path, atmosphere_text: str) -> None
     from orss.services.projects.documents import _changes
 
     out: list = []
-    _changes({"a": 1, "b": [1, 2, 3], "c": {"d": True}}, {"b": [1, 5], "c": {"d": 1}, "e": 0}, "", out)
+    _changes(
+        {"a": 1, "b": [1, 2, 3], "c": {"d": True}}, {"b": [1, 5], "c": {"d": 1}, "e": 0}, "", out
+    )
     got = {(c.op, c.path) for c in out}
     assert got == {
         ("removed", "/a"),
@@ -316,7 +339,10 @@ def test_restore_can_require_a_base(root: Path, scene_text: str) -> None:
 def test_restore_revalidates(root: Path, scene_text: str) -> None:
     """An old run revision whose scene reference no longer exists cannot be restored blindly."""
     save_document(root, "scene", "flat", scene_text)
-    run = "kind: run\nschema_version: 0\nscene: {path: scenes/flat.yaml}\nsensor: {preset: sentinel2a_msi}\natmosphere: {preset: us_standard_clear}\nseed: 1\n"
+    run = (
+        "kind: run\nschema_version: 0\nscene: {path: scenes/flat.yaml}\n"
+        "sensor: {preset: sentinel2a_msi}\natmosphere: {preset: us_standard_clear}\nseed: 1\n"
+    )
     save_document(root, "run", "r", run)
     save_document(root, "run", "r", run.replace("seed: 1", "seed: 2"), base_revision=1)
     # Make revision 1's referenced scene vanish by pointing the run at a missing one.
