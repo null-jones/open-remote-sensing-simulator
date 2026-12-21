@@ -168,3 +168,61 @@ def test_end_to_end_from_a_time_and_a_site() -> None:
     assert tables.approximation == "none"
     assert tables.solar_is_synthetic is True
     assert np.all(ghi > 0.0)
+
+
+def test_importing_the_package_or_its_spec_does_not_load_numpy() -> None:
+    """The package's names are imported on first use: `orss.atmosphere.spec` must stay light.
+
+    Run in a fresh interpreter, because this test process has NumPy loaded already.
+    """
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, orss.atmosphere, orss.atmosphere.spec;"
+        "assert 'numpy' not in sys.modules, 'numpy was imported';"
+        "from orss.atmosphere import AtmosphereTables, solar_position;"
+        "assert 'numpy' in sys.modules;"
+        "assert 'AtmosphereTables' in dir(orss.atmosphere);"
+        "print('ok')"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "ok"
+
+
+def test_unknown_attribute_raises_attribute_error() -> None:
+    """A name the package does not export is an AttributeError naming the module, as usual."""
+    import pytest
+
+    import orss.atmosphere
+
+    with pytest.raises(AttributeError, match=r"orss\.atmosphere"):
+        orss.atmosphere.no_such_name  # noqa: B018
+
+
+def test_exported_function_is_not_hidden_by_the_submodule_of_the_same_name() -> None:
+    """`solar_position` is a submodule and an exported function. Whatever is imported first,
+    the package attribute is the function (in a fresh interpreter, for both orders)."""
+    import subprocess
+    import sys
+
+    for first in (
+        "import orss.atmosphere.model",  # imports the submodule before the name is asked for
+        "from orss.atmosphere.solar_position import SolarPosition",
+        "from orss.atmosphere import solar_position",
+    ):
+        code = (
+            f"{first}\n"
+            "import orss.atmosphere as a\n"
+            "from orss.atmosphere import solar_position\n"
+            "assert callable(solar_position) and callable(a.solar_position), type(solar_position)\n"
+            "from orss.atmosphere.solar_position import solar_position as direct\n"
+            "assert solar_position is direct\n"
+            "print('ok')\n"
+        )
+        done = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, timeout=120
+        )
+        assert done.returncode == 0, (first, done.stderr)
+        assert done.stdout.strip() == "ok"
