@@ -61,6 +61,9 @@ _MARKER = "orss.run_output"
 
 _STRIP_BYTES = 128 * 1024 * 1024
 _GAMMA = 2.2
+#: Least apparent reflectance shown as white: a dark scene stays dark, and a few bright things
+#: among dark ground keep their colour.
+_LOWEST_WHITE = 0.4
 _TRUE_COLOUR_NM = (640.0, 550.0, 460.0)
 
 Progress = Callable[[float, str], None]
@@ -569,7 +572,7 @@ def _quicklook(
     factor = _irradiance_factor(plan, tables)[chosen]
     image = np.asarray(radiance[:, :, chosen], dtype=np.float64) * factor
     finite = image[np.isfinite(image)]
-    white = max(float(np.percentile(finite, 99.0)), 0.05) if finite.size else 1.0
+    white = max(float(np.percentile(finite, 99.0)), _LOWEST_WHITE) if finite.size else 1.0
     scaled = np.clip(np.nan_to_num(image / white), 0.0, 1.0) ** (1.0 / _GAMMA)
     pixels = np.floor(255.0 * scaled + 0.5).astype(np.uint8)
     pixels[~np.isfinite(image).all(axis=-1)] = (255, 0, 255)
@@ -579,7 +582,8 @@ def _quicklook(
         "description": (
             f"{'true' if true_colour else 'false'} colour: apparent reflectance at "
             f"{', '.join(f'{centres[i]:g}' for i in chosen)} nm (red, green, blue), 0 to "
-            f"{white:.3f} (the 99th percentile of the three together) shown with gamma {_GAMMA}; "
+            f"{white:.3f} (the 99th percentile of the three together, at least "
+            f"{_LOWEST_WHITE:g}) shown with gamma {_GAMMA}; "
             "no atmospheric correction; magenta is missing"
         ),
         "white": round(white, 6),
