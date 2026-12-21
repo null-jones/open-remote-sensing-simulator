@@ -88,6 +88,7 @@ __all__ = [
     "LimitExceededError",
     "MaterialError",
     "MaterialPackFormatError",
+    "MeshFormatError",
     "MissingApertureError",
     "MissingChunkError",
     "MissingDataError",
@@ -217,6 +218,12 @@ class SchemaExportError(OrssError):
     """JSON Schema files could not be written or checked (for example an unusable directory)."""
 
     code = "schema_export_error"
+
+
+class MeshFormatError(OrssError, ValueError):
+    """A mesh file cannot be read for its material names or its extent."""
+
+    code = "mesh_format"
 
 
 class SpectralError(OrssError, ValueError):

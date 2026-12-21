@@ -450,6 +450,19 @@ def _union_variants(tp: Any) -> dict[str, type[BaseModel]] | None:
     return variants
 
 
+def _document_names(model: type[BaseModel]) -> list[str]:
+    """The model's field names as a document spells them (the alias where there is one)."""
+    return [info.alias or name for name, info in model.model_fields.items()]
+
+
+def _field_info(model: type[BaseModel], key: object) -> FieldInfo | None:
+    """The field a document key names, or ``None``."""
+    for name, info in model.model_fields.items():
+        if (info.alias or name) == key:
+            return info
+    return None
+
+
 def _walk(root: type[BaseModel], loc: Sequence[str | int]) -> _Location:
     """Follow ``loc`` through the model types, dropping union tags from the path."""
     where = _Location(leaf=root)
@@ -463,7 +476,7 @@ def _walk(root: type[BaseModel], loc: Sequence[str | int]) -> _Location:
         if _is_model(tp):
             where.parts.append(key)
             where.model = tp
-            info = tp.model_fields.get(key) if isinstance(key, str) else None
+            info = _field_info(tp, key)
             where.field_name = key if isinstance(key, str) and info is not None else None
             where.field_info = info
             where.constraints = list(info.metadata) if info is not None else []
@@ -511,7 +524,7 @@ def _expected(where: _Location) -> str:
     if origin is dict:
         return "a mapping of ids to entries"
     if _is_model(leaf):
-        return f"a mapping with fields {name_listing(list(leaf.model_fields), quote=False)}"
+        return f"a mapping with fields {name_listing(_document_names(leaf), quote=False)}"
     if _union_variants(leaf) is not None:
         return "a mapping with a 'type' field"
     if origin is Literal:
@@ -597,7 +610,7 @@ def _convert(error: Mapping[str, Any], root: type[BaseModel], document: str) -> 
         return [issue(IssueCode.REQUIRED, f"is required{_field_help(where)}", val=None)]
     if kind == "extra_forbidden":
         name = str(loc[-1]) if loc else ""
-        valid = list(where.model.model_fields) if where.model is not None else []
+        valid = _document_names(where.model) if where.model is not None else []
         close = difflib.get_close_matches(name[:64], valid, n=1)
         hint = f"; did you mean {close[0]!r}?" if close else ""
         return [

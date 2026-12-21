@@ -436,6 +436,7 @@ changed once released) and may carry structured data in `details`.
 
 | code | class | when |
 |---|---|---|
+| `mesh_format` | `MeshFormatError` | A mesh file could not be read for its material names or its extent. |
 | `schema_export_error` | `SchemaExportError` | JSON Schema files could not be written or checked (for example an unusable directory). |
 | `spec_error` | `SpecError` | A spec document is invalid. |
 | `spec_load` | `SpecLoadError` | The text of a spec document could not be read (syntax, size, depth, duplicate keys). |

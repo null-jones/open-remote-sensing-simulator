@@ -1,0 +1,11 @@
+# The orchard from a UAV camera.
+kind: run
+schema_version: 0
+metadata:
+  name: Orchard, UAV camera
+scene: {path: scenes/orchard.yaml}
+sensor: {path: sensors/uav_multispectral.yaml}
+atmosphere: {preset: midlatitude_summer_clear}
+acquisition: {sensor_altitude_m: 160}
+seed: 5
+outputs: [radiance, abundance, shadow_fraction, height, instance_id, class_mask]
