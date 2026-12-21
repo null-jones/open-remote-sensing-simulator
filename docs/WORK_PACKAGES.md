@@ -40,7 +40,7 @@ A critical review of the whole project ([docs/reviews/2026-12-21-critical-review
 | Package | Testable outcome | Needs | Tier |
 |---|---|---|---|
 | WP-2.0 Scene authoring | Materials bound by class with a draw rule; mesh material slots; a scatter operation; one `acquisition` block for sun, view and altitude; `reflectance: 0.05` accepted. One edit places 200 cars with sampled paints | 1.10a | B |
-| WP-1.9 Gas absorption (libRadtran) | Gas bands present, two-way terms resolved. Needs an install the owner must approve | 1.4j | A |
+| WP-1.9 Gas absorption | Gas bands present, two-way terms resolved: 1.9a run-time from representative wavenumbers, tested on synthetic lines; 1.9b table built from HITRAN lines ([research](research/gas-absorption-and-solar.md)); 1.9c measured solar spectrum loader | 1.4j; 1.9b needs a HITRAN account | A |
 | WP-2.1 MCP server | A real model session builds a scene, runs it, looks at it and corrects it | 1.8, 2.0 | B |
 | WP-2.2 and 2.3a HTTP and a minimal Studio | Project list, document editor, run button, image with click-for-spectrum | 1.8, 1.10a | B |
 | WP-2.7 Mini dataset | 100 labelled chips from one command, throughput measured, then a small train-on-synthetic pilot | 2.0 | A |
