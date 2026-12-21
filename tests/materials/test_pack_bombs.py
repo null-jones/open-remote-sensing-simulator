@@ -134,10 +134,10 @@ def warmup(tmp_path_factory: pytest.TempPathFactory) -> Path:
     ("column", "items", "limits"),
     [
         ("values", 8_000_000, "tight"),
-        ("values", 8_000_000, "{}"),
-        ("missing_low_nm", 4_000_000, "tight"),
-        ("license_basis", 4_000_000, "{}"),
-        ("clip_sign", 4_000_000, "tight"),
+        pytest.param("values", 8_000_000, "{}", marks=pytest.mark.nightly),
+        pytest.param("missing_low_nm", 4_000_000, "tight", marks=pytest.mark.nightly),
+        pytest.param("license_basis", 4_000_000, "{}", marks=pytest.mark.nightly),
+        pytest.param("clip_sign", 4_000_000, "tight", marks=pytest.mark.nightly),
     ],
 )
 def test_the_reviewers_bombs_cost_a_few_megabytes_to_refuse(
