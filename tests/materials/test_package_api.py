@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import re
 from pathlib import Path
 
 import numpy as np
@@ -120,3 +121,89 @@ def test_end_to_end_as_a_user_would_write_it(tmp_path: Path) -> None:
         pack.sample("water", rng)
     with pytest.raises(UnknownSpectrumError):
         pack.get("soils:s99")
+
+
+# ---------------------------------------------------------------- documentation page
+
+DOCUMENT = Path(__file__).resolve().parents[2] / "docs" / "physics" / "materials.md"
+
+
+def python_blocks(text: str) -> list[str]:
+    """The fenced ``python`` code blocks of a Markdown page, in order."""
+    return re.findall(r"^```python\n(.*?)^```", text, flags=re.DOTALL | re.MULTILINE)
+
+
+def test_every_python_example_in_the_materials_page_runs(tmp_path: Path) -> None:
+    """WP-1.3 docs: every fenced python block of ``docs/physics/materials.md`` runs, in order,
+    in one namespace, against two small synthetic collections; so the page cannot drift from
+    the code."""
+    footer = make_footer(id="soils")
+    rows = [
+        make_row(
+            i,
+            id=f"soils:s{i}",
+            collection="soils",
+            material_category="soil",
+            values=[0.3] * len(AXIS),
+            license="CC-BY-NC-4.0" if i == 3 else "CC-BY-4.0",
+        )
+        for i in range(4)
+    ]
+    soils = write_collection(tmp_path / "soils.parquet", rows, footer=footer)
+    gappy = [0.4] * len(AXIS)
+    gappy[5] = float("nan")  # one missing 50 nm sample: a 100 nm gap, wider than the 20 nm limit
+    plants = write_collection(
+        tmp_path / "plants.parquet",
+        [
+            make_row(
+                i,
+                id=f"plants:s{i}",
+                collection="plants",
+                material_category="vegetation",
+                values=gappy if i == 2 else [0.1 + 0.1 * i] * len(AXIS),
+            )
+            for i in range(3)
+        ],
+        footer=make_footer(id="plants"),
+    )
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+
+    blocks = python_blocks(DOCUMENT.read_text(encoding="utf-8"))
+    assert len(blocks) >= 6
+    namespace: dict[str, object] = {"paths": [soils, plants], "out_dir": out_dir}
+    for number, block in enumerate(blocks):
+        try:
+            exec(compile(block, f"materials.md block {number}", "exec"), namespace)  # noqa: S102
+        except Exception as exc:  # pragma: no cover - only on a stale example
+            raise AssertionError(f"python block {number} of materials.md failed:\n{block}") from exc
+    pack = namespace["pack"]
+    assert isinstance(pack, MaterialPack)
+    assert pack.classes == ("bare_ground", "vegetation")
+    with_gaps = namespace["with_gaps"]
+    assert isinstance(with_gaps, MaterialPack)
+    assert not with_gaps.is_render_ready  # the kept-gap example really keeps one
+
+
+def test_licence_table_in_the_page_matches_the_default_policy() -> None:
+    """WP-1.3 docs: every row of the page's licence table agrees with what
+    ``COMMERCIAL_REDISTRIBUTABLE`` decides, and every identifier the policy lists is in the
+    table; a pinned LicenseRef is admitted only with the definition the table gives."""
+    text = DOCUMENT.read_text(encoding="utf-8")
+    section = text.split("## 3. Licence policies")[1].split("## 4.")[0]
+    rows = re.findall(r"^\| `([^`]+)` \| (yes[^|]*|no) \|", section, flags=re.MULTILINE)
+    assert len(rows) >= 20
+    documented = dict(rows)
+    policy = materials.COMMERCIAL_REDISTRIBUTABLE
+    assert {k for k, v in documented.items() if v.startswith("yes")} == (
+        set(policy.allowed) | set(policy.allowed_refs)
+    )
+    for identifier, answer in documented.items():
+        if identifier.startswith("LicenseRef-") and answer.startswith("yes"):
+            definition = policy.allowed_refs[identifier]
+            assert f'"{definition}"' in answer, identifier
+            assert policy.decide(identifier, {identifier: definition}).admitted
+            assert not policy.decide(identifier, {identifier: "something else"}).admitted
+            assert not policy.decide(identifier, {}).admitted
+        else:
+            assert policy.decide(identifier, {}).admitted is answer.startswith("yes"), identifier

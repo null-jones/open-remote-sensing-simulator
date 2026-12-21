@@ -38,9 +38,7 @@ from orss.materials import (
     Selection,
     build_pack,
 )
-from orss.materials.build import _Builder
 from orss.materials.collection import open_collection
-from orss.materials.licence import COMMERCIAL_REDISTRIBUTABLE
 
 
 def fine_axis_row(collection_id: str, values: list[float], axis: list[float]) -> dict:
@@ -171,41 +169,34 @@ def test_every_reason_code_is_reported_for_its_spectrum(tmp_path: Path) -> None:
     assert len(report.by_reason("gap_too_wide")) == 1
 
 
-def test_reason_codes_not_reachable_from_a_file_are_covered_separately(tmp_path: Path) -> None:
-    """WP-1.3 AC11: ``unfilled_gap`` comes from ``render_ready``; ``unsupported_wavelength_unit``
-    cannot come from a conformant file (the reader refuses other units), so the builder's own
-    check is exercised directly; ``axis_unusable`` comes from a degenerate axis."""
+def test_reason_codes_outside_the_main_collection(tmp_path: Path) -> None:
+    """WP-1.3 AC11: ``axis_unusable`` comes from a degenerate axis; ``unsupported_wavelength_unit``
+    from a newer-minor (1.1) file with a unit this reader does not know (a 1.0 file with such a
+    unit is refused by the reader); ``unfilled_gap`` from ``render_ready`` (tested in
+    test_pack.py)."""
     # axis_unusable: two wavelengths one ulp apart cannot form a SpectralGrid (zero-width bin).
     axis = [400.0, 1000.0, float(np.nextafter(1000.0, 2000.0)), 2500.0]
-    path = write_collection(
+    degenerate = write_collection(
         tmp_path / "degenerate.parquet",
         [fine_axis_row("degenerate", [0.3] * 4, axis)],
         footer=make_footer(id="degenerate"),
     )
-    pack = build_pack([path], GRID)
+    pack = build_pack([degenerate], GRID)
     assert [(e.spectrum_id, str(e.reason)) for e in pack.exclusions.entries] == [
         ("degenerate:s0", "axis_unusable")
     ]
-    # unsupported_wavelength_unit: a SourceRow as the reader would never produce it.
-    source_path = collection(tmp_path, "unitcheck", [row("unitcheck", 0)])
-    source = open_collection(source_path)
-    source_row = next(iter(source.rows()))
-    bad = type(source_row)(
-        **{
-            **{f: getattr(source_row, f) for f in source_row.__slots__},
-            "wavelength_unit": "angstrom",
-        }
+    # unsupported_wavelength_unit: allowed by the specification's forward-compatibility rule.
+    footer = make_footer(id="newer")
+    footer["format_version"] = "1.1.0"
+    unit_row = row(
+        "newer", 0, wavelength_unit="angstrom", wavelength_min_nm=400.0, wavelength_max_nm=2500.0
     )
-    builder = _Builder(
-        GRID,
-        Selection(),
-        COMMERCIAL_REDISTRIBUTABLE,
-        ProcessingOptions(),
-        (),
-        (GRID.start_nm, GRID.stop_nm),
-    )
-    assert builder.select(bad, source, {}) is None
-    assert [str(e.reason) for e in builder.exclusions] == ["unsupported_wavelength_unit"]
+    newer = collection(tmp_path, "newer", [unit_row, row("newer", 1)], footer=footer)
+    pack = build_pack([newer], GRID)
+    assert pack.ids == ("newer:s1",)
+    (entry,) = pack.exclusions.entries
+    assert (entry.spectrum_id, str(entry.reason)) == ("newer:s0", "unsupported_wavelength_unit")
+    assert "angstrom" in entry.detail
 
 
 def test_accepted_spectra_carry_their_processing_record(tmp_path: Path) -> None:
