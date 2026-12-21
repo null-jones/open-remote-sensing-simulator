@@ -253,7 +253,7 @@ function JobRow({ slug, job, open }: { slug: string; job: Job; open: boolean }) 
             <code>{job.output_path ?? 'its output folder'}</code> are deleted for good.
           </p>
           <footer>
-            <button type="button" onClick={() => setConfirming(false)} autoFocus>
+            <button type="button" onClick={() => setConfirming(false)} data-autofocus>
               Keep it
             </button>
             <button

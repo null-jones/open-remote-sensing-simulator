@@ -122,7 +122,7 @@ function NewProject({ taken, onClose }: { taken: string[]; onClose: () => void }
       <form onSubmit={submit}>
         <label className="field">
           Name
-          <input value={name} onChange={(e) => setName(e.target.value)} required autoFocus />
+          <input value={name} onChange={(e) => setName(e.target.value)} required data-autofocus />
         </label>
         <label className="field">
           Folder name

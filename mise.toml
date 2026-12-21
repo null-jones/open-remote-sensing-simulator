@@ -55,6 +55,27 @@ run = [
 description = "Report Python, platform and optional components (Mitsuba, libRadtran, CUDA)"
 run = "uv run --locked orss doctor"
 
+# The Web Studio (studio/). Kept apart from `check`, which is the Python checks CI runs.
+[tasks.studio-setup]
+description = "Install the Web Studio's locked dependencies"
+dir = "studio"
+run = "pnpm install --frozen-lockfile"
+
+[tasks.studio-build]
+description = "Build the Web Studio into studio/dist, which `orss serve` serves"
+dir = "studio"
+run = "pnpm run build"
+
+[tasks.studio-check]
+description = "Web Studio: types, lint, format, unit tests, build"
+dir = "studio"
+run = ["pnpm run typecheck", "pnpm run lint", "pnpm run test", "pnpm run build"]
+
+[tasks.studio-e2e]
+description = "Playwright journeys against a real `orss serve` (needs Google Chrome; build first)"
+dir = "studio"
+run = "pnpm run e2e"
+
 [tasks.clean]
 description = "Remove caches, coverage and build outputs (keeps .venv)"
 run = "rm -rf .mypy_cache .ruff_cache .pytest_cache .coverage .coverage.* coverage.xml htmlcov dist build"

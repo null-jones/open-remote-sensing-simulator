@@ -1,0 +1,121 @@
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { test as base, expect, type APIRequestContext, type Page } from '@playwright/test';
+
+export { expect };
+
+const ROOT = path.resolve(import.meta.dirname, '../..');
+const SHOTS =
+  process.env['ORSS_SHOTS'] ?? path.resolve(import.meta.dirname, '../test-results/shots');
+const PYTHON = path.join(ROOT, '.venv/bin/python');
+
+const freePort = () =>
+  new Promise<number>((resolve) => {
+    const server = createServer().listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as { port: number };
+      server.close(() => resolve(port));
+    });
+  });
+
+export class Server {
+  private child: ChildProcess | undefined;
+  readonly workspace = mkdtempSync(path.join(tmpdir(), 'orss-e2e-'));
+
+  constructor(readonly port: number) {}
+
+  get url() {
+    return `http://127.0.0.1:${this.port}`;
+  }
+
+  async start() {
+    this.child = spawn(
+      path.join(ROOT, '.venv/bin/orss'),
+      ['serve', '--workspace', this.workspace, '--port', String(this.port), '--test-operations'],
+      { cwd: ROOT, stdio: 'ignore' },
+    );
+    for (let i = 0; i < 600; i += 1) {
+      const up = await fetch(`${this.url}/api/v1/info`).then(
+        (r) => r.ok,
+        () => false,
+      );
+      if (up) return;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    throw new Error('orss serve did not start');
+  }
+
+  async stop() {
+    const child = this.child;
+    this.child = undefined;
+    if (!child || child.exitCode !== null) return;
+    const gone = new Promise((r) => child.once('exit', r));
+    child.kill('SIGINT');
+    const force = setTimeout(() => child.kill('SIGKILL'), 8_000);
+    await gone;
+    clearTimeout(force);
+  }
+
+  dispose() {
+    rmSync(this.workspace, { recursive: true, force: true });
+  }
+
+  /** Write a synthetic cube into a project (studio/scripts/make_sample_products.py). */
+  sample(slug: string, name = 'demo', rows = 256, cols = 320, bands = 60) {
+    const done = spawnSync(
+      PYTHON,
+      [
+        'studio/scripts/make_sample_products.py',
+        path.join(this.workspace, slug),
+        ...['--name', name, '--rows', `${rows}`, '--cols', `${cols}`, '--bands', `${bands}`],
+      ],
+      { cwd: ROOT, encoding: 'utf8' },
+    );
+    if (done.status !== 0) throw new Error(done.stderr);
+  }
+}
+
+export const test = base.extend<object, { server: Server }>({
+  server: [
+    async ({}, use) => {
+      const server = new Server(await freePort());
+      await server.start();
+      await use(server);
+      await server.stop();
+      server.dispose();
+    },
+    { scope: 'worker', timeout: 180_000 },
+  ],
+  baseURL: async ({ server }, use) => use(server.url),
+});
+
+export const shot = (page: Page, name: string) =>
+  page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
+
+export async function createProject(request: APIRequestContext, slug: string, name = slug) {
+  const response = await request.post('/api/v1/projects', { data: { slug, name } });
+  expect(response.status()).toBe(201);
+}
+
+export async function saveExample(
+  request: APIRequestContext,
+  slug: string,
+  kind: string,
+  name: string,
+  as = name,
+) {
+  const example = await (await request.get(`/api/v1/examples/${kind}/${name}`)).json();
+  const response = await request.put(`/api/v1/projects/${slug}/documents/${kind}/${as}`, {
+    data: { content: example.text, author: 'test' },
+  });
+  expect(response.ok()).toBe(true);
+}
+
+/** Put the cursor at the end of the editor line holding `text`. */
+export async function endOfLine(page: Page, text: string) {
+  await page.locator('.cm-line', { hasText: text }).first().click();
+  await page.keyboard.press('End');
+}

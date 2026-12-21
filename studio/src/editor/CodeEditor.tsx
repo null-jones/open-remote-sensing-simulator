@@ -63,6 +63,8 @@ export function CodeEditor(props: {
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView>(null);
+  // True while the value from outside is being written in: that is not the person typing.
+  const following = useRef(false);
   const latest = useRef(props);
   latest.current = props;
 
@@ -129,7 +131,8 @@ export function CodeEditor(props: {
           ]),
           EditorView.contentAttributes.of({ 'aria-label': latest.current.label }),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged) latest.current.onChange(update.state.doc.toString());
+            if (update.docChanged && !following.current)
+              latest.current.onChange(update.state.doc.toString());
           }),
         ],
       }),
@@ -152,6 +155,7 @@ export function CodeEditor(props: {
       current[current.length - 1 - end] === props.value[props.value.length - 1 - end]
     )
       end += 1;
+    following.current = true;
     editor.dispatch({
       changes: {
         from: start,
@@ -159,6 +163,7 @@ export function CodeEditor(props: {
         insert: props.value.slice(start, props.value.length - end),
       },
     });
+    following.current = false;
   }, [props.value]);
 
   useEffect(() => {

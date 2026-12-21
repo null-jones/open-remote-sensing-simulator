@@ -40,6 +40,8 @@ export function Dialog(props: {
     const dialog = ref.current;
     const opener = document.activeElement as HTMLElement | null;
     dialog?.showModal();
+    // showModal picks the close button; the field or safe choice marked here is what is meant.
+    dialog?.querySelector<HTMLElement>('[data-autofocus]')?.focus();
     return () => {
       dialog?.close();
       opener?.focus?.();

@@ -209,6 +209,19 @@ export function DocumentEditor(props: {
     else save.mutate(draft);
   };
 
+  // Ctrl or Cmd + S saves wherever the focus is, not only inside the text.
+  const saveRef = useRef(onSave);
+  saveRef.current = onSave;
+  useEffect(() => {
+    const keys = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !(event.metaKey || event.ctrlKey) || event.key !== 's') return;
+      event.preventDefault();
+      saveRef.current();
+    };
+    window.addEventListener('keydown', keys);
+    return () => window.removeEventListener('keydown', keys);
+  }, []);
+
   const refused =
     save.error instanceof ApiFailure && save.error.info.code === 'spec_validation'
       ? save.error
@@ -361,7 +374,10 @@ export function DocumentEditor(props: {
                     : problems.length
                       ? `${problems.length} warning${problems.length > 1 ? 's' : ''}`
                       : 'No problems'}
-              <span className="muted"> · Ctrl+Space completes</span>
+              <span className="muted">
+                {' '}
+                · Ctrl+Space completes · Esc, then Tab leaves the editor
+              </span>
             </h2>
             {check.error && <p className="muted">{describe(check.error)}</p>}
             <ul>
@@ -428,7 +444,7 @@ export function DocumentEditor(props: {
               : `“${name}” was never saved, so it disappears.`}
           </p>
           <footer>
-            <button type="button" onClick={() => setDiscarding(false)} autoFocus>
+            <button type="button" onClick={() => setDiscarding(false)} data-autofocus>
               Keep editing
             </button>
             <button

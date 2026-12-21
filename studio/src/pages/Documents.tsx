@@ -138,7 +138,10 @@ export function Documents({ slug, kind, name }: { slug: string; kind?: string; n
         <NewDocument
           slug={slug}
           kind={creating}
-          taken={saved.filter((d) => d.kind === creating).map((d) => d.name)}
+          taken={[
+            ...saved.filter((d) => d.kind === creating).map((d) => d.name),
+            ...unsaved.filter((u) => u.startsWith(`${creating}/`)).map((u) => u.split('/')[1]!),
+          ]}
           onClose={() => setCreating(undefined)}
         />
       )}
@@ -213,7 +216,7 @@ function NewDocument(props: { slug: string; kind: Kind; taken: string[]; onClose
             pattern="[a-z0-9][a-z0-9_\-]{0,63}"
             title="Lowercase letters, digits, - and _, starting with a letter or digit"
             required
-            autoFocus
+            data-autofocus
           />
           <small>
             {taken ? `There is already a ${kind} with this name.` : 'For example: flat_site'}
