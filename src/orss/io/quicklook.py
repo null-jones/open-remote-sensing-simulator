@@ -155,6 +155,13 @@ def _source_parts(
     )
 
 
+def _as_tuple(value: Any) -> tuple[Any, ...]:
+    """A scalar (Python or NumPy) as a 1-tuple, a sequence or 1-D array as a tuple."""
+    if isinstance(value, str | bytes) or np.ndim(value) == 0:
+        return (value,)
+    return tuple(value)
+
+
 def _select_bands(
     shape: tuple[int, ...],
     table: BandTable | None,
@@ -170,7 +177,7 @@ def _select_bands(
     if bands is not None and wavelength_nm is not None:
         raise InvalidProductError("pass either bands or wavelength_nm, not both")
     if bands is not None:
-        chosen = (bands,) if isinstance(bands, int) else tuple(bands)
+        chosen = _as_tuple(bands)
         if len(chosen) not in (1, 3):
             raise InvalidProductError(f"choose one band or three, got {len(chosen)}")
         for index in chosen:
@@ -184,8 +191,9 @@ def _select_bands(
     if wavelength_nm is not None:
         if table is None:
             raise InvalidProductError("choosing by wavelength needs a band table")
-        targets = (
-            (wavelength_nm,) if isinstance(wavelength_nm, int | float) else tuple(wavelength_nm)
+        targets = tuple(
+            float(w) if isinstance(w, int | float | np.integer | np.floating) else w
+            for w in _as_tuple(wavelength_nm)
         )
         if len(targets) not in (1, 3):
             raise InvalidProductError(f"choose one wavelength or three, got {len(targets)}")
