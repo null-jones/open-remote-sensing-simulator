@@ -113,6 +113,9 @@ def test_every_code_is_documented() -> None:
     text = (REPO / "docs" / "projects.md").read_text("utf-8")
     missing = [c.code for c in _all_classes() if f"| `{c.code}` |" not in text]
     assert not missing, f"docs/projects.md does not list the codes {missing}"
+    # A regex backreference left unexpanded once filled ten rows with a literal \2.
+    leftovers = [line for line in text.splitlines() if "\\2" in line or ":mod:" in line]
+    assert not leftovers, leftovers
 
 
 def test_error_info_refuses_a_non_orss_exception() -> None:

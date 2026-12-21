@@ -367,13 +367,13 @@ changed once released) and may carry structured data in `details`.
 |---|---|---|
 | `corrupt_revision` | `CorruptRevisionError` | A revision record or content file does not match its hash, or a revision is missing from the sequence. |
 | `document_not_found` | `DocumentNotFoundError` | The project has no document of that kind and name; the message lists the ones it has. |
-| `invalid_document_name` | `InvalidDocumentNameError` | A document name is not a safe, portable name (lowercase ASCII letters, digits, `_` and `-`; see `\2`). |
+| `invalid_document_name` | `InvalidDocumentNameError` | A document name is not a safe, portable name (lowercase ASCII letters, digits, `_` and `-`; see `check_document_name`). |
 | `invalid_patch` | `InvalidPatchError` | The patch itself is malformed (not a list of operations, an unknown `op`, a missing `path` or `value`). |
 | `invalid_project` | `InvalidProjectError` | A project argument or a project's manifest or layout is invalid (the message names the field or path and what would be valid). |
 | `patch` | `PatchError` | A JSON Patch or merge patch could not be applied to the document. |
 | `patch_path` | `PatchPathError` | A patch operation addresses a path that does not exist; the message lists what exists at the path's parent. |
 | `patch_test_failed` | `PatchTestFailedError` | A JSON Patch `test` operation found a different value than expected. |
-| `project_error` | `ProjectError` | Base class for errors raised by the project store (`\2`). |
+| `project_error` | `ProjectError` | Base class for errors raised by the project store (`orss.services.projects`). |
 | `project_exists` | `ProjectExistsError` | A project cannot be created because the directory is already a project or is not empty. |
 | `project_io` | `ProjectIOError` | The operating system refused or failed a file operation inside a project (permission denied, disk full, read-only file system, a directory where a file should be). |
 | `project_not_empty` | `ProjectNotEmptyError` | A project was not deleted because it holds documents or products and the caller did not ask for a forced delete. |
@@ -418,11 +418,11 @@ changed once released) and may carry structured data in `details`.
 | `invalid_product` | `InvalidProductError` | A product, layer, band table, provenance block or writer/quick-look option has an invalid value (the message names the field and what would be valid). |
 | `limit_exceeded` | `LimitExceededError` | A file declares dimensions or sizes beyond the reader's limits (`orss.io.ReadLimits`); nothing was allocated. |
 | `missing_chunk` | `MissingChunkError` | A chunk file of a Zarr layer is absent. |
-| `missing_data` | `MissingDataError` | A product's metadata is there but the data it describes is not: an ENVI bundle or header whose data file is absent, or (as `\2`) a Zarr chunk. |
+| `missing_data` | `MissingDataError` | A product's metadata is there but the data it describes is not: an ENVI bundle or header whose data file is absent, or (as `MissingChunkError`) a Zarr chunk. |
 | `missing_provenance` | `MissingProvenanceError` | A writer was given a product without provenance; every written product needs one. |
 | `product_access` | `ProductAccessError` | The operating system refused or failed a read (no permission to search a directory, an I/O error); the original `OSError` is the `__cause__`. |
 | `product_closed` | `ProductClosedError` | A layer of a lazy product was read after the product was closed (`close()` or leaving its `with` block). |
-| `product_error` | `ProductError` | Base class for errors raised by product I/O (`\2`). |
+| `product_error` | `ProductError` | Base class for errors raised by product I/O (`orss.io`). |
 | `product_not_found` | `ProductNotFoundError` | The file or store to read does not exist. |
 | `product_read` | `ProductReadError` | Base class for files and stores that a reader refuses. |
 | `product_write` | `ProductWriteError` | Writing failed for an operating-system reason (permissions, disk full, ...). |
@@ -452,7 +452,7 @@ changed once released) and may carry structured data in `details`.
 | `response_outside_grid` | `ResponseOutsideGridError` | A spectral response function has no part inside the wavelength grid's span. |
 | `response_truncated` | `ResponseTruncatedError` | A spectral response is cut by an end of the grid so that less than the required fraction (`min_coverage`) of its integral lies on the grid. |
 | `response_undersampled` | `ResponseUndersampledError` | The grid does not resolve a spectral response: no grid wavelength falls where it is positive, or the band's realised centre or width on the grid differs from the response's by more than the guard tolerances. |
-| `spectral_error` | `SpectralError` | Base class for invalid values given to the spectral core (`\2`). |
+| `spectral_error` | `SpectralError` | Base class for invalid values given to the spectral core (`orss.core`). |
 | `spectrum_shape` | `SpectrumShapeError` | An array's trailing dimension does not equal the number of grid wavelengths. |
 
 **Instrument model**
@@ -460,7 +460,7 @@ changed once released) and may carry structured data in `details`.
 | code | class | when |
 |---|---|---|
 | `band_coverage` | `BandCoverageError` | A band is cut by the edge of the wavelength grid, so the radiance beyond the grid, which the band integral needs, is unknown. |
-| `instrument_error` | `InstrumentError` | Base class for errors raised by the instrument model (`\2`). |
+| `instrument_error` | `InstrumentError` | Base class for errors raised by the instrument model (`orss.instrument`). |
 | `instrument_shape` | `InstrumentShapeError` | An array given to the instrument model has the wrong shape: a radiance cube whose last axis is not the grid's, or a fixed-pattern map that does not broadcast to the signal. |
 | `invalid_instrument_parameter` | `InvalidInstrumentParameterError` | A detector, optics or noise parameter given to the instrument model has an invalid value (non-finite, out of its physical range, or of the wrong type). |
 | `invalid_signal` | `InvalidSignalError` | A signal given to the noise stage is not finite and non-negative (NaN marks a missing value and cannot be given a Poisson distribution), or is too large to sample. |
@@ -475,13 +475,13 @@ changed once released) and may carry structured data in `details`.
 | `invalid_build_request` | `InvalidBuildRequestError` | A material-pack build request (selection, processing options, class rules, licence policy) is invalid or does not parse. |
 | `invalid_run_request` | `InvalidRunRequestError` | The arguments of :meth:`~orss.materials.MaterialPack.for_run` (the run grid, the needed wavelengths, the ranges to leave out or the fill option) are invalid or cannot be met: for example a needed range outside the pack's grid or the run grid, or nothing left to need. |
 | `invalid_selection` | `InvalidSelectionError` | A selection, licence policy, class rule or processing option is invalid. |
-| `material_error` | `MaterialError` | Base class for errors raised by the material-pack builder (`\2`). |
+| `material_error` | `MaterialError` | Base class for errors raised by the material-pack builder (`orss.materials`). |
 | `material_pack_format` | `MaterialPackFormatError` | A material pack file is malformed, inconsistent or fails its content checksum. |
 | `mixed_scale` | `MixedScaleError` | A class holds spectra of more than one measurement scale (`sample` and `canopy`) and the caller chose neither a scale nor mixing. |
 | `pack_exists` | `PackExistsError` | Saving a material pack would overwrite an existing file and `overwrite` is False. |
 | `pack_integrity` | `PackIntegrityError` | A pack file's content hash is not the `expected_sha256` the caller passed to :meth:`~orss.materials.MaterialPack.load`: it is not the pack the caller meant to read. |
 | `pack_licence` | `PackLicenceError` | A spectrum in a pack file is not admitted by the pack's recorded licence policy, its recorded licence basis is not what that policy returns, or the caller's policy refuses it. |
-| `pack_limit` | `PackLimitError` | A pack file is larger than a `\2` bound; it was refused before its data was decoded. |
+| `pack_limit` | `PackLimitError` | A pack file is larger than a `PackLimits` bound; it was refused before its data was decoded. |
 | `pack_not_found` | `PackNotFoundError` | There is no pack file at the path given to :meth:`~orss.materials.MaterialPack.load`. |
 | `pack_version` | `PackVersionError` | A pack file declares a format version this reader does not read. |
 | `pack_write` | `PackWriteError` | Saving a material pack failed in the file system (missing directory, a directory where the file should go, permissions, a full disk). |
@@ -489,7 +489,7 @@ changed once released) and may carry structured data in `details`.
 | `unknown_material_class` | `UnknownMaterialClassError` | A material pack has no class of the requested name. |
 | `unknown_spectrum` | `UnknownSpectrumError` | A material pack holds no spectrum with the requested id. |
 | `unsupported_format_version` | `UnsupportedFormatVersionError` | A collection file declares a `format_version` whose major version is not 1. |
-| `unusable_axis` | `UnusableAxisError` | A spectrum's wavelength axis is not strictly monotonic, is too short, or does not match its values (`\2`). |
+| `unusable_axis` | `UnusableAxisError` | A spectrum's wavelength axis is not strictly monotonic, is too short, or does not match its values (`orss.materials.processing.axis_to_nm`). |
 
 ## Shared file helpers
 
