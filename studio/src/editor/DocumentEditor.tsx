@@ -105,14 +105,16 @@ export function DocumentEditor(props: {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
-  const schema = useQuery({
+  const schema = {
     queryKey: ['schema', kind],
     staleTime: Infinity,
     queryFn: async () =>
       (await unwrap(
         api.GET('/api/v1/schemas/{kind}', { params: { path: { kind } } }),
       )) as SchemaNode,
-  });
+  };
+  // Fetched ahead, so that the first completion does not wait.
+  useQuery(schema);
   const presets = useQuery({
     queryKey: ['presets'],
     queryFn: () => unwrap(api.GET('/api/v1/presets')),
@@ -360,7 +362,7 @@ export function DocumentEditor(props: {
             }}
             onSave={onSave}
             problems={problems}
-            schema={schema.data}
+            schema={() => client.ensureQueryData(schema)}
             extra={extra}
           />
           <section className="problems" aria-label="Problems">

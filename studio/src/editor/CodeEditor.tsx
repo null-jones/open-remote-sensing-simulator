@@ -55,7 +55,8 @@ export function CodeEditor(props: {
   onChange: (value: string) => void;
   onSave: () => void;
   problems: Problem[];
-  schema: SchemaNode | undefined;
+  /** Asked at completion time, so a request made before the schema arrives still answers. */
+  schema: () => Promise<SchemaNode>;
   /** Values that depend on the project: material ids, document paths, presets. */
   extra: (path: string[], key: string, text: string) => string[];
   label: string;
@@ -69,12 +70,13 @@ export function CodeEditor(props: {
   latest.current = props;
 
   useEffect(() => {
-    const complete = (ctx: CompletionContext): CompletionResult | null => {
+    const complete = async (ctx: CompletionContext): Promise<CompletionResult | null> => {
       const text = ctx.state.doc.toString();
       const where = contextAt(text, ctx.pos);
-      const { schema, extra } = latest.current;
-      if (!where || !schema) return null;
-      if (!ctx.explicit && !where.word) return null;
+      if (!where || (!ctx.explicit && !where.word)) return null;
+      const schema = await latest.current.schema().catch(() => undefined);
+      if (!schema || ctx.aborted) return null;
+      const { extra } = latest.current;
       const found: Suggestion[] = suggest(schema, where);
       if (where.valueFor !== undefined) {
         for (const label of extra(where.path, where.valueFor, text))
