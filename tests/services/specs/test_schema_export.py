@@ -54,6 +54,7 @@ def test_export_is_deterministic(tmp_path: Path) -> None:
         "sensor.schema.json",
         "atmosphere.schema.json",
         "run.schema.json",
+        "material_pack_build_request.schema.json",
     }
     assert all(text.endswith(b"\n") for text in first.values())
 
@@ -257,3 +258,43 @@ def test_other_commands_do_not_load_the_spec_models(args: list[str], allowed: se
     line = next(x for x in out.stderr.splitlines() if x.startswith("LOADED="))
     loaded = set(filter(None, line.removeprefix("LOADED=").split(",")))
     assert loaded <= allowed
+
+
+def test_build_request_schema_is_exported_with_the_others(tmp_path: Path) -> None:
+    """WP-1.11 item 3: ``orss schema export`` writes the material-pack BuildRequest schema as
+    ``material_pack_build_request.schema.json`` (the ``$id`` is the same pattern as the spec
+    schemas), identical to ``build_request_json_schema()``, with a title on every property and
+    ``additionalProperties`` false; the committed file is current."""
+    from orss.materials.request import BuildRequest, build_request_json_schema
+
+    name = "material_pack_build_request.schema.json"
+    schema = json_schema("material_pack_build_request")
+    assert schema == build_request_json_schema()
+    assert schema["$schema"] == JSON_SCHEMA_DIALECT
+    assert schema["$id"].startswith("https://github.com/null-jones/")
+    assert schema["$id"].endswith("/schemas/" + name)
+    assert schema["additionalProperties"] is False
+    assert schema["properties"]["schema_version"]["const"] == "1.0.0"
+    assert set(schema["properties"]) == set(BuildRequest.model_fields)
+    for model in [schema, *schema["$defs"].values()]:
+        assert model["additionalProperties"] is False
+        for prop_name, prop in model["properties"].items():
+            assert prop.get("title"), prop_name
+    # Units in the titles come from the same function as the spec schemas.
+    ranges = schema["$defs"]["ProcessingRequest"]["properties"]["required_ranges_nm"]
+    assert ranges["title"].endswith("(nm)")
+    runner = CliRunner()
+    out = tmp_path / "s"
+    result = runner.invoke(build_app(), ["schema", "export", "--out", str(out)])
+    assert result.exit_code == 0, result.output
+    assert f"wrote {out / name}" in result.output
+    assert json.loads((out / name).read_text(encoding="utf-8")) == schema
+    assert (COMMITTED / name).read_bytes() == (out / name).read_bytes()
+    assert (
+        runner.invoke(build_app(), ["schema", "export", "--check", "--out", str(out)]).exit_code
+        == 0
+    )
+    (out / name).write_text("{}\n", encoding="utf-8")
+    stale = runner.invoke(build_app(), ["schema", "export", "--check", "--out", str(out)])
+    assert stale.exit_code == 1
+    assert name in stale.output

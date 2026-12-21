@@ -308,12 +308,12 @@ def test_processing_is_recorded_per_spectrum(rich: tuple[MaterialPack, Path, Pat
     pack = rich[0]
     s3 = pack.get("aa:s3").record
     assert s3.filled_ranges_nm == ((995.0, 1005.0),)  # bracketing measured samples: width 10 nm
-    assert s3.missing_ranges == ((1000.0, 1000.0, "not_finite"),)
+    assert s3.missing_ranges_nm == ((1000.0, 1000.0, "not_finite"),)
     assert not s3.has_missing
     assert s3.measured_fraction == 1.0
     assert s3.measured_ranges_nm == ((400.0, 2500.0),)  # the whole pack range
     assert s3.clipped_samples == 2  # pack values, one per excursion, after averaging
-    assert s3.clip_ranges == ((500.0, 500.0, 1), (600.0, 600.0, -1))
+    assert s3.clip_ranges_nm == ((500.0, 500.0, 1), (600.0, 600.0, -1))
     # The larger excursion is the mean of the plateau, 1.015 and 1.0145 alternating (a flat plateau
     # would be a provider's interpolation, WP-1.3i): 11 nodes, trapezoid weights, 0.01475.
     assert s3.clip_max_excursion == pytest.approx(0.01475, abs=1e-6)
@@ -560,7 +560,7 @@ def test_render_ready_view_guarantees_range_and_no_nan(tmp_path: Path) -> None:
     assert not pack.is_render_ready
     assert gappy.record.has_missing
     assert gappy.has_missing
-    assert gappy.record.missing_ranges == ((900.0, 1100.0, "axis_hole"),)
+    assert gappy.record.missing_ranges_nm == ((900.0, 1100.0, "axis_hole"),)
     low, high = gappy.measured_ranges_nm
     assert low[0] == 400.0
     assert high[1] == 2500.0
@@ -693,11 +693,11 @@ def _record(spectrum_id: str, *, has_missing: bool = False, **changes: Any) -> S
         "source_max_step_nm": 5.0,
         "measured_ranges_nm": ((400.0, 2500.0),),
         "measured_fraction": 1.0,
-        "missing_ranges": (),
+        "missing_ranges_nm": (),
         "filled_ranges_nm": (),
         "clipped_samples": 0,
         "clip_max_excursion": 0.0,
-        "clip_ranges": (),
+        "clip_ranges_nm": (),
         "noise_sigma_median": None,
         "noise_sigma_max": None,
         "has_missing": has_missing,

@@ -48,7 +48,7 @@ def test_partly_measured_spectra_are_admitted_with_their_record(partly: Path) ->
     assert full.record.measured_fraction == 1.0
     assert not full.has_missing
     assert holed.has_missing
-    assert holed.record.missing_ranges == ((900.0, 1200.0, "axis_hole"),)
+    assert holed.record.missing_ranges_nm == ((900.0, 1200.0, "axis_hole"),)
     assert len(holed.measured_ranges_nm) == 2
     # the hole is 300 of 2100 nm: the fraction is within a bin width (50 nm) of 1 - 300/2100
     assert holed.record.measured_fraction == pytest.approx(1.0 - 300.0 / 2100.0, rel=0, abs=0.025)
@@ -129,8 +129,8 @@ def test_every_record_field_survives_save_and_load(partly: Path, tmp_path: Path)
     assert loaded.records == pack.records
     by_id = {r.spectrum_id: r for r in pack.records}
     assert by_id["ff:s0"].clipped_samples == 1
-    assert by_id["ff:s0"].clip_ranges
-    assert by_id["ff:s1"].missing_ranges == ((1000.0, 1200.0, "axis_hole"),)
+    assert by_id["ff:s0"].clip_ranges_nm
+    assert by_id["ff:s1"].missing_ranges_nm == ((1000.0, 1200.0, "axis_hole"),)
     assert by_id["ff:s3"].filled_ranges_nm == ((499.0, 501.0),)
     assert by_id["ff:s2"].noise_sigma_max is not None
     assert by_id["ff:s2"].noise_sigma_max > 0.01

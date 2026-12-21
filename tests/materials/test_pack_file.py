@@ -86,11 +86,11 @@ def tiny_pack() -> MaterialPack:
             "source_max_step_nm": 10.0,
             "measured_ranges_nm": ((450.0, 650.0),),
             "measured_fraction": 0.8,
-            "missing_ranges": (),
+            "missing_ranges_nm": (),
             "filled_ranges_nm": (),
             "clipped_samples": 0,
             "clip_max_excursion": 0.0,
-            "clip_ranges": (),
+            "clip_ranges_nm": (),
             "noise_sigma_median": None,
             "noise_sigma_max": None,
             "has_missing": False,
@@ -108,9 +108,9 @@ def tiny_pack() -> MaterialPack:
         license_basis=("CC0-1.0", "MIT"),
         noise_sigma_median=0.001,
         noise_sigma_max=0.002,
-        missing_ranges=((500.0, 550.0, "noisy"),),
+        missing_ranges_nm=((500.0, 550.0, "noisy"),),
         filled_ranges_nm=((510.0, 520.0),),
-        clip_ranges=((600.0, 600.0, -1),),
+        clip_ranges_nm=((600.0, 600.0, -1),),
         clipped_samples=1,
         clip_max_excursion=0.125,
         measured_ranges_nm=((550.0, 750.0),),
@@ -134,7 +134,7 @@ def tiny_pack() -> MaterialPack:
 
 #: SHA-256 of ``tiny_pack()`` by the encoding of docs/physics/materials.md section 6.4, computed
 #: by ``packfile.reference_hash`` (an independent implementation) and recorded here as a literal.
-TINY_PACK_SHA256 = "4a31274a64bb1d222cae862966b2a57d5d6ea0065149689af1ddb8a560de6d41"
+TINY_PACK_SHA256 = "e003e628385ecc65837d1a464532b0c6b1194732a444479d24056f2e79aee799"
 
 
 def test_hash_is_a_recorded_literal_by_an_independent_encoding() -> None:
@@ -452,7 +452,7 @@ def test_format_version_is_major_minor_patch_and_documented() -> None:
     """Finding 5: the version is MAJOR.MINOR.PATCH, bumped for this package to 2.1.0 by WP-1.3h
     (a minor version: it only adds record fields), and the documentation states the rule and
     lists what each version added."""
-    assert PACK_FORMAT_VERSION == "2.1.0"
+    assert PACK_FORMAT_VERSION == "2.1.1"
     text = DOCS.read_text(encoding="utf-8")
     section = text[text.index("## 6. The pack file") : text.index("## 7. The exclusion report")]
     for needle in (
@@ -684,3 +684,45 @@ def test_a_zero_spectrum_pack_round_trips(tmp_path: Path) -> None:
     assert loaded.exclusions == pack.exclusions
     assert len(loaded.exclusions) == 1
     assert loaded.values.shape == (0, GRID.size)
+
+
+def test_wp_1_11_item_1_pack_file_columns_are_unchanged_by_the_range_field_rename(
+    rich_file: tuple[MaterialPack, Path], tmp_path: Path
+) -> None:
+    """WP-1.11 item 1: format 2.1.1 differs from 2.1.0 only in the API names of two record fields.
+    The file holds the same columns; a file declaring 2.1.0 (written by the previous ORSS) loads
+    and exposes ``missing_ranges_nm`` and ``clip_ranges_nm``; the previous names are gone."""
+    import pyarrow.parquet as pq
+
+    from orss.materials._pack_schema import RANGE_COLUMNS
+
+    pack, path = rich_file
+    assert PACK_FORMAT_VERSION == "2.1.1"
+    assert set(RANGE_COLUMNS) == {
+        "measured_ranges_nm",
+        "filled_ranges_nm",
+        "missing_ranges_nm",
+        "clip_ranges_nm",
+        "point_value_ranges_nm",
+    }
+    columns = set(pq.read_schema(path).names)
+    assert {
+        "missing_low_nm",
+        "missing_high_nm",
+        "missing_reason",
+        "clip_first_nm",
+        "clip_last_nm",
+        "clip_sign",
+    } <= columns
+    old = forge(
+        path,
+        tmp_path / "old.parquet",
+        footer=lambda f: f.update(pack_format_version="2.1.0"),
+        rehash=True,
+    )
+    loaded = MaterialPack.load(old)
+    assert loaded.metadata["pack_format_version"] == "2.1.0"
+    for new_record, old_record in zip(pack.records, loaded.records, strict=True):
+        assert old_record.missing_ranges_nm == new_record.missing_ranges_nm
+        assert old_record.clip_ranges_nm == new_record.clip_ranges_nm
+        assert not hasattr(old_record, "missing_ranges")

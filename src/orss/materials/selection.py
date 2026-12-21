@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from typing import Any, Final
@@ -76,7 +76,12 @@ def _vocabulary_set(values: object, name: str, vocabulary: frozenset[str]) -> fr
         raise InvalidSelectionError(
             f"{name} must be a set of strings such as {{{sorted(vocabulary)[0]!r}}}, got {values!r}"
         )
-    result = frozenset(values)
+    try:
+        result = frozenset(values)
+    except TypeError:
+        raise InvalidSelectionError(
+            f"{name} must hold strings, got {values!r}; valid: {sorted(vocabulary)}"
+        ) from None
     unknown = sorted(str(v) for v in result if v not in vocabulary)
     if unknown:
         raise InvalidSelectionError(
@@ -110,6 +115,40 @@ def _number(value: object, name: str) -> float:
     if not math.isfinite(number):
         raise InvalidSelectionError(f"{name} must be finite, got {value!r}")
     return number
+
+
+def _fields(
+    data: object,
+    what: str,
+    required: tuple[str, ...],
+    optional: tuple[str, ...] = (),
+) -> Mapping[str, Any]:
+    """Check the keys of a ``from_dict`` argument: a mapping with every ``required`` key, any
+    ``optional`` key and no other, raising :class:`InvalidSelectionError` that names the field
+    path (``what.key``) and the valid keys."""
+    if not isinstance(data, Mapping):
+        raise InvalidSelectionError(
+            f"{what} must be an object (mapping) with the keys {list(required + optional)}, "
+            f"got {type(data).__name__} {data!r}"
+        )
+    valid = required + optional
+    missing = [key for key in required if key not in data]
+    unknown = sorted(str(key) for key in data if key not in valid)
+    if missing or unknown:
+        parts = []
+        if missing:
+            parts.append(f"{what}: missing {missing}")
+        if unknown:
+            parts.append(f"{what}: unknown {unknown}")
+        raise InvalidSelectionError(f"{'; '.join(parts)}; valid keys are {list(valid)}")
+    return data
+
+
+def _members(value: object, name: str, what: str) -> list[Any]:
+    """``value`` as a list, or an error naming ``name`` (a JSON array is expected)."""
+    if isinstance(value, str | bytes | Mapping) or not isinstance(value, Iterable):
+        raise InvalidSelectionError(f"{name} must be {what}, got {value!r}")
+    return list(value)
 
 
 @dataclass(frozen=True)
@@ -147,7 +186,7 @@ class Selection:
             raise InvalidSelectionError(
                 f"include_simulated must be True or False, got {self.include_simulated!r}"
             )
-        if self.quantity not in SELECTABLE_QUANTITIES:
+        if not isinstance(self.quantity, str) or self.quantity not in SELECTABLE_QUANTITIES:
             raise InvalidSelectionError(
                 f"quantity must be one of {sorted(SELECTABLE_QUANTITIES)}, got "
                 f"{self.quantity!r} (absorbance is not a fraction and cannot be packed)"
@@ -156,7 +195,11 @@ class Selection:
             self, "geometries", _vocabulary_set(self.geometries, "geometries", _spec.GEOMETRIES)
         )
         if self.coverage_nm is not None:
-            if isinstance(self.coverage_nm, str | bytes) or len(self.coverage_nm) != 2:
+            if (
+                isinstance(self.coverage_nm, str | bytes)
+                or not isinstance(self.coverage_nm, Sequence)
+                or len(self.coverage_nm) != 2
+            ):
                 raise InvalidSelectionError(
                     f"coverage_nm must be (start_nm, stop_nm), got {self.coverage_nm!r}"
                 )
@@ -195,18 +238,39 @@ class Selection:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Selection:
-        """Inverse of :meth:`to_dict`."""
-        coverage = data["coverage_nm"]
-        categories = data["categories"]
-        patterns = data["name_patterns"]
+        """Inverse of :meth:`to_dict`.
+
+        Raises:
+            InvalidSelectionError: ``data`` is not a mapping, lacks one of the keys of
+                :meth:`to_dict` (``include_simulated`` may be left out: a selection recorded
+                before it existed kept simulated spectra), has another key, or a value is
+                invalid; the message names the field and what would be valid.
+        """
+        fields = _fields(
+            data,
+            "selection",
+            ("quantity", "geometries", "coverage_nm", "categories", "name_patterns"),
+            ("include_simulated",),
+        )
+        coverage = fields["coverage_nm"]
+        if coverage is not None:
+            coverage = tuple(_members(coverage, "coverage_nm", "[start_nm, stop_nm] or null"))
+        categories = fields["categories"]
+        patterns = fields["name_patterns"]
         return cls(
-            quantity=data["quantity"],
-            geometries=frozenset(data["geometries"]),
-            coverage_nm=(coverage[0], coverage[1]) if coverage is not None else None,
-            categories=frozenset(categories) if categories is not None else None,
-            name_patterns=tuple(patterns) if patterns is not None else None,
+            quantity=fields["quantity"],
+            geometries=frozenset(
+                _vocabulary_set(fields["geometries"], "geometries", _spec.GEOMETRIES)
+            ),
+            coverage_nm=coverage,
+            categories=None
+            if categories is None
+            else _vocabulary_set(categories, "categories", _spec.MATERIAL_CATEGORIES),
+            name_patterns=None
+            if patterns is None
+            else tuple(_members(patterns, "name_patterns", "a list of glob patterns or null")),
             # A selection recorded before the option existed kept simulated spectra.
-            include_simulated=bool(data.get("include_simulated", True)),
+            include_simulated=fields.get("include_simulated", True),
         )
 
 
@@ -468,10 +532,21 @@ class ProcessingOptions:
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> ProcessingOptions:
         """Inverse of :meth:`to_dict`. An option added after a pack was recorded takes the value
-        that turns its rule off, so the loaded options describe what was done."""
-        return cls(
-            **{key: data[key] if key in data else _LEGACY_OPTIONS[key] for key in cls().to_dict()}
+        that turns its rule off, so the loaded options describe what was done.
+
+        Raises:
+            InvalidSelectionError: ``data`` is not a mapping, lacks an option that has no
+                legacy value, has an unknown key, or a value is invalid; the message names
+                the field and what would be valid.
+        """
+        names = tuple(cls().to_dict())
+        fields = _fields(
+            data,
+            "processing options",
+            tuple(name for name in names if name not in _LEGACY_OPTIONS),
+            tuple(name for name in names if name in _LEGACY_OPTIONS),
         )
+        return cls(**{key: fields[key] if key in fields else _LEGACY_OPTIONS[key] for key in names})
 
 
 @dataclass(frozen=True)
@@ -528,13 +603,23 @@ class ClassRule:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> ClassRule:
-        """Inverse of :meth:`to_dict`."""
-        categories = data["categories"]
-        patterns = data["name_patterns"]
+        """Inverse of :meth:`to_dict`.
+
+        Raises:
+            InvalidSelectionError: ``data`` is not a mapping, lacks a key, has another key, or
+                a value is invalid; the message names the field and what would be valid.
+        """
+        fields = _fields(data, "class rule", ("class_name", "categories", "name_patterns"))
+        categories = fields["categories"]
+        patterns = fields["name_patterns"]
         return cls(
-            class_name=data["class_name"],
-            categories=frozenset(categories) if categories is not None else None,
-            name_patterns=tuple(patterns) if patterns is not None else None,
+            class_name=fields["class_name"],
+            categories=None
+            if categories is None
+            else _vocabulary_set(categories, "categories", _spec.MATERIAL_CATEGORIES),
+            name_patterns=None
+            if patterns is None
+            else tuple(_members(patterns, "name_patterns", "a list of glob patterns or null")),
         )
 
 

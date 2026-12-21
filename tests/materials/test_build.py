@@ -78,7 +78,7 @@ def test_missing_run_that_vanishes_in_resampling_is_not_missing(tmp_path: Path) 
         processing=ProcessingOptions(max_gap_nm=1.0),
     )
     (record,) = pack.records
-    assert record.missing_ranges == ((405.0, 405.0, "not_finite"),)  # provenance survives
+    assert record.missing_ranges_nm == ((405.0, 405.0, "not_finite"),)  # provenance survives
     assert record.filled_ranges_nm == ()
     assert record.has_missing is False
     assert record.measured_fraction == 1.0
@@ -103,7 +103,7 @@ def test_missing_run_that_survives_resampling_is_nan(tmp_path: Path) -> None:
     pack = build_pack([path], SpectralGrid.regular(400.0, 2500.0, 10.0))
     (record,) = pack.records
     assert record.has_missing is True
-    assert record.missing_ranges == ((405.0, 445.0, "not_finite"),)
+    assert record.missing_ranges_nm == ((405.0, 445.0, "not_finite"),)
     assert record.filled_ranges_nm == ()  # bracket 50 nm is wider than the 10 nm limit
     wavelengths = pack.grid.wavelength_nm
     inside = (wavelengths > 400.0) & (wavelengths < 450.0)  # strictly inside the missing run
@@ -223,14 +223,14 @@ def test_accepted_spectra_carry_their_processing_record(tmp_path: Path) -> None:
     )
     clipped = pack.get("reasons:s5").record
     assert clipped.clipped_samples == 2
-    assert clipped.clip_ranges == ((450.0, 450.0, 1), (500.0, 500.0, -1))
+    assert clipped.clip_ranges_nm == ((450.0, 450.0, 1), (500.0, 500.0, -1))
     # float32 stores 1.01 as 1.00999999..., relative error <= 2**-24: abs 1e-6 is generous.
     assert clipped.clip_max_excursion == pytest.approx(0.01, abs=1e-6)
     assert pack.get("reasons:s5").values.max() == 1.0
     assert pack.get("reasons:s5").values.min() == 0.0
     filled = pack.get("reasons:s6").record
     assert filled.filled_ranges_nm == ((995.0, 1005.0),)
-    assert filled.missing_ranges == ((1000.0, 1000.0, "not_finite"),)
+    assert filled.missing_ranges_nm == ((1000.0, 1000.0, "not_finite"),)
     assert not filled.has_missing
     # the nearly straight line of ``packkit.curved`` with the missing 1000 nm sample interpolated
     # linearly from its 5 nm neighbours, averaged over the symmetric 50 nm bin [975, 1025] nm: the
@@ -242,7 +242,7 @@ def test_accepted_spectra_carry_their_processing_record(tmp_path: Path) -> None:
     assert pack.get("reasons:s6").values[AXIS.index(1000)] == pytest.approx(oracle, rel=0, abs=1e-6)
     partly = pack.get("reasons:s7").record
     assert partly.has_missing
-    assert partly.missing_ranges == ((1000.0, 1150.0, "axis_hole"),)
+    assert partly.missing_ranges_nm == ((1000.0, 1150.0, "axis_hole"),)
     assert partly.measured_fraction == pytest.approx(1.0 - 150.0 / 2100.0, rel=0, abs=0.04)
     assert np.isnan(pack.get("reasons:s7").values[AXIS.index(1050)])
     assert np.isnan(pack.get("reasons:s7").values[AXIS.index(1100)])

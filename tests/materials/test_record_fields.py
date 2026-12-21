@@ -373,7 +373,7 @@ def test_a_pack_of_format_2_0_0_loads_as_the_current_format() -> None:
     The upgraded pack reads as the current version, with a content hash of its own."""
     expected = _expected_2_0()
     pack = MaterialPack.load(FIXTURES / "pack_2_0_0.parquet")
-    assert pack.metadata["pack_format_version"] == PACK_FORMAT_VERSION == "2.1.0"
+    assert pack.metadata["pack_format_version"] == PACK_FORMAT_VERSION == "2.1.1"
     assert list(pack.ids) == expected["ids"]
     assert {c: list(pack.members(c)) for c in pack.classes} == expected["classes"]
     assert pack.content_sha256 != expected["content_sha256"]  # the encoding has more columns
@@ -428,7 +428,7 @@ def test_a_greater_minor_than_this_reader_is_refused(tmp_path: Path) -> None:
     with pytest.raises(PackVersionError, match="minor version 2") as caught:
         MaterialPack.load(newer)
     assert caught.value.file_version == "2.2.0"
-    assert caught.value.reader_version == "2.1.0"
+    assert caught.value.reader_version == "2.1.1"
     same = forge(
         path,
         tmp_path / "s.parquet",

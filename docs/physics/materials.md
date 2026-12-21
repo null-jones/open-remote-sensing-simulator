@@ -180,8 +180,8 @@ string. It holds the selection, the processing options, the class rules and the 
 `created`; unknown fields are refused. The dataclasses (`Selection`, `ProcessingOptions`,
 `ClassRule`) stay the internal form and the one place where a value is checked in depth; the model
 checks types, vocabularies and obvious bounds, and its JSON Schema
-(`build_request_json_schema()`, draft 2020-12, in the style of `orss schema export`; wiring it into
-that command is the services layer's) carries the descriptions, enums and defaults. An invalid
+(`build_request_json_schema()`, draft 2020-12; `orss schema export` writes it as
+`schemas/material_pack_build_request.schema.json` with the spec schemas) carries the descriptions, enums and defaults. An invalid
 request raises `InvalidBuildRequestError` whose `issues` start with the field path and say what is
 valid.
 
@@ -993,7 +993,7 @@ entry; the 4.9 MB exclusion report is 78 KB as a section).
 
 | Key | Content |
 |---|---|
-| `pack_format_version` | `"2.1.0"`; see 6.3. |
+| `pack_format_version` | `"2.1.1"`; see 6.3. |
 | `software` | `{"name": "orss", "version": ...}`. |
 | `created` | The RFC 3339 time given to `build_pack(created=...)`, or null. |
 | `grid_wavelength_nm` | The pack grid, nm (float64). Stored here only. |
@@ -1065,7 +1065,8 @@ A patch changes no field.
 | 1.0.0 | First format: one row per spectrum, everything else in one footer JSON, an Arrow schema copy. |
 | 1.1.0 | Partly measured spectra: `measured_*`, `missing_*`, `filled_*`, `clip_*`, `noise_sigma_*`, `has_missing`, NaN in `values`. |
 | 2.0.0 | **Major.** Sources and exclusion report moved to section row groups; `licence_definitions` and `citations` derived, no longer stored; no Arrow schema copy, no statistics; page checksums; `values` as a plain list; new content hash encoding (6.4); limits (6.5); consistency checks on load (6.6). A 1.x file is refused: rebuild it. |
-| 2.1.0 | **Minor** (WP-1.3h; no format change in WP-1.3j: the record fields `missing_ranges` and `clip_ranges` are named `missing_ranges_nm` and `clip_ranges_nm` in the API, and the columns `missing_low_nm`, `clip_first_nm` and so on already carried the unit). Added record columns: `reflectance_tier`, `scale`, `measurement_instrument_type`, `simulated`, `bandpass_fwhm_nm`, `bin_mean_count`, `point_value_count`, `point_value_low_nm`, `point_value_high_nm`, `point_ranges_recorded` (10 of the 48 record columns); no footer key. The selection records `include_simulated`. |
+| 2.1.0 | **Minor** (WP-1.3h). Added record columns: `reflectance_tier`, `scale`, `measurement_instrument_type`, `simulated`, `bandpass_fwhm_nm`, `bin_mean_count`, `point_value_count`, `point_value_low_nm`, `point_value_high_nm`, `point_ranges_recorded` (10 of the 48 record columns); no footer key. The selection records `include_simulated`. |
+| 2.1.1 | **Patch** (WP-1.11). No change to the file: the record fields `missing_ranges_nm` and `clip_ranges_nm` are renamed `missing_ranges_nm` and `clip_ranges_nm` in the API (the unit is in the name); the columns `missing_low_nm`, `missing_high_nm`, `missing_reason`, `clip_first_nm`, `clip_last_nm` and `clip_sign` are the same as in 2.1.0. A 2.1.0 file is read as it is (any patch of 2.1 is); a reader of 2.1.0 reads a 2.1.1 file. The old field names are not kept as aliases. |
 
 A change that adds a field in a later release is a new minor (2.2.0), with its row added here.
 
@@ -1076,7 +1077,7 @@ from the bin-mean share (`step_ratio`) and the number of finite values, `point_v
 rest; the scale `unknown` (the instrument type was not recorded, and the rule refuses to guess);
 no instrument type, `simulated` flag or bandpass; and `point_ranges_recorded` false. The pack in
 memory has the **current** content hash, which differs from the file's, and reports the file's
-true version as `pack.format_version` ("2.0.0"); saving it writes format 2.1.0. A file of a greater
+true version as `pack.format_version` ("2.0.0"); saving it writes format 2.1.1. A file of a greater
 minor than this reader's is refused.
 
 **The column rule.** A file is read with the columns of the version it declares and no others: a

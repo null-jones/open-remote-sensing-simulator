@@ -182,9 +182,10 @@ def test_from_dict_raises_the_packages_error_naming_the_field() -> None:
 
 
 def test_record_range_names_carry_the_unit() -> None:
-    """Item 10: ``missing_ranges_nm`` and ``clip_ranges_nm`` are readable and constructor
-    keywords; the old names still work; giving both is refused. (The pack file's columns already
-    carry ``_nm``: no format change.)"""
+    """WP-1.11 item 1: the record fields are ``missing_ranges_nm`` and ``clip_ranges_nm``; the
+    unitless names are gone (no alias), and the pack file's columns are unchanged."""
+    import dataclasses
+
     import numpy as np
     from viewkit import Spec, make_pack
 
@@ -194,14 +195,18 @@ def test_record_range_names_carry_the_unit() -> None:
     grid = SpectralGrid.regular(400.0, 500.0, 10.0)
     pack = make_pack(grid, [Spec(0.3 + 0.1 * np.sin(grid.wavelength_nm / 20.0))])
     record = pack.records[0]
-    assert record.missing_ranges_nm == record.missing_ranges == ()
-    assert record.clip_ranges_nm == record.clip_ranges == ()
-    fields = {f: getattr(record, f) for f in record.__dataclass_fields__}
-    new = {k: v for k, v in fields.items() if k not in ("missing_ranges", "clip_ranges")}
-    rebuilt = SpectrumRecord(**new, missing_ranges_nm=((1.0, 2.0, "x"),), clip_ranges_nm=())
-    assert rebuilt.missing_ranges_nm == ((1.0, 2.0, "x"),)
-    with pytest.raises(TypeError, match="not both"):
-        SpectrumRecord(**new, missing_ranges_nm=(), missing_ranges=(), clip_ranges=())
+    assert record.missing_ranges_nm == ()
+    assert record.clip_ranges_nm == ()
+    names = {f.name for f in dataclasses.fields(SpectrumRecord)}
+    assert {"missing_ranges_nm", "clip_ranges_nm"} <= names
+    assert not {"missing_ranges", "clip_ranges"} & names
+    assert not hasattr(record, "missing_ranges")
+    assert not hasattr(record, "clip_ranges")
+    fields = {f: getattr(record, f) for f in names}
+    fields["missing_ranges_nm"] = ((1.0, 2.0, "x"),)
+    assert SpectrumRecord(**fields).missing_ranges_nm == ((1.0, 2.0, "x"),)
+    with pytest.raises(TypeError):
+        SpectrumRecord(**{**fields, "missing_ranges": ()})
 
 
 def test_the_request_model_covers_every_processing_option_with_the_same_default() -> None:

@@ -18,7 +18,7 @@ from numpy.typing import NDArray
 
 from orss.core import SpectralGrid
 from orss.materials import COMMERCIAL_REDISTRIBUTABLE, MaterialPack
-from orss.materials.pack import SpectrumRecord
+from orss.materials.pack import PACK_FORMAT_VERSION, SpectrumRecord
 from orss.materials.report import ExclusionReport
 
 
@@ -88,11 +88,11 @@ def make_pack(grid: SpectralGrid, specs: Sequence[Spec]) -> MaterialPack:
                 measured_ranges_nm=ranges,
                 measured_fraction=float(sum(b - a for a, b in ranges))
                 / float(grid.stop_nm - grid.start_nm),
-                missing_ranges=(),
+                missing_ranges_nm=(),
                 filled_ranges_nm=(),
                 clipped_samples=0,
                 clip_max_excursion=0.0,
-                clip_ranges=(),
+                clip_ranges_nm=(),
                 noise_sigma_median=None,
                 noise_sigma_max=None,
                 has_missing=bool((~finite).any()),
@@ -106,7 +106,7 @@ def make_pack(grid: SpectralGrid, specs: Sequence[Spec]) -> MaterialPack:
     records = [records[k] for k in order]
     block = block[order]
     metadata: dict[str, Any] = {
-        "pack_format_version": "2.1.0",
+        "pack_format_version": PACK_FORMAT_VERSION,
         "software": {"name": "orss", "version": "test"},
         "created": None,
         "selection": {"quantity": "reflectance"},

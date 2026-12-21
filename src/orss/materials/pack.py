@@ -513,7 +513,7 @@ class MaterialPack:
                 ReasonCode.UNFILLED_GAP,
                 r.license,
                 f"partly measured ({r.measured_fraction:.3f} of the pack range; missing "
-                + ", ".join(f"{a:.6g}-{b:.6g} nm {why}" for a, b, why in r.missing_ranges[:6])
+                + ", ".join(f"{a:.6g}-{b:.6g} nm {why}" for a, b, why in r.missing_ranges_nm[:6])
                 + "); left out of the render-ready view, which allows no NaN",
             )
             for r in self.records

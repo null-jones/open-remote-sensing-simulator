@@ -184,6 +184,14 @@ class LicenceRefPin:
         )
 
 
+def _pin_at(key: object, pin: Any) -> LicenceRefPin:
+    """``LicenceRefPin.from_dict(pin)``, with the field path ``allowed_refs[key]`` in the error."""
+    try:
+        return LicenceRefPin.from_dict(pin)
+    except InvalidSelectionError as exc:
+        raise InvalidSelectionError(f"licence policy: allowed_refs[{key!r}]: {exc}") from None
+
+
 def _check_keys(data: object, keys: tuple[str, ...], what: str) -> None:
     """Refuse a non-mapping, a missing key and an unknown key, naming them."""
     if not isinstance(data, Mapping):
@@ -355,10 +363,8 @@ class LicencePolicy:
             )
         return cls(
             name=data["name"],
-            allowed=frozenset(data["allowed"]),
-            allowed_refs={
-                key: LicenceRefPin.from_dict(pin) for key, pin in data["allowed_refs"].items()
-            },
+            allowed=data["allowed"],
+            allowed_refs={key: _pin_at(key, pin) for key, pin in data["allowed_refs"].items()},
             admit_any_stated=data["admit_any_stated"],
             description=data["description"],
         )
@@ -445,7 +451,10 @@ class LicencePolicy:
 def _string_set(values: Iterable[str], name: str) -> frozenset[str]:
     if isinstance(values, str) or not isinstance(values, Iterable):
         raise InvalidSelectionError(f"{name} must be a set of strings, got {values!r}")
-    result = frozenset(values)
+    try:
+        result = frozenset(values)
+    except TypeError:
+        raise InvalidSelectionError(f"{name} must contain only strings, got {values!r}") from None
     if not all(isinstance(v, str) for v in result):
         raise InvalidSelectionError(f"{name} must contain only strings")
     return result

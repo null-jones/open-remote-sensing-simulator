@@ -209,7 +209,7 @@ class _Builder:
                 self.grid.start_nm,
                 self.grid.stop_nm,
             ),
-            "missing_ranges": result.missing_ranges,
+            "missing_ranges_nm": result.missing_ranges_nm,
             "filled_ranges_nm": result.filled_ranges_nm,
             "noise_sigma_median": result.noise_sigma_median,
             "noise_sigma_max": result.noise_sigma_max,
@@ -256,7 +256,7 @@ class _Builder:
                         measured_fraction=row.measured_fraction,
                         clipped_samples=row.clipped_samples,
                         clip_max_excursion=row.clip_max_excursion,
-                        clip_ranges=row.clip_ranges,
+                        clip_ranges_nm=row.clip_ranges_nm,
                         has_missing=bool(np.isnan(row.values).any()),
                     )
                 )

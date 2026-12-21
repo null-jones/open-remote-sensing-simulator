@@ -174,7 +174,7 @@ class Prepared:
             axis hole included.
         values: values on ``grid``: NaN where missing, filled where a fill was allowed,
             never clipped.
-        missing_ranges: ``(low_nm, high_nm, reason)`` of every range marked missing, clipped
+        missing_ranges_nm: ``(low_nm, high_nm, reason)`` of every range marked missing, clipped
             to the pack range. A sample range is first to last marked sample; an axis hole is
             the interval between the two source wavelengths that bracket it. Ranges later
             filled are included (see ``filled_ranges_nm``).
@@ -183,7 +183,7 @@ class Prepared:
             or a lack of flank samples refused.
         marked_samples: reason -> number of source samples in the window marked for it
             (an axis hole counts its two bracketing steps as 0: it marks an interval, not
-            samples; see ``missing_ranges``).
+            samples; see ``missing_ranges_nm``).
         noise_sigma_median, noise_sigma_max: the noise estimate (reflectance units) over the
             pack range: median and largest of the window estimates; None where the source is
             too coarse to estimate.
@@ -195,7 +195,7 @@ class Prepared:
 
     grid: SpectralGrid
     values: NDArray[np.float64]
-    missing_ranges: tuple[tuple[float, float, str], ...]
+    missing_ranges_nm: tuple[tuple[float, float, str], ...]
     filled_ranges_nm: tuple[tuple[float, float], ...]
     fills_refused: int
     marked_samples: dict[str, int]
@@ -219,7 +219,7 @@ class PackRow:
         measured_fraction: nanometres inside those ranges / (last - first grid wavelength).
         clipped_samples: number of pack values clipped.
         clip_max_excursion: largest distance outside [0, 1] before clipping (0 if none).
-        clip_ranges: ``(first_nm, last_nm, sign)`` for each run of consecutive clipped grid
+        clip_ranges_nm: ``(first_nm, last_nm, sign)`` for each run of consecutive clipped grid
             values of one sign: +1 above 1, -1 below 0.
     """
 
@@ -228,7 +228,7 @@ class PackRow:
     measured_fraction: float
     clipped_samples: int
     clip_max_excursion: float
-    clip_ranges: tuple[tuple[float, float, int], ...] = field(default=())
+    clip_ranges_nm: tuple[tuple[float, float, int], ...] = field(default=())
 
 
 def axis_to_nm(
@@ -1091,12 +1091,12 @@ def prepare(
             marks.append((float(axis[start]), float(axis[stop]), str(reason)))
     for hole in holes.tolist():
         marks.append((float(axis[hole]), float(axis[hole + 1]), str(MissingReason.AXIS_HOLE)))
-    missing_ranges = []
+    missing_ranges_nm = []
     for low, high, why in marks:
         clipped = _clip_range(low, high, g0, g1)
         if clipped is not None:
-            missing_ranges.append((clipped[0], clipped[1], why))
-    missing_ranges.sort()
+            missing_ranges_nm.append((clipped[0], clipped[1], why))
+    missing_ranges_nm.sort()
     marked = {
         str(MissingReason.NOT_FINITE): int((~finite).sum()),
         str(MissingReason.OUT_OF_RANGE): int(out_of_range.sum()),
@@ -1134,7 +1134,7 @@ def prepare(
     return Prepared(
         grid=source,
         values=data,
-        missing_ranges=tuple(missing_ranges),
+        missing_ranges_nm=tuple(missing_ranges_nm),
         filled_ranges_nm=tuple(filled_ranges),
         fills_refused=refused,
         marked_samples=marked,
@@ -1336,12 +1336,12 @@ def assess_pack_row(
     below = finite & (values < 0.0)
     above = finite & (values > 1.0)
     clipped = below | above
-    clip_ranges: list[tuple[float, float, int]] = []
+    clip_ranges_nm: list[tuple[float, float, int]] = []
     wavelength = grid.wavelength_nm
     for mask, sign in ((above, 1), (below, -1)):
         for a, b in _runs(mask):
-            clip_ranges.append((float(wavelength[a]), float(wavelength[b]), sign))
-    clip_ranges.sort()
+            clip_ranges_nm.append((float(wavelength[a]), float(wavelength[b]), sign))
+    clip_ranges_nm.sort()
     peak = float(excursion_all[clipped].max()) if clipped.any() else 0.0
     values = np.where(finite, np.clip(values, 0.0, 1.0), np.nan)
 
@@ -1375,5 +1375,5 @@ def assess_pack_row(
         measured_fraction=fraction,
         clipped_samples=int(clipped.sum()),
         clip_max_excursion=peak,
-        clip_ranges=tuple(clip_ranges),
+        clip_ranges_nm=tuple(clip_ranges_nm),
     )

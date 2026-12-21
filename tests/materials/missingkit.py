@@ -109,4 +109,4 @@ def rejected(*args: object, **kwargs: object) -> Rejected:
 
 def ranges_of(prepared: Prepared, reason: str) -> list[tuple[float, float]]:
     """The recorded missing ranges with this reason."""
-    return [(lo, hi) for lo, hi, why in prepared.missing_ranges if why == reason]
+    return [(lo, hi) for lo, hi, why in prepared.missing_ranges_nm if why == reason]

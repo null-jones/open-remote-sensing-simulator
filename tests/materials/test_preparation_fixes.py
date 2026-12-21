@@ -59,7 +59,7 @@ class TestSunlitWaterBands:
         assert ranges_of(prepared, "opaque_atmosphere") == [(1340.0, 1450.0), (1790.0, 1970.0)]
         assert prepared.marked_samples["opaque_atmosphere"] == 111 + 181
         # the neighbours of the limits are measured (no other mark in this clean spectrum)
-        assert {why for *_, why in prepared.missing_ranges} == {"opaque_atmosphere"}
+        assert {why for *_, why in prepared.missing_ranges_nm} == {"opaque_atmosphere"}
 
     def test_the_marked_samples_are_missing_in_the_pack_whatever_their_value(self) -> None:
         """Item 1a: values that look perfectly smooth (no noise to find: the provider's smoothing)
@@ -77,7 +77,7 @@ class TestSunlitWaterBands:
         """Item 1a: a laboratory (lamp) spectrum has measured values in the bands: no mark."""
         wl = axis(350.0, 2500.0, 1.0)
         prepared = prepared_ok(wl, curve(wl), sunlit=False)
-        assert prepared.missing_ranges == ()
+        assert prepared.missing_ranges_nm == ()
         assert prepared.marked_samples["opaque_atmosphere"] == 0
 
     def test_bands_are_an_option(self) -> None:
@@ -89,7 +89,7 @@ class TestSunlitWaterBands:
         off = prepared_ok(
             wl, curve(wl), sunlit=True, options=ProcessingOptions(sunlit_water_bands_nm=())
         )
-        assert off.missing_ranges == ()
+        assert off.missing_ranges_nm == ()
 
     def test_default_bands_are_the_documented_convention(self) -> None:
         """Item 1a: the defaults, written out."""

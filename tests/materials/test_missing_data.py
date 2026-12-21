@@ -292,7 +292,7 @@ class TestNoise:
         # ... and the band, less one segment at each end, is entirely flagged
         for g in np.arange(1830.0, 1921.0, 1.0):
             assert inside(noisy, float(g)), g
-        assert {why for *_, why in prepared.missing_ranges} == {"noisy"}
+        assert {why for *_, why in prepared.missing_ranges_nm} == {"noisy"}
         # largest of ~6 windows, each with a relative sd of about 0.2: within a factor 2 of sigma
         assert prepared.noise_sigma_max is not None
         assert 0.01 < prepared.noise_sigma_max < 0.04
@@ -311,7 +311,7 @@ class TestNoise:
             ("logistic", 0.45 / (1.0 + np.exp(-(wl - 720.0) / 10.0))),  # max slope 0.01125
         ):
             prepared = prepared_ok(wl, smooth(wl) + edge)
-            assert prepared.missing_ranges == (), name
+            assert prepared.missing_ranges_nm == (), name
             assert prepared.noise_sigma_max is not None
             assert prepared.noise_sigma_max < 0.5 * THRESHOLD, name  # a factor 2 of margin
 
@@ -324,7 +324,7 @@ class TestNoise:
         for centre in (2165.0, 2185.0):
             values = values - 0.1 * np.exp(-((wl - centre) ** 2) / (2.0 * sigma**2))
         prepared = prepared_ok(wl, values)
-        assert prepared.missing_ranges == ()
+        assert prepared.missing_ranges_nm == ()
         assert prepared.noise_sigma_max is not None
         assert prepared.noise_sigma_max < 0.5 * THRESHOLD  # 4e-4 measured; factor 2 margin
 
@@ -610,7 +610,7 @@ class TestPackRow:
         assert not isinstance(row, Rejected)
         assert row.clipped_samples == 3
         assert row.clip_max_excursion == pytest.approx(0.012, rel=0, abs=1e-12)
-        assert row.clip_ranges == ((420.0, 430.0, -1), (460.0, 460.0, 1))
+        assert row.clip_ranges_nm == ((420.0, 430.0, -1), (460.0, 460.0, 1))
         assert row.values[2] == 0.0
         assert row.values[3] == 0.0
         assert row.values[6] == 1.0
@@ -679,7 +679,7 @@ class TestRecord:
         values[wl == 700.0] = 2.0  # out_of_range, filled (not also a spike)
         values[(wl >= 800.0) & (wl <= 803.0)] = 0.0  # zero_run, filled
         prepared = prepared_ok(wl, values)
-        assert prepared.missing_ranges == (
+        assert prepared.missing_ranges_nm == (
             (600.0, 602.0, "not_finite"),
             (700.0, 700.0, "out_of_range"),
             (800.0, 803.0, "zero_run"),
@@ -702,7 +702,7 @@ class TestRecord:
         values[(wl >= 390.0) & (wl <= 405.0)] = np.nan
         values[wl == 385.0] = 3.0
         prepared = prepared_ok(wl, values, grid=grid)
-        assert prepared.missing_ranges == ((400.0, 405.0, "not_finite"),)
+        assert prepared.missing_ranges_nm == ((400.0, 405.0, "not_finite"),)
 
     def test_pack_row_fields_for_a_partly_measured_spectrum(self) -> None:
         """R7: measured ranges and fraction of a spectrum with a 100 nm hole."""
