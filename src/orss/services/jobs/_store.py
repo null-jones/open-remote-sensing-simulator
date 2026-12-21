@@ -6,23 +6,51 @@ the kernel releases if its holder dies. Readers take no lock: files are replaced
 Liveness of a job's processes is the ``worker.lock`` file: the runner locks it with ``flock``
 before spawning the supervisor and passes the descriptor on; the supervisor passes it to the
 operation process. The kernel keeps the lock while any holder lives and drops it when the last
-dies, however it dies, so "is this job still alive" never depends on process ids.
+dies, however it dies, so "is this job still alive" never depends on process ids. The supervisor
+also holds ``supervisor.lock`` (not passed on), which tells a dead supervisor from a live one.
+
+State machine (every arrow is a ``state.json`` write under the global lock)::
+
+    queued ──▶ starting ──▶ running ──▶ succeeded | failed | cancelled
+      ▲  │         │
+      └──┼─────────┘  starting without a live worker (the starter died): back to queued
+         └──▶ cancelled (cancel before start)         (failed after 3 such attempts)
+
+``starting`` is written before the supervisor is spawned. If the starter dies or the disk fills
+before it writes ``running``, the supervisor (which holds the worker lock) writes it itself, and
+until then a held worker lock on a ``queued`` or ``starting`` job means "running".
+
+The index directories ``queued/``, ``running/`` and ``final/`` hold one empty file per job so that
+the hot paths read only the jobs that matter (see :mod:`orss.services.jobs._layout`).
 """
 
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
+import threading
+import time
+import traceback
 from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import TypeVar
+from typing import Final, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
-from orss.errors import CorruptJobStateError, InvalidJobRequestError, UnknownJobError
+from orss.errors import (
+    CorruptJobStateError,
+    InvalidJobRequestError,
+    JobNotFinishedError,
+    JobStorageError,
+    UnknownJobError,
+)
 from orss.services.jobs._files import (
     file_lock,
     lock_is_held,
@@ -32,21 +60,58 @@ from orss.services.jobs._files import (
 )
 from orss.services.jobs._layout import (
     JOB_ID_PATTERN,
+    MAX_OUTCOME_READ_BYTES,
+    MAX_STATE_FILE_BYTES,
     PARTIAL_MARKER_NAME,
+    CancelFile,
+    ConfigFile,
     JobPaths,
     JobRecord,
     OutcomeFile,
     ProgressFile,
     StateFile,
+    project_key,
 )
-from orss.services.jobs.models import JOB_SCHEMA_VERSION, TERMINAL_STATES, JobErrorInfo
+from orss.services.jobs._safedir import open_chain, write_file_atomic_in
+from orss.services.jobs.models import (
+    JOB_SCHEMA_VERSION,
+    TERMINAL_STATES,
+    JobErrorInfo,
+    utc_now,
+)
 
 _M = TypeVar("_M", bound=BaseModel)
 
-MAX_STATE_FILE_BYTES = 1 << 20
-MAX_OUTCOME_FILE_BYTES = 64 << 20
-_CRASH_DETAIL_LINES = 20
-_CRASH_DETAIL_CHARS = 2000
+DEFAULT_MAX_CONCURRENT: Final = 2
+TERM_WAIT_S: Final = 2.0
+"""Seconds between SIGTERM and SIGKILL when a worker is terminated after its grace period."""
+SUPERVISOR_MARGIN_S: Final = 5.0
+"""Seconds past grace plus ``TERM_WAIT_S`` before a caller other than the supervisor terminates
+the worker of a job whose supervisor is gone."""
+STALE_STAGING_S: Final = 60.0
+"""A ``.staging`` entry older than this is the leftover of a submit that died."""
+MAX_START_ATTEMPTS: Final = 3
+_CRASH_DETAIL_LINES: Final = 20
+_CRASH_DETAIL_CHARS: Final = 2000
+_INDEX_DIRS: Final = ("queued", "running", "final")
+
+
+@dataclass(frozen=True)
+class IndexEntry:
+    """A parsed index file name."""
+
+    seq: int
+    job_id: str
+    project: str
+    state: str | None  # only final entries carry it
+
+
+def parse_entry(name: str) -> IndexEntry | None:
+    """Parse ``<seq>~<job_id>~<project>[~<state>]``; ``None`` for anything else."""
+    parts = name.split("~")
+    if len(parts) not in (3, 4) or not parts[0].isdigit() or not JOB_ID_PATTERN.fullmatch(parts[1]):
+        return None
+    return IndexEntry(int(parts[0]), parts[1], parts[2], parts[3] if len(parts) == 4 else None)
 
 
 def crash_error(exit_code: int | None, detail: str | None) -> JobErrorInfo:
@@ -77,18 +142,10 @@ def crash_error(exit_code: int | None, detail: str | None) -> JobErrorInfo:
     )
 
 
-def reap_children(pids: list[int]) -> None:
-    """Collect finished supervisors started by this process (so they do not stay zombies)
-    and forget them; running ones stay in ``pids``."""
-    alive = []
-    for pid in pids:
-        try:
-            done, _ = os.waitpid(pid, os.WNOHANG)
-        except ChildProcessError:
-            continue
-        if done == 0:
-            alive.append(pid)
-    pids[:] = alive
+def _reap(pid: int) -> None:
+    """Wait for the child ``pid`` so that it does not stay a zombie (runs in a daemon thread)."""
+    with contextlib.suppress(ChildProcessError, OSError):
+        os.waitpid(pid, 0)
 
 
 class JobStore:
@@ -101,6 +158,8 @@ class JobStore:
             raise InvalidJobRequestError(
                 f"jobs_dir must be a path, got {jobs_dir!r}: {exc}"
             ) from exc
+        if not isinstance(path, Path) or "\x00" in str(path):
+            raise InvalidJobRequestError(f"jobs_dir must be a path, got {jobs_dir!r}")
         try:
             path.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
@@ -109,8 +168,60 @@ class JobStore:
                 "directory (it is created if missing)"
             ) from exc
         self.root = path
-        self.final_ids: set[str] = set()
-        """Jobs seen in a final state (they never change again); scans skip them."""
+        self._ensure_layout()
+
+    # ----------------------------------------------------------------- layout and config
+
+    def _ensure_layout(self) -> None:
+        try:
+            config = self.root / ".config.json"
+            if not config.exists():
+                self._refuse_legacy()
+                with self.lock():
+                    if not config.exists():
+                        self._write_config(DEFAULT_MAX_CONCURRENT)
+            for name in (*_INDEX_DIRS, "idem", ".staging"):
+                (self.root / name).mkdir(exist_ok=True)
+        except OSError as exc:
+            raise JobStorageError(
+                f"cannot prepare the jobs directory {str(self.root)!r}: {exc}. It must be writable"
+            ) from exc
+
+    def _refuse_legacy(self) -> None:
+        for entry in os.scandir(self.root):
+            if (
+                entry.is_dir(follow_symlinks=False)
+                and JOB_ID_PATTERN.fullmatch(entry.name)
+                and (Path(entry.path) / "job.json").exists()
+            ):
+                raise CorruptJobStateError(
+                    f"{str(self.root)!r} holds jobs written by an older version of ORSS (schema "
+                    f"version 1, no .config.json); this version reads schema version "
+                    f"{JOB_SCHEMA_VERSION} and cannot use them. Use a new jobs directory, or "
+                    "remove the old one if its jobs are not needed"
+                )
+
+    def _write_config(self, max_concurrent: int) -> None:
+        write_atomic(
+            self.root / ".config.json", ConfigFile(max_concurrent=max_concurrent).model_dump_json()
+        )
+
+    def max_concurrent(self) -> int:
+        """The concurrency limit stored in the directory (shared by every runner)."""
+        config = self._read_model(
+            self.root / ".config.json", ConfigFile, "jobs directory configuration", 4096
+        )
+        return config.max_concurrent
+
+    def set_max_concurrent(self, value: int) -> None:
+        """Store the concurrency limit (every runner and supervisor reads it from here)."""
+        with self.lock():
+            try:
+                current: int | None = self.max_concurrent()
+            except CorruptJobStateError:
+                current = None
+            if current != value:
+                self._write_config(value)
 
     # ----------------------------------------------------------------- paths and ids
 
@@ -119,22 +230,14 @@ class JobStore:
 
         Raises:
             InvalidJobRequestError: ``job_id`` is not a valid id (this also blocks path
-                traversal: ids are 1-64 characters of letters, digits, ``_`` and ``-``).
+                traversal: ids are 1-64 characters of a-z, 0-9, ``_`` and ``-``).
         """
         if not isinstance(job_id, str) or not JOB_ID_PATTERN.fullmatch(job_id):
             raise InvalidJobRequestError(
-                f"invalid job id {job_id!r}: use 1-64 characters from A-Z a-z 0-9 _ -, "
+                f"invalid job id {job_id!r}: use 1-64 lower-case characters from a-z 0-9 _ -, "
                 "starting with a letter or digit"
             )
         return JobPaths(self.root / job_id)
-
-    def job_ids(self) -> list[str]:
-        """Ids of all job directories (hidden and unrelated entries are ignored)."""
-        ids = []
-        for entry in self.root.iterdir():
-            if JOB_ID_PATTERN.fullmatch(entry.name) and entry.is_dir() and not entry.is_symlink():
-                ids.append(entry.name)
-        return sorted(ids)
 
     def lock(self) -> contextlib.AbstractContextManager[None]:
         """The global lock; do not nest."""
@@ -152,16 +255,105 @@ class JobStore:
 
     def _highest_seq(self) -> int:
         highest = 0
-        for job_id in self.job_ids():
-            with contextlib.suppress(CorruptJobStateError, UnknownJobError):
-                highest = max(highest, self.read_record(job_id).seq)
+        for kind in _INDEX_DIRS:
+            for name in self.entry_names(kind):
+                entry = parse_entry(name)
+                if entry is not None:
+                    highest = max(highest, entry.seq)
         return highest
+
+    # ----------------------------------------------------------------- index
+
+    def entry_names(self, kind: str) -> list[str]:
+        """File names in index directory ``kind``, sorted (oldest job first)."""
+        with os.scandir(self.root / kind) as entries:
+            return sorted(e.name for e in entries)
+
+    def recent_ids(self, count: int) -> list[str]:
+        """Ids of the ``count`` most recently submitted jobs (for error messages)."""
+        names: list[str] = []
+        for kind in _INDEX_DIRS:
+            with contextlib.suppress(OSError):
+                names.extend(self.entry_names(kind))
+        entries = [e for e in map(parse_entry, names) if e is not None]
+        entries.sort(key=lambda e: e.seq)
+        return [e.job_id for e in entries[-count:]]
+
+    def place_entry(self, record: JobRecord, state_name: str) -> None:
+        """Make the index hold exactly one entry for the job, in the directory of ``state_name``
+        (call under the lock). Idempotent; written before the others are removed, so a crash
+        leaves a duplicate (listings take the final one) rather than a hole."""
+        base = f"{record.seq:012d}~{record.job_id}~{project_key(record.project_root)}"
+        if state_name == "queued":
+            kind, name = "queued", base
+        elif state_name in ("starting", "running"):
+            kind, name = "running", base
+        else:
+            kind, name = "final", f"{base}~{state_name}"
+        target = self.root / kind / name
+        if not target.exists():
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT, 0o644)
+            os.close(fd)
+        for other in ("queued", "running"):
+            if other != kind:
+                with contextlib.suppress(FileNotFoundError):
+                    (self.root / other / base).unlink()
+
+    def drop_entries(self, record: JobRecord) -> None:
+        """Remove every index entry of the job (call under the lock)."""
+        base = f"{record.seq:012d}~{record.job_id}~{project_key(record.project_root)}"
+        for kind in ("queued", "running"):
+            with contextlib.suppress(FileNotFoundError):
+                (self.root / kind / base).unlink()
+        for state in TERMINAL_STATES:
+            with contextlib.suppress(FileNotFoundError):
+                (self.root / "final" / f"{base}~{state}").unlink()
+
+    def rebuild_index(self) -> int:
+        """Rebuild the index from the job directories (O(number of jobs)); returns how many jobs
+        were indexed. Unreadable job directories are skipped."""
+        count = 0
+        with self.lock():
+            for kind in _INDEX_DIRS:
+                for name in self.entry_names(kind):
+                    with contextlib.suppress(FileNotFoundError):
+                        (self.root / kind / name).unlink()
+            with os.scandir(self.root) as entries:
+                ids = sorted(
+                    e.name
+                    for e in entries
+                    if JOB_ID_PATTERN.fullmatch(e.name) and e.is_dir(follow_symlinks=False)
+                )
+            for job_id in ids:
+                try:
+                    record = self.read_record(job_id)
+                    state = self.read_state(job_id)
+                except (CorruptJobStateError, UnknownJobError):
+                    continue
+                self.place_entry(record, state.state)
+                count += 1
+        return count
+
+    def clean_staging(self, *, max_age_s: float = STALE_STAGING_S) -> int:
+        """Remove ``.staging`` entries older than ``max_age_s`` (leftovers of a submit or delete
+        that died); returns how many. Call under the lock."""
+        removed = 0
+        cutoff = time.time() - max_age_s
+        with os.scandir(self.root / ".staging") as entries:
+            stale = [
+                Path(e.path) for e in entries if e.stat(follow_symlinks=False).st_mtime < cutoff
+            ]
+        for path in stale:
+            shutil.rmtree(path, ignore_errors=True)
+            removed += 1
+        return removed
 
     # ----------------------------------------------------------------- reading
 
     def _read_model(self, path: Path, model: type[_M], what: str, limit: int) -> _M:
         try:
-            text = read_bounded(path, limit)
+            with path.open("rb") as handle:
+                raw = handle.read(limit + 1)
         except FileNotFoundError:
             raise CorruptJobStateError(
                 f"{what} file {str(path)!r} is missing; the job directory is damaged. Remove "
@@ -169,6 +361,29 @@ class JobStore:
             ) from None
         except OSError as exc:
             raise CorruptJobStateError(f"{what} file {str(path)!r} cannot be read: {exc}") from exc
+        if len(raw) > limit:
+            raise CorruptJobStateError(
+                f"{what} file {str(path)!r} is larger than the limit of {limit} bytes and is "
+                "not read"
+            )
+        text = raw.decode("utf-8", errors="replace")
+        try:
+            document = json.loads(text)
+        except ValueError:
+            document = None
+        if isinstance(document, dict):
+            version = document.get("schema_version")
+            if isinstance(version, int) and version != JOB_SCHEMA_VERSION:
+                raise CorruptJobStateError(
+                    f"{what} file {str(path)!r} has schema_version {version}; this version of "
+                    f"ORSS reads schema_version {JOB_SCHEMA_VERSION}"
+                    + (
+                        " (written by an older version: those jobs cannot be read; use a new "
+                        "jobs directory)"
+                        if version < JOB_SCHEMA_VERSION
+                        else " (written by a newer version: upgrade ORSS)"
+                    )
+                )
         try:
             return model.model_validate_json(text)
         except ValidationError as exc:
@@ -187,15 +402,11 @@ class JobStore:
         """
         paths = self.paths(job_id)
         if not paths.directory.is_dir():
-            known = self.job_ids()
+            known = self.recent_ids(5)
             raise UnknownJobError(
                 f"no job {job_id!r} in {str(self.root)!r}; "
-                + (
-                    f"known job ids include: {', '.join(known[-5:])}"
-                    if known
-                    else "there are no jobs"
-                ),
-                valid=known[-5:],
+                + (f"recent job ids include: {', '.join(known)}" if known else "there are no jobs"),
+                valid=known,
             )
         return paths
 
@@ -207,10 +418,7 @@ class JobStore:
     def read_state(self, job_id: str) -> StateFile:
         """``state.json`` of ``job_id`` (UnknownJobError, CorruptJobStateError)."""
         paths = self.require_job(job_id)
-        state = self._read_model(paths.state, StateFile, "job state", MAX_STATE_FILE_BYTES)
-        if state.state in TERMINAL_STATES:
-            self.final_ids.add(job_id)
-        return state
+        return self._read_model(paths.state, StateFile, "job state", MAX_STATE_FILE_BYTES)
 
     def read_progress(self, job_id: str) -> tuple[ProgressFile | None, str | None]:
         """The latest progress report and, if the file is unreadable, a warning text.
@@ -226,25 +434,86 @@ class JobStore:
         except CorruptJobStateError as exc:
             return None, str(exc)
 
-    def write_state(self, job_id: str, state: StateFile) -> None:
-        """Replace ``state.json`` atomically (call under the lock)."""
-        write_atomic(self.paths(job_id).state, state.model_dump_json())
-        if state.state in TERMINAL_STATES:
-            self.final_ids.add(job_id)
+    def write_state(self, job_id: str, state: StateFile, record: JobRecord | None = None) -> None:
+        """Replace ``state.json`` atomically and move the index entry (call under the lock).
+
+        ``revision`` is set to one more than the file's current one. A job in a final state
+        is never changed again: asking for it raises.
+
+        Raises:
+            CorruptJobStateError: the job is already final and ``state`` differs.
+        """
+        paths = self.paths(job_id)
+        revision = 0
+        try:
+            current: StateFile | None = self.read_state(job_id)
+        except (CorruptJobStateError, UnknownJobError):
+            current = None
+        if current is not None:
+            revision = current.revision + 1
+            if current.state in TERMINAL_STATES and state.state != current.state:
+                raise CorruptJobStateError(
+                    f"job {job_id!r} is already {current.state}; a final state is never changed "
+                    f"(refused to write {state.state!r})"
+                )
+        write_atomic(paths.state, state.model_copy(update={"revision": revision}).model_dump_json())
+        self.place_entry(record or self.read_record(job_id), state.state)
 
     def read_outcome(self, job_id: str) -> OutcomeFile | None:
-        """``outcome.json``, or ``None`` if the operation process never wrote a valid one."""
+        """``outcome.json``; ``None`` if the operation process never wrote one.
+
+        A file that is over the size limit or does not parse is reported as a failed outcome
+        with code ``outcome_too_large`` or ``outcome_unreadable``, not as a missing one.
+        """
         path = self.paths(job_id).outcome
-        if not path.exists():
+        try:
+            size = path.stat().st_size
+        except FileNotFoundError:
+            return None
+        except OSError:
+            return None
+        now = utc_now()
+        if size > MAX_OUTCOME_READ_BYTES:
+            return OutcomeFile(
+                kind="failed",
+                finished_utc=now,
+                error=JobErrorInfo(
+                    code="outcome_too_large",
+                    message=(
+                        f"the operation's result file is {size} bytes, over the limit of "
+                        f"{MAX_OUTCOME_READ_BYTES}; write large data to files in the output "
+                        "directory and return their paths"
+                    ),
+                ),
+            )
+        try:
+            return self._read_model(path, OutcomeFile, "job outcome", MAX_OUTCOME_READ_BYTES)
+        except CorruptJobStateError as exc:
+            return OutcomeFile(
+                kind="failed",
+                finished_utc=now,
+                error=JobErrorInfo(code="outcome_unreadable", message=str(exc)),
+            )
+
+    def read_cancel_request(self, job_id: str) -> datetime | None:
+        """When cancellation was requested, or ``None`` if it was not."""
+        path = self.paths(job_id).cancel_marker
+        try:
+            stamp = path.stat().st_mtime
+        except OSError:
             return None
         try:
-            return self._read_model(path, OutcomeFile, "job outcome", MAX_OUTCOME_FILE_BYTES)
+            return self._read_model(path, CancelFile, "cancel request", 4096).requested_utc
         except CorruptJobStateError:
-            return None
+            return datetime.fromtimestamp(stamp, UTC)
 
     def is_alive(self, job_id: str) -> bool:
         """True while the supervisor or the operation process of ``job_id`` holds the job's lock."""
         return lock_is_held(self.paths(job_id).worker_lock)
+
+    def supervisor_alive(self, job_id: str) -> bool:
+        """True while the supervisor of ``job_id`` holds ``supervisor.lock``."""
+        return lock_is_held(self.paths(job_id).supervisor_lock)
 
     # ----------------------------------------------------------------- finishing
 
@@ -252,11 +521,11 @@ class JobStore:
         self,
         job_id: str,
         *,
-        now: float,
+        now: datetime,
         exit_code: int | None = None,
         hard_cancelled: bool = False,
     ) -> StateFile:
-        """Move a running job to its final state; a job already final is returned unchanged.
+        """Move a started job to its final state; a job already final is returned unchanged.
 
         The operation process's ``outcome.json`` decides if there is one. Otherwise the job
         was cancelled by the hard deadline (``hard_cancelled``) or the worker crashed, and
@@ -268,7 +537,7 @@ class JobStore:
             )
 
     def finalize_locked(
-        self, job_id: str, *, now: float, exit_code: int | None, hard_cancelled: bool
+        self, job_id: str, *, now: datetime, exit_code: int | None, hard_cancelled: bool
     ) -> StateFile:
         """:meth:`finalize` for a caller that already holds the lock."""
         paths = self.paths(job_id)
@@ -278,9 +547,10 @@ class JobStore:
         except CorruptJobStateError:
             state = StateFile(state="running")  # rebuilt from what survives
         if state.state in TERMINAL_STATES:
+            self.place_entry(record, state.state)
             return state
         outcome = self.read_outcome(job_id)
-        update: dict[str, object] = {"finished_at": now, "exit_code": exit_code}
+        update: dict[str, object] = {"finished_utc": now, "exit_code": exit_code}
         if outcome is not None:
             update["state"] = outcome.kind
             update["error"] = outcome.error
@@ -295,15 +565,35 @@ class JobStore:
             update["error"] = crash_error(exit_code, detail[-_CRASH_DETAIL_CHARS:])
         final = state.model_copy(update=update)
         if final.state != "succeeded" and record.output_dir is not None:
-            final = final.model_copy(update={"outputs_partial": self._mark_partial(record, final)})
-        self.write_state(job_id, final)
+            partial, note = self._mark_partial(record, final)
+            final = final.model_copy(
+                update={"outputs_partial": partial, "notes": (*final.notes, *note)}
+            )
+        self.write_state(job_id, final, record)
         return final
 
     @staticmethod
-    def _mark_partial(record: JobRecord, state: StateFile) -> bool:
+    def _mark_partial(record: JobRecord, state: StateFile) -> tuple[bool, tuple[str, ...]]:
+        """Write ``ORSS-JOB-PARTIAL.json`` into the output directory, never through a link.
+
+        The path is re-checked (``resolve_in_project`` for a job in a project: no symbolic link,
+        portable names) and then opened one component at a time with ``O_NOFOLLOW``; the marker
+        is written relative to that descriptor. Returns whether it was written and a note
+        saying why not.
+        """
         directory = Path(record.output_dir or "")
-        if not directory.is_dir():
-            return False
+        try:
+            if record.project_root is not None and record.area is not None:
+                from orss.services.projects import resolve_in_project
+
+                expected = resolve_in_project(record.project_root, record.area, record.job_id)
+                if str(expected) != record.output_dir:
+                    return False, ("the output directory no longer matches the project layout",)
+            fd = open_chain(directory)
+        except FileNotFoundError:
+            return False, ()
+        except Exception as exc:  # unsafe or unusable path: do not write anything
+            return False, (f"partial-output marker not written: {exc}",)
         marker = {
             "schema_version": JOB_SCHEMA_VERSION,
             "job_id": record.job_id,
@@ -315,77 +605,213 @@ class JobStore:
             ),
         }
         try:
-            write_atomic(directory / PARTIAL_MARKER_NAME, json.dumps(marker, indent=2))
-        except OSError:
+            write_file_atomic_in(fd, PARTIAL_MARKER_NAME, json.dumps(marker, indent=2))
+        except OSError as exc:
+            return False, (f"partial-output marker not written: {exc}",)
+        finally:
+            os.close(fd)
+        return True, ()
+
+    # ----------------------------------------------------------------- reconciling
+
+    def reconcile_locked(self, job_id: str, *, now: Callable[[], datetime]) -> StateFile:
+        """Bring one job's recorded state in line with its processes (call under the lock).
+
+        * ``queued`` or ``starting`` with a held worker lock: the worker exists, so ``running``;
+        * ``starting`` without one: the starter died first, so back to ``queued`` (``failed``
+          after :data:`MAX_START_ATTEMPTS`);
+        * ``running`` without a held lock: finished or died, so finalised;
+        * ``running`` with a cancel past its grace period and no live supervisor: the worker is
+          terminated here and the job finalised as cancelled.
+
+        Returns the state after the changes. Final jobs only get their index entry repaired.
+        """
+        record = self.read_record(job_id)
+        state = self.read_state(job_id)
+        if state.state in TERMINAL_STATES:
+            self.place_entry(record, state.state)
+            return state
+        alive = self.is_alive(job_id)
+        if state.state in ("queued", "starting"):
+            if alive:
+                promoted = state.model_copy(
+                    update={"state": "running", "started_utc": state.started_utc or now()}
+                )
+                self.write_state(job_id, promoted, record)
+                return self.read_state(job_id)
+            if state.state == "queued":
+                self.place_entry(record, "queued")
+                return state
+            if state.start_attempts >= MAX_START_ATTEMPTS:
+                return self._fail_start(
+                    job_id,
+                    record,
+                    state,
+                    now(),
+                    f"the worker was started {state.start_attempts} times and ended each time "
+                    "before it recorded anything",
+                )
+            self.write_state(
+                job_id,
+                state.model_copy(
+                    update={"state": "queued", "started_utc": None, "supervisor_pid": None}
+                ),
+                record,
+            )
+            return self.read_state(job_id)
+        # running
+        current = now()
+        if not alive:
+            hard = self._past_grace(job_id, record, current, 0.0)
+            return self.finalize_locked(job_id, now=current, exit_code=None, hard_cancelled=hard)
+        return self._enforce_deadline(job_id, record, state, current)
+
+    def _past_grace(self, job_id: str, record: JobRecord, now: datetime, extra_s: float) -> bool:
+        requested = self.read_cancel_request(job_id)
+        if requested is None:
             return False
-        return True
+        return (now - requested).total_seconds() >= record.cancel_grace_s + extra_s
+
+    def _enforce_deadline(
+        self, job_id: str, record: JobRecord, state: StateFile, now: datetime
+    ) -> StateFile:
+        """Terminate the worker of a cancelled job whose supervisor is dead (the supervisor
+        normally does this). Waits up to ``2 * TERM_WAIT_S`` with the lock held."""
+        if not self._past_grace(job_id, record, now, TERM_WAIT_S + SUPERVISOR_MARGIN_S):
+            return state
+        if self.supervisor_alive(job_id) or state.worker_pid is None:
+            return state
+        pid = state.worker_pid
+        try:
+            if os.getpgid(pid) != pid:  # not the session leader we started: do not signal it
+                return state
+        except (ProcessLookupError, PermissionError):
+            return state
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(pid, sig)
+            deadline = time.monotonic() + TERM_WAIT_S
+            while time.monotonic() < deadline and self.is_alive(job_id):
+                time.sleep(0.02)
+            if not self.is_alive(job_id):
+                break
+        else:
+            return state
+        if self.is_alive(job_id):
+            return state
+        return self.finalize_locked(job_id, now=now, exit_code=None, hard_cancelled=True)
 
     # ----------------------------------------------------------------- starting
 
-    def start_queued(
-        self,
-        *,
-        max_concurrent: int,
-        now: Callable[[], float],
-        children: list[int] | None = None,
-    ) -> list[str]:
-        """Finish jobs whose workers vanished, then start queued jobs while fewer than
-        ``max_concurrent`` run, oldest first. Takes the global lock; returns the ids started.
+    def maintain_locked(self, *, now: Callable[[], datetime]) -> list[str]:
+        """Finish jobs whose workers vanished, then start queued jobs while fewer than the
+        stored ``max_concurrent`` run, oldest first; returns the ids started (call under the
+        lock).
 
-        ``children`` collects the supervisors' process ids so the caller can reap them with
-        :func:`reap_children`.
+        Cost: one read of each running job plus, only if a slot is free, the first queued
+        jobs; not the number of jobs in the directory.
         """
-        with self.lock():
-            return self.start_queued_locked(
-                max_concurrent=max_concurrent, now=now, children=children
-            )
-
-    def start_queued_locked(
-        self,
-        *,
-        max_concurrent: int,
-        now: Callable[[], float],
-        children: list[int] | None = None,
-    ) -> list[str]:
-        """:meth:`start_queued` for a caller that already holds the lock."""
+        self.clean_staging()
+        limit = self.max_concurrent()
         running = 0
-        queued: list[tuple[int, str]] = []
-        for job_id in self.job_ids():
-            if job_id in self.final_ids:
+        for name in self.entry_names("running"):
+            entry = parse_entry(name)
+            if entry is None:
                 continue
-            try:
-                state = self.read_state(job_id)
-                if state.state == "running":
-                    if self.is_alive(job_id):
-                        running += 1
-                    else:
-                        self.finalize_locked(
-                            job_id, now=now(), exit_code=None, hard_cancelled=False
-                        )
-                elif state.state == "queued":
-                    queued.append((self.read_record(job_id).seq, job_id))
-            except (CorruptJobStateError, UnknownJobError):
-                continue  # reported by status and listings; it neither runs nor counts
-        started = []
-        for _, job_id in sorted(queued):
-            if running >= max_concurrent:
+            state = self._reconcile_entry(entry, now)
+            if state is not None and state.state in ("starting", "running"):
+                running += 1
+        started: list[str] = []
+        if running >= limit:
+            return started
+        for name in self.entry_names("queued"):
+            entry = parse_entry(name)
+            if entry is None:
+                continue
+            state = self._reconcile_entry(entry, now)
+            if state is None:
+                continue
+            if state.state in ("starting", "running"):
+                running += 1
+            elif state.state == "queued" and running < limit and self._spawn(entry.job_id, now):
+                started.append(entry.job_id)
+                running += 1
+            if running >= limit:
                 break
-            self._spawn(job_id, now(), max_concurrent, children)
-            started.append(job_id)
-            running += 1
         return started
 
-    def _spawn(
+    def _reconcile_entry(self, entry: IndexEntry, now: Callable[[], datetime]) -> StateFile | None:
+        try:
+            return self.reconcile_locked(entry.job_id, now=now)
+        except UnknownJobError:  # the directory is gone: the entry is stale
+            for kind in ("queued", "running"):
+                with contextlib.suppress(FileNotFoundError):
+                    (self.root / kind / f"{entry.seq:012d}~{entry.job_id}~{entry.project}").unlink()
+            return None
+        except CorruptJobStateError:
+            return None  # reported by status and listings; it neither runs nor counts
+
+    def _fail_start(
         self,
         job_id: str,
-        now: float,
-        max_concurrent: int,
-        children: list[int] | None,
-    ) -> None:
+        record: JobRecord,
+        state: StateFile,
+        now: datetime,
+        message: str,
+        exc: BaseException | None = None,
+    ) -> StateFile:
+        error = JobErrorInfo(
+            code="worker_start_failed",
+            message=message,
+            exception_type=type(exc).__name__ if exc is not None else None,
+        )
+        self.write_state(
+            job_id,
+            state.model_copy(
+                update={
+                    "state": "failed",
+                    "started_utc": state.started_utc or now,
+                    "finished_utc": now,
+                    "error": error,
+                }
+            ),
+            record,
+        )
+        return self.read_state(job_id)
+
+    def _spawn(self, job_id: str, now: Callable[[], datetime]) -> bool:
+        """Start the supervisor of a queued job (under the lock); True if it was started.
+
+        Order: take the worker lock, write ``starting``, start the supervisor, write
+        ``running``. Failing to write ``starting`` leaves the job queued (the next call retries);
+        failing to start the process fails the job with ``worker_start_failed``; failing to
+        write ``running`` is ignored, because the supervisor writes it itself.
+        """
         paths = self.paths(job_id)
+        record = self.read_record(job_id)
+        state = self.read_state(job_id)
         fd = os.open(paths.worker_lock, os.O_RDWR | os.O_CREAT, 0o644)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False  # a worker already holds it: reconcile promotes the job next time
+            started = now()
+            try:
+                self.write_state(
+                    job_id,
+                    state.model_copy(
+                        update={
+                            "state": "starting",
+                            "started_utc": started,
+                            "start_attempts": state.start_attempts + 1,
+                        }
+                    ),
+                    record,
+                )
+            except OSError:
+                return False  # still queued; nothing was started
+            starting = self.read_state(job_id)
             command = [
                 sys.executable,
                 "-P",
@@ -394,42 +820,107 @@ class JobStore:
                 str(self.root),
                 job_id,
                 str(fd),
-                str(max_concurrent),
             ]
-            with paths.worker_log.open("ab") as log:
-                process = subprocess.Popen(  # noqa: S603 - fixed command, validated id
-                    command,
-                    stdin=subprocess.DEVNULL,
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    cwd=paths.directory,
-                    pass_fds=(fd,),
-                    start_new_session=True,
+            try:
+                with paths.worker_log.open("ab") as log:
+                    process = subprocess.Popen(  # noqa: S603 - fixed command, validated id
+                        command,
+                        stdin=subprocess.DEVNULL,
+                        stdout=log,
+                        stderr=subprocess.STDOUT,
+                        cwd=paths.directory,
+                        pass_fds=(fd,),
+                        start_new_session=True,
+                    )
+            except OSError as exc:
+                self._fail_start(
+                    job_id,
+                    record,
+                    starting,
+                    started,
+                    f"the worker process could not be started: {exc}",
+                    exc,
                 )
-        except OSError as exc:
-            error = JobErrorInfo(
-                code="worker_start_failed",
-                message=f"the worker process could not be started: {exc}",
-                exception_type=type(exc).__name__,
-            )
-            self.write_state(
-                job_id, StateFile(state="failed", started_at=now, finished_at=now, error=error)
-            )
-            return
+                return False
         finally:
             os.close(fd)
-        # The supervisor is meant to outlive this process, so Popen must not warn about a
-        # running child when it is forgotten; this module reaps the pid itself (reap_children).
+        # The supervisor outlives this process, so Popen must not warn about a running child
+        # when it is forgotten; a daemon thread reaps the pid so it never stays a zombie.
         process.returncode = 0
-        if children is not None:
-            children.append(process.pid)
-        self.write_state(
-            job_id, StateFile(state="running", started_at=now, supervisor_pid=process.pid)
-        )
+        threading.Thread(target=_reap, args=(process.pid,), daemon=True).start()
+        # A failure here (disk full, ...) is harmless: the supervisor holds the worker lock and
+        # writes "running" itself, and until then a held lock on a "starting" job means running.
+        with contextlib.suppress(OSError):
+            self.write_state(
+                job_id,
+                starting.model_copy(update={"state": "running", "supervisor_pid": process.pid}),
+                record,
+            )
+        return True
 
-    def note_worker_pid(self, job_id: str, pid: int) -> None:
-        """Record the operation process id in ``state.json`` (supervisor, under the lock)."""
+    def note_worker_pid(self, job_id: str, pid: int, supervisor_pid: int | None = None) -> None:
+        """Record that the operation process runs (supervisor, under the lock): the job becomes
+        ``running`` if the submitter did not already write that."""
         with self.lock():
             state = self.read_state(job_id)
-            if state.state == "running":
-                self.write_state(job_id, state.model_copy(update={"worker_pid": pid}))
+            if state.state in ("queued", "starting", "running"):
+                update: dict[str, object] = {
+                    "state": "running",
+                    "worker_pid": pid,
+                    "started_utc": state.started_utc or utc_now(),
+                }
+                if supervisor_pid is not None:
+                    update["supervisor_pid"] = supervisor_pid
+                self.write_state(job_id, state.model_copy(update=update))
+
+    # ----------------------------------------------------------------- deleting
+
+    def delete_locked(self, job_id: str) -> None:
+        """Remove a final job: index entries, idempotency key, directory (under the lock).
+        Output directories are never touched.
+
+        Raises:
+            JobNotFinishedError: the job has not ended.
+        """
+        record = self.read_record(job_id)
+        try:
+            state = self.read_state(job_id)
+            if state.state not in TERMINAL_STATES:
+                raise JobNotFinishedError(
+                    f"job {job_id!r} is {state.state}; only a job that has ended "
+                    "(succeeded, failed, cancelled) can be deleted. Cancel it first"
+                )
+        except CorruptJobStateError:
+            pass  # a damaged job may be deleted: that is how it is cleaned up
+        if record.idempotency_key is not None:
+            key_file = self.idempotency_file(record.project_root, record.idempotency_key)
+            with contextlib.suppress(OSError):
+                if read_bounded(key_file, 128).strip() == job_id:
+                    key_file.unlink()
+        self.drop_entries(record)
+        graveyard = self.root / ".staging" / f"del-{job_id}-{os.urandom(3).hex()}"
+        self.paths(job_id).directory.rename(graveyard)
+        shutil.rmtree(graveyard, ignore_errors=True)
+
+    def idempotency_file(self, project_root: str | None, key: str) -> Path:
+        """The file recording which job an idempotency key maps to."""
+        digest = hashlib.sha256(f"{project_root or ''}\x00{key}".encode()).hexdigest()
+        return self.root / "idem" / digest
+
+
+def format_internal_error(exc: BaseException) -> str:
+    """A bounded traceback text for supervisor failures."""
+    return "".join(traceback.format_exception(exc))[-2000:]
+
+
+__all__ = [
+    "DEFAULT_MAX_CONCURRENT",
+    "MAX_START_ATTEMPTS",
+    "SUPERVISOR_MARGIN_S",
+    "TERM_WAIT_S",
+    "IndexEntry",
+    "JobStore",
+    "crash_error",
+    "format_internal_error",
+    "parse_entry",
+]

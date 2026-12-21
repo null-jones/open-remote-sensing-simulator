@@ -32,6 +32,7 @@ __all__ = [
     "DocumentNotFoundError",
     "DuplicateCollectionError",
     "GridMismatchError",
+    "IdempotencyConflictError",
     "InstrumentError",
     "InstrumentOutputTooLargeError",
     "InstrumentShapeError",
@@ -54,6 +55,7 @@ __all__ = [
     "JobCancelledError",
     "JobError",
     "JobNotFinishedError",
+    "JobStorageError",
     "LimitExceededError",
     "MaterialError",
     "MaterialPackFormatError",
@@ -107,6 +109,7 @@ __all__ = [
     "UnknownOperationError",
     "UnknownSpectrumError",
     "UnreplaceableTargetError",
+    "UnsafeJobOutputError",
     "UnsafePathError",
     "UnsupportedCodecError",
     "UnsupportedFormatVersionError",
@@ -686,3 +689,25 @@ class JobCancelledError(JobError):
     catch it with a broad ``except Exception``."""
 
     code = "cancelled"
+
+
+class JobStorageError(JobError):
+    """The jobs directory cannot be read or written (deleted, read-only, disk full, no
+    permission). The message names the path and the operating-system error."""
+
+    code = "job_storage_error"
+
+
+class IdempotencyConflictError(JobError):
+    """An idempotency key was already used for a job with different operation, parameters,
+    inputs or output location. Use a new key for a different request, or repeat the original
+    request unchanged to get the existing job."""
+
+    code = "idempotency_conflict"
+
+
+class UnsafeJobOutputError(JobError):
+    """A job's output location is not safe to write: it left its project, passes through a
+    symbolic link, or (without a project) is a protected or non-empty directory."""
+
+    code = "unsafe_job_output"

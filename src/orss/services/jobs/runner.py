@@ -1,57 +1,197 @@
-"""The job runner: submit, status, progress, cancel, result, list and wait.
+"""The job runner: submit, status, progress, cancel, result, list, wait, delete and prune.
 
 State lives in a jobs directory (see :mod:`orss.services.jobs._layout`), not in the process, so
 any process that opens the same directory sees and controls the same jobs. Workers are
 detached interpreters started with ``python -m`` (the ``spawn`` model: nothing is inherited
 from the submitting process), so a job survives the process that submitted it. See
 ``docs/jobs.md``.
+
+Thread safety: a :class:`JobRunner` may be shared by threads (an HTTP server's thread pool).
+Every state change happens under the directory's ``flock``, taken on a descriptor of its own per
+call, so threads exclude each other exactly as processes do; a ``threading`` lock additionally
+serialises the runner's own critical sections.
+
+Complexity (``n`` jobs in the directory, ``q`` queued, ``r`` running, ``k`` page size):
+``submit`` O(r) file reads plus O(1) writes (no scan of the queue); ``status`` O(r) reads, plus
+O(q) *file names* (not reads) for a queued job's position; ``list_jobs`` O(n) file names plus
+O(k) reads; ``cancel`` O(r); ``delete`` O(1); ``prune`` O(final jobs) reads. See ``docs/jobs.md``
+for measurements.
 """
 
+import contextlib
+import functools
+import hashlib
+import json
+import math
 import os
-import re
 import secrets
+import threading
 import time
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any, Literal, TypeVar, cast
 
 from pydantic import BaseModel, ValidationError
 
 from orss.errors import (
     CorruptJobStateError,
+    IdempotencyConflictError,
     InvalidJobParametersError,
     InvalidJobRequestError,
     JobError,
     JobNotFinishedError,
+    JobStorageError,
+    OrssError,
+    UnknownJobError,
+    UnsafeJobOutputError,
 )
-from orss.services.jobs._files import tail_lines, write_atomic
-from orss.services.jobs._layout import JobRecord, StateFile
-from orss.services.jobs._store import JobStore, reap_children
+from orss.services.jobs._files import read_bounded, tail_lines, write_atomic
+from orss.services.jobs._layout import (
+    IDEMPOTENCY_KEY_PATTERN,
+    MAX_RECORD_BYTES,
+    Area,
+    CancelFile,
+    JobRecord,
+    StateFile,
+    project_key,
+)
+from orss.services.jobs._safedir import check_free_output_dir
+from orss.services.jobs._store import JobStore, parse_entry
+from orss.services.jobs._text import escape_text, find_nonfinite, has_control_characters
 from orss.services.jobs.models import (
-    JOB_SCHEMA_VERSION,
     TERMINAL_STATES,
     CostEstimate,
+    JobInput,
     JobListing,
     JobOutcome,
     JobProblem,
     JobProgress,
     JobStatus,
     OperationInfo,
+    PruneResult,
     WaitResult,
     error_info,
+    utc_now,
 )
 from orss.services.jobs.registry import DEFAULT_REGISTRY, OperationRegistry, ResolvedOperation
 
-__all__ = ["DEFAULT_LOG_LINES", "MAX_LABEL_CHARS", "JobRunner"]
+__all__ = [
+    "DEFAULT_LIST_LIMIT",
+    "DEFAULT_LOG_LINES",
+    "MAX_INPUTS",
+    "MAX_LABEL_CHARS",
+    "MAX_LIST_LIMIT",
+    "JobRunner",
+]
 
 DEFAULT_LOG_LINES = 20
 """Log lines returned by :meth:`JobRunner.status` unless asked otherwise."""
+DEFAULT_LIST_LIMIT = 100
+MAX_LIST_LIMIT = 1000
 MAX_LABEL_CHARS = 200
-_ALL_STATES: tuple[str, ...] = ("queued", "running", "succeeded", "failed", "cancelled")
-_SUBDIR_PART = r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}"
+MAX_INPUTS = 100
+MAX_GRACE_S = 7 * 24 * 3600.0
+_ALL_STATES: tuple[str, ...] = (
+    "queued",
+    "starting",
+    "running",
+    "succeeded",
+    "failed",
+    "cancelled",
+)
+_FINAL_STATES: tuple[str, ...] = ("succeeded", "failed", "cancelled")
+
+_F = TypeVar("_F", bound=Callable[..., Any])
 
 
 def _new_job_id() -> str:
     return "job-" + secrets.token_hex(6)
+
+
+def _guarded[F: Callable[..., Any]](method: F) -> F:
+    """Make a public method raise only :class:`~orss.errors.JobError`: operating-system errors
+    become ``JobStorageError`` and stray argument errors ``InvalidJobRequestError``."""
+
+    @functools.wraps(method)
+    def wrapper(self: "JobRunner", *args: Any, **kwargs: Any) -> Any:
+        try:
+            return method(self, *args, **kwargs)
+        except JobError:
+            raise
+        except OSError as exc:
+            raise JobStorageError(
+                f"{method.__name__}() could not use the jobs directory "
+                f"{str(self._store_root())!r}: {type(exc).__name__}: {exc}. Check that it "
+                "exists, is writable and has free space"
+            ) from exc
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise InvalidJobRequestError(
+                f"invalid argument to {method.__name__}(): {type(exc).__name__}: {exc}"
+            ) from exc
+
+    return cast("F", wrapper)
+
+
+def _check_text(value: object, name: str, *, allow_none: bool = False) -> None:
+    if value is None and allow_none:
+        return
+    if not isinstance(value, str):
+        raise InvalidJobRequestError(f"{name} must be text, got {type(value).__name__}")
+
+
+def _check_number(
+    value: object, name: str, *, minimum: float, exclusive: bool, maximum: float | None = None
+) -> float:
+    """``value`` as a finite float within bounds; refuses bool, text, NaN, infinities and
+    integers too large for a float."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise InvalidJobRequestError(
+            f"{name} must be a number of seconds, got {type(value).__name__} {value!r}"
+        )
+    try:
+        number = float(value)
+    except OverflowError:
+        raise InvalidJobRequestError(f"{name} is too large to be a number of seconds") from None
+    low_ok = number > minimum if exclusive else number >= minimum
+    if not math.isfinite(number) or not low_ok or (maximum is not None and number > maximum):
+        bound = f"above {minimum:g}" if exclusive else f"{minimum:g} or more"
+        if maximum is not None:
+            bound += f" and at most {maximum:g}"
+        raise InvalidJobRequestError(f"{name} must be a finite number {bound}, got {value!r}")
+    return number
+
+
+def _check_int(value: object, name: str, *, minimum: int, maximum: int | None = None) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise InvalidJobRequestError(f"{name} must be an integer, got {value!r}")
+    if value < minimum or (maximum is not None and value > maximum):
+        bound = f"at least {minimum}" + (f" and at most {maximum}" if maximum is not None else "")
+        raise InvalidJobRequestError(f"{name} must be {bound}, got {value!r}")
+    return value
+
+
+def _check_states(states: object, allowed: Sequence[str]) -> frozenset[str] | None:
+    if states is None:
+        return None
+    if isinstance(states, str) or not isinstance(states, Collection):
+        raise InvalidJobRequestError(
+            f"states must be a collection of state names such as ['queued', 'running'], "
+            f"got {states!r}",
+            valid=allowed,
+        )
+    for item in states:
+        if not isinstance(item, str):
+            raise InvalidJobRequestError(
+                f"states must contain only text, got {item!r}", valid=allowed
+            )
+    wanted = frozenset(states)
+    bad = sorted(wanted - set(allowed))
+    if bad:
+        raise InvalidJobRequestError(
+            f"unknown job state(s) {bad}; valid states: {', '.join(allowed)}", valid=allowed
+        )
+    return wanted
 
 
 class JobRunner:
@@ -59,15 +199,18 @@ class JobRunner:
 
     Args:
         jobs_dir: directory holding all job state (created if missing). Runners in different
-            processes may share it.
+            processes may share it. A directory written by an older version of ORSS is
+            refused.
         max_concurrent: jobs running at once; further jobs wait in the queue, oldest first.
-            Applied by whichever process starts jobs, so give runners that share a directory
-            the same value.
-        registry: operations to offer; the default registry holds the built-in test operations.
-        clock: seconds since the epoch, for submit, cancel and listing times. Workers use the
-            system clock for the times they write.
-        id_factory: returns a new job id (``job-`` and 12 hex digits by default); tests inject
-            a deterministic one.
+            Stored in the jobs directory so that every runner and supervisor agrees: giving a
+            value changes the stored one, omitting it uses the stored one (2 for a new
+            directory).
+        registry: operations to offer; the default registry is empty (the test operations
+            come from ``OperationRegistry.with_builtins()``).
+        clock: current time as a timezone-aware datetime, for submit, cancel and listing
+            times. Workers use the system clock for the times they write.
+        id_factory: returns a new job id (``job-`` and 12 hex digits by default; lower case);
+            tests inject a deterministic one.
         sleep, monotonic: used by :meth:`wait`; injectable so tests need not really wait.
         default_cancel_grace_s: seconds a running job gets to stop cooperatively after a cancel
             before its worker is terminated.
@@ -77,48 +220,88 @@ class JobRunner:
         self,
         jobs_dir: str | os.PathLike[str],
         *,
-        max_concurrent: int = 2,
+        max_concurrent: int | None = None,
         registry: OperationRegistry | None = None,
-        clock: Callable[[], float] = time.time,
+        clock: Callable[[], datetime] = utc_now,
         id_factory: Callable[[], str] = _new_job_id,
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
         default_cancel_grace_s: float = 30.0,
     ) -> None:
-        if (
-            isinstance(max_concurrent, bool)
-            or not isinstance(max_concurrent, int)
-            or max_concurrent < 1
-        ):
-            raise InvalidJobRequestError(
-                f"max_concurrent must be an integer of at least 1, got {max_concurrent!r}"
+        try:
+            if max_concurrent is not None and (
+                isinstance(max_concurrent, bool)
+                or not isinstance(max_concurrent, int)
+                or max_concurrent < 1
+            ):
+                raise InvalidJobRequestError(
+                    f"max_concurrent must be an integer of at least 1, got {max_concurrent!r}"
+                )
+            self._default_grace_s = _check_number(
+                default_cancel_grace_s,
+                "default_cancel_grace_s",
+                minimum=0,
+                exclusive=True,
+                maximum=MAX_GRACE_S,
             )
-        if not default_cancel_grace_s > 0:
-            raise InvalidJobRequestError(
-                f"default_cancel_grace_s must be a positive number of seconds, got "
-                f"{default_cancel_grace_s!r}"
-            )
-        self._store = JobStore(jobs_dir)
-        self._max_concurrent = max_concurrent
+            if registry is not None and not isinstance(registry, OperationRegistry):
+                raise InvalidJobRequestError(
+                    f"registry must be an OperationRegistry, got {type(registry).__name__}"
+                )
+            for label, fn in (
+                ("clock", clock),
+                ("id_factory", id_factory),
+                ("sleep", sleep),
+                ("monotonic", monotonic),
+            ):
+                if not callable(fn):
+                    raise InvalidJobRequestError(f"{label} must be callable, got {fn!r}")
+            self._store = JobStore(jobs_dir)
+            if max_concurrent is not None:
+                self._store.set_max_concurrent(max_concurrent)
+        except OSError as exc:
+            raise JobStorageError(f"cannot use the jobs directory {jobs_dir!r}: {exc}") from exc
         self._registry = registry if registry is not None else DEFAULT_REGISTRY
         self._clock = clock
         self._id_factory = id_factory
         self._sleep = sleep
         self._monotonic = monotonic
-        self._default_grace_s = float(default_cancel_grace_s)
-        self._children: list[int] = []
+
+    _lock_guard = threading.RLock()
+    """Serialises the runner's critical sections between threads (shared by all runners of the
+    process, which is harmless: the sections are short)."""
+
+    def _store_root(self) -> Path:
+        store = getattr(self, "_store", None)
+        return store.root if store is not None else Path("(not opened)")
 
     @property
     def jobs_dir(self) -> Path:
         """Absolute path of the jobs directory."""
         return self._store.root
 
+    @property
+    @_guarded
+    def max_concurrent(self) -> int:
+        """The concurrency limit stored in the jobs directory."""
+        return self._store.max_concurrent()
+
+    def _now(self) -> datetime:
+        value = self._clock()
+        if not isinstance(value, datetime) or value.tzinfo is None:
+            raise InvalidJobRequestError(
+                f"the clock must return a timezone-aware datetime, got {value!r}"
+            )
+        return value.astimezone(UTC)
+
     # ------------------------------------------------------------------ operations
 
+    @_guarded
     def operations(self) -> tuple[OperationInfo, ...]:
-        """The registered operations with their parameter schemas."""
+        """The registered operations with their parameter and result schemas."""
         return self._registry.infos()
 
+    @_guarded
     def estimate(
         self, operation: str, parameters: Mapping[str, object] | BaseModel | None = None
     ) -> CostEstimate | None:
@@ -128,7 +311,9 @@ class JobRunner:
 
         Raises:
             UnknownOperationError, InvalidJobParametersError: as for :meth:`submit`.
+            InvalidJobRequestError: ``operation`` is not text.
         """
+        _check_text(operation, "operation")
         op = self._registry.get(operation)
         instance, _ = self._validate_parameters(op, parameters)
         return self._estimate(op, instance)
@@ -143,7 +328,8 @@ class JobRunner:
             raise
         except Exception as exc:
             raise InvalidJobRequestError(
-                f"the cost estimator of {op.spec.name!r} failed: {type(exc).__name__}: {exc}"
+                f"the cost estimator of {op.spec.name!r} failed: {type(exc).__name__}: "
+                f"{escape_text(exc, 500)}"
             ) from exc
 
     @staticmethod
@@ -187,18 +373,30 @@ class JobRunner:
                 field_errors=problems,
                 valid=fields,
             ) from exc
+        bad = find_nonfinite(instance.model_dump())
+        if bad is not None:
+            raise InvalidJobParametersError(
+                f"parameters for operation {name!r} contain a NaN or infinite number at "
+                f"'parameters.{bad}'; JSON cannot carry it, and it would reach the operation "
+                "as None. Give a finite number or omit the field",
+                field_errors=[(f"parameters.{bad}", "must be a finite number")],
+                valid=fields,
+            )
         return instance, instance.model_dump(mode="json")
 
     # ------------------------------------------------------------------ submit
 
+    @_guarded
     def submit(
         self,
         operation: str,
         parameters: Mapping[str, object] | BaseModel | None = None,
         *,
-        output_dir: str | os.PathLike[str] | None = None,
         project_root: str | os.PathLike[str] | None = None,
-        outputs_subdir: str = "outputs",
+        area: Literal["outputs", "cache"] | None = None,
+        output_dir: str | os.PathLike[str] | None = None,
+        inputs: Iterable[JobInput | Mapping[str, str]] = (),
+        idempotency_key: str | None = None,
         label: str | None = None,
         cancel_grace_s: float | None = None,
     ) -> JobStatus:
@@ -207,126 +405,294 @@ class JobRunner:
         Args:
             operation: a registered operation name.
             parameters: mapping or the operation's parameter model; validated before anything
-                is written.
-            output_dir: directory the operation writes into (created when the job starts).
-            project_root: alternative to ``output_dir``: the outputs go to
-                ``<project_root>/<outputs_subdir>/<job_id>`` and the worker refuses to write
-                outside the project (for example through a symlink).
-            outputs_subdir: relative path inside the project, plain names only.
-            label: free text (up to 200 characters) to recognise the job in listings.
-            cancel_grace_s: seconds between a cancel request and terminating the worker;
-                the runner's default when omitted.
+                is written. NaN and infinite numbers are refused; the serialised job record
+                (parameters included) is limited to 512 KiB.
+            project_root: the project the job belongs to (validated as a project). The job's
+                output directory is ``<project_root>/<area>/<job_id>``, computed with
+                ``resolve_in_project`` at submit and again in the worker immediately before
+                it creates the directory; a symbolic link anywhere on the way refuses the job.
+            area: ``"outputs"`` (default) or ``"cache"``; needs ``project_root``.
+            output_dir: only for a job without a project: the directory the operation writes
+                into (created when the job starts). Refused: ``/``, the home directory and its
+                parents, anything overlapping the jobs directory, an existing file, and an
+                existing directory that is not empty (a job never writes into existing data).
+            inputs: pinned document revisions (:class:`JobInput` or mappings with ``kind``,
+                ``name``, ``revision_id``), checked to exist in the project; recorded in the
+                job and shown in its status. Needs ``project_root``.
+            idempotency_key: 1-128 characters from ``A-Z a-z 0-9 . _ : -``. A second submit with
+                the same key (in the same project) and the same request returns the existing
+                job; the same key with a different request raises ``IdempotencyConflictError``.
+            label: free text (up to 200 characters, no control characters) to recognise the job.
+            cancel_grace_s: seconds between a cancel request and terminating the worker (above
+                0, at most seven days); the runner's default when omitted.
 
         Returns:
-            The job's status (``queued`` or ``running``).
+            The job's status (``queued``, or ``starting``/``running`` if it started at once).
 
         Raises:
             UnknownOperationError: no such operation (lists the registered ones).
             InvalidJobParametersError: the parameters are invalid (names each field path).
-            InvalidJobRequestError: another argument is invalid.
+            InvalidJobRequestError: another argument is invalid (wrong type, bad project,
+                missing input revision, ...).
+            UnsafeJobOutputError: the output location is refused.
+            IdempotencyConflictError: see ``idempotency_key``.
+            JobStorageError: the jobs directory cannot be used.
         """
+        _check_text(operation, "operation")
         op = self._registry.get(operation)
         instance, data = self._validate_parameters(op, parameters)
-        if label is not None and (not isinstance(label, str) or len(label) > MAX_LABEL_CHARS):
-            raise InvalidJobRequestError(
-                f"label must be text of at most {MAX_LABEL_CHARS} characters"
+        _check_text(label, "label", allow_none=True)
+        if label is not None:
+            if len(label) > MAX_LABEL_CHARS:
+                raise InvalidJobRequestError(
+                    f"label must be at most {MAX_LABEL_CHARS} characters, got {len(label)}"
+                )
+            if has_control_characters(label):
+                raise InvalidJobRequestError(
+                    "label must not contain control characters (line breaks, escapes, "
+                    "bidirectional controls); use plain text"
+                )
+        grace = (
+            self._default_grace_s
+            if cancel_grace_s is None
+            else _check_number(
+                cancel_grace_s,
+                "cancel_grace_s",
+                minimum=0,
+                exclusive=True,
+                maximum=MAX_GRACE_S,
             )
-        grace = self._default_grace_s if cancel_grace_s is None else cancel_grace_s
-        if isinstance(grace, bool) or not isinstance(grace, int | float) or not grace > 0:
+        )
+        if idempotency_key is not None and (
+            not isinstance(idempotency_key, str)
+            or not IDEMPOTENCY_KEY_PATTERN.fullmatch(idempotency_key)
+        ):
             raise InvalidJobRequestError(
-                f"cancel_grace_s must be a positive number of seconds, got {cancel_grace_s!r}"
+                f"idempotency_key {idempotency_key!r} is invalid: use 1-128 characters from "
+                "A-Z a-z 0-9 . _ : -, starting with a letter or digit"
             )
-        if output_dir is not None and project_root is not None:
+        if area is not None and area not in ("outputs", "cache"):
             raise InvalidJobRequestError(
-                "give output_dir or project_root (with outputs_subdir), not both"
+                f"area must be 'outputs' or 'cache', got {area!r}", valid=("outputs", "cache")
             )
-        root = self._check_project_root(project_root, outputs_subdir)
+        if project_root is not None and output_dir is not None:
+            raise InvalidJobRequestError(
+                "give project_root (the output goes to <project>/<area>/<job_id>) or "
+                "output_dir (a job without a project), not both"
+            )
+        if project_root is None and (area is not None or inputs):
+            raise InvalidJobRequestError("area and inputs need project_root")
+        root, area_name, job_inputs = self._check_project(project_root, area, inputs)
+        free_dir = self._check_free_dir(output_dir)
         estimate = self._estimate(op, instance)
-        with self._store.lock():
+        parameters_size = len(json.dumps(data, allow_nan=False).encode("utf-8"))
+        if parameters_size > MAX_RECORD_BYTES // 2:
+            raise InvalidJobParametersError(
+                f"the parameters are {parameters_size} bytes as JSON; the limit is "
+                f"{MAX_RECORD_BYTES // 2}. Keep large data in a project document or a file and "
+                "pass its name",
+                field_errors=[
+                    ("parameters", f"{parameters_size} bytes, limit {MAX_RECORD_BYTES // 2}")
+                ],
+            )
+        fingerprint = hashlib.sha256(
+            json.dumps(
+                {
+                    "operation": op.spec.model_dump(mode="json"),
+                    "parameters": data,
+                    "inputs": [i.model_dump() for i in job_inputs],
+                    "project_root": root,
+                    "area": area_name,
+                    "output_dir": free_dir,
+                },
+                sort_keys=True,
+                allow_nan=False,
+            ).encode("utf-8")
+        ).hexdigest()
+        with self._lock_guard, self._store.lock():
+            if idempotency_key is not None:
+                existing = self._idempotent_job(root, idempotency_key, fingerprint)
+                if existing is not None:
+                    self._maintain_locked()
+                    return self._status(existing)
             job_id = self._id_factory()
             paths = self._store.paths(job_id)
             if paths.directory.exists():
                 raise InvalidJobRequestError(
                     f"a job with id {job_id!r} already exists; ids must be unique"
                 )
-            if root is not None:
-                out = str(root / outputs_subdir / job_id)
-            elif output_dir is not None:
-                out = str(Path(os.fspath(output_dir)).absolute())
-            else:
-                out = None
+            out: str | None = None
+            out_rel: str | None = None
+            if root is not None and area_name is not None:
+                out = str(self._resolve_output(root, area_name, job_id))
+                out_rel = f"{area_name}/{job_id}"
+            elif free_dir is not None:
+                out = free_dir
             record = JobRecord(
                 job_id=job_id,
                 seq=self._store.next_seq(),
                 operation=op.spec,
                 parameters=data,  # type: ignore[arg-type]  # JSON-mode dump
                 label=label,
+                project_root=root,
+                area=area_name,
                 output_dir=out,
-                project_root=str(root) if root is not None else None,
-                cancel_grace_s=float(grace),
-                submitted_at=self._clock(),
+                output_path=out_rel,
+                inputs=job_inputs,
+                idempotency_key=idempotency_key,
+                request_fingerprint=fingerprint,
+                cancel_grace_s=grace,
+                submitted_utc=self._now(),
                 cost_estimate=estimate,
             )
-            staging = self._store.root / f".new-{secrets.token_hex(6)}"
+            record_json = record.model_dump_json()
+            if len(record_json.encode("utf-8")) > MAX_RECORD_BYTES:
+                raise InvalidJobParametersError(
+                    f"the job record is over the limit of {MAX_RECORD_BYTES} bytes; shorten "
+                    "the parameters or label",
+                    field_errors=[("parameters", f"job record over {MAX_RECORD_BYTES} bytes")],
+                )
+            staging = self._store.root / ".staging" / f"new-{secrets.token_hex(6)}"
             staging.mkdir()
-            write_atomic(staging / "job.json", record.model_dump_json())
-            write_atomic(staging / "state.json", StateFile(state="queued").model_dump_json())
-            staging.rename(paths.directory)
-            self._reap_children()
-            self._store.start_queued_locked(
-                max_concurrent=self._max_concurrent, now=self._clock, children=self._children
-            )
+            try:
+                write_atomic(staging / "job.json", record_json)
+                write_atomic(staging / "state.json", StateFile(state="queued").model_dump_json())
+                # The index entry first: a crash then leaves an entry without a job (removed
+                # when seen), never a job that no index knows.
+                self._store.place_entry(record, "queued")
+                staging.rename(paths.directory)
+            except BaseException:
+                import shutil
+
+                shutil.rmtree(staging, ignore_errors=True)
+                raise
+            if idempotency_key is not None:
+                with contextlib.suppress(OSError):
+                    write_atomic(self._store.idempotency_file(root, idempotency_key), job_id)
+            with contextlib.suppress(OSError):
+                # Starting is best effort here: the job exists and stays queued if it fails
+                # (a full disk, say); any later status call tries again.
+                self._maintain_locked()
         return self._status(job_id)
 
-    @staticmethod
-    def _check_project_root(
-        project_root: str | os.PathLike[str] | None, subdir: str
-    ) -> Path | None:
-        if project_root is None:
+    def _idempotent_job(self, root: str | None, key: str, fingerprint: str) -> str | None:
+        key_file = self._store.idempotency_file(root, key)
+        try:
+            existing = read_bounded(key_file, 128).strip()
+            record = self._store.read_record(existing)
+        except (OSError, UnknownJobError, CorruptJobStateError, InvalidJobRequestError):
             return None
-        root = Path(os.fspath(project_root)).absolute()
-        if not root.is_dir():
-            raise InvalidJobRequestError(
-                f"project_root {str(root)!r} is not an existing directory; give the project "
-                "directory"
+        if record.request_fingerprint != fingerprint:
+            raise IdempotencyConflictError(
+                f"idempotency key {key!r} was already used by job {existing!r} for a different "
+                "request (operation, parameters, inputs or output location differ). Use a new "
+                "key for a new request, or repeat the original request to get that job"
             )
-        parts = subdir.split("/") if isinstance(subdir, str) else []
-        if not parts or not all(re.fullmatch(_SUBDIR_PART, p) for p in parts):
+        return existing
+
+    def _check_project(
+        self,
+        project_root: object,
+        area: str | None,
+        inputs: Iterable[JobInput | Mapping[str, str]],
+    ) -> tuple[str | None, Area | None, tuple[JobInput, ...]]:
+        if project_root is None:
+            return None, None, ()
+        if not isinstance(project_root, str | os.PathLike):
             raise InvalidJobRequestError(
-                f"outputs_subdir {subdir!r} is invalid: give a relative path of plain names "
-                "(A-Z a-z 0-9 . _ -, starting with a letter or digit) separated by '/', "
-                "for example 'outputs'"
+                f"project_root must be a path, got {type(project_root).__name__}"
             )
-        if any(p in (".", "..") for p in parts):  # pragma: no cover - excluded by the pattern
-            raise InvalidJobRequestError(f"outputs_subdir {subdir!r} must not contain '.' or '..'")
-        return root.resolve()
+        from orss.services.projects import get_document, open_project
+
+        try:
+            summary = open_project(os.fspath(project_root))
+        except OrssError as exc:
+            raise InvalidJobRequestError(
+                f"project_root {str(project_root)!r} is not usable as a project: "
+                f"{escape_text(exc, 500)}"
+            ) from exc
+        root = os.path.realpath(summary.root)
+        area_name = cast("Area", area or "outputs")
+        if isinstance(inputs, str | bytes | Mapping) or not isinstance(inputs, Iterable):
+            raise InvalidJobRequestError("inputs must be a list of {kind, name, revision_id} items")
+        pinned: list[JobInput] = []
+        for index, item in enumerate(inputs):
+            if len(pinned) >= MAX_INPUTS:
+                raise InvalidJobRequestError(f"at most {MAX_INPUTS} inputs are allowed")
+            try:
+                parsed = item if isinstance(item, JobInput) else JobInput.model_validate(dict(item))
+            except (ValidationError, TypeError, ValueError) as exc:
+                detail = (
+                    "; ".join(
+                        f"inputs[{index}].{'.'.join(str(p) for p in e['loc'])}: {e['msg']}"
+                        for e in exc.errors()
+                    )
+                    if isinstance(exc, ValidationError)
+                    else str(exc)
+                )
+                raise InvalidJobRequestError(
+                    f"invalid input: {detail}. Give kind (scene, sensor, atmosphere or run), "
+                    "name and the 64-hex-digit revision_id",
+                    field_errors=[(f"inputs[{index}]", detail)],
+                ) from exc
+            try:
+                found = get_document(root, parsed.kind, parsed.name, parsed.revision_id)
+            except OrssError as exc:
+                raise InvalidJobRequestError(
+                    f"input {parsed.kind}/{parsed.name} revision {parsed.revision_id[:12]}... "
+                    f"does not exist in the project: {escape_text(exc, 500)}",
+                    field_errors=[(f"inputs[{index}]", "no such revision")],
+                ) from exc
+            if found.revision.revision_id != parsed.revision_id:
+                raise InvalidJobRequestError(
+                    f"inputs[{index}].revision_id must be the full revision id of "
+                    f"{parsed.kind}/{parsed.name}",
+                    field_errors=[(f"inputs[{index}].revision_id", "not a full revision id")],
+                )
+            if any(p.kind == parsed.kind and p.name == parsed.name for p in pinned):
+                raise InvalidJobRequestError(
+                    f"input {parsed.kind}/{parsed.name} is listed twice; pin one revision of it"
+                )
+            pinned.append(parsed)
+        return root, area_name, tuple(pinned)
+
+    def _check_free_dir(self, output_dir: object) -> str | None:
+        if output_dir is None:
+            return None
+        if not isinstance(output_dir, str | os.PathLike):
+            raise InvalidJobRequestError(
+                f"output_dir must be a path, got {type(output_dir).__name__}"
+            )
+        raw = os.fspath(output_dir)
+        if not isinstance(raw, str) or not raw or "\x00" in raw:
+            raise InvalidJobRequestError(f"output_dir must be a non-empty path, got {raw!r}")
+        return str(check_free_output_dir(Path(raw).absolute(), self._store.root, check_empty=True))
+
+    @staticmethod
+    def _resolve_output(root: str, area: str, job_id: str) -> Path:
+        from orss.services.projects import resolve_in_project
+
+        try:
+            return resolve_in_project(root, area, job_id)
+        except OrssError as exc:
+            raise UnsafeJobOutputError(
+                f"the output location for job {job_id!r} in project {root!r} is unsafe: "
+                f"{escape_text(exc, 500)}"
+            ) from exc
 
     # ------------------------------------------------------------------ queries
 
-    def _reap_children(self) -> None:
-        reap_children(self._children)
+    def _maintain_locked(self) -> None:
+        self._store.maintain_locked(now=self._now)
 
     def _maintain(self) -> None:
         """Finish jobs whose workers vanished and start queued jobs that can run."""
-        self._reap_children()
-        self._store.start_queued(
-            max_concurrent=self._max_concurrent, now=self._clock, children=self._children
-        )
+        with self._lock_guard, self._store.lock():
+            self._maintain_locked()
 
-    def _queue_position(self, job_id: str, seq: int) -> int:
-        position = 1
-        for other in self._store.job_ids():
-            if other == job_id or other in self._store.final_ids:
-                continue
-            try:
-                if (
-                    self._store.read_state(other).state == "queued"
-                    and self._store.read_record(other).seq < seq
-                ):
-                    position += 1
-            except JobError:
-                continue
-        return position
+    def _queue_position(self, record: JobRecord) -> int:
+        prefix = f"{record.seq:012d}"
+        return 1 + sum(1 for name in self._store.entry_names("queued") if name < prefix)
 
     def _status(
         self,
@@ -340,36 +706,54 @@ class JobRunner:
         if state is None:
             state = self._store.read_state(job_id)
         paths = self._store.paths(job_id)
-        warnings: list[str] = []
+        warnings: list[str] = list(state.notes)
         progress_file, warning = self._store.read_progress(job_id)
         if warning:
             warnings.append(warning)
         progress = JobProgress(
             fraction=progress_file.fraction if progress_file else 0.0,
-            stage=progress_file.stage if progress_file else "",
-            updated_at=progress_file.updated_at if progress_file else None,
+            stage=escape_text(progress_file.stage, 200) if progress_file else "",
+            updated_utc=progress_file.updated_utc if progress_file else None,
         )
         if state.state == "succeeded":
             progress = progress.model_copy(update={"fraction": 1.0})
         log_tail: tuple[str, ...] = ()
-        if log_lines > 0 and paths.log.exists():
+        log_size = 0
+        try:
+            log_size = paths.log.stat().st_size
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            warnings.append(f"log file {str(paths.log)!r} cannot be read: {exc}")
+        if log_lines > 0 and log_size:
             try:
-                log_tail = tuple(tail_lines(paths.log, log_lines))
+                log_tail = tuple(
+                    escape_text(line, 500) for line in tail_lines(paths.log, log_lines)
+                )
             except OSError as exc:
                 warnings.append(f"log file {str(paths.log)!r} cannot be read: {exc}")
         if state.state == "queued" and queue_position is None:
-            queue_position = self._queue_position(job_id, record.seq)
+            queue_position = self._queue_position(record)
         return JobStatus(
             job_id=job_id,
             operation=record.operation.name,
             label=record.label,
             state=state.state,
-            submitted_at=record.submitted_at,
-            started_at=state.started_at,
-            finished_at=state.finished_at,
+            submitted_utc=record.submitted_utc,
+            started_utc=state.started_utc,
+            finished_utc=state.finished_utc,
+            project_root=record.project_root,
+            area=record.area,
             output_dir=record.output_dir,
+            output_path=record.output_path,
+            inputs=record.inputs,
+            idempotency_key=record.idempotency_key,
             outputs_partial=state.outputs_partial,
-            cancel_requested=state.state == "running" and paths.cancel_marker.exists(),
+            change_counter=state.revision
+            + (progress_file.sequence if progress_file else 0)
+            + log_size,
+            cancel_requested=state.state in ("starting", "running")
+            and paths.cancel_marker.exists(),
             cancel_mode=state.cancel_mode,
             progress=progress,
             log_tail=log_tail,
@@ -382,84 +766,119 @@ class JobRunner:
             warnings=tuple(warnings),
         )
 
+    @_guarded
     def status(self, job_id: str, *, log_lines: int = DEFAULT_LOG_LINES) -> JobStatus:
         """Current state, progress (fraction, stage text), a log tail of ``log_lines`` lines
-        and, for a final job, its error. Also finishes jobs whose worker vanished and starts
-        queued jobs that can run, so polling keeps the queue moving.
+        and, for a final job, its error.
+
+        **Side effects.** This is not a pure read: under the directory lock it first finishes
+        jobs whose worker vanished (``failed`` with ``worker_crashed``, or the outcome the
+        operation wrote), terminates the worker of a cancelled job whose supervisor is gone and
+        whose grace period has passed (waiting up to a few seconds), and starts queued jobs that
+        can run (spawning worker processes). An HTTP adapter may call it from a ``GET``
+        handler: the effects are idempotent bookkeeping, and polling keeps the queue moving.
+        ``list_jobs`` and ``wait`` do the same.
 
         Raises:
             UnknownJobError: no such job (lists recent ids).
             CorruptJobStateError: the job's state files are damaged (the message names the file).
         """
+        _check_text(job_id, "job_id")
+        _check_int(log_lines, "log_lines", minimum=0, maximum=1000)
         self._maintain()
         return self._status(job_id, log_lines=log_lines)
 
+    @_guarded
     def list_jobs(
         self,
         *,
+        project_root: str | os.PathLike[str] | None = None,
         states: Collection[str] | None = None,
         limit: int | None = None,
+        before: str | None = None,
         log_lines: int = 0,
     ) -> JobListing:
-        """Jobs, most recently submitted first, optionally only those in ``states``.
+        """One page of jobs, most recently submitted first.
+
+        Args:
+            project_root: only jobs of this project.
+            states: only jobs in these states (``queued``, ``starting``, ``running``,
+                ``succeeded``, ``failed``, ``cancelled``).
+            limit: page size, 1 to 1000 (default 100).
+            before: the ``next_cursor`` of the previous page.
+            log_lines: log lines to include per job (default none).
 
         A job directory that cannot be read is reported in ``problems`` instead of failing the
-        listing.
+        listing. ``next_cursor`` is ``None`` on the last page. Cost: O(number of jobs) file
+        names and O(limit) file reads. Has the side effects of :meth:`status`.
 
         Raises:
-            InvalidJobRequestError: an unknown state name (the message lists the valid ones) or
-                a ``limit`` below 1.
+            InvalidJobRequestError: an unknown state name (the message lists the valid ones), a
+                ``limit`` outside 1 to 1000, a malformed ``before`` or ``project_root``.
         """
-        wanted: frozenset[str] | None = None
-        if states is not None:
-            wanted = frozenset(states)
-            bad = sorted(wanted - set(_ALL_STATES))
-            if bad:
+        wanted = _check_states(states, _ALL_STATES)
+        page = DEFAULT_LIST_LIMIT if limit is None else limit
+        _check_int(page, "limit", minimum=1, maximum=MAX_LIST_LIMIT)
+        _check_int(log_lines, "log_lines", minimum=0, maximum=1000)
+        cursor: int | None = None
+        if before is not None:
+            if not isinstance(before, str) or not before.isdigit() or len(before) > 15:
                 raise InvalidJobRequestError(
-                    f"unknown job state(s) {bad}; valid states: {', '.join(_ALL_STATES)}",
-                    valid=_ALL_STATES,
+                    f"before must be the next_cursor of a previous listing, got {before!r}"
                 )
-        if limit is not None and (
-            isinstance(limit, bool) or not isinstance(limit, int) or limit < 1
-        ):
-            raise InvalidJobRequestError(f"limit must be an integer of at least 1, got {limit!r}")
+            cursor = int(before)
+        wanted_project: str | None = None
+        if project_root is not None:
+            if not isinstance(project_root, str | os.PathLike):
+                raise InvalidJobRequestError("project_root must be a path")
+            wanted_project = os.path.realpath(os.fspath(project_root))
+        project_hash = project_key(wanted_project) if wanted_project is not None else None
         self._maintain()
-        entries: list[tuple[int, str, StateFile]] = []
+        candidates: dict[int, tuple[str, str, str]] = {}
+        for kind in ("queued", "running", "final"):  # later kinds win a duplicate
+            for name in self._store.entry_names(kind):
+                entry = parse_entry(name)
+                if entry is not None:
+                    candidates[entry.seq] = (entry.job_id, entry.project, entry.state or kind)
         problems: list[JobProblem] = []
-        for job_id in self._store.job_ids():
-            try:
-                record = self._store.read_record(job_id)
-                entries.append((record.seq, job_id, self._store.read_state(job_id)))
-            except JobError as exc:
-                problems.append(JobProblem(job_id=job_id, error=error_info(exc)))
-        entries.sort(reverse=True)
-        positions: dict[str, int] = {}
-        for rank, (_, job_id, _st) in enumerate(
-            sorted(e for e in entries if e[2].state == "queued"), start=1
-        ):
-            positions[job_id] = rank
         jobs: list[JobStatus] = []
-        for _, job_id, st in entries:
-            if wanted is not None and st.state not in wanted:
+        next_cursor: str | None = None
+        last_seq = 0
+        for seq in sorted(candidates, reverse=True):
+            if cursor is not None and seq >= cursor:
                 continue
+            job_id, project, hint = candidates[seq]
+            if project_hash is not None and project != project_hash:
+                continue
+            if wanted is not None and not self._may_match(hint, wanted):
+                continue
+            if len(jobs) >= page:
+                next_cursor = str(last_seq)  # another candidate follows this page
+                break
             try:
-                jobs.append(
-                    self._status(
-                        job_id,
-                        log_lines=log_lines,
-                        queue_position=positions.get(job_id),
-                        state=st,
-                    )
-                )
+                status = self._status(job_id, log_lines=log_lines)
+            except UnknownJobError:
+                continue  # deleted while listing
             except JobError as exc:
                 problems.append(JobProblem(job_id=job_id, error=error_info(exc)))
                 continue
-            if limit is not None and len(jobs) >= limit:
-                break
-        return JobListing(jobs=tuple(jobs), problems=tuple(problems))
+            if wanted is not None and status.state not in wanted:
+                continue
+            if wanted_project is not None and status.project_root != wanted_project:
+                continue
+            jobs.append(status)
+            last_seq = seq
+        return JobListing(jobs=tuple(jobs), problems=tuple(problems), next_cursor=next_cursor)
+
+    @staticmethod
+    def _may_match(hint: str, wanted: frozenset[str]) -> bool:
+        if hint == "running":  # the running directory holds starting jobs too
+            return bool(wanted & {"starting", "running"})
+        return hint in wanted
 
     # ------------------------------------------------------------------ control
 
+    @_guarded
     def cancel(self, job_id: str) -> JobStatus:
         """Request cancellation.
 
@@ -473,9 +892,10 @@ class JobRunner:
         Raises:
             UnknownJobError: no such job.
         """
-        with self._store.lock():
-            self._store.read_record(job_id)
-            state = self._store.read_state(job_id)
+        _check_text(job_id, "job_id")
+        with self._lock_guard, self._store.lock():
+            record = self._store.read_record(job_id)
+            state = self._store.reconcile_locked(job_id, now=self._now)
             paths = self._store.paths(job_id)
             if state.state == "queued":
                 self._store.write_state(
@@ -483,19 +903,21 @@ class JobRunner:
                     state.model_copy(
                         update={
                             "state": "cancelled",
-                            "finished_at": self._clock(),
+                            "finished_utc": self._now(),
                             "cancel_mode": "before_start",
                         }
                     ),
+                    record,
                 )
-            elif state.state == "running":
+            elif state.state in ("starting", "running") and not paths.cancel_marker.exists():
                 write_atomic(
                     paths.cancel_marker,
-                    f'{{"schema_version": {JOB_SCHEMA_VERSION}, "requested_at": {self._clock()}}}',
+                    CancelFile(requested_utc=self._now()).model_dump_json(),
                     durable=False,
                 )
         return self.status(job_id)
 
+    @_guarded
     def result(self, job_id: str) -> JobOutcome:
         """The final outcome: the operation's result model as JSON for a succeeded job, the
         error for a failed one, neither for a cancelled one.
@@ -505,6 +927,7 @@ class JobRunner:
             UnknownJobError: no such job.
             CorruptJobStateError: a succeeded job's result file is damaged.
         """
+        _check_text(job_id, "job_id")
         status = self.status(job_id, log_lines=0)
         if status.state not in TERMINAL_STATES:
             raise JobNotFinishedError(
@@ -520,18 +943,20 @@ class JobRunner:
                     f"{str(self._store.paths(job_id).outcome)!r} is missing or unreadable"
                 )
             result = outcome.result
+        final_state = cast("Literal['succeeded', 'failed', 'cancelled']", status.state)
         return JobOutcome(
             job_id=job_id,
             operation=status.operation,
-            state="succeeded"
-            if status.state == "succeeded"
-            else ("failed" if status.state == "failed" else "cancelled"),
+            state=final_state,
             result=result,
             error=status.error,
+            project_root=status.project_root,
             output_dir=status.output_dir,
+            output_path=status.output_path,
             outputs_partial=status.outputs_partial,
         )
 
+    @_guarded
     def wait(
         self, job_id: str, timeout_s: float = 30.0, *, poll_interval_s: float = 0.05
     ) -> WaitResult:
@@ -539,19 +964,17 @@ class JobRunner:
 
         A timeout is not an error: ``timed_out`` is true and ``status`` is the latest status.
         Interfaces should call this with a short timeout (seconds) and let the caller call
-        again, never block for the length of a job.
+        again, never block for the length of a job. Has the side effects of :meth:`status`.
 
         Raises:
-            InvalidJobRequestError: a negative timeout or a non-positive poll interval.
+            InvalidJobRequestError: a negative or non-numeric timeout, or a non-positive poll
+                interval.
             UnknownJobError: no such job.
         """
-        if not timeout_s >= 0:
-            raise InvalidJobRequestError(f"timeout_s must be 0 or more seconds, got {timeout_s!r}")
-        if not poll_interval_s > 0:
-            raise InvalidJobRequestError(
-                f"poll_interval_s must be positive, got {poll_interval_s!r}"
-            )
-        deadline = self._monotonic() + timeout_s
+        _check_text(job_id, "job_id")
+        timeout = _check_number(timeout_s, "timeout_s", minimum=0, exclusive=False)
+        poll = _check_number(poll_interval_s, "poll_interval_s", minimum=0, exclusive=True)
+        deadline = self._monotonic() + timeout
         while True:
             status = self.status(job_id)
             if status.is_terminal:
@@ -559,4 +982,55 @@ class JobRunner:
             remaining = deadline - self._monotonic()
             if remaining <= 0:
                 return WaitResult(timed_out=True, status=status)
-            self._sleep(min(poll_interval_s, remaining))
+            self._sleep(min(poll, remaining))
+
+    # ------------------------------------------------------------------ cleanup
+
+    @_guarded
+    def delete(self, job_id: str) -> None:
+        """Remove a job that has ended (its record, state, log and result). Files the job wrote
+        into its output directory are never touched.
+
+        Raises:
+            JobNotFinishedError: the job is queued, starting or running (cancel it first).
+            UnknownJobError: no such job.
+        """
+        _check_text(job_id, "job_id")
+        with self._lock_guard, self._store.lock():
+            self._store.delete_locked(job_id)
+
+    @_guarded
+    def prune(self, older_than_s: float, states: Collection[str] | None = None) -> PruneResult:
+        """Delete jobs that ended at least ``older_than_s`` seconds ago, in ``states`` (default
+        all final states). Output directories are never touched. Cost: one state read per
+        final job in the chosen states.
+
+        Raises:
+            InvalidJobRequestError: a negative age, or a state that is not final.
+        """
+        age = _check_number(older_than_s, "older_than_s", minimum=0, exclusive=False)
+        wanted = _check_states(states, _FINAL_STATES) or frozenset(_FINAL_STATES)
+        cutoff = self._now() - timedelta(seconds=age)
+        victims: list[tuple[int, str]] = []
+        for name in self._store.entry_names("final"):
+            entry = parse_entry(name)
+            if entry is None or entry.state not in wanted:
+                continue
+            try:
+                finished = self._store.read_state(entry.job_id).finished_utc
+            except JobError:
+                continue
+            if finished is not None and finished <= cutoff:
+                victims.append((entry.seq, entry.job_id))
+        deleted: list[str] = []
+        for _, job_id in sorted(victims, reverse=True):
+            with self._lock_guard, self._store.lock(), contextlib.suppress(JobError):
+                self._store.delete_locked(job_id)
+                deleted.append(job_id)
+        return PruneResult(deleted=tuple(deleted))
+
+    @_guarded
+    def rebuild_index(self) -> int:
+        """Rebuild the queued/running/final indexes from the job directories (after a manual
+        change to the directory); returns the number of jobs indexed. O(number of jobs)."""
+        return self._store.rebuild_index()

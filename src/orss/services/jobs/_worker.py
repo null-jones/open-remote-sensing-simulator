@@ -1,14 +1,18 @@
 """The supervisor: one per running job, started by the runner in a fresh interpreter.
 
-``python -P -m orss.services.jobs._worker <jobs_dir> <job_id> <lock_fd> <max_concurrent>``
+``python -P -m orss.services.jobs._worker <jobs_dir> <job_id> <lock_fd>``
 
 It starts the operation process (``_child``), watches it, enforces the hard deadline after a
-cancel request, records how the operation process ended (including its exit status and the
-signal that killed it), and starts the next queued job. It runs detached from whoever
-submitted the job, so the job outlives the submitting process.
+cancel request, keeps ``worker.log`` bounded, records how the operation process ended (including
+its exit status and the signal that killed it), and starts the next queued job. It runs detached
+from whoever submitted the job (a session leader of its own), so the job outlives the submitting
+process. It holds ``supervisor.lock`` for its whole life: a job whose worker lock is held but
+whose supervisor lock is free has lost its supervisor, and any status call then enforces the
+deadline itself (see ``JobStore.reconcile_locked``).
 """
 
 import contextlib
+import fcntl
 import os
 import signal
 import subprocess
@@ -16,13 +20,17 @@ import sys
 import time
 import traceback
 from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
 
-from orss.services.jobs._store import JobStore
-from orss.services.jobs.models import JobErrorInfo
+from orss.services.jobs._layout import MAX_WORKER_LOG_BYTES
+from orss.services.jobs._store import TERM_WAIT_S, JobStore, format_internal_error
+from orss.services.jobs.models import JobErrorInfo, utc_now
 
 __all__ = ["main", "supervise"]
 
-_TERM_WAIT_S = 2.0
+_LOG_CHECK_EVERY = 10
+"""Check the size of ``worker.log`` every this many polls."""
 
 
 def _signal_group(pid: int, sig: signal.Signals) -> None:
@@ -31,22 +39,32 @@ def _signal_group(pid: int, sig: signal.Signals) -> None:
         os.killpg(pid, sig)
 
 
+def _bound_log(path: os.PathLike[str] | str, limit: int) -> None:
+    """Clear ``worker.log`` once it passes ``limit`` bytes. Both processes append (O_APPEND), so
+    writing continues at the new end; the log then keeps the most recent output."""
+    with contextlib.suppress(OSError):
+        if Path(path).stat().st_size > limit:
+            os.truncate(path, 0)
+
+
 def supervise(
     jobs_dir: str,
     job_id: str,
     lock_fd: int,
-    max_concurrent: int,
     *,
     poll_interval_s: float = 0.05,
-    clock: Callable[[], float] = time.time,
+    clock: Callable[[], datetime] = utc_now,
 ) -> int:
     """Run job ``job_id`` to its final state; returns the supervisor's exit status.
 
     ``lock_fd`` is an open descriptor holding the job's ``worker.lock``; it is passed on to the
-    operation process so the lock lasts as long as either lives.
+    operation process so the lock lasts as long as either lives. The concurrency limit used to
+    start the next job is read from the jobs directory, not passed in.
     """
     store = JobStore(jobs_dir)
     paths = store.paths(job_id)
+    own_lock = os.open(paths.supervisor_lock, os.O_RDWR | os.O_CREAT, 0o644)
+    fcntl.flock(own_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # held until this process exits
     record = store.read_record(job_id)
     child: subprocess.Popen[bytes] | None = None
     try:
@@ -60,10 +78,14 @@ def supervise(
                 pass_fds=(lock_fd,),
                 start_new_session=True,
             )
-        store.note_worker_pid(job_id, child.pid)
+        store.note_worker_pid(job_id, child.pid, os.getpid())
         cancel_seen: float | None = None
         hard_cancelled = False
+        polls = 0
         while child.poll() is None:
+            polls += 1
+            if polls % _LOG_CHECK_EVERY == 0:
+                _bound_log(paths.worker_log, MAX_WORKER_LOG_BYTES)
             if paths.cancel_marker.exists():
                 now = time.monotonic()
                 if cancel_seen is None:
@@ -72,7 +94,7 @@ def supervise(
                     hard_cancelled = True
                     _signal_group(child.pid, signal.SIGTERM)
                     try:
-                        child.wait(timeout=_TERM_WAIT_S)
+                        child.wait(timeout=TERM_WAIT_S)
                     except subprocess.TimeoutExpired:
                         _signal_group(child.pid, signal.SIGKILL)
                         child.wait()
@@ -90,31 +112,32 @@ def supervise(
             _record_internal_error(store, job_id, exc, clock())
         raise
     finally:
-        with contextlib.suppress(Exception):
-            store.start_queued(max_concurrent=max_concurrent, now=clock)
+        with contextlib.suppress(Exception), store.lock():
+            store.maintain_locked(now=clock)
     return 0
 
 
-def _record_internal_error(store: JobStore, job_id: str, exc: BaseException, now: float) -> None:
+def _record_internal_error(store: JobStore, job_id: str, exc: BaseException, now: datetime) -> None:
     with store.lock():
         state = store.read_state(job_id)
-        if state.state != "running":
+        if state.state not in ("starting", "running"):
             return
         error = JobErrorInfo(
             code="worker_crashed",
             message=f"the job supervisor failed: {exc}",
             exception_type=type(exc).__name__,
-            detail="".join(traceback.format_exception(exc))[-2000:],
+            detail=format_internal_error(exc),
         )
         store.write_state(
-            job_id, state.model_copy(update={"state": "failed", "finished_at": now, "error": error})
+            job_id,
+            state.model_copy(update={"state": "failed", "finished_utc": now, "error": error}),
         )
 
 
 def main(argv: list[str]) -> int:
-    """Entry point: ``<jobs_dir> <job_id> <lock_fd> <max_concurrent>``."""
-    jobs_dir, job_id, lock_fd, max_concurrent = argv
-    return supervise(jobs_dir, job_id, int(lock_fd), int(max_concurrent))
+    """Entry point: ``<jobs_dir> <job_id> <lock_fd>``."""
+    jobs_dir, job_id, lock_fd = argv
+    return supervise(jobs_dir, job_id, int(lock_fd))
 
 
 if __name__ == "__main__":
