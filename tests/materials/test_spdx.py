@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from orss.materials._spdx import (
+    MAX_NESTING,
     LicenceAnd,
     LicenceLeaf,
     LicenceOr,
@@ -135,10 +136,58 @@ def test_lowercase_operator_is_not_read_as_an_identifier() -> None:
         parse_licence("MIT and Apache-2.0")
 
 
-def test_noassertion_is_case_sensitive() -> None:
-    """WP-1.3 AC3: 'noassertion' is just an identifier, not the NOASSERTION marker."""
-    parsed = parse_licence("noassertion")
-    assert parsed == leaf("noassertion")
+@pytest.mark.parametrize(
+    "text",
+    [
+        "noassertion",
+        "Noassertion",
+        "NoAssertion",
+        "MIT OR noassertion",
+        "MIT WITH noassertion",
+        "licenseref-foo",
+        "LICENSEREF-foo",
+        "Licenseref-foo",
+        "MIT OR licenseref-foo",
+        "DOCUMENTREF-x",
+    ],
+)
+def test_special_values_are_case_exact(text: str) -> None:
+    """WP-1.3d finding 4: NOASSERTION and the LicenseRef-/DocumentRef- prefixes are
+    case-exact (SPDX 2.3; spec rule F11; conformance fixtures f11_lowercase_noassertion and
+    f11_lowercase_licenseref), so a case variant is a syntax error, not an ordinary id."""
+    with pytest.raises(LicenceSyntaxError, match="case"):
+        parse_licence(text)
+
+
+def test_case_exact_special_values_still_parse() -> None:
+    """WP-1.3d finding 4: the exact spellings keep working, and an id that merely starts with
+    the letters of NOASSERTION is not caught by the case rule."""
+    assert parse_licence("NOASSERTION") is None
+    assert parse_licence("LicenseRef-foo") == leaf("LicenseRef-foo")
+    assert parse_licence("MIT OR LicenseRef-foo") == LicenceOr((leaf("MIT"), leaf("LicenseRef-foo")))
+    assert parse_licence("NoAssertionLicense-1.0") == leaf("NoAssertionLicense-1.0")
+
+
+def test_nesting_limit_is_enforced_with_a_message_naming_it() -> None:
+    """WP-1.3d finding 3: 400 nested parentheses used to raise RecursionError. The limit is
+    MAX_NESTING (32): the boundary is exact, and the message names the nesting limit."""
+    ok = "(" * MAX_NESTING + "MIT" + ")" * MAX_NESTING
+    assert parse_licence(ok) == leaf("MIT")
+    too_deep = "(" * (MAX_NESTING + 1) + "MIT" + ")" * (MAX_NESTING + 1)
+    with pytest.raises(LicenceSyntaxError, match=r"nested more than 32 levels.*nesting limit"):
+        parse_licence(too_deep)
+    with pytest.raises(LicenceSyntaxError, match="nesting limit"):
+        parse_licence("(" * 400 + "MIT" + ")" * 400)
+    with pytest.raises(LicenceSyntaxError, match="nesting limit"):
+        parse_licence("(" * 100_000)  # unbalanced and huge: refused at depth 33, not at the end
+
+
+def test_sibling_groups_do_not_count_towards_nesting() -> None:
+    """WP-1.3d finding 3: the depth is the nesting, not the number of groups, so a long
+    flat chain of parenthesised operands is fine (a depth counter never decremented
+    would refuse it)."""
+    text = " AND ".join("(MIT)" for _ in range(3 * MAX_NESTING))
+    assert isinstance(parse_licence(text), LicenceAnd)
 
 
 @pytest.mark.parametrize(
