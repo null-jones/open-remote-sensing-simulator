@@ -29,6 +29,7 @@ import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, BinaryIO, Literal
 
@@ -39,6 +40,8 @@ from orss.errors import (
     CorruptProductError,
     InvalidProductError,
     LimitExceededError,
+    OrssError,
+    ProductAccessError,
     ProductNotFoundError,
     UnsafePathError,
     UnsupportedProductError,
@@ -48,6 +51,7 @@ from orss.io._fs import (
     check_file_name,
     open_untrusted,
     read_untrusted,
+    resolve_target,
     untrusted_directory,
 )
 from orss.io.limits import DEFAULT_READ_LIMITS, ReadLimits, check_layer_size
@@ -112,6 +116,10 @@ _INT_PATTERN = re.compile(r"[0-9]{1,15}")
 _LONG_INT_PATTERN = re.compile(r"[0-9]{16,}")
 _SIGNED_INT_PATTERN = re.compile(r"[-+]?[0-9]{1,20}")
 _THIRD_PARTY_DATA_SUFFIXES = ("", ".img", ".dat", ".raw", ".bin")
+_MAX_BUNDLE_ENTRIES = 8
+_UTF8_BOM = b"\xef\xbb\xbf"
+_INT_TEXT = re.compile(r"[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]{1,3})?")
+_FLOAT_TEXT = _INT_TEXT
 
 
 # ---------------------------------------------------------------------- writing
@@ -272,12 +280,55 @@ def write_envi(
             f"layer {layer!r}: the description must be ASCII to be written to an ENVI header "
             f"({exc.reason} at position {exc.start})"
         ) from exc
-    with atomic_directory(directory, name, overwrite=overwrite) as tmp:
+    target = resolve_target(directory, name)  # before the commit: nothing can fail after it
+    with atomic_directory(
+        target.parent, name, overwrite=overwrite, replaceable=_replaceable_bundle
+    ) as tmp:
         with (tmp / (selected.name + DATA_SUFFIX)).open("xb") as handle:
             _write_data(handle, selected.data, file_dtype, interleave)
         (tmp / provenance_file).write_bytes(provenance_bytes)
         (tmp / (selected.name + HEADER_SUFFIX)).write_bytes(header_bytes)
-    return Path(directory).resolve() / name
+    return target
+
+
+def _replaceable_bundle(path: Path) -> str | None:
+    """Why ``path`` is not a bundle this writer produced, or ``None`` if it is one.
+
+    The rule: exactly three entries, all regular files (no symlinks), named
+    ``<layer>.img``, ``<layer>.hdr`` and ``<layer>.provenance.json`` for one valid layer name,
+    where the header parses and carries ``orss layer name = <layer>``, an
+    ``orss format version`` and ``orss provenance file = <layer>.provenance.json``.
+    """
+    names: list[str] = []
+    try:
+        with os.scandir(path) as scan:
+            for entry in scan:
+                names.append(entry.name)
+                if len(names) > 3:
+                    return "it holds more than the three files an ENVI bundle has"
+                if not entry.is_file(follow_symlinks=False):
+                    return f"{entry.name!r} is not a regular file"
+        stems = {n.split(".", 1)[0] for n in names}
+        if len(stems) != 1 or not LAYER_NAME_PATTERN.fullmatch(stem := stems.pop()):
+            return "its entries are not <layer>.img, <layer>.hdr and <layer>.provenance.json"
+        expected = {stem + DATA_SUFFIX, stem + HEADER_SUFFIX, stem + PROVENANCE_SUFFIX}
+        if set(names) != expected:
+            return "its entries are not <layer>.img, <layer>.hdr and <layer>.provenance.json"
+        header = parse_envi_header(
+            read_untrusted(
+                path / (stem + HEADER_SUFFIX), "ENVI header", DEFAULT_READ_LIMITS.max_header_bytes
+            )
+        )
+    except (OrssError, OSError):
+        return "it holds no readable ENVI header written by ORSS"
+    fields = header.fields
+    if (
+        fields.get("orss layer name") != stem
+        or "orss format version" not in fields
+        or fields.get("orss provenance file") != stem + PROVENANCE_SUFFIX
+    ):
+        return "its header was not written by ORSS for this layer"
+    return None
 
 
 # ---------------------------------------------------------------------- header parsing
@@ -318,12 +369,14 @@ def _split_fields(text: str) -> dict[str, str | tuple[str, ...]]:
             raise CorruptProductError(f"ENVI header line {index}: empty key")
         value = value.strip()
         if value.startswith("{"):
-            body = value[1:]
-            while "}" not in body:
+            # Collect lines up to the one holding '}', looking at each line once (linear time).
+            parts = [value[1:]]
+            while "}" not in parts[-1]:
                 if index >= len(lines):
                     raise CorruptProductError(f"ENVI header field {key!r}: unterminated '{{'")
-                body += "\n" + lines[index]
+                parts.append(lines[index])
                 index += 1
+            body = "\n".join(parts)
             inner, _close, rest = body.partition("}")
             if rest.strip() or "{" in inner:
                 raise CorruptProductError(f"ENVI header field {key!r}: malformed braces")
@@ -373,7 +426,8 @@ def _int_field(
 def parse_envi_header(data: bytes) -> EnviHeader:
     """Parse ENVI header bytes strictly.
 
-    Rules: UTF-8 text (ASCII in practice) without NUL; first line starts with ``ENVI``; every
+    Rules: UTF-8 text (ASCII in practice; a leading byte-order mark is dropped) without NUL;
+    first line starts with ``ENVI``; every
     other non-blank, non-comment (``;``) line is ``key = value``, where a value starting with
     ``{`` continues to the matching ``}`` (no nesting); keys are case-insensitive and may not
     repeat. Required: ``samples``, ``lines``, ``bands`` (each >= 1), ``data type`` (a
@@ -384,7 +438,7 @@ def parse_envi_header(data: bytes) -> EnviHeader:
         UnsupportedProductError: an unsupported data type or interleave.
     """
     try:
-        text = data.decode("utf-8")
+        text = data.decode("utf-8-sig")  # a leading byte-order mark is allowed and dropped
     except UnicodeDecodeError as exc:
         raise CorruptProductError(f"ENVI header is not UTF-8 text: {exc}") from exc
     if "\x00" in text:
@@ -446,6 +500,8 @@ def _band_table(header: EnviHeader) -> BandTable | None:
     if "wavelength" not in fields:
         return None
     units = (_scalar(fields, "wavelength units") or "nanometers").strip().lower()
+    if units == "unknown":
+        return None  # no unit stated: never guess nanometres; the layer has no band table
     scale = _WAVELENGTH_SCALE.get(units)
     if scale is None:
         raise UnsupportedProductError(
@@ -465,15 +521,36 @@ def _band_table(header: EnviHeader) -> BandTable | None:
 
 
 def _find_header(path: Path) -> Path:
-    directory = untrusted_directory(path, "ENVI bundle") if path.is_dir() else None
-    if directory is None:
+    if not path.is_dir():
         return path
-    headers = sorted(p for p in directory.iterdir() if p.name.endswith(HEADER_SUFFIX))
+    directory = untrusted_directory(path, "ENVI bundle")
+    entries: list[str] = []
+    with os.scandir(directory) as scan:
+        for entry in scan:
+            entries.append(entry.name)
+            if len(entries) > _MAX_BUNDLE_ENTRIES:
+                raise UnsupportedProductError(
+                    f"{str(path)!r} is not a single ENVI bundle: it holds more than "
+                    f"{_MAX_BUNDLE_ENTRIES} entries; pass the .hdr file itself to read one"
+                )
+    headers = sorted(n for n in entries if n.endswith(HEADER_SUFFIX))
     if len(headers) != 1:
         raise ProductNotFoundError(
             f"ENVI bundle {str(path)!r} must hold exactly one .hdr file, found {len(headers)}"
         )
-    return headers[0]
+    stem = headers[0].removesuffix(HEADER_SUFFIX)
+    allowed = {
+        headers[0],
+        stem + PROVENANCE_SUFFIX,
+        *(stem + s for s in _THIRD_PARTY_DATA_SUFFIXES),
+    }
+    extra = sorted(set(entries) - allowed)
+    if extra:
+        raise UnsupportedProductError(
+            f"{str(path)!r} is not a single ENVI bundle: besides {headers[0]!r} and its data "
+            f"and provenance files it holds {extra[:5]}; pass the .hdr file itself to read one"
+        )
+    return directory / headers[0]
 
 
 def _data_path(header_path: Path, is_orss: bool) -> Path:
@@ -494,15 +571,35 @@ def _data_path(header_path: Path, is_orss: bool) -> Path:
 
 
 def _read_provenance(
-    header_path: Path, fields: Mapping[str, str | tuple[str, ...]], limits: ReadLimits
+    header_path: Path,
+    fields: Mapping[str, str | tuple[str, ...]],
+    limits: ReadLimits,
+    *,
+    ignore_unbound: bool,
 ) -> Provenance | None:
     name = _scalar(fields, "orss provenance file")
+    expected = _scalar(fields, "orss provenance sha256")
     if name is None:
+        sidecar = header_path.name.removesuffix(HEADER_SUFFIX) + PROVENANCE_SUFFIX
+        if os.path.lexists(header_path.parent / sidecar) and not ignore_unbound:
+            raise CorruptProductError(
+                f"{sidecar!r} sits next to {header_path.name!r}, but the header does not name "
+                "it with an 'orss provenance file' and 'orss provenance sha256' line, so the "
+                "file is not bound to this header and cannot be trusted. Pass "
+                "ignore_unbound_provenance=True to read the data without provenance"
+            )
         return None
     check_file_name(name)  # UnsafePathError on traversal, separators or hidden names
+    if expected is None:
+        if ignore_unbound:
+            return None
+        raise CorruptProductError(
+            f"the header names provenance file {name!r} but has no 'orss provenance sha256' "
+            "line, so the sidecar is not bound to the header and cannot be trusted. Pass "
+            "ignore_unbound_provenance=True to read the data without provenance"
+        )
     data = read_untrusted(header_path.parent / name, "provenance file", limits.max_metadata_bytes)
-    expected = _scalar(fields, "orss provenance sha256")
-    if expected is not None and hashlib.sha256(data).hexdigest() != expected.lower():
+    if hashlib.sha256(data).hexdigest() != expected.strip().lower():
         raise CorruptProductError(
             f"provenance file {name!r} does not match the SHA-256 recorded in the header"
         )
@@ -514,17 +611,52 @@ def _read_provenance(
         raise CorruptProductError(f"provenance file {name!r}: {exc}") from exc
 
 
-def _layer_metadata(
-    header: EnviHeader, header_path: Path
-) -> tuple[str, LayerKind, str, int | float | None, str]:
+def _integer_nodata(text: str, what: str) -> int:
+    """An integer written as an integer, or as a float with no fractional part (``0.0``)."""
+    text = text.strip()
+    if not _INT_TEXT.fullmatch(text):
+        raise CorruptProductError(f"ENVI {what} {text[:40]!r} is not an integer")
+    value = Decimal(text)
+    if value != value.to_integral_value():
+        raise CorruptProductError(
+            f"ENVI {what} {text[:40]!r} has a fractional part; an integer layer's nodata must "
+            "be a whole number"
+        )
+    if value.adjusted() > 40:
+        raise CorruptProductError(f"ENVI {what} {text[:40]!r} is out of range for any data type")
+    return int(value)
+
+
+def _float_ignore_value(text: str) -> float:
+    text = text.strip()
+    if text.lower() == "nan":
+        return math.nan
+    if not _FLOAT_TEXT.fullmatch(text):
+        raise CorruptProductError(
+            f"ENVI 'data ignore value' {text[:40]!r} of a float layer must be nan or a number"
+        )
+    return float(text)
+
+
+@dataclass(frozen=True, slots=True)
+class _Metadata:
+    name: str
+    kind: LayerKind
+    unit: str
+    nodata: int | float | None
+    description: str
+    ignore_sentinel: float | None
+    """A finite ``data ignore value`` of a float file: matching samples become NaN."""
+
+
+def _layer_metadata(header: EnviHeader, header_path: Path) -> _Metadata:
     fields = header.fields
     name = _scalar(fields, "orss layer name")
     kind = _scalar(fields, "orss layer kind")
     unit = _scalar(fields, "orss layer unit")
     description = _scalar(fields, "orss layer description") or ""
-    nodata_text = _scalar(fields, "orss nodata")
-    if nodata_text is None and header.dtype.kind in "iu":
-        nodata_text = _scalar(fields, "data ignore value")
+    orss_nodata = _scalar(fields, "orss nodata")
+    ignore_text = _scalar(fields, "data ignore value")
     if name is None:
         stem = header_path.name.removesuffix(HEADER_SUFFIX).lower()
         name = stem if LAYER_NAME_PATTERN.fullmatch(stem) else "layer"
@@ -534,41 +666,73 @@ def _layer_metadata(
     except (InvalidProductError, ValueError) as exc:
         raise CorruptProductError(f"ENVI header layer metadata: {exc}") from exc
     nodata: int | float | None = None
-    if nodata_text is not None:
-        if header.dtype.kind == "f":
-            if nodata_text.strip().lower() != "nan":
+    sentinel: float | None = None
+    if header.dtype.kind == "f":
+        if orss_nodata is not None:
+            if orss_nodata.strip().lower() != "nan":
                 raise CorruptProductError(
-                    f"ENVI 'orss nodata' of a float layer must be nan, got {nodata_text[:40]!r}"
+                    f"ENVI 'orss nodata' of a float layer must be nan, got {orss_nodata[:40]!r}"
                 )
             nodata = math.nan
-        elif _SIGNED_INT_PATTERN.fullmatch(nodata_text.strip()):
-            nodata = int(nodata_text)
-        else:
-            raise CorruptProductError(f"ENVI nodata value {nodata_text[:40]!r} is not an integer")
-    return name, layer_kind, unit if unit is not None else "unknown", nodata, description
+        elif ignore_text is not None:
+            ignore = _float_ignore_value(ignore_text)
+            nodata = math.nan  # ORSS marks missing floats as NaN, never as a sentinel
+            if not math.isnan(ignore):
+                sentinel = ignore
+    else:
+        text = orss_nodata if orss_nodata is not None else ignore_text
+        if text is not None:
+            nodata = _integer_nodata(
+                text, "nodata value" if orss_nodata is not None else "'data ignore value'"
+            )
+    return _Metadata(
+        name,
+        layer_kind,
+        unit if unit is not None else "unknown",
+        nodata,
+        description,
+        sentinel,
+    )
 
 
 def read_envi(
     path: str | os.PathLike[str],
     *,
     limits: ReadLimits = DEFAULT_READ_LIMITS,
-    mmap: bool = True,
+    mmap: bool = False,
+    ignore_unbound_provenance: bool = False,
 ) -> Product:
     """Read an ENVI file as a one-layer :class:`Product`, treating every file as untrusted.
 
     Args:
-        path: a ``.hdr`` file, or a bundle directory written by :func:`write_envi` (which
-            must contain exactly one ``.hdr``).
-        limits: bounds checked before anything is mapped or allocated.
-        mmap: ``True`` (default): the layer is a read-only memory map in the file's byte
-            order, viewed as ``(rows, cols, bands)``; nothing is read until used. ``False``:
-            the data are read into memory (one allocation) in native byte order.
+        path: a ``.hdr`` file, or a directory holding exactly one ENVI bundle (one ``.hdr``
+            with its data file and optional provenance file, nothing else; a directory with
+            anything more is refused: pass the ``.hdr`` itself).
+        limits: bounds checked before anything is read or mapped; the layer's size is held to
+            ``limits.max_layer_bytes`` also when it is read into memory.
+        mmap: ``False`` (default): the data are read into memory (one allocation, native byte
+            order); the file can change or vanish afterwards without affecting the result.
+            ``True``: the layer is a read-only memory map in the file's byte order, viewed as
+            ``(rows, cols, bands)``, and nothing is read until used. **Hazard:** if the file
+            is truncated or its storage disappears while the map is alive, any later access
+            ends the whole process with ``SIGBUS``, which Python cannot catch. Use it only
+            for local files that no other process can modify; never in a server that reads
+            files other people control.
+        ignore_unbound_provenance: by default a provenance file that the header does not bind
+            with an ``orss provenance sha256`` line is refused (it could be anyone's). ``True``
+            reads the data and returns the product without provenance instead.
 
     For ORSS bundles, the layer's name, kind, unit, nodata and description and the product's
-    provenance are restored (the provenance file must match its recorded SHA-256). For
-    third-party files the layer is kind ``other`` with unit ``unknown`` (or what ``orss``
-    keys say), named after the header file if that is a valid layer name, and the product has
-    no provenance. Wavelengths in micrometres are converted to nm.
+    provenance are restored (the provenance file must match its recorded SHA-256, written in
+    lower or upper case hex). For third-party files the layer is kind ``other`` with unit
+    ``unknown`` (or what ``orss`` keys say), named after the header file if that is a valid
+    layer name, and the product has no provenance. A header may start with a UTF-8
+    byte-order mark. Wavelengths in micrometres are converted to nm. ``wavelength units =
+    Unknown`` (any case) means no unit is stated, and a unit is never guessed: the layer then
+    has no band table (the ``wavelength``, ``fwhm`` and ``band names`` fields are dropped).
+    ``data ignore value`` is honoured: an integer layer's value may be written ``0`` or
+    ``0.0`` but not ``0.5``; a float layer's ``nan`` becomes nodata NaN, and a finite
+    value has its samples replaced by NaN (which needs ``mmap=False``).
 
     Raises:
         ProductNotFoundError: missing header or data file.
@@ -576,9 +740,31 @@ def read_envi(
             plain file name in the header's directory.
         LimitExceededError: header or declared dimensions beyond ``limits``.
         CorruptProductError: malformed header, data size that does not match the header,
-            inconsistent metadata, provenance mismatch.
-        UnsupportedProductError: unsupported data type, interleave or wavelength unit.
+            inconsistent metadata, provenance mismatch or unbound provenance.
+        UnsupportedProductError: unsupported data type, interleave or wavelength unit; a
+            directory that is not a single bundle; a finite float ignore value with
+            ``mmap=True``.
+        ProductAccessError: the operating system refused or failed a read (permissions, I/O);
+            the ``OSError`` is the ``__cause__``.
     """
+    try:
+        return _read_envi(
+            path,
+            limits=limits,
+            mmap=mmap,
+            ignore_unbound_provenance=ignore_unbound_provenance,
+        )
+    except OSError as exc:
+        raise ProductAccessError(f"cannot read ENVI product {str(path)!r}: {exc}") from exc
+
+
+def _read_envi(
+    path: str | os.PathLike[str],
+    *,
+    limits: ReadLimits,
+    mmap: bool,
+    ignore_unbound_provenance: bool,
+) -> Product:
     if not isinstance(limits, ReadLimits):
         raise InvalidProductError("limits must be a ReadLimits")
     header_path = _find_header(Path(path)).absolute()
@@ -592,8 +778,15 @@ def read_envi(
         (header.lines, header.samples, header.bands), header.dtype.itemsize, limits, "ENVI image"
     )
     bands = _band_table(header)
-    name, kind, unit, nodata, description = _layer_metadata(header, header_path)
-    provenance = _read_provenance(header_path, header.fields, limits)
+    meta = _layer_metadata(header, header_path)
+    if meta.ignore_sentinel is not None and mmap:
+        raise UnsupportedProductError(
+            f"ENVI 'data ignore value' {meta.ignore_sentinel!r} of a float layer must be turned "
+            "into NaN, which needs the data in memory: read with mmap=False"
+        )
+    provenance = _read_provenance(
+        header_path, header.fields, limits, ignore_unbound=ignore_unbound_provenance
+    )
     is_orss = "orss provenance file" in header.fields
     data_path = _data_path(header_path, is_orss)
     try:
@@ -629,12 +822,18 @@ def read_envi(
                     done += count
                 if not raw.dtype.isnative:
                     raw = raw.byteswap(inplace=True).view(raw.dtype.newbyteorder("="))
+                if meta.ignore_sentinel is not None:
+                    with np.errstate(over="ignore"):
+                        marker = np.asarray(meta.ignore_sentinel).astype(raw.dtype)
+                    raw[raw == marker] = np.nan
         except OSError as exc:
             raise CorruptProductError(f"cannot read {str(data_path)!r}: {exc}") from exc
     axes = {"bsq": (1, 2, 0), "bil": (0, 2, 1), "bip": (0, 1, 2)}[header.interleave]
     cube = raw.view(np.ndarray).transpose(axes)
     try:
-        layer = Layer(name, cube, kind, unit, bands, nodata, description, copy=False)
+        layer = Layer(
+            meta.name, cube, meta.kind, meta.unit, bands, meta.nodata, meta.description, copy=False
+        )
     except InvalidProductError as exc:
         raise CorruptProductError(f"ENVI layer metadata is inconsistent: {exc}") from exc
     return Product((layer,), provenance)
