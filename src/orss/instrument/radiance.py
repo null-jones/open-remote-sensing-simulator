@@ -74,7 +74,7 @@ def _check_inputs(
 
 
 def _blocks(array: NDArray[Any], max_chunk_bytes: int) -> Iterator[slice]:
-    """Slices along axis 0 (of an array with at least 2 axes) holding at most ``max_chunk_bytes`` of float64 (at least one row)."""
+    """Row slices (axis 0) of at most ``max_chunk_bytes`` float64 each, at least one row."""
     per_row = math.prod(array.shape[1:]) * 8
     step = max(1, max_chunk_bytes // per_row)
     for start in range(0, array.shape[0], step):
