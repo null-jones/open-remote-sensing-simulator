@@ -30,6 +30,7 @@ Entries are written with permissions ``0600`` (``mkstemp``); a cache is private 
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -190,8 +191,6 @@ class TableCache:
             raise CacheDirectoryError(
                 f"cache directory {str(path)!r} is not a directory and cannot be created: {exc}"
             ) from exc
-        if not path.is_dir():
-            raise CacheDirectoryError(f"cache directory {str(path)!r} is not a directory")
         self._directory = path
 
     @property
@@ -242,7 +241,9 @@ class TableCache:
             return None
         tables = self._load(path, key, backend.name, backend.version, state, geometry, grid)
         if tables is None:
-            path.unlink(missing_ok=True)
+            # An OSError (e.g. a directory in the entry's place) is still just a miss.
+            with contextlib.suppress(OSError):
+                path.unlink(missing_ok=True)
         return tables
 
     def put(self, tables: AtmosphereTables) -> None:
@@ -331,7 +332,13 @@ class TableCache:
         # A damaged or hostile file can raise many exception types (BadZipFile, zlib.error,
         # ValueError, OSError, EOFError, ...); every one of them is by definition a miss.
         try:
-            with np.load(path, allow_pickle=False) as archive:
+            # Opened here (not by np.load, which can leak its handle on a malformed file),
+            # and without following a symlink that appeared since the check in ``get``.
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            with (
+                os.fdopen(fd, "rb") as handle,
+                np.load(handle, allow_pickle=False) as archive,
+            ):
                 if set(archive.files) != set(_MEMBERS):
                     return None
                 members = {name: archive[name] for name in _MEMBERS}
