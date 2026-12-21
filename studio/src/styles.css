@@ -835,7 +835,7 @@ a.stretch::after {
 }
 .legend li {
   display: grid;
-  grid-template-columns: 14px 40px 1fr;
+  grid-template-columns: 14px minmax(40px, 1fr) max-content;
   gap: 6px;
   align-items: center;
 }

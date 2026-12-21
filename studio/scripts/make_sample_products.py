@@ -89,7 +89,10 @@ def build(rows: int, cols: int, bands: int, seed: int) -> Product:
         renderer_version="0",
         input_documents_hash="sha256:" + "0" * 64,
         seed=seed,
-        extra={"note": "Synthetic demonstration data, not a simulation."},
+        extra={
+            "note": "Synthetic demonstration data, not a simulation.",
+            "class_names": {"material_id": {str(i): n for i, (n, _) in enumerate(_MATERIALS)}},
+        },
     )
     return Product(
         (
@@ -101,7 +104,7 @@ def build(rows: int, cols: int, bands: int, seed: int) -> Product:
                 ids,
                 LayerKind.MASK,
                 "1",
-                description=", ".join(f"{i} {n}" for i, (n, _) in enumerate(_MATERIALS)),
+                description="Which invented material each pixel is.",
                 copy=False,
             ),
         ),

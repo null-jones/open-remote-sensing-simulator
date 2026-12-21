@@ -54,6 +54,7 @@ test('bands, contrast, spectra, area, labels and CSV', async ({ page, request })
 
   await page.getByLabel('Label layer').selectOption('material_id');
   await expect(page.getByLabel('Legend').locator('li')).toHaveCount(7);
+  await expect(page.getByLabel('Legend')).toContainText('4 water');
   await shot(page, '11-viewer-spectra-labels');
 
   // The exported numbers are the ones the service gives for that pixel.

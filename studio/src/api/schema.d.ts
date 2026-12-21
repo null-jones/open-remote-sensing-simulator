@@ -141,6 +141,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/jobs/{job_id}/log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Log
+         * @description The whole log in pieces: pass ``next_offset`` back until ``complete``.
+         */
+        get: operations["getJobLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/jobs/{job_id}/result": {
         parameters: {
             query?: never;
@@ -384,6 +404,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/products/{product_id}/layers/{layer}/image.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Image Info
+         * @description What ``image.png`` with the same parameters shows, including the stretch limits used.
+         */
+        get: operations["getLayerImageInfo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/products/{product_id}/layers/{layer}/image.png": {
         parameters: {
             query?: never;
@@ -391,7 +431,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Image */
+        /** Image Png */
         get: operations["getLayerImage"];
         put?: never;
         post?: never;
@@ -662,6 +702,7 @@ export interface components {
         /**
          * DocumentPatch
          * @example {
+         *       "base_revision": 1,
          *       "patch": [
          *         {
          *           "op": "replace",
@@ -677,8 +718,11 @@ export interface components {
              * @default anonymous
              */
             author: string;
-            /** Base Revision */
-            base_revision?: number | string | null;
+            /**
+             * Base Revision
+             * @description The revision the patch was made against; null: whatever is current.
+             */
+            base_revision: number | string | null;
             /**
              * Dry Run
              * @default false
@@ -704,8 +748,11 @@ export interface components {
              * @default anonymous
              */
             author: string;
-            /** Base Revision */
-            base_revision?: number | string | null;
+            /**
+             * Base Revision
+             * @description The revision you believe is current; null: whatever is current.
+             */
+            base_revision: number | string | null;
             /**
              * Message
              * @default
@@ -859,6 +906,52 @@ export interface components {
              */
             total: number;
         };
+        /**
+         * ImageInfo
+         * @description What an image shows. Image pixel ``i`` is centred on source pixel
+         *     ``row + i * f + (f - 1) / 2`` (``col`` likewise), ``f`` being ``downsample_factor``; the last
+         *     block holds only what is left of the window.
+         */
+        ImageInfo: {
+            /**
+             * Band Indices
+             * @description One (grey), three (RGB) or none (2-D).
+             */
+            band_indices: number[];
+            /** Col */
+            col: number;
+            /** Cols */
+            cols: number;
+            /** Downsample Factor */
+            downsample_factor: number;
+            /** Height */
+            height: number;
+            /**
+             * Row
+             * @description Top row of the window shown.
+             */
+            row: number;
+            /**
+             * Rows
+             * @description Source rows shown (not image pixels).
+             */
+            rows: number;
+            /**
+             * Stretch
+             * @description (lo, hi) actually used per channel, in data units; null without data.
+             */
+            stretch: [
+                number | null,
+                number | null
+            ][];
+            /** Wavelength Nm */
+            wavelength_nm: number[] | null;
+            /**
+             * Width
+             * @description Image width, pixels.
+             */
+            width: number;
+        };
         /** Info */
         Info: {
             /** Api Version */
@@ -992,6 +1085,23 @@ export interface components {
             problems: components["schemas"]["Problem"][];
             /** Total */
             total?: number | null;
+        };
+        /**
+         * JobLog
+         * @description A piece of a job's log: whole lines from byte ``offset``; pass ``next_offset`` back for
+         *     what follows. ``complete`` means the job has ended and nothing follows.
+         */
+        JobLog: {
+            /** Complete */
+            complete: boolean;
+            /** Job Id */
+            job_id: string;
+            /** Lines */
+            lines: string[];
+            /** Next Offset */
+            next_offset: number;
+            /** Offset */
+            offset: number;
         };
         /**
          * JobOutcome
@@ -1197,6 +1307,11 @@ export interface components {
              * @description #rrggbb, the colour of this value in the label image.
              */
             color: string;
+            /**
+             * Name
+             * @description Class name, if the product records one.
+             */
+            name: string | null;
             /** Pixel Count */
             pixel_count: number;
             /** Value */
@@ -2161,6 +2276,48 @@ export interface operations {
             };
         };
     };
+    getJobLog: {
+        parameters: {
+            query?: {
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobLog"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
     getJobResult: {
         parameters: {
             query?: never;
@@ -2282,7 +2439,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                kind: "sensor" | "atmosphere";
+                kind: string;
                 preset_id: string;
             };
             cookie?: never;
@@ -2981,14 +3138,20 @@ export interface operations {
             };
         };
     };
-    getLayerImage: {
+    getLayerImageInfo: {
         parameters: {
             query?: {
                 band?: number[] | null;
                 wavelength_nm?: number[] | null;
                 p_low?: number;
                 p_high?: number;
+                lo?: number[] | null;
+                hi?: number[] | null;
                 gamma?: number;
+                row?: number | null;
+                col?: number | null;
+                rows?: number | null;
+                cols?: number | null;
                 max_dim?: number;
             };
             header?: never;
@@ -3004,6 +3167,62 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageInfo"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getLayerImage: {
+        parameters: {
+            query?: {
+                band?: number[] | null;
+                wavelength_nm?: number[] | null;
+                p_low?: number;
+                p_high?: number;
+                lo?: number[] | null;
+                hi?: number[] | null;
+                gamma?: number;
+                row?: number | null;
+                col?: number | null;
+                rows?: number | null;
+                cols?: number | null;
+                max_dim?: number;
+            };
+            header?: never;
+            path: {
+                slug: string;
+                product_id: string;
+                layer: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    ETag?: string;
                     "X-Orss-Bands"?: string;
                     "X-Orss-Downsample"?: string;
                     "X-Orss-Stretch"?: string;
@@ -3013,6 +3232,13 @@ export interface operations {
                 content: {
                     "image/png": string;
                 };
+            };
+            /** @description The client's copy (If-None-Match) is current. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request was refused. */
             "4XX": {
@@ -3058,6 +3284,13 @@ export interface operations {
                 content: {
                     "image/png": string;
                 };
+            };
+            /** @description The client's copy (If-None-Match) is current. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request was refused. */
             "4XX": {

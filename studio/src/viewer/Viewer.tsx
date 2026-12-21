@@ -473,7 +473,10 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
                   {legend.data?.classes.map((c) => (
                     <li key={c.value}>
                       <span className="swatch" style={{ background: c.color }} />
-                      <span className="mono">{c.value}</span>
+                      <span className="mono ellipsis" title={c.name ?? undefined}>
+                        {c.value}
+                        {c.name && ` ${c.name}`}
+                      </span>
                       <span className="muted">{c.pixel_count.toLocaleString()} px</span>
                     </li>
                   ))}
