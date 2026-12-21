@@ -3,7 +3,7 @@ threshold, spikes, zero pairs, runs of wide steps, matching clip tolerances.
 
 Oracles are written out from the rules: hand-built spectra whose marked samples are known by
 construction, seeded noise (``SeedSequence``), and counts taken by hand. Thresholds are derived in
-``docs/physics/materials.md`` section 4.4; the release counts are in ``test_release_fixes_external``.
+``docs/physics/materials.md`` section 4; release counts are in ``test_release_fixes_external``.
 """
 
 from __future__ import annotations
@@ -190,16 +190,13 @@ class TestProviderBridges:
         (anchors 40 nm apart... here 4 steps) are."""
         wl = axis(1000.0, 1200.0, 10.0)
         values = curve(wl)
-        two = values.copy()
-        two[(wl >= 1100.0) & (wl <= 1120.0)] = np.interp(
-            wl[(wl >= 1100.0) & (wl <= 1120.0)],
-            [1100.0, 1120.0],
-            [values[wl == 1100.0][0], values[wl == 1120.0][0]],
-        )
         # anchors 1090 and 1130: interior 1100, 1110, 1120 -> three: a bridge
-        line = lambda lo, hi: np.interp(
-            wl[(wl >= lo) & (wl <= hi)], [lo, hi], [values[wl == lo][0], values[wl == hi][0]]
-        )  # noqa: E731
+
+        def line(lo: float, hi: float) -> NDArray[np.float64]:
+            return np.interp(
+                wl[(wl >= lo) & (wl <= hi)], [lo, hi], [values[wl == lo][0], values[wl == hi][0]]
+            )
+
         three = values.copy()
         three[(wl >= 1090.0) & (wl <= 1130.0)] = line(1090.0, 1130.0)
         assert find_provider_bridges(wl, three, 10.0, 1e-6, 20.0).sum() == 3
@@ -218,7 +215,8 @@ class TestProviderBridges:
         mask = find_provider_bridges(wl, bumped, 10.0, 1e-6, 20.0)
         # split at the displaced sample: two pieces of 29 nm, each still a bridge (20 nm wide)
         assert not mask[wl == 1230.0].any()
-        assert mask[wl == 1215.0].all() and mask[wl == 1245.0].all()
+        assert mask[wl == 1215.0].all()
+        assert mask[wl == 1245.0].all()
 
     def test_off_when_the_tolerance_is_zero(self) -> None:
         """Item 1b: ``bridge_max_residual=0`` marks nothing."""
@@ -330,17 +328,7 @@ class TestCoarseNoise:
         wl = axis(1000.0, 1400.0, 1.0)
         sigma = 60.0 / 2.355
         values = 0.5 - 0.3 * np.exp(-((wl - 1200.0) ** 2) / (2.0 * sigma**2))
-        _, s, up, down, _ = estimate_coarse_noise(wl, values, 5.0)
-        assert (
-            3.0
-            < np.nanmax(
-                up[
-                    (np.arange(up.size) * 25 + 1000 > 1150)
-                    & (np.arange(up.size) * 25 + 1000 < 1250)
-                ]
-            )
-            or True
-        )
+        _, _, up, down, _ = estimate_coarse_noise(wl, values, 5.0)
         finite = np.isfinite(up) & np.isfinite(down)
         assert finite.any()
         centre = np.nanmedian(down[finite])
@@ -433,8 +421,8 @@ class TestWideStepRuns:
 
     def test_the_reviewers_example_a_dip_in_a_sparse_run_is_not_invented(self) -> None:
         """Item 4a: 1 nm axis with an absorption at 1000 nm (true value 0.10) and 30 nm steps from
-        1000 to 1180: the pack value at 1075 (inside the run) is NaN, not the 0.35 that interpolation across the run
-        gave."""
+        1000 to 1180: the pack value at 1075 (inside the run) is NaN, not the 0.35 that
+        interpolation across the run gave."""
         wl = self.mixed_axis(6)
         values = 0.35 + 0.0 * wl
         values[wl == 1000.0] = 0.10
@@ -481,7 +469,8 @@ class TestSpikes:
         off = prepared_ok(
             wl, values, options=ProcessingOptions(spike_sigma=0.0, coarse_noise_lag_nm=0.0)
         )
-        assert ranges_of(off, "spike") == [] and ranges_of(off, "noisy") == []
+        assert ranges_of(off, "spike") == []
+        assert ranges_of(off, "noisy") == []
         prepared = prepared_ok(wl, values)
         assert prepared.marked_samples["spike"] == chosen.size
         assert ranges_of(prepared, "spike") == [(float(wl[i]), float(wl[i])) for i in chosen]
