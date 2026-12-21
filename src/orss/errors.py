@@ -596,6 +596,11 @@ class PackExistsError(MaterialError, FileExistsError):
     code = "pack_exists"
 
 
+class StarterPackDataError(MaterialError, FileNotFoundError):
+    """The OpenSpecLib files the starter pack is built from are missing or not the release it
+    was defined against; the message says where to get them."""
+
+
 class PackNotFoundError(MaterialError, FileNotFoundError):
     """There is no pack file at the path given to :meth:`~orss.materials.MaterialPack.load`.
     Distinct from :class:`MaterialPackFormatError`: nothing was read, so nothing is corrupt."""
