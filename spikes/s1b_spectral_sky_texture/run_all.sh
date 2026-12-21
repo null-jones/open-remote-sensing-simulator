@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Regenerate every committed output of spike S1b (WP-0.3). Run from the repository root:
-#   bash spikes/s1b_spectral_sky_texture/run_all.sh [cpu|metal|probes|all]
+#   bash spikes/s1b_spectral_sky_texture/run_all.sh [cpu|metal|probes|w3b|all]
 # Wall time on an Apple M2: cpu ~75 min, metal ~10 min plus up to 11 x 120 s of compile timeouts,
-# probes ~10 min. Timings in the outputs are only meaningful if nothing else renders meanwhile.
+# probes ~10 min, w3b ~6 min. Timings in the outputs are only meaningful if nothing else renders meanwhile.
 # Render seeds are hashed from fixed base seeds (s1lib.derive_seeds, numpy SeedSequence) and are
 # recorded in every JSON output; box filter and block_size 16 make CPU outputs bit-reproducible.
 set -euo pipefail
@@ -40,5 +40,14 @@ if [[ "$what" == probes || "$what" == all ]]; then
   $RUN/summarize.py
 fi
 
-# Slow tests (A2, A5 and B2 at low sample counts), about 5 minutes:
+if [[ "$what" == w3b || "$what" == all ]]; then
+  # WP-0.3b: noise model, renders, numerics and scaling (about 6 min on an Apple M2, CPU only)
+  $RUN/w3b_noise_model.py 16
+  $RUN/w3b_noise_renders.py 16
+  $RUN/w3b_numerics.py
+  $RUN/w3b_renders.py radius parallax tilt blend bilinear
+  $RUN/w3b_texel_scaling.py
+fi
+
+# Slow tests (A2, A5, B2 and the WP-0.3b additions), 49 tests, about 3.5 minutes:
 #   uv run --project spikes/s1b_spectral_sky_texture pytest spikes/s1b_spectral_sky_texture/tests -m slow
