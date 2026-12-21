@@ -11,6 +11,10 @@ argument with an invalid value.
 
 __all__ = [
     "AtmosphereError",
+    "BackendResultMismatchError",
+    "CacheDirectoryError",
+    "CacheEntryPathError",
+    "CacheError",
     "GridMismatchError",
     "InvalidAtmosphereStateError",
     "InvalidGeometryError",
@@ -39,6 +43,7 @@ __all__ = [
     "TableConsistencyError",
     "TableShapeError",
     "TableValueError",
+    "UnsupportedSkyBasisError",
     "YearOutOfRangeError",
 ]
 
@@ -163,6 +168,27 @@ class TableValueError(AtmosphereError):
 class TableConsistencyError(AtmosphereError):
     """Two ``AtmosphereTables`` fields contradict each other: direct irradiance above the
     top-of-atmosphere value, or a two-way product above its un-attenuated counterpart."""
+
+
+class CacheError(AtmosphereError):
+    """Base class for errors of the atmosphere table cache (:mod:`orss.atmosphere.cache`)."""
+
+
+class CacheDirectoryError(CacheError):
+    """The cache directory path exists and is not a directory, or cannot be created."""
+
+
+class CacheEntryPathError(CacheError):
+    """A cache entry path is a symbolic link; the cache never follows or replaces one."""
+
+
+class UnsupportedSkyBasisError(CacheError):
+    """Tables use a sky basis that the cache cannot rebuild from its name (not registered)."""
+
+
+class BackendResultMismatchError(CacheError):
+    """A backend returned tables whose backend name, version, state, geometry or grid differ
+    from the request; nothing is cached."""
 
 
 class InvalidSolarSpectrumError(AtmosphereError):
