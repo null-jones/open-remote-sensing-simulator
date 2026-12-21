@@ -582,6 +582,38 @@ def test_item4_saturated_is_false_for_unsaturated_and_for_invalid_elements() -> 
     assert wet.saturated.tolist() == [[True]]
 
 
+def test_item4_an_invalid_element_is_never_flagged_saturated_even_with_a_huge_offset() -> None:
+    """An invalid element is simulated as 0 signal, but a +1e7 e- offset map would still drive
+    its reading into the converter clip; the flag is cleared there (mutation survivor)."""
+    offset = np.array([[0.0, 1e7, 1e7]])
+    result = detect_block(
+        np.array([[100.0, 100.0, np.nan]]),
+        PARAMS,
+        seed(8, 3),
+        valid=np.array([[True, True, False]]),
+        offset_electrons=offset,
+    )
+    assert result.saturated.tolist() == [[False, True, False]]
+    assert result.valid.tolist() == [[True, True, False]]
+    assert result.dn[0, 2] == NO_DATA_DN
+
+
+def test_item5_strict_mode_counts_masked_pixels_with_bad_radiance_instead_of_refusing_them() -> (
+    None
+):
+    """``invalid="raise"`` on a masked pixel with negative radiance reports the count of invalid
+    elements (the pre-pass applies the mask before the sign check); it must not complain about the
+    sign of a value the caller masked (mutation survivor). Unmasked, the pixel is a sign error."""
+    data = cube(2, 3)
+    data[1, 1, 7] = -0.5
+    mask = np.ones((2, 3), dtype=bool)
+    mask[1, 1] = False
+    with pytest.raises(InvalidSignalError, match=r"2 of 12 output elements are invalid"):
+        simulate_dn(data, GRID, BANDS, PARAMS, 1, valid=mask, invalid="raise")
+    with pytest.raises(InvalidSignalError, match="non-negative"):
+        simulate_dn(data, GRID, BANDS, PARAMS, 1, invalid="raise")
+
+
 def test_item4_simulate_dn_returns_the_saturation_mask() -> None:
     bright = np.full((2, 3, GRID.size), 5.0)  # far above saturation
     dim = np.full((2, 3, GRID.size), 0.0005)
