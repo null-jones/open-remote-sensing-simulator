@@ -25,7 +25,7 @@ from packfile import (
     with_column,
     write_parts,
 )
-from packkit import GRID, collection, direct_pack, rich_collections, row
+from packkit import GRID, collection, direct_pack, rich_collections, row, valid_metadata
 
 import orss
 from orss.core import SpectralGrid
@@ -104,6 +104,7 @@ def tiny_pack() -> MaterialPack:
     second = record(
         1,
         dataset_id="d",
+        license="CC0-1.0 AND MIT",
         license_basis=("CC0-1.0", "MIT"),
         noise_sigma_median=0.001,
         noise_sigma_max=0.002,
@@ -125,20 +126,15 @@ def tiny_pack() -> MaterialPack:
         point_value_ranges_nm=((650.0, 700.0),),
     )
     values = np.array([[0.25, 0.5, 0.75], [np.nan, 0.5, 1.0]], dtype=np.float32)
-    metadata = {
-        "pack_format_version": "2.0.0",
-        "created": None,
-        "sources": [{"file_name": "t.parquet"}],
-        "exclusions": {"totals": {}, "excluded_licences": {}, "entries": []},
-    }
-    return MaterialPack(
-        SpectralGrid(np.array([500.0, 600.0, 700.0])), values, [record(0), second], metadata
-    )
+    records = [record(0), second]
+    metadata = valid_metadata(records)
+    metadata["created"] = None
+    return MaterialPack(SpectralGrid(np.array([500.0, 600.0, 700.0])), values, records, metadata)
 
 
 #: SHA-256 of ``tiny_pack()`` by the encoding of docs/physics/materials.md section 6.4, computed
 #: by ``packfile.reference_hash`` (an independent implementation) and recorded here as a literal.
-TINY_PACK_SHA256 = "6397bd03b0b1b1fdeccf808b25822310fd74b1e949898fc174570dbb73feb68e"
+TINY_PACK_SHA256 = "4a31274a64bb1d222cae862966b2a57d5d6ea0065149689af1ddb8a560de6d41"
 
 
 def test_hash_is_a_recorded_literal_by_an_independent_encoding() -> None:

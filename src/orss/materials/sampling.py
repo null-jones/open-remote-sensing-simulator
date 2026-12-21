@@ -16,10 +16,12 @@ from __future__ import annotations
 
 import hashlib
 import math
+import numbers
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 from numpy.typing import NDArray
@@ -28,10 +30,11 @@ from orss.errors import MixedScaleError, SamplingError
 from orss.materials._composition import dataset_label
 
 if TYPE_CHECKING:
-    from orss.materials.pack import PackSpectrum, SpectrumRecord
-    from orss.materials.runview import RunView
+    from orss.materials._pack_records import SpectrumRecord
+    from orss.materials.runview import RunView, ViewSpectrum
 
 __all__ = [
+    "MAX_DRAW",
     "ClassSampler",
     "SamplingMode",
     "SamplingOptions",
@@ -55,15 +58,24 @@ class SamplingMode(StrEnum):
     WEIGHTED = "weighted"
 
 
-@dataclass(frozen=True)
+_SCALES = ("sample", "canopy", "unknown")
+#: The most spectra one ``draw`` returns: a request for more is almost certainly a mistake (a
+#: draw of 10^9 would try to allocate 8 GB of random numbers before returning a single spectrum).
+MAX_DRAW: Final = 1 << 24
+
+
+@dataclass(frozen=True, eq=False)
 class SamplingOptions:
-    """Options of class sampling.
+    """Options of class sampling. Immutable and hashable; the ``weights`` mapping is copied
+    into a read-only one when the options are made, so changing the dict you passed afterwards
+    changes nothing.
 
     Args:
         mode: a :class:`SamplingMode` or its value. Default hierarchical.
         weights: for ``WEIGHTED``, ``{spectrum_id: weight}`` covering every spectrum the draw
-            can return (after the scale choice); weights are finite and >= 0 with a positive
-            sum. Refused in any other mode.
+            can return (after the scale choice); each weight a finite real number >= 0 (Python
+            or NumPy), the weights together summing to a finite number > 0 (1e308 + 1e308
+            overflows and is refused). Refused in any other mode.
         scale: draw only spectra of this measurement scale (``"sample"``, ``"canopy"`` or
             ``"unknown"``). ``None`` (default): the class must hold one scale, see
             ``mixed_scales``.
@@ -71,6 +83,9 @@ class SamplingOptions:
             set over all of them, as if they were one pile). Default False: such a class
             raises :class:`~orss.errors.MixedScaleError` unless ``scale`` is given, because a
             leaf spectrum and a canopy spectrum are not interchangeable.
+
+    Raises:
+        SamplingError: a field that is not valid, naming it and what would be.
     """
 
     mode: SamplingMode = SamplingMode.HIERARCHICAL
@@ -86,30 +101,100 @@ class SamplingOptions:
                 f"mode must be one of {[m.value for m in SamplingMode]}, got {self.mode!r}"
             ) from None
         object.__setattr__(self, "mode", mode)
+        frozen: Mapping[str, float] | None = None
         if mode is SamplingMode.WEIGHTED:
             if self.weights is None:
                 raise SamplingError(
                     "mode 'weighted' needs weights={spectrum_id: weight}; build it from "
                     "view.members(class_name)"
                 )
-            for key, value in self.weights.items():
-                if (
-                    isinstance(value, bool)
-                    or not isinstance(value, int | float)
-                    or not math.isfinite(value)
-                    or value < 0
-                ):
-                    raise SamplingError(
-                        f"weight of {key!r} must be a finite number >= 0, got {value!r}"
-                    )
+            frozen = _freeze_weights(self.weights)
         elif self.weights is not None:
             raise SamplingError(f"weights are used only with mode 'weighted', not {mode.value!r}")
-        if self.scale is not None and self.scale not in ("sample", "canopy", "unknown"):
-            raise SamplingError(
-                f"scale must be 'sample', 'canopy', 'unknown' or None, got {self.scale!r}"
-            )
+        object.__setattr__(self, "weights", frozen)
+        if self.scale is not None and self.scale not in _SCALES:
+            raise SamplingError(f"scale must be one of {list(_SCALES)} or None, got {self.scale!r}")
         if not isinstance(self.mixed_scales, bool):
             raise SamplingError(f"mixed_scales must be True or False, got {self.mixed_scales!r}")
+
+    def _key(self) -> tuple[Any, ...]:
+        items = None if self.weights is None else tuple(self.weights.items())
+        return (self.mode, items, self.scale, self.mixed_scales)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, SamplingOptions):
+            return NotImplemented
+        return self._key() == other._key()
+
+    def __hash__(self) -> int:
+        return hash(self._key())
+
+    def to_dict(self) -> dict[str, Any]:
+        """JSON-ready form (inverse of :meth:`from_dict`)."""
+        return {
+            "mode": self.mode.value,
+            "weights": None if self.weights is None else dict(self.weights),
+            "scale": self.scale,
+            "mixed_scales": self.mixed_scales,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> SamplingOptions:
+        """Options from a JSON-like mapping with the keys ``mode``, ``weights``, ``scale`` and
+        ``mixed_scales`` (all optional).
+
+        Raises:
+            SamplingError: ``data`` is not a mapping, has another key, or a value is invalid.
+        """
+        if not isinstance(data, Mapping):
+            raise SamplingError(f"sampling options must be an object, got {type(data).__name__}")
+        unknown = sorted(set(data) - {"mode", "weights", "scale", "mixed_scales"}, key=str)
+        if unknown:
+            raise SamplingError(
+                f"unknown sampling option {unknown}; valid: mode, weights, scale, mixed_scales"
+            )
+        return cls(**dict(data))
+
+
+def _freeze_weights(weights: Mapping[str, float]) -> Mapping[str, float]:
+    if not isinstance(weights, Mapping):
+        raise SamplingError(
+            f"weights must be a mapping {{spectrum_id: weight}}, got {type(weights).__name__}"
+        )
+    frozen: dict[str, float] = {}
+    for key in weights:
+        value: Any = weights[key]
+        if (
+            isinstance(value, bool | np.bool_)
+            or not isinstance(value, numbers.Real)
+            or not math.isfinite(value)
+            or value < 0
+        ):
+            raise SamplingError(f"weight of {key!r} must be a finite number >= 0, got {value!r}")
+        frozen[str(key)] = float(value)
+    try:
+        total = math.fsum(frozen.values())
+    except OverflowError:
+        total = math.inf
+    if frozen and not (math.isfinite(total) and total > 0.0):
+        raise SamplingError(
+            f"weights must sum to a finite number greater than 0, got {total!r} (the weights "
+            "overflow when added, or are all 0)"
+        )
+    return MappingProxyType(dict(sorted(frozen.items())))
+
+
+def resolve_options(options: object) -> SamplingOptions:
+    """``options`` or the default; anything else is refused with a message that says what to
+    pass."""
+    if options is None:
+        return SamplingOptions()
+    if not isinstance(options, SamplingOptions):
+        raise SamplingError(
+            f"options must be a SamplingOptions (for JSON, SamplingOptions.from_dict(...)), got "
+            f"{type(options).__name__}"
+        )
+    return options
 
 
 def selection_probabilities(
@@ -123,7 +208,8 @@ def selection_probabilities(
     the sum of weights.
 
     Raises:
-        SamplingError: no records, a weight missing for a record, or weights summing to 0.
+        SamplingError: no records, a weight missing for a record, or weights summing to 0 or to
+            something that is not finite.
     """
     n = len(records)
     if n == 0:
@@ -141,8 +227,11 @@ def selection_probabilities(
             )
         w = np.array([float(weights[r.spectrum_id]) for r in records])
         total = float(w.sum())
-        if not total > 0.0:
-            raise SamplingError("the weights of the spectra in the class sum to 0")
+        if not (math.isfinite(total) and total > 0.0):
+            raise SamplingError(
+                f"the weights of the spectra in the class sum to {total!r}; they must sum to a "
+                "finite number greater than 0"
+            )
         weighted: NDArray[np.float64] = w / total
         return weighted
     tree: dict[str, dict[str, list[int]]] = {}
@@ -177,12 +266,34 @@ def class_probabilities(
             raise MixedScaleError(
                 f"class {class_name!r} holds spectra of more than one measurement scale "
                 f"{scales}; choose one with SamplingOptions(scale=...) or allow the mix with "
-                "SamplingOptions(mixed_scales=True)",
+                "SamplingOptions(mixed_scales=True) (per class: sampler(seed, options_by_class="
+                "{...}); per draw: draw(class_name, n, options=...))",
                 class_name=class_name,
                 scales=scales,
             )
     probability = selection_probabilities([view.records[row] for row in rows], options)
     return rows, probability
+
+
+def _distribution(
+    view: RunView, class_name: str, options: SamplingOptions
+) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
+    """``(rows, cumulative probability)`` of a draw: the cumulative sum, normalised to end at 1."""
+    rows, probability = class_probabilities(view, class_name, options)
+    cumulative = np.cumsum(probability)
+    cumulative /= cumulative[-1]
+    return np.asarray(rows, dtype=np.int64), cumulative
+
+
+def _draw(
+    rows: NDArray[np.int64],
+    cumulative: NDArray[np.float64],
+    rng: np.random.Generator,
+    n: int,
+) -> NDArray[np.int64]:
+    position = np.searchsorted(cumulative, rng.random(n), side="right")
+    position = np.minimum(position, len(rows) - 1)
+    return rows[position]
 
 
 def draw_rows(
@@ -194,12 +305,8 @@ def draw_rows(
 ) -> NDArray[np.int64]:
     """``n`` rows of ``view`` drawn with replacement, one uniform number each from ``rng``:
     the row whose cumulative probability first exceeds it."""
-    rows, probability = class_probabilities(view, class_name, options)
-    cumulative = np.cumsum(probability)
-    cumulative /= cumulative[-1]
-    position = np.searchsorted(cumulative, rng.random(n), side="right")
-    position = np.minimum(position, len(rows) - 1)
-    return np.asarray(rows, dtype=np.int64)[position]
+    rows, cumulative = _distribution(view, class_name, options)
+    return _draw(rows, cumulative, rng, n)
 
 
 def class_generator(seed: np.random.SeedSequence | int, class_name: str) -> np.random.Generator:
@@ -225,6 +332,22 @@ def class_generator(seed: np.random.SeedSequence | int, class_name: str) -> np.r
     return np.random.default_rng(child)
 
 
+def _seed_sequence(seed: object) -> np.random.SeedSequence:
+    if isinstance(seed, np.random.SeedSequence):
+        return seed
+    candidate: Any = seed
+    if (
+        isinstance(candidate, bool | np.bool_)
+        or not isinstance(candidate, numbers.Integral)
+        or candidate < 0
+    ):
+        raise SamplingError(
+            "seed must be a non-negative integer or a numpy.random.SeedSequence, got "
+            f"{seed!r} ({type(seed).__name__})"
+        )
+    return np.random.SeedSequence(int(candidate))
+
+
 class ClassSampler:
     """Draws spectra from a :class:`RunView`, each class from its own generator.
 
@@ -233,10 +356,23 @@ class ClassSampler:
     came before: drawing class A never changes the draws of class B. Create one sampler per
     run and keep it: a new sampler with the same seed repeats the same draws.
 
+    Options apply per draw, per class or to the whole sampler, the most specific winning:
+    ``draw(class_name, n, options=...)``, then ``options_by_class[class_name]``, then
+    ``options``, then the defaults. The probabilities of a class under one set of options are
+    computed once and kept (the options are immutable and hashable), so repeated draws cost
+    one random number per spectrum.
+
     Args:
         view: the per-run view.
-        seed: a ``SeedSequence`` or an integer.
-        options: the sampling options; default hierarchical.
+        seed: a non-negative integer or a ``SeedSequence``.
+        options: the options of every class not named in ``options_by_class``; default
+            hierarchical.
+        options_by_class: ``{class_name: SamplingOptions}``; each class must have a usable
+            spectrum in the view.
+
+    Raises:
+        SamplingError: bad ``seed`` or options.
+        UnknownMaterialClassError: ``options_by_class`` names a class the view does not have.
     """
 
     def __init__(
@@ -244,35 +380,72 @@ class ClassSampler:
         view: RunView,
         seed: np.random.SeedSequence | int,
         options: SamplingOptions | None = None,
+        *,
+        options_by_class: Mapping[str, SamplingOptions] | None = None,
     ) -> None:
         self._view = view
-        self._seed = (
-            seed if isinstance(seed, np.random.SeedSequence) else np.random.SeedSequence(seed)
-        )
-        self._options = SamplingOptions() if options is None else options
+        self._seed = _seed_sequence(seed)
+        self._options = resolve_options(options)
+        by_class: dict[str, SamplingOptions] = {}
+        if options_by_class is not None:
+            if not isinstance(options_by_class, Mapping):
+                raise SamplingError(
+                    "options_by_class must be a mapping {class_name: SamplingOptions}, got "
+                    f"{type(options_by_class).__name__}"
+                )
+            for name, chosen in options_by_class.items():
+                view.rows(name)  # refuses a class the view does not have, listing those it has
+                by_class[name] = resolve_options(chosen)
+        self._by_class = by_class
         self._generators: dict[str, np.random.Generator] = {}
+        self._cache: dict[tuple[str, SamplingOptions], tuple[Any, Any]] = {}
 
     @property
     def options(self) -> SamplingOptions:
-        """The sampling options."""
+        """The sampler's default options."""
         return self._options
 
-    def draw(self, class_name: str, n: int = 1) -> tuple[PackSpectrum, ...]:
+    @property
+    def options_by_class(self) -> Mapping[str, SamplingOptions]:
+        """The per-class options (a read-only copy)."""
+        return MappingProxyType(dict(self._by_class))
+
+    def options_for(self, class_name: str) -> SamplingOptions:
+        """The options a draw of ``class_name`` uses unless the draw gives its own."""
+        return self._by_class.get(class_name, self._options)
+
+    def draw(
+        self, class_name: str, n: int = 1, options: SamplingOptions | None = None
+    ) -> tuple[ViewSpectrum, ...]:
         """``n`` spectra of the class, drawn with replacement.
 
-        Raises:
-            ValueError: ``n`` is not a positive integer.
-            UnknownMaterialClassError, MixedScaleError, SamplingError: see
-                :meth:`RunView.probabilities`.
-        """
-        from orss.materials.pack import PackSpectrum
+        Args:
+            class_name: a class of the view.
+            n: how many, from 1 to :data:`MAX_DRAW`.
+            options: options for this draw only; default: the class's (``options_by_class``),
+                else the sampler's.
 
-        if isinstance(n, bool) or not isinstance(n, int) or n < 1:
-            raise ValueError(f"n must be a positive integer, got {n!r}")
+        Raises:
+            SamplingError: ``n`` is not an integer from 1 to :data:`MAX_DRAW`, or the options
+                or weights are invalid.
+            UnknownMaterialClassError: no usable spectrum of the class.
+            MixedScaleError: the class holds more than one scale and the options choose none.
+        """
+        count: Any = n
+        if isinstance(count, bool | np.bool_) or not isinstance(count, numbers.Integral):
+            raise SamplingError(f"n must be an integer from 1 to {MAX_DRAW}, got {n!r}")
+        amount = int(count)
+        if not 1 <= amount <= MAX_DRAW:
+            raise SamplingError(f"n must be an integer from 1 to {MAX_DRAW}, got {n!r}")
         view = self._view
         view.rows(class_name)  # refuse an unknown class before a generator exists for it
+        chosen = self.options_for(class_name) if options is None else resolve_options(options)
+        key = (class_name, chosen)
+        distribution = self._cache.get(key)
+        if distribution is None:
+            distribution = self._cache[key] = _distribution(view, class_name, chosen)
         generator = self._generators.get(class_name)
         if generator is None:
             generator = self._generators[class_name] = class_generator(self._seed, class_name)
-        rows = draw_rows(view, class_name, generator, n, self._options)
-        return tuple(PackSpectrum(view.records[int(r)], view.values[int(r)]) for r in rows)
+        rows = _draw(distribution[0], distribution[1], generator, amount)
+        return tuple(view.spectrum(int(r)) for r in rows)

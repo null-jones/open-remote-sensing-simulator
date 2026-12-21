@@ -28,6 +28,7 @@ __all__ = [
     "CorruptProductError",
     "DuplicateCollectionError",
     "GridMismatchError",
+    "InvalidBuildRequestError",
     "InvalidGridError",
     "InvalidPhysicalInputError",
     "InvalidProductError",
@@ -39,13 +40,16 @@ __all__ = [
     "MaterialError",
     "MaterialPackFormatError",
     "MissingChunkError",
+    "MissingDataError",
     "MissingProvenanceError",
     "MixedScaleError",
     "OrssError",
     "OutputTooLargeError",
     "PackExistsError",
+    "PackIntegrityError",
     "PackLicenceError",
     "PackLimitError",
+    "PackNotFoundError",
     "PackVersionError",
     "PackWriteError",
     "ProductAccessError",
@@ -332,6 +336,36 @@ class MaterialPackFormatError(MaterialError, ValueError):
 
 class PackExistsError(MaterialError, FileExistsError):
     """Saving a material pack would overwrite an existing file and ``overwrite`` is False."""
+
+
+class PackNotFoundError(MaterialError, FileNotFoundError):
+    """There is no pack file at the path given to :meth:`~orss.materials.MaterialPack.load`.
+    Distinct from :class:`MaterialPackFormatError`: nothing was read, so nothing is corrupt."""
+
+
+class PackIntegrityError(MaterialPackFormatError):
+    """A pack file's content hash is not the ``expected_sha256`` the caller passed to
+    :meth:`~orss.materials.MaterialPack.load`: it is not the pack the caller meant to read.
+
+    Attributes:
+        expected: the hash the caller expected.
+        found: the hash the file records.
+    """
+
+    def __init__(self, message: str, *, expected: str, found: str) -> None:
+        super().__init__(message)
+        self.expected = expected
+        self.found = found
+
+
+class InvalidBuildRequestError(MaterialError, ValueError):
+    """A material-pack build request (selection, processing options, class rules, licence
+    policy) is invalid or does not parse. ``issues`` lists every problem with its field path
+    and what would be valid."""
+
+    def __init__(self, message: str, *, issues: tuple[str, ...] = ()) -> None:
+        super().__init__(message)
+        self.issues = issues
 
 
 class PackWriteError(MaterialError, OSError):

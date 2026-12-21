@@ -63,10 +63,10 @@ def test_sampler_exposes_missing_values(partly: Path) -> None:
     """R8: what ``sample`` returns says whether it has missing values and where it is measured."""
     pack = build_pack([partly], GRID)
     rng = np.random.default_rng(np.random.SeedSequence(20261223))
-    seen = {pack.sample("mineral", rng).record.spectrum_id for _ in range(60)}
+    seen = {pack.sample_uniform("mineral", rng).record.spectrum_id for _ in range(60)}
     assert seen == {"aa:s0", "aa:s1", "aa:s2"}  # 60 draws of 3: each seen except with prob 1e-10
     for _ in range(20):
-        drawn = pack.sample("mineral", rng)
+        drawn = pack.sample_uniform("mineral", rng)
         assert drawn.has_missing == bool(np.isnan(drawn.values).any())
         assert drawn.has_missing == drawn.record.has_missing
         lows_highs = drawn.measured_ranges_nm

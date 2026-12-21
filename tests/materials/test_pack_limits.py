@@ -204,13 +204,13 @@ def test_strings_and_lists_are_checked_before_they_are_expanded(
     string is expanded into a row-by-row array: the expanding steps (hashing the strings, making
     record objects) are never reached."""
     _, path = rich_file
-    from orss.materials import pack as pack_module
+    from orss.materials import _pack_hash, _pack_records
 
     def forbidden(*args: Any, **kwargs: Any) -> None:
         raise AssertionError("strings were expanded before their limit was checked")
 
-    monkeypatch.setattr(pack_module, "_plain_strings", forbidden)
-    monkeypatch.setattr(pack_module, "_decode_records", forbidden)
+    monkeypatch.setattr(_pack_hash, "_plain_strings", forbidden)
+    monkeypatch.setattr(_pack_records, "decode_records", forbidden)
     with pytest.raises(PackLimitError, match="max_string_bytes"):
         MaterialPack.load(path, limits=PackLimits(max_string_bytes=12))
     with pytest.raises(PackLimitError, match="max_list_length"):
@@ -334,8 +334,15 @@ def test_a_pack_with_a_huge_grid_in_the_footer_is_refused_before_the_array_is_ma
         MaterialPack.load(forged)
 
 
+@pytest.mark.parametrize(
+    "stride",
+    [
+        pytest.param(41, id="every-41st-byte"),
+        pytest.param(3, id="every-3rd-byte", marks=pytest.mark.slow),
+    ],
+)
 def test_a_malformed_footer_cannot_abort_the_process(
-    rich_file: tuple[MaterialPack, Path], tmp_path: Path
+    rich_file: tuple[MaterialPack, Path], tmp_path: Path, stride: int
 ) -> None:
     """Finding 2 (found while fuzzing): in pyarrow 26 building the metadata object of one column
     chunk from a footer whose size statistics were flipped aborts the whole process. ``load`` reads
@@ -347,7 +354,7 @@ def test_a_malformed_footer_cannot_abort_the_process(
     # Search the footer for flips that the library reports as inconsistent size statistics.
     refused = 0
     target = tmp_path / "flip.parquet"
-    for offset in range(footer_start, len(data) - 8, 3):
+    for offset in range(footer_start, len(data) - 8, stride):
         flipped = bytearray(data)
         flipped[offset] ^= 0x10
         target.write_bytes(flipped)

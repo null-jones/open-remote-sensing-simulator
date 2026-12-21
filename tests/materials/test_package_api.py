@@ -70,7 +70,8 @@ def test_the_public_surface_has_what_the_brief_lists() -> None:
         "FillPolicy",
         "SkippedSpectrum",
         "OPAQUE_WATER_VAPOUR_NM",
-        "opaque_water_vapour_ranges_nm",
+        "SkipReason",
+        "ViewSpectrum",
         "SamplingOptions",
         "SamplingMode",
         "ClassSampler",
@@ -144,12 +145,12 @@ def test_end_to_end_as_a_user_would_write_it(tmp_path: Path) -> None:
     assert len(spectrum_1.values) == grid.size
 
     rng = np.random.default_rng(2026)
-    drawn = pack.sample("bare_ground", rng)
+    drawn = pack.sample_uniform("bare_ground", rng)
     assert drawn.record.spectrum_id in pack.members("bare_ground")
     assert pack.render_ready() is pack
 
     with pytest.raises(UnknownMaterialClassError):
-        pack.sample("water", rng)
+        pack.sample_uniform("water", rng)
     with pytest.raises(UnknownSpectrumError):
         pack.get("soils:s99")
 

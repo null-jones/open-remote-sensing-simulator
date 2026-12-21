@@ -9,16 +9,19 @@ are in ``docs/physics/materials.md`` section 5.3.
 
 **Guarantee.** Within the needed ranges (the requested ranges minus the ones left out), every
 value of every spectrum in the view is finite and in [0, 1]. Outside them a value may be NaN,
-and the view says so (:attr:`RunView.has_missing_outside_needed`); the caller may opt in to
-:attr:`FillPolicy.NEAREST`, which holds the nearest measured value there and records every
-range it filled.
+and the view says so (:attr:`RunView.has_missing_outside_needed`); the caller may opt in to a
+:class:`FillPolicy`, which gives those values a number (linear between the measured values on
+both sides, the nearest value beyond the ends) and records every range it filled.
+
+**A view spectrum is not a pack spectrum.** A :class:`ViewSpectrum` carries the *run-grid*
+``has_missing``, ``measured_ranges_nm`` and ``filled_ranges_nm`` of its own values (computed from
+them), not the pack-grid ones that its :attr:`~ViewSpectrum.record` describes.
 """
 
 from __future__ import annotations
 
-import math
 from collections import Counter
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Final
@@ -29,58 +32,81 @@ from numpy.typing import NDArray
 from orss.core import BandSet, SpectralGrid
 from orss.errors import InvalidRunRequestError, UnknownMaterialClassError, UnknownSpectrumError
 from orss.materials._composition import class_dataset_counts
-from orss.materials.processing import _grid_ranges, resample_to_grid
+from orss.materials._progress import ProgressCallback, report
+from orss.materials._ranges import (
+    OVERLAP_TOL_NM,
+    mask_to_ranges,
+    merge_ranges,
+    node_mask,
+    parse_ranges,
+    subtract_ranges,
+    unit_hint,
+)
+from orss.materials.processing import resample_to_grid
 
 if TYPE_CHECKING:
-    from orss.materials.pack import MaterialPack, PackSpectrum, SpectrumRecord
+    from orss.materials._pack_records import SpectrumRecord
+    from orss.materials.pack import MaterialPack
     from orss.materials.sampling import ClassSampler, SamplingOptions
 
 __all__ = [
     "OPAQUE_WATER_VAPOUR_NM",
-    "SKIP_UNMEASURED",
     "FillPolicy",
     "RunView",
+    "SkipReason",
     "SkippedSpectrum",
-    "opaque_water_vapour_ranges_nm",
+    "ViewSpectrum",
 ]
 
-#: The ranges of strong atmospheric water-vapour absorption left out of a run's needs by
-#: default helpers: 1340 to 1460 nm and 1790 to 1960 nm (about 1.38 and 1.88 µm). In them the
-#: atmosphere is nearly opaque, so almost no surface-reflected light reaches a sensor and the
-#: reflectance of the surface cannot be told from noise; field spectrometers also leave these
-#: regions unmeasured or noisy. The limits are the conventional "bad band" windows of
-#: hyperspectral products, widened slightly to cover the shoulders of the two absorption bands
-#: (B.-C. Gao et al., "Atmospheric correction algorithms for hyperspectral remote sensing data
-#: of land and ocean", Remote Sensing of Environment 113 (2009) S17-S24, on the 1.38 and
-#: 1.88 µm bands). They are a convention, not a measured property: pass your own ranges for a
-#: drier or wetter atmosphere.
+#: The ranges of strong atmospheric water-vapour absorption to leave out of a run's needs
+#: (``for_run(..., leave_out_nm=OPAQUE_WATER_VAPOUR_NM)``): 1340 to 1460 nm and 1790 to 1960 nm
+#: (about 1.38 and 1.88 µm). In them the atmosphere is nearly opaque, so almost no
+#: surface-reflected light reaches a sensor and the reflectance of the surface cannot be told
+#: from noise; field spectrometers also leave these regions unmeasured or noisy. The limits are
+#: the conventional "bad band" windows of hyperspectral products, widened slightly to cover the
+#: shoulders of the two absorption bands (B.-C. Gao et al., "Atmospheric correction algorithms
+#: for hyperspectral remote sensing data of land and ocean", Remote Sensing of Environment 113
+#: (2009) S17-S24, on the 1.38 and 1.88 µm bands). They are a convention, not a measured
+#: property: pass your own ranges for a drier or wetter atmosphere.
 OPAQUE_WATER_VAPOUR_NM: Final = ((1340.0, 1460.0), (1790.0, 1960.0))
 
-#: The reason a spectrum is skipped: not measured over every needed wavelength.
-SKIP_UNMEASURED: Final = "unmeasured_in_needed_range"
-
-#: Overlap shorter than this (nm) between a grid bin and a needed range does not count.
-_OVERLAP_TOL_NM: Final = 1e-6
-#: A pack value outside [0, 1] by more than this after resampling is an internal error.
+#: A float64 value in [0, 1] after resampling may differ from it by this much (rounding).
 _ROUNDING: Final = 1e-9
+#: Elements of one resampling block (rows x max(pack, run grid points)): bounds the temporary
+#: float64 arrays of ``for_run`` to about 32 MB each.
+_BLOCK_ELEMENTS: Final = 4_000_000
 
 
-def opaque_water_vapour_ranges_nm() -> tuple[tuple[float, float], ...]:
-    """The standard ranges to leave out: ``((1340.0, 1460.0), (1790.0, 1960.0))`` nm, the
-    water-vapour absorption bands near 1.38 and 1.88 µm (see :data:`OPAQUE_WATER_VAPOUR_NM`)."""
-    return OPAQUE_WATER_VAPOUR_NM
+class SkipReason(StrEnum):
+    """Why a spectrum of the pack is not in a :class:`RunView`."""
+
+    UNMEASURED_IN_NEEDED_RANGE = "unmeasured_in_needed_range"
+
+    @property
+    def description(self) -> str:
+        """A sentence for a person or a language model."""
+        return "the spectrum is not measured over every wavelength the run needs"
 
 
 class FillPolicy(StrEnum):
     """How to give a value to a wavelength outside the needed ranges that is not measured.
 
-    ``NEAREST`` holds the nearest measured value of the same spectrum (the lower wavelength
-    on a tie): constant extrapolation at the ends of the measured range, constant bridging of
-    a hole. It is a placeholder so that every value is finite for a renderer that needs a
-    finite reflectance at every transfer wavelength (ADR-0001); it is not a measurement and
-    is recorded in :attr:`RunView.filled_ranges_nm`.
+    * ``LINEAR`` (recommended): between two measured values of the spectrum, the straight line
+      in wavelength between the nearest measured value on each side; beyond the first or last
+      measured value, that value held (never extrapolated with a slope).
+    * ``NEAREST``: the nearest measured value everywhere (the lower wavelength on a tie).
+
+    Either is a placeholder so that every value is finite for a renderer that needs a finite
+    reflectance at every transfer wavelength (ADR-0001); it is not a measurement and is
+    recorded in :attr:`RunView.filled_ranges_nm`. Why ``LINEAR`` is recommended: inside an
+    unmeasured gap the nearest value is a step, and a step is wrong where the spectrum slopes
+    (laboratory vegetation in the opaque water bands: a median error of 0.19 at 1400 nm for the
+    nearest value against 0.054 for the line between the edges, 0.096 against 0.013 at 1875 nm;
+    ``docs/physics/materials.md`` 5.3). Every fill value is a convex combination of measured
+    values, so it stays in [0, 1].
     """
 
+    LINEAR = "linear"
     NEAREST = "nearest"
 
 
@@ -91,119 +117,72 @@ class SkippedSpectrum:
     Attributes:
         spectrum_id: its id.
         class_name: its class.
-        reason: :data:`SKIP_UNMEASURED`.
-        ranges_nm: the needed ranges ``(low, high)`` it is not measured over (all of the
-            range, or part of it).
+        reason: a :class:`SkipReason`.
+        ranges_nm: the needed ranges ``(low, high)`` it is not measured over: for a spectrum
+            that fails on the pack grid, those where a pack value is NaN; for one that passes
+            there and fails on the run grid, those where a resampled value is NaN.
     """
 
     spectrum_id: str
     class_name: str
-    reason: str
+    reason: SkipReason
     ranges_nm: tuple[tuple[float, float], ...]
 
 
-# ---------------------------------------------------------------------------- ranges
+@dataclass(frozen=True, slots=True)
+class ViewSpectrum:
+    """A spectrum taken from a :class:`RunView`: its values **on the run grid** and what is known
+    about them there.
+
+    Attributes:
+        record: the pack's :class:`~orss.materials.SpectrumRecord` (it describes the spectrum on
+            the *pack* grid: its ``has_missing`` and ``measured_ranges_nm`` are not those of
+            ``values``).
+        values: read-only float32 array of the run grid's length, in [0, 1]; NaN where the
+            spectrum is not measured and not filled.
+        measured_ranges_nm: ``(low, high)`` nm of each run of values that were finite on the run
+            grid before any fill, from bin edge to bin edge.
+        filled_ranges_nm: ``(low, high)`` nm of each run of values given by the view's
+            :class:`FillPolicy` (empty without one).
+    """
+
+    record: SpectrumRecord
+    values: NDArray[np.float32]
+    measured_ranges_nm: tuple[tuple[float, float], ...]
+    filled_ranges_nm: tuple[tuple[float, float], ...]
+
+    @property
+    def has_missing(self) -> bool:
+        """True if ``values`` contain NaN (always ``np.isnan(values).any()``)."""
+        return bool(np.isnan(self.values).any())
 
 
-def _pair(item: object, name: str) -> tuple[float, float]:
-    if isinstance(item, str | bytes) or not isinstance(item, Iterable):
-        raise InvalidRunRequestError(
-            f"{name} entries must be (low_nm, high_nm) pairs, got {item!r}"
-        )
-    pair = tuple(item)
-    ok = (
-        len(pair) == 2
-        and all(isinstance(v, int | float) and not isinstance(v, bool) for v in pair)
-        and all(math.isfinite(v) for v in pair)
-    )
-    if not ok:
-        raise InvalidRunRequestError(
-            f"{name} entries must be (low_nm, high_nm) pairs of finite numbers, got {item!r}"
-        )
-    low, high = float(pair[0]), float(pair[1])
-    if not 0.0 < low < high:
-        raise InvalidRunRequestError(
-            f"{name} entries must satisfy 0 < low_nm < high_nm, got {item!r}"
-        )
-    return low, high
-
-
-def _ranges(value: object, name: str) -> list[tuple[float, float]]:
-    if isinstance(value, str | bytes) or not isinstance(value, Iterable):
-        raise InvalidRunRequestError(
-            f"{name} must be a sequence of (low_nm, high_nm) pairs such as ((450.0, 900.0),), "
-            f"got {value!r}"
-        )
-    return [_pair(item, name) for item in value]
-
-
-def _merge(ranges: Iterable[tuple[float, float]]) -> list[tuple[float, float]]:
-    """Sort and union ranges that overlap or touch."""
-    merged: list[tuple[float, float]] = []
-    for low, high in sorted(ranges):
-        if merged and low <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], high))
-        else:
-            merged.append((low, high))
-    return merged
-
-
-def _subtract(
-    ranges: Sequence[tuple[float, float]], holes: Sequence[tuple[float, float]]
-) -> list[tuple[float, float]]:
-    """``ranges`` (merged, sorted) with ``holes`` (merged, sorted) removed; empty pieces
-    dropped."""
-    result: list[tuple[float, float]] = []
-    for low, high in ranges:
-        start = low
-        for hole_low, hole_high in holes:
-            if hole_high <= start or hole_low >= high:
-                continue
-            if hole_low > start:
-                result.append((start, hole_low))
-            start = max(start, hole_high)
-        if start < high:
-            result.append((start, high))
-    return result
-
-
-def _needed_ranges(needed: object) -> list[tuple[float, float]]:
-    if isinstance(needed, BandSet):
-        return [(float(r.support_nm[0]), float(r.support_nm[1])) for r in needed.responses]
-    return _ranges(needed, "needed")
-
-
-def _node_mask(grid: SpectralGrid, ranges: Sequence[tuple[float, float]]) -> NDArray[np.bool_]:
-    """The grid nodes whose bin overlaps any of ``ranges`` by more than a rounding tolerance."""
-    edges = grid.bin_edges_nm
-    lo_edge, hi_edge = edges[:-1], edges[1:]
-    mask = np.zeros(grid.size, dtype=bool)
-    for low, high in ranges:
-        overlap = np.minimum(hi_edge, high) - np.maximum(lo_edge, low)
-        mask |= overlap > _OVERLAP_TOL_NM
-    return mask
-
-
-def _fill_nearest(
-    values: NDArray[np.float64], wavelength_nm: NDArray[np.float64]
+def _fill_rows(
+    values: NDArray[np.float64], wavelength_nm: NDArray[np.float64], policy: FillPolicy
 ) -> NDArray[np.bool_]:
-    """Replace NaN in each row by the value at the nearest finite wavelength of the same row
-    (the lower one on a tie), in place. Returns the mask of the values filled."""
-    filled = np.zeros(values.shape, dtype=bool)
-    for row in np.flatnonzero(np.isnan(values).any(axis=1)):
+    """Give every NaN of each row a value, in place; return the mask of the values filled.
+
+    ``LINEAR``: ``numpy.interp`` over the finite values of the row (linear between neighbours,
+    the end values held beyond them). ``NEAREST``: the value at the nearest finite wavelength.
+    """
+    filled = np.isnan(values)
+    for row in np.flatnonzero(filled.any(axis=1)):
         data = values[row]
-        good = np.flatnonzero(np.isfinite(data))
+        bad = np.flatnonzero(filled[row])
+        good = np.flatnonzero(~filled[row])
         if good.size == 0:  # pragma: no cover - a usable row has finite needed values
+            filled[row] = False
             continue
-        bad = np.flatnonzero(np.isnan(data))
-        position = np.searchsorted(good, bad)
-        left = good[np.clip(position - 1, 0, good.size - 1)]
-        right = good[np.clip(position, 0, good.size - 1)]
-        use_left = (wavelength_nm[bad] - wavelength_nm[left]) <= (
-            wavelength_nm[right] - wavelength_nm[bad]
-        )
-        data[bad] = data[np.where(use_left, left, right)]
-        filled[row, bad] = True
+        if policy is FillPolicy.LINEAR:
+            data[bad] = np.interp(wavelength_nm[bad], wavelength_nm[good], data[good])
+        else:
+            position = np.searchsorted(good, bad)
+            left = good[np.clip(position - 1, 0, good.size - 1)]
+            right = good[np.clip(position, 0, good.size - 1)]
+            use_left = (wavelength_nm[bad] - wavelength_nm[left]) <= (
+                wavelength_nm[right] - wavelength_nm[bad]
+            )
+            data[bad] = data[np.where(use_left, left, right)]
     return filled
 
 
@@ -219,9 +198,11 @@ class RunView:
 
     **Guarantee.** For every spectrum and every grid point whose bin overlaps a needed range
     (:attr:`needed_ranges_nm`), the value is finite and in [0, 1]. Elsewhere a value can be NaN
-    (:attr:`has_missing_outside_needed`) unless the view was made with
-    :attr:`FillPolicy.NEAREST`, which fills every NaN and records where
-    (:attr:`filled_ranges_nm`).
+    (:attr:`has_missing_outside_needed`) unless the view was made with a :class:`FillPolicy`,
+    which fills every NaN and records where (:attr:`filled_ranges_nm`).
+
+    Spectra come out of the view as :class:`ViewSpectrum` (``get``, iteration, ``sample``,
+    ``sampler().draw``), whose missing-value fields describe the values on the run grid.
 
     Attributes:
         grid: the run grid.
@@ -290,8 +271,12 @@ class RunView:
         pack_sha256: str,
         same_grid: bool,
         pack_counts: Mapping[str, Mapping[str, int]],
+        take_ownership: bool = False,
     ) -> None:
-        array = np.array(values, dtype=np.float32, copy=True)
+        if take_ownership and values.dtype == np.float32 and values.flags.c_contiguous:
+            array = values  # the caller made it and keeps no other reference: no copy
+        else:
+            array = np.array(values, dtype=np.float32, copy=True)
         array.flags.writeable = False
         classes: dict[str, list[int]] = {}
         for row, record in enumerate(records):
@@ -325,16 +310,23 @@ class RunView:
     def __len__(self) -> int:
         return len(self.records)
 
-    def __iter__(self) -> Iterator[PackSpectrum]:
-        from orss.materials.pack import PackSpectrum
-
-        for row, record in enumerate(self.records):
-            yield PackSpectrum(record, self.values[row])
+    def __iter__(self) -> Iterator[ViewSpectrum]:
+        for row in range(len(self.records)):
+            yield self.spectrum(row)
 
     def __repr__(self) -> str:
         return (
             f"RunView(n_spectra={len(self)}, n_classes={len(self._classes)}, "
             f"n_skipped={len(self.skipped)}, grid={self.grid!r})"
+        )
+
+    def spectrum(self, row: int) -> ViewSpectrum:
+        """The spectrum in row ``row`` of :attr:`values`, with the run-grid fields."""
+        return ViewSpectrum(
+            self.records[row],
+            self.values[row],
+            self.measured_ranges_nm[row],
+            self.filled_ranges_nm[row],
         )
 
     # ---------------------------------------------------------------- content
@@ -379,14 +371,12 @@ class RunView:
                 f"{list(self._classes)}{hint}"
             ) from None
 
-    def get(self, spectrum_id: str) -> PackSpectrum:
+    def get(self, spectrum_id: str) -> ViewSpectrum:
         """The spectrum with this id, on the run grid.
 
         Raises:
             UnknownSpectrumError: not in the view (unknown, or skipped for this run).
         """
-        from orss.materials.pack import PackSpectrum
-
         try:
             row = self._index[spectrum_id]
         except (KeyError, TypeError):
@@ -394,7 +384,7 @@ class RunView:
                 f"no spectrum {spectrum_id!r} in this view (not in the pack, or skipped for "
                 "this run)"
             ) from None
-        return PackSpectrum(self.records[row], self.values[row])
+        return self.spectrum(row)
 
     def scales(self, class_name: str) -> dict[str, int]:
         """The number of usable spectra of each measurement scale in a class."""
@@ -408,7 +398,7 @@ class RunView:
         """``{class: {reason: number of spectra skipped}}``, sorted."""
         counts: dict[str, Counter[str]] = {}
         for item in self.skipped:
-            counts.setdefault(item.class_name, Counter())[item.reason] += 1
+            counts.setdefault(item.class_name, Counter())[item.reason.value] += 1
         return {name: dict(sorted(c.items())) for name, c in sorted(counts.items())}
 
     @property
@@ -444,11 +434,9 @@ class RunView:
             MixedScaleError: the class holds more than one scale and ``options`` chooses none.
             SamplingError: invalid options or weights.
         """
-        from orss.materials.sampling import SamplingOptions as Options
-        from orss.materials.sampling import class_probabilities
+        from orss.materials.sampling import class_probabilities, resolve_options
 
-        chosen = Options() if options is None else options
-        rows, probability = class_probabilities(self, class_name, chosen)
+        rows, probability = class_probabilities(self, class_name, resolve_options(options))
         return {
             self.records[row].spectrum_id: float(p)
             for row, p in zip(rows, probability, strict=True)
@@ -459,7 +447,7 @@ class RunView:
         class_name: str,
         rng: np.random.Generator,
         options: SamplingOptions | None = None,
-    ) -> PackSpectrum:
+    ) -> ViewSpectrum:
         """Draw one spectrum of a class with the caller's generator.
 
         Draws of different classes from **one** generator share its stream: drawing a class
@@ -470,32 +458,78 @@ class RunView:
             TypeError: ``rng`` is not a ``numpy.random.Generator``.
             UnknownMaterialClassError, MixedScaleError, SamplingError: see :meth:`probabilities`.
         """
-        from orss.materials.sampling import SamplingOptions as Options
-        from orss.materials.sampling import draw_rows
+        from orss.materials.sampling import draw_rows, resolve_options
 
         if not isinstance(rng, np.random.Generator):
             raise TypeError(
                 "rng must be a numpy.random.Generator, e.g. numpy.random.default_rng(seed); "
                 f"got {type(rng).__name__}"
             )
-        row = draw_rows(self, class_name, rng, 1, Options() if options is None else options)[0]
-        from orss.materials.pack import PackSpectrum
-
-        return PackSpectrum(self.records[row], self.values[row])
+        row = int(draw_rows(self, class_name, rng, 1, resolve_options(options))[0])
+        return self.spectrum(row)
 
     def sampler(
-        self, seed: np.random.SeedSequence | int, options: SamplingOptions | None = None
+        self,
+        seed: np.random.SeedSequence | int,
+        options: SamplingOptions | None = None,
+        *,
+        options_by_class: Mapping[str, SamplingOptions] | None = None,
     ) -> ClassSampler:
         """A sampler whose draws of each class come from a generator of its own, derived from
         ``seed`` and the class name (:func:`orss.materials.class_generator`): drawing one
-        class never changes the draws of another, whatever the order."""
-        from orss.materials.sampling import ClassSampler
-        from orss.materials.sampling import SamplingOptions as Options
+        class never changes the draws of another, whatever the order.
 
-        return ClassSampler(self, seed, Options() if options is None else options)
+        Options are chosen per class and per draw: ``options`` is the default for every class,
+        ``options_by_class`` overrides it for the classes it names, and
+        ``sampler.draw(class_name, n, options=...)`` overrides both for one draw. A class that
+        holds both leaf-scale and canopy-scale spectra needs a ``scale`` (or ``mixed_scales``):
+        give each such class its own, for example
+        ``options_by_class={"vegetation": SamplingOptions(scale="canopy"), "soil":
+        SamplingOptions(scale="sample")}``.
+
+        Raises:
+            SamplingError: ``seed`` is not a non-negative integer or a ``SeedSequence``, or an
+                option is not a :class:`SamplingOptions`.
+            UnknownMaterialClassError: ``options_by_class`` names a class with no usable
+                spectrum in this view.
+        """
+        from orss.materials.sampling import ClassSampler
+
+        return ClassSampler(self, seed, options, options_by_class=options_by_class)
 
 
 # ---------------------------------------------------------------------------- building
+
+
+def _check_ranges(
+    effective: Sequence[tuple[float, float]],
+    requested: Sequence[tuple[float, float]],
+    left_out: Sequence[tuple[float, float]],
+    pack_grid: SpectralGrid,
+    run_grid: SpectralGrid,
+) -> None:
+    """Every needed range is wide enough and inside both grids."""
+    for low, high in effective:
+        hint = unit_hint(low, high)
+        if high - low <= OVERLAP_TOL_NM:
+            raise InvalidRunRequestError(
+                f"the needed range [{low:.12g}, {high:.12g}] nm is {high - low:.3g} nm wide, "
+                f"narrower than the {OVERLAP_TOL_NM:g} nm below which an overlap with a grid "
+                "bin is not counted, so no grid point could be required to be measured there: "
+                "widen it, or remove it from needed (a range left by leave_out_nm that cuts a "
+                f"needed range to a sliver: needed {list(requested)}, left out "
+                f"{list(left_out)}){hint}"
+            )
+        for name, start, stop in (
+            ("the pack grid", pack_grid.start_nm, pack_grid.stop_nm),
+            ("the run grid", run_grid.start_nm, run_grid.stop_nm),
+        ):
+            if low < start - OVERLAP_TOL_NM or high > stop + OVERLAP_TOL_NM:
+                raise InvalidRunRequestError(
+                    f"the needed range [{low:.6g}, {high:.6g}] nm is not inside {name} "
+                    f"[{start:.6g}, {stop:.6g}] nm, so no spectrum can be measured there: use a "
+                    f"grid that covers it, or list the part you cannot cover in leave_out_nm{hint}"
+                )
 
 
 def make_run_view(
@@ -505,8 +539,15 @@ def make_run_view(
     *,
     leave_out_nm: Sequence[tuple[float, float]] = (),
     fill: FillPolicy | str | None = None,
+    progress: ProgressCallback | None = None,
 ) -> RunView:
-    """Implementation of :meth:`MaterialPack.for_run`."""
+    """Implementation of :meth:`MaterialPack.for_run`.
+
+    Memory: the pack-grid test needs no copy of the values; a spectrum that passes it is
+    resampled in blocks of at most ``_BLOCK_ELEMENTS`` values, so the float64 temporaries are a
+    few tens of megabytes whatever the pack and grid sizes, and the view's float32 array is the
+    only array that grows with them (it is handed to the view without a copy).
+    """
     if not isinstance(grid, SpectralGrid):
         raise InvalidRunRequestError(
             f"grid must be an orss.core.SpectralGrid, got {type(grid).__name__}"
@@ -518,75 +559,114 @@ def make_run_view(
         raise InvalidRunRequestError(
             f"fill must be None or one of {[p.value for p in FillPolicy]}, got {fill!r}"
         ) from None
-    requested = _merge(_needed_ranges(needed))
-    left_out = _merge(_ranges(leave_out_nm, "leave_out_nm"))
+    if isinstance(needed, BandSet):
+        needed_ranges = [(float(r.support_nm[0]), float(r.support_nm[1])) for r in needed.responses]
+    else:
+        needed_ranges = parse_ranges(needed, "needed")
+    requested = merge_ranges(needed_ranges)
+    left_out = merge_ranges(parse_ranges(leave_out_nm, "leave_out_nm"))
     if not requested:
         raise InvalidRunRequestError("needed lists no wavelength range; the run needs none")
-    effective = _subtract(requested, left_out)
+    effective = subtract_ranges(requested, left_out)
     if not effective:
         raise InvalidRunRequestError(
             f"every needed range {requested} lies inside the ranges left out {left_out}: "
             "nothing is needed, so no spectrum can be checked"
         )
-    for low, high in effective:
-        for name, start, stop in (
-            ("the pack grid", pack.grid.start_nm, pack.grid.stop_nm),
-            ("the run grid", grid.start_nm, grid.stop_nm),
-        ):
-            if low < start - _OVERLAP_TOL_NM or high > stop + _OVERLAP_TOL_NM:
-                raise InvalidRunRequestError(
-                    f"the needed range [{low:.6g}, {high:.6g}] nm is not inside {name} "
-                    f"[{start:.6g}, {stop:.6g}] nm, so no spectrum can be measured there: use a "
-                    "grid that covers it, or list the part you cannot cover in leave_out_nm"
-                )
+    _check_ranges(effective, requested, left_out, pack.grid, grid)
 
     same_grid = grid == pack.grid
-    pack_finite = np.isfinite(pack.values)
-    pack_need = _node_mask(pack.grid, effective)
-    ok = pack_finite[:, pack_need].all(axis=1)
-    if same_grid:
-        run_values = np.array(pack.values, dtype=np.float64)
-        run_finite = pack_finite
-    else:
-        run_values, _rule = resample_to_grid(pack.grid, np.asarray(pack.values, np.float64), grid)
-        run_finite = np.isfinite(run_values)
-        ok &= run_finite[:, _node_mask(grid, effective)].all(axis=1)
-
-    pack_masks = [_node_mask(pack.grid, [r]) for r in effective]
-    run_masks = [_node_mask(grid, [r]) for r in effective]
-    skipped: list[SkippedSpectrum] = []
-    for row in np.flatnonzero(~ok):
-        record = pack.records[int(row)]
-        failed = tuple(
-            effective[k]
-            for k in range(len(effective))
-            if not pack_finite[int(row), pack_masks[k]].all()
-            or not run_finite[int(row), run_masks[k]].all()
-        )
-        skipped.append(
-            SkippedSpectrum(record.spectrum_id, record.class_name, SKIP_UNMEASURED, failed)
-        )
-    keep = np.flatnonzero(ok)
-    values = run_values[keep]
-    finite = run_finite[keep]
-    required = _node_mask(grid, effective)
-    if values.size:
-        inside = values[:, required]
-        if float(np.min(inside)) < -_ROUNDING or float(np.max(inside)) > 1.0 + _ROUNDING:
-            raise AssertionError(  # pragma: no cover - the pack's values are in [0, 1]
-                "internal error: a resampled value left [0, 1]"
+    n_rows = len(pack)
+    pack_masks = [node_mask(pack.grid, [r]) for r in effective]
+    run_masks = [node_mask(grid, [r]) for r in effective]
+    for (low, high), on_pack, on_run in zip(effective, pack_masks, run_masks, strict=True):
+        if not on_pack.any() or not on_run.any():
+            raise InvalidRunRequestError(  # pragma: no cover - a range this wide overlaps a bin
+                f"the needed range [{low:.6g}, {high:.6g}] nm overlaps no grid point's bin"
             )
-        np.clip(values, 0.0, 1.0, out=values)  # NaN stays NaN; undoes rounding at 0 and 1
-    measured = [_grid_ranges(grid.bin_edges_nm, finite[i]) for i in range(len(keep))]
-    filled_ranges: list[tuple[tuple[float, float], ...]] = [() for _ in keep]
-    if policy is FillPolicy.NEAREST and values.size:
-        mask = _fill_nearest(values, grid.wavelength_nm)
-        filled_ranges = [_grid_ranges(grid.bin_edges_nm, mask[i]) for i in range(len(keep))]
-    final = values.astype(np.float32)  # a float64 value in [0, 1] rounds to a float32 in [0, 1]
-    records = [pack.records[int(i)] for i in keep]
+    run_need = np.logical_or.reduce(run_masks)
+
+    # 1. The pack-grid test, block by block, per needed range.
+    report(progress, "checking the pack grid", 0, n_rows)
+    block_rows = max(1, _BLOCK_ELEMENTS // max(pack.grid.size, grid.size))
+    pack_ok_by_range = np.ones((len(effective), n_rows), dtype=bool)
+    for begin in range(0, n_rows, block_rows):
+        part = pack.values[begin : begin + block_rows]
+        for k, mask in enumerate(pack_masks):
+            pack_ok_by_range[k, begin : begin + len(part)] = np.isfinite(part[:, mask]).all(axis=1)
+        report(progress, "checking the pack grid", min(begin + block_rows, n_rows), n_rows)
+    candidates = np.flatnonzero(pack_ok_by_range.all(axis=0))
+
+    skipped: dict[int, SkippedSpectrum] = {}
+    for failed_row in np.flatnonzero(~pack_ok_by_range.all(axis=0)).tolist():
+        record = pack.records[failed_row]
+        failed = tuple(
+            effective[k] for k in range(len(effective)) if not pack_ok_by_range[k, failed_row]
+        )
+        skipped[failed_row] = SkippedSpectrum(
+            record.spectrum_id, record.class_name, SkipReason.UNMEASURED_IN_NEEDED_RANGE, failed
+        )
+
+    # 2. The run grid: resample the candidates in blocks, keep those finite where needed.
+    out = np.empty((len(candidates), grid.size), dtype=np.float32)
+    kept_rows: list[int] = []
+    measured: list[tuple[tuple[float, float], ...]] = []
+    filled_ranges: list[tuple[tuple[float, float], ...]] = []
+    edges = grid.bin_edges_nm
+    position = 0
+    report(progress, "resampling to the run grid", 0, len(candidates))
+    for begin in range(0, len(candidates), block_rows):
+        rows = candidates[begin : begin + block_rows]
+        if same_grid:
+            block = pack.values[rows].astype(np.float64)
+        else:
+            block, _rule = resample_to_grid(pack.grid, pack.values[rows].astype(np.float64), grid)
+        finite = np.isfinite(block)
+        run_ok_by_range = np.stack([finite[:, mask].all(axis=1) for mask in run_masks])
+        passed = run_ok_by_range.all(axis=0)
+        for local in np.flatnonzero(~passed).tolist():
+            run_failed_row = int(rows[local])
+            record = pack.records[run_failed_row]
+            failed = tuple(
+                effective[k] for k in range(len(effective)) if not run_ok_by_range[k, local]
+            )
+            skipped[run_failed_row] = SkippedSpectrum(
+                record.spectrum_id,
+                record.class_name,
+                SkipReason.UNMEASURED_IN_NEEDED_RANGE,
+                failed,
+            )
+        block = block[passed]
+        finite = finite[passed]
+        if block.size:
+            inside = block[:, run_need]
+            if float(inside.min()) < -_ROUNDING or float(inside.max()) > 1.0 + _ROUNDING:
+                raise AssertionError(  # pragma: no cover - the pack's values are in [0, 1]
+                    "internal error: a resampled value left [0, 1]"
+                )
+            del inside
+            np.clip(block, 0.0, 1.0, out=block)  # NaN stays NaN; undoes rounding at 0 and 1
+        measured += [mask_to_ranges(edges, finite[i]) for i in range(len(block))]
+        if policy is not None and len(block):
+            mask = _fill_rows(block, grid.wavelength_nm, policy)
+            filled_ranges += [mask_to_ranges(edges, mask[i]) for i in range(len(block))]
+        else:
+            filled_ranges += [() for _ in range(len(block))]
+        out[position : position + len(block)] = block  # float64 in [0, 1] -> float32 in [0, 1]
+        kept_rows += [int(r) for r in rows[passed]]
+        position += len(block)
+        report(
+            progress,
+            "resampling to the run grid",
+            min(begin + block_rows, len(candidates)),
+            len(candidates),
+        )
+    if position < len(candidates):
+        out = out[:position].copy()  # give back the rows of the skipped spectra
+    records = [pack.records[row] for row in kept_rows]
     return RunView(
         grid=grid,
-        values=final,
+        values=out,
         records=records,
         requested_ranges_nm=requested,
         left_out_ranges_nm=left_out,
@@ -594,8 +674,9 @@ def make_run_view(
         measured_ranges_nm=measured,
         fill=policy,
         filled_ranges_nm=filled_ranges,
-        skipped=skipped,
+        skipped=[skipped[row] for row in sorted(skipped)],
         pack_sha256=pack.content_sha256,
         same_grid=same_grid,
         pack_counts=class_dataset_counts(pack.records),
+        take_ownership=True,
     )

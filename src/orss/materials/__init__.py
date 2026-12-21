@@ -14,15 +14,26 @@ Public API::
     pack.classes
     pack.members("vegetation")
     pack.get(spectrum_id)
-    pack.sample("vegetation", numpy.random.default_rng(seed))  # uniform, over the whole pack
+    pack.sample_uniform(
+        "vegetation", numpy.random.default_rng(seed)
+    )  # uniform, over the whole pack
     pack.render_ready()  # values in [0, 1], no NaN: spectra measured over the whole pack range
     pack.exclusions  # every rejected spectrum with a reason code
 
     # What a run uses: spectra measured over every wavelength the run needs, on its grid.
-    view = pack.for_run(run_grid, band_set, leave_out_nm=opaque_water_vapour_ranges_nm())
+    view = pack.for_run(run_grid, band_set, leave_out_nm=OPAQUE_WATER_VAPOUR_NM)
     view.skipped_by_class, view.composition  # what was skipped and why; class make-up by dataset
-    sampler = view.sampler(numpy.random.SeedSequence(seed))  # hierarchical, one stream per class
-    sampler.draw("vegetation", 10)
+    sampler = view.sampler(
+        numpy.random.SeedSequence(seed),  # hierarchical, one stream per class
+        options_by_class={  # options per class (and per draw: draw(name, n, options=...))
+            "vegetation": SamplingOptions(scale="canopy"),
+            "soil": SamplingOptions(scale="sample"),
+        },
+    )
+    sampler.draw("vegetation", 10)  # ViewSpectrum: values on the run grid, run-grid has_missing
+
+    # Services build packs from JSON (a BuildRequest, with a JSON Schema):
+    pack = build_pack(paths, grid, request={"selection": {"categories": ["soil"]}})
 
 Rules, thresholds and their justification: ``docs/physics/materials.md``.
 
@@ -41,10 +52,17 @@ Constants:
   needs, 1340 to 1460 nm and 1790 to 1960 nm.
 * ``TIERS``, ``SCALES``: the reflectance tiers A to D with their expected Lambertian error, and
   the measurement scales ``sample``, ``canopy`` and ``unknown``.
+* ``BUILD_REQUEST_SCHEMA_VERSION``: the ``schema_version`` of a :class:`BuildRequest` (a pack
+  build described as JSON; ``build_request_json_schema()`` is its JSON Schema and
+  ``parse_build_request()`` checks one, naming the field path of every problem).
+* ``ProgressCallback``: the type of the optional ``progress(stage, done, total)`` argument of
+  ``MaterialPack.load`` and ``MaterialPack.for_run``.
 * ``COMMERCIAL_REDISTRIBUTABLE``: the default :class:`LicencePolicy`.
 * ``ANY_STATED``: the :class:`LicencePolicy` that admits every stated licence.
 
 Errors (all derive from :class:`MaterialError`): :class:`CollectionFormatError`,
+:class:`PackNotFoundError` (also a ``FileNotFoundError``), :class:`PackIntegrityError`,
+:class:`InvalidBuildRequestError`,
 :class:`UnsupportedFormatVersionError`, :class:`DuplicateCollectionError`,
 :class:`UnusableAxisError`, :class:`InvalidSelectionError`, :class:`MaterialPackFormatError`,
 :class:`PackExistsError`, :class:`PackVersionError`, :class:`PackLimitError`,
@@ -56,14 +74,17 @@ Errors (all derive from :class:`MaterialError`): :class:`CollectionFormatError`,
 from orss.errors import (
     CollectionFormatError,
     DuplicateCollectionError,
+    InvalidBuildRequestError,
     InvalidRunRequestError,
     InvalidSelectionError,
     MaterialError,
     MaterialPackFormatError,
     MixedScaleError,
     PackExistsError,
+    PackIntegrityError,
     PackLicenceError,
     PackLimitError,
+    PackNotFoundError,
     PackVersionError,
     PackWriteError,
     SamplingError,
@@ -72,7 +93,8 @@ from orss.errors import (
     UnsupportedFormatVersionError,
     UnusableAxisError,
 )
-from orss.materials.build import build_pack
+from orss.materials._build_entry import build_pack
+from orss.materials._progress import ProgressCallback
 from orss.materials.collection import CollectionFile, SourceRow, open_collection
 from orss.materials.licence import (
     ANY_STATED,
@@ -90,12 +112,23 @@ from orss.materials.pack import (
     SpectrumRecord,
 )
 from orss.materials.report import Exclusion, ExclusionReport, ReasonCode
+from orss.materials.request import (
+    BUILD_REQUEST_SCHEMA_VERSION,
+    BuildArguments,
+    BuildRequest,
+    ClassRuleRequest,
+    ProcessingRequest,
+    SelectionRequest,
+    build_request_json_schema,
+    parse_build_request,
+)
 from orss.materials.runview import (
     OPAQUE_WATER_VAPOUR_NM,
     FillPolicy,
     RunView,
     SkippedSpectrum,
-    opaque_water_vapour_ranges_nm,
+    SkipReason,
+    ViewSpectrum,
 )
 from orss.materials.sampling import (
     ClassSampler,
@@ -125,6 +158,7 @@ from orss.materials.tiers import (
 __all__ = [
     "ALBEDO_GEOMETRIES",
     "ANY_STATED",
+    "BUILD_REQUEST_SCHEMA_VERSION",
     "COMMERCIAL_REDISTRIBUTABLE",
     "DEFAULT_GEOMETRIES",
     "DEFAULT_PACK_LIMITS",
@@ -134,7 +168,10 @@ __all__ = [
     "SELECTABLE_QUANTITIES",
     "TIERS",
     "TIGHT_PACK_LIMITS",
+    "BuildArguments",
+    "BuildRequest",
     "ClassRule",
+    "ClassRuleRequest",
     "ClassSampler",
     "CollectionFile",
     "CollectionFormatError",
@@ -142,6 +179,7 @@ __all__ = [
     "Exclusion",
     "ExclusionReport",
     "FillPolicy",
+    "InvalidBuildRequestError",
     "InvalidRunRequestError",
     "InvalidSelectionError",
     "LicenceDecision",
@@ -152,13 +190,17 @@ __all__ = [
     "MaterialPackFormatError",
     "MixedScaleError",
     "PackExistsError",
+    "PackIntegrityError",
     "PackLicenceError",
     "PackLimitError",
     "PackLimits",
+    "PackNotFoundError",
     "PackSpectrum",
     "PackVersionError",
     "PackWriteError",
     "ProcessingOptions",
+    "ProcessingRequest",
+    "ProgressCallback",
     "ReasonCode",
     "ReflectanceTier",
     "RunView",
@@ -166,6 +208,8 @@ __all__ = [
     "SamplingMode",
     "SamplingOptions",
     "Selection",
+    "SelectionRequest",
+    "SkipReason",
     "SkippedSpectrum",
     "SourceRow",
     "SpectrumRecord",
@@ -173,11 +217,13 @@ __all__ = [
     "UnknownSpectrumError",
     "UnsupportedFormatVersionError",
     "UnusableAxisError",
+    "ViewSpectrum",
     "build_pack",
+    "build_request_json_schema",
     "class_generator",
     "measurement_scale",
-    "opaque_water_vapour_ranges_nm",
     "open_collection",
+    "parse_build_request",
     "reflectance_tier",
     "selection_probabilities",
     "tier_info",

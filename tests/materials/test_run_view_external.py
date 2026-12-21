@@ -23,10 +23,10 @@ import pytest
 
 from orss.core import SpectralGrid
 from orss.materials import (
+    OPAQUE_WATER_VAPOUR_NM,
     MaterialPack,
     SamplingOptions,
     build_pack,
-    opaque_water_vapour_ranges_nm,
 )
 from orss.services.specs.presets import load_preset
 
@@ -71,7 +71,7 @@ def test_sentinel2_view_has_usable_spectra_and_every_record_field(pack: Material
     assert {r.reflectance_tier for r in pack.records} <= {"A", "B", "C", "D"}
     assert {r.scale for r in pack.records} <= {"sample", "canopy"}
     ranges = sentinel2_ranges()
-    leave_out = opaque_water_vapour_ranges_nm()
+    leave_out = OPAQUE_WATER_VAPOUR_NM
     view = pack.for_run(pack.grid, ranges, leave_out_nm=leave_out)
     strict = pack.for_run(pack.grid, ranges)
     assert len(view) >= len(strict)
@@ -100,7 +100,7 @@ def test_hierarchical_sampling_is_not_dominated_by_one_dataset(pack: MaterialPac
     (measured 0.73) and hierarchical draws do not: the largest dataset share of the draws is
     below MAX_HIERARCHICAL_SHARE for vegetation and man_made, and it is within 5 standard
     errors of 1/D (D datasets in the view; the share's standard error is sqrt(p(1-p)/n))."""
-    view = pack.for_run(pack.grid, sentinel2_ranges(), leave_out_nm=opaque_water_vapour_ranges_nm())
+    view = pack.for_run(pack.grid, sentinel2_ranges(), leave_out_nm=OPAQUE_WATER_VAPOUR_NM)
     for index, class_name in enumerate(("vegetation", "man_made")):
         members = [view.records[r] for r in view.rows(class_name)]
         datasets = {label(r) for r in members}

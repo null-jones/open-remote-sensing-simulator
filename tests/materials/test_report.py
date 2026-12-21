@@ -132,3 +132,13 @@ def test_detail_is_capped() -> None:
     assert len(cut) == MAX_DETAIL
     assert cut.endswith("…")
     assert truncate("y" * MAX_DETAIL) == "y" * MAX_DETAIL
+
+
+def test_every_reason_code_has_a_description_and_only_the_gap_reason_is_legacy() -> None:
+    """WP-1.3j item 10: each ReasonCode member carries a description for language-model-facing
+    messages; ``GAP_TOO_WIDE`` is kept for reading old packs and marked legacy."""
+    for code in ReasonCode:
+        assert len(code.description) > 20
+        assert code.description.islower() or code.description[0].islower()
+    assert [c for c in ReasonCode if c.is_legacy] == [ReasonCode.GAP_TOO_WIDE]
+    assert ReasonCode("gap_too_wide") is ReasonCode.GAP_TOO_WIDE  # old packs still read
