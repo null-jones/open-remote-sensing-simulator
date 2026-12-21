@@ -490,6 +490,15 @@ def test_compute_refuses_a_solar_spectrum_that_does_not_cover_the_grid() -> None
         short.compute(state(), geometry(), GRIDS["vis"])
 
 
+def test_an_unsupported_asymmetry_is_refused_before_any_other_validity_check() -> None:
+    """Finding 1/2: the asymmetry check comes first in ``compute``, so the message names it
+    even when the state would also fail the slant-depth check (aod 5 at 450 nm)."""
+    with pytest.raises(OutsideAnalyticValidityError, match="aerosol_asymmetry"):
+        BACKENDS["vis"].compute(
+            state(aerosol_asymmetry=-0.9999, aod_550nm=5.0), geometry(), GRIDS["vis"]
+        )
+
+
 def test_compute_error_types_are_the_documented_atmosphere_errors() -> None:
     """Finding 2: ``TableValueError`` is not what a refusal looks like."""
     with pytest.raises(OutsideAnalyticValidityError) as info:
@@ -714,6 +723,16 @@ def test_the_fast_path_evaluates_the_quadrature_at_far_fewer_wavelengths(
     assert 0 < sum(calls) < 100
 
 
+def test_interpolation_doubles_its_nodes_until_the_series_has_converged() -> None:
+    """Finding 4: starting from 8 Chebyshev nodes (error about 1e-2) the number of nodes is
+    doubled until the tail of the series is below 1e-9, so the result is within the stated
+    1e-8 of direct evaluation even though the start was far too coarse. A series accepted
+    without the convergence test would be off by 1e-3 or more."""
+    layer = _wide_layer(300, 0.7)
+    direct = spherical_albedo(layer, interpolation_nodes=None)
+    assert spherical_albedo(layer, interpolation_nodes=8) == pytest.approx(direct, rel=1e-8, abs=0)
+
+
 def test_albedo_falls_back_to_direct_evaluation_when_interpolation_does_not_converge(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -738,6 +757,22 @@ def test_albedo_with_repeated_and_zero_optical_depths() -> None:
     assert (result[[1, 4]] > 0.0).all()
     assert result[4] > result[1]
     assert result == pytest.approx(spherical_albedo(layer, interpolation_nodes=None), rel=1e-13)
+
+
+def test_albedo_on_a_long_grid_with_a_zero_optical_depth_entry() -> None:
+    """Finding 4: a zero optical depth among many distinct positive ones (the interpolation
+    runs in ``ln tau``) gives albedo 0 there and the direct values elsewhere, with no
+    warning (``ln 0`` would otherwise be evaluated)."""
+    layer = _wide_layer(300, 0.7)
+    tau_r = layer.tau_rayleigh.copy()
+    tau_a = layer.tau_aerosol.copy()
+    tau_r[5] = 0.0
+    tau_a[5] = 0.0
+    holed = LayerOptics(tau_r, tau_a, layer.aerosol_single_scattering_albedo, 0.7)
+    result = spherical_albedo(holed)
+    assert result[5] == 0.0
+    direct = spherical_albedo(holed, interpolation_nodes=None)
+    assert result == pytest.approx(direct, rel=1e-8, abs=0)
 
 
 def test_the_all_zero_layer_has_zero_albedo() -> None:

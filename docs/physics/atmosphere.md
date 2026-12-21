@@ -360,9 +360,9 @@ maximum error 8×10⁻¹², 3×10⁻¹² and 5×10⁻¹⁰ for `g` = 0.7, −0.9
 6×10⁻⁶, which is why the default is 32). The stated tolerance is **10⁻⁸ relative change of the
 albedo** with respect to direct evaluation at every wavelength; the test asserts it for
 `g` = −0.999, 0, 0.7 and 0.999 on 211 and 2101 points and for every output table of `compute`
-(all other tables are unaffected). Timing: see the WP-1.4f report; the cost per `compute` fell
-from 38 ms to 10 ms (211 points) and from 277 ms to 39 ms (2101 points), the albedo's share going
-from 95 % to a few percent.
+(all other tables are unaffected). Timing (minimum of 7 runs, one machine, `g = 0.7`): `compute` takes 8.6 ms instead of 30 ms
+on 211 points and 25 ms instead of 221 ms on 2101 points; the albedo had been about 95 % of the
+time.
 
 **Confidence.** The derivation is mine and I have not checked the expression against a
 published value or a multiple-scattering code. It is exact *within* single scattering, but
