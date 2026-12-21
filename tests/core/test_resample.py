@@ -314,21 +314,51 @@ def test_rebin_target_bin_partially_outside_is_nan() -> None:
 
 def test_disjoint_target_raises_instead_of_all_nan() -> None:
     """WP-1.1 AC3: a target grid with no overlap at all (micrometres passed as nanometres)
-    raises GridMismatchError for both methods and both entry points; grids touching at one
-    end point also count as disjoint."""
+    raises GridMismatchError for both methods and both entry points, with the message of
+    each method's own rule."""
     source = SpectralGrid.regular(500.0, 600.0, 1.0)
     s = Spectrum(source, np.ones(source.size), Quantity.RADIANCE)
-    for far in (
-        SpectralGrid([0.4, 2.5]),
-        SpectralGrid([1000.0, 2000.0]),
-        SpectralGrid([600.0, 700.0]),
-    ):
-        for method in (interpolate, rebin):
-            with pytest.raises(GridMismatchError, match="does not overlap"):
-                method(s, far)
-        for array_method in (interpolate_array, rebin_array):
-            with pytest.raises(GridMismatchError, match="micrometres"):
-                array_method(s.values, source, far)
+    for far in (SpectralGrid([0.4, 2.5]), SpectralGrid([1000.0, 2000.0])):
+        with pytest.raises(GridMismatchError, match="share no wavelength"):
+            interpolate(s, far)
+        with pytest.raises(GridMismatchError, match="positive width"):
+            rebin(s, far)
+        with pytest.raises(GridMismatchError, match=r"share no wavelength.*micrometres"):
+            interpolate_array(s.values, source, far)
+        with pytest.raises(GridMismatchError, match=r"positive width.*micrometres"):
+            rebin_array(s.values, source, far)
+
+
+def test_grids_touching_at_one_point_follow_each_methods_rule() -> None:
+    """WP-1.1c item 7: interpolate evaluates a target that shares exactly one point (the end
+    node) with the source: that point gets its value and the rest is NaN, nothing raises.
+    rebin needs target bins inside the source with positive overlap, so touching spans
+    raise. Both at the source's upper and lower end, for both entry points."""
+    source = SpectralGrid.regular(500.0, 600.0, 1.0)
+    values = np.linspace(1.0, 2.0, source.size)  # f(500) = 1, f(600) = 2
+    s = Spectrum(source, values, Quantity.REFLECTANCE)
+    above = SpectralGrid([600.0, 700.0])
+    below = SpectralGrid([400.0, 500.0])
+    for target, shared_value, shared_index in ((above, 2.0, 0), (below, 1.0, 1)):
+        for result in (
+            interpolate(s, target).values,
+            interpolate_array(values, source, target),
+        ):
+            assert result[shared_index] == pytest.approx(shared_value, rel=1e-15, abs=0)
+            assert np.isnan(result[1 - shared_index])
+        with pytest.raises(GridMismatchError, match="positive width"):
+            rebin(s, target)
+        with pytest.raises(GridMismatchError, match="positive width"):
+            rebin_array(values, source, target)
+
+
+def test_positive_overlap_without_a_complete_bin_is_all_nan_not_an_error() -> None:
+    """WP-1.1c item 7: rebin raises only for spans that do not overlap with positive width.
+    Target [550, 700] overlaps [500, 600] over 50 nm, but its bins [550, 625] and [625, 700]
+    are not inside the source, so the result is NaN without an exception."""
+    source = SpectralGrid.regular(500.0, 600.0, 1.0)
+    s = Spectrum(source, np.ones(source.size), Quantity.RADIANCE)
+    assert np.isnan(rebin(s, SpectralGrid([550.0, 700.0])).values).all()
 
 
 def test_non_grid_arguments_raise_invalid_grid_error() -> None:
@@ -521,7 +551,11 @@ def test_array_functions_work_in_bounded_chunks(monkeypatch: pytest.MonkeyPatch)
 
 
 def test_array_functions_treat_masked_elements_as_missing() -> None:
-    """WP-1.1 AC3 (item 5): a masked element is NaN for the NaN rule, never its fill value."""
+    """WP-1.1 AC3 (item 5): a masked element is NaN for the NaN rule, never its fill value.
+
+    The masked sample sits at 425 nm with the fill value -9999. Targets are every 10 nm
+    (all on source nodes, so interpolation never gives 425 nm any weight) plus 425.5 nm,
+    strictly between the nodes 425 and 426, which does weight the masked sample (0.5)."""
     source = SpectralGrid.regular(400.0, 500.0, 1.0)
     target = SpectralGrid.regular(400.0, 500.0, 10.0)
     data = np.ones(source.size)
@@ -530,6 +564,15 @@ def test_array_functions_treat_masked_elements_as_missing() -> None:
     for method in (interpolate_array, rebin_array):
         out = method(masked, source, target)
         assert not (out < 0).any()
+    # interpolation between nodes next to the masked sample: NaN with the mask, a large
+    # negative number (0.5 * -9999 + 0.5 = -4999) if the mask were dropped.
+    between = SpectralGrid([420.0, 425.5, 430.0])
+    with_mask = interpolate_array(masked, source, between)
+    assert np.isnan(with_mask[1])
+    np.testing.assert_array_equal(with_mask[[0, 2]], [1.0, 1.0])
+    dropped = interpolate_array(data, source, between)
+    assert dropped[1] == pytest.approx(0.5 * -9999.0 + 0.5, rel=1e-12, abs=0)
+    assert dropped[1] < -1000.0
     out = rebin_array(masked, source, target)
     # 425 nm lies in the target bins [415, 425] and [425, 435] (its own bin straddles 425).
     assert np.isnan(out[2])
@@ -537,6 +580,7 @@ def test_array_functions_treat_masked_elements_as_missing() -> None:
     assert np.isfinite(out[[0, 1, 4]]).all()
     s = Spectrum(source, masked, Quantity.RADIANCE)
     np.testing.assert_array_equal(rebin(s, target).values, out)
+    np.testing.assert_array_equal(interpolate(s, between).values, with_mask)
 
 
 def test_array_functions_reject_bad_values() -> None:
