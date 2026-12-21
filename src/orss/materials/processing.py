@@ -923,6 +923,7 @@ def prepare(
     coverage_nm: tuple[float, float] | None,
     options: ProcessingOptions,
     sunlit: bool = False,
+    simulated: bool = False,
 ) -> Prepared | Rejected:
     """Rules R1, R2 and R6 for one spectrum on an ascending nm axis (module docstring).
 
@@ -935,6 +936,9 @@ def prepare(
         options: thresholds.
         sunlit: the spectrum was measured under sunlight (:func:`is_sunlit`): the water-vapour
             bands of ``options.sunlit_water_bands_nm`` are marked ``opaque_atmosphere``.
+        simulated: the spectrum is modelled, not measured: it may be constant or run straight
+            (an ideal flat panel), so the constant-spectrum and provider-bridge screens, which
+            detect artefacts of measurement files, do not apply.
 
     Returns:
         :class:`Prepared`, or :class:`Rejected` with the reason and the numbers behind it.
@@ -1014,7 +1018,7 @@ def prepare(
             ),
         )
 
-    if n_in >= 2 and bool(np.all(values_in == values_in[0])):
+    if not simulated and n_in >= 2 and bool(np.all(values_in == values_in[0])):
         return Rejected(
             ReasonCode.CONSTANT_VALUES,
             f"all {n_in} finite values in the pack range equal {values_in[0]:.6g}: not a spectrum",
@@ -1053,7 +1057,11 @@ def prepare(
         for low, high in options.sunlit_water_bands_nm:
             opaque |= (axis >= low * (1.0 - SNAP_RTOL)) & (axis <= high * (1.0 + SNAP_RTOL))
     bridge = find_provider_bridges(
-        axis, data, options.max_gap_nm, options.bridge_max_residual, options.bridge_min_width_nm
+        axis,
+        data,
+        options.max_gap_nm,
+        0.0 if simulated else options.bridge_max_residual,
+        options.bridge_min_width_nm,
     )
     spike = np.zeros(axis.size, dtype=bool)
     if options.spike_sigma > 0.0:
