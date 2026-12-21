@@ -180,8 +180,8 @@ string. It holds the selection, the processing options, the class rules and the 
 `created`; unknown fields are refused. The dataclasses (`Selection`, `ProcessingOptions`,
 `ClassRule`) stay the internal form and the one place where a value is checked in depth; the model
 checks types, vocabularies and obvious bounds, and its JSON Schema
-(`build_request_json_schema()`, draft 2020-12, in the style of `orss schema export`; wiring it into
-that command is the services layer's) carries the descriptions, enums and defaults. An invalid
+(`build_request_json_schema()`, draft 2020-12; `orss schema export` writes it as
+`schemas/material_pack_build_request.schema.json` with the spec schemas) carries the descriptions, enums and defaults. An invalid
 request raises `InvalidBuildRequestError` whose `issues` start with the field path and say what is
 valid.
 

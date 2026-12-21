@@ -582,7 +582,7 @@ than half understood.
 ## JSON Schema
 
 ```bash
-orss schema export                 # writes schemas/{scene,sensor,atmosphere,run}.schema.json
+orss schema export                 # writes schemas/{scene,sensor,atmosphere,run,material_pack_build_request}.schema.json
 orss schema export --out DIR       # somewhere else
 orss schema export --check         # writes nothing; exit 1 if any file is missing, stale or extra
 ```

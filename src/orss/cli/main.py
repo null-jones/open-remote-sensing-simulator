@@ -144,7 +144,8 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
             ),
         ] = False,
     ) -> None:
-        """Write one JSON Schema file per spec document (scene, sensor, atmosphere, run)."""
+        """Write one JSON Schema file per spec document (scene, sensor, atmosphere, run) and one for
+        the material-pack build request."""
         # Imported here so that commands such as `orss doctor` do not load the models.
         from orss.errors import SchemaExportError
         from orss.services.specs.schema_export import check_json_schemas, export_json_schemas

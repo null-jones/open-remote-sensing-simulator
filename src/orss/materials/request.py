@@ -17,8 +17,8 @@ The request does not hold the collection files or the grid: a service supplies t
 policy is built in Python with :class:`~orss.materials.LicencePolicy`.
 
 :func:`build_request_json_schema` is the JSON Schema (draft 2020-12) in the style of
-``orss schema export`` (``orss.services.specs.schema_export``); wiring it into that command
-belongs to the services layer.
+``orss schema export`` (``orss.services.specs.schema_export``), which writes it as
+``material_pack_build_request.schema.json`` with the other schemas.
 """
 
 from __future__ import annotations
@@ -48,8 +48,10 @@ from orss.materials.selection import (
     ProcessingOptions,
     Selection,
 )
+from orss.specs.base import field_title
 
 __all__ = [
+    "BUILD_REQUEST_KIND",
     "BUILD_REQUEST_SCHEMA_VERSION",
     "LICENCE_POLICIES",
     "BuildArguments",
@@ -63,9 +65,11 @@ __all__ = [
 
 BUILD_REQUEST_SCHEMA_VERSION: Final = "1.0.0"
 JSON_SCHEMA_DIALECT: Final = "https://json-schema.org/draft/2020-12/schema"
+#: The document kind of the schema file ``material_pack_build_request.schema.json``.
+BUILD_REQUEST_KIND: Final = "material_pack_build_request"
 SCHEMA_ID: Final = (
     "https://github.com/null-jones/open-remote-sensing-simulator/schemas/"
-    "material_pack_build_request.schema.json"
+    f"{BUILD_REQUEST_KIND}.schema.json"
 )
 
 #: The licence policies a request can name.
@@ -104,7 +108,9 @@ Quantity = Annotated[
 class _Model(BaseModel):
     """Frozen, unknown fields refused, NaN and infinity refused."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, allow_inf_nan=False, field_title_generator=field_title
+    )
 
 
 class SelectionRequest(_Model):
@@ -435,7 +441,7 @@ def parse_build_request(data: object) -> BuildRequest:
 def _add_titles(schema: dict[str, Any]) -> None:
     for definition in [schema, *schema.get("$defs", {}).values()]:
         for name, prop in definition.get("properties", {}).items():
-            prop.setdefault("title", name.replace("_nm", " (nm)").replace("_", " ").capitalize())
+            prop.setdefault("title", field_title(name))
 
 
 def build_request_json_schema() -> dict[str, Any]:

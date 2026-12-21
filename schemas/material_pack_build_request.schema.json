@@ -1,0 +1,388 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/null-jones/open-remote-sensing-simulator/schemas/material_pack_build_request.schema.json",
+  "$defs": {
+    "ClassRuleRequest": {
+      "additionalProperties": false,
+      "description": "One rule assigning a material class (see :class:`orss.materials.ClassRule`); at least one\nof ``categories`` and ``name_patterns`` is required.",
+      "properties": {
+        "class_name": {
+          "description": "Class name: [A-Za-z0-9][A-Za-z0-9_.-]*, at most 128 characters.",
+          "title": "Class name",
+          "type": "string"
+        },
+        "categories": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "lunar",
+                  "man_made",
+                  "meteorite",
+                  "mineral",
+                  "mixture",
+                  "npv",
+                  "organic_compound",
+                  "other",
+                  "rock",
+                  "snow_ice",
+                  "soil",
+                  "vegetation",
+                  "water"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "material_category values the rule matches.",
+          "title": "Categories"
+        },
+        "name_patterns": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Glob patterns on material_name (case-insensitive).",
+          "title": "Name patterns"
+        }
+      },
+      "required": [
+        "class_name"
+      ],
+      "title": "ClassRuleRequest",
+      "type": "object"
+    },
+    "ProcessingRequest": {
+      "additionalProperties": false,
+      "description": "Thresholds of the processing rules (see :class:`orss.materials.ProcessingOptions`; the\ndefaults are justified in docs/physics/materials.md section 4).",
+      "properties": {
+        "max_gap_nm": {
+          "default": 10.0,
+          "description": "Widest filled gap, nm (also the widest step of a source axis that is not a hole).",
+          "minimum": 0,
+          "title": "Max gap (nm)",
+          "type": "number"
+        },
+        "max_fill_error": {
+          "default": 0.0025,
+          "description": "Curvature guard of a fill, reflectance.",
+          "minimum": 0,
+          "title": "Max fill error",
+          "type": "number"
+        },
+        "clip_tolerance": {
+          "default": 0.02,
+          "description": "Values within this of 0 or 1 are clipped and recorded; beyond it they are marked missing.",
+          "exclusiveMaximum": 0.5,
+          "minimum": 0,
+          "title": "Clip tolerance",
+          "type": "number"
+        },
+        "max_out_of_range_fraction": {
+          "default": 0.05,
+          "description": "Share of out-of-range samples above which a spectrum is excluded.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Max out of range fraction",
+          "type": "number"
+        },
+        "noise_threshold": {
+          "default": 0.002,
+          "description": "Noise level (reflectance) above which a 50 nm window is marked noisy.",
+          "exclusiveMinimum": 0,
+          "title": "Noise threshold",
+          "type": "number"
+        },
+        "noise_max_step_nm": {
+          "default": 2.0,
+          "description": "Largest sample step, nm, at which noise is estimated.",
+          "exclusiveMinimum": 0,
+          "title": "Noise max step (nm)",
+          "type": "number"
+        },
+        "min_measured_fraction": {
+          "default": 0.55,
+          "description": "Share of the pack range, by nanometres, that must be measured.",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Min measured fraction",
+          "type": "number"
+        },
+        "required_ranges_nm": {
+          "description": "[low_nm, high_nm] ranges that must be fully measured (nanometres).",
+          "items": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "title": "Required ranges (nm)",
+          "type": "array"
+        },
+        "min_source_samples": {
+          "default": 10,
+          "description": "Fewest valid source samples inside the pack range.",
+          "minimum": 2,
+          "title": "Min source samples",
+          "type": "integer"
+        },
+        "scale_median_limit": {
+          "default": 1.5,
+          "description": "Median value above which a spectrum is refused as percent or scaled integers.",
+          "exclusiveMinimum": 1,
+          "title": "Scale median limit",
+          "type": "number"
+        },
+        "sunlit_water_bands_nm": {
+          "description": "[low_nm, high_nm] water-vapour bands marked missing in spectra measured under sunlight (a convention; see docs/physics/materials.md). [] turns the rule off.",
+          "items": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "title": "Sunlit water bands (nm)",
+          "type": "array"
+        },
+        "bridge_max_residual": {
+          "default": 1e-06,
+          "description": "Largest departure (reflectance) from a straight line for a run of samples to count as drawn in by the provider. 0 turns the rule off.",
+          "minimum": 0,
+          "title": "Bridge max residual",
+          "type": "number"
+        },
+        "bridge_min_width_nm": {
+          "default": 20.0,
+          "description": "Narrowest straight run, nm, that counts as drawn in by the provider.",
+          "minimum": 0,
+          "title": "Bridge min width (nm)",
+          "type": "number"
+        },
+        "noise_relative_threshold": {
+          "default": 0.01,
+          "description": "Noise must also exceed this fraction of the local reflectance for a window to be marked noisy.",
+          "minimum": 0,
+          "title": "Noise relative threshold",
+          "type": "number"
+        },
+        "coarse_noise_lag_nm": {
+          "default": 10.0,
+          "description": "Lag, nm, of the noise screen for coarse or resampled data. 0 turns it off.",
+          "minimum": 0,
+          "title": "Coarse noise lag (nm)",
+          "type": "number"
+        },
+        "spike_sigma": {
+          "default": 8.0,
+          "description": "Robust standard deviations by which an isolated sample must depart to be a spike.",
+          "exclusiveMinimum": 0,
+          "title": "Spike sigma",
+          "type": "number"
+        },
+        "spike_min_amplitude": {
+          "default": 0.03,
+          "description": "Smallest departure (reflectance) of a spike.",
+          "minimum": 0,
+          "title": "Spike min amplitude",
+          "type": "number"
+        },
+        "zero_pair_min_median": {
+          "default": 0.1,
+          "description": "Median of a spectrum's non-zero values above which two consecutive exact zeros are a zero run.",
+          "minimum": 0,
+          "title": "Zero pair min median",
+          "type": "number"
+        }
+      },
+      "title": "ProcessingRequest",
+      "type": "object"
+    },
+    "SelectionRequest": {
+      "additionalProperties": false,
+      "description": "Which spectra enter the pack (see :class:`orss.materials.Selection`).",
+      "properties": {
+        "quantity": {
+          "default": "reflectance",
+          "description": "Physical quantity of the spectra: a fraction from 0 to 1.",
+          "enum": [
+            "emissivity",
+            "reflectance",
+            "transmittance"
+          ],
+          "title": "Quantity",
+          "type": "string"
+        },
+        "geometries": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "biconical",
+                  "bidirectional",
+                  "bihemispherical",
+                  "directional",
+                  "directional_hemispherical",
+                  "hemispherical_conical",
+                  "hemispherical_directional",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Allowed measurement geometries (OpenSpecLib vocabulary). null: the default list ['biconical', 'bihemispherical', 'directional_hemispherical', 'hemispherical_conical', 'hemispherical_directional']; 'unknown' is excluded unless listed.",
+          "title": "Geometries"
+        },
+        "coverage_nm": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "[start_nm, stop_nm] that the first to last finite sample of every spectrum must cover (wavelengths in nanometres); null: no such requirement.",
+          "title": "Coverage (nm)"
+        },
+        "categories": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "lunar",
+                  "man_made",
+                  "meteorite",
+                  "mineral",
+                  "mixture",
+                  "npv",
+                  "organic_compound",
+                  "other",
+                  "rock",
+                  "snow_ice",
+                  "soil",
+                  "vegetation",
+                  "water"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Allowed material_category values; null: all.",
+          "title": "Categories"
+        },
+        "name_patterns": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Glob patterns (* ? [...]) matched case-insensitively against the whole material_name; a spectrum is kept if any matches; null: all.",
+          "title": "Name patterns"
+        },
+        "include_simulated": {
+          "default": false,
+          "description": "Keep spectra flagged as simulated (modelled, not measured).",
+          "title": "Include simulated",
+          "type": "boolean"
+        }
+      },
+      "title": "SelectionRequest",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Everything :func:`orss.materials.build_pack` takes except the files and the grid.",
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0",
+      "default": "1.0.0",
+      "description": "Version of this request format.",
+      "title": "Schema version",
+      "type": "string"
+    },
+    "selection": {
+      "$ref": "#/$defs/SelectionRequest",
+      "description": "Which spectra enter the pack.",
+      "title": "Selection"
+    },
+    "processing": {
+      "$ref": "#/$defs/ProcessingRequest",
+      "description": "Thresholds of the processing rules.",
+      "title": "Processing"
+    },
+    "class_rules": {
+      "description": "Ordered rules assigning material classes; the first match wins; a spectrum no rule matches takes its material_category as its class.",
+      "items": {
+        "$ref": "#/$defs/ClassRuleRequest"
+      },
+      "title": "Class rules",
+      "type": "array"
+    },
+    "licence_policy": {
+      "default": "commercial_redistributable",
+      "description": "Licence policy by name: 'commercial_redistributable' admits licences that allow commercial redistribution; 'any_stated' admits every stated licence (research only: the pack is not redistributable).",
+      "enum": [
+        "commercial_redistributable",
+        "any_stated"
+      ],
+      "title": "Licence policy",
+      "type": "string"
+    },
+    "created": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "RFC 3339 date-time to record in the pack; null: none (reproducible).",
+      "title": "Created"
+    }
+  },
+  "title": "BuildRequest",
+  "type": "object"
+}
