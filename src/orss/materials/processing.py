@@ -110,12 +110,10 @@ COARSE_MIN_RESIDUALS: Final = 10
 #: The coarse screen's absolute threshold is this multiple of ``noise_threshold`` (0.012 by
 #: default), and its relative one this multiple of ``noise_relative_threshold`` (0.03): its
 #: windows are 3 times wider and its lag 5 times longer than the fine screen's, so curvature the
-#: fine screen's cubic removes remains in its second differences. Chosen on the release
-#: (``docs/physics/materials.md`` section 4.4): at these values 0.5 % of the windows of
-#: laboratory spectra and 6 % of those of a field set of known noise (NGEE Arctic) are flagged;
-#: at the fine screen's own values (x1, x3) 1.2 % and 11 %, and the extra laboratory windows are
-#: mostly instrument noise in the blue and at the detector edges that the fine screen misses
-#: only because it needs 1 nm steps.
+#: fine screen's cubic removes remains in its second differences. Chosen by a grid over the
+#: factors on the release (``docs/physics/materials.md`` section 4.4): lower values flagged many
+#: more laboratory spectra (USGS 8.6 % to 32 % of its spectra at the first trial), and the extra
+#: windows at these values are mostly real instrument noise in the blue and at detector edges.
 COARSE_THRESHOLD_FACTOR: Final = 6.0
 COARSE_RELATIVE_FACTOR: Final = 3.0
 #: A coarse window is noise only if its roughness at twice the lag is below this multiple of
