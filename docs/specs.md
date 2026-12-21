@@ -220,6 +220,10 @@ detector:                     # optional; defaults (a silicon VNIR class) except
   dark_current_electrons_per_s: 10
   bit_depth: 14               # 1 to 32
   gain_electrons_per_dn: null # default: full well / (2**bit_depth - 1)
+  bias_dn: null               # offset level in DN, 0 to below the largest DN; default from the dark noise (below)
+  prnu_relative_std: 0        # per-pixel gain non-uniformity, 0 to 0.1; default 0
+  drnu_relative_std: 0        # dark-current non-uniformity (log-normal), 0 to 2; default 0
+  offset_nonuniformity_electrons: 0  # additive per-pixel offset std in e-; default 0
 optics:                       # optional
   aperture_diameter_mm: 25    # needed for DN; f-number must be >= 0.5
   transmission: 0.9           # (0, 1]
@@ -264,6 +268,16 @@ list.
 **Detector.** The defaults describe a generic silicon VNIR area-array class; they are not
 appropriate beyond about 1000 nm, where silicon stops responding. Give a SWIR detector its own
 values.
+
+**Default bias.** When `bias_dn` is null it is `ceil(0.5 + 3 σ / gain)` DN, at least 2 and below the
+largest DN (0 for a 1-bit detector), with `σ = sqrt(read_noise² + dark_current × integration_time +
+offset_nonuniformity² + (drnu × dark_current × integration_time)²)` electrons and `gain` the conversion
+gain in electrons per DN (EMVA 1288 Release 4.0, sections 2.7 and 6.5: fewer than 0.5% of dark
+pixels at DN 0). The earlier fixed default of 2 DN clipped 18% of dark pixels at 14 bits and 41% at
+16 bits. **The DN of existing documents change**: a document without `bias_dn` gets a larger bias
+above 12 bits (the default 12-bit detector keeps 2). An explicit `bias_dn` is unchanged. DN 0 is
+reserved for no-data in the simulator's output, so valid readings are at least 1
+(`docs/physics/instrument.md`, section 3b).
 
 **Checks within a sensor:** band ids are unique (also reported alongside field errors); a
 regular generator has `start_nm < stop_nm`, whole steps and at most 4096 bands; a GSD camera

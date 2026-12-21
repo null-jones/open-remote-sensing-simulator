@@ -25,6 +25,7 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import AllowInfNan, Field, Strict, model_validator
 
+from orss.instrument._defaults import default_bias_dn
 from orss.specs.base import (
     MIN_FWHM_NM,
     MIN_GRID_STEP_NM,
@@ -400,6 +401,80 @@ class Detector(SpecModel):
         description="Electrons per DN. Defaults to full_well_electrons / (2**bit_depth - 1), so "
         "a full well maps to the largest DN.",
     )
+    bias_dn: FiniteFloat | None = Field(
+        default=None,
+        ge=0,
+        description="Offset (bias) level in DN added to every reading before rounding and "
+        "clipping, so that read noise on a dark pixel is not clipped at DN 0. Must be below the "
+        "largest DN. Default (null): ceil(0.5 + 3 sigma / gain) DN, at least 2 and below the "
+        "largest DN (0 for a 1-bit detector), with sigma the dark noise in electrons "
+        "sqrt(read_noise^2 + dark_current * integration_time + offset_nonuniformity^2 + "
+        "(drnu * dark_current * integration_time)^2) and gain the conversion gain; this keeps "
+        "fewer than 0.5% of dark pixels at DN 0 (EMVA 1288 Release 4.0, 2.7 and 6.5).",
+    )
+    prnu_relative_std: FiniteFloat = Field(
+        default=0.0,
+        ge=0,
+        le=0.1,
+        description="Photo-response non-uniformity: relative standard deviation of the "
+        "per-pixel gain (mean 1), 0 to 0.1. 0 means a uniform array. Typical silicon: "
+        "0.005 to 0.02.",
+    )
+    drnu_relative_std: FiniteFloat = Field(
+        default=0.0,
+        ge=0,
+        le=2.0,
+        description="Dark-current non-uniformity: relative standard deviation of the per-pixel "
+        "multiplicative factor on the dark rate (log-normal, mean 1), 0 to 2. 0 means a "
+        "uniform array.",
+    )
+    offset_nonuniformity_electrons: FiniteFloat = Field(
+        default=0.0,
+        ge=0,
+        le=1.0e6,
+        description="Offset non-uniformity (EMVA 1288 DSNU): standard deviation in electrons "
+        "of the additive per-pixel offset applied after read noise. 0 means a uniform array.",
+    )
+
+    @property
+    def effective_gain_electrons_per_dn(self) -> float:
+        """The gain used: ``gain_electrons_per_dn``, or ``full_well / (2**bit_depth - 1)``."""
+        if self.gain_electrons_per_dn is not None:
+            return float(self.gain_electrons_per_dn)
+        return float(self.full_well_electrons / (2**self.bit_depth - 1))
+
+    @property
+    def effective_bias_dn(self) -> float:
+        """The bias level used: ``bias_dn``, or the default rule of
+        :func:`orss.instrument._defaults.default_bias_dn` (the same one
+        :class:`~orss.instrument.DetectorParameters` applies)."""
+        if self.bias_dn is not None:
+            return self.bias_dn
+        return default_bias_dn(
+            bit_depth=self.bit_depth,
+            gain_electrons_per_dn=self.effective_gain_electrons_per_dn,
+            read_noise_electrons=self.read_noise_electrons,
+            dark_electrons=self.dark_current_electrons_per_s * self.integration_time_s,
+            offset_nonuniformity_electrons=self.offset_nonuniformity_electrons,
+            drnu_relative_std=self.drnu_relative_std,
+        )
+
+    @model_validator(mode="after")
+    def _check_bias(self) -> Self:
+        max_dn = 2**self.bit_depth - 1
+        if self.bias_dn is not None and self.bias_dn >= max_dn:
+            raise_problems(
+                [
+                    Problem(
+                        ("bias_dn",),
+                        IssueCode.PHYSICALLY_IMPOSSIBLE,
+                        f"must be below the largest {self.bit_depth}-bit DN ({max_dn}); got "
+                        f"{self.bias_dn!r}",
+                        self.bias_dn,
+                    )
+                ]
+            )
+        return self
 
     @model_validator(mode="after")
     def _check_noise(self) -> Self:
