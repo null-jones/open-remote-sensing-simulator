@@ -382,12 +382,16 @@ the ids, `pack.classes` the class names, `pack.get(spectrum_id)` one spectrum.
 
 ## 6. The pack file
 
-`pack.save(path)` writes **one Parquet file** (atomically: a temporary sibling, then a rename; it
-refuses to replace a file unless `overwrite=True`), readable with any Parquet reader.
-`MaterialPack.load(path)` reads it back and treats it as untrusted input (the end of this section
-lists what it checks).
+`pack.save(path)` writes **one Parquet file**, atomically (section 6.7), readable with any Parquet
+reader. `MaterialPack.load(path)` reads it back, refusing a file that is oversized (6.5), malformed,
+corrupted or not self-consistent (6.6). It does **not** make the file trustworthy: see 6.4.
 
-**Columns**, one row per spectrum, sorted by `spectrum_id`:
+### 6.1 Layout
+
+One file, two kinds of row group, no sidecar files:
+
+1. **Spectrum row groups** (250 spectra each, zstd, page checksums on), one row per spectrum,
+   sorted by `spectrum_id`:
 
 | Column | Arrow type | Content |
 |---|---|---|
@@ -402,29 +406,44 @@ lists what it checks).
 | `missing_reason` | `list<string>` | The reason of each missing range. |
 | `clip_sign` | `list<int64>` | +1 or -1 per clipped range. |
 | `has_missing` | `bool` | True if the values contain NaN: **check it (or `measured_ranges_nm`) before using a sampled spectrum**. |
-| `values` | `fixed_size_list<float>[grid size]` | The spectrum on the pack grid, `float32`. |
+| `values` | `list<float>` | The spectrum on the pack grid, `float32`, exactly the grid's length. |
+| `section_name`, `section_data` | `string`, `binary` | Null in these rows. |
 
-Rows are written in groups of 250 with zstd compression.
+2. **Two section row groups**, one row each, after the spectra: `section_name` is `sources`, then
+   `exclusions`; `section_data` holds that table as canonical JSON (sorted keys, no spaces),
+   compressed by Parquet's zstd; every spectrum column is null. `sources` is a list with, for each
+   input file in collection-id order, `file_name`, `sha256` of the file's bytes, `collection_id`,
+   `format_version`, `num_rows` and the complete OpenSpecLib `footer` (title, citation, licence
+   definitions, datasets). `exclusions` is the exclusion report of section 7.
 
-**Footer.** The file's key-value metadata has one key, `orss_material_pack`, whose value is UTF-8
-JSON (canonical: sorted keys, no spaces) with:
+A reader that only wants spectra reads the first row groups (`pq.ParquetFile(path).read_row_group(i)`
+for `i < num_row_groups - 2`) or filters on `section_name IS NULL`: a plain `read_table` also returns
+the two section rows, whose `spectrum_id` is null. An empty pack has no spectrum row group.
+
+The Arrow schema is not stored in the file (it repeated the footer), and column statistics are not
+written; both would be bytes `load` could not check. A real pack of 24,652 spectra on a 5 nm grid
+went from 36.0 MB (11.8 MB of it footer) to 24.6 MB (0.3 MB footer, of which 5 KB is the key-value
+entry; the 4.9 MB exclusion report is 78 KB as a section).
+
+**Footer.** The file's one key-value entry, `orss_material_pack`, is UTF-8 JSON (canonical) with:
 
 | Key | Content |
 |---|---|
-| `pack_format_version` | `"1.1.0"`; another value is refused on load. |
+| `pack_format_version` | `"2.0.0"`; see 6.3. |
 | `software` | `{"name": "orss", "version": ...}`. |
 | `created` | The RFC 3339 time given to `build_pack(created=...)`, or null. |
-| `grid_wavelength_nm` | The pack grid, nm (float64). |
+| `grid_wavelength_nm` | The pack grid, nm (float64). Stored here only. |
 | `selection`, `required_coverage_nm` | The selection and the coverage actually required. |
 | `licence_policy` | The policy: name, allowed keys, pinned references, `admit_any_stated`, description. |
 | `processing` | The `ProcessingOptions`. |
 | `class_rules` | The ordered class rules. |
-| `sources` | For each input file, in collection-id order: `file_name`, `sha256` of the file's bytes, `collection_id`, `format_version`, `num_rows`, and the complete OpenSpecLib `footer` (title, citation, licence definitions, datasets). |
-| `licence_definitions` | Per collection, its `license_refs` definitions. |
-| `citations` | Per collection, the collection citation and each dataset's citation (null if none). |
 | `licences_included` | Licence to number of spectra in the pack. |
-| `exclusions` | The exclusion report (section 7). |
-| `content_sha256` | SHA-256 over the footer without this key, the records, the grid as little-endian float64 and the values as little-endian float32. |
+| `content_sha256` | The content hash (6.4). |
+
+Each piece of metadata is stored once. `pack.metadata` returns all of the above plus `sources`,
+`exclusions`, and two views **derived from the sources' footers** (not stored): `licence_definitions`
+(per collection, its `license_refs`) and `citations` (per collection, the collection citation and
+each dataset's).
 
 ```python
 import json
@@ -432,26 +451,159 @@ import json
 import pyarrow.parquet as pq
 
 path = pack.save(out_dir / "materials.parquet")
-table = pq.read_table(path)
-footer = json.loads(table.schema.metadata[b"orss_material_pack"])
-print(table.num_rows, footer["pack_format_version"], footer["content_sha256"][:12])
+footer = json.loads(pq.read_metadata(path).metadata[b"orss_material_pack"])
+print(pq.read_metadata(path).num_rows - 2, footer["pack_format_version"], footer["content_sha256"][:12])
 assert MaterialPack.load(path) == pack
 ```
 
 **Render-ready view.** The renderer needs a material table with no NaN and values in [0, 1]
 (ADR 0001, decision 5: one NaN knot makes every band NaN; reflectance must lie in [0, 1]).
 `pack.render_ready()` returns a pack without the spectra that contain NaN, adding them to the
-exclusion report as `unfilled_gap`; it returns the pack itself if there is nothing to remove. Every
-pack, render-ready or not, has values in [0, 1] wherever they are not NaN: the constructor refuses
-anything else, and so does `load`.
+exclusion report as `unfilled_gap` and recounting `licences_included`; it returns the pack itself if
+there is nothing to remove. Every pack, render-ready or not, has values in [0, 1] wherever they are
+not NaN: the constructor refuses anything else, and so does `load`.
 
-**What `load` refuses**, each with `MaterialPackFormatError` naming the file: a file that is
-missing, truncated or not Parquet; a missing, non-JSON or non-object footer; another
-`pack_format_version`; a missing or mistyped column; a `values` column of the wrong length, type
-or with nulls; values outside [0, 1] or NaN not declared by `has_missing`; duplicate or unsorted
-ids; an exclusion report whose totals disagree with its entries; and any change to the content
-(checksum mismatch). Class membership is derived from the `class_name` column, so it cannot
-refer to a missing spectrum.
+### 6.2 What `load` produces
+
+`values` is read row group by row group into one float32 array; the metadata columns stay Arrow
+arrays (strings as dictionaries); the `SpectrumRecord` objects of `pack.records` are made, 1,024 at a
+time, when first used. Loading the 24,652-spectrum pack above takes 0.8 s and 260 MB peak (it took
+5.9 s and 1.15 GB when every column was turned into Python objects first).
+
+### 6.3 Format version
+
+The version is `MAJOR.MINOR.PATCH` (digits, no leading zeros). A reader of version `R` accepts a
+file of version `F` when `F.major == R.major` and `F.minor <= R.minor` (any patch). A file with
+**another major**, or the same major with a **greater minor**, is refused with `PackVersionError`
+whose message names both versions; so is a string that is not `MAJOR.MINOR.PATCH`. A minor
+version only *adds* fields a reader of that minor understands (an older reader of the same major
+would ignore them, which is why it refuses them); a major version changes or removes something.
+A patch changes no field.
+
+| Version | Added or changed |
+|---|---|
+| 1.0.0 | First format: one row per spectrum, everything else in one footer JSON, an Arrow schema copy. |
+| 1.1.0 | Partly measured spectra: `measured_*`, `missing_*`, `filled_*`, `clip_*`, `noise_sigma_*`, `has_missing`, NaN in `values`. |
+| 2.0.0 | **Major.** Sources and exclusion report moved to section row groups; `licence_definitions` and `citations` derived, no longer stored; no Arrow schema copy, no statistics; page checksums; `values` as a plain list; new content hash encoding (6.4); limits (6.5); consistency checks on load (6.6). A 1.x file is refused: rebuild it. |
+
+A change that adds a field in a later release is a new minor (2.1.0), with its row added here.
+
+### 6.4 The content hash
+
+`content_sha256` is an **unkeyed SHA-256**. It protects against accidental corruption (a bad disk, a
+truncated copy, a flipped bit) and identifies a pack's content for provenance: equal content, equal
+hash. It is **not tamper protection**: anyone who edits a pack can recompute it, and the result loads.
+What `load` does beyond it is in 6.6; the one thing that makes a service independent of what a file
+claims is `load(path, policy=...)`.
+
+The hash covers everything the API returns. It is SHA-256 of these parts in order, each framed as
+`u32 little-endian length of the label | label (UTF-8) | u64 little-endian length of the payload |
+payload`:
+
+1. `domain`: the bytes `orss-material-pack-content/2`.
+2. `footer`: canonical JSON (sorted keys, `,` and `:` separators, UTF-8, no NaN) of the footer
+   object without `content_sha256`.
+3. `sources`, `exclusions`: canonical JSON of each section (`null` if the pack has none).
+4. `grid`: the grid as little-endian float64.
+5. Each record column in the file order of 6.1 (the 38 columns before `values`), as logical content,
+   independent of encoding and row groups. For a column `c`:
+   * string: part `c.lengths` (int64 little-endian per row, UTF-8 byte length) then `c.bytes` (the
+     UTF-8 bytes concatenated);
+   * `double`, `int64`: part `c`, little-endian, one per row; `bool`: one byte per row;
+   * nullable (`dataset_id`, `noise_sigma_median`, `noise_sigma_max`): first part `c.valid` (one byte per
+     row, 1 for a value), then the parts above with a null counted as the empty string or 0;
+   * list: part `c.row_lengths` (int64 per row), then the flattened items as a column named `c.item`.
+6. `values`: all spectra, row after row, as little-endian float32 (NaN bits as they are).
+
+`tests/materials/packfile.py` re-implements this encoding with `struct` and `hashlib` and a test
+records the hash of a fixed pack as a literal.
+
+### 6.5 Limits
+
+`MaterialPack.load(path, *, policy=None, limits=DEFAULT_PACK_LIMITS)`. A file over a bound is refused
+with `PackLimitError` (a `MaterialPackFormatError`) whose `limit` names the field of `PackLimits`.
+The bounds are checked from the footer length word, the footer and the column-chunk metadata
+(`num_values`, `total_uncompressed_size`) **before** any data page is decoded; string columns are read
+as dictionaries, so a repeated long string is measured, not expanded. Exact lengths of strings and
+lists and the decoded metadata total are checked after each row group is read and before it is
+expanded.
+
+| `PackLimits` field | Default | Tight preset | What it bounds | Origin of the default |
+|---|---|---|---|---|
+| `max_grid_points` | 10,000 | 2,500 | wavelengths on the grid | 2,151 at 1 nm over 350 to 2500 nm (the OpenSpecLib extent); 0.25 nm over that span is 8,601 |
+| `max_rows` | 100,000 | 5,000 | spectra | the largest pack built has 26,755; the whole v0.3.0 release has 47,552 rows, so no pack of it can have more; 2 times the release |
+| `max_value_bytes` | 1 GiB | 64 MiB | rows x grid points x 4 | the largest pack built (the release under `ANY_STATED`, 400 to 2500 nm at 1 nm) has 26,755 x 2,101 x 4 = 225 MB of values; 4.5 times |
+| `max_footer_bytes` | 4 MiB | 1 MiB | the Parquet footer | the largest real footer is 0.34 MB (327,372 bytes of Parquet metadata, 15,410 of key-value JSON); row-group metadata grows by about 12 bytes per spectrum, so 100,000 spectra need 1.2 MB; 12 times |
+| `max_section_bytes` | 64 MiB | 8 MiB | each section, uncompressed | the real exclusion report is 4.9 MB for 22,900 entries; 12 MB if every release row were excluded |
+| `max_record_bytes` | 256 MiB | 16 MiB | all decoded metadata columns | the largest pack's decode to about 22 MiB; 11 times |
+| `max_string_bytes` | 16 KiB | 2 KiB | one string value | the longest real string is a 481-byte citation |
+| `max_list_length` | 5,000 | 256 | one range or basis list | at most grid/2 runs; the longest real list has 88 items |
+
+`DEFAULT_PACK_LIMITS` is for packs you built. For a file from a source you do not control pass
+`limits=TIGHT_PACK_LIMITS` (or your own `PackLimits`); the tight preset loads packs of up to 5,000
+spectra on up to 2,500 points. A refused file costs a few megabytes of memory
+(`tests/materials/test_pack_limits.py` measures peak resident memory in a subprocess).
+
+One residual risk: the page header inside a Parquet file carries its own uncompressed size, which
+Arrow trusts; a file that lies in a page header can make Arrow allocate up to that one page's
+claimed size (below 2 GiB) before it fails. `load` checks the footer's sizes, not the page headers.
+
+### 6.6 What `load` verifies, and what it does not
+
+In this order; each failure is a `MaterialPackFormatError` (or a subclass) naming the file.
+
+1. **Limits** (6.5).
+2. **Structure.** A Parquet file with exactly the columns and types of 6.1 in that order, the one
+   footer key and no other key-value entry; JSON footer with exactly the keys above (an unknown key
+   is refused); format version (6.3); a valid grid (finite, strictly increasing, 100 nm to 1 mm);
+   Parquet page checksums (written and verified: pyarrow 26 supports both); every `values` list of
+   the grid's length with no nulls; values in [0, 1] or NaN, and NaN exactly where `has_missing`;
+   no nulls in non-nullable columns; finite numbers; parallel range lists of equal length; sorted,
+   unique ids; section row groups where and what they should be, with null spectrum columns; both
+   sections canonical JSON; an exclusion report whose totals agree with its entries.
+3. **Content hash.** The recorded `content_sha256` equals the one computed over everything the API
+   returns (6.4). This is what refuses a changed citation, exclusion report, value or footer key
+   when the writer did not recompute the hash.
+4. **Internal consistency that does not trust the hash**, so a forged file with a recomputed hash
+   still has to be self-consistent:
+   * for every spectrum, the recorded `licence_policy` (rebuilt from the file, with its pinned
+     `LicenseRef-` definitions) is run on the spectrum's `license` against the licence definitions
+     stored in `sources`. A spectrum the policy does not admit, or whose `license_basis` differs
+     from the policy's answer, makes the load fail with `PackLicenceError` naming the spectrum;
+   * a recorded policy named like a built-in policy (`commercial_redistributable`, `any_stated`)
+     may not admit anything the built-in does not (so false entries are refused); a narrower one
+     loads;
+   * `licences_included` equals the count of the spectra's licences;
+   * every spectrum's `citation` is the one the stored sources give for its collection and dataset,
+     and its `source_file` is the file the sources record for its collection;
+   * no id is both in the pack and in the exclusion report, and for each collection spectra plus
+     exclusions equal the `num_rows` of its source (so adding or removing spectra or report
+     entries is caught).
+5. **Your policy.** `load(path, policy=p)` additionally requires every spectrum's licence to be
+   admitted by `p`, run against the stored licence definitions: a service that must not serve
+   non-commercial data passes `COMMERCIAL_REDISTRIBUTABLE` whatever the file says
+   (`PackLicenceError`, spectrum named).
+
+What `load` does **not** verify: that the file was written by anyone you trust (a forger can write
+a self-consistent pack with a recomputed hash, including different values or a custom-named policy
+that admits what it likes: pass `policy` and check where the file came from); that the recorded
+sources (names, SHA-256, licence texts) are those of real files, since no collection file is read;
+that a spectrum's values are the source's after processing; the truth of the free-text `description`
+and `detail` fields. Parquet-level fields no reader of this format uses (for example the footer's
+`created_by`, encoding lists and byte counts) are not checked: a bit flipped there loads to a pack
+identical in every output.
+
+### 6.7 Saving
+
+`pack.save(path, overwrite=False)` builds the file in a hidden temporary sibling
+(`.<name>.<random>.tmp`, created exclusively), flushes and syncs it, then gives it its final name:
+without `overwrite` by a hard link (which fails if the name exists, so of several processes saving
+to one name exactly one wins, and a file created meanwhile is never replaced), with `overwrite=True`
+by an atomic rename. The temporary file is removed on any failure, including `KeyboardInterrupt`;
+an existing target is untouched. A missing directory, a directory or a symbolic link as the target,
+permissions or a full disk raise `PackWriteError` (with the `OSError` as `__cause__`); an existing
+file raises `PackExistsError`. On a file system without hard links the no-overwrite commit falls
+back to a check and a rename, which is not atomic against another creator of the same name.
 
 ## 7. The exclusion report
 
@@ -461,7 +613,9 @@ and a sentence with the numbers behind the decision. `report.totals` counts by r
 `report.excluded_licences` counts spectra refused by the licence policy per licence,
 `report.by_reason(code)` lists one reason. Accepted spectra plus excluded spectra equal the number
 of input rows. The report is plain data: `report.to_dict()` is JSON-compatible and
-`ExclusionReport.from_dict` reads it back (checking that the totals agree with the entries).
+`ExclusionReport.from_dict` reads it back (checking that the totals agree with the entries). In a
+pack file it is the `exclusions` section (6.1): compressed, outside the footer, covered by the
+content hash, and checked on load against the sources' row counts (6.6).
 
 Reason codes, in the order the checks run:
 
@@ -534,6 +688,9 @@ for entry in report.by_reason("licence_not_allowed"):
   noise cannot be told from features, so no window is flagged there.
 * **The noise threshold is a population statistic**: a few percent of genuinely noisy laboratory
   windows (low-signal detector noise) are flagged, and 0.27% of vegetation red-edge spectra.
+* **A pack file is not authenticated.** `load` checks that a file is intact and self-consistent
+  (6.6), not who wrote it; the content hash is unkeyed (6.4). Anything that must not be served
+  is excluded by passing `policy=` to `load`, not by trusting the file.
 * **Licence handling is mechanical.** It matches identifiers against an allowlist; it does not
   read licence texts (see section 3).
 * **Coverage is a floor, not all or nothing.** Partly measured spectra (at least 60% of the pack

@@ -16,6 +16,7 @@ from reviewed_refs import REVIEWED_DEFINITIONS
 from synthetic import DEFAULT_AXIS_NM, make_footer, make_row, write_collection
 
 from orss.core import SpectralGrid
+from orss.materials.pack import PACK_FORMAT_VERSION
 
 #: The pack grid used by most tests: the synthetic axis itself.
 GRID = SpectralGrid.regular(400.0, 2500.0, 50.0)
@@ -267,3 +268,173 @@ def write_large_collection(
                 )
             )
     return {"rows": n_spectra, "refused": refused}
+
+
+def rich_collections(tmp_path: Path) -> tuple[Path, Path]:
+    """Two collections with licence definitions, dataset citations and every kind of processing.
+
+    ``aa``: s0 mineral CC-BY-4.0; s1 vegetation under a footer-defined LicenseRef with a
+    dataset citation; s2 vegetation with a dataset that has no citation of its own; s3 a 5 nm
+    spectrum with a 10 nm gap and two clipped pack values; s4 soil, directional-hemispherical.
+    ``bb``: three vegetation and two water spectra.
+    """
+    footer_a = make_footer(
+        id="aa",
+        license_refs={USGS: dict(REVIEWED_DEFINITIONS[USGS])},
+        citation="Collection AA citation.",
+    )
+    footer_a["datasets"] = {
+        "dsa": {"title": "A", "citation": "Dataset A citation.", "spectra_included": 1},
+        "dsb": {"title": "B", "spectra_included": 1},
+    }
+    fine = [0.3 + 1.0e-5 * (w - 400.0) for w in FINE_AXIS]  # a straight line
+    fine[FINE_AXIS.index(1000.0)] = float("nan")
+    for w in range(470, 531, 5):  # a whole 50 nm pack bin above 1: clipped after averaging
+        fine[FINE_AXIS.index(float(w))] = 1.015
+    for w in range(570, 631, 5):  # and one below 0
+        fine[FINE_AXIS.index(float(w))] = -0.01
+    rows_a = [
+        row("aa", 0, 0.2),
+        row(
+            "aa",
+            1,
+            0.3,
+            material_category="vegetation",
+            material_name="Veg grass",
+            license=USGS,
+            dataset_id="dsa",
+        ),
+        row(
+            "aa",
+            2,
+            0.4,
+            material_category="vegetation",
+            material_name="Veg oak",
+            license="MIT",
+            dataset_id="dsb",
+        ),
+        make_row(
+            3,
+            id="aa:s3",
+            collection="aa",
+            wavelengths=FINE_AXIS,
+            values=fine,
+            license="CC0-1.0",
+            material_category="vegetation",
+            material_name="Veg fine",
+        ),
+        row(
+            "aa",
+            4,
+            0.5,
+            material_category="soil",
+            geometry="directional_hemispherical",
+            license="Apache-2.0",
+        ),
+    ]
+    rows_b = [
+        row("bb", i, 0.1 + 0.1 * i, material_category="vegetation", material_name=f"Veg {i}")
+        for i in range(3)
+    ] + [
+        row("bb", i, 0.6 + 0.05 * i, material_category="water", material_name=f"Lake {i}")
+        for i in (3, 4)
+    ]
+    return (
+        collection(tmp_path, "aa", rows_a, footer=footer_a),
+        collection(tmp_path, "bb", rows_b),
+    )
+
+
+def direct_pack(
+    n: int,
+    grid: SpectralGrid,
+    *,
+    license: str = "CC-BY-4.0",
+    policy: Any = None,
+    n_excluded: int = 0,
+    name: str = "Name",
+    seed: int = 0,
+    level: float | None = None,
+) -> Any:
+    """A consistent pack of ``n`` spectra of one collection ``sp`` made directly (no collection
+    file is read): fast for large ``n``. Values are uniform in [0.1, 0.9] from ``seed`` (or all ``level``); the
+    recorded policy is ``policy`` (default :data:`COMMERCIAL_REDISTRIBUTABLE`), every spectrum
+    has ``license`` (which that policy must admit), and ``n_excluded`` exclusion entries are
+    recorded so that spectra plus exclusions equal the source's ``num_rows``."""
+    from orss.materials import COMMERCIAL_REDISTRIBUTABLE, MaterialPack
+    from orss.materials.pack import SpectrumRecord
+    from orss.materials.report import Exclusion, ExclusionReport, ReasonCode
+
+    policy = COMMERCIAL_REDISTRIBUTABLE if policy is None else policy
+    rng = np.random.default_rng(seed)
+    values = rng.uniform(0.1, 0.9, size=(n, grid.size)).astype(np.float32)
+    if level is not None:  # constant values compress to almost nothing: a small file, a big array
+        values[:] = np.float32(level)
+    low, high = float(grid.start_nm), float(grid.stop_nm)
+    records = [
+        SpectrumRecord(
+            spectrum_id=f"sp:s{i:07d}",
+            class_name="mineral" if i % 2 else "vegetation",
+            collection_id="sp",
+            original_id=f"o{i}",
+            name=f"{name} {i}",
+            material_name="m",
+            material_category="mineral",
+            quantity="reflectance",
+            geometry="biconical",
+            reflectance_kind="reflectance_factor",
+            license=license,
+            license_basis=(license,),
+            dataset_id=None,
+            citation="Synthetic, A. (2026). A test collection.",
+            source_file="sp.parquet",
+            source_wavelength_unit="nm",
+            source_min_nm=low,
+            source_max_nm=high,
+            source_samples=grid.size,
+            resampling="interpolate",
+            step_ratio=1.0,
+            source_max_step_nm=5.0,
+            measured_ranges_nm=((low, high),),
+            measured_fraction=1.0,
+            missing_ranges=(),
+            filled_ranges_nm=(),
+            clipped_samples=0,
+            clip_max_excursion=0.0,
+            clip_ranges=(),
+            noise_sigma_median=None,
+            noise_sigma_max=None,
+            has_missing=False,
+        )
+        for i in range(n)
+    ]
+    excluded = ExclusionReport.from_entries(
+        Exclusion(f"sp:x{i:07d}", "sp", ReasonCode.QUANTITY_NOT_SELECTED, license, "quantity 'x'")
+        for i in range(n_excluded)
+    )
+    metadata = {
+        "pack_format_version": PACK_FORMAT_VERSION,
+        "software": {"name": "orss", "version": "test"},
+        "created": None,
+        "selection": {"quantity": "reflectance"},
+        "required_coverage_nm": None,
+        "licence_policy": policy.to_dict(),
+        "processing": {},
+        "class_rules": [],
+        "licences_included": {license: n} if n else {},
+        "sources": [
+            {
+                "file_name": "sp.parquet",
+                "sha256": "0" * 64,
+                "collection_id": "sp",
+                "format_version": "1.0.0",
+                "num_rows": n + n_excluded,
+                "footer": {
+                    "collection": {"citation": "Synthetic, A. (2026). A test collection."},
+                    "datasets": {},
+                },
+            }
+        ],
+        "exclusions": excluded.to_dict(),
+    }
+    return MaterialPack(grid, values, records, metadata)

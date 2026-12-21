@@ -110,8 +110,9 @@ class PackLimits:
     column metadata and before the data is decoded.
 
     A file over a bound is refused with :class:`~orss.errors.PackLimitError` naming the field.
-    :data:`DEFAULT_PACK_LIMITS` suits packs you built yourself (it is about 2.5 times the
-    largest real pack: the whole OpenSpecLib v0.3.0 release under ``ANY_STATED`` at 1 nm);
+    :data:`DEFAULT_PACK_LIMITS` suits packs you built yourself (each bound is a margin over
+    the largest real pack that could be built: the whole OpenSpecLib v0.3.0 release under
+    ``ANY_STATED`` at 1 nm, 26,755 spectra);
     :data:`TIGHT_PACK_LIMITS` is for files from a source you do not control.
 
     Attributes:
@@ -130,7 +131,7 @@ class PackLimits:
     max_grid_points: int = 10_000
     max_rows: int = 100_000
     max_value_bytes: int = 1 << 30
-    max_footer_bytes: int = 16 << 20
+    max_footer_bytes: int = 4 << 20
     max_section_bytes: int = 64 << 20
     max_record_bytes: int = 256 << 20
     max_string_bytes: int = 16 << 10
@@ -1257,17 +1258,17 @@ def _check_version(footer: Mapping[str, Any]) -> None:
     major, minor = int(match.group(1)), int(match.group(2))
     if major != _READ_MAJOR:
         raise PackVersionError(
-            f"pack_format_version {declared} has major version {major}; this ORSS (format {reader}) "
-            f"reads only major version {_READ_MAJOR}: rebuild the pack with this ORSS, or read "
-            "it with the ORSS that wrote it",
+            f"pack_format_version {declared} has major version {major}; this ORSS "
+            f"(format {reader}) reads only major version {_READ_MAJOR}: rebuild the pack with "
+            "this ORSS, or read it with the ORSS that wrote it",
             file_version=str(declared),
             reader_version=reader,
         )
     if minor > _READ_MINOR:
         raise PackVersionError(
-            f"pack_format_version {declared} has minor version {minor}, newer than {_READ_MINOR} which "
-            f"this ORSS (format {reader}) reads: it may carry fields this reader would ignore "
-            "or misread; upgrade ORSS",
+            f"pack_format_version {declared} has minor version {minor}, newer than "
+            f"{_READ_MINOR}, the newest this ORSS (format {reader}) reads: it may carry fields "
+            "this reader would ignore or misread; upgrade ORSS",
             file_version=str(declared),
             reader_version=reader,
         )
@@ -1299,9 +1300,22 @@ def _grid_of(footer: Mapping[str, Any], limits: PackLimits) -> SpectralGrid:
         raise MaterialPackFormatError(f"the pack grid is not valid: {exc}") from exc
 
 
+def _row_bound(limits: PackLimits, grid_points: int) -> int:
+    """The most bytes one spectrum can occupy, uncompressed, if every string and list is at its
+    limit: values, the 16 string columns, the two string lists, nine numeric lists, 11 numbers."""
+    text = limits.max_string_bytes + 16
+    lists = limits.max_list_length
+    return 8 * grid_points + 16 * text + 2 * lists * text + 9 * lists * 16 + 11 * 16 + 4096
+
+
 def _chunk_checks(md: Any, limits: PackLimits, grid_points: int) -> tuple[list[int], int]:
-    """Check the file's column metadata against ``limits``; return the rows of each spectrum
-    row group and the number of spectrum rows."""
+    """Check the footer's row-group metadata against ``limits`` before any page is read; return
+    the rows of each spectrum row group and the number of spectrum rows.
+
+    Only the row-group level of the metadata is used (rows, ``total_byte_size`` which is the sum
+    of the uncompressed column-chunk sizes, number of column chunks), never the per-column-chunk
+    objects: in pyarrow 26 building one for a corrupted footer can abort the process.
+    """
     groups = md.num_row_groups
     spectrum_groups = groups - len(_SECTIONS)
     if spectrum_groups < 0:
@@ -1313,64 +1327,57 @@ def _chunk_checks(md: Any, limits: PackLimits, grid_points: int) -> tuple[list[i
         raise MaterialPackFormatError(
             f"the file has {md.num_columns} columns; a pack has {len(_LEAF_PATHS)}"
         )
+    leaves = [md.schema.column(i).path for i in range(md.num_columns)]
+    if leaves != list(_LEAF_PATHS):
+        raise MaterialPackFormatError(
+            f"the Parquet columns are {leaves}; expected {list(_LEAF_PATHS)} "
+            "(unknown or reordered column)"
+        )
     rows_of: list[int] = []
     total = 0
-    string_chunk = limits.max_string_bytes + 16
+    per_row = _row_bound(limits, grid_points)
     for index in range(groups):
         group = md.row_group(index)
-        rows = group.num_rows
+        rows, size = group.num_rows, group.total_byte_size
         is_section = index >= spectrum_groups
-        if is_section and rows != 1:
-            raise MaterialPackFormatError(f"section row group {index} must have one row")
-        if not is_section:
-            if rows < 1:
-                raise MaterialPackFormatError(f"row group {index} is empty")
-            total += rows
-            rows_of.append(rows)
-            _limit("max_rows", total, limits.max_rows, "the pack's number of spectra")
-            _limit(
-                "max_value_bytes",
-                total * grid_points * 4,
-                limits.max_value_bytes,
-                f"the decoded values ({total} spectra x {grid_points} points x 4 bytes)",
+        if group.num_columns != len(_LEAF_PATHS):
+            raise MaterialPackFormatError(
+                f"row group {index} has {group.num_columns} column chunks; a pack has "
+                f"{len(_LEAF_PATHS)}"
             )
-        for position, leaf in enumerate(_LEAF_PATHS):
-            column = group.column(position)
-            if column.path_in_schema != leaf:
-                raise MaterialPackFormatError(
-                    f"column {position} is {column.path_in_schema!r}; expected {leaf!r} "
-                    "(unknown or reordered column)"
-                )
-            values_count, size = column.num_values, column.total_uncompressed_size
-            name = _FILE_NAMES[position]
-            what = f"column {name!r} in row group {index}"
-            if is_section:
-                if name == "section_data":
-                    _limit("max_section_bytes", size, limits.max_section_bytes + 4096, what)
-                else:
-                    _limit("max_section_bytes", size, 4096, what)
-            elif name == "values":
-                if values_count != rows * grid_points:
-                    raise MaterialPackFormatError(
-                        f"{what} holds {values_count} numbers; {rows} spectra of "
-                        f"{grid_points} points hold {rows * grid_points}"
-                    )
-                _limit("max_value_bytes", size, 8 * values_count + 4096, what)
-            elif name in ("section_name", "section_data"):
-                _limit("max_section_bytes", size, 4096, what)
-            elif pa.types.is_list(_FILE_SCHEMA.field(name).type):
-                _limit("max_list_length", values_count, rows * limits.max_list_length, what)
-                is_text = pa.types.is_string(_FILE_SCHEMA.field(name).type.value_type)
-                _limit(
-                    "max_string_bytes" if is_text else "max_list_length",
-                    size,
-                    values_count * (string_chunk if is_text else 16) + 8 * rows + 4096,
-                    what,
-                )
-            elif pa.types.is_string(_FILE_SCHEMA.field(name).type):
-                _limit("max_string_bytes", size, rows * string_chunk + 4096, what)
-            else:
-                _limit("max_record_bytes", size, 16 * rows + 4096, what)
+        if is_section:
+            if rows != 1:
+                raise MaterialPackFormatError(f"section row group {index} must have one row")
+            _limit(
+                "max_section_bytes",
+                size,
+                limits.max_section_bytes + 4096,
+                f"section row group {index} ({_SECTIONS[index - spectrum_groups]!r})",
+            )
+            continue
+        if rows < 1:
+            raise MaterialPackFormatError(f"row group {index} is empty")
+        total += rows
+        rows_of.append(rows)
+        _limit("max_rows", total, limits.max_rows, "the pack's number of spectra")
+        _limit(
+            "max_value_bytes",
+            total * grid_points * 4,
+            limits.max_value_bytes,
+            f"the decoded values ({total} spectra x {grid_points} points x 4 bytes)",
+        )
+        bound = rows * per_row + 65536
+        if size > bound:
+            raise PackLimitError(
+                f"row group {index} ({rows} spectra) declares {size} uncompressed bytes; with "
+                f"max_string_bytes {limits.max_string_bytes}, max_list_length "
+                f"{limits.max_list_length} and {grid_points} grid points it could hold at most "
+                f"{bound}: a string or list is over its limit (max_record_bytes bounds the "
+                "decoded metadata of the whole pack)",
+                limit="max_record_bytes",
+                value=size,
+                bound=bound,
+            )
     return rows_of, total
 
 

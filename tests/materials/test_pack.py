@@ -23,9 +23,21 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from packfile import forge, read_parts, values_array, with_column, write_parts
-from packkit import AXIS, FINE_AXIS, GRID, NASA, USGS, USGS_NAME, N, collection, flat, row
+from packkit import (
+    AXIS,
+    FINE_AXIS,
+    GRID,
+    NASA,
+    USGS,
+    USGS_NAME,
+    N,
+    collection,
+    flat,
+    rich_collections,
+    row,
+)
 from reviewed_refs import REVIEWED_DEFINITIONS
-from synthetic import make_footer, make_row
+from synthetic import make_footer
 
 import orss
 from orss.core import SpectralGrid
@@ -72,84 +84,9 @@ def assert_same_pack(a: MaterialPack, b: MaterialPack) -> None:
 # ---------------------------------------------------------------- a rich synthetic pack
 
 
-def rich_inputs(tmp_path: Path) -> tuple[Path, Path]:
-    """Two collections with licence definitions, dataset citations and every kind of processing.
-
-    ``aa``: s0 mineral CC-BY-4.0; s1 vegetation under a footer-defined LicenseRef with a
-    dataset citation; s2 vegetation with a dataset that has no citation of its own; s3 a 5 nm
-    spectrum with a 10 nm gap and two clipped pack values; s4 soil, directional-hemispherical.
-    ``bb``: three vegetation and two water spectra.
-    """
-    footer_a = make_footer(
-        id="aa",
-        license_refs={USGS: dict(REVIEWED_DEFINITIONS[USGS])},
-        citation="Collection AA citation.",
-    )
-    footer_a["datasets"] = {
-        "dsa": {"title": "A", "citation": "Dataset A citation.", "spectra_included": 1},
-        "dsb": {"title": "B", "spectra_included": 1},
-    }
-    fine = [0.3 + 1.0e-5 * (w - 400.0) for w in FINE_AXIS]  # a straight line
-    fine[FINE_AXIS.index(1000.0)] = float("nan")
-    for w in range(470, 531, 5):  # a whole 50 nm pack bin above 1: clipped after averaging
-        fine[FINE_AXIS.index(float(w))] = 1.015
-    for w in range(570, 631, 5):  # and one below 0
-        fine[FINE_AXIS.index(float(w))] = -0.01
-    rows_a = [
-        row("aa", 0, 0.2),
-        row(
-            "aa",
-            1,
-            0.3,
-            material_category="vegetation",
-            material_name="Veg grass",
-            license=USGS,
-            dataset_id="dsa",
-        ),
-        row(
-            "aa",
-            2,
-            0.4,
-            material_category="vegetation",
-            material_name="Veg oak",
-            license="MIT",
-            dataset_id="dsb",
-        ),
-        make_row(
-            3,
-            id="aa:s3",
-            collection="aa",
-            wavelengths=FINE_AXIS,
-            values=fine,
-            license="CC0-1.0",
-            material_category="vegetation",
-            material_name="Veg fine",
-        ),
-        row(
-            "aa",
-            4,
-            0.5,
-            material_category="soil",
-            geometry="directional_hemispherical",
-            license="Apache-2.0",
-        ),
-    ]
-    rows_b = [
-        row("bb", i, 0.1 + 0.1 * i, material_category="vegetation", material_name=f"Veg {i}")
-        for i in range(3)
-    ] + [
-        row("bb", i, 0.6 + 0.05 * i, material_category="water", material_name=f"Lake {i}")
-        for i in (3, 4)
-    ]
-    return (
-        collection(tmp_path, "aa", rows_a, footer=footer_a),
-        collection(tmp_path, "bb", rows_b),
-    )
-
-
 @pytest.fixture
 def rich(tmp_path: Path) -> tuple[MaterialPack, Path, Path]:
-    a, b = rich_inputs(tmp_path)
+    a, b = rich_collections(tmp_path)
     return build_pack([a, b], GRID), a, b
 
 
@@ -170,7 +107,7 @@ def test_default_class_is_the_material_category(rich: tuple[MaterialPack, Path, 
 def test_class_rules_override_category_in_order(tmp_path: Path) -> None:
     """WP-1.3 AC8: ordered rules on category and name override the default; the first
     matching rule wins; a rule matching nothing creates no class."""
-    a, b = rich_inputs(tmp_path)
+    a, b = rich_collections(tmp_path)
     rules = [
         ClassRule("grass", name_patterns=("*grass*",)),
         ClassRule("trees", categories=frozenset({"vegetation"}), name_patterns=("Veg o*",)),
