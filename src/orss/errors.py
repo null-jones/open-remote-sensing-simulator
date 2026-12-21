@@ -22,12 +22,9 @@ if TYPE_CHECKING:
     from orss.specs.issues import Issue
 
 __all__ = [
-<<<<<<< HEAD
+    "BandCoverageError",
     "CompressedChunkError",
     "CorruptProductError",
-=======
-    "BandCoverageError",
->>>>>>> wp/1.6-instrument-model
     "GridMismatchError",
     "InstrumentError",
     "InstrumentOutputTooLargeError",
@@ -39,13 +36,10 @@ __all__ = [
     "InvalidResponseError",
     "InvalidSignalError",
     "InvalidSpectrumError",
-<<<<<<< HEAD
     "LimitExceededError",
+    "MissingApertureError",
     "MissingChunkError",
     "MissingProvenanceError",
-=======
-    "MissingApertureError",
->>>>>>> wp/1.6-instrument-model
     "OrssError",
     "OutputTooLargeError",
     "ProductAccessError",
@@ -165,7 +159,6 @@ class InvalidPhysicalInputError(SpectralError):
     """A wavelength, wavenumber or temperature is non-finite or not strictly positive."""
 
 
-<<<<<<< HEAD
 # ---------------------------------------------------------------------- product I/O
 
 
@@ -284,7 +277,6 @@ class SourceOverwriteError(TargetExistsError):
     """A writer was asked to write a lazy product over the very store it reads from. The source
     would be replaced while it is being read; nothing was written. Write to another name and
     rename it afterwards."""
-=======
 class InstrumentError(OrssError):
     """Base class for errors raised by the instrument model (:mod:`orss.instrument`)."""
 
@@ -321,4 +313,3 @@ class InstrumentOutputTooLargeError(InstrumentError, OutputTooLargeError):
     (a digital-number cube, its validity mask or a fixed-pattern map). The message names the
     size and the limit; process the scene in row blocks with
     :func:`orss.instrument.simulate_dn_block` or raise ``max_output_bytes``."""
->>>>>>> wp/1.6-instrument-model
