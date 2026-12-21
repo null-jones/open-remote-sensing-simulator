@@ -31,6 +31,7 @@ __all__ = [
     "NonFiniteInputError",
     "NonUtcTimezoneError",
     "OrssError",
+    "OutsideAnalyticValidityError",
     "QuantityMismatchError",
     "ResponseOutsideGridError",
     "ResponseTruncatedError",
@@ -193,6 +194,11 @@ class BackendResultMismatchError(CacheError):
 
 class InvalidSolarSpectrumError(AtmosphereError):
     """A solar irradiance spectrum, or the arguments that build one, is invalid."""
+
+
+class OutsideAnalyticValidityError(AtmosphereError):
+    """The analytic single-scattering backend was asked for a case outside its stated validity:
+    a zenith angle, slant optical depth or wavelength beyond the documented limits."""
 
 
 class SolarSpectrumFileError(InvalidSolarSpectrumError):
