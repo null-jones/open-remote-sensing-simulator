@@ -29,6 +29,7 @@ from numpy.typing import NDArray
 from orss.atmosphere.model import SkyBasis
 from orss.render.camera import Camera
 from orss.render.geometry import Geometry
+from orss.render.gloss import TABLE_SIZE
 from orss.render.histories import SYMBOL, Histories, symbol_keys
 from orss.render.intersect import Intersector
 from orss.render.materials import GLOSS, LEAF, NO_SYMBOL, MaterialTable, sample_texture
@@ -512,13 +513,17 @@ def _light_records(
     through = (kind == LEAF) & (cosine < 0)
     first = np.where(through, table.second[material], vertex.symbol_1[index])
     base = vertex.weight[index] * np.abs(cosine) * np.float32(1.0 / math.pi)
+    glossy = np.flatnonzero(kind == GLOSS)
+    if len(glossy):  # the substrate under the gloss gets what the lobe leaves it
+        base[glossy] *= _substrate(
+            table, material[glossy], vertex.cos_o[index][glossy], cosine[glossy]
+        )
     mix = vertex.mix[index]
     paths = vertex.paths.take(index)
     _record(tracer, histories, paths, first, channel, share * (base * (1 - mix))[:, None])
     _record(
         tracer, histories, paths, vertex.symbol_2[index], channel, share * (base * mix)[:, None]
     )
-    glossy = np.flatnonzero(kind == GLOSS)
     if len(glossy):
         value, schlick = _ggx_term(
             normal[glossy],
@@ -573,6 +578,25 @@ def _bsdf_density(
         a2 = table.alpha[material[gloss]].astype(np.float64) ** 2
         d = a2 / (math.pi * (c_h**2 * (a2 - 1) + 1) ** 2)
         out[gloss] = 0.5 * out[gloss] + 0.5 * d * c_h / (4 * o_h)
+    result: Float32 = out.astype(np.float32)
+    return result
+
+
+def _substrate(
+    table: MaterialTable, material: np.ndarray, cos_o: np.ndarray, cos_i: np.ndarray
+) -> Float32:
+    """``g(cos_o) g(cos_i) / n`` of :mod:`orss.render.gloss`."""
+    rows = table.gloss_row[material]
+
+    def g(mu: np.ndarray) -> np.ndarray:
+        x = np.sqrt(np.clip(mu, 0.0, 1.0).astype(np.float64)) * (TABLE_SIZE - 1)
+        low = np.minimum(x.astype(np.int64), TABLE_SIZE - 2)
+        part = x - low
+        out = table.gloss_g[rows, low] * (1 - part) + table.gloss_g[rows, low + 1] * part
+        return np.asarray(out)
+
+    norm = table.gloss_norm[rows]
+    out = np.where(norm > 1e-6, g(cos_o) * g(cos_i) / np.maximum(norm, 1e-6), 0.0)
     result: Float32 = out.astype(np.float32)
     return result
 
@@ -677,7 +701,8 @@ def _sample_gloss(
     pdf = _bsdf_density(table, material[index], normal, out, wi)
     value, s = _ggx_term(normal, out, wi, a, cos_o[index])
     ok = cos_i > 0
-    diffuse = np.where(ok, cos_i / math.pi, 0.0)
+    substrate = _substrate(table, material[index], cos_o[index], cos_i)
+    diffuse = np.where(ok, cos_i / math.pi * substrate, 0.0)
     value = np.where(ok, value, 0.0)
     total = diffuse + value
     pick = rng.random(len(index), dtype=np.float32) * total

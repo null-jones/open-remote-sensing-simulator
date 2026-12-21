@@ -26,6 +26,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orss.errors import RenderError
+from orss.render.gloss import TABLE_SIZE, diffuse_table
 
 __all__ = [
     "BiLambertian",
@@ -156,7 +157,9 @@ class Mixture:
 
 @dataclass(frozen=True, eq=False)
 class Gloss:
-    """Diffuse plus Schlick GGX gloss; ``alpha`` is the roughness, ``f0`` the normal reflectance."""
+    """A diffuse substrate under Schlick GGX gloss (:mod:`orss.render.gloss`); ``alpha`` is the
+    roughness, ``f0`` the normal reflectance. Coupled so that it never reflects more than it
+    receives, at any angle."""
 
     diffuse: Curve
     f0: Curve
@@ -182,10 +185,24 @@ class MaterialTable:
         self.mix_texture = np.full(n, -1, np.int64)
         self.scale_texture = np.full(n, -1, np.int64)
         self.textures: list[Texture] = []
+        # gloss: the largest f0 each material was built for, and its substrate weighting
+        self.f0_max = np.zeros(n)
+        self.gloss_row = np.zeros(n, np.int64)
+        tables: list[np.ndarray] = []
+        norms: list[float] = []
         self.curves: list[Curve] = []
         self._symbols: dict[str, int] = {}
         for i, material in enumerate(self.materials):
             self._pack(i, material)
+            if isinstance(material, Gloss):
+                f0 = material.f0.values[np.isfinite(material.f0.values)]
+                self.f0_max[i] = float(f0.max(initial=0.0))
+                g, norm = diffuse_table(float(material.alpha), float(self.f0_max[i]))
+                self.gloss_row[i] = len(tables)
+                tables.append(g)
+                norms.append(norm)
+        self.gloss_g = np.array(tables).reshape(len(tables), TABLE_SIZE)
+        self.gloss_norm = np.array(norms)
 
     def _symbol(self, curve: Curve) -> int:
         symbol = self._symbols.get(curve.key)
@@ -263,6 +280,13 @@ class MaterialTable:
                     raise RenderError(
                         f"leaf reflectance plus transmittance reaches {total.max():.6g}; "
                         "it must not exceed 1"
+                    )
+            if self.kind[i] == GLOSS:
+                peak = finite[self.second[i]].max(initial=0)
+                if peak > self.f0_max[i] + 1e-6:
+                    raise RenderError(
+                        f"a gloss f0 spectrum reaches {peak:.6g} but the material was built "
+                        f"for at most {self.f0_max[i]:.6g}; build the scene again with it"
                     )
             if self.scale_texture[i] >= 0:
                 scale = float(self.textures[self.scale_texture[i]].values.max())
