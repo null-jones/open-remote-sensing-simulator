@@ -275,23 +275,17 @@ class Workspace:
                 outputs = _count(trash / "outputs")
                 cache = _count(trash / "cache")
                 if (documents or outputs or cache) and not force:
-                    self._restore(trash, directory, slug)
                     raise ProjectNotEmptyError(
                         f"project {slug!r} holds {documents} document(s), {outputs} entr(ies) in "
                         f"outputs/ and {cache} in cache/; deleting it is permanent. Nothing was "
                         "deleted. Pass force=True (after the user has agreed) to delete it anyway"
                     )
                 if busy is not None and busy(slug):
-                    self._restore(trash, directory, slug)
                     raise ProjectBusyError(
                         f"project {slug!r} is in use (a job is running in it); nothing was "
                         "deleted. Wait for the job to finish or cancel it, then delete again"
                     )
-            except OrssError:
-                if trash.exists() and not directory.exists():
-                    self._restore(trash, directory, slug)
-                raise
-            except BaseException:
+            except BaseException:  # refused (not empty, busy) or failed: put it back
                 self._restore(trash, directory, slug)
                 raise
             try:
@@ -327,8 +321,6 @@ class Workspace:
 
     def _restore(self, trash: Path, directory: Path, slug: str) -> None:
         """Rename a project back from the trash after a refused delete."""
-        if not trash.exists():
-            return
         try:
             trash.rename(directory)
         except OSError as exc:

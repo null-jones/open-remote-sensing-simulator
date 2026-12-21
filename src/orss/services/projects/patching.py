@@ -106,7 +106,7 @@ def parse_pointer(pointer: str) -> list[str]:
             f"path {_show(pointer)} is not a JSON Pointer: it must be '' (the whole document) "
             "or start with '/', for example '/objects/0/name'"
         )
-    if _BAD_ESCAPE.search(pointer) or pointer.endswith("~"):
+    if _BAD_ESCAPE.search(pointer):
         raise InvalidPatchError(
             f"path {_show(pointer)} is not a JSON Pointer: '~' must be followed by 0 or 1 "
             "('~0' is a literal '~', '~1' is a '/')"

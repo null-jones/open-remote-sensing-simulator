@@ -2,7 +2,9 @@
 snapshot validation, error leaks, pagination, result consistency, patch weighing, text checks,
 the import surface and the mutation survivors)."""
 
+import errno
 import os
+import shutil
 import threading
 from pathlib import Path
 
@@ -672,3 +674,49 @@ def test_describe_project_lists_problems_as_text(root: Path, scene_text: str) ->
     save_document(root, "scene", "flat", scene_text)
     (root / "revisions" / "scenes" / "notes.txt").write_text("x")
     assert any("notes.txt" in p for p in describe_project(root).problems)
+
+
+def test_an_invalid_patch_that_changes_nothing_reports_changed_false(
+    full: Path,
+) -> None:
+    """A head that no longer validates (its scene is gone) stays unchanged by an empty patch."""
+    shutil.rmtree(full / "revisions" / "scenes" / "flat")
+    result = patch_document(full, "run", "main", [])
+    assert not result.valid
+    assert not result.changed
+    changed = patch_document(full, "run", "main", [{"op": "replace", "path": "/seed", "value": 9}])
+    assert not changed.valid
+    assert changed.changed
+
+
+def test_delete_retries_a_removal_that_a_late_writer_disturbed(
+    ws: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws.create("alpha", "Alpha")
+    real = shutil.rmtree
+    calls: list[int] = []
+
+    def flaky(path: Path) -> None:
+        calls.append(1)
+        if len(calls) < 3:
+            raise OSError(errno.ENOTEMPTY, "Directory not empty")
+        real(path)
+
+    monkeypatch.setattr(shutil, "rmtree", flaky)
+    assert ws.delete("alpha").deleted
+    assert len(calls) == 3
+    assert list(ws.root.iterdir()) == []
+
+
+def test_delete_that_cannot_remove_names_the_hidden_directory_without_its_path(
+    ws: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws.create("alpha", "Alpha")
+
+    def stuck(path: Path) -> None:
+        raise OSError(errno.ENOTEMPTY, "Directory not empty")
+
+    monkeypatch.setattr(shutil, "rmtree", stuck)
+    with pytest.raises(ProjectIOError, match=r"\.deleting-alpha-") as info:
+        ws.delete("alpha")
+    assert str(ws.root) not in str(info.value)
