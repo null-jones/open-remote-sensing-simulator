@@ -15,6 +15,9 @@ soil called a leaf, a dry grass called green); they do not prove a spectrum righ
 
 The thresholds are engineering choices of this package, not published limits, except where a
 reference gives them. A range test (painted metal) is weak and says so.
+The tests cannot identify a material: each
+starter class's test also accepts spectra of some other classes (``starter_pack.yaml`` records
+which and why). A leaf with transmittance must also conserve energy (:func:`check_leaf_pair`).
 """
 
 from __future__ import annotations
@@ -28,7 +31,13 @@ from numpy.typing import NDArray
 
 from orss.errors import InvalidSelectionError
 
-__all__ = ["PLAUSIBILITY_TESTS", "PlausibilityTest", "band_depth", "check_plausibility"]
+__all__ = [
+    "PLAUSIBILITY_TESTS",
+    "PlausibilityTest",
+    "band_depth",
+    "check_leaf_pair",
+    "check_plausibility",
+]
 
 Spectrum = NDArray[np.floating]
 
@@ -57,6 +66,16 @@ class _At:
         nir, swir = self(860), self(1650)
         return (nir - swir) / (nir + swir)
 
+    def blue_min(self) -> float:
+        """Lowest value from 400 to 450 nm (inf if the range has no sample)."""
+        inside = self.v[(self.w >= 400) & (self.w <= 450)]
+        return float(np.nanmin(inside)) if inside.size else float("inf")
+
+    def minimum_nm(self, low_nm: float, high_nm: float) -> float:
+        """Wavelength, nm, of the lowest value from ``low_nm`` to ``high_nm``."""
+        inside = (self.w >= low_nm) & (self.w <= high_nm)
+        return float(self.w[inside][np.nanargmin(self.v[inside])])
+
     def cai(self) -> float:
         return 0.5 * (self(2000) + self(2200)) - self(2100)
 
@@ -80,54 +99,73 @@ def _test(statement: str, condition: Callable[[_At], bool]) -> PlausibilityTest:
     return PlausibilityTest(statement, lambda w, v: condition(_At(w, v)))
 
 
+def _man_made(statement: str, condition: Callable[[_At], bool]) -> PlausibilityTest:
+    """A test of a man-made material: the condition, and NDVI < 0.3 (not vegetation)."""
+    return _test(f"{statement}; NDVI < 0.3", lambda r: r.ndvi() < 0.3 and condition(r))
+
+
 def _measured(at: _At) -> Spectrum:
     return at.v[np.isfinite(at.v)]
 
 
 PLAUSIBILITY_TESTS: Final = {
-    "green_leaf": _test("NDVI >= 0.6 and NDII > 0", lambda r: r.ndvi() >= 0.6 and r.ndii() > 0),
+    "green_leaf": _test(
+        "NDVI >= 0.6, NDII > 0 and R860 <= 0.55 (one leaf, not a stack)",
+        lambda r: r.ndvi() >= 0.6 and r.ndii() > 0 and r(860) <= 0.55,
+    ),
+    "green_grass": _test(
+        "NDVI >= 0.5, NDII > 0 and R860 <= 0.6",
+        lambda r: r.ndvi() >= 0.5 and r.ndii() > 0 and r(860) <= 0.6,
+    ),
+    "dry_grass": _test("CAI > 0 and NDVI < 0.35", lambda r: r.cai() > 0 and r.ndvi() < 0.35),
     "dry_litter": _test("CAI > 0 and NDVI < 0.4", lambda r: r.cai() > 0 and r.ndvi() < 0.4),
     "bark": _test("NDVI < 0.5 and NDII < 0", lambda r: r.ndvi() < 0.5 and r.ndii() < 0),
     "dry_soil": _test(
-        "NDVI < 0.4, R860 > R550 and R650 > R450 (reddening, no vegetation)",
-        lambda r: r.ndvi() < 0.4 and r(860) > r(550) and r(650) > r(450),
+        "NDVI < 0.4, R860 > R550, R650 > R450 and at least 0.02 from 400 to 450 nm",
+        lambda r: r.ndvi() < 0.4 and r(860) > r(550) and r(650) > r(450) and r.blue_min() >= 0.02,
     ),
     "rock": _test(
         "NDVI < 0.25 and 0.03 <= R550 <= 0.8",
         lambda r: r.ndvi() < 0.25 and 0.03 <= r(550) <= 0.8,
     ),
-    "asphalt": _test(
-        "R550 < 0.3, every measured value < 0.4 and NDVI < 0.2",
-        lambda r: r(550) < 0.3 and float(_measured(r).max()) < 0.4 and r.ndvi() < 0.2,
+    "limestone": _test(
+        "a rock, with a carbonate band at 2340 nm (shoulders 2250 and 2395 nm) >= 0.1 deep",
+        lambda r: (
+            r.ndvi() < 0.25
+            and 0.03 <= r(550) <= 0.8
+            and band_depth(r.w, r.v, 2340, 2250, 2395) >= 0.1
+        ),
     ),
-    "concrete": _test(
-        "0.1 <= R550 <= 0.6 and NDVI < 0.2", lambda r: 0.1 <= r(550) <= 0.6 and r.ndvi() < 0.2
-    ),
-    "paver": _test("R550 < 0.3 and NDVI < 0.2", lambda r: r(550) < 0.3 and r.ndvi() < 0.2),
-    "brick": _test(
-        "R650 >= 0.95 R450 and R860 >= 0.95 R550 (no blue or visible peak)",
-        lambda r: r(650) >= 0.95 * r(450) and r(860) >= 0.95 * r(550),
-    ),
-    "concrete_block": _test("R550 < 0.6 and NDVI < 0.4", lambda r: r(550) < 0.6 and r.ndvi() < 0.4),
-    "clay_tile": _test("R1650 > R550 (iron-bearing fired clay)", lambda r: r(1650) > r(550)),
-    "concrete_tile": _test("R550 < 0.3", lambda r: r(550) < 0.3),
-    "dark_roofing": _test(
+    "asphalt": _man_made(
         "R550 < 0.3 and every measured value < 0.4",
         lambda r: r(550) < 0.3 and float(_measured(r).max()) < 0.4,
     ),
-    "bare_metal": _test(
-        "every measured value in [0.1, 0.9] and NDVI < 0.2",
-        lambda r: bool(np.all((_measured(r) >= 0.1) & (_measured(r) <= 0.9))) and r.ndvi() < 0.2,
+    "concrete": _man_made("0.1 <= R550 <= 0.6", lambda r: 0.1 <= r(550) <= 0.6),
+    "paver": _man_made("R550 < 0.3", lambda r: r(550) < 0.3),
+    "brick": _man_made(
+        "R650 >= 0.95 R450 and R860 >= 0.95 R550",
+        lambda r: r(650) >= 0.95 * r(450) and r(860) >= 0.95 * r(550),
     ),
-    "painted": _test(
-        "every measured value in [0.02, 0.9] (a range check only: paint has no common feature)",
+    "concrete_block": _man_made("R550 < 0.6", lambda r: r(550) < 0.6),
+    "clay_tile": _man_made("R1650 > R550 (iron-bearing fired clay)", lambda r: r(1650) > r(550)),
+    "concrete_tile": _man_made("R550 < 0.3", lambda r: r(550) < 0.3),
+    "dark_roofing": _man_made(
+        "R550 < 0.3 and every measured value < 0.4",
+        lambda r: r(550) < 0.3 and float(_measured(r).max()) < 0.4,
+    ),
+    "aluminium": _man_made(
+        "the lowest value from 700 to 1000 nm lies between 780 and 880 nm (interband absorption)",
+        lambda r: 780 <= r.minimum_nm(700, 1000) <= 880,
+    ),
+    "painted": _man_made(
+        "every measured value in [0.02, 0.9] (a range check: paint has no common feature)",
         lambda r: bool(np.all((_measured(r) >= 0.02) & (_measured(r) <= 0.9))),
     ),
-    "polyethylene": _test(
+    "polyethylene": _man_made(
         "C-H band depth at 2310 nm (shoulders 2250 and 2380 nm) >= 0.1",
         lambda r: band_depth(r.w, r.v, 2310, 2250, 2380) >= 0.1,
     ),
-    "pvc": _test(
+    "pvc": _man_made(
         "C-H band depth at 1715 nm (shoulders 1650 and 1785 nm) >= 0.1",
         lambda r: band_depth(r.w, r.v, 1715, 1650, 1785) >= 0.1,
     ),
@@ -156,3 +194,21 @@ def check_plausibility(name: str, wavelength_nm: Spectrum, values: Spectrum) -> 
             f"plausibility test must be one of {sorted(PLAUSIBILITY_TESTS)}, got {name!r}"
         )
     return test.passes(np.asarray(wavelength_nm), np.asarray(values))
+
+
+def check_leaf_pair(
+    wavelength_nm: Spectrum, reflectance: Spectrum, transmittance: Spectrum
+) -> bool:
+    """True if one leaf's reflectance and transmittance are physically possible.
+
+    ``R + T <= 1`` wherever both are measured (energy conservation), and ``R`` at 860 nm is at
+    most 0.55 (a higher value reads like a stack of leaves).
+
+    Args:
+        wavelength_nm: strictly increasing, nm.
+        reflectance, transmittance: fractions, same length; NaN where unmeasured.
+    """
+    w = np.asarray(wavelength_nm)
+    total = np.asarray(reflectance) + np.asarray(transmittance)
+    conserves = bool(np.all(total[np.isfinite(total)] <= 1.0))
+    return conserves and float(np.interp(860, w, reflectance)) <= 0.55

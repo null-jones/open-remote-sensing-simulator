@@ -1552,22 +1552,36 @@ for entry in report.by_reason("licence_not_allowed"):
 
 The taxonomy (`src/orss/materials/catalog/taxonomy.yaml`), class rules (`class_rules.yaml`) and
 starter pack (`starter_pack.yaml`) are versioned data in the package. Material classes hold
-sample-scale spectra; canopy, field and image-pixel spectra go to `surface.*`; water and glass are
-physical models with no reflectance spectra.
+sample-scale spectra; canopy, field and image-pixel spectra go to `surface.*`. Water, glass and
+bare metals are physical models: a reflectance spectrum must not be used as their diffuse albedo,
+no shipped rule binds one, and `build_pack` refuses a rule that names such a class.
 
-`starter_pack(folder)` builds the pack from the OpenSpecLib v0.3.0 files (a folder argument or
-`ORSS_OPENSPECLIB_DIR`); `scripts/starter_contact_sheet.py` draws every class for review. Each
-listed spectrum is measured over 400 to 2500 nm outside the water-vapour ranges and passes its
-class's test in `orss.materials.plausibility`. Grey panels are synthetic.
+`starter_pack(folder)` builds the reflectance pack from the OpenSpecLib v0.3.0 files (a folder
+argument or `ORSS_OPENSPECLIB_DIR`); `starter_transmittance_pack(folder)` builds the
+transmittance of the starter leaves; `scripts/starter_contact_sheet.py` draws every class.
 
-Limits of the starter pack, none of which the data can settle:
+**Leaves.** Every starter leaf is a reflectance and transmittance pair of the same leaf, measured
+with an integrating sphere (CABO 2018-2019, EcoSIS, CC BY);
+`load_starter_definition().leaf_pairs()` maps one id to the other. A pair must have `R + T <= 1`
+and `R(860 nm) <= 0.55`. The data stop at 2400 nm: values from 2405 to 2500 nm are missing (NaN),
+neither held flat nor extrapolated. A run that needs them must ask `for_run` for a `fill`, which
+records what it filled. The needle pairs probably read low (`R + T` about 0.57 to 0.75 at 860 nm,
+against 0.83 to 0.94 for broadleaf and grass); thin needles are hard to mount in a sphere.
 
-* Reflectance only. No leaf transmittance: no released transmittance spectrum covers 400 to
-  2500 nm (the CABO leaf pairs stop near 2400 nm).
-* Glossy classes (metals, PVC, HDPE) hold biconical spectra, but whether the specular lobe was
-  excluded is not recorded; a renderer should not add a specular lobe on top without saying so.
-* ECOSTRESS and UW-BNL leaf spectra are taken as single-sample measurements; ECOSTRESS does not
-  record the foreoptic.
+**Coverage.** Material spectra are measured from 400 to 2500 nm outside 1340-1460 and
+1790-1960 nm; leaves to 2400 nm; `surface.*` field spectra to 2400 nm outside 755-770, 925-950,
+1340-1460 and 1785-1975 nm. Grey panels are synthetic.
+
+**Tests.** Each spectrum passes its class's test in `orss.materials.plausibility`. These catch
+wrong things and states, not every wrong class; `starter_pack.yaml` records which other classes
+each test also accepts, and why. The thresholds were chosen knowing the data.
+
+Limits, none of which the data can settle:
+
+* Glossy classes (painted metal, PVC, HDPE) hold biconical spectra, but whether the specular lobe
+  was excluded is not recorded; their level is an approximate body colour.
 * USGS spectra of unstated geometry are admitted as assumed laboratory reflectance factors.
-* Several dark ECOSTRESS soils read below 0.015 at 400 nm; this may be the material or the edge
-  of the instrument's range.
+* Some ECOSTRESS soils read near zero between 400 and 450 nm. That is instrument error, not the
+  soil; the starter pack and the class rules leave out samples below 0.02 there.
+* The ground classes are field spectra from one campaign each (lawn and pasture: Hawaii grasses,
+  not a mown lawn; dry grassland: three USGS canopies of one site).

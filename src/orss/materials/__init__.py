@@ -134,6 +134,7 @@ from orss.materials.plausibility import (
     PLAUSIBILITY_TESTS,
     PlausibilityTest,
     band_depth,
+    check_leaf_pair,
     check_plausibility,
 )
 from orss.materials.report import Exclusion, ExclusionReport, ReasonCode
@@ -176,10 +177,12 @@ from orss.materials.selection import (
     assign_class,
 )
 from orss.materials.starter import (
+    CoverageRule,
     StarterClass,
     StarterDefinition,
     load_starter_definition,
     starter_pack,
+    starter_transmittance_pack,
 )
 from orss.materials.taxonomy import (
     MaterialClass,
@@ -222,6 +225,7 @@ __all__ = [
     "ClassSampler",
     "CollectionFile",
     "CollectionFormatError",
+    "CoverageRule",
     "DuplicateCollectionError",
     "Exclusion",
     "ExclusionReport",
@@ -277,6 +281,7 @@ __all__ = [
     "band_depth",
     "build_pack",
     "build_request_json_schema",
+    "check_leaf_pair",
     "check_plausibility",
     "class_generator",
     "is_laboratory_measurement",
@@ -291,5 +296,6 @@ __all__ = [
     "required_attributions",
     "selection_probabilities",
     "starter_pack",
+    "starter_transmittance_pack",
     "tier_info",
 ]

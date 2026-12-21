@@ -37,10 +37,13 @@ from orss.materials.taxonomy import class_rule_requests
 
 __all__ = [
     "OPENSPECLIB_DIR_VARIABLE",
+    "Confusion",
+    "CoverageRule",
     "StarterClass",
     "StarterDefinition",
     "load_starter_definition",
     "starter_pack",
+    "starter_transmittance_pack",
     "write_grey_panels",
 ]
 
@@ -54,17 +57,44 @@ class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class CoverageRule(_Model):
+    """Where every spectrum of a class must be measured: every pack grid wavelength up to
+    ``stop_nm`` except those inside a ``leave_out_nm`` range (both ends included)."""
+
+    stop_nm: float
+    leave_out_nm: list[tuple[float, float]]
+
+
 class StarterClass(_Model):
-    """A starter class: its plausibility test and its spectrum ids."""
+    """A starter class: its plausibility test, spectrum ids, and what the source states.
+
+    Attributes:
+        test: a key of :data:`orss.materials.PLAUSIBILITY_TESTS`.
+        coverage: a key of the definition's ``coverage_rules``.
+        ids: reflectance spectrum ids.
+        pairs: for leaf classes, ``[reflectance id, transmittance id]`` measured on the same
+            leaf (CABO), in the order of ``ids``; empty for other classes.
+        attributes: ``{id: {"state": ..., "colour": ...}}`` where the source states them.
+    """
 
     test: str
+    coverage: str
     ids: list[str] = Field(min_length=1)
+    pairs: list[tuple[str, str]] = Field(default_factory=list)
+    attributes: dict[str, dict[str, str]] = Field(default_factory=dict)
 
 
 class _Grid(_Model):
     start: float
     stop: float
     step: float
+
+
+class Confusion(_Model):
+    """Which other classes' spectra a plausibility test also accepts, and why."""
+
+    reason: str
+    accepts: list[str]
 
 
 class StarterDefinition(_Model):
@@ -76,9 +106,11 @@ class StarterDefinition(_Model):
     collections: list[str]
     grid_nm: _Grid
     greys_percent: list[int]
+    coverage_rules: dict[str, CoverageRule]
     classes: dict[str, StarterClass]
     duplicates: list[list[str]]
     gaps: dict[str, str]
+    confusions: dict[str, Confusion] = Field(default_factory=dict)
 
     def grid(self) -> SpectralGrid:
         """The pack grid, nm."""
@@ -87,6 +119,10 @@ class StarterDefinition(_Model):
     def ids(self) -> list[str]:
         """Every spectrum id of the pack."""
         return [i for c in self.classes.values() for i in c.ids]
+
+    def leaf_pairs(self) -> dict[str, str]:
+        """``{reflectance id: transmittance id}`` of the same leaf, for every leaf spectrum."""
+        return {r: t for c in self.classes.values() for r, t in c.pairs}
 
 
 @cache
@@ -97,6 +133,11 @@ def load_starter_definition() -> StarterDefinition:
     unknown = sorted({c.test for c in definition.classes.values()} - set(PLAUSIBILITY_TESTS))
     if unknown:
         raise ValueError(f"starter_pack.yaml names unknown plausibility tests {unknown}")
+    for name, entry in definition.classes.items():
+        if entry.coverage not in definition.coverage_rules:
+            raise ValueError(f"starter_pack.yaml: {name}: unknown coverage {entry.coverage!r}")
+        if entry.pairs and [r for r, _ in entry.pairs] != entry.ids:
+            raise ValueError(f"starter_pack.yaml: {name}: pairs do not match ids")
     return definition
 
 
@@ -168,10 +209,41 @@ def _collection_paths(folder: Path, collections: list[str]) -> list[Path]:
     return paths
 
 
+def _folder(openspeclib_dir: str | os.PathLike[str] | None) -> Path:
+    given = openspeclib_dir or os.environ.get(OPENSPECLIB_DIR_VARIABLE)
+    if not given:
+        raise StarterPackDataError(
+            f"no OpenSpecLib folder: pass one to starter_pack(folder) or set "
+            f"{OPENSPECLIB_DIR_VARIABLE}. Download the v0.3.0 collection files from the releases "
+            "of https://github.com/null-jones/openspeclib."
+        )
+    return Path(given)
+
+
+def _listed(full: MaterialPack, wanted: dict[str, str], folder: Path) -> MaterialPack:
+    """``full`` cut to the ids of ``wanted`` (id to class), each checked to be in its class."""
+    present = set(full.ids)
+    wrong = sorted(
+        i for i, name in wanted.items() if i not in present or full.get(i).record.class_name != name
+    )
+    if wrong:
+        raise StarterPackDataError(
+            f"{len(wrong)} of the {len(wanted)} starter spectra are missing from {str(folder)!r} "
+            f"or are not in their class (for example {wrong[:5]}); the starter pack is defined "
+            "against OpenSpecLib v0.3.0"
+        )
+    return full.subset(wanted)
+
+
 def starter_pack(
     openspeclib_dir: str | os.PathLike[str] | None = None, *, created: str | None = None
 ) -> MaterialPack:
-    """Build the starter pack (takes about a minute; save it with ``pack.save``).
+    """Build the starter reflectance pack (takes about a minute; save it with ``pack.save``).
+
+    Leaf spectra are measured to 2400 nm only: from 2405 nm their values are NaN (missing, not
+    held or invented). A run that needs those wavelengths skips them in ``pack.for_run`` unless
+    it asks for a ``fill``. The transmittance of the same leaves is
+    :func:`starter_transmittance_pack`; ``load_starter_definition().leaf_pairs()`` pairs them.
 
     Args:
         openspeclib_dir: folder holding the OpenSpecLib v0.3.0 ``*.parquet`` files; default
@@ -187,14 +259,7 @@ def starter_pack(
             give the listed spectra in the listed classes (another release).
     """
     definition = load_starter_definition()
-    given = openspeclib_dir or os.environ.get(OPENSPECLIB_DIR_VARIABLE)
-    folder = Path(given) if given else Path()
-    if not given:
-        raise StarterPackDataError(
-            f"no OpenSpecLib folder: pass one to starter_pack(folder) or set "
-            f"{OPENSPECLIB_DIR_VARIABLE}. Download the v0.3.0 collection files from the releases "
-            "of https://github.com/null-jones/openspeclib."
-        )
+    folder = _folder(openspeclib_dir)
     paths = _collection_paths(folder, definition.collections)
     request = definition.request.model_copy(
         update={"class_rules": list(class_rule_requests()), "created": created}
@@ -203,14 +268,36 @@ def starter_pack(
         greys = write_grey_panels(Path(scratch) / f"{_SYNTHETIC}.parquet", definition.greys_percent)
         full = build_pack([*paths, greys], definition.grid(), request=request)
     wanted = {i: name for name, c in definition.classes.items() for i in c.ids}
-    present = set(full.ids)
-    wrong = sorted(
-        i for i, name in wanted.items() if i not in present or full.get(i).record.class_name != name
+    return _listed(full, wanted, folder)
+
+
+def starter_transmittance_pack(
+    openspeclib_dir: str | os.PathLike[str] | None = None, *, created: str | None = None
+) -> MaterialPack:
+    """Build the transmittance of the starter leaves, on the grid of :func:`starter_pack`.
+
+    Each leaf spectrum of the reflectance pack has its pair here, in the same class:
+    ``load_starter_definition().leaf_pairs()[reflectance_id]`` is the transmittance id. Values
+    are NaN from 2405 nm.
+
+    Args:
+        openspeclib_dir: as :func:`starter_pack` (only ``ecosis.parquet`` is read).
+        created: optional RFC 3339 timestamp recorded in the pack.
+
+    Raises:
+        StarterPackDataError: as :func:`starter_pack`.
+    """
+    definition = load_starter_definition()
+    folder = _folder(openspeclib_dir)
+    wanted = {t: name for name, c in definition.classes.items() for _, t in c.pairs}
+    paths = _collection_paths(folder, sorted({i.split(":")[0] for i in wanted}))
+    base = definition.request.selection
+    request = definition.request.model_copy(
+        update={
+            "selection": base.model_copy(update={"quantity": "transmittance"}),
+            "class_rules": list(class_rule_requests()),
+            "created": created,
+        }
     )
-    if wrong:
-        raise StarterPackDataError(
-            f"{len(wrong)} of the {len(wanted)} starter spectra are missing from {str(folder)!r} "
-            f"or are not in their class (for example {wrong[:5]}); the starter pack is defined "
-            "against OpenSpecLib v0.3.0"
-        )
-    return full.subset(wanted)
+    full = build_pack(paths, definition.grid(), request=request)
+    return _listed(full, wanted, folder)

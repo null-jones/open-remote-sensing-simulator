@@ -2,8 +2,10 @@
 
     mise exec -- uv run python scripts/starter_contact_sheet.py OPENSPECLIB_DIR OUTPUT.png
 
-Grey lines are single spectra coloured by collection, black the class median; shaded bands are
-the water-vapour ranges, which are not required to be measured. The image shows third-party
+Thin lines are single reflectance spectra coloured by collection, black their median; for leaf
+classes the teal lines are the transmittance of the same leaves (dark teal: median). Shaded bands
+are the water-vapour ranges, which are not required to be measured; gaps in a line are
+unmeasured. The image shows third-party
 spectra: keep it local unless their attributions travel with it (``pack.attributions``).
 """
 
@@ -11,8 +13,10 @@ from __future__ import annotations
 
 import sys
 from collections import Counter
+from collections.abc import Callable
 
 import numpy as np
+from numpy.typing import NDArray
 from PIL import Image, ImageDraw, ImageFont
 
 from orss.materials import (
@@ -20,8 +24,10 @@ from orss.materials import (
     MaterialPack,
     load_starter_definition,
     starter_pack,
+    starter_transmittance_pack,
 )
 
+TRANSMITTANCE = (0, 150, 150)
 COLOURS = {
     "ecosis": (31, 119, 180),
     "ecostress": (214, 39, 40),
@@ -34,7 +40,28 @@ WIDTH, HEIGHT, COLUMNS = 480, 300, 4
 LEFT, RIGHT, TOP, BOTTOM = 40, 12, 46, 24
 
 
-def draw(pack: MaterialPack) -> Image.Image:
+def _lines(
+    pen: ImageDraw.ImageDraw,
+    point: Callable[[float, float], tuple[float, float]],
+    wavelength_nm: NDArray[np.float64],
+    values: NDArray[np.float64],
+    colour: tuple[int, int, int],
+    width: int,
+) -> None:
+    """Draw one spectrum as separate segments, so that unmeasured ranges stay blank."""
+    path: list[tuple[float, float]] = []
+    for wl, value in zip(wavelength_nm, values, strict=True):
+        if value == value:
+            path.append(point(float(wl), float(value)))
+            continue
+        if len(path) > 1:
+            pen.line(path, fill=colour, width=width)
+        path = []
+    if len(path) > 1:
+        pen.line(path, fill=colour, width=width)
+
+
+def draw(pack: MaterialPack, transmittance: MaterialPack | None = None) -> Image.Image:
     """The sheet of ``pack``'s starter classes, in the order of the definition."""
     definition = load_starter_definition()
     names = list(definition.classes)
@@ -82,14 +109,13 @@ def draw(pack: MaterialPack) -> Image.Image:
             pen.text((ox + 6, point(w[0], v)[1] - 6), f"{v:.1f}", fill="black", font=small)
         for spectrum, row in zip(spectra, values, strict=True):
             colour = COLOURS.get(spectrum.record.collection_id, (0, 0, 0))
-            path = [point(float(a), float(b)) for a, b in zip(w, row, strict=True) if b == b]
-            pen.line(path, fill=colour, width=1)
-        median = np.median(values, axis=0)
-        pen.line(
-            [point(float(a), float(b)) for a, b in zip(w, median, strict=True) if b == b],
-            fill="black",
-            width=2,
-        )
+            _lines(pen, point, w, row, colour, 1)
+        _lines(pen, point, w, np.median(values, axis=0), (0, 0, 0), 2)
+        if transmittance is not None and entry.pairs:
+            through = np.array([transmittance.get(t).values for _, t in entry.pairs], np.float64)
+            for row in through:
+                _lines(pen, point, w, row, TRANSMITTANCE, 1)
+            _lines(pen, point, w, np.median(through, axis=0), (0, 70, 70), 2)
         counts = Counter(s.record.collection_id for s in spectra)
         pen.text((ox + LEFT, oy + 6), f"{name}  (n={len(spectra)})", fill="black", font=font)
         sources = ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
@@ -102,7 +128,10 @@ def main(arguments: list[str]) -> int:
     if len(arguments) != 2:
         sys.stderr.write("usage: starter_contact_sheet.py OPENSPECLIB_DIR OUTPUT.png\n")
         return 2
-    draw(starter_pack(arguments[0])).save(arguments[1], optimize=True)
+    pack = starter_pack(arguments[0])
+    pairs = load_starter_definition().leaf_pairs()
+    transmittance = starter_transmittance_pack(arguments[0]) if pairs else None
+    draw(pack, transmittance).save(arguments[1], optimize=True)
     sys.stdout.write(f"wrote {arguments[1]}\n")
     return 0
 

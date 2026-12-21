@@ -19,9 +19,10 @@ from orss.materials import (
     load_taxonomy,
     starter,
     starter_pack,
+    starter_transmittance_pack,
 )
 from orss.materials.plausibility import PLAUSIBILITY_TESTS
-from orss.materials.request import BuildRequest
+from orss.materials.request import BuildRequest, ClassRuleRequest
 from orss.materials.starter import write_grey_panels
 
 
@@ -38,6 +39,11 @@ def test_definition_names_taxonomy_classes_tests_and_unique_ids() -> None:
     for name, entry in definition.classes.items():
         if not name.startswith("reference."):
             assert len(entry.ids) >= 3, name
+        assert (entry.pairs != []) == name.startswith("vegetation.leaf_"), name
+        assert set(entry.attributes) <= set(entry.ids), name
+    pairs = definition.leaf_pairs()
+    assert len(set(pairs.values())) == len(pairs)
+    assert not set(pairs.values()) & set(ids)
 
 
 def test_grey_panels_are_flat_labelled_simulated_and_kept(tmp_path: Path) -> None:
@@ -84,7 +90,10 @@ def _definition(ids: dict[str, str]) -> StarterDefinition:
         update={
             "collections": ["slum"],
             "greys_percent": [20],
-            "classes": {name: StarterClass(test="painted", ids=[i]) for name, i in ids.items()},
+            "classes": {
+                name: StarterClass(test="painted", coverage="full", ids=[i])
+                for name, i in ids.items()
+            },
         }
     )
 
@@ -156,3 +165,43 @@ def test_contact_sheet_draws_every_class(tmp_path: Path, monkeypatch: pytest.Mon
     assert sheet.main([str(folder), str(out)]) == 0
     assert out.stat().st_size > 1000
     assert sheet.main([]) == 2
+
+
+def test_leaf_pairs_are_built_in_the_same_class_on_the_same_grid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wavelengths = [float(w) for w in range(400, 2403)]  # CABO ends at 2402 nm
+    rows = [
+        make_row(
+            index,
+            id=f"ecosis:{name}",
+            collection="ecosis",
+            quantity=quantity,
+            material_name="Pinus strobus",
+            material_category="vegetation",
+            geometry="directional_hemispherical",
+            wavelengths=wavelengths,
+            values=[0.3 + 0.05 * float(np.sin(w / 150.0 + index)) for w in wavelengths],
+        )
+        for index, (name, quantity) in enumerate((("r", "reflectance"), ("t", "transmittance")))
+    ]
+    write_collection(tmp_path / "ecosis.parquet", rows, footer=make_footer(id="ecosis"))
+    base = load_starter_definition()
+    leaf = StarterClass(
+        test="green_leaf", coverage="leaf", ids=["ecosis:r"], pairs=[("ecosis:r", "ecosis:t")]
+    )
+    definition = base.model_copy(update={"classes": {"vegetation.leaf_needle": leaf}})
+    monkeypatch.setattr(starter, "load_starter_definition", lambda: definition)
+    # the synthetic rows carry no foreoptic, so the shipped rules need one added
+    monkeypatch.setattr(
+        starter,
+        "class_rule_requests",
+        lambda: (ClassRuleRequest(class_name="vegetation.leaf_needle", name_patterns=["Pinus *"]),),
+    )
+    pack = starter_transmittance_pack(tmp_path)
+    assert pack.members("vegetation.leaf_needle") == ("ecosis:t",)
+    assert definition.leaf_pairs() == {"ecosis:r": "ecosis:t"}
+    values = pack.get("ecosis:t").values
+    beyond = pack.grid.wavelength_nm > 2400
+    assert np.isnan(values[beyond]).all()  # not held, not invented
+    assert np.isfinite(values[~beyond]).all()

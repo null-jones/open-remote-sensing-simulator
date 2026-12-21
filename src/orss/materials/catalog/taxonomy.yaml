@@ -4,8 +4,9 @@
 # leaf below a branch.
 #   scale: sample (default; laboratory or contact measurement of one sample) or canopy (surface.*:
 #          canopy, field and image-pixel spectra, for flat ground patches coarser than the plant)
-#   model: reflectance (default), water or glass. Water and glass are physical models (Fresnel
-#          interface and absorption/scattering); no reflectance spectrum is ever bound to them.
+#   model: reflectance (default), water, glass or metal. These three are physical models (Fresnel
+#          interface, absorption and scattering; for metal, optical constants and roughness): no
+#          reflectance spectrum is bound to them and none may be used as a diffuse albedo.
 #   glossy: true where the surface has a specular lobe; measurement geometries are not pooled.
 #   transmittance_required: the material transmits light, so a complete class also needs
 #          transmittance measured on the same sample (not yet supplied for any class).
@@ -24,24 +25,25 @@ classes:
   paint.container: {description: "Shipping container paint", transmittance_required: false, glossy: true}
   paint.aircraft: {description: "Aircraft paint", transmittance_required: false, glossy: true}
   paint.road_marking: {description: "Road marking paint", transmittance_required: false, glossy: true}
-  metal.galvanised_steel: {description: "Galvanised steel", transmittance_required: false, glossy: true}
-  metal.bare_aluminium: {description: "Bare aluminium", transmittance_required: false, glossy: true}
+  metal.galvanised_steel: {description: "Galvanised steel", transmittance_required: false, glossy: true, model: metal}
+  metal.bare_aluminium: {description: "Bare aluminium", transmittance_required: false, glossy: true, model: metal}
   metal.weathered_steel: {description: "Weathered steel", transmittance_required: false, glossy: true}
-  metal.copper_roofing: {description: "Copper roofing", transmittance_required: false, glossy: true}
-  metal.painted: {description: "Painted metal sheet or panel", transmittance_required: false, glossy: true}
-  roof.asphalt_shingle: {description: "Asphalt shingle", transmittance_required: false}
+  metal.copper_roofing: {description: "Copper roofing", transmittance_required: false, glossy: true, model: metal}
+  metal.painted: {description: "Paint on metal; the level is an approximate body colour", transmittance_required: false, glossy: true}
+  roof.asphalt_shingle: {description: "Asphalt shingle, dark colours only", transmittance_required: false}
   roof.clay_tile: {description: "Clay tile", transmittance_required: false}
   roof.concrete_tile: {description: "Concrete tile", transmittance_required: false}
-  roof.bitumen_membrane: {description: "Bitumen membrane", transmittance_required: false}
-  roof.white_membrane: {description: "White membrane", transmittance_required: false}
+  roof.bitumen_membrane: {description: "Roofing felt and tar paper (bituminous sheet)", transmittance_required: false}
+  roof.white_membrane: {description: "White roofing membrane", transmittance_required: false}
   roof.gravel_ballast: {description: "Gravel ballast", transmittance_required: false}
   roof.slate: {description: "Slate", transmittance_required: false}
-  roof.metal_sheet: {description: "Metal sheet", transmittance_required: false}
+  roof.metal_sheet: {description: "Metal sheet", transmittance_required: false, model: metal, glossy: true}
   roof.thatch: {description: "Thatch", transmittance_required: false}
   pavement.asphalt_new: {description: "New asphalt", transmittance_required: false}
   pavement.asphalt_aged: {description: "Aged asphalt", transmittance_required: false}
   pavement.concrete_new: {description: "New concrete", transmittance_required: false}
   pavement.concrete_aged: {description: "Aged concrete", transmittance_required: false}
+  pavement.concrete_paver: {description: "Concrete paving block or cement paver, often coloured", transmittance_required: false}
   pavement.concrete: {description: "Concrete pavement, age not stated", transmittance_required: false}
   pavement.brick_paver: {description: "Brick paver", transmittance_required: false}
   pavement.gravel: {description: "Gravel", transmittance_required: false}
@@ -56,8 +58,8 @@ classes:
   glass.greenhouse: {description: "Greenhouse glazing", transmittance_required: true, model: glass}
   glass.photovoltaic_cover: {description: "Photovoltaic cover glass", transmittance_required: true, model: glass}
   polymer.tarpaulin: {description: "Tarpaulin", transmittance_required: false, glossy: true}
-  polymer.hdpe: {description: "HDPE", transmittance_required: false, glossy: true}
-  polymer.pvc: {description: "PVC", transmittance_required: false, glossy: true}
+  polymer.hdpe: {description: "HDPE plate or sheet; the level is an approximate body colour", transmittance_required: false, glossy: true}
+  polymer.pvc: {description: "PVC, mostly roofing sheet; the level is an approximate body colour", transmittance_required: false, glossy: true}
   polymer.rubber_tyre: {description: "Rubber (tyre)", transmittance_required: false, glossy: true}
   polymer.artificial_turf: {description: "Artificial turf", transmittance_required: false, glossy: true}
   polymer.greenhouse_film: {description: "Greenhouse film", transmittance_required: true, glossy: true}
@@ -70,9 +72,9 @@ classes:
   skin.tone_medium: {description: "Human skin, medium tone", transmittance_required: false}
   skin.tone_dark: {description: "Human skin, dark tone", transmittance_required: false}
   hair.generic: {description: "Human hair", transmittance_required: false}
-  vegetation.leaf_broadleaf: {description: "Broadleaf leaf", transmittance_required: true}
-  vegetation.leaf_needle: {description: "Needle leaf", transmittance_required: true}
-  vegetation.leaf_grass: {description: "Grass", transmittance_required: true}
+  vegetation.leaf_broadleaf: {description: "A single broadleaf leaf (reflectance and transmittance), only for modelled 3D leaves", transmittance_required: true}
+  vegetation.leaf_needle: {description: "A single needle-leaf sample (reflectance and transmittance), only for modelled 3D needles", transmittance_required: true}
+  vegetation.leaf_grass: {description: "A single grass blade (reflectance and transmittance), only for modelled 3D blades; for ground use surface.lawn", transmittance_required: true}
   vegetation.leaf_crop: {description: "Crop leaf", transmittance_required: true}
   vegetation.bark: {description: "Bark", transmittance_required: false}
   vegetation.dry_litter: {description: "Dry litter", transmittance_required: false}
@@ -100,7 +102,9 @@ classes:
   reference.tarp_green: {description: "Coloured calibration tarp, green", transmittance_required: false}
   reference.tarp_blue: {description: "Coloured calibration tarp, blue", transmittance_required: false}
   reference.tarp_black: {description: "Coloured calibration tarp, black", transmittance_required: false}
-  surface.lawn: {description: "Mown grass, field or image-pixel spectrum, for flat ground patches", transmittance_required: false, scale: canopy}
+  surface.lawn: {description: "Short green grass ground cover seen from above, for flat ground patches", transmittance_required: false, scale: canopy}
+  surface.pasture: {description: "Green pasture grass, field spectrum, for flat ground patches", transmittance_required: false, scale: canopy}
+  surface.dry_grassland: {description: "Dry (senesced) grassland, field spectrum, for flat ground patches", transmittance_required: false, scale: canopy}
   surface.forest_canopy.broadleaf: {description: "Broadleaf forest canopy, field or image-pixel spectrum", transmittance_required: false, scale: canopy}
   surface.forest_canopy.needle: {description: "Needle-leaf forest canopy, field or image-pixel spectrum", transmittance_required: false, scale: canopy}
   surface.crop_field.corn: {description: "Maize field, image-pixel spectrum", transmittance_required: false, scale: canopy}

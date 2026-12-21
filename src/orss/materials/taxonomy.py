@@ -2,7 +2,7 @@
 
 :func:`load_taxonomy` and :func:`load_class_rules` read the versioned data; the asset
 repository reads its class ids from here. Both files are validated: unknown fields are
-refused, and a rule may not name an unknown class or a physical-model class (water, glass).
+refused, and a rule may not name an unknown or physical-model class (water, glass, metal).
 """
 
 from __future__ import annotations
@@ -45,15 +45,15 @@ class MaterialClass(_Model):
             transmittance measured on the same sample.
         scale: ``"sample"`` (one sample, laboratory or contact) or ``"canopy"`` (canopy,
             field or image-pixel spectra; the ``surface.*`` classes).
-        model: ``"reflectance"``, or ``"water"`` / ``"glass"`` for physical models that have
-            no reflectance spectra.
+        model: ``"reflectance"``, or ``"water"``, ``"glass"`` or ``"metal"`` for physical
+            models, for which no reflectance spectrum may be used as a diffuse albedo.
         glossy: the surface has a specular lobe, so measurement geometries are not pooled.
     """
 
     description: str
     transmittance_required: bool
     scale: Literal["sample", "canopy"] = "sample"
-    model: Literal["reflectance", "water", "glass"] = "reflectance"
+    model: Literal["reflectance", "water", "glass", "metal"] = "reflectance"
     glossy: bool = False
 
 

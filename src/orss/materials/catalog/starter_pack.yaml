@@ -1,8 +1,9 @@
 # The starter pack: the classes a first scene needs, by explicit spectrum id.
-# Every spectrum is measured over 400-2500 nm outside the water-vapour bands (1340-1460 and
-# 1790-1960 nm), is bound to its class by class_rules.yaml and passes the named plausibility
-# test (orss.materials.plausibility). Grey panels are synthetic (made at build time, flagged
-# simulated). The pack file itself is not committed: build it with orss.materials.starter_pack.
+# Every spectrum is bound to its class by class_rules.yaml, is measured over its class's
+# coverage rule and passes the class's plausibility test (orss.materials.plausibility). Leaf
+# classes pair reflectance with the transmittance of the same leaf. Grey panels are synthetic
+# (made at build time, flagged simulated). The pack file itself is not committed: build it with
+# orss.materials.starter_pack (and starter_transmittance_pack for the leaves).
 schema_version: "1.0.0"
 version: 1
 # The committed build request. Class rules are those of class_rules.yaml.
@@ -13,45 +14,139 @@ request:
 collections: [ecosis, ecostress, madlib, slum, usgs_splib07]
 grid_nm: {start: 400, stop: 2500, step: 5}
 greys_percent: [5, 20, 50, 80]
+coverage_rules:
+  # every material: 400 to 2500 nm outside the water-vapour bands
+  full: {stop_nm: 2500, leave_out_nm: [[1340, 1460], [1790, 1960]]}
+  # CABO leaves stop at 2400 nm; 2405 to 2500 nm is left missing (NaN), never held or invented
+  leaf: {stop_nm: 2400, leave_out_nm: [[1340, 1460], [1790, 1960]]}
+  # field spectra: wider water-vapour gaps, and two narrow atmospheric gaps in USGS
+  field: {stop_nm: 2400, leave_out_nm: [[755, 770], [925, 950], [1340, 1460], [1785, 1975]]}
 classes:
   vegetation.leaf_grass:
     test: green_leaf
+    coverage: leaf
     ids:
-      - "ecosis:5f5f656fd338eaf7d1f61626"
-      - "ecostress:vegetation.grass.avena.fatua.vswir.vh352.ucsb.asd"
-      - "ecostress:vegetation.grass.bromus.diandrus.vswir.vh350.ucsb.asd"
+      - "ecosis:651b4ada9dbf0368356155c2"
+      - "ecosis:651b4b729dbf0368356163e1"
+      - "ecosis:651b4b649dbf0368356162b1"
+      - "ecosis:651b4b749dbf03683561640d"
+      - "ecosis:651b4b6f9dbf03683561639e"
+      - "ecosis:651b4b6e9dbf03683561638a"
+    pairs:
+      - ["ecosis:651b4ada9dbf0368356155c2", "ecosis:651b4ada9dbf0368356155c0"]
+      - ["ecosis:651b4b729dbf0368356163e1", "ecosis:651b4b729dbf0368356163e0"]
+      - ["ecosis:651b4b649dbf0368356162b1", "ecosis:651b4b649dbf0368356162b0"]
+      - ["ecosis:651b4b749dbf03683561640d", "ecosis:651b4b749dbf03683561640c"]
+      - ["ecosis:651b4b6f9dbf03683561639e", "ecosis:651b4b6f9dbf03683561639c"]
+      - ["ecosis:651b4b6e9dbf03683561638a", "ecosis:651b4b6e9dbf036835616388"]
   vegetation.leaf_broadleaf:
     test: green_leaf
+    coverage: leaf
     ids:
-      - "ecosis:5f5f65cdd338eaf7d1f61a40"
-      - "ecosis:5f5f65d9d338eaf7d1f61ab9"
-      - "ecosis:5f5f65a4d338eaf7d1f61884"
-      - "ecosis:5f5f652ad338eaf7d1f612cc"
-      - "ecosis:5f5f6566d338eaf7d1f615c9"
-      - "ecosis:5f5f654cd338eaf7d1f61492"
-      - "ecosis:5f5f6520d338eaf7d1f6123c"
-      - "ecostress:vegetation.tree.quercus.rubra.vswir.quru-3-11.ucsb.asd"
-      - "ecostress:vegetation.tree.acer.rubrum.vswir.acru-1-15.ucsb.asd"
-      - "ecostress:vegetation.tree.betula.papyrifera.vswir.bepa-2-37.ucsb.asd"
-      - "ecostress:vegetation.tree.fagus.grandifolia.vswir.fagr-2-45.ucsb.asd"
-      - "ecostress:vegetation.tree.magnolia.grandiflora.vswir.jpl230.jpl.asd"
-      - "ecostress:vegetation.tree.salix.babylonica.vswir.jpl131.jpl.asd"
+      - "ecosis:651b4a849dbf036835614a6e"
+      - "ecosis:651b4a809dbf0368356149d2"
+      - "ecosis:651b4a889dbf036835614afe"
+      - "ecosis:651b4a969dbf036835614d12"
+      - "ecosis:651b4a9f9dbf036835614e45"
+      - "ecosis:651b4a929dbf036835614c6a"
+      - "ecosis:651b4a899dbf036835614b35"
+      - "ecosis:651b4aae9dbf036835615042"
+      - "ecosis:651b4b009dbf0368356159fe"
+      - "ecosis:651b4aa49dbf036835614ef5"
+      - "ecosis:651b4ab19dbf0368356150b6"
+      - "ecosis:651b4b039dbf036835615a46"
+      - "ecosis:651b4ae19dbf036835615691"
+      - "ecosis:651b4ab49dbf036835615105"
+      - "ecosis:651b4b8d9dbf0368356165ca"
+    pairs:
+      - ["ecosis:651b4a849dbf036835614a6e", "ecosis:651b4a849dbf036835614a6c"]
+      - ["ecosis:651b4a809dbf0368356149d2", "ecosis:651b4a809dbf0368356149d0"]
+      - ["ecosis:651b4a889dbf036835614afe", "ecosis:651b4a889dbf036835614afc"]
+      - ["ecosis:651b4a969dbf036835614d12", "ecosis:651b4a969dbf036835614d10"]
+      - ["ecosis:651b4a9f9dbf036835614e45", "ecosis:651b4a9f9dbf036835614e44"]
+      - ["ecosis:651b4a929dbf036835614c6a", "ecosis:651b4a929dbf036835614c68"]
+      - ["ecosis:651b4a899dbf036835614b35", "ecosis:651b4a899dbf036835614b34"]
+      - ["ecosis:651b4aae9dbf036835615042", "ecosis:651b4aae9dbf036835615040"]
+      - ["ecosis:651b4b009dbf0368356159fe", "ecosis:651b4b009dbf0368356159fc"]
+      - ["ecosis:651b4aa49dbf036835614ef5", "ecosis:651b4aa49dbf036835614ef4"]
+      - ["ecosis:651b4ab19dbf0368356150b6", "ecosis:651b4ab19dbf0368356150b4"]
+      - ["ecosis:651b4b039dbf036835615a46", "ecosis:651b4b039dbf036835615a44"]
+      - ["ecosis:651b4ae19dbf036835615691", "ecosis:651b4ae19dbf036835615690"]
+      - ["ecosis:651b4ab49dbf036835615105", "ecosis:651b4ab49dbf036835615104"]
+      - ["ecosis:651b4b8d9dbf0368356165ca", "ecosis:651b4b8d9dbf0368356165c8"]
   vegetation.leaf_needle:
     test: green_leaf
+    coverage: leaf
     ids:
-      - "ecosis:5f5f65dcd338eaf7d1f61adc"
-      - "ecosis:5f5f65d7d338eaf7d1f61aac"
-      - "ecosis:5f5f65edd338eaf7d1f61b8d"
-      - "ecosis:5f5f6578d338eaf7d1f61694"
-      - "ecosis:5f5f6579d338eaf7d1f616a4"
-      - "ecostress:vegetation.tree.pinus.ponderosa.vswir.vh057.ucsb.asd"
-      - "ecostress:vegetation.tree.pinus.lambertiana.vswir.vh052.ucsb.asd"
-      - "ecostress:vegetation.tree.pinus.strobus.vswir.pist-1-25.ucsb.asd"
-      - "ecostress:vegetation.tree.abies.concolor.vswir.vh149.ucsb.asd"
-      - "ecostress:vegetation.tree.calocedrus.decurrens.vswir.vh242.ucsb.asd"
-      - "ecostress:vegetation.tree.tsuga.canadensis.vswir.tsca-2-53.ucsb.asd"
+      - "ecosis:651b4abf9dbf03683561526a"
+      - "ecosis:651b4aca9dbf0368356153be"
+      - "ecosis:651b4ac99dbf0368356153ad"
+      - "ecosis:651b4b0a9dbf036835615b12"
+      - "ecosis:651b4b099dbf036835615aee"
+      - "ecosis:651b4abf9dbf03683561527a"
+      - "ecosis:651b4b069dbf036835615a9a"
+      - "ecosis:651b4b0f9dbf036835615b96"
+      - "ecosis:651b4afe9dbf0368356159b1"
+      - "ecosis:651b4ac29dbf0368356152d5"
+      - "ecosis:651b4abd9dbf036835615242"
+    pairs:
+      - ["ecosis:651b4abf9dbf03683561526a", "ecosis:651b4abf9dbf036835615268"]
+      - ["ecosis:651b4aca9dbf0368356153be", "ecosis:651b4ac99dbf0368356153bc"]
+      - ["ecosis:651b4ac99dbf0368356153ad", "ecosis:651b4ac99dbf0368356153ac"]
+      - ["ecosis:651b4b0a9dbf036835615b12", "ecosis:651b4b0a9dbf036835615b10"]
+      - ["ecosis:651b4b099dbf036835615aee", "ecosis:651b4b099dbf036835615aec"]
+      - ["ecosis:651b4abf9dbf03683561527a", "ecosis:651b4abf9dbf036835615278"]
+      - ["ecosis:651b4b069dbf036835615a9a", "ecosis:651b4b069dbf036835615a98"]
+      - ["ecosis:651b4b0f9dbf036835615b96", "ecosis:651b4b0f9dbf036835615b94"]
+      - ["ecosis:651b4afe9dbf0368356159b1", "ecosis:651b4afe9dbf0368356159b0"]
+      - ["ecosis:651b4ac29dbf0368356152d5", "ecosis:651b4ac29dbf0368356152d4"]
+      - ["ecosis:651b4abd9dbf036835615242", "ecosis:651b4abd9dbf036835615240"]
+  surface.lawn:
+    test: green_grass
+    coverage: field
+    ids:
+      - "ecosis:5b9931c0a78fc802388fd418"
+      - "ecosis:5b9931c0a78fc802388fd419"
+      - "ecosis:5b9931c0a78fc802388fd41a"
+      - "ecosis:5b9931c0a78fc802388fd41b"
+      - "ecosis:5b9931cea78fc802388fd574"
+      - "ecosis:5b9931cea78fc802388fd575"
+      - "ecosis:5b9931cea78fc802388fd576"
+      - "ecosis:5b9931cea78fc802388fd577"
+      - "ecosis:5b9931cea78fc802388fd578"
+      - "ecosis:5b9931d5a78fc802388fd614"
+      - "ecosis:5b9931d5a78fc802388fd615"
+      - "ecosis:5b9931d6a78fc802388fd616"
+      - "ecosis:5b9931d6a78fc802388fd617"
+      - "ecosis:5b9931d6a78fc802388fd618"
+  surface.pasture:
+    test: green_grass
+    coverage: field
+    ids:
+      - "ecosis:5b9931c8a78fc802388fd4f1"
+      - "ecosis:5b9931c9a78fc802388fd4f2"
+      - "ecosis:5b9931c9a78fc802388fd4f3"
+      - "ecosis:5b9931c9a78fc802388fd4f4"
+      - "ecosis:5b9931cda78fc802388fd556"
+      - "ecosis:5b9931cda78fc802388fd557"
+      - "ecosis:5b9931cda78fc802388fd558"
+      - "ecosis:5b9931cda78fc802388fd559"
+      - "ecosis:5b9931cda78fc802388fd55a"
+      - "ecosis:5b9931dba78fc802388fd699"
+      - "ecosis:5b9931dba78fc802388fd69b"
+      - "ecosis:5b9931dba78fc802388fd69c"
+      - "ecosis:5b9931dba78fc802388fd69d"
+      - "ecosis:5b9931dba78fc802388fd69e"
+  surface.dry_grassland:
+    test: dry_grass
+    coverage: field
+    ids:
+      - "usgs_splib07:splib07a_Grass_AETR70_CA01-AETR-2_NPV_ASDFRa_AREF"
+      - "usgs_splib07:splib07a_Grass_AETR95_CA01-AETR-1_NPV_ASDFRa_AREF"
+      - "usgs_splib07:splib07a_Grass_CA01-TACA-1_meadow_NPV_ASDFRa_AREF"
   vegetation.dry_litter:
     test: dry_litter
+    coverage: full
     ids:
       - "ecostress:nonphotosyntheticvegetation.needles.abies.concolor.vswir.vh326.ucsb.asd"
       - "ecostress:nonphotosyntheticvegetation.needles.pinus.coulteri.vswir.vh340.ucsb.asd"
@@ -61,11 +156,11 @@ classes:
       - "ecostress:nonphotosyntheticvegetation.leaves.none.none.vswir.vh357.ucsb.asd"
       - "ecostress:nonphotosyntheticvegetation.leaves.none.none.vswir.ll-2-89z.ucsb.asd"
       - "usgs_splib07:splib07a_Grass_Golden_Dry_GDS480_ASDFRa_AREF"
-      - "usgs_splib07:splib07a_J.roemer._DWV1-0511d_NPV.a_ASDFRa_AREF"
-      - "usgs_splib07:splib07a_S.altern._DWV6b3-0511_NPV.a_ASDFRa_AREF"
-      - "usgs_splib07:splib07a_Willow_Dead_FluvTailSite_A_ASDFRa_AREF"
+    attributes:
+      "usgs_splib07:splib07a_Grass_Golden_Dry_GDS480_ASDFRa_AREF": {state: "old"}
   vegetation.bark:
     test: bark
+    coverage: full
     ids:
       - "ecostress:nonphotosyntheticvegetation.bark.abies.concolor.vswir.vh311.ucsb.asd"
       - "ecostress:nonphotosyntheticvegetation.bark.calocedrus.decurrens.vswir.vh316.ucsb.asd"
@@ -74,40 +169,32 @@ classes:
       - "ecostress:nonphotosyntheticvegetation.bark.pinus.ponderosa.vswir.vh314.ucsb.asd"
   soil.dry.sandy:
     test: dry_soil
+    coverage: full
     ids:
       - "ecostress:soil.alfisol.haplustalf.none.all.87p3468.jhu.becknic"
       - "ecostress:soil.aridisol.camborthid.none.all.89p1772.jhu.becknic"
       - "ecostress:soil.aridisol.torripsamment.none.all.90p0142.jhu.becknic"
-      - "ecostress:soil.entisol.quartzipsamment.none.all.87p706.jhu.becknic"
-      - "ecostress:soil.utisol.hapludult.none.all.87p707.jhu.becknic"
   soil.dry.sandy_loam:
     test: dry_soil
+    coverage: full
     ids:
       - "ecostress:soil.alfisol.haplustalf.none.all.87p3665.jhu.becknic"
       - "ecostress:soil.alfisol.haplustalf.none.all.87p3671.jhu.becknic"
       - "ecostress:soil.alfisol.paleustalf.none.all.87p1087.jhu.becknic"
       - "ecostress:soil.alfisol.paleustalf.none.all.87p473.jhu.becknic"
       - "ecostress:soil.aridisol.haplargid.none.all.89p1793.jhu.becknic"
-      - "ecostress:soil.inceptisol.haplumbrept.none.all.88p4699.jhu.becknic"
       - "ecostress:soil.inceptisol.xerumbrept.none.all.87p325.jhu.becknic"
-      - "ecostress:soil.mollisol.hapludoll.none.all.87p764.jhu.becknic"
   soil.dry.loam:
     test: dry_soil
+    coverage: full
     ids:
-      - "ecostress:soil.alfisol.fragiboralf.none.all.86p1994.jhu.becknic"
-      - "ecostress:soil.alfisol.haploxeralf.none.all.87p313.jhu.becknic"
       - "ecostress:soil.aridisol.calciorthid.none.all.79p1536.jhu.becknic"
-      - "ecostress:soil.aridisol.camborthid.none.all.87p337.jhu.becknic"
-      - "ecostress:soil.aridisol.gypsiorthid.none.all.82p2695.jhu.becknic"
       - "ecostress:soil.inceptisol.plaggept.none.all.85p3707.jhu.becknic"
-      - "ecostress:soil.mollisol.agialboll.none.all.85p5339.jhu.becknic"
       - "ecostress:soil.mollisol.argiustoll.none.all.90p128s.jhu.becknic"
-      - "ecostress:soil.mollisol.cryoboroll.none.all.85p4663.jhu.becknic"
       - "ecostress:soil.mollisol.haplustall.none.all.85p4569.jhu.becknic"
-      - "ecostress:soil.mollisol.paleustoll.none.all.90p186s.jhu.becknic"
-      - "ecostress:soil.spodosol.cryohumod.none.all.87p4264.jhu.becknic"
   rock.granite:
     test: rock
+    coverage: full
     ids:
       - "slum:G001_sw"
       - "slum:G005_sw"
@@ -119,10 +206,13 @@ classes:
       - "ecostress:rock.igneous.felsic.solid.vswir.ward12.jpl.perkin"
       - "ecostress:rock.igneous.felsic.solid.vswir.ward13.jpl.perkin"
       - "ecostress:rock.igneous.felsic.solid.vswir.ward14.jpl.perkin"
+    attributes:
+      "slum:G001_sw": {state: "New, rough", colour: "White/black"}
+      "slum:G005_sw": {state: "New", colour: "Red/black"}
   rock.limestone:
-    test: rock
+    test: limestone
+    coverage: full
     ids:
-      - "slum:S002_sw"
       - "slum:S004_sw"
       - "ecostress:rock.sedimentary.limestone.solid.all.ro337.usgs.perknic"
       - "ecostress:rock.sedimentary.limestone.solid.all.ro350b.usgs.perknic"
@@ -132,15 +222,16 @@ classes:
       - "ecostress:rock.sedimentary.limestone.solid.all.ro360.usgs.perknic"
       - "ecostress:rock.sedimentary.limestone.solid.all.ro363.usgs.perknic"
       - "ecostress:rock.sedimentary.limestone.solid.all.ro367.usgs.perknic"
-      - "ecostress:rock.sedimentary.limestone.solid.all.ro397.usgs.perknic"
       - "ecostress:rock.sedimentary.limestone.solid.vswir.ward66.jpl.perkin"
       - "ecostress:rock.sedimentary.limestone.solid.vswir.ward69.jpl.perkin"
       - "ecostress:rock.sedimentary.limestone.solid.vswir.ward70.jpl.perkin"
       - "ecostress:rock.sedimentary.limestone.solid.vswir.ward71.jpl.perkin"
       - "ecostress:rock.sedimentary.limestone.solid.vswir.ward72.jpl.perkin"
-      - "ecostress:rock.sedimentary.limestone.solid.vswir.ward74.jpl.perkin"
+    attributes:
+      "slum:S004_sw": {state: "Weathered", colour: "Beige"}
   rock.sandstone:
     test: rock
+    coverage: full
     ids:
       - "slum:S001_sw"
       - "slum:S003_sw"
@@ -148,8 +239,13 @@ classes:
       - "ecostress:rock.sedimentary.sandstone.solid.vswir.ward58.jpl.perkin"
       - "ecostress:rock.sedimentary.sandstone.solid.vswir.ward59.jpl.perkin"
       - "ecostress:rock.sedimentary.sandstone.solid.vswir.ward63.jpl.perkin"
+    attributes:
+      "slum:S001_sw": {state: "Weathered", colour: "Beige"}
+      "slum:S003_sw": {state: "Weathered", colour: "Ochre"}
+      "slum:S005_sw": {state: "Weathered", colour: "Light grey"}
   pavement.asphalt_aged:
     test: asphalt
+    coverage: full
     ids:
       - "slum:A001_sw"
       - "slum:A002_sw"
@@ -161,8 +257,20 @@ classes:
       - "slum:A009_sw"
       - "slum:A010_sw"
       - "usgs_splib07:splib07a_Asphalt_GDS376_Blck_Road_old_ASDFRa_AREF"
+    attributes:
+      "slum:A001_sw": {state: "Weathered", colour: "Black/grey"}
+      "slum:A002_sw": {state: "Weathered", colour: "Black/grey"}
+      "slum:A003_sw": {state: "Weathered", colour: "Black/grey"}
+      "slum:A004_sw": {state: "Weathered", colour: "Black/grey"}
+      "slum:A005_sw": {state: "Weathered", colour: "Black/grey"}
+      "slum:A006_sw": {state: "Weathered", colour: "Black/grey"}
+      "slum:A008_sw": {state: "Weathered", colour: "Black"}
+      "slum:A009_sw": {state: "Weathered", colour: "Black"}
+      "slum:A010_sw": {state: "Weathered", colour: "Black"}
+      "usgs_splib07:splib07a_Asphalt_GDS376_Blck_Road_old_ASDFRa_AREF": {state: "old", colour: "black"}
   pavement.concrete:
     test: concrete
+    coverage: full
     ids:
       - "slum:C002_sw"
       - "slum:C004_sw"
@@ -170,15 +278,42 @@ classes:
       - "slum:C008_sw"
       - "usgs_splib07:splib07a_Concrete_GDS375_Lt_Gry_Road_ASDFRa_AREF"
       - "ecostress:manmade.concrete.constructionconcrete.solid.all.0598uuucnc.jhu.becknic"
+    attributes:
+      "slum:C002_sw": {state: "New", colour: "Grey/white"}
+      "slum:C004_sw": {state: "Weathered", colour: "Grey"}
+      "slum:C006_sw": {state: "Weathered", colour: "White"}
+      "slum:C008_sw": {state: "Weathered/rough", colour: "Grey"}
+      "usgs_splib07:splib07a_Concrete_GDS375_Lt_Gry_Road_ASDFRa_AREF": {colour: "light grey"}
+      "ecostress:manmade.concrete.constructionconcrete.solid.all.0598uuucnc.jhu.becknic": {state: "weathered", colour: "light grey"}
+  pavement.concrete_paver:
+    test: concrete_block
+    coverage: full
+    ids:
+      - "slum:B001_sw"
+      - "slum:B003_sw"
+      - "slum:B005_sw"
+      - "slum:B007_sw"
+    attributes:
+      "slum:B001_sw": {state: "New", colour: "Yellow"}
+      "slum:B003_sw": {state: "New", colour: "Black"}
+      "slum:B005_sw": {state: "Weathered", colour: "Red"}
+      "slum:B007_sw": {state: "New", colour: "Light red"}
   pavement.brick_paver:
     test: paver
+    coverage: full
     ids:
       - "usgs_splib07:splib07a_Brick_GDS347_Paving_Tan_ASDFRa_AREF"
       - "usgs_splib07:splib07a_Brick_GDS348_Pave_DkBrwngrey_ASDFRa_AREF"
       - "usgs_splib07:splib07a_Brick_GDS349_Paving_Red_ASDFRa_AREF"
       - "usgs_splib07:splib07a_Brick_GDS355_Paving_Dk_Gry_ASDFRa_AREF"
+    attributes:
+      "usgs_splib07:splib07a_Brick_GDS347_Paving_Tan_ASDFRa_AREF": {colour: "tan"}
+      "usgs_splib07:splib07a_Brick_GDS348_Pave_DkBrwngrey_ASDFRa_AREF": {colour: "dark brown-grey"}
+      "usgs_splib07:splib07a_Brick_GDS349_Paving_Red_ASDFRa_AREF": {colour: "red"}
+      "usgs_splib07:splib07a_Brick_GDS355_Paving_Dk_Gry_ASDFRa_AREF": {colour: "dark grey"}
   wall.brick:
     test: brick
+    coverage: full
     ids:
       - "slum:B008_sw"
       - "slum:B013_sw"
@@ -188,19 +323,19 @@ classes:
       - "usgs_splib07:splib07a_Brick_GDS354_Building_Lt_Gry_ASDFRa_AREF"
       - "ecostress:manmade.generalconstructionmaterial.brick.solid.all.0412uuubrk.jhu.becknic"
       - "ecostress:manmade.generalconstructionmaterial.brick.solid.all.0413uuubrk.jhu.becknic"
-  wall.concrete_block:
-    test: concrete_block
-    ids:
-      - "slum:B001_sw"
-      - "slum:B003_sw"
-      - "slum:B005_sw"
-      - "slum:B007_sw"
-      - "slum:B009_sw"
-      - "usgs_splib07:splib07a_Cinder_Block_GDS356_Lg_Grey_ASDFRa_AREF"
+    attributes:
+      "slum:B008_sw": {state: "New", colour: "Light red"}
+      "slum:B013_sw": {state: "Weathered", colour: "Red"}
+      "slum:B014_sw": {state: "Weathered", colour: "Yellow/grey"}
+      "usgs_splib07:splib07a_Brick_GDS350_Dk_Red_Building_ASDFRa_AREF": {colour: "dark red"}
+      "usgs_splib07:splib07a_Brick_GDS353_Building_MedRed_ASDFRa_AREF": {colour: "medium red"}
+      "usgs_splib07:splib07a_Brick_GDS354_Building_Lt_Gry_ASDFRa_AREF": {colour: "light grey"}
+      "ecostress:manmade.generalconstructionmaterial.brick.solid.all.0412uuubrk.jhu.becknic": {state: "weathered", colour: "red"}
+      "ecostress:manmade.generalconstructionmaterial.brick.solid.all.0413uuubrk.jhu.becknic": {colour: "red"}
   roof.clay_tile:
     test: clay_tile
+    coverage: full
     ids:
-      - "slum:R001_sw"
       - "slum:R002_sw"
       - "slum:R004_sw"
       - "slum:R007_sw"
@@ -208,74 +343,108 @@ classes:
       - "slum:R012_sw"
       - "slum:R013_sw"
       - "ecostress:manmade.roofingmaterial.tile.solid.all.0484uuupot.jhu.becknic"
+    attributes:
+      "slum:R002_sw": {state: "New", colour: "Brown"}
+      "slum:R004_sw": {state: "New", colour: "Burnt red"}
+      "slum:R007_sw": {state: "New", colour: "Black"}
+      "slum:R010_sw": {state: "Weathered", colour: "Red"}
+      "slum:R012_sw": {state: "Weathered", colour: "Red"}
+      "slum:R013_sw": {state: "Weathered", colour: "Red"}
+      "ecostress:manmade.roofingmaterial.tile.solid.all.0484uuupot.jhu.becknic": {state: "weathered", colour: "red"}
   roof.concrete_tile:
     test: concrete_tile
+    coverage: full
     ids:
-      - "slum:R003_sw"
       - "slum:R006_sw"
       - "slum:R008_sw"
       - "slum:R009_sw"
+    attributes:
+      "slum:R006_sw": {state: "New", colour: "Slate grey"}
+      "slum:R008_sw": {state: "New", colour: "Rustic red"}
+      "slum:R009_sw": {state: "New/rough", colour: "Autumn red"}
   roof.asphalt_shingle:
     test: dark_roofing
+    coverage: full
     ids:
       - "slum:A007_sw"
       - "usgs_splib07:splib07a_Asphalt_Shingle_GDS366_Tan_ASDFRa_AREF"
       - "usgs_splib07:splib07a_Asphalt_Shingle_GDS367_DkGry_ASDFRa_AREF"
       - "usgs_splib07:splib07a_Asphalt_Shingle_GDS368_Lgray_ASDFRa_AREF"
+    attributes:
+      "slum:A007_sw": {state: "New", colour: "Grey"}
+      "usgs_splib07:splib07a_Asphalt_Shingle_GDS366_Tan_ASDFRa_AREF": {colour: "tan"}
+      "usgs_splib07:splib07a_Asphalt_Shingle_GDS367_DkGry_ASDFRa_AREF": {colour: "dark grey"}
+      "usgs_splib07:splib07a_Asphalt_Shingle_GDS368_Lgray_ASDFRa_AREF": {colour: "light grey"}
   roof.bitumen_membrane:
     test: dark_roofing
+    coverage: full
     ids:
       - "usgs_splib07:splib07a_Roofing_Felt_GDS377_Black_ASDFRa_AREF"
       - "usgs_splib07:splib07a_Tar_Paper_GDS285A_New_Blk_ASDFRa_AREF"
       - "usgs_splib07:splib07a_Tar_Paper_GDS285B_Weath_Blk_ASDFRa_AREF"
-  metal.bare_aluminium:
-    test: bare_metal
-    ids:
-      - "slum:Z002_sw"
-      - "slum:Z006_sw"
-      - "usgs_splib07:splib07a_Aluminum_brushed_293K_ASDFRa_AREF"
+    attributes:
+      "usgs_splib07:splib07a_Roofing_Felt_GDS377_Black_ASDFRa_AREF": {colour: "black"}
+      "usgs_splib07:splib07a_Tar_Paper_GDS285A_New_Blk_ASDFRa_AREF": {state: "new", colour: "black"}
+      "usgs_splib07:splib07a_Tar_Paper_GDS285B_Weath_Blk_ASDFRa_AREF": {state: "weathered", colour: "black"}
   metal.painted:
     test: painted
+    coverage: full
     ids:
       - "slum:Z003_sw"
-      - "slum:Z004_sw"
       - "slum:Z005_sw"
       - "usgs_splib07:splib07a_Painted_Aluminum_GDS333_LgGr_ASDFRa_AREF"
+    attributes:
+      "slum:Z003_sw": {state: "New", colour: "Dark green"}
+      "slum:Z005_sw": {state: "New", colour: "Slate grey"}
+      "usgs_splib07:splib07a_Painted_Aluminum_GDS333_LgGr_ASDFRa_AREF": {colour: "light grey"}
   polymer.hdpe:
     test: polyethylene
+    coverage: full
     ids:
-      - "madlib:2_3"
-      - "madlib:2_24"
       - "madlib:2_45"
       - "usgs_splib07:splib07a_Plastic_HDPE_GDS384_Wht_Opaq_ASDFRa_AREF"
       - "usgs_splib07:splib07a_Plastic_HDPE_GDS386_Yelopaqu_ASDFRa_AREF"
       - "usgs_splib07:splib07a_Plastic_HDPE_GDS351_BlkSheet_ASDFRa_AREF"
+    attributes:
+      "madlib:2_45": {state: "Pristine", colour: "gray"}
+      "usgs_splib07:splib07a_Plastic_HDPE_GDS384_Wht_Opaq_ASDFRa_AREF": {colour: "white"}
+      "usgs_splib07:splib07a_Plastic_HDPE_GDS386_Yelopaqu_ASDFRa_AREF": {colour: "yellow"}
+      "usgs_splib07:splib07a_Plastic_HDPE_GDS351_BlkSheet_ASDFRa_AREF": {colour: "black"}
   polymer.pvc:
     test: pvc
+    coverage: full
     ids:
       - "slum:V002_sw"
       - "slum:V003_sw"
-      - "slum:V004_sw"
       - "slum:V005_sw"
       - "slum:V006_sw"
       - "madlib:2_284"
-      - "madlib:2_285"
-      - "madlib:2_286"
       - "usgs_splib07:splib07a_Plastic_PVC_GDS338_White_ASDFRa_AREF"
+    attributes:
+      "slum:V002_sw": {state: "New", colour: "Light grey"}
+      "slum:V003_sw": {state: "New/structured", colour: "Copper"}
+      "slum:V005_sw": {state: "New", colour: "Copper brown"}
+      "slum:V006_sw": {state: "New", colour: "Copper patina"}
+      "madlib:2_284": {state: "Pristine", colour: "gray"}
+      "usgs_splib07:splib07a_Plastic_PVC_GDS338_White_ASDFRa_AREF": {colour: "white"}
   reference.grey_panel_5:
     test: flat_grey
+    coverage: full
     ids:
       - "orss_synthetic:grey05"
   reference.grey_panel_20:
     test: flat_grey
+    coverage: full
     ids:
       - "orss_synthetic:grey20"
   reference.grey_panel_50:
     test: flat_grey
+    coverage: full
     ids:
       - "orss_synthetic:grey50"
   reference.grey_panel_80:
     test: flat_grey
+    coverage: full
     ids:
       - "orss_synthetic:grey80"
 # The same measurement published twice; only the first is in the pack.
@@ -284,16 +453,78 @@ duplicates:
      "ecostress:vegetation.shrub.calocedrus.decrruens.vswir.vh242.ucsb.asd"]
 # Classes a first scene wants that cannot meet the bar with this release. Never padded.
 gaps:
-  roof.asphalt_shingle.white: "one white-granule ECOSTRESS shingle, left out of the class (it fails the dark roofing test)"
   snow.fresh: "the only fine or fresh snow spectra are modelled from 0.3 to 2.08 um (ECOSTRESS)"
   snow.aged: "two dry-enough USGS spectra reach 2500 nm, one source; others stop at 2448 nm"
   sand.dry: "two quartz sand spectra measured over the range, one of them of unstated geometry"
   soil.dry.clay: "two clay spectra"
   soil.moist: "no moist soil spectrum in a licensed collection covers the range"
-  metal.galvanised_steel: "two biconical spectra; ECOSTRESS is directional-hemispherical"
+  wall.concrete_block: "one cinder block spectrum; the cement blocks of SLUM are coloured paving"
+  metal.galvanised_steel: "bare metal: needs a metal model (optical constants, roughness)"
+  metal.bare_aluminium: "bare metal: needs a metal model; only two sound spectra in any case"
+  metal.zinc: "one spectrum (SLUM Z006, filed as aluminium, reads as zinc)"
   roof.slate: "two independent samples"
-  roof.white_membrane: "no spectrum of a stated white roofing membrane"
+  roof.white_membrane: "one candidate only (SLUM V002), and it is light grey, not white"
+  roof.asphalt_shingle.light: "one white-granule ECOSTRESS shingle; the class is dark colours only"
   polymer.tarpaulin: "two USGS spectra"
   pavement.gravel: "only DLR image pixels, which do not cover the range"
-  surface.lawn: "only DLR image pixels, which do not cover the range"
   wall.timber_cladding: "not attempted: cedar shake and plywood only, one source"
+# What each class test also accepts among the other starter classes (any spectrum of a class
+# passing counts), and why. An external test checks this list exactly.
+confusions:
+  asphalt:
+    reason: "dark, low-contrast surfaces cannot be told apart by level alone"
+    accepts: [metal.painted, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, soil.dry.sandy_loam, surface.dry_grassland, vegetation.dry_litter, wall.brick]
+  bark:
+    reason: "a rising spectrum without chlorophyll or a water excess describes soils, rocks and dry masonry as well as bark"
+    accepts: [metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, rock.granite, rock.limestone, rock.sandstone, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, vegetation.dry_litter, wall.brick]
+  brick:
+    reason: "it asks for no more than a mineral or man-made surface without strong vegetation features; most minerals, paints and plastics have no feature in common that would separate them"
+    accepts: [metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, reference.grey_panel_50, reference.grey_panel_80, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, vegetation.bark, vegetation.dry_litter]
+  clay_tile:
+    reason: "it asks for no more than a mineral or man-made surface without strong vegetation features; most minerals, paints and plastics have no feature in common that would separate them"
+    accepts: [metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.pvc, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.concrete_tile, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, vegetation.bark, vegetation.dry_litter, wall.brick]
+  concrete:
+    reason: "it asks for no more than a mineral or man-made surface without strong vegetation features; most minerals, paints and plastics have no feature in common that would separate them"
+    accepts: [metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete_paver, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_50, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.clay_tile, roof.concrete_tile, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, vegetation.bark, vegetation.dry_litter, wall.brick]
+  concrete_block:
+    reason: "it asks for no more than a mineral or man-made surface without strong vegetation features; most minerals, paints and plastics have no feature in common that would separate them"
+    accepts: [metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, reference.grey_panel_50, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, vegetation.bark, vegetation.dry_litter, wall.brick]
+  concrete_tile:
+    reason: "it asks for no more than a mineral or man-made surface without strong vegetation features; most minerals, paints and plastics have no feature in common that would separate them"
+    accepts: [metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, vegetation.bark, vegetation.dry_litter, wall.brick]
+  dark_roofing:
+    reason: "dark, low-contrast surfaces cannot be told apart by level alone"
+    accepts: [metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, rock.granite, rock.limestone, rock.sandstone, roof.clay_tile, roof.concrete_tile, soil.dry.sandy_loam, surface.dry_grassland, vegetation.dry_litter, wall.brick]
+  dry_grass:
+    reason: "any dry plant matter has a cellulose band and low NDVI; some paints and roofing have a similar dip"
+    accepts: [metal.painted, pavement.concrete_paver, roof.bitumen_membrane, vegetation.bark, vegetation.dry_litter]
+  dry_litter:
+    reason: "any dry plant matter has a cellulose band and low NDVI; some paints and roofing have a similar dip"
+    accepts: [metal.painted, pavement.concrete_paver, roof.bitumen_membrane, surface.dry_grassland, vegetation.bark]
+  dry_soil:
+    reason: "a reddened spectrum without vegetation describes dry plants, many rocks and most masonry as well as soil"
+    accepts: [metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.pvc, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, surface.dry_grassland, vegetation.bark, vegetation.dry_litter, wall.brick]
+  green_grass:
+    reason: "any green vegetation passes: these indices do not tell a ground canopy from a leaf"
+    accepts: [vegetation.leaf_broadleaf, vegetation.leaf_grass, vegetation.leaf_needle]
+  green_leaf:
+    reason: "any green vegetation passes: leaf type cannot be told from these indices, and a ground canopy can look like one leaf"
+    accepts: [surface.lawn, surface.pasture]
+  limestone:
+    reason: "a band near 2340 nm also occurs in polymers, bitumen and cement (C-H or carbonate)"
+    accepts: [pavement.asphalt_aged, polymer.hdpe, polymer.pvc, roof.bitumen_membrane, surface.dry_grassland]
+  painted:
+    reason: "a range check: paint can have any spectral shape"
+    accepts: [pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, reference.grey_panel_50, reference.grey_panel_80, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, vegetation.bark, vegetation.dry_litter, wall.brick]
+  paver:
+    reason: "it asks for no more than a mineral or man-made surface without strong vegetation features; most minerals, paints and plastics have no feature in common that would separate them"
+    accepts: [metal.painted, pavement.asphalt_aged, pavement.concrete, pavement.concrete_paver, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, vegetation.bark, vegetation.dry_litter, wall.brick]
+  polyethylene:
+    reason: "other materials have a dip at 2310 nm (C-H in PVC and bitumen, carbonate in limestone)"
+    accepts: [pavement.asphalt_aged, polymer.pvc, rock.limestone, roof.bitumen_membrane, surface.dry_grassland, vegetation.dry_litter]
+  pvc:
+    reason: "polyethylene has C-H overtones near 1730 nm too"
+    accepts: [polymer.hdpe]
+  rock:
+    reason: "it asks for no more than a mineral or man-made surface without strong vegetation features; most minerals, paints and plastics have no feature in common that would separate them"
+    accepts: [metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, reference.grey_panel_50, rock.limestone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, vegetation.dry_litter, wall.brick]

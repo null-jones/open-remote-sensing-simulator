@@ -2,13 +2,23 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+from tests.materials.synthetic import write_collection
 
-from orss.errors import InvalidBuildRequestError
-from orss.materials import SpectrumFacts, assign_class, load_class_rules, load_taxonomy
+from orss.core import SpectralGrid
+from orss.errors import InvalidBuildRequestError, InvalidSelectionError, UnknownMaterialClassError
+from orss.materials import (
+    ClassRule,
+    SpectrumFacts,
+    assign_class,
+    build_pack,
+    load_class_rules,
+    load_taxonomy,
+)
 from orss.materials.taxonomy import parse_class_rules, parse_taxonomy
 
 SOLID = "A rock. Original ASTER Spectral Library name was x.rock.igneous.felsic.solid.g.txt"
@@ -87,8 +97,25 @@ def test_no_rule_binds_a_physical_class() -> None:
         ("soil", "Brown sandy loam", {"collection_id": "ecostress"}, "soil.dry.sandy_loam"),
         ("soil", "Brown clay loam", {"collection_id": "ecostress"}, "soil.dry.clay"),
         # glossy: biconical collections only
-        ("man_made", "Aluminium", {"collection_id": "slum"}, "metal.bare_aluminium"),
-        ("man_made", "Aluminum Metal", {"collection_id": "ecostress"}, "man_made"),
+        ("man_made", "Metal with paint", {"collection_id": "slum"}, "metal.painted"),
+        ("man_made", "Metal with paint", {"collection_id": "ecostress"}, "man_made"),
+        # bare metals are physical models: nothing is bound to them
+        ("man_made", "Aluminium", {"collection_id": "slum"}, "man_made"),
+        # a needle or grass leaf is an integrating-sphere measurement, not a leaf clip
+        (
+            "vegetation",
+            "Pinus strobus",
+            {"collection_id": "ecosis", "measurement_foreoptic": "integrating sphere"},
+            "vegetation.leaf_needle",
+        ),
+        ("vegetation", "Pinus strobus", {"collection_id": "ecostress"}, "vegetation"),
+        # ground cover
+        (
+            "vegetation",
+            "kikuyugrass",
+            {"collection_id": "ecosis", "scale": "canopy"},
+            "surface.lawn",
+        ),
         # HDPE: dry and covering the view
         (
             "man_made",
@@ -158,3 +185,17 @@ def test_bad_taxonomy_names_the_field() -> None:
     data = yaml.safe_load("{schema_version: '1.0.0', version: 1, classes: {a: {description: d}}}")
     with pytest.raises(InvalidBuildRequestError, match="transmittance_required"):
         parse_taxonomy(data)
+
+
+def test_bare_metals_are_physical_models_that_cannot_be_a_diffuse_albedo(tmp_path: Path) -> None:
+    classes = load_taxonomy().classes
+    for name in ("metal.bare_aluminium", "metal.galvanised_steel", "roof.metal_sheet"):
+        assert classes[name].model == "metal"
+        assert classes[name].glossy
+    path = write_collection(tmp_path / "synth.parquet")
+    grid = SpectralGrid.regular(400.0, 2500.0, 50.0)
+    rule = ClassRule("metal.bare_aluminium", name_patterns=("*",))
+    with pytest.raises(InvalidSelectionError, match="optical constants"):
+        build_pack([path], grid, class_rules=[rule])
+    with pytest.raises(UnknownMaterialClassError, match="physical metal model"):
+        build_pack([path], grid).members("metal.bare_aluminium")

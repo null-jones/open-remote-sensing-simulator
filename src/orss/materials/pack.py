@@ -394,8 +394,17 @@ class MaterialPack:
         try:
             return self._classes[class_name]
         except (KeyError, TypeError):
+            from orss.materials.taxonomy import load_taxonomy
+
+            cls = load_taxonomy().classes.get(class_name) if isinstance(class_name, str) else None
+            hint = (
+                f" ({class_name} is a physical {cls.model} model, not a diffuse albedo: no pack "
+                "holds reflectance for it)"
+                if cls is not None and cls.model != "reflectance"
+                else ""
+            )
             raise UnknownMaterialClassError(
-                f"no material class {class_name!r}; classes: {list(self._classes)}"
+                f"no material class {class_name!r}{hint}; classes: {list(self._classes)}"
             ) from None
 
     def get(self, spectrum_id: str) -> PackSpectrum:
