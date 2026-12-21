@@ -4,8 +4,13 @@ A **project** is a directory that holds the scene, sensor, atmosphere and run do
 of work, every version of each, and the products that jobs write. It is managed by
 `orss.services.projects`; the CLI, HTTP API, MCP server and Studio are adapters over the same
 functions. Every function returns a frozen pydantic model that serialises to JSON, and every error
-is a specific `orss.errors` class whose message names the field or path and says what would be
-valid or what to do next.
+is a specific `orss.errors` class (with a stable `code`, see [Error codes](#error-codes)) whose
+message names the field or path and says what would be valid or what to do next. A public function
+raises nothing else: an `OSError` becomes `ProjectIOError`, hostile nesting becomes
+`InvalidProjectError` or `CorruptRevisionError`.
+
+**Adapters must address projects through a [workspace](#workspaces), never by raw path.** A path
+typed by a client is an arbitrary place on the machine; a slug inside a configured root is not.
 
 ## Layout
 
@@ -23,6 +28,13 @@ my_project/
   outputs/                               products written by jobs
   cache/                                 regenerable data (atmosphere tables, ...)
 ```
+
+**File-system requirement.** Revision records are created with an exclusive hard link (see
+[Concurrency](#concurrency-and-conflicts)), so the project must live on a file system that supports
+hard links (ext4, XFS, APFS, NTFS, most others), not on a FAT/exFAT volume or a network share
+without link support. `create_project` checks this and raises `UnsupportedFileSystemError`; a save
+on such a file system raises the same error instead of falling back to a rename that could overwrite
+a concurrent save's record.
 
 `project.yaml` is written last, so a directory that has one is a complete project. Its fields:
 `kind: project`, `schema_version: 0`, `project_id` (32 hex characters), `name`, `description`,
@@ -43,11 +55,15 @@ Every path is resolved inside the project root; nothing is created by resolving.
 * **Document names**: `[a-z0-9][a-z0-9_-]{0,63}`. Lowercase ASCII only, so names cannot collide on
   case-insensitive file systems (macOS, Windows) or after Unicode normalisation (`é` as one code
   point or two). Windows device names (`con`, `nul`, `com1`, ...) are refused.
-* **Project paths** (`resolve_in_project`): POSIX `/` separators, each component
-  `[A-Za-z0-9_][A-Za-z0-9._-]{0,127}`, not ending in `.`, not a Windows device name (with or without
-  an extension). Absolute paths, drive letters, `~`, `..`, empty components, backslashes, NUL bytes
-  and non-ASCII are refused. The existing part of the path is walked with `lstat`: a symbolic link
-  anywhere in it is refused, and so is a name that differs from an existing entry only in letter
+* **Project paths** (`resolve_in_project(root, area, relative)`): `area` is `outputs` or `cache`
+  only (anything else is `InvalidProjectError`). The project is opened first (manifest and layout
+  checked, so an area directory that is a symbolic link is refused). `relative` uses POSIX `/`
+  separators, each component `[A-Za-z0-9_][A-Za-z0-9._-]{0,127}`, not ending in `.`, not a Windows
+  device name (with or without an extension). Absolute paths, drive letters, `~`, `..`, empty
+  components, backslashes, NUL bytes and non-ASCII are refused. The existing part of the path is
+  walked with `lstat`; refused are a symbolic link anywhere in it, a **hard-linked file** (link count
+  above one: another name for data that may live outside the project), a file where a directory is
+  needed, a device, socket or pipe, and a name that differs from an existing entry only in letter
   case.
 * The project's own directories (`documents`, `revisions`, `outputs`, `cache`, the per-document
   revision directories, `revisions/objects`) and `project.yaml` must not be symbolic links.
@@ -81,30 +97,55 @@ Every successful save of changed content appends a revision:
 | `content_hash` | SHA-256 of the canonical document bytes (UTF-8 YAML) |
 | `timestamp_utc`, `author`, `message` | when (UTC, injectable clock), who, why |
 | `restored_from` | for a restore, the `revision_id` whose content was copied |
+| `record_version` | format version of the record (1); a record with a higher version gives `UnsupportedProjectVersionError` ("written by a newer ORSS, upgrade"), not "damaged". A manifest with a higher `schema_version` does the same. |
+
+Every timestamp, in results and on disk, is an ISO 8601 UTC string in a field named `*_utc`.
+`author` is one line (at most 200 characters) and `message` at most 2000 characters; control
+characters, line and paragraph separators and bidirectional controls (U+202A-202E, U+2066-2069,
+U+200E/F, U+061C) are refused (a message may contain newlines and tabs).
 
 * The stored text is the **canonical YAML** of the validated document (defaults omitted, fixed key
   order), whatever the input format; comments are not kept. A save of text or data that is
   equivalent to the current revision creates **no revision**: the result has `created: false` and
   the message `No change: ... no revision was created.`
-* A revision is referred to by number (`3`, `"3"`), by `revision_id`, or by a prefix of at least 8
-  hexadecimal characters.
+* A revision is referred to by number (`3`, `"3"`: ASCII digits only), by `revision_id`, or by a prefix
+  of at least 8 hexadecimal characters (case-insensitive). A prefix that matches several revisions is
+  refused ("matches several; give more"). A save compares its base with the current revision first,
+  so a number or a full id costs the same at 100,000 revisions as at 3 (a prefix has to check
+  ambiguity and reads the history).
+* **Size.** A document is stored as canonical YAML, which can be longer than the text it was given
+  as (compact JSON gains indentation and `- `). A canonical text over the 4 MiB document limit is
+  refused with a `too_large` issue before anything is stored, in `save_document`,
+  `patch_document` (reported as an invalid result) and `restore_revision`, since it could not be
+  read back.
+* **The view.** Once the revision record is linked the save has succeeded. If `documents/` cannot be
+  updated afterwards (disk full, read-only, a directory where the file should be) the result's
+  `warnings` (`issues` for a patch) holds a `view_not_updated` warning and nothing is raised;
+  `get_document` is unaffected and `verify_project(root, repair_views=True)` repairs the view.
 * Every read verifies the record's own hash, its place in the sequence, and the content file's
   SHA-256, and `document_history` also verifies each parent link. Damage raises
   `CorruptRevisionError` naming the file; nothing is repaired silently. `verify_project` lists all
   problems without raising.
 * `diff_documents` returns `changes` (each `added` / `removed` / `changed` value with an RFC 6901
-  JSON Pointer; arrays are compared by index) and a `unified_diff` of the canonical YAML.
+  JSON Pointer; arrays are compared by index) and a `unified_diff` of the canonical YAML. By default
+  it compares the stored forms, where a field at its default is absent; `filled=True` compares the
+  forms with every default filled in, so its pointers are exactly what `patch_document` addresses.
+* `get_document` returns `text` (the stored canonical YAML) and `data` (the same document as plain
+  data with every default filled in, the form a patch addresses). If the stored text no longer
+  validates under today's rules `data` is null and `data_issues` says why.
 * `restore_revision` appends a **new** revision with the old content (the old text is validated again,
   so a run is checked against today's documents). History is never rewritten.
 
 ## Concurrency and conflicts
 
 Saves are safe from any number of processes. A revision record is created with an exclusive hard
-link (`orss.io._fs.atomic_file(..., overwrite=False)`): of two writers racing for revision `N+1`
+link (`orss._fsutil.atomic_file(..., overwrite=False)`): of two writers racing for revision `N+1`
 exactly one succeeds. That is the compare-and-swap on the parent revision, and it needs no lock.
 
 Every save of an existing document must name the revision it was based on (`base_revision`). If that
-is not the current revision, nothing is saved and `RevisionConflictError` is raised; its message,
+is not the current revision, nothing is saved and `RevisionConflictError` is raised, **even when the
+content equals the current revision** (without a base the save does not know what it is overwriting);
+a save with the right base and unchanged content is the no-op `created: false`; its message,
 `current_revision_id` and `current_number` name the revision to re-read:
 
 ```
@@ -118,6 +159,76 @@ edit expressed as a patch, `patch_document` always applies to the current revisi
 only occurs if someone saves between its read and its commit; retry the same call.) Creating a
 document that already exists, or saving one without `base_revision`, is also a conflict, never an
 overwrite.
+
+## Dry run, snapshots
+
+* `save_document(..., dry_run=True)` validates and reports without writing: the result has
+  `dry_run: true`, `valid`, every error and warning in `issues` (an invalid document is reported there,
+  not raised) and says which revision number it would create. A wrong `base_revision` still raises
+  the conflict.
+* `snapshot_run(root, run_name)` returns a `RunSnapshot`: the run document's current revision and, for
+  its `scene`, `sensor` and `atmosphere`, a `PinnedReference` (`source: "document"` with the pinned
+  `RevisionInfo`, or `source: "preset"` with the preset id). The job runner records it; the pinned
+  revisions are immutable, so `get_document(root, kind, name, revision=<revision_id>)` returns the
+  exact input later whatever has been saved since. The snapshot is retaken if the run changes while
+  it is being read.
+
+## Pagination
+
+Listings are bounded so one call cannot return a whole large store. `limit` is 1 to 1000 (default
+50); a result with a non-null `next_cursor` has more, and the cursor goes in the next call.
+
+| call | order | cursor argument | `total` |
+|---|---|---|---|
+| `document_history(root, kind, name, limit, before=None)` | newest first | `before`: a revision number; `next_cursor` is the last number returned | yes |
+| `list_documents(root, kind=None, limit=..., after=None)` | kind (scene, sensor, atmosphere, run), then name | `after`: `"<kind>/<name>"` | yes |
+| `list_projects(parent, limit=..., after=None)` and `Workspace.list` | directory name | `after`: a directory name | no (`truncated` says more exist) |
+
+`list_projects` skips directories that are not projects **before** the limit is applied, so empty
+directories cannot hide a project. Listings read only each document's newest record (`revision_count`
+is its number), so their cost does not grow with histories; `document_history` reads only the page
+and one record more (to check the parent link at its edge). A document whose records are damaged is
+listed with `problem` set (and no revision) instead of failing the call, and entries of the revision
+store that cannot be documents (a symbolic link, a stray file, a bad name) are reported in
+`problems`; hidden entries such as `.DS_Store` are ignored. `verify_project` checks everything.
+
+## Workspaces
+
+```python
+ws = Workspace("/srv/orss/projects", create=True)  # the operator configures one root
+ws.create("survey-1", "Survey 1")  # slug: [a-z0-9][a-z0-9_-]{0,63}
+root = ws.path("survey-1")  # validated, inside the root, a real project
+save_document(root, "scene", "flat", text)
+ws.list(limit=20)
+ws.describe("survey-1")
+ws.delete("survey-1")  # empty only
+ws.delete("survey-1", force=True)  # with content: only after the user agreed
+```
+
+A slug is the project's directory name inside the workspace (not the manifest's random
+`project_id`). Slugs are lowercase ASCII, not a Windows device name; `..`, separators, absolute
+paths and NUL cannot be spelled. A project that is a symbolic link, or not a project, is refused. The
+HTTP and MCP adapters take a slug from the client, call `Workspace.path(slug)` and pass the result to
+the document functions; **they must never accept a directory path from a client.** `delete` refuses a
+project that holds documents or anything in `outputs/` or `cache/` (`ProjectNotEmptyError` says what
+it holds) unless `force=True`; the directory is renamed out of sight first (atomic disappearance) and
+removed without following links. Deletion is permanent.
+
+## What a reader trusts
+
+* **The head.** The current revision is the highest-numbered record in
+  `revisions/<kind>/<name>/`, read together with its content file and checked against its hash.
+  `documents/` is never trusted: it is a convenience copy, and a rollback of the store (restoring an
+  older backup over it) shows only as `documents/` being newer than, or different from, the head
+  (`verify_project` reports a stale view).
+* **What verification proves.** Every record's hash covers its fields and parent id; every content
+  file's SHA-256 is its name. `verify_project` therefore detects accidental damage and edits that
+  forget to recompute hashes. It does **not** detect an attacker who rewrites records *and*
+  recomputes every hash after the edit, nor one who appends a forged suffix of revisions with valid
+  hashes (a chain has no signature or external anchor), nor a rollback to an older consistent
+  state. Treat a project directory as trusted storage; protect it with file permissions and backups.
+* **Concurrency** is safe across processes on one machine's local file system (see above), not across
+  machines over a network share.
 
 ## Edit operations for language models
 
@@ -184,9 +295,27 @@ object with keys: 'kind', 'schema_version', 'metadata', 'scene', 'sensor', 'atmo
 ```
 
 Array paths report the valid indexes (`/bands is an array of 3 items; valid indexes are 0-2`); use
-`-` as the last token of an `add` to append. A `test` operation that does not match raises
+`-` as the last token of an `add` to append. The error also carries the data for programs
+(`op_index`, `op`, `path`, `existing`) in `details`.
+
+**Limits.** A patch is untrusted input and is bounded before anything is copied: at most 500
+operations; patch values are plain JSON (objects with string keys, arrays, strings, finite numbers,
+booleans, null) no deeper than 32 levels; and the patched document must stay within 200,000 values
+and 4 MiB after *every* operation, so repeated `copy` cannot multiply a document into gigabytes.
+Anything else is `InvalidPatchError` naming the operation. A patch given as text is strict JSON (no
+`NaN`/`Infinity`, no duplicate keys). JSON Pointers follow RFC 6901: `~` must be followed by `0` or
+`1` (`~2` and a trailing `~` are errors) and indexes are decimal without leading zeros. A `test` operation that does not match raises
 `PatchTestFailedError` (`true` does not equal `1`). A malformed patch raises `InvalidPatchError` with
 an example of the right shape. A patch that changes nothing creates no revision.
+
+## Strict JSON results
+
+The JSON form of every result is strict: no `NaN` or `Infinity` (documents cannot hold them) and no
+integer outside +-(2^53 - 1), which a JavaScript client would silently round. A document may contain
+such an integer (a `seed` up to 2^63 - 1); it is kept exactly in the canonical text, and in the
+result fields that carry document data (`DocumentContent.data`, `PatchResult.document`,
+`Change.before`/`after`) it is given as its decimal string, with the JSON Pointer of each such value
+in `stringified_integers`.
 
 ## Functions
 
@@ -194,20 +323,170 @@ an example of the right shape. A patch that changes nothing creates no revision.
 |---|---|
 | `create_project(root, name, description="", *, clock, id_factory)` | `ProjectSummary` |
 | `open_project(root)` | `ProjectSummary` |
-| `list_projects(parent)` | `ProjectList` (unreadable projects are listed in `problems`) |
+| `list_projects(parent, *, limit, after)` | `ProjectList` (unreadable projects are listed in `problems`; `truncated`, `next_cursor`) |
 | `describe_project(root)` | `ProjectDescription`: manifest, layout, documents, counts |
-| `save_document(root, kind, name, content, *, base_revision, author, message, text_format, clock)` | `SaveResult` |
-| `get_document(root, kind, name, revision=None)` | `DocumentContent` |
-| `list_documents(root, kind=None)` | `DocumentList` |
-| `document_history(root, kind, name, limit=None)` | `HistoryResult`, newest first |
-| `diff_documents(root, kind, name, from_revision, to_revision=None)` | `DiffResult` |
+| `save_document(root, kind, name, content, *, base_revision, author, message, text_format, dry_run, clock)` | `SaveResult` |
+| `get_document(root, kind, name, revision=None)` | `DocumentContent` (`text` and `data`) |
+| `list_documents(root, kind=None, *, limit, after)` | `DocumentList` |
+| `document_history(root, kind, name, limit=None, *, before=None)` | `HistoryResult`, newest first |
+| `diff_documents(root, kind, name, from_revision, to_revision=None, *, filled=False)` | `DiffResult` |
+| `snapshot_run(root, run_name)` | `RunSnapshot` |
 | `restore_revision(root, kind, name, revision, *, base_revision, author, message, clock)` | `SaveResult` |
 | `patch_document(root, kind, name, patch, *, patch_format, base_revision, dry_run, author, message, clock)` | `PatchResult` |
 | `verify_project(root, *, repair_views=False)` | `VerifyResult` |
-| `resolve_in_project(root, area, relative)` | `Path` inside the project |
+| `resolve_in_project(root, area, relative)` | `Path` inside the project (`area`: `outputs` or `cache`) |
+| `Workspace(root, create=False)`: `create`, `open`, `path`, `describe`, `list`, `delete` | see [Workspaces](#workspaces) |
 
-Errors (all `orss.errors.OrssError`): `ProjectNotFoundError`, `ProjectExistsError`,
-`InvalidProjectError`, `InvalidDocumentNameError`, `UnsafePathError`, `DocumentNotFoundError`,
-`RevisionNotFoundError`, `RevisionConflictError`, `CorruptRevisionError`, `InvalidPatchError`,
-`PatchPathError`, `PatchTestFailedError`, and `SpecValidationError` (with `issues`) for an invalid
-document.
+## Error codes
+
+Every `OrssError` subclass has a stable snake_case `code` (a class attribute that is never
+changed once released) and may carry structured data in `details`.
+`orss.services.errors_info.error_info(exc)` converts any of them to a `ServiceErrorInfo`: `code`,
+`message`, `error_type`, `field_errors` (job parameters), `issues` (a spec error's problems in the
+`IssueInfo` format), `valid` (accepted names) and `details`. Examples: a `revision_conflict` has
+`details.current_revision_id` and `details.current_number`; a `patch_path` has `op_index`, `op`,
+`path` and `existing` (the keys, or `"0-N"`, found at the path's parent); an
+`unsupported_project_version` has `found` and `supported`. An adapter maps `code` to its transport
+(an HTTP status, an MCP error) in one table and never parses messages.
+
+**Base and cross-cutting**
+
+| code | class | when |
+|---|---|---|
+| `orss_error` | `OrssError` | Base class for all errors raised by ORSS. |
+| `unsupported_file_system` | `UnsupportedFileSystemError` | A directory is on a file system that lacks a feature ORSS needs (hard links, which give race-free exclusive creation of revision records). |
+
+**Projects**
+
+| code | class | when |
+|---|---|---|
+| `corrupt_revision` | `CorruptRevisionError` | A revision record or content file does not match its hash, or a revision is missing from the sequence. |
+| `document_not_found` | `DocumentNotFoundError` | The project has no document of that kind and name; the message lists the ones it has. |
+| `invalid_document_name` | `InvalidDocumentNameError` | A document name is not a safe, portable name (lowercase ASCII letters, digits, `_` and `-`; see `\2`). |
+| `invalid_patch` | `InvalidPatchError` | The patch itself is malformed (not a list of operations, an unknown `op`, a missing `path` or `value`). |
+| `invalid_project` | `InvalidProjectError` | A project argument or a project's manifest or layout is invalid (the message names the field or path and what would be valid). |
+| `patch` | `PatchError` | A JSON Patch or merge patch could not be applied to the document. |
+| `patch_path` | `PatchPathError` | A patch operation addresses a path that does not exist; the message lists what exists at the path's parent. |
+| `patch_test_failed` | `PatchTestFailedError` | A JSON Patch `test` operation found a different value than expected. |
+| `project_error` | `ProjectError` | Base class for errors raised by the project store (`\2`). |
+| `project_exists` | `ProjectExistsError` | A project cannot be created because the directory is already a project or is not empty. |
+| `project_io` | `ProjectIOError` | The operating system refused or failed a file operation inside a project (permission denied, disk full, read-only file system, a directory where a file should be). |
+| `project_not_empty` | `ProjectNotEmptyError` | A project was not deleted because it holds documents or products and the caller did not ask for a forced delete. |
+| `project_not_found` | `ProjectNotFoundError` | There is no project at the given directory (no `project.yaml`). |
+| `revision_conflict` | `RevisionConflictError` | A save was based on a revision that is no longer the document's current one (or named no base for an existing document). |
+| `revision_not_found` | `RevisionNotFoundError` | The document has no revision matching the given number, id or id prefix. |
+| `unsupported_project_version` | `UnsupportedProjectVersionError` | A project manifest or revision record was written by a newer ORSS than this one reads. |
+
+**Specs**
+
+| code | class | when |
+|---|---|---|
+| `schema_export_error` | `SchemaExportError` | JSON Schema files could not be written or checked (for example an unusable directory). |
+| `spec_error` | `SpecError` | A spec document is invalid. |
+| `spec_load` | `SpecLoadError` | The text of a spec document could not be read (syntax, size, depth, duplicate keys). |
+| `spec_validation` | `SpecValidationError` | A spec document was read but does not satisfy its schema or its cross-document rules. |
+
+**Job runner**
+
+| code | class | when |
+|---|---|---|
+| `cancelled` | `JobCancelledError` | Raised by `CancellationToken.raise_if_cancelled` inside an operation once cancellation was requested. |
+| `corrupt_job_state` | `CorruptJobStateError` | A job's state file is missing, truncated or does not match its schema. |
+| `invalid_operation_registration` | `OperationRegistrationError` | An operation cannot be registered: an import path does not resolve, a model is not a pydantic model with `extra="forbid"` (parameters) or `frozen=True` (result), or the function has the wrong shape. |
+| `invalid_parameters` | `InvalidJobParametersError` | The parameters do not satisfy the operation's parameter model; `field_errors` names each offending field path. |
+| `invalid_progress` | `InvalidProgressError` | An operation reported a progress fraction outside 0 to 1 (or not a number). |
+| `invalid_request` | `InvalidJobRequestError` | A submit, list or wait argument other than the parameters is invalid (an output directory, a label, a timeout, a job-state name, a job id that already exists). |
+| `job_error` | `JobError` | Base class for errors raised by the job runner (`\2`). |
+| `job_not_finished` | `JobNotFinishedError` | A result was asked for a job that has not reached a final state; poll its status or wait for it first. |
+| `unknown_job` | `UnknownJobError` | No job with this id exists in the jobs directory. |
+| `unknown_operation` | `UnknownOperationError` | No operation is registered under the given name; `valid` lists the registered names. |
+
+**Product I/O**
+
+| code | class | when |
+|---|---|---|
+| `compressed_chunk` | `CompressedChunkError` | A Zarr chunk's compressed frame is not exactly one zstd frame that declares the chunk's decoded size (a decompression bomb, an unsized or concatenated frame, a skippable frame). |
+| `corrupt_product` | `CorruptProductError` | A file or store is malformed or inconsistent: a header that does not parse, a size that does not match the header, missing or damaged chunks, invalid metadata. |
+| `invalid_product` | `InvalidProductError` | A product, layer, band table, provenance block or writer/quick-look option has an invalid value (the message names the field and what would be valid). |
+| `limit_exceeded` | `LimitExceededError` | A file declares dimensions or sizes beyond the reader's limits (`orss.io.ReadLimits`); nothing was allocated. |
+| `missing_chunk` | `MissingChunkError` | A chunk file of a Zarr layer is absent. |
+| `missing_data` | `MissingDataError` | A product's metadata is there but the data it describes is not: an ENVI bundle or header whose data file is absent, or (as `\2`) a Zarr chunk. |
+| `missing_provenance` | `MissingProvenanceError` | A writer was given a product without provenance; every written product needs one. |
+| `product_access` | `ProductAccessError` | The operating system refused or failed a read (no permission to search a directory, an I/O error); the original `OSError` is the `__cause__`. |
+| `product_closed` | `ProductClosedError` | A layer of a lazy product was read after the product was closed (`close()` or leaving its `with` block). |
+| `product_error` | `ProductError` | Base class for errors raised by product I/O (`\2`). |
+| `product_not_found` | `ProductNotFoundError` | The file or store to read does not exist. |
+| `product_read` | `ProductReadError` | Base class for files and stores that a reader refuses. |
+| `product_write` | `ProductWriteError` | Writing failed for an operating-system reason (permissions, disk full, ...). |
+| `source_overwrite` | `SourceOverwriteError` | A writer was asked to write a lazy product over the very store it reads from. |
+| `store_changed` | `StoreChangedError` | The Zarr store that a lazy layer was opened from has been replaced, deleted or edited since it was opened, so reading would return data that does not belong to the opened product. |
+| `target_exists` | `TargetExistsError` | The write target already exists and `overwrite` was not requested, or it exists as a different kind of object (a file where a directory is needed, or the reverse). |
+| `truncated_data` | `TruncatedDataError` | Data ends before the metadata says it should: an ENVI data file shorter than its header declares, or a Zarr chunk cut short. |
+| `unknown_metadata_key` | `UnknownMetadataKeyError` | A Zarr metadata document has a key outside the allow-list (for example `consolidated_metadata`, which would replace the documents the reader validated). |
+| `unreplaceable_target` | `UnreplaceableTargetError` | `overwrite=True` was given but the existing target is not recognisably an ORSS product of the format being written (another kind of directory, a product of the other format, a directory with extra entries). |
+| `unsafe_path` | `UnsafePathError` | A path is refused for safety: a symlink, a name that is not a single plain file name, a location outside the given directory, or a non-regular file where a file is needed. |
+| `unsupported_codec` | `UnsupportedCodecError` | A Zarr array declares a codec chain other than the one ORSS writes (`bytes`, `zstd`, `crc32c`), for example `sharding_indexed`. |
+| `unsupported_product` | `UnsupportedProductError` | A well-formed file uses a feature this reader does not support (a data type, a wavelength unit, a newer format version). |
+| `working_directory_target` | `WorkingDirectoryTargetError` | The write target is, or contains, the current working directory; replacing it would pull the directory out from under the process. |
+
+**Spectral core**
+
+| code | class | when |
+|---|---|---|
+| `grid_mismatch` | `GridMismatchError` | Two spectral objects that must share a wavelength grid do not. |
+| `instrument_output_too_large` | `InstrumentOutputTooLargeError` | An instrument-model call would allocate more output than its `max_output_bytes` limit (a digital-number cube, its validity mask or a fixed-pattern map). |
+| `invalid_grid` | `InvalidGridError` | A wavelength grid is empty, has one point, is not 1-D, or is not finite, positive and strictly increasing; or `SpectralGrid.regular` got an inconsistent start, stop and step. |
+| `invalid_physical_input` | `InvalidPhysicalInputError` | A wavelength, wavenumber or temperature is non-finite or not strictly positive. |
+| `invalid_response` | `InvalidResponseError` | A spectral response function is ill-defined: non-positive or non-finite FWHM or truncation, non-finite centre, or a tabulated response that is negative, non-finite or zero everywhere. |
+| `invalid_spectrum` | `InvalidSpectrumError` | Spectral values are not real numbers or contain infinities (NaN is allowed: it marks a missing value). |
+| `output_too_large` | `OutputTooLargeError` | An array operation would allocate more output than its `max_output_bytes` limit; process the input in tiles (for example by rows) and call the function once per tile. |
+| `quantity_mismatch` | `QuantityMismatchError` | Arithmetic between two spectra whose quantities cannot be combined that way. |
+| `response_outside_grid` | `ResponseOutsideGridError` | A spectral response function has no part inside the wavelength grid's span. |
+| `response_truncated` | `ResponseTruncatedError` | A spectral response is cut by an end of the grid so that less than the required fraction (`min_coverage`) of its integral lies on the grid. |
+| `response_undersampled` | `ResponseUndersampledError` | The grid does not resolve a spectral response: no grid wavelength falls where it is positive, or the band's realised centre or width on the grid differs from the response's by more than the guard tolerances. |
+| `spectral_error` | `SpectralError` | Base class for invalid values given to the spectral core (`\2`). |
+| `spectrum_shape` | `SpectrumShapeError` | An array's trailing dimension does not equal the number of grid wavelengths. |
+
+**Instrument model**
+
+| code | class | when |
+|---|---|---|
+| `band_coverage` | `BandCoverageError` | A band is cut by the edge of the wavelength grid, so the radiance beyond the grid, which the band integral needs, is unknown. |
+| `instrument_error` | `InstrumentError` | Base class for errors raised by the instrument model (`\2`). |
+| `instrument_shape` | `InstrumentShapeError` | An array given to the instrument model has the wrong shape: a radiance cube whose last axis is not the grid's, or a fixed-pattern map that does not broadcast to the signal. |
+| `invalid_instrument_parameter` | `InvalidInstrumentParameterError` | A detector, optics or noise parameter given to the instrument model has an invalid value (non-finite, out of its physical range, or of the wrong type). |
+| `invalid_signal` | `InvalidSignalError` | A signal given to the noise stage is not finite and non-negative (NaN marks a missing value and cannot be given a Poisson distribution), or is too large to sample. |
+| `missing_aperture` | `MissingApertureError` | Radiance cannot be converted to electrons because `optics.aperture_diameter_mm` is not set in the sensor document; the entrance-pupil area is part of the radiometric equation. |
+
+**Material packs**
+
+| code | class | when |
+|---|---|---|
+| `collection_format` | `CollectionFormatError` | An OpenSpecLib collection file does not conform to OpenSpecLib Format v1. |
+| `duplicate_collection` | `DuplicateCollectionError` | Two input files hold the same OpenSpecLib collection id (one collection is one file). |
+| `invalid_build_request` | `InvalidBuildRequestError` | A material-pack build request (selection, processing options, class rules, licence policy) is invalid or does not parse. |
+| `invalid_run_request` | `InvalidRunRequestError` | The arguments of :meth:`~orss.materials.MaterialPack.for_run` (the run grid, the needed wavelengths, the ranges to leave out or the fill option) are invalid or cannot be met: for example a needed range outside the pack's grid or the run grid, or nothing left to need. |
+| `invalid_selection` | `InvalidSelectionError` | A selection, licence policy, class rule or processing option is invalid. |
+| `material_error` | `MaterialError` | Base class for errors raised by the material-pack builder (`\2`). |
+| `material_pack_format` | `MaterialPackFormatError` | A material pack file is malformed, inconsistent or fails its content checksum. |
+| `mixed_scale` | `MixedScaleError` | A class holds spectra of more than one measurement scale (`sample` and `canopy`) and the caller chose neither a scale nor mixing. |
+| `pack_exists` | `PackExistsError` | Saving a material pack would overwrite an existing file and `overwrite` is False. |
+| `pack_integrity` | `PackIntegrityError` | A pack file's content hash is not the `expected_sha256` the caller passed to :meth:`~orss.materials.MaterialPack.load`: it is not the pack the caller meant to read. |
+| `pack_licence` | `PackLicenceError` | A spectrum in a pack file is not admitted by the pack's recorded licence policy, its recorded licence basis is not what that policy returns, or the caller's policy refuses it. |
+| `pack_limit` | `PackLimitError` | A pack file is larger than a `\2` bound; it was refused before its data was decoded. |
+| `pack_not_found` | `PackNotFoundError` | There is no pack file at the path given to :meth:`~orss.materials.MaterialPack.load`. |
+| `pack_version` | `PackVersionError` | A pack file declares a format version this reader does not read. |
+| `pack_write` | `PackWriteError` | Saving a material pack failed in the file system (missing directory, a directory where the file should go, permissions, a full disk). |
+| `sampling` | `SamplingError` | Class sampling cannot be done as asked: invalid options or weights, or a class with no usable spectrum. |
+| `unknown_material_class` | `UnknownMaterialClassError` | A material pack has no class of the requested name. |
+| `unknown_spectrum` | `UnknownSpectrumError` | A material pack holds no spectrum with the requested id. |
+| `unsupported_format_version` | `UnsupportedFormatVersionError` | A collection file declares a `format_version` whose major version is not 1. |
+| `unusable_axis` | `UnusableAxisError` | A spectrum's wavelength axis is not strictly monotonic, is too short, or does not match its values (`\2`). |
+
+## Shared file helpers
+
+`orss._fsutil` (standard library plus `orss.errors`; no numpy, zarr or pydantic) holds the atomic
+write (`atomic_file`, `atomic_write`: hidden temporary sibling, fsync, directory fsync, rename or
+exclusive hard link), `check_hard_links`, and bounded readers (`read_untrusted`). The project store
+uses it, so `import orss.services.projects` does not import `orss.io` (numpy and zarr); the job
+runner can use the same helpers.

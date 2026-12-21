@@ -155,7 +155,7 @@ class RevisionInfo(_Model):
         default=None, description="For a restore: the id of the revision whose content was copied."
     )
     record_version: int = Field(
-        default=1, ge=1, description="Format version of the revision record (1)."
+        default=1, ge=1, strict=True, description="Format version of the revision record (1)."
     )
 
 
