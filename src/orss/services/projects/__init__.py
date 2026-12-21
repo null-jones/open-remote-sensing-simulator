@@ -26,6 +26,7 @@ import importlib
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from orss.services._common import Problem
     from orss.services.projects._paths import (
         check_document_name,
         resolve_in_project,
@@ -86,6 +87,7 @@ _MODULE_OF: dict[str, str] = {
     "HistoryResult": "orss.services.projects.models",
     "IssueInfo": "orss.services.projects.models",
     "PatchResult": "orss.services.projects.models",
+    "Problem": "orss.services._common",
     "PinnedReference": "orss.services.projects.models",
     "ProjectDescription": "orss.services.projects.models",
     "ProjectList": "orss.services.projects.models",
@@ -127,6 +129,7 @@ __all__ = [
     "IssueInfo",
     "PatchResult",
     "PinnedReference",
+    "Problem",
     "ProjectDescription",
     "ProjectList",
     "ProjectManifest",

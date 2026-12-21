@@ -59,9 +59,9 @@ def test_canonical_text_over_limit_is_refused_and_nothing_saved(
     assert checked.ok  # ... and valid ...
     assert checked.spec is not None
     assert len(dump_text(checked.spec).encode()) > MAX_DOCUMENT_BYTES  # ... but canonical is not
-    with pytest.raises(SpecValidationError) as info:
-        save_document(root, "scene", "big", text, text_format="json")
-    issue = info.value.issues[0]
+    refused = save_document(root, "scene", "big", text, text_format="json")
+    assert not refused.valid
+    issue = refused.issues[0]
     assert issue.code == "too_large"
     assert "canonical" in issue.message
     with pytest.raises(DocumentNotFoundError):
@@ -105,9 +105,9 @@ def test_restore_of_a_revision_over_the_limit_is_refused(
         root, "scene", "flat", scene_text.replace("Flat calibration site", "A"), base_revision=1
     )
     monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", 1300)  # the limit shrinks (revision 1 is 1392)
-    with pytest.raises(SpecValidationError) as info:
-        restore_revision(root, "scene", "flat", 1)
-    assert info.value.issues[0].code == "too_large"
+    refused = restore_revision(root, "scene", "flat", 1)
+    assert not refused.valid
+    assert refused.issues[0].code == "too_large"
     assert document_history(root, "scene", "flat").total == 2
 
 

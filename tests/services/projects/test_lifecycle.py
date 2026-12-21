@@ -129,7 +129,8 @@ def test_list_projects(tmp_path: Path, clock: FakeClock) -> None:
     result = list_projects(tmp_path)
     assert [p.name for p in result.projects] == ["Alpha", "Bravo"]
     assert len(result.problems) == 1
-    assert result.problems[0].startswith("broken: ")
+    assert result.problems[0].message.startswith("broken: ")
+    assert result.problems[0].path == "broken"
     with pytest.raises(InvalidProjectError, match="not an existing directory"):
         list_projects(tmp_path / "nope")
     with pytest.raises(InvalidProjectError):

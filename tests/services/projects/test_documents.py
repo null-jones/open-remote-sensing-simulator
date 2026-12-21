@@ -12,7 +12,6 @@ from orss.errors import (
     InvalidProjectError,
     RevisionConflictError,
     RevisionNotFoundError,
-    SpecValidationError,
 )
 from orss.services.projects import (
     diff_documents,
@@ -79,22 +78,28 @@ def test_json_input_is_stored_as_canonical_yaml(root: Path, scene_text: str) -> 
 
 def test_an_invalid_document_is_refused_and_nothing_is_saved(root: Path, scene_text: str) -> None:
     bad = scene_text.replace("kind: scene", "kind: scene\nsurprise: 1")
-    with pytest.raises(SpecValidationError) as info:
-        save_document(root, "scene", "flat", bad)
-    assert any(i.path == "/surprise" for i in info.value.issues)
+    refused = save_document(root, "scene", "flat", bad)
+    assert not refused.valid
+    assert not refused.created
+    assert refused.revision is None
+    assert refused.previous_revision_id is None
+    assert "Nothing was saved" in refused.message
+    assert any(i.path == "/surprise" for i in refused.issues)
     assert list_documents(root).documents == ()
     assert list((root / "revisions" / "objects").iterdir()) == []
     assert list((root / "revisions" / "scenes").iterdir()) == []
-    with pytest.raises(SpecValidationError):
-        save_document(root, "scene", "flat", "a: [unclosed")
-    with pytest.raises(SpecValidationError, match="expected a 'sensor'"):
-        save_document(root, "sensor", "x", scene_text)
+    assert not save_document(root, "scene", "flat", "a: [unclosed").valid
+    wrong_kind = save_document(root, "sensor", "x", scene_text)
+    assert not wrong_kind.valid
+    assert any("expected a 'sensor'" in i.message for i in wrong_kind.issues)
 
 
 def test_invalid_save_leaves_the_current_revision(root: Path, scene_text: str) -> None:
     save_document(root, "scene", "flat", scene_text)
-    with pytest.raises(SpecValidationError):
-        save_document(root, "scene", "flat", "kind: scene\n", base_revision=1)
+    refused = save_document(root, "scene", "flat", "kind: scene\n", base_revision=1)
+    assert not refused.valid
+    head = document_history(root, "scene", "flat").revisions[0]
+    assert refused.previous_revision_id == head.revision_id  # names the revision left in place
     assert document_history(root, "scene", "flat").total == 1
 
 
@@ -347,8 +352,11 @@ def test_restore_revalidates(root: Path, scene_text: str) -> None:
     save_document(root, "run", "r", run.replace("seed: 1", "seed: 2"), base_revision=1)
     # Make revision 1's referenced scene vanish by pointing the run at a missing one.
     (root / "revisions" / "scenes" / "flat").rename(root / "revisions" / "scenes" / "hidden_flat")
-    with pytest.raises(SpecValidationError, match="no scene document 'flat'"):
-        restore_revision(root, "run", "r", 1)
+    refused = restore_revision(root, "run", "r", 1)
+    assert not refused.valid
+    assert not refused.created
+    assert any("no scene document 'flat'" in i.message for i in refused.issues)
+    assert "revision 1 was not restored" in refused.message
 
 
 def test_verify_project_ok_and_repairs_the_view(root: Path, scene_text: str) -> None:

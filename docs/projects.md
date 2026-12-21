@@ -6,8 +6,18 @@ of work, every version of each, and the products that jobs write. It is managed 
 functions. Every function returns a frozen pydantic model that serialises to JSON, and every error
 is a specific `orss.errors` class (with a stable `code`, see [Error codes](#error-codes)) whose
 message names the field or path and says what would be valid or what to do next. A public function
-raises nothing else: an `OSError` becomes `ProjectIOError`, hostile nesting becomes
-`InvalidProjectError` or `CorruptRevisionError`.
+raises an `OrssError` for anything a caller or the file system can cause: an `OSError` becomes
+`ProjectIOError` (naming the file, never its directory), hostile nesting is refused where it is
+parsed (`InvalidProjectError`, `InvalidPatchError` or `CorruptRevisionError`), an unreadable
+record is `ProjectIOError` or `CorruptRevisionError`. **Programming errors are not converted**: a
+`TypeError`, `ValueError`, pydantic `ValidationError` or `RecursionError` from the library's own
+code propagates, and an adapter maps any non-`OrssError` to an internal error. Messages and
+results never contain an absolute server path: they name documents, project-relative paths and
+slugs.
+
+**Flags are booleans.** Every boolean argument (`force`, `dry_run`, `repair_views`, `filled`,
+`create`) must be exactly `True` or `False`; anything else (the string `"false"` is truthy) is an
+`InvalidProjectError` naming the argument.
 
 **Adapters must address projects through a [workspace](#workspaces), never by raw path.** A path
 typed by a client is an arbitrary place on the machine; a slug inside a configured root is not.
@@ -64,10 +74,17 @@ Every path is resolved inside the project root; nothing is created by resolving.
   walked with `lstat`; refused are a symbolic link anywhere in it, a **hard-linked file** (link count
   above one: another name for data that may live outside the project), a file where a directory is
   needed, a device, socket or pipe, and a name that differs from an existing entry only in letter
-  case.
+  case. At most 16 components and 1024 characters. The checks are done with `lstat` and every
+  failure is an `OrssError`: `UnsafePathError` for a path problem, `ProjectIOError` when the file
+  system refuses (permission denied); a raw `PermissionError` or `ENAMETOOLONG` never escapes.
 * The project's own directories (`documents`, `revisions`, `outputs`, `cache`, the per-document
   revision directories, `revisions/objects`) and `project.yaml` must not be symbolic links.
   Opening a project whose layout contains one raises `UnsafePathError`.
+
+Each document's revision directory also holds `.ids/<revision id>` files (the revision's number),
+so a full id is found by reading one record. They are hints only: the record is read and its id
+compared, a missing or wrong hint falls back to reading the history, and `verify_project` ignores
+them.
 
 ## Documents
 
@@ -175,14 +192,20 @@ overwrite.
 
 ## Pagination
 
-Listings are bounded so one call cannot return a whole large store. `limit` is 1 to 1000 (default
-50); a result with a non-null `next_cursor` has more, and the cursor goes in the next call.
+Listings are bounded so one call cannot return a whole large store. Every listing takes
+keyword-only `limit` (1 to 1000, default 50) and `cursor` (default `None`). The result has its
+items under `projects`, `documents` or `revisions`, `has_more`, and `next_cursor`: an **opaque**
+string (pass it back unchanged; `None` on the last page). A malformed cursor, or one made for
+another listing (another kind filter, another document, `list_projects` against a workspace) is an
+`InvalidProjectError` saying so. Problems found while listing are structured
+`Problem(code, message, path)` objects, never prose to parse.
 
-| call | order | cursor argument | `total` |
-|---|---|---|---|
-| `document_history(root, kind, name, limit, before=None)` | newest first | `before`: a revision number; `next_cursor` is the last number returned | yes |
-| `list_documents(root, kind=None, limit=..., after=None)` | kind (scene, sensor, atmosphere, run), then name | `after`: `"<kind>/<name>"` | yes |
-| `list_projects(parent, limit=..., after=None)` and `Workspace.list` | directory name | `after`: a directory name | no (`truncated` says more exist) |
+| call | order | `total` |
+|---|---|---|
+| `document_history(root, kind, name, *, limit, cursor)` | newest first | yes |
+| `list_documents(root, kind=None, *, limit, cursor)` | kind (scene, sensor, atmosphere, run), then name | yes |
+| `list_projects(parent, *, limit, cursor)` | directory name | yes |
+| `Workspace.list(*, limit, cursor)` | slug (only directories whose names are valid slugs) | yes |
 
 `list_projects` skips directories that are not projects **before** the limit is applied, so empty
 directories cannot hide a project. Listings read only each document's newest record (`revision_count`
@@ -211,8 +234,15 @@ paths and NUL cannot be spelled. A project that is a symbolic link, or not a pro
 HTTP and MCP adapters take a slug from the client, call `Workspace.path(slug)` and pass the result to
 the document functions; **they must never accept a directory path from a client.** `delete` refuses a
 project that holds documents or anything in `outputs/` or `cache/` (`ProjectNotEmptyError` says what
-it holds) unless `force=True`; the directory is renamed out of sight first (atomic disappearance) and
-removed without following links. Deletion is permanent.
+it holds) unless `force=True` (exactly `True`; `"false"` is refused). The directory is renamed to a hidden
+sibling first and counted *there*, so nothing can be added between the check and the removal: a
+save that returned before the rename is counted (the delete is refused and the project renamed
+back), and a save that had not returned fails with `ProjectNotFoundError` (a save checks, after
+writing its record, that the project is still where it was) instead of succeeding and vanishing.
+The optional `busy(slug) -> bool` hook (the job runner supplies it) is called after the rename and
+before the removal; if it returns true the project is renamed back and `ProjectBusyError`
+(`project_busy`) is raised. Removal does not follow links. Deletion is permanent. A workspace
+returns no server paths: results carry the `slug` (`root` is the empty string).
 
 Jobs follow the same rule: an adapter makes its runner with `JobRunner.for_workspace(ws)` (jobs
 directory `<root>/.orss-jobs`) and submits with `project="<slug>"` and, to pin a run,
@@ -322,25 +352,44 @@ result fields that carry document data (`DocumentContent.data`, `PatchResult.doc
 `Change.before`/`after`) it is given as its decimal string, with the JSON Pointer of each such value
 in `stringified_integers`.
 
+## Results for invalid content
+
+`save_document`, `patch_document` and `restore_revision` agree: content that does not validate is
+a **result** (`valid=False`, `created`/`saved` false, `revision=None`, every problem in `issues`),
+not an exception, so an interface reads one shape for every edit. Malformed arguments, a stale
+`base_revision`, a bad patch path and a damaged project still raise. A no-op returns the head
+revision (`created=False` / `saved=False, changed=False`). `snapshot_run` raises
+`SpecValidationError` when the pinned set is inconsistent (it applies the same cross-document
+rules as saving a run) and `RevisionConflictError` if the documents keep changing.
+
+## Adapter import surface
+
+An adapter needs only `orss.services` (names load lazily and are cached; importing it imports
+nothing heavy): `Workspace`, `check_slug`, `resolve_in_project`, `check_document_name`, the
+functions above, every result model (`SaveResult`, `PatchResult`, `DocumentList`, `ProjectList`,
+`HistoryResult`, `DeleteResult`, `RunSnapshot`, ...), `Problem`, `error_info`, `ServiceErrorInfo`
+and `FieldError`. `orss.errors` holds the exceptions. The cursor, flag and text helpers
+(`encode_cursor`, `decode_cursor`, `check_flag`, `escape_text`) live in `orss.services._common`.
+
 ## Functions
 
 | function | returns |
 |---|---|
 | `create_project(root, name, description="", *, clock, id_factory)` | `ProjectSummary` |
 | `open_project(root)` | `ProjectSummary` |
-| `list_projects(parent, *, limit, after)` | `ProjectList` (unreadable projects are listed in `problems`; `truncated`, `next_cursor`) |
+| `list_projects(parent, *, limit, cursor)` | `ProjectList` (unreadable projects are listed in `problems`; `has_more`, `next_cursor`) |
 | `describe_project(root)` | `ProjectDescription`: manifest, layout, documents, counts |
 | `save_document(root, kind, name, content, *, base_revision, author, message, text_format, dry_run, clock)` | `SaveResult` |
 | `get_document(root, kind, name, revision=None)` | `DocumentContent` (`text` and `data`) |
-| `list_documents(root, kind=None, *, limit, after)` | `DocumentList` |
-| `document_history(root, kind, name, limit=None, *, before=None)` | `HistoryResult`, newest first |
+| `list_documents(root, kind=None, *, limit, cursor)` | `DocumentList` |
+| `document_history(root, kind, name, *, limit, cursor)` | `HistoryResult`, newest first |
 | `diff_documents(root, kind, name, from_revision, to_revision=None, *, filled=False)` | `DiffResult` |
 | `snapshot_run(root, run_name)` | `RunSnapshot` |
 | `restore_revision(root, kind, name, revision, *, base_revision, author, message, clock)` | `SaveResult` |
 | `patch_document(root, kind, name, patch, *, patch_format, base_revision, dry_run, author, message, clock)` | `PatchResult` |
 | `verify_project(root, *, repair_views=False)` | `VerifyResult` |
 | `resolve_in_project(root, area, relative)` | `Path` inside the project (`area`: `outputs` or `cache`) |
-| `Workspace(root, create=False)`: `create`, `open`, `path`, `describe`, `list`, `delete` | see [Workspaces](#workspaces) |
+| `Workspace(root, create=False)`: `create`, `open`, `path`, `describe`, `list`, `delete(slug, *, force=False, busy=None)` | see [Workspaces](#workspaces) |
 
 ## Error codes
 
@@ -373,6 +422,7 @@ changed once released) and may carry structured data in `details`.
 | `patch` | `PatchError` | A JSON Patch or merge patch could not be applied to the document. |
 | `patch_path` | `PatchPathError` | A patch operation addresses a path that does not exist; the message lists what exists at the path's parent. |
 | `patch_test_failed` | `PatchTestFailedError` | A JSON Patch `test` operation found a different value than expected. |
+| `project_busy` | `ProjectBusyError` | A project was not deleted because work is running in it (a job that reads or writes its documents or products). Nothing was removed. |
 | `project_error` | `ProjectError` | Base class for errors raised by the project store (`orss.services.projects`). |
 | `project_exists` | `ProjectExistsError` | A project cannot be created because the directory is already a project or is not empty. |
 | `project_io` | `ProjectIOError` | The operating system refused or failed a file operation inside a project (permission denied, disk full, read-only file system, a directory where a file should be). |
@@ -436,6 +486,46 @@ changed once released) and may carry structured data in `details`.
 | `unsupported_codec` | `UnsupportedCodecError` | A Zarr array declares a codec chain other than the one ORSS writes (`bytes`, `zstd`, `crc32c`), for example `sharding_indexed`. |
 | `unsupported_product` | `UnsupportedProductError` | A well-formed file uses a feature this reader does not support (a data type, a wavelength unit, a newer format version). |
 | `working_directory_target` | `WorkingDirectoryTargetError` | The write target is, or contains, the current working directory; replacing it would pull the directory out from under the process. |
+
+**Atmosphere**
+
+| code | class | when |
+|---|---|---|
+| `atmosphere_error` | `AtmosphereError` | Base class for invalid values given to the atmosphere data model (`orss.atmosphere`). |
+| `backend_result_mismatch` | `BackendResultMismatchError` | A backend returned tables whose backend name, version, state, geometry or grid differ from the request; nothing is cached. |
+| `cache_directory` | `CacheDirectoryError` | The cache directory path exists and is not a directory, or cannot be created. |
+| `cache_entry_path` | `CacheEntryPathError` | A cache entry path is a symbolic link; the cache never follows or replaces one. |
+| `cache_error` | `CacheError` | Base class for errors of the atmosphere table cache (`orss.atmosphere.cache`). |
+| `cache_key` | `CacheKeyError` | A cache key input (backend name, version or class) is text that cannot be encoded as UTF-8, such as a lone surrogate. |
+| `cache_reentry` | `CacheReentryError` | `TableCache.get_or_compute` was called for a key whose computation is already running in the same thread (a backend that asks the cache for its own entry): waiting would never end. |
+| `cache_store` | `CacheStoreError` | The cache could not write an entry (disk full, permission denied, ...). The original `OSError` is `__cause__`; no temporary file is left behind. |
+| `input_shape` | `InputShapeError` | Array arguments of a solar position function cannot be broadcast together. |
+| `invalid_analytic_argument` | `InvalidAnalyticArgumentError` | An argument of a public function of the analytic backend (`orss.atmosphere.analytic`) is outside the range documented for it. The message names the argument and the valid range. |
+| `invalid_atmosphere_state` | `InvalidAtmosphereStateError` | An `AtmosphereState` field is non-finite, not a real number, or outside its range. |
+| `invalid_delta_t` | `InvalidDeltaTError` | A delta T (TT - UT1) is outside the range the solar position algorithm accepts. |
+| `invalid_geometry` | `InvalidGeometryError` | A `SunViewGeometry` field is non-finite, not a real number, or outside its range. |
+| `invalid_height` | `InvalidHeightError` | An observer height is outside the range the solar position algorithm accepts. |
+| `invalid_latitude` | `InvalidLatitudeError` | A latitude is outside [-90, 90] degrees. |
+| `invalid_longitude` | `InvalidLongitudeError` | A longitude is outside [-180, 360] degrees. |
+| `invalid_sky_basis_spec` | `InvalidSkyBasisSpecError` | A sky basis spec is not a JSON-serialisable dict, or its factory rejected it. |
+| `invalid_solar_spectrum` | `InvalidSolarSpectrumError` | A solar irradiance spectrum, or the arguments that build one, is invalid. |
+| `invalid_time` | `InvalidTimeError` | A time argument is not a `datetime` (or a sequence or array of them). |
+| `invalid_vector` | `InvalidVectorError` | A direction vector does not have shape (..., 3) or has zero length. |
+| `naive_datetime` | `NaiveDatetimeError` | A datetime has no timezone; attach UTC explicitly. |
+| `non_finite_input` | `NonFiniteInputError` | A numeric input is NaN, infinite or not a real number. |
+| `non_utc_timezone` | `NonUtcTimezoneError` | A datetime has a UTC offset other than zero; ORSS rejects it rather than converting. |
+| `outside_analytic_validity` | `OutsideAnalyticValidityError` | The analytic single-scattering backend was asked for a case outside its stated validity: a zenith angle, slant optical depth or wavelength beyond the documented limits. |
+| `pickle_refused` | `PickleRefusedError` | Pickling or unpickling an atmosphere object was refused: a pickle that restores state directly (instead of going through the constructor, which validates), or an instance of a subclass (which the constructor-based reduction would silently turn into the base class). |
+| `sky_basis_registry` | `SkyBasisRegistryError` | A sky basis registration is invalid: an empty name, a factory that is not callable, or a name that is already registered with a different factory. |
+| `solar_position_error` | `SolarPositionError` | Base class for invalid values given to the solar position functions (`orss.atmosphere.sun`); part of the atmosphere family. |
+| `solar_spectrum_file_not_found` | `SolarSpectrumFileNotFoundError` | A solar irradiance text file does not exist or is not a regular file. |
+| `solar_spectrum_file` | `SolarSpectrumFileError` | A solar irradiance text file is too large, has a malformed line, or has too few rows. |
+| `table_consistency` | `TableConsistencyError` | Two `AtmosphereTables` fields contradict each other: direct irradiance above the top-of-atmosphere value, or a two-way product above its un-attenuated counterpart. |
+| `table_shape` | `TableShapeError` | An `AtmosphereTables` array does not have the required shape, or the number of coefficient rows differs from the number of sky bases. |
+| `table_value` | `TableValueError` | An `AtmosphereTables` array holds non-finite, negative or out-of-range values. |
+| `unsupported_array_type` | `UnsupportedArrayTypeError` | A table array is a masked array (its hidden values would be used silently) or a complex array (its imaginary part would be dropped); only plain real arrays are accepted. |
+| `unsupported_sky_basis` | `UnsupportedSkyBasisError` | A sky basis cannot be rebuilt exactly from its name and spec through the registry of `orss.atmosphere.register_sky_basis`: its name is not registered, or the registered factory returns something different. Register the basis before building tables with it. |
+| `year_out_of_range` | `YearOutOfRangeError` | A year lies outside the validity of the solar position algorithm. |
 
 **Spectral core**
 

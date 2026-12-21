@@ -7,8 +7,10 @@ list what does exist at its parent, so a language model can correct the path.
 A patch is untrusted input, so it is bounded before anything is copied or built: at most
 :data:`MAX_PATCH_OPERATIONS` operations, patch values that are plain JSON (objects with string
 keys, arrays, strings, finite numbers, booleans, null) no deeper than the document limit, and a
-document whose number of values and approximate size are re-checked after every operation, so
-twenty ``copy`` operations cannot multiply a document into gigabytes. Every violation is an
+document whose number of values and size are re-checked after every operation, so twenty
+``copy`` operations cannot multiply a document into gigabytes. Size is the length of the value's
+compact JSON text (within a byte or so per member of a container), so a saved document that is
+within the limits can itself be patched. Every violation is an
 :class:`~orss.errors.InvalidPatchError`.
 """
 
@@ -104,7 +106,7 @@ def parse_pointer(pointer: str) -> list[str]:
             f"path {_show(pointer)} is not a JSON Pointer: it must be '' (the whole document) "
             "or start with '/', for example '/objects/0/name'"
         )
-    if _BAD_ESCAPE.search(pointer) or pointer.endswith("~"):
+    if _BAD_ESCAPE.search(pointer):
         raise InvalidPatchError(
             f"path {_show(pointer)} is not a JSON Pointer: '~' must be followed by 0 or 1 "
             "('~0' is a literal '~', '~1' is a '/')"
@@ -119,23 +121,33 @@ def _pointer(tokens: Sequence[str]) -> str:
 # ---------------------------------------------------------------------- bounds
 
 
-def _weigh(value: object, who: str, *, extra_depth: int = 0) -> tuple[int, int]:
-    """``(nodes, approximate JSON bytes)`` of plain data; refuses anything that is not JSON.
+def _text_size(item: str) -> int:
+    """Bytes of ``item`` as a compact JSON string (UTF-8). A text longer than the whole document
+    limit is not escaped (its length alone is over the limit)."""
+    if len(item) > MAX_DOCUMENT_BYTES:
+        return len(item) + 2
+    return len(json.dumps(item, ensure_ascii=False).encode("utf-8"))
 
-    Iterative (no recursion), so a hostile depth cannot overflow the stack, and it stops as soon
-    as a limit is passed, so a hostile size cannot use memory or time. ``extra_depth`` is the
-    depth of the place the value will be put.
+
+def _weigh(value: object, who: str, *, extra_depth: int = 0) -> tuple[int, int]:
+    """``(nodes, JSON bytes)`` of plain data; refuses anything that is not JSON.
+
+    The size is that of the compact JSON text (``{"a":[1,2.5]}``): numbers and strings exactly,
+    plus one comma per member of a container (one more than needed at most). Iterative (no
+    recursion), so a hostile depth cannot overflow the stack, and it stops as soon as a limit
+    is passed, so a hostile size cannot use memory or time. ``extra_depth`` is the depth of the
+    place the value will be put.
     """
     nodes = size = 0
     stack: list[tuple[object, int]] = [(value, 1 + extra_depth)]
     while stack:
-        item, depth = stack.pop()
-        nodes += 1
         if nodes > MAX_NODES or size > MAX_DOCUMENT_BYTES:
             raise InvalidPatchError(
                 f"{who}: more than {MAX_NODES} values or {MAX_DOCUMENT_BYTES} bytes; "
                 "use a smaller patch"
             )
+        item, depth = stack.pop()
+        nodes += 1
         if depth > MAX_DEPTH + 1:
             raise InvalidPatchError(
                 f"{who}: nests objects and arrays more than {MAX_DEPTH} levels deep"
@@ -145,32 +157,37 @@ def _weigh(value: object, who: str, *, extra_depth: int = 0) -> tuple[int, int]:
         elif isinstance(item, int):
             if abs(item) >= _INT_LIMIT:
                 raise InvalidPatchError(f"{who}: an integer has more than {MAX_INT_DIGITS} digits")
-            size += 8
+            size += len(str(item))
         elif isinstance(item, float):
             if not math.isfinite(item):
                 raise InvalidPatchError(
                     f"{who}: {item!r} is not a finite number; JSON has no NaN or Infinity"
                 )
-            size += 24
+            size += len(repr(item))
         elif isinstance(item, str):
-            size += len(item) + 2
+            size += _text_size(item)
         elif isinstance(item, list):
             size += 2 + len(item)
             stack.extend((child, depth + 1) for child in item)
         elif isinstance(item, dict):
-            size += 2 + 2 * len(item)
+            size += 2
             for key, child in item.items():
                 if not isinstance(key, str):
                     raise InvalidPatchError(
                         f"{who}: object keys must be strings; got {type(key).__name__} {_show(key)}"
                     )
-                size += len(key) + 2
+                size += _text_size(key) + 2
                 stack.append((child, depth + 1))
         else:
             raise InvalidPatchError(
                 f"{who}: {type(item).__name__} is not a JSON value; use objects, arrays, "
                 "strings, numbers, booleans and null"
             )
+    if nodes > MAX_NODES or size > MAX_DOCUMENT_BYTES:
+        raise InvalidPatchError(
+            f"{who}: more than {MAX_NODES} values or {MAX_DOCUMENT_BYTES} bytes; "
+            "use a smaller patch"
+        )
     return nodes, size
 
 
@@ -180,14 +197,16 @@ class _Budget:
 
     nodes: int
     size: int
+    label: str = "the document"
 
     def charge(self, nodes: int, size: int, who: str) -> None:
         self.nodes += nodes
         self.size += size
         if self.nodes > MAX_NODES or self.size > MAX_DOCUMENT_BYTES:
             raise InvalidPatchError(
-                f"{who}: the patched document would have more than {MAX_NODES} values or "
-                f"{MAX_DOCUMENT_BYTES} bytes; use a smaller patch"
+                f"{who}: {self.label} would have {self.nodes} values and {self.size} bytes of "
+                f"JSON after this operation, over the limit of {MAX_NODES} values or "
+                f"{MAX_DOCUMENT_BYTES} bytes; use a smaller patch (or shrink {self.label} first)"
             )
 
 
@@ -311,7 +330,7 @@ def _add(doc: Any, tokens: list[str], value: Any, op: _Op, budget: _Budget) -> A
         if last in parent:
             old_nodes, old_size = _weigh(replaced, op.who)
             budget.charge(-old_nodes, -old_size, op.who)
-        budget.charge(nodes, size + len(last) + 4, op.who)
+        budget.charge(nodes, size + _text_size(last) + 2, op.who)
         parent[last] = value
     elif isinstance(parent, list):
         if last == "-":
@@ -342,8 +361,9 @@ def _remove(doc: Any, tokens: list[str], op: _Op, budget: _Budget) -> Any:
         raise InvalidPatchError(f"{op.who}: cannot remove the whole document (path '')")
     old = _get(doc, tokens, op)  # existence, with a helpful message
     nodes, size = _weigh(old, op.who)
-    budget.charge(-nodes, -size - len(tokens[-1]) - 4, op.who)
     parent = _parent(doc, tokens, op)
+    member = _text_size(tokens[-1]) + 2 if isinstance(parent, dict) else 1
+    budget.charge(-nodes, -size - member, op.who)
     if isinstance(parent, dict):
         del parent[tokens[-1]]
     else:
@@ -403,16 +423,18 @@ def _operation(op: object, index: int) -> Mapping[str, Any]:
 # ---------------------------------------------------------------------- public
 
 
-def apply_json_patch(document: object, operations: object) -> Any:
+def apply_json_patch(document: object, operations: object, *, label: str = "the document") -> Any:
     """Apply an RFC 6902 JSON Patch and return the new document.
 
     ``operations`` is a list of at most :data:`MAX_PATCH_OPERATIONS` objects with ``op`` (add,
     remove, replace, move, copy, test), ``path``, and ``value`` or ``from``. Operations apply in
     order; if any fails nothing is returned (the input is untouched). The document's number of
-    values and size are checked after every operation.
+    values and JSON size are checked after every operation. ``label`` names the document in
+    messages (``scene 'flat'``).
 
     Raises:
-        InvalidPatchError: the patch is malformed or would make the document too large or deep.
+        InvalidPatchError: the patch is malformed or would make the document too large or deep,
+            or the document itself is already over the patch limits (the message says so).
         PatchPathError: a path does not exist (the message lists what exists at its parent).
         PatchTestFailedError: a ``test`` operation did not match.
     """
@@ -427,8 +449,8 @@ def apply_json_patch(document: object, operations: object) -> Any:
             f"the patch has {len(operations)} operations; at most {MAX_PATCH_OPERATIONS} are "
             "accepted, split it into several patches"
         )
-    nodes, size = _weigh(document, "the document")
-    budget = _Budget(nodes, size)
+    nodes, size = _weigh_document(document, label)
+    budget = _Budget(nodes, size, label)
     doc = copy.deepcopy(document)
     for index, raw in enumerate(operations):
         spec = _operation(raw, index)
@@ -476,13 +498,24 @@ def apply_json_patch(document: object, operations: object) -> Any:
     return doc
 
 
+def _weigh_document(document: object, label: str) -> tuple[int, int]:
+    """Weigh the document to be patched; if it is over the patch limits say so and name it."""
+    try:
+        return _weigh(document, label)
+    except InvalidPatchError as exc:
+        raise InvalidPatchError(
+            f"{label} is itself over the patch limits ({MAX_NODES} values or "
+            f"{MAX_DOCUMENT_BYTES} bytes of JSON), so no patch can be applied to it: {exc}"
+        ) from None
+
+
 def _checked(value: object, op: _Op) -> Any:
     """``value`` after checking it is bounded plain JSON (before it is copied)."""
     _weigh(value, f"{op.who}: 'value'")
     return value
 
 
-def apply_merge_patch(document: object, patch: object) -> Any:
+def apply_merge_patch(document: object, patch: object, *, label: str = "the document") -> Any:
     """Apply an RFC 7386 JSON Merge Patch and return the new document.
 
     Objects merge recursively; a ``null`` value deletes the key; any other value (including a
@@ -494,10 +527,10 @@ def apply_merge_patch(document: object, patch: object) -> Any:
     Raises:
         InvalidPatchError: the patch is not plain JSON, or the result would be too large.
     """
-    _weigh(document, "the document")
+    _weigh_document(document, label)
     _weigh(patch, "the merge patch")
     result = _merge(copy.deepcopy(document), copy.deepcopy(patch))
-    _weigh(result, "the merged document")
+    _weigh(result, f"the merged {label}")
     return result
 
 

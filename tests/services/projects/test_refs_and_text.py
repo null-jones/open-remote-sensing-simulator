@@ -173,7 +173,7 @@ def test_message_may_have_newlines_and_tabs_but_the_author_may_not(
         "scene",
         "flat",
         scene_text,
-        author="Ana \U0001f469\u200d\U0001f52c Pérez",  # a ZWJ emoji sequence is allowed
+        author="Ana Pérez ✓",
         message="line one\n\tline two ✓",
     )
     assert result.revision is not None

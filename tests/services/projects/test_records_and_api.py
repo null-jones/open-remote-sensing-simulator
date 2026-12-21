@@ -132,9 +132,13 @@ def test_get_document_returns_data_with_defaults_filled_in(
     assert content.data["seed"] == 20241221
 
 
-def test_every_pointer_in_data_is_one_a_patch_can_address(root: Path, run_text: str) -> None:
+def test_every_pointer_in_data_is_one_a_patch_can_address(
+    root: Path, run_text: str, repo_root: Path
+) -> None:
     """``data`` is what ``patch_document`` addresses: patch a defaulted field found in it."""
-    save_document(root, "scene", "flat_site", (Path("examples/scenes/flat_site.yaml")).read_text())
+    save_document(
+        root, "scene", "flat_site", (repo_root / "examples/scenes/flat_site.yaml").read_text()
+    )
     save_document(root, "run", "main", run_text)
     data = get_document(root, "run", "main").data
     assert isinstance(data, dict)
@@ -171,8 +175,10 @@ def test_data_is_null_with_issues_when_the_stored_text_no_longer_validates(
     assert content.text.startswith("#") or "kind: scene" in content.text  # the text is returned
 
 
-def test_diff_can_compare_the_filled_in_form(root: Path, run_text: str) -> None:
-    save_document(root, "scene", "flat_site", Path("examples/scenes/flat_site.yaml").read_text())
+def test_diff_can_compare_the_filled_in_form(root: Path, run_text: str, repo_root: Path) -> None:
+    save_document(
+        root, "scene", "flat_site", (repo_root / "examples/scenes/flat_site.yaml").read_text()
+    )
     save_document(root, "run", "main", run_text)
     patch_document(
         root, "run", "main", [{"op": "replace", "path": "/transfer_step_nm", "value": 2.5}]
@@ -223,13 +229,16 @@ def test_dry_run_of_an_invalid_document_lists_the_issues_instead_of_raising(
     assert dry.dry_run
     assert any(i.severity == "error" and i.path == "/sun/solar_zenith_deg" for i in dry.issues)
     assert "not valid" in dry.message
-    with pytest.raises(SpecValidationError):  # the same document, really saved: raises
-        save_document(
-            root,
-            "scene",
-            "flat",
-            scene_text.replace("solar_zenith_deg: 35", "solar_zenith_deg: 400"),
-        )
+    real = save_document(  # the same document, really saved: the same shape, not dry
+        root,
+        "scene",
+        "flat",
+        scene_text.replace("solar_zenith_deg: 35", "solar_zenith_deg: 400"),
+    )
+    assert not real.valid
+    assert not real.dry_run
+    assert real.issues == dry.issues
+    assert list_documents(root).documents == ()
 
 
 def test_dry_run_checks_the_base_and_knows_about_no_change(root: Path, scene_text: str) -> None:
@@ -296,13 +305,11 @@ def test_a_snapshot_stays_readable_after_the_documents_change(full: Path, scene_
     assert not old.is_current
 
 
-def test_snapshot_run_errors(root: Path, scene_text: str) -> None:
+def test_snapshot_run_errors(root: Path, scene_text: str, sensor_text: str) -> None:
     with pytest.raises(DocumentNotFoundError, match="no run document 'main'"):
         snapshot_run(root, "main")
     save_document(root, "scene", "flat", scene_text)
-    save_document(
-        root, "sensor", "uav", Path("examples/sensors/uav_multispectral.yaml").read_text()
-    )
+    save_document(root, "sensor", "uav", sensor_text)
     save_document(root, "run", "main", RUN)
     # a reference to a document that is not there: remove its revisions
     import shutil

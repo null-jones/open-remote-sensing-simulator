@@ -23,6 +23,7 @@ import re
 import stat
 from pathlib import Path
 
+from orss._fsutil import WINDOWS_DEVICE_NAMES
 from orss.errors import InvalidDocumentNameError, InvalidProjectError, UnsafePathError
 
 __all__ = [
@@ -36,16 +37,14 @@ __all__ = [
 DOCUMENT_NAME_MAX = 64
 _DOCUMENT_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _COMPONENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}")
-WINDOWS_DEVICE_NAMES = frozenset(
-    {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(10)), *(f"lpt{i}" for i in range(10))}
-)
-"""Names Windows treats as devices whatever their extension."""
 
 _VALID_NAME_TEXT = (
     "use 1-64 characters from a-z 0-9 _ -, starting with a letter or digit (lowercase ASCII "
     "only), and not a Windows device name such as con, nul, com1"
 )
 _AREAS = ("outputs", "cache")
+_MAX_RELATIVE_CHARS = 1024
+_MAX_COMPONENTS = 16
 
 
 def _shown(value: object) -> str:
@@ -95,11 +94,11 @@ def check_real_directory(path: Path, what: str) -> None:
     info = os.lstat(path)
     if stat.S_ISLNK(info.st_mode):
         raise UnsafePathError(
-            f"refusing to use {what} {str(path)!r}: it is a symbolic link; a project must not "
+            f"refusing to use {what} {path.name!r}: it is a symbolic link; a project must not "
             "contain symbolic links"
         )
     if not stat.S_ISDIR(info.st_mode):
-        raise UnsafePathError(f"{what} {str(path)!r} is not a directory")
+        raise UnsafePathError(f"{what} {path.name!r} is not a directory")
 
 
 def _check_component(part: str, relative: str) -> None:
@@ -126,17 +125,29 @@ def resolve_in_project(root: str | os.PathLike[str], area: str, relative: str) -
     ``area`` is ``outputs`` or ``cache`` (the places jobs write). ``root`` must be a valid
     project (it is opened, so a symbolic-link area directory is refused). Nothing is created.
     The result never passes through a symbolic link, never names a hard-linked file, and never
-    differs only in letter case from an existing entry.
+    differs only in letter case from an existing entry. ``relative`` has at most 16 components
+    and 1024 characters.
 
     Raises:
         InvalidProjectError: ``area`` is not ``outputs`` or ``cache``, or ``root`` is not a
             usable path or project.
         ProjectNotFoundError: there is no project at ``root``.
         UnsafePathError: ``relative`` is absolute, contains ``..``, NUL, a backslash, a Windows
-            device name or any non-portable component; or the existing part of the path passes
-            through a symbolic link, a hard-linked file, a file where a directory is needed or
-            a special file; or a sibling exists whose name differs only in letter case.
+            device name, any non-portable component or is too long; or the existing part of the
+            path passes through a symbolic link, a hard-linked file, a file where a directory
+            is needed or a special file; or a sibling exists whose name differs only in letter
+            case.
+        ProjectIOError: the file system refused or failed a check (permission denied, ...).
     """
+    try:
+        return _resolve(root, area, relative)
+    except OSError as exc:
+        from orss.services.projects._guard import io_error  # import cycle
+
+        raise io_error("resolve_in_project", exc) from exc
+
+
+def _resolve(root: str | os.PathLike[str], area: str, relative: str) -> Path:
     from orss.services.projects._store import open_layout  # import cycle
 
     if not isinstance(area, str) or area not in _AREAS:
@@ -158,6 +169,11 @@ def resolve_in_project(root: str | os.PathLike[str], area: str, relative: str) -
         raise UnsafePathError(
             f"unsafe path {_shown(relative)}: use '/' as the separator, not a backslash"
         )
+    if len(relative) > _MAX_RELATIVE_CHARS or relative.count("/") >= _MAX_COMPONENTS:
+        raise UnsafePathError(
+            f"unsafe path {_shown(relative)}: at most {_MAX_COMPONENTS} components and "
+            f"{_MAX_RELATIVE_CHARS} characters are accepted"
+        )
     parts = relative.split("/")
     for part in parts:
         _check_component(part, relative)
@@ -168,9 +184,9 @@ def resolve_in_project(root: str | os.PathLike[str], area: str, relative: str) -
                 names = [entry.name for entry in entries]
         except FileNotFoundError:
             break
-        except (NotADirectoryError, OSError) as exc:
+        except NotADirectoryError as exc:
             raise UnsafePathError(
-                f"unsafe path {_shown(relative)}: {str(current)!r} is not a usable directory"
+                f"unsafe path {_shown(relative)}: {current.name!r} is not a directory"
             ) from exc
         clash = [n for n in names if n != part and n.casefold() == part.casefold()]
         if clash:
