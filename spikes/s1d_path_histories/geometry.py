@@ -65,8 +65,9 @@ class Geometry:
 
         if instances is not None:
             name, mesh, transforms = instances
-            group = mi.load_dict({"type": "shapegroup", "mesh": mesh})
+            d["group"] = {"type": "shapegroup", "mesh": mesh}
             for k, to_world in enumerate(transforms):
+                group = {"type": "ref", "id": "group"}
                 d[f"instance{k:05d}"] = {"type": "instance", "group": group, "to_world": to_world}
         self.scene = mi.load_dict(d)
         ids, placed = {}, {}

@@ -7,6 +7,7 @@ Usage: python q7_cost.py            (runs every configuration in its own process
 from __future__ import annotations
 
 import json
+import os
 import resource
 import subprocess
 import sys
@@ -81,6 +82,7 @@ def run(name: str, px: int, max_tiles: int | None = None) -> dict:
         "peak_numpy_MB": peak / 1e6,
         "process_max_rss_MB": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6,
         "output_cube_MB": px * px * N_WL * (1 + len(S.BASES)) * 4 / 1e6,
+        "load_average_1_min": os.getloadavg()[0],
     }
 
 

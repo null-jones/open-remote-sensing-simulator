@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -29,7 +30,9 @@ def generator(seed: int) -> np.random.Generator:
 
 
 def save(name: str, data: dict) -> None:
+    """Write ``outputs/<name>.json`` with the machine's load, which the timings depend on."""
     OUTPUTS.mkdir(exist_ok=True)
+    data = data | {"load_average_1_5_15_min_when_saved": os.getloadavg()}
     text = json.dumps(data, indent=2, default=lambda x: np.asarray(x).tolist())
     (OUTPUTS / f"{name}.json").write_text(text + "\n")
     print(name, text)
