@@ -40,6 +40,12 @@ orss = "orss.cli.main:main"
 [project.urls]
 Repository = "https://github.com/null-jones/open-remote-sensing-simulator"
 
+[project.optional-dependencies]
+render = [
+    "embreex>=4.4.0.post1",
+    "mitsuba==3.9.1",
+]
+
 [dependency-groups]
 dev = [
     "hatchling>=1.27",
