@@ -1,0 +1,135 @@
+{
+  "script": "a_sky_checks.py",
+  "args": {
+    "mechanism": "pyemitter",
+    "variant": "scalar_spectral",
+    "n_seeds": 32,
+    "spp": 256,
+    "cases": "A2_nonsep,A3,A4_open",
+    "seed_offset": 1000
+  },
+  "seed_base": 20262220,
+  "seeds": [
+    3041708410,
+    1100936370,
+    3403384289,
+    4091440750,
+    1855918809,
+    1619149566,
+    2419277113,
+    3297007460,
+    415372436,
+    2101941573,
+    4261685790,
+    1890341820,
+    692107046,
+    2568961219,
+    3727718874,
+    1146969885,
+    1605224155,
+    3074471468,
+    1257840643,
+    3228669313,
+    1596621740,
+    3581147087,
+    1368020800,
+    3159528562,
+    2806703836,
+    2890698752,
+    2830409582,
+    141204282,
+    1905282614,
+    3500179132,
+    1040307627,
+    1079184
+  ],
+  "environment": {
+    "mitsuba_version": "3.9.1",
+    "drjit_version": "1.5.0",
+    "variant": "scalar_spectral",
+    "python": "3.12.10",
+    "machine": "arm64",
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "processor": "arm"
+  },
+  "discretisation": {
+    "pyemitter_n_mu_n_phi": [
+      9,
+      4
+    ],
+    "directional_n_mu_n_phi": [
+      4,
+      8
+    ],
+    "dome_rings_sectors_radius_m": [
+      8,
+      16,
+      1000.0
+    ],
+    "well_radius_depth_alpha_deg": [
+      1.0,
+      1.0,
+      45.0
+    ],
+    "tilt_deg": 40.0
+  },
+  "results": {
+    "A2_nonsep": {
+      "case": {
+        "name": "A2_nonsep",
+        "sky_kind": "non_separable",
+        "geometry": "open",
+        "sun_zenith_deg": null,
+        "sun_visible": true
+      },
+      "build_s": 0.027975458011496812,
+      "render_s": 91.3686400000006,
+      "samples": 2097152,
+      "us_per_sample": 43.56796264648466,
+      "cpu_s_per_wall_s": 0.8712055252217772,
+      "max_abs_rel_err_continuous": 0.0012193134185956023,
+      "max_abs_rel_err_discretised": 0.0012193134185956023,
+      "max_abs_z_discretised": 1.3778227297225534,
+      "max_abs_z_continuous": 1.3778227297225534,
+      "all_within_1pct_continuous": true
+    },
+    "A3": {
+      "case": {
+        "name": "A3",
+        "sky_kind": "non_separable",
+        "geometry": "well",
+        "sun_zenith_deg": null,
+        "sun_visible": true
+      },
+      "build_s": 0.009106291996431537,
+      "render_s": 107.01047912500508,
+      "samples": 2097152,
+      "us_per_sample": 51.02657276392225,
+      "cpu_s_per_wall_s": 0.8424113576268947,
+      "max_abs_rel_err_continuous": 0.0016830190637266984,
+      "max_abs_rel_err_discretised": 0.0016830190637266984,
+      "max_abs_z_discretised": 1.1780679783316357,
+      "max_abs_z_continuous": 1.1780679783316357,
+      "all_within_1pct_continuous": true
+    },
+    "A4_open": {
+      "case": {
+        "name": "A4_open",
+        "sky_kind": "non_separable",
+        "geometry": "open",
+        "sun_zenith_deg": 35.0,
+        "sun_visible": true
+      },
+      "build_s": 0.010208082996541634,
+      "render_s": 58.801866707988665,
+      "samples": 2097152,
+      "us_per_sample": 28.03891501807626,
+      "cpu_s_per_wall_s": 0.9104960607096909,
+      "max_abs_rel_err_continuous": 0.0018921033010008692,
+      "max_abs_rel_err_discretised": 0.0018921033010008692,
+      "max_abs_z_discretised": 1.215560971485515,
+      "max_abs_z_continuous": 1.215560971485515,
+      "all_within_1pct_continuous": true
+    }
+  }
+}

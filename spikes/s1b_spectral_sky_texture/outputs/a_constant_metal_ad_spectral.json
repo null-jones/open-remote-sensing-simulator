@@ -1,0 +1,186 @@
+{
+  "script": "a_sky_checks.py",
+  "args": {
+    "mechanism": "constant",
+    "variant": "metal_ad_spectral",
+    "n_seeds": 64,
+    "spp": 1024,
+    "cases": null,
+    "seed_offset": 0
+  },
+  "seed_base": 20261220,
+  "seeds": [
+    253838911,
+    2512699100,
+    3715090782,
+    3844182775,
+    2389027083,
+    4049402740,
+    3801832298,
+    1149182073,
+    2034806582,
+    704086671,
+    1946218865,
+    354823376,
+    989484084,
+    1643284218,
+    192163909,
+    1997630263,
+    989594914,
+    780747985,
+    787525569,
+    3309317078,
+    1361763588,
+    2587266910,
+    3766303884,
+    785011724,
+    339297031,
+    1953277652,
+    2969219723,
+    898177343,
+    661937402,
+    51349063,
+    1826201832,
+    721432038,
+    3141016486,
+    963292658,
+    3877428013,
+    956559445,
+    2572781495,
+    4180755097,
+    1970104476,
+    672131465,
+    1409315838,
+    1790742084,
+    3520359077,
+    2501237347,
+    213091581,
+    1632397764,
+    147060722,
+    2253657074,
+    1308189863,
+    4191046166,
+    664830609,
+    1543505942,
+    3738682745,
+    2761491057,
+    350385683,
+    374025741,
+    3359262340,
+    4059160009,
+    2460816604,
+    1262315787,
+    856127497,
+    2201467391,
+    1944791002,
+    2563919028
+  ],
+  "environment": {
+    "mitsuba_version": "3.9.1",
+    "drjit_version": "1.5.0",
+    "variant": "metal_ad_spectral",
+    "python": "3.12.10",
+    "machine": "arm64",
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "processor": "arm"
+  },
+  "discretisation": {
+    "pyemitter_n_mu_n_phi": [
+      9,
+      4
+    ],
+    "directional_n_mu_n_phi": [
+      4,
+      8
+    ],
+    "dome_rings_sectors_radius_m": [
+      8,
+      16,
+      1000.0
+    ],
+    "well_radius_depth_alpha_deg": [
+      1.0,
+      1.0,
+      45.0
+    ],
+    "tilt_deg": 40.0
+  },
+  "results": {
+    "A1": {
+      "case": {
+        "name": "A1",
+        "sky_kind": "uniform",
+        "geometry": "open",
+        "sun_zenith_deg": null,
+        "sun_visible": true
+      },
+      "build_s": 0.34723304100043606,
+      "render_s": 0.6015007499954663,
+      "samples": 16777216,
+      "us_per_sample": 0.035852238535610814,
+      "cpu_s_per_wall_s": 0.19450017311014456,
+      "max_abs_rel_err_continuous": 0.0010432152679845652,
+      "max_abs_rel_err_discretised": 0.0010432152679845652,
+      "max_abs_z_discretised": 2.4724743969485425,
+      "max_abs_z_continuous": 2.4724743969485425,
+      "all_within_1pct_continuous": true
+    },
+    "A3_uniform": {
+      "case": {
+        "name": "A3_uniform",
+        "sky_kind": "uniform",
+        "geometry": "well",
+        "sun_zenith_deg": null,
+        "sun_visible": true
+      },
+      "build_s": 0.3200753330020234,
+      "render_s": 0.630194167009904,
+      "samples": 16777216,
+      "us_per_sample": 0.037562499464148524,
+      "cpu_s_per_wall_s": 0.20190443939478786,
+      "max_abs_rel_err_continuous": 0.001436993225720995,
+      "max_abs_rel_err_discretised": 0.001436993225720995,
+      "max_abs_z_discretised": 2.1009072980747607,
+      "max_abs_z_continuous": 2.1009072980747607,
+      "all_within_1pct_continuous": true
+    },
+    "A4_open_uniform": {
+      "case": {
+        "name": "A4_open_uniform",
+        "sky_kind": "uniform",
+        "geometry": "open",
+        "sun_zenith_deg": 35.0,
+        "sun_visible": true
+      },
+      "build_s": 0.3306165410031099,
+      "render_s": 0.6286016660014866,
+      "samples": 16777216,
+      "us_per_sample": 0.03746757900723735,
+      "cpu_s_per_wall_s": 0.18342776711591988,
+      "max_abs_rel_err_continuous": 0.0009807968008226364,
+      "max_abs_rel_err_discretised": 0.0009807968008226364,
+      "max_abs_z_discretised": 1.770463310514667,
+      "max_abs_z_continuous": 1.770463310514667,
+      "all_within_1pct_continuous": true
+    },
+    "A4_shadow_uniform": {
+      "case": {
+        "name": "A4_shadow_uniform",
+        "sky_kind": "uniform",
+        "geometry": "well",
+        "sun_zenith_deg": 60.0,
+        "sun_visible": false
+      },
+      "build_s": 0.3203572080092272,
+      "render_s": 0.4541381669987459,
+      "samples": 16777216,
+      "us_per_sample": 0.027068744122907273,
+      "cpu_s_per_wall_s": 0.24819318918929656,
+      "max_abs_rel_err_continuous": 0.0014786488416529409,
+      "max_abs_rel_err_discretised": 0.0014786488416529409,
+      "max_abs_z_discretised": 2.0415245265742095,
+      "max_abs_z_continuous": 2.0415245265742095,
+      "all_within_1pct_continuous": true
+    }
+  }
+}
