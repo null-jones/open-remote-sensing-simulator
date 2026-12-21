@@ -159,7 +159,13 @@ class MaterialPack:
             raise MaterialPackFormatError("spectra must be sorted by id with no duplicates")
         flags = np.array([r.has_missing for r in records], dtype=bool)
         check_values(array, flags, ids)
-        columns = records_table(records)
+        try:
+            columns = records_table(records)
+        except (UnicodeError, pa.ArrowException, TypeError) as exc:
+            raise MaterialPackFormatError(
+                "a record holds a value the pack file cannot store (text with a lone surrogate, "
+                f"or a field of the wrong type): {exc}"
+            ) from exc
         check_columns(columns)
         check_new_fields(columns, array)
         array.flags.writeable = False
