@@ -103,8 +103,9 @@ class RunReport:
         return lines
 
 
-def windows(rows: int, columns: int, side: int = TILE_PX) -> list[Window]:
+def windows(rows: int, columns: int) -> list[Window]:
     """The render tiles of an image, row-major."""
+    side = TILE_PX
     return [
         Window(r, c, min(side, rows - r), min(side, columns - c))
         for r in range(0, rows, side)
