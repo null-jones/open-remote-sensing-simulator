@@ -223,6 +223,26 @@ def test_values_stay_in_zero_to_one_at_the_extremes() -> None:
     assert np.array_equal(view.values[1, 5:-5], np.zeros(G10.size - 10, dtype=np.float32))
 
 
+def test_rounding_excess_from_resampling_is_clipped_to_zero_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """WP-1.3h item 2: a resampled value that exceeds 1 (or falls below 0) by floating-point
+    rounding, 1e-12 here, is clipped, so the view's values are in [0, 1] exactly. The package's
+    resampler is replaced by one that returns 1 + 1e-12 and -1e-12 (the size of a cumulative-sum
+    rounding error, below the 1e-9 the view tolerates)."""
+    pack = make_pack(G5, [Spec(np.full(G5.size, 0.5))])
+
+    def rounded(grid: SpectralGrid, values: np.ndarray, run: SpectralGrid):
+        out = np.full((values.shape[0], run.size), 1.0 + 1e-12)
+        out[:, ::2] = -1e-12
+        return out, np.zeros(out.shape, dtype=np.int8)
+
+    monkeypatch.setattr("orss.materials.runview.resample_to_grid", rounded)
+    view = pack.for_run(G10, [(450.0, 950.0)])
+    assert float(view.values.max()) == 1.0
+    assert float(view.values.min()) == 0.0
+
+
 def test_resampling_that_loses_a_needed_node_skips_the_spectrum() -> None:
     """WP-1.3h item 2: a spectrum finite at every pack node of the needed range can still be
     unusable on the run grid. One NaN at 950 nm lies outside the pack bins of the needed range
