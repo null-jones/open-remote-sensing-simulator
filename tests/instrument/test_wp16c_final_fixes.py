@@ -88,6 +88,18 @@ def first_raw(ss: np.random.SeedSequence, n: int = 2) -> tuple[int, ...]:
     return tuple(int(v) for v in np.random.PCG64(ss).random_raw(n))
 
 
+def _oracle_stream(root: np.random.SeedSequence, *key: int) -> np.random.Generator:
+    """The documented derivation with the literal domain constant, independent of streams.py."""
+    entropy = root.entropy
+    words = [entropy] if isinstance(entropy, int) else [int(w) for w in entropy]
+    child = np.random.SeedSequence(
+        entropy=[*words, len(words)],
+        spawn_key=(*root.spawn_key, 0x4F525353494E5354, *key),
+        pool_size=root.pool_size,
+    )
+    return np.random.Generator(np.random.PCG64(child))
+
+
 def cube(rows: int, cols: int, test_id: int = 90) -> np.ndarray:
     rng = np.random.default_rng(seed(test_id, rows, cols))
     return rng.uniform(0.005, 0.08, (rows, cols, GRID.size))
@@ -521,6 +533,46 @@ def test_item4_saturated_is_set_where_the_converter_clip_acted_below_the_well() 
     assert result.dn[0, 2:].tolist() == [255, 255]
 
 
+def test_item4_the_converter_clip_flag_is_strict_at_the_largest_code() -> None:
+    """8 bit, gain 10, bias 254, no signal, noise or dark: an offset map of +10 e- reads exactly
+    code 255 (the largest, nothing clipped: not saturated); +20 e- would be code 256 and is
+    clipped (saturated). Deterministic: the offset is added unsampled."""
+    params = make_params(
+        bit_depth=8,
+        gain_electrons_per_dn=10.0,
+        read_noise_electrons=0.0,
+        dark_current_electrons_per_s=0.0,
+        bias_dn=254.0,
+    )
+    zeros = np.zeros((1, 3))
+    result = detect_block(zeros, params, 1, offset_electrons=np.array([[0.0, 10.0, 20.0]]))
+    assert result.dn.tolist() == [[254, 255, 255]]
+    assert result.saturated.tolist() == [[False, False, True]]
+
+
+def test_item4_the_well_clip_flag_follows_the_documented_streams_exactly() -> None:
+    """With a full well of 12 electrons and a mean signal of 12, about 17 % of the draws equal the
+    well exactly (not clipped) and 46 % exceed it (clipped). The flag is compared with the
+    comparison ``shot + dark > well`` computed from independently derived literal-key streams."""
+    params = make_params(
+        bit_depth=12,
+        full_well_electrons=12.0,
+        read_noise_electrons=0.0,
+        dark_current_electrons_per_s=2_500.0,  # D = 5 e-
+        bias_dn=0.0,
+    )
+    root = seed(13)
+    signal = np.full((2, 300), 12.0)
+    result = detect_block(signal, params, root, frame=1)
+    for row in range(2):
+        for group, lo, hi in ((0, 0, 256), (1, 256, 300)):
+            shot = _oracle_stream(root, 4, 1, row, group, 0).poisson(signal[row, lo:hi])
+            dark = _oracle_stream(root, 4, 1, row, group, 1).poisson(5.0, size=hi - lo)
+            raw = shot + dark
+            assert result.saturated[row, lo:hi].tolist() == (raw > 12).tolist()
+    assert 0.2 < result.saturated.mean() < 0.98  # a mix: equality cases are present
+
+
 def test_item4_saturated_is_false_for_unsaturated_and_for_invalid_elements() -> None:
     e = np.array([[100.0, 5000.0, np.nan, 1e7]])
     result = detect_block(e, PARAMS, seed(8, 2), valid=np.array([[True, True, True, False]]))
@@ -589,7 +641,7 @@ def test_item4_strict_mode_checks_before_simulating(monkeypatch: pytest.MonkeyPa
 
     monkeypatch.setattr(pipeline, "detect_block", spy)
     data = cube(6, 4)
-    data[5, 2, 30] = np.nan  # 550 nm, inside both... the band at 550 nm: 1 pixel
+    data[5, 2, 30] = np.nan  # the 550 nm grid point: inside the 550 nm band, so one pixel, one band
     row_bytes = 4 * GRID.size * 8
     with pytest.raises(InvalidSignalError, match=r"\d+ of 48 output elements are invalid"):
         simulate_dn(data, GRID, BANDS, PARAMS, 1, invalid="raise", max_chunk_bytes=row_bytes)
