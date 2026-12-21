@@ -1,0 +1,131 @@
+# The MCP server
+
+`orss mcp` lets a language model build, check and correct simulations through the
+[Model Context Protocol](https://modelcontextprotocol.io). It is a thin adapter over
+`orss.services` (`src/orss/mcp/`). Rendering is not available yet, so no tool starts a job.
+
+## Running it
+
+```bash
+orss mcp --workspace ~/orss-projects --create            # stdio (one client)
+orss mcp --workspace ~/orss-projects --http --port 8765  # streamable HTTP at /mcp
+orss mcp --workspace ~/orss-projects --http --host 0.0.0.0 --allow-remote --allowed-host sim.lan
+```
+
+The server is given **one workspace** when it starts (`--workspace` or `ORSS_WORKSPACE`);
+`--create` makes the directory if it is missing. Clients name projects by slug and cannot name a
+path, so nothing outside the workspace is read or written.
+
+HTTP listens on `127.0.0.1` and checks the `Host` and `Origin` headers, so a web page cannot
+reach it by DNS rebinding. It has **no authentication**: a non-loopback `--host` is refused
+unless `--allow-remote` is given, and anyone who can reach the port can then change every project
+in the workspace. A wildcard bind (`0.0.0.0`, `::`) also needs `--allowed-host <name or address
+clients use>` (repeatable), because requests are accepted only for a known `Host`. Logs go to standard error (`ORSS_LOG_LEVEL`, default `WARNING`).
+
+### Claude Code
+
+From a checkout where `mise run setup` has been run (use absolute paths):
+
+```bash
+claude mcp add orss -- /path/to/repo/.venv/bin/orss mcp --workspace /path/to/projects --create
+# or, against a server you started with --http:
+claude mcp add --transport http orss http://127.0.0.1:8765/mcp
+```
+
+### Claude Desktop
+
+Add to `claude_desktop_config.json` (Settings, Developer, Edit Config), then restart:
+
+```json
+{
+  "mcpServers": {
+    "orss": {
+      "command": "/path/to/repo/.venv/bin/orss",
+      "args": ["mcp", "--workspace", "/path/to/projects", "--create"]
+    }
+  }
+}
+```
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `get_guide` | Start here: workflow, conventions, where the camera looks, the projects |
+| `open_project` | List projects, or one project's documents with revision numbers and hand-edited files |
+| `create_project` | Make an empty project |
+| `get_schema` | A minimal and a commented full example of a document kind, or its JSON Schema |
+| `describe_preset` | The shipped sensors and atmospheres |
+| `get_document` | A document as YAML, paged by character `offset` when long |
+| `write_document` | Create or replace a document; saved only if valid; `dry_run` validates only; a rejected one gets a `draft_id` |
+| `patch_document` | JSON Patch (list) or merge patch (object), on a saved document or a draft; `dry_run` |
+| `check_documents` | A project's runs (or one): errors, warnings, hand-edited files |
+| `resolve_file_edit` | Take a hand edit of a file in as a revision, or discard it |
+| `get_history` | Revisions, or a diff from an earlier one (about 6,000 characters a call) |
+| `restore_revision` | Undo, as a new revision |
+| `list_jobs`, `watch_job`, `cancel_job` | Offered only when an operation can be started (none yet) |
+
+After an edit of a scene, sensor or atmosphere the result names the runs that use it
+(`runs_checked`) and those that are now invalid (`runs_now_invalid`). The author of a revision is
+`mcp:` and the client's self-reported name.
+
+**Results** are compact JSON, followed by documents as plain YAML. Text read from a project is
+labelled as stored data: documents, descriptions and messages are written by other people and
+agents, and the server tells the model never to follow instructions in them. Lists are paged with
+`next_cursor`. A document that does not validate is a normal result (`valid: false` with each
+issue's document, path and message). Failures set `isError` and carry
+`{"error": {"code", "message", ...}}` with the codes of
+[projects.md](projects.md#error-codes); the server adds `invalid_arguments`, `unknown_tool`,
+`too_large`, `no_runs` and `internal_error` (a bug in ORSS, not in the request). Arguments over
+8 MiB are refused.
+
+**References** that cannot be checked or followed are named: `mesh_not_found` (no such file in the
+project), `unverified_reference` (a library spectrum id, with no material pack to check it) and an
+error for a material class that is not in the shipped taxonomy.
+
+**Hand edits** of `documents/*.yaml` are never overwritten: saving is refused until the edit is
+taken in or discarded ([projects.md](projects.md#hand-edits)).
+
+**Resources:** `orss://guide`, `orss://schemas/<kind>`, `orss://examples/<kind>/<minimal|full>`,
+`orss://presets/<sensor|atmosphere>/<id>`. **Prompts:** `build_scene(description)`,
+`check_project(project)`.
+
+**Images:** `orss.mcp.results.png_image` turns PNG bytes (at most 5 MiB) into MCP image content,
+ready for quick-looks when rendering arrives.
+
+## Worked example
+
+The examples from `get_schema` saved under the name `main` in a project `demo`, then a change
+that the scene accepts but that breaks the run.
+
+```text
+patch_document {"project": "demo", "kind": "scene", "name": "main",
+                "patch": {"materials": {"grass": {"reflectance":
+                  {"type": "tabulated", "wavelength_nm": [500, 600], "values": [0.1, 0.2]}}}}}
+  -> {"valid": true, "saved": true, "revision": 2, "runs_checked": ["main"],
+      "runs_now_invalid": [{"run": "main", "issues": [...]}], ...}
+
+check_documents {"project": "demo"}
+  -> {"valid": false, "runs": [{"run": "main", "valid": false, "issues": [
+       {"document": "scene", "path": "/materials/grass/reflectance/wavelength_nm",
+        "code": "spectrum_outside_grid", "message": "material 'grass' is tabulated from 500 to 600 nm but ..."}]}]}
+
+restore_revision {"project": "demo", "kind": "scene", "name": "main",
+                  "revision": 1, "base_revision": 2}
+  -> {"valid": true, "saved": true, "revision": 3, "runs_checked": ["main"], ...}
+
+check_documents {"project": "demo"}
+  -> {"valid": true, "runs": [{"run": "main", "valid": true, "uses": {"scene": "scenes/main.yaml r3", ...}}],
+      "scope": "documents and their consistency only; not geometry, visibility or realism"}
+```
+
+## What it does not do yet
+
+These need the service layer, not this adapter:
+
+- Rendering, so no job can be started and no image is returned.
+- Searching spectral materials by words and class (no service over material packs yet).
+- Checking geometry: overlap, objects below ground, a platform below an object, what is in view.
+  `check_documents` has a place for this result once a service provides it.
+- A derived summary of a run (GSD, footprint, spectral grid), and where the camera points.
+- Uploading mesh files, and deleting documents or projects (deliberately not offered).

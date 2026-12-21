@@ -1056,6 +1056,42 @@ class InvalidProjectError(ProjectError, ValueError):
     code = "invalid_project"
 
 
+class InvalidArgumentError(InvalidProjectError):
+    """An argument of a project call is not usable (a flag, a page size, a message or name that
+    is too long); the project itself is fine."""
+
+    code = "invalid_argument"
+
+
+class InvalidCursorError(InvalidArgumentError):
+    """A ``cursor`` was not the ``next_cursor`` of a previous page of the same listing."""
+
+    code = "invalid_cursor"
+
+
+class DocumentEditedError(ProjectError):
+    """A file under ``documents/`` was edited by hand, so saving would overwrite the edit.
+    Nothing was saved. Take the edit in (``take_in_edits``) or discard it
+    (``discard_document_edit``)."""
+
+    code = "document_edited"
+
+    def __init__(self, message: str, *, kind: str = "", name: str = "") -> None:
+        super().__init__(message)
+        self.kind = kind
+        self.name = name
+
+    @property
+    def details(self) -> dict[str, object]:
+        return {"kind": self.kind, "name": self.name}
+
+
+class DraftNotFoundError(ProjectError):
+    """A ``draft_id`` is unknown, expired or belongs to another document."""
+
+    code = "draft_not_found"
+
+
 class ProjectNotFoundError(ProjectError):
     """There is no project at the given directory (no ``project.yaml``)."""
 
