@@ -63,6 +63,7 @@ from numpy.typing import ArrayLike, NDArray
 from scipy.special import gamma, gammainc, gammaincc
 
 from orss.core._arrays import (
+    DEFAULT_MAX_OUTPUT_BYTES,
     DenseWeights,
     FloatArray,
     as_float_array,
@@ -1183,22 +1184,31 @@ class BandSet:
 
     # ------------------------------------------------------------------ operations
 
-    def apply(self, values: Spectrum | ArrayLike) -> NDArray[np.floating[Any]]:
+    def apply(
+        self,
+        values: Spectrum | ArrayLike,
+        *,
+        max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
+    ) -> NDArray[np.floating[Any]]:
         """Band averages of ``values``.
 
         Args:
             values: a :class:`Spectrum` on :attr:`grid`, or an array of shape ``(..., n)``
                 of any real dtype and memory order (NaN or masked elements are missing;
                 infinities are refused). Processed in chunks of at most 64 MiB.
+            max_output_bytes: refuse inputs whose output would be larger than this many
+                bytes (default 8 GiB); process larger cubes in tiles.
 
         Returns:
-            Shape ``(..., n_bands)``, in the input's unit; float32 for float32 input,
-            float64 otherwise.
+            Shape ``(..., n_bands)``, in the input's unit; native float32 for any 4-byte
+            float input (either byte order), float64 otherwise.
 
         Raises:
             GridMismatchError: a spectrum on another grid (even one of the same size).
             SpectrumShapeError: trailing dimension not ``n``.
             InvalidSpectrumError: non-real or infinite values.
+            OutputTooLargeError: the output would exceed ``max_output_bytes`` (checked
+                before anything is allocated).
         """
         if isinstance(values, Spectrum):
             if values.grid != self._grid:
@@ -1206,8 +1216,8 @@ class BandSet:
                     f"spectrum grid {values.grid!r} differs from the band set's grid "
                     f"{self._grid!r}; resample it first"
                 )
-            return self._operator.apply(values.values)
-        return self._operator.apply(values)
+            return self._operator.apply(values.values, max_output_bytes=max_output_bytes)
+        return self._operator.apply(values, max_output_bytes=max_output_bytes)
 
     def shifted(self, shift_nm: ArrayLike) -> BandSet:
         """A band set with band ``b``'s response moved by ``shift_nm[b]`` nm (smile).

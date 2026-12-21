@@ -1943,3 +1943,22 @@ def test_integration_bounds_must_be_finite_reals(bad: object) -> None:
         r.integral_nm(bad, 800.0)  # type: ignore[arg-type]
     with pytest.raises(InvalidResponseError, match="hi_nm"):
         r.integral_nm(700.0, bad)  # type: ignore[arg-type]
+
+
+def test_band_set_apply_passes_the_output_size_limit_through() -> None:
+    """Integration of WP-1.1b and WP-1.1c: ``BandSet.apply`` exposes ``max_output_bytes``.
+    A small input is refused when the limit is below its output size and accepted when the
+    limit allows it; the limit is checked before anything is computed."""
+    from orss.errors import OutputTooLargeError
+
+    grid = SpectralGrid.regular(400.0, 1000.0, 1.0)
+    bands = BandSet.from_gaussians(grid, centre_nm=[500.0, 700.0, 900.0], fwhm_nm=10.0)
+    cube = np.ones((4, 5, grid.size), dtype=np.float32)
+    # Output is 4 x 5 pixels x 3 bands of float32 = 240 bytes.
+    with pytest.raises(OutputTooLargeError):
+        bands.apply(cube, max_output_bytes=239)
+    out = bands.apply(cube, max_output_bytes=240)
+    assert out.shape == (4, 5, 3)
+    assert out.dtype == np.float32
+    with pytest.raises(TypeError):
+        bands.apply(cube, 240)  # type: ignore[misc]  # keyword-only
