@@ -6,9 +6,10 @@ smile, keystone, pushbroom geometry) are not modelled here.
 
 * :func:`band_radiance`: response-weighted mean and band-integrated radiance per band.
 * :func:`signal_electrons`: the radiometric equation, radiance to mean electrons.
-* :func:`make_prnu_map`, :func:`make_dsnu_map`: fixed-pattern noise maps.
-* :func:`collect_charge`, :func:`add_read_noise`, :func:`electrons_to_dn`, :func:`detect`:
-  noise, saturation, gain and quantisation.
+* :func:`make_prnu_map`, :func:`make_dark_current_map`, :func:`make_offset_map`: fixed-pattern
+  maps (PRNU, dark-current non-uniformity, offset non-uniformity).
+* :func:`collect_charge`, :func:`add_read_noise`, :func:`add_offset_pattern`,
+  :func:`electrons_to_dn`, :func:`detect`: noise, saturation, bias, gain and quantisation.
 * :func:`simulate_dn`: radiance cube to digital numbers in one call.
 * :func:`analytic_snr`, :func:`snr_for_radiance`: the analytic noise budget and SNR.
 * :func:`detector_parameters_from_spec`, :func:`band_set_from_spec`: inputs from a sensor
@@ -27,12 +28,15 @@ from typing import TYPE_CHECKING, Any
 # first imports this package. The numerical API is therefore loaded on first use (PEP 562).
 if TYPE_CHECKING:
     from orss.instrument.noise import (
+        MAX_DRNU_RELATIVE_STD,
         MAX_PRNU_RELATIVE_STD,
+        add_offset_pattern,
         add_read_noise,
         collect_charge,
         detect,
         electrons_to_dn,
-        make_dsnu_map,
+        make_dark_current_map,
+        make_offset_map,
         make_prnu_map,
     )
     from orss.instrument.params import (
@@ -50,7 +54,10 @@ _MODULE_OF = {
     "collect_charge": "orss.instrument.noise",
     "detect": "orss.instrument.noise",
     "electrons_to_dn": "orss.instrument.noise",
-    "make_dsnu_map": "orss.instrument.noise",
+    "make_dark_current_map": "orss.instrument.noise",
+    "make_offset_map": "orss.instrument.noise",
+    "add_offset_pattern": "orss.instrument.noise",
+    "MAX_DRNU_RELATIVE_STD": "orss.instrument.noise",
     "make_prnu_map": "orss.instrument.noise",
     "DetectorParameters": "orss.instrument.params",
     "band_set_from_spec": "orss.instrument.params",
@@ -65,10 +72,12 @@ _MODULE_OF = {
 }
 
 __all__ = [
+    "MAX_DRNU_RELATIVE_STD",
     "MAX_PRNU_RELATIVE_STD",
     "BandRadiance",
     "DetectorParameters",
     "SnrResult",
+    "add_offset_pattern",
     "add_read_noise",
     "analytic_snr",
     "band_radiance",
@@ -77,7 +86,8 @@ __all__ = [
     "detect",
     "detector_parameters_from_spec",
     "electrons_to_dn",
-    "make_dsnu_map",
+    "make_dark_current_map",
+    "make_offset_map",
     "make_prnu_map",
     "signal_electrons",
     "simulate_dn",

@@ -8,33 +8,71 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orss.core import BandSet, SpectralGrid
-from orss.errors import InvalidInstrumentParameterError, InvalidSignalError
-from orss.instrument.noise import MAX_PRNU_RELATIVE_STD
+from orss.errors import InvalidSignalError
 from orss.instrument.params import DetectorParameters
 from orss.instrument.radiance import DEFAULT_MAX_CHUNK_BYTES, signal_electrons
 
-__all__ = ["SnrResult", "analytic_snr", "snr_for_radiance"]
+__all__ = [
+    "MIN_NOISE_DN",
+    "SATURATION_MARGIN_SIGMA",
+    "SnrResult",
+    "analytic_snr",
+    "snr_for_radiance",
+]
 
 FloatArray = NDArray[np.float64]
+
+
+#: Saturation margin in standard deviations: a pixel is flagged when its mean plus this many
+#: standard deviations reaches the top of the range, because a Gaussian with its mean below the
+#: limit still has a tail beyond it that the clip removes (0.13% at 3 sigma).
+SATURATION_MARGIN_SIGMA = 3.0
+
+#: Smallest total noise before quantisation, in DN, for the Gaussian-plus-uniform-rounding
+#: noise model to hold. EMVA Standard 1288 Release 4.0 Linear, Annex C.4: the quantisation
+#: variance 1/12 DN^2 is exact only for noise of at least 0.5 DN.
+MIN_NOISE_DN = 0.5
 
 
 @dataclass(frozen=True)
 class SnrResult:
     """Analytic noise budget per band (arrays share one shape; variances in electrons^2).
 
+    Two signal-to-noise ratios are reported, named after EMVA Standard 1288 Release 4.0
+    Linear: the **temporal SNR** (``snr_temporal``) counts only noise that changes from frame
+    to frame, and the **total SNR** (``snr_total``) also counts the fixed-pattern (spatial)
+    noise, which is the pixel-to-pixel scatter inside one frame. ``snr``,
+    ``total_variance_e2`` and ``noise_electrons`` are the one the caller asked for with
+    ``include_fixed_pattern`` (default: temporal).
+
     Attributes:
         signal_electrons: mean signal ``S``, electrons.
-        shot_variance_e2: ``S``.
-        dark_variance_e2: ``D`` (dark rate * t).
-        read_variance_e2: ``sigma_read^2``.
-        quantisation_variance_e2: ``gain^2 / 12``.
-        prnu_variance_e2: ``(s_prnu S)^2`` (0 without PRNU).
-        dsnu_variance_e2: ``s_dsnu^2`` (0 without DSNU).
-        total_variance_e2: sum of the six terms.
+        shot_variance_e2: ``S`` (temporal).
+        dark_variance_e2: ``D``, dark rate * t (temporal).
+        read_variance_e2: ``sigma_read^2`` (temporal).
+        quantisation_variance_e2: ``gain^2 / 12`` (temporal).
+        prnu_variance_e2: ``(s_prnu S)^2`` (spatial; always computed from the detector
+            values, 0 without PRNU).
+        drnu_variance_e2: ``(s_drnu D)^2`` (spatial).
+        offset_variance_e2: ``s_offset^2`` (spatial).
+        total_variance_e2: temporal terms, plus the three spatial terms when
+            ``include_fixed_pattern`` is set.
         noise_electrons: ``sqrt(total_variance_e2)``.
-        snr: ``S / noise_electrons``.
-        saturated: True where ``S + D`` reaches the full well; the unclipped noise budget is
-            then not valid and ``snr`` is NaN there.
+        snr: ``S / noise_electrons``; NaN where ``saturated``.
+        snr_temporal: ``S / sqrt(temporal variance)``; NaN where ``saturated``.
+        snr_total: ``S / sqrt(temporal + spatial variance)``; NaN where ``saturated``.
+        include_fixed_pattern: whether ``snr`` and ``total_variance_e2`` include the spatial
+            terms.
+        saturated: True where ``S + D + 3 noise`` reaches ``min(full_well, gain * (max_dn -
+            bias_dn + 0.5))``, the largest charge the well and the converter can represent;
+            the unclipped noise budget is then not valid and the SNRs are NaN there.
+        approximations_valid: False where the Gaussian-noise-plus-uniform-rounding model of the
+            budget fails: where the noise before quantisation is below 0.5 DN (EMVA C.4:
+            ``sqrt(total - gain^2/12) < 0.5 gain``), or where the reading is within three noise
+            standard deviations of the DN 0 clip (``bias_dn * gain + S + D - gain / 2 < 3
+            sigma``). The budget's variance and mean are then biased, by about 11% in variance
+            for a 0.41 DN Gaussian centred on an integer DN, and the Monte Carlo statistics of
+            :func:`orss.instrument.detect` do not match it.
     """
 
     signal_electrons: FloatArray
@@ -43,11 +81,16 @@ class SnrResult:
     read_variance_e2: FloatArray
     quantisation_variance_e2: FloatArray
     prnu_variance_e2: FloatArray
-    dsnu_variance_e2: FloatArray
+    drnu_variance_e2: FloatArray
+    offset_variance_e2: FloatArray
     total_variance_e2: FloatArray
     noise_electrons: FloatArray
     snr: FloatArray
+    snr_temporal: FloatArray
+    snr_total: FloatArray
+    include_fixed_pattern: bool
     saturated: NDArray[np.bool_]
+    approximations_valid: NDArray[np.bool_]
 
     def noise_equivalent_radiance(self, band_mean_radiance_w_m2_sr_nm: ArrayLike) -> FloatArray:
         """Noise-equivalent radiance difference NEΔL, W m^-2 sr^-1 nm^-1.
@@ -76,70 +119,82 @@ def analytic_snr(
     signal_electrons_per_pixel: ArrayLike,
     params: DetectorParameters,
     *,
-    prnu_relative_std: float = 0.0,
-    dsnu_electrons_std: float = 0.0,
+    include_fixed_pattern: bool = False,
 ) -> SnrResult:
     """Signal-to-noise ratio of one pixel's reading from the noise budget.
 
-    Equations (electrons; the signal ``S`` and dark ``D`` are Poisson, the rest independent)::
+    Equations (electrons; the signal ``S`` and dark ``D`` are Poisson, the rest independent;
+    the structure follows EMVA Standard 1288 Release 4.0 Linear, sections 3.1 and 6)::
 
-        var = S + D + sigma_read^2 + gain^2 / 12 + (s_prnu S)^2 + s_dsnu^2
-        SNR = S / sqrt(var)
+        var_temporal = S + D + sigma_read^2 + gain^2 / 12
+        var_spatial  = (s_prnu S)^2 + (s_drnu D)^2 + s_offset^2
+        SNR_temporal = S / sqrt(var_temporal)
+        SNR_total    = S / sqrt(var_temporal + var_spatial)
 
-    ``S`` shot noise, ``D = dark rate * t`` dark shot noise, ``sigma_read`` read noise,
-    ``gain^2/12`` the variance of uniform rounding error of width ``gain`` (Δ²/12 with Δ the
-    DN step in electrons; round-to-nearest), ``s_prnu`` the PRNU relative standard deviation
-    and ``s_dsnu`` the DSNU standard deviation (electrons). With the fixed-pattern terms
-    the noise is the pixel-to-pixel standard deviation in one frame; without them (the
-    defaults) it is the temporal noise of one pixel.
+    ``S`` is the mean signal above the bias (``bias_dn`` is an offset and carries no signal);
+    ``D = dark rate * t`` is the mean thermal dark signal, the only dark term that is Poisson;
+    ``sigma_read`` read noise; ``gain^2/12`` the variance of uniform rounding error of width
+    ``gain`` (Sheppard 1898); ``s_prnu`` the PRNU relative standard deviation; ``s_drnu`` the
+    relative standard deviation of the dark-rate factor (the dark-rate variance across pixels
+    is ``(s_drnu D)^2``, on top of the Poisson ``D``); ``s_offset`` the offset non-uniformity
+    in electrons. These match exactly the draws of :func:`orss.instrument.detect`: PRNU
+    multiplies the signal before its Poisson draw (pixel variance ``S + (s S)^2``), the DRNU
+    factor multiplies the dark mean before its draw (``D + (s D)^2``), and the offset is added
+    after read noise.
 
     Args:
         signal_electrons_per_pixel: mean signal ``S``, electrons, finite and >= 0, any shape
             (normally per band).
-        params: detector values.
-        prnu_relative_std: ``s_prnu``, 0 to 0.1. Not in the sensor document yet; default 0.
-        dsnu_electrons_std: ``s_dsnu``, electrons >= 0. Not in the sensor document yet;
-            default 0.
+        params: detector values, including the fixed-pattern standard deviations and the bias.
+        include_fixed_pattern: ``False`` (default) gives the temporal SNR, the noise of one
+            pixel over many frames (``result.snr`` is the temporal SNR); ``True`` gives the
+            total SNR, the pixel-to-pixel scatter inside one frame. Both are always present
+            in the result as ``snr_temporal`` and ``snr_total``.
 
     Returns:
-        :class:`SnrResult`.
+        :class:`SnrResult`, including the ``saturated`` and ``approximations_valid`` flags.
 
     Raises:
         InvalidSignalError: negative or non-finite signal.
-        InvalidInstrumentParameterError: invalid fixed-pattern parameters.
 
-    Validity: signal and dark well below the full well (``saturated`` flags the rest); read
-    noise not clipped at DN 0 (signal at least about 3 sigma_total above zero); a gain no
-    larger than about twice the total electron noise so that the rounding error is uniform and
-    uncorrelated with the signal (Sheppard's correction, exact for Gaussian noise).
+    Validity: see ``SnrResult.saturated`` and ``SnrResult.approximations_valid``. In
+    addition the Poisson terms are treated as Gaussian, which needs ``S + D`` of at least
+    about 10 electrons; the quantisation term needs noise of at least 0.5 DN (EMVA C.4).
 
-    Reference: J. R. Janesick, *Photon Transfer* (SPIE Press, 2007), chapter 3; W. F. Sheppard
+    Reference: EMVA Standard 1288 Release 4.0 Linear (2021), sections 2.7, 3.1, 6 and Annex
+    C.4; J. R. Janesick, *Photon Transfer* (SPIE Press, 2007), chapter 3; W. F. Sheppard
     (1898), Proc. London Math. Soc. 29, 353 (quantisation variance).
     """
-    s_prnu = float(prnu_relative_std)
-    s_dsnu = float(dsnu_electrons_std)
-    if not 0.0 <= s_prnu <= MAX_PRNU_RELATIVE_STD:
-        raise InvalidInstrumentParameterError(
-            f"prnu_relative_std must be within 0 to {MAX_PRNU_RELATIVE_STD:g}, "
-            f"got {prnu_relative_std!r}"
-        )
-    if not np.isfinite(s_dsnu) or s_dsnu < 0:
-        raise InvalidInstrumentParameterError(
-            f"dsnu_electrons_std must be finite and at least 0, got {dsnu_electrons_std!r}"
-        )
     signal: FloatArray = np.asarray(signal_electrons_per_pixel, dtype=np.float64)
     if not np.isfinite(signal).all() or (signal < 0).any():
         raise InvalidSignalError("signal electrons must be finite and non-negative")
+    gain = params.gain_e_per_dn
+    dark_mean = params.dark_electrons
     shot = signal.copy()
-    dark = np.full_like(signal, params.dark_electrons)
+    dark = np.full_like(signal, dark_mean)
     read = np.full_like(signal, params.read_noise_electrons**2)
-    quant = np.full_like(signal, params.gain_e_per_dn**2 / 12.0)
-    prnu = (s_prnu * signal) ** 2
-    dsnu = np.full_like(signal, s_dsnu**2)
-    total = shot + dark + read + quant + prnu + dsnu
+    quant = np.full_like(signal, gain**2 / 12.0)
+    prnu = (params.prnu_relative_std * signal) ** 2
+    drnu = np.full_like(signal, (params.drnu_relative_std * dark_mean) ** 2)
+    offset = np.full_like(signal, params.offset_nonuniformity_electrons**2)
+    temporal = shot + dark + read + quant
+    spatial = prnu + drnu + offset
+    total = temporal + spatial if include_fixed_pattern else temporal
     noise = np.sqrt(total)
-    saturated = signal + params.dark_electrons >= params.full_well_electrons
-    snr = np.where(saturated, np.nan, signal / noise)
+    # Saturation: the largest charge the well holds and the converter can represent.
+    limit = min(params.full_well_electrons, gain * (params.max_dn - params.bias_dn + 0.5))
+    saturated = signal + dark_mean + SATURATION_MARGIN_SIGMA * noise >= limit
+    # Validity of the Gaussian + uniform-rounding approximations.
+    noise_before_quantisation = np.sqrt(total - quant)
+    enough_noise = noise_before_quantisation >= MIN_NOISE_DN * gain
+    clear_of_zero = (
+        params.bias_dn * gain + signal + dark_mean - 0.5 * gain
+        >= SATURATION_MARGIN_SIGMA * noise_before_quantisation
+    )
+
+    def ratio(variance: FloatArray) -> FloatArray:
+        return np.where(saturated, np.nan, signal / np.sqrt(variance))
+
     return SnrResult(
         signal_electrons=signal,
         shot_variance_e2=shot,
@@ -147,11 +202,16 @@ def analytic_snr(
         read_variance_e2=read,
         quantisation_variance_e2=quant,
         prnu_variance_e2=prnu,
-        dsnu_variance_e2=dsnu,
+        drnu_variance_e2=drnu,
+        offset_variance_e2=offset,
         total_variance_e2=total,
         noise_electrons=noise,
-        snr=snr,
+        snr=ratio(total),
+        snr_temporal=ratio(temporal),
+        snr_total=ratio(temporal + spatial),
+        include_fixed_pattern=include_fixed_pattern,
         saturated=saturated,
+        approximations_valid=enough_noise & clear_of_zero,
     )
 
 
@@ -161,8 +221,7 @@ def snr_for_radiance(
     band_set: BandSet,
     params: DetectorParameters,
     *,
-    prnu_relative_std: float = 0.0,
-    dsnu_electrons_std: float = 0.0,
+    include_fixed_pattern: bool = False,
     max_chunk_bytes: int = DEFAULT_MAX_CHUNK_BYTES,
 ) -> SnrResult:
     """SNR per band for a given at-aperture radiance spectrum (or cube).
@@ -177,6 +236,4 @@ def snr_for_radiance(
     signal = signal_electrons(
         radiance_w_m2_sr_nm, grid, band_set, params, max_chunk_bytes=max_chunk_bytes
     )
-    return analytic_snr(
-        signal, params, prnu_relative_std=prnu_relative_std, dsnu_electrons_std=dsnu_electrons_std
-    )
+    return analytic_snr(signal, params, include_fixed_pattern=include_fixed_pattern)

@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from orss.specs.issues import Issue
 
 __all__ = [
+    "BandCoverageError",
     "GridMismatchError",
     "InstrumentError",
     "InstrumentShapeError",
@@ -131,6 +132,11 @@ class InvalidPhysicalInputError(SpectralError):
 
 class InstrumentError(OrssError):
     """Base class for errors raised by the instrument model (:mod:`orss.instrument`)."""
+
+
+class BandCoverageError(InstrumentError, ValueError):
+    """A band is cut by the edge of the wavelength grid, so the radiance beyond the grid, which
+    the band integral needs, is unknown. Extend the grid to cover the whole band."""
 
 
 class MissingApertureError(InstrumentError):

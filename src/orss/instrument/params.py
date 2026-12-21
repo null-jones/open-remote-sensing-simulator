@@ -23,6 +23,7 @@ from orss.core import (
     SuperGaussianResponse,
 )
 from orss.errors import InvalidInstrumentParameterError, MissingApertureError
+from orss.instrument.limits import MAX_DRNU_RELATIVE_STD, MAX_PRNU_RELATIVE_STD
 from orss.instrument.spec import FramingCamera, SensorSpec
 
 __all__ = ["DetectorParameters", "band_set_from_spec", "detector_parameters_from_spec"]
@@ -61,6 +62,16 @@ class DetectorParameters:
         gain_electrons_per_dn: conversion gain, electrons per DN, > 0. ``None`` means
             ``full_well_electrons / (2**bit_depth - 1)``, so that a full well is the largest DN
             (the sensor document's default).
+        bias_dn: offset level in DN added before rounding and clipping, ``0 <= bias_dn <
+            2**bit_depth - 1``. Default 0 here; the sensor document's default is 2 (see
+            ``docs/physics/instrument.md``).
+        prnu_relative_std: relative standard deviation of the per-pixel gain, 0 to 0.1. Describes
+            the maps the caller builds with :func:`~orss.instrument.make_prnu_map`; the
+            analytic SNR reads it.
+        drnu_relative_std: relative standard deviation of the per-pixel factor on the dark rate
+            (log-normal), 0 to 2; see :func:`~orss.instrument.make_dark_current_map`.
+        offset_nonuniformity_electrons: standard deviation of the additive per-pixel offset,
+            electrons, >= 0; see :func:`~orss.instrument.make_offset_map`.
 
     Raises:
         InvalidInstrumentParameterError: any value outside its range, non-finite, or not a
@@ -77,6 +88,10 @@ class DetectorParameters:
     dark_current_electrons_per_s: float
     bit_depth: int
     gain_electrons_per_dn: float | None = None
+    bias_dn: float = 0.0
+    prnu_relative_std: float = 0.0
+    drnu_relative_std: float = 0.0
+    offset_nonuniformity_electrons: float = 0.0
 
     def __post_init__(self) -> None:
         for name, low in (
@@ -95,8 +110,22 @@ class DetectorParameters:
             "full_well_electrons",
         ):
             _finite(name, getattr(self, name), minimum=0.0, strict=True)
-        for name in ("read_noise_electrons", "dark_current_electrons_per_s"):
+        for name in (
+            "read_noise_electrons",
+            "dark_current_electrons_per_s",
+            "bias_dn",
+            "offset_nonuniformity_electrons",
+        ):
             _finite(name, getattr(self, name), minimum=0.0, strict=False)
+        for name, limit in (
+            ("prnu_relative_std", MAX_PRNU_RELATIVE_STD),
+            ("drnu_relative_std", MAX_DRNU_RELATIVE_STD),
+        ):
+            value = _finite(name, getattr(self, name), minimum=0.0, strict=False)
+            if value > limit:
+                raise InvalidInstrumentParameterError(
+                    f"{name} must be within 0 to {limit:g}, got {value!r}"
+                )
         if (
             isinstance(self.bit_depth, bool)
             or not isinstance(self.bit_depth, int)
@@ -104,6 +133,11 @@ class DetectorParameters:
         ):
             raise InvalidInstrumentParameterError(
                 f"bit_depth must be an integer from 1 to 32, got {self.bit_depth!r}"
+            )
+        if self.bias_dn >= 2**self.bit_depth - 1:
+            raise InvalidInstrumentParameterError(
+                f"bias_dn must be below the largest {self.bit_depth}-bit DN "
+                f"({2**self.bit_depth - 1}), got {self.bias_dn!r}"
             )
         if self.gain_electrons_per_dn is not None:
             _finite("gain_electrons_per_dn", self.gain_electrons_per_dn, minimum=0.0, strict=True)
@@ -172,6 +206,10 @@ def detector_parameters_from_spec(spec: SensorSpec) -> DetectorParameters:
         dark_current_electrons_per_s=det.dark_current_electrons_per_s,
         bit_depth=det.bit_depth,
         gain_electrons_per_dn=det.gain_electrons_per_dn,
+        bias_dn=det.bias_dn,
+        prnu_relative_std=det.prnu_relative_std,
+        drnu_relative_std=det.drnu_relative_std,
+        offset_nonuniformity_electrons=det.offset_nonuniformity_electrons,
     )
 
 

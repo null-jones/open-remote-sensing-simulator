@@ -24,14 +24,16 @@ def simulate_dn(
     rng: Generator,
     *,
     prnu_gain: ArrayLike | None = None,
-    dsnu_electrons: ArrayLike | None = None,
+    dark_current_gain: ArrayLike | None = None,
+    offset_electrons: ArrayLike | None = None,
     max_chunk_bytes: int = DEFAULT_MAX_CHUNK_BYTES,
 ) -> NDArray[np.unsignedinteger[Any]]:
     """At-aperture radiance cube to one exposure's digital numbers.
 
     Runs :func:`~orss.instrument.signal_electrons` (chunked over rows) and then
     :func:`~orss.instrument.detect` (fixed pattern, shot noise, dark current, saturation, read
-    noise, gain, quantisation). Identical inputs and generator state give identical output.
+    noise, offset pattern, bias, gain, quantisation). Identical inputs and generator state give
+    identical output.
 
     **Memory.** The radiance stage is bounded as described in :mod:`orss.instrument.radiance`.
     The noise stage works on the whole ``(rows, columns, n_bands)`` array, because drawing in
@@ -44,9 +46,10 @@ def simulate_dn(
         grid, band_set, params, max_chunk_bytes: as for
             :func:`~orss.instrument.signal_electrons`.
         rng: the generator for all temporal noise.
-        prnu_gain, dsnu_electrons: optional fixed-pattern maps from
-            :func:`~orss.instrument.make_prnu_map` and :func:`~orss.instrument.make_dsnu_map`
-            with the output's shape ``(rows, columns, n_bands)``.
+        prnu_gain, dark_current_gain, offset_electrons: optional fixed-pattern maps from
+            :func:`~orss.instrument.make_prnu_map`, :func:`~orss.instrument.make_dark_current_map`
+            and :func:`~orss.instrument.make_offset_map` with the output's shape
+            ``(rows, columns, n_bands)``.
 
     Returns:
         Unsigned integer DN, shape ``(rows, columns, n_bands)``.
@@ -58,4 +61,11 @@ def simulate_dn(
     electrons = signal_electrons(
         radiance_w_m2_sr_nm, grid, band_set, params, max_chunk_bytes=max_chunk_bytes
     )
-    return detect(electrons, params, rng, prnu_gain=prnu_gain, dsnu_electrons=dsnu_electrons)
+    return detect(
+        electrons,
+        params,
+        rng,
+        prnu_gain=prnu_gain,
+        dark_current_gain=dark_current_gain,
+        offset_electrons=offset_electrons,
+    )

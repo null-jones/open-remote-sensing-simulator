@@ -24,7 +24,12 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orss.core import BandSet, SpectralGrid, radiance_to_photon_radiance
-from orss.errors import GridMismatchError, InstrumentShapeError, InvalidInstrumentParameterError
+from orss.errors import (
+    BandCoverageError,
+    GridMismatchError,
+    InstrumentShapeError,
+    InvalidInstrumentParameterError,
+)
 from orss.instrument.params import DetectorParameters
 
 __all__ = ["BandRadiance", "band_radiance", "signal_electrons"]
@@ -32,6 +37,12 @@ __all__ = ["BandRadiance", "band_radiance", "signal_electrons"]
 FloatArray = NDArray[np.float64]
 
 DEFAULT_MAX_CHUNK_BYTES = 32 * 2**20
+
+#: Smallest band coverage the radiometry accepts, whatever ``min_coverage`` the band set was
+#: built with. The band integral needs the radiance of the whole band; a band cut by the grid
+#: edge has a renormalised mean but an integral that would treat the radiance beyond the grid
+#: as zero (12% low at coverage 0.88), so it is refused rather than approximated.
+MIN_BAND_COVERAGE = 1.0 - 1e-3
 
 
 @dataclass(frozen=True)
@@ -56,6 +67,15 @@ def _check_inputs(
         raise GridMismatchError(
             f"the band set was compiled on {band_set.grid!r} but the radiance is on {grid!r}; "
             "build the BandSet on the radiance cube's grid"
+        )
+    short = np.flatnonzero(np.asarray(band_set.coverage) < MIN_BAND_COVERAGE)
+    if short.size:
+        raise BandCoverageError(
+            f"band(s) at index {short.tolist()} have coverage "
+            f"{[round(float(band_set.coverage[i]), 4) for i in short]} of the grid "
+            f"{grid.wavelength_nm[0]:g} to {grid.wavelength_nm[-1]:g} nm, below "
+            f"{MIN_BAND_COVERAGE:g}: the radiance beyond the grid is unknown, so the band "
+            "integral would be biased low. Extend the grid so that every band lies inside it"
         )
     array: NDArray[Any] = np.asanyarray(cube)
     if array.ndim < 1 or array.shape[-1] != grid.size:
@@ -131,6 +151,7 @@ def band_radiance(
 
     Raises:
         GridMismatchError: ``band_set`` was compiled on another grid.
+        BandCoverageError: a band has coverage below 0.999 (cut by the grid edge).
         InstrumentShapeError: the last axis is not ``grid.size``.
         InvalidInstrumentParameterError: invalid ``max_chunk_bytes``.
         InvalidSpectrumError: infinite values (from the core).
@@ -196,8 +217,8 @@ def signal_electrons(
         the full well: saturation is a detector effect applied in :mod:`orss.instrument.noise`.
 
     Raises:
-        GridMismatchError, InstrumentShapeError, InvalidInstrumentParameterError: as for
-            :func:`band_radiance`.
+        GridMismatchError, BandCoverageError, InstrumentShapeError,
+        InvalidInstrumentParameterError: as for :func:`band_radiance`.
 
     Validity: on-axis; small-angle field of view; no cos^4 fall-off, vignetting or stray light;
     radiance uniform over the pixel's field of view; QE and transmission flat across each band;

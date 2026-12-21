@@ -400,6 +400,56 @@ class Detector(SpecModel):
         description="Electrons per DN. Defaults to full_well_electrons / (2**bit_depth - 1), so "
         "a full well maps to the largest DN.",
     )
+    bias_dn: FiniteFloat = Field(
+        default=2.0,
+        ge=0,
+        description="Offset (bias) level in DN added to every reading before rounding and "
+        "clipping, so that read noise on a dark pixel is not clipped at DN 0. Must be below the "
+        "largest DN. The default 2 DN keeps under 0.5% of dark pixels at DN 0 (EMVA 1288 "
+        "Release 4.0, 2.7) for the default detector; raise it when read noise in DN is larger "
+        "(about 2.6 noise standard deviations plus 0.5 DN).",
+    )
+    prnu_relative_std: FiniteFloat = Field(
+        default=0.0,
+        ge=0,
+        le=0.1,
+        description="Photo-response non-uniformity: relative standard deviation of the "
+        "per-pixel gain (mean 1), 0 to 0.1. 0 means a uniform array. Typical silicon: "
+        "0.005 to 0.02.",
+    )
+    drnu_relative_std: FiniteFloat = Field(
+        default=0.0,
+        ge=0,
+        le=2.0,
+        description="Dark-current non-uniformity: relative standard deviation of the per-pixel "
+        "multiplicative factor on the dark rate (log-normal, mean 1), 0 to 2. 0 means a "
+        "uniform array.",
+    )
+    offset_nonuniformity_electrons: FiniteFloat = Field(
+        default=0.0,
+        ge=0,
+        le=1.0e6,
+        description="Offset non-uniformity (EMVA 1288 DSNU): standard deviation in electrons "
+        "of the additive per-pixel offset applied after read noise. 0 means a uniform array.",
+    )
+
+    @model_validator(mode="after")
+    def _check_bias(self) -> Self:
+        max_dn = 2**self.bit_depth - 1
+        if self.bias_dn >= max_dn:
+            raise_problems(
+                [
+                    Problem(
+                        ("bias_dn",),
+                        IssueCode.PHYSICALLY_IMPOSSIBLE,
+                        f"must be below the largest {self.bit_depth}-bit DN ({max_dn}); got "
+                        f"{self.bias_dn!r}. For bit depths below 2 set bias_dn explicitly "
+                        "(for example 0)",
+                        self.bias_dn,
+                    )
+                ]
+            )
+        return self
 
     @model_validator(mode="after")
     def _check_noise(self) -> Self:
