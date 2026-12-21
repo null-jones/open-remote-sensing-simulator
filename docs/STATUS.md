@@ -36,7 +36,7 @@ Live state of the work packages in [WORK_PACKAGES.md](WORK_PACKAGES.md). Updated
 ## Open questions for the owner
 
 - None blocking. D4 (first ML task) is needed before Phase 5.
-- Asset library (ASSET_LIBRARY.md section 10): which scale matters first (satellite, airborne or drone); any object classes missing from the initial list; whether the library should be a separate repository.
+- Asset library: data licence for project-built assets (CC0 or CC BY 4.0). Needed before any asset is published.
 
 ## Decision log
 
@@ -48,4 +48,5 @@ Live state of the work packages in [WORK_PACKAGES.md](WORK_PACKAGES.md). Updated
 | 2026-12-20 | Tooling: mise, uv, ruff. No runtime units library; unit suffixes in names. |
 | 2026-12-20 | Owner requirement: user-interface work (Web Studio and any advanced interface) must be verified by using the running app; see ORCHESTRATION.md. |
 | 2026-12-20 | Owner requirement: plan and build an asset library binding 3D objects to spectral materials; plan and initial list in ASSET_LIBRARY.md. |
+| 2026-12-20 | Owner decisions on the asset library: airborne and satellite scale; a separate repository (`null-jones/open-remote-sensing-assets`, created); military assets included. |
 | 2026-12-20 | Development agents changed from Opus 5.5 High to Sonnet, with smaller scopes (owner's instruction after the usage limit was reached). Review stays at package level. In-flight Opus work on WP-1.2 and WP-0.3 finishes as started. |
