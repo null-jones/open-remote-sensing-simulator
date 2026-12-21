@@ -17,7 +17,8 @@ The limits:
    (30 leaf species): see Q4 and Q7.
 3. **Sharp sky features are noisier than with Mitsuba** (this tracer has no sky next-event
    estimation): 1.7 times the noise for a 20° circumsolar lobe, equal for a uniform sky.
-4. **It needs Metal here.** There is no practical CPU route without LLVM.
+4. **Fast only on Metal here.** Without LLVM the CPU route is a per-ray Python loop, about 8 times
+   slower (Q7).
 
 Apple M2 (8 cores, 24 GB), `mitsuba==3.9.1`, `metal_ad_mono`. Other agents shared the machine; every
 timing below has the load average it was taken at.
@@ -72,7 +73,12 @@ sky, 32 seeds × 512 spp, 40 bounces): column |z| ≤ 1.9, image means within 5e
 **The 3.2 standard error difference was chance.** The same scene (70 boxes, sun 35°) and the
 reviewer's, with 384 + 384 seeds × 64 spp at 128² (`q1_bias.py`):
 
-BIAS_TABLE
+| scene | image-mean relative difference (3 wavelengths) | standard error | z |
+|---|---|---|---|
+| 70 boxes (the orchestrator's) | +3.8e-5, +3.1e-5, +1.0e-5 | 2.1–2.5e-5 | 1.6, 1.3, 0.5 |
+| 40 boxes (the reviewer's) | −4.6e-5, −1.0e-5, −2.4e-5 | 1.9–2.4e-5 | −1.9, −0.4, −1.3 |
+
+A bias of 2.3e-4 (0.023%) would have shown as 10 standard errors.
 
 ## Q2. The transfer is ADR-0001's: yes
 
@@ -86,14 +92,25 @@ Channel 0 is `K_dir` (sr⁻¹): radiance per unit irradiance on a plane normal t
 | K_sky 1 + 1.5 μ | 2ρ = 0.8 | 5e-5 |
 | K_sky 1 + sinθ cos Δφ | ρ = 0.4 | 2e-4 |
 
-The bases cover the upper hemisphere only (S1c: Mitsuba's `constant` emitter also lights from below).
+(Sun and iso are deterministic on an open plate; the last two carry Monte Carlo noise.) The bases
+cover the upper hemisphere only (S1c: Mitsuba's `constant` emitter also lights from below).
 
 ## Q3. Memory: bounded by distinct histories, not materials^depth
 
 128² pixels, 64 spp, sun + 4 sky bases, box city with the ground cut into patches (`q3_memory.py`).
 "Peak" is the history arrays during a merge; "dense" is the prototype's ordered-sequence buffer.
 
-MEMORY_TABLE
+Times were taken at load average 90–140 and are pessimistic (a first run at lower load traced in
+1.7–3.5 s and shaded in 0.14–0.64 s).
+
+| materials | depth | distinct histories | (pixel, history) pairs per pixel | table MB | peak MB | dense MB | trace s | shade s |
+|---|---|---|---|---|---|---|---|---|
+| 6 | 4 | 199 | 9.3 | 8.6 | 78 | 510 | 3.7 | 0.45 |
+| 6 | 8 | 2,119 | 13.7 | 12.6 | 96 | 6.6e5 | 3.8 | 0.50 |
+| 30 | 4 | 9,533 | 11.5 | 10.7 | 82 | 2.7e5 | 3.3 | 0.36 |
+| 30 | 8 | 43,045 | 15.9 | 15.8 | 102 | 2.2e11 | 4.2 | 1.1 |
+| 300 | 4 | 46,071 | 12.8 | 12.6 | 87 | 2.7e9 | 4.3 | 1.0 |
+| 300 | 8 | 102,528 | 17.2 | 18.7 | 109 | 2.2e19 | 6.7 | 1.9 |
 
 - The table is 9–19 MB per 128² tile (under 1.2 kB per pixel); the dense buffer is impossible from 30
   materials at depth 8.
@@ -106,17 +123,33 @@ MEMORY_TABLE
 Canopy: 900,000 triangles of bi-Lambertian leaves (two symbols, side chosen with probability ½),
 LAI 5, over soil; near infrared ρ 0.50, τ 0.45; 64², 64 spp (`q4_depth.py`).
 
-DEPTH_TABLE
+"Missed" is the near-infrared sun radiance relative to depth 120 (same seed, so paths are prefixes).
+Times were taken at load average 90–160 and are pessimistic.
 
-- **One leaf type stays cheap at any depth**: 3 symbols give at most a few thousand distinct
-  multisets per block, shading stays under 0.1 s.
-- **Truncation:** depth 40 leaves 5.5% of camera paths unfinished and misses about 0.15% of the
-  near-infrared radiance; depth 60 leaves 1.5% and the miss is below the noise. Depth 20 misses 1.2%.
+| depth | paths unfinished | vertices per path | distinct histories | pairs / records | table MB | peak MB | trace s | shade s | missed |
+|---|---|---|---|---|---|---|---|---|---|
+| 5 | 56% | 3.8 | 47 | 0.20 | 2.6 | 15 | 1.8 | 0.01 | 25% |
+| 10 | 39% | 6.2 | 222 | 0.33 | 5.9 | 29 | 2.6 | 0.03 | 8.6% |
+| 20 | 20% | 9.2 | 1,044 | 0.45 | 10.6 | 49 | 4.8 | 0.05 | 1.1% |
+| 40 | 5.6% | 11.5 | 4,104 | 0.52 | 14.8 | 74 | 6.0 | 0.14 | 0.02% |
+| 60 | 1.5% | 12.2 | 8,013 | 0.54 | 16.6 | 89 | 9.0 | 0.04 | 3e-6 |
+| 120 | 0.02% | 12.4 | 13,800 | 0.55 | 19.4 | 125 | 11.1 | 0.15 | — |
+| 60, roulette | 0.002% | 6.5 | 2,021 | 0.38 | 7.7 | 49 | 9.2 | 0.02 | — |
+| 30 species, 10 | 39% | 6.2 | 255,629 | 0.71 | 21 | 64 | 3.4 | 0.3 | — |
+| 30 species, 40 | 5.6% | 11.5 | 533,342 | 0.78 | 71 | 211 | 6.9 | 0.7 | — |
+| 30 species, 60 | 1.6% | 12.2 | 567,153 | 0.79 | 97 | 289 | 8.8 | 0.9 | — |
+
+(Shading here is at 3 wavelengths; Q7 has 421.)
+
+- **One leaf type stays cheap at any depth**: 3 symbols gave at most 13,800 distinct
+  multisets in the image, shading stays under 0.1 s.
+- **Truncation:** depth 20 misses 1.1% of the near-infrared radiance, depth 40 0.02% (5.6% of camera
+  paths are still unfinished there, but they carry little), depth 60 about 3e-6.
 - **Russian roulette fits**, because its probability comes from a fixed per-symbol proxy and not from
   the running spectrum: from bounce 5 it halves the vertices per path (12.2 → 6.5), with no measurable
   bias and depth 60 in effect untruncated.
-- **Many spectra and depth is the bad case.** With 30 leaf species (61 symbols) at depth 60, 64% of
-  records (79% of pairs) are distinct, and shading work is close to records × depth × wavelengths.
+- **Many spectra and depth is the bad case.** With 30 leaf species (61 symbols) at depth 60 there are
+  567,000 distinct histories for 892,000 records, and shading work is close to records × depth × wavelengths.
 
 ## Q5. Beyond Lambertian
 
@@ -138,8 +171,8 @@ reflection of a plastic coating 1/(1 − ρ r), and media (exp(−σ(λ) d) over
 
 **Test** (`q5_gloss.py`): a glossy V-groove (GGX α 0.35; (ρ, F0) = (0.1, 0.04), (0.5, 0.04), (0.3, 0.6),
 (0, 0.9); 12 bounces) against an independent brute force with uniform hemisphere sampling and analytic
-intersection. 16 + 16 seeds: column z RMS 1.15, max 3.4; image-mean differences ≤ 4e-3 with z within
-±1.6 (sun) and ±0.6 (sky). Noise is 0.72–0.79 of the brute force.
+intersection. 16 + 16 seeds: column z RMS 1.15, max 3.4; image-mean differences ≤ 4e-3, all within
+1.8 standard errors. Noise is 0.72–0.79 of the brute force.
 
 ## Q6. Truth from the same paths
 
@@ -155,11 +188,27 @@ with edges crossing pixels, and S1b's mixed-pixel map with up to 25 texels of 6 
 421 wavelengths, sun + 4 sky bases, 64 spp, tiles of 128², 16 samples per batch (`q7_cost.py`).
 The output cube (rows × cols × 421 × 5 float32) is produced block by block and not held.
 
-COST_TABLE
+One timing run, load average 5–9 on 8 cores, at low process priority (`nice 15`).
 
-**CPU.** Mitsuba's vectorised CPU variants need LLVM, which does not initialise here, and there is no
-other fast route: CPU_RATE Shading (`expand`) is plain NumPy/SciPy and runs on any CPU. `llvm_ad_mono`
-should run the same tracer on Linux (not verified).
+| scene | image | depth | trace | shade (421 λ) | total | largest tile table | process peak |
+|---|---|---|---|---|---|---|---|
+| boxes, 6 materials | 256² | 4 | 5.6 s | 0.6 s | 6.1–6.6 s (3 runs) | 9 MB | 0.73 GB |
+| boxes, 6 materials | 1024² | 4 | 93 s | 8 s | 100 s | 14 MB | 0.85 GB |
+| canopy, 1 leaf type, roulette | 256² | 60 | 23 s | 2.2 s | 25–36 s (3 runs) | 51 MB | 1.1 GB |
+| canopy, 1 leaf type, roulette | 1024² | 60 | 522 s | 32 s | 9 min (4 of 64 tiles, scaled) | 50 MB | 1.3 GB |
+| canopy, 30 leaf species, roulette | 256² | 60 | 31 s | 28 s | 60–80 s (3 runs) | 235 MB | 2.1 GB |
+
+For comparison, one Mitsuba render of one wavelength and one channel of the box scene at 256²,
+64 spp takes 0.17 s, so 421 wavelengths × 5 channels would take about 350 s (extrapolated): the
+histories are some 55 times faster, the price of about 37 single renders. About half the trace time
+is NumPy work on the host, so a tracer kept on the GPU should be faster.
+
+**CPU.** Mitsuba's vectorised CPU variants need LLVM, which does not initialise here. There is still
+a route: `scalar_rgb` answering one ray per Python call, behind the same two `Geometry` methods. A
+trial traced the box scene (65,536 paths, depth 4) in 0.69 s, about 10 µs per path, so roughly 45 s
+for 256² at 64 spp: about 8 times Metal, usable for tests and small chips. Same seed, image means
+within 3.4e-4 of Metal. It is a scratch trial (not committed, load average 7). Shading is plain
+NumPy/SciPy. `llvm_ad_mono` should run the tracer unchanged on Linux (not verified).
 
 ## Q8. Exact zero, and new spectra without a new trace
 
@@ -191,7 +240,16 @@ cannot be applied afterwards, so the map has to be limited when the asset is pre
 
 **(c) 300 instances of a 500,000-triangle mesh** (150 million effective triangles; `q9_instances.py`):
 
-INSTANCE_TABLE
+256², 64 spp, depth 4, sun + 4 sky bases, three repeats, load average 10–16.
+
+| mesh (300 instances) | trace | process peak memory |
+|---|---|---|
+| 2,000 triangles | 22–24 s | 1.3 GB |
+| 500,000 triangles | 23–27 s | 1.3 GB |
+
+Mesh detail costs almost nothing: the mesh is stored once and traversal is logarithmic. The layout
+(overlapping instances, 5–6 million records) is what costs time. Instancing needs the hit's instance
+for the object label and the inner mesh for the material; both are available.
 
 ## Contract for production
 
