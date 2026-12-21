@@ -264,16 +264,23 @@ def test_the_pack_is_synced_before_the_name_is_committed(
     assert states[0] is False
 
 
-@pytest.mark.parametrize("overwrite", [False, True])
+@pytest.mark.parametrize(
+    ("overwrite", "rounds"),
+    [
+        pytest.param(False, 4, id="no-overwrite-4-rounds"),  # the recorded default configuration
+        pytest.param(False, 12, id="no-overwrite-12-rounds", marks=pytest.mark.slow),
+        pytest.param(True, 12, id="overwrite-12-rounds", marks=pytest.mark.slow),
+    ],
+)
 def test_concurrent_saves_to_one_name_have_exactly_one_winner_without_overwrite(
-    tmp_path: Path, overwrite: bool
+    tmp_path: Path, overwrite: bool, rounds: int
 ) -> None:
     """Finding 6, real concurrency: 4 processes call ``save`` on the same 12 names at the same
-    wall-clock instant (12 rounds, 0.5 s apart). Without ``overwrite`` every round has exactly one
+    wall-clock instant (4 rounds in the default run, 12 and the overwrite case under ``slow``). Without ``overwrite`` every round has exactly one
     ``ok`` and three ``exists``; the winner's file loads; no temporary remains and no other
     error occurs. With ``overwrite`` all four succeed in every round and the surviving file
     loads. (A race that the old check-then-rename allowed would show as two ``ok`` rounds.)"""
-    rounds, workers = 12, 4
+    workers = 4
     start = time.time() + 3.0  # time for every interpreter to start and import
     processes = [
         subprocess.Popen(
