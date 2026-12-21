@@ -44,6 +44,7 @@ from orss.errors import (
     OrssError,
     ProductAccessError,
     ProductNotFoundError,
+    TruncatedDataError,
     UnsafePathError,
     UnsupportedProductError,
 )
@@ -61,11 +62,13 @@ from orss.io.product import (
     BandTable,
     Layer,
     LayerKind,
+    LayerSource,
     Product,
+    ProductSource,
     check_layer_name,
+    require_provenance,
 )
 from orss.io.provenance import Provenance
-from orss.io.zarr_io import require_provenance
 
 __all__ = [
     "ENVI_DATA_TYPES",
@@ -94,8 +97,10 @@ ENVI_DATA_TYPES: Mapping[int, np.dtype[Any]] = {
 
 _CODE_BY_NAME = {dtype.name: code for code, dtype in ENVI_DATA_TYPES.items()}
 ENVI_FORMAT_VERSION = 1
-WRITE_BLOCK_BYTES = 32 * 2**20
-"""Rows are written (and BSQ transposed) in blocks of at most about this many bytes."""
+WRITE_BLOCK_BYTES = 16 * 2**20
+"""The writer reads, converts and writes blocks of at most this many bytes (in the layer's
+dtype); one row is the smallest block of ``bil`` and ``bip`` unless a row is larger, then a
+piece of a row."""
 
 DATA_SUFFIX = ".img"
 HEADER_SUFFIX = ".hdr"
@@ -134,7 +139,7 @@ def _format_list(values: list[str]) -> str:
 
 
 def _header_text(
-    layer: Layer,
+    layer: LayerSource,
     *,
     code: int,
     interleave: Interleave,
@@ -189,18 +194,38 @@ def _header_text(
     return "ENVI\n" + "".join(f"{key} = {value}\n" for key, value in fields)
 
 
+def _aligned_rows(layer: LayerSource, row_bytes: int, budget: int) -> int:
+    """Rows per block: as many as fit in ``budget``, rounded down to a whole number of the
+    source's chunk rows when it has chunks (``layer.chunks``) and one such multiple still fits
+    in twice the budget, so that no source chunk is decoded for two blocks."""
+    fit = max(1, budget // row_bytes)
+    chunks = getattr(layer, "chunks", None)
+    if not chunks:
+        return fit
+    chunk_rows = int(chunks[0])
+    if fit >= chunk_rows:
+        return fit // chunk_rows * chunk_rows
+    if chunk_rows * row_bytes <= 2 * budget:
+        return chunk_rows
+    return fit
+
+
 def _write_data(
-    handle: BinaryIO, data: NDArray[Any], dtype: np.dtype[Any], interleave: Interleave
+    handle: BinaryIO, layer: LayerSource, dtype: np.dtype[Any], interleave: Interleave
 ) -> str:
     """Write the samples in file order and return the SHA-256 (hex) of the bytes written.
 
-    Every chunk is written strictly sequentially (``bsq`` loops over bands, then row blocks),
-    so the digest is computed from the bytes already in hand: no second pass over the file and
-    no second copy in memory.
+    Every piece is written strictly sequentially, so the digest is computed from the bytes
+    already in hand: no second pass over the file and no second copy in memory. Blocks are at
+    most :data:`WRITE_BLOCK_BYTES` (in the layer's dtype), unless that is below one sample.
+    Source reads (``layer.read_block``): ``bil`` and ``bip`` read each source row exactly once
+    (a row larger than the budget is read in column pieces, still once per piece; ``bil`` then
+    once per band as well); ``bsq`` needs band after band, so it reads each band's blocks
+    separately: every source row is read ``bands`` times, each read holding one band only.
     """
-    rows, cols, bands = data.shape
-    row_bytes = cols * bands * dtype.itemsize
-    block_rows = max(1, WRITE_BLOCK_BYTES // row_bytes)
+    rows, cols, bands = layer.shape
+    itemsize = dtype.itemsize
+    budget = WRITE_BLOCK_BYTES
     digest = hashlib.sha256()
 
     def emit(chunk: NDArray[Any]) -> None:
@@ -208,20 +233,41 @@ def _write_data(
         digest.update(raw.data)
         handle.write(raw.data)
 
+    def span(start: int, step: int, stop: int) -> slice:
+        return slice(start, min(start + step, stop))
+
     if interleave == "bsq":
-        band_rows = max(1, WRITE_BLOCK_BYTES // (cols * dtype.itemsize))
+        band_rows = _aligned_rows(layer, cols * itemsize, budget)
         for band in range(bands):
             for r0 in range(0, rows, band_rows):
-                emit(data[r0 : r0 + band_rows, :, band])
-    else:
+                block = layer.read_block(
+                    span(r0, band_rows, rows), slice(0, cols), span(band, 1, bands)
+                )
+                emit(block[:, :, 0])
+    elif cols * bands * itemsize <= budget:
+        block_rows = _aligned_rows(layer, cols * bands * itemsize, budget)
         for r0 in range(0, rows, block_rows):
-            block = data[r0 : r0 + block_rows]
+            block = layer.read_block(span(r0, block_rows, rows))
             emit(block if interleave == "bip" else block.transpose(0, 2, 1))
+    elif interleave == "bip":  # a single row exceeds the budget: write it in column pieces
+        per_piece = max(1, budget // (bands * itemsize))
+        for r in range(rows):
+            for c0 in range(0, cols, per_piece):
+                emit(layer.read_block(span(r, 1, rows), span(c0, per_piece, cols))[0])
+    else:
+        per_piece = max(1, budget // itemsize)
+        for r in range(rows):
+            for band in range(bands):
+                for c0 in range(0, cols, per_piece):
+                    piece = layer.read_block(
+                        span(r, 1, rows), span(c0, per_piece, cols), span(band, 1, bands)
+                    )
+                    emit(piece[0, :, 0])
     return digest.hexdigest()
 
 
 def write_envi(
-    product: Product,
+    product: ProductSource,
     layer: str,
     directory: str | os.PathLike[str],
     name: str,
@@ -229,12 +275,25 @@ def write_envi(
     interleave: Interleave = "bsq",
     byte_order: ByteOrder = "little",
     overwrite: bool = False,
+    drop_georeference: bool = False,
 ) -> Path:
     """Write one 3-D layer of ``product`` as an ENVI bundle directory ``directory / name``.
 
     The layer's dtype is written unchanged (it must be uint8, int16, uint16, int32, float32
-    or float64). Rows are written in blocks of about :data:`WRITE_BLOCK_BYTES`, so memory
-    stays bounded for any cube size.
+    or float64). The layer may be in memory or lazy (a :class:`~orss.io.ZarrProduct`'s): it is
+    read in blocks of at most :data:`WRITE_BLOCK_BYTES`, so memory stays bounded by a small
+    multiple of that for any cube size, and the data file's SHA-256 is computed while it is
+    written (no second pass). With ``bil`` and ``bip`` each source row is read once. ``bsq``
+    stores band after band, so it extracts one band at a time: a lazy source is read once
+    **per band** (each read decodes the chunks that hold that band, so the decoding work is
+    ``bands`` times that of ``bil``/``bip``), and an in-memory source is sliced ``bands``
+    times.
+
+    What ENVI cannot carry is never dropped silently: only the one named layer is written
+    (the product's other layers are not), the product's georeference has no ENVI field and is
+    refused unless ``drop_georeference=True``, and layers ENVI cannot hold (2-D, bool or a
+    dtype other than the six above, a non-ASCII description) are refused. See the table in
+    ``docs/products.md``.
 
     Args:
         product: must have provenance.
@@ -244,20 +303,24 @@ def write_envi(
         interleave: ``"bsq"`` (default), ``"bil"`` or ``"bip"``.
         byte_order: ``"little"`` (default) or ``"big"``.
         overwrite: replace an existing bundle (never a file or a symlink).
+        drop_georeference: acknowledge that the product's georeference (if it has one) is not
+            written. Without it a product with a georeference is refused.
 
     Returns:
         The bundle's absolute path; the header is ``<path>/<layer>.hdr``.
 
     Raises:
-        MissingProvenanceError, InvalidProductError, UnsafePathError, TargetExistsError,
-        ProductWriteError. On failure nothing partial remains and an existing bundle is
+        MissingProvenanceError, InvalidProductError (including a georeference that would be
+        dropped, and a layer ENVI cannot hold), UnsafePathError, TargetExistsError,
+        ProductWriteError. Any :class:`~orss.errors.ProductReadError` that reading a lazy layer
+        raises is passed on. On failure nothing partial remains and an existing bundle is
         unchanged.
     """
     provenance = require_provenance(product)
     if layer not in product:
         raise InvalidProductError(f"no layer {layer!r}; layers are {list(product.names)}")
     selected = product[layer]
-    if selected.data.ndim != 3:
+    if len(selected.shape) != 3:
         raise InvalidProductError(
             f"ENVI needs a 3-D layer (rows, cols, bands); {layer!r} has shape {selected.shape}"
         )
@@ -266,6 +329,12 @@ def write_envi(
         raise InvalidProductError(
             f"layer {layer!r} has dtype {selected.dtype.name}, which ENVI cannot store here; "
             f"supported: {sorted(_CODE_BY_NAME)}"
+        )
+    if product.georeference is not None and not drop_georeference:
+        raise InvalidProductError(
+            "the product has a georeference, which ENVI bundles written by ORSS cannot carry; "
+            "pass drop_georeference=True to write the layer without it, or write a Zarr product "
+            "to keep it"
         )
     if interleave not in _INTERLEAVES:
         raise InvalidProductError(f"interleave must be one of {_INTERLEAVES}, got {interleave!r}")
@@ -306,7 +375,7 @@ def write_envi(
         target.parent, name, overwrite=overwrite, replaceable=_replaceable_bundle
     ) as tmp:
         with (tmp / (selected.name + DATA_SUFFIX)).open("xb") as handle:
-            data_sha256 = _write_data(handle, selected.data, file_dtype, interleave)
+            data_sha256 = _write_data(handle, selected, file_dtype, interleave)
         (tmp / provenance_file).write_bytes(provenance_bytes)
         (tmp / (selected.name + HEADER_SUFFIX)).write_bytes(header_bytes_for(data_sha256))
     return target
@@ -555,6 +624,10 @@ def _find_header(path: Path) -> Path:
                     f"{_MAX_BUNDLE_ENTRIES} entries; pass the .hdr file itself to read one"
                 )
     headers = sorted(n for n in entries if n.endswith(HEADER_SUFFIX))
+    if not headers and "zarr.json" in entries:
+        raise UnsupportedProductError(
+            f"{str(path)!r} is a Zarr store, not an ENVI bundle; read it with read_zarr"
+        )
     if len(headers) != 1:
         raise ProductNotFoundError(
             f"ENVI bundle {str(path)!r} must hold exactly one .hdr file, found {len(headers)}"
@@ -619,6 +692,11 @@ def _read_provenance(
             "line, so the sidecar is not bound to the header and cannot be trusted. Pass "
             "ignore_unbound_provenance=True to read the data without provenance"
         )
+    if not os.path.lexists(header_path.parent / name):
+        raise CorruptProductError(
+            f"the header names provenance file {name!r}, which is missing from "
+            f"{str(header_path.parent)!r}: the bundle is incomplete"
+        )
     data = read_untrusted(header_path.parent / name, "provenance file", limits.max_metadata_bytes)
     if hashlib.sha256(data).hexdigest() != expected.strip().lower():
         raise CorruptProductError(
@@ -630,6 +708,23 @@ def _read_provenance(
         raise
     except InvalidProductError as exc:
         raise CorruptProductError(f"provenance file {name!r}: {exc}") from exc
+
+
+def _check_format_version(fields: Mapping[str, str | tuple[str, ...]]) -> None:
+    """An ORSS header's ``orss format version`` must be an integer this reader understands."""
+    text = _scalar(fields, "orss format version")
+    if text is None:
+        return
+    if not _INT_PATTERN.fullmatch(text.strip()) or int(text) < 1:
+        raise CorruptProductError(
+            "ENVI header 'orss format version' must be a positive integer, "
+            f"got {text.strip()[:40]!r}"
+        )
+    if int(text) > ENVI_FORMAT_VERSION:
+        raise UnsupportedProductError(
+            f"ENVI bundle format version {int(text)} is newer than the supported "
+            f"{ENVI_FORMAT_VERSION}"
+        )
 
 
 _SHA256_HEX = re.compile(r"[0-9a-fA-F]{64}")
@@ -815,6 +910,7 @@ def _read_envi(
         raise InvalidProductError("limits must be a ReadLimits")
     header_path = _find_header(Path(path)).absolute()
     header = parse_envi_header(read_untrusted(header_path, "ENVI header", limits.max_header_bytes))
+    _check_format_version(header.fields)
     shape_file = {
         "bsq": (header.bands, header.lines, header.samples),
         "bil": (header.lines, header.bands, header.samples),
@@ -843,7 +939,8 @@ def _read_envi(
     with handle:
         expected = header.header_offset + nbytes
         if size != expected:
-            raise CorruptProductError(
+            mismatch = TruncatedDataError if size < expected else CorruptProductError
+            raise mismatch(
                 f"ENVI data file {str(data_path)!r} is {size} bytes, but the header declares "
                 f"{expected} (offset {header.header_offset} + {header.lines} lines x "
                 f"{header.samples} samples x {header.bands} bands x {header.dtype.itemsize} bytes)"
@@ -866,7 +963,7 @@ def _read_envi(
                     while left:
                         piece = handle.read(min(left, 1 << 20))
                         if not piece:  # pragma: no cover - the size was checked above
-                            raise CorruptProductError("ENVI data file ended early")
+                            raise TruncatedDataError("ENVI data file ended early")
                         digest.update(piece)
                         left -= len(piece)
                 else:
@@ -876,7 +973,7 @@ def _read_envi(
                 while done < nbytes:
                     count = handle.readinto(view[done:])
                     if not count:
-                        raise CorruptProductError("ENVI data file ended early (it was truncated)")
+                        raise TruncatedDataError("ENVI data file ended early (it was truncated)")
                     if digest is not None:
                         digest.update(view[done : done + count])
                     done += count
