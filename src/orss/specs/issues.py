@@ -62,8 +62,8 @@ __all__ = [
     "TRUNCATION_MARK",
     "Issue",
     "IssueSink",
-    "add_validation_issues",
     "JsonScalar",
+    "add_validation_issues",
     "cap_issues",
     "issues_from_problems",
     "issues_from_validation_error",
@@ -156,10 +156,11 @@ class Issue:
             object.__setattr__(self, name, _utf8_safe(getattr(self, name)))
         # Bound first (so a huge text is never scanned whole by the UTF-8 check), then again
         # because escaping an unpaired surrogate makes the text longer.
-        object.__setattr__(self, "message", _bound_message(_utf8_safe(_bound_message(self.message))))
+        message = _bound_message(_utf8_safe(_bound_message(self.message)))
+        object.__setattr__(self, "message", message)
         object.__setattr__(self, "path", _bound_path(_utf8_safe(_bound_path(self.path))))
-        if isinstance(self.value, str):
-            object.__setattr__(self, "value", _utf8_safe(self.value))
+        if self.value is not None:  # strings are cut, huge integers and non-finite floats shown
+            object.__setattr__(self, "value", summarize_value(self.value))
 
     @property
     def is_error(self) -> bool:

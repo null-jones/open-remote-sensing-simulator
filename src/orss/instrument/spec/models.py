@@ -89,9 +89,7 @@ CenterNm = Annotated[
     float, Strict(), AllowInfNan(False), Field(ge=MIN_WAVELENGTH_NM, le=MAX_WAVELENGTH_NM)
 ]
 FwhmNm = Annotated[float, Strict(), AllowInfNan(False), Field(ge=MIN_FWHM_NM, le=10_000)]
-BandStepNm = Annotated[
-    float, Strict(), AllowInfNan(False), Field(ge=MIN_GRID_STEP_NM, le=10_000)
-]
+BandStepNm = Annotated[float, Strict(), AllowInfNan(False), Field(ge=MIN_GRID_STEP_NM, le=10_000)]
 PixelCount = Annotated[int, Strict(), Field(ge=1, le=MAX_PIXELS_PER_SIDE)]
 
 
@@ -171,7 +169,8 @@ def _centre_problem(
     return Problem(
         path,
         IssueCode.OUT_OF_RANGE,
-        f"must be between {MIN_WAVELENGTH_NM + half:.10g} and {MAX_WAVELENGTH_NM - half:.10g} nm so "
+        f"must be between {MIN_WAVELENGTH_NM + half:.10g} and "
+        f"{MAX_WAVELENGTH_NM - half:.10g} nm so "
         f"that the band's full support (response down to 2^-9, the centre plus or minus "
         f"{half:.6g} nm at FWHM {fwhm_nm!r} nm) lies within {MIN_WAVELENGTH_NM:g} to "
         f"{MAX_WAVELENGTH_NM:g} nm, the range of a spectral grid; got {center_nm!r} nm",
@@ -236,9 +235,7 @@ class RegularBands(SpecModel):
     stop_nm: CenterNm = Field(
         description="Centre of the last band in nm; start_nm plus a whole number of steps."
     )
-    step_nm: BandStepNm = Field(
-        description="Spacing between band centres in nm, at least 0.001."
-    )
+    step_nm: BandStepNm = Field(description="Spacing between band centres in nm, at least 0.001.")
     fwhm_nm: FwhmNm = Field(description="FWHM of every band in nm, at least 0.003.")
     shape: BandShape = Field(
         default=GaussianShape(type="gaussian"), description="Response shape of every band."

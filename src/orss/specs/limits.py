@@ -111,7 +111,9 @@ def _short_key(key: str, taken: set[str]) -> str:
     return short
 
 
-def _clean(node: object, plan: _Plan | None, path: tuple[str | int, ...], out: list[Oversize]) -> Any:
+def _clean(
+    node: object, plan: _Plan | None, path: tuple[str | int, ...], out: list[Oversize]
+) -> Any:
     if isinstance(node, dict):
         if plan is not None and plan.max_length is not None and len(node) > plan.max_length:
             out.append(Oversize(path, len(node), plan.max_length))

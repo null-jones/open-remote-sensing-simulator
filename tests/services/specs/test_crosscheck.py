@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from orss.atmosphere.spec import AtmosphereSpec
 from orss.errors import SpecLoadError, SpecValidationError
@@ -484,3 +485,63 @@ def test_fifo_reference_does_not_block(project: Path) -> None:
         "/sensor/path",
         IssueCode.INVALID_PATH,
     )
+
+
+def test_omit_hint_is_given_only_when_a_grid_was_supplied() -> None:
+    """WP-1.2b: "omit it to derive one" appears only if the run gave a spectral_grid."""
+    from orss.services.specs.crosscheck import _band_issues
+    from orss.services.specs.run import RegularGrid
+
+    sensor = SensorSpec.model_validate(SENSOR)
+    narrow = RegularGrid(start_nm=600, stop_nm=700, step_nm=1)
+    supplied = _band_issues(make_run(grid=(600, 700, 1)), sensor, narrow, preset=False)
+    assert supplied
+    assert all("omit it to derive one" in i.message for i in supplied)
+    derived = _band_issues(make_run(grid=None), sensor, narrow, preset=False)
+    assert [i.path for i in derived] == [i.path for i in supplied]
+    assert all("omit" not in i.message for i in derived)
+    assert all("derived from the sensor" in i.message for i in derived)
+
+
+@pytest.mark.parametrize("center", [100.0, 100_000.0])
+def test_a_band_at_the_range_limit_is_refused_by_the_sensor_not_the_run(center: float) -> None:
+    """WP-1.2b: a band centred at 100 or 100 000 nm never reaches the run's band checks."""
+    sensor = with_bands(
+        {"type": "list", "items": [{"id": "x", "center_nm": center, "fwhm_nm": 10}]}
+    )
+    with pytest.raises(ValidationError, match="full support"):
+        SensorSpec.model_validate(sensor)
+
+
+def test_cross_document_checks_stop_collecting_at_the_cap() -> None:
+    """WP-1.2b: 4 096 bands all outside the grid give MAX_ISSUES + 1 band issues, not 4 096."""
+    from orss.specs.issues import MAX_ISSUES
+
+    items = [{"id": f"b{i}", "center_nm": 5000 + i, "fwhm_nm": 1} for i in range(4096)]
+    sensor = with_bands({"type": "list", "items": items})
+    issues = validate_run_documents(
+        make_run(grid=(400, 1000, 1)),
+        SceneSpec.model_validate(SCENE),
+        SensorSpec.model_validate(sensor),
+        AtmosphereSpec.model_validate(ATMOSPHERE),
+    )
+    outside = [i for i in issues if i.code is IssueCode.BAND_OUTSIDE_GRID]
+    assert len(outside) == MAX_ISSUES + 1  # stopped there, not at 4 096
+    assert len(issues) <= MAX_ISSUES + 2  # plus the grid_too_coarse issue
+
+
+def test_bundle_with_thousands_of_band_issues_is_capped_with_a_lower_bound(
+    project: Path,
+) -> None:
+    """WP-1.2b: a bundle whose sensor has 4 096 uncovered bands lists 1000 issues, "at least"."""
+    items = [{"id": f"b{i}", "center_nm": 5000 + i, "fwhm_nm": 1} for i in range(4096)]
+    write(
+        project / "docs" / "sensor.yaml", with_bands({"type": "list", "items": items}), SensorSpec
+    )
+    with pytest.raises(SpecValidationError) as caught:
+        load_run_bundle(project / "run.yaml")
+    issues = caught.value.issues
+    assert len(issues) == 1000
+    assert issues[-1].code is IssueCode.TOO_MANY_ISSUES
+    assert issues[-1].message.startswith("at least ")
+    assert issues[-1].severity is Severity.ERROR

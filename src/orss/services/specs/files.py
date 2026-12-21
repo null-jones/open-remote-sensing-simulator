@@ -144,6 +144,10 @@ def read_relative_file(base_dir: Path, relative: str, limit: int) -> bytes:
 
     ``relative`` must already satisfy the path rule (no ``..``, no empty or ``.``
     components). Raises :class:`FileProblem`.
+
+    Limits: a hard link inside ``base_dir`` to a file outside it cannot be detected and is
+    followed (only symbolic links are refused); a component whose letter case differs from the
+    directory's real entry is ``path_case_mismatch``.
     """
     parts = relative.split("/")
     if os.open not in os.supports_dir_fd or not _NOFOLLOW:  # pragma: no cover - Windows

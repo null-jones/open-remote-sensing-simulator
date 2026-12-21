@@ -552,3 +552,162 @@ def test_no_warning_at_thresholds() -> None:
         ).issues
         == ()
     )
+
+
+# --------------------------------------------------------------------------- WP-1.2b: the grid
+
+
+def test_minimum_fwhm_is_three_minimum_grid_steps() -> None:
+    """WP-1.2b: the sensor's minimum FWHM is 3 times the run's minimum step (0.001 nm).
+
+    The derived grid step is FWHM / 3, so a smaller FWHM could never be part of a valid run.
+    The constant is compared with a margin (not equality) so no rounding is involved.
+    """
+    from orss.specs.base import DERIVED_GRID_SAMPLES, MIN_FWHM_NM, MIN_GRID_STEP_NM
+
+    assert DERIVED_GRID_SAMPLES == 3.0
+    assert MIN_GRID_STEP_NM == 0.001
+    assert MIN_FWHM_NM / DERIVED_GRID_SAMPLES >= MIN_GRID_STEP_NM * (1 - 1e-12)
+    assert MIN_FWHM_NM / DERIVED_GRID_SAMPLES <= MIN_GRID_STEP_NM * (1 + 1e-12)
+
+
+@pytest.mark.parametrize("fwhm", [0.001, 0.002, 0.0029])
+def test_fwhm_below_the_minimum_is_refused(fwhm: float) -> None:
+    """WP-1.2b: FWHM 0.001 to 0.0029 nm (no valid grid exists for it) is out_of_range."""
+    bands = {"type": "list", "items": [{"id": "a", "center_nm": 500, "fwhm_nm": fwhm}]}
+    assert found(sensor(bands=bands)) == [("/bands/items/0/fwhm_nm", IssueCode.OUT_OF_RANGE)]
+    assert found(sensor(bands=regular(fwhm_nm=fwhm))) == [
+        ("/bands/fwhm_nm", IssueCode.OUT_OF_RANGE)
+    ]
+
+
+def test_the_narrowest_fwhm_gives_a_valid_derived_grid() -> None:
+    """WP-1.2b: a 0.003 nm band is accepted and a run can derive a grid for it (step 0.001 nm)."""
+    from orss.services.specs.crosscheck import effective_grid
+    from orss.services.specs.run import RunSpec
+
+    spec = SensorSpec.model_validate(
+        sensor(bands={"type": "list", "items": [{"id": "a", "center_nm": 500, "fwhm_nm": 0.003}]})
+    )
+    run = RunSpec.model_validate(
+        {
+            "kind": "run",
+            "schema_version": 0,
+            "scene": {"path": "s.yaml"},
+            "sensor": {"path": "x.yaml"},
+            "atmosphere": {"path": "a.yaml"},
+            "seed": 1,
+        }
+    )
+    grid = effective_grid(run, spec)
+    assert grid.step_nm == pytest.approx(0.001, rel=1e-9, abs=0)
+    assert grid.start_nm <= 500 - 0.0045 + 1e-6
+    assert grid.stop_nm >= 500 + 0.0045 - 1e-6
+
+
+@pytest.mark.parametrize(
+    ("center", "fwhm", "shape", "ok"),
+    [
+        # Gaussian full support: +-1.5 FWHM. FWHM 10 -> centres from 115 to 99 985 nm.
+        (100, 10, None, False),
+        (100_000, 10, None, False),
+        (114, 10, None, False),
+        (116, 10, None, True),
+        (99_984, 10, None, True),
+        (99_986, 10, None, False),
+        (101, 2.9, None, False),
+        (99_999, 2.9, None, False),
+        # A flat-topped band (order 8) is narrower in its tails: +-0.66 FWHM, so 100 + 6.6.
+        (104, 10, {"type": "super_gaussian", "order": 8}, False),
+        (108, 10, {"type": "super_gaussian", "order": 8}, True),
+    ],
+)
+def test_a_listed_bands_support_must_lie_in_the_wavelength_range(
+    center: float, fwhm: float, shape: dict[str, Any] | None, ok: bool
+) -> None:
+    """WP-1.2b: a band centred too near 100 or 100 000 nm is refused, by its own shape.
+
+    Each case is at least 1 nm from the exact limit, so none turns on rounding.
+    """
+    item: dict[str, Any] = {"id": "a", "center_nm": center, "fwhm_nm": fwhm}
+    if shape is not None:
+        item["shape"] = shape
+    doc = sensor(bands={"type": "list", "items": [item]})
+    if ok:
+        assert check_data(doc, "sensor").ok
+    else:
+        assert found(doc) == [("/bands/items/0/center_nm", IssueCode.OUT_OF_RANGE)]
+
+
+def test_centre_message_gives_the_valid_range() -> None:
+    """WP-1.2b: the message states the range of valid centres for that band."""
+    item = {"id": "a", "center_nm": 100, "fwhm_nm": 10}
+    (issue,) = check_data(sensor(bands={"type": "list", "items": [item]}), "sensor").issues
+    assert "between 115 and 99985 nm" in issue.message
+    assert "100 to 100000 nm" in issue.message
+
+
+def test_list_shape_applies_to_the_centre_rule() -> None:
+    """WP-1.2b: a band without its own shape is checked with the list's shape."""
+    items = [{"id": "a", "center_nm": 108, "fwhm_nm": 10}]
+    flat = {"type": "list", "shape": {"type": "super_gaussian", "order": 8}, "items": items}
+    assert check_data(sensor(bands=flat), "sensor").ok
+    gauss = {"type": "list", "items": items}
+    assert found(sensor(bands=gauss)) == [("/bands/items/0/center_nm", IssueCode.OUT_OF_RANGE)]
+
+
+@pytest.mark.parametrize(
+    ("fields", "path"),
+    [
+        ({"start_nm": 100, "stop_nm": 200, "step_nm": 50}, "/bands/start_nm"),
+        ({"start_nm": 99_900, "stop_nm": 100_000, "step_nm": 50}, "/bands/stop_nm"),
+        ({"start_nm": 102, "stop_nm": 200, "step_nm": 2}, "/bands/start_nm"),
+    ],
+)
+def test_regular_bands_support_must_lie_in_the_wavelength_range(
+    fields: dict[str, Any], path: str
+) -> None:
+    """WP-1.2b: the first and last generated centres obey the same rule."""
+    assert found(sensor(bands=regular(**fields))) == [(path, IssueCode.OUT_OF_RANGE)]
+    assert check_data(sensor(bands=regular(start_nm=200, stop_nm=99_800, step_nm=100)), "sensor").ok
+
+
+def test_every_accepted_band_can_be_part_of_a_valid_run() -> None:
+    """WP-1.2b: the extreme accepted bands all give a valid derived grid (or the one clear issue).
+
+    Bands at the closest accepted centres to both ends, with the narrowest and a wide FWHM.
+    """
+    from orss.services.specs.crosscheck import GridError, effective_grid
+    from orss.services.specs.run import MAX_GRID_POINTS, RunSpec
+
+    run = RunSpec.model_validate(
+        {
+            "kind": "run",
+            "schema_version": 0,
+            "scene": {"path": "s.yaml"},
+            "sensor": {"path": "x.yaml"},
+            "atmosphere": {"path": "a.yaml"},
+            "seed": 1,
+        }
+    )
+    for fwhm in (0.003, 0.0031, 0.5, 2.9, 100, 10_000):
+        half = 1.5 * fwhm
+        for center in (100 + half + 1e-3, 100_000 - half - 1e-3):
+            doc = sensor(
+                bands={"type": "list", "items": [{"id": "a", "center_nm": center, "fwhm_nm": fwhm}]}
+            )
+            spec = SensorSpec.model_validate(doc)
+            grid = effective_grid(run, spec)
+            assert 100 <= grid.start_nm < grid.stop_nm <= 100_000
+            assert grid.count() <= MAX_GRID_POINTS
+    wide = sensor(
+        bands={
+            "type": "list",
+            "items": [
+                {"id": "a", "center_nm": 110, "fwhm_nm": 2.9},
+                {"id": "b", "center_nm": 99_990, "fwhm_nm": 2.9},
+            ],
+        }
+    )
+    with pytest.raises(GridError, match="grid points"):
+        effective_grid(run, SensorSpec.model_validate(wide))

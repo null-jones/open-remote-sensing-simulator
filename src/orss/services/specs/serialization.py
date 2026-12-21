@@ -399,22 +399,18 @@ def _json_prescan(text: str, document: str) -> None:
     opened_at = -1  # end of the last opening bracket, or -1 if the previous token was not one
     for match in _JSON_TOKEN.finditer(text):
         char = match.group()[0]
+        if opened_at >= 0 and not (char in "]}" and not text[opened_at : match.start()].strip()):
+            nodes += 1  # the container just opened is not empty: count it
+        opened_at = -1
         if char in "[{":
             depth += 1
-            nodes += 1
             if depth > MAX_DEPTH:
                 raise _too_deep(None, document)
-            if nodes > MAX_NODES:
-                raise _too_large_nodes(document)
             opened_at = match.end()
-            continue
-        if char in "]}":
+        elif char in "]}":
             depth -= 1
-            if opened_at >= 0 and not text[opened_at : match.start()].strip():
-                nodes -= 1  # an empty container: not counted as a parent of a first value
         elif char == ",":
             nodes += 1
-        opened_at = -1
         if nodes > MAX_NODES:
             raise _too_large_nodes(document)
 

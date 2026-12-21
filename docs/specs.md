@@ -243,7 +243,11 @@ optics:                       # optional
 
 A band's *support* at response level 2⁻ᴸ is c ± (FWHM/2)·L^(1/n): ±1.5 FWHM for a Gaussian and
 ±0.66 FWHM for order 8 at 2⁻⁹ (the full support), ±1 FWHM for a Gaussian at 2⁻⁴ (the core
-support). Centres are 100 to 100 000 nm, widths 0.001 to 10 000 nm. The document keeps bands in
+support). Widths (FWHM) are 0.003 to 10 000 nm, and a band's *full* support must lie within
+100 to 100 000 nm (the range of a spectral grid), so a Gaussian centre is at least 1.5 FWHM from
+either end (`out_of_range` at the centre otherwise; the message gives the allowed range for that
+band's shape). The minimum FWHM is 3 times the run's minimum grid step (0.001 nm), so that the
+grid derived for any accepted band (step FWHM / 3) is valid. The document keeps bands in
 the order written; `SensorSpec.band_table()` returns them sorted by centre (then id), each with
 its shape order. Tabulated (measured) response functions will be added as an option of a band
 list.
@@ -359,7 +363,10 @@ assembled and integrated against the band responses on the *spectral grid*, onto
 is interpolated; the atmosphere backend forms its two-way gas terms at its own resolution before
 they are sampled there. When `spectral_grid` is omitted it is derived from the sensor: from the
 lowest to the highest full band support, with step min(1 nm, narrowest FWHM / 3), on multiples
-of the step. Sentinel-2A gives 428 to 2321 nm at 1 nm.
+of the step (counted back from 100 000 nm if the last multiple would pass it). Sentinel-2A gives
+428 to 2321 nm at 1 nm. If the span and the narrowest band together need more than 100 000 grid
+points, `run:/spectral_grid` gets one `too_many` issue giving the span, the narrowest band, the
+step and the number of points; give the run an explicit `spectral_grid` with a larger step.
 
 **Checks within a run:** a sensor or atmosphere reference has exactly one of `path` and
 `preset`; a preset must exist (`reference_not_found` at `/sensor/preset` or
@@ -384,7 +391,7 @@ no URL; at most 256 characters.
 **Path rule.** Mesh files and run references are relative POSIX paths, resolved against the
 directory of the document that contains them. Each component uses only `A-Z a-z 0-9 . _ -`,
 starts with a letter, digit or `_`, does not end in `.` and is not a Windows device name (`CON`,
-`PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, with or without an extension); at most 1024
+`PRN`, `AUX`, `NUL`, `COM0`–`COM9`, `LPT0`–`LPT9`, with or without an extension); at most 1024
 characters. Rejected:
 
 | Example | Code |
@@ -398,10 +405,19 @@ Files are never opened during validation. When a run is loaded with its document
 referenced file is opened once, component by component, without following any symbolic link
 (a link anywhere in the path is `invalid_path`), non-blocking, and must be a regular file (a
 directory or FIFO is `invalid_path`); problems are reported at the referencing path, for example
-`run:/sensor/path`.
+`run:/sensor/path`. At most 4 MiB + 1 byte of a file is read, however large it is.
+
+Two limits of the file checks. A reference whose letter case differs from the file's real name
+(`Scenes/Flat_Site.yaml` for `scenes/flat_site.yaml`, which the default macOS file system opens)
+is `path_case_mismatch`, so a bundle that loads on macOS also loads on Linux. And a *hard link*
+inside the directory to a file outside it cannot be detected (it is a second name for the same
+data, not a link that can be read) and is followed: only symbolic links are refused. Do not load
+bundles from a directory you do not control.
 
 **Text rule.** `name` (one line, at most 200 characters) and `description` (at most 4000, newlines
-and tabs allowed) may use any language, but must contain visible text and may not contain
+and tabs allowed) may use any language, but must contain at least one visible character (after removing
+whitespace, combining marks and the invisible fillers U+115F, U+1160, U+3164, U+FFA0 and U+2800
+nothing must be left empty, so `ㅤ`, `⠀` and a lone `◌́` are refused) and may not contain
 control, format (zero-width, bidirectional override, BOM), line or paragraph separator,
 surrogate, private-use or unassigned characters (which include the noncharacters).
 
@@ -434,16 +450,21 @@ Every problem is an **issue**:
 |---|---|
 | `document` | `scene`, `sensor`, `atmosphere` or `run` (empty if the kind is unknown) |
 | `source` | Where that document came from: a file path or `preset:<id>` (empty if not known) |
-| `path` | JSON Pointer (RFC 6901) to the offending value; `""` is the whole document |
+| `path` | JSON Pointer (RFC 6901) to the offending value; `""` is the whole document. A segment (a mapping key) longer than 128 characters is abbreviated to its first 64 characters, `…` and `(N chars)` with its original length N, for example `/objects/kkkk…(400000 chars)/size`; a path longer than 1024 characters drops its middle segments (`…(3 segments omitted)`) |
 | `line` | 1-based source line when the document was read from YAML, else `null` |
 | `severity` | `error` or `warning`; a document with only warnings is valid |
 | `code` | A stable machine-readable code (see `orss.specs.codes.IssueCode`) |
-| `message` | What is valid and what was found |
+| `message` | What is valid and what was found; at most 1000 characters, a longer one is cut and ends in ` … [truncated]`. Listings of names (defined materials, valid fields, presets) show at most 20 names of at most 64 characters, then `... (N in all)` |
 | `value` | The offending value as a JSON scalar; lists and mappings as JSON text; at most 120 characters |
 
 Issues are sorted by document, then path (list indices numerically), then errors before
 warnings, then code. At most 1000 are returned; the last then has code `too_many_issues` and
-says how many more there were. Every text field is valid UTF-8. Field errors and the rules that
+says how many more there were (`at least N` when a check was itself stopped early). Work stops
+at the cap: errors past it are counted, not converted. A collection longer than its limit
+(`objects` 5000, `materials` 1000, bands 4096, ...) is reported once as `wrong_length` and its
+entries are not validated. Every issue is therefore small (at most about 2.4 KB as JSON) and the
+whole list at most about 2.5 MB, for any document under the 4 MiB limit. Every text field is
+valid UTF-8. Field errors and the rules that
 relate fields (references, duplicates, conflicts) are reported in the same pass: a bad angle
 does not hide an unknown material.
 

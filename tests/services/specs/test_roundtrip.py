@@ -5,6 +5,7 @@ derandomized and use no example database; Hypothesis's own cache directory is mo
 temporary directory by this folder's conftest, so nothing is written to the working tree.
 """
 
+import unicodedata
 from datetime import UTC, datetime
 from typing import Any
 
@@ -20,14 +21,26 @@ SETTINGS = settings(max_examples=60, derandomize=True, database=None, deadline=N
 
 BANNED = ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
 ids = st.from_regex(r"\A[a-z][a-z0-9_-]{0,12}\Z")
+
+
+def has_visible(text: str) -> bool:
+    """The text rule: something besides whitespace, combining marks and invisible fillers."""
+    return any(
+        not c.isspace()
+        and unicodedata.category(c) not in ("Mn", "Mc", "Me")
+        and c not in "\u115f\u1160\u3164\uffa0\u2800"
+        for c in text
+    )
+
+
 names = st.text(alphabet=st.characters(exclude_categories=BANNED), min_size=1, max_size=40).filter(
-    str.strip
+    has_visible
 )
 descriptions = st.text(
     alphabet=st.one_of(st.characters(exclude_categories=BANNED), st.sampled_from("\n\t")),
     min_size=1,
     max_size=80,
-).filter(str.strip)
+).filter(has_visible)
 component = st.from_regex(r"\A[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,7}[A-Za-z0-9_-])?\Z").filter(
     lambda c: (
         c.split(".", 1)[0].lower() not in {"con", "prn", "aux", "nul"}
@@ -177,7 +190,7 @@ def sensors(draw: st.DrawFn) -> dict[str, Any]:
         for b in band_ids:
             item = {
                 "id": b,
-                # a band's full support (at most +-1.5 FWHM = 15 000 nm here) must lie in 100..100 000
+                # a band's full support (1.5 FWHM = 15 000 nm at most) lies in 100 to 100 000 nm
                 "center_nm": draw(numbers(20_000, 80_000)),
                 "fwhm_nm": draw(numbers(0.003, 10_000)),
             }

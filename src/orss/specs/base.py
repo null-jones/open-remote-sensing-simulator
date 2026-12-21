@@ -62,10 +62,10 @@ from orss.specs.codes import IssueCode, Severity
 
 __all__ = [
     "CROSS_FIELD_ERROR_TYPE",
+    "DERIVED_GRID_SAMPLES",
     "ID_MAX_LENGTH",
     "ID_PATTERN",
     "MAX_INT_DIGITS",
-    "DERIVED_GRID_SAMPLES",
     "MAX_LISTED_NAMES",
     "MAX_NAME_CHARS",
     "MAX_SEGMENT_CHARS",
@@ -116,9 +116,7 @@ _COMPONENT_RE = re.compile(f"^{_COMPONENT}$")
 PATH_PATTERN = f"^{_COMPONENT}(?:/{_COMPONENT})*$"
 """The path rule's character set as a regular expression (published in the JSON Schemas)."""
 _WINDOWS_DEVICES = frozenset(
-    {"con", "prn", "aux", "nul"}
-    | {f"com{i}" for i in range(10)}
-    | {f"lpt{i}" for i in range(10)}
+    {"con", "prn", "aux", "nul"} | {f"com{i}" for i in range(10)} | {f"lpt{i}" for i in range(10)}
 )
 
 SPECTRUM_ID_MAX_LENGTH = 256

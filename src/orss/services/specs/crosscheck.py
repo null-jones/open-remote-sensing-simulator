@@ -92,7 +92,8 @@ def effective_grid(run: RunSpec, sensor: SensorSpec) -> RegularGrid:
     """The run's spectral grid, or the one derived from the sensor when it is omitted.
 
     Derived: from the lowest to the highest full band support (2^-9), on multiples
-    of the step min(1 nm, narrowest FWHM / 3), clamped to 100 to 100 000 nm. The step is
+    of the step min(1 nm, narrowest FWHM / 3), clamped to 100 to 100 000 nm (a grid whose
+    last multiple would pass 100 000 nm is counted back from 100 000 nm instead). The step is
     at least the run's minimum step (the sensor's minimum FWHM makes that hold up to
     rounding). Raises :class:`GridError` if the derived grid would have more than
     :data:`~orss.services.specs.run.MAX_GRID_POINTS` points.
@@ -105,7 +106,15 @@ def effective_grid(run: RunSpec, sensor: SensorSpec) -> RegularGrid:
     narrowest = min(table, key=lambda b: b.fwhm_nm)
     step = max(MIN_GRID_STEP_NM, min(DERIVED_MAX_STEP_NM, narrowest.fwhm_nm / DERIVED_GRID_SAMPLES))
     start = max(100.0, math.floor(low / step) * step)
-    steps = max(1, math.ceil((min(high, 100_000.0) - start) / step - 1e-9))
+    end = min(high, 100_000.0)
+    steps = max(1, math.ceil((end - start) / step - 1e-9))
+    if start + steps * step > 100_000.0 + 1e-9:
+        # The last multiple of the step would pass 100 000 nm: end the grid there instead and
+        # count back from it (or, if that passes 100 nm, shrink the step a little).
+        if 100_000.0 - steps * step >= 100.0:
+            start = 100_000.0 - steps * step
+        else:
+            step = (100_000.0 - start) / steps
     if steps + 1 > MAX_GRID_POINTS:
         raise GridError(
             f"the sensor's bands span {_g(low)} to {_g(high)} nm and its narrowest band "
@@ -116,7 +125,9 @@ def effective_grid(run: RunSpec, sensor: SensorSpec) -> RegularGrid:
         )
     try:
         return RegularGrid(
-            start_nm=round(start, 9), stop_nm=round(start + steps * step, 9), step_nm=step
+            start_nm=round(start, 9),
+            stop_nm=min(100_000.0, round(start + steps * step, 9)),
+            step_nm=step,
         )
     except ValidationError as exc:  # pragma: no cover - the checks above leave a valid grid
         raise GridError(
@@ -221,7 +232,7 @@ def _material_issues(scene: SceneSpec, sensor: SensorSpec, grid: RegularGrid) ->
     table = sensor.band_table()
     need_low = min(b.support_nm(CORE_SUPPORT_LOG2)[0] for b in table)
     need_high = max(b.support_nm(CORE_SUPPORT_LOG2)[1] for b in table)
-    issues = []
+    issues: list[Issue] = []
     for name, material in scene.materials.items():
         if len(issues) > MAX_ISSUES:
             break

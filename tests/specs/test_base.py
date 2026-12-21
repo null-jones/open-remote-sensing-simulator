@@ -262,6 +262,9 @@ def test_valid_relative_paths(value: str) -> None:
         ("nul.yaml", IssueCode.INVALID_PATH),
         ("a/com1.obj", IssueCode.INVALID_PATH),
         ("Lpt9.ply", IssueCode.INVALID_PATH),
+        ("com0", IssueCode.INVALID_PATH),
+        ("a/COM0.obj", IssueCode.INVALID_PATH),
+        ("lpt0.txt", IssueCode.INVALID_PATH),
         ("x" * 256, IssueCode.INVALID_PATH),
         ("a/" * 512 + "b", IssueCode.INVALID_PATH),
     ],
@@ -314,6 +317,15 @@ def test_text_accepts_unicode_and_newlines_where_allowed() -> None:
         ("name", "non\ufdd0char", IssueCode.INVALID_TEXT),
         ("name", "non\uffffchar", IssueCode.INVALID_TEXT),
         ("name", "private\ue000use", IssueCode.INVALID_TEXT),
+        # WP-1.2b: names with nothing to see (fillers, braille blank, a lone combining mark)
+        ("name", "\u3164", IssueCode.INVALID_TEXT),
+        ("name", "\u2800", IssueCode.INVALID_TEXT),
+        ("name", "\u115f\u1160", IssueCode.INVALID_TEXT),
+        ("name", "\uffa0", IssueCode.INVALID_TEXT),
+        ("name", "\u0301", IssueCode.INVALID_TEXT),
+        ("name", "\u0301\u0302\u20dd", IssueCode.INVALID_TEXT),
+        ("name", " \u3164 \u2800\u00a0", IssueCode.INVALID_TEXT),
+        ("text", "\n\u3164\t", IssueCode.INVALID_TEXT),
         ("name", "x" * 201, IssueCode.WRONG_LENGTH),
         ("text", "nul\x00", IssueCode.INVALID_TEXT),
         ("text", "x" * 4001, IssueCode.WRONG_LENGTH),
@@ -323,6 +335,14 @@ def test_text_accepts_unicode_and_newlines_where_allowed() -> None:
 def test_text_rule(field: str, value: object, code: IssueCode) -> None:
     """WP-1.2: blank text and control, format, separator, private and unassigned characters fail."""
     assert problems(**{field: value}) == [(f"/{field}", code)]
+
+
+@pytest.mark.parametrize(
+    "value", ["a", "e\u0301", "\u3164x", "\u2800a\u2800", "\u00e9", "\u0301a", "\u4e2d\u6587", "1"]
+)
+def test_names_with_a_visible_character_are_accepted(value: str) -> None:
+    """WP-1.2b: one visible character is enough, with or without fillers and combining marks."""
+    assert Sample(name=value).name == value
 
 
 # --------------------------------------------------------------------------- timestamps
