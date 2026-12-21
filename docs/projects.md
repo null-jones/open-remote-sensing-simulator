@@ -408,6 +408,7 @@ and `FieldError`. `orss.errors` holds the exceptions. The cursor, flag and text 
 | `document_history(root, kind, name, *, limit, cursor)` | `HistoryResult`, newest first |
 | `diff_documents(root, kind, name, from_revision, to_revision=None, *, filled=False)` | `DiffResult` |
 | `snapshot_run(root, run_name)` | `RunSnapshot` |
+| `candidate_run(root, run_name, overrides)` | a run's texts and warnings with some documents' text replaced; nothing saved |
 | `restore_revision(root, kind, name, revision, *, base_revision, author, message, clock)` | `SaveResult` |
 | `patch_document(root, kind, name, patch, *, patch_format, base_revision, dry_run, author, message, clock)` | `PatchResult` |
 | `verify_project(root, *, repair_views=False)` | `VerifyResult` |

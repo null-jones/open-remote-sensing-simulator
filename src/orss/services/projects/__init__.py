@@ -32,6 +32,7 @@ if TYPE_CHECKING:
         resolve_in_project,
     )
     from orss.services.projects.documents import (
+        candidate_run,
         diff_documents,
         document_history,
         get_document,
@@ -127,6 +128,7 @@ _MODULE_OF: dict[str, str] = {
     "restore_revision": "orss.services.projects.documents",
     "save_document": "orss.services.projects.documents",
     "snapshot_run": "orss.services.projects.documents",
+    "candidate_run": "orss.services.projects.documents",
     "verify_project": "orss.services.projects.documents",
 }
 
@@ -154,6 +156,7 @@ __all__ = [
     "Workspace",
     "apply_json_patch",
     "apply_merge_patch",
+    "candidate_run",
     "check_document_name",
     "check_slug",
     "create_project",
