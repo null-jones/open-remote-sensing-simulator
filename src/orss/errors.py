@@ -23,6 +23,7 @@ __all__ = [
     "InvalidLongitudeError",
     "InvalidPhysicalInputError",
     "InvalidResponseError",
+    "InvalidSkyBasisSpecError",
     "InvalidSolarSpectrumError",
     "InvalidSpectrumError",
     "InvalidTimeError",
@@ -37,6 +38,7 @@ __all__ = [
     "ResponseOutsideGridError",
     "ResponseTruncatedError",
     "ResponseUndersampledError",
+    "SkyBasisRegistryError",
     "SolarPositionError",
     "SolarSpectrumFileError",
     "SolarSpectrumFileNotFoundError",
@@ -45,6 +47,7 @@ __all__ = [
     "TableConsistencyError",
     "TableShapeError",
     "TableValueError",
+    "UnsupportedArrayTypeError",
     "UnsupportedSkyBasisError",
     "YearOutOfRangeError",
 ]
@@ -113,9 +116,14 @@ class InvalidPhysicalInputError(SpectralError):
     """A wavelength, wavenumber or temperature is non-finite or not strictly positive."""
 
 
-class SolarPositionError(OrssError, ValueError):
+class AtmosphereError(OrssError, ValueError):
+    """Base class for invalid values given to the atmosphere data model
+    (:mod:`orss.atmosphere`)."""
+
+
+class SolarPositionError(AtmosphereError):
     """Base class for invalid values given to the solar position functions
-    (:mod:`orss.atmosphere.solar_position`)."""
+    (:mod:`orss.atmosphere.solar_position`); part of the atmosphere family."""
 
 
 class InvalidTimeError(SolarPositionError):
@@ -150,11 +158,6 @@ class InvalidVectorError(SolarPositionError):
     """A direction vector does not have shape (..., 3) or has zero length."""
 
 
-class AtmosphereError(OrssError, ValueError):
-    """Base class for invalid values given to the atmosphere data model
-    (:mod:`orss.atmosphere`)."""
-
-
 class InvalidAtmosphereStateError(AtmosphereError):
     """An ``AtmosphereState`` field is non-finite, not a real number, or outside its range."""
 
@@ -170,6 +173,11 @@ class TableShapeError(AtmosphereError):
 
 class TableValueError(AtmosphereError):
     """An ``AtmosphereTables`` array holds non-finite, negative or out-of-range values."""
+
+
+class UnsupportedArrayTypeError(TableValueError):
+    """A table array is a masked array (its hidden values would be used silently) or a complex
+    array (its imaginary part would be dropped); only plain real arrays are accepted."""
 
 
 class TableConsistencyError(AtmosphereError):
@@ -189,8 +197,19 @@ class CacheEntryPathError(CacheError):
     """A cache entry path is a symbolic link; the cache never follows or replaces one."""
 
 
-class UnsupportedSkyBasisError(CacheError):
-    """Tables use a sky basis that the cache cannot rebuild from its name (not registered)."""
+class UnsupportedSkyBasisError(AtmosphereError):
+    """A sky basis cannot be rebuilt exactly from its name and spec through the registry of
+    :func:`orss.atmosphere.register_sky_basis`: its name is not registered, or the registered
+    factory returns something different. Register the basis before building tables with it."""
+
+
+class SkyBasisRegistryError(AtmosphereError):
+    """A sky basis registration is invalid: an empty name, a factory that is not callable, or a
+    name that is already registered with a different factory."""
+
+
+class InvalidSkyBasisSpecError(AtmosphereError):
+    """A sky basis spec is not a JSON-serialisable dict, or its factory rejected it."""
 
 
 class BackendResultMismatchError(CacheError):
