@@ -1,8 +1,7 @@
 """The one interface between a run and a renderer.
 
-A renderer is told the scene with every material already resolved to a reflectance spectrum on
-the transfer grid, the camera, the sun and the sky shapes, and returns transfer and truth tiles.
-:data:`DEFAULT_BACKEND` is the only place that names the implementation.
+A backend compiles the scene document (materials drawn through the run's resolver), then traces
+it window by window. :func:`default_backend` is the only place that names the implementation.
 """
 
 from __future__ import annotations
@@ -10,67 +9,36 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import numpy as np
 from numpy.typing import NDArray
 
 from orss.atmosphere.model import SkyBasis
+from orss.render.renderer import Renderer as PathRenderer
+from orss.render.renderer import RenderSettings
+from orss.render.scene import RenderScene, SpectrumResolver, compile_scene
 from orss.render.transfer import TransferBlock
 from orss.scene.spec import SceneSpec
 from orss.services.geometry.camera import Camera
 
 __all__ = [
+    "PathHistoryBackend",
     "RenderBackend",
     "RenderRequest",
     "RenderTile",
     "Renderer",
-    "Surface",
     "Window",
     "default_backend",
 ]
 
 FloatArray = NDArray[np.float64]
 
-
-@dataclass(frozen=True)
-class Surface:
-    """What an object (or the ground) is made of and how it is labelled.
-
-    Attributes:
-        instance_id: 0 for the ground.
-        class_index: index into the run's class names.
-        reflectance: material slot (``None``: the whole object) to albedo on the transfer grid.
-        material_index: the same slots to an index into the run's material names.
-    """
-
-    instance_id: int
-    class_index: int
-    reflectance: Mapping[str | None, FloatArray]
-    material_index: Mapping[str | None, int]
-
-
-@dataclass(frozen=True)
-class RenderRequest:
-    """Everything a renderer needs.
-
-    ``scene`` is the expanded scene; ``surfaces`` is keyed by its object ids, ``ground`` is the
-    flat ground at z = 0. ``base_dir / scene_dir`` is where mesh paths start.
-    """
-
-    scene: SceneSpec
-    surfaces: Mapping[str, Surface]
-    ground: Surface
-    base_dir: Path
-    scene_dir: str
-    camera: Camera
-    solar_zenith_deg: float
-    solar_azimuth_deg: float
-    sky_bases: tuple[SkyBasis, ...]
-    wavelength_nm: FloatArray
-    samples_per_pixel: int
-    seed: int
-    material_count: int
+#: Side of a render tile, pixels. A tile's random numbers depend on its position, so changing
+#: this changes the noise of a run.
+TILE_PX = 128
+#: Sub-pixel grid (per side) of the surface-reflectance truth.
+_TRUTH_SIDE = 8
 
 
 @dataclass(frozen=True)
@@ -87,21 +55,45 @@ class Window:
 class RenderTile:
     """Transfer and truth of one window; truth arrays are ``(rows, columns[, k])``.
 
-    Truth keys: ``instance_id``, ``class_index``, ``material_index`` (int32, the surface that
-    covers most of the pixel, -1 for none), ``abundance`` (float32, ``material_count``),
-    ``shadow_fraction``, ``height_m`` (float32, NaN where no surface is seen) and
-    ``surface_reflectance`` (float32 on the transfer grid, the mean albedo of what is seen).
+    Truth keys: ``instance_id``, ``class_index``, ``material_index`` (int, -1 for nothing seen),
+    ``abundance`` (per material name), ``shadow_fraction``, ``height_m`` (NaN where nothing is
+    seen) and, if asked for, ``surface_reflectance`` on the transfer grid.
     """
 
     transfer: TransferBlock
     truth: Mapping[str, NDArray[np.generic]]
 
 
+@dataclass(frozen=True)
+class RenderRequest:
+    """What a compiled scene is traced with."""
+
+    camera: Camera
+    solar_zenith_deg: float
+    solar_azimuth_deg: float
+    sky_bases: tuple[SkyBasis, ...]
+    wavelength_nm: FloatArray
+    samples_per_pixel: int
+    seed: int
+    surface_reflectance: bool = False
+
+
 class Renderer(Protocol):
-    """A scene prepared for rendering."""
+    """A scene ready to be traced."""
+
+    #: windows that may be rendered at the same time from threads
+    workers: int
+
+    def windows(self) -> list[Window]:
+        """The tiles of the image, row-major."""
+        ...
 
     def render(self, window: Window) -> RenderTile:
         """Transfer and truth of ``window``; depends only on the request and the window."""
+        ...
+
+    def provenance(self) -> dict[str, Any]:
+        """JSON-serialisable settings the image depends on."""
         ...
 
 
@@ -111,17 +103,126 @@ class RenderBackend(Protocol):
     name: str
     version: str
 
-    def check(self, scene: SceneSpec) -> list[tuple[str, str]]:
-        """``(json pointer, message)`` for everything in the scene this backend cannot render."""
+    def compile(
+        self, scene: SceneSpec, resolver: SpectrumResolver, seed: int, assets_dir: Path
+    ) -> RenderScene:
+        """Read meshes and draw materials; everything that can be refused is refused here."""
         ...
 
-    def prepare(self, request: RenderRequest) -> Renderer:
-        """Build the scene."""
+    def prepare(self, scene: RenderScene, request: RenderRequest) -> Renderer:
+        """Ready to trace."""
         ...
+
+
+class PathHistoryBackend:
+    """:mod:`orss.render.renderer`, the path-history renderer."""
+
+    name = "orss-path-histories"
+    version = "1"
+
+    def compile(
+        self, scene: SceneSpec, resolver: SpectrumResolver, seed: int, assets_dir: Path
+    ) -> RenderScene:
+        return compile_scene(scene, seed=seed, resolver=resolver, assets_dir=assets_dir)
+
+    def prepare(self, scene: RenderScene, request: RenderRequest) -> Renderer:
+        return _PathHistories(scene, request)
+
+
+class _PathHistories:
+    def __init__(self, scene: RenderScene, request: RenderRequest) -> None:
+        from orss.render.camera import Camera as RenderCamera
+
+        camera = request.camera
+        self.request = request
+        self.camera = RenderCamera(
+            camera.rows,
+            camera.columns,
+            camera.nadir_gsd_m,
+            camera.altitude_m,
+            camera.view_zenith_deg,
+            camera.view_azimuth_deg,
+            0.0,
+            (camera.target_m[0], camera.target_m[1], 0.0),
+        )
+        self.renderer = PathRenderer(
+            scene,
+            self.camera,
+            request.solar_zenith_deg,
+            request.solar_azimuth_deg,
+            request.sky_bases,
+            RenderSettings(
+                samples_per_pixel=request.samples_per_pixel,
+                seed=request.seed,
+                tile_size=TILE_PX,
+            ),
+        )
+        # Embree queries release the GIL and may run from several threads.
+        self.workers = 4 if self.renderer.intersector.thread_safe else 1
+        self._origin = np.array([camera.target_m[0], camera.target_m[1], 0.0])
+        self._geometry = scene.geometry(self._origin) if request.surface_reflectance else None
+        self._spectra = (
+            scene.materials.spectra(request.wavelength_nm) if request.surface_reflectance else None
+        )
+
+    def windows(self) -> list[Window]:
+        return [Window(*block) for block in self.renderer.blocks()]
+
+    def provenance(self) -> dict[str, Any]:
+        record = self.renderer.provenance()
+        record.pop("camera", None)
+        return record
+
+    def render(self, window: Window) -> RenderTile:
+        tile = self.renderer.trace_tile((window.row, window.column, window.rows, window.columns))
+        t = tile.truth
+        truth: dict[str, NDArray[np.generic]] = {
+            "instance_id": t.instance_id,
+            "class_index": t.class_id,
+            "material_index": t.material_id,
+            "abundance": t.material_abundance,
+            "shadow_fraction": t.shadow_fraction,
+            "height_m": t.height_m,
+        }
+        if self._spectra is not None:
+            truth["surface_reflectance"] = self._surface_reflectance(window)
+        return RenderTile(tile.transfer(self.request.wavelength_nm), truth)
+
+    def _surface_reflectance(self, window: Window) -> NDArray[np.float32]:
+        """Mean albedo of what a regular sub-pixel grid of camera rays sees first."""
+        assert self._geometry is not None  # noqa: S101 - built when asked for
+        assert self._spectra is not None  # noqa: S101
+        scene, n = self.renderer.scene, _TRUTH_SIDE
+        nodes = self.request.wavelength_nm.size
+        out = np.full((window.rows, window.columns, nodes), np.nan, dtype=np.float32)
+        offsets = (np.arange(n) + 0.5) / n
+        u = (window.column + np.arange(window.columns)[:, None] + offsets).ravel()
+        for r in range(window.rows):
+            vv, uu = np.meshgrid(window.row + r + offsets, u, indexing="ij")
+            origin, direction = self.camera.rays(uu.ravel(), vv.ravel(), self._origin)
+            o32, d32 = origin.astype(np.float32), direction.astype(np.float32)
+            hits = self.renderer.intersector.intersect(o32, d32)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                ground = -origin[:, 2] / direction[:, 2]
+            ground[~(ground > 0)] = np.inf
+            material = np.where(np.isfinite(ground), scene.ground_material, -1)
+            index = hits.index
+            nearer = hits.t <= ground[index] * (1 + 1e-6) + 1e-6
+            if nearer.any():
+                surface = self._geometry.surface(
+                    hits.instance[nearer], hits.face[nearer], hits.u[nearer], hits.v[nearer]
+                )
+                material[index[nearer]] = surface.material
+            material = material.reshape(n, window.columns, n).transpose(1, 0, 2)
+            material = material.reshape(window.columns, n * n)
+            for c in range(window.columns):
+                seen = material[c][material[c] >= 0]
+                if seen.size:
+                    counts = np.bincount(seen, minlength=len(scene.materials.materials))
+                    out[r, c] = counts @ self._spectra[scene.materials.first] / seen.size
+        return out
 
 
 def default_backend() -> RenderBackend:
     """The renderer runs use. Swapping the implementation happens here."""
-    from orss.services.run.standin import StandInBackend
-
-    return StandInBackend()
+    return PathHistoryBackend()

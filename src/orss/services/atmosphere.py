@@ -158,7 +158,9 @@ def _geometry(acquisition: EffectiveAcquisition) -> SunViewGeometry:
     if time is None:
         zenith, azimuth = acquisition.solar_zenith_deg, acquisition.solar_azimuth_deg
         distance = acquisition.earth_sun_distance_au
-        assert zenith is not None and azimuth is not None and distance is not None  # noqa: S101
+        assert zenith is not None  # noqa: S101 - angles come together
+        assert azimuth is not None  # noqa: S101
+        assert distance is not None  # noqa: S101
         return SunViewGeometry(
             solar_zenith_deg=zenith,
             solar_azimuth_deg=azimuth,
@@ -186,9 +188,7 @@ def _geometry(acquisition: EffectiveAcquisition) -> SunViewGeometry:
     zenith = float(position.solar_zenith_deg)
     if zenith >= 90.0:
         document, path = _source(acquisition, "time_utc")
-        raise _refuse(
-            document, path, f"the sun is below the horizon (zenith {zenith:.2f})", zenith
-        )
+        raise _refuse(document, path, f"the sun is below the horizon (zenith {zenith:.2f})", zenith)
     return SunViewGeometry.from_solar_position(
         position,
         view_zenith_deg=view_zenith,

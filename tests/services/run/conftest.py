@@ -17,9 +17,7 @@ BANDS = [(450.0, 20.0), (550.0, 20.0), (850.0, 20.0)]
 def band_list(bands: list[tuple[float, float]] = BANDS) -> dict[str, Any]:
     return {
         "type": "list",
-        "items": [
-            {"id": f"b{i}", "center_nm": c, "fwhm_nm": w} for i, (c, w) in enumerate(bands)
-        ],
+        "items": [{"id": f"b{i}", "center_nm": c, "fwhm_nm": w} for i, (c, w) in enumerate(bands)],
     }
 
 

@@ -9,12 +9,6 @@ from typing import Any
 import numpy as np
 import pytest
 from PIL import Image
-
-from orss.atmosphere.solar_irradiance import synthetic_solar_irradiance
-from orss.core import SpectralGrid
-from orss.io import read_zarr
-from orss.services.atmosphere import resolve_atmosphere
-from orss.services.run import load_run, pipeline, run_file
 from tests.services.run.conftest import (
     BANDS,
     RunWriter,
@@ -27,13 +21,22 @@ from validation.l1.cases import Case, orientation_scene
 from validation.l1.geometry import View
 from validation.l1.orientation import match_orientation
 
+from orss.atmosphere.solar_irradiance import synthetic_solar_irradiance
+from orss.core import SpectralGrid
+from orss.io import read_zarr
+from orss.services.atmosphere import resolve_atmosphere
+from orss.services.run import load_run, renderer, run_file
+
 H_J_S, C_M_S, K_J_K = 6.62607015e-34, 2.99792458e8, 1.380649e-23
 SIGMA = 5.670374419e-8
 
 
 def layers(output: Path) -> dict[str, np.ndarray]:
     product = read_zarr(output / "product.zarr")
-    return {name: np.asarray(product[name].read_block(slice(None), slice(None))) for name in product.names}
+    return {
+        name: np.asarray(product[name].read_block(slice(None), slice(None)))
+        for name in product.names
+    }
 
 
 def labels_of(output: Path) -> dict[str, Any]:
@@ -144,9 +147,7 @@ def assert_plate(
         assert dn.std() == pytest.approx(noise, rel=0.2, abs=0)
 
 
-def test_plate_without_atmosphere_to_digital_numbers(
-    write_run: RunWriter, tmp_path: Path
-) -> None:
+def test_plate_without_atmosphere_to_digital_numbers(write_run: RunWriter, tmp_path: Path) -> None:
     """Acceptance: ``L = rho E cos(zenith) / pi`` through the chain to the instrument's DN."""
     run = write_run(
         plate_scene(0.3), sensor_document(detector=DETECTOR), outputs=["radiance", "dn"]
@@ -272,9 +273,11 @@ def test_same_seed_and_any_tile_order_give_identical_files(
     write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Acceptance: the same seed gives the same bytes; so does another tile order."""
-    monkeypatch.setattr(pipeline, "TILE_PX", 16)
+    monkeypatch.setattr(renderer, "TILE_PX", 16)
     run = write_run(
-        busy_scene(), atmosphere="midlatitude_summer_clear", outputs=EVERYTHING,
+        busy_scene(),
+        atmosphere="midlatitude_summer_clear",
+        outputs=EVERYTHING,
         samples_per_pixel=4,
     )
     run_file(run, tmp_path / "a")
@@ -322,7 +325,9 @@ def test_surroundings_are_used_and_recorded(write_run: RunWriter, tmp_path: Path
     kwargs: dict[str, Any] = {"atmosphere": "midlatitude_summer_hazy", "samples_per_pixel": 2}
     plain = write_run(plate_scene(0.05), name="plain", **kwargs)
     bright = write_run(
-        plate_scene(0.05), name="bright", surroundings={"reflectance": 0.6, "name": "snow"},
+        plate_scene(0.05),
+        name="bright",
+        surroundings={"reflectance": 0.6, "name": "snow"},
         **kwargs,
     )
     a = run_file(plain, tmp_path / "a")

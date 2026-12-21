@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Literal
 
 from orss.atmosphere.spec.models import AtmosphereSpec
 from orss.errors import SpecValidationError
@@ -19,7 +20,7 @@ from orss.services.specs.crosscheck import (
     expand_scene,
     validate_run_documents,
 )
-from orss.services.specs.documents import check_text
+from orss.services.specs.documents import DocumentKind, check_text
 from orss.services.specs.presets import load_preset
 from orss.services.specs.run import RunSpec
 from orss.specs.codes import IssueCode
@@ -37,7 +38,7 @@ def load_project_bundle(
     Raises:
         SpecValidationError: no run among the inputs, or a document that does not validate.
     """
-    pinned = {(i.kind, i.name): i.revision_id for i in inputs}
+    pinned: dict[tuple[str, str], str] = {(str(i.kind), i.name): i.revision_id for i in inputs}
     runs = [i for i in inputs if i.kind == "run"]
     if len(runs) != 1:
         raise SpecValidationError(
@@ -52,9 +53,9 @@ def load_project_bundle(
         )
     issues: list[Issue] = []
 
-    def read(kind: str, name: str) -> object:
+    def read(kind: DocumentKind, name: str) -> object:
         text = get_document(root, kind, name, pinned[kind, name]).text
-        result = check_text(text, kind=kind, source=f"{kind}s/{name}.yaml")  # type: ignore[arg-type]
+        result = check_text(text, kind=kind, source=f"{kind}s/{name}.yaml")
         issues.extend(result.issues)
         if not result.ok:
             raise SpecValidationError(result.issues)
@@ -63,10 +64,10 @@ def load_project_bundle(
     run = read("run", runs[0].name)
     assert isinstance(run, RunSpec)  # noqa: S101 - checked by check_text
 
-    def referenced(kind: str) -> object:
+    def referenced(kind: Literal["scene", "sensor", "atmosphere"]) -> object:
         ref = getattr(run, kind)
         if getattr(ref, "preset", None) is not None:
-            return load_preset(kind, ref.preset)  # type: ignore[arg-type]
+            return load_preset(kind, ref.preset)
         return read(kind, ref.path.rpartition("/")[2].removesuffix(".yaml"))
 
     scene, sensor, atmosphere = (referenced(k) for k in ("scene", "sensor", "atmosphere"))

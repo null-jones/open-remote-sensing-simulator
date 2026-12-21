@@ -14,7 +14,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from orss.errors import RunRequestError, OrssError
+from orss.errors import OrssError, RunRequestError
 from orss.services.jobs.context import JobContext
 from orss.services.jobs.models import CostEstimate, OperationSpec
 from orss.services.jobs.registry import DEFAULT_REGISTRY, OperationRegistry
@@ -81,8 +81,9 @@ def _in_project(directory: Path) -> bool:
 def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRunResult:
     """Simulate the pinned run (or ``run_path``) into the job's output directory."""
     from orss.services.run.api import run_simulation
+    from orss.services.run.materials import needs_pack
     from orss.services.run.pipeline import SUMMARY_NAME
-    from orss.services.run.plan import load_run, needs_pack, open_materials
+    from orss.services.run.plan import load_run, open_materials
     from orss.services.run.project import load_project_bundle
 
     output = context.output_dir
@@ -100,9 +101,7 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
         if parameters.run_path is None:
             raise RunRequestError("submit with run_name, or give run_path")
         if _in_project(output):
-            raise RunRequestError(
-                "a project's job takes its run by run_name, not by a file path"
-            )
+            raise RunRequestError("a project's job takes its run by run_name, not by a file path")
         bundle, pack = load_run(parameters.run_path)
         base = Path(parameters.run_path).parent
 
@@ -153,9 +152,7 @@ def estimate_render_run(parameters: RenderRunParameters) -> CostEstimate:
     from orss.services.run.plan import load_run, plan_run
 
     bundle, pack = load_run(parameters.run_path)
-    plan = plan_run(
-        bundle, Path(parameters.run_path).parent, pack=pack, preview=parameters.preview
-    )
+    plan = plan_run(bundle, Path(parameters.run_path).parent, pack=pack, preview=parameters.preview)
     samples = plan.camera.rows * plan.camera.columns * plan.samples_per_pixel
     return CostEstimate(
         time_s=_ATMOSPHERE_S + samples / _SAMPLES_PER_S,

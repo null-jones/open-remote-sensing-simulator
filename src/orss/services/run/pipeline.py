@@ -17,6 +17,7 @@ import secrets
 import shutil
 import time
 from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from importlib.metadata import version as package_version
 from pathlib import Path
@@ -58,9 +59,6 @@ QUICKLOOK_NAME = "quicklook.png"
 SUMMARY_NAME = "summary.json"
 _MARKER = "orss.run_output"
 
-#: Side of a render tile, pixels. A tile's random numbers depend on its position, so this is a
-#: constant: changing it changes the noise of a run.
-TILE_PX = 64
 _STRIP_BYTES = 128 * 1024 * 1024
 _GAMMA = 2.2
 _TRUE_COLOUR_NM = (640.0, 550.0, 460.0)
@@ -103,23 +101,13 @@ class RunReport:
         return lines
 
 
-def windows(rows: int, columns: int) -> list[Window]:
-    """The render tiles of an image, row-major."""
-    side = TILE_PX
-    return [
-        Window(r, c, min(side, rows - r), min(side, columns - c))
-        for r in range(0, rows, side)
-        for c in range(0, columns, side)
-    ]
-
-
 def disk_bytes(plan: RunPlan, sky_bases: int = 6) -> int:
     """Upper estimate of the space a run needs while it works (scratch and output)."""
     pixels = plan.camera.rows * plan.camera.columns
     bands = plan.band_set.n_bands
     scratch = (1 + sky_bases) * plan.transfer_nm.size * 4
     spectral_layers = 4 * bands * 4 + 2 * bands  # radiance, two reflectances, DN, flags
-    labels = 4 * len(plan.materials.material_names) + 32
+    labels = 4 * len(plan.scene.labels.materials) + 32
     return pixels * (scratch + 2 * (spectral_layers + labels))
 
 
@@ -205,15 +193,15 @@ def execute_run(
         report = _execute(plan, staging, output, progress, check_cancelled, tile_order)
         if into_existing:
             for name in (PRODUCT_NAME, QUICKLOOK_NAME, SUMMARY_NAME):
-                os.replace(staging / name, output / name)
+                (staging / name).replace(output / name)
             staging.rmdir()
         else:
             _replaceable(output, overwrite)
             old = None
             if output.exists():
                 old = output.parent / f".{output.name}.old-{token}"
-                os.replace(output, old)
-            os.replace(staging, output)
+                output.replace(old)
+            staging.replace(output)
             if old is not None:
                 shutil.rmtree(old, ignore_errors=True)
     finally:
@@ -258,7 +246,7 @@ def _execute(
     scratch = staging / "scratch"
     scratch.mkdir()
     rows, columns = plan.camera.rows, plan.camera.columns
-    outputs = {"instance_mask" if o == "instance_id" else o for o in run.outputs}
+    outputs: set[str] = {"instance_mask" if o == "instance_id" else o for o in run.outputs}
 
     tell(0.0, "computing the atmosphere")
     tables = plan.atmosphere.compute_tables()
@@ -267,12 +255,8 @@ def _execute(
     tell(0.1, "building the scene")
     geometry = plan.atmosphere.geometry
     renderer = plan.backend.prepare(
+        plan.scene,
         RenderRequest(
-            scene=plan.bundle.expanded_scene,
-            surfaces=plan.materials.surfaces,
-            ground=plan.materials.ground,
-            base_dir=plan.base_dir,
-            scene_dir=plan.scene_dir,
             camera=plan.camera,
             solar_zenith_deg=geometry.solar_zenith_deg,
             solar_azimuth_deg=geometry.solar_azimuth_deg,
@@ -280,8 +264,8 @@ def _execute(
             wavelength_nm=plan.transfer_nm,
             samples_per_pixel=plan.samples_per_pixel,
             seed=run.seed,
-            material_count=len(plan.materials.material_names),
-        )
+            surface_reflectance="surface_reflectance" in outputs,
+        ),
     )
     transfer, truth, accumulator = _render(
         plan, renderer, scratch, len(tables.sky_bases), outputs, tell, tile_order
@@ -296,7 +280,7 @@ def _execute(
     stretch, quicklook = _quicklook(plan, tables, spectral["radiance"])
     Image.fromarray(quicklook, "RGB").save(staging / QUICKLOOK_NAME)
     labels = _labels(plan)
-    provenance = _provenance(plan, environment, labels, stretch)
+    provenance = _provenance(plan, environment, labels, stretch, renderer)
     layers = _layers(plan, spectral, truth, outputs)
     write_zarr(Product(layers, provenance), staging, PRODUCT_NAME)
     warnings = _warning_texts(plan, environment)
@@ -351,7 +335,7 @@ def _render(
     rows, columns = plan.camera.rows, plan.camera.columns
     nodes = plan.transfer_nm.size
     transfer = _memmap(scratch / "transfer.npy", np.float32, (rows, columns, 1 + bases, nodes))
-    materials = len(plan.materials.material_names)
+    materials = len(plan.scene.labels.materials)
     truth: dict[str, NDArray[Any]] = {}
     for name in sorted(outputs & set(_TRUTH_LAYERS)):
         _, dtype, *_ = _TRUTH_LAYERS[name]
@@ -362,35 +346,38 @@ def _render(
             scratch / "surface.npy", np.float32, (rows, columns, nodes)
         )
     accumulator = EnvironmentAccumulator((rows, columns))
-    tiles = windows(rows, columns)
+    tiles = renderer.windows()
     order = tiles if tile_order is None else list(tile_order(tiles))
-    for done, window in enumerate(order):
-        tell(0.1 + 0.7 * done / len(order), f"rendering tile {done + 1} of {len(order)}")
-        tile = renderer.render(window)
-        block = tile.transfer
-        accumulator.add(block)
-        where = (
-            slice(window.row, window.row + window.rows),
-            slice(window.column, window.column + window.columns),
-        )
-        transfer[(*where, 0)] = block.k_dir
-        for j, k_sky in enumerate(block.k_sky):
-            transfer[(*where, 1 + j)] = k_sky
-        for name, array in truth.items():
-            key = "surface_reflectance" if name == "surface_reflectance" else _TRUTH_LAYERS[name][0]
-            array[where] = tile.truth[key]
+    workers = renderer.workers
+    with ThreadPoolExecutor(workers) as pool:
+        for start in range(0, len(order), workers):
+            tell(
+                0.1 + 0.7 * start / len(order),
+                f"rendering tile {start + 1} of {len(order)}",
+            )
+            group = order[start : start + workers]
+            for window, tile in zip(group, pool.map(renderer.render, group), strict=True):
+                block = tile.transfer
+                accumulator.add(block)
+                where = (
+                    slice(window.row, window.row + window.rows),
+                    slice(window.column, window.column + window.columns),
+                )
+                transfer[(*where, 0)] = block.k_dir
+                for j, k_sky in enumerate(block.k_sky):
+                    transfer[(*where, 1 + j)] = k_sky
+                for name, array in truth.items():
+                    key = name if name == "surface_reflectance" else _TRUTH_LAYERS[name][0]
+                    array[where] = tile.truth[key]
     return transfer, truth, accumulator
 
 
 def _environment(
     plan: RunPlan, tables: AtmosphereTables, accumulator: EnvironmentAccumulator
 ) -> Environment:
-    materials = plan.materials
     warnings: tuple[Issue, ...] = plan.warnings
-    if materials.surroundings is None:
-        return accumulator.finalize(
-            tables, image_extent_m=plan.image_extent_m, warnings=warnings
-        )
+    if plan.surroundings is None:
+        return accumulator.finalize(tables, image_extent_m=plan.image_extent_m, warnings=warnings)
     surroundings = plan.bundle.run.surroundings
     assert surroundings is not None  # noqa: S101
     return environment_from(
@@ -398,7 +385,7 @@ def _environment(
         ReflectanceBackground(
             name=surroundings.name or f"{surroundings.reflectance.type} spectrum of the run",
             wavelength_nm=plan.transfer_nm,
-            reflectance=materials.surroundings,
+            reflectance=plan.surroundings,
         ),
         image_shape=(plan.camera.rows, plan.camera.columns),
         warnings=warnings,
@@ -441,9 +428,7 @@ def _assemble(
         "radiance": _memmap(scratch / "radiance.npy", np.float32, (rows, columns, bands))
     }
     if "toa_reflectance" in outputs:
-        cubes["toa_reflectance"] = _memmap(
-            scratch / "toa.npy", np.float32, (rows, columns, bands)
-        )
+        cubes["toa_reflectance"] = _memmap(scratch / "toa.npy", np.float32, (rows, columns, bands))
     if "surface_reflectance" in outputs:
         cubes["surface_reflectance"] = _memmap(
             scratch / "surface_bands.npy", np.float32, (rows, columns, bands)
@@ -481,9 +466,7 @@ def _assemble(
                 row_start=start,
             )
             if "dn" not in cubes:
-                cubes["dn"] = _memmap(
-                    scratch / "dn.npy", result.dn.dtype, (rows, columns, bands)
-                )
+                cubes["dn"] = _memmap(scratch / "dn.npy", result.dn.dtype, (rows, columns, bands))
                 cubes["saturated"] = _memmap(
                     scratch / "saturated.npy", np.bool_, (rows, columns, bands)
                 )
@@ -568,12 +551,12 @@ def _layers(
 
 
 def _labels(plan: RunPlan) -> dict[str, Any]:
-    materials = plan.materials
+    names = plan.scene.labels
     return {
-        "instance_mask": {str(i): name for i, name in sorted(materials.instance_names.items())},
-        "class_mask": {str(i): name for i, name in enumerate(materials.class_names)},
-        "material_id": {str(i): name for i, name in enumerate(materials.material_names)},
-        "abundance": list(materials.material_names),
+        "instance_mask": {str(i): name for i, name in sorted(names.instances.items())},
+        "class_mask": {str(i): name for i, name in enumerate(names.classes)},
+        "material_id": {str(i): name for i, name in enumerate(names.materials)},
+        "abundance": list(names.materials),
     }
 
 
@@ -590,7 +573,8 @@ def _quicklook(
     scaled = np.clip(np.nan_to_num(image / white), 0.0, 1.0) ** (1.0 / _GAMMA)
     pixels = np.floor(255.0 * scaled + 0.5).astype(np.uint8)
     pixels[~np.isfinite(image).all(axis=-1)] = (255, 0, 255)
-    true_colour = all(abs(centres[i] - w) <= 40.0 for i, w in zip(chosen, _TRUE_COLOUR_NM, strict=True))
+    shown = zip(chosen, _TRUE_COLOUR_NM, strict=True)
+    true_colour = all(abs(centres[i] - w) <= 40.0 for i, w in shown)
     stretch = {
         "description": (
             f"{'true' if true_colour else 'false'} colour: apparent reflectance at "
@@ -627,13 +611,14 @@ def _provenance(
     environment: Environment,
     labels: dict[str, Any],
     stretch: dict[str, Any],
+    renderer: Renderer,
 ) -> Provenance:
     extra = {
         "acquisition": plan.bundle.acquisition.to_dict(),
         "assembly": environment.provenance.to_dict(),
         "surroundings": environment.provenance.environment,
         "labels": labels,
-        "spectrum_draws": plan.materials.draws,
+        "renderer": renderer.provenance(),
         "material_pack_sha256": plan.pack_sha256,
         "attributions": list(plan.attributions),
         "geometry_problems": list(plan.geometry_problems),
@@ -657,6 +642,6 @@ def _provenance(
         renderer_version=plan.backend.version,
         input_documents_hash=plan.input_hash(),
         seed=plan.bundle.run.seed,
-        spectra=plan.materials.spectra,
+        spectra=plan.spectra,
         extra=_clean(extra),
     )

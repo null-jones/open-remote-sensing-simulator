@@ -15,17 +15,19 @@ from numpy.typing import NDArray
 
 from orss.atmosphere.solar_irradiance import SolarSpectrum, synthetic_solar_irradiance
 from orss.core import BandSet, SpectralGrid
-from orss.errors import SpecValidationError
+from orss.errors import MeshFormatError, RenderError, SpecValidationError
 from orss.instrument import band_set_from_spec, detector_parameters_from_spec
 from orss.instrument.params import DetectorParameters
 from orss.instrument.spec.models import CORE_SUPPORT_LOG2
+from orss.io import SpectrumSource
 from orss.materials.pack import MaterialPack
+from orss.render.scene import RenderScene
 from orss.scene.catalog import MaterialCatalog
 from orss.scene.spec import Mesh
 from orss.services.atmosphere import AtmosphereSetup, resolve_atmosphere
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_run
-from orss.services.run.materials import ResolvedMaterials, needs_pack, resolve_materials
+from orss.services.run.materials import RunSpectra, needs_pack
 from orss.services.run.renderer import RenderBackend, default_backend
 from orss.services.specs.crosscheck import RunBundle, load_run_bundle
 from orss.services.specs.files import read_relative_file
@@ -69,7 +71,9 @@ class RunPlan:
     transfer_nm: NDArray[np.float64]
     samples_per_pixel: int
     atmosphere: AtmosphereSetup
-    materials: ResolvedMaterials
+    scene: RenderScene
+    spectra: tuple[SpectrumSource, ...]
+    surroundings: NDArray[np.float64] | None
     detector: DetectorParameters | None
     backend: RenderBackend
     pack_sha256: str | None
@@ -192,13 +196,6 @@ def plan_run(
     settings = preview_settings or PreviewSettings()
     warnings: list[Issue] = list(bundle.warnings)
 
-    problems = [
-        Issue("scene", path, IssueCode.UNSUPPORTED_BY_BACKEND, message)
-        for path, message in backend.check(scene)
-    ]
-    if problems:
-        raise SpecValidationError(problems)
-
     camera = Camera.of(sensor, bundle.acquisition)
     if camera.footprint() is None:
         document, _, path = bundle.acquisition.sources["view_zenith_deg"].partition(":")
@@ -255,21 +252,23 @@ def plan_run(
     warnings.extend(atmosphere.warnings)
 
     needed = [b.support_nm(CORE_SUPPORT_LOG2) for b in sensor.band_table()]
-    surroundings = run.surroundings
-    materials = resolve_materials(
-        scene,
-        wavelength_nm=transfer_nm,
-        seed=run.seed,
-        pack=pack,
-        needed_nm=needed,
-        surroundings=None if surroundings is None else surroundings.reflectance,
-    )
-    warnings.extend(materials.warnings)
+    resolver = RunSpectra(transfer_nm, pack, needed)
+    surroundings = None
+    if run.surroundings is not None:
+        surroundings = resolver.surroundings(run.surroundings.reflectance, run.seed)
+    prepared = resolver.prepare(scene)
+    try:
+        compiled = backend.compile(prepared, resolver, run.seed, base / scene_dir)
+    except (RenderError, MeshFormatError) as exc:
+        raise SpecValidationError(
+            [Issue("scene", "/objects", IssueCode.UNSUPPORTED_BY_BACKEND, str(exc))]
+        ) from exc
+    warnings.extend(resolver.warnings)
 
     geometry = check_run(bundle, base, scene_dir).geometry
     attributions: Sequence[object] = ()
     sha = None
-    if pack is not None and materials.spectra:
+    if pack is not None and resolver.used:
         sha = pack.content_sha256
         attributions = pack.metadata.get("attributions", ())
     return RunPlan(
@@ -282,7 +281,9 @@ def plan_run(
         transfer_nm,
         samples,
         atmosphere,
-        materials,
+        compiled,
+        resolver.spectra,
+        surroundings,
         detector,
         backend,
         sha,
@@ -291,4 +292,3 @@ def plan_run(
         tuple(f"{p.code}: {p.message}" for p in geometry.problems),
         preview,
     )
-
