@@ -396,7 +396,7 @@ def test_job_error_info_bounds_whatever_it_is_given() -> None:
     stored = _error_info(exc)
     assert len(stored.message) == 2000
     assert "\x1b" not in stored.message
-    assert len(error_info(exc).message) == 5000 + len("bad\x1b[0m")  # the adapter's form is whole
+    assert len(error_info(exc).message) == 2000  # the adapter's form is bounded too
 
 
 @pytest.mark.parametrize(
