@@ -20,7 +20,7 @@ Live state of the work packages in [WORK_PACKAGES.md](WORK_PACKAGES.md). Updated
 | WP-1.4 | Atmosphere interface + analytic backend | Split into sub-packages 1.4a–d (Sonnet) | `wp/1.4-atmosphere` (integration) | pending | Restarted from scratch; nothing was saved. 1.4a in development |
 | WP-1.5 | Render interface + Mitsuba backend | Blocked on 0.2, 1.1–1.4 | | | |
 | WP-1.6 | Instrument model v0 | Blocked on 1.1, 1.2 | | | |
-| WP-1.7 | Product I/O | Split into sub-packages 1.7a–d (Sonnet) | `wp/1.7-product-io` (integration) | pending | Implementation saved from the first agent (about 3,000 lines, lint and types clean, tests begun). 1.7c in development |
+| WP-1.7 | Product I/O | Split into sub-packages 1.7a–d (Sonnet) | `wp/1.7-product-io` (integration) | pending | 1.7c (ENVI) merged into the integration branch: 261 tests, 4 bugs fixed. 1.7a, 1.7b, 1.7d in development |
 | WP-1.8 | Services, project store, jobs | Blocked on 1.2 | | | |
 | WP-1.9 | libRadtran backend | Blocked on 1.4 | | | |
 | WP-1.10 | End-to-end pipeline + L1 suite | Blocked on 1.5–1.8 | | | |
@@ -36,6 +36,7 @@ Live state of the work packages in [WORK_PACKAGES.md](WORK_PACKAGES.md). Updated
 ## Open questions for the owner
 
 - None blocking. D4 (first ML task) is needed before Phase 5.
+- Asset library (ASSET_LIBRARY.md section 10): which scale matters first (satellite, airborne or drone); any object classes missing from the initial list; whether the library should be a separate repository.
 
 ## Decision log
 
@@ -45,4 +46,6 @@ Live state of the work packages in [WORK_PACKAGES.md](WORK_PACKAGES.md). Updated
 | 2026-12-20 | Repository is private under `null-jones`. Licence Apache-2.0. |
 | 2026-12-20 | CPU-only development until a GPU is available. |
 | 2026-12-20 | Tooling: mise, uv, ruff. No runtime units library; unit suffixes in names. |
+| 2026-12-20 | Owner requirement: user-interface work (Web Studio and any advanced interface) must be verified by using the running app; see ORCHESTRATION.md. |
+| 2026-12-20 | Owner requirement: plan and build an asset library binding 3D objects to spectral materials; plan and initial list in ASSET_LIBRARY.md. |
 | 2026-12-20 | Development agents changed from Opus 5.5 High to Sonnet, with smaller scopes (owner's instruction after the usage limit was reached). Review stays at package level. In-flight Opus work on WP-1.2 and WP-0.3 finishes as started. |

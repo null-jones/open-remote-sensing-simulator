@@ -19,8 +19,37 @@ Public API::
     pack.exclusions  # every rejected spectrum with a reason code
 
 Rules, thresholds and their justification: ``docs/physics/materials.md``.
+
+Constants:
+
+* ``ALBEDO_GEOMETRIES``: geometries whose reflectance is an albedo (directional-hemispherical,
+  bihemispherical).
+* ``REFLECTANCE_FACTOR_GEOMETRIES``: geometries whose reflectance is a reflectance factor, which
+  can exceed 1 (biconical, hemispherical-conical, hemispherical-directional, bidirectional).
+* ``DEFAULT_GEOMETRIES``: the geometries a default :class:`Selection` admits.
+* ``SELECTABLE_QUANTITIES``: the quantities a pack can hold (reflectance, transmittance,
+  emissivity).
+* ``COMMERCIAL_REDISTRIBUTABLE``: the default :class:`LicencePolicy`.
+* ``ANY_STATED``: the :class:`LicencePolicy` that admits every stated licence.
+
+Errors (all derive from :class:`MaterialError`): :class:`CollectionFormatError`,
+:class:`UnsupportedFormatVersionError`, :class:`DuplicateCollectionError`,
+:class:`UnusableAxisError`, :class:`InvalidSelectionError`, :class:`MaterialPackFormatError`,
+:class:`PackExistsError`, :class:`UnknownMaterialClassError`, :class:`UnknownSpectrumError`.
 """
 
+from orss.errors import (
+    CollectionFormatError,
+    DuplicateCollectionError,
+    InvalidSelectionError,
+    MaterialError,
+    MaterialPackFormatError,
+    PackExistsError,
+    UnknownMaterialClassError,
+    UnknownSpectrumError,
+    UnsupportedFormatVersionError,
+    UnusableAxisError,
+)
 from orss.materials.build import build_pack
 from orss.materials.collection import CollectionFile, SourceRow, open_collection
 from orss.materials.licence import (
@@ -51,18 +80,28 @@ __all__ = [
     "SELECTABLE_QUANTITIES",
     "ClassRule",
     "CollectionFile",
+    "CollectionFormatError",
+    "DuplicateCollectionError",
     "Exclusion",
     "ExclusionReport",
+    "InvalidSelectionError",
     "LicenceDecision",
     "LicenceOutcome",
     "LicencePolicy",
+    "MaterialError",
     "MaterialPack",
+    "MaterialPackFormatError",
+    "PackExistsError",
     "PackSpectrum",
     "ProcessingOptions",
     "ReasonCode",
     "Selection",
     "SourceRow",
     "SpectrumRecord",
+    "UnknownMaterialClassError",
+    "UnknownSpectrumError",
+    "UnsupportedFormatVersionError",
+    "UnusableAxisError",
     "build_pack",
     "open_collection",
 ]
