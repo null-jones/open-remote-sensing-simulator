@@ -2,8 +2,8 @@
 slugs and project ids, a project recreated under a slug, project deletion that knows the jobs,
 a workspace runner that refuses raw paths, stored error details, pagination, change counter."""
 
+import contextlib
 import json
-import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -28,7 +28,7 @@ from orss.services.jobs import (
     delete_project,
 )
 from orss.services.jobs import models as models_module
-from orss.services.jobs._layout import JOB_ID_PATTERN, OutcomeFile
+from orss.services.jobs._layout import OutcomeFile
 from orss.services.projects import Workspace
 
 QUICK = {"steps": 1, "step_interval_s": 0}
@@ -110,7 +110,10 @@ def test_error_texts_in_a_client_view_name_placeholders_not_server_paths(
             "finished_utc": "2026-01-01T00:00:00Z",
             "error": {
                 "code": "unsafe_job_output",
-                "message": f"refused {record.output_dir} in {record.project_root} ({ws_runner.jobs_dir})",
+                "message": (
+                    f"refused {record.output_dir} in {record.project_root} "
+                    f"({ws_runner.jobs_dir})"
+                ),
                 "details": {"path": record.output_dir, "nested": [record.project_root]},
                 "detail": f"File {ws_runner.jobs_dir}/x.py",
                 "field_errors": [{"path": "p", "message": record.output_dir}],
@@ -383,17 +386,15 @@ def test_every_submit_argument_an_adapter_forwards_is_safe(
         attempts.append({"project": "site", "parameters": params})
     attempts += [
         {"project": "site", "project_root": "/etc"},
-        {"project": "site", "output_dir": "/tmp/x"},
+        {"project": "site", "output_dir": str(tmp_path / "x")},
         {"project": "site", "run_name": "main", "inputs": []},
     ]
     before = _tree(workspace.root)
     assert attempts
     for attempt in attempts:
         params = attempt.pop("parameters", QUICK)
-        try:
+        with contextlib.suppress(OrssError):  # a refusal with a stable code is the contract
             ws_runner.submit("test.sleep_count", params, **attempt)
-        except OrssError:
-            pass  # a refusal with a stable code: that is the contract
         # any other exception type escapes this try and fails the test
     for job in ws_runner.list_jobs(limit=1000).jobs:
         ws_runner.wait(job.job_id, 60)
@@ -401,7 +402,6 @@ def test_every_submit_argument_an_adapter_forwards_is_safe(
     new = {p for p in after - before if not p.startswith("site/outputs/job-")}
     assert new == set()
     assert not (tmp_path / "x").exists()
-    assert not Path("/tmp/x").exists() or Path("/tmp/x").stat().st_size >= 0  # untouched by us
 
 
 def test_hostile_parameters_are_refused_by_explicit_checks_not_by_exceptions(
@@ -430,11 +430,7 @@ def test_programming_errors_are_not_client_errors(
     monkeypatch.setattr(runner_module, "_estimate_of", broken)
     with pytest.raises(TypeError, match="a bug in the runner"):
         runner.submit("test.sleep_count", QUICK)
-    monkeypatch.setattr(
-        runner_module, "tail_lines", lambda *a, **k: (_ for _ in ()).throw(ValueError("bug"))
-    )
-    job_id = runner.list_jobs().jobs  # nothing was created
-    assert job_id == ()
+    assert runner.list_jobs().jobs == ()  # nothing was created
 
 
 def test_flags_are_exactly_booleans() -> None:
@@ -582,7 +578,3 @@ def test_a_queue_position_change_moves_the_change_counter(
     assert listed[third.job_id].change_counter == after.change_counter  # same in listings
     runner.cancel(third.job_id)
     runner.cancel(blocker.job_id)
-    started = runner.status(blocker.job_id)
-    assert started.change_counter >= 0
-    assert JOB_ID_PATTERN.fullmatch(second.job_id)
-    assert os.getpid()

@@ -200,7 +200,7 @@ def test_non_cooperative_job_is_terminated_at_the_hard_deadline(
         output_dir=out,
         cancel_grace_s=0.5,
     )
-    started = wait_for_start(runner, job.job_id)
+    wait_for_start(runner, job.job_id)
     worker_pid = runner.inspect(job.job_id).worker_pid
     assert worker_pid is not None
     runner.cancel(job.job_id)
