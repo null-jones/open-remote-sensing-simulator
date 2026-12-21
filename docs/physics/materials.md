@@ -163,6 +163,39 @@ albedos_only = build_pack(paths, grid, selection=Selection(geometries=ALBEDO_GEO
 print(albedos_only.metadata["selection"]["geometries"])
 ```
 
+### 2.x Building from JSON: the build request
+
+A service that builds packs from JSON (HTTP, MCP, the web app) passes a `BuildRequest` instead of
+Python objects: `build_pack(paths, grid, request={...})` takes the model, a mapping or a JSON
+string. It holds the selection, the processing options, the class rules and the licence policy
+**by name** (`commercial_redistributable` or `any_stated`), a `schema_version` and an optional
+`created`; unknown fields are refused. The dataclasses (`Selection`, `ProcessingOptions`,
+`ClassRule`) stay the internal form and the one place where a value is checked in depth; the model
+checks types, vocabularies and obvious bounds, and its JSON Schema
+(`build_request_json_schema()`, draft 2020-12, in the style of `orss schema export`; wiring it into
+that command is the services layer's) carries the descriptions, enums and defaults. An invalid
+request raises `InvalidBuildRequestError` whose `issues` start with the field path and say what is
+valid.
+
+```python
+from orss.errors import InvalidBuildRequestError
+
+built = build_pack(
+    paths,
+    grid,
+    request={
+        "selection": {"categories": ["soil", "vegetation"]},
+        "class_rules": [{"class_name": "ground", "categories": ["soil"]}],
+        "licence_policy": "commercial_redistributable",
+    },
+)
+print(len(built), built.classes)
+try:
+    build_pack(paths, grid, request={"selection": {"geometries": ["biconical", "wide"]}})
+except InvalidBuildRequestError as error:
+    print(error.issues[0])
+```
+
 ## 3. Licence policies
 
 A **policy** (`LicencePolicy`) is data: a name, an allowlist of exact SPDX licence keys, an
@@ -490,8 +523,8 @@ the pack range, in nm (converted from the source's unit: `um` times 1000; `cm-1`
 ### 5.3 The per-run view
 
 A pack keeps partly measured spectra on **its** grid. A run has **its own** spectral grid and a
-sensor that needs only some wavelengths. `pack.for_run(grid, needed, leave_out_nm=(), fill=None)`
-returns a `RunView` of the spectra that can be used for that run.
+sensor that needs only some wavelengths. `pack.for_run(grid, needed, leave_out_nm=(), fill=None,
+progress=None)` returns a `RunView` of the spectra that can be used for that run.
 
 ```python
 from orss.materials import OPAQUE_WATER_VAPOUR_NM
@@ -517,8 +550,10 @@ Environment* 113 (2009) S17-S24, on these two bands). The limits are the convent
 windows of hyperspectral products, a convention and not a measured property: give your own for a
 different atmosphere. The needed ranges are merged and the left-out ranges subtracted
 (`view.requested_ranges_nm`, `view.left_out_ranges_nm`, `view.needed_ranges_nm`); a needed range
-outside the pack's grid or the run grid, or nothing left to need, raises
-`InvalidRunRequestError` (it names what to change).
+outside the pack's grid or the run grid, nothing left to need, or a range (or what a left-out range
+leaves of it) narrower than 1e-6 nm raises `InvalidRunRequestError` (it names what to change; if
+every number is below 50 it says the values look like micrometres and gives the nanometre
+version).
 
 *What is kept.* A spectrum is kept if it is measured over **every needed wavelength**, tested on
 both grids: every pack grid point and every run grid point whose bin (the grid's bin edges: the
@@ -548,14 +583,47 @@ patterns of missing values and random ranges.
 finite reflectance at every transfer wavelength (ADR-0001: one NaN knot makes every band NaN), so
 a view that is NaN somewhere cannot go to the renderer as it is. The view does not fill by
 default: a filled value is not a measurement, and it should never appear without being asked for.
-`fill="nearest"` (`FillPolicy.NEAREST`) is the explicit, opt-in way: each NaN is replaced by the
-nearest measured value of the same spectrum (the lower wavelength on a tie), which extends the
-end of the measured range as a constant and bridges a hole as a step. Every range it filled is
-recorded per spectrum in `view.filled_ranges_nm` (bin edge to bin edge), what was measured before
-the fill in `view.measured_ranges_nm`, and the policy in `view.fill`; a spectrum that needs no fill
-has none. The values inside the needed ranges are never changed by the fill. A caller that
-fills should treat the filled wavelengths as unconstrained: they lie outside what the sensor
-needs, or in the ranges that were left out because the atmosphere hides them.
+`fill="linear"` (`FillPolicy.LINEAR`, the recommended fill) and `fill="nearest"`
+(`FillPolicy.NEAREST`) are the explicit, opt-in ways:
+
+* **linear**: inside a gap between two measured values of the spectrum, the straight line in
+  wavelength between the nearest measured value on each side, `v0 + (v1 - v0) (w - w0) / (w1 - w0)`;
+  beyond the first or last measured value, that value held (never extrapolated with a slope).
+  A convex combination of measured values, so it stays in [0, 1].
+* **nearest**: the nearest measured value everywhere (the lower wavelength on a tie): a step
+  across a gap, a constant beyond the ends.
+
+*Why linear is recommended.* The nearest value is a step, and a step is wrong where a spectrum
+slopes through an unmeasured gap. The review of WP-1.3b measured it on laboratory vegetation
+spectra that are measured except inside the opaque water bands: the median absolute error of the
+nearest-value fill against the true values was 0.19 at 1400 nm and 0.096 at 1875 nm; the straight
+line between the measured edges gave 0.054 and 0.013. (The measurement is the reviewer's; the test
+`tests/materials/test_view_spectra.py::test_linear_fill_is_the_straight_line_between_the_measured_edges`
+checks the rule itself against the closed form.) Neither fill is a measurement: both are recorded.
+
+Every range it filled is recorded per spectrum in `view.filled_ranges_nm` (bin edge to bin edge),
+what was measured before the fill in `view.measured_ranges_nm`, and the policy in `view.fill`; a
+spectrum that needs no fill has none. The values inside the needed ranges are never changed by the
+fill. A caller that fills should treat the filled wavelengths as unconstrained: they lie outside
+what the sensor needs, or in the ranges that were left out because the atmosphere hides them.
+
+*Memory.* `for_run` tests the pack grid in blocks without copying the values, resamples only the
+spectra that pass that test, in blocks of about four million values, and hands the one float32
+result array to the view without a copy. On the real 24,654-spectrum pack (5 nm grid, needed
+450 to 2400 nm minus the opaque water bands, 8,883 spectra kept) the peak resident memory above the
+loaded pack (279 MiB) went, for run grids of 5, 2.5 and 1 nm, from +227, +487 and +1,123 MiB to +146,
++208 and +299 MiB. `progress(stage, done, total)` is called after each block (stages
+`checking the pack grid` and `resampling to the run grid`, counts of spectra).
+
+**A view spectrum is not a pack spectrum.** What the view hands out (`view.get(id)`, iteration,
+`view.sample`, `sampler.draw`) is a `ViewSpectrum`: `record` (the pack's `SpectrumRecord`, which
+describes the spectrum on the **pack** grid), `values` (the run grid), and the run-grid facts
+computed from those values: `has_missing` (always `numpy.isnan(values).any()`),
+`measured_ranges_nm` (the runs of finite run-grid values before any fill) and `filled_ranges_nm`.
+Use these, not the record's `has_missing` and `measured_ranges_nm`, which differ whenever the run
+grid or the fill changes the answer (on the real pack, 3,414 spectra with NaN on the run grid had
+a pack record that said `has_missing=False`, and with a fill 15,869 spectra without NaN said
+True). A property test checks the invariant on every spectrum of random views.
 
 The view also records the content hash of the pack it was made from (`view.pack_sha256`) and
 whether the grids were equal (`view.same_grid`). It is immutable.
@@ -583,6 +651,19 @@ the scales and counts) when sampled, unless the caller chooses `SamplingOptions(
 (only that scale is drawn, and the probabilities are over it), or accepts the mix with
 `SamplingOptions(mixed_scales=True)` (one pile). A class with a single scale needs no choice.
 
+*Options per class and per draw.* The class that needs the choice is not the same for every class
+(vegetation holds leaf and canopy spectra, soil only samples), so the options are chosen at three
+levels, the most specific winning: `sampler.draw(class_name, n, options=...)` for one draw,
+`view.sampler(seed, options_by_class={"vegetation": SamplingOptions(scale="canopy")})` for a class,
+`view.sampler(seed, options)` for the rest. The probabilities of a class under one set of options
+are computed once and kept in the sampler. `SamplingOptions` is immutable and hashable: its
+`weights` are copied into a read-only mapping when it is made (changing your dict afterwards
+changes nothing), may be Python or NumPy numbers, must each be finite and >= 0, and must sum to a
+finite number greater than 0: weights of 1e308 each overflow when added and are refused instead of
+being normalised to zero. A bad `seed` (not a non-negative integer or a `SeedSequence`), an `options`
+that is a dict (use `SamplingOptions.from_dict`) or an `options_by_class` that is not a mapping
+raise `SamplingError`.
+
 *Independence of classes.* `view.sampler(seed)` returns a `ClassSampler` whose draws of each class
 come from a generator of its own: `numpy.random.default_rng` of a `SeedSequence` with the seed's
 entropy and a spawn key extended by four 32-bit words of the SHA-256 of the class name
@@ -591,10 +672,17 @@ the same seed and class name give the same stream everywhere. The draws of one c
 stream, so keep the sampler for a run. `view.sample(class_name, rng)` draws one spectrum with a
 generator the caller owns; draws of several classes from one generator share its stream and are
 order dependent, so use the sampler where that matters. All randomness comes from a `Generator`;
-no global state is read or changed.
+no global state is read or changed. (`MaterialPack.sample_uniform(class_name, rng)` is the
+uniform draw over the **whole pack**: it ignores the scale, can return a spectrum with NaN, and is
+for inspection; a renderer uses the view's sampler.)
 
 ```python
-sampler = view.sampler(np.random.SeedSequence(2026))
+from orss.materials import SamplingOptions
+
+sampler = view.sampler(
+    np.random.SeedSequence(2026),
+    options_by_class={"vegetation": SamplingOptions(mode="uniform")},
+)
 drawn = sampler.draw("vegetation", 3)
 print([d.record.spectrum_id for d in drawn])
 print(view.probabilities("vegetation"))
@@ -682,7 +770,7 @@ the rule's second level then does the work: material names.
 
 `pack.save(path)` writes **one Parquet file**, atomically (section 6.7), readable with any Parquet
 reader. `MaterialPack.load(path)` reads it back, refusing a file that is oversized (6.5), malformed,
-corrupted or not self-consistent (6.6). It does **not** make the file trustworthy: see 6.4.
+corrupted or not self-consistent (6.6). It does **not** make the file trustworthy: see 6.4 and the `expected_sha256` argument of 6.6.
 
 ### 6.1 Layout
 
@@ -772,6 +860,16 @@ not NaN: the constructor refuses anything else, and so does `load`.
 
 ### 6.2 What `load` produces
 
+`MaterialPack(grid, values, records, metadata)` is as strict as `load`: it sets the format
+version itself (a different `pack_format_version` in `metadata` is refused), requires the `sources`
+and `exclusions` sections, refuses unknown or missing footer keys (naming them), non-JSON metadata
+and text a file cannot store (a lone surrogate), ignores the derived keys, and re-runs the licence
+and accounting checks of 6.6 step 4. So every way of making a pack (`build_pack`, `load`,
+`render_ready`, the constructor, an upgraded 2.0 file) produces one that `save` writes and `load`
+reads back; `tests/materials/test_pack_integrity.py` round-trips each. `pack.format_version` is the
+format version of the file the pack was read from ("2.0.0" for an upgraded file), and
+`pack.metadata["pack_format_version"]` is the version a `save` writes.
+
 `values` is read row group by row group into one float32 array; the metadata columns stay Arrow
 arrays (strings as dictionaries); the `SpectrumRecord` objects of `pack.records` are made, 1,024 at a
 time, when first used. Loading the 24,652-spectrum pack above takes 0.8 s and 260 MB peak (it took
@@ -792,7 +890,7 @@ A patch changes no field.
 | 1.0.0 | First format: one row per spectrum, everything else in one footer JSON, an Arrow schema copy. |
 | 1.1.0 | Partly measured spectra: `measured_*`, `missing_*`, `filled_*`, `clip_*`, `noise_sigma_*`, `has_missing`, NaN in `values`. |
 | 2.0.0 | **Major.** Sources and exclusion report moved to section row groups; `licence_definitions` and `citations` derived, no longer stored; no Arrow schema copy, no statistics; page checksums; `values` as a plain list; new content hash encoding (6.4); limits (6.5); consistency checks on load (6.6). A 1.x file is refused: rebuild it. |
-| 2.1.0 | **Minor** (WP-1.3h). Added record columns: `reflectance_tier`, `scale`, `measurement_instrument_type`, `simulated`, `bandpass_fwhm_nm`, `bin_mean_count`, `point_value_count`, `point_value_low_nm`, `point_value_high_nm`, `point_ranges_recorded` (10 of the 48 record columns); no footer key. The selection records `include_simulated`. |
+| 2.1.0 | **Minor** (WP-1.3h; no format change in WP-1.3j: the record fields `missing_ranges` and `clip_ranges` are named `missing_ranges_nm` and `clip_ranges_nm` in the API, and the columns `missing_low_nm`, `clip_first_nm` and so on already carried the unit). Added record columns: `reflectance_tier`, `scale`, `measurement_instrument_type`, `simulated`, `bandpass_fwhm_nm`, `bin_mean_count`, `point_value_count`, `point_value_low_nm`, `point_value_high_nm`, `point_ranges_recorded` (10 of the 48 record columns); no footer key. The selection records `include_simulated`. |
 
 A change that adds a field in a later release is a new minor (2.2.0), with its row added here.
 
@@ -802,16 +900,23 @@ the file holds (`orss.materials.pack._upgrade`): the tier from the geometry; `bi
 from the bin-mean share (`step_ratio`) and the number of finite values, `point_value_count` the
 rest; the scale `unknown` (the instrument type was not recorded, and the rule refuses to guess);
 no instrument type, `simulated` flag or bandpass; and `point_ranges_recorded` false. The pack in
-memory reads as the current version and has the **current** content hash, which differs from the
-file's; saving it writes format 2.1.0. A file of a greater minor than this reader's is refused.
+memory has the **current** content hash, which differs from the file's, and reports the file's
+true version as `pack.format_version` ("2.0.0"); saving it writes format 2.1.0. A file of a greater
+minor than this reader's is refused.
+
+**The column rule.** A file is read with the columns of the version it declares and no others: a
+file declaring 2.0.x must have exactly the 38 record columns of 6.1 without the ten of 2.1.0, and
+one that carries a 2.1-only column (`scale`, `simulated`, ...) is refused with a message naming the
+columns, as is a 2.1 file missing one. Re-encoding a pack as "2.0.0" with a recomputed hash
+therefore does not make it load as a 2.0 pack with the scales silently dropped.
 
 ### 6.4 The content hash
 
 `content_sha256` is an **unkeyed SHA-256**. It protects against accidental corruption (a bad disk, a
 truncated copy, a flipped bit) and identifies a pack's content for provenance: equal content, equal
 hash. It is **not tamper protection**: anyone who edits a pack can recompute it, and the result loads.
-What `load` does beyond it is in 6.6; the one thing that makes a service independent of what a file
-claims is `load(path, policy=...)`.
+What `load` does beyond it is in 6.6. What protects against a *relabelled* pack is **provenance**:
+`load(path, expected_sha256=...)` with a hash the caller obtained from a trusted source (6.6 step 5).
 
 The hash covers everything the API returns. It is SHA-256 of these parts in order, each framed as
 `u32 little-endian length of the label | label (UTF-8) | u64 little-endian length of the payload |
@@ -828,7 +933,8 @@ payload`:
    * string: part `c.lengths` (int64 little-endian per row, UTF-8 byte length) then `c.bytes` (the
      UTF-8 bytes concatenated);
    * `double`, `int64`: part `c`, little-endian, one per row; `bool`: one byte per row;
-   * nullable (`dataset_id`, `noise_sigma_median`, `noise_sigma_max`): first part `c.valid` (one byte per
+   * nullable (`dataset_id`, `measurement_instrument_type`, `noise_sigma_median`, `noise_sigma_max`,
+     `bandpass_fwhm_nm`, `simulated`): first part `c.valid` (one byte per
      row, 1 for a value), then the parts above with a null counted as the empty string, 0 or false;
    * list: part `c.row_lengths` (int64 per row), then the flattened items as a column named `c.item`.
 6. `values`: all spectra, row after row, as little-endian float32 (NaN bits as they are).
@@ -840,11 +946,30 @@ records the hash of a fixed pack as a literal.
 
 `MaterialPack.load(path, *, policy=None, limits=DEFAULT_PACK_LIMITS)`. A file over a bound is refused
 with `PackLimitError` (a `MaterialPackFormatError`) whose `limit` names the field of `PackLimits`.
-The bounds are checked from the footer length word, the footer and the column-chunk metadata
-(`num_values`, `total_uncompressed_size`) **before** any data page is decoded; string columns are read
-as dictionaries, so a repeated long string is measured, not expanded. Exact lengths of strings and
-lists and the decoded metadata total are checked after each row group is read and before it is
-expanded.
+What is checked, and from what, **before** any data page is decoded:
+
+* the footer length word and the footer's size (`max_footer_bytes`);
+* from the footer's Thrift bytes, read by a small reader of our own (`_parquet_footer.py`: pyarrow 26
+  aborts the whole process when it builds the metadata object of a column chunk from a footer
+  whose size fields were flipped, and `load` must not), for **every column chunk** of every row
+  group, the `num_values` and the uncompressed size, which are what bound what decoding would
+  allocate (the compressed or encoded `total_byte_size` does not: run-length and dictionary pages
+  make a 25-million-value list a few kilobytes on disk):
+  * a scalar column has one slot per row;
+  * `values` has exactly rows x grid points slots (`max_value_bytes`); another count is refused as
+    a length that differs from the grid;
+  * every other list column has at most rows x `max_list_length` items (`max_list_length`);
+  * a text column's uncompressed size is at most slots x (`max_string_bytes` + 16) + 64 KiB;
+  * the numeric record columns' slots, at 8 bytes each, are summed against `max_record_bytes`;
+  * a section row group has one slot per column and `section_data` at most `max_section_bytes`
+    plus 4,096 bytes of framing uncompressed.
+
+Strings are read as dictionaries, so a repeated long string is measured, not expanded. The exact
+lengths of strings and lists and the decoded metadata total are checked after each row group is
+read and before it is expanded. The limits apply under both presets; a refused bomb costs a few
+megabytes (WP-1.3j measured, peak resident memory above the interpreter: a 25-million-float `values`
+cell 425 MiB before, 0.4 MiB after; a 12.5-million-item list column 285 MiB before, 0.4 MiB after;
+`tests/materials/test_pack_bombs.py`, in a subprocess).
 
 | `PackLimits` field | Default | Tight preset | What it bounds | Origin of the default |
 |---|---|---|---|---|
@@ -862,18 +987,20 @@ expanded.
 spectra on up to 2,500 points. A refused file costs a few megabytes of memory
 (`tests/materials/test_pack_limits.py` measures peak resident memory in a subprocess).
 
-One residual risk: the page header inside a Parquet file carries its own uncompressed size, which
+One residual risk, which the footer check does not remove: the page header inside a Parquet file carries its own uncompressed size, which
 Arrow trusts; a file that lies in a page header can make Arrow allocate up to that one page's
 claimed size (below 2 GiB) before it fails. `load` checks the footer's sizes, not the page headers.
 
 ### 6.6 What `load` verifies, and what it does not
 
-In this order; each failure is a `MaterialPackFormatError` (or a subclass) naming the file.
+In this order; each failure is a `MaterialPackFormatError` (or a subclass) naming the file. A path with no file is a `PackNotFoundError` (also a `FileNotFoundError`, not a format error). `load` takes an optional `progress(stage, done, total)` callback for long loads.
 
 1. **Limits** (6.5).
 2. **Structure.** A Parquet file with exactly the columns and types of 6.1 in that order, the one
    footer key and no other key-value entry; JSON footer with exactly the keys above (an unknown key
-   is refused); format version (6.3); a valid grid (finite, strictly increasing, 100 nm to 1 mm);
+   is refused, and so is a key given twice anywhere in the footer JSON: the last would win silently
+   and the hash would not change); format version (6.3); a valid grid (finite, strictly increasing,
+   at most `max_grid_points`: the 100 nm to 1 mm extent is checked by `build_pack`, not by `load`);
    Parquet page checksums (written and verified: pyarrow 26 supports both); every `values` list of
    the grid's length with no nulls; values in [0, 1] or NaN, and NaN exactly where `has_missing`;
    no nulls in non-nullable columns; finite numbers; parallel range lists of equal length; sorted,
@@ -897,14 +1024,52 @@ In this order; each failure is a `MaterialPackFormatError` (or a subclass) namin
    * no id is both in the pack and in the exclusion report, and for each collection spectra plus
      exclusions equal the `num_rows` of its source (so adding or removing spectra or report
      entries is caught).
-5. **Your policy.** `load(path, policy=p)` additionally requires every spectrum's licence to be
-   admitted by `p`, run against the stored licence definitions: a service that must not serve
-   non-commercial data passes `COMMERCIAL_REDISTRIBUTABLE` whatever the file says
-   (`PackLicenceError`, spectrum named).
+5. **Your policy, and where the file came from.**
+   * `load(path, policy=p)` additionally requires every spectrum's licence to be admitted by `p`,
+     run against the licence definitions stored **in the same file** (`PackLicenceError`, spectrum
+     named). It checks that the file's claims are consistent with `p`; it does **not** protect
+     against a file whose claims were changed: a pack relabelled through the public API (the
+     records changed to `CC-BY-4.0`, the recorded policy and counts changed with them, saved) is
+     self-consistent and loads under `policy=COMMERCIAL_REDISTRIBUTABLE`.
+   * `load(path, expected_sha256=h)` compares the file's recorded content hash with `h` (64
+     lower-case hex digits) **before any data is read** and raises `PackIntegrityError` (with
+     `expected` and `found`) if they differ. Take `h` from a trusted source (a release note, a
+     signed manifest, your own build record). This is what refuses the relabelled pack. (Step 3
+     has shown that the recorded hash matches the content, so a file that passes both is the pack
+     you expected.)
+
+```python
+import dataclasses
+
+from orss.errors import PackIntegrityError
+from orss.materials import COMMERCIAL_REDISTRIBUTABLE
+
+research = build_pack(paths, grid, policy=ANY_STATED)  # includes a CC-BY-NC-4.0 spectrum
+trusted_sha256 = research.content_sha256  # as published by whoever built it
+records = [
+    dataclasses.replace(r, license="CC-BY-4.0", license_basis=("CC-BY-4.0",))
+    for r in research.records
+]
+metadata = research.metadata
+metadata["licence_policy"] = COMMERCIAL_REDISTRIBUTABLE.to_dict()
+metadata["licences_included"] = {"CC-BY-4.0": len(records)}
+forged = MaterialPack(research.grid, research.values, records, metadata)
+forged_path = forged.save(out_dir / "relabelled.parquet")
+# The policy check alone is satisfied: the file's claims are consistent with it.
+MaterialPack.load(forged_path, policy=COMMERCIAL_REDISTRIBUTABLE)
+# The hash from a trusted source is not.
+try:
+    MaterialPack.load(forged_path, expected_sha256=trusted_sha256)
+except PackIntegrityError as error:
+    print(error.expected[:12], error.found[:12])
+else:
+    raise AssertionError("the relabelled pack must be refused")
+```
 
 What `load` does **not** verify: that the file was written by anyone you trust (a forger can write
-a self-consistent pack with a recomputed hash, including different values or a custom-named policy
-that admits what it likes: pass `policy` and check where the file came from); that the recorded
+a self-consistent pack with a recomputed hash, including different values, relabelled licences
+or a custom-named policy that admits what it likes: `policy=` does not help, check where the file
+came from and pass `expected_sha256`); that the recorded
 sources (names, SHA-256, licence texts) are those of real files, since no collection file is read;
 that a spectrum's values are the source's after processing; the truth of the free-text `description`
 and `detail` fields. Parquet-level fields no reader of this format uses (for example the footer's
