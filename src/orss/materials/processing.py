@@ -725,7 +725,8 @@ def _resample_rows(
             k = np.clip(np.searchsorted(x, at, side="right") - 1, 0, n - 2)
             u = at - x[k]
             y0, y1 = zero[:, k], zero[:, k + 1]
-            return cumulative[:, k] + u * (y0 + 0.5 * u * (y1 - y0) / dx[k])
+            area: NDArray[np.float64] = cumulative[:, k] + u * (y0 + 0.5 * u * (y1 - y0) / dx[k])
+            return area
 
         mean = (integral_to(hi) - integral_to(lo)) / (hi - lo)
         mean = np.where(clean & eligible, mean, np.nan)

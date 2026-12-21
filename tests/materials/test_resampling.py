@@ -295,6 +295,22 @@ def test_nan_sample_off_the_grid_removes_the_bin_mean_but_not_the_point_value() 
     assert result[0, j510] != values[axis == 510.0][0]
 
 
+@pytest.mark.parametrize("missing_nm", [395.0, 406.0])
+def test_missing_sample_beside_a_bin_edge_still_removes_the_bin_mean(missing_nm: float) -> None:
+    """Missing data: the bin of 400.5 nm on a 10 nm grid is [395.5, 405.5]. A NaN at 395 (or 406)
+    nm lies outside the bin, but the interval of the interpolant that contains the edge, [395, 396]
+    (or [405, 406]), overlaps the bin by 0.5 nm and depends on it: no bin mean there, the point
+    value (400.5 lies between valid samples) instead. Neighbouring bins are unaffected."""
+    grid = SpectralGrid.regular(400.5, 800.5, 10.0)
+    axis = regular(380.0, 820.0, 1.0)
+    values = 0.3 + 0.001 * (axis - 400.0)
+    values[axis == missing_nm] = np.nan
+    result, rule = resample_to_grid(SpectralGrid(axis), values[None, :], grid)
+    assert rule[0, 0] == RULE_POINT_VALUE
+    assert result[0, 0] == pytest.approx(0.3 + 0.001 * 0.5, rel=0, abs=1e-12)
+    assert (rule[0, 2:] == RULE_BIN_MEAN).all()
+
+
 def test_nan_exactly_on_a_grid_wavelength_makes_that_point_missing() -> None:
     """Rule 3: the grid wavelength coincides with a missing sample, and the bin touches the
     interpolant intervals next to it: NaN."""

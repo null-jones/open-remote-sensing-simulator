@@ -588,3 +588,10 @@ def test_class_rules_in_a_build(tmp_path: Path) -> None:
     assert pack.members("soil") == ("synth:s2",)
     reversed_pack = build(tmp_path, rows, class_rules=rules[::-1])
     assert reversed_pack.members("Built") == ("synth:s0", "synth:s1")
+
+
+def test_required_range_entry_that_is_not_a_pair_is_refused() -> None:
+    """WP-1.3f coverage: an entry that is a number, not a (low_nm, high_nm) pair, is refused with
+    the entry in the message."""
+    with pytest.raises(InvalidSelectionError, match=r"must be \(low_nm, high_nm\) pairs, got 5"):
+        ProcessingOptions(required_ranges_nm=[5])  # type: ignore[list-item]

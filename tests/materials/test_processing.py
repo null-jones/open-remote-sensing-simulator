@@ -643,6 +643,25 @@ class TestResampling:
         inside = (wavelength >= start_nm) & (wavelength <= stop_nm)
         assert np.isfinite(pack[inside]).all()
 
+    def test_samples_only_outside_the_pack_range_are_excluded_cleanly(self) -> None:
+        """WP-1.3f coverage: finite samples exist (380 to 395 nm) but none inside the 400 to 800 nm
+        pack range: excluded as insufficient coverage with the range in the message."""
+        axis = source_axis(5.0)
+        values = varied(axis)
+        values[axis > 395.0] = np.nan
+        rejected = run_rejected(axis, values)
+        assert rejected.reason is ReasonCode.INSUFFICIENT_COVERAGE
+        assert "no finite value inside the pack range [400, 800] nm" in rejected.detail
+
+    def test_window_start_a_rounding_error_above_the_grid_start_is_snapped(self) -> None:
+        """WP-1.3f: a source whose first sample in the window is 2e-7 nm (5e-10 relative, under the
+        1e-9 snapping tolerance) above the grid start is moved onto it, so that the end value is
+        measured: the window starts at 400 nm exactly."""
+        axis = source_axis(5.0, 400.0, 820.0)
+        axis[0] = 400.0 + 2.0e-7
+        prepared = run_ok(axis, varied(axis))
+        assert prepared.grid.start_nm == 400.0
+
     def test_explicit_coverage_still_excludes_a_short_source(self) -> None:
         """WP-1.3 AC7d: Selection.coverage_nm, if given, is an extent requirement as before."""
         axis = source_axis(5.0, 405.0, 820.0)
