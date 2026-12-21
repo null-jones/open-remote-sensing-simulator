@@ -522,6 +522,16 @@ class TestPackRow:
             Rejected,
         )
 
+    @pytest.mark.parametrize(("floor", "kept"), [(0.53, False), (0.52, True)])
+    def test_floor_is_applied_within_half_a_percent(self, floor: float, kept: bool) -> None:
+        """R5: the measured fraction is exactly 105/200 = 0.525 (hand count above, no rounding
+        involved); floors 0.005 above and below it decide as written, so a floor shifted or
+        loosened by 0.01 is detected."""
+        result = assess_pack_row(
+            self.row(), self.GRID, ProcessingOptions(min_measured_fraction=floor)
+        )
+        assert (not isinstance(result, Rejected)) is kept
+
     def test_default_floor_is_0_6(self) -> None:
         """R5: the default floor is 0.6 (a spectrum measuring 0.525 fails by default)."""
         assert ProcessingOptions().min_measured_fraction == 0.6
