@@ -16,6 +16,7 @@ __all__ = [
     "InvalidResponseError",
     "InvalidSpectrumError",
     "OrssError",
+    "OutputTooLargeError",
     "QuantityMismatchError",
     "ResponseOutsideGridError",
     "ResponseTruncatedError",
@@ -77,6 +78,11 @@ class ResponseUndersampledError(SpectralError):
     """The grid does not resolve a spectral response: no grid wavelength falls where it is
     positive, or the band's realised centre or width on the grid differs from the
     response's by more than the guard tolerances."""
+
+
+class OutputTooLargeError(SpectralError):
+    """An array operation would allocate more output than its ``max_output_bytes`` limit;
+    process the input in tiles (for example by rows) and call the function once per tile."""
 
 
 class InvalidPhysicalInputError(SpectralError):

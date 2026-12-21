@@ -35,8 +35,34 @@ distinction matters when the spectral variable changes (section 9) and for arith
 `+` and `−` need equal quantities; a density times or divided by a dimensionless quantity
 stays that density; the same dimensionless quantity multiplied or divided by itself keeps
 its label; anything else (two densities, two *different* dimensionless quantities such as
-reflectance × transmittance) is refused and must be relabelled explicitly with
-`Spectrum.with_quantity`.
+reflectance × transmittance) is refused by the operators, which never guess a label. To
+compute such a product or quotient, say what the result is with `Spectrum.multiply(other,
+quantity=...)` and `Spectrum.divide(other, quantity=...)` (`other` is a `Spectrum` on the same
+grid or a finite scalar; `quantity` is required). `Spectrum.complement(quantity=...)` gives
+`1 - values` of a dimensionless spectrum. `Spectrum.with_quantity` only relabels existing
+values.
+
+```python
+import math
+from orss.core import Quantity, SpectralGrid, Spectrum
+
+grid = SpectralGrid([400.0, 500.0, 600.0])
+E = Spectrum(grid, [1.5, 1.8, 1.7], Quantity.IRRADIANCE)  # W m-2 nm-1
+rho = Spectrum(grid, [0.2, 0.3, 0.4], Quantity.REFLECTANCE)
+tau = Spectrum(grid, [0.9, 0.8, 0.7], Quantity.TRANSMITTANCE)
+
+# radiance reflected by a Lambertian surface: L = E rho / pi
+L = E.multiply(rho / math.pi, quantity="radiance")
+# reflectance factor from radiance and irradiance: rho = pi L / E
+rho_back = L.multiply(math.pi, quantity="radiance").divide(E, quantity="reflectance")
+# a product of two different dimensionless quantities, labelled by the caller
+rho_tau = rho.multiply(tau, quantity="reflectance")
+# emissivity of an opaque surface by Kirchhoff's law: eps = 1 - rho
+emissivity = rho.complement(quantity="emissivity")
+```
+
+Operands other than a `Spectrum` or a real Python or NumPy scalar (arrays, masked arrays,
+lists, complex numbers, booleans) raise `TypeError`.
 
 ORSS never resamples implicitly. Arithmetic between spectra on different grids raises
 `GridMismatchError`; the caller chooses `interpolate` or `rebin`.
@@ -46,6 +72,10 @@ spectra, solar irradiance, atmosphere tables, a few hundred Monte Carlo draws). 
 copied once into immutable storage. Image cubes stay plain NumPy arrays and use
 `interpolate_array`, `rebin_array` and `BandSet.apply`, which work in chunks of at most
 64 MiB with the same rules.
+
+**Hashes are per process.** `hash()` of `SpectralGrid`, `Spectrum` and `TabulatedResponse`
+depends on `PYTHONHASHSEED` (it hashes bytes and strings), so it is stable only within one
+process. Do not persist it or use it as a cache key across processes; use the values.
 
 **Vacuum wavelengths.** Library spectra and laboratory response functions are sometimes
 tabulated in air wavelengths. λ_air = λ_vac / n_air with n_air − 1 ≈ 2.7 × 10⁻⁴ in standard
@@ -209,9 +239,12 @@ Neither method extrapolates.
 - `interpolate`: a target outside [λ₀, λₙ₋₁] is NaN. The end points themselves are in range.
 - `rebin`: a target bin not wholly inside [λ₀, λₙ₋₁] is NaN, because its mean would need
   values outside the source. A bin ending exactly at λₙ₋₁ is in range.
-- A target grid whose span does not overlap the source's at all (or touches it at one point)
-  raises `GridMismatchError` instead of returning all NaN: it is almost always a units mistake,
-  such as micrometres passed as nanometres. Partial overlap still gives NaN where uncovered.
+- A target grid that cannot receive any value raises `GridMismatchError` instead of returning
+  all NaN: it is almost always a units mistake, such as micrometres passed as nanometres. The
+  rule follows each method. For `interpolate`, spans that share no wavelength raise; spans that
+  share exactly one point (the target's end node equals the source's) do not: that node gets
+  its value and the rest is NaN. For `rebin`, the spans must overlap with positive width;
+  spans that are disjoint or merely touch raise. Partial overlap gives NaN where uncovered.
 
 The comparisons are exact, with no tolerance: grids built with `SpectralGrid.regular` have
 exact end points, so the common case of equal spans works as expected.
@@ -247,7 +280,8 @@ L_band = ∫ L(λ) R(λ) dλ / ∫ R(λ) dλ
 
 Band weights qᵢ on the grid are non-negative and sum to 1, so `L_band = Σ_i q_i L_i` lies
 between the minimum and maximum of L over the wavelengths where qᵢ > 0, and a constant
-spectrum is returned exactly. `quadrature=` is `"auto"` (the default everywhere), `"nodal"` or
+spectrum is returned to rounding (in float32 by about 1e-6 relative, because float32 weights
+do not sum to exactly one). `quadrature=` is `"auto"` (the default everywhere), `"nodal"` or
 `"projected"`. `"auto"` means nodal for Gaussian and super-Gaussian responses and projected for
 tabulated ones; a `BandSet` may therefore mix rules, `BandSet.quadratures` reports the rule used
 per band and `BandSet.quadrature` what the caller asked for.
@@ -439,10 +473,29 @@ returned in float32, anything else in float64. The NaN rule (section 7) is kept 
 inputs are zeroed for the product and a second product of the NaN mask with the
 positive-weight pattern marks the affected bands. A (512, 512, 2101) float32 cube through 200
 bands takes 0.63 s with a peak of 0.4 GiB above the input (the previous sparse implementation
-took 12.9 s and peaked 6.6 GiB above it). `BandSet` also exposes per-band `coverage`,
-`centroid_nm`, `fwhm_nm` and `equivalent_width_nm`, all read-only, and `quadratures`, the rule
-used for each band. A `BandSet` pickles (it is rebuilt from its responses, grid and options) and
-compares and hashes by those and the requested quadrature and `min_coverage`.
+took 12.9 s and peaked 6.6 GiB above it). That timing holds for NaN-free input; a cube with
+NaN in every pixel takes about three times as long.
+
+**Accuracy of float32 `apply`.** Measured against a float64 reference on the same numbers it is
+about 1e-5 relative in the worst case and typically a few 1e-6 (float32 rounding, summed over
+the nodes of a band).
+
+**Chunking.** `apply` works in chunks (or, when the caller tiles a cube, in tiles). Because the
+matrix product sums in an order that depends on the number of rows it is given, results can
+differ at rounding level (up to about 2e-6 relative in float32, 4e-15 in float64) between
+different chunk or tile sizes. Tile-wise processing is therefore not bit-reproducible against
+whole-array processing; NaN patterns are identical.
+
+**Size limit.** Any 4-byte float input, in either byte order, is computed in native float32;
+all other real input in float64. Before allocating, `apply` (and `interpolate_array` and
+`rebin_array`, whose output is always float64) compute the output size and raise
+`OutputTooLargeError` if it exceeds `max_output_bytes` (default 8 GiB), so that a huge input
+fails at once instead of exhausting memory; process such a cube in tiles.
+
+`BandSet` also exposes per-band `coverage`, `centroid_nm`, `fwhm_nm` and `equivalent_width_nm`,
+all read-only, and `quadratures`, the rule used for each band. A `BandSet` pickles (it is rebuilt
+from its responses, grid and options) and compares and hashes by those and the requested
+quadrature and `min_coverage`.
 
 Spectral smile is modelled by `BandSet.shifted(shift_nm)`, which returns a new band set with
 band *b* moved by `shift_nm[b]` nm (or one scalar for all bands), keeping the quadrature and
@@ -502,8 +555,10 @@ Rayleigh–Jeans limit x = hc/(λkT) ≪ 1 where exp(x) − 1 loses about ε/x r
 is formed in log space, and a log form is used for x > 700 (Wien limit, where 1/(eˣ − 1) = e⁻ˣ
 to within e⁻⁷⁰⁰), for x below the normal float64 range (where log(eˣ − 1) = log x + x/2 is
 computed from the exact log x) and where λ⁵ leaves the float64 range. No floating-point
-warnings are raised for any finite positive input; B underflows to 0 deep in the Wien tail,
-and an input whose radiance exceeds 1.8 × 10³⁰⁸ raises.
+warnings are raised for any finite positive temperature and any wavelength from 10⁻⁶ nm to
+10¹² nm (1 fm to 1 km); wavelengths outside that range raise `InvalidPhysicalInputError`,
+here and in the photon conversions below, so that λ⁵ and hc/λ stay normal float64 numbers.
+B underflows to 0 deep in the Wien tail, and an input whose radiance exceeds 1.8 × 10³⁰⁸ raises.
 
 Checks (WP-1.1 AC8), each passing far inside the 0.1 % required:
 
