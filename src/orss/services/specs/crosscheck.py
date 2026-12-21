@@ -17,6 +17,9 @@ elevation_mismatch     acquisition place and atmosphere surface   scene origin a
                        differ by > 200 m                          surface differ by > 200 m
 missing_dependency     acquisition time without any place
 conflicting_fields     earth_sun_distance_au with a timed sun
+aerosol_profile_sensitive                                         sensor below 3000 m and AOD
+                                                                  above 0.3, scale height not
+                                                                  stated
 =====================  =========================================  ==================================
 
 When the run omits ``spectral_grid`` it is derived from the sensor
@@ -104,6 +107,12 @@ MAX_TOTAL_MESH_BYTES = 256 * 1024 * 1024
 """Most mesh bytes read for one scene."""
 DERIVED_MAX_STEP_NM = 1.0
 """Largest step of a derived spectral grid."""
+
+
+LOW_SENSOR_ALTITUDE_M = 3000.0
+"""A sensor below this height is inside enough of the aerosol for its profile to matter."""
+HAZY_AOD_550NM = 0.3
+"""Aerosol optical depth above which the profile can change at-sensor radiance by 10 %."""
 
 
 class GridError(ValueError):
@@ -314,6 +323,30 @@ def _acquisition_issues(run: RunSpec, scene: SceneSpec, atmosphere: AtmosphereSp
     ]
 
 
+def _aerosol_profile_issues(sensor: SensorSpec, atmosphere: AtmosphereSpec) -> list[Issue]:
+    model = atmosphere.model
+    if (
+        not isinstance(model, StandardProfileAtmosphere)
+        or model.aod_550nm <= HAZY_AOD_550NM
+        or sensor.platform.altitude_m >= LOW_SENSOR_ALTITUDE_M
+        or "aerosol_scale_height_m" in model.model_fields_set
+    ):
+        return []
+    return [
+        Issue(
+            "atmosphere",
+            "/model/aerosol_scale_height_m",
+            IssueCode.AEROSOL_PROFILE_SENSITIVE,
+            f"the sensor is at {_g(sensor.platform.altitude_m)} m, inside an aerosol of optical "
+            f"depth {_g(model.aod_550nm)}: the assumed scale height "
+            f"({_g(model.aerosol_scale_height_m)} m) can change the radiance at the sensor by up "
+            "to 14 %; give the scale height you mean (stating the default also removes this warning)",
+            model.aerosol_scale_height_m,
+            severity=Severity.WARNING,
+        )
+    ]
+
+
 def validate_run_documents(
     run: RunSpec,
     scene: SceneSpec,
@@ -337,6 +370,7 @@ def validate_run_documents(
             *_material_issues(scene, sensor, grid),
             *_output_issues(run, sensor),
             *_acquisition_issues(run, scene, atmosphere),
+            *_aerosol_profile_issues(sensor, atmosphere),
         ]
     )
 

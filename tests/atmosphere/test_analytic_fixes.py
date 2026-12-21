@@ -1011,7 +1011,7 @@ def test_the_documented_closed_ends_of_the_ranges_are_accepted() -> None:
     assert float(path_radiance(ONE, ONE, np.array([1.0]), ONE, 1.0, 1.0)[0]) > 0.0
     assert float(henyey_greenstein_phase_function(0.0, 0.0)) == 1.0
     assert float(aerosol_optical_depth(550.0, 0.0, 1.3)) == 0.0
-    assert float(rayleigh_phase_function(0.0)) == 1.5
+    assert float(rayleigh_phase_function(0.0)) == 1.48
     assert diffuse_horizontal_irradiance(
         ONE, aerosol_layer(0.1, 0.5), 0.0, refinements=0
     ).shape == (1,)

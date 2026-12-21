@@ -127,6 +127,8 @@ class IssueCode(StrEnum):
     """An inline tabulated spectrum does not cover the wavelengths the run needs."""
     ELEVATION_MISMATCH = "elevation_mismatch"
     """Scene and atmosphere disagree on the ground's height (warning)."""
+    AEROSOL_PROFILE_SENSITIVE = "aerosol_profile_sensitive"
+    """A low sensor in a thick aerosol: the result depends on its vertical profile (warning)."""
     REFERENCE_NOT_FOUND = "reference_not_found"
     """A referenced document, file or preset could not be found or read."""
     PATH_CASE_MISMATCH = "path_case_mismatch"
