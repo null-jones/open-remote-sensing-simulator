@@ -1,0 +1,28 @@
+"""Run summary, geometry checks and the top-down plan: what a run will see, before rendering.
+
+The MCP server, HTTP API, command line and Studio adapt these:
+
+* :func:`check_run_file` and :func:`check_project_run` give a :class:`RunCheck` (summary,
+  geometry report, document warnings, ``plan_png()``).
+* :func:`check_geometry` checks a scene, with or without a sensor.
+* :func:`summarise_run` describes a loaded run.
+"""
+
+from orss.services.geometry.checks import check_geometry
+from orss.services.geometry.models import GeometryProblem, GeometryReport, RunSummary
+from orss.services.geometry.run import RunCheck, check_project_run, check_run, check_run_file
+from orss.services.geometry.summary import summarise_run
+from orss.services.geometry.text import render_check
+
+__all__ = [
+    "GeometryProblem",
+    "GeometryReport",
+    "RunCheck",
+    "RunSummary",
+    "check_geometry",
+    "check_project_run",
+    "check_run",
+    "check_run_file",
+    "render_check",
+    "summarise_run",
+]
