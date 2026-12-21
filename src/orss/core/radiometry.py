@@ -26,6 +26,12 @@ __all__ = [
 ]
 
 _M_PER_NM = 1e-9  # definition of the nanometre
+# Accepted wavelength range, nm: from 1e-6 nm (1 fm, far into gamma rays) to 1e12 nm (1 km,
+# long radio waves). Far wider than any use here (200 nm to 100 um), yet narrow enough that
+# lambda^5, h c / lambda and the unit conversions stay normal float64 numbers, so no path
+# overflows, underflows to 0 or divides by zero.
+MIN_WAVELENGTH_NM = 1e-6
+MAX_WAVELENGTH_NM = 1e12
 _PLANCK_H = constants.h  # J s
 _SPEED_OF_LIGHT = constants.c  # m s^-1
 _BOLTZMANN_K = constants.k  # J K^-1
@@ -33,6 +39,17 @@ _BOLTZMANN_K = constants.k  # J K^-1
 _MAX_DIRECT_EXPONENT = 700.0
 # Below this exponent x is not a normal float64 (it would carry few significant bits).
 _MIN_DIRECT_EXPONENT = float(np.finfo(np.float64).tiny)
+
+
+def _wavelength_m(wavelength_nm: ArrayLike) -> FloatArray:
+    """Wavelengths in metres, after requiring finite values within the accepted range."""
+    nm = positive_finite(wavelength_nm, "wavelength_nm")
+    if (nm < MIN_WAVELENGTH_NM).any() or (nm > MAX_WAVELENGTH_NM).any():
+        raise InvalidPhysicalInputError(
+            f"wavelength_nm must lie within {MIN_WAVELENGTH_NM:g} to {MAX_WAVELENGTH_NM:g} nm "
+            "(1 fm to 1 km); check the units (the argument is in nanometres)"
+        )
+    return nm * _M_PER_NM
 
 
 def planck_spectral_radiance(wavelength_nm: ArrayLike, temperature_k: ArrayLike) -> FloatArray:
@@ -49,7 +66,7 @@ def planck_spectral_radiance(wavelength_nm: ArrayLike, temperature_k: ArrayLike)
     itself would exceed 1.8e308 (e.g. T > 1e290 K) it raises instead of returning inf.
 
     Args:
-        wavelength_nm: wavelength, nm, finite, > 0.
+        wavelength_nm: wavelength, nm, finite, within 1e-6 to 1e12 nm.
         temperature_k: temperature, K, finite, > 0. Broadcasts against ``wavelength_nm``
             (e.g. temperatures of shape ``(k, 1)`` and wavelengths ``(n,)`` give ``(k, n)``).
 
@@ -58,17 +75,18 @@ def planck_spectral_radiance(wavelength_nm: ArrayLike, temperature_k: ArrayLike)
 
     Raises:
         InvalidPhysicalInputError: non-finite, non-positive or masked wavelength or
-            temperature, or a result beyond the float64 range.
+            temperature, a wavelength outside 1e-6 to 1e12 nm, or a result beyond the
+            float64 range.
         SpectrumShapeError: shapes that do not broadcast.
 
-    Validity: thermal equilibrium emitter; any wavelength and temperature (the 400-2500 nm
-    optical range and 200-6000 K are the cases ORSS uses).
+    Validity: thermal equilibrium emitter; any temperature and any wavelength in the accepted
+    range (the 400-2500 nm optical range and 200-6000 K are the cases ORSS uses).
 
     Reference: M. Planck (1901), Ann. Phys. 309, 553; constants: CODATA (Tiesinga et al.,
     Rev. Mod. Phys. 93, 025010, 2021, for the 2018 values; the 2022 adjustment leaves h, c
     and k unchanged).
     """
-    lam_m = positive_finite(wavelength_nm, "wavelength_nm") * _M_PER_NM
+    lam_m = _wavelength_m(wavelength_nm)
     temp_k = positive_finite(temperature_k, "temperature_k")
     lam_m, temp_k = _broadcast(lam_m, temp_k, "wavelength_nm", "temperature_k")
     two_hc2 = 2.0 * _PLANCK_H * _SPEED_OF_LIGHT**2
@@ -117,7 +135,7 @@ def _photon_inputs(values: object, wavelength_nm: object, name: str) -> tuple[Fl
                 f"{label} must be an array, not a Spectrum (there is no photon quantity); pass "
                 "spectrum.values and spectrum.wavelength_nm"
             )
-    lam_m = positive_finite(cast(ArrayLike, wavelength_nm), "wavelength_nm") * _M_PER_NM
+    lam_m = _wavelength_m(cast(ArrayLike, wavelength_nm))
     data = as_float_array(cast(ArrayLike, values), name=name, masked_as_nan=True)
     if np.isinf(data).any():
         raise InvalidSpectrumError(f"{name} contains infinities; only finite values and NaN")
@@ -139,20 +157,20 @@ def radiance_to_photon_radiance(*, radiance: ArrayLike, wavelength_nm: ArrayLike
         radiance: W m^-2 sr^-1 nm^-1, an array broadcasting against ``wavelength_nm``
             (``(..., n)`` with ``(n,)``). NaN and masked elements propagate as NaN. Not a
             Spectrum: pass ``spectrum.values``.
-        wavelength_nm: nm, finite, > 0.
+        wavelength_nm: nm, finite, within 1e-6 to 1e12 nm.
 
     Returns:
         Photon radiance, photons s^-1 m^-2 sr^-1 nm^-1.
 
     Raises:
-        InvalidPhysicalInputError: non-finite or non-positive wavelength.
+        InvalidPhysicalInputError: non-finite, non-positive or out-of-range wavelength.
         InvalidSpectrumError: a Spectrum argument, infinite values, or overflow.
         SpectrumShapeError: shapes that do not broadcast.
 
     Reference: J. R. Schott, *Remote Sensing: The Image Chain Approach*, 2nd ed. (2007).
     """
     data, lam_m = _photon_inputs(radiance, wavelength_nm, "radiance")
-    with np.errstate(over="ignore"):
+    with np.errstate(all="ignore"):  # inputs are finite or NaN; overflow is checked below
         result = np.asarray(data * lam_m / (_PLANCK_H * _SPEED_OF_LIGHT), dtype=np.float64)
     return finite_result(result, "photon radiance", InvalidSpectrumError)
 
@@ -167,7 +185,7 @@ def photon_radiance_to_radiance(
     Args:
         photon_radiance: photons s^-1 m^-2 sr^-1 nm^-1, an array broadcasting against
             ``wavelength_nm``. NaN and masked elements propagate as NaN.
-        wavelength_nm: nm, finite, > 0.
+        wavelength_nm: nm, finite, within 1e-6 to 1e12 nm.
 
     Returns:
         Radiance, W m^-2 sr^-1 nm^-1.
@@ -177,6 +195,6 @@ def photon_radiance_to_radiance(
         :func:`radiance_to_photon_radiance`.
     """
     data, lam_m = _photon_inputs(photon_radiance, wavelength_nm, "photon_radiance")
-    with np.errstate(over="ignore"):
+    with np.errstate(all="ignore"):  # inputs are finite or NaN; overflow is checked below
         result = np.asarray(data * (_PLANCK_H * _SPEED_OF_LIGHT) / lam_m, dtype=np.float64)
     return finite_result(result, "radiance", InvalidSpectrumError)

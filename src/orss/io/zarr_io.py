@@ -44,7 +44,13 @@ from orss.errors import (
     UnsafePathError,
     UnsupportedProductError,
 )
-from orss.io._fs import atomic_directory, open_untrusted, untrusted_directory
+from orss.io._fs import (
+    atomic_directory,
+    open_untrusted,
+    read_untrusted,
+    resolve_target,
+    untrusted_directory,
+)
 from orss.io._json import JSONValue, freeze_json, strict_loads, thaw_json
 from orss.io.limits import DEFAULT_READ_LIMITS, ReadLimits, check_layer_size
 from orss.io.product import (
@@ -172,6 +178,40 @@ def require_provenance(product: Product) -> Provenance:
     return product.provenance
 
 
+def _replaceable_store(path: Path) -> str | None:
+    """Why ``path`` is not a store :func:`write_zarr` produced, or ``None`` if it is one.
+
+    The rule: ``zarr.json`` is a regular file holding a Zarr v3 group whose attributes carry
+    ``orss_product`` with ``format == "orss.product"`` and a ``layers`` list; the only other
+    entries are directories named in that list, each a real directory holding at most
+    ``zarr.json`` and ``c`` (the chunks). Anything else (extra files, hidden files, symlinks)
+    means someone else's data may be in there.
+    """
+    try:
+        meta = strict_loads(
+            read_untrusted(path / "zarr.json", "Zarr metadata", 1 << 24), "zarr.json"
+        )
+        marker = meta["attributes"]["orss_product"]
+        layers = marker["layers"]
+        if meta["node_type"] != "group" or marker["format"] != ZARR_FORMAT_NAME:
+            return "its zarr.json is not an ORSS product group"
+        if not isinstance(layers, list) or not all(isinstance(n, str) for n in layers):
+            return "its zarr.json lists no ORSS layers"
+        with os.scandir(path) as scan:
+            for entry in scan:
+                if entry.name == "zarr.json":
+                    continue
+                if entry.name not in layers or not entry.is_dir(follow_symlinks=False):
+                    return f"it holds {entry.name!r}, which a Zarr product written by ORSS does not"
+                with os.scandir(entry.path) as inner:
+                    for item in inner:
+                        if item.name not in ("zarr.json", "c") or item.is_symlink():
+                            return f"layer {entry.name!r} holds {item.name!r}, not written by ORSS"
+    except (OrssError, OSError, LookupError, TypeError):
+        return "it is not a Zarr product written by ORSS (no readable ORSS marker in zarr.json)"
+    return None
+
+
 def write_zarr(
     product: Product,
     directory: str | os.PathLike[str],
@@ -214,7 +254,10 @@ def write_zarr(
         },
         "provenance": provenance.to_dict(),
     }
-    with atomic_directory(directory, name, overwrite=overwrite) as tmp:
+    target = resolve_target(directory, name)  # before the commit: nothing can fail after it
+    with atomic_directory(
+        target.parent, name, overwrite=overwrite, replaceable=_replaceable_store
+    ) as tmp:
         store = LocalStore(tmp)
         group = zarr.open_group(store=store, mode="w-", zarr_format=3, attributes=group_attrs)
         for layer in product.layers:
@@ -240,7 +283,7 @@ def write_zarr(
             rows_total, cols_total = layer.shape[0], layer.shape[1]
             for rows, cols in _chunk_regions(rows_total, cols_total, chunks[0], chunks[1]):
                 array[rows, cols] = _convert_block(layer.data[rows, cols], dtype, layer.name)
-    return Path(directory).resolve() / name
+    return target
 
 
 # ---------------------------------------------------------------------- reading

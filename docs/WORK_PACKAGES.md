@@ -126,6 +126,16 @@ WP-2.x interfaces               (need 1.8)       → M2
 11. An exclusion report lists every rejected spectrum with a reason code, and totals by reason.
 12. Tests use small synthetic collection files written in the tests; an optional integration test marked `external` runs against a real release directory when one is supplied by environment variable.
 
+**Change of rule: flexible wavelength coverage (owner, 2026-12-20).** Criterion 7's "spectra that do not cover the pack grid are excluded" is replaced. A spectrum that lacks some wavelengths is kept when its overall coverage is good:
+
+- A spectrum is kept when it has valid values over at least a configurable fraction of the pack grid (default 0.8). Wavelengths it lacks, at the ends or in gaps too wide to fill, stay NaN. Nothing is extrapolated by default.
+- The pack records each spectrum's valid fraction and missing ranges.
+- At use, a run asks the pack for spectra on its own grid and required range (the sensor's band supports). A spectrum is used for that run only if it is valid over the whole required range; others are skipped and counted. The "values in [0, 1], no NaN" guarantee applies to this per-run view.
+
+Why 0.8: in the OpenSpecLib v0.3.0 release, 45,027 spectra are reflectance. Requiring full 400–2500 nm coverage keeps 13,686 of them (30%); requiring 80% keeps 35,209 (78%), and the count barely moves between 60% and 90%. Strict coverage loses every DLR urban and GHISA crop spectrum and most water and man-made spectra.
+
+Real data for integration tests: the public release is downloaded to `data/openspeclib/v0.3.0/` (ignored by git; set `ORSS_OPENSPECLIB_DIR` to it).
+
 ### WP-1.4 Atmosphere interface, solar model, analytic backend · `science`
 
 **Scope.** `orss.atmosphere`: the backend protocol and table data model that [ADR-0001](adr/0001-render-decomposition.md) requires; solar position and Earth–Sun distance; extraterrestrial solar irradiance; an analytic clear-sky backend with no gas line structure, for tests, previews and the L1 suite; the table cache. The config-document adapter and the libRadtran backend are later packages.

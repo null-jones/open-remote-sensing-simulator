@@ -33,3 +33,6 @@ mise.local.toml
 # Claude Code
 .claude/worktrees/
 .claude/settings.local.json
+
+# Downloaded third-party data (spectral libraries); never committed
+data/

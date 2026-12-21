@@ -26,6 +26,8 @@ __all__ = [
     "LimitExceededError",
     "MissingProvenanceError",
     "OrssError",
+    "OutputTooLargeError",
+    "ProductAccessError",
     "ProductError",
     "ProductNotFoundError",
     "ProductReadError",
@@ -37,8 +39,10 @@ __all__ = [
     "SpectralError",
     "SpectrumShapeError",
     "TargetExistsError",
+    "UnreplaceableTargetError",
     "UnsafePathError",
     "UnsupportedProductError",
+    "WorkingDirectoryTargetError",
 ]
 
 
@@ -96,6 +100,11 @@ class ResponseUndersampledError(SpectralError):
     response's by more than the guard tolerances."""
 
 
+class OutputTooLargeError(SpectralError):
+    """An array operation would allocate more output than its ``max_output_bytes`` limit;
+    process the input in tiles (for example by rows) and call the function once per tile."""
+
+
 class InvalidPhysicalInputError(SpectralError):
     """A wavelength, wavenumber or temperature is non-finite or not strictly positive."""
 
@@ -126,6 +135,18 @@ class TargetExistsError(ProductError):
     a different kind of object (a file where a directory is needed, or the reverse)."""
 
 
+class UnreplaceableTargetError(TargetExistsError):
+    """``overwrite=True`` was given but the existing target is not recognisably an ORSS product
+    of the format being written (another kind of directory, a product of the other format, a
+    directory with extra entries). The writer refuses so that it never deletes user data;
+    nothing was changed."""
+
+
+class WorkingDirectoryTargetError(UnsafePathError):
+    """The write target is, or contains, the current working directory; replacing it would pull
+    the directory out from under the process. Nothing was written."""
+
+
 class ProductWriteError(ProductError):
     """Writing failed for an operating-system reason (permissions, disk full, ...). The
     partial output has been removed and any existing target left untouched."""
@@ -133,6 +154,11 @@ class ProductWriteError(ProductError):
 
 class ProductReadError(ProductError):
     """Base class for files and stores that a reader refuses."""
+
+
+class ProductAccessError(ProductReadError):
+    """The operating system refused or failed a read (no permission to search a directory,
+    an I/O error); the original ``OSError`` is the ``__cause__``."""
 
 
 class ProductNotFoundError(ProductReadError):

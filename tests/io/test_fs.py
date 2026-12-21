@@ -32,6 +32,12 @@ from orss.io._fs import (
 needs_symlink = pytest.mark.skipif(not hasattr(os, "symlink"), reason="no symlinks")
 
 
+def any_dir(_path: Path) -> str | None:
+    """A predicate that accepts every directory (the format-specific rules are tested with the
+    writers)."""
+    return None
+
+
 def names(directory: Path) -> list[str]:
     return sorted(p.name for p in directory.iterdir())
 
@@ -347,7 +353,7 @@ def test_directory_commit_and_overwrite(tmp_path: Path) -> None:
         (tmp / "a").write_bytes(b"2")
     assert (tmp_path / "d" / "a").read_bytes() == b"1"
     assert names(tmp_path) == ["d"]
-    with atomic_directory(tmp_path, "d", overwrite=True) as tmp:
+    with atomic_directory(tmp_path, "d", overwrite=True, replaceable=any_dir) as tmp:
         (tmp / "b").write_bytes(b"3")
     assert names(tmp_path / "d") == ["b"]
     assert names(tmp_path) == ["d"]
@@ -362,7 +368,10 @@ def test_directory_failure_leaves_nothing_and_keeps_existing(
     with atomic_directory(tmp_path, "d", overwrite=False) as tmp:
         (tmp / "a").write_bytes(b"1")
     expected: Any = exc_type if exc_type is KeyboardInterrupt else ProductWriteError
-    with pytest.raises(expected), atomic_directory(tmp_path, "d", overwrite=True) as tmp:  # noqa: PT012
+    with (  # noqa: PT012
+        pytest.raises(expected),
+        atomic_directory(tmp_path, "d", overwrite=True, replaceable=any_dir) as tmp,
+    ):
         (tmp / "sub").mkdir()
         (tmp / "sub" / "partial").write_bytes(b"x")
         raise exc_type("boom")
@@ -384,7 +393,10 @@ def test_directory_commit_failure_restores_backup(
         return real_rename(self, target)
 
     monkeypatch.setattr(Path, "rename", flaky)
-    with pytest.raises(ProductWriteError), atomic_directory(tmp_path, "d", overwrite=True) as tmp:
+    with (
+        pytest.raises(ProductWriteError),
+        atomic_directory(tmp_path, "d", overwrite=True, replaceable=any_dir) as tmp,
+    ):
         (tmp / "b").write_bytes(b"2")
     monkeypatch.undo()
     assert names(tmp_path) == ["d"]

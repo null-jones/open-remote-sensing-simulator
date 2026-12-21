@@ -11,6 +11,7 @@ over the valid inputs.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -20,6 +21,7 @@ from numpy.typing import ArrayLike, NDArray
 from orss.errors import (
     InvalidPhysicalInputError,
     InvalidSpectrumError,
+    OutputTooLargeError,
     SpectralError,
     SpectrumShapeError,
 )
@@ -30,6 +32,10 @@ FloatArray = NDArray[np.float64]
 # temporary copies (dtype conversion, NaN replacement) stay bounded for image cubes.
 CHUNK_BYTES = 64 * 2**20
 
+# The default limit on the size of the array an operation returns (bytes). Larger inputs are
+# refused before anything is allocated; process them in tiles or raise the limit explicitly.
+DEFAULT_MAX_OUTPUT_BYTES = 8 * 2**30
+
 
 def frozen(array: ArrayLike) -> FloatArray:
     """Return an immutable float64 copy of ``array`` (one copy when it is already float64).
@@ -37,11 +43,31 @@ def frozen(array: ArrayLike) -> FloatArray:
     The copy is backed by a ``bytes`` object, so neither the array nor anything reachable
     from it (``.base``) can be made writeable again.
     """
-    source = np.asarray(array, dtype=np.float64)
-    immutable: FloatArray = np.frombuffer(source.tobytes(order="C"), dtype=np.float64).reshape(
-        source.shape
-    )
-    return immutable
+    result: FloatArray = frozen_as(array, np.float64)
+    return result
+
+
+def frozen_as(array: ArrayLike, dtype: Any) -> Any:
+    """:func:`frozen` for any dtype: an immutable, native-byte-order copy backed by bytes."""
+    source = np.asarray(array, dtype=dtype)
+    return np.frombuffer(source.tobytes(order="C"), dtype=source.dtype).reshape(source.shape)
+
+
+def freeze_csr(matrix: Any) -> Any:
+    """Make every array inside a SciPy CSR matrix immutable (backed by ``bytes``)."""
+    matrix.data = frozen_as(matrix.data, matrix.data.dtype)
+    matrix.indices = frozen_as(matrix.indices, matrix.indices.dtype)
+    matrix.indptr = frozen_as(matrix.indptr, matrix.indptr.dtype)
+    return matrix
+
+
+def work_dtype(dtype: np.dtype[Any]) -> type[np.floating[Any]]:
+    """The precision ``apply`` computes in: float32 for any 4-byte float (either byte order),
+    float64 for everything else (float16, float64 and longdouble of either byte order, and
+    integers)."""
+    if dtype.kind == "f" and dtype.itemsize == 4:
+        return np.float32
+    return np.float64
 
 
 def is_masked(values: object) -> bool:
@@ -206,10 +232,8 @@ class SparseWeights:
         matrix: Any = sp.csr_array(
             (weights[keep], (rows[keep], cols[keep])), shape=shape, dtype=np.float64
         )
-        self._matrix = matrix
-        defined_copy = np.array(defined, dtype=bool, copy=True)
-        defined_copy.flags.writeable = False
-        self._defined = defined_copy
+        self._matrix = freeze_csr(matrix)
+        self._defined = frozen_as(defined, np.bool_)
         self.shape = shape
 
     def dense(self) -> FloatArray:
@@ -217,16 +241,43 @@ class SparseWeights:
         out: FloatArray = np.asarray(self._matrix.toarray(), dtype=np.float64)
         return out
 
-    def apply(self, values: ArrayLike, name: str = "values") -> FloatArray:
-        """Apply to ``values`` of shape ``(..., n)``; return float64 of shape ``(..., m)``."""
+    def apply(
+        self,
+        values: ArrayLike,
+        name: str = "values",
+        *,
+        max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
+    ) -> FloatArray:
+        """Apply to ``values`` of shape ``(..., n)``; return float64 of shape ``(..., m)``.
+
+        Raises:
+            OutputTooLargeError: the output would exceed ``max_output_bytes`` (checked before
+                anything is allocated).
+        """
         m, n = self.shape
         array = raw_values(values, n, name)
         leading = tuple(array.shape[:-1])
-        out = np.empty((int(np.prod(leading, dtype=np.int64)), m), dtype=np.float64)
+        rows = math.prod(leading)
+        check_output_size(rows, m, np.float64, max_output_bytes, name)
+        out = np.empty((rows, m), dtype=np.float64)
         for start, stop, chunk in _chunks(array, n, name, np.float64):
             out[start:stop] = np.asarray(self._matrix @ chunk.T).T
         out[:, ~self._defined] = np.nan
         return out.reshape((*leading, m))
+
+
+def check_output_size(
+    rows: int, m: int, work: type[np.floating[Any]], max_output_bytes: int, name: str
+) -> None:
+    """Refuse, before allocating, an output of ``rows * m`` elements above the byte limit."""
+    needed = rows * m * int(np.dtype(work).itemsize)
+    if needed > max_output_bytes:
+        raise OutputTooLargeError(
+            f"applying to {name} with {rows} spectra would allocate an output of "
+            f"{needed / 2**30:.2f} GiB ({rows} x {m} {np.dtype(work).name} values), above the "
+            f"limit of {max_output_bytes / 2**30:.2f} GiB; process the input in tiles (for "
+            "example a block of rows at a time) or raise max_output_bytes"
+        )
 
 
 class DenseWeights:
@@ -243,8 +294,9 @@ class DenseWeights:
     def __init__(self, weights: FloatArray) -> None:
         w64 = frozen(weights)
         self._by_dtype: dict[np.dtype[Any], Any] = {np.dtype(np.float64): w64}
-        pattern: Any = sp.csr_array((w64 > 0.0).astype(np.float32))
-        self._pattern = pattern
+        # The NaN pattern comes from the float64 weights: a weight that is positive in float64
+        # but underflows to zero in float32 must still carry NaN, so both precisions agree.
+        self._pattern: Any = freeze_csr(sp.csr_array((w64 > 0.0).astype(np.float32)))
         self.shape: tuple[int, int] = (int(w64.shape[0]), int(w64.shape[1]))
 
     @property
@@ -255,19 +307,34 @@ class DenseWeights:
 
     def _weights_for(self, dtype: np.dtype[Any]) -> Any:
         if dtype not in self._by_dtype:
-            converted = np.ascontiguousarray(self.matrix, dtype=dtype)
-            converted.flags.writeable = False
-            self._by_dtype[dtype] = converted
+            # Backed by bytes like the float64 weights, so it cannot be made writeable.
+            self._by_dtype[dtype] = frozen_as(self.matrix, dtype)
         return self._by_dtype[dtype]
 
-    def apply(self, values: ArrayLike, name: str = "values") -> NDArray[np.floating[Any]]:
-        """Apply to ``values`` of shape ``(..., n)``; return ``(..., m)``."""
+    def apply(
+        self,
+        values: ArrayLike,
+        name: str = "values",
+        *,
+        max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
+    ) -> NDArray[np.floating[Any]]:
+        """Apply to ``values`` of shape ``(..., n)``; return ``(..., m)``.
+
+        Any 4-byte float input (either byte order) is computed in native float32 and
+        returned as native float32; every other real input is computed in float64.
+
+        Raises:
+            OutputTooLargeError: the output would exceed ``max_output_bytes`` (checked before
+                anything is allocated).
+        """
         m, n = self.shape
         array = raw_values(values, n, name)
-        work: type[np.floating[Any]] = np.float32 if array.dtype == np.float32 else np.float64
+        work = work_dtype(array.dtype)
         weights_t = self._weights_for(np.dtype(work)).T
         leading = tuple(array.shape[:-1])
-        out = np.empty((int(np.prod(leading, dtype=np.int64)), m), dtype=work)
+        rows = math.prod(leading)
+        check_output_size(rows, m, work, max_output_bytes, name)
+        out = np.empty((rows, m), dtype=work)
         for start, stop, chunk in _chunks(array, n, name, work):
             missing = np.isnan(chunk)
             if missing.any():

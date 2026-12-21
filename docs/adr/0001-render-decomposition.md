@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Accepted in principle, 2026-12-20. The sampling mechanism (decision 3) is pending spike S1c. |
+| Status | Accepted in principle, 2026-12-20. Amended the same day (Amendment 1, below): the assembly equation gains the diffuse and coupling terms. The sampling mechanism (decision 3) is pending spike S1c. |
 | Decided by | Orchestrator, from the reviews of spike S1 (WP-0.2) |
 | Affects | WP-1.4 (atmosphere), WP-1.5 (render backend), WP-1.6 (instrument), WP-1.10 (pipeline), the fast renderer |
 
@@ -39,11 +39,44 @@ Spike S1 showed that stock Mitsuba 3.9.1 renders correct band-integrated radianc
    - the Mitsuba version is pinned, and the plate and furnace checks are the gate for upgrading it.
 6. **Monte Carlo tests are statistical.** A test asserts a z-score bound (|z| < 5) against a standard error estimated from independent renders, in addition to any absolute acceptance tolerance. Seeds for independent renders are derived by hashing (`numpy.random.SeedSequence`), not consecutive integers.
 
+## Amendment 1 (2026-12-20): diffuse upward transmittance and surface–atmosphere coupling
+
+The scientific review of the atmosphere package showed that the assembly equation in decision 2 is incomplete, and biased even for a perfectly uniform scene. It keeps only light that travels from the pixel to the sensor without being scattered. Two terms are missing:
+
+- light leaving the surroundings that is scattered into the line of sight (diffuse upward transmittance `t_d`), which is the adjacency effect and also most of the "missing" brightness of a uniform scene;
+- light reflected by the surface, scattered back down by the atmosphere and reflected again (coupling through the spherical albedo `s`).
+
+For a uniform Lambertian surface the exact result is `L = L_path + (T_dir + t_d)·ρ·E_g / (π·(1 − s·ρ))`. With the original equation and exact atmospheric tables, top-of-atmosphere radiance at 550 nm is low by 7% for a reflectance of 0.05, 13% for 0.3 and 16% for 0.5.
+
+**Revised assembly.** With `L_surf(x) = E_dir·K_dir(x) + Σ_j E_sky,j·K_sky,j(x)` the surface-leaving radiance of pixel `x` under the atmosphere's own sun and sky:
+
+```
+E_g      = E_dir·μ0 + E_diff                         ground irradiance on a horizontal plane, before coupling
+ρ_env    = π·⟨L_surf⟩_env / E_g                      environment reflectance
+c        = 1 / (1 − s·ρ_env)                         coupling gain
+ΔL_sky   = s·ρ_env·E_g·c / π                         extra isotropic sky radiance from coupling
+L_surf'  = L_surf + ΔL_sky·K_sky,iso                 pixel under the coupled illumination
+L_sensor = L_path + T_dir·L_surf' + t_d·⟨L_surf'⟩_env
+```
+
+`⟨·⟩_env` is a spatial average around the pixel weighted by the atmosphere's point-spread function; the first implementation uses the scene mean. All products of line-structured terms are still formed by the atmosphere backend at its own resolution.
+
+**What this requires.**
+
+1. `AtmosphereTables` gains an upward diffuse transmittance for the view geometry, and backends supply it. The spherical albedo, already stored, is now used.
+2. The renderer always produces `K_sky` for the isotropic basis, whatever other sky bases a backend uses, because the coupling increment is isotropic.
+3. The environment average needs the transfer cubes of the surroundings, so assembly works on the image, not pixel by pixel.
+4. Conventions, stated because a factor of π hides here: `K_dir` is the response per unit irradiance on a plane normal to the beam; `K_sky,j` is the response per unit *radiance* of basis `j`; the sky coefficients `E_sky,j` are radiances (W m⁻² sr⁻¹ nm⁻¹), not irradiances.
+5. The tables state the sensor position. The first backends assume a sensor above the whole atmosphere; an airborne sensor needs a sensor-altitude input, which is added to the geometry now so the cache key and backends do not change shape later.
+6. The tables carry which solar spectrum was used and whether it is synthetic, and which approximation produced them, so a product's provenance can say so.
+
 ## Consequences
 
 - Changing the atmosphere state or the sensor (bands, smile, quantum efficiency) does not require re-rendering. The dataset factory can randomise both cheaply, and "re-image this scene with a different sensor" is a fast operation for the MCP server and the Studio.
 - Per-pixel upward transmittance and path radiance (view angle, terrain elevation) are applied naturally in assembly.
 - The fast GPU renderer planned for later is the same decomposition ("trace once, shade per band"), so the reference and fast renderers share one output contract.
+- The analytic single-scattering backend is a test and preview tool only. Inside its accepted range it underestimates path radiance by about 20% at 550 nm and 30% at 450 nm against a multiple-scattering solution, and the synthetic Planck solar spectrum is low by 5% over 400 to 2500 nm and by 16% near 1600 nm. Quantitative work needs the multiple-scattering backend and a measured solar spectrum.
+- An isotropic sky is exact for an unobstructed horizontal surface and badly wrong elsewhere: errors of tens of percent on slopes and a factor of two to four in shadow or with part of the sky blocked. Anisotropic sky bases are needed before 3D scenes are trusted.
 - New error terms to budget and test: interpolation of `K` between transfer-grid nodes (about 0.6% across a vegetation red edge at 5 nm), and the spectral variation of the sky's angular shape within a band.
 - Stock Mitsuba has no diffuse-transmitting BSDF and no RPV, Hapke or Ross-Li plugin. Leaves and the planned BRDF models will need custom plugins; "no custom build" holds only for opaque Lambertian scenes.
 
