@@ -12,10 +12,13 @@ oracle (the measurements are tabulated in ``docs/physics/atmosphere.md``).
 
 from __future__ import annotations
 
+import importlib.util
 import itertools
+import json
 import math
 import warnings
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -23,7 +26,6 @@ import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from numpy.typing import NDArray
-from scipy.integrate import IntegrationWarning, quad
 
 import orss.atmosphere.analytic as analytic
 from orss.atmosphere.analytic import (
@@ -65,128 +67,21 @@ PROPERTY = settings(max_examples=400, deadline=None, database=None, derandomize=
 # --------------------------------------------------------------------- independent oracles
 
 
-def p_hg(cos_theta: float, g: float) -> float:
-    return (1.0 - g * g) / (1.0 + g * g - 2.0 * g * cos_theta) ** 1.5
-
-
-def p_rayleigh(cos_theta: float) -> float:
-    return 0.75 * (1.0 + cos_theta * cos_theta)
-
-
-def _quad(f: Callable[[float], float], a: float, b: float, epsrel: float) -> float:
-    """``scipy.integrate.quad`` without the IntegrationWarning (the oracles are validated by
-    comparison with each other and with closed forms, not by that warning)."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", IntegrationWarning)
-        value, _ = quad(f, a, b, epsabs=0.0, epsrel=epsrel, limit=300)
-    return float(value)
-
-
-def _azimuth_mean(
-    cos_axis: float, sin_product: float, phase: Callable[[float], float], epsrel: float
-) -> float:
-    """``(1 / pi) integral_0^pi phase(cos_axis + sin_product cos(phi)) dphi``: the azimuthal
-    mean of a phase function, by quadrature of the phase function itself."""
-    return _quad(
-        lambda phi: phase(cos_axis + sin_product * math.cos(phi)), 0.0, math.pi, epsrel
-    ) / (math.pi)
-
-
-def _phase(kind: str, g: float) -> Callable[[float], float]:
-    return p_rayleigh if kind == "rayleigh" else (lambda c: p_hg(c, g))
-
-
-def _panels(extra: float) -> list[float]:
-    return sorted({0.0, 1e-6, 1e-4, 1e-2, 0.1, 0.5, 1.0, extra})
-
-
-def brute_force_albedo(tau: float, g: float, kind: str, epsrel: float = 2e-8) -> float:
-    """Spherical albedo for ``omega = 1`` and a single phase function, straight from the
-    definition: the integral over the two cosines and the azimuth of the phase function
-    ``P(cos Theta)`` with ``cos Theta = -mu_u mu_d + sin sin cos(phi)``, times
-    ``mu_u mu_d / (mu_u + mu_d) [1 - exp(-tau (1/mu_u + 1/mu_d))]``."""
-    phase = _phase(kind, g)
-
-    def inner(mu_u: float) -> float:
-        def integrand(mu_d: float) -> float:
-            sin_u = math.sqrt(max(1.0 - mu_u * mu_u, 0.0))
-            sin_d = math.sqrt(max(1.0 - mu_d * mu_d, 0.0))
-            mean = _azimuth_mean(-mu_u * mu_d, sin_u * sin_d, phase, epsrel)
-            geometric = mu_u * mu_d / (mu_u + mu_d)
-            return mean * geometric * -math.expm1(-tau * (1.0 / mu_u + 1.0 / mu_d))
-
-        edges = _panels(mu_u)  # the backscatter peak of the azimuth mean is at mu_d = mu_u
-        return sum(_quad(integrand, a, b, epsrel) for a, b in itertools.pairwise(edges))
-
-    edges = _panels(1.0)
-    return sum(_quad(inner, a, b, epsrel) for a, b in itertools.pairwise(edges))
-
-
-def brute_force_diffuse(
-    tau: float, zenith_deg: float, g: float, kind: str, epsrel: float = 1e-10
-) -> float:
-    """``E_diff / E0`` for ``omega = 1`` and a single phase function: the hemisphere integral of
-    ``mu_d`` times the single-scattered downward radiance, with the azimuth integral done on the
-    phase function and the kernel written out from the integral over optical depth."""
-    mu0 = math.cos(math.radians(zenith_deg))
-    sin0 = math.sin(math.radians(zenith_deg))
-    phase = _phase(kind, g)
-
-    def integrand(mu_d: float) -> float:
-        sin_d = math.sqrt(max(1.0 - mu_d * mu_d, 0.0))
-        mean = _azimuth_mean(mu0 * mu_d, sin0 * sin_d, phase, epsrel)
-        # K = int_0^tau dtau' exp(-tau'/mu0) exp(-(tau - tau')/mu_d) / mu_d * mu_d ... written
-        # as the closed form of that integral; the exponent difference is handled with expm1.
-        x = tau * (1.0 / mu_d - 1.0 / mu0)
-        kernel = math.exp(-tau / mu0) * (tau / mu_d) * (1.0 if x == 0.0 else -math.expm1(-x) / x)
-        return mu_d * mean * kernel
-
-    edges = _panels(mu0)
-    total = sum(_quad(integrand, a, b, epsrel) for a, b in itertools.pairwise(edges))
-    return 0.5 * total
-
-
-def brute_force_upward_transmittance(
-    tau_r: float, tau_a: float, omega_a: float, g: float, view_zenith_deg: float
-) -> float:
-    """``t_d`` from its definition (ADR-0001 Amendment 1), with no use of reciprocity.
-
-    A unit radiance leaves the surface in every upward direction ``u``. At optical depth
-    ``tau'`` below the top it has fallen to ``exp(-(tau - tau') / mu_u)``. The source function
-    in the view direction ``v`` is ``(1 / 4 pi) integral dOmega_u omega P(u . v) L_up``, and the
-    radiance at the top is ``integral_0^tau dtau' / mu exp(-tau' / mu) J(tau')``. The integrals
-    over ``tau'`` (innermost), the azimuth and ``mu_u`` are all by ``quad``.
-    """
-    tau = tau_r + tau_a
-    mu = math.cos(math.radians(view_zenith_deg))
-    sin_v = math.sin(math.radians(view_zenith_deg))
-
-    def omega_p(c: float) -> float:
-        return (tau_r * p_rayleigh(c) + omega_a * tau_a * p_hg(c, g)) / tau
-
-    def over_depth(mu_u: float) -> float:
-        return _quad(lambda t: math.exp(-t / mu) * math.exp(-(tau - t) / mu_u), 0.0, tau, 1e-12)
-
-    def over_mu(mu_u: float) -> float:
-        sin_u = math.sqrt(max(1.0 - mu_u * mu_u, 0.0))
-        mean = _azimuth_mean(mu * mu_u, sin_v * sin_u, omega_p, 1e-10)
-        return mean * over_depth(mu_u)
-
-    edges = _panels(mu)
-    integral = sum(_quad(over_mu, a, b, 1e-9) for a, b in itertools.pairwise(edges))
-    # (1 / 4 pi) * 2 pi (the full azimuth, of which `mean` is the mean) / mu
-    return integral / (2.0 * mu)
-
-
-def brute_force_ediff_from_layer(
-    tau_r: float, tau_a: float, omega_a: float, g: float, zenith_deg: float
-) -> float:
-    """``E_diff / E0`` of a mixed layer: the Rayleigh and aerosol parts add (the integrals are
-    linear in ``omega P``)."""
-    tau = tau_r + tau_a
-    rayleigh = brute_force_diffuse(tau, zenith_deg, 0.0, "rayleigh") if tau_r > 0.0 else 0.0
-    aerosol = brute_force_diffuse(tau, zenith_deg, g, "hg") if tau_a > 0.0 else 0.0
-    return (tau_r * rayleigh + omega_a * tau_a * aerosol) / tau
+_ORACLES_PATH = Path(__file__).parent / "reference" / "oracles.py"
+_spec = importlib.util.spec_from_file_location("atmosphere_reference_oracles", _ORACLES_PATH)
+assert _spec is not None
+assert _spec.loader is not None
+oracles = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(oracles)
+p_hg = oracles.p_hg
+p_rayleigh = oracles.p_rayleigh
+_quad = oracles._quad
+_azimuth_mean = oracles._azimuth_mean
+_panels = oracles._panels
+brute_force_albedo = oracles.brute_force_albedo
+brute_force_diffuse = oracles.brute_force_diffuse
+brute_force_upward_transmittance = oracles.brute_force_upward_transmittance
+brute_force_ediff_from_layer = oracles.brute_force_ediff_from_layer
 
 
 def aerosol_layer(tau: float, g: float, omega_a: float = 1.0) -> LayerOptics:
@@ -206,17 +101,62 @@ def rayleigh_layer(tau: float) -> LayerOptics:
 ALBEDO_REL = 1e-6
 
 
+REFERENCES = json.loads((_ORACLES_PATH.parent / "references.json").read_text(encoding="utf-8"))
+
+
+def _stored(section: str, **key: float) -> float:
+    """The stored brute-force value of the case with these parameters (see
+    ``reference/make_references.py``, which regenerates the file)."""
+    (entry,) = (
+        e for e in REFERENCES[section] if all(e[name] == value for name, value in key.items())
+    )
+    return float(entry["value"])
+
+
+@pytest.mark.parametrize(("g", "tau"), [(-0.99, 0.5), (0.9, 0.1)])
+def test_spherical_albedo_matches_the_stored_brute_force_values(g: float, tau: float) -> None:
+    """Finding 1 (WP-1.4h item 11): one backscattering (g = -0.99, was wrong by 58 %) and one
+    forward-scattering case against the stored brute-force integral of the Henyey-Greenstein
+    phase function over both cosines and the azimuth (``quad``, epsrel 2e-8 at each level,
+    regenerated by ``reference/make_references.py``; the slow test below re-runs it)."""
+    got = float(spherical_albedo(aerosol_layer(tau, g))[0])
+    assert got == pytest.approx(_stored("albedo", g=g, tau=tau), rel=ALBEDO_REL, abs=0)
+    assert got < 1.0
+
+
+@pytest.mark.slow
+def test_stored_references_still_match_a_fresh_run() -> None:
+    """WP-1.4h item 11: re-run ``reference/make_references.py`` and check that the stored
+    values are what the brute-force oracles give now (same code, same tolerances: they agree
+    to rounding, 1e-9 allowed for platform differences)."""
+    spec = importlib.util.spec_from_file_location(
+        "atmosphere_reference_maker", _ORACLES_PATH.parent / "make_references.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    maker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(maker)
+    fresh = maker.compute()
+    assert fresh["integration"] == REFERENCES["integration"]
+    for section in ("albedo", "diffuse_upward_transmittance"):
+        assert len(fresh[section]) == len(REFERENCES[section])
+        for new, stored in zip(fresh[section], REFERENCES[section], strict=True):
+            assert {k: v for k, v in new.items() if k != "value"} == {
+                k: v for k, v in stored.items() if k != "value"
+            }
+            assert new["value"] == pytest.approx(stored["value"], rel=1e-9, abs=0)
+
+
+@pytest.mark.slow
 @pytest.mark.parametrize(
     ("g", "tau"),
     [
-        (-MAX_ABS_ASYMMETRY, 0.1),  # the end of the range; was wrong by a factor of 14
-        pytest.param(-MAX_ABS_ASYMMETRY, 1e-3, marks=pytest.mark.slow),  # thin: 14 s
-        (-0.99, 0.5),  # was wrong by 58 %
+        (-MAX_ABS_ASYMMETRY, 0.1),  # the end of the range; was wrong by a factor of 14: 7 s
+        (-MAX_ABS_ASYMMETRY, 1e-3),  # thin: 14 s
         (-0.95, 0.02),  # was wrong by 0.65 %
         (-0.5, 0.3),
-        (0.9, 0.1),
-        (MAX_ABS_ASYMMETRY, 0.1),  # the other end
-        pytest.param(MAX_ABS_ASYMMETRY, 1e-3, marks=pytest.mark.slow),  # thin: 9 s
+        (MAX_ABS_ASYMMETRY, 0.1),  # the other end: 4.5 s
+        (MAX_ABS_ASYMMETRY, 1e-3),  # thin: 9 s
     ],
 )
 def test_spherical_albedo_matches_brute_force_across_the_accepted_asymmetry(
@@ -238,6 +178,7 @@ def test_spherical_albedo_of_a_rayleigh_layer_matches_brute_force() -> None:
     assert got == pytest.approx(expected, rel=ALBEDO_REL, abs=0)
 
 
+@pytest.mark.slow
 def test_spherical_albedo_of_a_mixed_layer_is_the_weighted_sum_of_the_integrals() -> None:
     """Finding 1: ``s = w_R S_R + w_a S_a`` with the weights tau_R / tau and omega_a tau_a / tau,
     for a layer with both scatterers and an absorbing aerosol, at the backscatter end."""
@@ -522,13 +463,32 @@ def test_compute_error_types_are_the_documented_atmosphere_errors() -> None:
 TD_REL = 1e-6
 
 
+def test_diffuse_upward_transmittance_matches_the_stored_brute_force_value() -> None:
+    """Finding 3 (WP-1.4h item 11): ``t_d`` equals the stored brute-force integral over the
+    upward directions of the single-scattering source function, written from the definition in
+    ``reference/oracles.py`` with the integral over optical depth done numerically too
+    (``quad``, epsrel 1e-12, 1e-10, 1e-9; regenerated by ``reference/make_references.py``)."""
+    layer = LayerOptics(np.array([0.05]), np.array([0.2]), 0.9, 0.7)
+    expected = _stored(
+        "diffuse_upward_transmittance",
+        tau_rayleigh=0.05,
+        tau_aerosol=0.2,
+        aerosol_single_scattering_albedo=0.9,
+        g=0.7,
+        view_zenith_deg=45.0,
+    )
+    assert float(diffuse_upward_transmittance(layer, 45.0)[0]) == pytest.approx(
+        expected, rel=TD_REL, abs=0
+    )
+
+
+@pytest.mark.slow
 @pytest.mark.parametrize(
     ("tau_r", "tau_a", "omega_a", "g", "zenith"),
     [
         (0.1, 0.0, 1.0, 0.0, 0.0),
         (0.1, 0.0, 1.0, 0.0, 60.0),
         (0.0, 0.3, 1.0, 0.7, 20.0),
-        (0.05, 0.2, 0.9, 0.7, 45.0),
         (0.02, 0.1, 0.8, -0.9, 65.0),
         (0.2, 0.3, 1.0, 0.95, 0.0),
     ],
@@ -546,6 +506,7 @@ def test_diffuse_upward_transmittance_matches_the_definition_brute_force(
     )
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     ("tau_r", "tau_a", "omega_a", "g", "zenith"),
     [(0.1, 0.0, 1.0, 0.0, 50.0), (0.05, 0.2, 0.9, 0.7, 35.0)],
@@ -646,6 +607,7 @@ def test_diffuse_upward_transmittance_is_what_the_backend_stores() -> None:
     assert not np.allclose(at_view, at_sun, rtol=0.05)
 
 
+@pytest.mark.slow
 def test_typical_values_of_the_diffuse_upward_transmittance() -> None:
     """Finding 3: sample values for the report (aod 0.15, Angstrom 1.3, omega 0.93, g 0.7,
     1013.25 hPa, view zenith 10 degrees), regression-pinned to 1e-4 relative; they were

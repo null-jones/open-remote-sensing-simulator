@@ -1,0 +1,43 @@
+{
+  "description": "Brute-force reference values; regenerate with make_references.py",
+  "integration": {
+    "albedo": {
+      "epsrel": 2e-08,
+      "epsabs": 0.0,
+      "quad_limit": 300
+    },
+    "diffuse_upward_transmittance": {
+      "epsrel": {
+        "depth": 1e-12,
+        "azimuth": 1e-10,
+        "cosine": 1e-09
+      },
+      "epsabs": 0.0,
+      "quad_limit": 300
+    }
+  },
+  "albedo": [
+    {
+      "g": -0.99,
+      "tau": 0.5,
+      "kind": "hg",
+      "value": 0.38686904578301534
+    },
+    {
+      "g": 0.9,
+      "tau": 0.1,
+      "kind": "hg",
+      "value": 0.009109154142743053
+    }
+  ],
+  "diffuse_upward_transmittance": [
+    {
+      "tau_rayleigh": 0.05,
+      "tau_aerosol": 0.2,
+      "aerosol_single_scattering_albedo": 0.9,
+      "g": 0.7,
+      "view_zenith_deg": 45.0,
+      "value": 0.1661716773933982
+    }
+  ]
+}
