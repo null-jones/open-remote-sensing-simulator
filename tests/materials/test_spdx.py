@@ -164,7 +164,9 @@ def test_case_exact_special_values_still_parse() -> None:
     the letters of NOASSERTION is not caught by the case rule."""
     assert parse_licence("NOASSERTION") is None
     assert parse_licence("LicenseRef-foo") == leaf("LicenseRef-foo")
-    assert parse_licence("MIT OR LicenseRef-foo") == LicenceOr((leaf("MIT"), leaf("LicenseRef-foo")))
+    assert parse_licence("MIT OR LicenseRef-foo") == LicenceOr(
+        (leaf("MIT"), leaf("LicenseRef-foo"))
+    )
     assert parse_licence("NoAssertionLicense-1.0") == leaf("NoAssertionLicense-1.0")
 
 

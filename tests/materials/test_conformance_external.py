@@ -26,10 +26,22 @@ pytestmark = pytest.mark.external
 _DIR_ENV: Final = "ORSS_OPENSPECLIB_CONFORMANCE_DIR"
 
 #: Fixtures this reader deliberately accepts although the suite calls them non-conformant.
-#: ORSS is a safe consumer, not a validator (docs/physics/materials.md section 2): it
-#: does not decode the columns it does not use, because decoding them would cost memory and
-#: time for no benefit to the pack. Each entry maps to the reason.
-NOT_CHECKED: Final[dict[str, str]] = {}
+#: ORSS is a safe consumer, not a validator (docs/physics/materials.md, section "What the reader
+#: does not check"): it does not decode columns it does not use, because decoding them costs
+#: memory and time for no benefit to the pack. Each entry maps to the reason. Everything
+#: else in the suite, 116 of 120 fixtures, is accepted or refused as the suite says.
+_NOT_DECODED = "the reader does not decode this column, so the defect is never seen"
+NOT_CHECKED: Final[dict[str, str]] = {
+    # F13 for values_stddev: the reader does not read values_stddev. (F13 for bandpass_fwhm
+    # IS checked, because that column is read and exposed; fixtures f13_bandpass_length and
+    # f13_infinite_element pass.)
+    "f13_negative_stddev.parquet": _NOT_DECODED + " (values_stddev)",
+    "f13_null_element.parquet": _NOT_DECODED + " (values_stddev)",
+    # A corrupt data page in an extension column that is not read (quality_notes).
+    "f1_corrupt_extension_page.parquet": _NOT_DECODED + " (quality_notes)",
+    # Invalid UTF-8 inside an x_ producer column, which is never read.
+    "f3_invalid_utf8_x_column.parquet": _NOT_DECODED + " (an x_ column)",
+}
 
 _CONFORMANCE = os.environ.get(_DIR_ENV)
 

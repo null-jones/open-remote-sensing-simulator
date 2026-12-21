@@ -23,6 +23,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from packkit import AXIS, FINE_AXIS, GRID, NASA, USGS, USGS_NAME, N, collection, flat, row
+from reviewed_refs import REVIEWED_DEFINITIONS
 from synthetic import make_footer, make_row
 
 import orss
@@ -80,7 +81,7 @@ def rich_inputs(tmp_path: Path) -> tuple[Path, Path]:
     """
     footer_a = make_footer(
         id="aa",
-        license_refs={USGS: {"name": USGS_NAME, "url": "https://example.org/usgs"}},
+        license_refs={USGS: dict(REVIEWED_DEFINITIONS[USGS])},
         citation="Collection AA citation.",
     )
     footer_a["datasets"] = {
@@ -395,7 +396,7 @@ def test_pack_level_provenance(rich: tuple[MaterialPack, Path, Path]) -> None:
     ]
     assert meta["licence_policy"]["name"] == "commercial_redistributable"
     assert "CC-BY-4.0" in meta["licence_policy"]["allowed"]
-    assert meta["licence_policy"]["allowed_refs"][USGS] == USGS_NAME
+    assert meta["licence_policy"]["allowed_refs"][USGS]["name"] == USGS_NAME
     assert meta["processing"]["max_gap_nm"] == 20.0
     assert meta["class_rules"] == []
     assert meta["software"] == {"name": "orss", "version": orss.__version__}
@@ -425,9 +426,7 @@ def test_licence_definitions_and_citations_travel_with_the_pack(
     loaded = MaterialPack.load(pack.save(tmp_path / "rich.parquet"))
     for candidate in (pack, loaded):
         meta = candidate.metadata
-        assert meta["licence_definitions"]["aa"] == {
-            USGS: {"name": USGS_NAME, "url": "https://example.org/usgs"}
-        }
+        assert meta["licence_definitions"]["aa"] == {USGS: REVIEWED_DEFINITIONS[USGS]}
         assert meta["licence_definitions"]["bb"] == {}
         assert meta["citations"]["aa"] == {
             "collection": "Collection AA citation.",
