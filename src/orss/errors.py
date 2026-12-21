@@ -21,6 +21,9 @@ __all__ = [
     "CacheDirectoryError",
     "CacheEntryPathError",
     "CacheError",
+    "CacheKeyError",
+    "CacheStoreError",
+    "CacheStoreWarning",
     "GridMismatchError",
     "InvalidAtmosphereStateError",
     "InvalidGeometryError",
@@ -226,6 +229,21 @@ class CacheError(AtmosphereError):
 
 class CacheDirectoryError(CacheError):
     """The cache directory path exists and is not a directory, or cannot be created."""
+
+
+class CacheKeyError(CacheError):
+    """A cache key input (backend name, version or class) is text that cannot be encoded as
+    UTF-8, such as a lone surrogate."""
+
+
+class CacheStoreError(CacheError):
+    """The cache could not write an entry (disk full, permission denied, ...). The original
+    ``OSError`` is ``__cause__``; no temporary file is left behind."""
+
+
+class CacheStoreWarning(UserWarning):
+    """``TableCache.get_or_compute`` computed the tables but could not store them; the tables
+    were returned. The message names the entry and the cause."""
 
 
 class CacheEntryPathError(CacheError):
