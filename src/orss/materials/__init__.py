@@ -59,6 +59,11 @@ Constants:
   ``MaterialPack.load`` and ``MaterialPack.for_run``.
 * ``COMMERCIAL_REDISTRIBUTABLE``: the default :class:`LicencePolicy`.
 * ``ANY_STATED``: the :class:`LicencePolicy` that admits every stated licence.
+* :func:`lacks_water_bands`: True for a spectrum with no data in both water-vapour bands, the
+  signature of sunlight.
+* ``ATTRIBUTION_RULES``: the :class:`AttributionRule` of each licence whose spectra oblige a pack
+  to carry a citation or notice (the ECOSTRESS terms, MPL-2.0); every pack records the ones that
+  apply in its ``attributions`` (:func:`required_attributions`).
 
 Errors (all derive from :class:`MaterialError`): :class:`CollectionFormatError`,
 :class:`PackNotFoundError` (also a ``FileNotFoundError``), :class:`PackIntegrityError`,
@@ -95,6 +100,11 @@ from orss.errors import (
 )
 from orss.materials._build_entry import build_pack
 from orss.materials._progress import ProgressCallback
+from orss.materials.attributions import (
+    ATTRIBUTION_RULES,
+    AttributionRule,
+    required_attributions,
+)
 from orss.materials.collection import CollectionFile, SourceRow, open_collection
 from orss.materials.licence import (
     ANY_STATED,
@@ -116,6 +126,7 @@ from orss.materials.request import (
     BUILD_REQUEST_SCHEMA_VERSION,
     BuildArguments,
     BuildRequest,
+    ClassCriteriaRequest,
     ClassRuleRequest,
     ProcessingRequest,
     SelectionRequest,
@@ -144,12 +155,17 @@ from orss.materials.selection import (
     SELECTABLE_QUANTITIES,
     ClassRule,
     ProcessingOptions,
+    RuleCriteria,
     Selection,
+    SpectrumFacts,
+    assign_class,
 )
 from orss.materials.tiers import (
     SCALES,
     TIERS,
     ReflectanceTier,
+    is_laboratory_measurement,
+    lacks_water_bands,
     measurement_scale,
     reflectance_tier,
     tier_info,
@@ -158,6 +174,7 @@ from orss.materials.tiers import (
 __all__ = [
     "ALBEDO_GEOMETRIES",
     "ANY_STATED",
+    "ATTRIBUTION_RULES",
     "BUILD_REQUEST_SCHEMA_VERSION",
     "COMMERCIAL_REDISTRIBUTABLE",
     "DEFAULT_GEOMETRIES",
@@ -168,8 +185,10 @@ __all__ = [
     "SELECTABLE_QUANTITIES",
     "TIERS",
     "TIGHT_PACK_LIMITS",
+    "AttributionRule",
     "BuildArguments",
     "BuildRequest",
+    "ClassCriteriaRequest",
     "ClassRule",
     "ClassRuleRequest",
     "ClassSampler",
@@ -203,6 +222,7 @@ __all__ = [
     "ProgressCallback",
     "ReasonCode",
     "ReflectanceTier",
+    "RuleCriteria",
     "RunView",
     "SamplingError",
     "SamplingMode",
@@ -212,19 +232,24 @@ __all__ = [
     "SkipReason",
     "SkippedSpectrum",
     "SourceRow",
+    "SpectrumFacts",
     "SpectrumRecord",
     "UnknownMaterialClassError",
     "UnknownSpectrumError",
     "UnsupportedFormatVersionError",
     "UnusableAxisError",
     "ViewSpectrum",
+    "assign_class",
     "build_pack",
     "build_request_json_schema",
     "class_generator",
+    "is_laboratory_measurement",
+    "lacks_water_bands",
     "measurement_scale",
     "open_collection",
     "parse_build_request",
     "reflectance_tier",
+    "required_attributions",
     "selection_probabilities",
     "tier_info",
 ]

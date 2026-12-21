@@ -40,6 +40,8 @@ __all__ = [
     "CorruptRevisionError",
     "DocumentNotFoundError",
     "DuplicateCollectionError",
+    "GasError",
+    "GasFitError",
     "GridMismatchError",
     "IdempotencyConflictError",
     "InputShapeError",
@@ -51,6 +53,9 @@ __all__ = [
     "InvalidBuildRequestError",
     "InvalidDeltaTError",
     "InvalidDocumentNameError",
+    "InvalidGasArgumentError",
+    "InvalidGasProfileError",
+    "InvalidGasTableError",
     "InvalidGeometryError",
     "InvalidGridError",
     "InvalidHeightError",
@@ -93,6 +98,7 @@ __all__ = [
     "OrssError",
     "OutputTooLargeError",
     "OutsideAnalyticValidityError",
+    "OutsideGasTableError",
     "PackExistsError",
     "PackIntegrityError",
     "PackLicenceError",
@@ -759,6 +765,44 @@ class AtmosphereError(OrssError, ValueError):
     (:mod:`orss.atmosphere`)."""
 
     code = "atmosphere_error"
+
+
+class GasError(AtmosphereError):
+    """Base class for errors of the gas-absorption modules (:mod:`orss.atmosphere.gas`)."""
+
+    code = "gas_error"
+
+
+class InvalidGasArgumentError(GasError):
+    """An argument of a gas-absorption function has the wrong type, shape or value."""
+
+    code = "invalid_gas_argument"
+
+
+class InvalidGasProfileError(GasError):
+    """An atmospheric profile is inconsistent (order, shape, range) or cannot be scaled as
+    requested."""
+
+    code = "invalid_gas_profile"
+
+
+class InvalidGasTableError(GasError):
+    """A gas absorption table, or a file holding one, is malformed, of an unsupported version,
+    or fails its checksum."""
+
+    code = "invalid_gas_table"
+
+
+class OutsideGasTableError(GasError):
+    """A layer's pressure or temperature lies outside the grid of the absorption table."""
+
+    code = "outside_gas_table"
+
+
+class GasFitError(GasError):
+    """No set of representative points meets the requested accuracy for a spectral cell."""
+
+    code = "gas_fit_failed"
 
 
 class SolarPositionError(AtmosphereError):

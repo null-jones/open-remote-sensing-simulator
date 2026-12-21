@@ -96,8 +96,8 @@ def test_sentinel2_view_has_usable_spectra_and_every_record_field(pack: Material
 
 
 def test_hierarchical_sampling_is_not_dominated_by_one_dataset(pack: MaterialPack) -> None:
-    """WP-1.3h: in the Sentinel-2A view, uniform draws of man_made come mostly from one dataset
-    (measured 0.73) and hierarchical draws do not: the largest dataset share of the draws is
+    """WP-1.3h: in the Sentinel-2A view, uniform draws of man_made are dominated by one dataset
+    (measured 0.52) and hierarchical draws are not: the largest dataset share of the draws is
     below MAX_HIERARCHICAL_SHARE for vegetation and man_made, and it is within 5 standard
     errors of 1/D (D datasets in the view; the share's standard error is sqrt(p(1-p)/n))."""
     view = pack.for_run(pack.grid, sentinel2_ranges(), leave_out_nm=OPAQUE_WATER_VAPOUR_NM)
@@ -116,4 +116,7 @@ def test_hierarchical_sampling_is_not_dominated_by_one_dataset(pack: MaterialPac
         for name in datasets:
             assert abs(shares[name] / N_DRAWS - p) < 5.0 * standard_error, name
         if class_name == "man_made":
-            assert uniform_top > 0.6  # the problem the rule solves, measured 0.729
+            # The problem the rule solves: a uniform draw gives one dataset far more than its
+            # share. Measured 0.521 (0.729 before WP-1.3k admitted ECOSTRESS and SLUM).
+            assert uniform_top > 2.0 * p
+            assert uniform_top > 2.0 * top

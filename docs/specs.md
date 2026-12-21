@@ -47,6 +47,8 @@ astronomical units. Fields without a unit suffix are dimensionless: `value`, `va
 `transmission` and `quantum_efficiency` are fractions from 0 to 1, `aod_550nm` is an optical
 depth (550 nm is where it is measured, not a unit), `scale` is a ratio, `order` an exponent.
 
+**Image orientation.** Row 0 is the top of the image and columns run to the right. Images are never mirrored: they show the scene as seen from the sensor. At nadir with no heading, up is north and right is east. This holds for every image, label layer and written file.
+
 **Frame.** A scene uses a local east-north-up (ENU) Cartesian frame in metres: x east, y north,
 z up. The ground plane is z = 0. When the scene has a geodetic `origin`, that point is the
 frame's origin.

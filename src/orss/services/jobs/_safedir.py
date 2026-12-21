@@ -22,6 +22,7 @@ from orss.errors import UnsafeJobOutputError
 __all__ = [
     "directory_is_empty",
     "open_chain",
+    "open_subdirectory",
     "same_directory",
     "write_file_atomic_in",
 ]
@@ -75,6 +76,25 @@ def open_chain(path: Path, *, create: bool = False) -> int:
     except BaseException:
         os.close(fd)
         raise
+
+
+def open_subdirectory(parent_fd: int, name: str, *, create: bool = True) -> int:
+    """Open (and with ``create`` make, mode 0o755) the directory ``name`` inside ``parent_fd``
+    without following a symbolic link; returns a descriptor the caller must close.
+
+    Raises:
+        UnsafeJobOutputError: ``name`` is a symbolic link or not a directory.
+        FileNotFoundError: it is missing and ``create`` is false.
+    """
+    path = Path(name)
+    try:
+        return _open_component(parent_fd, name, path)
+    except FileNotFoundError:
+        if not create:
+            raise
+    with contextlib.suppress(FileExistsError):
+        os.mkdir(name, 0o755, dir_fd=parent_fd)
+    return _open_component(parent_fd, name, path)
 
 
 def same_directory(path: Path, fd: int) -> bool:
