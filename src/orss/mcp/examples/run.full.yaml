@@ -1,11 +1,14 @@
-# The car park seen by a UAV multispectral camera through hazy urban air.
+# A run with every option. Its scene, sensor and atmosphere are documents saved under the
+# name "main" (save the other full examples under that name, or change the paths).
+# samples_per_pixel, transfer_step_nm and spectral_grid may be omitted. "dn" needs a sensor
+# with optics.aperture_diameter_mm, which presets do not have.
 kind: run
 schema_version: 0
 metadata:
   name: Car park, UAV camera, hazy
-scene: {path: scenes/vehicles.yaml}
-sensor: {path: sensors/uav_multispectral.yaml}
-atmosphere: {path: atmospheres/hazy_urban.yaml}
+scene: {path: scenes/main.yaml}
+sensor: {path: sensors/main.yaml}
+atmosphere: {path: atmospheres/main.yaml}
 spectral_grid: {type: regular, start_nm: 400, stop_nm: 1000, step_nm: 1}
 transfer_step_nm: 5
 samples_per_pixel: 128

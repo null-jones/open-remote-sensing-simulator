@@ -6,6 +6,7 @@ shapes what comes back. A new operation (rendering) adds one entry to :data:`TOO
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 import mcp_types as types
@@ -36,6 +37,8 @@ __all__ = ["TOOLS", "Context", "ToolSpec"]
 
 AUTHOR = "mcp"
 """The revision author recorded for writes made through this server."""
+MAX_RUNS_CHECKED = 20
+"""Most runs one call checks or names."""
 MAX_WAIT_S = 30.0
 """Longest one watch_job call waits, well inside client tool timeouts."""
 
@@ -121,8 +124,12 @@ class PatchDocument(_Args):
 
 
 class CheckDocuments(_Args):
-    project: str | None = Field(default=None, max_length=64, description="With run.")
-    run: str | None = Field(default=None, max_length=64, description="Name of a saved run.")
+    project: str | None = Field(
+        default=None, max_length=64, description="Check the saved runs of this project."
+    )
+    run: str | None = Field(
+        default=None, max_length=64, description="With project: one run. Omit to check all."
+    )
     content: str | dict[str, Any] | None = Field(
         default=None, description="Instead: one document to validate on its own."
     )
@@ -255,9 +262,17 @@ def _get_document(context: Context, args: GetDocument) -> types.CallToolResult:
     )
 
 
+def _runs_to_check(root: Path, kind: str, saved: bool) -> list[str] | None:
+    """The project's runs, to remind the caller that an edit can break one saved earlier."""
+    if not saved or kind == "run":
+        return None
+    return [d.name for d in list_documents(root, "run", limit=MAX_RUNS_CHECKED).documents] or None
+
+
 def _write_document(context: Context, args: WriteDocument) -> types.CallToolResult:
+    root = context.workspace.path(args.project)
     saved = save_document(
-        context.workspace.path(args.project),
+        root,
         args.kind,
         args.name,
         args.content,
@@ -273,6 +288,7 @@ def _write_document(context: Context, args: WriteDocument) -> types.CallToolResu
             "dry_run": saved.dry_run or None,
             "revision": None if saved.revision is None else saved.revision.number,
             "message": saved.message,
+            "runs_to_check": _runs_to_check(root, args.kind, saved.created),
             **results.issues(saved.issues or saved.warnings),
         }
     )
@@ -281,8 +297,9 @@ def _write_document(context: Context, args: WriteDocument) -> types.CallToolResu
 def _patch_document(context: Context, args: PatchDocument) -> types.CallToolResult:
     patch = args.patch
     is_list = patch.lstrip().startswith("[") if isinstance(patch, str) else isinstance(patch, list)
+    root = context.workspace.path(args.project)
     done = patch_document(
-        context.workspace.path(args.project),
+        root,
         args.kind,
         args.name,
         patch,
@@ -297,10 +314,11 @@ def _patch_document(context: Context, args: PatchDocument) -> types.CallToolResu
         {
             "valid": done.valid,
             "saved": done.saved,
-            "changed": done.changed,
+            "changed": done.changed if done.valid else None,
             "dry_run": done.dry_run or None,
             "revision": None if done.revision is None else done.revision.number,
             "message": done.message,
+            "runs_to_check": _runs_to_check(root, args.kind, done.saved),
             **results.issues(done.issues),
         },
         *blocks,
@@ -315,17 +333,36 @@ def _check_documents(context: Context, args: CheckDocuments) -> types.CallToolRe
             checked = check_data(args.content, args.kind)
         found = tuple(IssueInfo.from_issue(i) for i in checked.issues)
         return results.result({"valid": checked.ok, **results.issues(found)})
-    if args.content is not None or args.project is None or args.run is None:
+    if args.content is not None or args.project is None:
         return results.failure(
             "invalid_arguments",
-            "give either project and run (check a saved run with everything it refers to), or "
-            "content (check one document on its own)",
+            "give either project (and optionally run) to check saved runs with everything they "
+            "refer to, or content alone to check one document",
         )
+    root = context.workspace.path(args.project)
+    if args.run is not None:
+        return results.result(_check_run(root, args.run))
+    runs = list_documents(root, "run", limit=MAX_RUNS_CHECKED)
+    checks = [_check_run(root, d.name) for d in runs.documents]
+    if not checks:
+        return results.failure(
+            "no_runs", "the project has no run document yet, so there is nothing to check"
+        )
+    return results.result(
+        {
+            "valid": all(c["valid"] for c in checks),
+            "runs": checks,
+            "runs_not_checked": runs.total - len(checks) or None,
+        }
+    )
+
+
+def _check_run(root: Path, run: str) -> dict[str, Any]:
     try:
-        pinned = snapshot_run(context.workspace.path(args.project), args.run)
+        pinned = snapshot_run(root, run)
     except (SpecValidationError, SpecLoadError) as exc:
         broken = tuple(IssueInfo.from_issue(i) for i in exc.issues)
-        return results.result({"valid": False, "run": args.run, **results.issues(broken)})
+        return {"run": run, "valid": False, **results.issues(broken)}
     references = {
         kind: ref.reference if ref.revision is None else f"{ref.reference} r{ref.revision.number}"
         for kind, ref in (
@@ -334,16 +371,18 @@ def _check_documents(context: Context, args: CheckDocuments) -> types.CallToolRe
             ("atmosphere", pinned.atmosphere),
         )
     }
-    return results.result(
-        {"valid": True, "run": args.run, "revision": pinned.run.number, "uses": references}
-    )
+    return {"run": run, "valid": True, "revision": pinned.run.number, "uses": references}
 
 
 def _get_schema(context: Context, args: GetSchema) -> types.CallToolResult:
     if args.detail == "json_schema":
         return results.result(json_schema(args.kind))
     return results.result(
-        {"kind": args.kind, "blocks": ["minimal example", "full example"]},
+        {
+            "kind": args.kind,
+            "blocks": ["minimal example", "full example"],
+            "note": "The run examples refer to documents saved under the name 'main'.",
+        },
         content.example(args.kind, "minimal"),
         content.example(args.kind, "full"),
     )
@@ -462,8 +501,9 @@ def _get_history(context: Context, args: GetHistory) -> types.CallToolResult:
 
 
 def _restore(context: Context, args: Restore) -> types.CallToolResult:
+    root = context.workspace.path(args.project)
     saved = restore_revision(
-        context.workspace.path(args.project),
+        root,
         args.kind,
         args.name,
         args.revision,
@@ -477,6 +517,7 @@ def _restore(context: Context, args: Restore) -> types.CallToolResult:
             "saved": saved.created,
             "revision": None if saved.revision is None else saved.revision.number,
             "message": saved.message,
+            "runs_to_check": _runs_to_check(root, args.kind, saved.created),
             **results.issues(saved.issues or saved.warnings),
         }
     )
@@ -555,8 +596,9 @@ TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "write_document",
         "Create or replace a whole document. It is validated first and saved only if valid; "
-        "returns valid, saved, revision and any issues with their paths. To change a few values "
-        "use patch_document.",
+        "returns valid, saved, revision and any issues with their paths. The stored YAML is "
+        "normalised: comments and values equal to their default are dropped (put notes in "
+        "metadata.description). To change a few values use patch_document.",
         WriteDocument,
         _write_document,
         read_only=False,
@@ -571,9 +613,10 @@ TOOLS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "check_documents",
-        "Validate without saving. Give project and run to check a saved run against the current "
-        "scene, sensor and atmosphere (do this after any edit), or content to check one "
-        "document. Returns valid and the issues.",
+        "Validate without saving. Give project (and run, or omit it for every run) to check "
+        "saved runs against the current scene, sensor and atmosphere (do this after any edit), "
+        "or content alone to check one document. Returns valid and the issues. It checks that "
+        "the documents are consistent, not that the scene is physically sensible.",
         CheckDocuments,
         _check_documents,
     ),

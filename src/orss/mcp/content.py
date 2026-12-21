@@ -45,8 +45,13 @@ ORSS simulates spectral imagery. A PROJECT holds four kinds of DOCUMENT (YAML):
 3. write_document for the scene, then sensor and atmosphere (skip for presets), then the run.
    A run can only be saved after what it refers to.
 4. To change part of a document use patch_document; dry_run=true tries it without saving.
-5. check_documents(project, run) after ANY later change: editing a scene or sensor can break a
+5. check_documents(project) after ANY later change: editing a scene or sensor can break a
    run that was saved earlier, and the edit itself is accepted.
+
+A clean check means the documents are complete and consistent. Nothing checks geometry: that
+objects do not overlap or sink into the ground, that the platform is above them, or that they
+are inside the camera's view. Work that out yourself. The image covers about
+altitude_m * pixel_pitch_um / focal_length_mm / 1000 metres per pixel, times columns and rows.
 
 ## How results work
 - A write that does not validate is NOT saved: valid=false with issues (document, path as a
@@ -54,6 +59,9 @@ ORSS simulates spectral imagery. A PROJECT holds four kinds of DOCUMENT (YAML):
 - Changing an existing document with write_document needs base_revision (the revision number
   you read). If someone saved in between you get revision_conflict: re-read, redo your change.
 - Every save keeps the old revision: get_history, then restore_revision to go back.
+- Saved YAML is normalised: comments are lost and fields at their default are left out. Notes
+  belong in metadata.description.
+- Documents and projects cannot be deleted from here.
 
 ## Conventions
 - Units are in field names (_m, _nm, _deg). Reflectance is a fraction 0 to 1.

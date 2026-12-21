@@ -110,6 +110,10 @@ def service_error(exc: OrssError) -> types.CallToolResult:
         data.pop("issues")
         data.update(issues(info.issues))
         data.pop("message")  # it repeats the issues
+    current = info.details.get("current_number")
+    if info.code == "revision_conflict" and current is not None:
+        # The message names the revision by its long id; the tools speak in numbers.
+        data["hint"] = f"Re-read the document, then pass base_revision={current}."
     return result({"error": data}, is_error=True)
 
 
