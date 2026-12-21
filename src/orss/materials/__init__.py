@@ -52,6 +52,11 @@ Constants:
   needs, 1340 to 1460 nm and 1790 to 1960 nm.
 * ``TIERS``, ``SCALES``: the reflectance tiers A to D with their expected Lambertian error, and
   the measurement scales ``sample``, ``canopy`` and ``unknown``.
+* ``BUILD_REQUEST_SCHEMA_VERSION``: the ``schema_version`` of a :class:`BuildRequest` (a pack
+  build described as JSON; ``build_request_json_schema()`` is its JSON Schema and
+  ``parse_build_request()`` checks one, naming the field path of every problem).
+* ``ProgressCallback``: the type of the optional ``progress(stage, done, total)`` argument of
+  ``MaterialPack.load`` and ``MaterialPack.for_run``.
 * ``COMMERCIAL_REDISTRIBUTABLE``: the default :class:`LicencePolicy`.
 * ``ANY_STATED``: the :class:`LicencePolicy` that admits every stated licence.
 
