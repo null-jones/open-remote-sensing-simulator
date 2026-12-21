@@ -23,6 +23,8 @@ if TYPE_CHECKING:
     from orss.specs.issues import Issue
 
 __all__ = [
+    "AssemblyError",
+    "AssemblyMismatchError",
     "AtmosphereError",
     "BackendResultMismatchError",
     "BandCoverageError",
@@ -62,6 +64,7 @@ __all__ = [
     "InvalidSolarSpectrumError",
     "InvalidSpectrumError",
     "InvalidTimeError",
+    "InvalidTransferError",
     "InvalidVectorError",
     "LimitExceededError",
     "MaterialError",
@@ -116,6 +119,7 @@ __all__ = [
     "UnknownMaterialClassError",
     "UnknownMetadataKeyError",
     "UnknownSpectrumError",
+    "UnphysicalEnvironmentError",
     "UnreplaceableTargetError",
     "UnsafePathError",
     "UnsupportedArrayTypeError",
@@ -704,3 +708,22 @@ class SolarSpectrumFileError(InvalidSolarSpectrumError):
 
 class SolarSpectrumFileNotFoundError(SolarSpectrumFileError):
     """A solar irradiance text file does not exist or is not a regular file."""
+
+
+class AssemblyError(OrssError, ValueError):
+    """Base class for errors of radiance assembly (:mod:`orss.render`)."""
+
+
+class InvalidTransferError(AssemblyError):
+    """A :class:`~orss.render.transfer.TransferBlock` has a wrong shape, offset, wavelength grid
+    or value (infinite or negative; NaN is allowed and means missing)."""
+
+
+class AssemblyMismatchError(AssemblyError):
+    """Blocks, tables or environment do not belong together (sky bases, wavelength grids,
+    image coverage, tables hash), or the tables' grid lies outside the transfer grid."""
+
+
+class UnphysicalEnvironmentError(AssemblyError):
+    """The product of spherical albedo and environment reflectance is 1 or more, so the
+    surface-atmosphere coupling series does not converge."""

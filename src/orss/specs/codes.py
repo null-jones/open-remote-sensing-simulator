@@ -132,6 +132,14 @@ class IssueCode(StrEnum):
     PATH_CASE_MISMATCH = "path_case_mismatch"
     """A reference differs in letter case from the file's real name (it fails on Linux)."""
 
+    # ------------------------------------------------------------ resolving for a backend
+    NOT_HONOURED = "not_honoured"
+    """The chosen atmosphere backend ignores this value (warning)."""
+    APPROXIMATED = "approximated"
+    """The value was replaced or derived by a nominal or approximate rule (warning)."""
+    UNSUPPORTED_BY_BACKEND = "unsupported_by_backend"
+    """The chosen backend cannot produce a meaningful result for this value."""
+
     # ------------------------------------------------------------ reporting
     TOO_MANY_ISSUES = "too_many_issues"
     """The issue list was cut; this last issue says how many more there were."""
