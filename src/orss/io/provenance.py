@@ -7,6 +7,16 @@ than a free dictionary; anything not covered by a field goes in ``extra``.
 Canonical JSON (see :mod:`orss.io._json`): sorted keys, no whitespace, ASCII, shortest
 round-trip floats, spectra sorted by id. Equal provenance gives equal bytes, and
 ``Provenance.from_json(p.to_json()) == p``.
+
+Provenance is read back from files that may come from elsewhere and is shown in terminals,
+web pages and to language models, so every string in it is printable text (no control
+characters, line breaks or bidirectional overrides) and the JSON is safe for a JavaScript
+reader: the seed (up to 128 bits) is written as a decimal string, and integers in ``extra``
+stay within +-(2**53 - 1).
+
+Schema versions: 1 wrote the seed as a JSON number and allowed any hash text; 2 (current)
+writes the seed as a decimal string and requires ``sha256:<64 hex digits>``. Version 1 files
+are not read (nothing was released with it).
 """
 
 from __future__ import annotations
@@ -31,13 +41,14 @@ from orss.io._json import (
 
 __all__ = ["PROVENANCE_SCHEMA_VERSION", "Provenance", "SpectrumSource"]
 
-PROVENANCE_SCHEMA_VERSION = 1
+PROVENANCE_SCHEMA_VERSION = 2
 """Version of the provenance block's JSON layout written by this code."""
 
 MAX_SEED = 2**128 - 1
 """Largest accepted seed (128 bits, the entropy size of ``numpy.random.SeedSequence``)."""
 
-_HASH_PATTERN = re.compile(r"[\x21-\x7e]{1,256}")
+_HASH_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
+_SEED_PATTERN = re.compile(r"0|[1-9][0-9]{0,38}")
 _VERSION_LENGTH = 128
 _NAME_LENGTH = 128
 _CITATION_LENGTH = 4096
@@ -94,13 +105,16 @@ class Provenance:
             ``"analytic"``), 1-128 printable characters.
         renderer_version: its version string.
         input_documents_hash: content hash of the input documents (scene, sensor,
-            atmosphere, run), as given by the caller: 1-256 printable ASCII characters
-            without spaces, recommended ``"sha256:<hex>"``.
-        seed: the run's seed, ``0 <= seed < 2**128``.
+            atmosphere, run), as given by the caller, in the form ``"sha256:"`` followed by
+            64 lowercase hexadecimal digits.
+        seed: the run's seed, ``0 <= seed < 2**128``; written in the JSON as a decimal
+            string (a JSON number above 2**53 does not survive a JavaScript parser).
         spectra: library spectra used, each with licence and citation. Stored sorted by
             id; ids must be unique.
-        extra: anything else, JSON-serialisable (str keys; None, bool, int, finite float,
-            str, lists and mappings, at most 32 levels deep). Stored frozen.
+        extra: anything else, JSON-serialisable (str keys; None, bool, int with
+            ``|x| <= 2**53 - 1`` (put larger numbers in a string), finite float, str, lists and
+            mappings, at most 32 levels deep with ``extra`` itself as level 1). Every string,
+            key or value, must be printable text. Stored frozen.
         software_name: default ``"orss"``.
         schema_version: must be :data:`PROVENANCE_SCHEMA_VERSION`.
 
@@ -132,13 +146,15 @@ class Provenance:
         check_text(self.software_name, "provenance software_name", max_length=_NAME_LENGTH)
         check_text(self.software_version, "provenance software_version", max_length=_VERSION_LENGTH)
         check_text(self.renderer_name, "provenance renderer_name", max_length=_NAME_LENGTH)
+        if not self.renderer_name.strip():
+            raise InvalidProductError("provenance renderer_name must not be only whitespace")
         check_text(self.renderer_version, "provenance renderer_version", max_length=_VERSION_LENGTH)
         if not isinstance(self.input_documents_hash, str) or not _HASH_PATTERN.fullmatch(
             self.input_documents_hash
         ):
             raise InvalidProductError(
-                "provenance input_documents_hash must be 1-256 printable ASCII characters "
-                f"without spaces (for example 'sha256:<hex>'), got {self.input_documents_hash!r}"
+                "provenance input_documents_hash must be 'sha256:' followed by 64 lowercase "
+                f"hexadecimal digits, got {self.input_documents_hash!r}"
             )
         if type(self.seed) is not int or not 0 <= self.seed <= MAX_SEED:
             raise InvalidProductError(
@@ -161,7 +177,7 @@ class Provenance:
             "renderer_name": self.renderer_name,
             "renderer_version": self.renderer_version,
             "schema_version": self.schema_version,
-            "seed": self.seed,
+            "seed": str(self.seed),
             "software_name": self.software_name,
             "software_version": self.software_version,
             "spectra": [s.to_dict() for s in self.spectra],
@@ -210,7 +226,7 @@ class Provenance:
             renderer_name=data["renderer_name"],
             renderer_version=data["renderer_version"],
             input_documents_hash=data["input_documents_hash"],
-            seed=data["seed"],
+            seed=_parse_seed(data["seed"]),
             spectra=tuple(spectra),
             extra=data["extra"],
         )
@@ -235,6 +251,22 @@ class Provenance:
 
     def __hash__(self) -> int:
         return hash(self.to_json())
+
+
+def _parse_seed(value: object) -> int:
+    """The integer of a seed written as a canonical decimal string (no sign, no leading zeros,
+    no spaces); a JSON number is refused with the format explained."""
+    if isinstance(value, str) and _SEED_PATTERN.fullmatch(value):
+        return int(value)
+    if isinstance(value, str):
+        problem = f"{value!r} is not a canonical decimal string"
+    else:
+        problem = f"got the {type(value).__name__} {value!r}"
+    raise InvalidProductError(
+        "provenance seed must be a JSON string of decimal digits without sign, spaces or "
+        f'leading zeros, for example "1234" (up to 39 digits; JSON numbers above 2**53 '
+        f"are not exact in JavaScript): {problem}"
+    )
 
 
 def _check_keys(data: Mapping[Any, Any], expected: frozenset[str], what: str) -> None:
