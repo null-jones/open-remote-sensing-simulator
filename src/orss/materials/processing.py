@@ -124,6 +124,10 @@ COARSE_RELATIVE_FACTOR: Final = 3.0
 #: every lag, a smooth feature's second difference grows with the square of the lag (4 times
 #: per doubling).
 COARSE_SCALE_RATIO: Final = 1.5
+#: Where the data are too coarse for the finer-lag test (``ratio_down`` is NaN: 10 nm data at a
+#: 10 nm lag) the up-ratio alone must say "noise": a 10 nm dickite doublet (USGS BECKb, 2160-2200
+#: nm) has an up-ratio of 1.36, 10 nm noise at most about 1.2 in the mean.
+COARSE_SCALE_RATIO_UNTESTED: Final = 1.25
 #: Noise is estimated in windows this wide, nm, one per segment of ``NOISE_SEGMENT_NM``
 #: (the window is the segment widened by half a segment on each side).
 NOISE_WINDOW_NM: Final = 50.0
@@ -1019,8 +1023,13 @@ def prepare(
                 * options.noise_relative_threshold
                 * np.nan_to_num(coarse_level, nan=0.0)
             )
-            & (np.nan_to_num(coarse_up, nan=np.inf) < COARSE_SCALE_RATIO)
-            # the finer lag is tested where the data allow it (NaN: not tested)
+            & (
+                np.nan_to_num(coarse_up, nan=np.inf)
+                < np.where(
+                    np.isfinite(coarse_down), COARSE_SCALE_RATIO, COARSE_SCALE_RATIO_UNTESTED
+                )
+            )
+            # the finer lag is tested where the data allow it (NaN: a stricter up-ratio instead)
             & (np.nan_to_num(coarse_down, nan=0.0) < COARSE_SCALE_RATIO)
         )
         noisy_segments = np.union1d(noisy_segments, coarse_k[coarse_bad])
