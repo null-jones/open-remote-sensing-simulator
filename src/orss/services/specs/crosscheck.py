@@ -28,7 +28,7 @@ are opened only for objects that map material slots.
 """
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -44,7 +44,13 @@ from orss.instrument.spec.models import (
     SensorSpec,
 )
 from orss.scene.catalog import MaterialCatalog
-from orss.scene.mesh_slots import MeshFormatError, MeshSlots, read_mesh_slots, slot_problems
+from orss.scene.mesh_slots import (
+    MeshFormatError,
+    read_mesh_bounds,
+    read_mesh_slots,
+    slot_problems,
+)
+from orss.scene.scatter import Bounds, expand_scatter
 from orss.scene.spec.models import Mesh, SceneSpec, TabulatedSpectrum
 from orss.services.specs.acquisition import (
     ELEVATION_TOLERANCE_M,
@@ -83,6 +89,7 @@ __all__ = [
     "RunBundle",
     "check_mesh_slots",
     "effective_grid",
+    "expand_scene",
     "load_run_bundle",
     "validate_run_documents",
 ]
@@ -343,11 +350,14 @@ class RunBundle:
 
     run: RunSpec
     scene: SceneSpec
+    """The scene as written."""
     sensor: SensorSpec
     atmosphere: AtmosphereSpec
     spectral_grid: RegularGrid
     acquisition: EffectiveAcquisition
     """The sun, site and view this run uses: record these, not the documents' values."""
+    expanded_scene: SceneSpec
+    """The scene to render: scatter placed, copies kept out of every object."""
     warnings: tuple[Issue, ...] = ()
 
 
@@ -365,15 +375,24 @@ def check_mesh_slots(scene: SceneSpec, base_dir: Path, scene_dir: str = "") -> l
         for k, entry in scene.scatter.items()
         for i, c in enumerate(entry.choices)
     ]
-    meshes: dict[str, MeshSlots] = {}
+    wanted = [(where, g.path) for where, g, slots in surfaces if slots and isinstance(g, Mesh)]
+    meshes, issues = _read_meshes(wanted, read_mesh_slots, base_dir, scene_dir)
+    return [*issues, *issues_from_problems(slot_problems(scene, meshes), "scene")]
+
+
+def _read_meshes[T](
+    wanted: Sequence[tuple[tuple[str | int, ...], str]],
+    read: Callable[[bytes, str], T],
+    base_dir: Path,
+    scene_dir: str,
+) -> tuple[dict[str, T], list[Issue]]:
+    """``read`` applied to each mesh file once, within the byte limits."""
+    found: dict[str, T] = {}
     failed: set[str] = set()
     issues: list[Issue] = []
     budget = MAX_TOTAL_MESH_BYTES
-    for where, geometry, slots in surfaces:
-        if slots is None or not isinstance(geometry, Mesh) or len(issues) > MAX_ISSUES:
-            continue
-        path = geometry.path
-        if path in meshes or path in failed:
+    for where, path in wanted:
+        if path in found or path in failed or len(issues) > MAX_ISSUES:
             continue
         pointer = json_pointer((*where, "geometry", "path"))
         limit = min(MAX_MESH_BYTES, budget)
@@ -386,14 +405,53 @@ def check_mesh_slots(scene: SceneSpec, base_dir: Path, scene_dir: str = "") -> l
                     f"{MAX_TOTAL_MESH_BYTES} a scene)"
                 )
             budget -= len(data)
-            meshes[path] = read_mesh_slots(data, path)
+            found[path] = read(data, path)
         except FileProblem as problem:
             failed.add(path)
             issues.append(Issue("scene", pointer, problem.code, problem.message, path))
         except MeshFormatError as exc:
             failed.add(path)
             issues.append(Issue("scene", pointer, IssueCode.INVALID_VALUE, f"the mesh {exc}", path))
-    return [*issues, *issues_from_problems(slot_problems(scene, meshes), "scene")]
+    return found, issues
+
+
+def _expand(
+    scene: SceneSpec, base_dir: Path, scene_dir: str
+) -> tuple[SceneSpec | None, list[Issue]]:
+    """The scene with its scatter placed around the real extents of its meshes."""
+    if not scene.scatter:
+        return scene, []
+    wanted: list[tuple[tuple[str | int, ...], str]] = [
+        (("objects", k), o.geometry.path)
+        for k, o in scene.objects.items()
+        if isinstance(o.geometry, Mesh)
+    ]
+    wanted += [
+        (("scatter", k, "choices", i), c.geometry.path)
+        for k, entry in scene.scatter.items()
+        for i, c in enumerate(entry.choices)
+        if isinstance(c.geometry, Mesh)
+    ]
+    bounds: dict[str, Bounds]
+    bounds, issues = _read_meshes(wanted, read_mesh_bounds, base_dir, scene_dir)
+    if issues:
+        return None, issues
+    try:
+        return expand_scatter(scene, bounds), []
+    except SpecValidationError as exc:
+        return None, list(exc.issues)
+
+
+def expand_scene(scene: SceneSpec, base_dir: Path, scene_dir: str = "") -> SceneSpec:
+    """``scene`` with its scatter expanded, reading the meshes it needs for their extents.
+
+    Mesh paths are relative to ``base_dir / scene_dir``, as for
+    :func:`check_mesh_slots`. Raises :class:`~orss.errors.SpecValidationError`.
+    """
+    expanded, issues = _expand(scene, base_dir, scene_dir)
+    if expanded is None:
+        raise SpecValidationError(issues)
+    return expanded
 
 
 def _load_path(
@@ -468,9 +526,12 @@ def load_run_bundle(run_path: Path, *, catalog: MaterialCatalog | None = None) -
     issues: list[Issue] = list(run_result.issues)
     scene, found, scene_source = _load_path(run.scene.path, "scene", base_dir, run_source, catalog)
     issues += found
+    expanded: SceneSpec | None = None
     if isinstance(scene, SceneSpec):
         scene_dir = run.scene.path.rpartition("/")[0]
         issues += with_source(check_mesh_slots(scene, base_dir, scene_dir), scene_source)
+        expanded, found = _expand(scene, base_dir, scene_dir)
+        issues += with_source(found, scene_source)
     sensor, found, sensor_source = _load_ref(
         "sensor", run.sensor.path, run.sensor.preset, base_dir, run_source
     )
@@ -505,7 +566,7 @@ def load_run_bundle(run_path: Path, *, catalog: MaterialCatalog | None = None) -
             )
             for i in cross
         ]
-        if not any(i.is_error for i in issues):
+        if not any(i.is_error for i in issues) and expanded is not None:
             return RunBundle(
                 run,
                 scene,
@@ -513,6 +574,7 @@ def load_run_bundle(run_path: Path, *, catalog: MaterialCatalog | None = None) -
                 atmosphere,
                 effective_grid(run, sensor),
                 effective_acquisition(run.acquisition, scene, sensor),
+                expanded,
                 tuple(_sorted(issues)),
             )
     raise SpecValidationError(_sorted(issues))

@@ -461,6 +461,23 @@
       "title": "PolygonRegion",
       "type": "object"
     },
+    "RandomLayout": {
+      "additionalProperties": false,
+      "description": "Copies at random points of the region, no closer than ``min_spacing_m``.",
+      "properties": {
+        "type": {
+          "const": "random",
+          "description": "Selects random placement.",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "RandomLayout",
+      "type": "object"
+    },
     "RectangleRegion": {
       "additionalProperties": false,
       "description": "A rectangle on the ground.",
@@ -529,21 +546,125 @@
       "title": "RectangleRegion",
       "type": "object"
     },
+    "RowsLayout": {
+      "additionalProperties": false,
+      "description": "Copies in straight rows: parked cars, orchards, crops, container yards, solar arrays.",
+      "properties": {
+        "type": {
+          "const": "rows",
+          "description": "Selects placement in rows.",
+          "title": "Type",
+          "type": "string"
+        },
+        "spacing_along_m": {
+          "description": "Distance between places within a row, metres.",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000.0,
+          "title": "Spacing along (m)",
+          "type": "number"
+        },
+        "spacing_between_m": {
+          "description": "Distance between the centre lines of neighbouring rows, metres.",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000.0,
+          "title": "Spacing between (m)",
+          "type": "number"
+        },
+        "direction_deg": {
+          "default": 0.0,
+          "description": "Direction the rows run, degrees counter-clockwise from east (0: east-west rows, 90: north-south rows).",
+          "maximum": 360,
+          "minimum": -360,
+          "title": "Direction (degrees)",
+          "type": "number"
+        },
+        "headings_deg": {
+          "default": [
+            0.0
+          ],
+          "description": "Headings of a copy's x axis relative to the row direction, one drawn per copy. [0] points along the row; [90] across it; [90, -90] mixes nose-in and nose-out.",
+          "items": {
+            "maximum": 360,
+            "minimum": -360,
+            "type": "number"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "title": "Headings (degrees)",
+          "type": "array"
+        },
+        "aisle_every_rows": {
+          "anyOf": [
+            {
+              "maximum": 10000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Leave an aisle after every this many rows; give with aisle_width_m.",
+          "title": "Aisle every rows"
+        },
+        "aisle_width_m": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Extra gap of an aisle, added to spacing_between_m.",
+          "title": "Aisle width (m)"
+        },
+        "jitter_m": {
+          "default": 0.0,
+          "description": "Each copy is moved up to this far east-west and north-south.",
+          "maximum": 1000,
+          "minimum": 0,
+          "title": "Jitter (m)",
+          "type": "number"
+        },
+        "jitter_deg": {
+          "default": 0.0,
+          "description": "Each copy is turned up to this many degrees.",
+          "maximum": 180,
+          "minimum": 0,
+          "title": "Jitter (degrees)",
+          "type": "number"
+        },
+        "empty_fraction": {
+          "default": 0.0,
+          "description": "Chance that each place is left empty.",
+          "exclusiveMaximum": 1,
+          "minimum": 0,
+          "title": "Empty fraction",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "spacing_along_m",
+        "spacing_between_m"
+      ],
+      "title": "RowsLayout",
+      "type": "object"
+    },
     "Scatter": {
       "additionalProperties": false,
-      "description": "Many copies of a few objects, placed at random in a region. Its id is its key.",
-      "oneOf": [
-        {
-          "required": [
-            "count"
-          ]
-        },
-        {
-          "required": [
-            "density_per_ha"
-          ]
-        }
-      ],
+      "description": "Many copies of a few objects, placed in a region. Its id is its key.",
+      "not": {
+        "required": [
+          "count",
+          "density_per_ha"
+        ]
+      },
       "properties": {
         "choices": {
           "description": "The objects to choose from for each copy, by weight.",
@@ -574,6 +695,28 @@
           ],
           "title": "Region"
         },
+        "layout": {
+          "default": {
+            "type": "random"
+          },
+          "description": "'random' (default) or 'rows' for ordered places.",
+          "discriminator": {
+            "mapping": {
+              "random": "#/$defs/RandomLayout",
+              "rows": "#/$defs/RowsLayout"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RandomLayout"
+            },
+            {
+              "$ref": "#/$defs/RowsLayout"
+            }
+          ],
+          "title": "Layout"
+        },
         "count": {
           "anyOf": [
             {
@@ -586,7 +729,7 @@
             }
           ],
           "default": null,
-          "description": "Number of copies. Give this or density_per_ha.",
+          "description": "Number of copies. Random layout: give this or density_per_ha. Rows: optional, fills places in order; omitted, every place is filled.",
           "title": "Count"
         },
         "density_per_ha": {
@@ -601,7 +744,7 @@
             }
           ],
           "default": null,
-          "description": "Copies per hectare (10 000 m^2). Give this or count.",
+          "description": "Copies per hectare (10 000 m^2), random layout only.",
           "title": "Density (per hectare)"
         },
         "min_spacing_m": {
@@ -616,31 +759,35 @@
             }
           ],
           "default": null,
-          "description": "Least distance between the origins of two copies, in metres. Default: the largest footprint diameter of the choices, so copies never overlap. Required when a choice is a mesh.",
+          "description": "Least distance between the origins of two copies, in metres. Default: the largest footprint diameter of the choices, so copies never overlap. Required when a choice is a mesh. Random layout only.",
           "title": "Min spacing (m)"
         },
         "rotation_deg": {
-          "default": [
-            0.0,
-            360.0
-          ],
-          "description": "Range [minimum, maximum] of the random rotation about the vertical, in degrees counter-clockwise. [90, 90] aligns every copy.",
-          "maxItems": 2,
-          "minItems": 2,
-          "prefixItems": [
+          "anyOf": [
             {
-              "maximum": 360,
-              "minimum": -360,
-              "type": "number"
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maximum": 360,
+                  "minimum": -360,
+                  "type": "number"
+                },
+                {
+                  "maximum": 360,
+                  "minimum": -360,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
             },
             {
-              "maximum": 360,
-              "minimum": -360,
-              "type": "number"
+              "type": "null"
             }
           ],
-          "title": "Rotation (degrees)",
-          "type": "array"
+          "default": null,
+          "description": "Range [minimum, maximum] of the random rotation about the vertical, in degrees counter-clockwise; default [0, 360]. [90, 90] aligns every copy. Random layout only (rows use layout.headings_deg and jitter_deg).",
+          "title": "Rotation (degrees)"
         },
         "scale": {
           "default": [

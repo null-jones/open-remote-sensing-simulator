@@ -224,7 +224,7 @@ scatter:
     region: {type: rectangle, center_m: [0, 0], size_m: [120, 90], rotation_deg: 0}
     # or  {type: polygon, vertices_m: [[0, 0], [100, 0], [0, 80]]}
     min_spacing_m: 5.5        # between origins; default: the largest footprint diameter
-    rotation_deg: [0, 360]    # heading range; [90, 90] aligns them
+    rotation_deg: [0, 360]    # heading range (the default); [90, 90] aligns them
     scale: [0.95, 1.05]       # uniform scale range
     seed: 7                   # default 0
     choices:
@@ -234,15 +234,43 @@ scatter:
          semantic_class: van}
 ```
 
+**Rows** (parked cars, orchards, crops, container yards, solar arrays) replace random points
+with ordered places:
+
+```yaml
+    layout:
+      type: rows              # default layout: {type: random}
+      spacing_along_m: 2.7    # between places in a row
+      spacing_between_m: 5.6  # between row centre lines
+      direction_deg: 0        # the rows run this way, counter-clockwise from east
+      aisle_every_rows: 2     # optional, with aisle_width_m
+      aisle_width_m: 6.5
+      headings_deg: [90, -90] # relative to the row, one drawn per copy; default [0]
+      jitter_m: 0.1           # position, each way
+      jitter_deg: 2
+      empty_fraction: 0.12    # chance a place is empty
+```
+
+Places start half a spacing inside the region and are walked row by row, from the right of the
+row direction to its left. With `count`, copies fill places in that order and it is an error if
+too few are free; without it every free place is filled. `density_per_ha`, `min_spacing_m` and
+`rotation_deg` belong to the random layout and are refused with rows. Rows closer than a
+choice's footprint warn `overlap_possible`; at most 100 000 places.
+
 A choice takes `geometry`, `material` and/or `slots`, `semantic_class`, `weight` (default 1) and
 `z_m` (height of the origin; default: resting on the ground). `orss.scene.scatter.expand_scatter`
 turns entries into ordinary objects, deterministically: instance ids follow the largest in
 `objects`, entry by entry in id order, and raising `count` leaves earlier copies where they were.
-Copies of spacing `s` stay `(s + s_other)/2` apart, and `s/2` clear of explicit boxes, spheres and
-cylinders (planes and meshes are not obstacles). `min_spacing_m` is required with a mesh choice;
-below the footprint diameter it warns `overlap_possible`. A region too full is an error when the
-scene is checked. Limits: 100 entries, 5000 instances in all (objects and copies), 100 polygon
-vertices; placement work is bounded.
+Random copies of spacing `s` stay `(s + s_other)/2` apart, and their footprint clear of
+obstacles. **Obstacles** are the explicit boxes, spheres, cylinders and meshes (the mesh's
+bounding box on the ground); planes, and meshes flatter than 1 cm, are painted patches and are
+not. Mesh extents need the files, so they apply when a run is loaded
+(`bundle.expanded_scene`) or through `crosscheck.expand_scene(scene, base_dir)`; checking a
+scene alone ignores them. glTF files are Y up and mapped `(x, y, z) -> (x, -z, y)`; OBJ and PLY
+are read as z up. `min_spacing_m` is required with a mesh choice in the random layout; below the
+footprint diameter it warns `overlap_possible`. A region too full is an error when the scene is
+checked. Limits: 100 entries, 5000 instances in all (objects and copies), 100 polygon vertices;
+placement work is bounded.
 
 **Checks within a scene:** every `material` reference (ground and objects) is in the table
 (`unknown_reference`, with a suggestion); instance ids are unique (`duplicate_value`, naming the

@@ -78,8 +78,10 @@ __all__ = [
     "Mesh",
     "Plane",
     "PolygonRegion",
+    "RandomLayout",
     "RectangleRegion",
     "Region",
+    "RowsLayout",
     "Scatter",
     "ScatterChoice",
     "SceneObject",
@@ -107,6 +109,7 @@ MAX_SCATTERS = 100
 """Most scatter entries in one scene."""
 MAX_SCATTER_CHOICES = 50
 MAX_POLYGON_VERTICES = 100
+MAX_HEADINGS = 16
 MAX_SLOTS = 256
 """Most material slots one object may map."""
 MAX_SCATTER_ID_CHARS = 58
@@ -642,12 +645,84 @@ ScaleRange = Annotated[
 ]
 
 
-class Scatter(SpecModel):
-    """Many copies of a few objects, placed at random in a region. Its id is its key."""
+class RandomLayout(SpecModel):
+    """Copies at random points of the region, no closer than ``min_spacing_m``."""
 
-    model_config = ConfigDict(
-        json_schema_extra={"oneOf": [{"required": ["count"]}, {"required": ["density_per_ha"]}]}
+    type: Literal["random"] = Field(description="Selects random placement.")
+
+
+class RowsLayout(SpecModel):
+    """Copies in straight rows: parked cars, orchards, crops, container yards, solar arrays."""
+
+    type: Literal["rows"] = Field(description="Selects placement in rows.")
+    spacing_along_m: Length = Field(description="Distance between places within a row, metres.")
+    spacing_between_m: Length = Field(
+        description="Distance between the centre lines of neighbouring rows, metres."
     )
+    direction_deg: Angle = Field(
+        default=0.0,
+        description="Direction the rows run, degrees counter-clockwise from east (0: east-west "
+        "rows, 90: north-south rows).",
+    )
+    headings_deg: tuple[Angle, ...] = Field(
+        default=(0.0,),
+        min_length=1,
+        max_length=MAX_HEADINGS,
+        description="Headings of a copy's x axis relative to the row direction, one drawn per "
+        "copy. [0] points along the row; [90] across it; [90, -90] mixes nose-in and nose-out.",
+    )
+    aisle_every_rows: StrictInt | None = Field(
+        default=None,
+        ge=1,
+        le=10_000,
+        description="Leave an aisle after every this many rows; give with aisle_width_m.",
+    )
+    aisle_width_m: Length | None = Field(
+        default=None,
+        description="Extra gap of an aisle, added to spacing_between_m.",
+    )
+    jitter_m: FiniteFloat = Field(
+        default=0.0,
+        ge=0,
+        le=1000,
+        description="Each copy is moved up to this far east-west and north-south.",
+    )
+    jitter_deg: FiniteFloat = Field(
+        default=0.0, ge=0, le=180, description="Each copy is turned up to this many degrees."
+    )
+    empty_fraction: FiniteFloat = Field(
+        default=0.0,
+        ge=0,
+        lt=1,
+        description="Chance that each place is left empty.",
+    )
+
+    @model_validator(mode="after")
+    def _aisles(self) -> Self:
+        if (self.aisle_every_rows is None) != (self.aisle_width_m is None):
+            given, missing = "aisle_every_rows", "aisle_width_m"
+            if self.aisle_every_rows is None:
+                given, missing = missing, given
+            raise_problems(
+                [
+                    Problem(
+                        (missing,),
+                        IssueCode.MISSING_DEPENDENCY,
+                        f"is required with {given}: give both to have aisles, or neither",
+                    )
+                ]
+            )
+        return self
+
+
+Layout = Annotated[RandomLayout | RowsLayout, Field(discriminator="type")]
+"""How a scatter arranges its copies: ``random`` or ``rows``."""
+
+
+class Scatter(SpecModel):
+    """Many copies of a few objects, placed in a region. Its id is its key."""
+
+    model_config = ConfigDict(json_schema_extra={"not": {"required": ["count", "density_per_ha"]}})
 
     choices: tuple[ScatterChoice, ...] = Field(
         min_length=1,
@@ -655,28 +730,34 @@ class Scatter(SpecModel):
         description="The objects to choose from for each copy, by weight.",
     )
     region: Region = Field(description="Where the copies' origins may be.")
+    layout: Layout = Field(
+        default=RandomLayout(type="random"),
+        description="'random' (default) or 'rows' for ordered places.",
+    )
     count: StrictInt | None = Field(
         default=None,
         ge=1,
         le=MAX_OBJECTS,
-        description="Number of copies. Give this or density_per_ha.",
+        description="Number of copies. Random layout: give this or density_per_ha. Rows: "
+        "optional, fills places in order; omitted, every place is filled.",
     )
     density_per_ha: FiniteFloat | None = Field(
         default=None,
         gt=0,
         le=1e6,
-        description="Copies per hectare (10 000 m^2). Give this or count.",
+        description="Copies per hectare (10 000 m^2), random layout only.",
     )
     min_spacing_m: Length | None = Field(
         default=None,
         description="Least distance between the origins of two copies, in metres. Default: the "
         "largest footprint diameter of the choices, so copies never overlap. Required when a "
-        "choice is a mesh.",
+        "choice is a mesh. Random layout only.",
     )
-    rotation_deg: HeadingRange = Field(
-        default=(0.0, 360.0),
+    rotation_deg: HeadingRange | None = Field(
+        default=None,
         description="Range [minimum, maximum] of the random rotation about the vertical, in "
-        "degrees counter-clockwise. [90, 90] aligns every copy.",
+        "degrees counter-clockwise; default [0, 360]. [90, 90] aligns every copy. Random "
+        "layout only (rows use layout.headings_deg and jitter_deg).",
     )
     scale: ScaleRange = Field(
         default=(1.0, 1.0),
@@ -692,7 +773,22 @@ class Scatter(SpecModel):
     @model_validator(mode="after")
     def _check(self) -> Self:
         problems: list[Problem] = []
-        if self.count is None and self.density_per_ha is None:
+        if isinstance(self.layout, RowsLayout):
+            instead = {
+                "density_per_ha": "the rows fix how many fit; give 'count' or leave both out",
+                "min_spacing_m": "use layout.spacing_along_m and layout.spacing_between_m",
+                "rotation_deg": "use layout.headings_deg and layout.jitter_deg",
+            }
+            problems += [
+                Problem(
+                    (name,),
+                    IssueCode.CONFLICTING_FIELDS,
+                    f"applies to the random layout only; remove it: {help_text}",
+                )
+                for name, help_text in instead.items()
+                if getattr(self, name) is not None
+            ]
+        elif self.count is None and self.density_per_ha is None:
             problems.append(
                 Problem(
                     ("count",),
@@ -700,7 +796,7 @@ class Scatter(SpecModel):
                     "is required: give either 'count' (number of copies) or 'density_per_ha'",
                 )
             )
-        if self.count is not None and self.density_per_ha is not None:
+        elif self.count is not None and self.density_per_ha is not None:
             problems.append(
                 Problem(
                     ("density_per_ha",),
@@ -709,8 +805,10 @@ class Scatter(SpecModel):
                     self.density_per_ha,
                 )
             )
-        for name, (low, high) in (("rotation_deg", self.rotation_deg), ("scale", self.scale)):
-            if low > high:
+        ranges = (("rotation_deg", self.rotation_deg), ("scale", self.scale))
+        for name, limits in ranges:
+            if limits is not None and limits[0] > limits[1]:
+                low, high = limits
                 problems.append(
                     Problem(
                         (name,),

@@ -9,7 +9,8 @@ references and checked across documents. See [docs/specs.md](../docs/specs.md) f
 | [`flat_site_sentinel2.run.yaml`](flat_site_sentinel2.run.yaml) | [`scenes/flat_site.yaml`](scenes/flat_site.yaml) | preset `sentinel2a_msi` | preset `midlatitude_summer_clear` |
 | [`vehicles_uav.run.yaml`](vehicles_uav.run.yaml) | [`scenes/vehicles.yaml`](scenes/vehicles.yaml) | [`sensors/uav_multispectral.yaml`](sensors/uav_multispectral.yaml) | [`atmospheres/hazy_urban.yaml`](atmospheres/hazy_urban.yaml) |
 | [`field_spectrometer.run.yaml`](field_spectrometer.run.yaml) | [`scenes/geolocated_field.yaml`](scenes/geolocated_field.yaml) | [`sensors/airborne_spectrometer.yaml`](sensors/airborne_spectrometer.yaml) | [`atmospheres/high_altitude_site.yaml`](atmospheres/high_altitude_site.yaml) |
-| [`car_park.run.yaml`](car_park.run.yaml) | [`scenes/car_park.yaml`](scenes/car_park.yaml) (200 scattered cars, class paints) | [`sensors/uav_multispectral.yaml`](sensors/uav_multispectral.yaml) | preset `midlatitude_summer_clear` |
+| [`orchard.run.yaml`](orchard.run.yaml) | [`scenes/orchard.yaml`](scenes/orchard.yaml) (trees in rows around a shed) | [`sensors/uav_multispectral.yaml`](sensors/uav_multispectral.yaml) | preset `midlatitude_summer_clear` |
+| [`car_park.run.yaml`](car_park.run.yaml) | [`scenes/car_park.yaml`](scenes/car_park.yaml) (200 cars parked in rows, class paints) | [`sensors/uav_multispectral.yaml`](sensors/uav_multispectral.yaml) | preset `midlatitude_summer_clear` |
 
 Also: [`sensors/satellite_30m.yaml`](sensors/satellite_30m.yaml) (a camera given by GSD and swath,
 viewing off nadir) and [`atmospheres/clear_continental.yaml`](atmospheres/clear_continental.yaml).

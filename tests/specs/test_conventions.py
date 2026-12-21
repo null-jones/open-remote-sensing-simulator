@@ -36,6 +36,8 @@ DIMENSIONLESS = {
     "schema_version",
     "count",  # copies of a scatter
     "weight",  # relative frequency
+    "aisle_every_rows",  # a count of rows
+    "empty_fraction",  # fraction 0-1
 }
 UNIT_SUFFIXES = (
     "_per_ha",  # per hectare (scatter density)

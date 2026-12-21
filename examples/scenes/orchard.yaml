@@ -1,0 +1,41 @@
+# An orchard in rows with a gap every four rows and a packing shed the trees keep clear of.
+# Canopies are spheres until tree assets exist.
+kind: scene
+schema_version: 0
+metadata:
+  name: Orchard
+sun: {type: angles, solar_zenith_deg: 35, solar_azimuth_deg: 200}
+ground: {material: soil, semantic_class: soil}
+objects:
+  shed:
+    geometry: {type: box, size_m: [14, 9, 4]}
+    transform: {translation_m: [18, 8, 2], rotation_deg: [0, 0, 20]}
+    material: roof
+    semantic_class: building
+    instance_id: 1
+materials:
+  soil: {reflectance: {type: class, class: soil.dry, draw: per_scene}}
+  roof: {reflectance: {type: class, class: roof.metal_sheet, draw: per_scene}}
+  leaves: {reflectance: {type: class, class: vegetation.leaf_broadleaf}}
+scatter:
+  trees:
+    region:
+      type: polygon
+      vertices_m: [[-45, -35], [40, -35], [45, 20], [5, 35], [-45, 30]]
+    layout:
+      type: rows
+      spacing_along_m: 3.5
+      spacing_between_m: 5
+      direction_deg: 15
+      aisle_every_rows: 4
+      aisle_width_m: 3
+      jitter_m: 0.2
+      jitter_deg: 180
+      empty_fraction: 0.05
+    scale: [0.8, 1.15]
+    seed: 3
+    choices:
+      - geometry: {type: sphere, radius_m: 1.3}
+        material: leaves
+        semantic_class: tree
+        z_m: 2.2

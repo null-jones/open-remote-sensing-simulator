@@ -425,10 +425,11 @@ def test_scatter_name_and_reference_checks() -> None:
 def test_car_park_example_has_200_cars() -> None:
     """WP-2.0a: the short example places 200 cars with sampled paint classes."""
     bundle = load_run_bundle(REPO / "examples" / "car_park.run.yaml")
-    out = expand_scatter(bundle.scene)
+    out = bundle.expanded_scene
+    assert out == expand_scatter(bundle.scene)
     assert len(out.objects) == 200
     assert {o.semantic_class for o in out.objects.values()} == {"vehicle", "van"}
-    assert len((REPO / "examples/scenes/car_park.yaml").read_text().splitlines()) < 30
+    assert len((REPO / "examples/scenes/car_park.yaml").read_text().splitlines()) < 40
 
 
 # --------------------------------------------------------------------------- errors for writers

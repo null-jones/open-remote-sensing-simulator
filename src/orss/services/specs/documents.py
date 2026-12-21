@@ -173,6 +173,15 @@ def _select_model(
     return None, [Issue("", "/kind", IssueCode.UNKNOWN_KIND, message, summarize_value(kind))]
 
 
+def _check_kind(kind: object) -> None:
+    """A wrong ``kind`` argument is a caller's mistake, not a problem with the document."""
+    if kind is not None and not (isinstance(kind, str) and kind in SPEC_MODELS):
+        got = repr(kind)[:60] if isinstance(kind, str) else f"a {type(kind).__name__}"
+        raise ValueError(
+            f"kind must be one of {_KINDS} (the expected document kind) or None; got {got}"
+        )
+
+
 def _finish(
     spec: AnySpec | None, issues: Iterable[Issue], lines: Mapping[str, int], source: str
 ) -> CheckResult:
@@ -207,6 +216,7 @@ def check_data(
     spectrum ids errors. A scene's scatter entries are placed, so a region that is too
     full is reported here.
     """
+    _check_kind(kind)
     lines = lines or {}
     if not _from_text:
         structural = check_structure(data, document=kind or "")
@@ -288,6 +298,7 @@ def check_text(
     catalog: MaterialCatalog | None = None,
 ) -> CheckResult:
     """Read and validate document text; never raises for a bad document."""
+    _check_kind(kind)
     try:
         parsed = parse_text(text, text_format, kind)
     except SpecLoadError as exc:
@@ -324,6 +335,7 @@ def load_text(
 
     Raises :class:`SpecLoadError` or :class:`SpecValidationError`.
     """
+    _check_kind(kind)
     try:
         parsed = parse_text(text, text_format, kind)
     except SpecLoadError as exc:
@@ -370,6 +382,7 @@ def check_file(
     path: Path, kind: DocumentKind | None = None, *, catalog: MaterialCatalog | None = None
 ) -> CheckResult:
     """Read and validate a ``.yaml``, ``.yml`` or ``.json`` spec file; never raises."""
+    _check_kind(kind)
     try:
         text_format = format_for_path(path)
         data = read_bounded(path, kind or "")
@@ -380,6 +393,7 @@ def check_file(
 
 def load_file(path: Path, kind: DocumentKind | None = None) -> AnySpec:
     """Read and validate a ``.yaml``, ``.yml`` or ``.json`` spec file, or raise."""
+    _check_kind(kind)
     text_format = format_for_path(path)
     return load_text(
         read_bounded(path, kind or ""), text_format=text_format, kind=kind, source=str(path)
