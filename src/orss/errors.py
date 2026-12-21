@@ -22,6 +22,7 @@ __all__ = [
     "CacheEntryPathError",
     "CacheError",
     "GridMismatchError",
+    "InvalidAnalyticArgumentError",
     "InvalidAtmosphereStateError",
     "InvalidGeometryError",
     "InvalidGridError",
@@ -254,6 +255,11 @@ class BackendResultMismatchError(CacheError):
 
 class InvalidSolarSpectrumError(AtmosphereError):
     """A solar irradiance spectrum, or the arguments that build one, is invalid."""
+
+
+class InvalidAnalyticArgumentError(AtmosphereError):
+    """An argument of a public function of the analytic backend (``orss.atmosphere.analytic``)
+    is outside the range documented for it. The message names the argument and the valid range."""
 
 
 class OutsideAnalyticValidityError(AtmosphereError):

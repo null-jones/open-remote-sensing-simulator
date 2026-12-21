@@ -1120,19 +1120,21 @@ def test_a_finite_sensor_altitude_is_refused() -> None:
 
 
 def test_tables_carry_the_new_fields() -> None:
-    """WP-1.4e item 10: the approximation, the solar provenance and (for now) a zero diffuse
-    upward transmittance are set; the sum rule T_dir + t_d <= 1 holds trivially."""
+    """WP-1.4e item 10: the approximation and the solar provenance are set; (WP-1.4f item 3)
+    the diffuse upward transmittance is no longer zero: it is positive for a state with
+    scatterers."""
     tables = BACKEND.compute(state(), geometry(), GRID)
     assert tables.approximation == "single-scattering"
     assert tables.solar_label == SOLAR.label
     assert tables.solar_is_synthetic is True
-    assert not tables.transmittance_up_diffuse.any()
+    assert (tables.transmittance_up_diffuse > 0.0).all()
     assert tables.transmittance_up_diffuse.shape == (GRID.size,)
 
 
 def test_version_is_the_algorithm_version_plus_the_spectrum_digest() -> None:
-    """WP-1.4e item 1/10: the backend version uses SolarSpectrum.digest()."""
-    assert BACKEND.version == f"1+{SOLAR.digest()[:12]}"
+    """WP-1.4e item 1/10: the backend version uses SolarSpectrum.digest(). WP-1.4f: the
+    algorithm version is 2 because output values changed (finding 1 and 3)."""
+    assert BACKEND.version == f"2+{SOLAR.digest()[:12]}"
 
 
 def test_the_earth_sun_distance_is_applied_once() -> None:
