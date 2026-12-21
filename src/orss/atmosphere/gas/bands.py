@@ -19,7 +19,9 @@ from orss.core import SpectralGrid
 from orss.errors import InvalidGasArgumentError
 
 __all__ = [
+    "AssemblyCellTables",
     "BeamCellTables",
+    "assembly_products",
     "cell_mean",
     "cell_solar_irradiance",
     "cells_to_grid",
@@ -158,4 +160,110 @@ def direct_beam(
         raise InvalidGasArgumentError(f"solar must have shape {mean_down.shape}")
     return BeamCellTables(
         solar * mean_down, cell_mean(optical, up), solar * cell_mean(optical, down * up)
+    )
+
+
+@dataclass(frozen=True)
+class AssemblyCellTables:
+    """Every line-structured product the ADR-0001 assembly needs, as cell means.
+
+    ``n_sources`` counts the direct sun and the sky bases. All arrays depend on the atmosphere
+    alone. With ``A_k`` the scene-mean transfer of source ``k`` (``<K_dir>``, ``<K_sky,j>``)
+    and ``r = <K_sky,iso>``, both smooth in wavelength, the coupled sky increment enters as::
+
+        mean(X dL_sky) = sum_{n=1..N} (r - r0)^(n-1) sum_k coupling_X[n-1, k] A_k
+
+    for ``X`` = ``T_dir`` (then multiply by the pixel's ``K_sky,iso``) or ``t_d`` (then
+    multiply by ``r``), with ``dL_sky = s <L_surf> / (1 - s r)``.
+
+    Attributes:
+        direct: ``(n_sources, n_cells)`` mean of ``T_dir E_k``.
+        diffuse: ``(n_sources, n_cells)`` mean of ``t_d E_k``.
+        coupling_direct: ``(order, n_sources, n_cells)`` mean of
+            ``T_dir E_k (s / (1 - s r0))^n``.
+        coupling_diffuse: the same with ``t_d``.
+        reference_reflectance: ``r0``.
+    """
+
+    direct: FloatArray
+    diffuse: FloatArray
+    coupling_direct: FloatArray
+    coupling_diffuse: FloatArray
+    reference_reflectance: float
+
+    def coupling(
+        self, scene_mean_transfer: ArrayLike, reflectance: ArrayLike
+    ) -> tuple[FloatArray, FloatArray]:
+        """``mean(T_dir dL_sky)`` and ``mean(t_d dL_sky)`` per cell.
+
+        Args:
+            scene_mean_transfer: ``A_k``, ``(n_sources,)`` or ``(n_sources, n_cells)``.
+            reflectance: ``r``, scalar or ``(n_cells,)``.
+        """
+        transfer = np.asarray(scene_mean_transfer, dtype=np.float64)
+        if transfer.ndim == 1:
+            transfer = transfer[:, np.newaxis]
+        step = np.asarray(reflectance, dtype=np.float64) - self.reference_reflectance
+        powers = np.stack(
+            [
+                np.broadcast_to(step**n, self.direct.shape[-1:])
+                for n in range(len(self.coupling_direct))
+            ]
+        )
+        first = np.einsum("nkc,nc->kc", self.coupling_direct, powers)
+        second = np.einsum("nkc,nc->kc", self.coupling_diffuse, powers)
+        return (first * transfer).sum(axis=0), (second * transfer).sum(axis=0)
+
+
+def assembly_products(
+    optical: GasOpticalDepth | GasTable,
+    *,
+    transmittance_up: ArrayLike,
+    transmittance_up_diffuse: ArrayLike,
+    irradiance: ArrayLike,
+    spherical_albedo: ArrayLike,
+    order: int = 3,
+    reference_reflectance: float = 0.5,
+) -> AssemblyCellTables:
+    """Form every assembly product at each representative point, then average to cells.
+
+    The inputs are the solver's monochromatic results at the table's points, computed with the
+    gas optical depth included, so gas absorption is already inside ``t_d`` and ``s``.
+
+    The coupling factor ``s / (1 - s r)`` is expanded in ``r - r0``. After ``N = order`` terms
+    the relative error of the coupling term is ``q^N`` with ``q = s |r - r0| / (1 - s r0)``:
+    for ``s <= 0.3``, ``r`` in [0, 1] and ``r0 = 0.5``, at most 3 % for ``N = 2`` and 0.6 % for
+    ``N = 3``; as a fraction of the surface signal these are below 1.5 % and 0.3 %.
+
+    Args:
+        transmittance_up: ``T_dir``, ``(n_points,)``.
+        transmittance_up_diffuse: ``t_d``, ``(n_points,)``.
+        irradiance: ``(n_sources, n_points)``: ``E_dir`` and then the ``E_sky,j``, each
+            already multiplied by the solar irradiance of the point's cell.
+        spherical_albedo: ``s``, ``(n_points,)``, in [0, 1).
+        order: number of coupling terms, at least 1.
+        reference_reflectance: ``r0`` in [0, 1].
+    """
+    t_dir, t_diffuse, albedo = (
+        np.asarray(v, dtype=np.float64)
+        for v in (transmittance_up, transmittance_up_diffuse, spherical_albedo)
+    )
+    sources = np.asarray(irradiance, dtype=np.float64)
+    n = optical.weight.size
+    if not (t_dir.shape == t_diffuse.shape == albedo.shape == (n,)) or sources.shape[1:] != (n,):
+        raise InvalidGasArgumentError(
+            f"transmittances and albedo must be ({n},) and irradiance (n_sources, {n})"
+        )
+    if order < 1 or not 0 <= reference_reflectance <= 1:
+        raise InvalidGasArgumentError("order must be >= 1 and reference_reflectance in [0, 1]")
+    if not ((albedo >= 0) & (albedo < 1)).all():
+        raise InvalidGasArgumentError("spherical_albedo must be in [0, 1)")
+    ratio = albedo / (1.0 - albedo * reference_reflectance)
+    powers = np.stack([ratio**k for k in range(1, order + 1)])[:, np.newaxis, :]
+    return AssemblyCellTables(
+        direct=cell_mean(optical, t_dir * sources),
+        diffuse=cell_mean(optical, t_diffuse * sources),
+        coupling_direct=cell_mean(optical, powers * (t_dir * sources)),
+        coupling_diffuse=cell_mean(optical, powers * (t_diffuse * sources)),
+        reference_reflectance=float(reference_reflectance),
     )

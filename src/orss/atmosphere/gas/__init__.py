@@ -8,7 +8,9 @@ a path) with :func:`cell_mean`.
 """
 
 from orss.atmosphere.gas.bands import (
+    AssemblyCellTables,
     BeamCellTables,
+    assembly_products,
     cell_mean,
     cell_solar_irradiance,
     cells_to_grid,
@@ -27,12 +29,14 @@ from orss.atmosphere.gas.table import GasTable, load_gas_table, save_gas_table
 
 __all__ = [
     "GASES",
+    "AssemblyCellTables",
     "AtmosphereProfile",
     "BeamCellTables",
     "CellFit",
     "GasOpticalDepth",
     "GasTable",
     "LayerColumns",
+    "assembly_products",
     "cell_mean",
     "cell_solar_irradiance",
     "cells_to_grid",

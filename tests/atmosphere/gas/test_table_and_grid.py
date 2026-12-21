@@ -7,6 +7,7 @@ import pytest
 
 from orss.atmosphere.gas import (
     AtmosphereProfile,
+    assembly_products,
     cell_mean,
     cell_solar_irradiance,
     cells_to_grid,
@@ -171,9 +172,7 @@ def test_cell_means_reach_the_run_grid_by_overlap(make):
 
 def test_solar_irradiance_of_each_cell(make):
     # A linear spectrum: the mean over a cell is its value at the cell's centre.
-    solar = solar_irradiance_from_arrays(
-        [1990.0, 2010.0], [1.0, 3.0], label="linear (test)"
-    )
+    solar = solar_irradiance_from_arrays([1990.0, 2010.0], [1.0, 3.0], label="linear (test)")
     np.testing.assert_allclose(cell_solar_irradiance(make(), solar), [1.9, 2.2], rtol=1e-12)
 
 
@@ -239,3 +238,53 @@ def test_invalid_column_requests_are_refused():
         dry.scaled(ozone_du=1.0)
     with pytest.raises(InvalidGasProfileError, match="surface_pressure"):
         standard_profile(surface_pressure_hpa=200.0)
+
+
+@pytest.mark.parametrize("order", [2, 3])
+def test_assembly_products_match_the_per_point_coupled_signal(make, order):
+    """Against the exact per-point ADR-0001 terms, with s and t_d varying inside a cell."""
+    table = make()
+    t_dir = np.array([0.8, 0.9, 0.05])
+    t_diffuse = np.array([0.1, 0.08, 0.004])
+    s = np.array([0.3, 0.25, 0.02])
+    sources = np.array([[1.0, 1.2, 0.1], [0.3, 0.2, 0.01]])
+    moments = assembly_products(
+        table,
+        transmittance_up=t_dir,
+        transmittance_up_diffuse=t_diffuse,
+        irradiance=sources,
+        spherical_albedo=s,
+        order=order,
+    )
+    np.testing.assert_allclose(moments.direct, cell_mean(table, t_dir * sources), rtol=1e-12)
+    np.testing.assert_allclose(moments.diffuse, cell_mean(table, t_diffuse * sources), rtol=1e-12)
+    transfer = np.array([0.3, 0.9])
+    for r in (0.0, 0.5, 1.0):
+        increment = s * (transfer @ sources) / (1 - s * r)
+        got = moments.coupling(transfer, r)
+        # q^order with q = s |r - r0| / (1 - s r0) <= 0.3 * 0.5 / 0.85.
+        bound = (0.3 * abs(r - 0.5) / 0.85) ** order + 1e-12
+        for value, factor in zip(got, (t_dir, t_diffuse), strict=True):
+            np.testing.assert_allclose(value, cell_mean(table, factor * increment), rtol=bound)
+    # The product of cell means is a different number inside an absorbing cell.
+    naive = cell_mean(table, t_dir) * cell_mean(table, s * (transfer @ sources))
+    assert abs(naive[1] / cell_mean(table, t_dir * s * (transfer @ sources))[1] - 1) > 0.1
+
+
+def test_assembly_products_refuse_bad_arguments(make):
+    table = make()
+    good = {
+        "transmittance_up": np.ones(3),
+        "transmittance_up_diffuse": np.zeros(3),
+        "irradiance": np.ones((1, 3)),
+        "spherical_albedo": np.zeros(3),
+    }
+    for bad in (
+        {"irradiance": np.ones(3)},
+        {"transmittance_up": np.ones(2)},
+        {"spherical_albedo": np.ones(3)},
+        {"order": 0},
+        {"reference_reflectance": 2.0},
+    ):
+        with pytest.raises(InvalidGasArgumentError):
+            assembly_products(table, **{**good, **bad})

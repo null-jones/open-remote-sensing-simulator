@@ -22,7 +22,18 @@ Regular strong Lorentz lines, two-way path, product of the two mean transmittanc
 |---|---|---|---|---|
 | Error of the product of means | -1.6 % | -11 % | -26 % | -43 % |
 
-The size depends on the line structure (ADR-0001 quotes 0.6, 7 and 29 % for its case). The averaged transmittance `T_dir` must therefore never be multiplied by an averaged irradiance; use the two-way terms. The spherical-albedo coupling term is also a product of line-structured quantities and is **not** treated per point by these helpers.
+The size depends on the line structure (ADR-0001 quotes 0.6, 7 and 29 % for its case). The averaged transmittance `T_dir` must therefore never be multiplied by an averaged irradiance; use the two-way terms.
+
+### All the products assembly needs
+
+`assembly_products` takes the solver's per-point `T_dir`, `t_d`, `s` and the irradiances `E_k` (direct sun and each sky basis) and returns cell means of `T_dir E_k`, `t_d E_k` and, for the coupling term, of `T_dir E_k (s/(1-s r0))^n` and `t_d E_k (s/(1-s r0))^n`, `n = 1..N`. With `A_k` the scene-mean transfer of source `k` and `r = <K_sky,iso>` (both smooth in wavelength):
+
+```
+dL_sky = s <L_surf> / (1 - s r),   <L_surf> = sum_k E_k A_k
+s / (1 - s r) = sum_{n>=1} (r - r0)^(n-1) (s / (1 - s r0))^n
+```
+
+So every stored array depends on the atmosphere alone and the scene enters as polynomial coefficients. The truncation error relative to the coupling term is `q^N`, `q = s |r - r0| / (1 - s r0)`; with `s <= 0.3`, `r0 = 0.5` it is at most 3 % (`N = 2`) and 0.6 % (`N = 3`, default), below 1.5 % and 0.3 % of the surface signal. A hazy blue band with `s` near 0.4 gives 1.6 % of the coupling term at `N = 3`. This assumes `K` and `r` are constant across a cell. The denominator uses `<K_sky,iso>`, the scene's response to the isotropic sky, where ADR-0001 writes `pi <L_surf>/E_g`; the two agree for a uniform Lambertian surface, and the ADR should be updated if this form is adopted. `AtmosphereTables` has no fields for the diffuse or coupling moments yet. The representative points are fitted to transmittance only, so their accuracy for `t_d`- and `s`-weighted means is unverified until WP-1.9b compares with line-by-line solver runs.
 
 ## Table format (`orss.gas-table`, version 1)
 

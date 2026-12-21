@@ -43,8 +43,6 @@ def vertical_depths(syn, lines, nu, profile, levels_m):
     Returns the depth above the surface of everything below each of ``levels_m``."""
     fine = profile.with_levels(np.arange(0.0, 30000.0, 250.0))
     columns = layer_columns(fine)
-    thin = 0.0
-    result = []
     top = fine.altitude_m[1:]
     per_layer = []
     for i in range(top.size):
@@ -55,10 +53,10 @@ def vertical_depths(syn, lines, nu, profile, levels_m):
                 nu, columns.pressure_hpa[gas][i], columns.temperature_k[gas][i], gas_lines, x
             )
         per_layer.append(layer)
-    del thin
-    for level in levels_m:
-        result.append(sum(d for d, t in zip(per_layer, top, strict=True) if t <= level + 1e-6))
-    return np.array(result)
+    return np.array(
+        [sum(d for d, t in zip(per_layer, top, strict=True) if t <= level + 1e-6)
+         for level in levels_m]
+    )  # fmt: skip
 
 
 def scenarios(syn, lines, nu, waters, air_masses, pressures):
@@ -80,7 +78,7 @@ def fitted(syn, lines):
 
 
 def test_fit_reaches_its_tolerance_on_the_training_set(fitted):
-    nu, train, fit = fitted
+    _nu, train, fit = fitted
     assert (fit.weight > 0).all()
     assert fit.weight.sum() == pytest.approx(1.0, abs=1e-12)
     error = np.abs(train[:, fit.index] @ fit.weight - train.mean(axis=1))

@@ -40,8 +40,10 @@ def cross_section(wavenumber_cm, pressure_hpa, temperature_k, lines, water=0.0):
             * (296.0 / t)
             * np.exp(-C2_CM_K * line.lower_energy_cm * (1.0 / t - 1.0 / 296.0))
         )
-        doppler = line.centre_cm / constants.c * np.sqrt(
-            constants.k * t / (line.mass_u * constants.atomic_mass)
+        doppler = (
+            line.centre_cm
+            / constants.c
+            * np.sqrt(constants.k * t / (line.mass_u * constants.atomic_mass))
         )
         lorentz = (
             (296.0 / t) ** line.exponent
@@ -73,20 +75,20 @@ def build_table(edges_nm, points_cm, weights, lines_by_gas, **overrides):
             ]
         )
         cross[gas] = block if gas == "H2O" else block[0]
-    fields = dict(
-        cell_edges_nm=edges_nm,
-        point_cell=cell,
-        wavelength_nm=1e7 / nu,
-        weight=weight,
-        pressure_hpa=P_NODES,
-        temperature_k=T_NODES,
-        water_mole_fraction=X_NODES,
-        cross_section_cm2=cross,
-        wavelength_medium="vacuum",
-        provenance="synthetic Voigt lines (test)",
-        source_terms="none; invented",
-        absent=("H2O continuum",),
-    )
+    fields = {
+        "cell_edges_nm": edges_nm,
+        "point_cell": cell,
+        "wavelength_nm": 1e7 / nu,
+        "weight": weight,
+        "pressure_hpa": P_NODES,
+        "temperature_k": T_NODES,
+        "water_mole_fraction": X_NODES,
+        "cross_section_cm2": cross,
+        "wavelength_medium": "vacuum",
+        "provenance": "synthetic Voigt lines (test)",
+        "source_terms": "none; invented",
+        "absent": ("H2O continuum",),
+    }
     fields.update(overrides)
     return GasTable(**fields)
 

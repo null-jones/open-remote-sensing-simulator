@@ -225,9 +225,7 @@ def test_columns_are_hydrostatic_and_conserved_on_splitting():
 def test_dry_column_and_mean_pressure_of_a_linear_absorber():
     """x from 0.2 at 800 hPa to 0 at 400 hPa: the x-weighted mean pressure is 2/3 of the way
     up the triangle, 666.67 hPa."""
-    profile = AtmosphereProfile(
-        [0.0, 1000.0], [800.0, 400.0], [300.0, 200.0], {"CO2": [0.2, 0.0]}
-    )
+    profile = AtmosphereProfile([0.0, 1000.0], [800.0, 400.0], [300.0, 200.0], {"CO2": [0.2, 0.0]})
     columns = layer_columns(profile)
     assert columns.pressure_hpa["CO2"][0] == pytest.approx(2000 / 3, rel=1e-12, abs=0)
     assert columns.temperature_k["CO2"][0] == pytest.approx(800 / 3, rel=1e-12, abs=0)
@@ -273,10 +271,8 @@ def test_interpolation_error_of_the_recommended_grid(syn, lower_energy_cm):
     pressure = np.exp(rng.uniform(np.log(1.0), np.log(1100.0), 100))
     temperature = rng.uniform(190.0, 320.0, 100)
     got = cross_sections(table, "CO2", pressure, temperature)
-    want = np.array(
-        [syn.cross_section(offsets, p, t, [line]) for p, t in zip(pressure, temperature,
-                                                                   strict=True)]  # fmt: skip
-    )
+    states = zip(pressure, temperature, strict=True)
+    want = np.array([syn.cross_section(offsets, p, t, [line]) for p, t in states])
     np.testing.assert_allclose(got, want, rtol=4e-3)
 
 
