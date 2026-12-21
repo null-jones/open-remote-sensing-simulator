@@ -161,6 +161,16 @@ class CountingArray:
         return np.array(values)  # a real copy: the memory is charged to the read
 
 
+class _UnchangedGuard:
+    """Stands in for the reader's store guard: the stand-in arrays have no store to change."""
+
+    def check_unchanged(self, name: str) -> None:
+        del name
+
+
+UNCHANGED = _UnchangedGuard()
+
+
 def lazy_layer(store: CountingArray, table: BandTable | None) -> ZarrLayer:
     return ZarrLayer(
         name="radiance",
@@ -174,6 +184,7 @@ def lazy_layer(store: CountingArray, table: BandTable | None) -> ZarrLayer:
         source_dtype="float32",
         chunks=(64, store.shape[1], 1),
         _array=store,
+        _guard=UNCHANGED,
     )
 
 
@@ -226,6 +237,7 @@ def test_lazy_two_dimensional_layer_reads_each_row_once() -> None:
         source_dtype="float32",
         chunks=(64, 700),
         _array=store,
+        _guard=UNCHANGED,
     )
     render_quicklook(layer, max_dim=50)
     per_row = np.zeros(5000, dtype=int)
@@ -415,6 +427,7 @@ def test_nearest_reads_each_row_once_and_keeps_nodata() -> None:
         source_dtype="int32",
         chunks=(4, 5),
         _array=store,
+        _guard=UNCHANGED,
     )
     result = render_quicklook(layer, max_dim=2, percentiles=FULL)
     assert result.downsample_factor == 6
