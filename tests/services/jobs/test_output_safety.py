@@ -57,7 +57,7 @@ def finalize_failed(jobs_dir: Path, job_id: str) -> Any:
 # ----------------------------------------------------------------------------- the marker
 
 
-def test_item3_marker_is_not_written_through_a_symlink_planted_at_the_output_path(
+def test_marker_is_not_written_through_a_symlink_planted_at_the_output_path(
     tmp_path: Path, jobs_dir: Path, victim: Path, prepare: Prepare
 ) -> None:
     out = tmp_path / "out"
@@ -72,7 +72,7 @@ def test_item3_marker_is_not_written_through_a_symlink_planted_at_the_output_pat
     assert any("symbolic link" in note for note in state.notes)
 
 
-def test_item3_marker_is_not_written_through_a_symlinked_parent(
+def test_marker_is_not_written_through_a_symlinked_parent(
     tmp_path: Path, jobs_dir: Path, victim: Path, prepare: Prepare
 ) -> None:
     parent = tmp_path / "parent"
@@ -87,7 +87,7 @@ def test_item3_marker_is_not_written_through_a_symlinked_parent(
     assert list((victim / "out").iterdir()) == []
 
 
-def test_item3_a_link_planted_at_the_marker_name_is_replaced_not_followed(
+def test_a_link_planted_at_the_marker_name_is_replaced_not_followed(
     tmp_path: Path, jobs_dir: Path, victim: Path, prepare: Prepare
 ) -> None:
     out = tmp_path / "out"
@@ -104,7 +104,7 @@ def test_item3_a_link_planted_at_the_marker_name_is_replaced_not_followed(
     assert json.loads(marker.read_text())["job_id"] == "j1"
 
 
-def test_item3_project_job_marker_is_not_written_when_the_job_directory_became_a_link(
+def test_project_job_marker_is_not_written_when_the_job_directory_became_a_link(
     tmp_path: Path, jobs_dir: Path, victim: Path, prepare: Prepare
 ) -> None:
     project = tmp_path / "project"
@@ -127,7 +127,7 @@ def test_item3_project_job_marker_is_not_written_when_the_job_directory_became_a
     assert any("symbolic link" in note for note in state.notes)
 
 
-def test_item3_a_missing_output_directory_just_has_no_marker(
+def test_a_missing_output_directory_just_has_no_marker(
     tmp_path: Path, jobs_dir: Path, prepare: Prepare
 ) -> None:
     prepare(jobs_dir, "j1", state="running", output_dir=(tmp_path / "never").resolve())
@@ -137,7 +137,7 @@ def test_item3_a_missing_output_directory_just_has_no_marker(
     assert not (tmp_path / "never").exists()
 
 
-def test_item3_the_marker_itself_is_still_written_for_a_normal_directory(
+def test_the_marker_itself_is_still_written_for_a_normal_directory(
     tmp_path: Path, jobs_dir: Path, prepare: Prepare
 ) -> None:
     out = tmp_path / "out"
@@ -154,7 +154,7 @@ def test_item3_the_marker_itself_is_still_written_for_a_normal_directory(
 # ----------------------------------------------------------------------------- mid-run replacement
 
 
-def test_item3_replacing_the_output_directory_mid_run_writes_nothing_outside(
+def test_replacing_the_output_directory_mid_run_writes_nothing_outside(
     runner: JobRunner,
     tmp_path: Path,
     victim: Path,
@@ -184,7 +184,7 @@ def test_item3_replacing_the_output_directory_mid_run_writes_nothing_outside(
     assert (moved / "step_00001.txt").is_file()  # what was written before stays where it was
 
 
-def test_item3_context_checks_and_plain_names(tmp_path: Path, victim: Path) -> None:
+def test_context_checks_and_plain_names(tmp_path: Path, victim: Path) -> None:
     out = tmp_path / "out"
     out.mkdir()
     fd = open_chain(out.resolve())
@@ -221,7 +221,7 @@ def test_item3_context_checks_and_plain_names(tmp_path: Path, victim: Path) -> N
         os.close(fd)
 
 
-def test_item3_a_context_without_a_descriptor_still_refuses_links(tmp_path: Path) -> None:
+def test_a_context_without_a_descriptor_still_refuses_links(tmp_path: Path) -> None:
     out = tmp_path / "out"
     out.mkdir()
     reporter = ProgressReporter(tmp_path / "p.json", tmp_path / "l.txt")
@@ -237,7 +237,7 @@ def test_item3_a_context_without_a_descriptor_still_refuses_links(tmp_path: Path
 # ----------------------------------------------------------------------------- the worker's check
 
 
-def test_item3_worker_refuses_a_link_planted_between_submit_and_start(
+def test_worker_refuses_a_link_planted_between_submit_and_start(
     tmp_path: Path, jobs_dir: Path, victim: Path, prepare: Prepare
 ) -> None:
     project = tmp_path / "project"
@@ -257,7 +257,7 @@ def test_item3_worker_refuses_a_link_planted_between_submit_and_start(
     assert list(victim.iterdir()) == []
 
 
-def test_item3_worker_refuses_a_free_directory_that_became_a_link(
+def test_worker_refuses_a_free_directory_that_became_a_link(
     tmp_path: Path, jobs_dir: Path, victim: Path, prepare: Prepare
 ) -> None:
     out = tmp_path / "out"
@@ -269,7 +269,7 @@ def test_item3_worker_refuses_a_free_directory_that_became_a_link(
     assert list(victim.iterdir()) == []
 
 
-def test_item3_worker_refuses_a_directory_that_filled_up_since_submit(
+def test_worker_refuses_a_directory_that_filled_up_since_submit(
     tmp_path: Path, jobs_dir: Path, prepare: Prepare
 ) -> None:
     out = tmp_path / "out"
@@ -283,7 +283,7 @@ def test_item3_worker_refuses_a_directory_that_filled_up_since_submit(
     assert (out / "mine.txt").read_text() == "not yours"
 
 
-def test_item3_worker_refuses_a_project_directory_that_no_longer_matches_the_layout(
+def test_worker_refuses_a_project_directory_that_no_longer_matches_the_layout(
     tmp_path: Path, jobs_dir: Path, prepare: Prepare
 ) -> None:
     project = tmp_path / "project"
@@ -306,7 +306,7 @@ def test_item3_worker_refuses_a_project_directory_that_no_longer_matches_the_lay
 # ----------------------------------------------------------------------------- free directories
 
 
-def test_item3_free_output_dir_rules(
+def test_free_output_dir_rules(
     runner: JobRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from orss.errors import InvalidJobRequestError
@@ -349,7 +349,7 @@ def test_item3_free_output_dir_rules(
     assert (home / "new" / "step_00001.txt").is_file()
 
 
-def test_item3_free_directory_is_stored_as_its_real_path(runner: JobRunner, tmp_path: Path) -> None:
+def test_free_directory_is_stored_as_its_real_path(runner: JobRunner, tmp_path: Path) -> None:
     real = tmp_path / "real"
     real.mkdir()
     link = tmp_path / "link"
@@ -359,7 +359,7 @@ def test_item3_free_directory_is_stored_as_its_real_path(runner: JobRunner, tmp_
     runner.wait(job.job_id, 60)
 
 
-def test_item3_safedir_helpers(tmp_path: Path, victim: Path) -> None:
+def test_safedir_helpers(tmp_path: Path, victim: Path) -> None:
     out = tmp_path / "a" / "b"
     fd = open_chain(out.resolve() if out.exists() else tmp_path.resolve() / "a" / "b", create=True)
     try:

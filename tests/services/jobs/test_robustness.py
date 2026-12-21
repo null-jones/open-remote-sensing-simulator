@@ -26,13 +26,14 @@ def terminal(prepare: Prepare, jobs: Path, job_id: str, seq: int = 1) -> Any:
 @pytest.mark.parametrize(
     ("content", "expected"),
     [
-        ('{"schema_version": 2, "state": "succ', "truncated or invalid"),
+        ('{"schema_version": 3, "state": "succ', "truncated or invalid"),
         ("", "truncated or invalid"),
         ("\x00\xff\xfe binary garbage", "truncated or invalid"),
-        ('{"schema_version": 2, "state": "paused"}', "state"),
-        ('{"schema_version": 3, "state": "queued"}', "newer version"),
+        ('{"schema_version": 3, "state": "paused"}', "state"),
+        ('{"schema_version": 4, "state": "queued"}', "newer version"),
         ('{"schema_version": 1, "state": "queued"}', "older version"),
-        ('{"schema_version": 2, "state": "queued", "surprise": 1}', "surprise"),
+        ('{"schema_version": 2, "state": "queued"}', "older version"),
+        ('{"schema_version": 3, "state": "queued", "surprise": 1}', "surprise"),
         ("[1, 2, 3]", "truncated or invalid"),
     ],
 )
@@ -64,10 +65,12 @@ def test_listing_reports_unreadable_jobs_and_still_lists_the_rest(
     terminal(prepare, runner.jobs_dir, "good-2", seq=6)
     listing = runner.list_jobs()
     assert [j.job_id for j in listing.jobs] == ["good-2", "good-1"]
-    problems = {p.job_id: p.error for p in listing.problems}
+    problems = {p.path: p for p in listing.problems}
     assert set(problems) == {"bad-state", "bad-record", "no-record", "no-state"}
-    assert all(e.code == "corrupt_job_state" for e in problems.values())
+    assert all(p.code == "corrupt_job_state" for p in problems.values())
     assert "is missing" in problems["no-state"].message
+    assert str(runner.jobs_dir) not in " ".join(p.message for p in problems.values())
+    assert "<jobs>" in problems["no-state"].message
     assert "state.json" in problems["bad-state"].message
     assert "job.json" in problems["bad-record"].message
     # status of a healthy job is unaffected
@@ -156,7 +159,7 @@ def test_result_of_a_succeeded_job_without_its_result_file(
     paths = prepare(runner.jobs_dir, "j1", state="succeeded")
     with pytest.raises(CorruptJobStateError, match=r"result file .*outcome\.json"):
         runner.result("j1")
-    paths.outcome.write_text('{"schema_version": 2, "kind": "succ')
+    paths.outcome.write_text('{"schema_version": 3, "kind": "succ')
     with pytest.raises(CorruptJobStateError, match="missing or unreadable"):
         runner.result("j1")
 
@@ -201,7 +204,7 @@ def test_a_damaged_job_does_not_block_the_queue(
     job = runner.submit("test.sleep_count", {"steps": 1, "step_interval_s": 0})
     final: JobStatus = runner.wait(job.job_id, 60).status
     assert final.state == "succeeded"
-    assert [p.job_id for p in runner.list_jobs().problems] == ["broken"]
+    assert [p.path for p in runner.list_jobs().problems] == ["broken"]
 
 
 def test_state_file_rewritten_atomically_leaves_no_temporary_files(runner: JobRunner) -> None:

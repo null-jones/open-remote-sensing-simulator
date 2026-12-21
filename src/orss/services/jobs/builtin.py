@@ -6,6 +6,8 @@ build, render, simulation run) are registered by later packages.
 
 import os
 import signal
+import subprocess
+import sys
 import time
 from typing import Literal
 
@@ -25,6 +27,7 @@ __all__ = [
     "StressResult",
     "echo_inputs",
     "estimate_sleep_count",
+    "estimate_stress",
     "fail",
     "sleep_count",
     "stress",
@@ -135,12 +138,28 @@ class StressParameters(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     mode: Literal[
-        "big_result", "nonfinite_result", "huge_int", "noisy", "control_error", "slow_log"
+        "big_result",
+        "nonfinite_result",
+        "huge_int",
+        "noisy",
+        "control_error",
+        "slow_log",
+        "grandchild",
+        "fork_holder",
+        "subdir",
+        "big_basis",
+        "estimator_error",
     ] = Field(
         description=(
             "big_result: return size_bytes of text; nonfinite_result: return NaN; huge_int: "
             "return 2**70; noisy: print size_bytes to stdout then succeed; control_error: raise "
-            "with control characters and a long message; slow_log: log size_bytes characters"
+            "with control characters and a long message; slow_log: log size_bytes characters; "
+            "grandchild: start a program that outlives the job for interval_s seconds with every "
+            "descriptor open, return its pid in text; fork_holder: the same with a forked "
+            "process, which inherits descriptors whatever their flags; subdir: write a file "
+            "into the subdirectory named by note (default 'store.zarr') of the output "
+            "directory; big_basis: succeed, but whose cost estimate has a basis of size_bytes "
+            "characters; estimator_error: succeed, but whose cost estimator raises"
         )
     )
     size_bytes: int = Field(default=1000, ge=0, le=200_000_000, description="size of the output")
@@ -180,7 +199,40 @@ def stress(parameters: StressParameters, context: JobContext) -> StressResult:
     if mode == "slow_log":
         context.progress.log("l" * parameters.size_bytes)
         return StressResult(text="done")
+    if mode == "grandchild":
+        code = f"import time; time.sleep({parameters.interval_s})"
+        child = subprocess.Popen(  # noqa: S603 - fixed command, a test operation
+            [sys.executable, "-c", code], close_fds=False, start_new_session=True
+        )
+        return StressResult(text=str(child.pid))
+    if mode == "fork_holder":
+        pid = os.fork()
+        if pid == 0:  # pragma: no cover - runs in the forked child
+            os.setsid()
+            time.sleep(parameters.interval_s)
+            os._exit(0)
+        return StressResult(text=str(pid))
+    if mode == "subdir":
+        name = parameters.note or "store.zarr"
+        with context.output_subdir(name) as sub:
+            fd = sub.open("chunk.0")
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write("data\n")
+            sub.check()
+        return StressResult(text=name)
+    if mode in ("big_basis", "estimator_error"):
+        return StressResult(text="done")
     raise RuntimeError("\x1b[31mred\x1b[0m \u202eevil" + "z" * 10_000)
+
+
+def estimate_stress(parameters: StressParameters) -> CostEstimate:
+    """Cost of ``test.stress``: one second; in mode ``big_basis`` the ``basis`` is
+    ``size_bytes`` characters long, in mode ``estimator_error`` this raises (both test the
+    runner's handling of an estimator)."""
+    if parameters.mode == "estimator_error":
+        raise RuntimeError("the estimator of test.stress is broken on purpose")
+    basis = "b" * parameters.size_bytes if parameters.mode == "big_basis" else "fixed"
+    return CostEstimate(time_s=1.0, confidence="low", basis=basis)
 
 
 class EchoInputsParameters(BaseModel):

@@ -32,7 +32,6 @@ Wait = Callable[[JobRunner, str], JobStatus]
 Step = Callable[[JobRunner, str, int], JobStatus]
 
 
-# ----------------------------------------------------------------------------- item 9
 
 
 def count_reads(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
@@ -83,7 +82,7 @@ def reads_with_queue(
     }
 
 
-def test_item9_submit_and_status_read_the_same_few_files_whatever_the_queue_length(
+def test_submit_and_status_read_the_same_few_files_whatever_the_queue_length(
     make_runner: Callable[..., JobRunner],
     prepare: Prepare,
     wait_for_start: Wait,
@@ -96,7 +95,6 @@ def test_item9_submit_and_status_read_the_same_few_files_whatever_the_queue_leng
     assert max(large.values()) <= 6  # and few: the running job, the new job, bookkeeping
 
 
-# ----------------------------------------------------------------------------- item 10
 
 
 def final_job(runner: JobRunner, prepare: Prepare, job_id: str = "done", **kw: Any) -> Any:
@@ -112,7 +110,7 @@ def finalize(
 
 
 @pytest.mark.parametrize("kind", ["succeeded", "failed", "cancelled"])
-def test_item10_a_hard_cancel_does_not_override_a_written_outcome(
+def test_a_hard_cancel_does_not_override_a_written_outcome(
     runner: JobRunner, prepare: Prepare, kind: str
 ) -> None:
     paths = final_job(runner, prepare)
@@ -129,7 +127,7 @@ def test_item10_a_hard_cancel_does_not_override_a_written_outcome(
     assert state.cancel_mode == ("cooperative" if kind == "cancelled" else None)
 
 
-def test_item10_without_an_outcome_a_hard_cancel_is_cancelled_and_a_crash_is_failed(
+def test_without_an_outcome_a_hard_cancel_is_cancelled_and_a_crash_is_failed(
     runner: JobRunner, prepare: Prepare
 ) -> None:
     final_job(runner, prepare, "a")
@@ -138,7 +136,7 @@ def test_item10_without_an_outcome_a_hard_cancel_is_cancelled_and_a_crash_is_fai
     assert finalize(runner, "b", hard=False, exit_code=-9).state == "failed"
 
 
-def test_item10_a_final_state_cannot_be_overwritten(runner: JobRunner, prepare: Prepare) -> None:
+def test_a_final_state_cannot_be_overwritten(runner: JobRunner, prepare: Prepare) -> None:
     final_job(runner, prepare)
     first = finalize(runner, "done", hard=True)
     assert first.state == "cancelled"
@@ -155,7 +153,7 @@ def test_item10_a_final_state_cannot_be_overwritten(runner: JobRunner, prepare: 
     assert not (runner.jobs_dir / "done" / "cancel_requested").exists()
 
 
-def test_item10_cancelling_a_succeeded_job_changes_nothing(runner: JobRunner) -> None:
+def test_cancelling_a_succeeded_job_changes_nothing(runner: JobRunner) -> None:
     job = runner.submit("test.sleep_count", QUICK)
     before = runner.wait(job.job_id, 60).status
     after = runner.cancel(job.job_id)
@@ -163,7 +161,7 @@ def test_item10_cancelling_a_succeeded_job_changes_nothing(runner: JobRunner) ->
     assert not (runner.jobs_dir / job.job_id / "cancel_requested").exists()
 
 
-def test_item10_supervisor_and_worker_are_session_leaders_and_run_with_p_before_m(
+def test_supervisor_and_worker_are_session_leaders_and_run_with_p_before_m(
     runner: JobRunner, wait_for_start: Wait
 ) -> None:
     job = runner.submit("test.sleep_count", LONG)
@@ -182,7 +180,7 @@ def test_item10_supervisor_and_worker_are_session_leaders_and_run_with_p_before_
     runner.cancel(job.job_id)
 
 
-def test_item10_both_commands_put_dash_p_before_dash_m(
+def test_both_commands_put_dash_p_before_dash_m(
     tmp_path: Path, prepare: Prepare, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The runner's command is spied here, the supervisor's through an in-process supervise."""
@@ -222,7 +220,7 @@ def test_item10_both_commands_put_dash_p_before_dash_m(
         assert command[1:3] == ["-P", "-m"]  # -P (no cwd on sys.path) takes effect before -m
 
 
-def test_item10_the_cancel_grace_is_honoured_not_ignored_and_not_exceeded_by_much(
+def test_the_cancel_grace_is_honoured_not_ignored_and_not_exceeded_by_much(
     runner: JobRunner, wait_for_start: Wait
 ) -> None:
     grace = 2.0
@@ -241,7 +239,7 @@ def test_item10_the_cancel_grace_is_honoured_not_ignored_and_not_exceeded_by_muc
     assert elapsed < 10 * (grace + 2.0)  # grace + SIGTERM wait, with the 10x margin; op sleeps 60 s
 
 
-def test_item10_cancel_requested_is_false_once_a_cooperatively_cancelled_job_has_ended(
+def test_cancel_requested_is_false_once_a_cooperatively_cancelled_job_has_ended(
     runner: JobRunner, wait_for_step: Step
 ) -> None:
     job = runner.submit("test.sleep_count", {**LONG}, cancel_grace_s=3600)
@@ -256,7 +254,7 @@ def test_item10_cancel_requested_is_false_once_a_cooperatively_cancelled_job_has
 
 
 @pytest.mark.parametrize("timeout", [-1, -0.001, float("-inf")])
-def test_item10_wait_refuses_a_negative_timeout_before_looking_for_the_job(
+def test_wait_refuses_a_negative_timeout_before_looking_for_the_job(
     runner: JobRunner, timeout: float
 ) -> None:
     with pytest.raises(
@@ -266,7 +264,7 @@ def test_item10_wait_refuses_a_negative_timeout_before_looking_for_the_job(
     assert runner.wait("job-whatever-0"[:0] or runner.submit("test.fail", {}).job_id, 0).status
 
 
-def test_item10_wait_with_zero_timeout_returns_at_once(runner: JobRunner) -> None:
+def test_wait_with_zero_timeout_returns_at_once(runner: JobRunner) -> None:
     job = runner.submit("test.sleep_count", LONG)
     result = runner.wait(job.job_id, 0)
     assert result.timed_out
@@ -274,7 +272,7 @@ def test_item10_wait_with_zero_timeout_returns_at_once(runner: JobRunner) -> Non
 
 
 @pytest.mark.parametrize("name", ["a:b", "a/b", "A", "a b", "", "1a", "a\\b", "a" * 65, "é"])
-def test_item10_operation_names_refuse_colons_slashes_and_other_odd_characters(name: str) -> None:
+def test_operation_names_refuse_colons_slashes_and_other_odd_characters(name: str) -> None:
     with pytest.raises(ValidationError, match="operation name"):
         OperationSpec(
             name=name,
@@ -296,7 +294,7 @@ def write(path: Path, data: bytes) -> Path:
     return path
 
 
-def test_item10_tail_lines_keeps_only_whole_lines(tmp_path: Path) -> None:
+def test_tail_lines_keeps_only_whole_lines(tmp_path: Path) -> None:
     # 10 lines of exactly 10 bytes ("line-NNNN\n"), 100 bytes in all
     full = b"".join(f"line-{n:04d}\n".encode() for n in range(10))
     path = write(tmp_path / "log", full)
@@ -312,7 +310,7 @@ def test_item10_tail_lines_keeps_only_whole_lines(tmp_path: Path) -> None:
     assert tail_lines(path, 100, max_bytes=5) == []
 
 
-def test_item10_tail_lines_edge_cases(tmp_path: Path) -> None:
+def test_tail_lines_edge_cases(tmp_path: Path) -> None:
     assert tail_lines(tmp_path / "missing", 5) == []
     assert tail_lines(write(tmp_path / "a", b"x\n"), 0) == []
     assert tail_lines(write(tmp_path / "b", b""), 5) == []
@@ -327,7 +325,7 @@ def test_item10_tail_lines_edge_cases(tmp_path: Path) -> None:
     assert tail_lines(write(tmp_path / "g", b"x" * 100), 5, max_bytes=10) == []
 
 
-def test_item10_no_test_left_a_process_running(runner: JobRunner) -> None:
+def test_no_test_left_a_process_running(runner: JobRunner) -> None:
     """Hygiene: the fixtures stop what they start (this test only checks the helper works)."""
     job = runner.submit("test.sleep_count", LONG)
     pids = [job.supervisor_pid]

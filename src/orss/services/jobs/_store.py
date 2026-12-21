@@ -76,11 +76,13 @@ from orss.services.jobs._layout import (
     StateFile,
     project_key,
 )
+from orss.services.jobs._project import current_project_id
 from orss.services.jobs._safedir import open_chain, write_file_atomic_in
 from orss.services.jobs.models import (
     JOB_SCHEMA_VERSION,
     TERMINAL_STATES,
     JobErrorInfo,
+    Problem,
     utc_now,
 )
 
@@ -92,6 +94,11 @@ TERM_WAIT_S: Final = 2.0
 SUPERVISOR_MARGIN_S: Final = 5.0
 """Seconds past grace plus ``TERM_WAIT_S`` before a caller other than the supervisor terminates
 the worker of a job whose supervisor is gone."""
+SUPERVISOR_STUCK_S: Final = 60.0
+"""Seconds past that deadline after which a supervisor that is still alive but has not ended the
+job is treated as stuck (stopped with SIGSTOP, starved, deadlocked): a status call then kills it
+and the worker's process group."""
+MAX_PROBLEMS: Final = 100
 STALE_STAGING_S: Final = 60.0
 """A ``.staging`` entry older than this is the leftover of a submit that died."""
 MAX_START_ATTEMPTS: Final = 3
@@ -152,6 +159,29 @@ def _reap(pid: int) -> None:
         os.waitpid(pid, 0)
 
 
+def _is_group_leader(pid: int) -> bool:
+    """True if ``pid`` is a live process that leads its own process group (the operation
+    process and the supervisor are started as session leaders, so a recorded pid that is not
+    one is a reused pid and is left alone)."""
+    if pid <= 1:
+        return False
+    try:
+        return os.getpgid(pid) == pid
+    except (ProcessLookupError, PermissionError):
+        return False
+
+
+def _signal_leader(pid: int, sig: signal.Signals) -> bool:
+    """Send ``sig`` to the process group led by ``pid``; False (and nothing sent) when ``pid`` is
+    not a live group leader or is this process's own group."""
+    if not _is_group_leader(pid) or pid == os.getpgrp():
+        return False
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(pid, sig)
+        return True
+    return False
+
+
 class JobStore:
     """The jobs directory: files of every job, the global lock, finishing and starting jobs."""
 
@@ -172,7 +202,34 @@ class JobStore:
                 "directory (it is created if missing)"
             ) from exc
         self.root = path
+        self._problems: list[Problem] = []
+        self._problems_lock = threading.Lock()
+        self._awaiting: set[str] = set()
+        self._termed: dict[str, float] = {}
         self._ensure_layout()
+
+    # ----------------------------------------------------------------- problems
+
+    def add_problem(self, code: str, message: str, path: str) -> None:
+        """Remember a problem found while working (a listing reports and clears them)."""
+        with self._problems_lock:
+            if len(self._problems) < MAX_PROBLEMS and not any(
+                p.path == path and p.code == code for p in self._problems
+            ):
+                self._problems.append(Problem(code=code, message=message, path=path))
+
+    def take_problems(self) -> list[Problem]:
+        """The problems remembered since the last call (and forget them)."""
+        with self._problems_lock:
+            taken, self._problems = self._problems, []
+        return taken
+
+    def take_awaiting(self) -> set[str]:
+        """Ids of jobs whose workers were signalled and should be given time to exit (the
+        caller waits outside the lock, then calls ``maintain_locked`` again)."""
+        with self._problems_lock:
+            taken, self._awaiting = self._awaiting, set()
+        return taken
 
     # ----------------------------------------------------------------- layout and config
 
@@ -287,10 +344,30 @@ class JobStore:
         entries.sort(key=lambda e: e.seq)
         return [e.job_id for e in entries[-count:]]
 
+    def unlink_entry(self, kind: str, name: str) -> None:
+        """Remove index entry ``kind/name`` if it exists. An entry that cannot be removed (a
+        directory or a protected file planted in the index) is remembered as a problem; it never
+        raises, so one bad entry cannot stop every call."""
+        target = self.root / kind / name
+        try:
+            target.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            self.add_problem(
+                "index_entry_unusable",
+                f"the index entry {kind}/{name} cannot be removed ({exc.strerror or exc}); it "
+                "is probably a directory or a file somebody else owns. Remove it by hand, or "
+                "call rebuild_index()",
+                f"{kind}/{name}",
+            )
+
     def place_entry(self, record: JobRecord, state_name: str) -> None:
         """Make the index hold exactly one entry for the job, in the directory of ``state_name``
         (call under the lock). Idempotent; written before the others are removed, so a crash
-        leaves a duplicate (listings take the final one) rather than a hole."""
+        leaves a duplicate (listings take the final one) rather than a hole. An entry in
+        ``final/`` that names another state is removed too, so the state in ``state.json``
+        is the only truth."""
         base = f"{record.seq:012d}~{record.job_id}~{project_key(record.project_root)}"
         if state_name == "queued":
             kind, name = "queued", base
@@ -300,32 +377,44 @@ class JobStore:
             kind, name = "final", f"{base}~{state_name}"
         target = self.root / kind / name
         if not target.exists():
-            fd = os.open(target, os.O_WRONLY | os.O_CREAT, 0o644)
-            os.close(fd)
+            try:
+                fd = os.open(target, os.O_WRONLY | os.O_CREAT, 0o644)
+            except IsADirectoryError:
+                fd = -1
+            if fd >= 0:
+                os.close(fd)
         for other in ("queued", "running"):
             if other != kind:
-                with contextlib.suppress(FileNotFoundError):
-                    (self.root / other / base).unlink()
+                self.unlink_entry(other, base)
+        for state in TERMINAL_STATES:
+            if kind != "final" or f"{base}~{state}" != name:
+                self.unlink_entry("final", f"{base}~{state}")
 
     def drop_entries(self, record: JobRecord) -> None:
         """Remove every index entry of the job (call under the lock)."""
         base = f"{record.seq:012d}~{record.job_id}~{project_key(record.project_root)}"
         for kind in ("queued", "running"):
-            with contextlib.suppress(FileNotFoundError):
-                (self.root / kind / base).unlink()
+            self.unlink_entry(kind, base)
         for state in TERMINAL_STATES:
-            with contextlib.suppress(FileNotFoundError):
-                (self.root / "final" / f"{base}~{state}").unlink()
+            self.unlink_entry("final", f"{base}~{state}")
 
     def rebuild_index(self) -> int:
         """Rebuild the index from the job directories (O(number of jobs)); returns how many jobs
-        were indexed. Unreadable job directories are skipped."""
+        were indexed. Everything in the index directories is removed first (stray files, links
+        and directories included); unreadable job directories are skipped."""
         count = 0
         with self.lock():
             for kind in _INDEX_DIRS:
+                directory = self.root / kind
                 for name in self.entry_names(kind):
-                    with contextlib.suppress(FileNotFoundError):
-                        (self.root / kind / name).unlink()
+                    entry = directory / name
+                    try:
+                        if entry.is_dir() and not entry.is_symlink():
+                            shutil.rmtree(entry)
+                        else:
+                            entry.unlink()
+                    except FileNotFoundError:
+                        pass
             with os.scandir(self.root) as entries:
                 ids = sorted(
                     e.name
@@ -412,7 +501,7 @@ class JobStore:
         if not paths.directory.is_dir():
             known = self.recent_ids(5)
             raise UnknownJobError(
-                f"no job {job_id!r} in {str(self.root)!r}; "
+                f"no job {job_id!r}; "
                 + (f"recent job ids include: {', '.join(known)}" if known else "there are no jobs"),
                 valid=known,
             )
@@ -580,15 +669,19 @@ class JobStore:
         self.write_state(job_id, final, record)
         return self.read_state(job_id)
 
-    @staticmethod
-    def _mark_partial(record: JobRecord, state: StateFile) -> tuple[bool, tuple[str, ...]]:
+    def _mark_partial(self, record: JobRecord, state: StateFile) -> tuple[bool, tuple[str, ...]]:
         """Write ``ORSS-JOB-PARTIAL.json`` into the output directory, never through a link.
 
-        The path is re-checked (``resolve_in_project`` for a job in a project: no symbolic link,
-        portable names) and then opened one component at a time with ``O_NOFOLLOW``; the marker
-        is written relative to that descriptor. Returns whether it was written and a note
-        saying why not.
+        Only a directory the job itself prepared gets one (the worker leaves ``output_prepared``
+        after it created the directory or found it empty): a job that was refused, or never
+        started, must not write into a directory it never owned. The path is re-checked
+        (``resolve_in_project`` and the project's id for a job in a project: no symbolic link,
+        portable names, the same project) and then opened one component at a time with
+        ``O_NOFOLLOW``; the marker is written relative to that descriptor. Returns whether it was
+        written and a note saying why not.
         """
+        if not self.paths(record.job_id).output_prepared.exists():
+            return False, ()
         directory = Path(record.output_dir or "")
         try:
             if record.project_root is not None and record.area is not None:
@@ -597,6 +690,14 @@ class JobStore:
                 expected = resolve_in_project(record.project_root, record.area, record.job_id)
                 if str(expected) != record.output_dir:
                     return False, ("the output directory no longer matches the project layout",)
+                if (
+                    record.project_id is not None
+                    and current_project_id(record.project_root) != record.project_id
+                ):
+                    return False, (
+                        "the project was replaced by another one with the same name; the "
+                        "partial-output marker was not written",
+                    )
             fd = open_chain(directory)
         except FileNotFoundError:
             return False, ()
@@ -670,9 +771,26 @@ class JobStore:
         # running
         current = now()
         if not alive:
+            self._termed.pop(job_id, None)
             hard = self._past_grace(job_id, record, current, 0.0)
             return self.finalize_locked(job_id, now=current, exit_code=None, hard_cancelled=hard)
+        if self._ended_but_lock_inherited(job_id, state):
+            return self.finalize_locked(job_id, now=current, exit_code=None, hard_cancelled=False)
         return self._enforce_deadline(job_id, record, state, current)
+
+    def _ended_but_lock_inherited(self, job_id: str, state: StateFile) -> bool:
+        """True when the operation process has ended and written its outcome, its supervisor is
+        gone, and only a stray descendant that inherited ``worker.lock`` keeps the lock held.
+
+        The operation process closes the lock for every program it starts (close-on-exec), so
+        this needs a process that forked without starting a program; the lock then says
+        "running" although the job is over. The recorded worker pid decides: it must no longer
+        be a live process group leader of its own."""
+        if state.worker_pid is None or not self.paths(job_id).outcome.exists():
+            return False
+        if self.supervisor_alive(job_id):
+            return False  # the supervisor finishes the job itself
+        return not _is_group_leader(state.worker_pid)
 
     def _past_grace(self, job_id: str, record: JobRecord, now: datetime, extra_s: float) -> bool:
         requested = self.read_cancel_request(job_id)
@@ -683,31 +801,31 @@ class JobStore:
     def _enforce_deadline(
         self, job_id: str, record: JobRecord, state: StateFile, now: datetime
     ) -> StateFile:
-        """Terminate the worker of a cancelled job whose supervisor is dead (the supervisor
-        normally does this). Waits up to ``2 * TERM_WAIT_S`` with the lock held."""
-        if not self._past_grace(job_id, record, now, TERM_WAIT_S + SUPERVISOR_MARGIN_S):
+        """Signal the worker of a cancelled job whose supervisor is dead (the supervisor normally
+        does this), without waiting: SIGTERM first, SIGKILL once ``TERM_WAIT_S`` have passed. The
+        job is finalised by a later pass, when the lock is free; the signalled job is put in the
+        awaiting set so that the caller can wait for it *outside* the directory lock.
+
+        A supervisor that is alive but has done nothing for ``SUPERVISOR_STUCK_S`` past the
+        deadline (stopped with SIGSTOP, starved, deadlocked) is killed too: it holds the worker
+        lock, so the job could never end otherwise."""
+        margin = TERM_WAIT_S + SUPERVISOR_MARGIN_S
+        if not self._past_grace(job_id, record, now, margin):
             return state
-        if self.supervisor_alive(job_id) or state.worker_pid is None:
-            return state
-        pid = state.worker_pid
-        try:
-            if os.getpgid(pid) != pid:  # not the session leader we started: do not signal it
+        if self.supervisor_alive(job_id):
+            if not self._past_grace(job_id, record, now, margin + SUPERVISOR_STUCK_S):
                 return state
-        except (ProcessLookupError, PermissionError):
-            return state
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(pid, sig)
-            deadline = time.monotonic() + TERM_WAIT_S
-            while time.monotonic() < deadline and self.is_alive(job_id):
-                time.sleep(0.02)
-            if not self.is_alive(job_id):
-                break
+            if state.supervisor_pid is not None:
+                _signal_leader(state.supervisor_pid, signal.SIGKILL)
+            sig = signal.SIGKILL
         else:
-            return state
-        if self.is_alive(job_id):
-            return state
-        return self.finalize_locked(job_id, now=now, exit_code=None, hard_cancelled=True)
+            first = self._termed.setdefault(job_id, time.monotonic())
+            sig = signal.SIGKILL if time.monotonic() - first >= TERM_WAIT_S else signal.SIGTERM
+        if state.worker_pid is not None:
+            _signal_leader(state.worker_pid, sig)
+        with self._problems_lock:
+            self._awaiting.add(job_id)
+        return state
 
     # ----------------------------------------------------------------- starting
 
@@ -753,8 +871,7 @@ class JobStore:
             return self.reconcile_locked(entry.job_id, now=now)
         except UnknownJobError:  # the directory is gone: the entry is stale
             for kind in ("queued", "running"):
-                with contextlib.suppress(FileNotFoundError):
-                    (self.root / kind / f"{entry.seq:012d}~{entry.job_id}~{entry.project}").unlink()
+                self.unlink_entry(kind, f"{entry.seq:012d}~{entry.job_id}~{entry.project}")
             return None
         except CorruptJobStateError:
             return None  # reported by status and listings; it neither runs nor counts
@@ -900,14 +1017,20 @@ class JobStore:
                 )
         except CorruptJobStateError:
             pass  # a damaged job may be deleted: that is how it is cleaned up
+        # The directory goes first, in one rename: from then on the job does not exist, and its
+        # index entries and idempotency key point at nothing (a lookup treats that as "no job",
+        # and the entries are removed when seen). A crash before the rename changes nothing; a
+        # crash after it leaves a job that is gone entirely, never one that is hidden from
+        # listings or whose key is released while it still exists.
+        graveyard = self.root / ".staging" / f"del-{job_id}-{os.urandom(3).hex()}"
+        self.paths(job_id).directory.rename(graveyard)
+        with contextlib.suppress(OSError):
+            self.drop_entries(record)
         if record.idempotency_key is not None:
             key_file = self.idempotency_file(record.project_root, record.idempotency_key)
             with contextlib.suppress(OSError, ProductError):
                 if read_small_text(key_file, 128).strip() == job_id:
                     key_file.unlink()
-        self.drop_entries(record)
-        graveyard = self.root / ".staging" / f"del-{job_id}-{os.urandom(3).hex()}"
-        self.paths(job_id).directory.rename(graveyard)
         shutil.rmtree(graveyard, ignore_errors=True)
 
     def idempotency_file(self, project_root: str | None, key: str) -> Path:
@@ -925,6 +1048,7 @@ __all__ = [
     "DEFAULT_MAX_CONCURRENT",
     "MAX_START_ATTEMPTS",
     "SUPERVISOR_MARGIN_S",
+    "SUPERVISOR_STUCK_S",
     "TERM_WAIT_S",
     "IndexEntry",
     "JobStore",

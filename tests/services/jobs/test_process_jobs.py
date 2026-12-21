@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from orss.errors import InvalidJobRequestError, JobNotFinishedError
-from orss.services.jobs import JobErrorInfo, JobRunner, JobStatus
+from orss.services.jobs import JobDetails, JobErrorInfo, JobRunner, JobStatus
 from orss.services.projects import create_project
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -53,8 +53,9 @@ def test_submit_progress_and_complete(runner: JobRunner) -> None:
         <= (status.started_utc or status.submitted_utc)
         <= (status.finished_utc or status.submitted_utc)
     )
-    assert status.worker_pid is not None
-    assert status.worker_pid != os.getpid()
+    worker_pid = runner.inspect(submitted.job_id).worker_pid
+    assert worker_pid is not None
+    assert worker_pid != os.getpid()
     outcome = runner.result(submitted.job_id)
     assert outcome.state == "succeeded"
     assert outcome.result == {"steps_completed": 3, "files_written": []}
@@ -92,10 +93,10 @@ def test_progress_is_visible_from_another_process(
     script = (
         "import sys\n"
         "from orss.services.jobs import JobRunner\n"
-        "s = JobRunner(sys.argv[1]).status(sys.argv[2])\n"
+        "s = JobRunner(sys.argv[1]).inspect(sys.argv[2])\n"
         "print(s.model_dump_json())\n"
     )
-    seen = JobStatus.model_validate_json(run_python(script, [str(runner.jobs_dir), job.job_id]))
+    seen = JobDetails.model_validate_json(run_python(script, [str(runner.jobs_dir), job.job_id]))
     assert seen.job_id == job.job_id
     assert seen.state == "running"
     assert seen.progress.stage.startswith("step ")
@@ -122,10 +123,11 @@ def test_project_root_outputs_stay_inside_the_project(runner: JobRunner, tmp_pat
     )
     status = runner.wait(job.job_id, 60).status
     assert status.state == "succeeded"
-    assert status.output_dir == str(root.resolve() / "outputs" / job.job_id)
+    details = runner.inspect(job.job_id)
+    assert details.output_dir == str(root.resolve() / "outputs" / job.job_id)
     assert status.output_path == f"outputs/{job.job_id}"
-    assert status.project_root == str(root.resolve())
-    assert (Path(status.output_dir) / "step_00001.txt").is_file()
+    assert details.project_root == str(root.resolve())
+    assert (Path(details.output_dir) / "step_00001.txt").is_file()
     assert not status.outputs_partial
     assert runner.result(job.job_id).result == {
         "steps_completed": 1,
@@ -150,7 +152,7 @@ def test_cancel_before_start_never_runs_the_job(
     assert cancelled.state == "cancelled"
     assert cancelled.cancel_mode == "before_start"
     assert cancelled.started_utc is None
-    assert cancelled.worker_pid is None
+    assert runner.inspect(queued.job_id).worker_pid is None
     assert cancelled.queue_position is None
     assert not out.exists()
     assert not cancelled.outputs_partial
@@ -199,7 +201,7 @@ def test_non_cooperative_job_is_terminated_at_the_hard_deadline(
         cancel_grace_s=0.5,
     )
     started = wait_for_start(runner, job.job_id)
-    worker_pid = started.worker_pid
+    worker_pid = runner.inspect(job.job_id).worker_pid
     assert worker_pid is not None
     runner.cancel(job.job_id)
     status = runner.wait(job.job_id, 40).status  # the op would sleep 60 s; the deadline is 0.5 s
@@ -264,9 +266,10 @@ def test_worker_killed_from_outside_is_reported_failed(
     runner: JobRunner, wait_for_step: Step
 ) -> None:
     job = runner.submit("test.sleep_count", LONG)
-    status = wait_for_step(runner, job.job_id, 1)
-    assert status.worker_pid is not None
-    os.kill(status.worker_pid, signal.SIGKILL)  # a process this test started
+    wait_for_step(runner, job.job_id, 1)
+    worker_pid = runner.inspect(job.job_id).worker_pid
+    assert worker_pid is not None
+    os.kill(worker_pid, signal.SIGKILL)  # a process this test started
     final = runner.wait(job.job_id, 60).status
     assert final.state == "failed"
     assert final.exit_code == -signal.SIGKILL
@@ -279,7 +282,8 @@ def test_supervisor_and_worker_both_killed_is_failed_with_unknown_status(
     runner: JobRunner, wait_for_step: Step
 ) -> None:
     job = runner.submit("test.sleep_count", LONG)
-    status = wait_for_step(runner, job.job_id, 1)
+    wait_for_step(runner, job.job_id, 1)
+    status = runner.inspect(job.job_id)
     assert status.supervisor_pid is not None
     assert status.worker_pid is not None
     os.kill(status.supervisor_pid, signal.SIGKILL)

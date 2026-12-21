@@ -9,31 +9,32 @@ build or render. State is kept on disk, so jobs survive the submitting process. 
 from orss.services.jobs.context import (
     CancellationToken,
     JobContext,
+    OutputDirectory,
     ProgressReporter,
 )
 from orss.services.jobs.models import (
     CostEstimate,
     FieldIssue,
+    JobDetails,
     JobErrorInfo,
     JobInput,
     JobListing,
     JobOutcome,
-    JobProblem,
     JobProgress,
     JobState,
     JobStatus,
     OperationInfo,
     OperationSpec,
+    Problem,
     PruneResult,
     WaitResult,
-    error_info,
 )
 from orss.services.jobs.registry import (
     DEFAULT_REGISTRY,
     OperationRegistry,
     register_operation,
 )
-from orss.services.jobs.runner import JobRunner
+from orss.services.jobs.runner import JobRunner, delete_project
 
 __all__ = [
     "DEFAULT_REGISTRY",
@@ -41,11 +42,11 @@ __all__ = [
     "CostEstimate",
     "FieldIssue",
     "JobContext",
+    "JobDetails",
     "JobErrorInfo",
     "JobInput",
     "JobListing",
     "JobOutcome",
-    "JobProblem",
     "JobProgress",
     "JobRunner",
     "JobState",
@@ -53,9 +54,11 @@ __all__ = [
     "OperationInfo",
     "OperationRegistry",
     "OperationSpec",
+    "OutputDirectory",
+    "Problem",
     "ProgressReporter",
     "PruneResult",
     "WaitResult",
-    "error_info",
+    "delete_project",
     "register_operation",
 ]

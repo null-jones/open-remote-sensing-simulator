@@ -1,4 +1,4 @@
-"""Only job errors escape (item 5), threads and processes (item 7), bounded text (item 8)."""
+"""Only job errors escape, threads and processes, bounded text."""
 
 import contextlib
 import os
@@ -24,9 +24,10 @@ from orss.services.jobs import (
     JobRunner,
     OperationRegistry,
     _worker,
-    error_info,
 )
+from orss.services.errors_info import error_info
 from orss.services.jobs._layout import MAX_OUTCOME_READ_BYTES
+from orss.services.jobs.models import _error_info
 from orss.services.jobs.context import ProgressReporter
 
 Prepare = Callable[..., Any]
@@ -34,7 +35,6 @@ QUICK = {"steps": 1, "step_interval_s": 0}
 LONG = {"steps": 100_000, "step_interval_s": 0.05}
 
 
-# ----------------------------------------------------------------------------- item 5
 
 BAD_CALLS: dict[str, Callable[[JobRunner], object]] = {
     "submit-list": lambda r: r.submit(["x"]),  # type: ignore[arg-type]
@@ -59,7 +59,7 @@ BAD_CALLS: dict[str, Callable[[JobRunner], object]] = {
     "list-states-int": lambda r: r.list_jobs(states=3),  # type: ignore[arg-type]
     "list-limit-str": lambda r: r.list_jobs(limit="3"),  # type: ignore[arg-type]
     "list-limit-float": lambda r: r.list_jobs(limit=2.5),  # type: ignore[arg-type]
-    "list-before-int": lambda r: r.list_jobs(before=5),  # type: ignore[arg-type]
+    "list-cursor-int": lambda r: r.list_jobs(cursor=5),  # type: ignore[arg-type]
     "list-project-int": lambda r: r.list_jobs(project_root=3),  # type: ignore[arg-type]
     "list-log-lines": lambda r: r.list_jobs(log_lines="x"),  # type: ignore[arg-type]
     "wait-str-timeout": lambda r: r.wait("job-x", "5"),  # type: ignore[arg-type]
@@ -187,10 +187,9 @@ def test_a_full_disk_while_submitting_raises_a_job_error_and_leaves_no_job(
     assert list((runner.jobs_dir / ".staging").iterdir()) == []  # nothing left behind
 
 
-# ----------------------------------------------------------------------------- item 7
 
 
-def test_item7_the_runner_can_be_shared_by_threads(runner: JobRunner) -> None:
+def test_the_runner_can_be_shared_by_threads(runner: JobRunner) -> None:
     errors: list[BaseException] = []
     ids: list[str] = []
 
@@ -218,7 +217,7 @@ def test_item7_the_runner_can_be_shared_by_threads(runner: JobRunner) -> None:
     assert {j.state for j in listing.jobs} <= {"succeeded", "cancelled"}
 
 
-def test_item7_job_ids_are_lower_case_only(make_runner: Callable[..., JobRunner]) -> None:
+def test_job_ids_are_lower_case_only(make_runner: Callable[..., JobRunner]) -> None:
     runner = make_runner(id_factory=lambda: "Job-UPPER")
     with pytest.raises(InvalidJobRequestError, match="lower-case"):
         runner.submit("test.sleep_count", QUICK)
@@ -228,7 +227,7 @@ def test_item7_job_ids_are_lower_case_only(make_runner: Callable[..., JobRunner]
     assert ok.job_id == ok.job_id.lower()
 
 
-def test_item7_the_default_registry_is_empty(tmp_path: Path) -> None:
+def test_the_default_registry_is_empty(tmp_path: Path) -> None:
     runner = JobRunner(tmp_path / "j")
     assert runner.operations() == ()
     with pytest.raises(UnknownOperationError, match=r"registered operations: \(none\)"):
@@ -236,7 +235,7 @@ def test_item7_the_default_registry_is_empty(tmp_path: Path) -> None:
     assert "test.fail" in OperationRegistry.with_builtins().names()
 
 
-def test_item7_max_concurrent_is_stored_in_the_directory_and_shared(
+def test_max_concurrent_is_stored_in_the_directory_and_shared(
     make_runner: Callable[..., JobRunner], wait_for_start: Callable[..., Any], tmp_path: Path
 ) -> None:
     first = make_runner(max_concurrent=1)
@@ -254,12 +253,12 @@ def test_item7_max_concurrent_is_stored_in_the_directory_and_shared(
     assert [first.status(j.job_id).state for j in jobs].count("running") == 2
 
 
-def test_item7_a_finished_supervisor_is_reaped_not_left_a_zombie(
+def test_a_finished_supervisor_is_reaped_not_left_a_zombie(
     runner: JobRunner, poll: Callable[..., Any]
 ) -> None:
     job = runner.submit("test.sleep_count", QUICK)
-    assert job.supervisor_pid is not None
-    pid = job.supervisor_pid
+    pid = runner.inspect(job.job_id).supervisor_pid
+    assert pid is not None
     runner.wait(job.job_id, 60)
 
     def gone() -> bool:
@@ -272,7 +271,7 @@ def test_item7_a_finished_supervisor_is_reaped_not_left_a_zombie(
     poll(gone)
 
 
-def test_item7_stale_staging_directories_are_cleaned_and_fresh_ones_kept(
+def test_stale_staging_directories_are_cleaned_and_fresh_ones_kept(
     runner: JobRunner,
 ) -> None:
     staging = runner.jobs_dir / ".staging"
@@ -288,7 +287,7 @@ def test_item7_stale_staging_directories_are_cleaned_and_fresh_ones_kept(
     assert fresh.exists()
 
 
-def test_item7_an_interrupted_submit_leaves_nothing_after_cleanup(
+def test_an_interrupted_submit_leaves_nothing_after_cleanup(
     runner: JobRunner, clean_subprocess_env: dict[str, str]
 ) -> None:
     script = textwrap.dedent(
@@ -330,7 +329,7 @@ def test_item7_an_interrupted_submit_leaves_nothing_after_cleanup(
     assert list((runner.jobs_dir / ".staging").iterdir()) == []
 
 
-def test_item7_status_documents_its_side_effects() -> None:
+def test_status_documents_its_side_effects() -> None:
     doc = " ".join((JobRunner.status.__doc__ or "").replace("**", "").split())
     for word in (
         "Side effects",
@@ -341,7 +340,7 @@ def test_item7_status_documents_its_side_effects() -> None:
         assert word in doc
 
 
-def test_item7_rebuilding_the_index_restores_listings(runner: JobRunner) -> None:
+def test_rebuilding_the_index_restores_listings(runner: JobRunner) -> None:
     a = runner.submit("test.sleep_count", QUICK).job_id
     b = runner.submit("test.fail", {}).job_id
     runner.wait(a, 60)
@@ -355,7 +354,7 @@ def test_item7_rebuilding_the_index_restores_listings(runner: JobRunner) -> None
     assert [j.state for j in runner.list_jobs(states=["failed"]).jobs] == ["failed"]
 
 
-def test_item7_a_jobs_directory_from_version_1_is_refused_clearly(tmp_path: Path) -> None:
+def test_a_jobs_directory_from_version_1_is_refused_clearly(tmp_path: Path) -> None:
     from orss.errors import CorruptJobStateError
 
     old = tmp_path / "old"
@@ -365,10 +364,9 @@ def test_item7_a_jobs_directory_from_version_1_is_refused_clearly(tmp_path: Path
         JobRunner(old)
 
 
-# ----------------------------------------------------------------------------- item 8
 
 
-def test_item8_error_messages_are_truncated_and_control_characters_escaped(
+def test_error_messages_are_truncated_and_control_characters_escaped(
     runner: JobRunner,
 ) -> None:
     job = runner.submit("test.stress", {"mode": "control_error"})
@@ -388,7 +386,7 @@ def test_item8_error_messages_are_truncated_and_control_characters_escaped(
     assert "\u202e" not in error.detail
 
 
-def test_item8_job_error_info_bounds_whatever_it_is_given() -> None:
+def test_job_error_info_bounds_whatever_it_is_given() -> None:
     info = JobErrorInfo(
         code="x",
         message="a\x00b\x1b\u202e\u2028" * 3000,
@@ -400,14 +398,16 @@ def test_item8_job_error_info_bounds_whatever_it_is_given() -> None:
     assert "\x00" not in info.message
     assert info.exception_type == "E\\x1bT"
     exc = InvalidJobRequestError("bad\x1b[0m" + "y" * 5000)
-    assert len(error_info(exc).message) == 2000
-    assert "\x1b" not in error_info(exc).message
+    stored = _error_info(exc)
+    assert len(stored.message) == 2000
+    assert "\x1b" not in stored.message
+    assert len(error_info(exc).message) == 5000 + len("bad\x1b[0m")  # the adapter's form is whole
 
 
 @pytest.mark.parametrize(
     "char", ["\n", "\r", "\t", "\x00", "\x1b", "\x7f", "\u202e", "\u2066", "\u2028"]
 )
-def test_item8_label_refuses_control_and_bidirectional_characters(
+def test_label_refuses_control_and_bidirectional_characters(
     runner: JobRunner, char: str
 ) -> None:
     with pytest.raises(InvalidJobRequestError, match="control characters"):
@@ -416,7 +416,7 @@ def test_item8_label_refuses_control_and_bidirectional_characters(
     assert ok.label == "plain text, ünïcode ✓ is fine"
 
 
-def test_item8_log_and_stage_texts_are_escaped_when_written_and_when_read(
+def test_log_and_stage_texts_are_escaped_when_written_and_when_read(
     runner: JobRunner, prepare: Prepare, tmp_path: Path
 ) -> None:
     reporter = ProgressReporter(tmp_path / "p.json", tmp_path / "l.txt")
@@ -427,7 +427,7 @@ def test_item8_log_and_stage_texts_are_escaped_when_written_and_when_read(
     paths = prepare(runner.jobs_dir, "j1", state="succeeded")
     paths.log.write_bytes(b"raw \x1b[2J line\n")  # written by something else
     paths.progress.write_text(
-        '{"schema_version": 2, "sequence": 1, "fraction": 0.5, "stage": "s\\u001b[0m", '
+        '{"schema_version": 3, "sequence": 1, "fraction": 0.5, "stage": "s\\u001b[0m", '
         '"updated_utc": "2026-01-01T00:00:00Z"}'
     )
     status = runner.status("j1")
@@ -435,7 +435,7 @@ def test_item8_log_and_stage_texts_are_escaped_when_written_and_when_read(
     assert status.progress.stage == "s\\x1b[0m"
 
 
-def test_item8_an_oversized_result_is_reported_as_such(runner: JobRunner) -> None:
+def test_an_oversized_result_is_reported_as_such(runner: JobRunner) -> None:
     job = runner.submit("test.stress", {"mode": "big_result", "size_bytes": 5_000_000})
     status = runner.wait(job.job_id, 120).status
     assert status.state == "failed"
@@ -446,7 +446,7 @@ def test_item8_an_oversized_result_is_reported_as_such(runner: JobRunner) -> Non
     assert (runner.jobs_dir / job.job_id / "outcome.json").stat().st_size < 4096  # not the 5 MB
 
 
-def test_item8_an_outcome_file_over_the_read_limit_is_not_called_a_crash(
+def test_an_outcome_file_over_the_read_limit_is_not_called_a_crash(
     runner: JobRunner, prepare: Prepare
 ) -> None:
     paths = prepare(runner.jobs_dir, "j1", state="running")
@@ -459,11 +459,11 @@ def test_item8_an_outcome_file_over_the_read_limit_is_not_called_a_crash(
     assert "write large data to files" in status.error.message
 
 
-def test_item8_an_unparsable_outcome_is_reported_as_unreadable(
+def test_an_unparsable_outcome_is_reported_as_unreadable(
     runner: JobRunner, prepare: Prepare
 ) -> None:
     paths = prepare(runner.jobs_dir, "j1", state="running")
-    paths.outcome.write_text('{"schema_version": 2, "kind": "succ')
+    paths.outcome.write_text('{"schema_version": 3, "kind": "succ')
     status = runner.status("j1")
     assert status.state == "failed"
     assert status.error is not None
@@ -471,7 +471,7 @@ def test_item8_an_unparsable_outcome_is_reported_as_unreadable(
     assert "outcome" in status.error.message
 
 
-def test_item8_worker_log_stays_bounded(
+def test_worker_log_stays_bounded(
     tmp_path: Path, prepare: Prepare, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import fcntl
