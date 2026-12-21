@@ -2,9 +2,9 @@
 
 Backends can be slow, so their :class:`~orss.atmosphere.model.AtmosphereTables` are stored on
 disk and reused when the same ``(backend class, backend name, backend version, state,
-geometry, grid)`` recurs. A wrong hit would silently corrupt every simulation that used it, so two things are
-strict: the key (:func:`cache_key`) covers every input, and a stored entry is trusted only
-after it has been validated against the request (see :meth:`TableCache.get`).
+geometry, grid)`` recurs. A wrong hit would silently corrupt every simulation that used it, so
+two things are strict: the key (:func:`cache_key`) covers every input, and a stored entry is
+trusted only after it has been validated against the request (see :meth:`TableCache.get`).
 
 **Key encoding** (:func:`cache_key`): SHA-256 over, in this order,
 

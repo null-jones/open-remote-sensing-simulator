@@ -45,10 +45,11 @@ Time (Eqs. 5-7). The default is the constant ``DEFAULT_DELTA_T_S`` = 69.0 s, rep
 2020s (USNO/IERS values are about 69.4 s in 2020 and 69.2 s in 2024). An error of delta T of one
 minute changes the ephemeris epoch by 60 s and the Sun's ecliptic longitude by about
 7e-4 degrees, so a constant is adequate at the 0.01 degree level for 2000-2050 (delta T is 64 s
-in 2000 and expected to be about 70-75 s in 2050). Pass ``delta_t_s`` to override it. The accepted range is ``|delta_t_s| <=
-MAX_ABS_DELTA_T_S`` = 86 400 s: the long-term parabola delta T = -20 + 32 u^2 s (u in centuries
-from 1820, Morrison and Stephenson 2004) gives about 1.1e4 s at year 1 and 5.6e4 s at year 6000,
-the ends of the years the algorithm is valid for, so one day covers every year accepted here
+in 2000 and expected to be about 70-75 s in 2050). Pass ``delta_t_s`` to override it.
+The accepted range is ``|delta_t_s| <= MAX_ABS_DELTA_T_S`` = 86 400 s: the long-term
+parabola delta T = -20 + 32 u^2 s (u in centuries from 1820, Morrison and Stephenson 2004)
+gives about 1.1e4 s at year 1 and 5.6e4 s at year 6000, the ends of the years the algorithm
+is valid for, so one day covers every year accepted here
 with margin while refusing values that are plainly a unit mistake (a value in milliseconds or
 microseconds, for example).
 """
@@ -505,13 +506,28 @@ def _julian_day(time_utc: Any) -> FloatArray:
     return result
 
 
+def _holds_bool(value: Any) -> bool:
+    if isinstance(value, bool | np.bool_):
+        return True
+    if isinstance(value, list | tuple):
+        return any(_holds_bool(item) for item in value)
+    return False
+
+
 def _as_float(value: ArrayLike, name: str) -> FloatArray:
     """``value`` as a finite float64 array. Booleans, strings, complex numbers, ``None`` and
     anything else that is not a real number are refused (numpy would silently convert some)."""
+    if _holds_bool(value):  # numpy would silently turn [True, 0.5] into floats
+        raise NonFiniteInputError(
+            f"{name} must be a real number or array of them, not booleans "
+            "(booleans, strings, complex numbers and None are refused)."
+        )
     try:
         raw = np.asarray(value)
     except (TypeError, ValueError) as exc:  # e.g. a ragged nested sequence
-        raise NonFiniteInputError(f"{name} must be a real number or array of them.") from exc
+        raise NonFiniteInputError(
+            f"{name} must be a real number or array of them (not ragged or mixed types)."
+        ) from exc
     if raw.dtype.kind == "O":
         real = all(
             isinstance(item, numbers.Real) and not isinstance(item, bool | np.bool_)

@@ -42,7 +42,6 @@ from orss.errors import (
     BackendResultMismatchError,
     CacheDirectoryError,
     CacheEntryPathError,
-    CacheKeyError,
     CacheStoreError,
     CacheStoreWarning,
     UnsupportedSkyBasisError,
