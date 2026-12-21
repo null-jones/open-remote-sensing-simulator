@@ -47,6 +47,8 @@ NO_SYMBOL = -1
 """The white term of the gloss lobe: a spectrum identically 1."""
 MAX_SYMBOLS = 65_535
 MIN_ALPHA = 0.01
+NOISE_FLOOR = 0.05
+"""Negative values no larger than this are read as 0 (measurement noise)."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -63,6 +65,8 @@ class Curve:
 
     def __post_init__(self) -> None:
         values = np.atleast_1d(np.array(self.values, np.float64))
+        # measurement noise makes some dark transmittances slightly negative: they are zero
+        values[(values < 0) & (values >= -NOISE_FLOOR)] = 0.0
         finite = values[~np.isnan(values)]
         if finite.size and (finite.min() < 0 or finite.max() > 1):
             raise RenderError(f"{self.key}: reflectance and transmittance must lie in [0, 1]")

@@ -15,6 +15,7 @@ Both are optional: ``pip install 'orss[render]'``.
 
 from __future__ import annotations
 
+import importlib.util
 import sys
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -359,10 +360,8 @@ def make_intersector(geometry: Geometry, backend: str = "auto") -> Intersector:
     if not geometry.instances:
         return _Empty()
     if backend == "auto":
-        available = available_backends()
-        if not available:  # pragma: no cover - installation
-            raise RenderError("no ray intersector is installed: install orss[render]")
-        backend = available[0]
+        # Embree first, without initialising Mitsuba
+        backend = "embree" if importlib.util.find_spec("embreex") else "mitsuba"
     found: Intersector
     found = EmbreeIntersector(geometry) if backend == "embree" else MitsubaIntersector(geometry)
     return MaskedIntersector(found, geometry) if geometry.masks else found

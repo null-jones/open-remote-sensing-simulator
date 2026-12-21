@@ -32,7 +32,7 @@ from orss.render.geometry import Geometry
 from orss.render.histories import SYMBOL, Histories, symbol_keys
 from orss.render.intersect import Intersector
 from orss.render.materials import GLOSS, LEAF, NO_SYMBOL, MaterialTable, sample_texture
-from orss.render.sampling import ScrambledNet
+from orss.render.sampling import ScrambledNet, SkyImportance
 
 __all__ = ["TraceResult", "TraceScene", "TraceSettings", "trace_block"]
 
@@ -68,6 +68,7 @@ class TraceSettings:
     roulette_from: int = 5
     roulette_survival: float = 0.8
     stratify_pixels: bool = True
+    sky_sampling: bool = False  # next-event estimation of the sky, with MIS
     samples_per_batch: int = 16
     buffer_limit: int = 2_000_000
 
@@ -96,6 +97,7 @@ class _Paths:
     key: NDArray[np.uint64]
     symbols: np.ndarray  # (n, L) uint16
     length: NDArray[np.int32]
+    pdf: Float32  # density of the direction, if it was sampled at a surface
 
     def take(self, index: np.ndarray) -> _Paths:
         return _Paths(
@@ -106,6 +108,7 @@ class _Paths:
             self.key[index],
             self.symbols[index],
             self.length[index],
+            self.pdf[index],
         )
 
 
@@ -150,6 +153,7 @@ class _Tracer:
         self.sky = list(sky)
         self.settings = settings
         self.keys = symbol_keys(max(scene.materials.n_symbols, 1))
+        self.sky_importance = SkyImportance(sky) if sky and settings.sky_sampling else None
 
     # -- geometry ---------------------------------------------------------------------------
 
@@ -205,14 +209,6 @@ class _Tracer:
         out: Float32 = (point + offset * side * normal).astype(np.float32)
         return out
 
-    def occluded(self, origin: Float32) -> np.ndarray:
-        """Whether each origin is hidden from the sun."""
-        direction = np.broadcast_to(self.sun32, origin.shape)
-        blocked = self.scene.intersector.occluded(origin, direction)
-        if self.sun32[2] > 0:
-            blocked |= origin[:, 2] < 0  # the ground is above
-        return blocked
-
     def sky_values(self, direction: Float32) -> Float32:
         """``(n, bases)`` radiance of each sky basis towards ``direction``; 0 below the horizon."""
         d = direction.astype(np.float64)
@@ -250,6 +246,7 @@ def trace_block(
     vertices, truncated = 0, 0
     pixel_net = ScrambledNet(rng, n_pix, spp)
     direction_net = ScrambledNet(rng, n_pix, spp)
+    sky_net = ScrambledNet(rng, n_pix, spp)
 
     batches = range(0, spp, settings.samples_per_batch)
     # a child generator per batch: its numbers do not depend on earlier batches
@@ -264,6 +261,7 @@ def trace_block(
         paths = _camera_paths(scene, camera, jitter, (r0, c0, cols), pixel)
         # the first scattering direction of each path still alive, in the same order
         first_direction: Float32 | None = direction_net.points(pixel, sample)
+        first_sky: Float32 | None = sky_net.points(pixel, sample)
         for bounce in range(settings.max_depth + 1):
             if not len(paths.pixel):
                 break
@@ -276,6 +274,10 @@ def trace_block(
                     truth.miss(gone.pixel)
                 elif sky:
                     weight = tracer.sky_values(gone.direction) * (gone.weight[:, None] / spp)
+                    if tracer.sky_importance is not None:
+                        # the share of this direction that next-event estimation did not take
+                        other = tracer.sky_importance.density(gone.direction)
+                        weight *= (gone.pdf / np.maximum(gone.pdf + other, 1e-30))[:, None]
                     histories.add(gone.pixel, gone.key, gone.symbols, gone.length, 1, weight)
             if bounce == settings.max_depth:
                 truncated += len(index)
@@ -283,9 +285,13 @@ def trace_block(
             paths = paths.take(index)
             vertices += len(index)
             stratified = None
-            if bounce == 0 and first_direction is not None:
+            stratified_sky = None
+            if bounce == 0 and first_direction is not None and first_sky is not None:
                 stratified, first_direction = first_direction[index], None
-            paths = _scatter(tracer, paths, surface, histories, truth, bounce, child, stratified)
+                stratified_sky, first_sky = first_sky[index], None
+            paths = _scatter(
+                tracer, paths, surface, histories, truth, bounce, child, stratified, stratified_sky
+            )
         histories.compact()
 
     histories.compact()
@@ -320,6 +326,7 @@ def _camera_paths(
         np.zeros(count, np.uint64),
         np.zeros((count, 0), SYMBOL),
         np.zeros(count, np.int32),
+        np.zeros(count, np.float32),
     )
 
 
@@ -332,32 +339,19 @@ def _scatter(
     bounce: int,
     rng: np.random.Generator,
     stratified: Float32 | None,
+    stratified_sky: Float32 | None,
 ) -> _Paths:
-    """Record the sun at this vertex and sample the next ray; returns the surviving paths."""
+    """Record the lights at this vertex and sample the next ray; returns the surviving paths."""
     table = tracer.scene.materials
+    settings = tracer.settings
     material = surface.material
     kind = table.kind[material]
-    direction = paths.direction
     # both normals towards the side the ray came from
-    back = np.sum(surface.geometric * direction, axis=1) > 0
+    back = np.sum(surface.geometric * paths.direction, axis=1) > 0
     geometric = np.where(back[:, None], -surface.geometric, surface.geometric)
     shading = np.where(back[:, None], -surface.shading, surface.shading)
-    wo = -direction
+    wo = -paths.direction
     cos_o = np.maximum(np.sum(shading * wo, axis=1), 1e-4)
-    cos_sun = shading @ tracer.sun32
-    side_sun = geometric @ tracer.sun32
-
-    reflects = (side_sun > 0) & (cos_sun > 0)
-    passes = (kind == LEAF) & (side_sun < 0) & (cos_sun < 0)
-    need = np.flatnonzero(reflects | passes)
-    lit = np.zeros(len(material), bool)
-    if len(need):
-        sun_rays = np.broadcast_to(tracer.sun32, (len(need), 3))
-        origin = tracer.spawn(surface.point[need], geometric[need], sun_rays)
-        lit[need] = ~tracer.occluded(origin)
-
-    if bounce == 0:
-        truth.first_hit(paths.pixel, surface, lit & reflects)
 
     # textures: the fraction of the second spectrum and a factor on the weight
     weight = paths.weight
@@ -376,28 +370,34 @@ def _scatter(
                     weight[at] *= value
     symbol_1 = table.first[material]
     symbol_2 = np.where(mix > 0, table.second[material], symbol_1)
+    vertex = _Vertex(
+        paths, material, kind, geometric, shading, wo, cos_o, weight, mix, symbol_1, symbol_2
+    )
 
-    # sun: one record per spectral term of the BSDF
-    base = weight * np.abs(cos_sun) * (1.0 / (math.pi * tracer.settings.samples_per_pixel))
-    through = np.where(passes, table.second[material], symbol_1)
-    _sun_record(tracer, histories, paths, lit, through, (base * (1 - mix)).astype(np.float32))
-    _sun_record(tracer, histories, paths, lit, symbol_2, (base * mix).astype(np.float32))
-    glossy = np.flatnonzero(lit & (kind == GLOSS))
-    if len(glossy):
-        value, schlick = _ggx_term(
-            shading[glossy],
-            wo[glossy],
-            np.broadcast_to(tracer.sun32, (len(glossy), 3)),
-            table.alpha[material[glossy]],
-            cos_o[glossy],
-        )
-        value *= weight[glossy] / tracer.settings.samples_per_pixel
-        part = paths.take(glossy)
-        everywhere = np.ones(len(glossy), bool)
-        f0 = table.second[material[glossy]]
-        _sun_record(tracer, histories, part, everywhere, f0, value * (1 - schlick))
-        white = np.full(len(glossy), NO_SYMBOL)
-        _sun_record(tracer, histories, part, everywhere, white, value * schlick)
+    # the sun
+    sun = np.broadcast_to(tracer.sun32, shading.shape)
+    index, lit = _visible(tracer, vertex, surface.point, sun, ground_above=tracer.sun32[2] > 0)
+    if bounce == 0:
+        reflected = np.zeros(len(material), bool)
+        reflected[index] = True
+        truth.first_hit(paths.pixel, surface, reflected & lit)
+    share = np.full((len(index), 1), 1.0 / settings.samples_per_pixel, np.float32)
+    _light_records(tracer, histories, vertex, index, sun[index], 0, share)
+
+    # the sky, sampled towards its bright parts and weighted against surface sampling (MIS)
+    if tracer.sky_importance is not None:
+        numbers = rng.random((len(material), 2), dtype=np.float32)
+        if stratified_sky is not None:
+            numbers = stratified_sky
+        towards, density = tracer.sky_importance.sample(numbers)
+        index, _ = _visible(tracer, vertex, surface.point, towards, ground_above=True)
+        if len(index):
+            wi = towards[index]
+            other = _bsdf_density(table, material[index], shading[index], wo[index], wi)
+            share = tracer.sky_values(wi) / (
+                (density[index] + other)[:, None] * settings.samples_per_pixel
+            )
+            _light_records(tracer, histories, vertex, index, wi, 1, share.astype(np.float32))
 
     # the next direction, and the spectrum of the sampled term
     mixed = np.flatnonzero(mix > 0)
@@ -413,7 +413,6 @@ def _scatter(
     above = np.sum(geometric * new_direction, axis=1)
     leaf_through = (kind == LEAF) & (np.sum(shading * new_direction, axis=1) < 0)
     keep = (factor > 0) & np.where(leaf_through, above < 0, above > 0)
-    settings = tracer.settings
     if bounce >= settings.roulette_from:
         keep &= rng.random(len(keep), dtype=np.float32) < settings.roulette_survival
         weight = weight / np.float32(settings.roulette_survival)
@@ -423,26 +422,152 @@ def _scatter(
         paths.symbols[index], paths.length[index], paths.key[index], symbol[index], tracer.keys
     )
     origin = tracer.spawn(surface.point[index], geometric[index], new_direction[index])
+    pdf = np.zeros(len(index), np.float32)
+    if tracer.sky_importance is not None:
+        pdf = _bsdf_density(table, material[index], shading[index], wo[index], new_direction[index])
     return _Paths(
-        paths.pixel[index], origin, new_direction[index], weight[index], key, symbols, length
+        paths.pixel[index],
+        origin,
+        new_direction[index],
+        weight[index],
+        key,
+        symbols,
+        length,
+        pdf,
     )
 
 
-def _sun_record(
+@dataclass
+class _Vertex:
+    """The surface vertex of each path, with what its BSDF needs."""
+
+    paths: _Paths
+    material: NDArray[np.int64]
+    kind: np.ndarray
+    geometric: Float32
+    shading: Float32
+    wo: Float32
+    cos_o: Float32
+    weight: Float32
+    mix: Float32
+    symbol_1: NDArray[np.int64]
+    symbol_2: NDArray[np.int64]
+
+
+def _visible(
+    tracer: _Tracer,
+    vertex: _Vertex,
+    point: FloatArray,
+    towards: np.ndarray,
+    ground_above: bool,
+) -> tuple[np.ndarray, np.ndarray]:
+    """``(index, lit)``: the vertices a light from ``towards`` reaches, and the same as a mask.
+
+    A light reaches a surface from its viewed side, and a leaf also from behind.
+    """
+    cosine = np.sum(vertex.shading * towards, axis=1)
+    side = np.sum(vertex.geometric * towards, axis=1)
+    reflects = (side > 0) & (cosine > 0)
+    passes = (vertex.kind == LEAF) & (side < 0) & (cosine < 0)
+    need = np.flatnonzero(reflects | passes)
+    lit = np.zeros(len(vertex.material), bool)
+    if len(need):
+        direction = np.ascontiguousarray(towards[need], np.float32)
+        origin = tracer.spawn(point[need], vertex.geometric[need], direction)
+        blocked = tracer.scene.intersector.occluded(origin, direction)
+        if ground_above:
+            blocked |= origin[:, 2] < 0
+        lit[need] = ~blocked
+    return np.flatnonzero(lit), lit
+
+
+def _light_records(
+    tracer: _Tracer,
+    histories: Histories,
+    vertex: _Vertex,
+    index: np.ndarray,
+    wi: np.ndarray,
+    channel: int,
+    share: np.ndarray,
+) -> None:
+    """One record per spectral term of the BSDF for light arriving from ``wi``.
+
+    ``index`` selects the lit vertices; ``wi`` and ``share`` (the light's weight per channel,
+    ``(n, k)``) have one row for each of them.
+    """
+    if not len(index):
+        return
+    table = tracer.scene.materials
+    material = vertex.material[index]
+    kind = vertex.kind[index]
+    normal = vertex.shading[index]
+    cosine = np.sum(normal * wi, axis=1)
+    through = (kind == LEAF) & (cosine < 0)
+    first = np.where(through, table.second[material], vertex.symbol_1[index])
+    base = vertex.weight[index] * np.abs(cosine) * np.float32(1.0 / math.pi)
+    mix = vertex.mix[index]
+    paths = vertex.paths.take(index)
+    _record(tracer, histories, paths, first, channel, share * (base * (1 - mix))[:, None])
+    _record(
+        tracer, histories, paths, vertex.symbol_2[index], channel, share * (base * mix)[:, None]
+    )
+    glossy = np.flatnonzero(kind == GLOSS)
+    if len(glossy):
+        value, schlick = _ggx_term(
+            normal[glossy],
+            vertex.wo[index][glossy],
+            wi[glossy],
+            table.alpha[material[glossy]],
+            vertex.cos_o[index][glossy],
+        )
+        value = value * vertex.weight[index][glossy]
+        part = paths.take(glossy)
+        f0 = table.second[material[glossy]]
+        white = np.full(len(glossy), NO_SYMBOL)
+        _record(
+            tracer, histories, part, f0, channel, share[glossy] * (value * (1 - schlick))[:, None]
+        )
+        _record(tracer, histories, part, white, channel, share[glossy] * (value * schlick)[:, None])
+
+
+def _record(
     tracer: _Tracer,
     histories: Histories,
     paths: _Paths,
-    lit: np.ndarray,
     symbol: np.ndarray,
+    channel: int,
     weight: np.ndarray,
 ) -> None:
-    index = np.flatnonzero(lit & (weight != 0))
+    index = np.flatnonzero(np.any(weight != 0, axis=1))
     if not len(index):
         return
     symbols, length, key = _append(
         paths.symbols[index], paths.length[index], paths.key[index], symbol[index], tracer.keys
     )
-    histories.add(paths.pixel[index], key, symbols, length, 0, weight[index])
+    histories.add(paths.pixel[index], key, symbols, length, channel, weight[index])
+
+
+def _bsdf_density(
+    table: MaterialTable, material: np.ndarray, n: np.ndarray, wo: np.ndarray, wi: np.ndarray
+) -> Float32:
+    """Density per steradian with which :func:`_sample` draws ``wi``."""
+    kind = table.kind[material]
+    cosine = np.sum(n * wi, axis=1)
+    out = np.maximum(cosine, 0) * np.float32(1.0 / math.pi)
+    leaf = kind == LEAF
+    out[leaf] = np.abs(cosine[leaf]) * np.float32(0.5 / math.pi)
+    gloss = np.flatnonzero(kind == GLOSS)
+    if len(gloss):
+        normal, view, light = n[gloss], wo[gloss], wi[gloss]
+        half = view + light
+        half /= np.maximum(np.linalg.norm(half, axis=1, keepdims=True), 1e-12)
+        c_h = np.clip(np.sum(normal * half, axis=1), 0, 1).astype(np.float64)
+        o_h = np.clip(np.sum(view * half, axis=1), 1e-6, 1)
+        a2 = table.alpha[material[gloss]].astype(np.float64) ** 2
+        d = a2 / (math.pi * (c_h**2 * (a2 - 1) + 1) ** 2)
+        out[gloss] = 0.5 * out[gloss] + 0.5 * d * c_h / (4 * o_h)
+    result: Float32 = out.astype(np.float32)
+    return result
 
 
 def _ggx_term(
@@ -542,13 +667,7 @@ def _sample_gloss(
     wi = np.where(specular[:, None], reflected, direction[index]).astype(np.float32)
 
     cos_i = np.sum(normal * wi, axis=1)
-    half = out + wi
-    half /= np.maximum(np.linalg.norm(half, axis=1, keepdims=True), 1e-12)
-    c_h = np.clip(np.sum(normal * half, axis=1), 0, 1).astype(np.float64)
-    o_h = np.clip(np.sum(out * half, axis=1), 1e-6, 1)
-    a2 = a.astype(np.float64) ** 2
-    d = a2 / (math.pi * (c_h**2 * (a2 - 1) + 1) ** 2)
-    pdf = 0.5 * np.maximum(cos_i, 0) / math.pi + 0.5 * d * c_h / (4 * o_h)
+    pdf = _bsdf_density(table, material[index], normal, out, wi)
     value, s = _ggx_term(normal, out, wi, a, cos_o[index])
     ok = cos_i > 0
     diffuse = np.where(ok, cos_i / math.pi, 0.0)
