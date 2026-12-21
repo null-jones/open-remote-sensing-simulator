@@ -78,9 +78,7 @@ def echo_runner(make_runner: Callable[..., JobRunner]) -> JobRunner:
 # ----------------------------------------------------------------------------- item 1: details
 
 
-def test_an_idempotency_conflict_names_the_existing_job(
-    runner: JobRunner, project: Path
-) -> None:
+def test_an_idempotency_conflict_names_the_existing_job(runner: JobRunner, project: Path) -> None:
     first = runner.submit("test.sleep_count", QUICK, project_root=project, idempotency_key="k")
     with pytest.raises(IdempotencyConflictError) as caught:
         runner.submit(
@@ -304,9 +302,7 @@ def _pins(status: Any) -> dict[str, tuple[str, str]]:
     return {i.kind: (i.name, i.revision_id) for i in status.inputs}
 
 
-def test_a_run_is_pinned_with_what_it_references(
-    echo_runner: JobRunner, project: Path
-) -> None:
+def test_a_run_is_pinned_with_what_it_references(echo_runner: JobRunner, project: Path) -> None:
     job = echo_runner.submit("test.echo_inputs", {}, project_root=project, run_name="main")
     pins = _pins(job)
     assert set(pins) == {"run", "scene", "sensor", "atmosphere"}
@@ -554,9 +550,7 @@ def test_submit_resolves_a_slug_with_workspace_path(
     assert (workspace.path("site") / "outputs" / job.job_id).is_dir()
 
 
-def test_a_slug_and_a_run_name_pin_the_run(
-    workspace: Workspace, ws_runner: JobRunner
-) -> None:
+def test_a_slug_and_a_run_name_pin_the_run(workspace: Workspace, ws_runner: JobRunner) -> None:
     root = workspace.path("site")
     save_document(root, "scene", "flat", _example("scenes", "flat_site.yaml"))
     save_document(root, "sensor", "uav", _example("sensors", "uav_multispectral.yaml"))
@@ -592,9 +586,7 @@ def test_a_runner_without_a_workspace_refuses_a_slug(runner: JobRunner) -> None:
         runner.submit("test.echo_inputs", {}, project="site")
 
 
-def test_project_and_project_root_are_exclusive(
-    workspace: Workspace, ws_runner: JobRunner
-) -> None:
+def test_project_and_project_root_are_exclusive(workspace: Workspace, ws_runner: JobRunner) -> None:
     with pytest.raises(InvalidJobRequestError, match="slug only"):  # refused before "not both"
         ws_runner.submit(
             "test.echo_inputs", {}, project="site", project_root=workspace.path("site")

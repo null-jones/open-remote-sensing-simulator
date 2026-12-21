@@ -166,6 +166,7 @@ class StressParameters(BaseModel):
     interval_s: float = Field(
         default=0.0, ge=0, le=10, description="pause between 1 KiB chunks of noisy output"
     )
+    delay_s: float = Field(default=0.0, ge=0, le=60, description="wait before acting, seconds")
     factor: float = Field(default=1.0, description="an unbounded number (tests of NaN and inf)")
     note: str = Field(default="", description="free text carried in the parameters")
 
@@ -183,6 +184,7 @@ class StressResult(BaseModel):
 def stress(parameters: StressParameters, context: JobContext) -> StressResult:
     """Produce awkward output on purpose (very large, non-finite, noisy or hostile text)."""
     mode = parameters.mode
+    time.sleep(parameters.delay_s)
     if mode == "big_result":
         return StressResult(text="x" * parameters.size_bytes)
     if mode == "nonfinite_result":

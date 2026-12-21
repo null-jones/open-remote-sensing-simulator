@@ -61,8 +61,6 @@ def hold_lock(
     return proc
 
 
-
-
 def test_starting_is_written_before_the_supervisor_is_spawned(
     make_runner: Callable[..., JobRunner], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -277,8 +275,6 @@ def test_a_job_whose_workers_keep_vanishing_fails_after_three_attempts(
     assert status.error is not None
     assert status.error.code == "worker_start_failed"
     assert "3 times" in status.error.message
-
-
 
 
 @pytest.fixture

@@ -32,8 +32,6 @@ Wait = Callable[[JobRunner, str], JobStatus]
 Step = Callable[[JobRunner, str, int], JobStatus]
 
 
-
-
 def count_reads(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
     counts = {"record": 0, "state": 0}
     real_record, real_state = JobStore.read_record, JobStore.read_state
@@ -93,8 +91,6 @@ def test_submit_and_status_read_the_same_few_files_whatever_the_queue_length(
     large = reads_with_queue(make_runner, prepare, wait_for_start, monkeypatch, 150, tmp_path)
     assert small == large  # O(1) in the queue: not one read more for 145 more queued jobs
     assert max(large.values()) <= 6  # and few: the running job, the new job, bookkeeping
-
-
 
 
 def final_job(runner: JobRunner, prepare: Prepare, job_id: str = "done", **kw: Any) -> Any:

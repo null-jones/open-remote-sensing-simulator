@@ -40,8 +40,6 @@ def atmosphere_revision(project: Path) -> str:
     return save_document(project, "atmosphere", "clear", text).revision.revision_id
 
 
-
-
 @pytest.mark.parametrize("value", [float("inf"), float("-inf"), float("nan")])
 def test_nonfinite_parameters_are_refused_not_stored_as_null(
     runner: JobRunner, value: float
@@ -66,9 +64,7 @@ def test_find_nonfinite_walks_nested_values() -> None:
     "value",
     [float("inf"), float("nan"), 10**400, -1, 0, 7 * 24 * 3600 + 1, "5", None.__class__, [1]],
 )
-def test_cancel_grace_refuses_nonfinite_huge_and_wrong_types(
-    runner: JobRunner, value: Any
-) -> None:
+def test_cancel_grace_refuses_nonfinite_huge_and_wrong_types(runner: JobRunner, value: Any) -> None:
     with pytest.raises(InvalidJobRequestError, match="cancel_grace_s"):
         runner.submit("test.sleep_count", QUICK, cancel_grace_s=value)
     assert list(runner.jobs_dir.glob("job-*")) == []
@@ -249,9 +245,7 @@ def test_a_revision_prefix_is_not_a_pin(
 # ----------------------------------------------------------------------------- item 6: idempotency
 
 
-def test_same_key_and_request_returns_the_existing_job(
-    runner: JobRunner, project: Path
-) -> None:
+def test_same_key_and_request_returns_the_existing_job(runner: JobRunner, project: Path) -> None:
     a = runner.submit("test.sleep_count", QUICK, project_root=project, idempotency_key="k1")
     b = runner.submit("test.sleep_count", QUICK, project_root=project, idempotency_key="k1")
     assert a.job_id == b.job_id
@@ -414,9 +408,7 @@ def test_operations_info_includes_the_result_schema(runner: JobRunner) -> None:
 # --------------------------------------------------------------------- item 6: delete, prune
 
 
-def test_delete_removes_a_final_job_but_not_its_outputs(
-    runner: JobRunner, project: Path
-) -> None:
+def test_delete_removes_a_final_job_but_not_its_outputs(runner: JobRunner, project: Path) -> None:
     job = runner.submit(
         "test.sleep_count", {**QUICK, "write_files": True}, project_root=project, label="x"
     )

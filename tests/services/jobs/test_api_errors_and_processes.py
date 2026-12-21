@@ -19,21 +19,20 @@ from orss.errors import (
     JobError,
     UnknownOperationError,
 )
+from orss.services.errors_info import error_info
 from orss.services.jobs import (
     JobErrorInfo,
     JobRunner,
     OperationRegistry,
     _worker,
 )
-from orss.services.errors_info import error_info
 from orss.services.jobs._layout import MAX_OUTCOME_READ_BYTES
-from orss.services.jobs.models import _error_info
 from orss.services.jobs.context import ProgressReporter
+from orss.services.jobs.models import _error_info
 
 Prepare = Callable[..., Any]
 QUICK = {"steps": 1, "step_interval_s": 0}
 LONG = {"steps": 100_000, "step_interval_s": 0.05}
-
 
 
 BAD_CALLS: dict[str, Callable[[JobRunner], object]] = {
@@ -185,8 +184,6 @@ def test_a_full_disk_while_submitting_raises_a_job_error_and_leaves_no_job(
     monkeypatch.undo()
     assert list(runner.jobs_dir.glob("job-*")) == []
     assert list((runner.jobs_dir / ".staging").iterdir()) == []  # nothing left behind
-
-
 
 
 def test_the_runner_can_be_shared_by_threads(runner: JobRunner) -> None:
@@ -364,8 +361,6 @@ def test_a_jobs_directory_from_version_1_is_refused_clearly(tmp_path: Path) -> N
         JobRunner(old)
 
 
-
-
 def test_error_messages_are_truncated_and_control_characters_escaped(
     runner: JobRunner,
 ) -> None:
@@ -407,9 +402,7 @@ def test_job_error_info_bounds_whatever_it_is_given() -> None:
 @pytest.mark.parametrize(
     "char", ["\n", "\r", "\t", "\x00", "\x1b", "\x7f", "\u202e", "\u2066", "\u2028"]
 )
-def test_label_refuses_control_and_bidirectional_characters(
-    runner: JobRunner, char: str
-) -> None:
+def test_label_refuses_control_and_bidirectional_characters(runner: JobRunner, char: str) -> None:
     with pytest.raises(InvalidJobRequestError, match="control characters"):
         runner.submit("test.sleep_count", QUICK, label=f"a{char}b")
     ok = runner.submit("test.sleep_count", QUICK, label="plain text, ünïcode ✓ is fine")
