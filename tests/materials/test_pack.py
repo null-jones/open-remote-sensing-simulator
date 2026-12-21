@@ -369,11 +369,15 @@ def test_processing_is_recorded_per_spectrum(rich: tuple[MaterialPack, Path, Pat
     assert s3.clip_ranges == ((500.0, 500.0, 1), (600.0, 600.0, -1))
     # The larger excursion is 1.015 - 1 = 0.015; float32 stores 1.015 within 6e-8 (2**-24).
     assert s3.clip_max_excursion == pytest.approx(0.015, abs=1e-6)
-    assert (s3.resampling, s3.source_samples, s3.step_ratio) == ("rebin", len(FINE_AXIS), 10.0)
+    # WP-1.3f: bin means at the 41 interior points (full 50 nm bins, 11 samples each), point
+    # values at the two end points (the end bins reach 25 nm beyond the 400 to 2500 nm source):
+    # ``step_ratio`` is the bin-mean share 41 / 43.
+    assert (s3.resampling, s3.source_samples) == ("mixed", len(FINE_AXIS))
+    assert s3.step_ratio == pytest.approx(41.0 / 43.0, rel=1e-12, abs=0)
     assert s3.source_max_step_nm == 5.0
     assert s3.noise_sigma_median is None  # 5 nm steps are too coarse to separate noise (R1)
     s0 = pack.get("aa:s0").record
-    assert (s0.resampling, s0.step_ratio) == ("interpolate", 1.0)
+    assert (s0.resampling, s0.step_ratio) == ("point_value", 0.0)  # one source sample per bin
     assert (s0.filled_ranges_nm, s0.clipped_samples, s0.clip_max_excursion) == ((), 0, 0.0)
     assert (s0.noise_sigma_median, s0.noise_sigma_max) == (None, None)  # 50 nm steps: no estimate
     # The clipped values are inside [0, 1] in the pack.
@@ -381,14 +385,15 @@ def test_processing_is_recorded_per_spectrum(rich: tuple[MaterialPack, Path, Pat
     assert pack.get("aa:s3").values.max() <= 1.0
 
 
-def test_rebin_and_interpolate_follow_the_documented_ratio(tmp_path: Path) -> None:
-    """WP-1.3 AC9: a coarser pack grid (step 200 nm, source step 50 nm, ratio 4 >= 3) is
-    rebinned; the same spectrum on the source's own grid is interpolated."""
+def test_resampling_rule_is_decided_per_pack_value(tmp_path: Path) -> None:
+    """WP-1.3 AC9 as changed by WP-1.3f: on a coarser pack grid (step 200 nm, source step 50 nm)
+    the nine interior values are bin means and the two end values (their bins reach beyond the
+    400 to 2400 nm source) point values; the same spectrum on the source's own grid has point values only."""
     path = collection(tmp_path, "aa", [row("aa", 0)])
     coarse = build_pack([path], SpectralGrid.regular(400.0, 2400.0, 200.0))
-    assert coarse.records[0].resampling == "rebin"
-    assert coarse.records[0].step_ratio == 4.0
-    assert build_pack([path], GRID).records[0].resampling == "interpolate"
+    assert coarse.records[0].resampling == "mixed"
+    assert coarse.records[0].step_ratio == pytest.approx(9.0 / 11.0, rel=1e-12, abs=0)
+    assert build_pack([path], GRID).records[0].resampling == "point_value"
 
 
 def test_pack_level_provenance(rich: tuple[MaterialPack, Path, Path]) -> None:

@@ -20,9 +20,12 @@ The rules and their justification are in ``docs/physics/materials.md`` section 4
 5. **Filling** (rule R2): a run of missing samples is filled by linear interpolation only if
    it is at most ``max_gap_nm`` wide and the curvature guard passes. Nothing is ever
    extrapolated.
-6. **Resampling** (not here, ``orss.core``): missing values are NaN on the source axis; a hole
-   in the axis is made explicit by two NaN samples next to its edges, so that interpolation and
-   bin averaging both return NaN wherever they would depend on the hole.
+6. **Resampling** (:func:`resample_to_grid`): missing values are NaN on the source axis; a hole
+   in the axis is made explicit by two NaN samples next to its edges, so that the bin mean and
+   the point value both return NaN wherever they would depend on the hole. Each pack value is
+   decided on its own: the mean over its full bin of the source's piecewise-linear
+   interpolant where the bin is measured and holds at least two source samples, else the
+   interpolated value at the grid wavelength, else missing.
 7. **Pack-grid checks** (:func:`assess_pack_row`, rules R4 and R5): small excursions beyond
    [0, 1] are clipped *after* resampling, the measured share of the pack range is computed in
    nanometres, and the spectrum is kept when it reaches ``min_measured_fraction`` and every
@@ -61,14 +64,25 @@ __all__ = [
     "axis_to_nm",
     "estimate_noise",
     "find_axis_holes",
+    "point_value_ranges_nm",
     "prepare",
+    "resample_to_grid",
+    "summarise_rules",
 ]
 
 #: Relative tolerance for float rounding in coverage and gap-width comparisons.
 SNAP_RTOL: Final = 1e-9
 
-INTERPOLATE: Final = "interpolate"
-REBIN: Final = "rebin"
+#: ``SpectrumRecord.resampling``: every finite pack value is a bin mean (rule 1) ...
+BIN_MEAN: Final = "bin_mean"
+#: ... every one is a point value (rule 2) ...
+POINT_VALUE: Final = "point_value"
+#: ... or both rules were used.
+MIXED: Final = "mixed"
+#: Codes of the rule that produced a pack value, see :func:`resample_to_grid`.
+RULE_MISSING: Final = 0
+RULE_BIN_MEAN: Final = 1
+RULE_POINT_VALUE: Final = 2
 
 #: A source step is an axis hole only if it exceeds this multiple of the local median step.
 HOLE_RATIO: Final = 2.5
@@ -117,8 +131,6 @@ class Prepared:
             axis hole included.
         values: values on ``grid``: NaN where missing, filled where a fill was allowed,
             never clipped.
-        method: ``"interpolate"`` or ``"rebin"``.
-        step_ratio: pack grid's smallest step / ``source_max_step_nm``.
         missing_ranges: ``(low_nm, high_nm, reason)`` of every range marked missing, clipped
             to the pack range. A sample range is first to last marked sample; an axis hole is
             the interval between the two source wavelengths that bracket it. Ranges later
@@ -140,8 +152,6 @@ class Prepared:
 
     grid: SpectralGrid
     values: NDArray[np.float64]
-    method: str
-    step_ratio: float
     missing_ranges: tuple[tuple[float, float, str], ...]
     filled_ranges_nm: tuple[tuple[float, float], ...]
     fills_refused: int
@@ -404,7 +414,6 @@ def prepare(
     grid: SpectralGrid,
     coverage_nm: tuple[float, float] | None,
     options: ProcessingOptions,
-    grid_min_step_nm: float,
 ) -> Prepared | Rejected:
     """Rules R1, R2 and R6 for one spectrum on an ascending nm axis (module docstring).
 
@@ -415,7 +424,6 @@ def prepare(
         coverage_nm: if given, the first to last finite source sample must cover it
             (``Selection.coverage_nm``); None for no such requirement.
         options: thresholds.
-        grid_min_step_nm: the pack grid's smallest step, nm.
 
     Returns:
         :class:`Prepared`, or :class:`Rejected` with the reason and the numbers behind it.
@@ -565,8 +573,6 @@ def prepare(
         source = SpectralGrid(axis)
     except InvalidGridError as exc:
         return Rejected(ReasonCode.AXIS_UNUSABLE, f"the source axis cannot form a grid: {exc}")
-    step_ratio = grid_min_step_nm / max_step
-    method = REBIN if step_ratio >= options.rebin_min_step_ratio else INTERPOLATE
     filled_ranges = []
     for low, high in filled:
         clipped_fill = _clip_range(low, high, g0, g1)
@@ -575,8 +581,6 @@ def prepare(
     return Prepared(
         grid=source,
         values=data,
-        method=method,
-        step_ratio=step_ratio,
         missing_ranges=tuple(missing_ranges),
         filled_ranges_nm=tuple(filled_ranges),
         fills_refused=refused,
@@ -588,6 +592,131 @@ def prepare(
         source_min_nm=float(wavelength_nm[0]),
         source_max_nm=float(wavelength_nm[-1]),
     )
+
+
+def _full_bin_edges(wavelength_nm: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Edges of the full bins: midpoints between neighbours; the first and last bins are
+    symmetric about their grid point, using the adjacent step (``m + 1`` edges)."""
+    edges = np.empty(wavelength_nm.size + 1)
+    edges[1:-1] = 0.5 * (wavelength_nm[:-1] + wavelength_nm[1:])
+    edges[0] = wavelength_nm[0] - (edges[1] - wavelength_nm[0])
+    edges[-1] = wavelength_nm[-1] + (wavelength_nm[-1] - edges[-2])
+    return edges
+
+
+def resample_to_grid(
+    source: SpectralGrid, values: NDArray[np.float64], target: SpectralGrid
+) -> tuple[NDArray[np.float64], NDArray[np.int8]]:
+    """Resample spectra from the source axis onto the pack grid, one decision per pack value.
+
+    Let ``f`` be the piecewise-linear interpolant of the valid source samples
+    (``docs/physics/materials.md`` section 4.5), ``λ_j`` a pack wavelength and
+    ``[a_j, b_j]`` its *full bin*: edges at the midpoints to its neighbours, the first and
+    last bins symmetric about their grid point (the adjacent step on both sides). Then
+
+    1. **Bin mean** (``RULE_BIN_MEAN``): if ``[a_j, b_j]`` lies inside the source axis, no
+       missing sample (NaN) lies on an interval of the interpolant that overlaps the bin, and
+       at least two source samples ``a_j <= λ_i <= b_j`` exist,
+       ``F_j = (1 / (b_j - a_j)) ∫ f(λ) dλ`` over the bin, exactly (trapezoids plus the two
+       partial intervals at its edges).
+    2. **Point value** (``RULE_POINT_VALUE``): otherwise, if ``λ_j`` is inside the source axis
+       and the (one or two) valid samples that bracket it are not missing,
+       ``F_j = (1 - t) f_k + t f_{k+1}``, ``t = (λ_j - λ_k) / (λ_{k+1} - λ_k)``; a grid
+       wavelength on a sample takes that sample alone.
+    3. **Missing** (``RULE_MISSING``): NaN, never extrapolated.
+
+    Units: wavelengths nm; values are fractions (any quantity: the rules are linear). Valid for
+    a strictly increasing source axis of at least two samples. The mean of a piecewise-linear
+    function is bounded by its extreme values, so results stay within the range of the inputs.
+    Every row is processed independently (no row's result depends on another).
+
+    Args:
+        source: the source axis (with NaN margin samples at holes).
+        values: ``(S, n)`` with ``n = source.size``; NaN for missing.
+        target: the pack grid, at least 2 points.
+
+    Returns:
+        ``(resampled, rule)``: float64 ``(S, m)`` (NaN where missing) and int8 ``(S, m)``
+        with the rule code of each value.
+
+    Reference: the mean of a piecewise-linear interpolant is the trapezoid-weighted mean
+    (Press et al., *Numerical Recipes*, 3rd ed. 2007, section 4.1).
+    """
+    x = source.wavelength_nm
+    g = target.wavelength_nm
+    n = x.size
+    if g.size < 2:
+        raise InvalidGridError("the pack grid needs at least 2 points to define bins")
+    edges = _full_bin_edges(g)
+    lo, hi = edges[:-1], edges[1:]
+    data = np.asarray(values, dtype=np.float64)
+    rows = data.shape[0]
+    dx = np.diff(x)
+
+    # Rule 2: point values.
+    inside_pt = (g >= x[0]) & (g <= x[-1])
+    k_pt = np.clip(np.searchsorted(x, g, side="right") - 1, 0, n - 2)
+    frac = (g - x[k_pt]) / dx[k_pt]
+    left, right = data[:, k_pt], data[:, k_pt + 1]
+    point = (1.0 - frac) * left + frac * right
+    point = np.where(frac == 0.0, left, np.where(frac == 1.0, right, point))
+    point[:, ~inside_pt] = np.nan
+    del left, right
+
+    # Rule 1: bin means from the exact integral of the interpolant.
+    in_bin = (np.searchsorted(x, hi, side="right") - np.searchsorted(x, lo, side="left")) >= 2
+    eligible = (lo >= x[0]) & (hi <= x[-1]) & in_bin
+    mean = np.full((rows, g.size), np.nan)
+    if eligible.any():
+        zero = np.where(np.isnan(data), 0.0, data)
+        cumulative = np.zeros((rows, n))
+        np.cumsum(0.5 * (zero[:, :-1] + zero[:, 1:]) * dx, axis=1, out=cumulative[:, 1:])
+        bad = np.zeros((rows, n), dtype=np.int32)
+        np.cumsum(np.isnan(data[:, :-1]) | np.isnan(data[:, 1:]), axis=1, out=bad[:, 1:])
+        first = np.clip(np.searchsorted(x, lo, side="right") - 1, 0, n - 2)
+        last = np.clip(np.searchsorted(x, hi, side="left") - 1, 0, n - 2)
+        clean = bad[:, last + 1] == bad[:, first]
+        del bad
+
+        def integral_to(at: NDArray[np.float64]) -> NDArray[np.float64]:
+            k = np.clip(np.searchsorted(x, at, side="right") - 1, 0, n - 2)
+            u = at - x[k]
+            y0, y1 = zero[:, k], zero[:, k + 1]
+            return cumulative[:, k] + u * (y0 + 0.5 * u * (y1 - y0) / dx[k])
+
+        mean = (integral_to(hi) - integral_to(lo)) / (hi - lo)
+        mean = np.where(clean & eligible, mean, np.nan)
+    use_mean = np.isfinite(mean)
+    resampled = np.where(use_mean, mean, point)
+    rule = np.where(
+        use_mean,
+        np.int8(RULE_BIN_MEAN),
+        np.where(np.isfinite(point), np.int8(RULE_POINT_VALUE), np.int8(RULE_MISSING)),
+    ).astype(np.int8)
+    return resampled, rule
+
+
+def summarise_rules(rule: NDArray[np.int8]) -> tuple[str, float]:
+    """``(resampling, step_ratio)`` record values of one spectrum from its rule codes.
+
+    ``resampling`` is ``"bin_mean"`` when every finite pack value came from rule 1,
+    ``"point_value"`` when every one came from rule 2, else ``"mixed"``; the second value is
+    the share of the finite pack values that are bin means (0 to 1; stored in the record's
+    ``step_ratio`` field, see ``docs/physics/materials.md`` section 4.5).
+    """
+    bins = int((rule == RULE_BIN_MEAN).sum())
+    points = int((rule == RULE_POINT_VALUE).sum())
+    share = bins / (bins + points) if bins + points else 0.0
+    method = BIN_MEAN if points == 0 else POINT_VALUE if bins == 0 else MIXED
+    return method, share
+
+
+def point_value_ranges_nm(
+    rule: NDArray[np.int8], grid: SpectralGrid
+) -> tuple[tuple[float, float], ...]:
+    """``(low, high)`` of each run of rule-2 pack values: from the lower bin edge of the run's
+    first value to the upper bin edge of its last (the pack grid's own bin edges)."""
+    return _grid_ranges(grid.bin_edges_nm, rule == RULE_POINT_VALUE)
 
 
 def _grid_ranges(

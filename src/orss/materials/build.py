@@ -12,19 +12,20 @@ import numpy as np
 from numpy.typing import NDArray
 
 import orss
-from orss.core import SpectralGrid, interpolate_array, rebin_array
+from orss.core import SpectralGrid
 from orss.errors import DuplicateCollectionError, InvalidSelectionError
 from orss.materials import _spec
 from orss.materials.collection import CollectionFile, SourceRow, open_collection
 from orss.materials.licence import COMMERCIAL_REDISTRIBUTABLE, LicenceOutcome, LicencePolicy
 from orss.materials.pack import PACK_FORMAT_VERSION, MaterialPack, SpectrumRecord
 from orss.materials.processing import (
-    REBIN,
     Prepared,
     Rejected,
     assess_pack_row,
     axis_to_nm,
     prepare,
+    resample_to_grid,
+    summarise_rules,
 )
 from orss.materials.report import Exclusion, ExclusionReport, ReasonCode, truncate
 from orss.materials.selection import (
@@ -76,7 +77,6 @@ class _Builder:
         self.processing = processing
         self.class_rules = class_rules
         self.coverage = coverage
-        self.grid_min_step = float(np.diff(grid.wavelength_nm).min())
         self.exclusions: list[Exclusion] = []
         self.records: list[SpectrumRecord] = []
         self.blocks: list[NDArray[np.float32]] = []
@@ -157,7 +157,6 @@ class _Builder:
             grid=self.grid,
             coverage_nm=self.coverage,
             options=self.processing,
-            grid_min_step_nm=self.grid_min_step,
         )
         if isinstance(result, Rejected):
             self.exclude(row, source, result.reason, result.detail)
@@ -182,8 +181,6 @@ class _Builder:
             "source_min_nm": result.source_min_nm,
             "source_max_nm": result.source_max_nm,
             "source_samples": int(row.wavelengths.size),
-            "resampling": result.method,
-            "step_ratio": result.step_ratio,
             "source_max_step_nm": result.source_max_step_nm,
             "missing_ranges": result.missing_ranges,
             "filled_ranges_nm": result.filled_ranges_nm,
@@ -195,15 +192,14 @@ class _Builder:
             self.flush()
 
     def flush(self) -> None:
-        """Resample pending spectra, grouped by (source axis, method), with orss.core."""
-        groups: dict[tuple[SpectralGrid, str], list[_Pending]] = {}
+        """Resample pending spectra, grouped by source axis, rule by rule per pack value."""
+        groups: dict[SpectralGrid, list[_Pending]] = {}
         for item in self.pending:
-            groups.setdefault((item.prepared.grid, item.prepared.method), []).append(item)
-        for (source_grid, method), items in groups.items():
+            groups.setdefault(item.prepared.grid, []).append(item)
+        for source_grid, items in groups.items():
             stack = np.stack([item.prepared.values for item in items])
-            resample = rebin_array if method == REBIN else interpolate_array
-            result = resample(stack, source_grid, self.grid)
-            for item, out in zip(items, result, strict=True):
+            result, rules = resample_to_grid(source_grid, stack, self.grid)
+            for item, out, rule in zip(items, result, rules, strict=True):
                 # Rules R4 and R5 are decided on the resampled pack values: clipping after the
                 # averaging, and the measured share in nanometres.
                 row = assess_pack_row(out, self.grid, self.processing)
@@ -218,9 +214,12 @@ class _Builder:
                         )
                     )
                     continue
+                resampling, bin_mean_share = summarise_rules(rule)
                 self.records.append(
                     SpectrumRecord(
                         **item.record,
+                        resampling=resampling,
+                        step_ratio=bin_mean_share,
                         measured_ranges_nm=row.measured_ranges_nm,
                         measured_fraction=row.measured_fraction,
                         clipped_samples=row.clipped_samples,

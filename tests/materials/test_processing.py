@@ -25,16 +25,15 @@ from hypothesis import strategies as st
 from numpy.typing import NDArray
 from scipy.integrate import quad
 
-from orss.core import SpectralGrid, interpolate_array, rebin_array
+from orss.core import SpectralGrid
 from orss.errors import InvalidPhysicalInputError, UnusableAxisError
 from orss.materials.processing import (
-    INTERPOLATE,
-    REBIN,
     Prepared,
     Rejected,
     assess_pack_row,
     axis_to_nm,
     prepare,
+    resample_to_grid,
 )
 from orss.materials.report import ReasonCode
 from orss.materials.selection import ProcessingOptions
@@ -88,7 +87,6 @@ def run(
         grid=grid,
         coverage_nm=coverage_nm,
         options=options or ProcessingOptions(),
-        grid_min_step_nm=float(np.diff(grid.wavelength_nm).min()),
     )
 
 
@@ -105,9 +103,8 @@ def run_rejected(*args: object, **kwargs: object) -> Rejected:
 
 
 def resample(prepared: Prepared, grid: SpectralGrid = GRID) -> NDArray[np.float64]:
-    """Resample as ``materials.build`` does: the method named in the record, with orss.core."""
-    function = rebin_array if prepared.method == REBIN else interpolate_array
-    return function(prepared.values, prepared.grid, grid)
+    """Resample as ``materials.build`` does: ``resample_to_grid``, rule by rule per value."""
+    return resample_to_grid(prepared.grid, prepared.values[None, :], grid)[0][0]
 
 
 def smooth_case(step_nm: float = 5.0) -> tuple[NDArray, NDArray]:
@@ -136,7 +133,6 @@ class TestAxisUnits:
             )
             # Reflectance is a point sample: the values are only reordered, so bit-identical.
             np.testing.assert_array_equal(other.values, from_nm.values)
-            assert other.method == from_nm.method
             assert other.filled_ranges_nm == from_nm.filled_ranges_nm == ()
 
     def test_cm1_values_carry_no_jacobian(self) -> None:
@@ -453,7 +449,6 @@ class TestRange:
         options = ProcessingOptions(clip_tolerance=0.02)
         result = prepare(
             axis, values, grid=GRID, coverage_nm=None, options=options,
-            grid_min_step_nm=10.0,
         )  # fmt: skip
         assert isinstance(result, Prepared)
         assert result.missing_ranges == ()
@@ -553,16 +548,16 @@ class TestRange:
 
 
 class TestResampling:
-    """WP-1.3 AC7. The rule: rebin iff grid_min_step / window_max_source_step >= ratio (3)."""
+    """WP-1.3 AC7 as rewritten by WP-1.3f: the per-point rule of ``resample_to_grid`` (the
+    full tests of the rule are in ``test_resampling.py``)."""
 
     @pytest.mark.parametrize("step_nm", [10.0, 20.0])
-    def test_source_no_finer_than_grid_uses_interpolate_within_the_error_bound(
+    def test_source_no_finer_than_grid_is_interpolated_within_the_error_bound(
         self, step_nm: float
     ) -> None:
-        """WP-1.3 AC7a: same or coarser source: interpolate, within h^2 max|f''| / 8 of rho."""
+        """WP-1.3 AC7a: same or coarser source: point values, within h^2 max|f''| / 8 of rho."""
         axis, values = smooth_case(step_nm)
         prepared = run_ok(axis, values)
-        assert prepared.method == INTERPOLATE
         result = resample(prepared)
         assert result.shape == (GRID.size,)
         # Linear interpolation error bound h^2 max|rho''| / 8 for source spacing h, plus
@@ -570,25 +565,27 @@ class TestResampling:
         bound = step_nm**2 * RHO_D2_MAX / 8.0 + FLOAT32_ABS
         assert np.max(np.abs(result - rho(GRID.wavelength_nm))) <= bound
 
-    def test_source_much_finer_uses_rebin_equal_to_the_bin_average(self) -> None:
-        """WP-1.3 AC7b: a 0.5 nm source on a 10 nm grid equals the quad bin average of rho."""
+    def test_source_much_finer_is_the_bin_average(self) -> None:
+        """WP-1.3 AC7b: a 0.5 nm source on a 10 nm grid equals the quad bin average of rho at
+        every grid point, the end points included (full bins)."""
         axis, values = smooth_case(0.5)
         prepared = run_ok(axis, values)
-        assert prepared.method == REBIN
         result = resample(prepared)
-        edges = GRID.bin_edges_nm
+        # Full bins: midpoints, and the end bins symmetric about their grid point.
+        grid = GRID.wavelength_nm
+        edges = np.concatenate([[grid[0] - 5.0], 0.5 * (grid[:-1] + grid[1:]), [grid[-1] + 5.0]])
         oracle = np.array(
             [
                 quad(lambda x: float(rho(x)), edges[j], edges[j + 1])[0] / (edges[j + 1] - edges[j])
                 for j in range(GRID.size)
             ]
         )
-        # Every x in a target bin lies within h/2 of the sample whose bin holds it, so the
-        # histogram mean differs from the true mean by at most max|rho'| h / 2 (+ float32).
-        bound = RHO_D1_MAX * 0.5 / 2.0 + FLOAT32_ABS
+        # The mean of the interpolant differs from the mean of rho by at most h^2 max|rho''| / 8
+        # (pointwise interpolation error); plus float32 storage rounding.
+        bound = 0.5**2 * RHO_D2_MAX / 8.0 + FLOAT32_ABS
         assert np.max(np.abs(result - oracle)) <= bound
 
-    def test_narrow_line_proves_rebin_not_interpolate(self) -> None:
+    def test_narrow_line_is_the_bin_mean_not_the_point_value(self) -> None:
         """WP-1.3 AC7b: with an absorption line, the result is the bin mean, not the point value."""
         sigma_nm = 0.425  # FWHM 1 nm
         centre_nm = 760.3
@@ -599,7 +596,6 @@ class TestResampling:
         axis = source_axis(0.1)
         values = np.array([line(x) for x in axis])
         prepared = run_ok(axis, values)
-        assert prepared.method == REBIN
         result = resample(prepared)
         index = int(np.flatnonzero(GRID.wavelength_nm == 760.0)[0])
         mean = quad(line, 755.0, 765.0, points=[centre_nm])[0] / 10.0
@@ -608,62 +604,26 @@ class TestResampling:
         interpolated = float(np.interp(760.0, axis, values.astype(np.float32).astype(np.float64)))
         assert abs(interpolated - mean) > 0.4  # the two methods differ visibly
         assert interpolated == pytest.approx(point_value, rel=0, abs=1e-6)
-        # Midpoint rule over a bin of width h: error <= h^2 max|f''| / 24 with
-        # max|f''| = 0.9 * 0.8 / sigma^2 = 3.99 per nm^2, h = 0.1 nm: 1.7e-3.
-        assert result[index] == pytest.approx(mean, rel=0, abs=2.0e-3)
+        # Trapezoid error of the bin mean: h^2 max|f''| / 12 with max|f''| = 0.9 * 0.8 / sigma^2
+        # = 3.99 per nm^2 and h = 0.1 nm: 3.3e-3 (plus float32 storage).
+        assert result[index] == pytest.approx(mean, rel=0, abs=3.5e-3)
         assert abs(result[index] - interpolated) > 0.4
 
-    @pytest.mark.parametrize(
-        ("step_nm", "method"), [(3.0, REBIN), (3.4, INTERPOLATE), (10.0, INTERPOLATE), (1.0, REBIN)]
-    )
-    def test_switch_point_either_side_of_the_default_threshold(
-        self, step_nm: float, method: str
-    ) -> None:
-        """WP-1.3 AC7c: grid step 10 nm, threshold 3: 3.0 nm source rebins, 3.4 nm interpolates."""
-        # 10 / 3.0 = 3.33 >= 3 and 10 / 3.4 = 2.94 < 3: neither is near enough to the boundary
-        # for rounding to matter.
-        axis = source_axis(step_nm, 380.0, 820.0)
-        values = varied(axis)
-        result = run_ok(axis, values)
-        assert result.method == method
-        assert result.step_ratio == pytest.approx(10.0 / step_nm, rel=1e-9, abs=0)
-
-    def test_threshold_is_inclusive_and_configurable(self) -> None:
-        """WP-1.3 AC7c: ratio exactly at the threshold rebins; just above the ratio interpolates."""
-        # Step 2.5 nm is exact in binary: ratio is exactly 10 / 2.5 = 4.
-        axis = source_axis(2.5)
-        values = varied(axis)
-        at = run_ok(axis, values, options=ProcessingOptions(rebin_min_step_ratio=4.0))
-        above = run_ok(axis, values, options=ProcessingOptions(rebin_min_step_ratio=4.5))
-        assert at.step_ratio == 4.0
-        assert at.method == REBIN
-        assert above.method == INTERPOLATE
-
-    def test_largest_source_step_in_the_window_decides(self) -> None:
-        """WP-1.3 AC7c: one 9 nm step in a 2 nm axis makes the source too coarse to rebin.
-
-        9 nm is under the 10 nm gap limit, so it is a coarse sample step, not an axis hole.
-        """
+    def test_largest_source_step_is_recorded_not_decisive(self) -> None:
+        """WP-1.3 AC7c as changed by WP-1.3f: one 9 nm step (under the 10 nm gap limit, so not
+        an axis hole) in a 2 nm axis is recorded as ``source_max_step_nm`` but no longer decides
+        the resampling of the whole spectrum."""
         axis = np.concatenate([source_axis(2.0, 380.0, 600.0), source_axis(2.0, 609.0, 819.0)])
         result = run_ok(axis, varied(axis))
         assert result.missing_ranges == ()
-        assert result.step_ratio == pytest.approx(10.0 / 9.0, rel=1e-12, abs=0)
-        assert result.method == INTERPOLATE
+        assert result.source_max_step_nm == 9.0
 
-    def test_an_axis_hole_does_not_decide_the_method(self) -> None:
-        """WP-1.3e R1, R3: a 12 nm hole in a 2 nm axis is missing, not a coarse step: rebin."""
+    def test_an_axis_hole_is_not_a_source_step(self) -> None:
+        """WP-1.3e R1, R3: a 12 nm hole in a 2 nm axis is missing, not a coarse step."""
         axis = np.concatenate([source_axis(2.0, 380.0, 600.0), source_axis(2.0, 612.0, 820.0)])
         result = run_ok(axis, varied(axis))
         assert result.missing_ranges == ((600.0, 612.0, "axis_hole"),)
         assert result.source_max_step_nm == 2.0
-        assert result.method == REBIN
-
-    def test_coarse_steps_outside_the_window_are_ignored(self) -> None:
-        """WP-1.3 AC7c: a 40 nm step beyond the grid span does not stop a fine source rebinning."""
-        axis = np.concatenate([[300.0, 340.0], source_axis(2.0, 380.0, 820.0), [860.0, 900.0]])
-        result = run_ok(axis, varied(axis))
-        assert result.method == REBIN
-        assert result.step_ratio == 5.0
 
     @pytest.mark.parametrize(
         ("start_nm", "stop_nm"), [(405.0, 820.0), (380.0, 795.0), (405.0, 795.0)]
@@ -910,8 +870,9 @@ def test_unit_of_the_axis_does_not_change_the_outcome(
         assert other.reason is reference.reason
     else:
         assert isinstance(other, Prepared)
-        np.testing.assert_array_equal(other.values, reference.values)
-        assert other.method == reference.method
+        # The unit round trip moves wavelengths by a few ulp, which can move a filled value by
+        # one ulp: compare to 1e-12 relative (NaN in the same places), not bit for bit.
+        np.testing.assert_allclose(other.values, reference.values, rtol=1e-12, atol=0.0)
 
 
 class TestDefensivePaths:
@@ -925,7 +886,6 @@ class TestDefensivePaths:
             grid=grid,
             coverage_nm=None,
             options=ProcessingOptions(),
-            grid_min_step_nm=10.0,
         )
 
     def test_duplicate_wavelength_in_the_window_is_rejected_not_raised(self) -> None:

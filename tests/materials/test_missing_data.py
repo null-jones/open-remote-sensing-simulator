@@ -18,8 +18,6 @@ from numpy.typing import NDArray
 from orss.core import SpectralGrid
 from orss.errors import MaterialError
 from orss.materials.processing import (
-    INTERPOLATE,
-    REBIN,
     Rejected,
     assess_pack_row,
     estimate_noise,
@@ -76,7 +74,6 @@ class TestAxisHoles:
         keep = (wl <= 1000.0) | (wl >= 1150.0)
         out = pipeline(wl[keep], smooth(wl[keep]))
         assert out.prepared is not None
-        assert out.prepared.method == INTERPOLATE
         assert ranges_of(out.prepared, "axis_hole") == [(1000.0, 1150.0)]
         pack = out.values
         for g, value in zip(GRID_5NM.wavelength_nm, pack, strict=True):
@@ -94,7 +91,6 @@ class TestAxisHoles:
         keep = (wl <= 1000.0) | (wl >= 1150.0)
         out = pipeline(wl[keep], smooth(wl[keep]))
         assert out.prepared is not None
-        assert out.prepared.method == REBIN
         for g, value in zip(GRID_5NM.wavelength_nm, out.values, strict=True):
             if 1005.0 <= g <= 1145.0:
                 assert math.isnan(value), g
