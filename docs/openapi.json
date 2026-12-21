@@ -281,7 +281,7 @@
           "problems": {
             "default": [],
             "items": {
-              "$ref": "#/components/schemas/orss__services___common__Problem"
+              "$ref": "#/components/schemas/Problem"
             },
             "title": "Problems",
             "type": "array"
@@ -947,7 +947,7 @@
           "problems": {
             "default": [],
             "items": {
-              "$ref": "#/components/schemas/orss__services__jobs__models__Problem"
+              "$ref": "#/components/schemas/Problem"
             },
             "title": "Problems",
             "type": "array"
@@ -1840,6 +1840,37 @@
         "title": "PresetText",
         "type": "object"
       },
+      "Problem": {
+        "additionalProperties": false,
+        "description": "One thing wrong with an entry of a listing: a damaged document, an unreadable project, a\nstray file. ``code`` is stable and snake_case (a client switches on it), ``message`` says\nwhat is wrong and what to do, ``path`` names the entry relative to the listed container (a\nproject-relative path, a slug or ``null``), never an absolute server path.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "Problem",
+        "type": "object"
+      },
       "ProductDetails": {
         "additionalProperties": false,
         "properties": {
@@ -2145,7 +2176,7 @@
           "problems": {
             "default": [],
             "items": {
-              "$ref": "#/components/schemas/orss__services___common__Problem"
+              "$ref": "#/components/schemas/Problem"
             },
             "title": "Problems",
             "type": "array"
@@ -2682,62 +2713,6 @@
           "values"
         ],
         "title": "Spectrum",
-        "type": "object"
-      },
-      "orss__services___common__Problem": {
-        "additionalProperties": false,
-        "description": "One thing wrong with an entry of a listing: a damaged document, an unreadable project, a\nstray file. ``code`` is stable and snake_case (a client switches on it), ``message`` says\nwhat is wrong and what to do, ``path`` names the entry relative to the listed container (a\nproject-relative path, a slug or ``null``), never an absolute server path.",
-        "properties": {
-          "code": {
-            "title": "Code",
-            "type": "string"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "path": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Path"
-          }
-        },
-        "required": [
-          "code",
-          "message"
-        ],
-        "title": "Problem",
-        "type": "object"
-      },
-      "orss__services__jobs__models__Problem": {
-        "additionalProperties": false,
-        "description": "Something wrong that a listing reports instead of failing: ``code`` (stable, snake_case),\n``message`` (what is wrong and what to do) and ``path`` (where, relative to the jobs\ndirectory: a job id such as ``job-1a2b...`` or an index entry such as ``running/<name>``).",
-        "properties": {
-          "code": {
-            "title": "Code",
-            "type": "string"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "path": {
-            "title": "Path",
-            "type": "string"
-          }
-        },
-        "required": [
-          "code",
-          "message",
-          "path"
-        ],
-        "title": "Problem",
         "type": "object"
       }
     }
