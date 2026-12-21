@@ -30,8 +30,7 @@ Work is bounded: at most :data:`MAX_ATTEMPTS` placement attempts and
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-
-import numpy as np
+from typing import TYPE_CHECKING
 
 from orss.errors import SpecValidationError
 from orss.scene.spec.models import (
@@ -56,6 +55,9 @@ from orss.scene.spec.models import (
 from orss.specs.base import Problem
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import issues_from_problems
+
+if TYPE_CHECKING:  # numpy is imported when something is placed: the document checks stay light
+    import numpy as np
 
 __all__ = ["MAX_ATTEMPTS", "Bounds", "expand_scatter", "scatter_problems"]
 
@@ -465,7 +467,7 @@ class _Job:
     entry: Scatter
     area: _Area
     spacing: float
-    rng: np.random.Generator
+    rng: "np.random.Generator"
     next_id: int
     meshes: MeshBounds
 
@@ -585,6 +587,8 @@ def _over_limit(total: int) -> Problem:
 
 
 def _place(scene: SceneSpec, meshes: MeshBounds) -> tuple[dict[str, SceneObject], list[Problem]]:
+    import numpy as np
+
     spacings, problems = _spacings(scene)
     if any(p.severity is Severity.ERROR for p in problems):
         return {}, problems
