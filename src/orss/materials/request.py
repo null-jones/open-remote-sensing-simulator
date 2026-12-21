@@ -46,8 +46,10 @@ from orss.materials.selection import (
     SELECTABLE_QUANTITIES,
     ClassRule,
     ProcessingOptions,
+    RuleCriteria,
     Selection,
 )
+from orss.materials.tiers import SCALES
 from orss.specs.base import field_title
 
 __all__ = [
@@ -56,6 +58,7 @@ __all__ = [
     "LICENCE_POLICIES",
     "BuildArguments",
     "BuildRequest",
+    "ClassCriteriaRequest",
     "ClassRuleRequest",
     "ProcessingRequest",
     "SelectionRequest",
@@ -141,6 +144,13 @@ class SelectionRequest(_Model):
     include_simulated: StrictBool = Field(
         default=False, description="Keep spectra flagged as simulated (modelled, not measured)."
     )
+    assume_laboratory_geometry: StrictBool = Field(
+        default=True,
+        description="Admit measured laboratory spectra whose geometry is 'unknown' as "
+        "reflectance factors, flagged geometry_assumed in the pack (a run can leave them out: "
+        "include_geometry_assumed=false). Field, airborne and simulated spectra of unknown "
+        "geometry stay excluded. No effect if 'unknown' is listed in geometries.",
+    )
 
     def to_selection(self) -> Selection:
         """The internal :class:`~orss.materials.Selection`."""
@@ -155,6 +165,7 @@ class SelectionRequest(_Model):
             categories=None if self.categories is None else frozenset(self.categories),
             name_patterns=None if self.name_patterns is None else tuple(self.name_patterns),
             include_simulated=self.include_simulated,
+            assume_laboratory_geometry=self.assume_laboratory_geometry,
         )
 
 
@@ -269,32 +280,116 @@ class ProcessingRequest(_Model):
         )
 
 
-class ClassRuleRequest(_Model):
-    """One rule assigning a material class (see :class:`orss.materials.ClassRule`); at least one
-    of ``categories`` and ``name_patterns`` is required."""
+Scale = Annotated[
+    str,
+    AfterValidator(_checker(frozenset(SCALES), "a measurement scale")),
+    Field(json_schema_extra={"enum": sorted(SCALES)}),
+]
 
-    class_name: str = Field(
-        description="Class name: [A-Za-z0-9][A-Za-z0-9_.-]*, at most 128 characters."
-    )
+
+class ClassCriteriaRequest(_Model):
+    """The criteria of a class rule (see :class:`orss.materials.RuleCriteria`). A spectrum
+    matches when **every** criterion that is set matches; a spectrum without the field a
+    criterion tests does not match it. At least one criterion is required."""
+
     categories: list[Category] | None = Field(
         default=None, description="material_category values the rule matches."
     )
     name_patterns: list[str] | None = Field(
-        default=None, description="Glob patterns on material_name (case-insensitive)."
+        default=None,
+        description="Glob patterns (* ? [...]) on the whole material_name, case-insensitive; "
+        "any may match. Use *text* for 'contains'.",
+    )
+    subcategories: list[str] | None = Field(
+        default=None,
+        description="material_subcategory values (exact, case-insensitive), for example "
+        "'Road asphalt' (SLUM) or 'Paving Concrete' (ECOSTRESS).",
+    )
+    collections: list[str] | None = Field(
+        default=None, description="Collection ids the rule matches, for example 'slum'."
+    )
+    description_patterns: list[str] | None = Field(
+        default=None,
+        description="Glob patterns on the whole sample_description (free text of the sample, "
+        "for example SLUM 'Status: Weathered' or ECOSTRESS 'weathered'), case-insensitive; "
+        "use *Status: New* for 'contains'. A spectrum with no description does not match.",
+    )
+    full_name_patterns: list[str] | None = Field(
+        default=None,
+        description="Glob patterns on the whole name of the spectrum (not material_name): "
+        "GHISA writes the sensor and growth stage there, 'Corn, critical stage (EO-1 Hyperion, "
+        "...)'. Case-insensitive.",
+    )
+    extra: dict[str, list[str]] | None = Field(
+        default=None,
+        description="Collection-specific metadata (the row's extra object): a mapping of an "
+        "extra key to glob patterns on that key's value as text; every key must be present "
+        "and match one of its patterns. Example: {'aqueous_state': ['Submerged', 'Floating']} "
+        "(MADLib), {'growth_stage': ['Harvest']} (GHISA). A missing key does not match.",
+    )
+    foreoptics: list[str] | None = Field(
+        default=None,
+        description="measurement_foreoptic values (exact, case-insensitive), for example "
+        "'integrating sphere', 'leaf clip', 'contact probe'.",
+    )
+    scales: list[Scale] | None = Field(
+        default=None,
+        description="Measurement scales the pack records: sample (laboratory sample), canopy "
+        "(field plot or image pixel) or unknown.",
     )
 
+    def _arguments(self) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for key in ("categories", "subcategories", "collections", "foreoptics", "scales"):
+            value = getattr(self, key)
+            if value is not None:
+                out[key] = frozenset(value)
+        for key in ("name_patterns", "description_patterns", "full_name_patterns"):
+            value = getattr(self, key)
+            if value is not None:
+                out[key] = tuple(value)
+        if self.extra is not None:
+            out["extra"] = {key: tuple(patterns) for key, patterns in self.extra.items()}
+        return out
+
     @model_validator(mode="after")
-    def _needs_a_criterion(self) -> ClassRuleRequest:
-        if self.categories is None and self.name_patterns is None:
-            raise ValueError("a class rule needs categories, name_patterns or both")
+    def _needs_a_criterion(self) -> ClassCriteriaRequest:
+        if not self._arguments():
+            raise ValueError(
+                "needs at least one criterion of categories, name_patterns, subcategories, "
+                "collections, description_patterns, full_name_patterns, extra, foreoptics, "
+                "scales"
+            )
         return self
+
+    def to_criteria(self) -> RuleCriteria:
+        """The internal :class:`~orss.materials.RuleCriteria`."""
+        return RuleCriteria(**self._arguments())
+
+
+class ClassRuleRequest(ClassCriteriaRequest):
+    """One rule assigning a material class (see :class:`orss.materials.ClassRule`): the criteria
+    above, which must all match, and optionally ``unless``: criteria of the same kind that take
+    a spectrum **out** of the rule when all of them match. At least one criterion outside
+    ``unless`` is required."""
+
+    class_name: str = Field(
+        description="Class name: [A-Za-z0-9][A-Za-z0-9_.-]*, at most 128 characters."
+    )
+    unless: ClassCriteriaRequest | None = Field(
+        default=None,
+        description="Spectra to leave out of this rule: a spectrum that matches every "
+        "criterion here is not given the class by this rule (it falls to the next rule). "
+        "Example: {'extra': {'aqueous_state': ['Submerged', 'Floating', 'Wet']}}. A spectrum "
+        "that lacks the field an unless criterion tests is not left out.",
+    )
 
     def to_rule(self) -> ClassRule:
         """The internal :class:`~orss.materials.ClassRule`."""
         return ClassRule(
             self.class_name,
-            None if self.categories is None else frozenset(self.categories),
-            None if self.name_patterns is None else tuple(self.name_patterns),
+            unless=None if self.unless is None else self.unless.to_criteria(),
+            **self._arguments(),
         )
 
 

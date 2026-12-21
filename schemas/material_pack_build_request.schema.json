@@ -2,15 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/null-jones/open-remote-sensing-simulator/schemas/material_pack_build_request.schema.json",
   "$defs": {
-    "ClassRuleRequest": {
+    "ClassCriteriaRequest": {
       "additionalProperties": false,
-      "description": "One rule assigning a material class (see :class:`orss.materials.ClassRule`); at least one\nof ``categories`` and ``name_patterns`` is required.",
+      "description": "The criteria of a class rule (see :class:`orss.materials.RuleCriteria`). A spectrum\nmatches when **every** criterion that is set matches; a spectrum without the field a\ncriterion tests does not match it. At least one criterion is required.",
       "properties": {
-        "class_name": {
-          "description": "Class name: [A-Za-z0-9][A-Za-z0-9_.-]*, at most 128 characters.",
-          "title": "Class name",
-          "type": "string"
-        },
         "categories": {
           "anyOf": [
             {
@@ -55,8 +50,321 @@
             }
           ],
           "default": null,
-          "description": "Glob patterns on material_name (case-insensitive).",
+          "description": "Glob patterns (* ? [...]) on the whole material_name, case-insensitive; any may match. Use *text* for 'contains'.",
           "title": "Name patterns"
+        },
+        "subcategories": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "material_subcategory values (exact, case-insensitive), for example 'Road asphalt' (SLUM) or 'Paving Concrete' (ECOSTRESS).",
+          "title": "Subcategories"
+        },
+        "collections": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Collection ids the rule matches, for example 'slum'.",
+          "title": "Collections"
+        },
+        "description_patterns": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Glob patterns on the whole sample_description (free text of the sample, for example SLUM 'Status: Weathered' or ECOSTRESS 'weathered'), case-insensitive; use *Status: New* for 'contains'. A spectrum with no description does not match.",
+          "title": "Description patterns"
+        },
+        "full_name_patterns": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Glob patterns on the whole name of the spectrum (not material_name): GHISA writes the sensor and growth stage there, 'Corn, critical stage (EO-1 Hyperion, ...)'. Case-insensitive.",
+          "title": "Full name patterns"
+        },
+        "extra": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Collection-specific metadata (the row's extra object): a mapping of an extra key to glob patterns on that key's value as text; every key must be present and match one of its patterns. Example: {'aqueous_state': ['Submerged', 'Floating']} (MADLib), {'growth_stage': ['Harvest']} (GHISA). A missing key does not match.",
+          "title": "Extra"
+        },
+        "foreoptics": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "measurement_foreoptic values (exact, case-insensitive), for example 'integrating sphere', 'leaf clip', 'contact probe'.",
+          "title": "Foreoptics"
+        },
+        "scales": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "canopy",
+                  "sample",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Measurement scales the pack records: sample (laboratory sample), canopy (field plot or image pixel) or unknown.",
+          "title": "Scales"
+        }
+      },
+      "title": "ClassCriteriaRequest",
+      "type": "object"
+    },
+    "ClassRuleRequest": {
+      "additionalProperties": false,
+      "description": "One rule assigning a material class (see :class:`orss.materials.ClassRule`): the criteria\nabove, which must all match, and optionally ``unless``: criteria of the same kind that take\na spectrum **out** of the rule when all of them match. At least one criterion outside\n``unless`` is required.",
+      "properties": {
+        "categories": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "lunar",
+                  "man_made",
+                  "meteorite",
+                  "mineral",
+                  "mixture",
+                  "npv",
+                  "organic_compound",
+                  "other",
+                  "rock",
+                  "snow_ice",
+                  "soil",
+                  "vegetation",
+                  "water"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "material_category values the rule matches.",
+          "title": "Categories"
+        },
+        "name_patterns": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Glob patterns (* ? [...]) on the whole material_name, case-insensitive; any may match. Use *text* for 'contains'.",
+          "title": "Name patterns"
+        },
+        "subcategories": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "material_subcategory values (exact, case-insensitive), for example 'Road asphalt' (SLUM) or 'Paving Concrete' (ECOSTRESS).",
+          "title": "Subcategories"
+        },
+        "collections": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Collection ids the rule matches, for example 'slum'.",
+          "title": "Collections"
+        },
+        "description_patterns": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Glob patterns on the whole sample_description (free text of the sample, for example SLUM 'Status: Weathered' or ECOSTRESS 'weathered'), case-insensitive; use *Status: New* for 'contains'. A spectrum with no description does not match.",
+          "title": "Description patterns"
+        },
+        "full_name_patterns": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Glob patterns on the whole name of the spectrum (not material_name): GHISA writes the sensor and growth stage there, 'Corn, critical stage (EO-1 Hyperion, ...)'. Case-insensitive.",
+          "title": "Full name patterns"
+        },
+        "extra": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Collection-specific metadata (the row's extra object): a mapping of an extra key to glob patterns on that key's value as text; every key must be present and match one of its patterns. Example: {'aqueous_state': ['Submerged', 'Floating']} (MADLib), {'growth_stage': ['Harvest']} (GHISA). A missing key does not match.",
+          "title": "Extra"
+        },
+        "foreoptics": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "measurement_foreoptic values (exact, case-insensitive), for example 'integrating sphere', 'leaf clip', 'contact probe'.",
+          "title": "Foreoptics"
+        },
+        "scales": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "canopy",
+                  "sample",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Measurement scales the pack records: sample (laboratory sample), canopy (field plot or image pixel) or unknown.",
+          "title": "Scales"
+        },
+        "class_name": {
+          "description": "Class name: [A-Za-z0-9][A-Za-z0-9_.-]*, at most 128 characters.",
+          "title": "Class name",
+          "type": "string"
+        },
+        "unless": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClassCriteriaRequest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Spectra to leave out of this rule: a spectrum that matches every criterion here is not given the class by this rule (it falls to the next rule). Example: {'extra': {'aqueous_state': ['Submerged', 'Floating', 'Wet']}}. A spectrum that lacks the field an unless criterion tests is not left out.",
+          "title": "Unless"
         }
       },
       "required": [
@@ -324,6 +632,12 @@
           "default": false,
           "description": "Keep spectra flagged as simulated (modelled, not measured).",
           "title": "Include simulated",
+          "type": "boolean"
+        },
+        "assume_laboratory_geometry": {
+          "default": true,
+          "description": "Admit measured laboratory spectra whose geometry is 'unknown' as reflectance factors, flagged geometry_assumed in the pack (a run can leave them out: include_geometry_assumed=false). Field, airborne and simulated spectra of unknown geometry stay excluded. No effect if 'unknown' is listed in geometries.",
+          "title": "Assume laboratory geometry",
           "type": "boolean"
         }
       },

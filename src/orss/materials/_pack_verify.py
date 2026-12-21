@@ -289,9 +289,7 @@ def verify_consistency(
                 f"{by_collection[collection_id]['file_name']!r} recorded for {collection_id!r}"
             )
 
-    expected_attributions = required_attributions(
-        zip(collections, bases, strict=True), sources
-    )
+    expected_attributions = required_attributions(zip(collections, bases, strict=True), sources)
     if footer["attributions"] != expected_attributions:
         raise MaterialPackFormatError(
             "attributions disagree with the spectra: the licences of the spectra require "

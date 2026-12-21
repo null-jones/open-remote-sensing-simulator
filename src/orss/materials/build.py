@@ -198,6 +198,7 @@ class _Builder:
             self.exclude(row, source, result.reason, result.detail)
             return
         assumed = self.assumes_geometry(row)
+        scale = measurement_scale(row.geometry, row.measurement_instrument_type, assumed)
         record = {
             "spectrum_id": row.id,
             "class_name": assign_class(
@@ -207,6 +208,10 @@ class _Builder:
                 row.material_subcategory,
                 source.collection_id,
                 row.sample_description,
+                name=row.name,
+                extra=row.extra,
+                measurement_foreoptic=row.measurement_foreoptic,
+                scale=scale,
             ),
             "collection_id": source.collection_id,
             "original_id": row.original_id,
@@ -228,7 +233,7 @@ class _Builder:
             "source_samples": int(row.wavelengths.size),
             "source_max_step_nm": result.source_max_step_nm,
             "reflectance_tier": reflectance_tier(row.geometry, assumed),
-            "scale": measurement_scale(row.geometry, row.measurement_instrument_type, assumed),
+            "scale": scale,
             "measurement_instrument_type": row.measurement_instrument_type,
             "simulated": row.simulated,
             "bandpass_fwhm_nm": bandpass_median_nm(
