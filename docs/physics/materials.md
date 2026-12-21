@@ -79,7 +79,7 @@ columns it does not read:
 | Not checked | Why | Fixtures |
 |---|---|---|
 | Rule F13 for `values_stddev` (length, finite, non-negative, no null elements) | The column is not read. (F13 for `bandpass_fwhm` **is** checked: that column is read and exposed.) | `f13_negative_stddev`, `f13_null_element` |
-| A corrupt data page in an extension column that is not read (`quality_notes`, the `sample_*` columns other than `sample_description`, `measurement_*` columns other than the seven it reads (WP-1.3k added `measurement_laboratory`, `measurement_venue` and `measurement_foreoptic`), `material_formula`, `values_stddev`) | Decoding it costs memory and time and no value reaches the pack. | `f1_corrupt_extension_page` |
+| A corrupt data page in an extension column that is not read (`quality_notes`, the `sample_*` columns other than `sample_description`, `measurement_*` columns other than the eight it reads (WP-1.3k added `measurement_laboratory`, `measurement_venue`, `measurement_foreoptic` and `measurement_instrument`), `material_formula`, `values_stddev`) | Decoding it costs memory and time and no value reaches the pack. | `f1_corrupt_extension_page` |
 | Bytes that are not UTF-8 inside an `x_` column or an unread extension column | Same: never decoded. (Invalid UTF-8 in a *column name*, in a core string column and in `extra` is refused.) | `f3_invalid_utf8_x_column` |
 | The recommendations R1 to R5 | Not conformance rules. | `r*` fixtures are conformant |
 
@@ -173,24 +173,36 @@ all but name (a lamp, a probe or a bench instrument, a conical view), so the def
 (`Selection.assume_laboratory_geometry`), and a run can leave them out
 (`pack.for_run(..., include_geometry_assumed=False)`; they are counted in `view.skipped` with the
 reason `geometry_assumed_excluded`). What identifies a laboratory measurement
-(`orss.materials.is_laboratory_measurement`, using no collection identity), by the first matching
-rule:
+(`orss.materials.is_laboratory_measurement`, using no collection identity). A spectrum whose
+`measurement_instrument` starts with `AVIRIS` (an airborne imager; v0.3.0 has one typed
+`field_spectrometer`) is never one, under any rule. Otherwise, by the first matching rule:
 
 1. `measurement_venue` is `outdoor`, `outdoors`, `field`, `airborne`, `spaceborne` or
    `greenhouse`: not laboratory.
 2. `measurement_venue` is `laboratory` or `indoors`: laboratory.
 3. `measurement_instrument_type` is `imaging_spectrometer`: not laboratory.
 4. `measurement_instrument_type` is `laboratory_spectrometer` or `ftir`: laboratory.
-5. Otherwise laboratory if `measurement_laboratory` names a laboratory. The instrument type says
-   what an instrument is, not where it was used: USGS's ASD FieldSpec spectra are typed
-   `field_spectrometer` and name the USGS Spectroscopy Lab.
+5. Otherwise laboratory if `measurement_laboratory` names a laboratory, **except** a
+   `field_spectrometer` spectrum with no data in both water-vapour bands
+   (`orss.materials.lacks_water_bands`).
+
+Rule 5 needs the exception because a laboratory also names itself for its field work: USGS
+writes "USGS Spectroscopy Lab" on its rangeland, marsh, leafy spurge and oiled-shore plots as
+well. Sunlight does not reach the ground in the water-vapour bands, so a spectrum measured under
+the sky has nothing usable there and a lamp-lit one has. Among the USGS ASD spectra of **stated**
+geometry this signature marks 32 of 33 natural-light spectra and 1 of 733 laboratory ones. The
+test: in **both** 1360 to 1410 nm and 1820 to 1930 nm (inclusive), more than 30% of the source
+samples are missing (NaN). A band that holds no sample (the spectrum does not reach it, or its
+axis has none there) cannot be judged and counts as not missing, so **a spectrum is never refused
+for its range**. It applies to `field_spectrometer` spectra under rule 5 only, not to other
+instruments and not where a venue decides.
 
 A spectrum flagged `simulated` is not a measurement and is never admitted this way. In v0.3.0
-3,852 spectra are of unknown geometry; 733 enter the default pack (689 USGS, 40 ECOSTRESS, 4
-MADLIB, whose venue is `indoors`; 418 of the USGS ones are ASD spectra typed `field_spectrometer`
-and admitted by the named-laboratory rule 5). The rest stay out: simulated spectra (1,999 EcoSIS
-and 32 USGS), field spectra (GHISA 357 and 600 airborne or image EcoSIS pixels), transmittance,
-and spectra the ordinary coverage and range rules refuse. The flag is the
+3,852 spectra are of unknown geometry; 583 enter the default pack (539 USGS, of which 268 are
+typed `field_spectrometer`; 40 ECOSTRESS; 4 MADLIB, whose venue is `indoors`). The band test and
+the AVIRIS rule keep out 150 USGS spectra that an earlier form of rule 5 admitted. The rest stay
+out: simulated spectra (1,999 EcoSIS and 32 USGS), field spectra (GHISA 357 and 600 airborne or
+image EcoSIS pixels), transmittance, and spectra the ordinary coverage and range rules refuse. The flag is the
 caveat: the geometry is **assumed**, not documented, and the real source (for example some USGS
 vegetation measured as a plant sample) may differ from a laboratory reflectance factor.
 
@@ -317,7 +329,7 @@ their lawyer) to decide. The policy used and every excluded licence are recorded
 **Attributions and notices (3.1, WP-1.3k).** Some admitted licences oblige whoever holds the
 spectra to carry a citation or a notice. `orss.materials.ATTRIBUTION_RULES` lists them
 (`AttributionRule`), keyed by the SPDX leaf identifier of the licence that admitted the spectrum
-(so `MPL-2.0+` is also covered; of `A OR B` the first admitted operand counts, of `A AND B` every
+(compared ignoring case, as SPDX does, so `mpl-2.0` and `MPL-2.0+` are also covered; of `A OR B` the first admitted operand counts, of `A AND B` every
 one). `required_attributions` derives, from the pack's records and sources, one entry per such
 licence: `licence`, `licence_url`, `collections`, `spectra` (the number in the pack),
 `citations` (the collection's own citation from OpenSpecLib's footer, then the rule's fixed
@@ -328,9 +340,8 @@ editing the footer. `render_ready` recomputes it for the spectra it keeps.
 
 * ECOSTRESS terms: the footer citation of v0.3.0 names Meerdink et al. 2019, Remote Sensing of
   Environment 230, 111196 only; the owner's instruction adds Baldridge et al. 2009, Remote Sensing
-  of Environment 113, 711-715 (the ASTER library, `BALDRIDGE_2009`), so both are listed. The DOI
-  in the Baldridge reference was written from memory and has not been checked against the
-  publisher.
+  of Environment 113, 711-715 (the ASTER library, `BALDRIDGE_2009`), so both are listed. Both
+  references, including their DOIs, were checked against Crossref.
 * MPL-2.0: the notice says the spectra remain under the Mozilla Public License 2.0, gives
   the licence URL and the source location. MPL-2.0 is **file-level** copyleft: a pack file that
   contains SLUM spectra is itself a file containing MPL-covered material, so it must be
@@ -666,12 +677,39 @@ match. The criteria (all optional, patterns are case-insensitive `*?[]` globs on
 | `foreoptics` | `measurement_foreoptic` (exact, case-insensitive) |
 | `scales` | the measurement scale of 5.2 (`sample`, `canopy`, `unknown`) |
 
-A rule may carry an `unless` block with the same criteria (at least one): the rule does not match a
-spectrum that matches **all** the criteria of `unless`. A criterion of `unless` the spectrum has no
-value for does not match, so such a spectrum is not left out (`extra={"aqueous_state": ["Wet"]}`
-leaves out wet spectra and keeps those without the key). A rule with only `unless` is refused. In
-JSON the same keys are accepted by `ClassRuleRequest` (the build request's schema, exported by
-`orss schema export`); rules recorded by earlier packs, without the new keys, are read as before.
+A rule may carry `unless`: a **list** of blocks, each with the same criteria (at least one). A
+block matches a spectrum only when **all** its criteria do; **any one** block that matches takes
+the spectrum out of the rule, so alternatives go in separate blocks (one block with a water state
+and a partial coverage would leave out only spectra that have both, and keep the other
+submerged ones). A criterion the spectrum has no value for does not match, so such a spectrum is
+not left out by that block. A rule with only `unless`, and a single object in place of the list,
+are refused. In JSON the same keys are accepted by `ClassRuleRequest` (the build request's schema,
+exported by `orss schema export`). An `extra` key given twice is refused.
+
+Dry HDPE that covers the field of view, from MADLib (24 spectra: 19 state no coverage, 5 state
+100%):
+
+```json
+{"class_name": "dry_hdpe",
+ "extra": {"polymer_type": ["HDPE"], "aqueous_state": ["Dry"]},
+ "unless": [{"extra": {"aqueous_state": ["Submerged", "Floating", "Wet"]}},
+            {"extra": {"pixel_coverage_percent": ["?", "??", "0.*"]}}]}
+```
+
+**Check what each rule matched.** The pack records, in `class_rule_matches`, the number of
+spectra in the pack that each rule gave its class (first match wins, so a shadowed rule shows 0,
+as does a pattern that matches nothing). `render_ready` keeps the build's counts. Pitfalls seen
+on v0.3.0, with the counts on the default pack:
+
+* `*weathered*` also matches "unweathered": 75 spectra, of which 72 are weathered and 3 are
+  unweathered. Exclude the latter with `"unless": [{"description_patterns": ["*unweathered*"]}]`.
+* `*ground*` in `full_name_patterns` takes nearly all the EcoSIS leaf litter (659 spectra in the
+  pack; 643 of the 644 litter spectra in the release), intact leaves included, because the dataset
+  title is "Intact- and ground-leaf litter spectra ...". In that dataset the foreoptic separates
+  them (`leaf clip` 322 and `benchtop reflectance probe` 321, taken here as intact and ground;
+  this is inferred from the paired design, the rows do not state it).
+* SLUM has **no** new road asphalt: a rule with `subcategories: ["Road asphalt"]` and
+  `*Status: New*` matches 0.
 
 Values in v0.3.0 that these criteria can use (counts are spectra in the release):
 
@@ -974,12 +1012,11 @@ print(view.probabilities("vegetation"))
 
 ### 5.5 Measured on the OpenSpecLib v0.3.0 release
 
-**Since WP-1.3k the default pack is larger: 27,668 spectra** (24,956 after WP-1.3i; the tables
-below were measured before WP-1.3k and are kept for the unchanged part). The 2,712 spectra
-added: ECOSTRESS terms 1,905 (known geometry) plus 40 (unknown geometry, laboratory, flagged),
-SLUM (MPL-2.0) 74, USGS laboratory of unknown geometry 689 (flagged), MADLIB 4 (flagged, an ASD
-spectrum named a laboratory measurement by its venue `indoors`). Built separately: the licences
-alone give 26,935 (+1,979), the geometry rule alone 25,649 (+693; the overlap of the two is 40).
+**Since WP-1.3k the default pack is larger: 27,518 spectra** (24,956 after WP-1.3i; the tables
+below were measured before WP-1.3k and are kept for the unchanged part). The 2,562 spectra added:
+ECOSTRESS terms 1,905 (known geometry) plus 40 (unknown geometry, laboratory, flagged), SLUM
+(MPL-2.0) 74, USGS laboratory of unknown geometry 539 (flagged), MADLIB 4 (flagged). The licences
+alone give 26,935 (+1,979).
 Reproduced by `tests/materials/test_pack_policy_external.py`.
 
 Default pack before WP-1.3k (`SpectralGrid.regular(400, 2500, 5)`, default selection, policy and processing,
@@ -1118,6 +1155,7 @@ entry; the 4.9 MB exclusion report is 78 KB as a section).
 | `licence_policy` | The policy: name, allowed keys, pinned references, `admit_any_stated`, description. |
 | `processing` | The `ProcessingOptions`. |
 | `class_rules` | The ordered class rules. |
+| `class_rule_matches` | (2.2.0) Per class rule, the spectra it gave their class at build time (null: not recorded, a pack upgraded from 2.1). |
 | `licences_included` | Licence to number of spectra in the pack. |
 | `attributions` | (2.2.0) The citations and notices the pack's licences require (3.1); derived from the records and checked on load. |
 | `content_sha256` | The content hash (6.4). |
@@ -1186,7 +1224,7 @@ A patch changes no field.
 | 2.1.0 | **Minor** (WP-1.3h). Added record columns: `reflectance_tier`, `scale`, `measurement_instrument_type`, `simulated`, `bandpass_fwhm_nm`, `bin_mean_count`, `point_value_count`, `point_value_low_nm`, `point_value_high_nm`, `point_ranges_recorded` (10 of the 48 record columns); no footer key. The selection records `include_simulated`. |
 | 2.1.1 | **Patch** (WP-1.11). No change to the file: the record fields `missing_ranges_nm` and `clip_ranges_nm` are renamed `missing_ranges_nm` and `clip_ranges_nm` in the API (the unit is in the name); the columns `missing_low_nm`, `missing_high_nm`, `missing_reason`, `clip_first_nm`, `clip_last_nm` and `clip_sign` are the same as in 2.1.0. A 2.1.0 file is read as it is (any patch of 2.1 is); a reader of 2.1.0 reads a 2.1.1 file. The old field names are not kept as aliases. |
 
-| 2.2.0 | **Minor** (WP-1.3k). Added record column `geometry_assumed` (bool, not null, last; 49 record columns) and footer key `attributions`; the selection records `assume_laboratory_geometry`. Additive, so a minor: a 2.1.x reader would not understand either and refuses the file. |
+| 2.2.0 | **Minor** (WP-1.3k). Added record column `geometry_assumed` (bool, not null, last; 49 record columns) and footer keys `attributions` and `class_rule_matches`; the selection records `assume_laboratory_geometry`. Additive, so a minor: a 2.1.x reader would not understand either and refuses the file. |
 
 A change that adds a field in a later release is a new minor (2.3.0), with its row added here.
 
@@ -1195,7 +1233,8 @@ admitted unknown geometry unless it was listed, and then it was not an assumptio
 `attributions` is derived from the records and sources (so a 2.1 pack built with `ANY_STATED` that
 holds ECOSTRESS or SLUM spectra gains them). The selection of an older pack is read with
 `assume_laboratory_geometry` false, which is what it did. A 2.1 file with a `geometry_assumed`
-column or an `attributions` key is refused, as is a 2.2 file missing either.
+column or a 2.2 footer key is refused, as is a 2.2 file missing one. `class_rule_matches` of an
+upgraded pack is one null per rule.
 
 **Reading an older minor version.** A file of format 2.0.x is read: its recorded hash is checked
 with the 2.0 encoding (the 38 record columns it had), then the new columns are filled from what
@@ -1321,7 +1360,12 @@ In this order; each failure is a `MaterialPackFormatError` (or a subclass) namin
    * a recorded policy named like a built-in policy (`commercial_redistributable`, `any_stated`)
      may not admit anything the built-in does not (so false entries are refused); a narrower one
      loads;
-   * `licences_included` equals the count of the spectra's licences;
+   * `licences_included` equals the count of the spectra's licences, `attributions` equals the
+     list derived from them (3.1), and `class_rule_matches` has one count (or null) per rule, no
+     more in all than the spectra the build saw;
+   * where the selection records `geometries`: a spectrum of `unknown` geometry that is not
+     flagged needs `unknown` listed; a flagged one needs `assume_laboratory_geometry` on,
+     `unknown` not listed, `simulated` not true and no imaging spectrometer;
    * every spectrum's `citation` is the one the stored sources give for its collection and dataset,
      and its `source_file` is the file the sources record for its collection;
    * no id is both in the pack and in the exclusion report, and for each collection spectra plus
