@@ -11,8 +11,9 @@ The header has ``samples`` (columns), ``lines`` (rows), ``bands``, ``header offs
 ``file type = ENVI Standard``, ``data type``, ``interleave`` (bsq, bil or bip), ``byte order``
 (0 little-endian, 1 big-endian), ``wavelength units = Nanometers``, ``wavelength``, ``fwhm``
 and ``band names`` (when the layer has them), a ``description`` naming the provenance file,
-and ``orss ...`` keys carrying the layer's name, kind, unit, nodata and the provenance
-pointer. Data types: 1 uint8, 2 int16, 3 int32, 4 float32, 5 float64, 12 uint16.
+and ``orss ...`` keys carrying the layer's name, kind, unit, nodata, the provenance
+pointer and the SHA-256 of the data file (``orss data sha256``, verified on a read into
+memory). Data types: 1 uint8, 2 int16, 3 int32, 4 float32, 5 float64, 12 uint16.
 
 :func:`read_envi` reads such bundles and third-party ENVI files. It treats every file as
 untrusted: the header is read with a size limit and parsed strictly, declared dimensions are
@@ -140,6 +141,7 @@ def _header_text(
     byte_order: ByteOrder,
     provenance_file: str,
     provenance_sha256: str,
+    data_sha256: str,
 ) -> str:
     rows, cols, bands = layer.shape
     fields: list[tuple[str, str]] = [
@@ -182,28 +184,40 @@ def _header_text(
     fields += [
         ("orss provenance file", provenance_file),
         ("orss provenance sha256", provenance_sha256),
+        ("orss data sha256", data_sha256),
     ]
     return "ENVI\n" + "".join(f"{key} = {value}\n" for key, value in fields)
 
 
 def _write_data(
     handle: BinaryIO, data: NDArray[Any], dtype: np.dtype[Any], interleave: Interleave
-) -> None:
+) -> str:
+    """Write the samples in file order and return the SHA-256 (hex) of the bytes written.
+
+    Every chunk is written strictly sequentially (``bsq`` loops over bands, then row blocks),
+    so the digest is computed from the bytes already in hand: no second pass over the file and
+    no second copy in memory.
+    """
     rows, cols, bands = data.shape
     row_bytes = cols * bands * dtype.itemsize
     block_rows = max(1, WRITE_BLOCK_BYTES // row_bytes)
-    band_bytes = rows * cols * dtype.itemsize
-    for r0 in range(0, rows, block_rows):
-        r1 = min(r0 + block_rows, rows)
-        block = data[r0:r1]
-        if interleave == "bip":
-            handle.write(np.ascontiguousarray(block, dtype=dtype).tobytes())
-        elif interleave == "bil":
-            handle.write(np.ascontiguousarray(block.transpose(0, 2, 1), dtype=dtype).tobytes())
-        else:
-            for band in range(bands):
-                handle.seek(band * band_bytes + r0 * cols * dtype.itemsize)
-                handle.write(np.ascontiguousarray(block[:, :, band], dtype=dtype).tobytes())
+    digest = hashlib.sha256()
+
+    def emit(chunk: NDArray[Any]) -> None:
+        raw = np.ascontiguousarray(chunk, dtype=dtype)
+        digest.update(raw.data)
+        handle.write(raw.data)
+
+    if interleave == "bsq":
+        band_rows = max(1, WRITE_BLOCK_BYTES // (cols * dtype.itemsize))
+        for band in range(bands):
+            for r0 in range(0, rows, band_rows):
+                emit(data[r0 : r0 + band_rows, :, band])
+    else:
+        for r0 in range(0, rows, block_rows):
+            block = data[r0 : r0 + block_rows]
+            emit(block if interleave == "bip" else block.transpose(0, 2, 1))
+    return digest.hexdigest()
 
 
 def write_envi(
@@ -260,21 +274,28 @@ def write_envi(
     file_dtype = selected.dtype.newbyteorder("<" if byte_order == "little" else ">")
     provenance_bytes = provenance.to_json_bytes()
     provenance_file = selected.name + PROVENANCE_SUFFIX
-    header = _header_text(
-        selected,
-        code=code,
-        interleave=interleave,
-        byte_order=byte_order,
-        provenance_file=provenance_file,
-        provenance_sha256=hashlib.sha256(provenance_bytes).hexdigest(),
-    )
+
+    provenance_sha256 = hashlib.sha256(provenance_bytes).hexdigest()
+
+    def header_bytes_for(data_sha256: str) -> bytes:
+        text = _header_text(
+            selected,
+            code=code,
+            interleave=interleave,
+            byte_order=byte_order,
+            provenance_file=provenance_file,
+            provenance_sha256=provenance_sha256,
+            data_sha256=data_sha256,
+        )
+        return text.encode("ascii")
+
     if selected.description != selected.description.strip():
         raise InvalidProductError(
             f"layer {layer!r}: description has leading or trailing spaces, which an ENVI header "
             "cannot keep; remove them"
         )
     try:
-        header_bytes = header.encode("ascii")
+        header_bytes_for("0" * 64)  # the header's only free text is validated before the commit
     except UnicodeEncodeError as exc:
         raise InvalidProductError(
             f"layer {layer!r}: the description must be ASCII to be written to an ENVI header "
@@ -285,9 +306,9 @@ def write_envi(
         target.parent, name, overwrite=overwrite, replaceable=_replaceable_bundle
     ) as tmp:
         with (tmp / (selected.name + DATA_SUFFIX)).open("xb") as handle:
-            _write_data(handle, selected.data, file_dtype, interleave)
+            data_sha256 = _write_data(handle, selected.data, file_dtype, interleave)
         (tmp / provenance_file).write_bytes(provenance_bytes)
-        (tmp / (selected.name + HEADER_SUFFIX)).write_bytes(header_bytes)
+        (tmp / (selected.name + HEADER_SUFFIX)).write_bytes(header_bytes_for(data_sha256))
     return target
 
 
@@ -611,6 +632,23 @@ def _read_provenance(
         raise CorruptProductError(f"provenance file {name!r}: {exc}") from exc
 
 
+_SHA256_HEX = re.compile(r"[0-9a-fA-F]{64}")
+
+
+def _expected_data_digest(fields: Mapping[str, str | tuple[str, ...]]) -> str | None:
+    """The data file's SHA-256 recorded by ORSS (lower case), or ``None`` if the header has none
+    (third-party headers and headers from before the line existed)."""
+    text = _scalar(fields, "orss data sha256")
+    if text is None:
+        return None
+    if not _SHA256_HEX.fullmatch(text.strip()):
+        raise CorruptProductError(
+            "ENVI header 'orss data sha256' must be 64 hexadecimal digits, "
+            f"got {text.strip()[:80]!r}"
+        )
+    return text.strip().lower()
+
+
 def _integer_nodata(text: str, what: str) -> int:
     """An integer written as an integer, or as a float with no fractional part (``0.0``)."""
     text = text.strip()
@@ -717,19 +755,26 @@ def read_envi(
             is truncated or its storage disappears while the map is alive, any later access
             ends the whole process with ``SIGBUS``, which Python cannot catch. Use it only
             for local files that no other process can modify; never in a server that reads
-            files other people control.
+            files other people control. **A memory map does not verify the data file's
+            SHA-256** (that needs a full read, which defeats the map): the provenance is
+            still checked, but the data could be a different file than the one the header
+            describes. Read with ``mmap=False`` when that matters.
         ignore_unbound_provenance: by default a provenance file that the header does not bind
             with an ``orss provenance sha256`` line is refused (it could be anyone's). ``True``
             reads the data and returns the product without provenance instead.
 
     For ORSS bundles, the layer's name, kind, unit, nodata and description and the product's
     provenance are restored (the provenance file must match its recorded SHA-256, written in
-    lower or upper case hex). For third-party files the layer is kind ``other`` with unit
-    ``unknown`` (or what ``orss`` keys say), named after the header file if that is a valid
-    layer name, and the product has no provenance. A header may start with a UTF-8
-    byte-order mark. Wavelengths in micrometres are converted to nm. ``wavelength units =
-    Unknown`` (any case) means no unit is stated, and a unit is never guessed: the layer then
-    has no band table (the ``wavelength``, ``fwhm`` and ``band names`` fields are dropped).
+    lower or upper case hex). When the header has an ``orss data sha256`` line and the data
+    is read into memory, the data file must match it (hashed while it is read, no second
+    pass): a replaced ``.img`` under an intact header is refused. A header without the line
+    (third-party files, older bundles) is read as before. For third-party files the layer is
+    kind ``other`` with unit ``unknown`` (or what ``orss`` keys say), named after the header
+    file if that is a valid layer name, and the product has no provenance. A header may start
+    with a UTF-8 byte-order mark. Wavelengths in micrometres are converted to nm.
+    ``wavelength units = Unknown`` (any case) means no unit is stated, and a unit is never
+    guessed: the layer then has no band table (the ``wavelength``, ``fwhm`` and
+    ``band names`` fields are dropped).
     ``data ignore value`` is honoured: an integer layer's value may be written ``0`` or
     ``0.0`` but not ``0.5``; a float layer's ``nan`` becomes nodata NaN, and a finite
     value has its samples replaced by NaN (which needs ``mmap=False``).
@@ -740,7 +785,8 @@ def read_envi(
             plain file name in the header's directory.
         LimitExceededError: header or declared dimensions beyond ``limits``.
         CorruptProductError: malformed header, data size that does not match the header,
-            inconsistent metadata, provenance mismatch or unbound provenance.
+            inconsistent metadata, provenance mismatch or unbound provenance, or (with
+            ``mmap=False``) a data file whose SHA-256 differs from the header's.
         UnsupportedProductError: unsupported data type, interleave or wavelength unit; a
             directory that is not a single bundle; a finite float ignore value with
             ``mmap=True``.
@@ -784,6 +830,7 @@ def _read_envi(
             f"ENVI 'data ignore value' {meta.ignore_sentinel!r} of a float layer must be turned "
             "into NaN, which needs the data in memory: read with mmap=False"
         )
+    expected_digest = _expected_data_digest(header.fields)
     provenance = _read_provenance(
         header_path, header.fields, limits, ignore_unbound=ignore_unbound_provenance
     )
@@ -812,14 +859,34 @@ def _read_envi(
                 )
             else:
                 raw = np.empty(shape_file, dtype=header.dtype)
-                handle.seek(header.header_offset)
+                digest = hashlib.sha256() if expected_digest is not None else None
+                if digest is not None and header.header_offset:
+                    # the recorded digest covers the whole file, so hash the skipped bytes too
+                    left = header.header_offset
+                    while left:
+                        piece = handle.read(min(left, 1 << 20))
+                        if not piece:  # pragma: no cover - the size was checked above
+                            raise CorruptProductError("ENVI data file ended early")
+                        digest.update(piece)
+                        left -= len(piece)
+                else:
+                    handle.seek(header.header_offset)
                 view = memoryview(raw.reshape(-1).view(np.uint8))
                 done = 0
                 while done < nbytes:
                     count = handle.readinto(view[done:])
                     if not count:
                         raise CorruptProductError("ENVI data file ended early (it was truncated)")
+                    if digest is not None:
+                        digest.update(view[done : done + count])
                     done += count
+                if digest is not None and digest.hexdigest() != expected_digest:
+                    raise CorruptProductError(
+                        f"ENVI data file {str(data_path)!r} does not match the SHA-256 recorded "
+                        "in its header ('orss data sha256'): the data file was replaced or "
+                        "altered after the header was written. Do not trust this data or its "
+                        "provenance"
+                    )
                 if not raw.dtype.isnative:
                     raw = raw.byteswap(inplace=True).view(raw.dtype.newbyteorder("="))
                 if meta.ignore_sentinel is not None:

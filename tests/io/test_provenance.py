@@ -151,7 +151,7 @@ def test_hash_validated(bad: Any) -> None:
 def test_whitespace_only_renderer_name_refused(name: str, bad: str) -> None:
     """WP-1.7g finding 6: a renderer name of only spaces is refused (it is printable, so the
     text rule alone accepts it); a name with surrounding spaces and content is kept as is."""
-    with pytest.raises(InvalidProductError, match="renderer_name.*whitespace"):
+    with pytest.raises(InvalidProductError, match=r"renderer_name.*whitespace"):
         Provenance(**fields(**{name: bad}))
     assert Provenance(**fields(renderer_name=" a ")).renderer_name == " a "
 
@@ -587,7 +587,7 @@ def test_extra_strings_at_any_depth_follow_the_text_rule(bad: str) -> None:
     for extra in ({"a": bad}, {"a": [{"b": [bad]}]}, {"a": {"b": {"c": bad}}}):
         with pytest.raises(InvalidProductError, match=r"extra.*printable"):
             Provenance(**fields(extra=extra))
-    with pytest.raises(InvalidProductError, match="extra key.*printable"):
+    with pytest.raises(InvalidProductError, match=r"extra key.*printable"):
         Provenance(**fields(extra={bad: 1}))
     data = good_dict()
     data["extra"] = {"note": [bad]}

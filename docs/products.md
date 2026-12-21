@@ -201,7 +201,8 @@ The header has `samples` (columns), `lines` (rows), `bands`, `header offset = 0`
 `wavelength units = Nanometers`, `wavelength`, `fwhm` and `band names` (when the layer has
 them), `data ignore value` (integer layers with a nodata value), a `description` naming the
 provenance file, and `orss ...` keys: format version, layer name, kind, unit, description,
-nodata, and the provenance file name with its SHA-256 (the reader checks it).
+nodata, the provenance file name with its SHA-256 (`orss provenance sha256`) and the SHA-256
+of the data file (`orss data sha256`). The reader checks both.
 
 * **Data types:** 1 uint8, 2 int16, 3 int32, 4 float32, 5 float64, 12 uint16. Layers of any
   other dtype are refused (`InvalidProductError`).
@@ -218,6 +219,12 @@ nodata, and the provenance file name with its SHA-256 (the reader checks it).
   directory is read only if it holds exactly one bundle; a provenance file that the header
   does not bind with an `orss provenance sha256` line is refused unless
   `ignore_unbound_provenance=True`.
+* **The data file is bound to its header.** Reading into memory (the default) hashes the
+  data file while it is read (one pass) and refuses a file whose SHA-256 differs from the
+  header's `orss data sha256` (hex in either case), so a replaced `.img` under an intact header
+  and provenance is not returned with the original provenance. `mmap=True` does **not**
+  verify (that needs a full read); a header without the line (third-party files, older
+  bundles) is read as before.
 
 ```python
 bundle = write_envi(product, "radiance", workdir, "radiance.envi", interleave="bil")
