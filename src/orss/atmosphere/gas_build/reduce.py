@@ -69,10 +69,10 @@ class Grid:
             int(np.floor(1e7 / high / self.step_cm1)),
             int(np.ceil(1e7 / low / self.step_cm1)) + 1,
         )
-        nu = k * self.step_cm1
+        nu = np.asarray(k * self.step_cm1, dtype=np.float64)
         cell = np.searchsorted(self.cell_edges_nm, 1e7 / nu, side="right") - 1
         keep = (cell >= first_cell) & (cell < last_cell)
-        return nu[keep], cell[keep]
+        return nu[keep], cell[keep].astype(np.int64)
 
 
 def chunk_cells(grid: Grid, *, max_cm1: float = 400.0, max_cells: int = 48) -> list[range]:
@@ -167,9 +167,7 @@ def _direct_pieces(
     }
 
 
-def _transmittance(
-    pieces: Sequence[dict[str, FloatArray]], paths: Sequence[Path_]
-) -> FloatArray:
+def _transmittance(pieces: Sequence[dict[str, FloatArray]], paths: Sequence[Path_]) -> FloatArray:
     """``(n_atmospheres * n_paths, n_points)``."""
     rows = [
         np.exp(

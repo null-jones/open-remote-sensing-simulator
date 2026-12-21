@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-__all__ = ["BandAccuracy", "REGIONS_NM", "accuracy_report", "band_accuracy"]
+__all__ = ["REGIONS_NM", "BandAccuracy", "accuracy_report", "band_accuracy"]
 
 FloatArray = NDArray[np.float64]
 
@@ -112,6 +112,8 @@ def accuracy_report(
         )
 
     for width in (1, 3, 10, 30):
+        if reference.shape[-1] < width:
+            continue
         a = band_accuracy(_bands(reference, width), _bands(approximate, width))
         lines.append(row(f"all, {width} nm", a))
     for width in (3, 10):

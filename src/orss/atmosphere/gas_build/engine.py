@@ -121,10 +121,11 @@ def pedestal(
         return total[:-1]
     nu0 = lines.wavenumber_cm1[first:last]
     ratio = np.zeros(int(lines.isotopologue.max()) + 1)
-    for iso, value in partition_ratio.items():
+    for iso, q in partition_ratio.items():
         if iso < ratio.size:
-            ratio[iso] = value
-    t, p = temperature_k, pressure_hpa * 100.0 / _P_REF_PA
+            ratio[iso] = q
+    t = temperature_k
+    p = pressure_hpa * 100.0 / _P_REF_PA
     p_self = water_mole_fraction * p
     strength = (
         lines.intensity[first:last]
@@ -211,11 +212,13 @@ class SasktranEngine:
         temperature_k: FloatArray,
         water_mole_fraction: FloatArray,
     ) -> FloatArray:
-        pa = pressure_hpa * 100.0
+        # SASKTRAN2 panics on arrays that are not contiguous.
+        nu = np.ascontiguousarray(wavenumber_cm1, dtype=np.float64)
+        t_k = np.ascontiguousarray(temperature_k, dtype=np.float64)
+        pa = np.ascontiguousarray(pressure_hpa * 100.0, dtype=np.float64)
+        p_self = np.ascontiguousarray(water_mole_fraction * pa, dtype=np.float64)
         result = np.array(
-            self._absorber(gas)._internal.cross_section(
-                wavenumber_cm1, temperature_k, pa, water_mole_fraction * pa
-            ),
+            self._absorber(gas)._internal.cross_section(nu, t_k, pa, p_self),
             dtype=np.float64,
         )
         result *= 1e4  # m2 to cm2
