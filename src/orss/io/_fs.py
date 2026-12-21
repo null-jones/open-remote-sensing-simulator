@@ -61,6 +61,7 @@ FILE_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _O_BINARY = getattr(os, "O_BINARY", 0)
+_O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)  # opening a FIFO must not wait for a writer
 _COMMIT_ATTEMPTS = 8
 
 
@@ -301,16 +302,19 @@ def open_untrusted(path: Path, what: str) -> tuple[io.BufferedReader, int]:
     if stat.S_ISLNK(info.st_mode):
         raise UnsafePathError(f"refusing to read {what} through the symlink {str(path)!r}")
     try:
-        fd = os.open(path, os.O_RDONLY | _O_NOFOLLOW | _O_BINARY)
+        fd = os.open(path, os.O_RDONLY | _O_NOFOLLOW | _O_BINARY | _O_NONBLOCK)
     except OSError as exc:
         if exc.errno == errno.ELOOP:
             raise UnsafePathError(f"refusing to read {what} through a symlink") from exc
         raise ProductNotFoundError(f"cannot open {what} {str(path)!r}: {exc}") from exc
-    handle = os.fdopen(fd, "rb")
-    info = os.fstat(handle.fileno())
-    if not stat.S_ISREG(info.st_mode):
-        handle.close()
-        raise UnsafePathError(f"{what} {str(path)!r} is not a regular file")
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise UnsafePathError(f"{what} {str(path)!r} is not a regular file")
+        handle = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
     return handle, int(info.st_size)
 
 

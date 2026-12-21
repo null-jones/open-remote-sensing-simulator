@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, fields
 
-from orss.errors import InvalidProductError, LimitExceededError
+from orss.errors import CorruptProductError, InvalidProductError, LimitExceededError
 
 __all__ = ["DEFAULT_READ_LIMITS", "ReadLimits", "check_layer_size"]
 
@@ -64,8 +64,16 @@ def check_layer_size(shape: tuple[int, ...], itemsize: int, limits: ReadLimits, 
     layer's byte count.
 
     Raises:
+        CorruptProductError: a dimension or the item size is not a positive integer (a
+            negative or zero declared size is never valid).
         LimitExceededError: any dimension or the byte count is above its limit.
     """
+    for size in (*shape, itemsize):
+        if isinstance(size, bool) or not isinstance(size, int) or size < 1:
+            raise CorruptProductError(
+                f"{what}: declared shape {shape} with item size {itemsize} must be positive "
+                "integers"
+            )
     names = ("rows", "cols", "bands")
     bounds = (limits.max_rows, limits.max_cols, limits.max_bands)
     for axis, (size, bound, label) in enumerate(zip(shape, bounds, names, strict=False)):
