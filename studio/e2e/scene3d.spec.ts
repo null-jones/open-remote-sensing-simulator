@@ -1,0 +1,475 @@
+// WP-2.3b: the 3D view, driven in a real browser against the real server.
+import type { APIRequestContext, Page } from '@playwright/test';
+
+import { createProject, expect, saveExample, shot, test } from './server';
+
+type Vec = [number, number, number];
+
+const colour = (rgb: 'red' | 'blue' | 'green') => {
+  const at = { red: [0.7, 0.03, 0.03], blue: [0.03, 0.05, 0.6], green: [0.04, 0.5, 0.05] }[rgb];
+  // Flat from 580 nm (red), below 500 nm (blue) or between (green).
+  const [r, g, b] = at as [number, number, number];
+  return `reflectance: {type: tabulated, wavelength_nm: [380, 490, 500, 580, 590, 900], values: [${b}, ${b}, ${g}, ${g}, ${r}, ${r}]}`;
+};
+
+const box = (name: string, east: number, north: number, material: string, id: number, more = '') =>
+  `  ${name}:
+    geometry: {type: box, size_m: [4, 4, 2]}
+    transform: {translation_m: [${east}, ${north}, 1]}
+    material: ${material}
+    semantic_class: ${name}
+    instance_id: ${id}
+${more}`;
+
+// A level grey ground under a sun at zenith 30 in the south: a level surface in sun shows
+// exactly its own colour. Red is east, blue is north, green is west; north-east is empty.
+const COMPASS = `kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 30, solar_azimuth_deg: 180}
+ground: {material: grey}
+objects:
+${box('east_box', 12, 0, 'red', 1)}${box('north_box', 0, 12, 'blue', 2)}${box('west_box', -12, 0, 'green', 3)}materials:
+  grey: {reflectance: 0.5}
+  red: {${colour('red')}}
+  blue: {${colour('blue')}}
+  green: {${colour('green')}}
+`;
+
+const run = (scene: string, extra = '') => `kind: run
+schema_version: 0
+scene: {path: scenes/${scene}.yaml}
+sensor: {path: sensors/uav.yaml}
+atmosphere: {path: atmospheres/clear.yaml}
+seed: 1
+outputs: [radiance]
+${extra}`;
+
+async function put(
+  request: APIRequestContext,
+  slug: string,
+  kind: string,
+  name: string,
+  content: string,
+) {
+  const url = `/api/v1/projects/${slug}/documents/${kind}/${name}`;
+  const head = await request.get(`${url}/history?limit=1`);
+  const base = head.ok() ? (await head.json()).revisions[0].revision_id : null;
+  const response = await request.put(url, {
+    data: { content, base_revision: base, author: 'test' },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+}
+
+async function project(request: APIRequestContext, slug: string) {
+  await createProject(request, slug);
+  await saveExample(request, slug, 'sensor', 'uav_multispectral', 'uav');
+  await saveExample(request, slug, 'atmosphere', 'clear_continental', 'clear');
+  await put(request, slug, 'scene', 'compass', COMPASS);
+}
+
+const canvas = (page: Page) => page.getByRole('application');
+
+/** Wait until the picture of the current documents is drawn. */
+async function drawn(page: Page) {
+  await expect(canvas(page)).toHaveAttribute('data-frames', /\d+/);
+  await expect(page.getByText('Loading the 3D view')).toHaveCount(0);
+}
+
+/** Where a point of the scene (east, north, up) is on the page, by the camera in use. */
+async function at(page: Page, point: Vec) {
+  return canvas(page).evaluate((element, p) => {
+    const stage = (element as unknown as { orssStage: { project(p: Vec): [number, number] } })
+      .orssStage;
+    const [x, y] = stage.project(p as Vec);
+    const rect = element.getBoundingClientRect();
+    return { x, y, page: [rect.left + x, rect.top + y] as [number, number] };
+  }, point);
+}
+
+/** The colour drawn at a point of the canvas, read from its own pixels. */
+async function pixel(page: Page, x: number, y: number) {
+  await page.waitForTimeout(150); // a frame after the last change
+  return canvas(page).evaluate(
+    (element, [px, py]) => {
+      const source = element as HTMLCanvasElement;
+      const copy = document.createElement('canvas');
+      copy.width = copy.height = 1;
+      const context = copy.getContext('2d')!;
+      const scale = source.width / source.clientWidth;
+      context.drawImage(source, px! * scale, py! * scale, 1, 1, 0, 0, 1, 1);
+      return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3) as Vec;
+    },
+    [x, y],
+  );
+}
+
+const colourAt = async (page: Page, point: Vec) => {
+  const found = await at(page, point);
+  return pixel(page, found.x, found.y);
+};
+
+const dominant = ([r, g, b]: Vec) =>
+  r > g + 40 && r > b + 40 ? 'red' : g > r + 40 && g > b + 40 ? 'green' : b > r + 40 ? 'blue' : '';
+
+test('from above, east is right, north is up and nothing is mirrored', async ({
+  page,
+  request,
+}) => {
+  await project(request, 'top');
+  await page.goto('/p/top/view3d/scene/compass');
+  await drawn(page);
+  await page.getByRole('button', { name: 'Top' }).click();
+  const middle = await at(page, [0, 0, 0]);
+  const east = await at(page, [12, 0, 2]);
+  const north = await at(page, [0, 12, 2]);
+  const west = await at(page, [-12, 0, 2]);
+  expect(east.x).toBeGreaterThan(middle.x + 50);
+  expect(Math.abs(east.y - middle.y)).toBeLessThan(2);
+  expect(north.y).toBeLessThan(middle.y - 50);
+  expect(Math.abs(north.x - middle.x)).toBeLessThan(2);
+  expect(west.x).toBeLessThan(middle.x - 50);
+  // And the pixels there are what stands there.
+  expect(dominant(await pixel(page, east.x, east.y))).toBe('red');
+  expect(dominant(await pixel(page, north.x, north.y))).toBe('blue');
+  expect(dominant(await pixel(page, west.x, west.y))).toBe('green');
+  expect(dominant(await colourAt(page, [0, -12, 0]))).toBe('');
+  // The north arrow points up.
+  await expect(page.locator('.view3d-north svg')).toHaveAttribute('style', /rotate\(-?0(\.0+)?/);
+  await shot(page, '3d-top-dark');
+});
+
+test('a level surface in the sun shows the colour of its reflectance, and casts shadows north', async ({
+  page,
+  request,
+}) => {
+  await project(request, 'colour');
+  await page.goto('/p/colour/view3d/scene/compass');
+  await drawn(page);
+  await page.getByRole('button', { name: 'Top' }).click();
+  // sRGB of linear 0.5 is 188 (IEC 61966-2-1); 3 units for the renderer's rounding.
+  for (const channel of await colourAt(page, [8, 8, 0]))
+    expect(Math.abs(channel - 188)).toBeLessThan(4);
+  // The sun is in the south: the shadow of a box lies to its north, not to its south.
+  const north = await colourAt(page, [12, 2.6, 0]);
+  const south = await colourAt(page, [12, -2.6, 0]);
+  expect(north[0]).toBeLessThan(south[0] - 40);
+  await expect(page.getByText('Quick preview, not a simulated image:')).toBeVisible();
+  await expect(page.getByText(/zenith 30\.0°, azimuth 180\.0°/)).toBeVisible();
+});
+
+test('from the sensor, the footprint corners are the image corners', async ({ page, request }) => {
+  await project(request, 'sensor');
+  await put(
+    request,
+    'sensor',
+    'run',
+    'oblique',
+    run('compass', 'acquisition: {view_zenith_deg: 25, view_azimuth_deg: 120}\n'),
+  );
+  await page.goto('/p/sensor/view3d/run/oblique');
+  await drawn(page);
+  await page.getByRole('button', { name: 'From sensor' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-view', 'sensor');
+  const info = await (await request.get('/api/v1/projects/sensor/view3d?run=oblique')).json();
+  const size = await canvas(page).evaluate((e) => [e.clientWidth, e.clientHeight]);
+  const corners: [number, number][] = [
+    [0, 0],
+    [size[0]!, 0],
+    [size[0]!, size[1]!],
+    [0, size[1]!],
+  ];
+  // The canvas has the image's shape, and each corner of the footprint lands in its corner.
+  expect(size[0]! / size[1]!).toBeCloseTo(info.camera.columns / info.camera.rows, 2);
+  for (const [i, [east, north]] of (info.camera.footprint_m as [number, number][]).entries()) {
+    const found = await at(page, [east, north, 0]);
+    expect(Math.abs(found.x - corners[i]![0])).toBeLessThan(1);
+    expect(Math.abs(found.y - corners[i]![1])).toBeLessThan(1);
+  }
+  expect(dominant(await colourAt(page, [12, 0, 2]))).toBe('red');
+  await shot(page, '3d-sensor-dark');
+});
+
+test("the run's own sun is used and said", async ({ page, request }) => {
+  await project(request, 'sun');
+  await put(
+    request,
+    'sun',
+    'run',
+    'noon',
+    run('compass', 'acquisition: {solar_zenith_deg: 5, solar_azimuth_deg: 90}\n'),
+  );
+  await page.goto('/p/sun/view3d/run/noon');
+  await drawn(page);
+  await expect(page.getByText(/the run's own sun.*zenith 5\.0°, azimuth 90\.0°/)).toBeVisible();
+});
+
+test('clicking an object tells all about it and leads to it in the document and back', async ({
+  page,
+  request,
+}) => {
+  await project(request, 'pick');
+  await page.goto('/p/pick/view3d/scene/compass');
+  await drawn(page);
+  await page.getByRole('button', { name: 'Top' }).click();
+  const north = await at(page, [0, 12, 2]);
+  await page.mouse.click(...north.page);
+  const selected = page.getByRole('region', { name: 'Selected' });
+  await expect(selected.getByRole('heading')).toHaveText('north_box');
+  await expect(selected).toContainText('4.00 × 4.00 × 2.00 m');
+  await expect(selected).toContainText('2.00 m, base at 0.00 m');
+  await expect(selected).toContainText('blue');
+  await shot(page, '3d-picked-dark');
+  await selected.getByRole('link', { name: 'Show in document' }).click();
+  await expect(page).toHaveURL(/documents\/scene\/compass\?object=north_box/);
+  await expect(page.locator('.cm-activeLine')).toContainText('north_box:');
+  // And back: the object the cursor is in is selected in the view.
+  await page.locator('.cm-line', { hasText: 'semantic_class: west_box' }).click();
+  await page.getByRole('button', { name: '3D view', exact: true }).click();
+  await expect(page).toHaveURL(/view3d\/scene\/compass\?select=west_box/);
+  await expect(page.getByRole('region', { name: 'Selected' }).getByRole('heading')).toHaveText(
+    'west_box',
+  );
+});
+
+test('failing a geometry check marks the object', async ({ page, request }) => {
+  await project(request, 'marks');
+  await put(
+    request,
+    'marks',
+    'scene',
+    'sunk',
+    COMPASS.replace('translation_m: [0, 12, 1]', 'translation_m: [0, 12, -8]'),
+  );
+  await page.goto('/p/marks/view3d/scene/sunk');
+  await drawn(page);
+  await expect(
+    page.getByRole('button', { name: /north_box.*fails a geometry check/ }),
+  ).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Geometry checks' })).toContainText('north_box');
+});
+
+test('by class and by material colour each object by name', async ({ page, request }) => {
+  await project(request, 'modes');
+  await page.goto('/p/modes/view3d/scene/compass');
+  await drawn(page);
+  await page.getByRole('button', { name: 'Top' }).click();
+  const natural = await colourAt(page, [12, 0, 2]);
+  await page.getByRole('button', { name: 'By class' }).click();
+  const legend = page.getByRole('region', { name: 'Legend' });
+  await expect(legend).toContainText('east_box');
+  const byClass = await colourAt(page, [12, 0, 2]);
+  expect(byClass).not.toEqual(natural);
+  await shot(page, '3d-by-class-dark');
+  await page.getByRole('button', { name: 'By material' }).click();
+  await expect(legend).toContainText('grey');
+  await page.getByRole('button', { name: 'Natural colour' }).click();
+  expect(await colourAt(page, [12, 0, 2])).toEqual(natural);
+});
+
+test('the picture follows a saved document', async ({ page, request }) => {
+  await project(request, 'follow');
+  await page.goto('/p/follow/view3d/scene/compass');
+  await drawn(page);
+  await page.getByRole('button', { name: 'Top' }).click();
+  expect(dominant(await colourAt(page, [12, 12, 2]))).toBe('');
+  const before = await canvas(page).getAttribute('data-revision');
+  await put(
+    request,
+    'follow',
+    'scene',
+    'compass',
+    COMPASS.replace('translation_m: [12, 0, 1]', 'translation_m: [12, 12, 1]'),
+  );
+  await expect(canvas(page)).not.toHaveAttribute('data-revision', before!);
+  await expect.poll(async () => dominant(await colourAt(page, [12, 12, 2]))).toBe('red');
+  await expect(page.getByRole('button', { name: /east_box/ })).toContainText('12.00 N');
+});
+
+test('the last simulated picture of the run stands beside it', async ({
+  page,
+  request,
+  server,
+}) => {
+  await project(request, 'compare');
+  await put(request, 'compare', 'run', 'first', run('compass'));
+  await page.goto('/p/compare/view3d/run/first');
+  await drawn(page);
+  const beside = page.getByRole('region', { name: 'Last simulated picture' });
+  await expect(beside).toContainText('not produced a picture yet');
+  // A job of this run that writes a (synthetic) cube where jobs write theirs.
+  const submitted = await request.post('/api/v1/projects/compare/jobs', {
+    data: {
+      operation: 'test.sleep_count',
+      parameters: { steps: 1, step_interval_s: 0 },
+      run_name: 'first',
+      area: 'outputs',
+    },
+  });
+  const job = (await submitted.json()) as { job_id: string };
+  await expect
+    .poll(async () => (await (await request.get(`/api/v1/jobs/${job.job_id}`)).json()).state)
+    .toBe('succeeded');
+  server.sample('compare', job.job_id, 64, 80, 8);
+  await expect(beside.getByRole('img')).toBeVisible();
+  await expect
+    .poll(() => beside.getByRole('img').evaluate((i: HTMLImageElement) => i.naturalWidth))
+    .toBeGreaterThan(0);
+  await shot(page, '3d-compare-dark');
+});
+
+test('layered ground, scattered cars, light theme and a narrow window', async ({
+  page,
+  request,
+}) => {
+  await project(request, 'light');
+  await saveExample(request, 'light', 'scene', 'car_park_worn');
+  await put(request, 'light', 'run', 'park', run('car_park_worn'));
+  await page.goto('/p/light/view3d/run/park');
+  await drawn(page);
+  await page.getByLabel('Theme').selectOption('light');
+  await expect(page.getByRole('region', { name: 'About this preview' })).toContainText(
+    'cm per texel',
+  );
+  await shot(page, '3d-park-light');
+  await page.getByRole('button', { name: 'Top' }).click();
+  await page.waitForTimeout(200);
+  await shot(page, '3d-park-top-light');
+  await page.getByLabel('Theme').selectOption('dark');
+  await shot(page, '3d-park-top-dark');
+  await page.getByRole('button', { name: 'From sensor' }).click();
+  await page.waitForTimeout(200);
+  await shot(page, '3d-park-sensor-dark');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Reset' }).click();
+  await page.waitForTimeout(300);
+  const overflow = await page.evaluate(
+    () => document.querySelector('main')!.scrollWidth - document.querySelector('main')!.clientWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+  await expect(canvas(page)).toBeVisible();
+  await shot(page, '3d-narrow-dark');
+  await page.getByLabel('Theme').selectOption('light');
+  await page.getByRole('button', { name: /cars-0001/ }).click();
+  await shot(page, '3d-narrow-light');
+});
+
+test('everything works from the keyboard', async ({ page, request }) => {
+  await project(request, 'keys');
+  await put(request, 'keys', 'run', 'r', run('compass'));
+  await page.goto('/p/keys/view3d/run/r');
+  await drawn(page);
+  await canvas(page).focus();
+  const heading = page.getByRole('region', { name: 'Selected' }).getByRole('heading');
+  await page.keyboard.press(']');
+  await expect(heading).toHaveText('east_box');
+  await page.keyboard.press(']');
+  await expect(heading).toHaveText('north_box');
+  await page.keyboard.press('[');
+  await expect(heading).toHaveText('east_box');
+  await page.keyboard.press('t');
+  await expect(canvas(page)).toHaveAttribute('data-view', 'top');
+  const zoomed = async () => (await at(page, [12, 0, 2])).x;
+  const before = await zoomed();
+  await page.keyboard.press('+');
+  expect(await zoomed()).toBeGreaterThan(before + 10);
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(zoomed).toBeLessThan(before + 1000);
+  await page.keyboard.press('s');
+  await expect(canvas(page)).toHaveAttribute('data-view', 'sensor');
+  await page.keyboard.press('r');
+  await expect(canvas(page)).toHaveAttribute('data-view', 'orbit');
+  const start = await zoomed();
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(zoomed).not.toBe(start);
+  await page.keyboard.press('Escape');
+  await expect(heading).toHaveCount(0);
+  // The list is a way round the picture: Tab reaches it, Enter selects.
+  await page.getByRole('button', { name: /west_box/ }).focus();
+  await page.keyboard.press('Enter');
+  await expect(heading).toHaveText('west_box');
+});
+
+test('without WebGL it says so and still lists the scene', async ({ page, request }) => {
+  await project(request, 'nogl');
+  await page.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type: string, ...rest: unknown[]) {
+      if (type.includes('webgl')) return null;
+      return original.call(this, type as '2d', ...(rest as []));
+    } as typeof original;
+  });
+  await page.goto('/p/nogl/view3d/scene/compass');
+  await expect(page.getByRole('alert')).toContainText('WebGL is not available');
+  await expect(page.getByRole('button', { name: /north_box/ })).toContainText('12.00 N');
+  await shot(page, '3d-no-webgl-dark');
+});
+
+test('documents with errors and a refusal for size are explained', async ({ page, request }) => {
+  await project(request, 'errors');
+  await put(request, 'errors', 'run', 'later', run('compass'));
+  // The scene is changed so that it no longer fits the run's sensor.
+  await put(request, 'errors', 'scene', 'compass', COMPASS.replaceAll('590, 900]', '590, 700]'));
+  await page.goto('/p/errors/view3d/run/later');
+  await expect(page.getByRole('alert')).toContainText('documents have errors');
+  await expect(page.getByRole('alert')).toContainText('never extrapolated');
+  await shot(page, '3d-error-dark');
+  // No scene of primitives can exceed the limits (tests/api covers the real refusal with the
+  // limit lowered), so here the server's answer is put in its place.
+  await page.route('**/view3d?*', (route) =>
+    route.fulfill({
+      status: 422,
+      json: {
+        code: 'view_too_large',
+        message: 'the scene has 9000000 triangles; use meshes with fewer triangles',
+        error_type: 'ViewTooLargeError',
+        field_errors: [],
+        issues: [],
+        valid: [],
+        details: {},
+      },
+    }),
+  );
+  await page.goto('/p/errors/view3d/scene/compass');
+  await expect(page.getByRole('alert')).toContainText('too large to draw here');
+  await expect(page.getByRole('alert')).toContainText('fewer triangles');
+});
+
+test('5000 scattered objects: how long it takes', async ({ page, request }) => {
+  await project(request, 'many');
+  await put(
+    request,
+    'many',
+    'scene',
+    'many',
+    `kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 40, solar_azimuth_deg: 150}
+ground: {material: a}
+materials: {a: {reflectance: 0.1}, p: {reflectance: 0.6}, q: {reflectance: 0.2}}
+scatter:
+  s:
+    count: 5000
+    region: {type: rectangle, size_m: [1000, 1000]}
+    choices:
+      - {geometry: {type: box, size_m: [4.5, 1.8, 1.5]}, material: p, semantic_class: car}
+      - {geometry: {type: box, size_m: [5, 2, 2]}, material: q, semantic_class: van}
+`,
+  );
+  const started = Date.now();
+  await page.goto('/p/many/view3d/scene/many');
+  await drawn(page);
+  const first = Date.now() - started;
+  const frame = await canvas(page).evaluate((e) =>
+    (e as unknown as { orssStage: { frameTime(n: number): number } }).orssStage.frameTime(5),
+  );
+  const renderer = await page.evaluate(() => {
+    const gl = document.createElement('canvas').getContext('webgl2')!;
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    return info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : 'unknown';
+  });
+  const info = await (await request.get('/api/v1/projects/many/view3d?scene=many')).json();
+  console.log(
+    `5000 objects: first picture ${first} ms, frame ${frame.toFixed(0)} ms, GLB ${info.glb_bytes} bytes, ${info.triangles} triangles, ${renderer}`,
+  );
+  await shot(page, '3d-5000-dark');
+});

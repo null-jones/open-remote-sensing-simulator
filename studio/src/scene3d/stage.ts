@@ -1,0 +1,567 @@
+// The three.js side of the 3D view: no React. It draws on demand, not continuously.
+import {
+  AmbientLight,
+  Box3,
+  BoxGeometry,
+  BufferGeometry,
+  Color,
+  DirectionalLight,
+  DoubleSide,
+  EdgesGeometry,
+  Group,
+  InstancedMesh,
+  Line,
+  LineBasicMaterial,
+  LineSegments,
+  Material,
+  Matrix4,
+  Mesh,
+  MeshLambertMaterial,
+  MeshStandardMaterial,
+  Object3D,
+  OrthographicCamera,
+  PCFShadowMap,
+  PerspectiveCamera,
+  Raycaster,
+  Scene,
+  TextureLoader,
+  Vector2,
+  Vector3,
+  WebGLRenderer,
+} from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+
+import {
+  direction,
+  legend,
+  sunDirection,
+  toWorld,
+  verticalFovDeg,
+  type Info,
+  type Vec3,
+} from './geometry';
+
+export type Mode = 'natural' | 'class' | 'material';
+export type View = 'orbit' | 'top' | 'sensor';
+
+interface Extras {
+  id: string;
+  class: string;
+  material: string;
+  instance_id: number;
+  ground?: boolean;
+  placeholder?: boolean;
+}
+
+/** One drawn copy: the mesh (or instanced mesh and index) and what it is. */
+interface Copy {
+  mesh: Mesh | InstancedMesh;
+  index: number;
+  extras: Extras;
+}
+
+export interface Overlay {
+  /** Screen angle of north, degrees clockwise from up. */
+  north: number;
+  /** Ground metres per CSS pixel at the point looked at. */
+  metresPerPixel: number;
+}
+
+const SELECT = 0x35c8ff;
+const PROBLEM = 0xff5040;
+
+export class Stage {
+  private renderer: WebGLRenderer;
+  private scene = new Scene();
+  private content = new Group();
+  private marks = new Group();
+  private selection = new Group();
+  private footprint = new Group();
+  private sun = new DirectionalLight(0xffffff, 0);
+  private ambient = new AmbientLight(0xffffff, Math.PI);
+  private persp = new PerspectiveCamera(40, 1, 0.1, 1000);
+  private ortho = new OrthographicCamera(-1, 1, 1, -1, 0.1, 1000);
+  private controls: OrbitControls | undefined;
+  private copies: Copy[] = [];
+  private originals = new Map<Mesh, Material>();
+  private info: Info | undefined;
+  private mode: Mode = 'natural';
+  private selected: string | undefined;
+  private frame = 0;
+  private generation = 0;
+  view: View = 'orbit';
+  /** Times a frame has been drawn (for tests). */
+  frames = 0;
+  lastFrameMs = 0;
+
+  constructor(
+    private canvas: HTMLCanvasElement,
+    private events: { pick: (id: string | undefined) => void; overlay: (o: Overlay) => void },
+  ) {
+    this.renderer = new WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = PCFShadowMap;
+    this.renderer.setClearColor(0x0b0b0b);
+    this.scene.add(this.content, this.marks, this.selection, this.footprint);
+    this.scene.add(this.sun, this.sun.target, this.ambient);
+    let down: [number, number] | undefined;
+    canvas.addEventListener('pointerdown', (e) => (down = [e.clientX, e.clientY]));
+    canvas.addEventListener('pointerup', (e) => {
+      if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 4 && e.button === 0)
+        this.events.pick(this.pickAt(e.clientX, e.clientY));
+      down = undefined;
+    });
+  }
+
+  dispose() {
+    this.generation += 1;
+    cancelAnimationFrame(this.frame);
+    this.controls?.dispose();
+    this.clear();
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+  }
+
+  private clear() {
+    for (const group of [this.content, this.marks, this.selection, this.footprint]) {
+      group.traverse((o) => {
+        if (o instanceof Mesh || o instanceof Line) {
+          o.geometry.dispose();
+          const material = o.material as Material & { map?: { dispose(): void } | null };
+          material.map?.dispose();
+          material.dispose();
+        }
+        if (o instanceof InstancedMesh) o.dispose();
+      });
+      group.clear();
+    }
+    this.originals.forEach((m) => m.dispose());
+    this.originals.clear();
+    this.copies = [];
+  }
+
+  /** Show a model. `keepView` leaves the camera alone (the same scene saved again). */
+  async load(data: ArrayBuffer, info: Info, keepView: boolean) {
+    const generation = ++this.generation;
+    const loader = new GLTFLoader();
+    // Its default loader fetches blob: URLs, which the server's content security policy does
+    // not allow; images of blob: URLs it does, so textures are loaded as images.
+    loader.register((parser) => {
+      parser.textureLoader = new TextureLoader();
+      return { name: 'ORSS_image_textures' };
+    });
+    const gltf = await loader.parseAsync(data, '');
+    if (generation !== this.generation) return;
+    this.clear();
+    this.info = info;
+    this.content.add(gltf.scene);
+    this.content.updateMatrixWorld(true);
+    gltf.scene.traverse((object) => {
+      if (!(object instanceof Mesh)) return;
+      const old = object.material as MeshStandardMaterial;
+      const material = new MeshLambertMaterial({
+        color: old.color,
+        map: old.map,
+        side: old.side,
+        transparent: old.transparent,
+        opacity: old.opacity,
+        alphaTest: old.alphaTest,
+        flatShading: old.flatShading,
+      });
+      old.dispose();
+      object.material = material;
+      this.originals.set(object, material);
+      object.castShadow = !material.transparent;
+      object.receiveShadow = true;
+      let owner: Object3D | null = object;
+      while (owner && !owner.userData['id'] && !owner.userData['instances']) owner = owner.parent;
+      if (!owner) return;
+      const many = owner.userData['instances'] as Extras[] | undefined;
+      if (many && object instanceof InstancedMesh) {
+        object.computeBoundingSphere();
+        many.forEach((extras, index) => this.copies.push({ mesh: object, index, extras }));
+      } else this.copies.push({ mesh: object, index: 0, extras: owner.userData as Extras });
+    });
+    for (const copy of this.copies)
+      if (copy.extras.ground) {
+        copy.mesh.castShadow = false;
+      }
+    this.light();
+    this.drawFootprint();
+    this.drawMarks();
+    this.setMode(this.mode);
+    this.setSelected(this.selected);
+    if (!keepView) this.setView(info.camera && this.view === 'sensor' ? 'sensor' : 'orbit');
+    else this.setView(this.view, true);
+  }
+
+  private bounds() {
+    const info = this.info!;
+    const low = toWorld(info.bounds_min_m, info.origin_m);
+    const high = toWorld(info.bounds_max_m, info.origin_m);
+    const box = new Box3().setFromPoints([new Vector3(...low), new Vector3(...high)]);
+    const size = box.getSize(new Vector3());
+    const centre = box.getCenter(new Vector3());
+    const radius = Math.max(Math.hypot(size.x, size.y, size.z) / 2, 3);
+    return { box, size, centre, radius };
+  }
+
+  private light() {
+    const info = this.info!;
+    const sun = info.sun;
+    const { centre, radius, size } = this.bounds();
+    const towards = sun
+      ? new Vector3(...sunDirection(sun.zenith_deg, sun.azimuth_deg))
+      : new Vector3(0.2, 1, 0.3).normalize();
+    const height = Math.max(towards.y, 0.35);
+    // A level surface in full sun comes out in exactly its own colour.
+    this.sun.intensity = sun ? (Math.PI * 0.7) / height : Math.PI * 0.3;
+    this.ambient.intensity = sun ? Math.PI * 0.3 : Math.PI * (1 - 0.3 * towards.y);
+    // Shadows of the tallest thing must fall inside the shadow camera.
+    const reach = radius * 1.2 + Math.min(size.y / Math.max(towards.y, 0.1), radius * 3);
+    this.sun.position.copy(centre).addScaledVector(towards, reach * 2);
+    this.sun.target.position.copy(centre);
+    this.sun.castShadow = !!sun;
+    const shadow = this.sun.shadow;
+    const texels = Math.min(4096, this.renderer.capabilities.maxTextureSize);
+    shadow.mapSize.set(texels, texels);
+    shadow.map?.dispose();
+    shadow.map = null;
+    Object.assign(shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach });
+    shadow.camera.near = 0.1;
+    shadow.camera.far = reach * 4;
+    shadow.camera.updateProjectionMatrix();
+    shadow.normalBias = (2 * reach) / texels;
+    shadow.bias = -0.0002;
+  }
+
+  private line(points: Vec3[], colour: number, onTop = true) {
+    const geometry = new BufferGeometry().setFromPoints(points.map((p) => new Vector3(...p)));
+    const line = new Line(geometry, new LineBasicMaterial({ color: colour, depthTest: !onTop }));
+    line.renderOrder = 2;
+    return line;
+  }
+
+  private drawFootprint() {
+    const info = this.info!;
+    const corners = info.camera?.footprint_m;
+    if (!corners) return;
+    const points = [...corners, corners[0]!].map((c) => toWorld([c[0], c[1], 0], info.origin_m));
+    this.footprint.add(this.line(points, 0xffd000));
+  }
+
+  /** The oriented box of one copy, as edges. */
+  private outline(copy: Copy, colour: number) {
+    const geometry = copy.mesh.geometry;
+    geometry.computeBoundingBox();
+    const box = geometry.boundingBox!;
+    const size = box.getSize(new Vector3());
+    const centre = box.getCenter(new Vector3());
+    const local = new BoxGeometry(size.x, size.y, size.z).translate(centre.x, centre.y, centre.z);
+    const edges = new EdgesGeometry(local);
+    local.dispose();
+    const matrix = new Matrix4();
+    if (copy.mesh instanceof InstancedMesh) copy.mesh.getMatrixAt(copy.index, matrix);
+    matrix.premultiply(copy.mesh.matrixWorld);
+    edges.applyMatrix4(matrix);
+    const lines = new LineSegments(
+      edges,
+      new LineBasicMaterial({ color: colour, depthTest: false }),
+    );
+    lines.renderOrder = 3;
+    return lines;
+  }
+
+  private drawMarks() {
+    const bad = new Set(this.info!.objects.filter((o) => o.problems.length).map((o) => o.id));
+    const seen = new Set<string>();
+    for (const copy of this.copies) {
+      if (!bad.has(copy.extras.id) || seen.has(copy.extras.id)) continue;
+      seen.add(copy.extras.id);
+      this.marks.add(this.outline(copy, PROBLEM));
+    }
+  }
+
+  setSelected(id: string | undefined) {
+    this.selected = id;
+    this.selection.children.forEach((c) => (c as LineSegments).geometry.dispose());
+    this.selection.clear();
+    for (const copy of this.copies)
+      if (copy.extras.id === id && !copy.extras.ground)
+        this.selection.add(this.outline(copy, SELECT));
+    this.render();
+  }
+
+  setMode(mode: Mode) {
+    this.mode = mode;
+    if (!this.info) return;
+    const info = this.info;
+    const names =
+      mode === 'class'
+        ? [...info.objects.map((o) => o.semantic_class), info.ground.semantic_class]
+        : [...info.objects.map((o) => o.material), info.ground.material];
+    const colours = legend(names);
+    const done = new Set<Mesh>();
+    for (const { mesh, index, extras } of this.copies) {
+      const natural = this.originals.get(mesh) as MeshLambertMaterial;
+      if (mode === 'natural') {
+        mesh.material = natural;
+        continue;
+      }
+      if (!done.has(mesh)) {
+        done.add(mesh);
+        if (mesh.material !== natural) (mesh.material as Material).dispose();
+        mesh.material = new MeshLambertMaterial({
+          side: DoubleSide,
+          flatShading: natural.flatShading,
+        });
+      }
+      const colour = new Color(colours.get(mode === 'class' ? extras.class : extras.material)!);
+      if (mesh instanceof InstancedMesh) {
+        mesh.setColorAt(index, colour);
+        mesh.instanceColor!.needsUpdate = true;
+      } else (mesh.material as MeshLambertMaterial).color.copy(colour);
+    }
+    if (mode === 'natural')
+      for (const { mesh } of this.copies)
+        if (mesh instanceof InstancedMesh && mesh.instanceColor) {
+          mesh.instanceColor = null;
+          (mesh.material as Material).needsUpdate = true;
+        }
+    this.render();
+  }
+
+  /** The camera in use. */
+  private get camera() {
+    return this.view === 'top' ? this.ortho : this.persp;
+  }
+
+  private aspect() {
+    return this.canvas.clientWidth / Math.max(this.canvas.clientHeight, 1);
+  }
+
+  setView(view: View, keep = false) {
+    const info = this.info;
+    if (!info) return;
+    if (view === 'sensor' && !info.camera) view = 'orbit';
+    const same = keep && view === this.view;
+    this.view = view;
+    this.canvas.dataset['view'] = view;
+    this.resize(false);
+    if (same && view !== 'sensor') return this.render();
+    this.controls?.dispose();
+    this.controls = undefined;
+    const { box, centre, radius } = this.bounds();
+    if (view === 'sensor') {
+      const camera = info.camera!;
+      const position = new Vector3(...toWorld(camera.position_m, info.origin_m));
+      this.persp.fov = verticalFovDeg(camera);
+      this.persp.aspect = camera.columns / camera.rows;
+      this.persp.position.copy(position);
+      this.persp.up.set(...direction(camera.up));
+      this.persp.lookAt(position.clone().add(new Vector3(...direction(camera.forward))));
+      this.depthRange();
+      this.persp.updateProjectionMatrix();
+      this.render();
+      return;
+    }
+    const target = new Vector3(centre.x, 0, centre.z);
+    if (view === 'top') {
+      const span = box.getSize(new Vector3());
+      const half = Math.max(span.z / 2, span.x / 2 / this.aspect(), 3) * 1.15;
+      this.fitOrtho(half);
+      this.ortho.zoom = 1;
+      this.ortho.up.set(0, 0, -1); // north is up the screen
+      this.ortho.position.set(target.x, box.max.y + radius * 4, target.z);
+      this.ortho.lookAt(target);
+    } else {
+      this.persp.fov = 40;
+      this.persp.aspect = this.aspect();
+      this.persp.up.set(0, 1, 0);
+      const away = radius / Math.sin((20 * Math.PI) / 180) / Math.min(1, this.aspect());
+      // From the south and a little west, looking north.
+      const from = new Vector3(-0.25, 0.7, 0.67).normalize();
+      this.persp.position.copy(centre).addScaledVector(from, away);
+      this.persp.lookAt(centre);
+      target.copy(centre);
+    }
+    const controls = new OrbitControls(this.camera, this.canvas);
+    controls.target.copy(target);
+    controls.maxPolarAngle = Math.PI / 2 - 0.02;
+    controls.enableRotate = view !== 'top';
+    controls.screenSpacePanning = view === 'top';
+    if (view === 'top') controls.mouseButtons = { LEFT: 2, MIDDLE: 1, RIGHT: 2 };
+    controls.update();
+    controls.addEventListener('change', () => this.render());
+    this.controls = controls;
+    this.depthRange();
+    this.render();
+  }
+
+  private fitOrtho(halfHeight: number) {
+    const half = halfHeight * this.aspect();
+    Object.assign(this.ortho, { left: -half, right: half, top: halfHeight, bottom: -halfHeight });
+    this.ortho.updateProjectionMatrix();
+  }
+
+  /** Near and far planes that hold everything drawn, as tight as the depth buffer needs. */
+  private depthRange() {
+    const info = this.info!;
+    const camera = this.camera;
+    const [west, south, east, north] = info.ground.extent_m;
+    const top = info.bounds_max_m[2];
+    const forward = camera.getWorldDirection(new Vector3());
+    let near = Infinity;
+    let far = 0;
+    for (const e of [west, east])
+      for (const n of [south, north])
+        for (const u of [Math.min(info.bounds_min_m[2], 0), Math.max(top, 0)]) {
+          const d = new Vector3(...toWorld([e, n, u], info.origin_m))
+            .sub(camera.position)
+            .dot(forward);
+          near = Math.min(near, d);
+          far = Math.max(far, d);
+        }
+    far = Math.max(far * 1.2, 10);
+    camera.near = Math.max(near * 0.5, far / 20_000, 0.05);
+    camera.far = far;
+    camera.updateProjectionMatrix();
+  }
+
+  /** Size the drawing buffer to the canvas; in the sensor view the canvas has the image's
+      shape, set by the page. */
+  resize(redraw = true) {
+    const { clientWidth: width, clientHeight: height } = this.canvas;
+    if (!width || !height) return;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(width, height, false);
+    if (this.view === 'orbit') {
+      this.persp.aspect = width / height;
+      this.persp.updateProjectionMatrix();
+    } else if (this.view === 'top') this.fitOrtho(this.ortho.top);
+    if (redraw) this.render();
+  }
+
+  render() {
+    if (this.frame) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = 0;
+      this.draw();
+    });
+  }
+
+  private draw() {
+    if (!this.info) return;
+    if (this.view === 'orbit') this.depthRange();
+    const start = performance.now();
+    this.renderer.render(this.scene, this.camera);
+    this.lastFrameMs = performance.now() - start;
+    this.frames += 1;
+    this.canvas.dataset['frames'] = `${this.frames}`;
+    this.canvas.dataset['revision'] = this.info.revision;
+    this.events.overlay(this.overlay());
+  }
+
+  /** Milliseconds a frame takes, the GPU waited for. */
+  frameTime(frames = 10) {
+    const gl = this.renderer.getContext();
+    const pixel = new Uint8Array(4);
+    const start = performance.now();
+    for (let i = 0; i < frames; i += 1) {
+      this.renderer.render(this.scene, this.camera);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    }
+    return (performance.now() - start) / frames;
+  }
+
+  /** Where a point of the scene (east, north, up) is on the canvas, in CSS pixels. */
+  project(enu: Vec3): [number, number] {
+    const p = new Vector3(...toWorld(enu, this.info!.origin_m)).project(this.camera);
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    return [((p.x + 1) / 2) * w, ((1 - p.y) / 2) * h];
+  }
+
+  private overlay(): Overlay {
+    const camera = this.camera;
+    camera.updateMatrixWorld();
+    const forward = camera.getWorldDirection(new Vector3());
+    // Where the middle of the view meets the ground.
+    const target =
+      this.controls?.target.clone() ??
+      camera.position.clone().addScaledVector(forward, -camera.position.y / forward.y);
+    const step = Math.max(camera.position.distanceTo(target) / 100, 0.01);
+    const a = target.clone().project(camera);
+    const b = target
+      .clone()
+      .add(new Vector3(0, 0, -step))
+      .project(camera);
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    const north = (Math.atan2((b.x - a.x) * w, (b.y - a.y) * h) * 180) / Math.PI;
+    const metresPerPixel =
+      this.view === 'top'
+        ? (this.ortho.top - this.ortho.bottom) / this.ortho.zoom / h
+        : (2 * camera.position.distanceTo(target) * Math.tan((this.persp.fov * Math.PI) / 360)) / h;
+    return { north, metresPerPixel };
+  }
+
+  private pickAt(clientX: number, clientY: number): string | undefined {
+    const rect = this.canvas.getBoundingClientRect();
+    const at = new Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      1 - ((clientY - rect.top) / rect.height) * 2,
+    );
+    const ray = new Raycaster();
+    ray.setFromCamera(at, this.camera);
+    const hit = ray.intersectObject(this.content, true)[0];
+    if (!hit) return undefined;
+    return this.copies.find((c) => c.mesh === hit.object && (hit.instanceId ?? 0) === c.index)
+      ?.extras.id;
+  }
+
+  // Keyboard moves.
+  orbit(azimuth: number, polar: number) {
+    const controls = this.controls;
+    if (!controls || this.view === 'top') return this.pan(-azimuth * 5, polar * 5);
+    const offset = this.camera.position.clone().sub(controls.target);
+    const radius = offset.length();
+    const theta = Math.atan2(offset.x, offset.z) + azimuth;
+    const phi = Math.min(Math.max(Math.acos(offset.y / radius) + polar, 0.02), Math.PI / 2 - 0.02);
+    this.camera.position
+      .set(
+        radius * Math.sin(phi) * Math.sin(theta),
+        radius * Math.cos(phi),
+        radius * Math.sin(phi) * Math.cos(theta),
+      )
+      .add(controls.target);
+    this.camera.lookAt(controls.target);
+    controls.update();
+    this.render();
+  }
+
+  /** Move the view by a share of its height: positive right and up. */
+  pan(right: number, up: number) {
+    const controls = this.controls;
+    if (!controls) return;
+    const scale = this.overlay().metresPerPixel * this.canvas.clientHeight;
+    const camera = this.camera;
+    const x = new Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+    const y = new Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+    const move = x.multiplyScalar(right * scale).addScaledVector(y, up * scale);
+    camera.position.add(move);
+    controls.target.add(move);
+    controls.update();
+    this.render();
+  }
+
+  zoom(factor: number) {
+    const controls = this.controls;
+    if (!controls) return;
+    if (this.view === 'top') {
+      this.ortho.zoom /= factor;
+      this.ortho.updateProjectionMatrix();
+    } else this.camera.position.sub(controls.target).multiplyScalar(factor).add(controls.target);
+    controls.update();
+    this.render();
+  }
+}

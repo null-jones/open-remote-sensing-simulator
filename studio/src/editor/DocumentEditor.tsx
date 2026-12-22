@@ -12,6 +12,7 @@ import { describe, Dialog, Failure, Loading, when } from '../components/ui';
 import { CodeEditor, type EditorHandle, type Problem } from './CodeEditor';
 import { hasComments } from './comments';
 import { Conflict } from './Conflict';
+import { useObjectInAddress, View3DButton } from '../scene3d/EditorLink';
 import { drafts, useDraft, useOtherDrafts, type Draft, type OtherDraft } from './drafts';
 import { History } from './History';
 import type { SchemaNode } from './schema';
@@ -88,6 +89,7 @@ export function DocumentEditor(props: {
   const stored = content.data;
   const theirs = stored && stored.revision.revision_id === headId ? stored : undefined;
   const shown = draft?.text ?? stored?.text;
+  useObjectInAddress(editor, shown);
   const dirty = !!draft;
   const saveKey = ['save', props.project, kind, name];
   // A save keeps going when its page is left, and its outcome is not somebody else's change.
@@ -361,6 +363,7 @@ export function DocumentEditor(props: {
             Discard
           </button>
         )}
+        <View3DButton slug={slug} kind={kind} name={name} editor={editor} text={shown} />
         <button
           type="button"
           aria-pressed={showHistory}
