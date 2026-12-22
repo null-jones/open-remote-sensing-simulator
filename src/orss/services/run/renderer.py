@@ -33,6 +33,7 @@ __all__ = [
     "Renderer",
     "Window",
     "default_backend",
+    "render_camera",
 ]
 
 FloatArray = NDArray[np.float64]
@@ -179,7 +180,7 @@ class PathHistoryBackend:
     ) -> int:
         return estimate_render(
             scene,
-            _camera(camera),
+            render_camera(camera),
             _settings(samples_per_pixel, 0),
             n_sky_bases,
             n_wavelengths,
@@ -189,7 +190,7 @@ class PathHistoryBackend:
         return _PathHistories(scene, request)
 
 
-def _camera(camera: Camera) -> RenderCamera:
+def render_camera(camera: Camera) -> RenderCamera:
     return RenderCamera(
         camera.rows,
         camera.columns,
@@ -215,7 +216,7 @@ class _PathHistories:
     def __init__(self, scene: RenderScene, request: RenderRequest) -> None:
         camera = request.camera
         self.request = request
-        self.camera = _camera(request.camera)
+        self.camera = render_camera(request.camera)
         self.renderer = PathRenderer(
             scene,
             self.camera,

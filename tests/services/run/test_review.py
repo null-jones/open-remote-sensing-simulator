@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import dataclasses
 import inspect
 import json
+import math
 import signal
 import subprocess
 import sys
@@ -20,6 +22,7 @@ from tests.services.run.conftest import RunWriter, files_of, plate_scene, sensor
 from tests.services.run.test_chain import DETECTOR, EVERYTHING, busy_scene, labels_of, layers
 from typer.testing import CliRunner
 
+from orss.atmosphere.solar_irradiance import synthetic_solar_irradiance
 from orss.cli.main import app
 from orss.core import SpectralGrid
 from orss.errors import (
@@ -30,11 +33,13 @@ from orss.errors import (
 )
 from orss.io import read_zarr
 from orss.render.renderer import Renderer as PathRenderer
+from orss.services.atmosphere import resolve_atmosphere
 from orss.services.jobs import JobRunner, OperationRegistry
 from orss.services.jobs.models import JobInput
 from orss.services.projects import Workspace, save_document, snapshot_run
 from orss.services.run import load_run, pipeline, plan, run_file
 from orss.services.run import renderer as renderer_module
+from orss.services.run.accuracy import dark_radiance, view_angle_error
 from orss.services.run.estimate import estimate_run
 from orss.services.run.job import register_run_operation
 from orss.services.run.materials import RunSpectra
@@ -601,3 +606,96 @@ def test_the_resolver_a_run_gives_has_what_the_renderer_would_skip() -> None:
     resolver = RunSpectra(np.array([400.0, 500.0]), None, [], lambda: None)
     assert callable(resolver.transmittance)
     assert resolver.issues == {}
+
+
+@pytest.mark.parametrize(
+    ("semantic_class", "height_m", "listed"),
+    [("tree", 2.0, True), ("vegetation", 0.0, False), ("car", 2.0, False)],
+    ids=["raised foliage", "ground cover", "not foliage"],
+)
+def test_typed_in_leaves_are_said_to_be_opaque(
+    write_run: RunWriter, tmp_path: Path, semantic_class: str, height_m: float, listed: bool
+) -> None:
+    scene = _leaf_scene(0.3)
+    scene["materials"]["leaf"] = {"reflectance": 0.4}
+    scene["objects"]["canopy"]["semantic_class"] = semantic_class
+    scene["objects"]["canopy"]["transform"]["translation_m"] = [0, 0, height_m]
+    report = run_file(_small(write_run, scene, samples_per_pixel=2), tmp_path / "out")
+    for texts in (report.warnings, report.notes):
+        assert any("Check leaf:" in t for t in texts) == listed
+
+
+# --------------------------------------------------------------------------- scientific review
+
+
+def _view(write_run: RunWriter, out: Path, pixels: int, atmosphere: str) -> dict[str, Any]:
+    run = write_run(
+        plate_scene(0.05),
+        sensor_document(pixels=pixels, gsd_m=0.5 * 1024 / pixels, altitude_m=600.0),
+        atmosphere=atmosphere,
+        name=f"{out.name}-run",
+        samples_per_pixel=4,
+    )
+    run_file(run, out)
+    return _summary(out)
+
+
+def test_a_wide_view_in_haze_warns_of_the_one_view_angle(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    """512 m seen from 600 m reaches 30 degrees off the centre line in the corners."""
+    wide = _view(write_run, tmp_path / "wide", 64, "midlatitude_summer_hazy")
+    found = wide["view_angle_error"]
+    assert abs(found["error"]) > 0.01
+    assert found["view_zenith_deg"] > 25
+    for text in (wide["warnings"], wide["key_warnings"]):
+        assert any("one view angle" in t.lower() for t in text)
+    narrow = write_run(
+        plate_scene(0.05),
+        sensor_document(pixels=16),
+        atmosphere="midlatitude_summer_hazy",
+        name="narrow",
+    )
+    run_file(narrow, tmp_path / "out")
+    summary = _summary(tmp_path / "out")
+    assert abs(summary["view_angle_error"]["error"]) < 0.001
+    assert not any("one view angle" in t.lower() for t in summary["warnings"])
+
+
+def test_the_view_angle_bound_is_the_change_of_dark_radiance(write_run: RunWriter) -> None:
+    """Oracle: the bound at a corner equals the two atmospheres computed directly."""
+    run = write_run(
+        plate_scene(0.05),
+        sensor_document(pixels=64, gsd_m=8.0, altitude_m=600.0),
+        atmosphere="midlatitude_summer_hazy",
+    )
+    bundle, _ = load_run(run)
+    solar = synthetic_solar_irradiance()
+    camera = renderer_module.render_camera(plan.plan_run(bundle, run.parent).camera)
+    found = view_angle_error(bundle, solar, camera, [450.0, 550.0])
+    assert found is not None
+    half = math.degrees(math.atan(math.hypot(256.0, 256.0) / 600.0))
+    assert found.view_zenith_deg == pytest.approx(half, abs=0.01)
+    grid = SpectralGrid(np.array([450.0, 451.0]))
+    values = []
+    for zenith in (0.0, found.view_zenith_deg):
+        acquisition = dataclasses.replace(bundle.acquisition, view_zenith_deg=zenith)
+        tables = resolve_atmosphere(
+            bundle.atmosphere, acquisition=acquisition, solar_1au=solar, grid=grid
+        ).compute_tables()
+        values.append(float(dark_radiance(tables, 0.05)[0]))
+    # the azimuth of the corner matters a little, hence 1 %
+    assert 1 + found.error == pytest.approx(values[0] / values[1], rel=0.01, abs=0)
+
+
+def test_surface_reflectance_says_what_it_is(write_run: RunWriter, tmp_path: Path) -> None:
+    run = _small(write_run, outputs=["radiance", "surface_reflectance"], samples_per_pixel=2)
+    run_file(run, tmp_path / "out")
+    summary = _summary(tmp_path / "out")
+    text = summary["layer_notes"]["surface_reflectance"]
+    assert "albedo" in text
+    assert "shadow" in text
+    assert text in summary["key_warnings"]
+    provenance = read_zarr(tmp_path / "out" / "product.zarr").provenance
+    assert provenance is not None
+    assert provenance.to_dict()["extra"]["layer_notes"]["surface_reflectance"] == text
