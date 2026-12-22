@@ -1,59 +1,439 @@
-# A tired lawn with a shortcut worn across it. Amounts follow the "worn" column of
-# docs/research/surface-variation.md. Every spectrum is illustrative (a smooth curve drawn by
-# hand, not a measurement).
+# A worn lawn, written by a recipe (docs/recipes.md):
+#   orss scene new lawn --width-m 30 --depth-m 22 --condition 0.6 --seed 7
+# Soil and vegetation are material classes of the pack; materials named illustrative_* are not
+# measurements. Edit freely.
 #
-# Expected mean area fractions of the lawn where only the everywhere layers act (bottom to top
-# grass, dry 0.20, thatch 0.05, soil 0.05; each hides that fraction of what is below):
-# abundance: bare_soil 0.0500
-# abundance: thatch 0.0475
-# abundance: dry_grass 0.1805
-# abundance: lush_grass 0.3610
-# abundance: thin_grass 0.3610
+# Expected mean area fractions where only the layers without a mask act (noise and
+# patches, w_k = c_k prod (1 - c_j) over the layers above, the rest to the base):
+# abundance: soil 0.0800
+# abundance: grass_lush 0.2920
+# abundance: grass_thin 0.3428
+# abundance: grass_dry 0.2300
+# abundance: thatch 0.0552
 kind: scene
 schema_version: 0
 metadata:
-  name: Worn lawn
-seed: 5
-sun: {type: angles, solar_zenith_deg: 35, solar_azimuth_deg: 180}
-ground: {material: lawn, semantic_class: vegetation}
+  name: Lawn
+  description: 'A 30 m by 22 m lawn, condition 0.6, seed 7. Written by the lawn recipe; edit freely.
+
+    Spectra of materials whose id starts with ''illustrative_'' were drawn by hand: they are not measurements.'
+seed: 7
+sun:
+  type: angles
+  solar_zenith_deg: 40.0
+  solar_azimuth_deg: 150.0
+ground:
+  material: lawn
+  semantic_class: vegetation
 materials:
-  lush_grass:   # illustrative
-    reflectance: {type: tabulated, wavelength_nm: [400, 550, 680, 750, 1300, 2400],
-                  values: [0.04, 0.12, 0.05, 0.45, 0.42, 0.10]}
-  thin_grass:   # illustrative
-    reflectance: {type: tabulated, wavelength_nm: [400, 550, 680, 750, 1300, 2400],
-                  values: [0.05, 0.13, 0.08, 0.36, 0.38, 0.14]}
-  dry_grass:    # illustrative
-    reflectance: {type: tabulated, wavelength_nm: [400, 550, 680, 750, 1300, 2400],
-                  values: [0.07, 0.17, 0.24, 0.34, 0.42, 0.20]}
-  thatch:       # illustrative
-    reflectance: {type: tabulated, wavelength_nm: [400, 550, 680, 750, 1300, 2400],
-                  values: [0.08, 0.20, 0.30, 0.35, 0.45, 0.25]}
-  bare_soil:    # illustrative
-    reflectance: {type: tabulated, wavelength_nm: [400, 550, 680, 750, 1300, 2400],
-                  values: [0.07, 0.12, 0.18, 0.22, 0.32, 0.28]}
+  grass_lush:
+    reflectance:
+      type: class
+      class: surface.lawn
+      draw: per_scene
+  grass_thin:
+    reflectance:
+      type: class
+      class: surface.pasture
+      draw: per_scene
+  grass_dry:
+    reflectance:
+      type: class
+      class: surface.dry_grassland
+      draw: per_scene
+  thatch:
+    reflectance:
+      type: class
+      class: vegetation.dry_litter
+      draw: per_scene
+  illustrative_weeds:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.03, 0.045, 0.095, 0.055, 0.45, 0.3, 0.17, 0.09]
+  soil:
+    reflectance:
+      type: class
+      class: soil.dry.loam
+      draw: per_scene
+  illustrative_concrete:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.14, 0.19, 0.24, 0.27, 0.29, 0.34, 0.3, 0.27]
+  illustrative_crack:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.025, 0.028, 0.03, 0.032, 0.035, 0.045, 0.045, 0.04]
+  illustrative_litter:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.45, 0.62, 0.66, 0.68, 0.7, 0.55, 0.45, 0.4]
+  illustrative_roof:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.1, 0.13, 0.16, 0.19, 0.24, 0.28, 0.25, 0.22]
+  illustrative_metal:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.2, 0.24, 0.26, 0.28, 0.3, 0.33, 0.32, 0.3]
+  leaves:
+    reflectance:
+      type: class
+      class: vegetation.leaf_broadleaf
+      draw: per_scene
   lawn:
     type: layered
-    area: {type: rectangle, size_m: [40, 40]}
     base:
+      scales_m: [9.0, 2.5, 0.7, 0.22, 0.07]
+      sharpness: 0.55
       blend:
-        - {material: lush_grass, share: 0.5}
-        - {material: thin_grass, share: 0.5}
-      scales_m: [8, 1]
+      - material: grass_lush
+        share: 0.3174
+        brightness:
+          cv: 0.07
+          scales_m: [0.7, 0.25, 0.08]
+      - material: grass_thin
+        share: 0.3726
+        brightness:
+          cv: 0.07
+          scales_m: [0.7, 0.25, 0.08]
+      - material: grass_dry
+        share: 0.25
+        brightness:
+          cv: 0.07
+          scales_m: [0.7, 0.25, 0.08]
+      - material: thatch
+        share: 0.06
+        brightness:
+          cv: 0.07
+          scales_m: [0.7, 0.25, 0.08]
     layers:
-      - {type: noise, name: dry, material: dry_grass, coverage: 0.20, scales_m: [8, 2.5, 0.7, 0.2],
-         softness: 0.8, warp: {amplitude_m: 0.3, scale_m: 3}}
-      - {type: noise, name: thatch, material: thatch, coverage: 0.05,
-         scales_m: [3, 1, 0.3], softness: 0.9}
-      - {type: patches, name: bare_patches, material: bare_soil, coverage: 0.05,
-         size_m: [0.2, 1.5], shape: irregular, ragged_m: 0.2}
-      - {type: paths, name: shortcut_thin_grass, material: thatch, width_m: 1.4,
-         strength: 0.45, softness_m: 0.6,
-         polylines_m: [[[-20, -16], [-8, -9], [2, 1], [11, 7], [20, 17]]]}
-      - type: paths
-        name: shortcut
-        material: bare_soil
-        width_m: 0.6
-        strength: 0.5
-        softness_m: 0.3
-        polylines_m: [[[-20, -16], [-8, -9], [2, 1], [11, 7], [20, 17]]]
+    - type: paths
+      name: mowing
+      material: grass_thin
+      polylines_m:
+      - - [-14.25, -12.0]
+        - [-14.25, 12.0]
+      - - [-11.25, -12.0]
+        - [-11.25, 12.0]
+      - - [-8.25, -12.0]
+        - [-8.25, 12.0]
+      - - [-5.25, -12.0]
+        - [-5.25, 12.0]
+      - - [-2.25, -12.0]
+        - [-2.25, 12.0]
+      - - [0.75, -12.0]
+        - [0.75, 12.0]
+      - - [3.75, -12.0]
+        - [3.75, 12.0]
+      - - [6.75, -12.0]
+        - [6.75, 12.0]
+      - - [9.75, -12.0]
+        - [9.75, 12.0]
+      - - [12.75, -12.0]
+        - [12.75, 12.0]
+      width_m: 1.5
+      softness_m: 0.4
+      strength: 0.12
+      patchiness: 0.3
+      ragged_m: 0.08
+    - type: spots
+      name: weeds
+      material: illustrative_weeds
+      density_per_m2: 0.08
+      diameter_m: [0.1, 0.5]
+      strength: [0.5, 0.9]
+      softness: 0.6
+    - type: noise
+      name: bare_patches
+      material: soil
+      coverage: 0.08
+      scales_m: [1.6, 0.6, 0.2, 0.07]
+      softness: 0.7
+      warp:
+        amplitude_m: 0.25
+        scale_m: 1.2
+    - type: noise
+      name: trampled
+      material: soil
+      coverage: 0.44
+      scales_m: [2.0, 0.6, 0.2, 0.06]
+      softness: 0.9
+      masks:
+      - type: near_footprints
+        footprints:
+        - center_m: [0.0, 10.7]
+          size_m: [2.0, 0.6]
+        distance_m: 5.0
+    - type: noise
+      name: under_trees
+      material: thatch
+      coverage: 0.48
+      scales_m: [1.0, 0.3, 0.1]
+      softness: 0.9
+      masks:
+      - type: near_footprints
+        footprints:
+        - center_m: [-7.67, 6.18]
+          size_m: [2.43, 2.43]
+        - center_m: [3.2, 4.63]
+          size_m: [1.39, 1.39]
+        - center_m: [-12.72, 6.89]
+          size_m: [1.56, 1.56]
+        distance_m: 1.6
+    - type: paths
+      name: desire_margin
+      material: thatch
+      polylines_m:
+      - - [-14.5, -9.2]
+        - [-11.655, -6.141]
+        - [-8.925, -2.999]
+        - [-6.394, 0.286]
+        - [-4.092, 3.735]
+        - [-1.989, 7.326]
+        - [0.0, 11.0]
+      - - [13.2, -2.2]
+        - [11.339, 0.339]
+        - [9.387, 2.787]
+        - [7.278, 5.078]
+        - [4.987, 7.187]
+        - [2.539, 9.139]
+        - [0.0, 11.0]
+      width_m: 1.496
+      softness_m: 0.8
+      strength: 0.29
+      patchiness: 0.5
+    - type: paths
+      name: desire_lines
+      material: soil
+      polylines_m:
+      - - [-14.5, -9.2]
+        - [-11.655, -6.141]
+        - [-8.925, -2.999]
+        - [-6.394, 0.286]
+        - [-4.092, 3.735]
+        - [-1.989, 7.326]
+        - [0.0, 11.0]
+      - - [13.2, -2.2]
+        - [11.339, 0.339]
+        - [9.387, 2.787]
+        - [7.278, 5.078]
+        - [4.987, 7.187]
+        - [2.539, 9.139]
+        - [0.0, 11.0]
+      width_m: 0.68
+      softness_m: 0.6
+      strength: 0.58
+      patchiness: 0.2
+    - type: noise
+      name: edge_wear
+      material: soil
+      coverage: 0.42
+      scales_m: [2.0, 0.5, 0.15, 0.05]
+      softness: 0.8
+      masks:
+      - type: near_polyline
+        polylines_m:
+        - - [-15.0, -9.2]
+          - [13.2, -9.2]
+          - [13.2, 11.0]
+        distance_m: 0.5
+        fade_m: 0.35
+    - type: noise
+      name: walks
+      material: illustrative_concrete
+      coverage: 1.0
+      scales_m: [1.0]
+      softness: 0.8
+      masks:
+      - type: near_footprints
+        footprints:
+        - center_m: [0.0, -10.1]
+          size_m: [30.0, 1.8]
+        - center_m: [14.1, 0.9]
+          size_m: [1.8, 20.2]
+      brightness:
+        cv: 0.088
+        scales_m: [1.5, 0.25, 0.06]
+    - type: markings
+      name: walk_joints
+      material: illustrative_crack
+      strokes:
+      - type: segment
+        start_m: [-13.0, -11.0]
+        end_m: [-13.0, -9.2]
+        width_m: 0.012
+      - type: segment
+        start_m: [-11.0, -11.0]
+        end_m: [-11.0, -9.2]
+        width_m: 0.012
+      - type: segment
+        start_m: [-9.0, -11.0]
+        end_m: [-9.0, -9.2]
+        width_m: 0.012
+      - type: segment
+        start_m: [-7.0, -11.0]
+        end_m: [-7.0, -9.2]
+        width_m: 0.012
+      - type: segment
+        start_m: [-5.0, -11.0]
+        end_m: [-5.0, -9.2]
+        width_m: 0.012
+      - type: segment
+        start_m: [-3.0, -11.0]
+        end_m: [-3.0, -9.2]
+        width_m: 0.012
+      - type: segment
+        start_m: [-1.0, -11.0]
+        end_m: [-1.0, -9.2]
+        width_m: 0.012
+      - type: segment
+        start_m: [1.0, -11.0]
+        end_m: [1.0, -9.2]
+        width_m: 0.012
+      - type: segment
+        start_m: [3.0, -11.0]
+        end_m: [3.0, -9.2]
+        width_m: 0.012
+      - type: segment
+        start_m: [5.0, -11.0]
+        end_m: [5.0, -9.2]
+        width_m: 0.012
+      - type: segment
+        start_m: [7.0, -11.0]
+        end_m: [7.0, -9.2]
+        width_m: 0.012
+      - type: segment
+        start_m: [9.0, -11.0]
+        end_m: [9.0, -9.2]
+        width_m: 0.012
+      - type: segment
+        start_m: [11.0, -11.0]
+        end_m: [11.0, -9.2]
+        width_m: 0.012
+      - type: segment
+        start_m: [13.0, -11.0]
+        end_m: [13.0, -9.2]
+        width_m: 0.012
+      - type: segment
+        start_m: [13.2, -9.2]
+        end_m: [15.0, -9.2]
+        width_m: 0.012
+      - type: segment
+        start_m: [13.2, -7.2]
+        end_m: [15.0, -7.2]
+        width_m: 0.012
+      - type: segment
+        start_m: [13.2, -5.2]
+        end_m: [15.0, -5.2]
+        width_m: 0.012
+      - type: segment
+        start_m: [13.2, -3.2]
+        end_m: [15.0, -3.2]
+        width_m: 0.012
+      - type: segment
+        start_m: [13.2, -1.2]
+        end_m: [15.0, -1.2]
+        width_m: 0.012
+      - type: segment
+        start_m: [13.2, 0.8]
+        end_m: [15.0, 0.8]
+        width_m: 0.012
+      - type: segment
+        start_m: [13.2, 2.8]
+        end_m: [15.0, 2.8]
+        width_m: 0.012
+      - type: segment
+        start_m: [13.2, 4.8]
+        end_m: [15.0, 4.8]
+        width_m: 0.012
+      - type: segment
+        start_m: [13.2, 6.8]
+        end_m: [15.0, 6.8]
+        width_m: 0.012
+      - type: segment
+        start_m: [13.2, 8.8]
+        end_m: [15.0, 8.8]
+        width_m: 0.012
+      - type: segment
+        start_m: [13.2, 10.8]
+        end_m: [15.0, 10.8]
+        width_m: 0.012
+    - type: noise
+      name: overgrowth
+      material: grass_thin
+      coverage: 0.28
+      scales_m: [0.8, 0.2, 0.06]
+      softness: 0.4
+      masks:
+      - type: near_polyline
+        polylines_m:
+        - - [-15.0, -9.2]
+          - [13.2, -9.2]
+          - [13.2, 11.0]
+        distance_m: 0.2
+        fade_m: 0.05
+    - type: spots
+      name: litter
+      material: illustrative_litter
+      density_per_m2: 0.0036
+      diameter_m: [0.06, 0.2]
+      strength: [0.7, 1.0]
+      softness: 0.1
+      irregularity: 1.4
+      core: 0.0
+    area:
+      type: rectangle
+      center_m: [0.0, 0.0]
+      size_m: [38.0, 30.0]
+objects:
+  building:
+    geometry:
+      type: box
+      size_m: [15.0, 5.0, 3.5]
+    transform:
+      translation_m: [0.0, 13.501, 1.75]
+    material: illustrative_roof
+    semantic_class: building
+    instance_id: 1
+  bench:
+    geometry:
+      type: box
+      size_m: [0.6, 1.8, 0.45]
+    transform:
+      translation_m: [12.4, 2.2, 0.225]
+    material: illustrative_metal
+    semantic_class: bench
+    instance_id: 2
+  tree_1:
+    geometry:
+      type: sphere
+      radius_m: 2.43
+    transform:
+      translation_m: [-7.67, 6.18, 4.03]
+    material: leaves
+    semantic_class: tree
+    instance_id: 3
+  tree_2:
+    geometry:
+      type: sphere
+      radius_m: 1.39
+    transform:
+      translation_m: [3.2, 4.63, 2.99]
+    material: leaves
+    semantic_class: tree
+    instance_id: 4
+  tree_3:
+    geometry:
+      type: sphere
+      radius_m: 1.56
+    transform:
+      translation_m: [-12.72, 6.89, 3.16]
+    material: leaves
+    semantic_class: tree
+    instance_id: 5

@@ -202,7 +202,8 @@ near matches suggested; without one only the syntax is checked.
 
 A material may instead be a surface of a base and layers that cover it (ADR-0002): markings,
 repairs, cracks, stains, dirt, worn grass. [`examples/scenes/car_park_worn.yaml`](../examples/scenes/car_park_worn.yaml)
-and [`lawn_worn.yaml`](../examples/scenes/lawn_worn.yaml) are complete.
+and [`lawn_worn.yaml`](../examples/scenes/lawn_worn.yaml) are complete (both written by a
+[recipe](recipes.md)).
 
 ```yaml
 seed: 11                       # scene level: all random surfaces and per-object draws

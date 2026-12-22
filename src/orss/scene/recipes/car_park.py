@@ -47,6 +47,9 @@ THROAT_M = 6.0
 KERB_M = 0.15
 KERB_HEIGHT_M = 0.12
 BROKEN = 0.25
+_CRACK_AREA = 0.71
+"""Area of a crack field over width times its nominal length: its cracks taper to their ends,
+and their widths vary. Measured on the field (0.66 to 0.72 for spacings of 0.8 to 6 m)."""
 """Share of a crack's length that is missing (the field's default)."""
 MAX_BAYS = 400
 _SURROUND_M = 8.0
@@ -519,7 +522,7 @@ def _layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Documen
          "width_m": mm(std.aisle_m * 0.6), "softness_m": 2.0, "strength": min(1.0, 2 * tracks),
          "patchiness": 0.6},
     )  # fmt: skip
-    drips = round(curve(c, 0.08, 0.2), 4) if params.tyre_tracks is None else tracks / 2
+    drips = round(curve(c, 0.08, 0.2), 4)
     add(
         drips,
         {"type": "paths", "name": "drip_line", "material": use("oil"), "polylines_m": lanes,
@@ -558,7 +561,8 @@ def _layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Documen
         if wanted >= 0.002:
             layers.append(
                 {"type": "cracks", "name": name, "material": material,
-                 "spacing_m": mm(min(2 * (1 - BROKEN) / wanted, 1000.0)), "width_m": mm(width),
+                 "spacing_m": mm(min(2 * (1 - BROKEN) * _CRACK_AREA / wanted, 1000.0)),
+                 "width_m": mm(width),
                  "broken": BROKEN, "rotation_deg": 0.0, "jagged_m": 0.02}
             )  # fmt: skip
     fatigue = round(max(0.0, curve(c, 0.0, 0.3)), 4)
