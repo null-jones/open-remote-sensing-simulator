@@ -15,14 +15,15 @@ soil called a leaf, a dry grass called green); they do not prove a spectrum righ
 
 * Wood has a cellulose and hemicellulose band near 2100 nm (Schwanninger et al. 2011,
   J. Near Infrared Spectrosc. 19, 287-308).
-* Aromatic polyester resin (glass-fibre reinforced plastic) has C-H features near 1680 and
-  2140 nm.
-* Carbon-black plastics are dark and featureless in the visible to shortwave infrared
-  (Rozenstein et al. 2017, Waste Management 68, 38-44).
+* Styrene's aromatic C-H gives a band near 1680 nm in glass-fibre reinforced polyester
+  (polystyrene: J. Pierce, StellarNet application note, Spectroscopy Online, 2012). The 2140 nm
+  band position is taken from this package's own GRP spectrum, without a published source.
+* Carbon-black plastics reflect little in the near infrared (Rozenstein et al. 2017, Waste
+  Management 68, 38-44, abstract).
 * Snow is bright in the visible, dark beyond 1500 nm, with an ice band near 1030 nm (Warren
   1982, Rev. Geophys. Space Phys. 20, 67-89).
-* Wetting darkens sand, more where water absorbs more, so at 2200 nm more than at 1650 nm
-  (Lobell and Asner 2002, Soil Sci. Soc. Am. J. 66, 722-727).
+* Wetting darkens sand (Lobell and Asner 2002, Soil Sci. Soc. Am. J. 66, 722-727). That 2200 nm
+  darkens more than 1650 nm is inferred from the stronger water absorption there.
 
 The thresholds are engineering choices of this package, not published limits, except where a
 reference gives them. A range test (painted metal) is weak and says so.
@@ -181,43 +182,76 @@ PLAUSIBILITY_TESTS: Final = {
         lambda r: band_depth(r.w, r.v, 1715, 1650, 1785) >= 0.1,
     ),
     "timber": _test(
-        "cellulose band at 2100 nm (shoulders 2000 and 2215 nm) >= 0.05, R860 > R550 and "
-        "NDVI < 0.4",
+        "cellulose band at 2100 nm (shoulders 2000 and 2215 nm) >= 0.05 with the lowest value "
+        "from 2040 to 2180 nm at 2090 to 2110 nm, 0.35 <= R1650 <= 0.7, R860 > R550, NDVI < 0.4",
+        # R1650: bright wood, not soil or a dark coating. The position refuses a shifted axis.
         lambda r: (
-            r.ndvi() < 0.4 and r(860) > r(550) and band_depth(r.w, r.v, 2100, 2000, 2215) >= 0.05
+            r.ndvi() < 0.4
+            and r(860) > r(550)
+            and band_depth(r.w, r.v, 2100, 2000, 2215) >= 0.05
+            and 0.35 <= r(1650) <= 0.7
+            and 2090 <= r.minimum_nm(2040, 2180) <= 2110
         ),
     ),
     "grp": _man_made(
         "aromatic C-H band depths at 1680 nm (shoulders 1590 and 1785 nm) >= 0.2 and at 2140 nm "
-        "(shoulders 2050 and 2210 nm) >= 0.15",
+        "(shoulders 2050 and 2210 nm) >= 0.15, the lowest value from 1620 to 1740 nm at 1670 to "
+        "1690 nm, 0.6 <= R550 <= 0.95",
+        # R550: a white sheet, neither grey nor above what a white polymer reaches.
         lambda r: (
             band_depth(r.w, r.v, 1680, 1590, 1785) >= 0.2
             and band_depth(r.w, r.v, 2140, 2050, 2210) >= 0.15
+            and 1670 <= r.minimum_nm(1620, 1740) <= 1690
+            and 0.6 <= r(550) <= 0.95
         ),
     ),
     "black_plastic": _man_made(
-        "every measured value < 0.1 and R2200 <= R550",
-        lambda r: float(_measured(r).max()) < 0.1 and r(2200) <= r(550),
-    ),
-    "black_iron": _man_made(
-        "every measured value < 0.1 and R1650 > R550",
-        lambda r: float(_measured(r).max()) < 0.1 and r(1650) > r(550),
-    ),
-    "sand_dry": _test(
-        "R860 > R550, R1650 >= R860 and R2200 >= 0.85 R1650 (a dry mineral surface); NDVI < 0.25",
+        "every measured value from 0.008 to 0.1 and R2200 <= R550",
+        # the floor: the darkest sample reads 0.009; below it is a calibration or scale error
         lambda r: (
-            r.ndvi() < 0.25 and r(860) > r(550) and r(1650) >= r(860) and r(2200) >= 0.85 * r(1650)
+            float(_measured(r).min()) >= 0.008
+            and float(_measured(r).max()) < 0.1
+            and r(2200) <= r(550)
         ),
     ),
-    "sand_moist": _test(
-        "R860 > R550, R1650 < 0.25, R2200 <= 0.85 R1650 (water in a mineral surface), NDVI < 0.25",
+    "black_iron": _man_made(
+        "every measured value < 0.1, R1650 >= 0.045 and R1650 > R550",
+        # the floor separates it from the black plastics and refuses a halved scale
+        lambda r: float(_measured(r).max()) < 0.1 and r(1650) >= 0.045 and r(1650) > r(550),
+    ),
+    "sand_dry": _test(
+        "R860 > R550, R1650 >= R860 and R2200 >= 0.85 R1650 (a dry mineral surface), "
+        "0.35 <= R1650 <= 0.7, the lowest value from 1850 to 2000 nm at 1915 to 1935 nm "
+        "(water), NDVI < 0.25",
         lambda r: (
-            r.ndvi() < 0.25 and r(860) > r(550) and r(1650) < 0.25 and r(2200) <= 0.85 * r(1650)
+            r.ndvi() < 0.25
+            and r(860) > r(550)
+            and r(1650) >= r(860)
+            and r(2200) >= 0.85 * r(1650)
+            and 0.35 <= r(1650) <= 0.7
+            and 1915 <= r.minimum_nm(1850, 2000) <= 1935
+        ),
+    ),
+    "sand_wet": _test(
+        "R860 > R550, 0.1 <= R1650 < 0.25, R2200 <= 0.85 R1650 (water in a mineral surface), "
+        "the lowest value from 1850 to 2000 nm at 1915 to 1950 nm, NDVI < 0.25",
+        lambda r: (
+            r.ndvi() < 0.25
+            and r(860) > r(550)
+            and 0.1 <= r(1650) < 0.25
+            and r(2200) <= 0.85 * r(1650)
+            and 1915 <= r.minimum_nm(1850, 2000) <= 1950
         ),
     ),
     "snow": _test(
-        "R550 >= 0.5, R1650 < 0.15 and an ice band at 1030 nm (shoulders 930 and 1090 nm) >= 0.1",
-        lambda r: r(550) >= 0.5 and r(1650) < 0.15 and band_depth(r.w, r.v, 1030, 930, 1090) >= 0.1,
+        "0.5 <= R550 <= 1, R1650 < 0.15 and an ice band at 1030 nm (shoulders 930 and 1090 nm) "
+        ">= 0.1 with the lowest value from 980 to 1070 nm at 1010 to 1030 nm",
+        lambda r: (
+            0.5 <= r(550) <= 1
+            and r(1650) < 0.15
+            and band_depth(r.w, r.v, 1030, 930, 1090) >= 0.1
+            and 1010 <= r.minimum_nm(980, 1070) <= 1030
+        ),
     ),
     "flat_grey": _test(
         "every value equal to the first (synthetic flat panel)",

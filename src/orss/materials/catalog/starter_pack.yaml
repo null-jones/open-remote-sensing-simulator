@@ -438,9 +438,9 @@ classes:
       - "usgs_splib07:splib07a_Plywood_GDS365_Fresh_Pine_ASDFRa_AREF"
       - "usgs_splib07:splib07a_Cedar_Shake_GDS357_Fresh_ASDFRa_AREF"
     attributes:
-      "usgs_splib07:splib07a_Wood_Beam_GDS363_Nw_Pine_2X4_ASDFRa_AREF": {state: "new"}
-      "usgs_splib07:splib07a_Plywood_GDS365_Fresh_Pine_ASDFRa_AREF": {state: "fresh"}
-      "usgs_splib07:splib07a_Cedar_Shake_GDS357_Fresh_ASDFRa_AREF": {state: "fresh"}
+      "usgs_splib07:splib07a_Wood_Beam_GDS363_Nw_Pine_2X4_ASDFRa_AREF": {state: "new", species: "pine"}
+      "usgs_splib07:splib07a_Plywood_GDS365_Fresh_Pine_ASDFRa_AREF": {state: "fresh", species: "pine"}
+      "usgs_splib07:splib07a_Cedar_Shake_GDS357_Fresh_ASDFRa_AREF": {state: "fresh", species: "cedar"}
   timber.weathered:
     test: timber
     coverage: full
@@ -449,17 +449,21 @@ classes:
       - "usgs_splib07:splib07a_Cedar_Shake_GDS359_MedWeathr_ASDFRa_AREF"
       - "usgs_splib07:splib07a_Cedar_Shake_GDS361_HiWeather_ASDFRa_AREF"
     attributes:
-      "usgs_splib07:splib07a_Cedar_Shake_GDS358_SlgWeathr_ASDFRa_AREF": {state: "slightly weathered"}
-      "usgs_splib07:splib07a_Cedar_Shake_GDS359_MedWeathr_ASDFRa_AREF": {state: "medium weathered"}
-      "usgs_splib07:splib07a_Cedar_Shake_GDS361_HiWeather_ASDFRa_AREF": {state: "heavily weathered"}
+      "usgs_splib07:splib07a_Cedar_Shake_GDS358_SlgWeathr_ASDFRa_AREF": {state: "slightly weathered", species: "cedar"}
+      "usgs_splib07:splib07a_Cedar_Shake_GDS359_MedWeathr_ASDFRa_AREF": {state: "medium weathered", species: "cedar"}
+      "usgs_splib07:splib07a_Cedar_Shake_GDS361_HiWeather_ASDFRa_AREF": {state: "heavily weathered", species: "cedar"}
   sand.dry:
     test: sand_dry
     coverage: to_2400
     ids:
       - "usgs_splib07:splib07a_Sand_DWO-3-DEL2ar1_no_oil_ASDFRa_AREF"
       - "usgs_splib07:splib07a_Quartz_GDS74_Sand_Ottawa_BECKc_AREF"
-  sand.moist:
-    test: sand_moist
+    # two unlike materials: do not average them
+    attributes:
+      "usgs_splib07:splib07a_Sand_DWO-3-DEL2ar1_no_oil_ASDFRa_AREF": {state: "natural sand, some water left (1940 nm band)", colour: "beige"}
+      "usgs_splib07:splib07a_Quartz_GDS74_Sand_Ottawa_BECKc_AREF": {state: "quartz sand", colour: "pale, near white"}
+  sand.wet:
+    test: sand_wet
     coverage: to_2400
     ids:
       - "usgs_splib07:splib07a_Sand_DWO-3-DEL2ar2_wet_noOil_ASDFRa_AREF"
@@ -468,21 +472,31 @@ classes:
   snow.aged:
     test: snow
     coverage: to_2400
+    # the source blanks 2448 nm up in mSnw05 to 14; 03 and 04 rise there (0.0035 to 0.0096
+    # and 0.0032 to 0.0132), so the same range is set missing
+    missing_above_nm:
+      "usgs_splib07:splib07a_Melting_snow_mSnw03_ASDFRa_AREF": 2445
+      "usgs_splib07:splib07a_Melting_snow_mSnw04_ASDFRa_AREF": 2445
     ids:
       - "usgs_splib07:splib07a_Melting_snow_mSnw01a_ASDFRa_AREF"
       - "usgs_splib07:splib07a_Melting_snow_mSnw03_ASDFRa_AREF"
       - "usgs_splib07:splib07a_Melting_snow_mSnw04_ASDFRa_AREF"
       - "usgs_splib07:splib07a_Melting_snow_mSnw05_ASDFRa_AREF"
       - "usgs_splib07:splib07a_Melting_snow_mSnw08_ASDFRa_AREF"
-      - "usgs_splib07:splib07a_Melting_snow_mSnw09__slush__ASDFRa_AREF"
-      - "usgs_splib07:splib07a_Melting_snow_mSnw12__slush__ASDFRa_AREF"
-      - "usgs_splib07:splib07a_Melting_snow_mSnw14__slush__ASDFRa_AREF"
     attributes:
       "usgs_splib07:splib07a_Melting_snow_mSnw01a_ASDFRa_AREF": {state: "melting"}
       "usgs_splib07:splib07a_Melting_snow_mSnw03_ASDFRa_AREF": {state: "melting"}
       "usgs_splib07:splib07a_Melting_snow_mSnw04_ASDFRa_AREF": {state: "melting"}
       "usgs_splib07:splib07a_Melting_snow_mSnw05_ASDFRa_AREF": {state: "melting"}
       "usgs_splib07:splib07a_Melting_snow_mSnw08_ASDFRa_AREF": {state: "melting"}
+  snow.slush:
+    test: snow
+    coverage: to_2400
+    ids:
+      - "usgs_splib07:splib07a_Melting_snow_mSnw09__slush__ASDFRa_AREF"
+      - "usgs_splib07:splib07a_Melting_snow_mSnw12__slush__ASDFRa_AREF"
+      - "usgs_splib07:splib07a_Melting_snow_mSnw14__slush__ASDFRa_AREF"
+    attributes:
       "usgs_splib07:splib07a_Melting_snow_mSnw09__slush__ASDFRa_AREF": {state: "melting, slush"}
       "usgs_splib07:splib07a_Melting_snow_mSnw12__slush__ASDFRa_AREF": {state: "melting, slush"}
       "usgs_splib07:splib07a_Melting_snow_mSnw14__slush__ASDFRa_AREF": {state: "melting, slush"}
@@ -559,10 +573,10 @@ gaps:
 confusions:
   asphalt:
     reason: "dark, low-contrast surfaces cannot be told apart by level alone"
-    accepts: [metal.black_iron, metal.painted, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.black_plastic, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, sand.dry, sand.moist, soil.dry.sandy_loam, surface.dry_grassland, vegetation.dry_litter, wall.brick]
+    accepts: [metal.black_iron, metal.painted, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.black_plastic, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, sand.dry, sand.wet, soil.dry.sandy_loam, surface.dry_grassland, vegetation.dry_litter, wall.brick]
   bark:
     reason: "a rising spectrum without chlorophyll or a water excess describes soils, rocks and dry masonry as well as bark"
-    accepts: [metal.black_iron, metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, rock.granite, rock.limestone, rock.sandstone, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, sand.dry, sand.moist, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, timber.weathered, vegetation.dry_litter, wall.brick]
+    accepts: [metal.black_iron, metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, rock.granite, rock.limestone, rock.sandstone, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, sand.dry, sand.wet, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, timber.weathered, vegetation.dry_litter, wall.brick]
   black_iron:
     reason: "a black roofing felt is as dark and also rises into the infrared"
     accepts: [roof.bitumen_membrane]
@@ -571,31 +585,31 @@ confusions:
     accepts: [pavement.brick_paver, polymer.pvc, reference.grey_panel_5, roof.asphalt_shingle]
   brick:
     reason: "it asks for no more than a mineral or man-made surface without strong vegetation features; most minerals, paints and plastics have no feature in common that would separate them"
-    accepts: [metal.black_iron, metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.black_plastic, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, reference.grey_panel_50, reference.grey_panel_80, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, sand.dry, sand.moist, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, timber.new, timber.weathered, vegetation.bark, vegetation.dry_litter]
+    accepts: [metal.black_iron, metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.black_plastic, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, reference.grey_panel_50, reference.grey_panel_80, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, sand.dry, sand.wet, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, timber.new, timber.weathered, vegetation.bark, vegetation.dry_litter]
   clay_tile:
     reason: "it asks for no more than a mineral or man-made surface without strong vegetation features; most minerals, paints and plastics have no feature in common that would separate them"
-    accepts: [metal.black_iron, metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.pvc, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.concrete_tile, sand.dry, sand.moist, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, timber.new, timber.weathered, vegetation.bark, vegetation.dry_litter, wall.brick]
+    accepts: [metal.black_iron, metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.pvc, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.concrete_tile, sand.dry, sand.wet, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, timber.new, timber.weathered, vegetation.bark, vegetation.dry_litter, wall.brick]
   concrete:
     reason: "it asks for no more than a mineral or man-made surface without strong vegetation features; most minerals, paints and plastics have no feature in common that would separate them"
-    accepts: [metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete_paver, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_50, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.clay_tile, roof.concrete_tile, sand.dry, sand.moist, snow.aged, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, timber.new, timber.weathered, vegetation.bark, vegetation.dry_litter, wall.brick]
+    accepts: [metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete_paver, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_50, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.clay_tile, roof.concrete_tile, sand.dry, sand.wet, snow.slush, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, timber.new, timber.weathered, vegetation.bark, vegetation.dry_litter, wall.brick]
   concrete_block:
     reason: "it asks for no more than a mineral or man-made surface without strong vegetation features; most minerals, paints and plastics have no feature in common that would separate them"
-    accepts: [metal.black_iron, metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, polymer.black_plastic, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, reference.grey_panel_50, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, sand.dry, sand.moist, snow.aged, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, timber.new, timber.weathered, vegetation.bark, vegetation.dry_litter, wall.brick]
+    accepts: [metal.black_iron, metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, polymer.black_plastic, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, reference.grey_panel_50, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, sand.dry, sand.wet, snow.slush, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, timber.new, timber.weathered, vegetation.bark, vegetation.dry_litter, wall.brick]
   concrete_tile:
     reason: "it asks for no more than a mineral or man-made surface without strong vegetation features; most minerals, paints and plastics have no feature in common that would separate them"
-    accepts: [metal.black_iron, metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.black_plastic, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, sand.dry, sand.moist, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, timber.weathered, vegetation.bark, vegetation.dry_litter, wall.brick]
+    accepts: [metal.black_iron, metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.black_plastic, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, sand.dry, sand.wet, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, timber.weathered, vegetation.bark, vegetation.dry_litter, wall.brick]
   dark_roofing:
     reason: "dark, low-contrast surfaces cannot be told apart by level alone"
-    accepts: [metal.black_iron, metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.black_plastic, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, rock.granite, rock.limestone, rock.sandstone, roof.clay_tile, roof.concrete_tile, sand.dry, sand.moist, soil.dry.sandy_loam, surface.dry_grassland, vegetation.dry_litter, wall.brick]
+    accepts: [metal.black_iron, metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.black_plastic, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, rock.granite, rock.limestone, rock.sandstone, roof.clay_tile, roof.concrete_tile, sand.dry, sand.wet, soil.dry.sandy_loam, surface.dry_grassland, vegetation.dry_litter, wall.brick]
   dry_grass:
     reason: "any dry plant matter has a cellulose band and low NDVI; some paints, roofing and glass-fibre resin have a similar dip, and the index is noise on near-black snow in the infrared"
-    accepts: [metal.painted, pavement.concrete_paver, polymer.grp_white, roof.bitumen_membrane, snow.aged, timber.new, timber.weathered, vegetation.bark, vegetation.dry_litter]
+    accepts: [metal.painted, pavement.concrete_paver, polymer.grp_white, roof.bitumen_membrane, snow.aged, snow.slush, timber.new, timber.weathered, vegetation.bark, vegetation.dry_litter]
   dry_litter:
     reason: "any dry plant matter has a cellulose band and low NDVI; some paints, roofing and glass-fibre resin have a similar dip, and the index is noise on near-black snow in the infrared"
-    accepts: [metal.painted, pavement.concrete_paver, polymer.grp_white, roof.bitumen_membrane, snow.aged, surface.dry_grassland, timber.new, timber.weathered, vegetation.bark]
+    accepts: [metal.painted, pavement.concrete_paver, polymer.grp_white, roof.bitumen_membrane, snow.aged, snow.slush, surface.dry_grassland, timber.new, timber.weathered, vegetation.bark]
   dry_soil:
     reason: "a reddened spectrum without vegetation describes dry plants, many rocks and most masonry as well as soil"
-    accepts: [metal.black_iron, metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.pvc, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, sand.dry, sand.moist, surface.dry_grassland, timber.new, timber.weathered, vegetation.bark, vegetation.dry_litter, wall.brick]
+    accepts: [metal.black_iron, metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.pvc, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, sand.dry, sand.wet, surface.dry_grassland, timber.new, timber.weathered, vegetation.bark, vegetation.dry_litter, wall.brick]
   green_grass:
     reason: "any green vegetation passes: these indices do not tell a ground canopy from a leaf"
     accepts: [vegetation.leaf_broadleaf, vegetation.leaf_grass, vegetation.leaf_needle]
@@ -607,10 +621,10 @@ confusions:
     accepts: [pavement.asphalt_aged, polymer.hdpe, polymer.pvc, roof.bitumen_membrane, snow.aged, surface.dry_grassland]
   painted:
     reason: "a range check: paint can have any spectral shape"
-    accepts: [metal.black_iron, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.black_plastic, polymer.grp_white, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, reference.grey_panel_50, reference.grey_panel_80, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, sand.dry, sand.moist, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, timber.new, timber.weathered, vegetation.bark, vegetation.dry_litter, wall.brick]
+    accepts: [metal.black_iron, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.black_plastic, polymer.grp_white, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, reference.grey_panel_50, reference.grey_panel_80, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, sand.dry, sand.wet, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, timber.new, timber.weathered, vegetation.bark, vegetation.dry_litter, wall.brick]
   paver:
     reason: "it asks for no more than a mineral or man-made surface without strong vegetation features; most minerals, paints and plastics have no feature in common that would separate them"
-    accepts: [metal.black_iron, metal.painted, pavement.asphalt_aged, pavement.concrete, pavement.concrete_paver, polymer.black_plastic, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, sand.dry, sand.moist, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, timber.weathered, vegetation.bark, vegetation.dry_litter, wall.brick]
+    accepts: [metal.black_iron, metal.painted, pavement.asphalt_aged, pavement.concrete, pavement.concrete_paver, polymer.black_plastic, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, rock.granite, rock.limestone, rock.sandstone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, sand.dry, sand.wet, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, timber.weathered, vegetation.bark, vegetation.dry_litter, wall.brick]
   polyethylene:
     reason: "other materials have a dip at 2310 nm (C-H in PVC and bitumen, carbonate in limestone); the band depth is noise on near-black snow"
     accepts: [pavement.asphalt_aged, polymer.pvc, rock.limestone, roof.bitumen_membrane, snow.aged, surface.dry_grassland, vegetation.dry_litter]
@@ -619,13 +633,10 @@ confusions:
     accepts: [polymer.grp_white, polymer.hdpe]
   rock:
     reason: "it asks for no more than a mineral or man-made surface without strong vegetation features; most minerals, paints and plastics have no feature in common that would separate them"
-    accepts: [metal.black_iron, metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.black_plastic, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, reference.grey_panel_50, rock.limestone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, sand.dry, sand.moist, snow.aged, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, timber.new, timber.weathered, vegetation.dry_litter, wall.brick]
+    accepts: [metal.black_iron, metal.painted, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, polymer.black_plastic, polymer.hdpe, polymer.pvc, reference.grey_panel_20, reference.grey_panel_5, reference.grey_panel_50, rock.limestone, roof.asphalt_shingle, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, sand.dry, sand.wet, snow.aged, snow.slush, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, surface.dry_grassland, timber.new, timber.weathered, vegetation.dry_litter, wall.brick]
   sand_dry:
     reason: "a dry mineral surface that rises into the infrared describes rocks, soils and masonry as well as sand"
-    accepts: [metal.black_iron, pavement.asphalt_aged, pavement.brick_paver, pavement.concrete, pavement.concrete_paver, rock.granite, rock.limestone, rock.sandstone, roof.bitumen_membrane, roof.clay_tile, roof.concrete_tile, soil.dry.loam, soil.dry.sandy, soil.dry.sandy_loam, timber.weathered, vegetation.dry_litter, wall.brick]
-  sand_moist:
-    reason: "some paints and plastics also fall from 1650 to 2200 nm at a low level"
-    accepts: [metal.painted, polymer.pvc]
+    accepts: [pavement.concrete, pavement.concrete_paver, rock.granite, rock.limestone, rock.sandstone, roof.concrete_tile, soil.dry.loam, soil.dry.sandy_loam, timber.weathered, vegetation.dry_litter, wall.brick]
   timber:
     reason: "other dry plant matter, and bitumen felt, have a dip near 2100 nm"
-    accepts: [roof.bitumen_membrane, surface.dry_grassland, vegetation.bark, vegetation.dry_litter]
+    accepts: [surface.dry_grassland, vegetation.bark, vegetation.dry_litter]

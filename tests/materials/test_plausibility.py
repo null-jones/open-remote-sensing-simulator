@@ -40,8 +40,12 @@ GRP = spectrum(
 )
 BLACK_PLASTIC = spectrum({400: 0.04, 2500: 0.03})
 BLACK_IRON = spectrum({400: 0.045, 2500: 0.068})
-DRY_SAND = spectrum({400: 0.13, 860: 0.3, 1650: 0.39, 2200: 0.37, 2500: 0.3})
-WET_SAND = spectrum({400: 0.08, 860: 0.14, 1650: 0.17, 2200: 0.12, 2500: 0.06})
+DRY_SAND = spectrum(
+    {400: 0.13, 860: 0.3, 1650: 0.39, 1850: 0.4, 1925: 0.32, 2000: 0.39, 2200: 0.37, 2500: 0.3}
+)
+WET_SAND = spectrum(
+    {400: 0.08, 860: 0.14, 1650: 0.17, 1850: 0.16, 1930: 0.06, 2000: 0.1, 2200: 0.12, 2500: 0.06}
+)
 SNOW = spectrum({400: 0.8, 930: 0.65, 1030: 0.45, 1090: 0.6, 1500: 0.01, 2500: 0.01})
 
 
@@ -69,7 +73,7 @@ SNOW = spectrum({400: 0.8, 930: 0.65, 1030: 0.45, 1090: 0.6, 1500: 0.01, 2500: 0
         ("black_iron", BLACK_IRON, BLACK_PLASTIC),
         ("black_iron", BLACK_IRON, BARE_SOIL),
         ("sand_dry", DRY_SAND, WET_SAND),
-        ("sand_moist", WET_SAND, DRY_SAND),
+        ("sand_wet", WET_SAND, DRY_SAND),
         ("snow", SNOW, np.full(W.size, 0.6)),  # bright but with no ice absorption
     ],
 )

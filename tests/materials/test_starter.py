@@ -37,7 +37,7 @@ def test_definition_names_taxonomy_classes_tests_and_unique_ids() -> None:
     assert not set(ids) & {pair[1] for pair in definition.duplicates}
     assert len(definition.classes) >= 25
     # WP-2.0d: the release has no more than this for these classes; every other class has 3 or more
-    few = {"metal.black_iron": 1, "polymer.grp_white": 1, "sand.dry": 2, "sand.moist": 1}
+    few = {"metal.black_iron": 1, "polymer.grp_white": 1, "sand.dry": 2, "sand.wet": 1}
     for name, entry in definition.classes.items():
         if name in few:
             assert len(entry.ids) == few[name], name

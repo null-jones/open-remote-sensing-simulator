@@ -134,7 +134,7 @@ def test_no_rule_binds_a_physical_class() -> None:
             "soil",
             "Sand",
             {"collection_id": "usgs_splib07", "name": "Sand DWO-3-DEL2ar2_wet_noOil"},
-            "sand.moist",
+            "sand.wet",
         ),
         (
             "soil",
@@ -146,6 +146,12 @@ def test_no_rule_binds_a_physical_class() -> None:
             "snow_ice",
             "Melting snow",
             {"collection_id": "usgs_splib07", "name": "Melting snow mSnw09_(slush)"},
+            "snow.slush",
+        ),
+        (
+            "snow_ice",
+            "Melting snow",
+            {"collection_id": "usgs_splib07", "name": "Melting snow mSnw01a"},
             "snow.aged",
         ),
         (
