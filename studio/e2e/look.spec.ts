@@ -118,3 +118,38 @@ for (const [width, height] of [
     );
   });
 }
+
+test('the authors of a picture’s models and map data are behind one mark', async ({ page }) => {
+  await page.goto('/p/look/images');
+  await expect(page.locator('.look-pins li')).toHaveCount(3);
+  // The sample product was made from nothing that asks for credit.
+  await expect(page.getByRole('button', { name: 'About Credits' })).toHaveCount(0);
+  // The same product, as one made with a library model and map data would say it.
+  await page.route('**/api/v1/projects/look/products/demo~cube.zarr', async (route) => {
+    const response = await route.fetch();
+    const details = await response.json();
+    Object.assign(details.provenance.extra, {
+      scene_data: { source: 'OpenStreetMap', attribution: '© contributors', licence: 'ODbL' },
+      assets: [
+        {
+          title: 'Street lamp',
+          author: 'A. Maker',
+          licence: 'CC-BY-4.0',
+          licence_url: 'http://creativecommons.org/licenses/by/4.0/',
+          source_url: 'javascript:alert(1)',
+        },
+      ],
+    });
+    await route.fulfill({ response, json: details });
+  });
+  await page.reload();
+  const mark = page.getByRole('button', { name: 'About Credits' });
+  await mark.focus();
+  await page.keyboard.press('Enter');
+  const list = page.getByRole('group', { name: 'Credits' });
+  await expect(list).toContainText('Street lamp by A. Maker · CC-BY-4.0');
+  await expect(list).toContainText('OpenStreetMap by © contributors · ODbL');
+  // A web address is a link; anything else is only its title.
+  await expect(list.getByRole('link')).toHaveText(['CC-BY-4.0']);
+  await shot(page, '63-look-credits');
+});

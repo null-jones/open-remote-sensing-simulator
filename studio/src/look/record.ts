@@ -5,6 +5,19 @@ interface Extra {
   settings?: { scene?: string; sensor?: string; air?: string; typed_materials?: string[] };
   acquisition?: { time_utc?: string | null; solar_zenith_deg?: number | null };
   labels?: { abundance?: string[] };
+  assets?: {
+    title?: string;
+    author?: string;
+    licence?: string;
+    licence_url?: string;
+    source_url?: string;
+  }[];
+  scene_data?: {
+    source?: string;
+    attribution?: string;
+    licence?: string;
+    licence_url?: string;
+  } | null;
 }
 
 export const extraOf = (product: Schema<'ProductDetails'>): Extra =>
@@ -38,4 +51,36 @@ export function settingsOf(
     whenText(acquisition),
     settings?.air ?? named('atmosphere'),
   ].filter((text): text is string => !!text);
+}
+
+export interface Credit {
+  title: string;
+  author: string;
+  licence: string;
+  licenceUrl?: string;
+  source?: string;
+}
+
+/** The map data a scene was made from, then each model from the asset library. */
+export function creditsOf(product: Schema<'ProductDetails'>): Credit[] {
+  const { assets = [], scene_data: data } = extraOf(product);
+  return [
+    ...(data
+      ? [
+          {
+            title: data.source ?? 'Map data',
+            author: data.attribution ?? '',
+            licence: data.licence ?? '',
+            licenceUrl: data.licence_url,
+          },
+        ]
+      : []),
+    ...assets.map((a) => ({
+      title: a.title ?? 'Model',
+      author: a.author ?? '',
+      licence: a.licence ?? '',
+      licenceUrl: a.licence_url,
+      source: a.source_url,
+    })),
+  ];
 }

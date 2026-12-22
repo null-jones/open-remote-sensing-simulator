@@ -20,7 +20,8 @@ import './look.css';
 import { PinPanel } from './PinPanel';
 import { useStartPins, usePinFacts } from './pins';
 import { materialName } from './names';
-import { extraOf, settingsOf } from './record';
+import { creditsOf, extraOf, settingsOf } from './record';
+import { Credits } from './Credits';
 import { Spectra } from './Spectra';
 
 type Summary = Schema<'ProductSummary'>;
@@ -211,11 +212,14 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
         <h1 className="ui-sr" data-stage-heading tabIndex={-1}>
           Look
         </h1>
-        <p className="look-settings" data-testid="settings">
-          {settings.map((text) => (
-            <span key={text}>{text}</span>
-          ))}
-        </p>
+        <div className="look-made">
+          <p className="look-settings" data-testid="settings">
+            {settings.map((text) => (
+              <span key={text}>{text}</span>
+            ))}
+          </p>
+          <Credits credits={creditsOf(product)} />
+        </div>
         {!state.masksOnly && state.presets.length > 1 && (
           <Segmented
             label="Colours"
