@@ -7,9 +7,15 @@ file from real software; that is still open.
 """
 
 import contextlib
+import os
 import zlib
+from collections.abc import Iterable
+from dataclasses import replace
 from datetime import UTC, datetime
+from decimal import Decimal
+from itertools import groupby
 from pathlib import Path
+from xml.etree import ElementTree
 
 import pytest
 
@@ -437,3 +443,66 @@ def test_damaged_bytes_never_escape_as_another_exception() -> None:
                 parse_osm(data[:at] + bytes([byte]) + data[at + 1 :])
         with contextlib.suppress(OsmError):
             parse_osm(data[:at])
+
+
+# ---------------------------------------------------------------- a real extract
+
+
+def _write_as_pbf(xml: bytes) -> bytes:
+    """Every printed element of an XML extract, in file order, through the writer above.
+
+    The XML is read with ElementTree, not with the reader under test; coordinates go from
+    their decimal text to units of 100 nanodegrees exactly.
+    """
+    root = ElementTree.fromstring(xml)  # noqa: S314 - the developer's own extract
+    elements = [e for e in root if e.tag in ("node", "way", "relation")]
+
+    def units(value: str) -> int:
+        scaled = Decimal(value) * 10_000_000
+        assert scaled == int(scaled), "more than seven decimals"
+        return int(scaled)
+
+    def block(run: Iterable[ElementTree.Element]) -> bytes:
+        strings: dict[str, int] = {"": 0}
+
+        def sid(value: str) -> int:
+            return strings.setdefault(value, len(strings))
+
+        out = []
+        for element in run:
+            found = element.findall("tag")
+            own = tags(*[(sid(t.attrib["k"]), sid(t.attrib["v"])) for t in found])
+            element_id = int(element.attrib["id"])
+            if element.tag == "node":
+                lat, lon = units(element.attrib["lat"]), units(element.attrib["lon"])
+                out.append(node(element_id, lat, lon, own))
+            elif element.tag == "way":
+                refs = [int(n.attrib["ref"]) for n in element.findall("nd")]
+                out.append(way(element_id, refs, own))
+            else:
+                kinds = ("node", "way", "relation")
+                members = [
+                    (kinds.index(m.attrib["type"]), int(m.attrib["ref"]), sid(m.attrib["role"]))
+                    for m in element.findall("member")
+                ]
+                out.append(relation(element_id, members, own))
+        return data_block(list(strings)[1:], b"".join(out))
+
+    blocks = []
+    for _, run in groupby(elements, key=lambda e: e.tag):
+        same = list(run)
+        blocks.extend(block(same[i : i + 8000]) for i in range(0, len(same), 8000))
+    meta = root.find("meta")
+    extra = [raw(16, root.attrib["generator"].encode())] if "generator" in root.attrib else []
+    if meta is not None:
+        extra.append(num(32, int(datetime.fromisoformat(meta.attrib["osm_base"]).timestamp())))
+    return pbf(*blocks, header=header_block(*extra))
+
+
+@pytest.mark.external
+@pytest.mark.skipif(not os.environ.get("ORSS_OSM_EXTRACT"), reason="ORSS_OSM_EXTRACT is not set")
+def test_a_real_extract_written_as_pbf_reads_back_equal_to_its_xml() -> None:
+    xml = Path(os.environ["ORSS_OSM_EXTRACT"]).read_bytes()
+    expected = parse_osm(xml)
+    found = parse_osm(_write_as_pbf(xml))
+    assert found == replace(expected, notice=None)  # PBF has no place for the note

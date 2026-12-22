@@ -17,7 +17,6 @@ print(extract.report())  # what is missing; empty for a complete extract
 |---|---|
 | OSM XML (`.osm`) | `<osm>` from the OSM API, editors such as JOSM, and Overpass `[out:xml]` |
 | Overpass JSON | `[out:json]` with `out body`, `out geom` or `out center` |
-
 | PBF (`.osm.pbf`) | raw and zlib blocks, plain and dense nodes, `LocationsOnWays` |
 
 `LocationsOnWays` is used: its locations become node positions, as with `out geom`. A PBF file
@@ -25,6 +24,7 @@ that requires any feature other than `OsmSchema-V0.6` and `DenseNodes` is refuse
 history files (`HistoricalInformation`) included, as are blocks compressed with lzma, bzip2,
 lz4 or zstd. A PBF file cut exactly between two blocks cannot be told from a whole one.
 The reader is built from the published format and is **not yet checked on a real file**.
+
 The formats are described on the OSM wiki pages
 [PBF Format](https://wiki.openstreetmap.org/wiki/PBF_Format),
 [OSM XML](https://wiki.openstreetmap.org/wiki/OSM_XML),
@@ -54,7 +54,8 @@ Ids may be negative. Version, changeset and user of an element are not kept.
 ## Checked against real files
 
 OSM XML has been read from one real Overpass extract (`tests/osm/test_external.py`, run with
-`ORSS_OSM_EXTRACT` set). Overpass JSON is **not yet checked on a real reply**: it is tested only
+`ORSS_OSM_EXTRACT` set). PBF has **not been read from a file that other software wrote**; the
+same extract written by the tests' own encoder reads back equal to the XML. Overpass JSON is **not yet checked on a real reply**: it is tested only
 on hand-written fixtures that follow the public documentation.
 
 ## Limits
