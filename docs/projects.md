@@ -558,7 +558,8 @@ changed once released) and may carry structured data in `details`.
 | `unknown_preset` | `UnknownPresetError` | There is no preset of that kind and id; the message lists the ones there are. |
 | `unknown_schema` | `UnknownSchemaError` | There is no JSON Schema of that name; the message lists the ones there are. |
 | `mesh_format` | `MeshFormatError` | A mesh file could not be read for its material names or its extent. |
-| `run_output` | `RunOutputError` | A run's output directory is in use, or there is not enough disk space. |
+| `run_output` | `RunOutputError` | A run's output directory is in use or cannot be written. |
+| `run_resources` | `RunResourceError` | This machine has too little memory or free disk space for the run. |
 | `run_request` | `RunRequestError` | A simulation was asked for in a way that cannot work. |
 | `view_too_large` | `ViewTooLargeError` | A scene is too large for the 3D view (triangles, textures or bytes); the message says what to change. The simulation is not affected. |
 | `osm_scene_too_large` | `SceneTooLargeError` | The scene built from a map is beyond the limits of a scene even without detail; use a smaller bbox. |

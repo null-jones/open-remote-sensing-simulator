@@ -19,3 +19,5 @@ platform:
   altitude_m: 600000
   view_zenith_deg: 15
   view_azimuth_deg: 270
+optics:
+  blur: {type: parts, gaussian_px: 0.5}  # illustrative, not a measurement

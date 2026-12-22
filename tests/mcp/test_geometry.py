@@ -163,3 +163,23 @@ def test_view_plan_of_a_broken_run_says_why(project: Call) -> None:
     assert reply.is_error
     assert reply.data["error"]["issues"][0]["code"] == "spectrum_outside_grid"
     assert project("view_plan", project="demo", run="nope").is_error
+
+
+def test_a_run_too_large_only_at_full_quality_says_so_per_quality(project: Call) -> None:
+    """WP-1.17a."""
+    bands = {"type": "regular", "start_nm": 450, "stop_nm": 850, "step_nm": 10, "fwhm_nm": 12}
+    camera = {"type": "gsd", "gsd_m": 0.3, "swath_m": 4915.2}
+    _patch(
+        project,
+        "sensor",
+        [
+            {"op": "replace", "path": "/bands", "value": bands},
+            {"op": "replace", "path": "/camera", "value": camera},
+        ],
+    )
+    checked = project("check_documents", project="demo").data
+    assert checked["valid"]
+    qualities = checked["runs"][0]["qualities"]
+    assert qualities["preview"] == {"can_run": True}
+    assert not qualities["full"]["can_run"]
+    assert "for one layer" in qualities["full"]["reason"]

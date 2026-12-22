@@ -146,6 +146,8 @@ class IssueCode(StrEnum):
     """The chosen atmosphere backend ignores this value (warning)."""
     APPROXIMATED = "approximated"
     """The value was replaced or derived by a nominal or approximate rule (warning)."""
+    LOW_DISK_SPACE = "low_disk_space"
+    """The run needs more disk than is free where its output goes (warning)."""
     UNSUPPORTED_BY_BACKEND = "unsupported_by_backend"
     """The chosen backend cannot produce a meaningful result for this value."""
 
