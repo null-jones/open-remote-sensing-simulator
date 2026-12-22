@@ -22,7 +22,8 @@ from orss.factory.checks import (
 from orss.factory.chip import draw_overlay
 from orss.factory.labels import CLASSES, SURFACES
 from orss.factory.noise import MIN_PIXELS, NOISE_RATIO, region_name
-from orss.factory.spec import SPLITS, DatasetSpec
+from orss.factory.spec import SPLITS, ChipSensor, DatasetSpec
+from orss.instrument.spec.models import MtfBlur, PartsBlur
 from orss.io import SpectrumSource, group_sources
 
 __all__ = [
@@ -312,16 +313,48 @@ def _quality(records: Sequence[Mapping[str, Any]], report: Mapping[str, Any]) ->
     return lines
 
 
+def _blur_words(blur: MtfBlur | PartsBlur) -> str:
+    """What blurs the images, in words; widths are in native pixels."""
+    if isinstance(blur, MtfBlur):
+        words = (
+            f"A system MTF at Nyquist of {blur.across_track:g} across track and "
+            f"{blur.along_track:g} along track"
+        )
+    else:
+        parts = [
+            "diffraction" if blur.diffraction else "",
+            f"a Gaussian of {blur.gaussian_px:g} pixels (standard deviation)"
+            if blur.gaussian_px
+            else "",
+            f"jitter of {blur.jitter_px:g} pixels (standard deviation)" if blur.jitter_px else "",
+            f"smear of {blur.smear_px:g} pixels from motion along track" if blur.smear_px else "",
+        ]
+        *rest, last = [part for part in parts if part] or ["no optical blur"]
+        words = f"{', '.join(rest)} and {last}" if rest else last
+        words = words[0].upper() + words[1:]
+    if blur.bands:
+        words += f", except in band {', '.join(sorted(blur.bands))} (see `dataset.yaml`)"
+    return words
+
+
 def _blur_line(spec: DatasetSpec) -> str:
     blur = spec.sensor.blur
-    if blur is None:
+    if isinstance(blur, PartsBlur) and not any(
+        part is not None
+        and (part.diffraction or part.gaussian_px or part.jitter_px or part.smear_px)
+        for part in (blur, *blur.bands.values())
+    ):
         return "No optical blur or motion blur: images are sharper than a real camera's."
-    stated = blur.model_dump(mode="json", exclude_defaults=True)
-    return (
-        f"Optical blur as in `dataset.yaml` ({', '.join(f'{k} {v}' for k, v in stated.items())}; "
-        "widths in pixels). The default is our assumption for a small aerial camera, not a "
-        "measurement of one. No motion blur. Labels are not blurred."
+    text = f"{_blur_words(blur)}: the blur of these images, labels not included."
+    if blur == ChipSensor().blur:
+        text += " It is our assumption for a small aerial camera, not a measurement of one."
+    moving = isinstance(blur, PartsBlur) and any(
+        part is not None and (part.jitter_px or part.smear_px)
+        for part in (blur, *blur.bands.values())
     )
+    if isinstance(blur, PartsBlur) and not moving:
+        text += " No motion blur."
+    return text
 
 
 def noise_summary(report: Mapping[str, Any]) -> str:

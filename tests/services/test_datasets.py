@@ -21,9 +21,9 @@ from typer.testing import CliRunner
 from orss.cli import main as cli_main
 from orss.cli.main import build_app
 from orss.errors import OrssError
-from orss.factory.assemble import CARD_NAME, _quality
+from orss.factory.assemble import CARD_NAME, _blur_line, _quality
 from orss.factory.checks import noise_problems, read_png, set_report
-from orss.factory.spec import DatasetSpec
+from orss.factory.spec import ChipSensor, DatasetSpec
 from orss.scene.recipes.assets import AssetLibrary
 from orss.services import datasets
 from orss.services.datasets import (
@@ -696,3 +696,42 @@ def test_wp27_p4_the_card_names_completed_spectra_and_their_error() -> None:
     assert "and accepted:** lawn other objects (up to 2.5 times)." in text
     assert "bands 560 nm; not in 475 nm" in text
     assert "Samples per pixel: lawn 16." in text
+
+
+@pytest.mark.parametrize(
+    ("blur", "line"),
+    [
+        (
+            {"type": "parts", "diffraction": True, "gaussian_px": 0.45},
+            "Diffraction and a Gaussian of 0.45 pixels (standard deviation): the blur of these "
+            "images, labels not included. It is our assumption for a small aerial camera, not a "
+            "measurement of one. No motion blur.",
+        ),
+        (
+            {"type": "parts", "gaussian_px": 0.3, "smear_px": 1.0},
+            "A Gaussian of 0.3 pixels (standard deviation) and smear of 1 pixels from motion "
+            "along track: the blur of these images, labels not included.",
+        ),
+        (
+            {"type": "mtf_at_nyquist", "across_track": 0.3, "along_track": 0.25},
+            "A system MTF at Nyquist of 0.3 across track and 0.25 along track: the blur of "
+            "these images, labels not included.",
+        ),
+        # null in a document means the default, as everywhere
+        (
+            None,
+            "Diffraction and a Gaussian of 0.45 pixels (standard deviation): the blur of these "
+            "images, labels not included. It is our assumption for a small aerial camera, not a "
+            "measurement of one. No motion blur.",
+        ),
+        (
+            {"type": "parts"},
+            "No optical blur or motion blur: images are sharper than a real camera's.",
+        ),
+    ],
+)
+def test_wp27_the_card_says_the_blur_in_words(blur: dict | None, line: str) -> None:
+    spec = small()
+    sensor = ChipSensor.model_validate({"chip_px": 32, "blur": blur})
+    spec = spec.model_copy(update={"sensor": sensor})
+    assert _blur_line(spec) == line

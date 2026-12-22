@@ -165,6 +165,11 @@ the standard error of radiance relative to radiance. Below 4 samples per pixel `
 None. It is **meant as an upper estimate** (exceptions below): parts of a stratified set do not show all that stratification
 across them gains. One pixel's figure is uncertain by about 40 %; summarise over many.
 
+A noise group is a set of a pixel's camera samples, one of four. Everything traced from a camera
+sample (its bounces and every record they make) belongs to its group. Which numbers the groups
+draw is a separate matter: they share the pixel's nets, unless `settings.noise_sub_nets` gives
+each group its own, which makes the groups independent (below).
+
 How much it overstates, against 40 independent renders (car park demo scene, grey spectra,
 clear sky, 128 x 128 pixels of 0.12 m, 64 samples; median estimate over median true error,
 good to about 10 %):

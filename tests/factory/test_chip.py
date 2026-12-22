@@ -24,6 +24,7 @@ from orss.errors import OrssError
 from orss.factory import chip as chip_module
 from orss.factory.chip import RGB_WHITE, draw_overlay, export_chip
 from orss.factory.labels import CLASSES, SURFACES
+from orss.factory.noise import MEDIAN_OF_TRUE
 from orss.instrument import (
     band_set_from_spec,
     detector_parameters_from_spec,
@@ -589,3 +590,12 @@ def test_wp27_p3_the_camera_is_the_run_s(chip: tuple[Path, dict[str, Any]]) -> N
     found = chip_module._camera(extra)
     points = np.array([[0.0, 0.0, 0.0], [2.0, -1.0, 0.5], [-1.0, 1.5, 1.2]])
     assert found.project(points)[0] == pytest.approx(CAMERA.project(points)[0], abs=1e-9)
+
+
+def test_wp27_the_median_factor_fits_the_renderers_noise_groups() -> None:
+    """``render = median(layer) / MEDIAN_OF_TRUE`` holds for this many independent groups."""
+    tracer = pytest.importorskip("orss.render.tracer")
+    medians_of_chi2 = {3: 2.365974}  # tabulated medians of chi-squared, by degrees of freedom
+    freedom = tracer.NOISE_GROUPS - 1
+    expected = math.sqrt(medians_of_chi2[freedom] / freedom)
+    assert pytest.approx(expected, abs=5e-4) == MEDIAN_OF_TRUE
