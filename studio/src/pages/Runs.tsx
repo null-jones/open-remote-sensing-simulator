@@ -457,7 +457,7 @@ function StartJob({ slug }: { slug: string }) {
           {!needsRun && <small>Records exactly which revisions this job used.</small>}
         </label>
       )}
-      {check.data?.materials_missing && <MaterialsNotice />}
+      {check.data?.materials_problem && <MaterialsNotice problem={check.data.materials_problem} />}
       <label className="field">
         <span>
           Label <span className="muted">(optional)</span>

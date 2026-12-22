@@ -79,9 +79,9 @@ class RunReport(_Model):
     notes: tuple[str, ...] = ()
     warnings: tuple[IssueInfo, ...] = ()
     """Warnings of the documents themselves."""
-    materials_missing: bool = False
-    """The run takes spectra from a material pack and none is configured, so it cannot be
-    simulated."""
+    materials_problem: str | None = None
+    """The run takes spectra from a material pack and no usable one is configured, so it
+    cannot be simulated: why, in a phrase."""
     text: str
     """The summary and problems as short plain text."""
     key: str = Field(description="Changes when the plan picture may have changed.")
@@ -135,19 +135,17 @@ def _locate(problem: GeometryProblem, lines: dict[tuple[str, str], _Place]) -> L
     )
 
 
-def _materials_missing(check: RunCheck) -> bool:
+def _materials_problem(check: RunCheck) -> str | None:
     # Imported here: the run services load the renderer's and the pack's modules.
     from orss.services.run.materials import needs_pack
-    from orss.services.run.plan import materials_configured
+    from orss.services.run.plan import materials_problem
 
     surroundings = check.bundle.run.surroundings
-    return (
-        needs_pack(
-            check.bundle.expanded_scene,
-            None if surroundings is None else surroundings.reflectance,
-        )
-        and not materials_configured()
+    needed = needs_pack(
+        check.bundle.expanded_scene,
+        None if surroundings is None else surroundings.reflectance,
     )
+    return materials_problem() if needed else None
 
 
 def _revisions(snapshot: RunSnapshot) -> list[str]:
@@ -207,7 +205,7 @@ def report_run(root: str | os.PathLike[str], run_name: str) -> tuple[RunReport, 
         notes=check.geometry.notes,
         warnings=tuple(IssueInfo.from_issue(i) for i in check.warnings),
         text=render_check(check),
-        materials_missing=_materials_missing(check),
+        materials_problem=_materials_problem(check),
         key=hashlib.sha256(key.encode()).hexdigest()[:32],
     )
     return report, check

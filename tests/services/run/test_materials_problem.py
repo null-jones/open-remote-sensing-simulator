@@ -1,0 +1,44 @@
+"""WP-2.3c: what is wrong with the configured material spectra, said before a run."""
+
+from pathlib import Path
+
+import pytest
+
+from orss.materials.starter import load_starter_definition
+from orss.services.run.plan import materials_problem
+
+
+@pytest.fixture(autouse=True)
+def nothing_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("ORSS_MATERIAL_PACK", "ORSS_OPENSPECLIB_DIR"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_nothing_is_set() -> None:
+    assert materials_problem() == "no material spectra are set up"
+
+
+def test_a_saved_pack_must_be_a_readable_pack_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ORSS_MATERIAL_PACK", str(tmp_path / "gone.parquet"))
+    assert "cannot be read" in str(materials_problem())
+    (tmp_path / "gone.parquet").write_text("not a pack")
+    assert materials_problem() == "ORSS_MATERIAL_PACK does not name a pack file"
+    (tmp_path / "gone.parquet").write_bytes(b"PAR1....")
+    assert materials_problem() is None
+
+
+def test_a_release_folder_must_hold_the_files_the_pack_is_built_from(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ORSS_OPENSPECLIB_DIR", str(tmp_path / "gone"))
+    assert materials_problem() == "the folder ORSS_OPENSPECLIB_DIR names does not exist"
+    monkeypatch.setenv("ORSS_OPENSPECLIB_DIR", str(tmp_path))
+    said = str(materials_problem())
+    names = load_starter_definition().collections
+    assert all(f"{name}.parquet" in said for name in names)
+    assert str(tmp_path) not in said
+    for name in names:
+        (tmp_path / f"{name}.parquet").touch()
+    assert materials_problem() is None

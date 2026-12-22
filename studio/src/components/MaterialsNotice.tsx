@@ -1,8 +1,8 @@
 /** Said before a run that takes spectra from a material pack when none is set up. */
-export function MaterialsNotice() {
+export function MaterialsNotice({ problem }: { problem: string }) {
   return (
     <div className="notice" role="note" aria-label="Material spectra">
-      No material spectra are set up, so this run cannot be simulated.
+      This run cannot be simulated: {problem}.
       <details>
         <summary>What to set</summary>
         <p>

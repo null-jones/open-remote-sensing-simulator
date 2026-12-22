@@ -3425,10 +3425,16 @@
             "title": "Key",
             "type": "string"
           },
-          "materials_missing": {
-            "default": false,
-            "title": "Materials Missing",
-            "type": "boolean"
+          "materials_problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Materials Problem"
           },
           "notes": {
             "default": [],

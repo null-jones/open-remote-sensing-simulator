@@ -32,7 +32,7 @@ Studio has not been built, run `mise run studio-build` and reload. Port 8000 tak
 3. **Open image** when it ends, then click a pixel for its spectrum.
 
 The car park takes spectra from a material pack. Start the server with `ORSS_MATERIAL_PACK`
-(a saved pack) or `ORSS_OPENSPECLIB_DIR` (an OpenSpecLib release) set; without either the
+(a saved pack) or `ORSS_OPENSPECLIB_DIR` (an OpenSpecLib release) set; without a usable one the
 Studio says so and does not start the run.
 
 On **Runs**, choose the run; a preview unless `preview` is set to `false`.

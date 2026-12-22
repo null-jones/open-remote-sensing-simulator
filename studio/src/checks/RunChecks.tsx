@@ -44,7 +44,7 @@ export function RunChecks(props: {
       ),
     onSuccess: (job) => navigate(projectHref(slug, 'runs', job.job_id)),
   });
-  const missing = !!report.data?.materials_missing;
+  const problem = report.data?.materials_problem;
 
   return (
     <aside className="checks" aria-label="Run check">
@@ -58,13 +58,15 @@ export function RunChecks(props: {
           type="button"
           className="small primary"
           title="Start a preview simulation of the saved run"
-          disabled={!report.data || !!report.error || props.dirty || missing || simulate.isPending}
+          disabled={
+            !report.data || !!report.error || props.dirty || !!problem || simulate.isPending
+          }
           onClick={() => simulate.mutate()}
         >
           Simulate
         </button>
       </div>
-      {missing && <MaterialsNotice />}
+      {problem && <MaterialsNotice problem={problem} />}
       {simulate.error && <Failure title="Not started." error={simulate.error} />}
       <p className="muted" role="status">
         {report.isFetching

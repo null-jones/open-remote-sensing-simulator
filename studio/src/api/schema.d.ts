@@ -2285,11 +2285,8 @@ export interface components {
              * @description Changes when the plan picture may have changed.
              */
             key: string;
-            /**
-             * Materials Missing
-             * @default false
-             */
-            materials_missing: boolean;
+            /** Materials Problem */
+            materials_problem?: string | null;
             /**
              * Notes
              * @default []

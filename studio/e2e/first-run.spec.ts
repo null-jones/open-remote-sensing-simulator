@@ -32,7 +32,7 @@ base('the car park example says when material spectra are missing', async ({ pag
     await page.getByRole('button', { name: 'Create an example project' }).click();
     await expect(page).toHaveURL(/\/documents\/run\/car_park_demo/);
     const notice = page.getByRole('note', { name: 'Material spectra' });
-    await expect(notice).toContainText('cannot be simulated');
+    await expect(notice).toContainText('cannot be simulated: no material spectra are set up');
     await expect(page.getByRole('button', { name: 'Simulate' })).toBeDisabled();
     await notice.getByText('What to set').click();
     await expect(notice).toContainText('ORSS_OPENSPECLIB_DIR');
@@ -42,6 +42,21 @@ base('the car park example says when material spectra are missing', async ({ pag
     await expect(page.getByLabel(/^Run/)).toHaveValue('car_park_demo');
     await expect(page.getByLabel(/^preview/)).toHaveValue('true');
     await expect(page.getByRole('note', { name: 'Material spectra' })).toBeVisible();
+  } finally {
+    await server.stop();
+    server.dispose();
+  }
+});
+
+base('a release folder without its files is named before the run', async ({ page }) => {
+  const server = await served({ ...NO_PACK, ORSS_OPENSPECLIB_DIR: ROOT });
+  try {
+    await page.goto(server.url);
+    await page.getByRole('button', { name: 'Create an example project' }).click();
+    const notice = page.getByRole('note', { name: 'Material spectra' });
+    await expect(notice).toContainText('lacks ');
+    await expect(notice).toContainText('.parquet');
+    await expect(page.getByRole('button', { name: 'Simulate' })).toBeDisabled();
   } finally {
     await server.stop();
     server.dispose();
