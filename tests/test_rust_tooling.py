@@ -220,7 +220,7 @@ def test_ci_builds_and_tests_wheels_for_both_platforms(repo_root: Path) -> None:
         assert job["runs-on"].startswith(runner)
         assert job["env"]["ORSS_REQUIRE_RUST"] == "1"
         commands = [step.get("run", "") for step in job["steps"]]
-        assert commands.index("mise run rust-install") < commands.index("mise run setup-slim")
+        assert commands.index("mise run rust-install") < commands.index("mise run setup")
         assert "mise run rust-wheel" in commands
         (cache,) = [s for s in job["steps"] if s.get("uses", "").startswith("actions/cache@")]
         assert {"~/.cargo/registry", "rust/target"} <= set(cache["with"]["path"].split())
@@ -291,13 +291,12 @@ def test_the_macos_wheel_is_built_only_when_the_core_changed(
 
 def test_no_task_but_setup_can_remove_the_core(repo_root: Path) -> None:
     """WP-1.16b AC2: `uv sync` is exact and drops an extra it was not asked for; `uv run` is
-    not. Only the setup tasks sync, and they put the core back straight after."""
+    not. Only `setup` syncs, and it puts the core back straight after."""
     tasks = tomllib.loads((repo_root / "mise.toml").read_text("utf-8"))["tasks"]
     syncing = {name for name, task in tasks.items() if "uv sync" in str(task.get("run"))}
-    assert syncing == {"setup-slim"}
-    for task, sync in (("setup", "python scripts/sync.py"), ("setup-slim", "uv sync --locked")):
-        steps = tasks[task]["run"]
-        assert steps.index(sync) < steps.index("python scripts/rust.py build")
+    assert syncing == {"setup"}
+    steps = tasks["setup"]["run"]
+    assert steps.index("uv sync --locked --inexact") < steps.index("python scripts/rust.py build")
 
 
 def test_the_wheel_is_installed_into_the_project_environment(

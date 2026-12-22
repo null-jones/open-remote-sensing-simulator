@@ -11,14 +11,30 @@ from __future__ import annotations
 import sys
 import threading
 from dataclasses import dataclass
+from pathlib import Path
 
+import orss
 from orss.services.environment import Probes
 
 __all__ = ["INSTALL", "RendererState", "check_renderer", "renderer_state", "start_renderer_check"]
 
-#: installs a renderer into a source checkout, keeping the extras already there
-INSTALL = "mise exec -- uv sync --locked --inexact --extra render"
-_REINSTALL = f"{INSTALL} --reinstall-package embreex --reinstall-package mitsuba"
+#: A source checkout gets Embree with its development packages; an installed ORSS has no
+#: renderer without the ``render`` extra.
+_CHECKOUT = Path(orss.__file__).resolve().parents[1].name == "src"
+
+
+def _install_command(checkout: bool) -> str:
+    return "mise run setup" if checkout else "pip install 'orss[render]'"
+
+
+def _reinstall_command(checkout: bool, module: str) -> str:
+    if not checkout:
+        return f"pip install --force-reinstall {module}"
+    extra = " --extra render" if module == "mitsuba" else ""
+    return f"mise exec -- uv sync --locked --inexact{extra} --reinstall-package {module}"
+
+
+INSTALL = _install_command(_CHECKOUT)
 _TIMEOUT_S = 120.0
 _IMPORTS = {
     "embreex": "import embreex.rtcore_scene, embreex.mesh_construction",
@@ -45,8 +61,7 @@ _CHECKING = RendererState(None)
 _MISSING = RendererState(
     False,
     "renderer_missing",
-    "No renderer is installed, so no simulation can run. In a source checkout, install it "
-    f"with: {INSTALL}",
+    f"No renderer is installed, so no simulation can run. Install it with: {INSTALL}",
     INSTALL,
 )
 
@@ -64,12 +79,13 @@ def _tried(probes: Probes, module: str) -> RendererState | None:
     if result.returncode is None:
         return None
     lines = result.stderr.strip().splitlines()
+    command = _reinstall_command(_CHECKOUT, module)
     return RendererState(
         False,
         "renderer_broken",
         "The renderer is installed but cannot be imported (`orss doctor` says why). Reinstall "
-        f"it with: {_REINSTALL}, then restart orss serve.",
-        _REINSTALL,
+        f"it with: {command}, then restart orss serve.",
+        command,
         reason=lines[-1] if lines else f"exit code {result.returncode}",
     )
 

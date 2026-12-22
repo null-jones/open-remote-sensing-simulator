@@ -30,6 +30,6 @@ jobs:
       - name: Rust toolchain
         run: mise run rust-install
       - name: Setup
-        run: mise run setup-slim
+        run: mise run setup
       - name: Test
         run: mise run test-all

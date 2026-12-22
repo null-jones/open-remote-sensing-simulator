@@ -51,16 +51,17 @@ and `renderer`: whether a simulation can start. Ask it before offering to run on
 | `can_simulate` | true, false, or null while the server is still trying the renderer (ask again in a second) |
 | `code` | when false: `renderer_missing` or `renderer_broken` (installed, but its import fails) |
 | `message` | what is wrong and what to do; names no path on the server |
-| `command` | the command that installs or reinstalls the renderer, run in the source checkout |
+| `command` | the command that installs or reinstalls the renderer; it differs between a source checkout (`mise run setup`) and an installed ORSS |
 
 ```json
 {"orss_version": "0.1.0.dev0", "api_version": "1", "materials_problem": null,
  "renderer": {"can_simulate": false, "code": "renderer_missing",
-  "message": "No renderer is installed, so no simulation can run. In a source checkout, install it with: mise exec -- uv sync --locked --inexact --extra render",
-  "command": "mise exec -- uv sync --locked --inexact --extra render"}}
+  "message": "No renderer is installed, so no simulation can run. Install it with: pip install 'orss[render]'",
+  "command": "pip install 'orss[render]'"}}
 ```
 
-A renderer installed while the server runs is noticed; a broken one is tried once, so restart the
+`renderer_missing` is what an ORSS installed without the `render` extra answers: a checkout has Embree
+among its development packages. A renderer installed while the server runs is noticed; a broken one is tried once, so restart the
 server after repairing it (`orss doctor` shows why the import fails). A job submitted all the same
 fails with its own message.
 

@@ -4,7 +4,6 @@ These tests parse the configuration files so that an accidental edit or deletion
 """
 
 import importlib.metadata
-import importlib.util
 import os
 import re
 import shlex
@@ -14,7 +13,6 @@ import sys
 import textwrap
 import tomllib
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 import pytest
@@ -164,12 +162,14 @@ def test_doctor_task(mise: dict[str, Any]) -> None:
 
 
 def test_setup_installs_tools_and_locked_environment(mise: dict[str, Any]) -> None:
-    """WP-0.1 AC1/AC2, WP-2.0i: `setup` installs mise tools and syncs what uv.lock records,
-    with the extras scripts/sync.py chooses; the Rust step is last. `setup-slim` has none."""
+    """WP-0.1 AC1/AC2: `setup` installs mise tools and syncs exactly what uv.lock records."""
     lines = _run_lines(mise["tasks"]["setup"])
-    assert lines == ["mise install", "python scripts/sync.py", "python scripts/rust.py build"]
-    slim = _run_lines(mise["tasks"]["setup-slim"])
-    assert slim == ["mise install", "uv sync --locked", "python scripts/rust.py build"]
+    # --inexact (WP-2.0i): extras somebody added stay
+    assert lines == [
+        "mise install",
+        "uv sync --locked --inexact",
+        "python scripts/rust.py build",
+    ]
 
 
 def test_tasks_use_the_lockfile(mise: dict[str, Any]) -> None:
@@ -518,7 +518,7 @@ def test_ci_ubuntu_job_runs_check_on_every_event(workflow: dict[Any, Any]) -> No
     commands = _commands(job)
     assert commands == [
         "mise run rust-install",
-        "mise run setup-slim",
+        "mise run setup",
         CHECK_SCRIPT,
         "mise run rust-wheel",
     ]
@@ -647,7 +647,7 @@ def test_full_workflow_runs_only_when_started(all_workflows: dict[str, dict[Any,
     assert set(triggers) == {"workflow_dispatch"}
     assert not any("schedule" in _triggers(workflow) for workflow in all_workflows.values())
     (job,) = full["jobs"].values()
-    assert _commands(job) == ["mise run rust-install", "mise run setup-slim", "mise run test-all"]
+    assert _commands(job) == ["mise run rust-install", "mise run setup", "mise run test-all"]
 
 
 # --------------------------------------------------------------------- WP-0.5 changed files
@@ -905,116 +905,3 @@ def test_fresh_clone_setup_and_check_pass(repo_root: Path, tmp_path: Path) -> No
         assert completed.returncode == 0, (
             f"mise run {task}:\n{completed.stdout}\n{completed.stderr}"
         )
-
-
-# --------------------------------------------------------------------- WP-2.0i setup
-
-
-@pytest.fixture(scope="module")
-def sync_script(repo_root: Path) -> ModuleType:
-    spec = importlib.util.spec_from_file_location("orss_sync_script", repo_root / "scripts/sync.py")
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def _project_with(tmp_path: Path, *installed: str) -> Path:
-    (tmp_path / "pyproject.toml").write_text(
-        "[project.optional-dependencies]\n"
-        'core = ["orss-core==1"]\n'
-        'gas-table = ["hitran-api>=1", "sasktran2>=1"]\n'
-        'render = ["embreex>=1", "mitsuba==1"]\n'
-        'solar = ["h5py>=1"]\n'
-    )
-    for name in installed:
-        (tmp_path / ".venv/lib/python3.12/site-packages" / f"{name}-1.0.dist-info").mkdir(
-            parents=True
-        )
-    return tmp_path
-
-
-class _Uv:
-    """A uv that has no wheel for ``without``, or fails with ``error``."""
-
-    def __init__(self, *without: str, error: str = "") -> None:
-        self.without = without
-        self.error = error
-        self.commands: list[list[str]] = []
-
-    def __call__(self, command: list[str], capture: bool) -> subprocess.CompletedProcess[str]:
-        self.commands.append(list(command))
-        message = self.error
-        for package in self.without:
-            if package not in command:
-                message = (
-                    f"error: Distribution `{package}==1.0 @ registry+https://x/simple` can't be "
-                    "installed because it doesn't have a source distribution or wheel for the "
-                    "current platform"
-                )
-                break
-        return subprocess.CompletedProcess(command, 2 if message else 0, "", message)
-
-
-def test_setup_asks_for_the_renderer_and_the_sun_reader(
-    sync_script: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    uv = _Uv()
-    assert sync_script.sync(_project_with(tmp_path), uv) == 0
-    assert uv.commands[-1] == ["uv", "sync", "--locked", "--extra", "render", "--extra", "solar"]
-    assert uv.commands[0] == [*uv.commands[-1], "--dry-run"]
-    assert capsys.readouterr().out == ""
-
-
-def test_setup_keeps_an_extra_added_by_hand(sync_script: ModuleType, tmp_path: Path) -> None:
-    uv = _Uv()
-    sync_script.sync(_project_with(tmp_path, "hitran_api", "orss_core", "numpy"), uv)
-    assert uv.commands[-1][3:] == ["--extra", "render", "--extra", "solar", "--extra", "gas-table"]
-
-
-@pytest.mark.parametrize(
-    ("without", "left_out", "said"),
-    [
-        (("embreex",), {"embreex"}, "embreex has no wheel"),
-        (("mitsuba",), {"mitsuba"}, "the renderer is Embree"),
-        (("drjit",), {"mitsuba", "drjit"}, "the renderer is Embree"),
-        (("embreex", "mitsuba"), {"embreex", "mitsuba"}, "no renderer"),
-    ],
-)
-def test_setup_goes_on_without_a_renderer_that_has_no_wheel(
-    sync_script: ModuleType,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-    without: tuple[str, ...],
-    left_out: set[str],
-    said: str,
-) -> None:
-    uv = _Uv(*without)
-    assert sync_script.sync(_project_with(tmp_path), uv) == 0
-    last = uv.commands[-1]
-    assert {last[k + 1] for k, word in enumerate(last) if word == "--no-install-package"} == (
-        left_out
-    )
-    assert "--dry-run" not in last
-    assert said in capsys.readouterr().out
-
-
-@pytest.mark.parametrize(
-    "uv",
-    [_Uv(error="error: Failed to fetch: network is unreachable"), _Uv("numpy")],
-    ids=["network", "not-a-renderer"],
-)
-def test_setup_fails_on_any_other_error(sync_script: ModuleType, tmp_path: Path, uv: _Uv) -> None:
-    assert sync_script.sync(_project_with(tmp_path), uv) == 2
-    assert "--no-install-package" not in uv.commands[-1]
-
-
-def test_only_the_render_job_sets_up_a_renderer(all_workflows: dict[str, dict[Any, Any]]) -> None:
-    full = {
-        job["name"]
-        for workflow in all_workflows.values()
-        for job in workflow["jobs"].values()
-        if "mise run setup" in [step.get("run") for step in job["steps"]]
-    }
-    assert full == {"render (ubuntu)"}

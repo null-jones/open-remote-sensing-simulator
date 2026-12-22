@@ -83,7 +83,7 @@ def test_broken_names_no_path_to_clients() -> None:
     machine = _Machine("embreex", error=f"cannot load {_PATH}")
     state = _finished(machine)
     assert (state.can_simulate, state.code) == (False, "renderer_broken")
-    assert "--reinstall-package embreex" in str(state.command)
+    assert str(state.command).endswith("--reinstall-package embreex")
     assert _PATH not in json.dumps([state.message, state.command])
     assert check_renderer(machine.probes) == state
     assert _PATH in renderer_component(state).detail  # doctor is run on the machine itself
@@ -102,3 +102,11 @@ def test_the_real_trial(module: str) -> None:
     state = renderer._tried(Probes(), module)
     assert state is not None
     assert state.can_simulate is Probes().find_module(module)
+
+
+def test_the_commands_fit_how_orss_was_installed() -> None:
+    assert renderer._install_command(True) == "mise run setup"
+    assert renderer._install_command(False) == "pip install 'orss[render]'"
+    assert "--extra render" in renderer._reinstall_command(True, "mitsuba")
+    assert "--extra" not in renderer._reinstall_command(True, "embreex")
+    assert renderer._reinstall_command(False, "mitsuba") == "pip install --force-reinstall mitsuba"

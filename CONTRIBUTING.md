@@ -15,9 +15,7 @@ mise run check      # lint, format check, type check and tests
 mise run doctor     # Python, platform and optional components
 ```
 
-`mise run setup` runs `mise install` and syncs the environment to `uv.lock` with the `render` extra (so `orss serve` can simulate) and the `solar` extra (the measured sun); where a Rust toolchain is there it then builds the optional [Rust core](docs/rust.md). An extra you added yourself (`uv sync --inexact --extra gas-table`) is kept and brought to the locked version; anything else that is not locked is removed. Where the lock file has no wheel of a renderer package for your platform, setup leaves it out, says so and goes on: Embree has none for Linux on ARM or Windows on ARM, and Mitsuba none for Intel Macs.
-
-`mise run setup-slim` installs no extra, and removes those you have. CI runs `setup-slim` and `mise run check`, which keeps ORSS working without the optional packages; only the [render job](#renderer-tests) sets up a renderer. A few tests are skipped there that run for you, so a change to them shows in that job or on your machine.
+`mise run setup` runs `mise install` and `uv sync --locked --inexact`, which installs what `uv.lock` records for development (Embree and the NetCDF reader among it) and removes nothing, so an extra you added (`render` for Mitsuba, `gas-table`) stays. A package that is no longer locked, or an extra you have not asked for again, keeps its old version; delete `.venv` and run setup to start clean; where a Rust toolchain is there it also builds the optional [Rust core](docs/rust.md). If `mise run check` passes on your machine it should pass in CI, which runs the same two commands (plus the [render job](#renderer-tests)).
 
 ### Running ad hoc commands
 
@@ -34,8 +32,7 @@ Alternatively, [activate mise](https://mise.jdx.dev/getting-started.html#activat
 
 | Task | What it does |
 |---|---|
-| `mise run setup` | Install pinned tools and the locked Python environment, with a renderer |
-| `mise run setup-slim` | The same without any extra (what CI checks) |
+| `mise run setup` | Install pinned tools and the locked Python environment |
 | `mise run fmt` | Apply ruff formatting and autofixable lint fixes |
 | `mise run lint` | Lint with ruff |
 | `mise run fmt-check` | Check formatting without changing files |
@@ -99,7 +96,7 @@ CI does not have the OpenSpecLib release, so these tests can break unnoticed. **
 
 ### Renderer tests
 
-The renderer (Embree, Mitsuba) is an optional extra: `mise run setup` installs it, `mise run setup-slim` removes it. `mise run test-render` needs an LLVM shared library; if Dr.Jit does not find it, set `DRJIT_LIBLLVM_PATH`. CI runs this in the `render (ubuntu)` job.
+Embree comes with the development packages; Mitsuba is optional: `uv sync --inexact --extra render` installs it. `mise run test-render` needs an LLVM shared library; if Dr.Jit does not find it, set `DRJIT_LIBLLVM_PATH`. CI runs this in the `render (ubuntu)` job.
 
 Markers are strict: a typo in a marker name is an error. Coverage is measured on every run; when you run a subset, add `--no-cov` to skip the 90% threshold. Under mise, `COVERAGE_RCFILE` points coverage at the root `pyproject.toml`, so its settings apply even when you run pytest from a subdirectory.
 

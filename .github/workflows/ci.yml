@@ -1,5 +1,4 @@
-# Runs `mise run setup-slim` + `mise run check`: a developer's `setup` without a renderer, so
-# that ORSS is tested without the optional extras. Only the render job installs them.
+# Runs the same `mise run setup` + `mise run check` as a developer machine.
 # Tool versions come from mise.toml; Python dependencies from uv.lock.
 # The two check jobs must keep identical steps (tests/test_tooling.py checks this).
 # A documentation-only change runs `check-docs`; the jobs themselves always run, so a required
@@ -54,7 +53,7 @@ jobs:
       - name: Rust toolchain
         run: mise run rust-install
       - name: Setup
-        run: mise run setup-slim
+        run: mise run setup
       - name: Check
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -98,7 +97,7 @@ jobs:
       - name: Rust toolchain
         run: mise run rust-install
       - name: Setup
-        run: mise run setup-slim
+        run: mise run setup
       - name: Check
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -167,7 +166,7 @@ jobs:
       - name: Rust toolchain
         run: mise run rust-install
       - name: Setup
-        run: mise run setup-slim
+        run: mise run setup
       - name: Wheel
         run: mise run rust-wheel
 

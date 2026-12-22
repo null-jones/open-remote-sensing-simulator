@@ -55,8 +55,7 @@ and `cargo test` of `orss-kernel` work.
 
 uv builds the wheel again only when a Rust source or manifest changed. `target/` is per worktree
 (`rust/target`); downloaded crates are shared in the toolchain folder. `uv sync` without
-`--extra core` or `--inexact` removes the package (`uv run` leaves it); `mise run setup` puts it
-back from uv's cache.
+`--extra core` or `--inexact` removes the package (`uv run` and `mise run setup` leave it).
 
 ## Testing
 

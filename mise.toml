@@ -24,14 +24,10 @@ UV_PYTHON_DOWNLOADS = "never"
 COVERAGE_RCFILE = "{{config_root}}/pyproject.toml"
 
 [tasks.setup]
-description = "Install pinned tools and the locked environment, with a renderer and the sun reader"
-# scripts/sync.py adds the extras `render` and `solar` and keeps those already installed.
+description = "Install pinned tools and the locked Python environment"
 # Also builds the Rust core (orss-core) where the pinned toolchain is there (scripts/rust.py).
-run = ["mise install", "python scripts/sync.py", "python scripts/rust.py build"]
-
-[tasks.setup-slim]
-description = "setup without any extra: no renderer (CI jobs that test ORSS without one)"
-run = ["mise install", "uv sync --locked", "python scripts/rust.py build"]
+# --inexact: an extra added by hand (`render` for Mitsuba, `gas-table`) is not removed.
+run = ["mise install", "uv sync --locked --inexact", "python scripts/rust.py build"]
 
 [tasks.fmt]
 description = "Apply formatting and autofixable lint fixes"

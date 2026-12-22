@@ -94,8 +94,7 @@ def load_solar_irradiance_netcdf(path: str | Path) -> SolarSpectrum:
         import h5py  # optional: the "solar" extra
     except ImportError as exc:
         raise MissingHdf5Error(
-            f"reading {file} needs h5py: install the 'solar' extra "
-            "(uv sync --inexact --extra solar)"
+            f"reading {file} needs h5py: install the 'solar' extra (uv sync --extra solar)"
         ) from exc
     try:
         with h5py.File(io.BytesIO(raw), "r") as data:
