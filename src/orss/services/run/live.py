@@ -73,13 +73,13 @@ FINE_SIDE_PX = 512
 SAMPLES = 4
 #: Camera samples of all coarse passes, as a share of the run's (more only if the first pass
 #: alone needs more).
-EXTRA_SHARE = 0.015
+EXTRA_SHARE = 0.01
 #: Passes at the coarse size before the finer one.
 _COARSE_PASSES = 2
 #: The refinement is spread over at least this long, so that the picture keeps changing.
 _REFINE_OVER_S = 30.0
 #: Least time between two pictures, s, and as a multiple of what the last one cost.
-MIN_INTERVAL_S = 1.5
+MIN_INTERVAL_S = 2.0
 _COST_MULTIPLE = 30.0
 _SEED_TAG = 0x5056
 _CHUNK_ROWS = 32
@@ -488,8 +488,9 @@ class LivePreview:
             few = replace(
                 tile.noise,
                 wavelength_nm=tile.noise.wavelength_nm[at : at + 1],
-                k_dir=tile.noise.k_dir[..., at : at + 1],
-                k_sky=tile.noise.k_sky[..., at : at + 1],
+                # every fourth pixel each way is plenty for a median
+                k_dir=tile.noise.k_dir[:, ::4, ::4, at : at + 1],
+                k_sky=tile.noise.k_sky[:, :, ::4, ::4, at : at + 1],
             )
             error = relative_standard_error(few, sun=sun, sky=sky, offset=offset)
             if np.isfinite(error).any():
@@ -511,7 +512,8 @@ class LivePreview:
             renderer = self._renderer.variant(camera, SAMPLES, self._seed(number), wavelength)
             level = self._levels.setdefault(side, _Level.empty(camera))
             traced = False
-            for window in renderer.windows():
+            # from the bottom up: the finished tiles come from the top down
+            for window in reversed(renderer.windows()):
                 if self._covered(camera, window):
                     continue
                 cost = window.rows * window.columns * SAMPLES

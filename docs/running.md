@@ -160,7 +160,7 @@ first a coarse picture of the whole frame (at most 256 pixels a side, 4 samples)
 the first tiles are traced and replaced tile by tile with finished ones. It is made beside the run:
 the products are the same bytes with it or without, it is not recorded in them, its files live in
 the job's directory and are removed when the job ends, and if it fails it stops with one line in the
-job's log. The extra camera samples are at most 1.5 % of the run's (the first pass alone may be more
+job's log. The extra camera samples are at most 1 % of the run's (the first pass alone may be more
 for a small run). A quick run (`preview: true`) makes none: it is over in seconds, and the coarse
 pass would add a good part to it. `orss run` on the command line makes none.
 
