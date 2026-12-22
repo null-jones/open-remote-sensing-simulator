@@ -1875,6 +1875,12 @@ export interface components {
              */
             preview_samples: number;
             /**
+             * Quick
+             * @description the run is a quick (preview) one
+             * @default false
+             */
+            quick: boolean;
+            /**
              * Samples Done
              * @description camera samples of finished tiles
              */
@@ -2172,6 +2178,11 @@ export interface components {
              * @enum {string}
              */
             picture: "none" | "live" | "final";
+            /**
+             * Product Id
+             * @description final: the finished product
+             */
+            product_id?: string | null;
         };
         /**
          * Problem
@@ -2434,8 +2445,16 @@ export interface components {
         QualityCheck: {
             /** Can Run */
             can_run: boolean;
+            /** Columns */
+            columns?: number | null;
             /** Reason */
             reason?: string | null;
+            /** Rows */
+            rows?: number | null;
+            /** Time Max S */
+            time_max_s?: number | null;
+            /** Time S */
+            time_s?: number | null;
         };
         /** RegionSpectrum */
         RegionSpectrum: {

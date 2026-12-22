@@ -116,3 +116,16 @@ def _context(output: Path) -> Any:
 
     output.mkdir(parents=True)
     return JobContext("job-1", output, Events(), Events(), ())  # type: ignore[arg-type]
+
+
+def test_each_quality_says_its_size_and_time_where_it_can_run(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    path = write_run(plate_scene(), samples_per_pixel=64)
+    check = check_run_file(path)
+    qualities = run_qualities(check, tmp_path / "out")
+    for preview, quality in ((True, qualities.preview), (False, qualities.full)):
+        modelled = estimate.estimate_run(check.bundle, preview=preview, scene_dir=check.scene_dir)
+        assert (quality.columns, quality.rows) == (modelled.columns, modelled.rows)
+        assert quality.time_s == pytest.approx(modelled.time_s)
+        assert quality.time_max_s == pytest.approx(modelled.time_max_s)

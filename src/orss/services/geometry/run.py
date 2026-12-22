@@ -279,7 +279,13 @@ def run_qualities(check: RunCheck, output: str | os.PathLike[str]) -> Qualities:
             return QualityCheck(can_run=False, reason=str(exc))
         except SpecValidationError as exc:  # for one, a blur too wide at this quality
             return QualityCheck(can_run=False, reason=" ".join(i.message for i in exc.issues))
-        return QualityCheck(can_run=True)
+        return QualityCheck(
+            can_run=True,
+            columns=estimate.columns,
+            rows=estimate.rows,
+            time_s=estimate.time_s,
+            time_max_s=estimate.time_max_s,
+        )
 
     preview, full = quality(True), quality(False)
     if not preview.can_run and full.reason is not None:

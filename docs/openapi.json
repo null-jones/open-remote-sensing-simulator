@@ -2376,6 +2376,12 @@
             "title": "Preview Samples",
             "type": "integer"
           },
+          "quick": {
+            "default": false,
+            "description": "the run is a quick (preview) one",
+            "title": "Quick",
+            "type": "boolean"
+          },
           "samples_done": {
             "description": "camera samples of finished tiles",
             "title": "Samples Done",
@@ -3042,6 +3048,18 @@
             ],
             "title": "Picture",
             "type": "string"
+          },
+          "product_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "final: the finished product",
+            "title": "Product Id"
           }
         },
         "required": [
@@ -3549,6 +3567,17 @@
             "title": "Can Run",
             "type": "boolean"
           },
+          "columns": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Columns"
+          },
           "reason": {
             "anyOf": [
               {
@@ -3559,6 +3588,39 @@
               }
             ],
             "title": "Reason"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
+          },
+          "time_max_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Max S"
+          },
+          "time_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time S"
           }
         },
         "required": [
