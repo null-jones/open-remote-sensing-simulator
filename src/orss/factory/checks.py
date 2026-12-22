@@ -3,8 +3,8 @@
 A chip fails to be usable when a file cannot be read, a value is not finite, the image is
 constant, or the masks and annotations disagree. A set fails when a site or a seed is in two
 splits, a held-out vehicle model is seen in training, or two chips are the same scene or the
-same picture. The noise rule (the renderer's noise at most half the sensor's, in sunlit
-pixels) does not fail a build: it says whether the set may be released.
+same picture. The noise rule (:mod:`orss.factory.noise`) does not fail a build: it says whether
+the set may be released.
 
 The hashes find damage and mistakes. They do not stop a forger, who rewrites the manifest too.
 """
@@ -13,6 +13,7 @@ import hashlib
 import json
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -23,12 +24,14 @@ from PIL import Image
 
 from orss.factory.chip import value_digest
 from orss.factory.labels import CLASSES, NO_LABEL, SURFACES
+from orss.factory.noise import HELD, MIN_PIXELS, NOISE_RATIO, REGIONS, region_name
 from orss.factory.spec import DatasetSpec, bay_sites
 
 __all__ = [
     "CHECKED_FILES",
-    "NOISE_RATIO",
+    "ChipNoise",
     "changed_files",
+    "chip_noise",
     "chip_problems",
     "chips_of",
     "damaged_files",
@@ -41,8 +44,6 @@ __all__ = [
     "thumbnail",
 ]
 
-NOISE_RATIO = 0.5
-"""The most the renderer's noise may be of the sensor's (median sunlit pixel) to release."""
 CHECKED_FILES = ("chip.json", "annotations.json", "attributions.json", "ATTRIBUTION.md")
 """The files of a chip that are hashed byte for byte; the images are hashed by their values,
 in ``chip.json``."""
@@ -216,46 +217,82 @@ def _label_problems(
     return problems
 
 
-def _noise(chip: Mapping[str, Any]) -> tuple[list[str], str, set[str], set[str], bool]:
-    """``(lines, state, judged bands, unjudged bands, above in shadow)`` of one chip; the
-    state is ``"met"``, ``"above"`` or ``"unknown"``."""
+@dataclass(frozen=True)
+class ChipNoise:
+    """The noise rule on one chip."""
 
-    def known(light: str) -> dict[str, Any]:
-        record = chip["noise"][light]
-        if not record["pixels"]:
-            return {}
-        return {
-            band: values
-            for band, values in record["bands"].items()
-            if values["render"] is not None and values["sensor"] is not None
-        }
+    lines: list[str]
+    """Why the chip keeps the set from release."""
+    state: str
+    """``"met"``, ``"above"`` or ``"unknown"``."""
+    judged: set[str]
+    unjudged: set[str]
+    recipe: str
+    ratios: dict[str, tuple[float, str]]
+    """By region that has pixels enough: the worst band's noise over the sensor's, and it."""
 
-    def above(values: Mapping[str, float]) -> bool:
-        return values["render"] > NOISE_RATIO * values["sensor"]
 
-    sunlit = known("sunlit")
-    bands = set(chip["noise"]["sunlit"]["bands"])
-    shadow = any(above(v) for v in known("shadowed").values())
-    if not sunlit:
+def chip_noise(chip: Mapping[str, Any]) -> ChipNoise:
+    """The noise rule (:mod:`orss.factory.noise`) on a chip's record."""
+    recipe = str(chip["recipe"])
+    ratios: dict[str, tuple[float, str]] = {}
+    lines: list[str] = []
+    judged: set[str] = set()
+    for region in REGIONS:
+        record = chip["noise"][region]
+        least = 1 if region == "sunlit_ground" else MIN_PIXELS
+        if record["pixels"] < least:
+            continue
+        for band, values in record["bands"].items():
+            if values["render"] is None or not values["sensor"]:
+                continue
+            judged.add(band)
+            ratio = values["render"] / values["sensor"]
+            if ratio > ratios.get(region, (0.0, ""))[0]:
+                ratios[region] = (ratio, band)
+            if ratio > NOISE_RATIO and region in HELD[recipe]:
+                lines.append(
+                    f"{region_name(region)}, {band} nm: render {values['render']:.4f}, "
+                    f"sensor {values['sensor']:.4f}"
+                )
+    bands = set(chip["noise"]["sunlit_ground"]["bands"])
+    if "sunlit_ground" not in ratios:
         why = (
             "the noise is not known in any band"
-            if chip["noise"]["sunlit"]["pixels"]
-            else "the noise is not known: no sunlit pixel"
+            if chip["noise"]["sunlit_ground"]["pixels"]
+            else "the noise is not known: no sunlit ground"
         )
-        return [why], "unknown", set(), bands, shadow
-    lines = [
-        f"{band} nm: render {values['render']:.4f}, sensor {values['sensor']:.4f}"
-        for band, values in sunlit.items()
-        if above(values)
-    ]
-    return lines, "above" if lines else "met", set(sunlit), bands - set(sunlit), shadow
+        return ChipNoise([why, *lines], "unknown", judged, bands - judged, recipe, ratios)
+    return ChipNoise(lines, "above" if lines else "met", judged, bands - judged, recipe, ratios)
 
 
 def noise_problems(chip: Mapping[str, Any]) -> list[str]:
-    """Why a chip keeps the set from release: the bands whose renderer noise is above
-    :data:`NOISE_RATIO` of the sensor's in the median sunlit pixel, or that nothing can be
-    judged. The run estimates its noise in some bands only; the others are not judged."""
-    return _noise(chip)[0]
+    """Why a chip keeps the set from release: the regions and bands whose renderer noise is
+    above the sensor's, or that nothing can be judged. The run measures its noise in some
+    bands only; the others are not judged."""
+    return chip_noise(chip).lines
+
+
+def _noise_regions(noise: Mapping[str, ChipNoise]) -> dict[str, dict[str, dict[str, Any]]]:
+    """By recipe and region: the chips that have it, those above the sensor's noise, the
+    lowest and highest ratio, the band of the highest, and whether it holds the set back."""
+    out: dict[str, dict[str, dict[str, Any]]] = {}
+    for recipe in sorted({n.recipe for n in noise.values()}):
+        for region in REGIONS:
+            found = [n.ratios[region] for n in noise.values() if n.recipe == recipe
+                     and region in n.ratios]  # fmt: skip
+            if not found:
+                continue
+            worst, band = max(found)
+            out.setdefault(recipe, {})[region] = {
+                "chips": len(found),
+                "above": sum(ratio > NOISE_RATIO for ratio, _ in found),
+                "lowest": round(min(ratio for ratio, _ in found), 2),
+                "highest": round(worst, 2),
+                "highest_band_nm": band,
+                "holds_back": region in HELD[recipe],
+            }
+    return out
 
 
 def thumbnail(folder: Path) -> NDArray[np.float64]:
@@ -332,7 +369,7 @@ def _read_chip(folder: Path) -> dict[str, Any]:
         "bays": chip["parameters"].get("bays"),
         "annotated": annotated,
         "placed": placed,
-        "noise": _noise(chip),
+        "noise": chip_noise(chip),
         "vehicles": int(chip["vehicles"]),
         "other_class": int(chip["vehicle_pixels_of_another_class"]),
         "material_share": {str(k): float(v) for k, v in chip["material_share"].items()},
@@ -409,18 +446,18 @@ def set_report(spec: DatasetSpec, chips: Mapping[str, Path]) -> dict[str, Any]:
     pictures = _same_pictures({k: c["thumbnail"] for k, c in read.items()})
     fails += [f"{a} and {b} are the same picture" for a, b in pictures]
     noise = {k: c["noise"] for k, c in read.items()}
-    judged = {band for n in noise.values() for band in n[2]}
-    unjudged = {band for n in noise.values() for band in n[3]}
+    judged = {band for n in noise.values() for band in n.judged}
+    unjudged = {band for n in noise.values() for band in n.unjudged} - judged
     return {
         "chips": len(chips),
         "fails": fails,
-        "release": [f"{key}: {line}" for key, n in noise.items() for line in n[0]],
+        "release": [f"{key}: {line}" for key, n in noise.items() for line in n.lines],
         "noise": {
             "judged_bands_nm": sorted(judged, key=float),
             "unjudged_bands_nm": sorted(unjudged, key=float),
-            "chips_above": sum(n[1] == "above" for n in noise.values()),
-            "chips_unknown": sum(n[1] == "unknown" for n in noise.values()),
-            "chips_above_in_shadow": sum(n[4] for n in noise.values()),
+            "chips_above": sum(n.state == "above" for n in noise.values()),
+            "chips_unknown": sum(n.state == "unknown" for n in noise.values()),
+            "regions": _noise_regions(noise),
         },
         "vehicle_pixels_of_another_class": sum(c["other_class"] for c in read.values()),
         "splits": _statistics(read),

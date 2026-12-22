@@ -45,6 +45,18 @@ def small(count: int = 20, **fields: Any) -> DatasetSpec:
     return dataset(count=count, sensor={"chip_px": 32}, **fields)
 
 
+def noise_chip(recipe: str, **regions: tuple[int, dict[str, Any]]) -> dict[str, Any]:
+    """A chip's record as far as the noise rule reads it."""
+    none = next(iter(regions.values()))[1]
+    noise = {
+        name: {"pixels": 0, "bands": none}
+        for name in ("sunlit_ground", "shadowed_ground", "vehicles", "other_objects")
+    }
+    for name, (pixels, bands) in regions.items():
+        noise[name] = {"pixels": pixels, "bands": bands}
+    return {"recipe": recipe, "noise": noise}
+
+
 def refuses(*_: object, **__: object) -> Any:
     raise AssertionError("the renderer must not be called")
 
@@ -143,7 +155,7 @@ def test_wp27_p4_the_card_credits_and_states_limits(
     assert "* A made-up spectrum. Licence: CC0-1.0. Spectra: used:1, used:2." in text
     assert text.count("A made-up spectrum.") == 1
     assert "Samples per pixel: car_park " in text
-    assert "| 560 |" in text
+    assert "| car park | sunlit ground |" in text
     assert "No spectrum was completed by estimate." in text
     assert "A detector trained on these chips is untested on real images." in text
     assert "Sun spectrum: " in text
@@ -321,14 +333,13 @@ def test_wp27_p4_noise_above_half_the_sensor_s_keeps_a_set_from_release(tmp_path
         render=partial(fake_render, noise=0.5),
     )
     assert report.ok  # the set is made; only its release is held back
-    assert len(report.release) == 2 * 5
-    text = (tmp_path / "out" / CARD_NAME).read_text()
-    assert "Not for release:** the renderer's noise is above half the sensor's in 2 of 2" in text
-    checked = cli("check", str(tmp_path / "out"))
-    assert (
-        "not for release: the renderer's noise is above half the sensor's in 2 of 2"
-        in checked.output
+    assert len(report.release) == 2 * 5 + len(
+        [x for x in report.release if "shadowed" in x or "vehicles" in x]
     )
+    text = (tmp_path / "out" / CARD_NAME).read_text()
+    assert "Not for release:** the renderer's noise is above the sensor's in 2 of 2" in text
+    checked = cli("check", str(tmp_path / "out"))
+    assert "not for release: the renderer's noise is above the sensor's in 2 of 2" in checked.output
 
 
 def _copy(out: Path, tmp_path: Path) -> dict[str, Path]:
@@ -625,8 +636,8 @@ def test_wp27_p4_two_real_chips_are_built_and_pass(
 @pytest.mark.parametrize(
     ("render", "says"),
     [
-        ([0.001, None], []),  # a band without an estimate is not judged
-        ([0.02, None], ["475 nm: render 0.0200, sensor 0.0100"]),
+        ([0.001, None], []),  # a band without a figure is not judged
+        ([0.02, None], ["sunlit ground, 475 nm: render 0.0200, sensor 0.0100"]),
         ([None, None], ["the noise is not known in any band"]),
     ],
 )
@@ -639,11 +650,10 @@ def test_wp27_p4_only_bands_with_an_estimate_are_judged(
     }
 
     def chip(pixels: int) -> dict[str, Any]:
-        record = {"pixels": pixels, "bands": bands}
-        return {"noise": {"sunlit": record, "shadowed": {"pixels": 0, "bands": bands}}}
+        return noise_chip("car_park", sunlit_ground=(pixels, bands))
 
     assert noise_problems(chip(5)) == says
-    assert noise_problems(chip(0)) == ["the noise is not known: no sunlit pixel"]
+    assert noise_problems(chip(0)) == ["the noise is not known: no sunlit ground"]
 
 
 def test_wp27_p4_the_card_names_completed_spectra_and_their_error() -> None:
@@ -651,12 +661,8 @@ def test_wp27_p4_the_card_names_completed_spectra_and_their_error() -> None:
     leaf = {"spectrum_id": "b:2", "quantity": "transmittance", "range_nm": [360.0, 400.0]}
     bands = {"560": {"render": 0.02, "sensor": 0.02}, "475": {"render": None, "sensor": 0.01}}
     chip = {
-        "recipe": "lawn",
+        **noise_chip("lawn", sunlit_ground=(400, bands), other_objects=(400, bands)),
         "samples_per_pixel": 16,
-        "noise": {
-            "sunlit": {"pixels": 4, "bands": bands},
-            "shadowed": {"pixels": 0, "bands": bands},
-        },
         "run": {
             "gap_fills": [
                 {**fill, "typical_error_p95": 0.0123},
@@ -664,10 +670,29 @@ def test_wp27_p4_the_card_names_completed_spectra_and_their_error() -> None:
             ]
         },
     }
-    text = "\n".join(_quality([chip, chip]))
+    report = {
+        "noise": {
+            "judged_bands_nm": ["560"],
+            "unjudged_bands_nm": ["475"],
+            "regions": {
+                "lawn": {
+                    "other_objects": {
+                        "chips": 2,
+                        "above": 2,
+                        "lowest": 1.5,
+                        "highest": 2.5,
+                        "highest_band_nm": "560",
+                        "holds_back": False,
+                    }
+                }
+            },
+        }
+    }
+    text = "\n".join(_quality([chip, chip], report))
     assert text.count("a:1") == 1
     assert "* a:1, reflectance, 860 to 880 nm: error 0.012" in text
     assert "* b:2, transmittance, 360 to 400 nm: error not measured" in text
-    assert "| 475 | not estimated | - | not estimated |" in text
-    assert "| 560 | 1.00 | 2 of 2 | not estimated |" in text
+    assert "| lawn | other objects | 2 | 2 | 1.50 to 2.50 (560 nm) | no |" in text
+    assert "and accepted:** lawn other objects (up to 2.5 times)." in text
+    assert "bands 560 nm; not in 475 nm" in text
     assert "Samples per pixel: lawn 16." in text

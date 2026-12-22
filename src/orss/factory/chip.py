@@ -37,6 +37,7 @@ from orss.factory.labels import (
     surface_map,
     vehicle_labels,
 )
+from orss.factory.noise import MEDIAN_OF_TRUE, REGIONS
 from orss.instrument import (
     analytic_snr,
     band_set_from_spec,
@@ -152,21 +153,32 @@ def _noise(
     signal_e: NDArray[np.float64],
     params: Any,
     centres: list[float],
+    vehicle_ids: list[int],
 ) -> dict[str, Any]:
-    """Median noise of a sunlit and of a shadowed pixel, as a fraction of its signal: the
-    sensor's own (from the noise budget) and the renderer's (the run's upper estimate)."""
+    """Median noise of a pixel of each region (:mod:`orss.factory.noise`), as a fraction of
+    its signal: the sensor's own (from the noise budget) and the renderer's (the run's
+    measurement, corrected for the median)."""
     sensor = 1.0 / np.asarray(analytic_snr(signal_e, params).snr)
     shadow = layers["shadow_fraction"]
-    where = {"sunlit": shadow <= _SUNLIT, "shadowed": shadow >= _SHADOWED}
+    instance = layers["instance_mask"]
+    ground, vehicle = instance == 0, np.isin(instance, vehicle_ids)
+    where = {
+        "sunlit_ground": ground & (shadow <= _SUNLIT),
+        "shadowed_ground": ground & (shadow >= _SHADOWED),
+        "vehicles": vehicle,
+        "other_objects": (instance > 0) & ~vehicle,
+    }
     out: dict[str, Any] = {}
-    for name, chosen in where.items():
+    for name in REGIONS:
+        chosen = where[name]
         record: dict[str, Any] = {"pixels": int(chosen.sum()), "bands": {}}
         for i, centre in enumerate(centres):
             layer = layers.get(f"radiance_noise_{centre:.0f}nm")
+            render = None if layer is None else _median(layer, chosen)
             record["bands"][f"{centre:g}"] = {
                 "electrons": _median(signal_e[:, :, i], chosen),
                 "sensor": _median(sensor[:, :, i], chosen),
-                "render": None if layer is None else _median(layer, chosen),
+                "render": None if render is None else round(render / MEDIAN_OF_TRUE, 5),
             }
         out[name] = record
     return out
@@ -390,7 +402,7 @@ def export_chip(
             "reflectance_per_radiance": factor.tolist(),
         },
         "saturated_share": float(layers["saturated"].any(axis=2).mean()),
-        "noise": _noise(layers, signal, params, centres),
+        "noise": _noise(layers, signal, params, centres, [v["instance_id"] for v in vehicles]),
         "vehicles": len(vehicles),
         # pixels of a vehicle in mask_instance where mask_class says something else
         "vehicle_pixels_of_another_class": int(

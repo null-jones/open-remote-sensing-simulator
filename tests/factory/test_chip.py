@@ -461,21 +461,25 @@ def test_wp27_p3_noise_is_recorded_for_sunlit_and_shadow(
     chip: tuple[Path, dict[str, Any]],
 ) -> None:
     _, facts = chip
-    sunlit, shadowed = facts["noise"]["sunlit"], facts["noise"]["shadowed"]
-    assert (sunlit["pixels"], shadowed["pixels"]) == (28 * ROWS, 8 * ROWS)
+    sunlit, shadowed = facts["noise"]["sunlit_ground"], facts["noise"]["shadowed_ground"]
+    ground_sunlit, ground_shadowed = (SHADOW <= 0.05) & ~MASK, (SHADOW >= 0.95) & ~MASK
+    assert (sunlit["pixels"], shadowed["pixels"]) == (ground_sunlit.sum(), ground_shadowed.sum())
+    assert facts["noise"]["vehicles"]["pixels"] == MASK.sum()
+    assert facts["noise"]["other_objects"]["pixels"] == 0
     green = sunlit["bands"]["560"]
     signal = (RADIANCE * _electrons_per_radiance())[:, :, 1]
     # the 1 nm grid and the rounding to 5 decimals: 0.1 %
-    electrons = float(np.median(signal[SHADOW <= 0.05]))
+    electrons = float(np.median(signal[ground_sunlit]))
     assert green["electrons"] == pytest.approx(electrons, rel=1e-3, abs=0)
     assert shadowed["bands"]["560"]["electrons"] == pytest.approx(
-        float(np.median(signal[SHADOW >= 0.95])), rel=1e-3, abs=0
+        float(np.median(signal[ground_shadowed])), rel=1e-3, abs=0
     )
     # shot, read and quantisation noise of the budget, by hand
     gain = 20000 / 4095
     expected = np.sqrt(electrons + 25 + gain**2 / 12) / electrons
     assert green["sensor"] == pytest.approx(expected, rel=1e-3, abs=0)
-    assert green["render"] == pytest.approx(0.004, rel=1e-3, abs=0)
+    # the layer's median over the median of a standard error from four sets
+    assert green["render"] == pytest.approx(0.004 / 0.888, rel=2e-3, abs=0)  # 5 decimals
     assert sunlit["bands"]["840"]["render"] is None
     # four pixels saturated in one band and four others in another
     assert facts["saturated_share"] == pytest.approx(8 / 1600)

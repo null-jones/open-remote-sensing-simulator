@@ -402,6 +402,7 @@ def _simulate(
             surface_reflectance="surface_reflectance" in outputs,
             noise_wavelength_nm=noise_nm,
             check_cancelled=check_cancelled,
+            noise_independent=plan.bundle.run.noise_independent,
         ),
     )
     transfer, truth, accumulator, samples = _render(
@@ -508,7 +509,7 @@ def _write(
     labels = _labels(plan)
     provenance = _provenance(plan, environment, labels, stretch, made.renderer)
     layers = _layers(plan, made.spectral, made.truth, _outputs(plan))
-    layers += _noise_layers(made)
+    layers += _noise_layers(made, plan.bundle.run.noise_independent)
     write_zarr(Product(layers, provenance), staging, PRODUCT_NAME)
     credit = attribution_text(
         plan.credits, plan.spectra, plan.attributions, plan.bundle.scene.provenance
@@ -944,7 +945,7 @@ def _band_table(plan: RunPlan) -> BandTable:
     )
 
 
-def _noise_layers(made: _Simulated) -> tuple[Layer, ...]:
+def _noise_layers(made: _Simulated, measured: bool) -> tuple[Layer, ...]:
     if made.noise is None:
         return ()
     return tuple(
@@ -955,7 +956,7 @@ def _noise_layers(made: _Simulated) -> tuple[Layer, ...]:
             "1",
             None,
             math.nan,
-            noise_layer_description(wavelength),
+            noise_layer_description(wavelength, measured=measured),
             copy=False,
         )
         for i, wavelength in enumerate(made.noise_nm)
@@ -980,15 +981,25 @@ def _sampling_noise(plan: RunPlan, made: _Simulated) -> tuple[dict[str, Any] | N
         "wavelength_nm": list(made.noise_nm),
         "samples_per_pixel": plan.samples_per_pixel,
         "unit": "standard error as a fraction of the pixel's radiance",
-        "upper_estimate": True,
+        "upper_estimate": not plan.bundle.run.noise_independent,
         **split,
     }
-    return record, noise_text(split, made.noise_nm, plan.samples_per_pixel)
+    return record, noise_text(
+        split,
+        made.noise_nm,
+        plan.samples_per_pixel,
+        measured=plan.bundle.run.noise_independent,
+    )
 
 
 def _noise_brief(plan: RunPlan, made: _Simulated, record: dict[str, Any] | None) -> str | None:
     if record is not None:
-        return noise_brief(record, plan.samples_per_pixel, preview=plan.preview)
+        return noise_brief(
+            record,
+            plan.samples_per_pixel,
+            preview=plan.preview,
+            measured=plan.bundle.run.noise_independent,
+        )
     if made.noise is None and plan.bundle.run.noise_estimate:
         return f"Noise not estimated: that takes {NOISE_MIN_SAMPLES} samples per pixel or more."
     return None

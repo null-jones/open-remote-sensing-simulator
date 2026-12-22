@@ -84,7 +84,7 @@ def test_wp27_plan_build_report_and_pictures(api: httpx.Client) -> None:
     assert save(api, "cars", document()).status_code == 201
     plan = api.get("/projects/p/datasets/cars/plan").json()
     assert "chips" in plan, plan
-    assert any(line.startswith("lawn: 64 samples per pixel, unlikely") for line in plan["noise"])
+    assert any(line.startswith("lawn: 32 samples per pixel, likely") for line in plan["noise"])
     assert [w[:14] for w in plan["warnings"]] == ["the sun is a s", "no gas absorpt"]
     assert (plan["chips"], plan["needs_confirm_long"], plan["next_step"]) == (
         4,

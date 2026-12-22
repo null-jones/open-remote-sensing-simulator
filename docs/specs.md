@@ -760,6 +760,10 @@ the grid step; outputs are not repeated.
 
 `noise_estimate` (default `true`) writes an estimate, usually high, of each pixel's sampling noise as truth
 layers; the image does not depend on it ([running.md](running.md#sampling-noise)).
+`noise_independent: true` (default `false`) draws each of the estimate's four groups of samples
+as its own set: the layers then measure the noise instead of overstating it (one pixel's value is
+uncertain by about 40 %, and a median reads 0.89 of the true one), and the image is a little
+noisier.
 
 ---
 

@@ -14,7 +14,6 @@ from typing import Any
 from PIL import Image, ImageDraw
 
 from orss.factory.checks import (
-    NOISE_RATIO,
     file_digests,
     read_json,
     read_png,
@@ -22,6 +21,7 @@ from orss.factory.checks import (
 )
 from orss.factory.chip import draw_overlay
 from orss.factory.labels import CLASSES, SURFACES
+from orss.factory.noise import MIN_PIXELS, NOISE_RATIO, region_name
 from orss.factory.spec import SPLITS, DatasetSpec
 from orss.io import SpectrumSource, group_sources
 
@@ -42,7 +42,6 @@ _SHEET_MOST = 40
 _SHEET_PX = 256
 
 LIMITS = (
-    "No optical blur or motion blur: images are sharper than a real camera's.",
     "Nothing beyond the site: outside it is bare ground of one material.",
     "Seasons move the sun and the air only; plants look the same all year.",
     "Car paint and glass are flat; the turf's blotches are uniform.",
@@ -234,24 +233,49 @@ def _span(values: Sequence[float]) -> str:
     return low if low == high else f"{low} to {high}"
 
 
-def _quality(records: Sequence[Mapping[str, Any]]) -> list[str]:
+def _noise_lines(report: Mapping[str, Any]) -> list[str]:
+    noise = report["noise"]
+    rows = [
+        f"| {region_name(recipe)} | {region_name(region)} | {found['chips']} | "
+        f"{found['above']} | {found['lowest']:.2f} to {found['highest']:.2f} "
+        f"({found['highest_band_nm']} nm) | {'yes' if found['holds_back'] else 'no'} |"
+        for recipe, regions in noise["regions"].items()
+        for region, found in regions.items()
+    ]
+    accepted = [
+        f"{region_name(recipe)} {region_name(region)} (up to {found['highest']:.1f} times)"
+        for recipe, regions in noise["regions"].items()
+        for region, found in regions.items()
+        if found["above"] and not found["holds_back"]
+    ]
+    return [
+        "Renderer noise divided by the sensor's noise, median pixel of a region, worst judged "
+        "band of a chip. It is measured from four independent sets of samples in the bands "
+        f"{', '.join(noise['judged_bands_nm']) or 'none'} nm; not in "
+        f"{', '.join(noise['unjudged_bands_nm']) or 'none'} nm. The aim is at most "
+        f"{NOISE_RATIO:g}. A region of under {MIN_PIXELS} pixels is left out, sunlit ground "
+        "never. The renderer's noise is correlated between bands: they share the light paths.",
+        "",
+        "| scene | region | chips | above the aim | lowest to highest | holds the set back |",
+        "|---|---|---|---|---|---|",
+        *rows,
+        "",
+        *(
+            [
+                "**Noisier than the sensor, and accepted:** " + "; ".join(accepted) + ".",
+                "",
+            ]
+            if accepted
+            else []
+        ),
+    ]
+
+
+def _quality(records: Sequence[Mapping[str, Any]], report: Mapping[str, Any]) -> list[str]:
     """How good the numbers are: samples, renderer noise and estimated spectra."""
     samples: dict[str, set[int]] = {}
-    ratios: dict[str, dict[str, list[float]]] = {}
-    over: Counter[str] = Counter()
     for chip in records:
         samples.setdefault(chip["recipe"], set()).add(chip["samples_per_pixel"])
-        for light in ("sunlit", "shadowed"):
-            for band, noise in chip["noise"][light]["bands"].items():
-                found = ratios.setdefault(band, {"sunlit": [], "shadowed": []})
-                if (
-                    chip["noise"][light]["pixels"]
-                    and noise["render"] is not None
-                    and noise["sensor"]
-                ):
-                    ratio = noise["render"] / noise["sensor"]
-                    found[light].append(ratio)
-                    over[band] += light == "sunlit" and ratio > NOISE_RATIO
     lines = [
         "## How good the numbers are",
         "",
@@ -262,21 +286,7 @@ def _quality(records: Sequence[Mapping[str, Any]]) -> list[str]:
         )
         + ".",
         "",
-        "Renderer noise divided by the sensor's noise, median pixel of each chip, lowest to "
-        f"highest chip. The aim is at most {NOISE_RATIO:g} in sunlight. The renderer's figure "
-        "is the run's upper estimate, which reads about 1.5 times too high at 16 samples, so "
-        "the rule is on the strict side. The renderer's noise is correlated between bands: they "
-        "share the light paths.",
-        "",
-        "| band (nm) | sunlit | chips over the aim | shadow |",
-        "|---|---|---|---|",
-        *[
-            f"| {band} | {_span(found['sunlit'])} | "
-            f"{f'{over[band]} of {len(found["sunlit"])}' if found['sunlit'] else '-'} | "
-            f"{_span(found['shadowed'])} |"
-            for band, found in sorted(ratios.items(), key=lambda item: float(item[0]))
-        ],
-        "",
+        *_noise_lines(report),
     ]
     fills: dict[tuple[str, str, float, float], float | None] = {}
     for chip in records:
@@ -302,13 +312,32 @@ def _quality(records: Sequence[Mapping[str, Any]]) -> list[str]:
     return lines
 
 
+def _blur_line(spec: DatasetSpec) -> str:
+    blur = spec.sensor.blur
+    if blur is None:
+        return "No optical blur or motion blur: images are sharper than a real camera's."
+    stated = blur.model_dump(mode="json", exclude_defaults=True)
+    return (
+        f"Optical blur as in `dataset.yaml` ({', '.join(f'{k} {v}' for k, v in stated.items())}; "
+        "widths in pixels). The default is our assumption for a small aerial camera, not a "
+        "measurement of one. No motion blur. Labels are not blurred."
+    )
+
+
 def noise_summary(report: Mapping[str, Any]) -> str:
     """What keeps a set from release, in words; empty if nothing does."""
     noise, chips = report["noise"], _plural(report["chips"], "chip")
     parts = []
     if noise["chips_above"]:
         parts.append(
-            f"the renderer's noise is above half the sensor's in {noise['chips_above']} of {chips}"
+            f"the renderer's noise is above the sensor's in {noise['chips_above']} of {chips} ("
+            + ", ".join(
+                f"{region_name(recipe)} {region_name(region)} up to {found['highest']:.1f} times"
+                for recipe, regions in noise["regions"].items()
+                for region, found in regions.items()
+                if found["above"] and found["holds_back"]
+            )
+            + ")"
         )
     if noise["chips_unknown"]:
         parts.append(f"the noise is not known in {noise['chips_unknown']} of {chips}")
@@ -329,8 +358,11 @@ def card(
     runs = [chip["run"] for chip in records]
     versions = sorted({json.dumps(run["versions"], sort_keys=True) for run in runs})
     renderers = sorted({str(run["renderer"]) for run in runs})
-    said = Counter(w for chip in records for w in chip.get("warnings", ()))
-    noise = report["noise"]
+    # spectra completed by estimate have their own list above, with figures that a run's
+    # warning repeats chip by chip
+    said = Counter(
+        w for chip in records for w in chip.get("warnings", ()) if "completed by estimate" not in w
+    )
     lines = [
         f"# {spec.metadata.name or 'Synthetic car park and lawn chips'}",
         "",
@@ -360,12 +392,7 @@ def card(
         "bays on bays of one training car park (test_assets: 98 % or more). See "
         "docs/datasets.md.",
         "",
-        "Noise judged in the bands "
-        f"{', '.join(noise['judged_bands_nm']) or 'none'} nm; not judged in "
-        f"{', '.join(noise['unjudged_bands_nm']) or 'none'} nm (the run estimates none there). "
-        f"Chips above the aim in shadow: {noise['chips_above_in_shadow']}.",
-        "",
-        *_quality(records),
+        *_quality(records, report),
         "## Labels",
         "",
         "* classes: " + ", ".join(f"{i} {n}" for i, n in enumerate(CLASSES)),
@@ -377,6 +404,7 @@ def card(
         "## Known limits",
         "",
         *[f"* {w}" for w in warnings],
+        f"* {_blur_line(spec)}",
         *[f"* {limit}" for limit in LIMITS],
         "",
         *(

@@ -18,4 +18,4 @@ view:
   gsd_m: {min: 0.10, max: 0.15}
 sensor:
   chip_px: 256
-samples_per_pixel: {car_park: 64, lawn: 64}
+samples_per_pixel: {car_park: 64, lawn: 32}

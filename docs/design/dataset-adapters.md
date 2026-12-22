@@ -12,7 +12,8 @@ cache is per project, so a new job after a cancel, crash or restart renders only
 - Estimator: time = chips not cached × measured seconds per chip; disk = 2 × chips × chip bytes
   (scaled from the measured chip by pixels).
 - Progress: fraction = chips done ÷ count; stage "chip 57 of 1000, about 6 h left", from this
-  job's own rendered chips; one log line per chip; the last chip's picture as the job preview.
+  job's own rendered chips; one log line per chip. The job has no preview (decided: not needed;
+  `view_dataset_chip` shows chips).
 - Cancel: checked between chips and passed into the render, so it takes seconds, not a chip.
 - One build per cache at a time; a second one fails at once and says which job holds it.
 - Disk: refused before the first render if the estimate does not fit (with both numbers), and

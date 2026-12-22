@@ -370,22 +370,22 @@ def _lines(path: Path) -> list[dict[str, Any]]:
 
 def _samples_needed(folder: Path, ids: Sequence[str]) -> str:
     """The samples per pixel each kind of scene would need to meet the noise rule, from the
-    chips' own estimates (noise falls with the square root of the samples)."""
-    from orss.factory.checks import NOISE_RATIO
+    chips' own measurements (noise falls with at least the square root of the samples)."""
+    from orss.factory.checks import chip_noise
+    from orss.factory.noise import HELD, NOISE_RATIO
 
     need: dict[str, float] = {}
     for key in ids:
         chip = _json(folder / "chips" / key / "chip.json")
-        sunlit = chip["noise"]["sunlit"]
-        for band in sunlit["bands"].values():
-            if sunlit["pixels"] and band["render"] is not None and band["sensor"]:
-                ratio = band["render"] / band["sensor"] / NOISE_RATIO
-                wanted = chip["samples_per_pixel"] * ratio**2
-                need[chip["recipe"]] = max(need.get(chip["recipe"], 0.0), wanted)
+        noise = chip_noise(chip)
+        for region, (ratio, _) in noise.ratios.items():
+            if region in HELD[noise.recipe]:
+                wanted = chip["samples_per_pixel"] * (ratio / NOISE_RATIO) ** 2
+                need[noise.recipe] = max(need.get(noise.recipe, 0.0), wanted)
     return ", ".join(
         f"{recipe}: {min(4096, 2 ** math.ceil(math.log2(value)))}"
         for recipe, value in sorted(need.items())
-        if value > 1
+        if value > chip["samples_per_pixel"]
     )
 
 

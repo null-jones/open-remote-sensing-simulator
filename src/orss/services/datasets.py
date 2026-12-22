@@ -34,6 +34,7 @@ from orss.factory.checks import damaged_files, file_digests, hash_record, read_j
 from orss.factory.chip import export_chip
 from orss.factory.documents import SceneDocuments, check_held_out, scene_documents
 from orss.factory.draws import SceneDraw, draw_facts, draw_scene
+from orss.factory.noise import HELD, SAMPLES_NEEDED, region_name
 from orss.factory.spec import DatasetSpec
 from orss.instrument.spec.models import SensorSpec
 from orss.materials.pack import MaterialPack
@@ -61,8 +62,6 @@ __all__ = [
 # above what 64, 128 and 256 pixel chips of five bands weighed
 _BYTES_PIXEL, _BYTES_PIXEL_BAND, _BYTES_CHIP = 40, 10, 30_000
 # samples per pixel at which the trial chips (256 pixels, five bands) would have met the noise
-# rule, the best and the worst of them, from the run's estimate at 16 samples
-_SAMPLES_NEEDED = {"car_park": (34, 298), "lawn": (795, 1337)}
 # the versions that can change a chip's values besides ORSS itself
 _PACKAGES = ("numpy", "scipy", "PythonicDISORT", "mitsuba", "drjit", "tifffile", "pillow")
 _MOST_FAILED = 0.1
@@ -164,14 +163,19 @@ def _check_disk(spec: DatasetSpec, folder: Path, out: Path, link: bool) -> None:
 
 
 def noise_outlook(recipe: str, samples: int) -> str:
-    """Whether chips of ``recipe`` at ``samples`` per pixel are likely to meet the noise rule:
-    an estimate from trial chips, not a promise."""
-    best, worst = _SAMPLES_NEEDED[recipe]
-    likely = "likely" if samples >= worst else "unlikely" if samples < best else "for some chips"
-    said = {"likely": "likely to meet", "unlikely": "unlikely to meet"}
-    return (
-        f"{recipe}: {samples} samples per pixel, {said.get(likely, 'meets, for some chips,')} "
-        f"the noise rule (estimate: trial chips needed {best} to {worst})"
+    """Which regions of chips of ``recipe`` at ``samples`` per pixel are likely to be noisier
+    than the sensor: an estimate from trial scenes (:mod:`orss.factory.noise`), not a
+    promise."""
+    needed = SAMPLES_NEEDED[recipe]
+    above = [
+        f"{region_name(region)} (needs about {n}{'' if region in HELD[recipe] else ', accepted'})"
+        for region, n in needed.items()
+        if samples < n
+    ]
+    held = [region for region, n in needed.items() if samples < n and region in HELD[recipe]]
+    said = "not for release likely" if held else "likely to meet the noise rule"
+    return f"{recipe}: {samples} samples per pixel, {said}; " + (
+        f"noisier than the sensor: {', '.join(above)}" if above else "no region noisier"
     )
 
 

@@ -14,7 +14,7 @@ from typing import Annotated, Any, Literal, Self
 import numpy as np
 from pydantic import AllowInfNan, Field, Strict, model_validator
 
-from orss.instrument.spec.models import BandList, Detector
+from orss.instrument.spec.models import BandList, Blur, Detector, PartsBlur
 from orss.scene.recipes import CarParkParams
 from orss.specs.base import (
     Metadata,
@@ -417,6 +417,13 @@ class ChipSensor(SpecModel):
     chip_px: StrictInt = Field(
         default=256, ge=16, le=2048, description="Rows and columns of a chip."
     )
+    blur: Blur | None = Field(
+        default_factory=lambda: PartsBlur(type="parts", diffraction=True, gaussian_px=0.45),
+        description="Spatial blur of the camera, as in a sensor document. The default is our "
+        "assumption for a small aerial camera, not a measurement: diffraction of the aperture "
+        "and a Gaussian of 0.45 pixels for the optics, as in the example UAV sensor. null: none, "
+        "and the images are sharper than any camera's.",
+    )
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -450,13 +457,13 @@ class ChipSensor(SpecModel):
 
 
 class Samples(SpecModel):
-    """Samples per pixel by recipe. Noise falls with their square root; the lawn's number is
-    provisional: noisier than the rule until the renderer weighs all materials (WP-1.10g)."""
+    """Samples per pixel by recipe. More is less noise; docs/datasets.md gives the measured
+    figures. For a set to be published, car_park 160 and lawn 32."""
 
     car_park: StrictInt = Field(
         default=64, ge=4, le=4096, description="Samples per pixel of car parks."
     )
-    lawn: StrictInt = Field(default=64, ge=4, le=4096, description="Samples per pixel of lawns.")
+    lawn: StrictInt = Field(default=32, ge=4, le=4096, description="Samples per pixel of lawns.")
 
 
 class DatasetSpec(SpecModel):

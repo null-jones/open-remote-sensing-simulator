@@ -134,9 +134,12 @@ numbers are turned back into radiance with one linear calibration per band
     reflectance = radiance * reflectance_per_radiance
 
 where the last factor is the run's own, pi / (E_toa cos(solar zenith)), E_toa being the band's
-solar irradiance above the atmosphere. There is **no optical blur or motion blur** (WP-1.7d):
-images are sharper than a real camera's. The renderer's sampling noise comes on top of the sensor's; `chip.json` gives
-both for the median sunlit and shadowed pixel. The renderer's figure is its own upper estimate.
+solar irradiance above the atmosphere. The camera blurs: `sensor.blur` is the diffraction of the
+f/2.2 aperture and a Gaussian of 0.45 pixels for the optics. **It is our assumption for a small
+aerial camera, not a measurement of one** (the figure of the example UAV sensor). Labels are not
+blurred, and there is no motion blur. The renderer's sampling noise comes on top of the sensor's;
+`chip.json` gives both for the median pixel of sunlit ground, shadowed ground, vehicles and other
+objects (see "Noise and samples" below).
 
 **Thin lines** (bay lines, cracks, about 0.1 m wide) rarely have the largest share of a pixel, so
 they mostly do not show in `mask_surface.png`; `abundance.npy` keeps their share.
@@ -175,7 +178,7 @@ must not be edited. A cached chip whose files changed is rendered again. The bui
 the rest will take after two chips, and refuses to start when the disk cannot hold the chips
 still to be made, twice over (cache and dataset): about 6 MB each at 256 x 256 and five bands.
 `orss dataset plan` prints the size of one copy and whether the samples are likely to meet the
-noise rule, as an estimate from trial chips.
+noise rule, as an estimate from trial scenes.
 
 **Failures.** A chip that fails is written to `failures.jsonl` with its draw, and the build goes
 on; no other seed is tried, which would bias the set. More than a tenth failed stops the build.
@@ -222,14 +225,59 @@ chips:
 | mirrored | 8 to 35 | no |
 | turned 10 degrees | 3.5 to 24 | no |
 
-The noise rule (the renderer's noise at most half the sensor's in the median sunlit pixel,
-judged in the bands for which the run estimates its noise) does not fail a build: it marks the
-card "not for release". Chips whose noise is not known are counted apart from chips above the
-aim, and the judged and unjudged bands and the chips above the aim in shadow are listed. The
-renderer's noise is correlated between bands, and its estimate reads about 1.5 times too high at
-16 samples, so the rule is on the strict side. `check.json` also gives, per split, the class and
-surface shares, image percentiles per band, chips without vehicles, and the green part of the
-grass.
+`check.json` also gives, per split, the class and surface shares, image percentiles per band,
+chips without vehicles, and the green part of the grass.
+
+## Noise and samples
+
+**The rule.** A set is not for release if, in any chip, the renderer's noise is above the
+sensor's (median pixel of a region, judged bands) in sunlit ground, or in a car park's shadowed
+ground or vehicles. A lawn's shade and trees are named on the card but do not hold a set back. A
+region of under 100 pixels is not judged, sunlit ground always is. The rule does not fail a
+build. Chips whose noise is not known are counted apart. It is judged in the bands for which the
+run has noise layers (560 and 840 nm for the default camera); the renderer's noise is correlated
+between bands.
+
+**How it is measured.** A chip's run draws each of the four groups of its noise estimate as its
+own set of samples (`noise_independent: true` in the run document). The image is their mean, so
+no sample is spent twice, and their scatter is the noise; the median of the per-pixel figures is
+divided by 0.888, what a median of standard errors from four sets reads of the true one. The
+image is a little noisier than with samples stratified all together (car park shadow at 840 nm
+and 64 samples: 1.93 times the sensor's noise instead of 1.70). Checked against 8 renders that
+differ only in their light paths, the recorded figure was 0.93 to 1.01 of the true noise in
+regions of hundreds of pixels (0.80 in the lawn's sunlit ground at 840 nm, 32 samples).
+
+**Measured figures** (2026-12-22; 8 renders per sample count, 128 pixels, one car park and one
+lawn scene, without blur, which only lowers noise). Renderer noise over the sensor's, worst of
+five bands:
+
+| scene | region | 16 | 32 | 64 | 128 |
+|---|---|---|---|---|---|
+| car park | sunlit ground | 0.50 | 0.35 | 0.23 | 0.16 |
+| car park | shadowed ground | 3.69 | 2.47 | 1.70 | 1.13 |
+| car park | vehicles | 1.70 | 1.08 | 0.69 | 0.43 |
+| lawn | sunlit ground | 0.67 | 0.48 | 0.34 | 0.24 |
+| lawn | shadow under trees (35 pixels) | 11.7 | 8.4 | 5.5 | 3.7 |
+| lawn | trees, bench | 16.1 | 11.5 | 8.1 | 5.5 |
+
+The worst band is 840 nm, except in the car park's sunlit ground at 32 samples and above. CPU
+seconds per render of 128 pixels: car park 11, 16, 23, 54; lawn 8, 13, 20, 42 (machine load 50
+to 90).
+
+**What to set** for the 100 chips of the default dataset (CPU time scaled from 128 to 256
+pixels, not measured at 256):
+
+| `samples_per_pixel` | CPU time | |
+|---|---|---|
+| `{car_park: 64, lawn: 32}` | about 2.6 h | the default; car park shadow is up to 1.9 times the sensor's noise |
+| `{car_park: 160, lawn: 32}` | about 6 h | **for a set to be published**; car park shadow at 840 nm still comes to about 1.1 times (extrapolated), so such a chip is marked |
+| `{car_park: 256, lawn: 32}` | about 9 h | car park shadow below the sensor's noise (about 0.85, extrapolated) |
+
+A lawn's shade would need about 1300 samples and its trees about 2800. The figures the plan
+quotes are in `orss/factory/noise.py`; measure them again, there and here, when the renderer's
+noise changes. A trap when doing so: **the run's seed also draws the lawn's grass**, so renders
+that differ only in it differ by much more than noise; build the scene with one seed and vary
+only that of the light paths.
 
 ## Through the server (HTTP and MCP)
 

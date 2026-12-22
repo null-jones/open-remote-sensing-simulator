@@ -91,6 +91,8 @@ class RenderRequest:
     noise_wavelength_nm: tuple[float, ...]
     #: called while tiles are traced, from the tracing threads; raising stops them
     check_cancelled: Callable[[], None] | None = None
+    #: the noise groups are independent renders (run document ``noise_independent``)
+    noise_independent: bool = False
 
 
 class RunResolver(SpectrumResolver, Protocol):
@@ -226,8 +228,10 @@ def _settings(
     seed: int,
     noise_wavelength_nm: tuple[float, ...],
     surface_reflectance: bool = False,
+    noise_independent: bool = False,
 ) -> RenderSettings:
     return RenderSettings(
+        noise_sub_nets=noise_independent and bool(noise_wavelength_nm),
         surface_reflectance=surface_reflectance,
         noise_wavelength_nm=noise_wavelength_nm,
         samples_per_pixel=samples_per_pixel,
@@ -251,6 +255,7 @@ class _PathHistories:
                 request.seed,
                 request.noise_wavelength_nm,
                 surface_reflectance=request.surface_reflectance,
+                noise_independent=request.noise_independent,
             ),
             required_nm=(float(request.wavelength_nm[0]), float(request.wavelength_nm[-1])),
         )

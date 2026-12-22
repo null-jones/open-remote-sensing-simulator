@@ -25,6 +25,7 @@ from orss.errors import OrssError, SpecValidationError
 from orss.factory import checks
 from orss.factory.assemble import CARD_NAME, card, contact_sheet
 from orss.factory.checks import noise_problems, set_report
+from orss.factory.noise import REGIONS
 from orss.services import datasets
 from orss.services.datasets import build_dataset, check_dataset, load_dataset, noise_outlook
 from orss.services.run.output import Terminated
@@ -425,44 +426,75 @@ def test_wp27_p4_the_same_picture_is_one_within_two_levels_also_turned(
 # S3: the noise rule
 
 
-@pytest.mark.parametrize(("render", "above"), [(0.0045, False), (0.0055, True)])
-def test_wp27_p4_the_noise_rule_is_half_the_sensor_s(render: float, above: bool) -> None:
-    record = {"pixels": 3, "bands": {"560": {"render": render, "sensor": 0.01}}}
-    chip = {"noise": {"sunlit": record, "shadowed": record}}
-    assert bool(noise_problems(chip)) == above
+def noise_record(recipe: str, pixels: int, ratio: float, region: str) -> dict[str, Any]:
+    quiet = {"560": {"render": 0.001, "sensor": 0.01}}
+    noise = {name: {"pixels": 1000, "bands": quiet} for name in REGIONS}
+    noise[region] = {
+        "pixels": pixels,
+        "bands": {"560": {"render": 0.01 * ratio, "sensor": 0.01}},
+    }
+    return {"recipe": recipe, "noise": noise}
+
+
+@pytest.mark.parametrize(
+    ("recipe", "region", "pixels", "ratio", "held"),
+    [
+        ("car_park", "sunlit_ground", 1, 0.95, False),
+        ("car_park", "sunlit_ground", 1, 1.05, True),
+        ("car_park", "shadowed_ground", 1000, 1.05, True),
+        ("car_park", "vehicles", 1000, 1.05, True),
+        ("car_park", "shadowed_ground", 99, 9.0, False),  # too few pixels to judge
+        ("car_park", "other_objects", 1000, 9.0, False),
+        ("lawn", "sunlit_ground", 1000, 1.05, True),
+        ("lawn", "shadowed_ground", 1000, 9.0, False),
+        ("lawn", "other_objects", 1000, 9.0, False),
+    ],
+)
+def test_wp27_p4_a_region_above_the_sensor_s_noise_holds_a_set_back_by_recipe(
+    recipe: str, region: str, pixels: int, ratio: float, held: bool
+) -> None:
+    assert bool(noise_problems(noise_record(recipe, pixels, ratio, region))) == held
 
 
 def test_wp27_p4_unknown_noise_is_counted_apart_from_too_much(copy: Path) -> None:
     keys = sorted(facts(copy))
 
     def silent(v: dict[str, Any]) -> None:
-        for band in v["noise"]["sunlit"]["bands"].values():
+        for band in v["noise"]["sunlit_ground"]["bands"].values():
             band["render"] = None
 
     def loud(v: dict[str, Any]) -> None:
-        v["noise"]["sunlit"]["bands"]["560"]["render"] = 0.5
-        v["noise"]["sunlit"]["bands"]["475"]["render"] = None
+        v["noise"]["sunlit_ground"]["bands"]["560"]["render"] = 0.5
+        v["noise"]["sunlit_ground"]["bands"]["475"]["render"] = None
+
+    def without_475(v: dict[str, Any]) -> None:
+        for region in v["noise"].values():
+            region["bands"]["475"]["render"] = None
 
     edit(copy / "chips" / keys[0] / "chip.json", silent)
     edit(copy / "chips" / keys[1] / "chip.json", loud)
     noise = set_report(small(), chips_in(copy))["noise"]
     assert (noise["chips_above"], noise["chips_unknown"]) == (1, 1)
     assert "560" in noise["judged_bands_nm"]
-    assert "475" in noise["unjudged_bands_nm"]
+    # one chip without a figure does not make the band unjudged: the others have one
+    assert noise["unjudged_bands_nm"] == []
+    for key in keys:
+        edit(copy / "chips" / key / "chip.json", without_475)
+    assert set_report(small(), chips_in(copy))["noise"]["unjudged_bands_nm"] == ["475"]
     found = cli("check", str(copy))
-    assert "above half the sensor's in 1 of 20 chips; the noise is not known in 1 of 20" in (
-        found.output
-    )
+    assert "above the sensor's in 1 of 20 chips (" in found.output
+    assert "); the noise is not known in 1 of 20" in found.output
 
 
 @pytest.mark.parametrize(
     ("recipe", "samples", "says"),
     [
-        ("lawn", 64, "unlikely to meet"),
-        ("lawn", 1024, "meets, for some chips,"),
-        ("lawn", 2048, "likely to meet"),
-        ("car_park", 64, "meets, for some chips,"),
-        ("car_park", 512, "likely to meet"),
+        ("lawn", 8, "not for release likely"),
+        ("lawn", 32, "likely to meet the noise rule; noisier than the sensor: shadowed ground"),
+        ("lawn", 4096, "likely to meet the noise rule; no region noisier"),
+        ("car_park", 64, "not for release likely; noisier than the sensor: shadowed ground"),
+        ("car_park", 160, "not for release likely; noisier than the sensor: shadowed ground"),
+        ("car_park", 256, "likely to meet the noise rule; no region noisier"),
     ],
 )
 def test_wp27_p4_plan_says_whether_the_noise_rule_is_likely_met(
@@ -474,7 +506,7 @@ def test_wp27_p4_plan_says_whether_the_noise_rule_is_likely_met(
 def test_wp27_p4_the_plan_command_prints_the_outlook(tmp_path: Path) -> None:
     (tmp_path / "d.yaml").write_text("{kind: dataset, schema_version: 0, seed: 5, count: 20}")
     found = cli("plan", str(tmp_path / "d.yaml"))
-    assert "lawn: 64 samples per pixel, unlikely to meet the noise rule" in found.output
+    assert "lawn: 32 samples per pixel, likely to meet the noise rule" in found.output
     assert "as much again is needed for the cache" in found.output
 
 

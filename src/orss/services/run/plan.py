@@ -170,6 +170,8 @@ def _input_hash(
         # Likewise strict_spectra at its default.
         if data.get("strict_spectra") is False:
             del data["strict_spectra"]
+        if data.get("noise_independent") is False:
+            del data["noise_independent"]
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())

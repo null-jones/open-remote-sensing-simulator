@@ -173,3 +173,40 @@ def test_the_note_rests_on_many_pixels_and_counts_the_samples_needed() -> None:
     quiet = noise_summary([noisy / 5], shadow)
     assert noise_text(quiet, (560.0,), 64) is None
     assert "would not bring it" in str(noise_text(split, (560.0,), 32_768))
+
+
+def test_independent_noise_is_the_scatter_of_independent_runs(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    """Oracle: as above, with ``noise_independent``. The median of the layers over the pixels is
+    then 0.888 of the true noise (a standard error from four sets has three degrees of freedom),
+    and no longer above it. 12 runs give the true figure to about 10 % over some hundred pixels;
+    the bounds allow 25 %."""
+    seeds = [int(s.generate_state(1)[0]) for s in np.random.SeedSequence(20261222).spawn(12)]
+    radiance, layers, shadow = [], [], []
+    for i, seed in enumerate(seeds):
+        out = _run(
+            write_run,
+            tmp_path,
+            f"seed{i}",
+            seed=seed,
+            samples_per_pixel=64,
+            noise_independent=True,
+            outputs=["radiance", "shadow_fraction"],
+        )
+        radiance.append(np.asarray(_read(out, "radiance"), np.float64))
+        shadow.append(_read(out, "shadow_fraction"))
+        layers.append(np.asarray(_read(out, "radiance_noise_560nm"), np.float64))
+    band = np.stack(radiance)[..., 1]
+    scatter = band.std(axis=0, ddof=1) / band.mean(axis=0) / 0.98  # median bias of 12 values
+    dark = np.min(shadow, axis=0) >= 0.95
+    lit = np.max(shadow, axis=0) <= 0.05
+    for chosen in (dark, lit):
+        assert chosen.sum() > 50
+        said = float(np.median(np.stack(layers)[:, chosen])) / 0.888
+        assert 0.75 < said / float(np.median(scatter[chosen])) < 1.25
+    product = read_zarr(out / "product.zarr")
+    assert product["radiance_noise_560nm"].description.startswith("Sampling noise")
+    assert _summary(out)["sampling_noise"]["upper_estimate"] is False
+    notes = [n for n in _summary(out)["key_warnings"] if "full shadow are noisy" in n]
+    assert all("measured" in n for n in notes)
