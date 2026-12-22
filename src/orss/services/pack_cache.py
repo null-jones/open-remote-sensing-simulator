@@ -36,6 +36,7 @@ __all__ = [
     "cached_starter_pack",
     "cached_starter_transmittance_pack",
     "pack_cache_root",
+    "starter_pack_cached",
 ]
 
 PACK_CACHE_VARIABLE = "ORSS_PACK_CACHE"
@@ -163,3 +164,16 @@ def cached_starter_transmittance_pack() -> MaterialPack:
     return cached_pack(
         "transmittance", starter_sources(transmittance=True), starter_transmittance_pack
     )
+
+
+def starter_pack_cached() -> bool:
+    """Whether :func:`cached_starter_pack` has an entry to read, so need not build.
+
+    Raises:
+        StarterPackDataError: no release folder was given or files are missing.
+        OSError: a release file cannot be read.
+    """
+    root = pack_cache_root()
+    if root is None:
+        return False
+    return (root / _fingerprint() / f"{_key('reflectance', starter_sources())}.parquet").is_file()

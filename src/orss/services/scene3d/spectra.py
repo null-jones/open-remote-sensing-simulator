@@ -21,6 +21,7 @@ from orss.errors import OrssError
 from orss.instrument.spec.models import CORE_SUPPORT_LOG2
 from orss.render.scene import draw_spectrum
 from orss.scene.layered import CompiledMaterial
+from orss.services.material_library import building
 from orss.services.run.materials import RunSpectra
 from orss.services.run.plan import MATERIAL_PACK_VARIABLE, open_materials
 from orss.services.specs.crosscheck import RunBundle
@@ -47,7 +48,10 @@ def pack_identity() -> tuple[str, ...]:
 
 @functools.lru_cache(maxsize=2)
 def _open(identity: tuple[str, ...]) -> object:
-    return open_materials(None)
+    if identity[0] or not identity[2]:
+        return open_materials(None)
+    with building():
+        return open_materials(None)
 
 
 def configured_pack() -> tuple[object | None, str | None]:

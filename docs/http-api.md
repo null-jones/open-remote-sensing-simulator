@@ -142,6 +142,12 @@ simulated image.
   run gives it. A class or id the pack lacks is magenta, with the reason. With no readable pack
   they are placeholder greys and `material_notice` says how to configure one. (The renderer
   does not draw layered surfaces yet; theirs are drawn by the same rule.)
+- The starter pack of `ORSS_OPENSPECLIB_DIR` is built in a separate low-priority process when
+  `orss serve` starts, if it is not cached. A view that needs it waits, outside the image queue,
+  and `GET /material-library` answers `{"building": true}` meanwhile.
+- A test (`tests/services/scene3d/test_against_renderer.py`) casts the renderer's camera rays
+  into the GLB and compares each object's base colour with the renderer's
+  `surface_reflectance`: at most 0.008 in linear sRGB.
 - Layered surfaces are baked from the weights of their layers; `textures` says the
   centimetres a texel covers.
 - A mesh that cannot be read is an outlined box of its extent (`placeholder`), or, if the extent
