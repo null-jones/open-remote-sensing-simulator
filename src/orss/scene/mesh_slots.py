@@ -328,7 +328,12 @@ def slot_problems(scene: SceneSpec, meshes: Mapping[str, MeshSlots]) -> list[Pro
         (("objects", k), o.geometry, o.slots, o.material) for k, o in scene.objects.items()
     ]
     surfaces += [
-        (("scatter", k, "choices", i), c.geometry, c.slots, c.material)
+        (
+            ("scatter", k, "choices", i),
+            c.geometry,
+            c.slots,
+            c.materials[0].material if c.materials else c.material,
+        )
         for k, entry in scene.scatter.items()
         for i, c in enumerate(entry.choices)
     ]

@@ -113,3 +113,33 @@ jobs:
           else
             mise run test-render
           fi
+
+  # The Web Studio's types, lint, unit tests and build. The job always runs, so that it can be a
+  # required check, but does its work only when the Studio or the API description changed. The
+  # browser journeys are not run here yet (`mise run studio-e2e`).
+  studio-ubuntu:
+    name: studio (ubuntu)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.4
+          install: true
+          cache: true
+      - name: Check the Studio
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Check whenever unsure: no base (manual run, new branch) or a base we do not have.
+          if [ -n "$BASE_SHA" ] && git diff --quiet "$BASE_SHA...HEAD" -- \
+              studio docs/openapi.json schemas mise.toml .github/workflows/ci.yml; then
+            echo "Neither the Studio nor the API changed: nothing to check."
+          else
+            mise run studio-setup
+            mise run studio-check
+          fi

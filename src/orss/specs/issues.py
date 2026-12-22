@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal, get_args, get_origin
 
 import annotated_types
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Tag, ValidationError
 from pydantic.fields import FieldInfo
 
 from orss.specs.base import (
@@ -437,12 +437,18 @@ def _unwrap(tp: Any, constraints: list[Any]) -> Any:
 
 
 def _union_variants(tp: Any) -> dict[str, type[BaseModel]] | None:
-    """For a tagged union of models, map each ``type`` tag to its model."""
+    """For a tagged union of models, map each tag to its model: the ``Tag`` of a member of a
+    union with a callable discriminator, else the values of its ``type`` field."""
     if get_origin(tp) not in (typing.Union, types.UnionType):
         return None
     variants: dict[str, type[BaseModel]] = {}
     for member in get_args(tp):
-        member = _unwrap(member, [])
+        metadata: list[Any] = []
+        member = _unwrap(member, metadata)
+        tags = [item.tag for item in metadata if isinstance(item, Tag)]
+        if tags and _is_model(member):
+            variants.update(dict.fromkeys(tags, member))
+            continue
         if not _is_model(member) or "type" not in member.model_fields:
             return None
         for tag in get_args(member.model_fields["type"].annotation):

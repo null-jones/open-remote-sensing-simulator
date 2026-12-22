@@ -1,0 +1,73 @@
+import { useQuery } from '@tanstack/react-query';
+
+import { api, unwrap } from '../api/client';
+import { Empty, Failure, Link, Loading, projectHref } from '../components/ui';
+import { Viewer } from '../viewer/Viewer';
+
+export function Images({ slug, product }: { slug: string; product?: string }) {
+  const products = useQuery({
+    queryKey: ['products', slug],
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/v1/projects/{slug}/products', {
+          params: { path: { slug }, query: { limit: 1000 } },
+        }),
+      ),
+    refetchInterval: 5_000,
+  });
+  const list = products.data?.products ?? [];
+  const chosen = list.find((p) => p.product_id === product) ?? list.find((p) => !p.problem);
+
+  if (products.isPending)
+    return (
+      <div className="page">
+        <Loading what="images" />
+      </div>
+    );
+  if (products.error && !products.data)
+    return (
+      <div className="page">
+        <Failure error={products.error} retry={() => void products.refetch()} />
+      </div>
+    );
+  if (list.length === 0)
+    return (
+      <div className="page">
+        <Empty title="No images yet">
+          <p>
+            Images written by runs into this project’s <code>outputs</code> folder appear here by
+            themselves.
+          </p>
+          <p>
+            <Link to={projectHref(slug, 'runs')}>Go to runs</Link>
+          </p>
+        </Empty>
+      </div>
+    );
+  if (product && !list.some((p) => p.product_id === product))
+    return (
+      <div className="page">
+        <div className="notice">
+          There is no image <code>{product}</code> in this project.{' '}
+          <Link to={projectHref(slug, 'images')}>Show the others</Link>
+        </div>
+      </div>
+    );
+  if (!chosen || chosen.problem)
+    return (
+      <div className="page">
+        <div className="notice error">
+          <strong>{chosen?.path ?? 'No image'} cannot be read.</strong>
+          <p>{chosen?.problem ?? list[0]?.problem}</p>
+        </div>
+        <ul>
+          {list.map((p) => (
+            <li key={p.product_id}>
+              <Link to={projectHref(slug, 'images', p.product_id)}>{p.path}</Link>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  return <Viewer key={chosen.product_id} slug={slug} products={list} id={chosen.product_id} />;
+}

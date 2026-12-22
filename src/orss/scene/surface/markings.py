@@ -333,6 +333,33 @@ class _Geometry:
         return out
 
 
+def paint_left(wear: float) -> float:
+    """Mean fraction of the painted area still covered at ``wear`` (no extra wear).
+
+    ``E[(1 - 0.75 w) (1 - 0.35 w)]`` with ``w`` uniform about ``wear`` of half width
+    ``0.8 min(wear, 1 - wear)``; see :class:`Markings`. Good to about 0.01.
+    """
+    require_fraction(wear, "wear")
+    variance = (1.6 * min(wear, 1.0 - wear)) ** 2 / 12.0
+    return 1.0 - 1.1 * wear + 0.2625 * (wear**2 + variance)
+
+
+MIN_PAINT_LEFT = paint_left(1.0)
+"""The least paint :class:`Markings` can leave, at ``wear`` 1."""
+
+
+def wear_for_paint_left(left: float) -> float:
+    """The ``wear`` at which :func:`paint_left` is ``left``."""
+    require(
+        bool(MIN_PAINT_LEFT <= left <= 1.0),
+        "paint_left",
+        f"must be from {MIN_PAINT_LEFT:.4g} to 1, got {left!r}",
+    )
+    wears = np.linspace(0.0, 1.0, 2001)
+    lefts = np.array([paint_left(float(w)) for w in wears])
+    return float(np.interp(left, lefts[::-1], wears[::-1]))
+
+
 @dataclass(frozen=True)
 class Markings:
     """Paint: the union of ``strokes``, optionally worn.
