@@ -20,21 +20,30 @@ sides; or the terrain mesh of :mod:`orss.render.terrain`, if the scene has one.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, fields, replace
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orss.atmosphere.model import SkyBasis
+from orss.render import specular
 from orss.render.camera import Camera
 from orss.render.geometry import Geometry
 from orss.render.gloss import TABLE_SIZE
 from orss.render.histories import SYMBOL, Histories, symbol_keys
 from orss.render.intersect import Intersector
 from orss.render.layered import LayeredSurfaces, Part
-from orss.render.materials import GLOSS, LEAF, NO_SYMBOL, MaterialTable, sample_texture
+from orss.render.materials import (
+    GLOSS,
+    LEAF,
+    NO_SYMBOL,
+    SPECULAR,
+    MaterialTable,
+    sample_texture,
+)
 from orss.render.sampling import ScrambledNet, SkyImportance
+from orss.render.split import FirstHitSplit, split_first_hits
 from orss.render.terrain import TerrainGround
 
 __all__ = ["TraceResult", "TraceScene", "TraceSettings", "trace_block"]
@@ -127,6 +136,7 @@ class _Paths:
     symbols: np.ndarray  # (n, L) uint16
     length: NDArray[np.int32]
     pdf: Float32  # density of the direction, if it was sampled at a surface
+    split: NDArray[np.int32] | None = None  # number of the split camera hit, -1 for none
 
     def take(self, index: np.ndarray) -> _Paths:
         return _Paths(
@@ -138,6 +148,7 @@ class _Paths:
             self.symbols[index],
             self.length[index],
             self.pdf[index],
+            None if self.split is None else self.split[index],
         )
 
 
@@ -203,6 +214,8 @@ class _Recorder:
         n_pixels: int,
     ) -> None:
         self.histories, self.groups = histories, groups
+        #: the camera hits of the batch being traced whose picked spectrum is averaged out
+        self.split: FirstHitSplit | None = None
         self.spectra = None
         if noise_spectra is not None and groups > 1:
             self.spectra = np.ascontiguousarray(noise_spectra, np.float64)
@@ -217,8 +230,15 @@ class _Recorder:
         length: np.ndarray,
         channel: int,
         weight: np.ndarray,
+        split: np.ndarray | None = None,
     ) -> None:
-        """As :meth:`Histories.add`, with virtual pixels."""
+        """As :meth:`Histories.add`, with virtual pixels. A record of one spectrum with
+        ``split`` >= 0 is written for each material of that camera hit (:mod:`orss.render.split`).
+        """
+        if split is not None and self.split is not None:
+            pixel, key, symbols, length, weight = self.split.spread(
+                pixel, key, symbols, length, weight, split
+            )
         self.histories.add(pixel // self.groups, key, symbols, length, channel, weight)
         if self.spectra is None or not len(pixel):
             return
@@ -369,10 +389,12 @@ def trace_block(
     rng: np.random.Generator,
     block: tuple[int, int, int, int],
     noise_spectra: np.ndarray | None = None,
+    check: Callable[[], None] | None = None,
 ) -> TraceResult:
     """Trace the pixels of ``block`` = (row, col, rows, cols).
 
-    ``sun`` is the unit vector towards the sun; ``sky`` the bases, isotropic first.
+    ``sun`` is the unit vector towards the sun; ``sky`` the bases, isotropic first. ``check``
+    is called before every bounce and stops the block by raising; it changes no result.
 
     ``noise_spectra`` ``(symbols, wavelengths)`` asks for a noise estimate: with at least
     :data:`NOISE_GROUPS` samples per pixel the records are also summed in that many groups of
@@ -402,7 +424,10 @@ def trace_block(
 
     batches = range(0, spp, settings.samples_per_batch)
     # a child generator per batch: its numbers do not depend on earlier batches
-    for start, child in zip(batches, rng.spawn(len(batches)), strict=True):
+    children = rng.spawn(len(batches))
+    # spawned after them and only when needed, so that no other number moves
+    spares = rng.spawn(len(batches)) if scene.materials.has_specular else [None] * len(batches)
+    for start, child, spare in zip(batches, children, spares, strict=True):
         n_s = min(settings.samples_per_batch, spp - start)
         pixel = np.repeat(np.arange(n_pix), n_s)
         sample = start + np.tile(np.arange(n_s), n_pix)
@@ -425,6 +450,8 @@ def trace_block(
         for bounce in range(settings.max_depth + 1):
             if not len(paths.pixel):
                 break
+            if check is not None:
+                check()
             index, surface = tracer.hits(paths.origin, paths.direction)
             if bounce == 0 and scene.terrain is not None:
                 # a camera ray that meets the ground from below has come past its edge
@@ -445,7 +472,9 @@ def trace_block(
                         # the share of this direction that next-event estimation did not take
                         other = tracer.sky_importance.density(gone.direction)
                         weight *= (gone.pdf / np.maximum(gone.pdf + other, 1e-30))[:, None]
-                    recorder.add(gone.pixel, gone.key, gone.symbols, gone.length, 1, weight)
+                    recorder.add(
+                        gone.pixel, gone.key, gone.symbols, gone.length, 1, weight, gone.split
+                    )
             if bounce == settings.max_depth:
                 truncated += len(index)
                 break
@@ -465,6 +494,12 @@ def trace_block(
                     if bounce == 0 and first_pick is not None:
                         pick, first_pick = first_pick[index], None
                     scene.layered.pick(parts, surface.material, pick.astype(np.float64))
+                    if bounce == 0:
+                        recorder.split = split_first_hits(
+                            scene.materials, scene.layered, parts, surface.material, tracer.keys
+                        )
+                        if recorder.split is not None:
+                            paths.split = recorder.split.of_hit
             paths = _scatter(
                 tracer,
                 paths,
@@ -476,6 +511,7 @@ def trace_block(
                 stratified,
                 stratified_sky,
                 parts,
+                spare,
             )
         histories.compact()
 
@@ -528,6 +564,7 @@ def _scatter(
     stratified: Float32 | None,
     stratified_sky: Float32 | None,
     parts: list[Part],
+    spare: np.random.Generator | None,
 ) -> _Paths:
     """Record the lights at this vertex and sample the next ray; returns the surviving paths."""
     table = tracer.scene.materials
@@ -584,7 +621,9 @@ def _scatter(
         index, _ = _visible(tracer, vertex, surface.point, towards, ground_above=True, edge_kind=1)
         if len(index):
             wi = towards[index]
-            other = _bsdf_density(table, material[index], shading[index], wo[index], wi)
+            other = _bsdf_density(
+                table, material[index], shading[index], wo[index], wi, cos_o[index]
+            )
             share = tracer.sky_values(wi) / (
                 (density[index] + other)[:, None] * settings.samples_per_pixel
             )
@@ -599,6 +638,25 @@ def _scatter(
     if stratified is not None:
         u[:, :2] = stratified
     new_direction, symbol, factor = _sample(table, material, symbol, shading, wo, cos_o, u, rng)
+    extra = None
+    fresnel = np.flatnonzero(kind == SPECULAR)
+    if len(fresnel):
+        assert spare is not None  # noqa: S101 - the table has such a material
+        sampled, chosen_symbols, gain = specular.sample(
+            table,
+            material[fresnel],
+            shading[fresnel],
+            wo[fresnel],
+            cos_o[fresnel],
+            u[fresnel],
+            new_direction[fresnel],
+            spare.random((len(fresnel), 3)),
+        )
+        new_direction[fresnel] = sampled
+        factor[fresnel] = gain.astype(np.float32)
+        symbol[fresnel] = chosen_symbols[:, 0]
+        extra = np.full((len(material), specular.TERM_SYMBOLS - 1), NO_SYMBOL)
+        extra[fresnel] = chosen_symbols[:, 1:]
     weight = weight * factor
     # a sample below the true surface (smooth normals) carries nothing
     above = _dot(geometric, new_direction)
@@ -612,10 +670,20 @@ def _scatter(
     symbols, length, key = _append(
         paths.symbols[index], paths.length[index], paths.key[index], symbol[index], tracer.keys
     )
+    if extra is not None:  # the second and third spectrum of a pane's interior
+        for column in range(extra.shape[1]):
+            symbols, length, key = _append(symbols, length, key, extra[index, column], tracer.keys)
     origin = tracer.spawn(surface.point[index], geometric[index], new_direction[index])
     pdf = np.zeros(len(index), np.float32)
     if tracer.sky_importance is not None:
-        pdf = _bsdf_density(table, material[index], shading[index], wo[index], new_direction[index])
+        pdf = _bsdf_density(
+            table,
+            material[index],
+            shading[index],
+            wo[index],
+            new_direction[index],
+            cos_o[index],
+        )
     return _Paths(
         paths.pixel[index],
         origin,
@@ -625,6 +693,7 @@ def _scatter(
         symbols,
         length,
         pdf,
+        None if paths.split is None else paths.split[index],
     )
 
 
@@ -701,6 +770,8 @@ def _light_records(
     through = (kind == LEAF) & (cosine < 0)
     first = np.where(through, table.second[material], vertex.symbol_1[index])
     base = vertex.weight[index] * np.abs(cosine) * np.float32(1.0 / math.pi)
+    fresnel = np.flatnonzero(kind == SPECULAR)
+    base[fresnel] = 0.0  # recorded term by term below
     glossy = np.flatnonzero(kind == GLOSS)
     if len(glossy):  # the substrate under the gloss gets what the lobe leaves it
         base[glossy] *= _substrate(
@@ -712,6 +783,8 @@ def _light_records(
     _record(
         tracer, histories, paths, vertex.symbol_2[index], channel, share * (base * mix)[:, None]
     )
+    if len(fresnel):
+        _specular_records(tracer, histories, vertex, index, paths, wi, channel, share, fresnel)
     if len(glossy):
         value, schlick = _ggx_term(
             normal[glossy],
@@ -730,6 +803,39 @@ def _light_records(
         _record(tracer, histories, part, white, channel, share[glossy] * (value * schlick)[:, None])
 
 
+def _specular_records(
+    tracer: _Tracer,
+    histories: _Recorder,
+    vertex: _Vertex,
+    index: np.ndarray,
+    paths: _Paths,
+    wi: np.ndarray,
+    channel: int,
+    share: np.ndarray,
+    rows: np.ndarray,
+) -> None:
+    """The records of the Fresnel surfaces among the lit vertices (``rows`` of ``index``)."""
+    at = index[rows]
+    found = specular.terms(
+        tracer.scene.materials,
+        vertex.material[at],
+        vertex.shading[at],
+        vertex.wo[at],
+        wi[rows],
+        vertex.cos_o[at],
+    )
+    part = paths.take(rows)
+    for symbols, value in found:
+        weight = share[rows] * (vertex.weight[at] * value.astype(np.float32))[:, None]
+        keep = np.flatnonzero(np.any(weight != 0, axis=1))
+        if not len(keep):
+            continue
+        names, length, key = part.symbols[keep], part.length[keep], part.key[keep]
+        for column in range(symbols.shape[1]):
+            names, length, key = _append(names, length, key, symbols[keep, column], tracer.keys)
+        histories.add(part.pixel[keep], key, names, length, channel, weight[keep])
+
+
 def _record(
     tracer: _Tracer,
     histories: _Recorder,
@@ -744,11 +850,24 @@ def _record(
     symbols, length, key = _append(
         paths.symbols[index], paths.length[index], paths.key[index], symbol[index], tracer.keys
     )
-    histories.add(paths.pixel[index], key, symbols, length, channel, weight[index])
+    histories.add(
+        paths.pixel[index],
+        key,
+        symbols,
+        length,
+        channel,
+        weight[index],
+        None if paths.split is None else paths.split[index],
+    )
 
 
 def _bsdf_density(
-    table: MaterialTable, material: np.ndarray, n: np.ndarray, wo: np.ndarray, wi: np.ndarray
+    table: MaterialTable,
+    material: np.ndarray,
+    n: np.ndarray,
+    wo: np.ndarray,
+    wi: np.ndarray,
+    cos_o: np.ndarray,
 ) -> Float32:
     """Density per steradian with which :func:`_sample` draws ``wi``."""
     kind = table.kind[material]
@@ -766,6 +885,11 @@ def _bsdf_density(
         a2 = table.alpha[material[gloss]].astype(np.float64) ** 2
         d = a2 / (math.pi * (c_h**2 * (a2 - 1) + 1) ** 2)
         out[gloss] = 0.5 * out[gloss] + 0.5 * d * c_h / (4 * o_h)
+    fresnel = np.flatnonzero(kind == SPECULAR)
+    if len(fresnel):
+        out[fresnel] = specular.density(
+            table, material[fresnel], n[fresnel], wo[fresnel], wi[fresnel], cos_o[fresnel]
+        )
     result: Float32 = out.astype(np.float32)
     return result
 
@@ -886,7 +1010,7 @@ def _sample_gloss(
     wi = np.where(specular[:, None], reflected, direction[index]).astype(np.float32)
 
     cos_i = _dot(normal, wi)
-    pdf = _bsdf_density(table, material[index], normal, out, wi)
+    pdf = _bsdf_density(table, material[index], normal, out, wi, cos_o[index])
     value, s = _ggx_term(normal, out, wi, a, cos_o[index])
     ok = cos_i > 0
     substrate = _substrate(table, material[index], cos_o[index], cos_i)

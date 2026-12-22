@@ -40,7 +40,15 @@ class RenderRunParameters(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     preview: bool = Field(
-        default=False, description="quick low-quality version, at most 320 pixels a side"
+        default=False,
+        description="quick low-quality version of the whole run (its product is coarse), at "
+        "most 320 pixels a side; not the live_preview",
+    )
+    live_preview: bool = Field(
+        default=True,
+        description="while a full run works, publish a picture of it (GET "
+        "/projects/{project}/jobs/{job}/preview); the product is the same with or without. "
+        "Not the same as preview, which makes a quick low-quality run",
     )
 
 
@@ -147,6 +155,10 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
         into_existing=True,
         progress=progress,
         check_cancelled=context.cancel.raise_if_cancelled,
+        # a context built by hand may report progress without being able to show pictures
+        live=context.progress
+        if parameters.live_preview and hasattr(context.progress, "publish_preview")
+        else None,
     )
     for warning in report.warnings:
         context.progress.log(warning)
@@ -215,7 +227,8 @@ RENDER_RUN_SPEC = OperationSpec(
     estimator="orss.services.run.job:estimate_render_run",
     description=(
         "Simulate a run: at-sensor spectral cube, true-colour picture and labels. Submit with "
-        "run_name; preview gives a quick low-quality version."
+        "run_name; preview gives a quick low-quality version. live_preview (on by default) "
+        "only publishes pictures while a full run works."
     ),
     needs_run=True,
 )

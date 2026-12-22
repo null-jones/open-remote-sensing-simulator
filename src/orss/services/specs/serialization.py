@@ -77,10 +77,17 @@ def _fail(
     return SpecLoadError([Issue(document, path, code, message, None, line)])
 
 
+_TOO_MANY_NODES = (
+    f"document has more than {MAX_NODES} values (each corner [x, y] of an outline counts as "
+    "three, and a scene may have at most 60000 corners over all its extruded polygons); split "
+    "it, simplify outlines or use fewer, larger entries"
+)
+
+
 def _too_large_nodes(document: str, line: int | None = None) -> SpecLoadError:
     return _fail(
         IssueCode.TOO_LARGE,
-        f"document has more than {MAX_NODES} values; split it or use fewer, larger entries",
+        _TOO_MANY_NODES,
         line=line,
         document=document,
     )
@@ -499,7 +506,7 @@ def check_structure(data: object, *, document: str = "") -> list[Issue]:
         node, depth, path = stack.pop()
         nodes += 1
         if nodes > MAX_NODES:
-            return issue(IssueCode.TOO_LARGE, [], f"document has more than {MAX_NODES} values")
+            return issue(IssueCode.TOO_LARGE, [], _TOO_MANY_NODES)
         if isinstance(node, str):
             if _SURROGATE_RE.search(node) is not None:
                 return issue(

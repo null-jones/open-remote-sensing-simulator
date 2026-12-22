@@ -7,6 +7,7 @@ from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
+from orss.api.conditional import unchanged
 from orss.api.context import Context, ContextDep
 from orss.services.material_library import (
     MaterialLibraryBuilding,
@@ -88,11 +89,6 @@ def _headers(view: SceneView) -> dict[str, str]:
     return {"ETag": f'"{tag}"', "Cache-Control": "private, no-cache"}
 
 
-def _unchanged(request: Request, headers: dict[str, str]) -> bool:
-    wanted = request.headers.get("if-none-match", "")
-    return headers["ETag"] in (tag.strip().removeprefix("W/") for tag in wanted.split(","))
-
-
 @router.get("/material-library", operation_id="getMaterialLibrary")
 async def material_library() -> MaterialLibraryState:
     """Whether the material library is being built, to say why a view takes long."""
@@ -120,7 +116,7 @@ async def info(
     """What the 3D view of a saved scene (``scene``) or run (``run``) contains."""
     view = await _view(request, context, slug, scene, run, texture, detail)
     headers = _headers(view)
-    if _unchanged(request, headers):
+    if unchanged(request, headers["ETag"]):
         return Response(status_code=304, headers=headers)
     response.headers.update(headers)
     return view.info
@@ -147,6 +143,6 @@ async def model(
     """The view as a binary glTF, positions relative to the description's ``origin_m``."""
     view = await _view(request, context, slug, scene, run, texture, detail)
     headers = _headers(view)
-    if _unchanged(request, headers):
+    if unchanged(request, headers["ETag"]):
         return Response(status_code=304, headers=headers)
     return Response(view.glb, media_type=_GLB, headers=headers)

@@ -123,3 +123,44 @@ def test_a_view_waits_for_the_library_without_holding_up_other_requests(
         release.set()
         assert waiting.result().status_code == 200
     assert len(asked) == 2  # asked once, waited, asked again
+
+
+TOWN = """kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 35, solar_azimuth_deg: 140}
+ground: {material: ground}
+materials:
+  ground: {reflectance: 0.12}
+  brick: {reflectance: 0.3}
+objects:
+  yard:
+    geometry:
+      type: extruded_polygon
+      outer_m: [[0, 0], [19, 0], [19, 21], [0, 21]]
+      holes_m: [[[5, 5], [14, 5], [14, 16], [5, 16]]]
+      top_m: 8
+    material: brick
+    semantic_class: building
+    instance_id: 1
+"""
+
+
+def test_a_polygon_is_described_and_in_the_model(client: httpx.Client, project: str) -> None:
+    """WP-2.10b-3: the 3D view draws an extruded polygon with its hole."""
+    put(client, project, "scene", "town", TOWN)
+    url = f"/projects/{project}/view3d"
+    described = client.get(url, params={"scene": "town"})
+    assert described.status_code == 200, described.text
+    (yard,) = described.json()["objects"]
+    assert yard["shape"] == "extruded_polygon"
+    assert yard["drawn"]
+    assert not yard["placeholder"]
+    assert not yard["simplified"]
+    assert yard["size_m"] == [19, 21, 8]
+    assert yard["center_m"] == [9.5, 10.5, 4]
+    # walls: 2 triangles for each of 8 edges; roof and underside: n + 2 h - 2 = 8 each
+    ground = 2  # one quad: the ground of one material
+    assert described.json()["triangles"] == 16 + 8 + 8 + ground
+    model = client.get(f"{url}/model.glb", params={"scene": "town"})
+    assert model.status_code == 200
+    assert len(model.content) == described.json()["glb_bytes"]

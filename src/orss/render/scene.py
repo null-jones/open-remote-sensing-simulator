@@ -43,11 +43,13 @@ from orss.render.materials import (
 from orss.render.meshio import load_mesh
 from orss.scene.layered import CompiledMaterial, brightness_use
 from orss.scene.layered import compile_scene as compile_surfaces
+from orss.scene.polygon import extrude, make_polygon
 from orss.scene.spec.models import (
     Box,
     ClassSpectrum,
     ConstantSpectrum,
     Cylinder,
+    ExtrudedPolygon,
     LibrarySpectrum,
     Mesh,
     Plane,
@@ -351,6 +353,20 @@ def sphere_level(radius_m: float, gsd_m: float | None = None) -> int:
     return 5
 
 
+def prism_mesh(geometry: ExtrudedPolygon) -> TriangleMesh:
+    """The mesh of an extruded polygon in its own frame, slots ``walls`` and ``roof``."""
+    prism = extrude(
+        make_polygon(geometry.outer_m, geometry.holes_m), geometry.base_m, geometry.top_m
+    )
+    return TriangleMesh(
+        prism.vertices,
+        prism.faces,
+        uvs=prism.uvs_m,
+        face_slot=prism.face_slot,
+        slots=("walls", "roof"),  # in the order of orss.scene.polygon.WALLS and ROOF
+    )
+
+
 def compile_scene(
     scene: SceneSpec,
     *,
@@ -426,6 +442,8 @@ def compile_scene(
                 meshes.append(sphere_mesh(level))
             elif isinstance(geometry, Cylinder):
                 meshes.append(cylinder_mesh())
+            elif isinstance(geometry, ExtrudedPolygon):
+                meshes.append(prism_mesh(geometry))
             else:
                 meshes.append(read_mesh(object_id, geometry.path))
         return mesh_index[key]
@@ -503,6 +521,8 @@ def compile_scene(
             size = np.array([geometry.radius_m, geometry.radius_m, geometry.height_m])
         elif isinstance(geometry, Mesh):
             key = f"mesh:{geometry.path}"
+        elif isinstance(geometry, ExtrudedPolygon):
+            key = f"polygon:{object_id}"
         level = 0
         if isinstance(geometry, Sphere):
             level = sphere_level(geometry.radius_m * max(obj.transform.scale), gsd_m)

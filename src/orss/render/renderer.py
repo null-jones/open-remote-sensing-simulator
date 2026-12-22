@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from typing import Any
@@ -32,6 +32,7 @@ from orss.render.camera import Camera, direction_vector
 from orss.render.histories import Histories
 from orss.render.intersect import make_intersector
 from orss.render.scene import RenderScene, SceneLabels
+from orss.render.split import spectra_per_hit
 from orss.render.terrain import TerrainGround
 from orss.render.tracer import SurfaceShares, TraceScene, TraceSettings, trace_block
 from orss.render.transfer import TransferBlock
@@ -132,6 +133,9 @@ _TRACE_BYTES_PER_PIXEL = 3_000
 #: per value of a tile's transfer (pixel, channel, wavelength), bytes: 4 as shaded, 8 in the
 #: block, and what the allocator keeps of the temporaries
 _VALUE_BYTES = 20
+#: what the histories of one spectrum that a camera hit is split into take, per pixel: bytes,
+#: and bytes per channel (measured with 8 to 68 spectra, 2 and 10 channels)
+_SPLIT_BYTES, _SPLIT_CHANNEL_BYTES = 700, 130
 #: one flattened triangle in the intersector and the scene arrays, bytes. A terrain triangle,
 #: held once however many workers, costs less: 145 while its intersector is built (of which
 #: Embree's copies and tree 86 to 140) and 13 for the surface (measured, 0.5 to 4 million)
@@ -205,17 +209,25 @@ def memory_budget(settings: RenderSettings) -> int:
 
 
 def tile_bytes(
-    settings: RenderSettings, rows: int, cols: int, n_sky_bases: int, n_wavelengths: int
+    settings: RenderSettings,
+    rows: int,
+    cols: int,
+    n_sky_bases: int,
+    n_wavelengths: int,
+    spectra_per_hit: int = 0,
 ) -> int:
     """Peak memory of one tile being traced and turned into its block, bytes.
 
     The block is ``pixels * (1 + bases) * wavelengths`` values; the bytes per value and per
-    pixel were measured on macOS with 9 channels and 405 wavelengths.
+    pixel were measured on macOS with 9 channels and 405 wavelengths. ``spectra_per_hit`` is
+    what a camera hit of a layered surface is split into
+    (:func:`~orss.render.split.spectra_per_hit`).
     """
     pixels = min(settings.tile_size, rows) * min(settings.tile_size, cols)
     sampler = 6 * settings.samples_per_pixel  # the random permutations of the three nets
     values = _VALUE_BYTES * (1 + n_sky_bases) * n_wavelengths
-    return pixels * (_TRACE_BYTES_PER_PIXEL + sampler + values)
+    split = spectra_per_hit * (_SPLIT_BYTES + _SPLIT_CHANNEL_BYTES * (1 + n_sky_bases))
+    return pixels * (_TRACE_BYTES_PER_PIXEL + sampler + split + values)
 
 
 @dataclass(frozen=True)
@@ -225,6 +237,11 @@ class RenderEstimate:
     peak_bytes: int
     seconds: float
     tiles_in_flight: int
+
+
+def _split_spectra(scene: RenderScene) -> int:
+    layered = scene.layered
+    return 0 if layered is None else spectra_per_hit(scene.materials, layered)
 
 
 def estimate_render(
@@ -240,7 +257,9 @@ def estimate_render(
     ``peak_bytes`` covers the process, the scene, the tiles in flight and the truth layers. It
     does not cover what the caller keeps of the finished blocks.
     """
-    each = tile_bytes(settings, camera.rows, camera.cols, n_sky_bases, n_wavelengths)
+    each = tile_bytes(
+        settings, camera.rows, camera.cols, n_sky_bases, n_wavelengths, _split_spectra(scene)
+    )
     tiles = -(-camera.rows // settings.tile_size) * -(-camera.cols // settings.tile_size)
     workers = settings.workers or min(os.cpu_count() or 1, 8)
     in_flight = max(1, min(workers, tiles, memory_budget(settings) // each))
@@ -347,8 +366,10 @@ class Tile:
         something of the share of that spectrum at the hit: the area fraction of a layer, the
         weight of a mixture, times the factor of a scale map. The samples are those of the
         radiance and the labels. It is the albedo of the materials (for gloss, the diffuse
-        part; for a leaf, its reflectance), with no shadow, shading or slope in it. NaN where
-        no sample hit anything. ``wavelength_nm`` in nm; ``spectra`` as in :meth:`transfer`.
+        part; for a leaf, its reflectance; for glass and bare metal, which have no albedo of
+        this kind, the reflectance at normal incidence), with no shadow, shading or slope in it.
+        NaN where no sample hit anything. ``wavelength_nm`` in nm; ``spectra`` as in
+        :meth:`transfer`.
         """
         if self.surface_shares is None:
             raise RenderError("render with settings.surface_reflectance to have it")
@@ -446,6 +467,8 @@ class Renderer:
         if not 0 <= sun_zenith_deg < 90:
             raise RenderError(f"sun_zenith_deg must be in [0, 90), got {sun_zenith_deg}")
         self.scene, self.camera = scene, camera
+        #: called while a tile is traced; raising stops the tile and changes no result
+        self.check: Callable[[], None] | None = None
         self.required_nm = required_nm
         self._notes: list[str] = list(scene.issues)
         self._truncated: dict[tuple[int, int], tuple[float, int]] = {}
@@ -575,6 +598,7 @@ class Renderer:
             rng,
             block,
             noise_spectra,
+            self.check,
         )
         self._truncated[(row, col)] = (result.truncated_fraction, rows * cols)
         if result.edge_rays is not None:
@@ -630,7 +654,12 @@ class Renderer:
         if not (self.intersector.thread_safe and safe):
             return 1
         each = tile_bytes(
-            self.settings, self.camera.rows, self.camera.cols, len(self.sky_bases), n_wavelengths
+            self.settings,
+            self.camera.rows,
+            self.camera.cols,
+            len(self.sky_bases),
+            n_wavelengths,
+            _split_spectra(self.scene),
         )
         return max(1, min(workers, memory_budget(self.settings) // each))
 

@@ -16,12 +16,12 @@ from dataclasses import dataclass, replace
 from typing import Literal
 
 import numpy as np
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
 from orss.errors import RenderError
 from orss.geo import TerrainSurface
 
-__all__ = ["Camera", "direction_vector"]
+__all__ = ["Camera", "direction_vector", "project_points"]
 
 FloatArray = NDArray[np.float64]
 
@@ -32,6 +32,43 @@ def direction_vector(zenith_deg: float, azimuth_deg: float) -> FloatArray:
     """Unit vector (east, north, up) towards zenith angle and azimuth (clockwise from north)."""
     z, a = math.radians(zenith_deg), math.radians(azimuth_deg)
     return np.array([math.sin(z) * math.sin(a), math.sin(z) * math.cos(a), math.cos(z)])
+
+
+def project_points(
+    points_m: ArrayLike,
+    position_m: FloatArray,
+    axes: tuple[FloatArray, FloatArray, FloatArray],
+    altitude_m: float,
+    gsd_m: float,
+    rows: int,
+    cols: int,
+) -> tuple[FloatArray, FloatArray]:
+    """Where a perspective (pinhole) camera sees points: the inverse of :meth:`Camera.rays`.
+
+    With ``d = (p - position) . forward`` the depth along the boresight, and the image plane at
+    distance ``altitude_m``: ``u = cols/2 + (p - position) . right * altitude / (d * gsd)`` and
+    ``v = rows/2 - (p - position) . up * altitude / (d * gsd)``.
+
+    Args:
+        points_m: ``(..., 3)`` points (east, north, up), metres.
+        position_m: the camera's position, metres.
+        axes: unit vectors (right, up, forward) of the image.
+        altitude_m, gsd_m: the camera's altitude and pixel size at that distance, metres.
+        rows, cols: image size in pixels.
+
+    Returns:
+        ``(..., 2)`` image points ``(u, v)`` in pixels (u across from the left edge, v down
+        from the top) and the depths in metres. Points with depth <= 0 (behind the camera) are
+        NaN.
+    """
+    right, up, forward = axes
+    relative = np.asarray(points_m, dtype=np.float64) - position_m
+    depth = relative @ forward
+    with np.errstate(divide="ignore", invalid="ignore"):
+        scale = np.where(depth > 0, altitude_m / depth, np.nan) / gsd_m
+        u = cols / 2 + (relative @ right) * scale
+        v = rows / 2 - (relative @ up) * scale
+    return np.stack([u, v], axis=-1), depth
 
 
 @dataclass(frozen=True)
@@ -98,6 +135,25 @@ class Camera:
         to_camera = direction_vector(self.view_zenith_deg, self.view_azimuth_deg)
         out: FloatArray = np.asarray(self.target_m, np.float64) + distance * to_camera
         return out
+
+    def project(self, points_m: ArrayLike) -> tuple[FloatArray, FloatArray]:
+        """Image points and depths of ``points_m`` (:func:`project_points`). For a
+        perspective camera only.
+
+        Raises:
+            RenderError: the camera is orthographic.
+        """
+        if self.projection != "perspective":
+            raise RenderError("project is for perspective cameras")
+        return project_points(
+            points_m,
+            self.position_m,
+            self.axes,
+            self.altitude_m,
+            self.gsd_m,
+            self.rows,
+            self.cols,
+        )
 
     def rays(
         self, u: np.ndarray, v: np.ndarray, origin_m: np.ndarray | None = None
