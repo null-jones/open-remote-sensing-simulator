@@ -35,6 +35,16 @@ A critical review of the whole project ([docs/reviews/2026-12-21-critical-review
 | WP-1.10a Walking skeleton | `orss run examples/...` writes a cube, a picture and labels; an asymmetric scene proves orientation from the sun direction to the written file | 1.12, 1.5b | A |
 | WP-1.10b L1 suite and report | One command produces the validation report. **M1: the owner looks at images** | 1.10a | A |
 
+**Realism of surfaces** ([ADR-0002](adr/0002-surface-variation.md); owner's request of 2026-12-21, runs beside M2)
+
+| Package | Testable outcome | Needs | Tier |
+|---|---|---|---|
+| WP-1.13a Fields and markings | `orss.scene.surface`: pure functions from world position to coverage: noise, patches, cracks, markings, paths, spots, masks, wear. Requested coverage met (\|z\| < 5), marking areas match closed forms, independent of tile order and of the scene around them | none | A |
+| WP-1.13b Evidence and spectra | Which measured spectra each kind of wear can use, what is missing, and cited typical amounts and sizes (bay dimensions, line widths, crack spacing, worn grass) | none | A |
+| WP-1.13c Layered surfaces | Scene schema for layers and per-object variation; the renderer picks one layer per hit; abundance and class labels follow; energy conserved; pixel equals its abundance-weighted mixture | 1.13a, 1.5b, 1.10a | A |
+| WP-1.13d Car park and lawn recipes | `car_park(...)` and `lawn(...)` write ordinary scene documents from a few numbers, with one overall age setting; the demo image is rendered new, worn and neglected, and judged against photographs | 1.13b, 1.13c | A |
+| WP-1.13e Realism measured | Within-class spread and semivariogram against open airborne imagery (data needs the owner's approval) | 1.13d | A |
+
 **To M2, usable by people and by language models**
 
 | Package | Testable outcome | Needs | Tier |

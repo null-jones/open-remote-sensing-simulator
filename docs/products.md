@@ -131,6 +131,9 @@ assert '"seed":"1234"' in text
 assert provenance.spectra[0].license == "CC0-1.0"
 ```
 
+**Class names.** A product with label layers may name their ids in `extra`, as
+`{"class_names": {"<layer>": {"<id as a decimal string>": "<name>"}}}`; viewers show them.
+
 ## 3. Zarr layout
 
 `write_zarr(product, directory, name)` writes a Zarr **v3** group at `directory/name`
