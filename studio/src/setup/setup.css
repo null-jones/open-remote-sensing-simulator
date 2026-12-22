@@ -1,0 +1,130 @@
+/* Set up: the picture, the panel at its side and the strip below it. Colours, sizes and times
+   come from ui/tokens.css; `#ui` as in ui/ui.css. */
+.setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: 100%;
+  min-height: 0;
+}
+.setup-view {
+  min-width: 0;
+  min-height: 0;
+  grid-column: 1;
+  grid-row: 1;
+}
+.setup-side:is(.ui, #ui) {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  border-left: 1px solid var(--ui-line);
+  background: var(--ui-panel);
+
+  & .setup-fields {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ui-2);
+  }
+  & .setup-fields input[type='date'],
+  & .setup-fields input[type='time'] {
+    width: auto;
+    height: auto;
+  }
+  & .setup-draft,
+  & .setup-none {
+    padding: var(--ui-3) var(--ui-4);
+  }
+  & .setup-draft {
+    border-bottom: 1px solid var(--ui-line);
+  }
+  & .ui-segmented {
+    flex-wrap: wrap;
+  }
+  & a {
+    color: var(--ui-accent);
+  }
+  & .setup-bands {
+    & svg {
+      display: block;
+      width: 100%;
+      height: 18px;
+      background: var(--ui-stage);
+    }
+    & rect {
+      fill: #f2f2f2;
+    }
+  }
+  & .setup-ticks {
+    display: block;
+    position: relative;
+    height: 20px;
+    font-size: var(--ui-text-s);
+    color: var(--ui-muted);
+    & span {
+      position: absolute;
+      transform: translateX(-50%);
+    }
+    & .setup-nm {
+      right: 0;
+      transform: none;
+    }
+  }
+  & .setup-next {
+    position: sticky;
+    bottom: 0;
+    display: grid;
+    gap: var(--ui-2);
+    margin-top: auto;
+    padding: var(--ui-4);
+    border-top: 1px solid var(--ui-line);
+    background: var(--ui-panel);
+  }
+  & .setup-times {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+}
+.setup-strip:is(.ui, #ui) {
+  grid-column: 1;
+  grid-row: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ui-2);
+  margin: 0;
+  padding: var(--ui-3) var(--ui-4);
+  border-top: 1px solid var(--ui-line);
+  background: var(--ui-panel);
+  & dt {
+    color: var(--ui-muted);
+  }
+  & dd {
+    display: inline-flex;
+    gap: var(--ui-2);
+    margin-right: var(--ui-5);
+    font-weight: 600;
+  }
+}
+@media (max-width: 800px) {
+  .setup {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+  }
+  .setup-side:is(.ui, #ui) {
+    border-left: 0;
+    border-top: 1px solid var(--ui-line);
+    overflow: visible;
+    order: 2;
+    & .setup-next {
+      bottom: 0;
+    }
+  }
+  .setup-strip:is(.ui, #ui) {
+    order: 1;
+  }
+}

@@ -1,0 +1,266 @@
+// WP-2.4d, first landing: Set up with the light, the air, the bands and Simulate.
+import type { APIRequestContext, Page } from '@playwright/test';
+
+import { createProject, expect, freePort, saveExample, Server, shot, test } from './server';
+
+const RUN = 'flat_site_sentinel2';
+
+async function flat(request: APIRequestContext, slug: string) {
+  await createProject(request, slug);
+  await saveExample(request, slug, 'scene', 'flat_site');
+  await saveExample(request, slug, 'run', RUN);
+}
+
+const document = async (request: APIRequestContext, slug: string, kind: string, name: string) =>
+  (await request.get(`/api/v1/projects/${slug}/documents/${kind}/${name}`)).json();
+
+const air = (page: Page, name: string) => page.getByRole('radio', { name });
+/** A choice is radio buttons under what is seen: what is seen is clicked. */
+const choose = (page: Page, name: string) =>
+  page.locator('.ui-segmented label', { hasText: name }).click();
+const toast = (page: Page) => page.locator('.ui-toast');
+const simulate = (page: Page) => page.getByRole('button', { name: 'Simulate', exact: true });
+
+/** The page at rest: the picture drawn, nothing loading or moving. */
+async function still(page: Page, name: string) {
+  await expect(page.locator('canvas[data-detail="full"]')).toBeAttached();
+  await expect(page.getByText(/^Loading/)).toHaveCount(0);
+  await page.evaluate(() =>
+    Promise.all(
+      window.document
+        .getAnimations()
+        .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+        .map((a) => a.finished.catch(() => undefined)),
+    ),
+  );
+  await shot(page, name);
+}
+
+test('air is saved at once, comments kept, and Undo takes it back', async ({ page, request }) => {
+  await flat(request, 'airs');
+  await page.goto('/p/airs');
+  await expect(air(page, 'Clear')).toBeChecked();
+  const before = await document(request, 'airs', 'run', RUN);
+  await choose(page, 'Hazy');
+  await expect(toast(page)).toContainText('Saved');
+  const after = await document(request, 'airs', 'run', RUN);
+  expect(after.data.atmosphere).toMatchObject({ preset: 'midlatitude_summer_hazy' });
+  expect(after.revision.number).toBe(before.revision.number + 1);
+  expect(after.text).toContain('# The flat calibration site seen by Sentinel-2A');
+  await toast(page).getByRole('button', { name: 'Undo' }).click();
+  await expect(air(page, 'Clear')).toBeChecked();
+  await expect
+    .poll(async () => (await document(request, 'airs', 'run', RUN)).text)
+    .toBe(before.text);
+});
+
+test('the sun by angles is saved in the scene, several changes in order', async ({
+  page,
+  request,
+}) => {
+  await flat(request, 'angles');
+  await page.goto('/p/angles');
+  const zenith = page.getByRole('textbox', { name: 'Zenith' });
+  await expect(zenith).toHaveValue('35');
+  // Faster than the saves: each is made from the one before, and none is a conflict.
+  for (const value of ['36', '37', '38']) {
+    await zenith.press('ArrowUp');
+    await expect(zenith).toHaveValue(value);
+  }
+  await expect
+    .poll(async () => (await document(request, 'angles', 'scene', 'flat_site')).data.sun)
+    .toMatchObject({ solar_zenith_deg: 38, solar_azimuth_deg: 150 });
+  await expect(toast(page).filter({ hasText: 'elsewhere' })).toHaveCount(0);
+  const scene = await document(request, 'angles', 'scene', 'flat_site');
+  expect(scene.text).toContain('# clockwise from north');
+});
+
+test('time and place are saved with the run', async ({ page, request }) => {
+  await flat(request, 'timed');
+  const run = await document(request, 'timed', 'run', RUN);
+  await request.patch(`/api/v1/projects/timed/documents/run/${RUN}`, {
+    data: {
+      patch: {
+        acquisition: {
+          time_utc: '2024-06-21T10:30:00Z',
+          place: { latitude_deg: 51.5, longitude_deg: -0.1 },
+        },
+      },
+      patch_format: 'merge_patch',
+      base_revision: run.revision.revision_id,
+      author: 'test',
+    },
+  });
+  await page.goto('/p/timed');
+  const time = page.getByLabel('Time (UTC)');
+  await expect(time).toHaveValue('10:30');
+  const sunUp = page.getByRole('region', { name: 'Light', exact: true }).locator('.ui-panel-end');
+  await expect(sunUp).toContainText('°');
+  const noonish = await sunUp.textContent();
+  await time.fill('18:00');
+  await time.press('Enter');
+  await expect
+    .poll(async () => (await document(request, 'timed', 'run', RUN)).data.acquisition.time_utc)
+    .toBe('2024-06-21T18:00:00Z');
+  await expect(sunUp).not.toHaveText(noonish!);
+  const latitude = page.getByRole('textbox', { name: 'Latitude' });
+  await latitude.fill('10');
+  await latitude.press('Enter');
+  await expect
+    .poll(async () => (await document(request, 'timed', 'run', RUN)).data.acquisition.place)
+    .toMatchObject({ latitude_deg: 10, longitude_deg: -0.1 });
+});
+
+test('a change by somebody else is not written over', async ({ page, request }) => {
+  await flat(request, 'clash');
+  await page.goto('/p/clash');
+  await expect(air(page, 'Clear')).toBeChecked();
+  // Somebody else saves between what is shown here and this change arriving.
+  await page.route(`**/documents/run/${RUN}`, async (route) => {
+    if (route.request().method() === 'PATCH') {
+      const now = await document(request, 'clash', 'run', RUN);
+      await request.patch(`/api/v1/projects/clash/documents/run/${RUN}`, {
+        data: {
+          patch: { seed: 7 },
+          patch_format: 'merge_patch',
+          base_revision: now.revision.revision_id,
+          author: 'someone',
+        },
+      });
+    }
+    await route.continue();
+  });
+  await choose(page, 'Hazy');
+  await expect(toast(page)).toContainText('Changed elsewhere');
+  await expect(air(page, 'Clear')).toBeChecked();
+  const kept = await document(request, 'clash', 'run', RUN);
+  expect(kept.data.seed).toBe(7);
+  expect(kept.data.atmosphere).toMatchObject({ preset: 'midlatitude_summer_clear' });
+});
+
+test('an unsaved edit in the editor turns the controls off and leads there', async ({
+  page,
+  request,
+}) => {
+  await flat(request, 'drafty');
+  await page.goto(`/p/drafty/documents/run/${RUN}`);
+  await page.locator('.cm-line', { hasText: 'seed:' }).click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('1');
+  await page.getByRole('link', { name: 'Set up' }).click();
+  await expect(air(page, 'Hazy')).toBeDisabled();
+  await expect(simulate(page)).toBeDisabled();
+  await page.getByRole('link', { name: `Unsaved edit in ${RUN}` }).click();
+  await expect(page).toHaveURL(new RegExp(`/documents/run/${RUN}`));
+});
+
+test('Simulate says how long and runs at full quality; Quick look is a preview', async ({
+  page,
+  playwright,
+}) => {
+  test.setTimeout(180_000);
+  // With the real operations: the test server's stand-ins do not include render.run.
+  const server = new Server(await freePort(), {}, false);
+  await server.start();
+  const request = await playwright.request.newContext({ baseURL: server.url });
+  await flat(request, 'runs');
+  await page.goto(`${server.url}/p/runs`);
+  const next = page.locator('.setup-next');
+  await expect(next).toContainText(/\d+ (s|min) to \d+ (s|min)/);
+  // The submitted job says what it will do: the run's 64 samples, or a preview's 8.
+  const submitted = async (press: () => Promise<void>) => {
+    const answered = page.waitForResponse(
+      (r) => r.request().method() === 'POST' && r.url().endsWith('/jobs'),
+    );
+    await press();
+    return (await (await answered).json()).cost_estimate.basis as string;
+  };
+  expect(await submitted(() => simulate(page).click())).toContain('at 64 samples');
+  await expect(page).toHaveURL(/\/runs\/.+/);
+  await page.goto(`${server.url}/p/runs`);
+  const quick = page.getByRole('button', { name: 'Quick look' });
+  expect(await submitted(() => quick.click())).toContain('at 8 samples');
+  await server.stop();
+  server.dispose();
+});
+
+test('every band of the sensor stands on the strip', async ({ page, request }) => {
+  await flat(request, 'bands');
+  await page.goto('/p/bands');
+  await expect(page.getByRole('img', { name: '13 bands from 442.7 to 2202.4 nm' })).toBeVisible();
+  await expect(page.locator('.setup-bands rect')).toHaveCount(13);
+  await expect(page.locator('.setup-strip')).toContainText('sentinel2a_msi10 m');
+});
+
+test('the air, the sun and Simulate by keyboard alone', async ({ page, request }) => {
+  await flat(request, 'keyed');
+  await page.goto('/p/keyed');
+  await expect(simulate(page)).toBeEnabled();
+  await air(page, 'Clear').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect
+    .poll(async () => (await document(request, 'keyed', 'run', RUN)).data.atmosphere.preset)
+    .toBe('midlatitude_summer_hazy');
+  await page.getByRole('textbox', { name: 'Azimuth' }).focus();
+  await page.keyboard.press('ArrowUp');
+  await expect
+    .poll(
+      async () =>
+        (await document(request, 'keyed', 'scene', 'flat_site')).data.sun.solar_azimuth_deg,
+    )
+    .toBe(155);
+  await toast(page).getByRole('button', { name: 'Undo' }).focus();
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(
+      async () =>
+        (await document(request, 'keyed', 'scene', 'flat_site')).data.sun.solar_azimuth_deg,
+    )
+    .toBe(150);
+});
+
+for (const [width, height] of [
+  [1440, 900],
+  [1024, 768],
+  [390, 844],
+] as const) {
+  test(`Set up at ${width} px: nothing scrolls sideways, Simulate can be reached`, async ({
+    page,
+    request,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await flat(request, `wide-${width}`);
+    await page.goto(`/p/wide-${width}`);
+    await expect(simulate(page)).toBeEnabled();
+    await still(page, `70-setup-${width}`);
+    await page.getByRole('button', { name: 'Details' }).click();
+    await still(page, `71-details-${width}`);
+    await simulate(page).scrollIntoViewIfNeeded();
+    await expect(simulate(page)).toBeInViewport();
+    expect(
+      await page.evaluate(() => window.document.documentElement.scrollWidth - window.innerWidth),
+    ).toBeLessThanOrEqual(0);
+  });
+}
+
+test('Set up shows at most 45 words', async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await flat(request, 'words');
+  await page.goto('/p/words');
+  await expect(page.locator('.setup-next')).toContainText(' to ');
+  const words = await page.evaluate(() => {
+    const seen: string[] = [];
+    const walk = window.document.createTreeWalker(window.document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+      const holder = node.parentElement!;
+      const box = holder.getBoundingClientRect();
+      // Not what is hidden, or clipped to a pixel for readers only.
+      if (!holder.checkVisibility() || box.width <= 1 || box.height <= 1) continue;
+      if (holder.closest('option:not(:checked), [popover]:not(:popover-open)')) continue;
+      seen.push(...(node.textContent!.match(/\p{L}{2,}[\p{L}’_-]*/gu) ?? []));
+    }
+    return seen;
+  });
+  console.log(`words on Set up: ${words.length}: ${words.join(' ')}`);
+  expect(words.length).toBeLessThanOrEqual(45);
+});
