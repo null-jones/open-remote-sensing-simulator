@@ -197,8 +197,8 @@ simulated image.
   `ORSS_OPENSPECLIB_DIR` as in [running.md](running.md)), drawn with the renderer's seeding from
   the run's seed (0 for a scene without a run), so an object has the colour of the spectrum the
   run gives it. A class or id the pack lacks is magenta, with the reason. With no readable pack
-  they are placeholder greys and `material_notice` says how to configure one. (The renderer
-  does not draw layered surfaces yet; theirs are drawn by the same rule.)
+  they are placeholder greys and `material_notice` says how to configure one. (Layered
+  surfaces are coloured by the same rule.)
 - The starter pack of `ORSS_OPENSPECLIB_DIR` is built in a separate process when `orss serve`
   starts, if it is not cached. A view that needs it waits, outside the image queue, and
   `GET /material-library` answers `{"building": true, "share": 0.4}` meanwhile.

@@ -153,7 +153,6 @@ check_documents {"project": "demo"}
 
 These need the service layer, not this adapter:
 
-- Rendering layered surfaces: scenes can describe them, `start_run` refuses them.
 - Searching spectral materials by words and class (no service over material packs yet).
 - Occlusion in the layout checks.
 - Uploading mesh files, and deleting documents or projects (deliberately not offered).

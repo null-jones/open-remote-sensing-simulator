@@ -119,7 +119,7 @@ or the file system: it holds a timestamp or a path only if the caller puts one i
 | `schema_version` | version of this block's layout (currently 2) |
 | `software_name` | writing software, default `orss` |
 | `software_version` | its version, default the installed ORSS version |
-| `renderer_name` | renderer or backend that produced the data (`mitsuba`, `analytic`) |
+| `renderer_name` | renderer or backend that produced the data (runs write `orss-path-histories`) |
 | `renderer_version` | the renderer's version string |
 | `input_documents_hash` | content hash of the input documents (scene, sensor, atmosphere, run), as supplied by the caller, in the form `sha256:` followed by 64 lowercase hexadecimal digits (nothing else is accepted) |
 | `seed` | the run's seed, an integer from 0 to 2**128 - 1; **written in the JSON as a decimal string** (`"seed":"1234"`), read back to an int |
