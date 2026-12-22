@@ -1,0 +1,9 @@
+[package]
+name = "ground"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Measuring experiment of WP-1.16a: the lawn's layered ground. No dependencies."
+
+[lints.rust]
+unsafe_code = "forbid"
