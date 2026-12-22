@@ -10,6 +10,20 @@ const stage = (page: Page, name: string) => rail(page).getByRole('link', { name,
 const heading = (page: Page, name: string) => page.getByRole('heading', { name, level: 1 });
 const menu = (page: Page) => page.getByRole('group', { name: 'Project menu' });
 const openMenu = (page: Page) => page.getByRole('button', { name: /^Project / }).click();
+/** A picture of the page at rest: loaded, and nothing still fading or moving. */
+async function still(page: Page, name: string) {
+  await expect(page.getByText(/^Loading/)).toHaveCount(0);
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+        .map((a) => a.finished.catch(() => undefined)),
+    ),
+  );
+  await shot(page, name);
+}
+
 /** The word under a stage, and what is read out with it. */
 const mark = (page: Page, name: string) => stage(page, name).locator('.ui-rail-mark');
 const told = (page: Page, name: string) =>
@@ -119,7 +133,7 @@ test('the rail tells what is done, what runs, what failed and what changed', asy
   await expect(mark(page, 'Simulate')).toHaveText(/^[1-9]\d* %$/);
   await told(page, 'Simulate').toMatch(/^running, \d+ %$/);
   await expect.poll(async () => Number(await reached('Look'))).toBeGreaterThan(0);
-  await shot(page, '50-rail-running');
+  await still(page, '50-rail-running');
   await request.post(`/api/v1/jobs/${long.job_id}/cancel`);
   await expect(mark(page, 'Simulate')).toHaveCount(0);
 
@@ -146,7 +160,7 @@ test('the rail tells what is done, what runs, what failed and what changed', asy
   );
   await expect(mark(page, 'Set up')).toHaveText('changed');
   await told(page, 'Set up').toBe('changed since the last picture');
-  await shot(page, '51-rail-changed');
+  await still(page, '51-rail-changed');
 });
 
 test('a run without a figure yet is named in words', async ({ page, request }) => {
@@ -228,7 +242,7 @@ test('the menu switches, makes projects and leads to earlier runs', async ({ pag
     'aria-current',
     'page',
   );
-  await shot(page, '52-menu');
+  await still(page, '52-menu');
   await menu(page)
     .getByRole('link', { name: /First count/ })
     .click();
@@ -304,7 +318,7 @@ test('by keyboard alone: order, stages, menu, theme', async ({ page, request }) 
   await expect(page.getByRole('button', { name: 'Project Keys A' })).toBeFocused();
   await page.keyboard.press('Enter');
   await tabTo(page, /^Keys Bkeys-b$/);
-  await shot(page, '53-keyboard-menu');
+  await still(page, '53-keyboard-menu');
   await page.keyboard.press('Enter');
   await expect(heading(page, 'Documents')).toBeFocused();
 
@@ -315,7 +329,7 @@ test('by keyboard alone: order, stages, menu, theme', async ({ page, request }) 
   await page.keyboard.press('Shift+Tab');
   await page.goto('/p/keys-a/images');
   await tabTo(page, /^Set up$/);
-  await shot(page, '54-keyboard-rail');
+  await still(page, '54-keyboard-rail');
   await page.keyboard.press('Enter');
   await expect(heading(page, 'Set up')).toBeFocused();
   // The next step of Set up follows the heading.
@@ -397,7 +411,7 @@ for (const [width, height] of [
     };
     await page.goto('/');
     await fits();
-    await shot(page, `55-start-${width}-dark`);
+    await still(page, `55-start-${width}-dark`);
     await page.goto(`/p/${slug}/view3d`);
     for (const name of ['Set up', 'Simulate', 'Look', 'Documents']) {
       await stage(page, name).click();
@@ -405,7 +419,7 @@ for (const [width, height] of [
       await expect(stage(page, name)).toBeInViewport({ ratio: 1 });
       await page.waitForLoadState('networkidle');
       await fits();
-      await shot(page, `56-${name.replace(' ', '')}-${width}-dark`);
+      await still(page, `56-${name.replace(' ', '')}-${width}-dark`);
     }
     const bar = (await rail(page).boundingBox())!;
     if (width < 600) expect(bar.y + bar.height).toBeCloseTo(height, 0);
@@ -414,17 +428,17 @@ for (const [width, height] of [
     const box = (await menu(page).boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(width);
-    await shot(page, `57-menu-${width}-dark`);
+    await still(page, `57-menu-${width}-dark`);
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Light theme' }).click();
-    await shot(page, `58-Documents-${width}-light`);
+    await still(page, `58-Documents-${width}-light`);
     await stage(page, 'Set up').click();
     await expect(page.getByRole('button', { name: 'Simulate' })).toBeInViewport({ ratio: 1 });
     await page.waitForTimeout(1500);
     await fits();
-    await shot(page, `59-SetUp-${width}-light`);
+    await still(page, `59-SetUp-${width}-light`);
     await page.goto('/');
-    await shot(page, `60-start-${width}-light`);
+    await still(page, `60-start-${width}-light`);
   });
 }
 
