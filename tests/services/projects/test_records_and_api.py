@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import pytest
+import yaml
 
 from orss.errors import (
     CorruptRevisionError,
@@ -27,6 +28,7 @@ from orss.services.projects import (
     verify_project,
 )
 from orss.services.projects import _store as store
+from orss.services.specs.documents import check_text, dump_text
 
 RUN = """\
 kind: run
@@ -51,11 +53,16 @@ def _resign(path: Path, **changes: object) -> None:
 
 
 def test_new_records_carry_a_record_version(root: Path, scene_text: str) -> None:
-    saved = save_document(root, "scene", "flat", scene_text)
-    assert saved.revision is not None
-    assert saved.revision.record_version == 1
-    record = json.loads((root / "revisions" / "scenes" / "flat" / "000001.json").read_text())
-    assert record["record_version"] == 1
+    """Version 1 while the stored text is the canonical form, which every ORSS reads."""
+    checked = check_text(scene_text, kind="scene")
+    assert checked.spec is not None
+    for name, text, version in (("plain", dump_text(checked.spec), 1), ("own", scene_text, 2)):
+        saved = save_document(root, "scene", name, text)
+        assert saved.revision is not None
+        assert saved.revision.record_version == version
+        record = json.loads((root / "revisions" / "scenes" / name / "000001.json").read_text())
+        assert record["record_version"] == version
+        assert ("text_hash" in record) is (version == 2)
 
 
 def test_a_record_from_a_newer_orss_is_not_called_damaged(root: Path, scene_text: str) -> None:
@@ -63,7 +70,7 @@ def test_a_record_from_a_newer_orss_is_not_called_damaged(root: Path, scene_text
     path = root / "revisions" / "scenes" / "flat" / "000001.json"
     # a newer ORSS may add fields and change the hash rule: it need not even verify here
     data = json.loads(path.read_text())
-    data["record_version"] = 2
+    data["record_version"] = 3
     data["a_field_from_the_future"] = [1]
     path.write_text(json.dumps(data))
     for call in (
@@ -73,19 +80,21 @@ def test_a_record_from_a_newer_orss_is_not_called_damaged(root: Path, scene_text
     ):
         with pytest.raises(UnsupportedProjectVersionError, match="newer ORSS") as info:
             call()
-        assert info.value.found == 2
-        assert info.value.supported == 1
+        assert info.value.found == 3
+        assert info.value.supported == 2
         assert not isinstance(info.value, CorruptRevisionError)
     assert list_documents(root).documents[0].problem is not None
     problems = verify_project(root).problems
     assert len(problems) == 1
-    assert "record_version 2" in problems[0]
+    assert "record_version 3" in problems[0]
     assert "upgrade ORSS" in problems[0]
 
 
 def test_a_record_without_a_version_is_version_1(root: Path, scene_text: str) -> None:
     """Records written before the field existed still verify."""
-    save_document(root, "scene", "flat", scene_text)
+    checked = check_text(scene_text, kind="scene")
+    assert checked.spec is not None
+    save_document(root, "scene", "flat", dump_text(checked.spec))
     path = root / "revisions" / "scenes" / "flat" / "000001.json"
     data = json.loads(path.read_text())
     data.pop("record_version")
@@ -120,7 +129,7 @@ def test_get_document_returns_data_with_defaults_filled_in(
     root: Path, scene_text: str, run_text: str
 ) -> None:
     save_document(root, "scene", "flat_site", scene_text)
-    save_document(root, "run", "main", run_text)
+    save_document(root, "run", "main", yaml.safe_load(run_text))  # data: stored canonical
     content = get_document(root, "run", "main")
     assert "samples_per_pixel" not in content.text  # 64 is the default: omitted when canonical
     assert isinstance(content.data, dict)

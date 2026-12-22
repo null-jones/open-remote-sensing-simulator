@@ -140,7 +140,7 @@ function Review(props: {
               </ul>
             )}
             <p>
-              <b>Take it in</b> saves the file as a new revision, in the standard form.
+              <b>Take it in</b> saves the file as a new revision, as it is written.
             </p>
             <p className={data.recovery === 'history' ? '' : 'caution'} id="discard-note">
               <b>Discard</b>{' '}
