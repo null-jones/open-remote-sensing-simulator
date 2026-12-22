@@ -319,7 +319,7 @@ async function byKeyboard(page: Page, request: APIRequestContext, url: string) {
   await createProject(request, 'keys-b', 'Keys B');
   await page.goto(`${url}/p/keys-a/runs`);
   await expect(page.getByRole('button', { name: 'Project Keys A' })).toBeVisible();
-  const order = await tabTo(page, /theme$/);
+  const order = await tabTo(page, /^Theme:/);
   expect(order).toEqual([
     'Skip to content',
     'ORSS Studio, all projects',
@@ -328,7 +328,7 @@ async function byKeyboard(page: Page, request: APIRequestContext, url: string) {
     'Look',
     'Documents',
     'Project Keys A',
-    expect.stringMatching(/theme$/),
+    expect.stringMatching(/^Theme:/),
   ]);
   const before = await page.locator('html').getAttribute('data-theme');
   await page.keyboard.press('Enter');
@@ -541,7 +541,7 @@ test('choosing the open project in its own menu opens it at once', async ({
   for (let i = 0; i < 2; i += 1) {
     await page.goto('/p/same/images');
     await expect(page.locator('.stage canvas')).toBeVisible();
-    await choose(page, /^Samesame$/);
+    await choose(page, /^Same ?same$/);
     // Without the fix this takes until the next poll, 3.5 to 4.7 s.
     await expect(heading(page, 'Set up')).toBeAttached({ timeout: 2_500 });
   }
@@ -613,6 +613,7 @@ test('a run written elsewhere is seen on a page that asks for no documents', asy
 }) => {
   await createProject(request, 'elsewhere');
   await page.goto('/p/elsewhere/images');
+  await page.waitForLoadState('networkidle');
   await told(page, 'Set up').toBe('');
   await flatProjectDocuments(request, 'elsewhere');
   await told(page, 'Set up').toBe('done');
@@ -621,6 +622,7 @@ test('a run written elsewhere is seen on a page that asks for no documents', asy
 test('the end of a run is announced away from Simulate', async ({ page, request }) => {
   await createProject(request, 'news');
   await page.goto('/p/news/documents');
+  await page.waitForLoadState('networkidle');
   const said = page.locator('.frame-rail [aria-live="polite"]');
   await expect(said).toHaveText('');
   await job(request, 'news', {
