@@ -43,6 +43,12 @@ Ids may be negative. Version, changeset and user of an element are not kept.
 - An Overpass reply with a `remark` or `error` (for example a timeout) is refused, because data
   may be missing.
 
+## Checked against real files
+
+OSM XML has been read from one real Overpass extract (`tests/osm/test_external.py`, run with
+`ORSS_OSM_EXTRACT` set). Overpass JSON is **not yet checked on a real reply**: it is tested only
+on hand-written fixtures that follow the public documentation.
+
 ## Limits
 
 A file is untrusted. Any document type declaration is refused, so no entity can be declared.
