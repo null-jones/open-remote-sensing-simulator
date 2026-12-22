@@ -218,7 +218,10 @@ ground:
     credit: usgs-3dep                # or copernicus-glo-30, or your own text
 ```
 
-Optional: `nodata`, `fill_holes_m`, `max_triangles` and `extent_m`. **Heights in the document
+Optional: `nodata`, `fill_holes_m`, `max_triangles`, `extent_m` and `surface`. Where pixels are
+smaller than half the spacing of the posts, the ground between them is by default a `smooth`
+cubic surface through every post, which shades without facets and adds no real detail;
+`surface: facets` keeps flat triangles. `summary.json` says which was used. **Heights in the document
 are above the ground** under each thing: a box resting on the ground has `z` = half its height,
 as on flat ground. Objects are placed by `seat`:
 
@@ -243,6 +246,8 @@ A terrain scene can be validated, checked, drawn as a plan and run. The 3D view 
 - The atmosphere is computed for the mean ground elevation in view; an explicit
   `surface_elevation_m` must be within 200 m of it.
 - The `height` layer is above the ground under each point, and comes with `ground_elevation`.
+- The atmosphere has one height. Where the ground in view is so far from it that a band is off
+  by more than 1 %, the summary names the bands.
 - Elevation is read towards the sun as far as ground there can shade the image, at most 5 km.
   Where the sun is too low for that, the summary says below which elevation shadows may be
   missing.

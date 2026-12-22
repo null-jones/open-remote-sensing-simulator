@@ -14,13 +14,21 @@ from orss.geo import (
     build_terrain,
     geographic_box,
     read_elevation,
+    refine_terrain,
 )
-from orss.geo.terrain import MAX_TRIANGLES
+from orss.geo.terrain import MAX_SUBDIVISION, MAX_TRIANGLES
 from orss.scene.placement import objects_extent
 from orss.scene.scatter import MeshBounds
 from orss.scene.spec.models import SceneSpec, TerrainGround
 
-__all__ = ["COVER_MARGIN_M", "first_hit", "load_terrain", "refuse_terrain"]
+__all__ = [
+    "COVER_MARGIN_M",
+    "first_hit",
+    "load_terrain",
+    "post_spacing_m",
+    "refuse_terrain",
+    "smooth_subdivision",
+]
 
 COVER_MARGIN_M = 30.0
 """Ground read beyond what has to be covered, so that nothing stands on the last post."""
@@ -46,13 +54,16 @@ def load_terrain(
     *,
     cover_m: tuple[float, float, float, float] | None = None,
     mesh_bounds: MeshBounds | None = None,
+    pixel_m: float | None = None,
 ) -> TerrainSurface:
     """The ground of an expanded terrain scene, read from the file beside its document.
 
     What is read holds the origin, the footprints of the objects,
     ``ground.elevation.extent_m`` and ``cover_m`` (what a camera sees), each in scene metres,
     and 30 m more, as far as the file reaches; whoever uses a point the file does not reach
-    is refused then.
+    is refused then. With ``pixel_m``, the pixel on the ground, the mesh is made smooth
+    between the posts where that is finer than half their spacing, unless the document says
+    ``surface: facets`` (:func:`~orss.geo.refine_terrain`).
 
     Raises:
         TerrainError: the scene has flat ground, the path leaves the folder through a link, or
@@ -99,12 +110,31 @@ def load_terrain(
             " ('NAVD88' for USGS 3DEP, 'EGM2008' for "
             "Copernicus GLO-30)",
         )
-    return build_terrain(
-        grid,
-        frame,
-        fill_holes_m=elevation.fill_holes_m,
-        max_triangles=elevation.max_triangles or MAX_TRIANGLES,
-    )
+    limit = elevation.max_triangles or MAX_TRIANGLES
+    surface = build_terrain(grid, frame, fill_holes_m=elevation.fill_holes_m, max_triangles=limit)
+    if pixel_m is None or elevation.surface == "facets":
+        return surface
+    return refine_terrain(surface, smooth_subdivision(surface, pixel_m, limit))
+
+
+def post_spacing_m(surface: TerrainSurface) -> float:
+    """The larger spacing of the elevation posts behind a surface, metres."""
+    v = surface.vertices_m
+    rows, cols = int(v.shape[0]), int(v.shape[1])
+    across = abs(float(v[0, -1, 0] - v[0, 0, 0])) / (cols - 1)
+    down = abs(float(v[0, 0, 1] - v[-1, 0, 1])) / (rows - 1)
+    return max(across, down) * surface.subdivision
+
+
+def smooth_subdivision(surface: TerrainSurface, pixel_m: float, max_triangles: int) -> int:
+    """How many times to split a post spacing so that the mesh is no coarser than two pixels,
+    within ``max_triangles``; 1 where the posts are that close already or were thinned."""
+    spacing = post_spacing_m(surface)
+    if surface.thinning.step != 1 or not spacing > 2 * pixel_m:
+        return 1
+    wanted = math.ceil(spacing / (2 * pixel_m) - 1e-9)
+    within = math.isqrt(max_triangles // surface.triangle_count)
+    return max(1, min(wanted, within, MAX_SUBDIVISION))
 
 
 def first_hit(

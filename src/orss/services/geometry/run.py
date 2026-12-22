@@ -158,7 +158,11 @@ def run_terrain(
     grow = 0.5 * float((high - low).max()) + 200.0
     (x0, y0), (x1, y1) = (low - grow).tolist(), (high + grow).tolist()
     return load_terrain(
-        bundle.expanded_scene, directory, cover_m=(x0, y0, x1, y1), mesh_bounds=mesh_bounds
+        bundle.expanded_scene,
+        directory,
+        cover_m=(x0, y0, x1, y1),
+        mesh_bounds=mesh_bounds,
+        pixel_m=camera.nadir_gsd_m,
     )
 
 

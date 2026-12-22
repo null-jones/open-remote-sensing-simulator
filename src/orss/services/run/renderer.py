@@ -87,6 +87,8 @@ class RenderRequest:
     surface_reflectance: bool
     #: wavelengths to estimate the sampling noise at, nm; empty: none
     noise_wavelength_nm: tuple[float, ...]
+    #: no ground beyond the terrain can shade the image at this sun
+    shadows_covered: bool = False
 
 
 class RunResolver(SpectrumResolver, Protocol):
@@ -251,6 +253,7 @@ class _PathHistories:
                 surface_reflectance=request.surface_reflectance,
             ),
             required_nm=(float(request.wavelength_nm[0]), float(request.wavelength_nm[-1])),
+            shadows_covered=request.shadows_covered,
         )
         self.workers = self.renderer.tiles_in_flight(request.wavelength_nm.size)
 

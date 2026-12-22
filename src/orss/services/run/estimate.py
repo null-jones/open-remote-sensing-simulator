@@ -12,6 +12,8 @@ import math
 import os
 from dataclasses import dataclass, replace
 
+from orss.geo.terrain import MAX_TRIANGLES
+from orss.scene.spec.models import TerrainGround
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
 from orss.scene.surface import CACHE_BYTES
 from orss.services.geometry.camera import Camera
@@ -55,6 +57,8 @@ _SLOW_FACTOR = 3.0
 _PROCESS_BYTES = 600_000_000
 #: The store's metadata (with provenance), the picture and the summary, whatever the size.
 _METADATA_BYTES = 1_000_000
+#: a terrain triangle while traced, bytes (orss.render.renderer)
+_TERRAIN_BYTES = 200
 _TILE_BYTES = 250_000_000
 
 
@@ -85,6 +89,9 @@ class RunEstimate:
     heaviest: tuple[str, int, int] | None = None
     """``(name, copies, triangles)`` of the scene's largest set of like objects, once the
     scene is read: what to lower if the run does not fit."""
+    terrain_bytes: int = 0
+    """Part of ``memory_bytes`` the terrain takes: its limit before the file is read, its
+    mesh after."""
 
     @property
     def disk_bytes(self) -> int:
@@ -201,7 +208,7 @@ def estimate_run(
         "shadow_fraction": 4,
         "height": 4,
     }
-    if bundle.expanded_scene.ground.type == "terrain" and "height" in outputs:
+    if isinstance(bundle.expanded_scene.ground, TerrainGround) and "height" in outputs:
         layers["ground_elevation"] = 4
         outputs = {*outputs, "ground_elevation"}
     scratch = (1 + bases) * nodes * 4 + 4 * bands  # transfer, and radiance always
@@ -224,6 +231,11 @@ def estimate_run(
     memory = _PROCESS_BYTES + workers * _TILE_BYTES + memory_beside_renderer(pixels)
     if surfaces:  # the shapes kept, and those being built
         memory += CACHE_BYTES + workers * _SURFACE_WORK_BYTES
+    ground, terrain_bytes = bundle.expanded_scene.ground, 0
+    if isinstance(ground, TerrainGround):
+        # nothing is read here, so the mesh is taken at its limit, which a smooth one reaches
+        terrain_bytes = (ground.elevation.max_triangles or MAX_TRIANGLES) * _TERRAIN_BYTES
+        memory += terrain_bytes
     return RunEstimate(
         camera.rows,
         camera.columns,
@@ -234,4 +246,5 @@ def estimate_run(
         pixels * scratch,
         pixels * output + _METADATA_BYTES,
         surfaces,
+        terrain_bytes=terrain_bytes,
     )

@@ -13,7 +13,7 @@ from tests.geo.tiff_writer import GeoTiff
 from orss.errors import ElevationHashError, TerrainError, TerrainUnsupportedError
 from orss.render.scene import compile_scene
 from orss.scene.spec.models import SceneSpec, TerrainGround
-from orss.scene.terrain import load_terrain, refuse_terrain
+from orss.scene.terrain import load_terrain, post_spacing_m, refuse_terrain
 from orss.specs.codes import IssueCode
 
 LAT, LON, STEP_DEG = 45.0, -3.0, 0.0002
@@ -167,3 +167,19 @@ def test_flat_and_terrain_are_not_mixed_and_runs_are_told_what_is_missing() -> N
         compile_scene(spec)
     with pytest.raises(TerrainUnsupportedError, match="The scene document is valid"):
         refuse_terrain(spec, "a run")
+
+
+def test_wp29b6_smooth_where_pixels_are_fine_and_facets_when_chosen(tmp_path: Path) -> None:
+    sha = write_dem(tmp_path)  # posts 15.7 m by 22.2 m apart
+    plain = load_terrain(SceneSpec.model_validate(document(sha)), tmp_path)
+    smooth = load_terrain(SceneSpec.model_validate(document(sha)), tmp_path, pixel_m=1.0)
+    assert smooth.subdivision == 12  # 22.2 m into steps of at most 2 m
+    assert post_spacing_m(smooth) == pytest.approx(post_spacing_m(plain), rel=1e-3, abs=0)
+    coarse = load_terrain(SceneSpec.model_validate(document(sha)), tmp_path, pixel_m=12.0)
+    assert coarse.subdivision == 1
+    chosen = SceneSpec.model_validate(document(sha, surface="facets"))
+    facets = load_terrain(chosen, tmp_path, pixel_m=1.0)
+    assert np.array_equal(facets.vertices_m, plain.vertices_m)
+    # within max_triangles: four times the posts' 2 x 4 x 4 triangles at least
+    limit = SceneSpec.model_validate(document(sha, max_triangles=5 * plain.triangle_count))
+    assert load_terrain(limit, tmp_path, pixel_m=0.1).subdivision == 2

@@ -97,6 +97,29 @@ sky are the same at every height (one atmosphere, ADR-0003, decision 5).
 - **Layers.** `height_m` is above the terrain under each point, and `ground_elevation_m` is that
   terrain's elevation in its vertical datum.
 
+- **Smoothed ground.** Where the pixel is smaller than half the post spacing, runs mesh a
+  cubic surface through the posts (Keys, `a = -1/2`: continuous slope, exact for a quadratic),
+  cells of two pixels or as fine as `max_triangles` allows. Along one axis it misses a smooth
+  hill by at most `d³M3/24 + d⁴M4/384` and its curvature by `d M3 + d² M4/12` (posts `d` apart,
+  `M3`, `M4` the third and fourth derivatives; up to twice that in the outermost cells). On the USGS 1 arc-second tile N40 W106 and the
+  Copernicus GLO-30 tile of Skye (whole tiles, subdivided by 8): the surface goes past the four
+  corner heights of its cell by more than 0.1 m on 0.4 % of it and by more than 1 m on 0.01 %
+  and 0.02 %, by 6.4 m and 8.9 m at most (cliffs: beside a step between posts the cubic
+  overshoots by 2/27 of it per axis); part of this is real shape, a crest between posts. It
+  differs from flat or bilinear cells by up to 10 and 12 m. It adds no measured detail.
+- **One atmosphere height.** Measured with the gas table on the Colorado site (1 km, ground
+  1854 to 2198 m, atmosphere at the mean 1977 m; sun zenith 55, nadir, camera about 2 km above
+  ground, midlatitude summer; 10 nm bands; error of the radiance, at the lowest / highest
+  ground):
+
+  | Reflectance | 550 nm | 760 nm | 865 nm | 940 nm | 1400 nm |
+  |---|---|---|---|---|---|
+  | 0.05 | -0.9 / +1.7 % | +0.1 / -0.2 % | -0.2 / +0.4 % | +0.6 / -1.0 % | +2.2 / -4.4 % |
+  | 0.2 | -0.2 / +0.3 % | +0.4 / -0.7 % | -0.0 / +0.1 % | +0.9 / -1.6 % | +4.8 / -8.4 % |
+
+  The radiance at 1400 nm is about a thousandth of that at 865 nm. A run names the bands this
+  puts above 1 %, scaling these with the height difference.
+
 Tests (`tests/render/test_terrain_render.py`), for a ground of albedo ρ under a sun of unit
 irradiance and a sky of unit radiance:
 

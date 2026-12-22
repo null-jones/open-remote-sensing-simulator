@@ -441,6 +441,8 @@ class Renderer:
             its own. The camera's target must be on it
             (:meth:`~orss.render.camera.Camera.on_terrain`), the camera above the ground
             beneath it and the whole frame over it.
+        shadows_covered: the caller has checked that no ground beyond the terrain can shade
+            what is seen at this sun, so rays to the sun leaving its sides are not reported.
     """
 
     def __init__(
@@ -454,6 +456,7 @@ class Renderer:
         *,
         required_nm: tuple[float, float] | None = None,
         terrain: TerrainSurface | None = None,
+        shadows_covered: bool = False,
     ) -> None:
         if not 0 <= sun_zenith_deg < 90:
             raise RenderError(f"sun_zenith_deg must be in [0, 90), got {sun_zenith_deg}")
@@ -463,6 +466,7 @@ class Renderer:
             terrain = scene.terrain
         self.scene, self.camera = scene, camera
         self.required_nm = required_nm
+        self.shadows_covered = shadows_covered
         self._notes: list[str] = list(scene.issues)
         self._truncated: dict[tuple[int, int], tuple[float, int]] = {}
         self._edge: dict[tuple[int, int], np.ndarray] = {}
@@ -520,7 +524,14 @@ class Renderer:
                 "terrain that reaches farther"
             )
         sun, sky = self.edge_shares()
-        if max(sun, sky) > EDGE_SHARE_REPORTED:
+        if self.shadows_covered:  # no ground beyond the mesh can stand in the sun's way
+            if sky > EDGE_SHARE_REPORTED:
+                notes.append(
+                    f"{sky:.1%} of rays to the sky left the terrain at its sides below its "
+                    "highest point: ground beyond it, which is not there, might hide sky or "
+                    "reflect; render a larger area"
+                )
+        elif max(sun, sky) > EDGE_SHARE_REPORTED:
             notes.append(
                 f"{sun:.1%} of rays to the sun and {sky:.1%} of rays to the sky left the "
                 "terrain at its sides below its highest point: ground beyond it, which is not "

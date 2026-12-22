@@ -9,6 +9,7 @@ the elevation data.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -23,7 +24,7 @@ from orss.render.terrain import TerrainMesh
 from orss.scene.scatter import MeshBounds
 from orss.scene.spec.models import SceneSpec, TerrainGround
 from orss.scene.spec.terrain import CREDIT_NOTICES
-from orss.scene.terrain import load_terrain
+from orss.scene.terrain import load_terrain, post_spacing_m
 from orss.services.geometry.camera import Camera
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue
@@ -44,8 +45,21 @@ FloatArray = NDArray[np.float64]
 SHADOW_LIMIT_M = 5_000.0
 #: the run says so above this share of difference between the ends of the height or pixel range
 _RANGE_SHARE = 0.02
-#: footprint relief above which one atmosphere height is said to cost accuracy, metres
-RELIEF_WARNING_M = 300.0
+#: Share of a band's radiance that 100 m between the ground and the atmosphere's height costs,
+#: ``(from_nm, to_nm, with gas absorption, without)``, the last row for every other wavelength.
+#: Measured on the Colorado site (ground 123 m below to 221 m above the mean, sun zenith 55,
+#: nadir, 2 km above ground, midlatitude summer; docs/physics/rendering.md), reflectance 0.05
+#: to 0.2. 1800 to 1960 nm was not measured and is taken as the water band at 1400.
+_HEIGHT_COST = (
+    (0.0, 600.0, 0.0075, 0.0075),
+    (750.0, 775.0, 0.0035, 0.002),
+    (890.0, 990.0, 0.0075, 0.002),
+    (1340.0, 1460.0, 0.04, 0.002),
+    (1800.0, 1960.0, 0.04, 0.002),
+    (0.0, 1e9, 0.002, 0.002),
+)
+#: the run names the bands that one atmosphere height puts off by more than this
+_HEIGHT_ERROR_SHARE = 0.01
 #: elevation cells per pixel above which the run says what the ground cannot show
 _CELLS_PER_PIXEL = 4.0
 #: half-widths above which the flat frame's drop and tilt are stated, metres
@@ -91,18 +105,57 @@ class RunGround:
     mean_elevation_m: float
     #: 1st to 99th percentile of the elevation under the image
     relief_m: float
+    #: farthest of those two from the mean
+    off_mean_m: float
     sensor_height_m: float
     height_above_ground_m: tuple[float, float]
     gsd_m: tuple[float, float]
+    #: spacing of the elevation posts, and of the mesh made from them
     cell_m: float
+    mesh_m: float
     shading: Shading
     sun_elevation_deg: float
     warnings: tuple[Issue, ...]
+    #: what one atmosphere height costs the bands of this run, if more than 1 %
+    height_note: str | None = None
+
+    def with_height_note(self, bands_nm: Sequence[float], gas: bool) -> RunGround:
+        """With the warning, if any, that one atmosphere height puts some band off by more
+        than 1 % of its radiance."""
+        costs = []
+        for centre in bands_nm:
+            row = next(r for r in _HEIGHT_COST if r[0] <= centre <= r[1])
+            share = (row[2] if gas else row[3]) * self.off_mean_m / 100.0
+            if share > _HEIGHT_ERROR_SHARE:
+                costs.append((share, centre))
+        if not costs:
+            return self
+        worst = max(costs)[0]
+        named = ", ".join(f"{c:g}" for c in sorted(c for _, c in costs)[:8])
+        more = f" and {len(costs) - 8} more" if len(costs) > 8 else ""
+        note = (
+            f"One atmosphere height, the mean ground: at the lowest and highest ground in view "
+            f"({self.off_mean_m:.0f} m from it) radiance is off by about {100 * worst:.1f} % at "
+            f"worst, and by more than 1 % at {named}{more} nm."
+        )
+        warning = Issue(
+            "scene",
+            "/ground/elevation",
+            IssueCode.APPROXIMATED,
+            note.rstrip("."),
+            severity=Severity.WARNING,
+        )
+        return replace(self, height_note=note, warnings=(*self.warnings, warning))
 
     @property
     def shadow_note(self) -> str | None:
         """What to say where the sun is too low for the ground that was read."""
         shading = self.shading
+        if shading.searched_m <= 0:
+            return (
+                "Shadows from outside the image may be missing: the ground towards the sun "
+                "could not be read (too large, or with missing posts)."
+            )
         if not self.sun_elevation_deg < shading.missing_below_deg:
             return None
         return (
@@ -125,7 +178,9 @@ class RunGround:
             "footprint_relief_m": round(self.relief_m, 3),
             "height_above_ground_m": [round(v, 1) for v in self.height_above_ground_m],
             "pixel_size_m": [float(f"{v:.4g}") for v in self.gsd_m],
-            "cell_m": float(f"{self.cell_m:.4g}"),
+            "surface": "smooth" if self.surface.subdivision > 1 else "facets",
+            "post_spacing_m": float(f"{self.cell_m:.4g}"),
+            "mesh_spacing_m": float(f"{self.mesh_m:.4g}"),
             "triangles": self.surface.triangle_count,
             "thinning_step": self.surface.thinning.step,
             "thinning_max_error_m": self.surface.thinning.max_error_m,
@@ -324,8 +379,10 @@ def load_run_ground(
     elevation = 90.0 - zenith
     frame_box = _camera_box(camera)
 
-    def read(box: tuple[float, float, float, float]) -> TerrainSurface:
-        return load_terrain(scene, directory, cover_m=box, mesh_bounds=mesh_bounds)
+    def read(
+        box: tuple[float, float, float, float], pixel_m: float | None = None
+    ) -> TerrainSurface:
+        return load_terrain(scene, directory, cover_m=box, mesh_bounds=mesh_bounds, pixel_m=pixel_m)
 
     surface = read(frame_box)
     x, y = camera.target_m
@@ -364,8 +421,12 @@ def load_run_ground(
         searched = min(limit, _reached(wide, in_view, azimuth))
         shading = shading_reach(wide, in_view, low_z, zenith, azimuth, searched)
         break
+    # the mesh the run uses: with the shadow margin, and as fine as the pixel asks
+    final = frame_box
     if shading.margin_m > 0:
-        surface = read(_union(frame_box, _toward_sun(in_view, azimuth, shading.margin_m)))
+        final = _union(frame_box, _toward_sun(in_view, azimuth, shading.margin_m))
+    if shading.margin_m > 0 or ground.elevation.surface != "facets":
+        surface = read(final, camera.nadir_gsd_m)
         target_z = float(surface.height(x, y))
         render = RenderCamera(
             render.rows,
@@ -395,9 +456,11 @@ def load_run_ground(
         ground.elevation.credit,
         mean,
         float(high - low),
+        float(max(high - mean, mean - low)),
         float(position[2] + surface.reference_m - mean),
         agl,
         gsd,
+        post_spacing_m(surface),
         _cell_m(surface),
         shading,
         elevation,
@@ -424,7 +487,14 @@ def _with_warnings(ground: RunGround, camera: Camera) -> RunGround:
             "it looks)"
         )
     cell = ground.cell_m
-    if cell > _CELLS_PER_PIXEL * camera.nadir_gsd_m:
+    if surface.subdivision > 1:
+        found.append(
+            f"elevation posts are {cell:.3g} m apart, pixels {camera.nadir_gsd_m:.3g} m: the "
+            f"ground between posts is a smooth cubic through them, meshed at "
+            f"{ground.mesh_m:.3g} m; it adds no detail, and kerbs, ditches and banks narrower "
+            f"than {2 * cell:.0f} m are not in the ground"
+        )
+    elif cell > _CELLS_PER_PIXEL * camera.nadir_gsd_m:
         found.append(
             f"elevation cells are {cell:.3g} m, pixels {camera.nadir_gsd_m:.3g} m "
             f"({cell / camera.nadir_gsd_m:.0f} per cell): slopes and shadows are uniform over "
@@ -443,13 +513,6 @@ def _with_warnings(ground: RunGround, camera: Camera) -> RunGround:
         found.append(
             f"the elevation file is on {surface.crs.datum}, taken as WGS 84 (they differ by "
             "about 1 to 2 m)"
-        )
-    if ground.relief_m > RELIEF_WARNING_M:
-        found.append(
-            f"the ground in view spans {ground.relief_m:.0f} m and the atmosphere is computed "
-            "for its mean: for 500 m of difference, path radiance over a dark target is off by "
-            "up to about 10 % at 400 nm, 5 % at 550 nm and 1 % at 870 nm, more in gas "
-            "absorption bands"
         )
     if ground.shadow_note is not None:
         found.append(ground.shadow_note.rstrip("."))

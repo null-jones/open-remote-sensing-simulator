@@ -793,8 +793,15 @@ def _camera_over(
         )
         return None
     cols = terrain.vertices_m.shape[1]
-    cell = abs(float(terrain.vertices_m[0, -1, 0] - terrain.vertices_m[0, 0, 0])) / (cols - 1)
-    if cell > 4 * camera.nadir_gsd_m:
+    mesh = abs(float(terrain.vertices_m[0, -1, 0] - terrain.vertices_m[0, 0, 0])) / (cols - 1)
+    cell = mesh * terrain.subdivision
+    if terrain.subdivision > 1:
+        notes.append(
+            f"elevation posts are {_n(cell)} m apart and pixels {_n(camera.nadir_gsd_m)} m: "
+            f"the ground between posts is smoothed, and banks or ditches narrower than "
+            f"{_n(2 * cell)} m are not in it"
+        )
+    elif cell > 4 * camera.nadir_gsd_m:
         notes.append(
             f"elevation cells are {_n(cell)} m and pixels {_n(camera.nadir_gsd_m)} m: slopes "
             "and shadows are uniform over each facet, and banks or ditches narrower than "

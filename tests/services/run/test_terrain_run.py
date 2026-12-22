@@ -19,7 +19,7 @@ from tests.services.run.conftest import RunWriter, sensor_document
 from orss.errors import RenderError, RunOutputError, SpecValidationError
 from orss.io import read_zarr
 from orss.services.run import pipeline, terrain
-from orss.services.run.estimate import RunEstimate
+from orss.services.run.estimate import RunEstimate, estimate_run
 from orss.services.run.pipeline import PRODUCT_NAME, check_resources, execute_run
 from orss.services.run.plan import RunPlan, load_run, plan_run
 
@@ -49,8 +49,16 @@ def _plane(rise_per_post: float, base: float = 100.0) -> NDArray[np.float64]:
     return base + rise_per_post * (np.arange(101) - 50.0)
 
 
-def _scene(sha: str, *, zenith: float = 30.0, azimuth: float = 100.0, hut: bool = True) -> Any:
-    scene = document(sha)
+def _scene(
+    sha: str,
+    *,
+    zenith: float = 30.0,
+    azimuth: float = 100.0,
+    hut: bool = True,
+    **elevation: Any,
+) -> Any:
+    # a smoothed mesh goes to max_triangles: keep the tests' small
+    scene = document(sha, **{"max_triangles": 200_000, **elevation})
     scene["sun"] = {"type": "angles", "solar_zenith_deg": zenith, "solar_azimuth_deg": azimuth}
     scene["materials"]["m"] = {"reflectance": _REFLECTANCE}
     if not hut:
@@ -177,7 +185,7 @@ def test_wp29b6_a_ridge_outside_the_frame_casts_its_shadow_into_it(
     profile = 100.0 + height * np.clip(1 - np.abs(x - crest * _EAST_M) / half_width, 0, None)
     # the posts either side of the ridge's foot bend the flank; the crest is exact
     sha = _dem(tmp_path / "case", profile)
-    plan = _plan(write_run, _scene(sha, zenith=zenith, azimuth=90.0, hut=False))
+    plan = _plan(write_run, _scene(sha, zenith=zenith, azimuth=90.0, hut=False, surface="facets"))
     assert plan.ground is not None
     assert plan.ground.shading.margin_m >= crest * _EAST_M
     shadow = _layers(plan, tmp_path / "out")["shadow_fraction"]
@@ -284,3 +292,53 @@ def test_wp29b6_a_run_too_big_says_what_to_lower(monkeypatch: pytest.MonkeyPatch
         check_resources(estimate, Path("out"))
     with pytest.raises(RunOutputError, match="removing it alone is not enough"):
         check_resources(replace(estimate, memory_bytes=30_000_000_000), Path("out"))
+
+
+def test_wp29b6_bands_one_atmosphere_height_puts_off_are_named(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    sha = _dem(tmp_path / "case", _plane(0.0))
+    plan = _plan(write_run, _scene(sha))
+    assert plan.ground is not None
+    assert plan.ground.with_height_note([550.0, 940.0, 1400.0], gas=True).height_note is None
+    hilly = replace(plan.ground, off_mean_m=200.0)
+    # 200 m: 1.5 % at 550 and 940 nm, 8 % at 1400 nm with gases; 0.4 % at 865 and 760 nm
+    note = hilly.with_height_note([550.0, 760.0, 865.0, 940.0, 1400.0], gas=True).height_note
+    assert note is not None
+    assert "about 8.0 %" in note
+    assert "at 550, 940, 1400 nm" in note
+    dry = hilly.with_height_note([550.0, 940.0, 1400.0], gas=False).height_note
+    assert dry is not None
+    assert "at 550 nm" in dry
+
+
+def test_wp29b6_the_estimate_made_first_counts_the_terrain(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    sha = _dem(tmp_path / "case", _plane(0.0))
+    scene = _scene(sha, max_triangles=1_000_000)
+    run = write_run(scene, outputs=_OUTPUTS, noise_estimate=False)
+    flat = _scene(sha)
+    del flat["origin"]
+    flat["ground"] = {"material": "m"}
+    plain = write_run(flat, name="flat", outputs=_OUTPUTS, noise_estimate=False)
+    with_terrain = estimate_run(load_run(run)[0])
+    assert with_terrain.terrain_bytes == 200_000_000
+    difference = with_terrain.memory_bytes - estimate_run(load_run(plain)[0]).memory_bytes
+    assert difference == 200_000_000
+
+
+def test_wp29b6_a_smoothed_run_says_so_and_has_no_sun_note_when_nothing_can_shade(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    # a hill inside the frame and a low sky: rays leave the mesh low, but none of its ground
+    # outside can stand in the sun's way
+    x = (np.arange(101) - 50.0) * _EAST_M
+    sha = _dem(tmp_path / "case", 100.0 + 3.0 * np.exp(-((x / 40.0) ** 2)))
+    plan = _plan(write_run, _scene(sha, zenith=60.0, hut=False))
+    report = execute_run(plan, tmp_path / "out")
+    summary = json.loads((tmp_path / "out" / "summary.json").read_text())
+    assert summary["terrain"]["surface"] == "smooth"
+    terrain_record = summary["terrain"]
+    assert terrain_record["mesh_spacing_m"] < 0.2 * terrain_record["post_spacing_m"]
+    assert not [w for w in report.warnings if "rays to the sun" in w]

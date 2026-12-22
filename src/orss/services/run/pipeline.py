@@ -203,12 +203,18 @@ _TRIANGLE_BYTES = 550
 
 def _lighter_scene(estimate: RunEstimate, budget: int) -> str:
     """What to lower in the scene, and by about how much, where its objects are what is big."""
+    ground = ""
+    if estimate.terrain_bytes > 0.2 * estimate.memory_bytes:
+        ground = (
+            f"the terrain takes up to {estimate.terrain_bytes / 1e9:.1f} GB: set "
+            "ground.elevation.surface to facets or lower its max_triangles, or "
+        )
     if estimate.heaviest is None:
-        return ""
+        return ground
     name, copies, triangles = estimate.heaviest
     held = triangles * _TRIANGLE_BYTES
     if held < 0.2 * estimate.memory_bytes:
-        return ""
+        return ground
     fewer = math.ceil((estimate.memory_bytes - budget) / (held / copies))
     what = (
         f"'{name}' is the largest part of the scene ({copies} copies, "
@@ -405,6 +411,7 @@ def _simulate(
             seed=plan.bundle.run.seed,
             surface_reflectance="surface_reflectance" in outputs,
             noise_wavelength_nm=noise_nm,
+            shadows_covered=plan.ground is not None and plan.ground.shadow_note is None,
         ),
     )
     transfer, truth, accumulator, samples = _render(
@@ -558,9 +565,11 @@ def _write(
     layer_notes = {n: t for n, t in LAYER_NOTES.items() if n in {x.name for x in layers}}
     notes = (*notes, *layer_notes.values())
     # shadows that may be missing are said where the user looks first
-    if plan.ground is not None and (shadows := plan.ground.shadow_note) is not None:
-        notes = (*notes, shadows)
-        brief = (*brief, shadows)
+    if plan.ground is not None:
+        for said in (plan.ground.shadow_note, plan.ground.height_note):
+            if said is not None:
+                notes = (*notes, said)
+                brief = (*brief, said)
     written = [f for f in written_files(staging) if not f.startswith("scratch/")]
     summary = {
         "kind": MARKER,

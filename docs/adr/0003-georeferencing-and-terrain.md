@@ -49,6 +49,12 @@ The scale error grows with the easting distance from the central meridian and co
 - **File.** A local path plus SHA-256, checked before use. A cloud-optimised GeoTIFF is read locally; no HTTP range reads.
 - **Crop** to the footprint and objects, plus a margin of min(relief / tan(sun elevation), 5 km) for shadows. Warn if terrain beyond the margin could still shade the image.
 - **Thin** when over `max_triangles` (default 4 million: about 0.8 GB at the renderer's 200 bytes per triangle, `estimate_render`; measured in WP-2.9b-4 at 0.63 GB with the surface, and about 1,400 posts square): keep every k-th post and the last row and column at their true positions, each with the mean height of a window around it, shrunk symmetrically at the edges so planes and the outline stay. A `max_error_m`, if given, lets k grow while the error measured at every original post stays within it, and refuses a k that the triangle limit needs but that breaks it. Refuse a crop over 1 GiB decoded or 25 million posts. All reported. (Amended in WP-2.9b-3: block means would have put vertices at block centres, losing half a block on every side.)
+- **Amendment (WP-2.9b-6): smooth ground.** Where the pixel is smaller than half the post
+  spacing, the mesh follows a cubic surface through the posts (Keys, `a = -1/2`), with cells of
+  two pixels or as fine as `max_triangles` allows; `elevation.surface: facets` keeps the flat
+  triangles. This replaces the rejection above of upsampling: the facets of a 30 m grid are
+  plain at 1 m pixels and are no truer. Overshoot is measured in
+  [rendering.md](../physics/rendering.md#terrain).
 - **Amendment (WP-2.9b-6): the camera and the shadow margin.** The camera has only to be above
   the ground beneath it: a low camera in a valley is valid, and what a hill hides is traced. The
   margin is found post by post: ground within 5 km towards the sun is read, and the margin is the

@@ -74,6 +74,12 @@ class ElevationFile(SpecModel):
         description="Fill holes up to this width from the posts around them; without it a "
         "missing post where ground is needed is refused.",
     )
+    surface: Literal["smooth", "facets"] | None = Field(
+        default=None,
+        description="The ground between the posts where pixels are smaller than half their "
+        "spacing: 'smooth' (default), a cubic surface through every post, which shades "
+        "without facets and adds no real detail; or 'facets', flat triangles between posts.",
+    )
     max_triangles: StrictInt | None = Field(
         default=None,
         ge=2,

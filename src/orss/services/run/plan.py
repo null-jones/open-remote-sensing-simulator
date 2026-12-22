@@ -487,6 +487,11 @@ def plan_run(
         solar_1au=solar_1au,
         grid=grid,
     )
+    if ground is not None:
+        said = len(ground.warnings)
+        centres = [b.center_nm for b in sensor.band_table()]
+        ground = ground.with_height_note(centres, atmosphere.gas_table_sha256 is not None)
+        warnings.extend(ground.warnings[said:])
     warnings.extend(atmosphere.warnings)
     warnings.extend(_beyond_gas_table(atmosphere, grid, band_set, sensor))
 
@@ -509,6 +514,7 @@ def plan_run(
         estimate,
         memory_bytes=traced + memory_beside_renderer(camera.rows * camera.columns),
         heaviest=_heaviest(compiled, bundle.scene),
+        terrain_bytes=0 if ground is None else ground.surface.triangle_count * 200,
     )
     if atmosphere.gas_table_sha256 is not None:
         estimate = with_gas_atmosphere(estimate, grid.stop_nm - grid.start_nm)
