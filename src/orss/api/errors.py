@@ -61,7 +61,6 @@ _INVALID = (
     "invalid_argument",
     "invalid_cursor",
     "mesh_format",
-    "render_error",
     "run_request",
 )
 _STORED_DATA = (
