@@ -29,8 +29,8 @@ from orss.services.projects._store import (
     utc_now,
     view_state,
 )
+from orss.services.projects.content import prepare
 from orss.services.projects.documents import (
-    _canonical,
     _infos,
     _invalid_result,
     _kind,
@@ -155,8 +155,9 @@ def take_in_edits(
     """Validate the file under ``documents/`` and save it as a new revision.
 
     An edit that does not validate is a result (``valid=False``) and the file is left as it
-    is. A valid one is stored in canonical form, so its comments are not kept in the document;
-    the file as written is kept in ``revisions/objects``. Without an edit nothing happens.
+    is. A valid one is stored as written, comments and layout included (with ``\n`` line ends
+    and a final newline; the file is rewritten to match). An edit of comments or layout alone
+    is a new revision too. Without an edit nothing happens.
 
     Raises:
         DocumentNotFoundError: there is neither a document nor a file of that name.
@@ -185,8 +186,8 @@ def take_in_edits(
             layout, doc_kind, name, issues, verb="the file is unchanged", dry_run=False
         )
     spec, issues = _validated(layout, doc_kind, name, data, "yaml")
-    spec, text = _canonical(spec, doc_kind, name, issues)
-    if spec is None or text is None:
+    found = prepare(layout, doc_kind, name, spec, issues, data, "yaml")
+    if found is None:
         return _invalid_result(
             layout, doc_kind, name, issues, verb="the file is unchanged", dry_run=False
         )
@@ -195,7 +196,8 @@ def take_in_edits(
         layout,
         doc_kind,
         name,
-        text,
+        found.text,
+        canonical=found.canonical,
         base=None if head is None else head.revision_id,
         author=author,
         message=message or "Take in a hand edit of the file",
@@ -204,13 +206,14 @@ def take_in_edits(
         taking_in=True,
     )
     assert done.revision is not None  # noqa: S101
+    # The file may differ from the stored text in its line ends alone.
+    refresh_view(layout, doc_kind, name)
     if done.created:
         sentence = f"Took in the edited file as revision {done.revision.number}."
     else:
-        refresh_view(layout, doc_kind, name)
         sentence = (
-            f"No change in content (only layout or comments differ from revision "
-            f"{done.revision.number}); the file was rewritten from that revision."
+            f"No change: the file differs from revision {done.revision.number} only in line "
+            "ends or a byte-order mark; it was rewritten from that revision."
         )
     return SaveResult(
         kind=doc_kind,
@@ -219,7 +222,9 @@ def take_in_edits(
         revision=done.revision,
         previous_revision_id=done.previous.revision_id if done.previous else None,
         message=sentence,
-        warnings=_infos([i for i in issues if not i.is_error]) + _view_warnings(done, doc_kind),
+        warnings=_infos([i for i in issues if not i.is_error])
+        + found.warnings
+        + _view_warnings(done, doc_kind),
     )
 
 

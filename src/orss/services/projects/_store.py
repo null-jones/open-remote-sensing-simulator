@@ -87,8 +87,10 @@ type Clock = Callable[[], datetime]
 MANIFEST_NAME = "project.yaml"
 SUBDIRECTORIES = ("documents", "revisions", "outputs", "cache")
 MAX_MANIFEST_BYTES = 64 * 1024
-RECORD_VERSION = 1
-"""Version of the revision record format this ORSS writes and reads."""
+RECORD_VERSION = 2
+"""Newest revision record format this ORSS reads. A record is written as version 1 (which every
+ORSS reads) unless its stored text differs from the canonical form; then it is version 2 and has
+a ``text_hash``."""
 MANIFEST_VERSION = 0
 """Newest manifest ``schema_version`` this ORSS reads."""
 _RECORD_FILE = re.compile(r"([0-9]{6,})\.json")
@@ -620,31 +622,31 @@ def find_revision(layout: Layout, kind: str, name: str, ref: str | int) -> Revis
 
 
 def read_text(layout: Layout, info: RevisionInfo) -> str:
-    """The content of a revision, verified against its recorded hash."""
-    path = layout.objects / f"{info.content_hash}.yaml"
+    """The stored text of a revision, verified against its recorded hash."""
+    path = layout.objects / f"{info.text_hash}.yaml"
     check_real_directory(layout.objects, "revision content directory")
     where = f"revision {info.number} of {info.kind} {info.name!r}"
     try:
         data = read_untrusted(path, "revision content file", MAX_DOCUMENT_BYTES + 1024)
     except ProductNotFoundError:
         raise CorruptRevisionError(
-            f"{where} refers to content file revisions/objects/{info.content_hash}.yaml, "
+            f"{where} refers to content file revisions/objects/{info.text_hash}.yaml, "
             "which is missing"
         ) from None
     except LimitExceededError:
         raise CorruptRevisionError(
-            f"content file revisions/objects/{info.content_hash}.yaml of {where} is too large to "
+            f"content file revisions/objects/{info.text_hash}.yaml of {where} is too large to "
             f"be a document (more than {MAX_DOCUMENT_BYTES} bytes)"
         ) from None
     except ProductAccessError as exc:
         raise ProjectIOError(
-            f"cannot read content file revisions/objects/{info.content_hash}.yaml of {where}: "
+            f"cannot read content file revisions/objects/{info.text_hash}.yaml of {where}: "
             "the file system failed the read"
         ) from exc
     actual = _digest(data)
-    if actual != info.content_hash:
+    if actual != info.text_hash:
         raise CorruptRevisionError(
-            f"content file revisions/objects/{info.content_hash}.yaml of {where} is corrupted: "
+            f"content file revisions/objects/{info.text_hash}.yaml of {where} is corrupted: "
             f"its SHA-256 is {actual}; restore the project from a backup or restore an earlier "
             "revision that is intact"
         )
@@ -733,10 +735,10 @@ def view_state(layout: Layout, kind: str, name: str, head: RevisionInfo | None) 
     digest = _digest(data)
     if head is None:
         return ViewState(edited=True)
-    if digest == head.content_hash:
+    if digest == head.text_hash:
         return None
     for info in reversed(read_history(layout, kind, name)):
-        if info.content_hash == digest:
+        if info.text_hash == digest:
             return ViewState(edited=False, holds=info.number)
     return ViewState(edited=True)
 
@@ -845,6 +847,7 @@ def commit_revision(
     name: str,
     text: str,
     *,
+    canonical: str,
     base: str | int | None,
     author: str,
     message: str,
@@ -853,12 +856,13 @@ def commit_revision(
     dry_run: bool = False,
     taking_in: bool = False,
 ) -> Committed:
-    """Append a revision holding ``text`` (already validated and canonical).
+    """Append a revision holding ``text`` (already validated; ``canonical`` is the canonical form
+    of what it says, and the caller has checked that the two agree).
 
     ``base`` is the revision the caller based the change on (``None`` only for a new document);
     it is compared with the current head before anything is written. Returns the unchanged head
-    with ``created=False`` when ``text`` equals it. With ``dry_run`` every check runs and nothing
-    is written.
+    with ``created=False`` when ``text`` equals its text. With ``dry_run`` every check runs and
+    nothing is written.
 
     Once the record is linked the save has succeeded; a failure to refresh ``documents/``
     afterwards is returned as ``view_warning``, not raised.
@@ -870,14 +874,15 @@ def commit_revision(
             a concurrent save. Nothing was changed.
         InvalidProjectError: the clock returned something that is not a time.
     """
-    too_large = canonical_size_issue(kind, name, text)
+    too_large = canonical_size_issue(kind, name, canonical)
     if too_large is not None:
         raise SpecValidationError([too_large])
     data = text.encode("utf-8")
     digest = _digest(data)
+    meaning = _digest(canonical.encode("utf-8"))
     head = head_revision(layout, kind, name)
     check_base(layout, kind, name, head, base)
-    if head is not None and head.content_hash == digest:
+    if head is not None and head.text_hash == digest:
         return Committed(False, head, head, head.number)
     number = 1 if head is None else head.number + 1
     state = None if taking_in else view_state(layout, kind, name, head)
@@ -896,17 +901,19 @@ def commit_revision(
     _store_blob(layout, data, digest)
     body: dict[str, Any] = {
         "author": author,
-        "content_hash": digest,
+        "content_hash": meaning,
         "kind": kind,
         "message": message,
         "name": name,
         "number": number,
         "parent_id": None if head is None else head.revision_id,
-        "record_version": RECORD_VERSION,
+        "record_version": 1,
         "restored_from": restored_from,
         "size_bytes": len(data),
         "timestamp_utc": stamp,
     }
+    if digest != meaning:
+        body.update(record_version=RECORD_VERSION, text_hash=digest)
     revision_id = _record_id(body)
     record = json.dumps({**body, "revision_id": revision_id}, sort_keys=True, indent=1) + "\n"
     directory = layout.revisions_dir(kind, name)

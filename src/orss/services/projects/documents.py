@@ -1,5 +1,9 @@
 """Documents with revisions: save, get, list, history, diff, restore, patch, verify.
 
+A revision stores the text as it was written, with its comments and layout. What a document
+*means* is its canonical form, whose SHA-256 is the revision's ``content_hash``; ``text_hash``
+is that of the stored text. See :mod:`orss.services.projects.content`.
+
 Every function takes the project root first and works on one document, identified by its
 ``kind`` (``scene``, ``sensor``, ``atmosphere`` or ``run``) and ``name`` (see
 :func:`~orss.services.projects.check_document_name`). Results are frozen pydantic models; errors
@@ -47,7 +51,6 @@ from orss.services.projects._store import (
     Clock,
     Committed,
     Layout,
-    canonical_size_issue,
     check_base,
     check_kind,
     commit_revision,
@@ -63,6 +66,11 @@ from orss.services.projects._store import (
     require_unedited,
     scan_documents,
     utc_now,
+)
+from orss.services.projects.content import (
+    Content,
+    meaning_hash,
+    prepare,
 )
 from orss.services.projects.models import (
     KIND_DIRECTORIES,
@@ -86,18 +94,18 @@ from orss.services.projects.patching import (
     apply_merge_patch,
     load_patch_text,
 )
+from orss.services.projects.textpatch import patch_text
 from orss.services.specs.crosscheck import validate_run_documents
 from orss.services.specs.documents import (
     AnySpec,
     TextFormat,
     check_data,
     check_text,
-    dump_text,
     parse_text,
 )
 from orss.services.specs.presets import load_preset
 from orss.services.specs.run import RunSpec
-from orss.services.specs.serialization import MAX_DEPTH, MAX_NODES
+from orss.services.specs.serialization import MAX_DEPTH, MAX_NODES, to_plain
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import MAX_ISSUES, Issue, json_pointer, sort_issues
 
@@ -331,21 +339,6 @@ def _infos(issues: Sequence[Issue]) -> tuple[IssueInfo, ...]:
     return tuple(IssueInfo.from_issue(i) for i in issues)
 
 
-def _canonical(
-    spec: AnySpec | None, kind: DocumentKind, name: str, issues: list[Issue]
-) -> tuple[AnySpec | None, str | None]:
-    """The canonical text of a validated spec, or ``(None, None)`` after adding a ``too_large``
-    issue to ``issues`` when that text is over the size limit."""
-    if spec is None:
-        return None, None
-    text = dump_text(spec)
-    too_large = canonical_size_issue(kind, name, text)
-    if too_large is not None:
-        issues.append(too_large)
-        return None, None
-    return spec, text
-
-
 def _view_warnings(done: Committed, kind: DocumentKind) -> tuple[IssueInfo, ...]:
     found = []
     if done.view_warning is not None:
@@ -453,10 +446,19 @@ def save_document(
     :func:`restore_revision` do the same, so an interface reads one shape for every edit;
     malformed arguments, a stale ``base_revision`` and a damaged project still raise.) If the
     canonical YAML text of a document is larger than the size limit (4 MiB) the result is
-    invalid with a ``too_large`` issue, since it could not be read back. The canonical text is
-    stored; its SHA-256 is the revision's ``content_hash``. If that equals the current
-    revision's, no revision is created, ``created`` is false and ``revision`` is the current
-    revision.
+    invalid with a ``too_large`` issue, since it could not be read back.
+
+    **What is stored.** YAML text is stored as given, with ``\n`` line ends, a final newline and
+    no byte-order mark; its comments and layout are kept, and it may not hold a control,
+    zero-width, bidirectional or other invisible character. A mapping or JSON text holds no
+    comments: if it means what the current revision means, that revision's text stays;
+    otherwise the canonical YAML is stored (with a ``comments_not_kept`` warning if the text it
+    replaces had comments). If the text given would not read back as what was validated, the
+    canonical YAML is stored instead, with the same warning.
+
+    If the text equals the current revision's, no revision is created, ``created`` is false and
+    ``revision`` is the current revision. A change of comments or layout alone is a new
+    revision with the same ``content_hash``.
 
     Once the revision is saved the save has succeeded: if ``documents/`` cannot be updated
     afterwards the result carries a ``view_not_updated`` warning instead of raising. If the
@@ -492,9 +494,10 @@ def save_document(
     check_document_name(name)
     author, message = _who(author, message)
     fmt = _check_text_format(text_format)
-    spec, issues = _validated(layout, doc_kind, name, _bounded_content(content), fmt)
-    spec, text = _canonical(spec, doc_kind, name, issues)
-    if spec is None or text is None:
+    content = _bounded_content(content)
+    spec, issues = _validated(layout, doc_kind, name, content, fmt)
+    found = prepare(layout, doc_kind, name, spec, issues, content, fmt)
+    if found is None:
         return _invalid_result(
             layout, doc_kind, name, issues, verb="nothing was saved", dry_run=dry_run
         )
@@ -502,7 +505,8 @@ def save_document(
         layout,
         doc_kind,
         name,
-        text,
+        found.text,
+        canonical=found.canonical,
         base=base_revision,
         author=author,
         message=message,
@@ -510,7 +514,7 @@ def save_document(
         clock=clock or utc_now,
         dry_run=dry_run,
     )
-    warnings = _infos([i for i in issues if not i.is_error])
+    warnings = _infos([i for i in issues if not i.is_error]) + found.warnings
     if dry_run:
         if done.revision is not None:
             note = f"no revision would be created: revision {done.revision.number} has this content"
@@ -520,6 +524,8 @@ def save_document(
     elif done.created:
         assert done.revision is not None  # noqa: S101
         sentence = f"Saved {kind} {name!r} as revision {done.revision.number}."
+        if done.previous is not None and done.previous.content_hash == done.revision.content_hash:
+            sentence = sentence[:-1] + " (only comments or layout changed; it means the same)."
     else:
         assert done.revision is not None  # noqa: S101
         sentence = (
@@ -546,12 +552,12 @@ def get_document(
 ) -> DocumentContent:
     """The text of a document's current revision, or of ``revision`` (number, id or prefix).
 
-    ``text`` is the exact stored canonical YAML, verified against its recorded SHA-256 on every
-    read. ``data`` is the same document as plain data with every default filled in, the form
-    that :func:`patch_document` addresses (and ``diff_documents(..., filled=True)`` compares);
-    integers beyond +-(2^53 - 1) appear there as decimal strings (see
-    ``stringified_integers``). If the stored text no longer validates, ``data`` is null and
-    ``data_issues`` says why; the text is still returned.
+    ``text`` is the exact stored YAML, comments and layout included, verified against its
+    recorded SHA-256 on every read. ``data`` is the same document as plain data with every
+    default filled in, the form that :func:`patch_document` addresses (and
+    ``diff_documents(..., filled=True)`` compares); integers beyond +-(2^53 - 1) appear there as
+    decimal strings (see ``stringified_integers``). If the stored text no longer validates,
+    ``data`` is null and ``data_issues`` says why; the text is still returned.
 
     Raises:
         DocumentNotFoundError, RevisionNotFoundError, CorruptRevisionError, and the project
@@ -694,7 +700,12 @@ def document_history(
 
 
 def _plain(text: str, kind: str) -> object:
-    return parse_text(text, "yaml", cast(DocumentKind, kind)).data
+    """The canonical plain form (defaults left out), or the data as written if the text no
+    longer validates."""
+    result = check_text(text, kind=cast(DocumentKind, kind))
+    if result.spec is None:
+        return parse_text(text, "yaml", cast(DocumentKind, kind)).data
+    return to_plain(result.spec)
 
 
 def _full(text: str, kind: str) -> Any:
@@ -745,9 +756,10 @@ def diff_documents(
 
     ``changes`` lists each added, removed or changed value by RFC 6901 JSON Pointer (arrays are
     compared index by index, so inserting an item shifts the items after it);
-    ``unified_diff`` is the line diff of the canonical YAML.
+    ``unified_diff`` is the line diff of the stored texts, so it shows changes of comments and
+    layout, which ``changes`` does not. ``identical`` compares meaning, ``text_identical`` text.
 
-    By default the stored (canonical) forms are compared, in which a field at its default value
+    By default the canonical forms are compared, in which a field at its default value
     is absent. With ``filled=True`` the forms with every default filled in are compared, so the
     pointers are exactly the ones :func:`patch_document` addresses (and ``get_document(...).data``
     shows). Integers beyond +-(2^53 - 1) are given as strings (``stringified_integers``).
@@ -788,6 +800,7 @@ def diff_documents(
         from_revision=old,
         to_revision=new,
         identical=old.content_hash == new.content_hash,
+        text_identical=old.text_hash == new.text_hash,
         filled=filled,
         changes=tuple(safe),
         unified_diff=unified,
@@ -807,7 +820,8 @@ def restore_revision(
     message: str = "",
     clock: Clock | None = None,
 ) -> SaveResult:
-    """Make ``revision``'s content the current content, as a *new* revision (history is kept).
+    """Make ``revision``'s text the current text, as a *new* revision (history is kept). Its
+    comments and layout come back with it.
 
     The old content is validated again (a run is checked against the current documents it
     refers to). ``base_revision`` defaults to the current revision, since a restore replaces
@@ -823,8 +837,8 @@ def restore_revision(
     old = find_revision(layout, doc_kind, name, revision)
     text = read_text(layout, old)
     spec, issues = _validated(layout, doc_kind, name, text, "yaml")
-    spec, canonical = _canonical(spec, doc_kind, name, issues)
-    if spec is None or canonical is None:
+    found = prepare(layout, doc_kind, name, spec, issues, text, "yaml")
+    if found is None:
         return _invalid_result(
             layout,
             doc_kind,
@@ -837,7 +851,8 @@ def restore_revision(
         layout,
         doc_kind,
         name,
-        canonical,
+        found.text,
+        canonical=found.canonical,
         base=head.revision_id if base_revision is None else base_revision,
         author=author,
         message=message or f"Restore revision {old.number}",
@@ -859,7 +874,9 @@ def restore_revision(
         revision=done.revision,
         previous_revision_id=done.previous.revision_id if done.previous else None,
         message=sentence,
-        warnings=_infos([i for i in issues if not i.is_error]) + _view_warnings(done, doc_kind),
+        warnings=_infos([i for i in issues if not i.is_error])
+        + found.warnings
+        + _view_warnings(done, doc_kind),
     )
 
 
@@ -893,6 +910,12 @@ def patch_document(
     patch that does nothing returns ``changed=False``, ``saved=False`` and the current revision
     in ``revision``. A path that does not exist raises :class:`PatchPathError` listing what
     exists at its parent.
+
+    **The text is edited, not rewritten**: only what the patch changes is written anew, and
+    comments, order and style elsewhere stay (:mod:`orss.services.projects.textpatch`). A patch
+    that changes nothing of the meaning changes nothing at all. In the rare case that the
+    edited text does not read back as the patched document, the canonical YAML is stored and
+    ``issues`` holds a ``comments_not_kept`` warning.
 
     Without ``base_revision`` the patch is applied to whatever is current: if another save
     gets in between, it is re-applied to the new revision (up to :data:`PATCH_ATTEMPTS` times).
@@ -976,7 +999,23 @@ def _patch_once(
         else apply_merge_patch(current, patch, label=label)
     )
     spec, issues = _validated(layout, doc_kind, name, patched, "yaml")
-    spec, text = _canonical(spec, doc_kind, name, issues)
+    edited: Content | None = None
+    if spec is not None:
+        if meaning_hash(spec) == head.content_hash:
+            edited = Content(head_text, head_text)
+        else:
+            new_text = patch_text(head_text, patch, current, patch_format=patch_format)
+            edited = prepare(
+                layout,
+                doc_kind,
+                name,
+                spec,
+                issues,
+                patched,
+                "yaml",
+                patching=True,
+                edited=new_text,
+            )
     shown, stringified = strict_json(patched)
     base: dict[str, Any] = {
         "kind": doc_kind,
@@ -988,7 +1027,7 @@ def _patch_once(
         "document": shown,
         "stringified_integers": stringified,
     }
-    if spec is None or text is None:
+    if edited is None:
         different = json.dumps(patched, sort_keys=True) != json.dumps(current, sort_keys=True)
         return PatchResult(
             **base,
@@ -1000,6 +1039,9 @@ def _patch_once(
             message=f"The patched {kind} is not valid ({sum(i.is_error for i in issues)} "
             "error(s)); nothing was saved. Fix the issues and patch again.",
         )
+    text = edited.text
+    if edited.warnings:
+        base["issues"] = base["issues"] + edited.warnings
     if text == head_text:
         return PatchResult(
             **base,
@@ -1026,6 +1068,7 @@ def _patch_once(
         doc_kind,
         name,
         text,
+        canonical=edited.canonical,
         base=head.revision_id,
         author=author,
         message=message,
