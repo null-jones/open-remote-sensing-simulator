@@ -209,11 +209,8 @@ def _on_lot(polygon: Polygon, outline: Polygon) -> bool:
     )
 
 
-_JOIN_M = 0.45
-"""Islands this close edge to edge are one (they are shrunk from neighbouring places)."""
-_OFFSET_M = 0.02
-"""Ends more out of line than this stay apart: one shape over both would cover what is not
-theirs."""
+_OFFSET_M = 0.2
+"""Ends this much out of line still make one island."""
 _SOIL: tuple[Planting, ...] = ("tree", "shrubs", "grass")
 """Plantings that merge, the one that wins first."""
 
@@ -223,8 +220,9 @@ def _signed_area(polygon: Polygon) -> float:
     return sum(p[0] * q[1] - q[0] * p[1] for p, q in pairs) / 2
 
 
-def _joined(a: Polygon, b: Polygon) -> Polygon | None:
-    """One four-cornered shape for two that lie side by side along a whole edge, else None."""
+def _joined(a: Polygon, b: Polygon, gap_m: float, taken: Occupied) -> Polygon | None:
+    """One four-cornered shape for two that lie side by side, their facing edges less than
+    ``gap_m`` apart and nothing ``taken`` between, else None."""
     if len(a) != 4 or len(b) != 4:
         return None
     if _signed_area(a) < 0:
@@ -233,17 +231,24 @@ def _joined(a: Polygon, b: Polygon) -> Polygon | None:
         b = b[::-1]
     for i, j in itertools.product(range(4), range(4)):
         p, q = a[i], a[(i + 1) % 4]
-        if math.dist(p, b[(j + 1) % 4]) < _JOIN_M and math.dist(q, b[j]) < _JOIN_M:
+        if math.dist(p, b[(j + 1) % 4]) < gap_m and math.dist(q, b[j]) < gap_m:
             whole = (a[(i + 2) % 4], a[(i + 3) % 4], b[(j + 2) % 4], b[(j + 3) % 4])
             gap = _signed_area(whole) - _signed_area(a) - _signed_area(b)
-            level = within(a, whole, _OFFSET_M) and within(b, whole, _OFFSET_M)
-            if level and -0.01 <= gap <= _JOIN_M * math.dist(p, q):
+            if (
+                -0.5 <= gap <= gap_m * math.dist(p, q)
+                and within(a, whole, _OFFSET_M)
+                and within(b, whole, _OFFSET_M)
+                and not taken.hits(whole)
+            ):
                 return whole
     return None
 
 
-def _merged(islands: list[Island]) -> list[Island]:
-    """Neighbouring islands as one."""
+def _merged(islands: list[Island], gap_m: float, kept_clear: list[Polygon]) -> list[Island]:
+    """Neighbouring islands as one: a gap narrower than ``gap_m`` (a bay) is good for nothing."""
+    taken = Occupied()
+    for polygon in kept_clear:
+        taken.add(polygon)
     out = list(islands)
     found = True
     while found:
@@ -252,7 +257,7 @@ def _merged(islands: list[Island]) -> list[Island]:
             a, b = out[i], out[j]
             if a.planting not in _SOIL or b.planting not in _SOIL:
                 continue
-            whole = _joined(a.polygon, b.polygon)
+            whole = _joined(a.polygon, b.polygon, gap_m, taken)
             if whole is not None:
                 out[i] = Island(whole, min(a.planting, b.planting, key=_SOIL.index))
                 del out[j]
@@ -379,7 +384,13 @@ def make_site(layout: str, bays: int, standard: str, seed: int) -> Site:
     islands += _wedges(plan, kept)
     islands += _edge_planting(seed, plan.outline, blocked)
     driven = [*ways, *(segment_box(a.a, a.b, a.width_m) for a in plan.aisles)]
-    islands = _merged([i for i in islands if not any(overlaps(i.polygon, w) for w in driven)])
+    islands = _merged(
+        [i for i in islands if not any(overlaps(i.polygon, w) for w in driven)],
+        min(b.width_m for b in kept if b.kind != "parallel") - 0.1
+        if any(b.kind != "parallel" for b in kept)
+        else 0.45,
+        [*driven, *hatches, *(b.polygon for b in kept)],
+    )
     site = Site(
         standard,
         plan.outline,
