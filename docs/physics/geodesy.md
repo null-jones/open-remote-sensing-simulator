@@ -108,24 +108,28 @@ float32. Byte order and predictors are undone with NumPy.
 The mesh has the grid's posts as vertices, transformed to the local frame without resampling,
 two triangles a cell (diagonal from north-west to south-east). `height`, `normal`,
 `slope_aspect` and `is_filled` are those of the triangles; outside the mesh they refuse.
-`z` is the elevation less the *reference level*, the mesh's height at the origin. Aspect is
-measured from grid north (+y).
+`z` is the elevation less the *reference level*, the height at the origin of the unthinned mesh
+(after thinning `height(0, 0)` is not zero: -23 m in one mountain case, so read it, do not
+assume it). Aspect is measured from grid north (+y). No post or requested area may be more than
+50 km from the origin in x or y; `half_width_m` tells a run when to warn (above 10 km).
 
 - **Area.** `extent_m` keeps the cells that cover a rectangle of the local frame. The caller adds
-  the margin for shadows, `shadow_margin_m` = min(relief / tan(sun elevation), 5 km), and reads
-  the file with `geographic_box`.
-- **Missing posts** are refused with their number and share. With `fill_holes_m`, holes no wider
-  than that are filled by solving Laplace's equation from the posts around them (exact for a
-  plane), and marked. A hole's width is twice the greatest distance from one of its posts to a
-  known one, less a post spacing; holes reaching the edge of the grid are not filled.
+  the margin for shadows, `shadow_margin_m` = min(relief / tan(sun elevation), 5 km), with the
+  relief from the highest ground within the margin to the lowest in the image; it also gives
+  the uncapped distance. The file is read with `geographic_box`.
+- **Missing posts** are refused with their number and share; infinite heights always. With
+  `fill_holes_m`, holes no wider than that are filled by solving Laplace's equation from the
+  posts around them (exact for a plane), and marked, at most 250 000 posts. A hole's width is
+  twice the greatest distance from one of its posts to a known one, less a post spacing (its
+  width to within about one spacing); holes reaching the edge of the grid are not filled.
 - **Thinning** keeps every k-th post, and the last row and column, at their true positions. The
   height of a kept post is the mean of a window around it, shrunk symmetrically at the edges,
   so planes and the outline stay. k is the smallest that meets `max_triangles` (default
-  4 million), or larger while `max_error_m` still holds. The error is measured at every
-  original post and reported; if the two limits conflict the call refuses. On rough mountains
-  even k = 2 is metres off.
-- **Skirt.** `skirt()` carries the edge heights out to ten times the mesh's size, for the
-  renderer. It is not ground.
+  4 million), or larger while `max_error_m` still holds. The error is the largest vertical
+  distance between the two meshes, and is reported; if the two limits conflict the call
+  refuses. On rough mountains even k = 2 is metres off. **Thin only away from coasts and sharp
+  summits:** on the Skye tile with every 6th post the highest 1% of the ground is 33 m too low
+  and 12% of sea points are raised by more than 0.5 m.
 - **Limits.** 25 million posts before thinning. For 2000 x 2000 posts: 2 s and a traced peak of
   241 MB (macOS arm64, 2026-12-21), thinned to every second post by the default limit, 0.03 m
   off on a smooth surface.

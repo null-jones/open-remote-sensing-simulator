@@ -5,6 +5,7 @@ convergence and point scale of the transverse Mercator from their closed forms, 
 curvature of the WGS 84 ellipsoid, and the gradient of an analytic hill.
 """
 
+import math
 import sys
 import time
 import tracemalloc
@@ -476,7 +477,7 @@ def test_criterion_5_thinning_keeps_the_mark() -> None:
     assert surface.filled_posts == 1
 
 
-# -- cropping, the skirt and refusals -----------------------------------------------------
+# -- cropping and refusals -----------------------------------------------------
 
 
 def test_crop_covers_the_extent_with_the_margin() -> None:
@@ -499,32 +500,14 @@ def test_crop_covers_the_extent_with_the_margin() -> None:
 
 
 def test_shadow_margin() -> None:
-    """relief / tan(elevation): 100 m at 45 degrees is 100 m; capped at 5 km."""
-    assert shadow_margin_m(100.0, 45.0) == pytest.approx(100.0, rel=1e-12, abs=0)
-    assert shadow_margin_m(100.0, 1.0) == 5000.0
-    assert shadow_margin_m(100.0, -3.0) == 5000.0
-    assert shadow_margin_m(0.0, 0.0) == 0.0
-
-
-def test_skirt_carries_the_edge_out_without_a_gap() -> None:
-    surface = rough_surface()
-    vertices, triangles = surface.skirt()
-    n = len(vertices) // 2
-    rows, cols = surface.filled.shape
-    assert n == 2 * (rows - 1) + 2 * (cols - 1) == len(triangles) // 2
-    mesh = surface.vertices()
-    assert all((mesh == v).all(axis=1).any() for v in vertices[:n])
-    np.testing.assert_array_equal(vertices[n:, 2], vertices[:n, 2])
-    a, b, c = (vertices[triangles[:, k], :2] for k in range(3))
-    area = 0.5 * ((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0])
-    assert (area > 0).all()
-    # the ring fills exactly what lies between the mesh and ten times its outline
-    x, y = vertices[:n, 0], vertices[:n, 1]
-    outline = 0.5 * np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y)
-    assert outline > 0
-    assert area.sum() == pytest.approx(99.0 * outline, rel=1e-9, abs=0)
-    with pytest.raises(InvalidGeoValueError):
-        surface.skirt(1.0)
+    assert shadow_margin_m(100.0, 45.0).margin_m == pytest.approx(100.0, rel=1e-12, abs=0)
+    assert not shadow_margin_m(100.0, 45.0).capped
+    low = shadow_margin_m(100.0, 1.0)
+    assert (low.margin_m, low.capped) == (5000.0, True)
+    assert low.needed_m == pytest.approx(100 / math.tan(math.radians(1)), rel=1e-12, abs=0)
+    night = shadow_margin_m(100.0, -3.0)
+    assert (night.margin_m, night.needed_m, night.capped) == (5000.0, math.inf, True)
+    assert shadow_margin_m(0.0, 0.0).margin_m == 0.0
 
 
 @pytest.mark.parametrize(
@@ -589,3 +572,207 @@ def test_criterion_6_two_thousand_square() -> None:
     assert surface.triangle_count <= 4_000_000
     assert peak < 900 * 2**20
     assert seconds < 60.0
+
+
+# -- review fixes of WP-2.9b-3 ---------------------------------------------------------------
+
+
+def straight_utm(
+    z: np.ndarray, dx: float = 10.0, dy: float = 10.0, latitude: float = 45.0
+) -> tuple[ElevationGrid, LocalFrame]:
+    """A grid on the central meridian of zone 32, centred on the frame's origin, so that the
+    local axes are the grid's (to the scale 0.9996)."""
+    frame = LocalFrame(latitude, 9.0)
+    east, north, zone, south = to_utm(latitude, 9.0)
+    rows, cols = z.shape
+    crs = GridCrs(32700 + zone if south else 32600 + zone, "WGS 84", zone, south)
+    x_first = float(east) - dx * (cols - 1) / 2
+    y_first = float(north) + dy * (rows - 1) / 2
+    return grid_of(z, x_first, y_first, dx, dy, crs), frame
+
+
+def tilted(rows: int, cols: int) -> np.ndarray:
+    row, col = np.mgrid[0:rows, 0:cols]
+    return 100.0 + 0.5 * col - 0.7 * row
+
+
+def test_posts_and_extents_beyond_50_km_are_refused() -> None:
+    grid, frame = straight_utm(np.zeros((11, 11)), 9000.0, 9000.0)
+    assert build_terrain(grid, frame).half_width_m == pytest.approx(45000 / 0.9996, rel=1e-4)
+    far, frame = straight_utm(np.zeros((13, 13)), 9000.0, 9000.0)
+    with pytest.raises(TerrainError, match=r"has posts 54\.\d+ km .* limit is 50 km"):
+        build_terrain(far, frame)
+    with pytest.raises(TerrainError, match=r"reaches 50\.001 km"):
+        build_terrain(far, frame, extent_m=(-100.0, -100.0, 50001.0, 100.0))
+    assert build_terrain(far, frame, extent_m=(-100.0, -100.0, 100.0, 100.0)).half_width_m < 1e4
+
+
+def dense_error(full: TerrainSurface, thinned: TerrainSurface) -> float:
+    """The largest difference between two meshes, sampled along every edge of the full one."""
+    v = full.vertices_m
+    t = np.linspace(0.0, 1.0, 97)[None, :, None]
+    worst = 0.0
+    edges = ((v[:-1], v[1:]), (v[:, :-1], v[:, 1:]), (v[:-1, :-1], v[1:, 1:]))
+    for start, end in edges:
+        a, b = start.reshape(-1, 1, 3), end.reshape(-1, 1, 3)
+        p = (a + t * (b - a)).reshape(-1, 3)
+        worst = max(worst, float(np.abs(thinned.height(p[:, 0], p[:, 1]) - p[:, 2]).max()))
+    return worst
+
+
+@pytest.mark.parametrize(
+    ("shape", "limit"), [((10, 9), 4), ((33, 34), 200), ((25, 31), 20), ((34, 41), 800)]
+)
+def test_the_thinning_error_holds_between_the_posts(shape: tuple[int, int], limit: int) -> None:
+    for seed in range(4):
+        z = 400.0 + np.random.default_rng(seed).uniform(-30.0, 30.0, shape)
+        grid, frame = straight_utm(z)
+        full = build_terrain(grid, frame)
+        thinned = build_terrain(grid, frame, max_triangles=limit)
+        # one reference level: the two were subtracted at the origin of the full mesh
+        assert thinned.reference_m == full.reference_m
+        sampled = dense_error(full, thinned)
+        reported = thinned.thinning.max_error_m
+        assert sampled <= reported + 1e-6
+        assert reported <= 1.05 * sampled
+
+
+def test_the_thinning_error_on_a_diagonal_that_misses_the_posts() -> None:
+    """One cell of 1 by 8 whose rows run 100 to 0 and 0 to 100: every post is on the thinned
+    mesh, but its diagonal is level at 100 where the ground is 50."""
+    ramp = np.linspace(0.0, 100.0, 9)
+    grid, frame = straight_utm(np.stack([100.0 - ramp, ramp]))
+    surface = build_terrain(grid, frame, max_triangles=2)
+    assert surface.filled.shape == (2, 2)
+    assert surface.thinning.max_error_m == pytest.approx(50.0, abs=1e-6)
+
+
+def test_after_thinning_the_origin_is_not_exactly_zero() -> None:
+    grid, frame = straight_utm(rough(41, 41, 3))
+    full = build_terrain(grid, frame)
+    thinned = build_terrain(grid, frame, max_triangles=200)
+    assert float(full.height(0.0, 0.0)) == pytest.approx(0.0, abs=1e-9)
+    assert abs(float(thinned.height(0.0, 0.0))) > 0.1
+    assert thinned.reference_m == full.reference_m
+
+
+def test_a_long_thin_hole_is_judged_the_same_whatever_the_crop() -> None:
+    z = tilted(201, 201)
+    z[90, 5:195] = np.nan
+    grid, frame = straight_utm(z)
+    whole = build_terrain(grid, frame, fill_holes_m=10.0)
+    crop = build_terrain(grid, frame, fill_holes_m=10.0, extent_m=(-300, -300, 300, 300))
+    points = np.random.default_rng(1).uniform(-299.0, 299.0, (2, 500))
+    # one reference level and one surface, to the accuracy of the solve
+    np.testing.assert_allclose(crop.height(*points), whole.height(*points), atol=1e-9)
+    assert crop.filled.any()
+
+
+@pytest.mark.parametrize("bad", [np.inf, -np.inf])
+def test_infinite_heights_are_refused(bad: float) -> None:
+    z = tilted(21, 21)
+    z[10, 10] = bad
+    with pytest.raises(TerrainError, match="1 infinite heights"):
+        build_terrain(*straight_utm(z))
+    z = tilted(21, 21)
+    z[10, 10], z[10, 12] = np.nan, bad  # outside the crop, but next to the hole
+    z[10, 11] = np.nan
+    with pytest.raises(TerrainError, match="infinite"):
+        build_terrain(*straight_utm(z), fill_holes_m=100.0, extent_m=(-5, -5, 5, 5))
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, 100.5, "20", None, True, 1])
+def test_the_triangle_limit_is_a_whole_number(value: object) -> None:
+    with pytest.raises(InvalidGeoValueError, match="max_triangles"):
+        build_terrain(*straight_utm(tilted(5, 5)), max_triangles=value)  # type: ignore[arg-type]
+    assert build_terrain(*straight_utm(tilted(5, 5)), max_triangles=np.int64(8)).triangle_count
+
+
+def test_the_number_of_filled_posts_is_limited(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("orss.geo.terrain.MAX_FILLED_POSTS", 3)
+    z = tilted(21, 21)
+    z[10:12, 10:12] = np.nan
+    with pytest.raises(TerrainError, match="would fill 4 posts"):
+        build_terrain(*straight_utm(z), fill_holes_m=100.0)
+
+
+@pytest.mark.parametrize("point", [(1e8, 0.0), (0.0, 3e7), (3.89e6, 0.0), (-1e6, -1e6)])
+def test_far_queries_are_outside_the_terrain(point: tuple[float, float]) -> None:
+    surface = build_terrain(*straight_utm(tilted(5, 5)))
+    with pytest.raises(OutsideTerrainError):
+        surface.height(*point)
+    with pytest.raises(OutsideTerrainError):
+        surface.height(np.array([0.0, point[0]]), np.array([0.0, point[1]]))
+
+
+def test_an_extent_needs_four_numbers() -> None:
+    with pytest.raises(TerrainError, match="extent_m"):
+        build_terrain(*straight_utm(tilted(5, 5)), extent_m=(-1.0, -1.0, 1.0))  # type: ignore[arg-type]
+
+
+def test_a_millimetre_outside_is_refused() -> None:
+    surface = build_terrain(*straight_utm(tilted(5, 5), 200.0, 200.0))
+    west, north = surface.vertices_m[2, 0], surface.vertices_m[0, 2]
+    surface.height(west[0] + 0.001, west[1])
+    surface.height(north[0], north[1] - 0.001)
+    for x, y in ((west[0] - 0.001, west[1]), (north[0], north[1] + 0.001)):
+        with pytest.raises(OutsideTerrainError):
+            surface.height(x, y)
+
+
+def test_the_curved_sides_of_the_grid_belong_to_the_terrain() -> None:
+    """A parallel bulges beyond the chord between two posts: the area that was accepted can
+    be queried all along."""
+    frame = LocalFrame(57.0, -6.0)
+    grid = centred_geographic(frame, 41, 41, 4e-3, 2e-3)
+    surface = build_terrain(grid, frame)
+    longitude = np.linspace(grid.x[0], grid.x[-1], 400)
+    for latitude in (grid.y[0], grid.y[-1]):
+        x, y = frame.to_local(np.full(400, latitude), longitude)
+        np.testing.assert_allclose(surface.height(x, y), 0.0, atol=0.1)
+
+
+def test_a_southern_utm_grid() -> None:
+    latitude, longitude = -33.0003, 151.0004
+    east, north, zone, south = to_utm(latitude, longitude)
+    assert (zone, south) == (56, True)
+    # the origin lies inside a cell, 0.3 across and 0.7 down it
+    x_first, y_first = float(east) - 203.0, float(north) + 207.0
+    crs = GridCrs(32756, "WGS 84", 56, True)
+    grid = grid_of(tilted(41, 41), x_first, y_first, 10.0, 10.0, crs)
+    frame = LocalFrame(latitude, longitude)
+    surface = build_terrain(grid, frame, extent_m=(-100, -100, 100, 100))
+
+    def plane_at(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        e, n, _, _ = to_utm(*frame.from_local(x, y), zone=56, south=True)
+        return 100.0 + 0.5 * (e - x_first) / 10 - 0.7 * (y_first - n) / 10
+
+    origin = float(plane_at(np.array(0.0), np.array(0.0)))
+    assert origin == pytest.approx(100.0 + 0.5 * 20.3 - 0.7 * 20.7, abs=1e-6)
+    assert surface.reference_m == pytest.approx(origin, abs=1e-6)
+    x, y = np.random.default_rng(2).uniform(-99.0, 99.0, (2, 200))
+    np.testing.assert_allclose(surface.height(x, y), plane_at(x, y) - origin, atol=1e-5)
+
+
+def test_filling_weights_the_two_spacings() -> None:
+    """x^2 - y^2 solves Laplace's equation, also in differences: it is filled exactly, unless
+    the 10 m and 30 m spacings are mixed up."""
+    row, col = np.mgrid[0:11, 0:11]
+    x, y = 10.0 * (col - 5), 30.0 * (5 - row)
+    exact = 500.0 + (x**2 - y**2) / 100.0
+    z = exact.copy()
+    z[4:7, 3:8] = np.nan
+    surface = build_terrain(*straight_utm(z, 10.0, 30.0), fill_holes_m=100.0)
+    np.testing.assert_allclose(surface.vertices_m[..., 2] + surface.reference_m, exact, atol=1e-4)
+
+
+def test_the_geographic_box_holds_the_curved_sides() -> None:
+    frame = LocalFrame(57.0, -6.0)
+    box = geographic_box(frame, -20000, -20000, 20000, 20000)
+    x = np.linspace(-20000.0, 20000.0, 801)
+    for y in (-20000.0, 20000.0):
+        latitude, longitude = frame.from_local(x, np.full(x.size, y))
+        assert latitude.max() <= box.north_deg + 1e-7
+        assert latitude.min() >= box.south_deg - 1e-7
+    latitude, longitude = frame.from_local(np.full(801, 20000.0), x)
+    assert longitude.max() <= box.east_deg + 1e-7

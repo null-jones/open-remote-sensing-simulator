@@ -49,7 +49,7 @@ The scale error grows with the easting distance from the central meridian and co
 - **File.** A local path plus SHA-256, checked before use. A cloud-optimised GeoTIFF is read locally; no HTTP range reads.
 - **Crop** to the footprint and objects, plus a margin of min(relief / tan(sun elevation), 5 km) for shadows. Warn if terrain beyond the margin could still shade the image.
 - **Thin** when over `max_triangles` (default 4 million: about 0.8 GB at the renderer's 200 bytes per triangle, `render/renderer.py:126`, and about 1,400 posts square): keep every k-th post and the last row and column at their true positions, each with the mean height of a window around it, shrunk symmetrically at the edges so planes and the outline stay. A `max_error_m`, if given, lets k grow while the error measured at every original post stays within it, and refuses a k that the triangle limit needs but that breaks it. Refuse a crop over 1 GiB decoded or 25 million posts. All reported. (Amended in WP-2.9b-3: block means would have put vertices at block centres, losing half a block on every side.)
-- **Beyond the mesh**, a skirt extends the edge heights outwards to ten times the scene size, so nothing below the horizon sees sky through a gap. It is reported.
+- **Beyond the mesh** there is nothing. (Amended after the review of WP-2.9b-3: the planned skirt, the edge heights carried outwards, cast false shadows, on up to 16% of points at 3 to 5 degrees of sun, and as ground it would have shaded and reflected light with heights and a material that nobody measured. It is not needed to hide the sky, which is already dark below the horizon. It has been removed.)
 - **Pixels smaller than cells.** Facets stay flat: no smoothing, no invented relief. Above 4 pixels a cell the run says, for example: "elevation cells are 30 m, pixels 0.3 m (100 per cell): slopes and shadows are uniform over each facet; kerbs, ditches and banks narrower than 60 m are not in the ground". Rejected: bicubic upsampling, which overshoots, multiplies triangles and looks like detail that was not measured.
 
 ## 4. What assumes z = 0 today
@@ -150,7 +150,7 @@ Split by interface, so that readers and geodesy can be built beside the renderer
 |---|---|---|---|
 | 2.9b-1 Geodesy | `orss.geo`: transverse Mercator and UTM; projection test | — | A |
 | 2.9b-2 Elevation reader | file to `ElevationGrid`: registration, nodata, units, datum, hash, limits; hostile files refused | — | B |
-| 2.9b-3 Terrain surface | mesh, height and normal, crop, thin, fill, skirt; slope test | b-1, b-2 | A |
+| 2.9b-3 Terrain surface | mesh, height and normal, crop, thin, fill; slope test | b-1, b-2 | A |
 | 2.9b-4 Renderer on terrain | tracer, camera, height layers; plate, ridge, valley, flat tests | b-3, 1.10a | A |
 | 2.9b-5 Scene and placement | `TerrainGround`, `seat`, drape, scatter, checks against T | b-3, 1.13c | A |
 | 2.9b-6 Run | atmosphere and sensor heights, notes, provenance; measured gas-band error against relief | b-4, b-5 | A |
