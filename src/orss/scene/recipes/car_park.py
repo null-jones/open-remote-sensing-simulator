@@ -89,6 +89,10 @@ class CarParkParams(RecipeParams):
     standard: Literal["uk", "us"] = Field(default="uk", description="Bay and aisle sizes.")
     occupancy: float = Field(default=0.7, ge=0, le=1, description="Share of bays with a car.")
     glazing: bool = Field(default=True, description="Draw windscreens and rear windows.")
+    ball_trees: bool = Field(
+        default=True,
+        description="Where no asset library has a tree, stand a ball in its place.",
+    )
     paint_left: float | None = Field(
         default=None, ge=0.17, le=1, description="Share of the line paint still there."
     )
@@ -1134,7 +1138,7 @@ def _islands(
             objects.append((f"tree_{n}", mesh_object(
                 tree, params.pixel_m, use, (at_x, centre[1], KERB_HEIGHT_M),
                 float(planting.uniform(0, 360)), "tree", scale=grown)))  # fmt: skip
-        else:
+        elif params.ball_trees:
             radius = mm(min((x1 - x0) / 2 - 0.02, (y1 - y0) / 2 - 0.02, 1.3))
             objects.append((f"tree_{n}", _tree(centre, radius, 3.0, use)))
     rng = stream(params.seed, "trees")
@@ -1157,7 +1161,7 @@ def _islands(
                 objects.append((f"tree_{number}", mesh_object(
                     verge, params.pixel_m, use, (centre[0], centre[1], 0.0), turn, "tree",
                     scale=grown)))  # fmt: skip
-            else:
+            elif params.ball_trees:
                 objects.append((f"tree_{number}", _tree(centre, radius, radius + 1.8, use)))
         x += float(rng.uniform(6.0, 10.0))
     building = _box(
@@ -1270,7 +1274,7 @@ def build_car_park(params: CarParkParams, library: AssetLibrary | None = None) -
             f"seed {params.seed}.",
             f"Paved area about {plan.width_m:.1f} m by {plan.depth_m:.1f} m. "
             "Written by the car_park recipe; edit freely.",
-            shapes_note(library),
+            shapes_note(library, plants=params.ball_trees),
             *stretch_note(objects, library, params.pixel_m),
             *_mix_note(_models(library, plan.standard, params.pixel_m), _MIX[params.standard]),
         ],
