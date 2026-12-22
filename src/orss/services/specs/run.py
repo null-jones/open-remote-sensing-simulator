@@ -288,11 +288,9 @@ class RunSpec(SpecModel):
     )
     noise_estimate: Annotated[bool, Strict()] = Field(
         default=True,
-        description="Write the sampling noise of each pixel as truth layers "
+        description="Write an upper estimate of each pixel's sampling noise as truth layers "
         "('radiance_noise_560nm' and '..._840nm', or the sensor's nearest wavelengths). Needs at "
-        "least 4 samples per pixel. The renderer then splits its samples into four groups, which "
-        "gives the same mean but a noisier image (up to 1.6 times in a town at 64 samples); "
-        "false for the quieter image without the estimate.",
+        "least 4 samples per pixel. The image is the same with or without it.",
     )
     surroundings: Surroundings | None = Field(
         default=None,

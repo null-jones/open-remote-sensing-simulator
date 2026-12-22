@@ -23,13 +23,13 @@ export function useLocation(): string {
 
 export type Route =
   | { page: 'projects' }
-  | { page: 'documents'; slug: string; kind?: string; name?: string }
+  | { page: 'documents'; slug: string; kind?: string; name?: string; line?: number }
   | { page: 'runs'; slug: string; job?: string }
   | { page: 'images'; slug: string; product?: string }
   | { page: 'missing' };
 
 export function parseRoute(location: string): Route {
-  const [path = ''] = location.split('?');
+  const [path = '', query] = location.split('?');
   let parts: string[];
   try {
     parts = path.split('/').filter(Boolean).map(decodeURIComponent);
@@ -42,7 +42,13 @@ export function parseRoute(location: string): Route {
   if (section === 'runs') return { page: 'runs', slug, job: a };
   if (section === 'images') return { page: 'images', slug, product: a };
   if (section === undefined || section === 'documents')
-    return { page: 'documents', slug, kind: a, name: b };
+    return {
+      page: 'documents',
+      slug,
+      kind: a,
+      name: b,
+      line: Number(new URLSearchParams(query).get('line')) || undefined,
+    };
   return { page: 'missing' };
 }
 

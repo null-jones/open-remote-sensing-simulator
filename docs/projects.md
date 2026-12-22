@@ -440,6 +440,7 @@ changed once released) and may carry structured data in `details`.
 |---|---|---|
 | `corrupt_revision` | `CorruptRevisionError` | A revision record or content file does not match its hash, or a revision is missing from the sequence. |
 | `document_edited` | `DocumentEditedError` | A file under `documents/` was edited by hand, so a save would overwrite it; see [Hand edits](#hand-edits). `details`: `kind`, `name`. |
+| `hand_edit_not_discardable` | `HandEditNotDiscardableError` | Discarding a hand edit over HTTP or the Studio would destroy work no copy can be kept of (too large, unreadable), or there is no saved revision to put back. Move the file away yourself. |
 | `draft_not_found` | `DraftNotFoundError` | A `draft_id` is unknown, expired or of another document. |
 | `document_not_found` | `DocumentNotFoundError` | The project has no document of that kind and name; the message lists the ones it has. |
 | `invalid_argument` | `InvalidArgumentError` | An argument is unusable (a flag, a page size, a message or name that is too long). |
@@ -527,9 +528,11 @@ changed once released) and may carry structured data in `details`.
 |---|---|---|
 | `atmosphere_error` | `AtmosphereError` | Base class for invalid values given to the atmosphere data model (`orss.atmosphere`). |
 | `gas_error` | `GasError` | Base class for errors of the gas-absorption modules (`orss.atmosphere.gas`). |
+| `geo_error` | `GeoError` | A georeferencing request cannot be carried out. |
 | `invalid_gas_argument` | `InvalidGasArgumentError` | An argument of a gas-absorption function has the wrong type, shape or value. |
 | `invalid_gas_profile` | `InvalidGasProfileError` | An atmospheric profile is inconsistent or cannot be scaled as requested. |
 | `invalid_gas_table` | `InvalidGasTableError` | A gas absorption table or its file is malformed, of an unsupported version, or fails its checksum. |
+| `invalid_geo_value` | `InvalidGeoValueError` | A coordinate, zone or projection parameter is not a finite number in its valid range. |
 | `outside_gas_table` | `OutsideGasTableError` | A layer's pressure, temperature or water fraction lies outside the grid of the absorption table. |
 | `gas_fit_failed` | `GasFitError` | No set of representative points meets the requested accuracy for a spectral cell. |
 | `backend_result_mismatch` | `BackendResultMismatchError` | A backend returned tables whose backend name, version, state, geometry or grid differ from the request; nothing is cached. |
@@ -555,6 +558,7 @@ changed once released) and may carry structured data in `details`.
 | `non_finite_input` | `NonFiniteInputError` | A numeric input is NaN, infinite or not a real number. |
 | `non_utc_timezone` | `NonUtcTimezoneError` | A datetime has a UTC offset other than zero; ORSS rejects it rather than converting. |
 | `outside_analytic_validity` | `OutsideAnalyticValidityError` | The analytic single-scattering backend was asked for a case outside its stated validity: a zenith angle, slant optical depth or wavelength beyond the documented limits. |
+| `outside_projection` | `OutsideProjectionError` | A point is too far from a projection's central meridian for its series to hold. |
 | `pickle_refused` | `PickleRefusedError` | Pickling or unpickling an atmosphere object was refused: a pickle that restores state directly (instead of going through the constructor, which validates), or an instance of a subclass (which the constructor-based reduction would silently turn into the base class). |
 | `sky_basis_registry` | `SkyBasisRegistryError` | A sky basis registration is invalid: an empty name, a factory that is not callable, or a name that is already registered with a different factory. |
 | `gas_build_failed` | `GasBuildError` | The gas absorption table could not be built: missing key, failed or unusable download, missing build dependency, or damaged build files. |
@@ -588,6 +592,7 @@ changed once released) and may carry structured data in `details`.
 | Code | Class | Meaning |
 |---|---|---|
 | `surface` | `SurfaceError` | Base class for errors of the surface fields (`orss.scene.surface`). |
+| `invalid_recipe_parameter` | `InvalidRecipeParameterError` | A parameter of a scene recipe (`car_park`, `lawn`) is unknown or out of range; the message names it and says what is valid. |
 | `invalid_surface_parameter` | `InvalidSurfaceParameterError` | A parameter of a surface field, mask or weighting function is invalid; the message names it and says what is valid. |
 
 **Spectral core**

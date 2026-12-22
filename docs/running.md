@@ -37,6 +37,16 @@ Setting `ORSS_OPENSPECLIB_DIR` to the folder instead builds them on every run th
 | `--leaf-pack` | Leaf transmittance pack; default `$ORSS_LEAF_PACK`, else built from `$ORSS_OPENSPECLIB_DIR` |
 | `--overwrite` | Replace an earlier run in the output directory. Only the files that run listed in `summary.json` are removed; if the directory holds anything else (`.DS_Store` aside), the run is refused and names it |
 | `--quiet`, `-q` | No progress lines |
+| `--verbose`, `-v` | Also print every warning with its source, the notes in full and the time of each stage |
+
+On a terminal, progress is one line that updates in place with the stage, the percentage and, once
+rendering is under way, the time left. Elsewhere (a pipe, a log) a line is written when the stage
+changes or another tenth is done. `--quiet` writes no progress.
+
+At the end the command lists what most limits the picture, each in a line or two and the most
+important first, says where the rest is, and ends with the cube, how to read a pixel of it and the
+picture's path. Every warning, with the document and field it comes from, is in `summary.json`
+(`warnings`, and the notes in full in `key_warnings`); `--verbose` prints them.
 
 ### The atmosphere
 
@@ -57,9 +67,13 @@ interrupted (Ctrl-C); 143 terminated (SIGTERM).
 ## Time, memory and disk
 
 The command first prints what to expect. The time is a range, measured on an eight-core machine
-with Embree; treat it as rough. A run that would need more memory than 80 % of the machine's
-(`ORSS_MEMORY_BUDGET_GB` overrides it) or more disk than is free is refused before anything is
-loaded or rendered.
+with Embree; treat it as rough. The memory figure is a guard, "at most about": the car park demo
+(1280 x 960 at 64 samples, expected at most 2.8 GB) peaked at 2.7 GB and the orchard preview
+(expected at most 2.7 GB) at 1.3 GB (macOS peak memory footprint; the resident size some tools
+show is higher, as it counts pages of the scratch files, which the system can drop). On that
+machine, loaded with other work, the demo took under 5 minutes and the preview 13 seconds. A run
+that would need more memory than 80 % of the machine's (`ORSS_MEMORY_BUDGET_GB` overrides it) or
+more disk than is free is refused before anything is loaded or rendered.
 
 ## What is written
 
@@ -109,16 +123,18 @@ at those two wavelengths correlates at 0.88), so in a spectrum it looks like rea
 
 By default a run estimates it for every pixel and writes `radiance_noise_560nm` and
 `radiance_noise_840nm` (the sensor's nearest wavelengths): the standard error of the radiance as a
-fraction of that radiance. The estimate compares four groups of samples, so **one pixel's figure is
-itself uncertain by about 40 %**; use medians or root mean squares over many pixels.
-`summary.json` (`sampling_noise`) gives both for sunlit and for shadowed pixels (the median of
-these four-group estimates reads about 10 % below the true typical noise), and when the typical
-noise in shadow is above 3 % the run says how many samples would bring it down.
+fraction of that radiance. It is an **upper estimate**, from the scatter of four groups of each
+pixel's samples. In its calibration on the car park scene at 64 samples the median estimate over
+the median true error was, at 560 and 840 nm, 1.46 and 1.36 in full shadow, 2.15 and 1.47 in
+sunlight and 3.72 and 4.25 in partial shadow, and never below 0.8
+([rendering.md](physics/rendering.md)); at 256 samples and other counts it was not calibrated.
+**One pixel's figure is also uncertain by about 40 %**; use medians or root mean squares over many
+pixels. `summary.json` (`sampling_noise`) gives both for sunlit and for shadowed pixels, and when
+the typical figure in shadow is above 3 % the run says how many samples would bring it down. That
+number is conservative, since it is worked out from an estimate that is high.
 
-Estimating it costs some quality: the four groups are smaller sets of samples than one, so the
-image has the same mean but more noise (measured in a town at 64 samples: 3.2 % against 2.0 %; at
-4096: 0.17 % against 0.14 %; [rendering.md](physics/rendering.md)). Set `noise_estimate: false` in
-the run document for the quieter image. Below 4 samples per pixel there is no estimate.
+The image is the same with or without the estimate; `noise_estimate: false` in the run document
+only saves its layers and a little disk. Below 4 samples per pixel there is no estimate.
 
 ## As a job
 

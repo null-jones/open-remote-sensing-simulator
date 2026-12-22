@@ -157,7 +157,8 @@ def test_notes_name_the_illustrative_spectra_and_the_missing_physics(
     assert "synthetic" in notes
     assert "own mean" in notes
     assert _summary(out)["key_warnings"] == list(report.notes)
-    assert report.lines()[-1].startswith("  * ")
+    assert f"  * {report.notes[0]}" in report.lines(verbose=True)
+    assert report.lines()[-1].startswith("Picture: ")
 
 
 def test_a_table_is_marked_illustrative_and_its_held_ends_are_warned(

@@ -76,10 +76,12 @@ class RenderSettings:
     buffer_limit: int = 2_000_000
     backend: str = "auto"
     workers: int = 0
-    #: wavelengths at which each tile also gets a noise estimate (:attr:`Tile.noise`), nm.
-    #: The samples are then four independent sub-nets, which changes the image and makes it
-    #: noisier (in a town at 64 samples by up to 1.6 times, at 4096 by 1.2)
+    #: wavelengths at which each tile also gets a noise estimate (:attr:`Tile.noise`), nm;
+    #: the image is the same bytes with or without
     noise_wavelength_nm: tuple[float, ...] = ()
+    #: for calibrating that estimate only: draw each of its groups as an independent net,
+    #: which makes the estimate unbiased and the image noisier
+    noise_sub_nets: bool = False
     #: memory for tiles being worked on, bytes; 0: a quarter of the machine's, up to 2 GiB
     memory_budget_bytes: int = 0
 
@@ -207,11 +209,12 @@ class TruthBlock:
 
 @dataclass(frozen=True, eq=False)
 class NoiseSamples:
-    """Independent estimates of a tile's transfer at a few wavelengths, one per sub-net.
+    """A tile's transfer at a few wavelengths from each of four groups of its samples.
 
     ``k_dir`` is ``(groups, rows, cols, K)``, ``k_sky`` ``(groups, bases, rows, cols, K)``, in
-    the units of a :class:`~orss.render.transfer.TransferBlock`; their mean over the groups is
-    the tile's transfer. NaN where the camera missed.
+    the units of a :class:`~orss.render.transfer.TransferBlock`; with equal groups their mean is
+    the tile's transfer. NaN where the camera missed. The groups are parts of one stratified
+    set of samples (unless ``settings.noise_sub_nets``).
     """
 
     wavelength_nm: NDArray[np.float64]
@@ -222,15 +225,18 @@ class NoiseSamples:
 def relative_standard_error(
     noise: NoiseSamples, *, sun: ArrayLike, sky: ArrayLike, offset: ArrayLike = 0.0
 ) -> NDArray[np.float32]:
-    """Standard error of each pixel's radiance divided by the radiance, ``(rows, cols, K)``.
+    """An upper estimate of the standard error of each pixel's radiance over the radiance.
 
     Radiance is ``L = sun k_dir + sum_j sky[j] k_sky[j] + offset`` with ``sun`` ``(K,)`` and
     ``sky`` ``(bases, K)`` the factors of the assembly at ``noise.wavelength_nm`` and ``offset``
-    ``(K,)`` what the atmosphere adds regardless of the surface. With ``g`` independent group
-    estimates ``L_g``: ``std(L_g) / sqrt(g) / mean(L_g)``. NaN where ``L`` is 0 or missing.
+    ``(K,)`` what the atmosphere adds regardless of the surface. With ``g`` group means
+    ``L_g``: ``std(L_g) / sqrt(g) / mean(L_g)``, ``(rows, cols, K)``; NaN where ``L`` is 0 or
+    missing.
 
-    From four groups a single pixel's value is itself uncertain by some 40 per cent; summarise
-    over many pixels (as a root mean square) for a figure to rely on.
+    It overstates the error because the scatter of parts of a sample set cannot see what
+    stratification across the parts gains (factors in ``docs/physics/rendering.md``); with
+    ``settings.noise_sub_nets`` it is unbiased for that noisier render. From four groups one
+    pixel's value is itself uncertain by some 40 per cent: summarise over many pixels.
     """
     radiance = noise.k_dir * np.asarray(sun, np.float64) + np.einsum(
         "gbrck,bk->grck", noise.k_sky, np.asarray(sky, np.float64)
@@ -408,6 +414,7 @@ class Renderer:
             sky_sampling=len(self.sky_bases) > 1 if s.sky_sampling is None else s.sky_sampling,
             samples_per_batch=s.samples_per_batch,
             buffer_limit=s.buffer_limit,
+            noise_sub_nets=s.noise_sub_nets,
         )
         wavelengths = np.array(s.noise_wavelength_nm, np.float64)
         noise_spectra = None

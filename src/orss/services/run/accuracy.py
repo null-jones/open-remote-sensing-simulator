@@ -39,11 +39,13 @@ __all__ = [
     "ViewAngleError",
     "assembly_factors",
     "dark_radiance",
+    "noise_brief",
     "noise_layer_description",
     "noise_layer_name",
     "noise_summary",
     "noise_text",
     "noise_wavelengths",
+    "view_angle_brief",
     "view_angle_error",
     "view_angle_errors",
     "view_angle_text",
@@ -200,9 +202,10 @@ def noise_layer_name(wavelength_nm: float) -> str:
 
 def noise_layer_description(wavelength_nm: float) -> str:
     return (
-        f"Sampling noise: standard error of the radiance at {wavelength_nm:g} nm as a fraction "
-        "of the pixel's radiance. From four groups of samples, so a single pixel's value is "
-        "itself uncertain by about 40 %: use medians over many pixels."
+        f"UPPER ESTIMATE of the sampling noise: standard error of the radiance at "
+        f"{wavelength_nm:g} nm as a fraction of the pixel's radiance; about 1.5 times the true "
+        "noise in full shadow, 1.5 to 2 times in sunlight and 4 times in part shadow. "
+        "One pixel's value is itself uncertain by about 40 %: use medians over many pixels."
     )
 
 
@@ -259,33 +262,73 @@ def noise_summary(
     return summary
 
 
+def _worst_noise(summary: Mapping[str, Mapping[str, Any]]) -> float | None:
+    """The larger typical noise in shadow, if many pixels say it is above the warning level."""
+    shadowed = summary["shadowed"]
+    if shadowed["pixels"] < NOISE_MIN_PIXELS:
+        return None
+    worst = max((v for v in shadowed["median"] if v is not None), default=0.0)
+    return float(worst) if worst > NOISE_WARNING else None
+
+
+def _samples_needed(worst: float, samples_per_pixel: int) -> int:
+    return int(2 ** math.ceil(math.log2(samples_per_pixel * (worst / NOISE_WARNING) ** 2)))
+
+
+def noise_brief(
+    summary: Mapping[str, Mapping[str, Any]], samples_per_pixel: int, *, preview: bool = False
+) -> str | None:
+    """:func:`noise_text` in one line, for a terminal."""
+    worst = _worst_noise(summary)
+    if worst is None:
+        return None
+    needed = _samples_needed(worst, samples_per_pixel)
+    more = ""
+    if preview:
+        more = "; a full run has more samples"
+    elif needed <= MAX_SAMPLES:
+        more = f"; samples_per_pixel: {needed} should bring it to {NOISE_WARNING:.0%}"
+    return (
+        f"Shadows are noisy: typically at most {worst:.0%} of radiance there (an upper "
+        f"estimate){more}."
+    )
+
+
+def view_angle_brief(found: ViewAngleError) -> str:
+    """:func:`view_angle_text` in one line, for a terminal."""
+    direction = "high" if found.error > 0 else "low"
+    return (
+        f"One view angle for the frame: dark targets at the {found.place} read about "
+        f"{100 * abs(found.error):.1f} % too {direction} at {found.wavelength_nm:.0f} nm."
+    )
+
+
 def noise_text(
     summary: Mapping[str, Mapping[str, Any]],
     wavelength_nm: Sequence[float],
     samples_per_pixel: int,
 ) -> str | None:
     """The key note on noise in shadow, or None where it is small or too few pixels tell."""
+    worst = _worst_noise(summary)
+    if worst is None:
+        return None
     shadowed = summary["shadowed"]
-    if shadowed["pixels"] < NOISE_MIN_PIXELS:
-        return None
-    values = [v for v in shadowed["median"] if v is not None]
-    worst = max(values, default=0.0)
-    if worst <= NOISE_WARNING:
-        return None
     levels = " and ".join(
         f"{v:.0%} at {w:g} nm" for w, v in zip(wavelength_nm, shadowed["median"], strict=True)
     )
     # Noise falls as one over the square root of the samples (stratified samples a little
-    # faster); nets like powers of two.
-    needed = 2 ** math.ceil(math.log2(samples_per_pixel * (worst / NOISE_WARNING) ** 2))
+    # faster) and the figure overstates it, so this errs towards too many; nets like powers of
+    # two.
+    needed = _samples_needed(worst, samples_per_pixel)
     how = (
-        f"about {needed} samples per pixel (samples_per_pixel) would bring it to "
-        f"{NOISE_WARNING:.0%}"
+        f"{needed} samples per pixel (samples_per_pixel) should bring it to "
+        f"{NOISE_WARNING:.0%}, a conservative figure since the estimate is high"
         if needed <= MAX_SAMPLES
         else f"even {MAX_SAMPLES} samples per pixel would not bring it to {NOISE_WARNING:.0%}"
     )
     return (
-        f"Pixels in full shadow are noisy: their typical (median) sampling noise is {levels} of "
-        f"the radiance. It is shared between bands, so it can pass for real variation and "
+        f"Pixels in full shadow are noisy: an upper estimate of their typical (median) sampling "
+        f"noise is {levels} of the radiance (about 1.5 times the true noise in a test scene at 64 "
+        f"samples). It is shared between bands, so it can pass for real variation and "
         f"averaging bands does not remove it; {how}."
     )

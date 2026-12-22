@@ -40,7 +40,9 @@ _GAS_ATMOSPHERE_S = 6.0
 _GAS_ATMOSPHERE_PER_NM_S = 22.0 / 2100.0
 _SAMPLES_PER_S = 5.0e5
 _ASSEMBLY_POINTS_PER_S = 1.2e7
-#: How much longer than the figure a busy or smaller machine may take.
+#: The range quoted around the modelled time: a little faster on a quiet machine (the car park
+#: demo, modelled at about 4 minutes, has run in 3.6), much slower on a busy or smaller one.
+_FAST_FACTOR = 0.7
 _SLOW_FACTOR = 3.0
 _PROCESS_BYTES = 600_000_000
 #: The store's metadata (with provenance), the picture and the summary, whatever the size.
@@ -79,7 +81,7 @@ class RunEstimate:
         """One line for a person or a model."""
         return (
             f"{self.columns} x {self.rows} pixels at {self.samples_per_pixel} samples: "
-            f"{_duration(self.time_s)} to {_duration(self.time_max_s)}, about "
+            f"{_duration(self.time_s)} to {_duration(self.time_max_s)}, at most about "
             f"{self.memory_bytes / 1e9:.1f} GB of memory and {self.disk_bytes / 1e9:.2f} GB of "
             "disk while it runs"
         )
@@ -187,7 +189,7 @@ def estimate_run(
         camera.rows,
         camera.columns,
         samples,
-        seconds,
+        _FAST_FACTOR * seconds,
         _SLOW_FACTOR * seconds + 10.0,
         memory,
         pixels * scratch,

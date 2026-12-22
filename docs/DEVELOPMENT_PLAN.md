@@ -384,6 +384,7 @@ openspeclib 0.3.0 provides 47,552 spectra across USGS splib07, ECOSTRESS, curate
 | Layer | Source | Licence note |
 |---|---|---|
 | Terrain | Copernicus DEM GLO-30; USGS 3DEP lidar where available | Free with attribution; public domain |
+| Buildings, roads, land use, trees | OpenStreetMap extracts, turned into scenes by WP-2.10 | ODbL; attribution on images, share-alike on derived databases |
 | Buildings | Overture (height, floors, roof shape); Microsoft Global ML Building Footprints | ODbL; CDLA-Permissive-2.0 |
 | Land cover | ESA WorldCover, Dynamic World | CC BY 4.0 |
 | Open 3D city models | 3DBAG (Netherlands), swissBUILDINGS3D, PLATEAU (Japan) | CC BY 4.0 or similar |
@@ -574,6 +575,7 @@ Durations assume one to two engineers and are estimates.
 ```
 orss/
   core/         spectral grids, units, resampling
+  geo/          places on Earth: map projections and local frames
   specs/        shared base for config documents: model base, id and path rules, issue types (no numerical dependencies)
   materials/    openspeclib packs, BRDF models, USD schema
   atmosphere/   backend interface, libRadtran / 6S / Eradiate adapters, LUT cache, sky

@@ -40,6 +40,7 @@ _CONFLICT = (
     "store_changed",
     "document_edited",
     "run_output",
+    "hand_edit_not_discardable",
 )
 _INVALID = (
     "render_error",
@@ -63,6 +64,7 @@ _INVALID = (
     "mesh_format",
     "run_request",
     "invalid_surface_parameter",
+    "invalid_recipe_parameter",
 )
 _STORED_DATA = (
     # What is on disk is damaged or from a newer ORSS: the message says what, and it is not a
@@ -194,6 +196,9 @@ INTERNAL_CODES: frozenset[str] = frozenset(
         "outside_analytic_validity",
         "solar_spectrum_file",
         "solar_spectrum_file_not_found",
+        "geo_error",
+        "invalid_geo_value",
+        "outside_projection",
     }
 )
 """Codes that answer 500: no request to this API can cause them except through a fault of ours.

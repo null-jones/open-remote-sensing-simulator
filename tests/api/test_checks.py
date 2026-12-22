@@ -1,0 +1,254 @@
+"""WP-2.2b: run checks, plan and hand-edited files over HTTP."""
+
+import os
+from pathlib import Path
+
+import httpx
+import pytest
+from apihelpers import EXAMPLES, Server
+from typer.testing import CliRunner
+
+from orss.api import server as api_server
+from orss.cli.main import app as cli
+from orss.services.geometry.models import GeometryProblem
+from orss.services.geometry.report import _lines, _locate
+from orss.services.specs.serialization import MAX_DOCUMENT_BYTES
+
+DOCUMENTS = "/projects/survey/documents"
+RUN = "/projects/survey/runs/s2"
+
+
+def example(name: str) -> str:
+    return (EXAMPLES / name).read_text("utf-8")
+
+
+def put(client: httpx.Client, kind: str, name: str, content: str, base: object = None) -> None:
+    response = client.put(
+        f"{DOCUMENTS}/{kind}/{name}", json={"content": content, "base_revision": base}
+    )
+    assert response.status_code in (200, 201), response.text
+
+
+@pytest.fixture
+def run(client: httpx.Client, project: str) -> None:
+    put(client, "scene", "flat_site", example("scenes/flat_site.yaml"))
+    put(client, "run", "s2", example("flat_site_sentinel2.run.yaml"))
+
+
+def scene_file(server: Server) -> Path:
+    return server.workspace / "survey" / "documents" / "scenes" / "flat_site.yaml"
+
+
+def test_check_reports_summary_and_locates_objects(client: httpx.Client, run: None) -> None:
+    report = client.get(f"{RUN}/check").json()
+    assert report["revision"] == 1
+    assert [i["kind"] for i in report["inputs"]] == ["scene", "sensor", "atmosphere"]
+    assert report["summary"]["image"]["columns"] > 0
+    assert report["problems"] == []
+    assert "Summary" in report["text"]
+
+    # A panel moved far outside the picture is named, at its line in the stored scene.
+    stored = client.get(f"{DOCUMENTS}/scene/flat_site").json()["text"]
+    moved = stored.replace("[-40.0, 0.0, 0.01]", "[9000.0, 0.0, 0.01]")
+    put(client, "scene", "flat_site", moved, base=1)
+    changed = client.get(f"{RUN}/check").json()
+    assert changed["key"] != report["key"]
+    lines = moved.splitlines()
+    named = [o for p in changed["problems"] for o in p["objects"]]
+    assert [o["id"] for o in named] == ["panel_dark"]
+    for source in named:
+        assert source["section"] == "objects"
+        assert lines[source["line"] - 1].strip() == f"{source['key']}:"
+
+
+def test_plan_is_a_png_cached_by_revision(client: httpx.Client, run: None) -> None:
+    first = client.get(f"{RUN}/plan.png")
+    assert first.status_code == 200
+    assert first.content.startswith(b"\x89PNG")
+    etag = first.headers["etag"]
+    assert etag.strip('"') == client.get(f"{RUN}/check").json()["key"]
+    again = client.get(f"{RUN}/plan.png", headers={"If-None-Match": etag})
+    assert again.status_code == 304
+
+    stored = client.get(f"{DOCUMENTS}/scene/flat_site").json()["text"]
+    put(client, "scene", "flat_site", stored.replace("[40.0, 0.0", "[60.0, 0.0"), base=1)
+    after = client.get(f"{RUN}/plan.png", headers={"If-None-Match": etag})
+    assert after.status_code == 200
+    assert after.headers["etag"] != etag
+
+
+def test_plan_goes_through_the_image_queue(client: httpx.Client, server: Server, run: None) -> None:
+    gate = server.app.state.context.heavy
+    gate._admitted = gate._capacity  # every place taken
+    try:
+        for route in ("check", "plan.png"):
+            response = client.get(f"{RUN}/{route}")
+            assert (response.status_code, response.json()["code"]) == (503, "busy")
+    finally:
+        gate._admitted = 0
+
+
+def test_a_run_that_does_not_hold_together_says_why(client: httpx.Client, run: None) -> None:
+    missing = client.get("/projects/survey/runs/nothing/check")
+    assert (missing.status_code, missing.json()["code"]) == (404, "document_not_found")
+    stored = client.get(f"{DOCUMENTS}/scene/flat_site").json()["text"]
+    broken = stored.replace("material: grass", "material: nothing", 1)
+    response = client.put(
+        f"{DOCUMENTS}/scene/flat_site", json={"content": broken, "base_revision": 1}
+    )
+    assert response.status_code == 422  # a scene that cannot be checked is never saved
+
+
+def _edits(client: httpx.Client) -> list[dict[str, object]]:
+    response = client.get("/projects/survey/file-edits")
+    assert response.status_code == 200, response.text
+    edits: list[dict[str, object]] = response.json()
+    return edits
+
+
+FILE = f"{DOCUMENTS}/scene/flat_site/file"
+
+
+def test_a_hand_edit_is_listed_shown_and_taken_in(
+    client: httpx.Client, server: Server, run: None
+) -> None:
+    assert _edits(client) == []
+    path = scene_file(server)
+    path.write_text(path.read_text().replace("solar_zenith_deg: 35.0", "solar_zenith_deg: 50.0"))
+    (edit,) = _edits(client)
+    assert (edit["kind"], edit["name"]) == ("scene", "flat_site")
+
+    shown = client.get(FILE).json()
+    assert "+  solar_zenith_deg: 50.0" in shown["diff"]
+    assert shown["can_take_in"] is True
+    assert shown["recovery"] == "history"
+
+    taken = client.post(f"{FILE}/take-in", json={"author": "studio"})
+    assert taken.json()["revision"]["number"] == 2
+    assert _edits(client) == []
+
+
+def test_a_discarded_edit_can_be_got_back_from_the_history(
+    client: httpx.Client, server: Server, run: None
+) -> None:
+    path = scene_file(server)
+    saved = path.read_text()
+    path.write_text(saved.replace("solar_zenith_deg: 35.0", "solar_zenith_deg: 50.0"))
+    digest = client.get(FILE).json()["digest"]
+
+    stale = client.post(f"{FILE}/discard", json={"digest": "0" * 64})
+    assert (stale.status_code, stale.json()["code"]) == (409, "revision_conflict")
+    assert "50.0" in path.read_text()
+
+    done = client.post(f"{FILE}/discard", json={"digest": digest}).json()
+    assert done["recovery"] == "history"
+    assert path.read_text() == saved
+    assert _edits(client) == []
+    kept = client.get(f"{DOCUMENTS}/scene/flat_site", params={"revision": 2}).json()
+    assert "solar_zenith_deg: 50.0" in kept["text"]
+    now = client.get(f"{DOCUMENTS}/scene/flat_site").json()
+    assert (now["revision"]["number"], now["text"]) == (3, saved)
+
+
+@pytest.mark.parametrize(
+    ("change", "takeable"),
+    [(lambda text: text + "nonsense: [\n", False), (lambda text: "# a note\n" + text, True)],
+    ids=["invalid", "comment-only"],
+)
+def test_an_edit_that_history_cannot_hold_says_so(
+    client: httpx.Client, server: Server, run: None, change: object, takeable: bool
+) -> None:
+    path = scene_file(server)
+    saved = path.read_text()
+    edited = change(saved)  # type: ignore[operator]
+    path.write_text(edited)
+    shown = client.get(FILE).json()
+    assert shown["can_take_in"] is takeable
+    assert shown["recovery"] == "file"
+    assert "NOT be in the history" in shown["recovery_note"]
+    if not takeable:
+        refused = client.post(f"{FILE}/take-in", json={})
+        assert refused.status_code == 422
+        assert path.read_text() == edited
+
+    done = client.post(f"{FILE}/discard", json={"digest": shown["digest"]}).json()
+    assert done["recovery"] == "file"
+    assert path.read_text() == saved
+    kept = list((server.workspace / "survey" / "revisions" / "objects").glob("*.yaml"))
+    assert edited in [k.read_text() for k in kept]
+    history = client.get(f"{DOCUMENTS}/scene/flat_site/history").json()
+    assert len(history["revisions"]) == 1
+
+
+def test_a_file_never_saved_can_be_taken_in_but_not_discarded(
+    client: httpx.Client, server: Server, run: None
+) -> None:
+    path = scene_file(server).with_name("handmade.yaml")
+    path.write_text(scene_file(server).read_text())
+    shown = client.get(f"{DOCUMENTS}/scene/handmade/file").json()
+    assert (shown["can_discard"], shown["recovery"]) == (False, "none")
+    refused = client.post(
+        f"{DOCUMENTS}/scene/handmade/file/discard", json={"digest": shown["digest"]}
+    )
+    assert (refused.status_code, refused.json()["code"]) == (409, "hand_edit_not_discardable")
+    assert path.exists()
+    assert client.post(f"{DOCUMENTS}/scene/handmade/file/take-in", json={}).status_code == 200
+    assert client.get(f"{DOCUMENTS}/scene/handmade/file").status_code == 404
+
+
+@pytest.mark.parametrize("why", ["too-large", "unreadable"])
+def test_work_that_cannot_be_kept_is_never_discarded(
+    client: httpx.Client, server: Server, run: None, why: str
+) -> None:
+    path = scene_file(server)
+    edited = path.read_text() + "# " + "x" * (MAX_DOCUMENT_BYTES if why == "too-large" else 1)
+    path.write_text(edited)
+    if why == "unreadable":
+        path.chmod(0o200)
+        if os.access(path, os.R_OK):  # pragma: no cover - running as root
+            pytest.skip("permissions do not stop this user reading")
+    try:
+        shown = client.get(FILE).json()
+        assert (shown["can_discard"], shown["recovery"]) == (False, "none")
+        assert "yourself" in shown["recovery_note"]
+        refused = client.post(f"{FILE}/discard", json={"digest": shown["digest"]})
+        assert (refused.status_code, refused.json()["code"]) == (409, "hand_edit_not_discardable")
+    finally:
+        path.chmod(0o644)
+    assert path.read_text() == edited
+
+
+def test_serve_says_how_to_build_the_studio(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(api_server, "serve", lambda *args, **kwargs: None)
+    arguments = ["serve", "--workspace", str(tmp_path / "w"), "--studio", str(tmp_path / "none")]
+    unbuilt = CliRunner().invoke(cli, arguments)
+    assert unbuilt.exit_code == 0, unbuilt.output
+    assert "mise run studio-setup && mise run studio-build" in unbuilt.output
+    (tmp_path / "none").mkdir()
+    (tmp_path / "none" / "index.html").write_text("<!doctype html>")
+    built = CliRunner().invoke(cli, arguments)
+    assert "has not been built" not in built.output
+    assert "Web Studio: http://127.0.0.1:8000/" in built.output
+
+
+def test_copies_and_groups_are_found_where_they_are_written() -> None:
+    scene = """objects:
+  body:
+    group: car
+  wheel:
+    group: car
+scatter:
+  trees: {}
+"""
+    problem = GeometryProblem(
+        code="x", message="y", count=4, objects=("wheel", "car", "trees-0002", "gone")
+    )
+    found = _locate(problem, _lines(scene)).objects
+    assert [(o.section, o.key, o.line) for o in found] == [
+        ("objects", "wheel", 4),
+        ("objects", "body", 2),
+        ("scatter", "trees", 7),
+        (None, None, None),
+    ]
