@@ -42,6 +42,7 @@ from pathlib import Path
 import orss
 from orss.services import settling
 from orss.services.environment import ComponentStatus, EnvironmentReport, collect_report
+from orss.services.renderer_state import RendererState, check_renderer
 
 __all__ = [
     "Finding",
@@ -335,10 +336,19 @@ def components(findings: Findings | None) -> tuple[ComponentStatus, ...]:
     return tuple(listed)
 
 
+def renderer_component(state: RendererState) -> ComponentStatus:
+    """The renderer as ``orss doctor`` lists it, with the reason an import failed."""
+    detail = "ready" if state.can_simulate else (state.message or "the import did not finish")
+    if state.reason:
+        detail = f"cannot be imported ({state.reason}); reinstall: {state.command}"
+    return ComponentStatus("Renderer", False, bool(state.can_simulate), detail)
+
+
 def doctor_report() -> EnvironmentReport:
     """:func:`~orss.services.environment.collect_report` with what :func:`find_data` finds."""
     report = collect_report()
-    return replace(report, components=(*report.components, *components(find_data())))
+    renderer = renderer_component(check_renderer())
+    return replace(report, components=(*report.components, renderer, *components(find_data())))
 
 
 def _project_name(folder: Path) -> str | None:
