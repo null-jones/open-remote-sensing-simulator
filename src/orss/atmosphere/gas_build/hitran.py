@@ -20,7 +20,7 @@ from typing import IO, Any
 
 from orss.errors import GasBuildError
 
-__all__ = ["HOST", "HitranClient", "key_file_path", "read_api_key"]
+__all__ = ["HOST", "HitranClient", "NoLinesError", "key_file_path", "read_api_key"]
 
 HOST = "https://hitran.org"
 _ENV = "HITRAN_API_KEY"
@@ -29,6 +29,10 @@ _SAFE_NAME = re.compile(r"[A-Za-z0-9_+.-]+")
 _CHUNK = 1 << 20
 
 Opener = Callable[[str], IO[bytes]]
+
+
+class NoLinesError(GasBuildError):
+    """HITRAN answered 404 to a query for lines: the range holds none for these isotopologues."""
 
 
 def key_file_path() -> Path:
@@ -71,7 +75,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def _default_open(url: str) -> IO[bytes]:
     opener = urllib.request.build_opener(_NoRedirect)
-    request = urllib.request.Request(url, headers={"User-Agent": "orss-gas-table-build"})  # noqa: S310
+    request = urllib.request.Request(url, headers={"User-Agent": "gas-table-build"})  # noqa: S310
     return opener.open(request, timeout=600)  # type: ignore[no-any-return]
 
 
@@ -92,7 +96,9 @@ class HitranClient:
         self.requests_made += 1
         body, problem = self._try(path.replace("{key}", key), target, key)
         if problem:
-            raise GasBuildError(f"HITRAN request for {what} failed: {problem}. Not retried.")
+            empty = keyed and problem.startswith("HTTP 404")
+            kind = NoLinesError if empty else GasBuildError
+            raise kind(f"HITRAN request for {what} failed: {problem}. Not retried.")
         return body
 
     def _try(self, path: str, target: Path | None, key: str) -> tuple[bytes, str]:

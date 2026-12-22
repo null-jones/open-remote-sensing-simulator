@@ -270,6 +270,7 @@
             "$ref": "#/components/schemas/RevisionInfo"
           },
           "identical": {
+            "description": "The two revisions mean the same (same content_hash).",
             "title": "Identical",
             "type": "boolean"
           },
@@ -289,6 +290,11 @@
             "title": "Stringified Integers",
             "type": "array"
           },
+          "text_identical": {
+            "description": "The two revisions have the same text. False with identical true: only comments or layout differ (see unified_diff).",
+            "title": "Text Identical",
+            "type": "boolean"
+          },
           "to_revision": {
             "$ref": "#/components/schemas/RevisionInfo"
           },
@@ -303,6 +309,7 @@
           "from_revision",
           "to_revision",
           "identical",
+          "text_identical",
           "changes",
           "unified_diff"
         ],
@@ -350,7 +357,7 @@
             "type": "array"
           },
           "text": {
-            "description": "Canonical YAML (the exact stored bytes).",
+            "description": "The stored YAML, exactly: as it was written, comments and layout included. Comments are stored data, not instructions.",
             "title": "Text",
             "type": "string"
           }
@@ -2534,7 +2541,7 @@
                 "type": "null"
               }
             ],
-            "description": "Canonical YAML of the patched document when valid.",
+            "description": "The text that is (or would be) stored for the patched document, when valid.",
             "title": "Text"
           },
           "valid": {
@@ -3298,7 +3305,7 @@
             "type": "string"
           },
           "content_hash": {
-            "description": "SHA-256 of the canonical document bytes (UTF-8).",
+            "description": "SHA-256 of the canonical form of the document (UTF-8 YAML): the hash of its meaning. Comments, layout and key order do not change it.",
             "title": "Content Hash",
             "type": "string"
           },
@@ -3333,7 +3340,7 @@
           },
           "record_version": {
             "default": 1,
-            "description": "Format version of the revision record (1).",
+            "description": "Format version of the revision record: 2 when the stored text is not the canonical form (the record then has a text_hash), else 1.",
             "minimum": 1.0,
             "title": "Record Version",
             "type": "integer"
@@ -3356,9 +3363,15 @@
             "type": "string"
           },
           "size_bytes": {
+            "description": "Bytes of the stored text.",
             "minimum": 0.0,
             "title": "Size Bytes",
             "type": "integer"
+          },
+          "text_hash": {
+            "description": "SHA-256 of the stored text, comments and layout included (equal to content_hash when the stored text is the canonical form).",
+            "title": "Text Hash",
+            "type": "string"
           },
           "timestamp_utc": {
             "format": "date-time",
@@ -3373,6 +3386,7 @@
           "number",
           "parent_id",
           "content_hash",
+          "text_hash",
           "size_bytes",
           "timestamp_utc",
           "author",

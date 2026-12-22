@@ -9,6 +9,7 @@ from orss.errors import DocumentEditedError, DocumentNotFoundError, RevisionConf
 from orss.services.projects import (
     create_project,
     discard_document_edit,
+    document_history,
     documents,
     file_edits,
     get_document,
@@ -53,7 +54,7 @@ def _hand_edit(root: Path, zenith: str = "20.0") -> str:
     text = (
         _view(root)
         .read_text("utf-8")
-        .replace("solar_zenith_deg: 30.0", f"solar_zenith_deg: {zenith}")
+        .replace("solar_zenith_deg: 30,", f"solar_zenith_deg: {zenith},")
     )
     _view(root).write_text(f"# mine\n{text}", "utf-8")
     return _view(root).read_text("utf-8")
@@ -110,12 +111,27 @@ def test_take_in_makes_the_edit_a_revision(root: Path) -> None:
     assert not take_in_edits(root, "scene", "main").created
 
 
-def test_an_edit_of_comments_only_is_taken_in_without_a_revision(root: Path) -> None:
+def test_an_edit_of_comments_only_is_taken_in_as_a_revision(root: Path) -> None:
+    """WP-2.0c: a comment-only edit is kept, and means what it meant before."""
     _view(root).write_text("# note\n" + _view(root).read_text("utf-8"), "utf-8")
+    saved = take_in_edits(root, "scene", "main")
+    assert saved.created
+    assert saved.revision is not None
+    assert (
+        saved.revision.content_hash
+        == document_history(root, "scene", "main").revisions[1].content_hash
+    )
+    assert file_edits(root) == ()
+    assert _view(root).read_text("utf-8").startswith("# note\n")
+
+
+def test_an_edit_of_line_ends_only_is_no_revision(root: Path) -> None:
+    """WP-2.0c: line ends are normalised, so a CRLF copy of the file is no change."""
+    _view(root).write_bytes(_view(root).read_bytes().replace(b"\n", b"\r\n"))
     saved = take_in_edits(root, "scene", "main")
     assert not saved.created
     assert file_edits(root) == ()
-    assert not _view(root).read_text("utf-8").startswith("#")
+    assert b"\r" not in _view(root).read_bytes()
 
 
 def test_an_invalid_edit_is_reported_and_left(root: Path) -> None:

@@ -13,7 +13,7 @@ from orss.atmosphere.gas import (
     load_gas_table,
     standard_profile,
 )
-from orss.atmosphere.gas_build import build, reduce, report, scenarios
+from orss.atmosphere.gas_build import build, lines, reduce, report, scenarios
 from orss.errors import GasBuildError, GasFitError
 
 GREY_CM2 = 2e-22
@@ -54,10 +54,12 @@ def small_grid() -> reduce.Grid:
 
 def test_the_default_grid_matches_the_run_grid_bins() -> None:
     grid = reduce.Grid.default()
-    assert grid.cell_edges_nm.size == 2102
-    assert grid.cell_edges_nm[[0, -1]] == pytest.approx([399.5, 2500.5], abs=1e-9)
+    assert grid.cell_edges_nm.size == 2131
+    assert grid.cell_edges_nm[[0, -1]] == pytest.approx([399.5, 2529.5], abs=1e-9)
+    # The wings of the lines asked for reach the last cell.
+    assert 1e7 / grid.cell_edges_nm[-1] - 25 >= lines.NUMIN_CM1
     chunks = reduce.chunk_cells(grid)
-    assert [c for chunk in chunks for c in chunk] == list(range(2101))
+    assert [c for chunk in chunks for c in chunk] == list(range(2130))
     for chunk in chunks:
         span = 1e7 / grid.cell_edges_nm[chunk.start] - 1e7 / grid.cell_edges_nm[chunk.stop]
         assert len(chunk) <= 48
