@@ -39,6 +39,22 @@ objects:                       # keyed by object id
     material: concrete
     semantic_class: building
     instance_id: 3
+  # A truck made of two boxes. The same group, instance_id and semantic_class make them one
+  # thing: they may overlap, share one instance label and are reported as "truck".
+  truck_cab:
+    geometry: {type: box, size_m: [2, 2.5, 2.8]}
+    transform: {translation_m: [23.2, -5, 1.4]}
+    material: red_paint
+    semantic_class: vehicle
+    instance_id: 5
+    group: truck
+  truck_trailer:
+    geometry: {type: box, size_m: [5, 2.5, 3]}
+    transform: {translation_m: [20, -5, 1.5]}
+    material: white_paint
+    semantic_class: vehicle
+    instance_id: 5
+    group: truck
   lawn:                         # a flat patch just above the ground
     geometry: {type: plane, size_m: [20, 15]}
     transform: {translation_m: [0, -20, 0.01]}

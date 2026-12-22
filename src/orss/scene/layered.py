@@ -199,15 +199,47 @@ class CompiledScene:
     materials: tuple[CompiledMaterial, ...]
     surfaces: tuple[CompiledSurface, ...]
     assignments: tuple[tuple[int, str | None, int], ...]
-    """``(instance_id, slot, index into surfaces)``; slot ``None`` is the object's material."""
+    """``(instance_id, slot, index into surfaces)``; slot ``None`` is the object's material.
+    The objects of a group share an ``instance_id``, so it may appear with several surfaces."""
+    object_assignments: tuple[tuple[str, str | None, int], ...] = ()
+    """The same by object id (the ground is not an object)."""
+
+    @cached_property
+    def _by_object(self) -> dict[tuple[str, str | None], int]:
+        return {(name, slot): number for name, slot, number in self.object_assignments}
+
+    @cached_property
+    def _mixed(self) -> frozenset[int]:
+        """Instances (groups) whose objects do not all have the same surfaces."""
+        seen: dict[tuple[int, str | None], set[int]] = {}
+        for instance, slot, number in self.assignments:
+            seen.setdefault((instance, slot), set()).add(number)
+        return frozenset(instance for (instance, _), found in seen.items() if len(found) > 1)
 
     @cached_property
     def _lookup(self) -> dict[tuple[int, str | None], int]:
         return {(instance, slot): number for instance, slot, number in self.assignments}
 
-    def surface(self, instance_id: int, slot: str | None = None) -> CompiledSurface:
-        """The surface of an object (0: the ground); an unmapped slot uses the material."""
-        found = self._lookup.get((instance_id, slot), self._lookup.get((instance_id, None)))
+    def surface(
+        self, instance_id: int, slot: str | None = None, *, object_id: str | None = None
+    ) -> CompiledSurface:
+        """The surface of an object (0: the ground); an unmapped slot uses the material.
+
+        Give ``object_id`` for an object of a group, whose members may differ.
+
+        Raises:
+            InvalidSurfaceParameterError: there is no such instance or object, or
+                ``object_id`` is needed and missing.
+        """
+        if object_id is not None:
+            found = self._by_object.get((object_id, slot), self._by_object.get((object_id, None)))
+        elif instance_id in self._mixed:
+            raise InvalidSurfaceParameterError(
+                "object_id",
+                f"is needed: instance {instance_id!r} is a group whose objects differ in surface",
+            )
+        else:
+            found = self._lookup.get((instance_id, slot), self._lookup.get((instance_id, None)))
         if found is None:
             raise InvalidSurfaceParameterError(
                 "instance_id", f"must be an instance of the scene, got {instance_id!r}"
@@ -564,9 +596,13 @@ def compile_scene(
     assignments: list[tuple[int, str | None, int]] = [
         (0, None, surface(scene.ground.material, None))
     ]
-    for obj in scene.objects.values():
+    by_object: list[tuple[str, str | None, int]] = []
+    for name, obj in scene.objects.items():
         if obj.material is not None:
-            assignments.append((obj.instance_id, None, surface(obj.material, obj)))
+            by_object.append((name, None, surface(obj.material, obj)))
         for slot, material in sorted((obj.slots or {}).items()):
-            assignments.append((obj.instance_id, slot, surface(material, obj)))
-    return CompiledScene(tuple(table.materials), tuple(surfaces), tuple(assignments))
+            by_object.append((name, slot, surface(material, obj)))
+    assignments += [(scene.objects[n].instance_id, slot, number) for n, slot, number in by_object]
+    return CompiledScene(
+        tuple(table.materials), tuple(surfaces), tuple(assignments), tuple(by_object)
+    )
