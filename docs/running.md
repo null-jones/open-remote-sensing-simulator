@@ -69,6 +69,8 @@ These environment variables apply to it:
 | `ORSS_TABLE_CACHE_MB` | Size limit of that cache, default 500; the tables unused longest are removed first |
 | `ORSS_SCENE_CACHE` | A scene text is validated once per process and remembered in memory. `off` switches that off |
 | `ORSS_SCENE_CACHE_MB` | Memory for the remembered scenes, default 128 (an entry takes about five times the size of its text); 0 is off |
+| `ORSS_SURFACE_CACHE` | The calibration tables of layered surfaces are kept and reused, identical to the bit, which saves a few seconds in each new process. A directory, or `off` (`ORSS_TABLE_CACHE=off` turns it off too); default the user's cache folder |
+| `ORSS_SURFACE_CACHE_MB` | Size limit of that cache, default 50 |
 
 Exit status: 0 done; 1 the documents ask for something that cannot be done (every problem is
 listed with its document and field, and nothing has been rendered); 2 other failures; 130
@@ -124,6 +126,13 @@ and renamed. An interrupted or failed run leaves the directory as it was, and th
 directory is removed: by the run, by a small watcher process if the run is killed, or by the next
 run into the same place. The same documents,
 seed and pack give identical files.
+
+### The same bytes
+
+Identical files are promised for **the same machine and the same core** (the same seed,
+documents, pack and versions). ORSS can compute with its Python version or with the Rust core
+([rust.md](rust.md)); provenance records which (`extra.core`). The two agree to 1e-12, but equal
+bytes between them are not promised, and the provenance alone already differs.
 
 ## Reading the products
 
