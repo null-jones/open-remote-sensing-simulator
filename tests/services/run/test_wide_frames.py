@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import math
 import platform
@@ -14,6 +15,7 @@ import pytest
 from numpy.typing import NDArray
 from tests.services.run.conftest import RunWriter, sensor_document
 
+from orss.errors import SpecValidationError
 from orss.instrument import band_radiance
 from orss.io import Provenance, read_zarr
 from orss.render.assembly import ReflectanceBackground, assemble_block, environment_from
@@ -23,6 +25,7 @@ from orss.services.atmosphere import AtmosphereSetup
 from orss.services.run import load_run, run_file
 from orss.services.run import plan as plan_module
 from orss.services.run import renderer as renderer_module
+from orss.services.run import views as views_module
 
 REFLECTANCE = 0.2
 #: sha256 of the radiance bytes of the narrow run below as main 2346c56 wrote them
@@ -45,7 +48,7 @@ def _run(
 ) -> tuple[NDArray[np.float64], Provenance, list[str], Path]:
     options.setdefault("atmosphere", "midlatitude_summer_clear")
     options.setdefault("samples_per_pixel", 4)
-    run = write_run(_scene(), sensor, name=out.name, **options)
+    run = write_run(_scene(), sensor, name=f"{out.name}-run", **options)
     report = run_file(run, out, preview=False)
     with read_zarr(report.output_dir / report.product) as product:
         radiance = np.asarray(product["radiance"][...])
@@ -99,20 +102,12 @@ def test_each_pixel_of_a_wide_run_has_its_own_view(write_run: RunWriter, tmp_pat
     nm = plan.grid.wavelength_nm
     for row, col in [(0, 0), (0, 7), (7, 0), (7, 7), (4, 4)]:
         seen = pixel_geometry(camera, slice(row, row + 1), 0.0, 45.0, 90.0)
-        view = AtmosphereSetup(
-            grid=setup.grid,
-            state=setup.state,
-            geometry=type(setup.geometry)(
-                45.0,
-                90.0,
-                float(seen.view_zenith_deg[0, col]),
-                float(seen.view_azimuth_deg[0, col]),
-                setup.geometry.earth_sun_distance_au,
-                setup.geometry.sensor_altitude_m,
-            ),
-            backend=setup.backend,
-            warnings=(),
+        geometry = dataclasses.replace(
+            setup.geometry,
+            view_zenith_deg=float(seen.view_zenith_deg[0, col]),
+            view_azimuth_deg=float(seen.view_azimuth_deg[0, col]),
         )
+        view = dataclasses.replace(setup, geometry=geometry)
         tables = view.compute_tables()
         factors = [basis.horizontal_irradiance_factor for basis in tables.sky_bases]
         direct = REFLECTANCE * math.cos(math.radians(45.0)) / math.pi
@@ -130,13 +125,21 @@ def test_each_pixel_of_a_wide_run_has_its_own_view(write_run: RunWriter, tmp_pat
         np.testing.assert_allclose(radiance[row, col], means, rtol=1e-2, atol=0)
 
 
-def test_a_view_beyond_the_lattice_falls_back_to_one_and_says_so(
-    write_run: RunWriter, tmp_path: Path
-) -> None:
+def test_a_frame_seen_beyond_70_degrees_is_refused(write_run: RunWriter, tmp_path: Path) -> None:
+    """The centre is at 65 degrees, the far corners at 83."""
     sensor = sensor_document(pixels=16, gsd_m=20.0, altitude_m=500.0, view_zenith_deg=65.0)
+    with pytest.raises(SpecValidationError, match="up to 70 degrees"):
+        _run(write_run, tmp_path / "out", sensor)
+
+
+def test_a_wide_frame_without_views_takes_one_and_says_why(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(views_module, "MAX_VIEW_ASYMMETRY", 0.0)
+    sensor = sensor_document(pixels=16, gsd_m=12.0, altitude_m=120.0)
     _, provenance, warnings, _ = _run(write_run, tmp_path / "out", sensor)
     assert provenance.extra["view_geometry"]["atmosphere_path"] == "one view for the whole frame"
-    assert any("one view" in text and "more than 70 degrees" in text for text in warnings)
+    assert any("one view is used" in text and "asymmetry" in text for text in warnings)
 
 
 @pytest.mark.parametrize(("gsd_m", "warns"), [(3000.0, True), (100.0, False)])

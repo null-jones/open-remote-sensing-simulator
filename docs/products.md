@@ -51,7 +51,7 @@ value at each pixel centre of the frame, **written unblurred** and without noise
 sensor has blur (the radiance beside them is blurred). The ground is flat: a run on other ground
 that asks for them is refused. The provenance block records `view_geometry` for every run: the
 zenith angle at the ground, the camera's off-nadir angle and the distance at the image centre,
-and that the atmosphere used one view for the whole frame.
+and whether the atmosphere used one view for the whole frame or each pixel's own.
 
 North in the two azimuth layers is the scene's grid north (+y). It differs from true north, and
 from the geodetic north of agency angle bands, by about `x tan(latitude) / R` radians for a point

@@ -1030,3 +1030,15 @@ Measured against interpolation at the cell's middle and edge middles
 | 2 degrees | 0.43 / 0.16 | 0.46 / 0.07 | 0.08 / 0.04 |
 
 The maxima are at view zenith 60 to 70; below 45 degrees 2 degrees of spacing gives 0.18.
+
+### Radiance with each pixel's view
+
+`orss.render.view_assembly` writes a pixel's radiance as `A K_dir + sum_j B_j K_sky_j +
+C K_sky_iso + D`: `A`, `B_j` the two-way fields, `C` the sky returned by the surroundings, `D` the
+path radiance plus the light of the surroundings. At each control point the four come from the
+lattice nodes (`T_up` as a vertical depth, `A`, `B_j`, `C` as ratios to it, `D` in the logarithm),
+and between control points they are blended bilinearly over the image. The environment is one for
+the frame and independent of the view, so `C` and `D` are contracted with it once per node. At a
+node this is `assemble_block` to rounding. Checked on uniform ground seen 35 degrees off nadir
+from 120 m, 59 degrees corner to corner: every pixel tried within 0.5 percent of a solution of the
+atmosphere at its own angles, with and without gas lines, where one view is over 1 percent off.

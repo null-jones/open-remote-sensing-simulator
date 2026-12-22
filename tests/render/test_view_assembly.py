@@ -123,7 +123,7 @@ def test_each_pixel_of_uniform_ground_is_what_its_own_view_gives(
         truth = frame.direct(row, col)
         np.testing.assert_allclose(frame.radiance[row, col], truth, rtol=5e-3, atol=0)
         worst = max(worst, float(np.max(np.abs(one_view / truth - 1.0))))
-    assert worst > 2e-2  # one view for the frame would not pass
+    assert worst > 1e-2  # one view for the frame would be twice the tolerance off
 
 
 @pytest.mark.parametrize("name", ["clear", "gas"])
