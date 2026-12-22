@@ -15,13 +15,17 @@ from collections.abc import Callable
 import numpy as np
 import pytest
 from tests.render.render_helpers import WL, curve, parts_scene, plane, settings, z_of_means
+from validation.l1.radiometry import lobe_sky
 
+from orss.atmosphere.model import IsotropicSky
 from orss.errors import OutsideTerrainError, RenderError
 from orss.geo import ElevationGrid, GridCrs, LocalFrame, TerrainSurface, build_terrain, to_utm
 from orss.render.camera import Camera
+from orss.render.geometry import TriangleMesh
 from orss.render.intersect import available_backends
-from orss.render.materials import Lambertian
+from orss.render.materials import Lambertian, Texture
 from orss.render.renderer import Renderer, estimate_render
+from orss.render.terrain import _faces
 
 pytest.importorskip("embreex", reason="the 'render' extra is not installed")
 
@@ -386,6 +390,17 @@ def test_heights_are_above_the_ground_under_them():
     )
 
 
+def test_objects_are_measured_from_the_ground_under_them_away_from_the_origin():
+    terrain = terrain_of(slope_towards(90.0, 20.0), 50, 50)
+    under = -12.0 * math.tan(math.radians(20))
+    scene = parts_scene(
+        [(*plane(0.3, under + 2.0, at=(12.0, 0.0)), [0])], [Lambertian(RHO)], Lambertian(RHO)
+    )
+    camera = nadir(1, 2, 0.1, target_m=(12.0, 0.0, 0.0)).on_terrain(terrain)
+    (tile,) = Renderer(scene, camera, 0.0, 0.0, settings=settings(), terrain=terrain).tiles()
+    np.testing.assert_allclose(tile.truth.height_m, 2.0, atol=0.05)
+
+
 def test_rays_leaving_the_sides_are_counted_and_reported():
     slope = 35.0
     renderer = bare(terrain_of(slope_towards(250.0, slope), 100, 100), nadir(4, 4, 0.5))
@@ -460,3 +475,178 @@ def test_the_mitsuba_backend_traces_terrain_too():
         renderer = bare(terrain, camera, 70.0, azimuth, backend=backend, max_depth=1)
         results[backend] = transfer(renderer)[1].k_dir
     np.testing.assert_allclose(results["mitsuba"], results["embree"], rtol=2e-2, atol=1e-6)
+
+
+def test_the_faces_are_those_of_the_surface() -> None:
+    terrain = terrain_of(slope_towards(40.0, 10.0), 14, 10)
+    faces = _faces(*terrain.filled.shape)
+    assert faces.dtype == np.uint32
+    np.testing.assert_array_equal(faces, terrain.triangles())
+
+
+# -- single precision ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("slope", [35, 60])
+@pytest.mark.parametrize("cell", [2, 30, 90, 300])
+def test_steep_ground_does_not_shade_itself_whatever_the_cell(cell, slope):
+    """Seen at 5 cm pixels at the frame's origin, where the coordinates are small and only the
+    facet's size tells how far single precision puts a hit off the ground."""
+    terrain = terrain_of(slope_towards(217.0, slope), 10 * cell, 10 * cell, cell, cell)
+    camera = nadir(48, 48, 0.05, altitude_m=20000.0, target_m=(0.31 * cell, 0.17 * cell, 0.0))
+    tile, block = transfer(bare(terrain, camera, 40.0, 217.0, samples_per_pixel=64, max_depth=1))
+    assert not tile.truth.shadow_fraction.any()
+    exact = R * math.cos(math.radians(40 - slope)) / math.pi
+    np.testing.assert_allclose(block.k_dir, np.broadcast_to(exact, block.k_dir.shape), rtol=1e-3)
+
+
+def _patch(terrain: TerrainSurface, centre: float, size: float) -> TriangleMesh:
+    """A square lying on the terrain, ``size`` metres wide, around (centre, centre)."""
+    x = centre + size / 2 * np.array([-1.0, 1.0, 1.0, -1.0])
+    y = centre + size / 2 * np.array([-1.0, -1.0, 1.0, 1.0])
+    corners = np.column_stack([x, y, terrain.height(x, y)])
+    return TriangleMesh(corners, np.array([[0, 1, 2], [0, 2, 3]]))
+
+
+@pytest.mark.parametrize("centre", [0.0, 1860.0, 2900.0])
+def test_paint_on_high_ground_far_from_the_target_wins_over_it(centre):
+    """Paint on a plane that rises 370 m, seen with the camera's target at the origin."""
+    terrain = terrain_of(slope_towards(217.0, 10.0), 3000, 3000, 30, 30)
+    size = 100.0
+    paint = Lambertian(curve("p", 0.9, 0.9, 0.9))
+    mesh = _patch(terrain, centre, size)
+    scene = parts_scene([(mesh, np.eye(3, 4), [0] * len(mesh.slots))], [paint], Lambertian(RHO))
+    gsd = size * 0.9 / 32
+    pixels = 2 * int(centre / gsd + 16) + 2
+    camera = nadir(pixels, pixels, gsd, altitude_m=9000.0).on_terrain(terrain)
+    renderer = Renderer(
+        scene, camera, 40.0, 217.0,
+        settings=settings(samples_per_pixel=64, max_depth=1), terrain=terrain,
+    )  # fmt: skip
+    row, col = int(pixels / 2 - centre / gsd) - 14, int(pixels / 2 + centre / gsd) - 14
+    tile = renderer.trace_tile((row, col, 28, 28))
+    np.testing.assert_allclose(tile.truth.material_abundance[..., 0], 1.0, atol=1e-9)
+    assert not tile.truth.shadow_fraction.any()
+
+
+@pytest.mark.parametrize(("depth_m", "seen"), [(1e-5, True), (1e-3, False)])
+def test_at_the_target_only_what_is_within_rounding_under_the_ground_wins(depth_m, seen):
+    """A plateau 3000 m above the scene's origin, up a 45 degree ramp: the frame's origin is at
+    the target's height, so paint a millimetre under the ground stays under it."""
+    terrain = terrain_of(lambda x, y: np.clip(x, 0.0, 3000.0), 3600, 100, 100, 100)
+    x = 3300.0 + np.array([-2.0, 2.0, 2.0, -2.0])
+    y = np.array([-2.0, -2.0, 2.0, 2.0])
+    mesh = TriangleMesh(
+        np.column_stack([x, y, terrain.height(x, y) - depth_m]), np.array([[0, 1, 2], [0, 2, 3]])
+    )
+    scene = parts_scene(
+        [(mesh, np.eye(3, 4), [0] * len(mesh.slots))], [Lambertian(RHO)], Lambertian(RHO)
+    )
+    camera = nadir(4, 4, 0.5, target_m=(3300.0, 0.0, 0.0)).on_terrain(terrain)
+    (tile,) = Renderer(scene, camera, 30.0, 0.0, settings=settings(), terrain=terrain).tiles()
+    assert (tile.truth.instance_id == int(seen)).all()
+
+
+# -- what slips past the frame check ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(("where", "row"), [("near", 336), ("far", 0)])
+def test_what_slips_between_the_frame_checks_rays_is_missing_and_reported(where, row):
+    """A 4 m spike at the near edge, which rays pass under, and a 4 m slot in the far one,
+    which rays pass through: narrower than the 8 m between the check's rays."""
+    centre = 2048 / 256 / 2  # between two of them
+    rim, height, target_y = (-480.0, 60.0, -215.0) if where == "near" else (300.0, -60.0, 215.0)
+
+    def shape(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        beyond = y < rim if where == "near" else y > rim
+        return np.where((np.abs(x - centre) < 1.95) & beyond, height, 0.0)
+
+    target = (0.0, target_y, 0.0)
+    terrain = terrain_of(shape, 1064, 500)
+    camera = Camera(
+        400, 2048, 1.0, altitude_m=5000.0, view_zenith_deg=45.0, view_azimuth_deg=180.0,
+        target_m=target, projection="orthographic",
+    )  # fmt: skip
+    # the sun overhead: nothing seen from above is dark
+    renderer = bare(terrain, camera, 0.0, samples_per_pixel=4)
+    tile = renderer.trace_tile((row, 992, 64, 64))
+    assert tile.missed.any()
+    k = tile.transfer(WL).k_dir
+    assert np.isnan(k[tile.missed]).all()
+    assert (k[~tile.missed] > 0).all()  # nothing seen from below passes for shadow
+    assert any(f"{int(tile.missed.sum())} pixels see past" in note for note in renderer.issues)
+
+
+def test_a_notch_between_the_corners_is_seen_before_rendering():
+    terrain = terrain_of(lambda x, y: np.where((np.abs(x) < 20) & (y > 30), -60.0, 0.0), 100, 50)
+    camera = Camera(
+        40, 100, 1.0, view_zenith_deg=45.0, view_azimuth_deg=180.0, target_m=(0.0, 20.0, 0.0),
+        projection="orthographic",
+    )  # fmt: skip
+    with pytest.raises(RenderError, match="beyond the terrain"):
+        bare(terrain, camera)
+
+
+# -- origins and overhangs -------------------------------------------------------------------
+
+
+def test_ground_maps_are_placed_as_on_the_flat_ground():
+    """A 2 by 2 checker of 1 m, seen around a target off the origin."""
+    check = Texture(np.array([[1.0, 0.2], [0.2, 1.0]]))
+    scene = parts_scene([], [], Lambertian(RHO, check))
+    camera = nadir(8, 8, 0.25, target_m=(7.25, 3.75, 0.0))
+    terrain = terrain_of(level, 50, 50)
+    images = [
+        transfer(Renderer(scene, camera, 30.0, 0.0, settings=settings(max_depth=1), terrain=t))[
+            1
+        ].k_dir
+        for t in (terrain, None)
+    ]
+    assert images[1].max() > 2 * images[1].min()
+    np.testing.assert_allclose(images[0], images[1], rtol=1e-5)
+
+
+def test_an_object_past_the_edge_does_not_blank_the_heights_of_its_pixel():
+    """A roof 2 m up, partly beyond the western edge, seen from the west: a pixel's samples
+    over ground give its heights."""
+    terrain = terrain_of(level, 50, 50)
+    scene = parts_scene(
+        [(*plane(4.0, 2.0, at=(-52.0, 0.0)), [0])], [Lambertian(RHO)], Lambertian(RHO)
+    )
+    camera = nadir(
+        1, 1, 4.0, view_zenith_deg=60.0, view_azimuth_deg=270.0, target_m=(-45.0, 0.0, 0.0)
+    )
+    (tile,) = Renderer(
+        scene, camera, 30.0, 0.0, settings=settings(samples_per_pixel=256), terrain=terrain
+    ).tiles()
+    abundance = tile.truth.material_abundance[0, 0]
+    assert 0 < abundance[0] < 1  # the roof is part of the pixel
+    assert np.isfinite(tile.truth.height_m).all()
+    assert tile.truth.ground_elevation_m.item() == pytest.approx(BASE_M, abs=1e-3)
+
+
+def test_sky_light_is_stopped_by_terrain_with_two_sky_bases():
+    """With more than the isotropic basis the sky is also sampled directly, and each such ray
+    must meet the valley's walls: the floor's closed form, and agreement with sampling off."""
+    terrain = terrain_of(
+        lambda x, y: np.clip(np.abs(x) - 20.0, 0.0, 30.0), 70, 1000, dx=1.0, dy=10.0
+    )
+    bases = [IsotropicSky(), lobe_sky(70, 90)]
+
+    def renders_of(sampling: bool, entropy: int) -> np.ndarray:
+        out = []
+        for seed in np.random.SeedSequence(entropy).generate_state(8):
+            renderer = Renderer(
+                parts_scene([], [], Lambertian(RHO)),
+                nadir(4, 4, 0.25).on_terrain(terrain), 30.0, 130.0, bases,
+                settings=settings(
+                    samples_per_pixel=1024, max_depth=1, seed=int(seed), sky_sampling=sampling
+                ),
+                terrain=terrain,
+            )  # fmt: skip
+            out.append(transfer(renderer)[1].k_sky.mean((1, 2)))
+        return np.stack(out)
+
+    sampled, unsampled = renders_of(True, 2947), renders_of(False, 2948)
+    assert_matches(sampled[:, 0], R * math.cos(math.atan2(30, 50)), rel=5e-3)
+    assert np.abs(z_of_means(sampled[:, 1], unsampled[:, 1])).max() < 5

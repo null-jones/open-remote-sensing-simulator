@@ -121,9 +121,8 @@ TRUNCATED_SHARE_REPORTED = 0.01
 EDGE_SHARE_REPORTED = 0.01
 #: farthest the camera's target may be from the terrain under it, metres
 TARGET_TOLERANCE_M = 0.01
-#: points along each side of the image, and across it, whose rays must meet the terrain
+#: points along each side of the image whose rays must meet the terrain
 _FRAME_POINTS = 257
-_INSIDE_POINTS = 33
 #: interpreter, libraries and the assembly's working memory, bytes (measured, as the two below)
 _PROCESS_BYTES = 800 * 2**20
 #: tracing state of one tile per pixel of it, bytes
@@ -131,7 +130,9 @@ _TRACE_BYTES_PER_PIXEL = 3_000
 #: per value of a tile's transfer (pixel, channel, wavelength), bytes: 4 as shaded, 8 in the
 #: block, and what the allocator keeps of the temporaries
 _VALUE_BYTES = 20
-#: one flattened triangle in the intersector and the scene arrays, bytes
+#: one flattened triangle in the intersector and the scene arrays, bytes. A terrain triangle,
+#: held once however many workers, costs less: 145 while its intersector is built (of which
+#: Embree's copies and tree 86 to 140) and 13 for the surface (measured, 0.5 to 4 million)
 _TRIANGLE_BYTES = 200
 #: camera samples a second on eight cores of an Apple M-series machine, order of magnitude
 _SAMPLES_PER_SECOND = 1.0e6
@@ -155,15 +156,15 @@ def _check_camera(camera: Camera, terrain: TerrainSurface) -> None:
 
 
 def _check_frame(camera: Camera, ground: TerrainGround) -> None:
-    """Refuse a frame that sees past the edge of the terrain, saying how far past."""
+    """Refuse a frame whose rim sees past the edge of the terrain, saying how far past.
+
+    A quick look: what slips between its rays is found while tracing and reported in
+    :attr:`Renderer.issues`."""
     u = np.linspace(0.0, camera.cols, _FRAME_POINTS)
     v = np.linspace(0.0, camera.rows, _FRAME_POINTS)
-    inside_u, inside_v = np.meshgrid(
-        np.linspace(0.0, camera.cols, _INSIDE_POINTS), np.linspace(0.0, camera.rows, _INSIDE_POINTS)
-    )
     ends = np.full(_FRAME_POINTS, 0.0)
-    across = np.concatenate([u, u, ends, ends + camera.cols, inside_u.ravel()])
-    down = np.concatenate([ends, ends + camera.rows, v, v, inside_v.ravel()])
+    across = np.concatenate([u, u, ends, ends + camera.cols])
+    down = np.concatenate([ends, ends + camera.rows, v, v])
     origin, direction = camera.rays(across, down, ground.origin_m)
     # as the tracer: start just above the ground, so that a far camera loses no precision
     ceiling = ground.top_m + 1.0
@@ -258,7 +259,8 @@ class TruthBlock:
     ``material_id`` and ``class_id`` are the most abundant; ``instance_id`` the most frequent
     (0 ground); all -1 where nothing was seen. ``shadow_fraction`` is the share of the visible
     surface that the sun does not light, ``height_m`` the mean height above the ground plane,
-    or above the terrain under each point (NaN where nothing was seen). With terrain,
+    or above the terrain under each point, averaged over what has terrain under it (NaN where
+    nothing was seen, or only objects past its edge). With terrain,
     ``ground_elevation_m`` is the mean elevation of that terrain in its vertical datum.
     """
 
@@ -411,6 +413,7 @@ class Renderer:
         self._notes: list[str] = list(scene.issues)
         self._truncated: dict[tuple[int, int], tuple[float, int]] = {}
         self._edge: dict[tuple[int, int], np.ndarray] = {}
+        self._missed: dict[tuple[int, int], int] = {}
         self.terrain = terrain
         self.sun_zenith_deg, self.sun_azimuth_deg = sun_zenith_deg, sun_azimuth_deg
         self.sun = direction_vector(sun_zenith_deg, sun_azimuth_deg)
@@ -419,7 +422,9 @@ class Renderer:
             raise RenderError("sky_bases must start with the isotropic basis")
         self.settings = settings or RenderSettings()
         # work relative to the point the camera looks at, for single-precision rays
-        origin = np.array([camera.target_m[0], camera.target_m[1], 0.0])
+        # (with terrain, at its height there: the target may be far above z = 0)
+        height = 0.0 if terrain is None else camera.target_m[2]
+        origin = np.array([camera.target_m[0], camera.target_m[1], height])
         geometry = scene.geometry(origin)
         self.intersector = make_intersector(geometry, self.settings.backend)
         top = float(geometry.bounds()[1][2])
@@ -454,6 +459,11 @@ class Renderer:
             notes.append(
                 f"{share:.1%} of light paths were cut at max_depth={self.settings.max_depth}, "
                 "so the image is too dark where light bounces often; raise max_depth"
+            )
+        if self.terrain is not None and (missed := sum(self._missed.values())):
+            notes.append(
+                f"{missed} pixels see past the terrain or under its edge and are missing; use "
+                "terrain that reaches farther"
             )
         sun, sky = self.edge_shares()
         if max(sun, sky) > EDGE_SHARE_REPORTED:
@@ -530,6 +540,7 @@ class Renderer:
         self._truncated[(row, col)] = (result.truncated_fraction, rows * cols)
         if result.edge_rays is not None:
             self._edge[(row, col)] = result.edge_rays
+            self._missed[(row, col)] = int(result.missed.sum())
         shape = (rows, cols)
         material = result.material_abundance.reshape(*shape, -1).astype(np.float32)
         classes = result.class_abundance.reshape(*shape, -1).astype(np.float32)

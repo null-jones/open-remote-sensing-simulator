@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 
 import numpy as np
 from numpy.typing import NDArray
@@ -142,6 +142,9 @@ class _Surface:
     uv: Float32
     material: NDArray[np.int64]
     instance: NDArray[np.int64]  # -1 for the ground
+
+    def take(self, which: np.ndarray) -> _Surface:
+        return _Surface(*(getattr(self, f.name)[which] for f in fields(self)))
 
 
 def _append(
@@ -276,7 +279,14 @@ class _Tracer:
         else:
             to_ground, facet = terrain.hits(origin, direction)
         # an object lying on the ground wins over the ground
-        on_object = np.isfinite(distance) & (distance <= to_ground * (1 + 1e-6) + 1e-6)
+        slack: np.ndarray | float = 1e-6
+        if terrain is not None:
+            # as far as single precision can separate the two: see :meth:`spawn`
+            met = np.flatnonzero(np.isfinite(to_ground))
+            point = origin[met] + to_ground[met, None] * direction[met]
+            slack = np.zeros(len(origin))
+            slack[met] = RAY_OFFSET * (1.0 + terrain.cell_m + np.abs(point).max(axis=1))
+        on_object = np.isfinite(distance) & (distance <= to_ground * (1 + 1e-6) + slack)
         ground = ~on_object & np.isfinite(to_ground)
         index = np.flatnonzero(on_object | ground)
 
@@ -319,7 +329,11 @@ class _Tracer:
 
     def spawn(self, point: FloatArray, normal: Float32, direction: np.ndarray) -> Float32:
         """Ray origins moved off the surface, to the side that ``direction`` leaves from."""
-        offset = RAY_OFFSET * (1.0 + np.abs(point).max(axis=1, keepdims=True))
+        terrain = self.scene.terrain
+        # Embree's error grows with the size of the triangle as well as with the coordinates.
+        # The terrain's largest also serves what lies on it, so it is added at every hit
+        reach = 0.0 if terrain is None else terrain.cell_m
+        offset = RAY_OFFSET * (1.0 + reach + np.abs(point).max(axis=1, keepdims=True))
         side = np.sign(_dot(normal, direction)[:, None])
         out: Float32 = (point + offset * side * normal).astype(np.float32)
         return out
@@ -398,6 +412,12 @@ def trace_block(
             if not len(paths.pixel):
                 break
             index, surface = tracer.hits(paths.origin, paths.direction)
+            if bounce == 0 and scene.terrain is not None:
+                # a camera ray that meets the ground from below has come past its edge
+                under = surface.instance < 0
+                under &= _dot(surface.geometric, paths.direction[index]) > 0
+                if under.any():
+                    index, surface = index[~under], surface.take(~under)
             escaped = np.ones(len(paths.pixel), bool)
             escaped[index] = False
             if escaped.any():
@@ -860,6 +880,7 @@ class _TruthSums:
         self.height = np.zeros(n_pix)
         self.missed = np.zeros(n_pix, bool)
         self.ground = np.zeros(n_pix)
+        self.over_ground = np.zeros(n_pix)  # samples with terrain under them
         ids = scene.geometry.instance_id
         #: instance ids, the ground (id 0) last
         self.ids = np.concatenate([ids, [0]])
@@ -886,12 +907,16 @@ class _TruthSums:
         self.count += np.bincount(pixel, minlength=n)
         self.shadow += np.bincount(pixel, weights=~lit, minlength=n)
         height = surface.point[:, 2]
-        if scene.terrain is not None:
+        if scene.terrain is None:
+            self.height += np.bincount(pixel, weights=height, minlength=n)
+        else:
             ground = self._ground(scene.terrain, surface)
-            height = height - ground
-            elevation = ground + scene.terrain.surface.reference_m
-            self.ground += np.bincount(pixel, weights=elevation, minlength=n)
-        self.height += np.bincount(pixel, weights=height, minlength=n)
+            over = np.isfinite(ground)
+            height = (height - ground)[over]
+            z0 = scene.terrain.surface.reference_m + scene.terrain.origin_m[2]
+            self.height += np.bincount(pixel[over], weights=height, minlength=n)
+            self.ground += np.bincount(pixel[over], weights=ground[over] + z0, minlength=n)
+            self.over_ground += np.bincount(pixel[over], minlength=n)
         self.seen.append(pixel * len(self.ids) + slot)
 
     def _ground(self, terrain: TerrainGround, surface: _Surface) -> FloatArray:
@@ -901,7 +926,8 @@ class _TruthSums:
         above = np.flatnonzero(surface.instance >= 0)
         if above.size:
             x, y = (surface.point[above, :2] + terrain.origin_m[:2]).T
-            ground[above] = terrain.surface.height(x, y, outside_nan=True)
+            z = terrain.surface.height(x, y, outside_nan=True)
+            ground[above] = z - terrain.origin_m[2]
         return ground
 
     def result(self, histories: Histories, truncated: float, vertices: float) -> TraceResult:
@@ -913,6 +939,8 @@ class _TruthSums:
             first = order[np.unique(pixel[order], return_index=True)[1]]
             instance[pixel[first]] = self.ids[slot[first]]
         seen = np.maximum(self.count, 1)
+        heights = self.count if self.scene.terrain is None else self.over_ground
+        with_height = np.maximum(heights, 1)
         return TraceResult(
             histories,
             self.missed,
@@ -920,10 +948,10 @@ class _TruthSums:
             self.classes.reshape(self.n_pix, -1) / self.spp,
             instance,
             self.shadow / seen,
-            np.where(self.count > 0, self.height / seen, np.nan),
+            np.where(heights > 0, self.height / with_height, np.nan),
             truncated,
             vertices,
             ground_elevation_m=None
             if self.scene.terrain is None
-            else np.where(self.count > 0, self.ground / seen, np.nan),
+            else np.where(heights > 0, self.ground / with_height, np.nan),
         )

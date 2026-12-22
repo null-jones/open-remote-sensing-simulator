@@ -81,7 +81,19 @@ sky are the same at every height (one atmosphere, ADR-0003, decision 5).
 - **Beyond the mesh** there is nothing: below the horizon it is dark, above it is sky. Rays to
   the sun or sky that hit nothing and cross the mesh's outline lower than its highest point are
   counted (`Renderer.edge_shares`, in the provenance); above 1% `issues` says so. The count is
-  an upper bound on what could matter: on open slopes much of it looks at lower ground.
+  no bound either way: on open slopes much of it looks at lower ground, and ground beyond the
+  mesh that is higher than anything in it could shade rays that are not counted. Camera rays
+  that pass the edge leave their pixel missing, and `issues` counts them.
+- **Memory.** The intersector is built from float32 posts and uint32 faces and nothing else is
+  stored. Measured at 0.5, 2 and 4 million triangles (macOS arm64, 2026-12-22): peak of the
+  build 140 to 145 bytes a triangle, nearly all Embree's, and 578 MB at 4 million, plus 50 MB
+  for the surface itself. `estimate_render` counts 200; the terrain is shared by the workers.
+- **Single precision.** The frame's origin is the camera's target, height included. Embree's
+  error grows with the coordinates and with the size of the triangle, so a ray leaving a
+  surface starts 2⁻²⁰ (1 m + its largest coordinate + the terrain's largest facet edge) off it:
+  0.3 mm with 300 m cells at the target, 4 mm 4 km from it. Light can leak only past a wall or
+  crest thinner than that. An object wins over the terrain if it is less than
+  10⁻⁶ of the ray's length plus the same distance behind it, measured along the ray.
 - **Layers.** `height_m` is above the terrain under each point, and `ground_elevation_m` is that
   terrain's elevation in its vertical datum.
 
