@@ -24,23 +24,19 @@ interface Example {
   name: string;
   description: string;
   run: string;
-  /** In the order they refer to each other. */
+  /** Shipped documents, in the order they refer to each other; none: the server writes them. */
   documents: readonly (readonly [Kind, string])[];
 }
 
 export const EXAMPLES = {
   carPark: {
-    name: 'Example: car park',
+    name: 'Car park',
     description: 'A car park seen by a multispectral camera on a drone.',
-    run: 'car_park_demo',
-    documents: [
-      ['sensor', 'uav_multispectral'],
-      ['scene', 'car_park_demo'],
-      ['run', 'car_park_demo'],
-    ],
+    run: 'car_park',
+    documents: [],
   },
   flatSite: {
-    name: 'Example: flat calibration site',
+    name: 'Flat site',
     description: 'The shipped flat-site scene and Sentinel-2A run.',
     run: 'flat_site_sentinel2',
     documents: [
@@ -68,6 +64,10 @@ async function createProject(example: Example, taken: string[]): Promise<string>
 /** A project filled with the shipped example documents. */
 export async function createExample(example: Example, taken: string[]): Promise<string> {
   const slug = await createProject(example, taken);
+  if (!example.documents.length)
+    await unwrap(
+      api.POST('/api/v1/projects/{slug}/examples/car-park', { params: { path: { slug } } }),
+    );
   for (const [kind, name] of example.documents) {
     const shipped = await unwrap(
       api.GET('/api/v1/examples/{kind}/{name}', { params: { path: { kind, name } } }),
