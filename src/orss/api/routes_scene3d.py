@@ -1,11 +1,18 @@
 """The 3D view of a scene: a description and a GLB."""
 
+import asyncio
 from typing import Annotated
 
 from fastapi import APIRouter, Query, Request, Response
+from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from orss.api.context import Context, ContextDep
+from orss.services.material_library import (
+    MaterialLibraryBuilding,
+    material_library_building,
+    material_library_warming,
+)
 from orss.services.scene3d import SceneView, SceneViewInfo, build_view, view_revision
 
 __all__ = ["router"]
@@ -14,6 +21,16 @@ router = APIRouter()
 
 _BASE = "/projects/{slug}/view3d"
 _GLB = "model/gltf-binary"
+#: how often a request waiting for the material library looks again
+_POLL_S = 0.5
+
+
+class MaterialLibraryState(BaseModel):
+    """What the server is doing about the material library."""
+
+    building: bool
+    """It is being built (only the first time), and views of measured materials wait."""
+
 
 Texture = Annotated[int, Query(ge=64, le=2048, description="Longest side of the ground texture.")]
 
@@ -36,7 +53,14 @@ async def _view(
         def build() -> SceneView:
             return build_view(root, scene=scene, run=run, texture_px=texture)
 
-        view = await context.heavy.run(request, build)
+        while True:
+            try:
+                view = await context.heavy.run(request, build)
+                break
+            except MaterialLibraryBuilding:
+                # Waited for outside the queue, so other requests are not held up.
+                while material_library_warming() and not await request.is_disconnected():
+                    await asyncio.sleep(_POLL_S)
         context.views.put(key, view)
     return view
 
@@ -48,6 +72,12 @@ def _headers(view: SceneView) -> dict[str, str]:
 def _unchanged(request: Request, headers: dict[str, str]) -> bool:
     wanted = request.headers.get("if-none-match", "")
     return headers["ETag"] in (tag.strip().removeprefix("W/") for tag in wanted.split(","))
+
+
+@router.get("/material-library", operation_id="getMaterialLibrary")
+async def material_library() -> MaterialLibraryState:
+    """Whether the material library is being built, to say why a view takes long."""
+    return MaterialLibraryState(building=material_library_building())
 
 
 @router.get(

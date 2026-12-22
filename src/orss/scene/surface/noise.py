@@ -52,6 +52,7 @@ _NOISE_GAIN = 70.0
 _CALIBRATION_SEED = 0x0C0FFEE5EED
 _CALIBRATION_POINTS = 1 << 18
 _QUANTILES = 2049
+_LEVELS = 1 << 14
 
 
 def _mix(h: U64) -> U64:
@@ -253,8 +254,27 @@ def uniform_noise(
     values = fractal_noise(points_m, seed, scales_m, weights)
     ratios = tuple(round(float(s / max(scales_m)), 6) for s in scales_m)
     amplitudes = tuple(round(float(a), 6) for a in _amplitudes(scales_m, weights))
+    low, step, levels = _distribution_table(ratios, amplitudes)
+    at = np.clip((values - low) / step, 0.0, len(levels) - 1.000001)
+    below = at.astype(np.int64)
+    lower = levels.take(below)
+    at -= below
+    at *= levels.take(below + 1) - lower
+    at += lower
+    return np.asarray(at, dtype=np.float64)
+
+
+@lru_cache(maxsize=128)
+def _distribution_table(
+    ratios: tuple[float, ...], amplitudes: tuple[float, ...]
+) -> tuple[float, float, FloatArray]:
+    """The distribution function at evenly spaced values, ``(first value, step, levels)``, so
+    that looking it up needs no search."""
     table = _quantile_table(ratios, amplitudes)
-    return np.asarray(np.interp(values, table, np.linspace(0.0, 1.0, _QUANTILES)), dtype=np.float64)
+    grid = np.linspace(table[0], table[-1], _LEVELS)
+    levels = np.interp(grid, table, np.linspace(0.0, 1.0, _QUANTILES))
+    levels.setflags(write=False)
+    return float(grid[0]), float(grid[1] - grid[0]), levels
 
 
 @dataclass(frozen=True)

@@ -30,7 +30,7 @@ per point is much larger for tiny ones.
 import hashlib
 import json
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 
 import numpy as np
@@ -71,6 +71,7 @@ from orss.scene.surface import (
     Arc,
     Arrow,
     BlockCracks,
+    Cluster,
     CoverageField,
     Cracks,
     Crossing,
@@ -129,6 +130,16 @@ class _Paint:
 
     def fill(self, points: FloatArray, cover: FloatArray, out: FloatArray) -> None:
         """Add ``cover`` (the layer's final weight) to the rows of ``out``."""
+        if len(self.split) > 1 or any(self.split):
+            here = np.flatnonzero(cover)  # the noise that shares it out is only needed there
+            if len(here) < len(cover):
+                some = np.zeros((len(out), len(here)))
+                self._share(points[here], cover[here], some)
+                out[:, here] += some
+                return
+        self._share(points, cover, out)
+
+    def _share(self, points: FloatArray, cover: FloatArray, out: FloatArray) -> None:
         shares = None
         if len(self.split) > 1:
             shares = blend_weights(
@@ -153,6 +164,16 @@ class _Split:
     scales_m: tuple[float, ...]
 
 
+def _is_seam_of(field: CoverageField, below: CoverageField) -> bool:
+    return (
+        isinstance(field, Patches)
+        and isinstance(below, Patches)
+        and field.seam_m > 0.0
+        and field.edge_m == 0.0  # soft edges decide each grain: the seam is not inside
+        and replace(field, seam_m=0.0) == below
+    )
+
+
 @dataclass(frozen=True)
 class CompiledSurface:
     """The materials of one surface and where each is; see the module docstring.
@@ -166,13 +187,47 @@ class CompiledSurface:
     _paints: tuple[_Paint, ...]  # the base first, then one per field
     _dirt: float = 0.0
     _dirt_row: int = -1
+    row_classes: tuple[str | None, ...] = ()
+    """The label class of each of :attr:`indices`; ``None`` is that of the ground or object.
+    A material may appear once for each class it is used under."""
 
     def coverages(self, points_m: npt.ArrayLike) -> FloatArray:
         """Each layer's own coverage, ``(layers, n)``, before higher ones hide it."""
         points = np.asarray(points_m, dtype=np.float64)
         out = np.empty((len(self._fields), len(points)))
         for number, field in enumerate(self._fields):
-            out[number] = field.evaluate(points)
+            if number and _is_seam_of(field, self._fields[number - 1]):
+                # A seam lies inside its patches: nowhere else needs looking.
+                inside = out[number - 1] > 0.0
+                out[number] = 0.0
+                out[number, inside] = field.evaluate(points[inside])
+            else:
+                out[number] = field.evaluate(points)
+        return out
+
+    def _showing(self, points: FloatArray) -> FloatArray:
+        """:meth:`coverages`, but 0 where a higher layer hides everything: from the top down,
+        each layer is worked out only where something of it could still be seen."""
+        out = np.zeros((len(self._fields), len(points)))
+        left = np.arange(len(points))
+        number = len(self._fields) - 1
+        while number >= 0 and len(left):
+            field = self._fields[number]
+            seen = points[left]
+            if number and _is_seam_of(field, self._fields[number - 1]):
+                number -= 1
+                below = self._fields[number].evaluate(seen)
+                out[number, left] = below
+                inside = below > 0.0
+                seam = np.zeros(len(seen))
+                seam[inside] = field.evaluate(seen[inside])
+                out[number + 1, left] = seam
+                left = left[(below < 1.0) & (seam < 1.0)]
+            else:
+                value = field.evaluate(seen)
+                out[number, left] = value
+                left = left[value < 1.0]
+            number -= 1
         return out
 
     def weights(self, points_m: npt.ArrayLike) -> FloatArray:
@@ -182,7 +237,7 @@ class CompiledSurface:
             raise InvalidSurfaceParameterError(
                 "points_m", f"must have shape (n, 2), got {points.shape}"
             )
-        by_layer = layer_weights(self.coverages(points))
+        by_layer = layer_weights(self._showing(points))
         out = np.zeros((len(self.indices), len(points)))
         for paint, cover in zip(self._paints, by_layer, strict=True):
             paint.fill(points, cover, out)
@@ -253,6 +308,40 @@ def layer_seed(scene_seed: int, surface_id: str, key: str) -> int:
     return int.from_bytes(hashlib.sha256(text).digest()[:8], "little")
 
 
+# Fields added after the first format: left out of a layer's identity while at their default, so
+# that the pattern of an unnamed layer of an older document does not change.
+_LATER_FIELDS: dict[str, object] = {
+    "cluster": None,
+    "grain_m": 0.0,
+    "edge_m": 0.0,
+    "fade_m": 0.0,
+    "vary": 0.0,
+    "wander_m": 0.0,
+    "spread": 0.0,
+    "modulation": None,
+}
+
+
+def _identity(layer: Layer) -> dict[str, object]:
+    content = layer.model_dump(
+        mode="json", by_alias=True, exclude={"brightness", "seed", "semantic_class"}
+    )
+    for name, default in _LATER_FIELDS.items():
+        if name in content and content[name] == default:
+            del content[name]
+    # (spots have had their ``strength`` from the start)
+    if isinstance(layer, NoiseLayer) and layer.strength == 1.0:
+        del content["strength"]
+    if isinstance(layer, PatchesLayer) and layer.strength == (1.0, 1.0):
+        del content["strength"]
+    return content
+
+
+def _cluster(layer: Layer) -> Cluster | None:
+    found = getattr(layer, "cluster", None)
+    return None if found is None else Cluster(found.scale_m, found.contrast)
+
+
 def _layer_keys(layers: Sequence[Layer]) -> Iterator[str]:
     """A name for each layer that does not depend on its position: its ``name``, else what it
     is (without brightness), numbered among layers that are identical."""
@@ -261,7 +350,7 @@ def _layer_keys(layers: Sequence[Layer]) -> Iterator[str]:
         if layer.name is not None:
             yield f"name:{layer.name}"
             continue
-        content = layer.model_dump(mode="json", by_alias=True, exclude={"brightness", "seed"})
+        content = _identity(layer)
         digest = hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()[:16]
         number = seen.get(digest, 0)
         seen[digest] = number + 1
@@ -284,9 +373,7 @@ class _Table:
         else:
             assert class_id is not None  # noqa: S101 - checked by the scene model
             name = f"class:{class_id}"
-            spectrum = ClassSpectrum.model_validate(
-                {"type": "class", "class": class_id, "draw": "per_scene"}
-            )
+            spectrum = _class_source(class_id)
         key = (name, factor)
         if key not in self._rows:
             self._rows[key] = len(self.materials)
@@ -299,13 +386,19 @@ class _Surface:
 
     def __init__(self, table: _Table) -> None:
         self.table = table
-        self.indices: list[int] = []
+        self.rows: list[tuple[int, str | None]] = []  # (material, label class)
 
-    def row(self, material: str | None, class_id: str | None, factor: float = 1.0) -> int:
-        index = self.table.add(material, class_id, factor)
-        if index not in self.indices:
-            self.indices.append(index)
-        return self.indices.index(index)
+    def row(
+        self,
+        material: str | None,
+        class_id: str | None,
+        factor: float = 1.0,
+        label: str | None = None,
+    ) -> int:
+        row = (self.table.add(material, class_id, factor), label)
+        if row not in self.rows:
+            self.rows.append(row)
+        return self.rows.index(row)
 
     def paint(
         self,
@@ -313,6 +406,7 @@ class _Surface:
         seed: int,
         scales_m: tuple[float, ...] = (),
         sharpness: float = 0.0,
+        label: str | None = None,
     ) -> _Paint:
         rows: list[int] = []
         splits: list[_Split | None] = []
@@ -324,12 +418,12 @@ class _Surface:
             if isinstance(part, BlendPart):
                 shares.append(part.share)
             if brightness is None:
-                rows.append(self.row(material, class_id))
+                rows.append(self.row(material, class_id, label=label))
                 splits.append(None)
                 continue
             spread = float(np.sqrt(3.0)) * brightness.cv
-            rows.append(self.row(material, class_id, 1.0 - spread))
-            rows.append(self.row(material, class_id, 1.0 + spread))
+            rows.append(self.row(material, class_id, 1.0 - spread, label))
+            rows.append(self.row(material, class_id, 1.0 + spread, label))
             splits.append(_Split(derive_seed(seed, 600 + number), brightness.scales_m))
         total = sum(shares)
         return _Paint(
@@ -444,6 +538,13 @@ def _field(layer: Layer, seed: int, scene: SceneSpec) -> CoverageField:
             softness=layer.softness,
             warps=warps,
             amount=amount,
+            cluster=_cluster(layer),
+            strength=layer.strength,
+            grain_m=layer.grain_m,
+            spread=layer.spread,
+            modulation=None
+            if layer.modulation is None
+            else Cluster(layer.modulation.scale_m, layer.modulation.contrast),
         )
     if isinstance(layer, BlendLayer):
         field = Uniform(layer.coverage)
@@ -464,6 +565,7 @@ def _field(layer: Layer, seed: int, scene: SceneSpec) -> CoverageField:
                 layer.random_fraction,
                 layer.jagged_m,
                 layer.branching,
+                _cluster(layer),
             )
     elif isinstance(layer, MarkingsLayer):
         strokes = tuple(part for stroke in layer.strokes for part in _stroke(stroke))
@@ -481,6 +583,9 @@ def _field(layer: Layer, seed: int, scene: SceneSpec) -> CoverageField:
             layer.gauge_m,
             layer.ragged_m,
             layer.patchiness,
+            layer.fade_m,
+            layer.vary,
+            layer.wander_m,
         )
     else:
         assert isinstance(layer, SpotsLayer)  # noqa: S101 - the last kind
@@ -496,8 +601,10 @@ def _field(layer: Layer, seed: int, scene: SceneSpec) -> CoverageField:
             droplets=layer.droplets,
             scatter_m=layer.scatter_m,
             presence=layer.share,
+            cluster=_cluster(layer),
+            edge_m=layer.edge_m,
         )
-    return Product((field, *masks)) if masks else field
+    return Product((*masks, field)) if masks else field
 
 
 def _patches(layer: PatchesLayer, seed: int, seam_m: float = 0.0) -> Patches:
@@ -512,6 +619,9 @@ def _patches(layer: PatchesLayer, seed: int, seam_m: float = 0.0) -> Patches:
         angle_jitter_deg=layer.rotation_jitter_deg,
         ragged_m=layer.ragged_m,
         seam_m=seam_m,
+        cluster=_cluster(layer),
+        strength=layer.strength,
+        edge_m=layer.edge_m,
     )
 
 
@@ -530,17 +640,19 @@ def _layered(
         own = layer.seed if layer.seed is not None else layer_seed(seed, name, key)
         fields.append(_field(layer, own, table.scene))
         names.append(layer.name or layer.type)
+        label = layer.semantic_class
         if isinstance(layer, BlendLayer):
-            paints.append(collect.paint(layer.blend, own, layer.scales_m, layer.sharpness))
+            blend = collect.paint(layer.blend, own, layer.scales_m, layer.sharpness, label)
+            paints.append(blend)
         else:
-            paints.append(collect.paint((layer,), own))
+            paints.append(collect.paint((layer,), own, label=label))
         if isinstance(layer, PatchesLayer) and layer.seam is not None:
             seam: CoverageField = _patches(layer, own, layer.seam.width_m)
             if layer.masks:
-                seam = Product((seam, *(_mask(m, table.scene) for m in layer.masks)))
+                seam = Product((*(_mask(m, table.scene) for m in layer.masks), seam))
             fields.append(seam)
             names.append(f"{names[-1]}.seam")
-            paints.append(collect.paint((layer.seam,), derive_seed(own, 700)))
+            paints.append(collect.paint((layer.seam,), derive_seed(own, 700), label=label))
     return _finish(collect, names, fields, paints, dirt)
 
 
@@ -555,9 +667,78 @@ def _finish(
     if dirt is not None:
         part, amount = dirt
         row = collect.row(getattr(part, "material", None), getattr(part, "class_id", None))
+    indices, classes = zip(*collect.rows, strict=True)
     return CompiledSurface(
-        tuple(collect.indices), tuple(names), tuple(fields), tuple(paints), amount, row
+        indices, tuple(names), tuple(fields), tuple(paints), amount, row, classes
     )
+
+
+def brightness_use(
+    scene: SceneSpec, material_id: str, factor: float
+) -> tuple[tuple[str | int, ...], float]:
+    """Where the document asks for ``material_id`` to be ``factor`` times as bright: the path
+    of that part (``materials``, the surface, ``base`` or ``layers``, ...) and its ``cv``."""
+    for name, surface in scene.materials.items():
+        if not isinstance(surface, LayeredMaterial):
+            continue
+        for path, part in _parts(surface):
+            brightness: Brightness | None = getattr(part, "brightness", None)
+            own = getattr(part, "material", None) or f"class:{getattr(part, 'class_id', None)}"
+            if brightness is None or own != material_id:
+                continue
+            if abs(1.0 + float(np.sqrt(3.0)) * brightness.cv - factor) < 1e-12:
+                return ("materials", name, *path), brightness.cv
+    raise InvalidSurfaceParameterError("material_id", f"is not brightened: {material_id!r}")
+
+
+def used_spectra(
+    scene: SceneSpec,
+) -> tuple[tuple[str, ...], tuple[tuple[str, SpectrumSource, tuple[str | int, ...]], ...]]:
+    """What an expanded scene draws: the ids of the plain materials in use (those of layered
+    surfaces and dirt included, sorted), and ``(label, spectrum, path)`` for each class named
+    inside a layered surface or as dirt."""
+    used = {scene.ground.material}
+    inline: dict[str, tuple[SpectrumSource, tuple[str | int, ...]]] = {}
+
+    def add(part: object, path: tuple[str | int, ...]) -> None:
+        material = getattr(part, "material", None)
+        class_id = getattr(part, "class_id", None)
+        if material is not None:
+            used.add(material)
+        elif class_id is not None:
+            inline.setdefault(f"class:{class_id}", (_class_source(class_id), (*path, "class")))
+
+    for key, obj in scene.objects.items():
+        used.update((obj.slots or {}).values())
+        if obj.material is not None:
+            used.add(obj.material)
+        if obj.dirt is not None:
+            add(obj.dirt, ("objects", key, "dirt"))
+    for name in sorted(used):
+        surface = scene.materials[name]
+        if not isinstance(surface, LayeredMaterial):
+            continue
+        for path, part in _parts(surface):
+            add(part, ("materials", name, *path))
+    plain = tuple(sorted(n for n in used if not isinstance(scene.materials[n], LayeredMaterial)))
+    return plain, tuple((label, *found) for label, found in sorted(inline.items()))
+
+
+def _class_source(class_id: str) -> ClassSpectrum:
+    return ClassSpectrum.model_validate({"type": "class", "class": class_id, "draw": "per_scene"})
+
+
+def _parts(surface: LayeredMaterial) -> Iterator[tuple[tuple[str | int, ...], object]]:
+    """Every part of a layered surface that names a material, with its path in the surface."""
+    yield ("base",), surface.base
+    for i, part in enumerate(surface.base.blend or ()):
+        yield ("base", "blend", i), part
+    for i, layer in enumerate(surface.layers):
+        yield ("layers", i), layer
+        for j, component in enumerate(getattr(layer, "blend", ())):
+            yield ("layers", i, "blend", j), component
+        if isinstance(layer, PatchesLayer) and layer.seam:
+            yield ("layers", i, "seam"), layer.seam
 
 
 def compile_scene(
