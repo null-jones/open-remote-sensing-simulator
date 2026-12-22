@@ -293,12 +293,13 @@ its spectrum times the brightness factor is used. A layered surface is opaque. I
   appear under their materials. At most 128 names in a scene with layered surfaces or dirt.
 - `material_id` is the most abundant material of the pixel; `class_mask` and `instance_id` are
   those of the object or ground, except where a layer has a `semantic_class` (below).
-- `surface_reflectance` is the mixture by the fractions.
+- `surface_reflectance` is the mixture by the fractions, over the same camera samples.
 
 A class or library spectrum that a brightness factor takes above 1 is an error at `orss run`
 naming the material and layer. Evaluating a worn surface costs several times the ray tracing
 itself (the worn examples render in about 4.8 times the time of plain materials); the job cost
-estimate includes it. `surface_reflectance` costs as much again as 40 samples per pixel, because it samples every pixel on its own 8 x 8 grid.
+estimate includes it. `surface_reflectance` comes from the same camera samples as the labels
+and costs no extra rays.
 
 **Natural variation** (all off by default; leaving them out keeps older scenes' patterns):
 
