@@ -1,5 +1,5 @@
 import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { StrictMode } from 'react';
+import { lazy, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { ApiFailure } from './api/client';
@@ -7,6 +7,13 @@ import { App } from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { claimDrafts } from './editor/drafts';
 import './styles.css';
+
+// The design system's gallery, for people working on the Studio. A production build has no trace of
+// it: the condition is a constant there, so the import is dropped.
+const Gallery =
+  import.meta.env.DEV && window.location.pathname === '/ui'
+    ? lazy(() => import('./ui/Gallery').then((m) => ({ default: m.Gallery })))
+    : undefined;
 
 const client = new QueryClient({
   queryCache: new QueryCache(),
@@ -27,7 +34,13 @@ void claimDrafts().finally(() =>
     <StrictMode>
       <ErrorBoundary>
         <QueryClientProvider client={client}>
-          <App />
+          {Gallery ? (
+            <Suspense>
+              <Gallery />
+            </Suspense>
+          ) : (
+            <App />
+          )}
         </QueryClientProvider>
       </ErrorBoundary>
     </StrictMode>,
