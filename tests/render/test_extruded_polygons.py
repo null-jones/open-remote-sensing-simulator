@@ -9,8 +9,9 @@ import pytest
 
 from orss.render.camera import Camera
 from orss.render.renderer import Renderer, RenderSettings
-from orss.render.scene import compile_scene
+from orss.render.scene import compile_scene, prism_mesh
 from orss.scene.spec import SceneSpec
+from orss.scene.spec.models import ExtrudedPolygon
 
 pytest.importorskip("embreex", reason="the 'render' extra is not installed")
 
@@ -411,3 +412,16 @@ def test_a_layered_roof_has_the_abundances_of_its_painted_area() -> None:
     # Column 6 is half painted. Its 16 x 64 samples, if independent, would give a standard
     # error of sqrt(0.25 / 1024) = 0.0156 (stratified samples do better): five of those.
     assert share[:, 6].mean() == pytest.approx(0.5, abs=0.08)
+
+
+def test_the_mesh_has_the_roof_in_its_slot_and_starts_at_its_base() -> None:
+    geometry = ExtrudedPolygon(
+        type="extruded_polygon", outer_m=_rect(0, 0, 4, 4), base_m=2.0, top_m=5.0
+    )
+    mesh = prism_mesh(geometry)
+    assert mesh.face_slot is not None
+    z = mesh.vertices[mesh.faces, 2]
+    named = np.array(mesh.slots)[mesh.face_slot]
+    assert z.min() == 2.0
+    assert (z[named == "roof"] == 5.0).all()
+    assert (named == "roof").sum() == 2

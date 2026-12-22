@@ -212,3 +212,44 @@ def test_a_pile_of_rectangles_is_checked_whole() -> None:
     assert not report.notes
     (problem,) = [p for p in report.problems if p.code == "objects_overlap"]
     assert problem.count == 200 * 199 // 2
+
+
+def test_scale_stretches_the_ground_covered() -> None:
+    block = house(rect(0, 0, 10, 6))
+    stretched = {**at(0, 0, 0), "scale": [2.0, 1.0, 1.0]}
+    assert codes({"block": outline(block), "car": car(15, 3)}) == {}
+    assert "objects_overlap" in codes({"block": (block, stretched, "building"), "car": car(15, 3)})
+
+
+@pytest.mark.parametrize(("base", "flagged"), [(2.96, False), (2.9, True)])
+def test_two_outlines_must_share_more_than_five_centimetres_of_height(
+    base: float, flagged: bool
+) -> None:
+    lintel = house(rect(2, 0, 12, 4), top=3.0) | {"base_m": base}
+    found = codes({"a": outline(house(rect(0, 0, 10, 4), top=3.0)), "b": outline(lintel)})
+    assert ("objects_overlap" in found) is flagged
+
+
+def test_a_tilted_outline_is_checked_by_its_box() -> None:
+    tilted = (house(ELL), at(0, 0, 0, rx=2.0), "building")
+    assert "objects_overlap" in codes({"block": tilted, "car": car(14, 14, z=1.5)})
+
+
+def test_a_raised_outline_floats() -> None:
+    raised = house(rect(0, 0, 4, 4)) | {"base_m": 2.0}
+    assert "hangs 2 m" in codes({"h": outline(raised)})["floating"]
+
+
+@pytest.mark.parametrize("shape", [rect(0, 0, 10, 10), ELL])
+def test_half_a_metre_beside_a_wall_is_not_resting_on_it(shape: list) -> None:
+    beside = car(-2.5, 4, z=3.0)  # its end at west 0.5
+    assert "floating" in codes({"h": outline(house(shape)), "car": beside})
+    assert "floating" not in codes({"h": outline(house(shape)), "car": car(-2.0, 4, z=3.0)})
+
+
+def test_the_shadow_of_a_raised_outline_starts_as_that_of_a_raised_box() -> None:
+    as_box = _plan({"b": (box(12, 8, 3), at(3, 2, 4.5), "building")})
+    raised = house(rect(-6, -4, 6, 4)) | {"base_m": 3.0}
+    as_polygon = _plan({"b": outline(raised, 3, 2)})
+    # edge pixels of two rasterisations; a shadow from the ground would add thousands
+    assert np.any(as_box != as_polygon, axis=-1).sum() <= 400

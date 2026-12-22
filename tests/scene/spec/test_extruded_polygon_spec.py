@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from orss.errors import SpecLoadError, SpecValidationError
+from orss.scene import scatter as scatter_module
 from orss.scene.scatter import expand_scatter
 from orss.scene.spec import SceneSpec
 from orss.scene.spec.common import MAX_SCENE_CORNERS
@@ -198,3 +199,65 @@ def test_scatter_charges_an_outline_by_its_corners(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr("orss.scene.scatter.MAX_CHECKS", 10_000)
     with pytest.raises(SpecValidationError):
         expand_scatter(scene, {})
+
+
+def _marked(stroke_from: list[float], stroke_to: list[float]) -> dict[str, Any]:
+    stroke = {"type": "segment", "start_m": stroke_from, "end_m": stroke_to}
+    return {
+        "type": "layered",
+        "base": {"material": "plain"},
+        "layers": [{"type": "markings", "material": "plain", "strokes": [stroke]}],
+    }
+
+
+def test_a_marking_is_judged_against_the_turned_roof() -> None:
+    # 10 x 2 m turned a quarter turn: it lies from west 2 to 0, north 0 to 10
+    data = _geometry(outer_m=[[0, 0], [10, 0], [10, 2], [0, 2]])
+    data["objects"]["house"] |= {"transform": {"rotation_deg": [0, 0, 90]}}
+    data["objects"]["house"]["slots"] = {"roof": "worn"}
+    data["materials"]["worn"] = _marked([-1, 1], [-1, 9])
+    assert _problems(data) == {}
+    data["materials"]["worn"] = _marked([1, 1], [9, 1])
+    assert any("entirely outside" in m for m in _problems(data).values())
+
+
+def test_a_material_that_no_roof_uses_does_not_lie_on_the_outline() -> None:
+    data = _geometry()
+    data["objects"]["house"] |= {"material": "worn", "slots": {"walls": "plain", "roof": "plain"}}
+    data["objects"]["slab"] = {
+        "geometry": {"type": "plane", "size_m": [4, 4]},
+        "transform": {"translation_m": [100, 0, 0.01]},
+        "material": "worn",
+        "semantic_class": "road",
+        "instance_id": 2,
+    }
+    data["materials"]["worn"] = _marked([1, 1], [3, 1])  # where the house is, not the slab
+    assert any("entirely outside" in m for m in _problems(data).values())
+
+
+def _obstacle(geometry: dict[str, Any], **transform: Any) -> Any:
+    data = _geometry(**geometry)
+    data["objects"]["house"]["transform"] = transform
+    obj = SceneSpec.model_validate(data).objects["house"]
+    return scatter_module._obstacle(obj, {})
+
+
+def test_scatter_sees_the_yard_the_wall_and_the_hole() -> None:
+    ring = _obstacle(
+        {
+            "outer_m": [[0, 0], [20, 0], [20, 20], [0, 20]],
+            "holes_m": [[[5, 5], [15, 5], [15, 15], [5, 15]]],
+        }
+    )
+    shape = scatter_module._Shape
+    assert not ring.overlaps(shape(10, 10, 1, 1, 0.0))  # a box in the hole
+    assert ring.overlaps(shape(5, 10, 1, 1, 0.0))
+    assert not ring.overlaps(shape(10, 10, 0, 0, 3.0))  # a circle in the hole
+    assert ring.overlaps(shape(10, 10, 0, 0, 6.0))
+    assert ring.overlaps(shape(22, 10, 0, 0, 3.0))
+
+
+def test_scatter_keeps_clear_of_all_that_a_tilted_building_may_cover() -> None:
+    tilted = _obstacle({"top_m": 20}, rotation_deg=[45, 0, 0])
+    assert (tilted.half_x, tilted.half_y) == (0, 0)  # a circle
+    assert tilted.radius == pytest.approx(math.hypot(4 * math.sqrt(2), 20))
