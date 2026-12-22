@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from typing import Any
@@ -358,8 +358,10 @@ class Tile:
         something of the share of that spectrum at the hit: the area fraction of a layer, the
         weight of a mixture, times the factor of a scale map. The samples are those of the
         radiance and the labels. It is the albedo of the materials (for gloss, the diffuse
-        part; for a leaf, its reflectance), with no shadow, shading or slope in it. NaN where
-        no sample hit anything. ``wavelength_nm`` in nm; ``spectra`` as in :meth:`transfer`.
+        part; for a leaf, its reflectance; for glass and bare metal, which have no albedo of
+        this kind, the reflectance at normal incidence), with no shadow, shading or slope in it.
+        NaN where no sample hit anything. ``wavelength_nm`` in nm; ``spectra`` as in
+        :meth:`transfer`.
         """
         if self.surface_shares is None:
             raise RenderError("render with settings.surface_reflectance to have it")
@@ -465,6 +467,8 @@ class Renderer:
                 raise RenderError("the scene's objects are seated on other terrain than given")
             terrain = scene.terrain
         self.scene, self.camera = scene, camera
+        #: called while a tile is traced; raising stops the tile and changes no result
+        self.check: Callable[[], None] | None = None
         self.required_nm = required_nm
         self.shadows_covered = shadows_covered
         self._notes: list[str] = list(scene.issues)
@@ -602,6 +606,7 @@ class Renderer:
             rng,
             block,
             noise_spectra,
+            self.check,
         )
         self._truncated[(row, col)] = (result.truncated_fraction, rows * cols)
         if result.edge_rays is not None:

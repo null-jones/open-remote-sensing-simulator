@@ -23,7 +23,7 @@ MAX_POLYGON_VERTICES = 100
 MAX_CORNERS = 2_000
 """Most points of one extruded polygon, outline and holes together."""
 MAX_HOLES = 100
-MAX_SCENE_CORNERS = 100_000
+MAX_SCENE_CORNERS = 60_000
 """Most outline and hole points of all the objects of a scene."""
 MIN_HEIGHT_M = 0.01
 """Least height of an extruded solid in a scene document."""

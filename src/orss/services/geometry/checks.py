@@ -16,7 +16,7 @@ from scipy.sparse.csgraph import connected_components
 
 from orss.geo import TerrainSurface
 from orss.instrument.spec.models import SensorSpec
-from orss.scene.footprints import contains, shared_area
+from orss.scene.footprints import contains
 from orss.scene.placement import Placement, seat_scene
 from orss.scene.scatter import Bounds, expand_scatter
 from orss.scene.spec.models import SceneSpec, TerrainGround
@@ -24,6 +24,7 @@ from orss.services.geometry.camera import Camera, azimuth_deg
 from orss.services.geometry.instances import (
     CYLINDER,
     MESH,
+    POLYGON,
     SPHERE,
     Instances,
     instances_of,
@@ -120,6 +121,7 @@ class _Found:
         examples: Sequence[str],
         fix: str,
         count: int | None = None,
+        lines: Sequence[tuple[str, tuple[str, ...]]] = (),
     ) -> None:
         total = len(names) if count is None else count
         more = f"; and {total - len(examples)} more" if total > len(examples) > 0 else ""
@@ -130,6 +132,7 @@ class _Found:
                 message=f"{headline}{shown}. {fix}",
                 count=total,
                 objects=tuple(names[:_NAMED]),
+                lines=tuple(lines[:_NAMED]),
             )
         )
         for name in names:
@@ -154,6 +157,11 @@ def _things(items: Instances, indices: Sequence[int] | NDArray[np.intp]) -> list
     return list(dict.fromkeys(items.things[int(k)] for k in indices))
 
 
+def _each(names: Sequence[str], words: str) -> list[tuple[str, tuple[str, ...]]]:
+    """A line ``<name> <words>`` for each of the first few things."""
+    return [(f"{name} {words}", (name,)) for name in names[:_NAMED]]
+
+
 def _below_ground(items: Instances, z_of: Mapping[str, float], found: _Found) -> None:
     low, high = items.low[:, 2], items.high[:, 2]
     height = high - low
@@ -167,13 +175,24 @@ def _below_ground(items: Instances, z_of: Mapping[str, float], found: _Found) ->
             _things(items, coplanar),
             [_label(items, k) for k in coplanar[:_EXAMPLES]],
             "Lift painted patches to translation_m z = 0.01",
+            lines=_each(_things(items, coplanar), "lies in the ground's surface"),
         )
     tolerance = np.maximum(BURIED_M, BURIED_FRACTION * height)
     wholly = (high <= BURIED_M) & (low < -BURIED_M)
     partly = (low < -tolerance) & ~wholly
-    for code, chosen, words in (
-        ("below_ground", wholly, "entirely below the ground (z = 0), so not visible"),
-        ("partly_below_ground", partly, "partly below the ground (z = 0)"),
+    for code, chosen, words, short in (
+        (
+            "below_ground",
+            wholly,
+            "entirely below the ground (z = 0), so not visible",
+            "is below the ground",
+        ),
+        (
+            "partly_below_ground",
+            partly,
+            "partly below the ground (z = 0)",
+            "is partly below the ground",
+        ),
     ):
         indices = np.flatnonzero(chosen)
         if not len(indices):
@@ -183,18 +202,26 @@ def _below_ground(items: Instances, z_of: Mapping[str, float], found: _Found) ->
         for k in indices[:_EXAMPLES]:
             name = items.names[k]
             z = z_of[name]
-            examples.append(
+            said = (
                 f"{_label(items, k)} at {_at(items.center[k])} reaches {_n(-low[k])} m below; "
                 f"for it to stand on the ground use translation_m z = {_n(z - low[k])} "
-                f"(now {_n(z)}), "
-                f"half its height of {_n(height[k])} m for a centred shape"
+                f"(now {_n(z)})"
             )
+            if items.kind[k] != POLYGON:
+                said += f", half its height of {_n(height[k])} m for a centred shape"
+            examples.append(said)
         found.add(
             code,
             f"{_plural(len(_things(items, indices)))} {words}",
             _things(items, indices),
             examples,
-            "Primitives are centred on their origin: a box stands on the ground at z = height / 2",
+            (
+                "An extruded polygon starts base_m above its origin"
+                if (items.kind[indices] == POLYGON).all()
+                else "Primitives are centred on their origin: a box stands on the ground at "
+                "z = height / 2"
+            ),
+            lines=_each(_things(items, indices), short),
         )
 
 
@@ -254,6 +281,10 @@ def _floating(
         examples,
         "A centred shape stands on the ground at z = height / 2; ignore this for something "
         "meant to be in the air",
+        lines=[
+            (f"{items.things[k]} hangs {_n(gap[k])} m in the air", (items.things[k],))
+            for k in firsts[:_NAMED]
+        ],
     )
 
 
@@ -274,12 +305,15 @@ def _overlapping(
     limit = np.maximum(OVERLAP_M, share * size[smaller].min(axis=1))
     things = np.array(items.things, dtype=object)
     deep = reach > limit
-    for n in np.flatnonzero(~np.isnan(shared)).tolist():
-        smallest = 0.0
-        if shared[n] > 0:
-            areas = [_ground_area(items, int(k)) for k in (i[n], j[n])]
-            smallest = min(OVERLAP_AREA_M2, float(share[n]) * min(areas))
-        deep[n] = reach[n] > OVERLAP_M and shared[n] > smallest
+    outlined = np.flatnonzero(~np.isnan(shared))
+    touched = outlined[shared[outlined] > 0]
+    ground = np.zeros(len(items))
+    for k in np.union1d(i[touched], j[touched]).tolist():
+        ground[k] = footprint_of(items, k).area_m2
+    smallest = np.minimum(OVERLAP_AREA_M2, share * np.minimum(ground[i], ground[j]))
+    deep[outlined] = (reach[outlined] > OVERLAP_M) & (
+        shared[outlined] > np.where(shared[outlined] > 0, smallest[outlined], 0.0)
+    )
     bad = deep & ~patch[i] & ~patch[j] & (things[i] != things[j]).astype(bool)
     low, high = items.low[:, 2], items.high[:, 2]
     higher = np.where(items.center[i, 2] >= items.center[j, 2], i, j)
@@ -324,12 +358,8 @@ def _overlapping(
         "Touching and stacking are fine. If two of these are parts of one thing (a hull and "
         "its bow), give both the same group, instance_id and semantic_class",
         count=len(pairs),
+        lines=[(f"{a} overlaps {b}", (a, b)) for a, b in list(pairs)[:_NAMED]],
     )
-
-
-def _ground_area(items: Instances, k: int) -> float:
-    footprint = footprint_of(items, k)
-    return shared_area(footprint, footprint)
 
 
 def _how_to_part(
@@ -358,7 +388,7 @@ def _how_to_part(
     what = f"all parts of {mover}" if grouped else mover
     where = ""
     if not grouped:
-        now = float(items.center[a, axis])
+        now = float(items.translation[a, axis])
         where = f" (translation_m {'x' if axis == 0 else 'y'} {_n(now)} to {_n(now + sign * need)})"
     top = float(high[b, 2] - low[a, 2])
     approx = " (approximate: mesh bounding box)" if MESH in (items.kind[a], items.kind[b]) else ""
@@ -394,6 +424,7 @@ def _camera_checks(items: Instances, camera: Camera, found: _Found) -> None:
             _things(items, chosen),
             [f"{_label(items, k)} (top {_n(items.high[k, 2])} m)" for k in chosen[:_EXAMPLES]],
             "Raise the sensor's altitude_m above it or move the object",
+            lines=[(f"camera inside {n}", (n,)) for n in _things(items, chosen)[:_NAMED]],
         )
     above = np.flatnonzero((items.high[:, 2] >= position[2]) & ~inside)
     if len(above):
@@ -409,6 +440,7 @@ def _camera_checks(items: Instances, camera: Camera, found: _Found) -> None:
                 for k in above[:_EXAMPLES]
             ],
             f"Set sensor_altitude_m (or platform.altitude_m) well above {_n(top)}",
+            lines=_each(_things(items, above), "reaches above the camera"),
         )
 
 
@@ -463,6 +495,7 @@ def _visibility(
             [],
             f"Set acquisition.scene_centre_offset_m to [{_n(middle[0])}, {_n(middle[1])}] or "
             "move the objects",
+            lines=[("nothing is in the image", ())],
         )
         return
     lost = out.copy()
@@ -481,6 +514,7 @@ def _visibility(
             [f"{names[k]} at {_at(items.center[parts[names[k]][0]])}" for k in chosen[:_EXAMPLES]],
             "Move them inside, raise the altitude or widen the view, or move the image with "
             "acquisition.scene_centre_offset_m",
+            lines=_each([names[k] for k in chosen], "is outside the image"),
         )
     biggest = np.array([np.max(view.pixels[parts[n]]) for n in names])  # NaN: partly behind
     small = np.flatnonzero(~out & (biggest < MIN_PIXELS))
@@ -499,6 +533,7 @@ def _visibility(
             ],
             "Use a finer GSD (lower altitude, longer focal length) or larger objects, or expect "
             "them only as part of mixed pixels",
+            lines=_each([names[k] for k in small], "is smaller than a pixel"),
         )
 
 
@@ -520,6 +555,7 @@ def _scale(items: Instances, camera: Camera, found: _Found) -> None:
             [],
             "Fly higher or use a coarser GSD to see more, or make the scene smaller",
             count=len(set(items.things)),
+            lines=[("objects spread far beyond the image", ())],
         )
     elif span * SCENE_MUCH_SMALLER < image.min():
         found.add(
@@ -529,6 +565,7 @@ def _scale(items: Instances, camera: Camera, found: _Found) -> None:
             [],
             "Fly lower or use a finer GSD, or check the object sizes and positions are in metres",
             count=len(set(items.things)),
+            lines=[("objects fill very little of the image", ())],
         )
 
 
@@ -569,6 +606,7 @@ def _shadows(
             for k in chosen[:_EXAMPLES]
         ],
         "Raise the sun (smaller solar_zenith_deg or another time_utc) or lower the object",
+        lines=_each(_things(items, chosen), "shades right across the image"),
     )
 
 
@@ -642,6 +680,7 @@ def check_geometry(
             [],
             "Choose a time_utc in daylight at the place, or give solar angles",
             count=0,
+            lines=[("sun below the horizon", ())],
         )
     if camera is not None and camera.footprint() is None:
         found.add(
@@ -653,6 +692,7 @@ def check_geometry(
             [],
             "Reduce view_zenith_deg or narrow the field of view",
             count=0,
+            lines=[("horizon in the image", ())],
         )
 
     total = len(items)
@@ -674,7 +714,12 @@ def check_geometry(
             )
         reach = depths(items, i, j, CONTACT_TOLERANCE_M)
         sub = items if looked == total else _head(items, looked)
-        i, j, reach, shared = meeting_footprints(sub, i, j, reach, CONTACT_TOLERANCE_M)
+        i, j, reach, shared, unjudged = meeting_footprints(sub, i, j, reach, CONTACT_TOLERANCE_M)
+        if unjudged:
+            notes.append(
+                f"outlines are piled so thickly or are so complex that {unjudged} pairs of "
+                "neighbouring objects were not checked for overlap: simplify the outlines"
+            )
         _floating(sub, i, j, found, reach >= -CONTACT_TOLERANCE_M)
         _overlapping(sub, i, j, reach, shared, found)
         if camera is not None:
@@ -821,5 +866,6 @@ def _head(items: Instances, count: int) -> Instances:
         items.extent[:count],
         items.round_radius[:count],
         items.things[:count],
+        items.translation[:count],
         {k: v for k, v in items.outlines.items() if k < count},
     )

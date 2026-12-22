@@ -6,9 +6,10 @@ per million evaluated points for each kind of layer, and bounds on how many rand
 surface may have and how many may overlap one point.
 """
 
+import functools
 import math
 from collections.abc import Iterator, Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from orss.scene.spec.surfaces import (
     ArcStroke,
@@ -17,6 +18,7 @@ from orss.scene.spec.surfaces import (
     BlendLayer,
     CracksLayer,
     CrossingStroke,
+    InsideAreasMask,
     LayeredMaterial,
     MarkingsLayer,
     NearObjectsMask,
@@ -33,12 +35,17 @@ from orss.specs.base import Problem, name_listing
 from orss.specs.codes import IssueCode, Severity
 
 if TYPE_CHECKING:
+    import numpy as np
+
     from orss.scene.spec.models import SceneSpec, Transform
 
 MAX_SECONDS_PER_MILLION = 30.0
 """Largest estimated time to evaluate one surface at a million points."""
 MAX_SHAPES = 1_000_000
 """Most random or listed shapes (patches, spots, crack pieces, strokes) over one surface."""
+MAX_EDGE_TESTS = 2000.0
+"""Most outline edges and line pieces one point may be tested against in an ``inside_areas``
+mask: about 20 microseconds per point on one core."""
 MAX_OVERLAP = 100.0
 """Most random shapes expected to overlap the neighbourhood of one point."""
 
@@ -137,7 +144,7 @@ def _inside(point: Point, polygon: Sequence[Point]) -> bool:
     return inside
 
 
-def _roof(outline_m: tuple[Point, ...], turn_deg: float, place: "Transform") -> list[Point]:
+def _roof(outer_m: tuple[Point, ...], turn_deg: float, place: "Transform") -> list[Point]:
     """An extruded polygon's outline on the ground (holes ignored)."""
     c, s = math.cos(math.radians(turn_deg)), math.sin(math.radians(turn_deg))
     east, north = place.translation_m[0], place.translation_m[1]
@@ -146,7 +153,7 @@ def _roof(outline_m: tuple[Point, ...], turn_deg: float, place: "Transform") -> 
             east + c * x * place.scale[0] - s * y * place.scale[1],
             north + s * x * place.scale[0] + c * y * place.scale[1],
         )
-        for x, y in outline_m
+        for x, y in outer_m
     ]
 
 
@@ -175,7 +182,7 @@ def _areas(scene: "SceneSpec", name: str, surface: LayeredMaterial) -> list[list
             # only its roof can be layered
             if (obj.slots or {}).get("roof", obj.material) != name:
                 continue
-            found.append(_roof(geometry.outline_m, place.rotation_deg[2], place))
+            found.append(_roof(geometry.outer_m, place.rotation_deg[2], place))
             continue
         if geometry.type not in ("plane", "box"):
             return []
@@ -233,7 +240,22 @@ def _layer_seconds(layer: object) -> float:
     else:
         seconds = 0.6
     seconds += 0.02 * _random_shapes(layer)[1]
-    return seconds + 0.1 * len(getattr(layer, "masks", ()))
+    for mask in getattr(layer, "masks", ()):
+        seconds += 0.1
+        if isinstance(mask, InsideAreasMask):
+            seconds += 0.03 * _edge_tests(mask)
+    return seconds
+
+
+@functools.lru_cache(maxsize=512)
+def _edge_tests(mask: InsideAreasMask) -> float:
+    # loaded here: opening a document must not load numpy
+    from orss.scene.surface import InsideAreas
+
+    return InsideAreas(
+        tuple((area.outer_m, area.holes_m) for area in mask.areas),
+        tuple((line.points_m, line.width_m) for line in mask.lines),
+    ).tests_per_point
 
 
 def estimate_seconds_per_million(surface: LayeredMaterial) -> float:
@@ -256,6 +278,14 @@ def _cost_problems(name: str, surface: LayeredMaterial, area_m2: float) -> Itera
 
     shapes = 0.0
     for index, layer in enumerate(surface.layers):
+        for j, mask in enumerate(layer.masks):
+            if isinstance(mask, InsideAreasMask) and (tests := _edge_tests(mask)) > MAX_EDGE_TESTS:
+                yield problem(
+                    ("layers", index, "masks", j),
+                    f"a point would be tested against about {tests:.0f} edges and line pieces "
+                    f"(at most {MAX_EDGE_TESTS:.0f}): simplify ragged outlines, or overlap "
+                    "fewer areas and lines",
+                )
         density, overlap = _random_shapes(layer)
         if overlap > MAX_OVERLAP:
             yield problem(
@@ -288,10 +318,61 @@ def _cost_problems(name: str, surface: LayeredMaterial, area_m2: float) -> Itera
 # --------------------------------------------------------------------------- the rules
 
 
+_MOST_CHECKED_CORNERS = 2000
+"""Longer rings are not tested for crossing themselves: the test takes the square of them."""
+
+
+def _crosses_itself(ring: "np.ndarray[Any, Any]") -> bool:
+    """Whether two edges cross at a point inside both."""
+    import numpy as np
+
+    a, b = ring, np.roll(ring, -1, axis=0)
+    d = b - a
+    # side[i, j]: on which side of edge i the two ends of edge j lie
+    start = a[None, :, :] - a[:, None, :]
+    stop = b[None, :, :] - a[:, None, :]
+    first = d[:, None, 0] * start[..., 1] - d[:, None, 1] * start[..., 0]
+    second = d[:, None, 0] * stop[..., 1] - d[:, None, 1] * stop[..., 0]
+    apart = first * second < 0
+    return bool(np.any(apart & apart.T))
+
+
+@functools.lru_cache(maxsize=512)
+def _odd_ring(mask: InsideAreasMask) -> tuple[tuple[str | int, ...], str] | None:
+    """The first ring with no area or crossing itself, as (path in ``areas``, what)."""
+    import numpy as np
+
+    for i, area in enumerate(mask.areas):
+        rings: list[tuple[tuple[str | int, ...], tuple[tuple[float, float], ...]]] = [
+            ((i, "outer_m"), area.outer_m)
+        ]
+        rings += [((i, "holes_m", k), hole) for k, hole in enumerate(area.holes_m)]
+        for where, points in rings:
+            ring = np.array(points, dtype=np.float64)
+            ring = ring - ring[0]
+            x, y = ring[:, 0], ring[:, 1]
+            twice = abs(float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))))
+            crossing = len(ring) <= _MOST_CHECKED_CORNERS and _crosses_itself(ring)
+            if crossing:
+                return where, "the outline crosses itself"
+            if twice < 2e-6:
+                return where, "the outline has no area"
+    return None
+
+
 def _mask_problems(scene: "SceneSpec", name: str, surface: LayeredMaterial) -> Iterator[Problem]:
-    """``near_objects`` masks must find objects whose outlines are known."""
+    """``near_objects`` masks must find objects whose outlines are known; an outline of an
+    ``inside_areas`` mask that looks mistaken is warned of."""
     for i, layer in enumerate(surface.layers):
         for j, mask in enumerate(layer.masks):
+            if isinstance(mask, InsideAreasMask) and (found := _odd_ring(mask)) is not None:
+                where, what = found
+                yield Problem(
+                    ("materials", name, "layers", i, "masks", j, "areas", *where),
+                    IssueCode.INVALID_VALUE,
+                    f"{what}; it is filled by the even-odd rule all the same",
+                    severity=Severity.WARNING,
+                )
             if not isinstance(mask, NearObjectsMask):
                 continue
             wanted = set(mask.semantic_classes)

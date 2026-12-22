@@ -23,6 +23,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from orss.geo import TerrainSurface
 from orss.instrument.spec.models import FramingCamera, SensorSpec
+from orss.render.camera import project_points
 from orss.scene.terrain import first_hit
 from orss.services.specs.acquisition import EffectiveAcquisition
 
@@ -122,14 +123,15 @@ class Camera:
     def project(self, points_m: ArrayLike) -> tuple[FloatArray, FloatArray]:
         """Image coordinates ``(..., 2)`` as ``(u, v)`` of points, and their depth along the
         boresight. Coordinates of points with depth <= 0 (behind the camera) are NaN."""
-        right, up, forward = self.axes
-        relative = np.asarray(points_m, dtype=np.float64) - self.position_m
-        depth = relative @ forward
-        with np.errstate(divide="ignore", invalid="ignore"):
-            scale = np.where(depth > 0, self.altitude_m / depth, np.nan) / self.nadir_gsd_m
-            u = self.columns / 2 + (relative @ right) * scale
-            v = self.rows / 2 - (relative @ up) * scale
-        return np.stack([u, v], axis=-1), depth
+        return project_points(
+            points_m,
+            self.position_m,
+            self.axes,
+            self.altitude_m,
+            self.nadir_gsd_m,
+            self.rows,
+            self.columns,
+        )
 
     def ground(self, u: float, v: float) -> tuple[float, float] | None:
         """The ground point ``[east, north]`` seen at image point ``(u, v)``, or ``None`` if

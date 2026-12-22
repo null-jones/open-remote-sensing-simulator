@@ -12,10 +12,12 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from orss.geo import LocalFrame
 from orss.osm import features_from_extract, read_osm
+from orss.scene.surface import InsideAreas
 
 pytestmark = pytest.mark.external
 
@@ -134,3 +136,37 @@ def test_features_of_a_real_extract_equal_an_independent_count_of_its_text() -> 
 
     assert buildings
     assert highways
+
+
+def test_a_point_on_the_side_two_real_areas_share_is_in_exactly_one() -> None:
+    extract = read_osm(Path(os.environ["ORSS_OSM_EXTRACT"]))
+    box = extract.bounds()
+    assert box is not None
+    frame = LocalFrame(
+        (box.min_lat_deg + box.max_lat_deg) / 2, (box.min_lon_deg + box.max_lon_deg) / 2
+    )
+    features = features_from_extract(extract, frame)
+    sides: dict[frozenset[tuple[float, float]], list[tuple[int, int]]] = {}
+    shapes = [p for a in (*features.areas, *features.water_areas) for p in a.polygons]
+    for number, polygon in enumerate(shapes):
+        for i, (a, b) in enumerate(
+            zip(polygon.outer, (*polygon.outer[1:], polygon.outer[0]), strict=True)
+        ):
+            sides.setdefault(frozenset((a, b)), []).append((number, i))
+    shared = [(side, found) for side, found in sides.items() if len(found) == 2]
+    assert shared, "the extract has no two areas with a side in common"
+    checked = 0
+    for side, ((first, _), (second, _)) in shared:
+        a, b = (np.array(p) for p in side)
+        along = (b - a) / np.linalg.norm(b - a)
+        across = np.array([-along[1], along[0]])
+        pair = [InsideAreas([(shapes[k].outer, shapes[k].holes)]) for k in (first, second)]
+        for t in np.linspace(0.05, 0.95, 19):
+            on = a + t * (b - a)
+            near = np.array([on + 0.01 * across, on - 0.01 * across])
+            beside = sum(mask.evaluate(near) for mask in pair)
+            if not np.array_equal(beside, [1, 1]):
+                continue  # the two overlap there, or something else lies on one side
+            assert sum(mask.evaluate([on])[0] for mask in pair) == 1
+            checked += 1
+    assert checked > 0

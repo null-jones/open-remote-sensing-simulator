@@ -11,9 +11,35 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-__all__ = ["Rings", "boundary_distance", "contains", "distance", "shared_area", "to_world"]
+__all__ = [
+    "Rings",
+    "Work",
+    "boundary_distance",
+    "contains",
+    "distance",
+    "meets_rectangle",
+    "quad_boundary_distance",
+    "quad_shared_area",
+    "shared_area",
+    "to_world",
+]
 
 FloatArray = NDArray[np.float64]
+
+_BLOCK = 250_000
+"""Point-edge or edge-edge combinations held at once (tens of MB)."""
+
+
+class Work:
+    """A budget of elementary operations (an edge looked at from a point, strip or edge)."""
+
+    def __init__(self, units: int) -> None:
+        self.left = units
+
+    def spend(self, units: int) -> bool:
+        """Take ``units``; false when the budget is used up."""
+        self.left -= units
+        return self.left >= 0
 
 
 @dataclass(frozen=True, eq=False)
@@ -31,6 +57,17 @@ class Rings:
             following.append(start + (np.arange(len(ring)) + 1) % len(ring))
             start += len(ring)
         return cls(np.concatenate(arrays), np.concatenate(following))
+
+    @property
+    def area_m2(self) -> float:
+        """Area of the first ring less the others (the outline less its holes), m^2."""
+        closing = np.flatnonzero(self.following != np.arange(len(self.points)) + 1)
+        p = self.points - self.points[0]
+        q = p[self.following]
+        twice = p[:, 0] * q[:, 1] - q[:, 0] * p[:, 1]
+        starts = np.concatenate([[0], closing[:-1] + 1])
+        areas = np.abs(np.add.reduceat(twice, starts)) / 2
+        return float(areas[0] - areas[1:].sum())
 
     @property
     def ends(self) -> FloatArray:
@@ -70,11 +107,15 @@ def _to_edges(points: FloatArray, rings: Rings) -> float:
     """Least distance from any of the points to any edge."""
     a = rings.points
     edge = rings.ends - a
-    offset = points[:, None, :] - a
     length = np.maximum(np.sum(edge * edge, axis=1), 1e-30)
-    t = np.clip(np.sum(offset * edge, axis=2) / length, 0.0, 1.0)
-    away = offset - t[:, :, None] * edge
-    return float(np.sqrt(np.min(np.sum(away * away, axis=2))))
+    least = np.inf
+    rows = max(1, _BLOCK // len(a))
+    for start in range(0, len(points), rows):
+        offset = points[start : start + rows, None, :] - a
+        t = np.clip(np.sum(offset * edge, axis=2) / length, 0.0, 1.0)
+        away = offset - t[:, :, None] * edge
+        least = min(least, float(np.min(np.sum(away * away, axis=2))))
+    return float(np.sqrt(least))
 
 
 def distance(rings: Rings, x: float, y: float) -> float:
@@ -88,8 +129,10 @@ def boundary_distance(first: Rings, second: Rings) -> float:
     return min(_to_edges(first.points, second), _to_edges(second.points, first))
 
 
-def shared_area(first: Rings, second: Rings) -> float:
-    """Area covered by both, m^2; 0 for footprints that only share a wall or a corner.
+def shared_area(first: Rings, second: Rings, work: Work | None = None) -> float:
+    """Area covered by both, m^2; 0 for footprints that only share a wall or a corner; NaN if
+    ``work`` runs out first (the time grows with the product of the corner counts, and for
+    outlines that cross very often with its square).
 
     The plane is cut into north-south strips at every corner and every crossing of the two
     outlines; inside a strip no edges meet, so the covered length on the strip's middle line
@@ -103,13 +146,19 @@ def shared_area(first: Rings, second: Rings) -> float:
     top = min(a.points[:, 1].max(), b.points[:, 1].max())
     if not (high > low and top > bottom):
         return 0.0
+    if work is not None and not work.spend(len(a.points) * len(b.points)):
+        return float("nan")
     cuts = np.concatenate([a.points[:, 0], b.points[:, 0], _crossings(a, b), [low, high]])
     cuts = np.unique(np.clip(cuts, low, high))
     widths = np.diff(cuts)
+    edges = len(a.points) + len(b.points)
+    if work is not None and not work.spend(len(widths) * edges):
+        return float("nan")
+    rows = max(1, min(512, _BLOCK // edges))
     middles = cuts[:-1] + widths / 2
     total = 0.0
-    for start in range(0, len(middles), 512):
-        x = middles[start : start + 512]
+    for start in range(0, len(middles), rows):
+        x = middles[start : start + rows]
         ya, yb = _cuts_at(a, x), _cuts_at(b, x)
         # walk up each line through both sets of edges; covered where both are inside
         y = np.concatenate([ya, yb], axis=1)
@@ -123,7 +172,7 @@ def shared_area(first: Rings, second: Rings) -> float:
         y = np.where(real, y, 0.0)
         gaps = np.where(real[:, 1:], y[:, 1:] - y[:, :-1], 0.0)
         covered = np.sum(gaps * (inside_a & inside_b)[:, :-1], axis=1)
-        total += float(np.sum(covered * widths[start : start + 512]))
+        total += float(np.sum(covered * widths[start : start + rows]))
     return total
 
 
@@ -139,14 +188,101 @@ def _cuts_at(rings: Rings, x: FloatArray) -> FloatArray:
 
 def _crossings(first: Rings, second: Rings) -> FloatArray:
     """East coordinate of every point where an edge of one crosses an edge of the other."""
-    p, r = first.points[:, None, :], (first.ends - first.points)[:, None, :]
     q, s = second.points[None, :, :], (second.ends - second.points)[None, :, :]
-    denominator = r[..., 0] * s[..., 1] - r[..., 1] * s[..., 0]
-    d = q - p
-    crossing = denominator != 0
-    safe = np.where(crossing, denominator, 1.0)
-    t = (d[..., 0] * s[..., 1] - d[..., 1] * s[..., 0]) / safe
-    u = (d[..., 0] * r[..., 1] - d[..., 1] * r[..., 0]) / safe
-    meet = crossing & (t > 0) & (t < 1) & (u > 0) & (u < 1)
-    out: FloatArray = (p[..., 0] + t * r[..., 0])[meet]
+    found = []
+    rows = max(1, _BLOCK // len(second.points))
+    for start in range(0, len(first.points), rows):
+        p = first.points[start : start + rows, None, :]
+        r = first.ends[start : start + rows, None, :] - p
+        denominator = r[..., 0] * s[..., 1] - r[..., 1] * s[..., 0]
+        d = q - p
+        crossing = denominator != 0
+        safe = np.where(crossing, denominator, 1.0)
+        t = (d[..., 0] * s[..., 1] - d[..., 1] * s[..., 0]) / safe
+        u = (d[..., 0] * r[..., 1] - d[..., 1] * r[..., 0]) / safe
+        meet = crossing & (t > 0) & (t < 1) & (u > 0) & (u < 1)
+        found.append((p[..., 0] + t * r[..., 0])[meet])
+    out: FloatArray = np.concatenate(found)
     return out
+
+
+# --------------------------------------------------- many pairs of convex four-corner shapes
+
+_ON_LINE_M = 1e-7
+
+
+def _cross2(a: FloatArray, b: FloatArray) -> FloatArray:
+    out: FloatArray = a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
+    return out
+
+
+def _inside_parts(p: FloatArray, q: FloatArray, keep_shared: bool) -> FloatArray:
+    """Green's theorem over the parts of the edges of ``p`` inside ``q``: ``(n,)``. Where an
+    edge lies along one of ``q`` running the same way, it is counted only if ``keep_shared``;
+    running the other way (a shared wall) never."""
+    d = np.roll(p, -1, axis=1) - p  # (n, 4, 2)
+    e = np.roll(q, -1, axis=1) - q
+    length = np.linalg.norm(e, axis=2)[:, None, :]
+    # distance of the start of each edge of p left of each edge of q, and its change along it
+    start = _cross2(e[:, None, :, :], p[:, :, None, :] - q[:, None, :, :]) / length
+    change = _cross2(e[:, None, :, :], d[:, :, None, :]) / length
+    parallel = np.abs(change) <= 1e-9 * np.linalg.norm(d, axis=2)[:, :, None]
+    on_line = parallel & (np.abs(start) <= _ON_LINE_M)
+    same_way = np.sum(d[:, :, None, :] * e[:, None, :, :], axis=3) > 0
+    out_of_it = (parallel & ~on_line & (start < 0)) | (on_line & ~(keep_shared & same_way))
+    at = -start / np.where(parallel, 1.0, change)
+    enter = np.where(~parallel & (change > 0), at, -np.inf).max(axis=2)
+    leave = np.where(~parallel & (change < 0), at, np.inf).min(axis=2)
+    t0, t1 = np.clip(enter, 0.0, 1.0), np.clip(leave, 0.0, 1.0)
+    held = (t1 > t0) & ~out_of_it.any(axis=2)
+    a, b = p + t0[..., None] * d, p + t1[..., None] * d
+    out: FloatArray = np.sum(np.where(held, _cross2(a, b), 0.0), axis=1) / 2
+    return out
+
+
+def quad_shared_area(first: FloatArray, second: FloatArray) -> FloatArray:
+    """:func:`shared_area` of ``n`` pairs of convex four-corner shapes at once, m^2.
+
+    ``first`` and ``second`` are ``(n, 4, 2)``, corners counter-clockwise and all different.
+    """
+    origin = first[:, :1, :]
+    a, b = first - origin, second - origin
+    out: FloatArray = np.maximum(_inside_parts(a, b, True) + _inside_parts(b, a, False), 0.0)
+    return out
+
+
+def quad_boundary_distance(first: FloatArray, second: FloatArray) -> FloatArray:
+    """:func:`boundary_distance` of ``n`` pairs of four-corner shapes at once, m."""
+
+    def to_edges(points: FloatArray, shape: FloatArray) -> FloatArray:
+        edge = (np.roll(shape, -1, axis=1) - shape)[:, None, :, :]
+        offset = points[:, :, None, :] - shape[:, None, :, :]
+        length = np.maximum(np.sum(edge * edge, axis=3), 1e-30)
+        t = np.clip(np.sum(offset * edge, axis=3) / length, 0.0, 1.0)
+        away = offset - t[..., None] * edge
+        out: FloatArray = np.sum(away * away, axis=3).min(axis=(1, 2))
+        return out
+
+    return np.sqrt(np.minimum(to_edges(first, second), to_edges(second, first)))
+
+
+def meets_rectangle(
+    rings: Rings, x: float, y: float, half_x: float, half_y: float, cos: float, sin: float
+) -> bool:
+    """Whether the covered ground and the inside of a turned rectangle share any area; the
+    time grows with the number of corners."""
+    turn = np.array([[cos, -sin], [sin, cos]])
+    a = (rings.points - (x, y)) @ turn
+    d = (rings.ends - (x, y)) @ turn - a
+    half = np.array([half_x, half_y])
+    moving = d != 0
+    safe = np.where(moving, d, 1.0)
+    one, other = (-half - a) / safe, (half - a) / safe
+    # still along an axis: within the slab for the whole edge or never
+    still = np.where(np.abs(a) < half, -np.inf, np.inf)
+    enter = np.where(moving, np.minimum(one, other), still).max(axis=1)
+    leave = np.where(moving, np.maximum(one, other), -still).min(axis=1)
+    if bool(np.any(np.maximum(enter, 0.0) < np.minimum(leave, 1.0))):
+        return True
+    # no edge passes through: the rectangle is wholly covered or wholly clear
+    return bool(contains(rings, np.array([[x, y]]))[0])

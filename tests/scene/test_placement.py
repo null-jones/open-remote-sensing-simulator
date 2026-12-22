@@ -86,7 +86,7 @@ def box(x: float, y: float, size: tuple[float, float, float], **extra: Any) -> d
 
 def polygon(outline: list[list[float]], top: float, **extra: Any) -> dict[str, Any]:
     return {
-        "geometry": {"type": "extruded_polygon", "outline_m": outline, "top_m": top},
+        "geometry": {"type": "extruded_polygon", "outer_m": outline, "top_m": top},
         **extra,
     }
 
@@ -158,7 +158,7 @@ def test_no_corner_of_a_building_is_clear_of_rough_ground() -> None:
     found = scene(objects)
     seats = seat_scene(found, surface)
     for name, obj in found.objects.items():
-        points = np.asarray(obj.geometry.outline_m)  # type: ignore[union-attr]
+        points = np.asarray(obj.geometry.outer_m)  # type: ignore[union-attr]
         for a, b in zip(points, np.roll(points, -1, axis=0), strict=True):
             along = a + np.linspace(0, 1, 400)[:, None] * (b - a)
             ground = surface.height(along[:, 0], along[:, 1])
@@ -204,7 +204,7 @@ def test_parts_of_a_building_share_a_level() -> None:
             "wing": polygon(square(9.0, 0.0, 3.0), 3.0, level_with="hall"),
             "tower": polygon(square(-10.0, 0.0, 2.0), 9.0),
             "bridge": {
-                "geometry": {"type": "extruded_polygon", "outline_m": square(-20.0, 0.0, 2.0),
+                "geometry": {"type": "extruded_polygon", "outer_m": square(-20.0, 0.0, 2.0),
                              "base_m": 3.0, "top_m": 4.0},
                 "level_with": "hall",
             },

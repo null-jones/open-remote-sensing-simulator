@@ -18,7 +18,7 @@ from orss.services.geometry.camera import Camera
 from orss.services.geometry.checks import check_geometry
 from orss.services.geometry.instances import instances_of
 from orss.services.geometry.models import GeometryReport, RunSummary
-from orss.services.geometry.plan import draw_plan
+from orss.services.geometry.plan import draw_plan, ground_shapes
 from orss.services.geometry.summary import summarise_run
 from orss.services.geometry.sun import sun_angles
 from orss.services.specs.acquisition import effective_acquisition
@@ -54,7 +54,8 @@ class RunCheck:
         sun = sun_angles(self.bundle.acquisition)
         ground = self.bundle.scene.ground.semantic_class
         note = None if self.terrain is None else "terrain not drawn; shadows as if flat"
-        return draw_plan(items, camera, sun, self.geometry, ground, note)
+        layers = ground_shapes(self.bundle.scene)
+        return draw_plan(items, camera, sun, self.geometry, ground, layers, note)
 
     def brief(self) -> dict[str, object]:
         """The few facts of the summary that say whether the picture is the intended one,

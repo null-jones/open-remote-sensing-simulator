@@ -95,7 +95,7 @@ def _footprint(name: str, obj: SceneObject, meshes: MeshBounds) -> _Footprint:
     at = (t.translation_m[0], t.translation_m[1])
     upright = not (t.rotation_deg[0] or t.rotation_deg[1])
     if isinstance(g, ExtrudedPolygon) and upright:
-        shape = make_polygon(g.outline_m, g.holes_m)
+        shape = make_polygon(g.outer_m, g.holes_m)
         rings = [
             to_world(shape.ring(k), matrix[:, :3] / t.scale, t.scale, t.translation_m)
             for k in range(shape.rings)
@@ -103,7 +103,7 @@ def _footprint(name: str, obj: SceneObject, meshes: MeshBounds) -> _Footprint:
         z = [t.translation_m[2] + h * t.scale[2] for h in (g.base_m, g.top_m)]
         return _Footprint(Rings.of(*rings), z[0], z[1], at)
     if isinstance(g, ExtrudedPolygon):
-        points = np.asarray(g.outline_m, np.float64)
+        points = np.asarray(g.outer_m, np.float64)
         low = (*points.min(axis=0), g.base_m)
         high = (*points.max(axis=0), g.top_m)
     elif isinstance(g, Mesh):

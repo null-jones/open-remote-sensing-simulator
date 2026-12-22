@@ -48,7 +48,7 @@ def test_no_wall_leaves_a_gap_on_real_slopes(name: str) -> None:
         objects[f"b{number:03d}"] = {
             "geometry": {
                 "type": "extruded_polygon",
-                "outline_m": [[x + radius * math.cos(a), y + radius * math.sin(a)] for a in angle],
+                "outer_m": [[x + radius * math.cos(a), y + radius * math.sin(a)] for a in angle],
                 "top_m": 6.0,
             },
             "material": "m",
@@ -78,7 +78,7 @@ def test_no_wall_leaves_a_gap_on_real_slopes(name: str) -> None:
     surface = load_terrain(scene, DEM)
     seats = seat_scene(scene, surface)
     for key, obj in scene.objects.items():
-        outline = np.asarray(obj.geometry.outline_m)  # type: ignore[union-attr]
+        outline = np.asarray(obj.geometry.outer_m)  # type: ignore[union-attr]
         for a, b in zip(outline, np.roll(outline, -1, axis=0), strict=True):
             along = a + np.linspace(0, 1, 200)[:, None] * (b - a)
             ground = surface.height(along[:, 0], along[:, 1])

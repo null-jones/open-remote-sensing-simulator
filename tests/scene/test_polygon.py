@@ -2,10 +2,12 @@
 
 import math
 from collections import Counter
+from typing import Any
 
 import numpy as np
 import pytest
 
+from orss.scene import polygon as polygon_module
 from orss.scene.polygon import (
     MAX_CORNERS,
     ROOF,
@@ -184,7 +186,7 @@ REFUSED: dict[str, tuple[list, list, int, str]] = {
     "duplicate": ([(0, 0), (1, 0), (1, 0), (0, 1)], [], 0, "less than 1 mm apart"),
     "hole_outside": (SQUARE, [_rect(12, 2, 1, 1)], 1, "outside"),
     "hole_crosses": (SQUARE, [_rect(8, 2, 4, 1)], 1, "outside"),
-    "hole_touches_outline": (SQUARE, [_rect(0, 2, 1, 1)], 0, "crosses or touches"),
+    "hole_touches_outline": (SQUARE, [_rect(0, 2, 1, 1)], 1, "crosses or touches"),
     "holes_touch_at_a_corner": (
         SQUARE,
         [_rect(2, 2, 2, 2), _rect(4, 4, 2, 2)],
@@ -217,3 +219,48 @@ def test_crossing_says_which_edge_and_where() -> None:
 def test_top_below_base_is_refused() -> None:
     with pytest.raises(PolygonError, match="above the base"):
         extrude(make_polygon(SQUARE), 3.0, 3.0)
+
+
+def test_a_long_zigzag_is_triangulated_with_few_ear_tests(monkeypatch: pytest.MonkeyPatch) -> None:
+    # the reviewer's worst case: walking round the ring again and again was cubic
+    tests = 0
+    real = polygon_module._is_ear
+
+    def counted(*args: Any) -> bool:
+        nonlocal tests
+        tests += 1
+        return real(*args)
+
+    monkeypatch.setattr(polygon_module, "_is_ear", counted)
+    n = 500
+    zigzag = [[float(k), 5.0 if k % 2 else 0.0] for k in range(n // 2)]
+    ring = zigzag + [[x, y + 0.5] for x, y in zigzag[::-1]]
+    shape = make_polygon(ring)
+    faces = triangulate(shape)
+    assert len(faces) == n - 2
+    a, b, c = (shape.points_m[faces[:, k]] for k in range(3))
+    areas = ((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0]) / 2
+    assert (areas > 0).all()
+    assert areas.sum() == pytest.approx(shape.area_m2, rel=1e-12)
+    # every corner once, and two more for each ear cut
+    assert tests <= 3 * n
+
+
+def test_a_hole_in_the_notch_of_an_l_is_outside() -> None:
+    with pytest.raises(PolygonError, match="hole 0 lies outside"):
+        make_polygon(ELL, [_rect(14, 14, 2, 2)])
+
+
+def test_corners_closer_than_a_millimetre_are_refused() -> None:
+    with pytest.raises(PolygonError, match="less than 1 mm"):
+        make_polygon([(0, 0), (4, 0), (4, 0.0005), (4, 4), (0, 4)])
+
+
+def test_every_ring_starts_its_wall_coordinate_afresh_and_the_roof_has_its_place() -> None:
+    shape = make_polygon(_rect(100, 50, 10, 10), [_rect(102, 52, 2, 2), _rect(106, 56, 2, 2)])
+    prism = extrude(shape, 0.0, 3.0)
+    n = len(shape.points_m)
+    u = prism.uvs_m[:n, 0, 0]  # the first corner of each wall's first triangle
+    assert u[shape.starts[:-1]] == pytest.approx([shape.points_m[0, 0]] * 3)
+    roof = prism.face_slot == ROOF
+    np.testing.assert_array_equal(prism.uvs_m[roof], prism.vertices[prism.faces[roof], :2])

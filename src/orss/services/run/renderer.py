@@ -6,9 +6,10 @@ it window by window. :func:`default_backend` is the only place that names the im
 
 from __future__ import annotations
 
+import copy
 import math
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -45,6 +46,9 @@ TILE_PX = 128
 #: Pixel samples of a tile at most, so that a tile takes about a second whatever the samples
 #: per pixel and a run can be stopped between tiles (128 x 128 pixels at 64 samples).
 _TILE_SAMPLES = 128 * 128 * 64
+#: Side of the tiles of a :meth:`_PathHistories.variant`, pixels: small, so that the preview
+#: changes often.
+_VARIANT_TILE_PX = 64
 
 
 @dataclass(frozen=True)
@@ -89,6 +93,8 @@ class RenderRequest:
     noise_wavelength_nm: tuple[float, ...]
     #: no ground beyond the terrain can shade the image at this sun
     shadows_covered: bool = False
+    #: called while tiles are traced, from the tracing threads; raising stops them
+    check_cancelled: Callable[[], None] | None = None
 
 
 class RunResolver(SpectrumResolver, Protocol):
@@ -113,6 +119,13 @@ class Renderer(Protocol):
 
     def render(self, window: Window) -> RenderTile:
         """Transfer and truth of ``window``; depends only on the request and the window."""
+        ...
+
+    def variant(
+        self, camera: Camera, samples_per_pixel: int, seed: int, wavelength_nm: FloatArray
+    ) -> Renderer:
+        """The same scene through another camera over the same target, with its own seed: for
+        a live preview. Nothing it renders may change what this renderer renders or reports."""
         ...
 
     def provenance(self) -> dict[str, Any]:
@@ -255,7 +268,32 @@ class _PathHistories:
             required_nm=(float(request.wavelength_nm[0]), float(request.wavelength_nm[-1])),
             shadows_covered=request.shadows_covered,
         )
+        self.renderer.check = request.check_cancelled
         self.workers = self.renderer.tiles_in_flight(request.wavelength_nm.size)
+
+    def variant(
+        self, camera: Camera, samples_per_pixel: int, seed: int, wavelength_nm: FloatArray
+    ) -> _PathHistories:
+        """See :meth:`Renderer.variant`. The intersector and materials are shared."""
+        other = copy.copy(self)
+        other.request = replace(
+            self.request,
+            camera=camera,
+            samples_per_pixel=samples_per_pixel,
+            seed=seed,
+            wavelength_nm=wavelength_nm,
+            surface_reflectance=False,
+            noise_wavelength_nm=(),
+        )
+        other.camera = render_camera(camera)
+        other.renderer = copy.copy(self.renderer)
+        other.renderer.camera = other.camera
+        other.renderer.settings = replace(
+            _settings(samples_per_pixel, seed, ()), tile_size=_VARIANT_TILE_PX
+        )
+        other.renderer._truncated = {}
+        other.renderer._notes = []
+        return other
 
     def windows(self) -> list[Window]:
         return [Window(*block) for block in self.renderer.blocks()]

@@ -99,7 +99,7 @@ def test_level_with_names_an_outline_without_chains() -> None:
         return {
             "geometry": {
                 "type": "extruded_polygon",
-                "outline_m": [[x, 0], [x + 2, 0], [x + 1, 2]],
+                "outer_m": [[x, 0], [x + 2, 0], [x + 1, 2]],
                 "top_m": 3,
             },
             "material": "m",
