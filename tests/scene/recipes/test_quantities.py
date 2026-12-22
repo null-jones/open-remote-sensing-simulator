@@ -99,7 +99,8 @@ def test_condition_zero_is_clean_and_one_has_every_effect() -> None:
     new = set(layers(car_park(condition=0.0)))
     assert new == {
         "concrete", "slab_joints", "bay_lines", "accessible_marks", "aisle_marks", "drains",
-        "verge",
+        # grass outside the lot is never one flat mixture
+        "verge", "verge_drier", "verge_edge",
         # sound asphalt is not flat: paving passes and drawn-out bands show from the first day
         "paving_strips", "bands_dark",
     }  # fmt: skip

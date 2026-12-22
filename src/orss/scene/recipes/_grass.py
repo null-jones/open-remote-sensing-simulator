@@ -41,7 +41,15 @@ def noise(
     return layer
 
 
-def turf(use: Materials, thin_share: float, dry: float = 0.0, thatch: float = 0.0) -> Document:
+def turf(
+    use: Materials,
+    thin_share: float,
+    dry: float = 0.0,
+    thatch: float = 0.0,
+    *,
+    mottle: Document = _MOTTLE,
+    scales_m: list[float] | None = None,
+) -> Document:
     """A blend in which ``dry`` and ``thatch`` are the shares of the whole and ``thin_share``
     is the share of thin grass in the rest, which is green. Returns the fields of a blend."""
     green = max(1.0 - dry - thatch, 0.0)
@@ -61,8 +69,8 @@ def turf(use: Materials, thin_share: float, dry: float = 0.0, thatch: float = 0.
     largest = shares.index(max(shares))
     shares[largest] = round(1.0 - (sum(shares) - shares[largest]), 4)
     blend = [
-        {"material": use(role), "share": share, "brightness": _MOTTLE}
+        {"material": use(role), "share": share, "brightness": mottle}
         for (role, _), share in zip(used, shares, strict=True)
     ]
-    # patches from 20 cm to several metres, mixing softly into one another
-    return {"scales_m": [8.0, 2.7, 0.9, 0.2], "sharpness": 0.2, "blend": blend}
+    # by default patches from 20 cm to several metres, mixing softly into one another
+    return {"scales_m": scales_m or [8.0, 2.7, 0.9, 0.2], "sharpness": 0.2, "blend": blend}

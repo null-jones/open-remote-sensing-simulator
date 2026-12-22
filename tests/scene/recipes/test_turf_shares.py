@@ -17,9 +17,10 @@ FINE = [round(i * STEP, 4) for i in range(int(1.0 / STEP) + 1)] + [1.0]
 ONCE_REFUSED = [0.6549]
 # SHA-256 of every turf share at conditions 0.00 to 1.00, taken from the code before the fix:
 # scenes whose shares already added to 1 are unchanged. The lawn's was taken again when its dry
-# grass was split between the blend and areas of its own (WP-1.13j).
+# grass was split between the blend and areas of its own, and the car park's when the ground
+# outside the lot took its own quieter turf (both WP-1.13j).
 HUNDREDTHS = {
-    "car_park": "eee584d44946befbc7b4ed97a1449911238664d01cf2821793b42c3661622f2a",
+    "car_park": "656b7ab3b2494ea1571946efc7e029782fb2ab309433931df878b90499e343de",
     "lawn": "0a5eeb1fe58e3b002ed5fbcfc36f03eb5dbad1141cd6241c1f97bfbc116baf31",
 }
 

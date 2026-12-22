@@ -112,10 +112,10 @@ def parse[P: RecipeParams](model: type[P], values: Mapping[str, object]) -> P:
 _DRAWN: dict[str, tuple[float, ...]] = {
     # Drawn by hand (350 ... 2500 nm, see WAVELENGTHS_NM), guided by the values at
     # 450-2200 nm in docs/research/surface-variation.md, section 1. Not measurements.
-    "asphalt_dark": (0.055, 0.069, 0.083, 0.096, 0.110, 0.134, 0.128, 0.11),
-    "asphalt_aged": (0.14, 0.172, 0.213, 0.238, 0.250, 0.255, 0.226, 0.20),
-    "concrete": (0.14, 0.19, 0.24, 0.27, 0.29, 0.34, 0.30, 0.27),
-    "concrete_new": (0.20, 0.26, 0.33, 0.36, 0.38, 0.40, 0.36, 0.33),
+    "asphalt_dark": (0.052, 0.063, 0.071, 0.078, 0.089, 0.110, 0.106, 0.095),
+    "asphalt_aged": (0.130, 0.152, 0.173, 0.187, 0.197, 0.206, 0.182, 0.165),
+    "concrete": (0.135, 0.165, 0.200, 0.222, 0.245, 0.300, 0.270, 0.245),
+    "concrete_new": (0.150, 0.185, 0.222, 0.244, 0.262, 0.305, 0.275, 0.250),
     "sealant": (0.035, 0.040, 0.042, 0.042, 0.044, 0.060, 0.074, 0.070),
     "crack": (0.025, 0.028, 0.030, 0.032, 0.035, 0.045, 0.045, 0.040),
     "white_paint": (0.24, 0.38, 0.43, 0.45, 0.47, 0.43, 0.34, 0.28),

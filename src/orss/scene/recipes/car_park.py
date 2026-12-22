@@ -42,6 +42,7 @@ from orss.scene.recipes._common import (
     xy,
 )
 from orss.scene.recipes._place import matching, mesh_object, metadata, shapes_note, stretch_note
+from orss.scene.recipes._surroundings import surroundings
 from orss.scene.recipes.aisle import (
     crack_layers,
     paving_layers,
@@ -474,12 +475,13 @@ def _footprint(x0: float, y0: float, x1: float, y1: float) -> Document:
 
 def _ageing(params: CarParkParams) -> float:
     """How far the asphalt has weathered from dark (0) towards pale (1)."""
-    return pick(params.ageing, params.condition, 0.3, 0.7)
+    # aged asphalt levels off: from condition 0.6 cracks, patches and stains carry the rest
+    return pick(params.ageing, min(params.condition, 0.6), 0.55, 0.8)
 
 
 def _asphalt(use: Materials, ageing: float) -> str:
     if use.measured:
-        return use("asphalt_aged" if ageing >= 0.5 else "asphalt_dark")
+        return use("asphalt_aged" if ageing >= 0.58 else "asphalt_dark")
     return use.tone("asphalt", "asphalt_dark", "asphalt_aged", ageing)
 
 
@@ -569,8 +571,12 @@ def _concrete_layers(params: CarParkParams, plan: Layout, use: Materials) -> lis
     def on(rectangles: list[tuple[float, float, float, float]]) -> list[Document]:
         return [{"type": "near_footprints", "footprints": [_footprint(*r) for r in rectangles]}]
 
+    # dirt darkens a footway as it ages (chosen)
+    paving = use("concrete") if use.measured else use.tone(
+        "footway_concrete", "concrete", "grime", curve(c, 0.25, 0.4, new=0.08)
+    )  # fmt: skip
     layers = [
-        _grass.noise("concrete", use("concrete"), 1.0, [1.0], masks=on([*slabs, apron]),
+        _grass.noise("concrete", paving, 1.0, [1.0], masks=on([*slabs, apron]),
                brightness=curve(c, 0.08, 0.12, new=0.03))
     ]  # fmt: skip
     order = stream(params.seed, "slabs").permutation(len(slabs))
@@ -652,25 +658,13 @@ def _dirt_layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Do
 
 
 def _verge_layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Document]:
-    """Grass outside the paved area, over everything above."""
+    """Grass outside the paved area, over everything above, and the strip walked through it."""
     c = params.condition
     outside: list[Document] = [
         {"type": "inside_polygon", "polygon_m": [xy(*p) for p in plan.paved], "invert": True}
     ]
-    turf = _grass.turf(
-        use, curve(c, 0.5, 0.7, new=0.3), dry=curve(c, 0.2, 0.45), thatch=curve(c, 0.03, 0.08)
-    )
-    layers = [{"type": "blend", "name": "verge", "masks": outside, **turf}]
-    soil = curve(c, 0.05, 0.2)
-    if soil > 0:
-        layers.append(
-            # most worn beside the paving, where feet and wheels stray, and less further out
-            _grass.noise("verge_soil", use("soil"), min(3 * soil, 1.0), [1.6, 0.5, 0.12],
-                         softness=0.7, warp=(0.25, 1.2),
-                         masks=[*outside, {"type": "near_polyline",
-                                           "polylines_m": [_closed(plan.paved)],
-                                           "distance_m": 2.5, "fade_m": 2.5}])
-        )  # fmt: skip
+    edges = [_closed(plan.paved), _closed(_building_outline(plan))]
+    layers = surroundings(outside, edges, c, use)
     if c > 0:
         half_x, half_y = plan.width_m / 2, plan.depth_m / 2
         layers.append(
@@ -973,6 +967,14 @@ def _kerbs(plan: Layout, use: Materials) -> list[tuple[str, Document]]:
     ]
 
 
+def _building_outline(plan: Layout) -> tuple[Point, Point, Point, Point]:
+    """The corners of the building behind the footway."""
+    door = (plan.walkway_x[0] + plan.walkway_x[1]) / 2
+    near, far = plan.paved[6][1] + 1.0 + 0.001, plan.paved[6][1] + 1.0 + _BUILDING_DEPTH_M
+    left, right = door - plan.width_m * 0.3, door + plan.width_m * 0.3
+    return (left, near), (right, near), (right, far), (left, far)
+
+
 def _islands(
     params: CarParkParams, plan: Layout, use: Materials, library: AssetLibrary | None
 ) -> tuple[list[tuple[str, Document]], dict[str, Document]]:
@@ -1076,16 +1078,18 @@ def _islands(
             else:
                 objects.append((f"tree_{number}", _tree(centre, radius, radius + 1.8, use)))
         x += float(rng.uniform(6.0, 10.0))
+    (left_m, low_m), _, (right_m, high_m), _ = _building_outline(plan)
     building = _box(
-        door - plan.width_m * 0.3,
-        y_top + 1.0 + 0.001,
-        door + plan.width_m * 0.3,
-        y_top + 1.0 + _BUILDING_DEPTH_M,
+        left_m,
+        low_m,
+        right_m,
+        high_m,
         3.5,
         "roof_surface",
         "building",
     )
     objects.append(("building", building))
+    units: list[list[list[float]]] = []
     for unit in range(4):  # plant on the roof
         x = (
             door
@@ -1097,6 +1101,8 @@ def _islands(
         box = _box(x, y, x + 1.6, y + 1.2, 0.8, use("metal"), "building")
         box["transform"]["translation_m"][2] = 3.9
         objects.append((f"roof_unit_{unit + 1}", box))
+        corners = ((x, y), (x + 1.6, y), (x + 1.6, y + 1.2), (x, y + 1.2))
+        units.append(_closed(corners))
     surface: Document = {
         "type": "layered",
         "base": _grass.turf(
@@ -1106,20 +1112,28 @@ def _islands(
         "layers": [
             _grass.noise("soil", use("soil"), curve(params.condition, 0.15, 0.4, new=0.05),
                          [1.5, 0.4, 0.1], softness=0.4),
+            # soil and fallen leaves collect inside the kerb (chosen)
+            _grass.noise("kerb_litter", use("thatch"), 0.7, [0.7, 0.2], softness=0.8,
+                         masks=[{"type": "near_polyline",
+                                 "polylines_m": [
+                                     _closed(((x0, y0), (x1, y0), (x1, y1), (x0, y1)))
+                                     for x0, y0, x1, y1 in islands
+                                 ],
+                                 "distance_m": 0.25, "fade_m": 0.2}]),
         ],
     }  # fmt: skip
+    # water stands along the parapet and round the units and leaves soft marks (chosen)
+    marks = _grass.noise(
+        "ponding", use("grime"), curve(params.condition, 0.3, 0.6, new=0.1), [2.5, 0.8],
+        softness=1.0,
+        masks=[{"type": "near_polyline",
+                "polylines_m": [_closed(_building_outline(plan)), *units],
+                "distance_m": 1.0, "fade_m": 1.0}],
+    )  # fmt: skip
     roof: Document = {
         "type": "layered",
-        "base": {"material": use("roof"), "brightness": {"cv": 0.08, "scales_m": [3.0, 0.4]}},
-        "layers": [
-            _grass.noise(
-                "stains",
-                use("grime"),
-                curve(params.condition, 0.04, 0.15),
-                [3.0, 0.8, 0.2],
-                softness=1.0,
-            )
-        ],
+        "base": {"material": use("roof"), "brightness": {"cv": 0.05, "scales_m": [3.0, 0.4]}},
+        "layers": [{**marks, "strength": 0.6}],
     }
     return objects, {"island_surface": surface, "roof_surface": roof}
 
