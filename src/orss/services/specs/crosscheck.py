@@ -330,7 +330,7 @@ def _aerosol_profile_issues(sensor: SensorSpec, atmosphere: AtmosphereSpec) -> l
         not isinstance(model, StandardProfileAtmosphere)
         or model.aod_550nm <= HAZY_AOD_550NM
         or sensor.platform.altitude_m >= LOW_SENSOR_ALTITUDE_M
-        or "aerosol_scale_height_m" in model.model_fields_set
+        or model.aerosol_scale_height_m is not None
     ):
         return []
     return [
@@ -339,11 +339,10 @@ def _aerosol_profile_issues(sensor: SensorSpec, atmosphere: AtmosphereSpec) -> l
             "/model/aerosol_scale_height_m",
             IssueCode.AEROSOL_PROFILE_SENSITIVE,
             f"the sensor is at {_g(sensor.platform.altitude_m)} m, inside an aerosol of optical "
-            f"depth {_g(model.aod_550nm)}: the assumed scale height "
-            f"({_g(model.aerosol_scale_height_m)} m) can change the radiance at the sensor by up "
-            "to 14 %; give the scale height you mean (stating the default also removes this "
-            "warning)",
-            model.aerosol_scale_height_m,
+            f"depth {_g(model.aod_550nm)}: the assumed scale height (2000 m) can change the "
+            "radiance at the sensor by up to 14 %; give the scale height you mean (stating "
+            "2000 also removes this warning)",
+            None,
             severity=Severity.WARNING,
         )
     ]
