@@ -66,6 +66,9 @@ from orss.scene.recipes.parking.site import DIMS, Aisle, Bay, Island, Site
 _MAX_STROKES = 1000
 _KERB_M = 0.15
 _HEDGE_M = 1.0
+_MAX_TREES = 16
+"""Library trees have up to 0.6 million triangles and the renderer holds 20 million in all:
+at most this many are trees (spread over the places that ask for one), the rest shrubs."""
 _PARALLEL_FIT_M = 2.2
 """Widest car in a parallel bay: its far mirror may reach over the footway (chosen)."""
 
@@ -625,7 +628,12 @@ def _planting(
     """Islands, hedges, strips with trees and street lamps."""
     rng = stream(params.seed, "planting")
     trees = matching(library, params.pixel_m, "vegetation", "tree")
-    shrubs = matching(library, params.pixel_m, "vegetation", "shrub")
+    # the lightest shrub model (some have fifteen times the triangles of others)
+    shrubs = sorted(
+        matching(library, params.pixel_m, "vegetation", "shrub"),
+        key=lambda a: (a.levels[a.level_for(params.pixel_m)].path.stat().st_size, a.id),
+    )[:1]
+    wanted: list[tuple[Point, float, float]] = []
     lamps = matching(library, params.pixel_m, "infrastructure", "street_lamp")
     out: list[tuple[str, Document]] = []
     counts: dict[str, int] = {}
@@ -640,6 +648,9 @@ def _planting(
         return not any(overlaps(square, building) for building in site.buildings)
 
     def tree(at: Point, radius: float, foot: float) -> None:
+        wanted.append((at, radius, foot))
+
+    def plant_tree(at: Point, radius: float, foot: float) -> None:
         if trees:
             model = trees[int(rng.integers(len(trees)))]
             reach = math.hypot(model.length_m, model.width_m) / 2
@@ -730,6 +741,13 @@ def _planting(
             at = add(add(site.street.a, t, float(s)), n, STREET_M / 2 + STREET_SIDE_M - 0.4)
             if not any(contains_point(w, at) for w in (site.outline, *site.buildings)):
                 lamp(at, 0.0)
+    step = max(1.0, len(wanted) / _MAX_TREES)
+    chosen = {int(k * step) for k in range(min(len(wanted), _MAX_TREES))}
+    for number, (at, radius, foot) in enumerate(wanted):
+        if number in chosen or not shrubs:
+            plant_tree(at, radius, foot)
+        else:
+            shrub(at, 1.6, foot)
     return out
 
 

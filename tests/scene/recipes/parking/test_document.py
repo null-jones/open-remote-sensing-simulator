@@ -78,3 +78,11 @@ def test_wp113k_rows_is_only_for_the_rows_layout() -> None:
 
 def test_wp113k_the_rows_layout_takes_dutch_bays() -> None:
     spec_of(car_park(bays=BAYS, standard="nl"))
+
+
+def test_wp113k_a_large_lot_keeps_its_trees_few(tmp_path: Path) -> None:
+    # library trees are the heaviest models; the renderer holds 20 million triangles in all
+    library = AssetLibrary.open([make_library(tmp_path / "lib")])
+    for layout in ("angled", "blocks"):
+        objects = car_park(library, layout=layout, bays=400, seed=1)["objects"]
+        assert sum(o["semantic_class"] == "tree" for o in objects.values()) <= 16
