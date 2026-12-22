@@ -216,3 +216,67 @@ def test_missed_pixels_have_no_noise_value(sky):
     assert not tile.missed.any()
     error = relative_standard_error(tile.noise, sun=[0.0], sky=np.zeros((len(sky[2]), 1)))
     assert np.isnan(error).all()  # no light at all: no relative figure
+
+
+def is_a_net(points: np.ndarray) -> bool:
+    """One point in every dyadic box of area 1 over their number: a (0, m, 2)-net."""
+    count = len(points)
+    for log_x in range(count.bit_length()):
+        x = 1 << log_x
+        cell = (points * (x, count // x)).astype(int)
+        if len(np.unique(cell, axis=0)) != count:
+            return False
+    return True
+
+
+@pytest.mark.parametrize("spp", [4, 16, 64, 256])
+def test_each_noise_group_is_a_net_over_the_pixel(spp):
+    net = ScrambledNet(np.random.default_rng(2), 20, spp)
+    for p in range(20):
+        pixel, sample = np.full(spp, p), np.arange(spp)
+        group = tracer.noise_groups(net, pixel, sample, 4, spp)
+        assert np.array_equal(np.bincount(group), np.full(4, spp // 4))
+        points = net.points(pixel, sample)
+        assert is_a_net(points)
+        assert all(is_a_net(points[group == g]) for g in range(4))
+
+
+def test_other_sample_counts_group_by_sample_number():
+    net = ScrambledNet(np.random.default_rng(2), 1, 7)
+    sample = np.arange(7)
+    group = tracer.noise_groups(net, np.zeros(7, int), sample, 4, 7)
+    assert np.array_equal(group, sample % 4)
+
+
+def test_the_estimate_is_close_in_pixels_cut_by_a_shadow_edge():
+    """A wall's shadow across the pixels, its edge tilted to the pixel grid. The noise there
+    is from where in the pixel the samples land, which the groups can show. Grouped by sample
+    number the estimate read 2.9 times the true error here."""
+    wall = box_mesh()
+    matrix = transform_matrix((0.0, 3.0, 3.0), (0.0, 0.0, 30.0))
+    matrix[:, :3] *= (40.0, 0.5, 6.0)
+    grey = Lambertian(curve("wall", 0.3, 0.3, 0.3))
+    built = parts_scene(
+        [(wall, matrix, [0])], [grey], ground=Lambertian(curve("road", 0.2, 0.2, 0.2))
+    )
+    images, estimates = [], []
+    for seed in np.random.SeedSequence(9).generate_state(60):
+        (tile,) = Renderer(
+            built,
+            small_camera(12, 12, 1.0, projection="orthographic"),
+            40.0,
+            30.0,
+            settings=settings(
+                seed=int(seed), max_depth=1, samples_per_pixel=64, noise_wavelength_nm=(550.0,)
+            ),
+        ).tiles()
+        images.append(tile.transfer(WL[:2]).k_dir[..., 1] + 0.01)  # sun only, path radiance
+        error = relative_standard_error(tile.noise, sun=[1.0], sky=np.zeros((1, 1)), offset=0.01)
+        estimates.append(error[..., 0])
+    images, estimates = np.stack(images), np.stack(estimates)
+    cut = (tile.truth.shadow_fraction > 0.1) & (tile.truth.shadow_fraction < 0.9)
+    assert cut.sum() >= 10
+    observed = images.std(0, ddof=1) / images.mean(0)
+    ratio = np.median(np.sqrt((estimates**2).mean(0))[cut] / observed[cut])
+    # 60 renders: the observed scatter of one pixel is good to 9 %
+    assert 0.8 < ratio < 2.2, ratio

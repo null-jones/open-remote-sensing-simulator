@@ -26,6 +26,7 @@ export type Route =
   | { page: 'documents'; slug: string; kind?: string; name?: string; line?: number }
   | { page: 'runs'; slug: string; job?: string }
   | { page: 'images'; slug: string; product?: string }
+  | { page: 'view3d'; slug: string; kind?: string; name?: string }
   | { page: 'missing' };
 
 export function parseRoute(location: string): Route {
@@ -41,6 +42,7 @@ export function parseRoute(location: string): Route {
   if (p !== 'p' || !slug) return { page: 'missing' };
   if (section === 'runs') return { page: 'runs', slug, job: a };
   if (section === 'images') return { page: 'images', slug, product: a };
+  if (section === 'view3d') return { page: 'view3d', slug, kind: a, name: b };
   if (section === undefined || section === 'documents')
     return {
       page: 'documents',

@@ -1,0 +1,99 @@
+"""The 3D view of a scene: a description and a GLB."""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Query, Request, Response
+from starlette.concurrency import run_in_threadpool
+
+from orss.api.context import Context, ContextDep
+from orss.services.scene3d import SceneView, SceneViewInfo, build_view, view_revision
+
+__all__ = ["router"]
+
+router = APIRouter()
+
+_BASE = "/projects/{slug}/view3d"
+_GLB = "model/gltf-binary"
+
+Texture = Annotated[int, Query(ge=64, le=2048, description="Longest side of the ground texture.")]
+
+
+async def _view(
+    request: Request,
+    context: Context,
+    slug: str,
+    scene: str | None,
+    run: str | None,
+    texture: int,
+) -> SceneView:
+    """The view from the cache, or built in a slot of the heavy queue."""
+    root = context.project(slug)
+    key = await run_in_threadpool(view_revision, root, scene=scene, run=run, texture_px=texture)
+    key = f"{slug}/{scene or ''}/{run or ''}/{key}"
+    view = context.views.get(key)
+    if view is None:
+
+        def build() -> SceneView:
+            return build_view(root, scene=scene, run=run, texture_px=texture)
+
+        view = await context.heavy.run(request, build)
+        context.views.put(key, view)
+    return view
+
+
+def _headers(view: SceneView) -> dict[str, str]:
+    return {"ETag": f'"{view.info.revision}"', "Cache-Control": "private, no-cache"}
+
+
+def _unchanged(request: Request, headers: dict[str, str]) -> bool:
+    wanted = request.headers.get("if-none-match", "")
+    return headers["ETag"] in (tag.strip().removeprefix("W/") for tag in wanted.split(","))
+
+
+@router.get(
+    _BASE,
+    operation_id="getSceneView",
+    response_model=SceneViewInfo,
+    responses={304: {"description": "The client's copy (If-None-Match) is current."}},
+)
+async def info(
+    slug: str,
+    request: Request,
+    response: Response,
+    context: ContextDep,
+    scene: str | None = None,
+    run: str | None = None,
+    texture: Texture = 1024,
+) -> SceneViewInfo | Response:
+    """What the 3D view of a saved scene (``scene``) or run (``run``) contains."""
+    view = await _view(request, context, slug, scene, run, texture)
+    headers = _headers(view)
+    if _unchanged(request, headers):
+        return Response(status_code=304, headers=headers)
+    response.headers.update(headers)
+    return view.info
+
+
+@router.get(
+    f"{_BASE}/model.glb",
+    operation_id="getSceneModel",
+    response_class=Response,
+    responses={
+        200: {"content": {_GLB: {"schema": {"type": "string", "format": "binary"}}}},
+        304: {"description": "The client's copy (If-None-Match) is current."},
+    },
+)
+async def model(
+    slug: str,
+    request: Request,
+    context: ContextDep,
+    scene: str | None = None,
+    run: str | None = None,
+    texture: Texture = 1024,
+) -> Response:
+    """The view as a binary glTF, positions relative to the description's ``origin_m``."""
+    view = await _view(request, context, slug, scene, run, texture)
+    headers = _headers(view)
+    if _unchanged(request, headers):
+        return Response(status_code=304, headers=headers)
+    return Response(view.glb, media_type=_GLB, headers=headers)
