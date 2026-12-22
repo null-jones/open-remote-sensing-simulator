@@ -1,17 +1,22 @@
 """The car park example: with real models where the server has a library, without where not."""
 
+import os
 from pathlib import Path
 
 import pytest
 import yaml
 from tests.scene.recipes.fake_library import make_library
 
-from orss.errors import InvalidJobRequestError, RevisionConflictError
-from orss.services.car_park_example import save_car_park_example
+from orss.errors import InvalidJobRequestError, RevisionConflictError, SpecValidationError
+from orss.services.car_park_example import SENSOR, save_car_park_example
+from orss.services.catalog import get_example
+from orss.services.geometry import check_run_file
 from orss.services.geometry.report import run_report
 from orss.services.jobs import JobRunner, OperationRegistry
 from orss.services.projects import create_project, get_document
 from orss.services.run.job import register_run_operation
+from orss.services.run.plan import open_materials, plan_run
+from orss.services.specs.crosscheck import load_run_bundle
 
 ASSETS = "ORSS_ASSET_LIBRARY"
 
@@ -82,3 +87,42 @@ def test_the_estimate_of_a_named_run_is_that_runs(
     assert "320 x 240 pixels" in named.basis
     with pytest.raises(InvalidJobRequestError, match="cannot pin run"):
         runner.estimate("render.run", preview, project_root=root, run_name="none")
+
+
+#: what the Studio offers: the two shipped sensor documents and two presets
+SENSORS: dict[str, dict[str, str]] = {
+    "drone": {"path": f"sensors/{SENSOR}.yaml"},
+    "spectrometer": {"path": "sensors/airborne_spectrometer.yaml"},
+    "sentinel2a": {"preset": "sentinel2a_msi"},
+    "landsat8": {"preset": "landsat8_oli"},
+}
+#: the library of the machine, if it names one: then its materials are checked, not stand-ins
+REAL_LIBRARY = os.environ.get(ASSETS)
+
+
+@pytest.mark.external
+@pytest.mark.skipif(
+    not os.environ.get("ORSS_OPENSPECLIB_DIR"), reason="ORSS_OPENSPECLIB_DIR is not set"
+)
+def test_every_sensor_the_studio_offers_can_look_at_the_example(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, _ = _made(tmp_path, monkeypatch, REAL_LIBRARY)
+    documents = root / "documents"
+    spectrometer = get_example("sensor", "airborne_spectrometer").text
+    (documents / "sensors" / "airborne_spectrometer.yaml").write_text(spectrometer)
+    pack = open_materials(None)
+    failed = []
+    for name, sensor in SENSORS.items():
+        run = yaml.safe_load(get_document(root, "run", "car_park").text)
+        run["sensor"] = sensor
+        if name != "drone":
+            del run["acquisition"]["sensor_altitude_m"]  # the drone's height, not theirs
+        file = documents / "probe.yaml"
+        file.write_text(yaml.safe_dump(run))
+        check_run_file(file)
+        try:
+            plan_run(load_run_bundle(file), documents, pack=pack, preview=True)
+        except SpecValidationError as error:
+            failed.append(f"{name}: {error}")
+    assert not failed, "\n".join(failed)
