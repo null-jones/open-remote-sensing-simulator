@@ -14,8 +14,9 @@ from numpy.typing import NDArray
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
-from orss.errors import RenderError
+from orss.errors import InvalidInstrumentParameterError, RenderError
 from orss.geo import TerrainSurface
+from orss.instrument import blur_from_sensor
 from orss.instrument.spec.models import SensorSpec
 from orss.scene.footprints import contains
 from orss.scene.placement import Placement, seat_scene
@@ -470,8 +471,14 @@ def _view_of(corners: FloatArray, camera: Camera) -> _View:
 
 
 def _visibility(
-    items: Instances, camera: Camera, view: _View, entry_of: Sequence[str | None], found: _Found
+    items: Instances,
+    camera: Camera,
+    view: _View,
+    entry_of: Sequence[str | None],
+    found: _Found,
+    mapped: bool = False,
 ) -> None:
+    """``mapped``: the scene is built from a map, and is meant to reach outside the image."""
     footprint = camera.footprint()
     where = ""
     if footprint is not None:
@@ -509,14 +516,18 @@ def _visibility(
             lost &= ~of_entry
     chosen = np.flatnonzero(lost)
     if len(chosen):
+        # A scene much larger than the image is meant to reach outside it: say how many,
+        # and mark none.
+        larger = mapped or _spans_far(items, camera)
         found.add(
             "out_of_view",
             f"{_plural(len(chosen))} entirely outside the image ({where})",
-            [names[k] for k in chosen],
+            [] if larger else [names[k] for k in chosen],
             [f"{names[k]} at {_at(items.center[parts[names[k]][0]])}" for k in chosen[:_EXAMPLES]],
             "Move them inside, raise the altitude or widen the view, or move the image with "
             "acquisition.scene_centre_offset_m",
-            lines=_each([names[k] for k in chosen], "is outside the image"),
+            count=len(chosen),
+            lines=() if larger else _each([names[k] for k in chosen], "is outside the image"),
         )
     biggest = np.array([np.max(view.pixels[parts[n]]) for n in names])  # NaN: partly behind
     small = np.flatnonzero(~out & (biggest < MIN_PIXELS))
@@ -537,6 +548,15 @@ def _visibility(
             "them only as part of mixed pixels",
             lines=_each([names[k] for k in small], "is smaller than a pixel"),
         )
+
+
+def _spans_far(items: Instances, camera: Camera) -> bool:
+    footprint = camera.footprint()
+    if footprint is None:
+        return False
+    image = np.ptp(np.array(footprint), axis=0)
+    objects = items.high[:, :2].max(axis=0) - items.low[:, :2].min(axis=0)
+    return bool(objects.max() > SCENE_MUCH_LARGER * image.max())
 
 
 def _scale(items: Instances, camera: Camera, found: _Found) -> None:
@@ -684,8 +704,10 @@ def check_geometry(
             count=0,
             lines=[("sun below the horizon", ())],
         )
-    if camera is not None and camera.footprint() is None:
-        past = _past_terrain(camera, terrain) if terrain is not None else None
+    # a blurred run renders pixels around the frame, and they have to see ground as well
+    traced = None if camera is None or sensor is None else _traced(camera, sensor)
+    if camera is not None and traced is not None and traced.footprint() is None:
+        past = _past_terrain(traced, terrain) if terrain is not None else None
         if past is not None:
             found.add(
                 "frame_past_terrain",
@@ -766,7 +788,8 @@ def check_geometry(
                 if scatter_ids
                 else [None] * total
             )
-            _visibility(items, camera, view, entry_of, found)
+            mapped = scene.provenance is not None
+            _visibility(items, camera, view, entry_of, found, mapped)
             if not view.outside.all():
                 _scale(items, camera, found)
             if sun is not None and terrain is None:
@@ -794,6 +817,21 @@ PAST_TERRAIN_REMEDY = (
     "Use a smaller view_zenith_deg or a narrower field of view, lower altitude_m, move "
     "acquisition.scene_centre_offset_m inwards, or use an elevation file that reaches farther"
 )
+
+
+def _traced(camera: Camera, sensor: SensorSpec) -> Camera:
+    """``camera`` with the margin of pixels a run of ``sensor`` renders around the frame."""
+    try:
+        blur = blur_from_sensor(
+            sensor,
+            image_gsd_m=camera.nadir_gsd_m,
+            full_gsd_m=camera.nadir_gsd_m,
+            altitude_m=camera.altitude_m,
+        )
+    except InvalidInstrumentParameterError:
+        return camera  # planning the run refuses it, with the field
+    margin = blur.margin(camera.rows, camera.columns)
+    return replace(camera, rows=camera.rows + 2 * margin, columns=camera.columns + 2 * margin)
 
 
 def _past_terrain(camera: Camera, terrain: TerrainSurface) -> tuple[float, str] | None:

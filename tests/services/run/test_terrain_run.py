@@ -581,3 +581,26 @@ def test_s6_the_tracer_is_told_of_cover_only_when_all_was_read(
     monkeypatch.setattr(PathHistoryBackend, "prepare", keeping)
     execute_run(plan, tmp_path / "out")
     assert told == [east_posts == 50]
+
+
+def test_a_blurred_run_needs_ground_for_its_margin_too(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    north_m = 50 * STEP_DEG * 111_132.0  # the file's north edge, from the origin
+    sha = _dem(tmp_path / "case", _plane(0.0))
+    scene = _scene(sha, hut=False)
+    camera = _plan(write_run, scene).camera
+    frame = camera.nadir_gsd_m * camera.rows
+    # the frame ends one pixel inside the edge; the blur's margin reaches past it
+    at = [0.0, north_m - frame / 2 - camera.nadir_gsd_m]
+    where = {"scene_centre_offset_m": at}
+    _plan(write_run, scene, acquisition=where)
+    sensor = sensor_document()
+    blur = {"type": "mtf_at_nyquist", "across_track": 0.1, "along_track": 0.1}
+    sensor["optics"]["blur"] = blur
+    path = write_run(scene, sensor=sensor, outputs=_OUTPUTS, name="case", acquisition=where)
+    bundle, pack = load_run(path)
+    with pytest.raises(FrameOutsideTerrainError, match="north side"):
+        plan_run(bundle, path.parent, pack=pack)
+    codes = [p.code for p in check_run_file(path).geometry.problems]
+    assert "frame_past_terrain" in codes

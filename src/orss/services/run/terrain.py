@@ -408,6 +408,7 @@ def load_run_ground(
     camera: Camera,
     sun: tuple[float, float],
     mesh_bounds: MeshBounds | None = None,
+    margin_px: int = 0,
 ) -> RunGround:
     """The terrain of a run: ground for the frame, the objects and, towards the sun, the
     shadows, and what the image sees of it.
@@ -418,6 +419,8 @@ def load_run_ground(
         camera: the run's camera (without terrain).
         sun: ``(zenith_deg, azimuth_deg)``.
         mesh_bounds: extents of the meshes.
+        margin_px: pixels traced beyond every side of the frame (a blurred run). The file has
+            to reach what they see too; what the run says about the image is of the frame.
 
     Raises:
         TerrainError, ElevationFileError: as :func:`~orss.scene.terrain.load_terrain`.
@@ -428,7 +431,10 @@ def load_run_ground(
     assert isinstance(ground, TerrainGround)  # noqa: S101 - the caller looked
     zenith, azimuth = sun
     elevation = 90.0 - zenith
-    frame_box = _camera_box(camera)
+    traced = replace(
+        camera, rows=camera.rows + 2 * margin_px, columns=camera.columns + 2 * margin_px
+    )
+    frame_box = _camera_box(traced)
 
     def read(
         box: tuple[float, float, float, float], pixel_m: float | None = None
@@ -455,11 +461,16 @@ def load_run_ground(
         projection="perspective",
     )
 
+    def margined() -> RenderCamera:
+        # ``render`` with the traced margin: what has to be on the file
+        rows, cols = camera.rows + 2 * margin_px, camera.columns + 2 * margin_px
+        return replace(render, rows=rows, cols=cols)
+
     def past_edge() -> tuple[float, str] | None:
         x_at, y_at, z_at = render.position_m
         if z_at <= surface.height(x_at, y_at, outside_nan=True):
             return None  # under the ground: the renderer says so
-        return frame_overhang(render, TerrainMesh(surface, np.asarray(render.target_m)))
+        return frame_overhang(margined(), TerrainMesh(surface, np.asarray(render.target_m)))
 
     past = past_edge()
     if past is not None:  # hills may take a slanted ray past what was read for level ground

@@ -145,7 +145,11 @@ __all__ = [
     "RevisionNotFoundError",
     "RunOutputError",
     "RunRequestError",
+    "RunResourceError",
     "SamplingError",
+    "SceneBuildError",
+    "SceneEmptyError",
+    "SceneTooLargeError",
     "SchemaExportError",
     "SkyBasisRegistryError",
     "SolarPositionError",
@@ -249,6 +253,25 @@ class ViewTooLargeError(OrssError, ValueError):
     """A scene is too large to draw in the 3D view; the message says what to change."""
 
     code = "view_too_large"
+
+
+class SceneTooLargeError(OrssError, ValueError):
+    """A scene built from a map is beyond the limits of a scene; use a smaller area."""
+
+    code = "osm_scene_too_large"
+
+
+class SceneEmptyError(OrssError, ValueError):
+    """Nothing is mapped where a scene was asked for."""
+
+    code = "osm_scene_empty"
+
+
+class SceneBuildError(OrssError, ValueError):
+    """A scene built from a map fails a check that is not about its size: a map element gives
+    something a scene cannot hold, or the builder is wrong."""
+
+    code = "osm_scene_invalid"
 
 
 class SpectralError(OrssError, ValueError):
@@ -1492,6 +1515,13 @@ class RunOutputError(OrssError):
     """A run's output cannot be written where asked: it exists, or there is not enough room."""
 
     code = "run_output"
+
+
+class RunResourceError(RunOutputError):
+    """This machine has too little memory or disk for the run. The message only says what is
+    needed and what there is; an interface adds what its user can do about it."""
+
+    code = "run_resources"
 
 
 class RunRequestError(OrssError):
