@@ -188,3 +188,27 @@ levels; chosen, so near copies that are shifted pass). The noise rule (the rende
 most half the sensor's in the median sunlit pixel, judged in the bands for which the run
 estimates its noise) does not fail a build: it marks the card "not for release". `check.json` also gives, per split, the class and surface shares, image
 percentiles per band, chips without vehicles, and the green part of the grass.
+
+## Through the server (HTTP and MCP)
+
+A dataset is also a project document (kind `dataset`), with history, schema and editing like any
+other. The job operation `dataset.build` takes `{"dataset": "<name>", "confirm_long": false}`;
+the runner pins the document's current revision. The asset library and material pack are the
+server's (`ORSS_ASSET_LIBRARY`, `ORSS_MATERIAL_PACK`), the chip cache is the project's
+`cache/datasets`, and the output is the job's `outputs/<job>/dataset`. A client never gives a
+path, and cannot link chips to the cache.
+
+| | HTTP (under `/api/v1`) | MCP tool |
+|---|---|---|
+| plan (nothing rendered) | `GET /projects/{slug}/datasets/{name}/plan` | `plan_dataset` |
+| build | `POST /projects/{slug}/jobs` | `start_dataset` |
+| watch, cancel | the job routes | `watch_job`, `cancel_job` |
+| report and contact sheet | `GET /jobs/{id}/dataset`, `.../contact-sheet.png` | `get_dataset_report` |
+| chips | `.../chips`, `.../chips/{chip}/overlay.png` | `view_dataset_chip` |
+
+A build estimated over 24 hours, or needing more than half of the free disk, is refused until
+`confirm_long` is true; the refusal gives the figures. Above 2000 chips the plan's counts are
+those of the first 2000 scenes, scaled. A second build of the same dataset at the same time
+fails at once and names the job that holds the cache. A cancelled or failed build is submitted
+again: finished chips are not rendered again.
+

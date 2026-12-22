@@ -5,6 +5,8 @@ dataset document, the ORSS sources, the asset library, the material pack, the su
 table, so a build that stopped resumes where it was, and a change of any of these starts anew.
 """
 
+import contextlib
+import fcntl
 import hashlib
 import json
 import math
@@ -14,7 +16,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -53,6 +55,7 @@ __all__ = [
 CHIP_BYTES = 5_000_000
 """One chip on disk, measured at 256 x 256 pixels and five bands."""
 _MOST_FAILED = 0.1
+_PLAN_DRAWS = 2000
 _MARKER = "dataset.json"
 
 Progress = Callable[[float, str], None]
@@ -151,18 +154,26 @@ class DatasetPlan:
 
 
 def plan_dataset(spec: DatasetSpec, library: AssetLibrary | None = None) -> DatasetPlan:
-    """The chips of ``spec`` by split and recipe, and what they will weigh.
+    """The chips of ``spec`` by split and recipe, and what they will weigh. Above 2000 chips
+    the counts by split and recipe are those of the first 2000 scenes, scaled.
 
     Raises:
         AssetLibraryError: ``held_out_assets`` does not fit the library.
     """
     if library is not None:
         check_held_out(spec, library)
-    draws = [draw_scene(spec, i) for i in range(spec.count)]
+    # a very large set is judged by its first scenes: drawing them all takes minutes
+    drawn = min(spec.count, _PLAN_DRAWS)
+    draws = [draw_scene(spec, i) for i in range(drawn)]
+    scale = spec.count / drawn
+
+    def counts(names: list[str]) -> dict[str, int]:
+        return {k: round(v * scale) for k, v in sorted(Counter(names).items())}
+
     return DatasetPlan(
         spec.count,
-        dict(sorted(Counter(d.split for d in draws).items())),
-        dict(sorted(Counter(d.recipe for d in draws).items())),
+        counts([d.split for d in draws]),
+        counts([d.recipe for d in draws]),
         spec.count * _chip_bytes(spec),
         tuple(spec.held_out_assets),
     )
@@ -243,6 +254,31 @@ def _remove_abandoned(folder: Path) -> None:
         pid = work.name.split("-")[1]
         if pid.isdigit() and not _alive(int(pid)):
             shutil.rmtree(work, ignore_errors=True)
+
+
+def _left(seconds: float) -> str:
+    if seconds < 90:
+        return f"{seconds:.0f} s"
+    return f"{seconds / 60:.0f} min" if seconds < 5400 else f"{seconds / 3600:.1f} h"
+
+
+@contextlib.contextmanager
+def _one_build(folder: Path, owner: str) -> Iterator[None]:
+    """Hold the cache ``folder`` for one build; a second one is told who has it. The lock
+    dies with its process."""
+    with (folder / ".lock").open("a+", encoding="utf-8") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            lock.seek(0)
+            raise OrssError(
+                f"another build of this dataset is running ({lock.read() or 'unknown'}); wait "
+                "for it or cancel it"
+            ) from None
+        lock.truncate(0)
+        lock.write(owner)
+        lock.flush()
+        yield
 
 
 def _make_chip(
@@ -327,6 +363,8 @@ def build_dataset(
     progress: Progress | None = None,
     check_cancelled: Callable[[], None] | None = None,
     clock: Callable[[], float] = time.monotonic,
+    rendered: Callable[[Path], None] | None = None,
+    owner: str = "",
 ) -> BuildReport:
     """Render the chips of ``spec``, one at a time, and write the dataset into ``out``.
 
@@ -345,10 +383,13 @@ def build_dataset(
         render: makes a run from a scene's documents; default :func:`render_scene`.
         progress: told the fraction done and a message; after two chips rendered in this
             build, the expected total time.
+        rendered: told the folder of each chip rendered by this build.
+        owner: who is building, said to a second build of the same cache.
         check_cancelled: raises to stop the build; finished chips stay in the cache.
 
     Raises:
-        OrssError: ``out`` is not empty, or the disk is too small for the chips.
+        OrssError: ``out`` is not empty, the disk is too small for the chips, or another
+            build is using the cache.
         AssetLibraryError: ``held_out_assets`` does not fit the library.
     """
     target = Path(out)
@@ -360,105 +401,117 @@ def build_dataset(
     _check_disk(spec, root, target, link)
     folder = root / _build_key(spec, library, pack)
     folder.mkdir(parents=True, exist_ok=True)
-    _remove_abandoned(folder)
+    with _one_build(folder, owner or f"process {os.getpid()}"):
+        _remove_abandoned(folder)
 
-    cancelled = False
+        cancelled = False
 
-    def stop() -> None:
-        nonlocal cancelled
-        if check_cancelled is not None:
-            try:
-                check_cancelled()
-            except BaseException:
-                cancelled = True
-                raise
+        def stop() -> None:
+            nonlocal cancelled
+            if check_cancelled is not None:
+                try:
+                    check_cancelled()
+                except BaseException:
+                    cancelled = True
+                    raise
 
-    def tell(done: int, message: str) -> None:
-        if progress is not None:
-            progress(done / spec.count, message)
+        def tell(done: int, message: str) -> None:
+            if progress is not None:
+                progress(done / spec.count, message)
 
-    chips: dict[str, Path] = {}
-    failures: list[dict[str, Any]] = []
-    reused, seconds = 0, []
-    for index in range(spec.count):
-        stop()
-        chip = folder / _chip_id(index)
-        if chip.exists():
-            if not changed_files(chip):
-                chips[chip.name] = chip
-                reused += 1
-                continue
-            tell(index, f"chip {index + 1} in the cache was changed; rendering it again")
-            shutil.rmtree(chip)
-        draw = draw_scene(spec, index)
-        tell(index, f"chip {index + 1} of {spec.count}: {draw.recipe}, {draw.split}")
-        began = clock()
-        try:
-            _make_chip(
-                spec,
-                draw,
-                chip,
-                library=library,
-                pack=pack,
-                render=render or render_scene,
-                check_cancelled=stop,
-            )
-        except Exception as exc:
-            if cancelled:
-                raise
-            failures.append(
-                {**draw_facts(spec, draw), "error": f"{type(exc).__name__}: {exc}"[:2000]}
-            )
-            tell(index + 1, f"chip {index + 1} failed: {type(exc).__name__}: {exc}"[:300])
-            if len(failures) > _MOST_FAILED * spec.count:
-                tell(index + 1, "more than a tenth of the chips failed; stopping")
+        chips: dict[str, Path] = {}
+        failures: list[dict[str, Any]] = []
+        reused = 0
+        seconds: list[float] = []
+        for index in range(spec.count):
+            stop()
+            chip = folder / _chip_id(index)
+            if chip.exists():
+                if not changed_files(chip):
+                    chips[chip.name] = chip
+                    reused += 1
+                    continue
+                tell(index, f"chip {index + 1} in the cache was changed; rendering it again")
+                shutil.rmtree(chip)
+            need = 2 * _chip_bytes(spec)
+            if min(shutil.disk_usage(_existing(p)).free for p in (folder, target)) < need:
+                tell(index, f"under {need / 1e6:.0f} MB of disk is free; stopping")
                 break
-            continue
-        chips[chip.name] = chip
-        seconds.append(clock() - began)
-        left = spec.count - index - 1
-        if len(seconds) == 2 and left:
-            total = math.fsum(seconds) / 2 * left
-            tell(
-                index + 1,
-                f"from the first two chips: about {total / 60:.0f} min for the other {left}",
-            )
+            draw = draw_scene(spec, index)
+            eta = ""
+            if len(seconds) >= 2:
+                left = math.fsum(seconds) / len(seconds) * (spec.count - index)
+                eta = f"; about {_left(left)} left"
+            tell(index, f"chip {index + 1} of {spec.count}: {draw.recipe}, {draw.split}{eta}")
+            began = clock()
+            try:
+                _make_chip(
+                    spec,
+                    draw,
+                    chip,
+                    library=library,
+                    pack=pack,
+                    render=render or render_scene,
+                    check_cancelled=stop,
+                )
+            except Exception as exc:
+                if cancelled:
+                    raise
+                failures.append(
+                    {**draw_facts(spec, draw), "error": f"{type(exc).__name__}: {exc}"[:2000]}
+                )
+                tell(index + 1, f"chip {index + 1} failed: {type(exc).__name__}: {exc}"[:300])
+                if len(failures) > _MOST_FAILED * spec.count:
+                    tell(index + 1, "more than a tenth of the chips failed; stopping")
+                    break
+                continue
+            chips[chip.name] = chip
+            seconds.append(clock() - began)
+            if rendered is not None:
+                rendered(chip)
+            left = spec.count - index - 1
+            if len(seconds) == 2 and left:
+                total = math.fsum(seconds) / 2 * left
+                tell(
+                    index + 1,
+                    f"from the first two chips: about {total / 60:.0f} min for the other {left}",
+                )
 
-    target.parent.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.", dir=target.parent))
-    try:
-        report = assemble(
-            spec,
-            chips,
-            staging,
-            failures=failures,
-            wanted=spec.count,
-            link=link,
-            sources=_sources(pack),
+        target.parent.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.", dir=target.parent))
+        try:
+            report = assemble(
+                spec,
+                chips,
+                staging,
+                failures=failures,
+                wanted=spec.count,
+                link=link,
+                sources=_sources(pack),
+            )
+            (staging / "dataset.yaml").write_text(
+                dump_yaml(spec.model_dump(mode="json", exclude_defaults=False)), encoding="utf-8"
+            )
+            (staging / _MARKER).write_text(
+                json.dumps({"kind": "orss-dataset", "cache_key": folder.name}) + "\n",
+                encoding="utf-8",
+            )
+            staging.chmod(0o755)
+            if target.exists():
+                target.rmdir()  # empty, checked above
+            staging.rename(target)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+        tell(spec.count, "written")
+        return BuildReport(
+            target,
+            len(chips),
+            reused,
+            len(failures),
+            report["complete"],
+            tuple(report["fails"]),
+            tuple(report["release"]),
         )
-        (staging / "dataset.yaml").write_text(
-            dump_yaml(spec.model_dump(mode="json", exclude_defaults=False)), encoding="utf-8"
-        )
-        (staging / _MARKER).write_text(
-            json.dumps({"kind": "orss-dataset", "cache_key": folder.name}) + "\n",
-            encoding="utf-8",
-        )
-        staging.chmod(0o755)
-        if target.exists():
-            target.rmdir()  # empty, checked above
-        staging.rename(target)
-    finally:
-        shutil.rmtree(staging, ignore_errors=True)
-    tell(spec.count, "written")
-    return BuildReport(
-        target,
-        len(chips),
-        reused,
-        len(failures),
-        report["complete"],
-        tuple(report["fails"]),
-        tuple(report["release"]),
-    )
 
 
 def check_dataset(out: str | os.PathLike[str]) -> dict[str, Any]:

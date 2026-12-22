@@ -8,6 +8,7 @@
       "properties": {
         "aod_550nm_median": {
           "default": 0.12,
+          "description": "Median aerosol optical depth at 550 nm.",
           "exclusiveMinimum": 0,
           "maximum": 2,
           "title": "AOD 550nm median",
@@ -23,18 +24,22 @@
         },
         "aod_550nm_limits": {
           "$ref": "#/$defs/Range",
+          "description": "The log-normal draw is kept within these.",
           "title": "AOD 550nm limits"
         },
         "water_vapour_summer_cm": {
           "$ref": "#/$defs/Range",
+          "description": "Water vapour from April, cm.",
           "title": "Water vapour summer (cm)"
         },
         "water_vapour_winter_cm": {
           "$ref": "#/$defs/Range",
+          "description": "Water vapour from October, cm.",
           "title": "Water vapour winter (cm)"
         },
         "continental_share": {
           "default": 0.6,
+          "description": "Share with continental aerosol.",
           "maximum": 1,
           "minimum": 0,
           "title": "Continental share",
@@ -42,6 +47,7 @@
         },
         "urban_share": {
           "default": 0.25,
+          "description": "Share with urban aerosol.",
           "maximum": 1,
           "minimum": 0,
           "title": "Urban share",
@@ -49,6 +55,7 @@
         },
         "maritime_share": {
           "default": 0.15,
+          "description": "Share with maritime aerosol.",
           "maximum": 1,
           "minimum": 0,
           "title": "Maritime share",
@@ -119,10 +126,12 @@
         },
         "occupancy": {
           "$ref": "#/$defs/Range",
+          "description": "Share of the bays with a car.",
           "title": "Occupancy"
         },
         "condition": {
           "$ref": "#/$defs/Range",
+          "description": "Wear and dirt, 0 new to 1 worn out.",
           "title": "Condition"
         },
         "empty_share": {
@@ -151,10 +160,12 @@
       "properties": {
         "bands": {
           "$ref": "#/$defs/BandList",
+          "description": "Spectral bands, within 400 to 1000 nm.",
           "title": "Bands"
         },
         "detector": {
           "$ref": "#/$defs/Detector",
+          "description": "The camera's detector.",
           "title": "Detector"
         },
         "f_number": {
@@ -167,6 +178,7 @@
         },
         "transmission": {
           "default": 0.85,
+          "description": "Share of light the lens passes.",
           "maximum": 1,
           "minimum": 0,
           "title": "Transmission",
@@ -174,6 +186,7 @@
         },
         "altitude_m": {
           "default": 120.0,
+          "description": "Height of the camera above ground.",
           "maximum": 10000,
           "minimum": 20,
           "title": "Altitude (m)",
@@ -181,6 +194,7 @@
         },
         "pixel_pitch_um": {
           "default": 3.75,
+          "description": "Detector pixel size, micrometres.",
           "maximum": 100,
           "minimum": 0.5,
           "title": "Pixel pitch (µm)",
@@ -188,6 +202,7 @@
         },
         "chip_px": {
           "default": 256,
+          "description": "Rows and columns of a chip.",
           "maximum": 2048,
           "minimum": 16,
           "title": "Chip px",
@@ -328,10 +343,12 @@
       "description": "A whole number drawn uniformly from ``min`` to ``max``, both included.",
       "properties": {
         "min": {
+          "description": "Lowest number drawn, included.",
           "title": "Min",
           "type": "integer"
         },
         "max": {
+          "description": "Highest number drawn, included.",
           "title": "Max",
           "type": "integer"
         }
@@ -357,18 +374,22 @@
         },
         "width_m": {
           "$ref": "#/$defs/Range",
+          "description": "East-west size in metres.",
           "title": "Width (m)"
         },
         "depth_m": {
           "$ref": "#/$defs/Range",
+          "description": "North-south size in metres.",
           "title": "Depth (m)"
         },
         "trees": {
           "$ref": "#/$defs/IntRange",
+          "description": "Number of trees.",
           "title": "Trees"
         },
         "condition": {
           "$ref": "#/$defs/Range",
+          "description": "Wear: 0 tended to 1 neglected.",
           "title": "Condition"
         }
       },
@@ -507,10 +528,12 @@
       "description": "Drawn uniformly from ``min`` to ``max``; equal values fix it.",
       "properties": {
         "min": {
+          "description": "Lowest value drawn.",
           "title": "Min",
           "type": "number"
         },
         "max": {
+          "description": "Highest value drawn.",
           "title": "Max",
           "type": "number"
         }
@@ -528,6 +551,7 @@
       "properties": {
         "car_park": {
           "default": 64,
+          "description": "Samples per pixel of car parks.",
           "maximum": 4096,
           "minimum": 4,
           "title": "Car park",
@@ -535,6 +559,7 @@
         },
         "lawn": {
           "default": 64,
+          "description": "Samples per pixel of lawns.",
           "maximum": 4096,
           "minimum": 4,
           "title": "Lawn",
@@ -550,6 +575,7 @@
       "properties": {
         "train": {
           "default": 14,
+          "description": "Training scenes per block.",
           "maximum": 1000,
           "minimum": 0,
           "title": "Train",
@@ -557,6 +583,7 @@
         },
         "val": {
           "default": 2,
+          "description": "Validation scenes per block.",
           "maximum": 1000,
           "minimum": 0,
           "title": "Val",
@@ -564,6 +591,7 @@
         },
         "test": {
           "default": 2,
+          "description": "Test scenes per block.",
           "maximum": 1000,
           "minimum": 0,
           "title": "Test",
@@ -571,6 +599,7 @@
         },
         "test_assets": {
           "default": 2,
+          "description": "Scenes per block with vehicle models seen nowhere else.",
           "maximum": 1000,
           "minimum": 0,
           "title": "Test assets",
@@ -586,6 +615,7 @@
       "properties": {
         "year": {
           "default": 2024,
+          "description": "Year the dates are drawn in.",
           "maximum": 2100,
           "minimum": 1950,
           "title": "Year",
@@ -598,10 +628,12 @@
         },
         "latitude_deg": {
           "$ref": "#/$defs/Range",
+          "description": "Latitude of the site, degrees north.",
           "title": "Latitude (degrees)"
         },
         "max_zenith_deg": {
           "default": 70.0,
+          "description": "Highest solar zenith angle accepted.",
           "maximum": 85,
           "minimum": 20,
           "title": "Max zenith (degrees)",
@@ -642,6 +674,7 @@
       "properties": {
         "off_nadir_deg": {
           "$ref": "#/$defs/Range",
+          "description": "View angle from straight down, degrees.",
           "title": "Off nadir (degrees)"
         },
         "gsd_m": {
@@ -704,6 +737,7 @@
     },
     "splits": {
       "$ref": "#/$defs/SplitCounts",
+      "description": "How scenes are shared between splits.",
       "title": "Splits"
     },
     "held_out_assets": {
@@ -730,30 +764,37 @@
     },
     "car_park": {
       "$ref": "#/$defs/CarParks",
+      "description": "The car park scenes.",
       "title": "Car park"
     },
     "lawn": {
       "$ref": "#/$defs/Lawns",
+      "description": "The lawn scenes.",
       "title": "Lawn"
     },
     "sun": {
       "$ref": "#/$defs/Sun",
+      "description": "Dates, hours and latitudes drawn.",
       "title": "Sun"
     },
     "air": {
       "$ref": "#/$defs/Air",
+      "description": "Aerosol and water vapour drawn.",
       "title": "Air"
     },
     "view": {
       "$ref": "#/$defs/ViewDraws",
+      "description": "Where the camera looks.",
       "title": "View"
     },
     "sensor": {
       "$ref": "#/$defs/ChipSensor",
+      "description": "The camera.",
       "title": "Sensor"
     },
     "samples_per_pixel": {
       "$ref": "#/$defs/Samples",
+      "description": "Render samples; more is less noise.",
       "title": "Samples per pixel"
     }
   },

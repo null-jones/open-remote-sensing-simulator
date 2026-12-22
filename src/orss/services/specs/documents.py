@@ -25,6 +25,7 @@ from pydantic import ValidationError
 
 from orss.atmosphere.spec.models import AtmosphereSpec
 from orss.errors import SpecLoadError, SpecValidationError
+from orss.factory.spec import DatasetSpec
 from orss.instrument.spec.models import SensorSpec
 from orss.scene.catalog import MaterialCatalog, catalog_problems
 from orss.scene.scatter import scatter_problems
@@ -77,8 +78,8 @@ __all__ = [
     "with_source",
 ]
 
-type AnySpec = SceneSpec | SensorSpec | AtmosphereSpec | RunSpec
-DocumentKind = Literal["scene", "sensor", "atmosphere", "run"]
+type AnySpec = SceneSpec | SensorSpec | AtmosphereSpec | RunSpec | DatasetSpec
+DocumentKind = Literal["scene", "sensor", "atmosphere", "run", "dataset"]
 TextFormat = Literal["yaml", "json"]
 
 SPEC_MODELS: Mapping[str, type[AnySpec]] = {
@@ -86,6 +87,7 @@ SPEC_MODELS: Mapping[str, type[AnySpec]] = {
     "sensor": SensorSpec,
     "atmosphere": AtmosphereSpec,
     "run": RunSpec,
+    "dataset": DatasetSpec,
 }
 """The model for each document kind."""
 

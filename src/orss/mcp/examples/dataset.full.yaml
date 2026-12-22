@@ -1,0 +1,21 @@
+# Labelled image chips of car parks and lawns. Everything left out has a default;
+# get_schema with detail=json_schema lists every field and bound.
+kind: dataset
+schema_version: 0
+metadata:
+  name: first_set
+  description: Car parks and lawns for a vehicle detector.
+seed: 2027            # same seed, same scenes
+count: 20             # one scene, one chip each
+splits: {train: 14, val: 2, test: 2, test_assets: 2}   # out of 20 scenes
+car_park:
+  bays: {min: 16, max: 48}
+  occupancy: {min: 0.1, max: 0.95}
+lawn:
+  share: 0.2          # the rest are car parks
+view:
+  off_nadir_deg: {min: 0, max: 20}
+  gsd_m: {min: 0.10, max: 0.15}
+sensor:
+  chip_px: 256
+samples_per_pixel: {car_park: 64, lawn: 64}

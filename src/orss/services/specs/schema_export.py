@@ -23,7 +23,6 @@ from pathlib import Path
 from typing import Any
 
 from orss.errors import SchemaExportError
-from orss.factory.spec import DatasetSpec
 from orss.materials.request import BUILD_REQUEST_KIND, build_request_json_schema
 from orss.services.specs.documents import SPEC_MODELS
 from orss.specs.base import field_title
@@ -61,9 +60,8 @@ def _add_titles(schema: dict[str, Any]) -> None:
             prop.setdefault("title", field_title(name))
 
 
-_MODELS = {**SPEC_MODELS, "dataset": DatasetSpec}
-SCHEMA_KINDS = (*_MODELS, BUILD_REQUEST_KIND)
-"""Every schema written: the spec document kinds and the dataset document, then the
+SCHEMA_KINDS = (*SPEC_MODELS, BUILD_REQUEST_KIND)
+"""Every schema written: the spec document kinds, then the
 material-pack build request (a JSON document, not a spec: it has no ``kind`` property and its
 ``schema_version`` is the string ``"1.0.0"``)."""
 
@@ -72,7 +70,7 @@ def json_schema(kind: str) -> dict[str, Any]:
     """The JSON Schema of one document kind (or of the material-pack build request)."""
     if kind == BUILD_REQUEST_KIND:
         return build_request_json_schema()
-    model = _MODELS[kind]
+    model = SPEC_MODELS[kind]
     schema = model.model_json_schema(mode="validation")
     _add_titles(schema)
     return {

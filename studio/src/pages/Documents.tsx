@@ -12,6 +12,7 @@ const PLURAL: Record<Kind, string> = {
   sensor: 'Sensors',
   atmosphere: 'Atmospheres',
   run: 'Runs',
+  dataset: 'Datasets',
 };
 
 export function useDocuments(slug: string) {

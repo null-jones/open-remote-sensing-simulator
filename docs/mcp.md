@@ -67,6 +67,7 @@ Add to `claude_desktop_config.json` (Settings, Developer, Edit Config), then res
 | `restore_revision` | Undo, as a new revision |
 | `start_run` | Simulate a saved run (`preview` for a quick one); returns a job id and the estimate at once. Same job, limits and refusals as the HTTP route. Offered where `render.run` is registered (`orss mcp` registers it) |
 | `list_jobs`, `watch_job`, `cancel_job` | Offered when an operation can be started; `watch_job` shows a finished run's picture |
+| `plan_dataset`, `start_dataset`, `get_dataset_report`, `view_dataset_chip` | Datasets of labelled chips ([datasets.md](datasets.md)). Offered where `dataset.build` is registered (`orss mcp` registers it) |
 
 After an edit of a scene, sensor or atmosphere the result names the runs that use it
 (`runs_checked`), those that are now invalid (`runs_now_invalid`; `was_already_invalid` when the

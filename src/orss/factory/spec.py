@@ -110,8 +110,8 @@ def _ordered(name: str, low: float, high: float) -> list[Problem]:
 class Range(SpecModel):
     """Drawn uniformly from ``min`` to ``max``; equal values fix it."""
 
-    min: Number
-    max: Number
+    min: Number = Field(description="Lowest value drawn.")
+    max: Number = Field(description="Highest value drawn.")
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -122,8 +122,8 @@ class Range(SpecModel):
 class IntRange(SpecModel):
     """A whole number drawn uniformly from ``min`` to ``max``, both included."""
 
-    min: StrictInt
-    max: StrictInt
+    min: StrictInt = Field(description="Lowest number drawn, included.")
+    max: StrictInt = Field(description="Highest number drawn, included.")
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -144,8 +144,8 @@ def _within(name: str, value: Range | IntRange, low: float, high: float) -> list
     ]
 
 
-def _span(low: float, high: float) -> Any:
-    return Field(default_factory=lambda: Range(min=low, max=high))
+def _span(low: float, high: float, description: str) -> Any:
+    return Field(default_factory=lambda: Range(min=low, max=high), description=description)
 
 
 class SplitCounts(SpecModel):
@@ -153,10 +153,15 @@ class SplitCounts(SpecModel):
     which of its numbers is which split is shuffled with the seed, so a split's share is exact
     for a whole number of blocks and adding scenes moves none."""
 
-    train: StrictInt = Field(default=14, ge=0, le=1000)
-    val: StrictInt = Field(default=2, ge=0, le=1000)
-    test: StrictInt = Field(default=2, ge=0, le=1000)
-    test_assets: StrictInt = Field(default=2, ge=0, le=1000)
+    train: StrictInt = Field(default=14, ge=0, le=1000, description="Training scenes per block.")
+    val: StrictInt = Field(default=2, ge=0, le=1000, description="Validation scenes per block.")
+    test: StrictInt = Field(default=2, ge=0, le=1000, description="Test scenes per block.")
+    test_assets: StrictInt = Field(
+        default=2,
+        ge=0,
+        le=1000,
+        description="Scenes per block with vehicle models seen nowhere else.",
+    )
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -179,8 +184,8 @@ class CarParks(SpecModel):
         description="Bay counts. Counts with the same rows and outline (a site) go to one "
         "split, the sites interleaved between the splits (bay_sites).",
     )
-    occupancy: Range = _span(0.1, 0.95)
-    condition: Range = _span(0.0, 1.0)
+    occupancy: Range = _span(0.1, 0.95, "Share of the bays with a car.")
+    condition: Range = _span(0.0, 1.0, "Wear and dirt, 0 new to 1 worn out.")
     empty_share: Share = Field(
         default=0.05,
         description="Share of the car parks with no car (occupancy 0), so that asphalt does "
@@ -209,10 +214,12 @@ class Lawns(SpecModel):
         description="Share of the train, val and test scenes that are lawns (no vehicles); "
         "test_assets scenes are all car parks.",
     )
-    width_m: Range = _span(20.0, 45.0)
-    depth_m: Range = _span(20.0, 45.0)
-    trees: IntRange = Field(default_factory=lambda: IntRange(min=0, max=6))
-    condition: Range = _span(0.0, 1.0)
+    width_m: Range = _span(20.0, 45.0, "East-west size in metres.")
+    depth_m: Range = _span(20.0, 45.0, "North-south size in metres.")
+    trees: IntRange = Field(
+        default_factory=lambda: IntRange(min=0, max=6), description="Number of trees."
+    )
+    condition: Range = _span(0.0, 1.0, "Wear: 0 tended to 1 neglected.")
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -229,13 +236,17 @@ class Sun(SpecModel):
     """A time and a latitude are drawn and redrawn until the sun is high enough; the sun's
     angles follow from them."""
 
-    year: StrictInt = Field(default=2024, ge=1950, le=2100)
+    year: StrictInt = Field(
+        default=2024, ge=1950, le=2100, description="Year the dates are drawn in."
+    )
     hour_utc: Range = Field(
         default_factory=lambda: Range(min=8.0, max=16.0),
         description="Hour of the day. The place is at longitude 0, so this is mean solar time.",
     )
-    latitude_deg: Range = _span(35.0, 58.0)
-    max_zenith_deg: Number = Field(default=70.0, ge=20, le=85)
+    latitude_deg: Range = _span(35.0, 58.0, "Latitude of the site, degrees north.")
+    max_zenith_deg: Number = Field(
+        default=70.0, ge=20, le=85, description="Highest solar zenith angle accepted."
+    )
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -261,16 +272,18 @@ class Air(SpecModel):
     """Aerosol and water vapour. The standard profile is mid-latitude summer from April to
     September and mid-latitude winter otherwise."""
 
-    aod_550nm_median: Number = Field(default=0.12, gt=0, le=2)
+    aod_550nm_median: Number = Field(
+        default=0.12, gt=0, le=2, description="Median aerosol optical depth at 550 nm."
+    )
     aod_550nm_sigma_ln: Number = Field(
         default=0.5, ge=0, le=2, description="Standard deviation of ln(AOD): log-normal."
     )
-    aod_550nm_limits: Range = _span(0.03, 0.6)
-    water_vapour_summer_cm: Range = _span(1.5, 4.0)
-    water_vapour_winter_cm: Range = _span(0.4, 1.4)
-    continental_share: Share = 0.6
-    urban_share: Share = 0.25
-    maritime_share: Share = 0.15
+    aod_550nm_limits: Range = _span(0.03, 0.6, "The log-normal draw is kept within these.")
+    water_vapour_summer_cm: Range = _span(1.5, 4.0, "Water vapour from April, cm.")
+    water_vapour_winter_cm: Range = _span(0.4, 1.4, "Water vapour from October, cm.")
+    continental_share: Share = Field(default=0.6, description="Share with continental aerosol.")
+    urban_share: Share = Field(default=0.25, description="Share with urban aerosol.")
+    maritime_share: Share = Field(default=0.15, description="Share with maritime aerosol.")
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -310,7 +323,7 @@ class Air(SpecModel):
 class ViewDraws(SpecModel):
     """Where the camera looks from and at. The image's heading is drawn from the whole compass."""
 
-    off_nadir_deg: Range = _span(0.0, 20.0)
+    off_nadir_deg: Range = _span(0.0, 20.0, "View angle from straight down, degrees.")
     gsd_m: Range = Field(
         default_factory=lambda: Range(min=0.10, max=0.15),
         description="Ground pixel at nadir; sets the focal length.",
@@ -343,7 +356,9 @@ class ChipSensor(SpecModel):
     ground pixel drawn. The default is the generic five-band camera of
     examples/sensors/uav_multispectral.yaml (illustrative numbers, not a product)."""
 
-    bands: BandList = Field(default_factory=_bands)
+    bands: BandList = Field(
+        default_factory=_bands, description="Spectral bands, within 400 to 1000 nm."
+    )
     detector: Detector = Field(
         default_factory=lambda: Detector(
             quantum_efficiency=0.6,
@@ -351,7 +366,8 @@ class ChipSensor(SpecModel):
             full_well_electrons=20000,
             read_noise_electrons=5,
             bit_depth=12,
-        )
+        ),
+        description="The camera's detector.",
     )
     f_number: Number = Field(
         default=2.2,
@@ -360,10 +376,16 @@ class ChipSensor(SpecModel):
         description="Focal length over aperture, the same whatever ground pixel is drawn, so "
         "that the exposure does not depend on it.",
     )
-    transmission: Share = 0.85
-    altitude_m: Number = Field(default=120.0, ge=20, le=10_000)
-    pixel_pitch_um: Number = Field(default=3.75, ge=0.5, le=100)
-    chip_px: StrictInt = Field(default=256, ge=16, le=2048)
+    transmission: Share = Field(default=0.85, description="Share of light the lens passes.")
+    altitude_m: Number = Field(
+        default=120.0, ge=20, le=10_000, description="Height of the camera above ground."
+    )
+    pixel_pitch_um: Number = Field(
+        default=3.75, ge=0.5, le=100, description="Detector pixel size, micrometres."
+    )
+    chip_px: StrictInt = Field(
+        default=256, ge=16, le=2048, description="Rows and columns of a chip."
+    )
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -400,8 +422,10 @@ class Samples(SpecModel):
     """Samples per pixel by recipe. Noise falls with their square root; the lawn's number is
     provisional: noisier than the rule until the renderer weighs all materials (WP-1.10g)."""
 
-    car_park: StrictInt = Field(default=64, ge=4, le=4096)
-    lawn: StrictInt = Field(default=64, ge=4, le=4096)
+    car_park: StrictInt = Field(
+        default=64, ge=4, le=4096, description="Samples per pixel of car parks."
+    )
+    lawn: StrictInt = Field(default=64, ge=4, le=4096, description="Samples per pixel of lawns.")
 
 
 class DatasetSpec(SpecModel):
@@ -412,7 +436,9 @@ class DatasetSpec(SpecModel):
     metadata: Metadata = Field(default=Metadata(), description="Name, description and references.")
     seed: StrictInt = Field(ge=0, le=2**63 - 1, description="Same seed, same draws.")
     count: StrictInt = Field(default=100, ge=1, le=100_000, description="Scenes, one chip each.")
-    splits: SplitCounts = Field(default_factory=SplitCounts)
+    splits: SplitCounts = Field(
+        default_factory=SplitCounts, description="How scenes are shared between splits."
+    )
     held_out_assets: tuple[Annotated[str, Strict(), Field(min_length=1, max_length=64)], ...] = (
         Field(
             default=(
@@ -432,13 +458,15 @@ class DatasetSpec(SpecModel):
             "and the only ones they park. Each kind of vehicle must keep a model for the others.",
         )
     )
-    car_park: CarParks = Field(default_factory=CarParks)
-    lawn: Lawns = Field(default_factory=Lawns)
-    sun: Sun = Field(default_factory=Sun)
-    air: Air = Field(default_factory=Air)
-    view: ViewDraws = Field(default_factory=ViewDraws)
-    sensor: ChipSensor = Field(default_factory=ChipSensor)
-    samples_per_pixel: Samples = Field(default_factory=Samples)
+    car_park: CarParks = Field(default_factory=CarParks, description="The car park scenes.")
+    lawn: Lawns = Field(default_factory=Lawns, description="The lawn scenes.")
+    sun: Sun = Field(default_factory=Sun, description="Dates, hours and latitudes drawn.")
+    air: Air = Field(default_factory=Air, description="Aerosol and water vapour drawn.")
+    view: ViewDraws = Field(default_factory=ViewDraws, description="Where the camera looks.")
+    sensor: ChipSensor = Field(default_factory=ChipSensor, description="The camera.")
+    samples_per_pixel: Samples = Field(
+        default_factory=Samples, description="Render samples; more is less noise."
+    )
 
     @model_validator(mode="after")
     def _check(self) -> Self:

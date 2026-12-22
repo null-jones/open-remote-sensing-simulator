@@ -376,6 +376,7 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         )
         from orss.api.security import LOOPBACK_HOSTS
         from orss.errors import OrssError
+        from orss.services.dataset_jobs import register_dataset_operation
         from orss.services.material_library import warm_material_library
         from orss.services.run.job import register_run_operation
 
@@ -398,6 +399,7 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
             token=token,
         )
         register_run_operation()
+        register_dataset_operation()
         try:
             application = create_app(settings)
         except OrssError as exc:

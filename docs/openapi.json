@@ -158,6 +158,34 @@
         "title": "Change",
         "type": "object"
       },
+      "ChipPage": {
+        "properties": {
+          "chip_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Chip Ids",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "chip_ids",
+          "next_cursor"
+        ],
+        "title": "ChipPage",
+        "type": "object"
+      },
       "CostEstimate": {
         "additionalProperties": false,
         "description": "Estimated cost of a job before it runs.\n\n``time_s`` is wall-clock seconds, ``disk_bytes`` the output size; either may be ``None``\nwhen the operation cannot say. ``confidence`` is a stated grade: ``low`` (order of\nmagnitude), ``medium`` (within a factor of about two), ``high`` (within about 20 %);\n``basis`` (at most 2000 characters) says what the figure rests on.",
@@ -206,6 +234,143 @@
           "basis"
         ],
         "title": "CostEstimate",
+        "type": "object"
+      },
+      "DatasetReport": {
+        "additionalProperties": false,
+        "description": "A summary of bounded size. The first four fields are the answer.",
+        "properties": {
+          "chip_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Chip Ids",
+            "type": "array"
+          },
+          "chips": {
+            "title": "Chips",
+            "type": "integer"
+          },
+          "class_share": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "default": {},
+            "title": "Class Share",
+            "type": "object"
+          },
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "failed_checks": {
+            "default": 0,
+            "title": "Failed Checks",
+            "type": "integer"
+          },
+          "failures": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FailureCause"
+            },
+            "title": "Failures",
+            "type": "array"
+          },
+          "first_failed_checks": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "First Failed Checks",
+            "type": "array"
+          },
+          "for_release": {
+            "title": "For Release",
+            "type": "boolean"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "near_duplicates": {
+            "default": 0,
+            "title": "Near Duplicates",
+            "type": "integer"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "next_step": {
+            "title": "Next Step",
+            "type": "string"
+          },
+          "noise_over_rule_chips": {
+            "default": 0,
+            "title": "Noise Over Rule Chips",
+            "type": "integer"
+          },
+          "output": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output"
+          },
+          "splits": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SplitSummary"
+            },
+            "default": {},
+            "title": "Splits",
+            "type": "object"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "wanted": {
+            "title": "Wanted",
+            "type": "integer"
+          },
+          "why": {
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "complete",
+          "for_release",
+          "why",
+          "next_step",
+          "job_id",
+          "state",
+          "dataset",
+          "chips",
+          "wanted",
+          "failed"
+        ],
+        "title": "DatasetReport",
         "type": "object"
       },
       "DeleteResult": {
@@ -377,7 +542,8 @@
           "scene",
           "sensor",
           "atmosphere",
-          "run"
+          "run",
+          "dataset"
         ],
         "type": "string"
       },
@@ -739,6 +905,33 @@
           "path"
         ],
         "title": "ExampleSummary",
+        "type": "object"
+      },
+      "FailureCause": {
+        "additionalProperties": false,
+        "properties": {
+          "cause": {
+            "title": "Cause",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "cause",
+          "count",
+          "ids"
+        ],
+        "title": "FailureCause",
         "type": "object"
       },
       "FieldError": {
@@ -1460,7 +1653,8 @@
               "scene",
               "sensor",
               "atmosphere",
-              "run"
+              "run",
+              "dataset"
             ],
             "title": "Kind",
             "type": "string"
@@ -3187,6 +3381,75 @@
         "title": "ProjectCreate",
         "type": "object"
       },
+      "ProjectDatasetPlan": {
+        "additionalProperties": false,
+        "description": "What a build would make and cost; nothing is rendered.",
+        "properties": {
+          "chips": {
+            "title": "Chips",
+            "type": "integer"
+          },
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "estimated_disk_bytes": {
+            "title": "Estimated Disk Bytes",
+            "type": "integer"
+          },
+          "estimated_time_s": {
+            "title": "Estimated Time S",
+            "type": "number"
+          },
+          "free_disk_bytes": {
+            "title": "Free Disk Bytes",
+            "type": "integer"
+          },
+          "held_out_assets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Held Out Assets",
+            "type": "array"
+          },
+          "needs_confirm_long": {
+            "title": "Needs Confirm Long",
+            "type": "boolean"
+          },
+          "next_step": {
+            "title": "Next Step",
+            "type": "string"
+          },
+          "recipes": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Recipes",
+            "type": "object"
+          },
+          "splits": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Splits",
+            "type": "object"
+          }
+        },
+        "required": [
+          "dataset",
+          "chips",
+          "splits",
+          "recipes",
+          "held_out_assets",
+          "estimated_time_s",
+          "estimated_disk_bytes",
+          "free_disk_bytes",
+          "needs_confirm_long",
+          "next_step"
+        ],
+        "title": "ProjectDatasetPlan",
+        "type": "object"
+      },
       "ProjectDescription": {
         "additionalProperties": false,
         "description": "A project's manifest, layout and contents (``root`` as in :class:`ProjectSummary`).",
@@ -4193,6 +4456,30 @@
         "title": "Spectrum",
         "type": "object"
       },
+      "SplitSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "chips": {
+            "title": "Chips",
+            "type": "integer"
+          },
+          "chips_without_vehicles": {
+            "title": "Chips Without Vehicles",
+            "type": "integer"
+          },
+          "vehicles": {
+            "title": "Vehicles",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "chips",
+          "vehicles",
+          "chips_without_vehicles"
+        ],
+        "title": "SplitSummary",
+        "type": "object"
+      },
       "SunSummary": {
         "additionalProperties": false,
         "properties": {
@@ -5157,6 +5444,258 @@
         ]
       }
     },
+    "/api/v1/jobs/{job_id}/dataset": {
+      "get": {
+        "description": "Complete or not, for release or not and why, the next step, then the numbers.",
+        "operationId": "getDatasetReport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Report",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/dataset/chips": {
+      "get": {
+        "operationId": "listDatasetChips",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChipPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Chips",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/dataset/chips/{chip}/overlay.png": {
+      "get": {
+        "operationId": "getDatasetChipImage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "chip",
+            "required": true,
+            "schema": {
+              "title": "Chip",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Chip Image",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/dataset/contact-sheet.png": {
+      "get": {
+        "operationId": "getDatasetContactSheet",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Contact Sheet",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
     "/api/v1/jobs/{job_id}/events": {
       "get": {
         "operationId": "streamJobEvents",
@@ -5766,6 +6305,68 @@
         ]
       }
     },
+    "/api/v1/projects/{slug}/datasets/{name}/plan": {
+      "get": {
+        "description": "What a build of the dataset would make, its time and its disk; nothing is rendered.",
+        "operationId": "planDataset",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDatasetPlan"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Plan",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
     "/api/v1/projects/{slug}/documents": {
       "get": {
         "operationId": "listDocuments",
@@ -5790,7 +6391,8 @@
                     "scene",
                     "sensor",
                     "atmosphere",
-                    "run"
+                    "run",
+                    "dataset"
                   ],
                   "type": "string"
                 },
@@ -5888,7 +6490,8 @@
                 "scene",
                 "sensor",
                 "atmosphere",
-                "run"
+                "run",
+                "dataset"
               ],
               "title": "Kind",
               "type": "string"
@@ -5978,7 +6581,8 @@
                 "scene",
                 "sensor",
                 "atmosphere",
-                "run"
+                "run",
+                "dataset"
               ],
               "title": "Kind",
               "type": "string"
@@ -6062,7 +6666,8 @@
                 "scene",
                 "sensor",
                 "atmosphere",
-                "run"
+                "run",
+                "dataset"
               ],
               "title": "Kind",
               "type": "string"
@@ -6158,7 +6763,8 @@
                 "scene",
                 "sensor",
                 "atmosphere",
-                "run"
+                "run",
+                "dataset"
               ],
               "title": "Kind",
               "type": "string"
@@ -6269,7 +6875,8 @@
                 "scene",
                 "sensor",
                 "atmosphere",
-                "run"
+                "run",
+                "dataset"
               ],
               "title": "Kind",
               "type": "string"
@@ -6345,7 +6952,8 @@
                 "scene",
                 "sensor",
                 "atmosphere",
-                "run"
+                "run",
+                "dataset"
               ],
               "title": "Kind",
               "type": "string"
@@ -6431,7 +7039,8 @@
                 "scene",
                 "sensor",
                 "atmosphere",
-                "run"
+                "run",
+                "dataset"
               ],
               "title": "Kind",
               "type": "string"
@@ -6517,7 +7126,8 @@
                 "scene",
                 "sensor",
                 "atmosphere",
-                "run"
+                "run",
+                "dataset"
               ],
               "title": "Kind",
               "type": "string"
@@ -6619,7 +7229,8 @@
                 "scene",
                 "sensor",
                 "atmosphere",
-                "run"
+                "run",
+                "dataset"
               ],
               "title": "Kind",
               "type": "string"
