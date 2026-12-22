@@ -7,9 +7,11 @@ of real car parks, lawns or weather.
 """
 
 import importlib
+import math
 from functools import lru_cache
 from typing import Annotated, Any, Literal, Self
 
+import numpy as np
 from pydantic import AllowInfNan, Field, Strict, model_validator
 
 from orss.instrument.spec.models import BandList, Detector
@@ -40,6 +42,7 @@ _CAR_PARK = importlib.import_module("orss.scene.recipes.car_park")
 SPLITS = ("train", "val", "test", "test_assets")
 """``test_assets`` scenes are car parks with only the held-out vehicle models."""
 
+AssetId = Annotated[str, Strict(), Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")]
 Number = Annotated[float, Strict(), AllowInfNan(False)]
 Share = Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=1)]
 
@@ -225,6 +228,24 @@ class Lawns(SpecModel):
         return self
 
 
+_LEAST_SUNNY = 0.01  # below this a draw takes hundreds of tries, or fails
+
+
+def _sunny_share(sun: "Sun") -> float:
+    """The share of the times and latitudes of ``sun`` at which the sun is high enough, from
+    ``cos z = sin(lat) sin(dec) + cos(lat) cos(dec) cos(15 (hour - 12))`` with Cooper's
+    declination ``23.45 sin(2 pi (284 + day) / 365)``. No refraction or equation of time: it
+    is for refusing what cannot be drawn, not for the draw."""
+    day = np.arange(1, 366, 2)
+    dec = np.radians(23.45 * np.sin(2 * np.pi * (284 + day) / 365))[:, None, None]
+    latitude = np.radians(np.linspace(sun.latitude_deg.min, sun.latitude_deg.max, 9))
+    hours = sun.hour_utc.min + (sun.hour_utc.max - sun.hour_utc.min) * (np.arange(25) + 0.5) / 25
+    angle = np.radians(15 * (hours - 12))[None, None, :]
+    latitude = latitude[None, :, None]
+    cos_zenith = np.sin(latitude) * np.sin(dec) + np.cos(latitude) * np.cos(dec) * np.cos(angle)
+    return float(np.mean(cos_zenith >= math.cos(math.radians(sun.max_zenith_deg))))
+
+
 class Sun(SpecModel):
     """A time and a latitude are drawn and redrawn until the sun is high enough; the sun's
     angles follow from them."""
@@ -250,6 +271,16 @@ class Sun(SpecModel):
                     ("max_zenith_deg",),
                     IssueCode.OUT_OF_RANGE,
                     "is never reached at these latitudes; raise it or lower latitude_deg",
+                    self.max_zenith_deg,
+                )
+            )
+        if not problems and (share := _sunny_share(self)) < _LEAST_SUNNY:
+            problems.append(
+                Problem(
+                    ("max_zenith_deg",),
+                    IssueCode.OUT_OF_RANGE,
+                    f"is met by only {share:.1%} of the times and places drawn, under "
+                    f"{_LEAST_SUNNY:.0%}; raise it, widen hour_utc or lower latitude_deg",
                     self.max_zenith_deg,
                 )
             )
@@ -413,24 +444,22 @@ class DatasetSpec(SpecModel):
     seed: StrictInt = Field(ge=0, le=2**63 - 1, description="Same seed, same draws.")
     count: StrictInt = Field(default=100, ge=1, le=100_000, description="Scenes, one chip each.")
     splits: SplitCounts = Field(default_factory=SplitCounts)
-    held_out_assets: tuple[Annotated[str, Strict(), Field(min_length=1, max_length=64)], ...] = (
-        Field(
-            default=(
-                "hatchback_supermini",
-                "saloon_compact",
-                "estate_large_1980s",
-                "offroad_short",
-                "sports_car_mid_engine",
-                "van_full_size",
-                "pickup_dual_rear_wheel",
-                # the same truck with and without its deflector: both or neither
-                "truck_box_cabover",
-                "truck_box_cabover_deflector",
-            ),
-            max_length=100,
-            description="Vehicle models of the asset library that only test_assets scenes park, "
-            "and the only ones they park. Each kind of vehicle must keep a model for the others.",
-        )
+    held_out_assets: tuple[AssetId, ...] = Field(
+        default=(
+            "hatchback_supermini",
+            "saloon_compact",
+            "estate_large_1980s",
+            "offroad_short",
+            "sports_car_mid_engine",
+            "van_full_size",
+            "pickup_dual_rear_wheel",
+            # the same truck with and without its deflector: both or neither
+            "truck_box_cabover",
+            "truck_box_cabover_deflector",
+        ),
+        max_length=100,
+        description="Vehicle models of the asset library that only test_assets scenes park, "
+        "and the only ones they park. Each kind of vehicle must keep a model for the others.",
     )
     car_park: CarParks = Field(default_factory=CarParks)
     lawn: Lawns = Field(default_factory=Lawns)

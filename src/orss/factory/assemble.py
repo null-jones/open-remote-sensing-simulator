@@ -13,13 +13,28 @@ from typing import Any
 
 from PIL import Image, ImageDraw
 
-from orss.factory.checks import NOISE_RATIO, chips_of, read_json, read_png, set_report
+from orss.factory.checks import (
+    NOISE_RATIO,
+    file_digests,
+    read_json,
+    read_png,
+    set_report,
+)
 from orss.factory.chip import draw_overlay
 from orss.factory.labels import CLASSES, SURFACES
 from orss.factory.spec import SPLITS, DatasetSpec
 from orss.io import SpectrumSource, group_sources
 
-__all__ = ["CARD_NAME", "LIMITS", "assemble", "card", "contact_sheet"]
+__all__ = [
+    "CARD_NAME",
+    "LIMITS",
+    "assemble",
+    "card",
+    "contact_sheet",
+    "manifest_entry",
+    "noise_summary",
+    "split_annotations",
+]
 
 CARD_NAME = "README.md"
 _SHEET_COLUMNS = 5
@@ -28,8 +43,6 @@ _SHEET_PX = 256
 
 LIMITS = (
     "No optical blur or motion blur: images are sharper than a real camera's.",
-    "Val and test car parks are not unseen layouts: the recipe builds every car park from the "
-    "same grid of bays (docs/datasets.md).",
     "Nothing beyond the site: outside it is bare ground of one material.",
     "Seasons move the sun and the air only; plants look the same all year.",
     "Car paint and glass are flat; the turf's blotches are uniform.",
@@ -63,6 +76,41 @@ def _copy(source: str, target: str) -> None:
     shutil.copy2(source, target)  # uses copy_file_range or sendfile on Linux
 
 
+def split_annotations(chips: Mapping[str, Path]) -> dict[str, dict[str, Any]]:
+    """The COCO file of each split that has chips, from the chips ``{id: folder}``."""
+    images: dict[str, list[dict[str, Any]]] = {}
+    annotations: dict[str, list[dict[str, Any]]] = {}
+    for key, folder in sorted(chips.items()):
+        split = read_json(folder / "chip.json")["split"]
+        coco = read_json(folder / "annotations.json")
+        images.setdefault(split, []).extend(
+            {**i, "file_name": f"chips/{key}/{i['file_name']}"} for i in coco["images"]
+        )
+        annotations.setdefault(split, []).extend(coco["annotations"])
+    return {
+        split: {
+            "images": images[split],
+            "annotations": annotations[split],
+            "categories": [{"id": 1, "name": "vehicle"}],
+        }
+        for split in SPLITS
+        if split in images
+    }
+
+
+def manifest_entry(key: str, folder: Path) -> dict[str, Any]:
+    """The line of ``manifest.jsonl`` for the chip in ``folder``."""
+    chip = read_json(folder / "chip.json")
+    return {
+        "id": key,
+        "split": chip["split"],
+        "recipe": chip["recipe"],
+        "input_documents_hash": chip["run"]["input_documents_hash"],
+        "sha256_of_values": chip["sha256_of_values"],
+        "sha256_of_files": file_digests(folder),
+    }
+
+
 def assemble(
     spec: DatasetSpec,
     chips: Mapping[str, Path],
@@ -72,6 +120,7 @@ def assemble(
     wanted: int,
     link: bool = False,
     sources: Mapping[str, str] | None = None,
+    warnings: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Write the dataset of the chips ``{id: folder}`` into the existing empty folder ``out``:
     the chips (copies; with ``link``, hard links to the given files),
@@ -88,35 +137,11 @@ def assemble(
     for key, folder in sorted(chips.items()):
         linked[key] = out / "chips" / key
         shutil.copytree(folder, linked[key], copy_function=_link if link else _copy)
-    facts = {key: read_json(folder / "chip.json") for key, folder in linked.items()}
-    for split in SPLITS:
-        images: list[dict[str, Any]] = []
-        annotations: list[dict[str, Any]] = []
-        for key, chip in facts.items():
-            if chip["split"] != split:
-                continue
-            coco = read_json(linked[key] / "annotations.json")
-            images += [{**i, "file_name": f"chips/{key}/{i['file_name']}"} for i in coco["images"]]
-            annotations += coco["annotations"]
-        if images:
-            _write_json(
-                out / "annotations" / f"{split}.json",
-                {
-                    "images": images,
-                    "annotations": annotations,
-                    "categories": [{"id": 1, "name": "vehicle"}],
-                },
-            )
+    for split, coco in split_annotations(linked).items():
+        _write_json(out / "annotations" / f"{split}.json", coco)
     with (out / "manifest.jsonl").open("w", encoding="utf-8") as manifest:
-        for key, chip in facts.items():
-            line = {
-                "id": key,
-                "split": chip["split"],
-                "recipe": chip["recipe"],
-                "input_documents_hash": chip["run"]["input_documents_hash"],
-                "sha256_of_values": chip["sha256_of_values"],
-            }
-            manifest.write(json.dumps(line, sort_keys=True) + "\n")
+        for key, folder in linked.items():
+            manifest.write(json.dumps(manifest_entry(key, folder), sort_keys=True) + "\n")
     with (out / "failures.jsonl").open("w", encoding="utf-8") as failed:
         for failure in failures:
             failed.write(json.dumps(failure, sort_keys=True) + "\n")
@@ -125,7 +150,9 @@ def assemble(
     _write_json(out / "check.json", report)
     if linked:
         contact_sheet(linked).save(out / "contact_sheet.png")
-    (out / CARD_NAME).write_text(card(spec, linked, report, sources or {}), encoding="utf-8")
+    (out / CARD_NAME).write_text(
+        card(spec, linked, report, sources or {}, warnings), encoding="utf-8"
+    )
     return report
 
 
@@ -163,26 +190,37 @@ def _credits(
     for folder in chips.values():
         found = read_json(folder / "attributions.json")
         for a in found["assets"]:
+            licence = str(a.get("licence"))
+            url = f" ({a['licence_url']})" if a.get("licence_url") else ""
+            changed = (
+                ". Changed for ORSS; the chip's ATTRIBUTION.md says how"
+                if licence.startswith("CC-BY")
+                else ""
+            )
             assets.add(
-                f"{a.get('title')} by {a.get('author')}, {a.get('licence')}, {a.get('source_url')}"
+                f"{a.get('title')} by {a.get('author')}, {licence}{url}, "
+                f"{a.get('source_url')}{changed}"
             )
         for s in found["spectra"]:
             used.add(str(s["id"]).partition(":")[0])
             spectra.add(SpectrumSource(s["id"], s["license"], s["citation"]))
     for folder in chips.values():
         for c in read_json(folder / "attributions.json")["collections"]:
-            # a run lists every library of its pack; only those a spectrum came from are due
+            # only the libraries that a spectrum of this set came from are due
             if (notice := c.get("notice")) and used.intersection(c.get("collections", [])):
                 notices.add(str(notice))
     return sorted(assets), list(spectra), sorted(notices)
 
 
-def _hand_drawn(chips: Mapping[str, Path]) -> list[str]:
-    names: set[str] = set()
-    for folder in chips.values():
-        shares = read_json(folder / "chip.json")["material_share"]
-        names |= {n for n in shares if n.startswith("illustrative_")}
-    return sorted(names)
+def _hand_drawn(records: Sequence[Mapping[str, Any]]) -> list[str]:
+    return sorted(
+        {
+            name
+            for chip in records
+            for name, share in chip["material_share"].items()
+            if name.startswith("illustrative_") and share > 0
+        }
+    )
 
 
 def _plural(count: int, noun: str) -> str:
@@ -226,7 +264,9 @@ def _quality(records: Sequence[Mapping[str, Any]]) -> list[str]:
         "",
         "Renderer noise divided by the sensor's noise, median pixel of each chip, lowest to "
         f"highest chip. The aim is at most {NOISE_RATIO:g} in sunlight. The renderer's figure "
-        "is the run's upper estimate.",
+        "is the run's upper estimate, which reads about 1.5 times too high at 16 samples, so "
+        "the rule is on the strict side. The renderer's noise is correlated between bands: they "
+        "share the light paths.",
         "",
         "| band (nm) | sunlit | chips over the aim | shadow |",
         "|---|---|---|---|",
@@ -262,20 +302,40 @@ def _quality(records: Sequence[Mapping[str, Any]]) -> list[str]:
     return lines
 
 
+def noise_summary(report: Mapping[str, Any]) -> str:
+    """What keeps a set from release, in words; empty if nothing does."""
+    noise, chips = report["noise"], _plural(report["chips"], "chip")
+    parts = []
+    if noise["chips_above"]:
+        parts.append(
+            f"the renderer's noise is above half the sensor's in {noise['chips_above']} of {chips}"
+        )
+    if noise["chips_unknown"]:
+        parts.append(f"the noise is not known in {noise['chips_unknown']} of {chips}")
+    return "; ".join(parts)
+
+
 def card(
     spec: DatasetSpec,
     chips: Mapping[str, Path],
     report: Mapping[str, Any],
     sources: Mapping[str, str],
+    warnings: Sequence[str] = (),
 ) -> str:
-    """The dataset card (Markdown)."""
+    """The dataset card (Markdown). ``warnings`` are of the inputs of every chip (a synthetic
+    sun, no gas absorption); they head the card and stand under its limits."""
     assets, spectra, notices = _credits(chips)
-    runs = [read_json(f / "chip.json")["run"] for f in chips.values()]
+    records = [read_json(f / "chip.json") for f in chips.values()]
+    runs = [chip["run"] for chip in records]
     versions = sorted({json.dumps(run["versions"], sort_keys=True) for run in runs})
     renderers = sorted({str(run["renderer"]) for run in runs})
+    said = Counter(w for chip in records for w in chip.get("warnings", ()))
+    noise = report["noise"]
     lines = [
-        "# Synthetic car park and lawn chips",
+        f"# {spec.metadata.name or 'Synthetic car park and lawn chips'}",
         "",
+        *[f"**Warning: {w}**\n" for w in warnings],
+        *([spec.metadata.description, ""] if spec.metadata.description else []),
         f"{_plural(len(chips), 'chip')} made by ORSS from the dataset document in `dataset.yaml` "
         f"(seed {spec.seed}). See `check.json` for the checks and the numbers.",
         "",
@@ -283,11 +343,8 @@ def card(
     ]
     if report["fails"]:
         lines.append(f"**It failed {len(report['fails'])} checks** (check.json).")
-    if report["release"]:
-        lines.append(
-            f"**Not for release:** the renderer's noise is above half the sensor's in "
-            f"{chips_of(report['release'])} of {_plural(len(chips), 'chip')} (check.json)."
-        )
+    if held := noise_summary(report):
+        lines.append(f"**Not for release:** {held} (check.json).")
     lines += ["", "## Splits", ""]
     lines += [
         f"* {split}: {_plural(numbers['chips'], 'chip')}, "
@@ -298,7 +355,17 @@ def card(
         "",
         "Held-out vehicle models (test_assets only): " + ", ".join(spec.held_out_assets) + ".",
         "",
-        *_quality([read_json(f / "chip.json") for f in chips.values()]),
+        "Val, test and test_assets car parks are not unseen layouts: the recipe builds every "
+        "car park from the same grid of bays, so every val and test car park has all of its "
+        "bays on bays of one training car park (test_assets: 98 % or more). See "
+        "docs/datasets.md.",
+        "",
+        "Noise judged in the bands "
+        f"{', '.join(noise['judged_bands_nm']) or 'none'} nm; not judged in "
+        f"{', '.join(noise['unjudged_bands_nm']) or 'none'} nm (the run estimates none there). "
+        f"Chips above the aim in shadow: {noise['chips_above_in_shadow']}.",
+        "",
+        *_quality(records),
         "## Labels",
         "",
         "* classes: " + ", ".join(f"{i} {n}" for i, n in enumerate(CLASSES)),
@@ -309,7 +376,30 @@ def card(
         "",
         "## Known limits",
         "",
+        *[f"* {w}" for w in warnings],
         *[f"* {limit}" for limit in LIMITS],
+        "",
+        *(
+            [
+                "Warnings of the runs (chips that had each):",
+                "",
+                *[f"* {text} ({n})" for text, n in said.most_common(20)],
+                *(
+                    [f"* and {len(said) - 20} more, in the chips' chip.json"]
+                    if len(said) > 20
+                    else []
+                ),
+                "",
+            ]
+            if said
+            else []
+        ),
+        "## Reproducing it",
+        "",
+        "The same dataset document, ORSS version, asset library, material packs, sun, gas table "
+        "and package versions give the same values on the same machine; another machine may "
+        "differ in the last bits. `manifest.jsonl` holds the hashes, which find damage and "
+        "mistakes but not a forger who rewrites the manifest too.",
         "",
         "## Credits",
         "",
@@ -329,7 +419,7 @@ def card(
         "",
         *notices,
         "",
-        "Hand-drawn spectra: " + (", ".join(_hand_drawn(chips)) or "none") + ".",
+        "Hand-drawn spectra: " + (", ".join(_hand_drawn(records)) or "none") + ".",
         "",
         "Software: " + ("; ".join(versions) or "unknown") + ".",
         "",

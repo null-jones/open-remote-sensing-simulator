@@ -291,7 +291,9 @@ def test_wp27_p4_a_disk_too_small_is_refused_with_the_number(
 ) -> None:
     usage = shutil.disk_usage(tmp_path)._replace(free=1_000_000)
     monkeypatch.setattr(shutil, "disk_usage", lambda _: usage)
-    with pytest.raises(OrssError, match=r"100 chips need about 1\.00 GB .* 0\.00 GB free"):
+    with pytest.raises(
+        OrssError, match=r"100 chips to render need about 1\.19 GB .* 0\.00 GB free"
+    ):
         build_dataset(
             dataset(count=100), tmp_path / "out", cache=tmp_path / "cache", render=refuses
         )
@@ -323,7 +325,10 @@ def test_wp27_p4_noise_above_half_the_sensor_s_keeps_a_set_from_release(tmp_path
     text = (tmp_path / "out" / CARD_NAME).read_text()
     assert "Not for release:** the renderer's noise is above half the sensor's in 2 of 2" in text
     checked = cli("check", str(tmp_path / "out"))
-    assert "2 chips over the noise rule" in checked.output
+    assert (
+        "not for release: the renderer's noise is above half the sensor's in 2 of 2"
+        in checked.output
+    )
 
 
 def _copy(out: Path, tmp_path: Path) -> dict[str, Path]:
@@ -363,7 +368,7 @@ def test_wp27_p4_the_set_checks_find_what_is_wrong(
     # the same picture twice, one turned, in different splits
     picture = read_png(chips["00000"] / "rgb.png")
     Image.fromarray(np.rot90(picture)).save(chips["00001"] / "rgb.png")
-    assert "00000 and 00001 look alike" in set_report(small(), chips)["fails"]
+    assert "00000 and 00001 are the same picture" in set_report(small(), chips)["fails"]
 
 
 @pytest.mark.parametrize(
@@ -408,7 +413,7 @@ def test_wp27_p4_a_plan_says_what_a_build_would_make(library: AssetLibrary) -> N
     assert plan.count == 100
     assert plan.splits == {"test": 10, "test_assets": 10, "train": 70, "val": 10}
     assert sum(plan.recipes.values()) == 100
-    assert plan.bytes == 500_000_000
+    assert plan.bytes == 100 * (256 * 256 * 90 + 30_000)
     assert plan.held_out_assets == HELD
 
 
@@ -497,7 +502,7 @@ def test_wp27_p4_an_edited_chip_json_is_found_by_the_manifest(tmp_path: Path) ->
     _edit(chips / "00000", sha256_of_values={})
     shutil.rmtree(chips / "00001")
     fails = check_dataset(tmp_path / "out")["fails"]
-    assert "00000: its hashes differ from the manifest's" in fails
+    assert "00000: differs from the manifest in chip.json, sha256_of_values" in fails
     assert "00001: in the manifest but not in chips" in fails
 
 
@@ -632,8 +637,13 @@ def test_wp27_p4_only_bands_with_an_estimate_are_judged(
         name: {"render": value, "sensor": 0.01}
         for name, value in zip(("475", "560"), render, strict=True)
     }
-    assert noise_problems({"noise": {"sunlit": {"pixels": 5, "bands": bands}}}) == says
-    assert noise_problems({"noise": {"sunlit": {"pixels": 0, "bands": bands}}}) == []
+
+    def chip(pixels: int) -> dict[str, Any]:
+        record = {"pixels": pixels, "bands": bands}
+        return {"noise": {"sunlit": record, "shadowed": {"pixels": 0, "bands": bands}}}
+
+    assert noise_problems(chip(5)) == says
+    assert noise_problems(chip(0)) == ["the noise is not known: no sunlit pixel"]
 
 
 def test_wp27_p4_the_card_names_completed_spectra_and_their_error() -> None:

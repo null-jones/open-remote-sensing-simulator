@@ -3,6 +3,7 @@
 Commands only parse arguments, call a service function and format its result.
 """
 
+import contextlib
 import json
 import os
 import secrets
@@ -541,22 +542,28 @@ _CHILD = "from orss.cli.main import app; app()"
 
 def _supervise(command: list[str], again: list[str]) -> int:
     """Run the build in its own process, so that a crash of the renderer (or the system
-    killing it for memory) still ends in a line that says what happened and how to go on."""
-    child = subprocess.Popen(command, env={**os.environ, _BUILDING: "1"})  # noqa: S603
+    killing it for memory) still ends in a line that says what happened and how to go on.
+
+    The child has a process group of its own and is sent this process's SIGHUP, SIGINT and
+    SIGTERM, once each, whether they were sent here alone or typed at the terminal.
+    """
+    child = subprocess.Popen(  # noqa: S603
+        command, env={**os.environ, _BUILDING: "1"}, process_group=0
+    )
 
     def forward(number: int, _: object) -> None:
-        child.send_signal(number)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(child.pid, number)
 
-    before = signal.signal(signal.SIGTERM, forward)
+    before = {}
     try:
-        while True:
-            try:
-                code = child.wait()
-                break
-            except KeyboardInterrupt:  # the child has it too, and says so
-                continue
+        for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+            if signal.getsignal(number) is not signal.SIG_IGN:  # nohup asks to be let be
+                before[number] = signal.signal(number, forward)
+        code = child.wait()
     finally:
-        signal.signal(signal.SIGTERM, before)
+        for number, handler in before.items():
+            signal.signal(number, handler)
     if code >= 0:
         return code
     name = signal.Signals(-code).name
@@ -585,7 +592,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
         """Say what a build would make, without rendering."""
 
         def work() -> bool:
-            from orss.services.datasets import load_dataset, plan_dataset
+            from orss.services.datasets import input_warnings, load_dataset, plan_dataset
             from orss.services.recipes import asset_library
 
             spec = load_dataset(document.read_bytes())
@@ -594,6 +601,11 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
             typer.echo("splits: " + ", ".join(f"{k} {v}" for k, v in found.splits.items()))
             typer.echo("recipes: " + ", ".join(f"{k} {v}" for k, v in found.recipes.items()))
             typer.echo("held out: " + ", ".join(found.held_out_assets))
+            typer.echo("as much again is needed for the cache (less with --link)")
+            for line in found.noise:
+                typer.echo(line)
+            for warning in input_warnings():
+                typer.echo(f"warning: {warning}", err=True)
             return True
 
         _dataset_errors(work)
@@ -636,10 +648,11 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                 if value is not None:
                     again += [flag, str(value)]
             again += ["--link"] * link + ["--quiet"] * quiet
-            raise typer.Exit(code=_supervise([sys.executable, "-c", _CHILD, *again], again))
+            # -P: the current folder is not for importing from
+            command = [sys.executable, "-P", "-c", _CHILD, *again]
+            raise typer.Exit(code=_supervise(command, again))
 
         def work() -> bool:
-            from orss.factory.checks import chips_of
             from orss.services.datasets import build_dataset, load_dataset
             from orss.services.recipes import asset_library
             from orss.services.run import open_materials
@@ -664,12 +677,11 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
             )
             for text in report.fails[:20]:
                 typer.echo(f"failed check: {text}", err=True)
-            if report.release:
-                typer.echo(
-                    f"not for release: the renderer's noise is above half the sensor's in "
-                    f"{chips_of(report.release)} of {report.chips} chips (check.json)",
-                    err=True,
-                )
+            if quiet:  # else said at the start
+                for warning in report.warnings:
+                    typer.echo(f"warning: {warning}", err=True)
+            if report.held_back:
+                typer.echo(f"not for release: {report.held_back} (check.json)", err=True)
             if not report.complete:
                 typer.echo("the set is not complete (failures.jsonl)", err=True)
             return report.ok
@@ -686,7 +698,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
         """Check a built dataset again. Exits 1 if it is incomplete or fails a check."""
 
         def work() -> bool:
-            from orss.factory.checks import chips_of
+            from orss.factory.assemble import noise_summary
             from orss.services.datasets import check_dataset
 
             report = check_dataset(folder)
@@ -695,9 +707,10 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
             else:
                 typer.echo(
                     f"{report['chips']} chips, {len(report['fails'])} failed checks, "
-                    f"{chips_of(report['release'])} chips over the noise rule, "
                     f"{'complete' if report['complete'] else 'not complete'}"
                 )
+                if held_back := noise_summary(report):
+                    typer.echo(f"not for release: {held_back}")
                 for text in report["fails"][:20]:
                     typer.echo(f"failed check: {text}", err=True)
             return bool(report["complete"]) and not report["fails"]
