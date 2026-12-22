@@ -1,7 +1,7 @@
 # Instrument model v0: radiance to digital numbers
 
 Code: `orss.instrument` (`radiance.py`, `noise.py`, `snr.py`, `pipeline.py`, `params.py`, `streams.py`, `_defaults.py`).
-Spatial effects (point spread function, smile, keystone, pushbroom geometry) are not modelled.
+The point spread function is in `psf.py` and is not yet applied by runs ([sensor-blur.md](../design/sensor-blur.md)). Smile, keystone and pushbroom geometry are not modelled.
 
 ## 1. Band radiance
 
