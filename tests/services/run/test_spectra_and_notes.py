@@ -328,3 +328,12 @@ def test_an_estimated_end_reaches_what_the_run_grid_reads() -> None:
     assert value[-1] == pytest.approx(0.3, abs=0.01)
     (filled,) = spectra.gap_fills
     assert filled["range_nm"][1] >= 990.0
+
+
+def test_a_spectrum_that_ends_before_the_pack_is_recorded_as_held_from_its_own_end() -> None:
+    pack = _edge_pack()  # the second spectrum ends at 940 nm
+    needed = [(506.0, 526.0), (1010.0, 1020.0)]
+    spectra = RunSpectra(_COARSE, pack, needed, lambda: None)
+    spectra.spectrum(pack.records[1].spectrum_id)
+    (held,) = [f for f in spectra.gap_fills if f["method"] == "end_value_held"]
+    assert held["range_nm"] == [940.0, 1020.0]
