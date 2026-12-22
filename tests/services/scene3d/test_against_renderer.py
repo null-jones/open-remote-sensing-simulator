@@ -6,10 +6,11 @@ pixels. The three numbers compared are the view's: linear sRGB. The run has a ba
 from 400 to 700 nm, so the renderer's reflectance spectrum can be turned into those three by
 the same colour function (tested against published values in ``test_colour.py``).
 
-Only pixels that lie wholly on one thing count (all five rays of a pixel meet it), so no
-tolerance is spent on edges. A layered surface can be added as another material: its texture
-is sampled where the rays land and averaged over the object, as its abundances are in the
-rendered pixels.
+Only pixels that lie wholly on one thing count (all five rays of a pixel meet it, and all the
+renderer's camera samples saw one material: a sliver thinner than the rays' margin is in the
+renderer's mean), so no tolerance is spent on edges. A layered surface can be added as another
+material: its texture is sampled where the rays land and averaged over the object, as its
+abundances are in the rendered pixels.
 """
 
 from __future__ import annotations
@@ -118,6 +119,7 @@ class Rendered:
     pack: MaterialPack
     instance: np.ndarray  # (rows, cols)
     reflectance: np.ndarray  # (rows, cols, bands)
+    whole: np.ndarray  # (rows, cols): every camera sample saw the same material
 
 
 @pytest.fixture(scope="module")
@@ -139,7 +141,7 @@ def rendered(pack: MaterialPack, tmp_path_factory: pytest.TempPathFactory) -> Re
         "kind: run\nschema_version: 0\nscene: {path: scenes/s.yaml}\n"
         "sensor: {path: sensors/narrow.yaml}\natmosphere: {path: atmospheres/none.yaml}\n"
         f"seed: {SEED}\nsamples_per_pixel: 4\n"
-        "outputs: [radiance, surface_reflectance, instance_mask]\n",
+        "outputs: [radiance, surface_reflectance, instance_mask, abundance]\n",
     )
     report = run_simulation(
         check_project_run(root, "r").bundle, root / "documents", top / "out", pack=pack
@@ -152,6 +154,7 @@ def rendered(pack: MaterialPack, tmp_path_factory: pytest.TempPathFactory) -> Re
         pack,
         np.asarray(product["instance_mask"]),
         np.asarray(product["surface_reflectance"]),
+        np.asarray(product["abundance"]).max(axis=-1) > 1 - 1e-6,
     )
 
 
@@ -261,7 +264,7 @@ def compare(drawn: Drawn, rendered: Rendered) -> Comparison:
     theirs = np.maximum(rendered.instance, 0)
     pixels, difference = {}, {}
     for number in np.unique(instances[0][pure]):
-        where = pure & (instances[0] == number) & (theirs == number)
+        where = pure & (instances[0] == number) & (theirs == number) & rendered.whole
         pixels[int(number)] = int(where.sum())
         if not where.any():
             continue
