@@ -297,11 +297,11 @@ def test_wp29b6_a_run_too_big_says_what_to_lower(monkeypatch: pytest.MonkeyPatch
     estimate = RunEstimate(
         100, 100, 16, 1.0, 2.0, 11_000_000_000, 1, 1, heaviest=("trees", 40, 16_000_000)
     )
-    # 3 GB over, 40 copies of 0.22 GB each: 14 too many
-    with pytest.raises(RunOutputError, match=r"'trees'.*by about 14 of 40 \(35 %\)"):
+    # 3 GB over, 40 copies of 400 000 triangles at 200 bytes, 80 MB each: 38 too many
+    with pytest.raises(RunOutputError, match=r"'trees'.*by about 38 of 40 \(95 %\)"):
         check_resources(estimate, Path("out"))
     with pytest.raises(RunOutputError, match="removing it alone is not enough"):
-        check_resources(replace(estimate, memory_bytes=30_000_000_000), Path("out"))
+        check_resources(replace(estimate, memory_bytes=15_000_000_000), Path("out"))
 
 
 def test_wp29b6_bands_one_atmosphere_height_puts_off_are_named(

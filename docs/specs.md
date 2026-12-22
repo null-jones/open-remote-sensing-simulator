@@ -64,7 +64,8 @@ down). Above 80 degrees a `high_zenith` warning is given because plane-parallel 
 degrades (sec θ is 2% from a spherical shell at 80 degrees and 7.6% at 85). Azimuths are degrees
 **clockwise from north**: 0 north, 90 east, 180 south, 270 west. Solar azimuth is the direction
 from the scene to the sun; view azimuth is the direction from the scene to the sensor. The
-sensor's `altitude_m` with `view_zenith_deg` is flat-Earth geometry in v0.
+sensor's `altitude_m` with `view_zenith_deg` places the camera: its distance is that on a
+spherical Earth where a flat one would be more than 0.1 % longer. The ground is a flat plane.
 
 **Numbers** must be finite: NaN and infinity are rejected everywhere. A number is never
 accepted as a string (`"1.5"`), and `true`/`false` are never numbers. Integer fields
@@ -825,7 +826,8 @@ place or angles give another sun than the scene states, `orss run` warns with bo
 
 Outputs: `radiance`, `dn`, `toa_reflectance`, `surface_reflectance`, `material_id`,
 `class_mask`, `instance_mask`, `instance_id`, `abundance` (material fractions per pixel),
-`shadow_fraction`, `height`; each at most once. `instance_id` and `instance_mask` name the same
+`shadow_fraction`, `height`, `view_zenith_deg`, `view_azimuth_deg`, `sun_zenith_deg`,
+`sun_azimuth_deg`, `slant_range_m`, `gsd_across_m`, `gsd_along_m`; each at most once. `instance_id` and `instance_mask` name the same
 layer. `dn` needs the sensor's
 `optics.aperture_diameter_mm`.
 
@@ -1060,6 +1062,27 @@ old_version)`: a function from plain data of the old version to plain data of th
 document is migrated to the current version before validation. There are no migrations yet.
 Documents for a version this ORSS does not know are rejected with `unsupported_version` rather
 than half understood.
+
+### Hashes and new fields
+
+A saved document's `content_hash` is taken over its canonical form, which leaves every field at
+its default out, so a new optional field changes no hash. By the same rule a changed default does
+not change the `content_hash` of a document that leaves the field out, although the document then
+means something else and its input hash changes. The **input hash** of a run and the
+**pattern seed** of a surface layer are taken over all fields, defaults included. A field added
+after they were fixed therefore carries a mark in its model:
+
+```python
+seat: Annotated[Seat | None, Added(NEW_FIELD, neutral=None)] = Field(default=None, ...)
+```
+
+It is left out of those hashes while it holds `neutral`, the value that means what a document
+without the field meant. If a later version changes the default, `neutral` stays, and the new
+default enters the hash. A new required field has no such value and is not marked (on a model
+that older documents use it needs a new `schema_version`). A field that changes nothing in the
+image (a record of a scene's source) is marked `NOT_IN_IMAGE` and is in neither hash. `tests/specs/test_hashed_fields.py`
+fails on an unmarked new field, and `tests/specs/test_pinned_hashes.py` pins the hashes of the
+examples and recipes. See `orss.specs.hashing`.
 
 ---
 

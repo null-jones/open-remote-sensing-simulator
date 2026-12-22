@@ -187,6 +187,21 @@ def test_interpolated_tables_stay_within_their_bounds(gas: Lattice, zenith_deg: 
     assert np.all(between.two_way_sky_w_m2_sr_nm <= between.sky_radiance_coeff_w_m2_sr_nm)
 
 
+@pytest.mark.parametrize(("below", "zenith_deg"), [(1, 7.0), (3, 17.0)])
+def test_the_two_upward_transmittances_never_add_to_more_than_one(
+    gas: Lattice, below: int, zenith_deg: float
+) -> None:
+    """A step from ``T_up`` 0.999 to 0.5 between two zenith nodes, ``t_d`` the rest at each: the
+    blends of the two, each in its own form, add to 1.26 without the bound."""
+    changed = {}
+    for node, t in gas.items():
+        up = np.full(3, 0.999 if node.zenith_index < below else 0.5)
+        changed[node] = replace(t, transmittance_up=up, transmittance_up_diffuse=1.0 - up)
+    between = _at(changed, zenith_deg, 37.0)
+    total = between.transmittance_up + between.transmittance_up_diffuse
+    assert np.all(total <= 1.0 + 1e-12)
+
+
 @pytest.mark.parametrize(
     "field",
     [

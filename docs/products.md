@@ -44,6 +44,27 @@ full width at half maximum in nm (optional) and band names (optional, printable 
 without `{ } , ;`). Centres need not be increasing. The table length must equal the layer's
 band count. 2-D layers have no band table.
 
+**View geometry layers.** A run writes these only when `outputs` asks for them:
+`view_zenith_deg`, `view_azimuth_deg`, `sun_zenith_deg`, `sun_azimuth_deg` (`deg`),
+`slant_range_m`, `gsd_across_m` and `gsd_along_m` (`m`). They are geometry, not measurements: one
+value at each pixel centre of the frame, **written unblurred** and without noise, also when the
+sensor has blur (the radiance beside them is blurred). The ground is flat: a run on other ground
+that asks for them is refused. The provenance block records `view_geometry` for every run: the
+zenith angle at the ground, the camera's off-nadir angle and the distance at the image centre,
+and that the atmosphere used one view for the whole frame.
+
+North in the two azimuth layers is the scene's grid north (+y). It differs from true north, and
+from the geodetic north of agency angle bands, by about `x tan(latitude) / R` radians for a point
+`x` metres east of the scene's origin: in a 100 km swath up to 0.6 degrees at latitude 50 and 3
+or more at 80. The view azimuth less the sun azimuth is not affected. The angles and the range
+are those where the pixel centre's ray meets the mean height of what the pixel sees; a pixel that
+sees surfaces at different heights gets a point between them, which varies with the sampling, so
+at the edges of objects a blurred and a sharp run can differ. The pixel size on a wall is that of
+a level surface at that height. A satellite image is one exposure from one position, so its view
+zenith also varies along track (about 5 degrees in 100 km), which a scanning sensor's does not.
+The layers take each point's own vertical; the light is calculated with the scene's flat one
+(0.45 degrees apart 50 km out).
+
 ```python
 import numpy as np
 from orss.io import (

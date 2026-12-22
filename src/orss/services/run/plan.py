@@ -10,7 +10,6 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -30,7 +29,9 @@ from orss.instrument.params import DetectorParameters
 from orss.instrument.spec.models import CORE_SUPPORT_LOG2, SensorSpec
 from orss.io import SpectrumSource
 from orss.materials.pack import MaterialPack
+from orss.render.intersect import plan_storage
 from orss.render.scene import RenderScene
+from orss.render.view_geometry import slant_range_m
 from orss.scene.catalog import MaterialCatalog
 from orss.scene.placement import SEATING_BYTES
 from orss.scene.spec import SceneSpec
@@ -43,6 +44,7 @@ from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.credits import AssetCredit, asset_credits
 from orss.services.run.estimate import (
     SKY_BASES,
+    VIEW_LAYERS,
     PreviewSettings,
     RunEstimate,
     estimate_run,
@@ -62,6 +64,7 @@ from orss.services.solar import open_solar
 from orss.services.specs.acquisition import ELEVATION_TOLERANCE_M
 from orss.services.specs.crosscheck import RunBundle, load_run_bundle, read_mesh_extents
 from orss.specs.codes import IssueCode, Severity
+from orss.specs.hashing import INPUT_HASH, hashed_form
 from orss.specs.issues import Issue
 
 __all__ = [
@@ -148,8 +151,9 @@ class RunPlan:
 
     @property
     def image_extent_m(self) -> tuple[float, float]:
-        """Height and width of the image on the ground, metres (flat ground, centre pixels);
-        on terrain, the mean sides of what its corners see."""
+        """Height and width of the image on the ground, metres, from the size of its centre
+        pixels (the distance to them is that on the sphere); on terrain, the mean sides of what
+        its corners see."""
         camera = self.camera
         if camera.terrain is not None and (corners := camera.footprint()) is not None:
             top_left, top_right, bottom_right, bottom_left = corners
@@ -157,7 +161,7 @@ class RunPlan:
                 (math.dist(top_left, bottom_left) + math.dist(top_right, bottom_right)) / 2,
                 (math.dist(top_left, top_right) + math.dist(bottom_left, bottom_right)) / 2,
             )
-        stretch = 1.0 / math.cos(math.radians(camera.view_zenith_deg))
+        stretch = slant_range_m(camera.altitude_m, camera.view_zenith_deg) / camera.altitude_m
         return (
             camera.rows * camera.nadir_gsd_m * stretch,
             camera.columns * camera.nadir_gsd_m * stretch,
@@ -175,26 +179,7 @@ def _input_hash(
 ) -> str:
     digest = hashlib.sha256()
     for spec in (bundle.run, bundle.scene, bundle.sensor, bundle.atmosphere):
-        data = spec.model_dump(mode="json", by_alias=True)
-        if spec is bundle.sensor:
-            _without_unset_blur(data)
-        # Where a scene came from changes nothing in the image.
-        data.pop("provenance", None)
-        # Unset fields added since are left out, so that runs without them hash as before.
-        objects = list((data.get("objects") or {}).values())
-        for entry in (data.get("scatter") or {}).values():
-            objects += entry.get("choices") or []
-        for obj in objects:
-            for name in ("seat", "level_with", "plinth_material"):
-                if obj.get(name) is None:
-                    obj.pop(name, None)
-        # An unset heading is left out, so that runs without one hash as before it existed.
-        acquisition = data.get("acquisition")
-        if acquisition and acquisition.get("image_top_azimuth_deg") is None:
-            acquisition.pop("image_top_azimuth_deg", None)
-        # Likewise strict_spectra at its default.
-        if data.get("strict_spectra") is False:
-            del data["strict_spectra"]
+        data = hashed_form(spec, INPUT_HASH)
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
@@ -203,16 +188,6 @@ def _input_hash(
     if not solar.is_synthetic:
         digest.update(f"|sun:{solar.digest()}".encode())
     return f"sha256:{digest.hexdigest()}"
-
-
-def _without_unset_blur(sensor: dict[str, Any]) -> None:
-    """Leave the blur fields out of the hash where they are not given: a document from before
-    they existed keeps its hash."""
-    if sensor["optics"].get("blur") is None:
-        del sensor["optics"]["blur"]
-    for band in sensor["bands"].get("items", ()):
-        if band.get("native_gsd_m") is None:
-            del band["native_gsd_m"]
 
 
 def _blur_warnings(sensor: SensorSpec, blur: SensorBlur, camera: Camera) -> list[Issue]:
@@ -526,7 +501,14 @@ def _heaviest(scene: RenderScene, document: SceneSpec) -> tuple[str, int, int] |
     group, or objects whose names differ only in a number."""
     found: dict[str, tuple[int, int]] = {}
     scattered = sorted(document.scatter or {}, key=len, reverse=True)
-    for item in scene.instances:
+    stored = plan_storage(
+        [len(m.faces) for m in scene.meshes],
+        [i.mesh for i in scene.instances],
+        np.array([i.matrix[:, :3] for i in scene.instances]).reshape(-1, 3, 3),
+    )
+    for item, instanced in zip(scene.instances, stored.instanced, strict=True):
+        if instanced:  # its mesh is held once: fewer copies would save little
+            continue
         name = scene.labels.instances.get(item.instance_id, "")
         written = document.objects.get(name)
         if written is not None and written.group:
@@ -541,6 +523,31 @@ def _heaviest(scene: RenderScene, document: SceneSpec) -> tuple[str, int, int] |
         return None
     key = max(found, key=lambda k: found[k][1])
     return key, *found[key]
+
+
+def refuse_view_layers_on_terrain(ground_type: str, outputs: Sequence[str]) -> None:
+    """The view layers are measured on a flat ground: until they are given the terrain's height
+    (``Camera.on_terrain``), a run on other ground that asks for them is refused, so that no
+    product carries flat-ground angles and ranges for hills.
+
+    Raises:
+        SpecValidationError: naming ``/outputs`` of the run.
+    """
+    asked = [name for name in outputs if name in VIEW_LAYERS]
+    if ground_type == "flat" or not asked:
+        return
+    raise SpecValidationError(
+        [
+            Issue(
+                "run",
+                "/outputs",
+                IssueCode.UNSUPPORTED_BY_BACKEND,
+                f"{', '.join(asked)} cannot be written for a run on {ground_type} ground yet; "
+                "leave the view geometry layers out of outputs",
+                ", ".join(asked),
+            )
+        ]
+    )
 
 
 def plan_run(
@@ -581,6 +588,7 @@ def plan_run(
     if sun_warning is not None:
         warnings.insert(0, sun_warning)
 
+    refuse_view_layers_on_terrain(scene.ground.type, run.outputs)
     camera, samples, transfer_step = _view(bundle, preview, settings, warnings)
     require_product(bundle, preview=preview)
     blur = run_blur(bundle, camera)
