@@ -570,6 +570,13 @@ changed once released) and may carry structured data in `details`.
 | `invalid_transfer` | `InvalidTransferError` | A `orss.render.transfer.TransferBlock` has a wrong shape, offset, wavelength grid or value (infinite or negative; NaN is allowed and means missing). |
 | `unphysical_environment` | `UnphysicalEnvironmentError` | The product of spherical albedo and environment reflectance is 1 or more, so the surface-atmosphere coupling series does not converge. |
 
+**Surface fields**
+
+| Code | Class | Meaning |
+|---|---|---|
+| `surface` | `SurfaceError` | Base class for errors of the surface fields (`orss.scene.surface`). |
+| `invalid_surface_parameter` | `InvalidSurfaceParameterError` | A parameter of a surface field, mask or weighting function is invalid; the message names it and says what is valid. |
+
 **Spectral core**
 
 | code | class | when |
