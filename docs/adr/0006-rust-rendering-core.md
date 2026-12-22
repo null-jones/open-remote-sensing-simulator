@@ -210,6 +210,56 @@ rust = { version = "1.100.1", profile = "minimal", components = "rustfmt,clippy"
 
 By its documentation mise installs Rust through rustup and takes these homes from its settings, so nothing goes to `~/.cargo` or `~/.rustup`. The path must be the main checkout's, not each worktree's, or every worktree gets its own 500 MB; how to write that is for WP-1.16b. Today's copy is named `stable`: the numbered pin downloads the same version once more, after which `stable` can go. No `rust-toolchain.toml` beside it: one pin, one place.
 
+## The loop: WP-1.16d
+
+Planned on 2026-12-22, before the files it changes had stopped moving.
+
+**Measured bounds.** CPU seconds (exclusive, one busy Apple M1 Max) of the stages that move, so
+the most a port could save if it cost nothing:
+
+| Part | Car park demo 128² | Worn car park | Studio 320×240 | Grove of 300 trees (WP-1.18) |
+|---|---|---|---|---|
+| Whole run | 7.8 | 21.5, warm cache | 72.9, cold cache | 45.6 |
+| Camera rays, nets, sun and sky sampling | 1.84 | 1.8 | 8.1 | 3.8 |
+| Hit data | 0.58 | 0.50 | 2.1 | 2.9 |
+| Throughput, BSDF, spawn | 0.89 | 0.75 | 3.4 | 2.3 |
+| Path histories | 0.98 | 1.25 | 6.1 | 2.0 |
+| Noise groups | 1.27 | 1.6 | 7.2 | 2.7 |
+| Truth sums | 0.12 | 1.15 | 3.6 | 0.17 |
+| Sum | 5.7 | 7.1 | 30.5 | 13.9 |
+| Embree calls, stay | 0.61 | 1.0 | 3.7 | 20.5 |
+
+The worn car park's stages are from a run with a cold atmosphere cache; they do not depend on it.
+The worn car park and the Studio example are layered and gain nothing before d2. For d1's stop
+rule, the demo's loop (the sum and Embree, 6.3 s) has to fall to 2.5 s.
+
+**Order.** Random streams, nets, camera rays, sun and sky sampling; hit data of instanced meshes
+and the flat ground; Lambertian and leaf throughput, light records, spawn; path histories in the
+layout assembly reads today; noise groups and truth sums. Each has its own equality test before
+the next. The loop moves as a whole: porting single parts gains little.
+
+**Boundary.** No Embree in the loop: the core returns a batch of rays, Python calls the
+intersector it uses today, and the core goes on with the hits. So Embree's calls and buffers stay
+in `embree_c.py` (`max_isa=avx2` on x86, room for a `RayHit16` behind `rtcOccluded16`, packets
+owned by each call), and the core needs no `unsafe`. Layer fractions and picks (d2) are handed
+back in the same way, as material and position, until layers are in Rust.
+
+**Other features.** Gloss and glint (d3) are ported; glint adds up to two occlusion batches a
+bounce. Detail maps (d3) are textures passed once as tables. The random streams of WP-1.10h make
+every number a hash of (key, pixel, sample, bounce, purpose), which the core computes itself; the
+sky importance table is built in Python and passed in.
+
+**Equality.** Random numbers, nets, symbols and path keys: the same bytes. Path values: not the
+same bytes between the cores; the "Paths" row of the table below holds, float64 quantities within
+1e-12. To be tested first: whether NumPy's float32 `cos`, `sin` and `arctan2` differ from Rust's
+in the last bit (expected, not measured). One core on one machine gives the same bytes on 1, 4
+and 8 threads.
+
+**Needed on main first:** WP-1.16b; WP-1.10h (without its streams the numbers cannot be matched);
+WP-1.18 (the Embree calls and geometry arrays); WP-1.14d (camera and view geometry); WP-1.15c and
+WP-1.13h (they change the tracer's vertex, so porting before them means porting twice). The
+histories interface should be agreed with WP-1.17.
+
 ## Proof of equality
 
 | Level | Test | Tolerance and reason |
