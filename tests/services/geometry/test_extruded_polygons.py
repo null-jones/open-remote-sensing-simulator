@@ -1,0 +1,115 @@
+"""Geometry checks and the plan view judge extruded polygons by their outlines (WP-2.10b-3)."""
+
+import io
+import time
+from typing import Any
+
+import numpy as np
+import pytest
+from helpers import at, box, scene, sensor
+from PIL import Image
+
+from orss.services.geometry import check_geometry
+from orss.services.geometry.camera import Camera
+from orss.services.geometry.instances import instances_of
+from orss.services.geometry.plan import draw_plan
+from orss.services.specs.acquisition import effective_acquisition
+
+ELL = [[0, 0], [20, 0], [20, 8], [8, 8], [8, 20], [0, 20]]
+
+
+def house(outline: list, top: float = 6.0, holes: list | None = None) -> dict[str, Any]:
+    return {"type": "extruded_polygon", "outline_m": outline, "holes_m": holes or [], "top_m": top}
+
+
+def rect(x0: float, y0: float, x1: float, y1: float) -> list[list[float]]:
+    return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+
+
+def codes(objects: dict) -> dict[str, str]:
+    return {p.code: p.message for p in check_geometry(scene(objects)).problems}
+
+
+def outline(shape: dict, dx: float = 0, dy: float = 0, rz: float = 0) -> tuple:
+    return shape, at(dx, dy, 0, rz), "building"
+
+
+def car(x: float, y: float, z: float = 0.75) -> tuple:
+    return box(4.0, 2.0, 1.5), at(x, y, z), "vehicle"
+
+
+def test_terraced_houses_that_share_walls_do_not_overlap() -> None:
+    terrace = {f"h{k}": outline(house(rect(6 * k, 0, 6 * k + 6, 9))) for k in range(8)}
+    terrace["slant"] = outline(house([[48, 0], [55, 0], [53, 9], [48, 9]]))
+    terrace["next"] = outline(house([[55, 0], [60, 0], [60, 9], [53, 9]], top=4.0))
+    assert codes(terrace) == {}
+    # the same turned: the boxes round these overlap widely
+    assert codes({k: (g, at(0, 0, 0, 37.0), c) for k, (g, _, c) in terrace.items()}) == {}
+
+
+def test_a_car_in_the_yard_of_an_l_is_fine_and_one_in_the_wall_is_not() -> None:
+    block = outline(house(ELL))
+    assert codes({"block": block, "car": car(14, 14)}) == {}
+    assert codes({"block": block, "car": car(14, 9)}) == {}  # touching the wall
+    found = codes({"block": block, "car": car(14, 8.5)})["objects_overlap"]
+    assert "share 2 m2 of ground" in found
+    assert "floating" in codes({"block": block, "car": car(14, 14, z=6.75)})  # nothing under it
+    assert codes({"block": block, "car": car(4, 14, z=6.75)}) == {}  # on the roof
+
+
+def test_a_courtyard_and_round_things() -> None:
+    ring = outline(house(rect(0, 0, 30, 30), holes=[rect(8, 8, 22, 22)]))
+    tree = ({"type": "sphere", "radius_m": 3.0}, at(15, 15, 3.0), "tree")
+    assert codes({"ring": ring, "tree": tree}) == {}
+    assert "objects_overlap" in codes(
+        {
+            "ring": ring,
+            "tank": ({"type": "cylinder", "radius_m": 3, "height_m": 4}, at(8, 15, 2), "tank"),
+        }
+    )
+
+
+@pytest.mark.parametrize(("depth", "flagged"), [(0.04, False), (0.2, True)])
+def test_the_area_limit_between_buildings(depth: float, flagged: bool) -> None:
+    # a 10 m wall: 0.4 m2 is under the 0.5 m2 limit, 2 m2 over it
+    found = codes(
+        {
+            "a": outline(house(rect(0, 0, 10, 10))),
+            "b": outline(house(rect(10 - depth, 0, 20, 10))),
+        }
+    )
+    assert ("objects_overlap" in found) is flagged
+
+
+def test_a_camera_in_the_yard_is_not_inside_the_building() -> None:
+    view = sensor()
+    for where, inside in (((14.0, 14.0), False), ((4.0, 4.0), True)):
+        document = scene({"block": outline(house(ELL, top=2000.0), -where[0], -where[1])})
+        found = {p.code for p in check_geometry(document, sensor=view).problems}
+        assert ("camera_inside_object" in found) is inside, where
+
+
+def test_a_thousand_buildings_are_checked_quickly() -> None:
+    ell = [[0, 0], [9, 0], [9, 4], [4, 4], [4, 9], [0, 9]]
+    town = {f"h{k:04d}": outline(house(ell), 9.0 * (k % 40), 9.0 * (k // 40)) for k in range(1000)}
+    document = scene(town)
+    start = time.process_time()
+    assert check_geometry(document).problems == ()
+    assert time.process_time() - start < 30  # about 1 s on a laptop; the room is for CI
+
+
+def _plan(objects: dict) -> np.ndarray:
+    document = scene(objects, sun=(45.0, 225.0))
+    camera = Camera.of(sensor(), effective_acquisition(None, document, sensor()))
+    data = draw_plan(instances_of(document, {}), camera, (45.0, 225.0), check_geometry(document))
+    return np.asarray(Image.open(io.BytesIO(data)))
+
+
+def test_a_rectangle_is_drawn_as_the_box_and_a_yard_stays_open() -> None:
+    as_box = _plan({"b": (box(12, 8, 6), at(3, 2, 3), "building")})
+    as_polygon = _plan({"b": outline(house(rect(-6, -4, 6, 4)), 3, 2)})
+    differ = np.any(as_box != as_polygon, axis=-1)
+    assert differ.sum() <= 200  # edge pixels of the two rasterisations, of 912 000
+    ring = _plan({"r": outline(house(rect(-20, -20, 20, 20), holes=[rect(-10, -10, 10, 10)]))})
+    full = _plan({"r": outline(house(rect(-20, -20, 20, 20)))})
+    assert np.any(ring != full, axis=-1).sum() > 1000

@@ -17,6 +17,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orss.errors import OrssError
+from orss.scene.spec.common import MAX_CORNERS, MAX_HOLES
 
 __all__ = [
     "MAX_CORNERS",
@@ -36,9 +37,6 @@ __all__ = [
 FloatArray = NDArray[np.float64]
 IntArray = NDArray[np.int64]
 
-MAX_CORNERS = 2_000
-"""Most points of one polygon, outline and holes together."""
-MAX_HOLES = 100
 MAX_WIDTH_M = 10_000.0
 """Largest east-west or north-south width of an outline (keeps the integer products exact)."""
 MIN_EDGE_M = 0.001
