@@ -75,7 +75,9 @@ seed and pack give identical files.
 
 **`surface_reflectance` is the albedo of the materials** each pixel sees. It is not the apparent
 reflectance of the image: shadow, shading, slopes and light from neighbours are not in it. Use it
-as the truth about materials, and `toa_reflectance` or `radiance` for what the sensor sees.
+as the truth about materials, and `toa_reflectance` or `radiance` for what the sensor sees. It is
+the mean over the same camera samples as `radiance` and `abundance`, with layers, mixtures and
+scale maps as those samples saw them (for gloss, the diffuse part; for a leaf, its reflectance).
 
 **One view angle.** The atmosphere is computed for the view angle at the image centre and used for
 every pixel. The run computes the atmosphere again for the view directions of the frame's corners

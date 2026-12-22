@@ -42,8 +42,6 @@ _ASSEMBLY_POINTS_PER_S = 1.2e7
 #: tracing threads evaluate them together.
 _HITS_PER_SAMPLE = 1.5
 _SURFACE_THREADS = 2.0
-#: Rays per pixel of the surface-reflectance truth, which also evaluates the surfaces.
-_TRUTH_RAYS = 64
 #: The range quoted around the modelled time: a little faster on a quiet machine (the car park
 #: demo, modelled at about 4 minutes, has run in 3.6), much slower on a busy or smaller one.
 _FAST_FACTOR = 0.7
@@ -201,8 +199,6 @@ def estimate_run(
     render = pixels * samples / _SAMPLES_PER_S
     assembly = pixels * len(grid) / _ASSEMBLY_POINTS_PER_S
     hits = samples * _HITS_PER_SAMPLE
-    if "surface_reflectance" in outputs:
-        hits += _TRUTH_RAYS
     surfaces = _surface_seconds(bundle, pixels * hits)
     seconds = (0.2 if clear else _ATMOSPHERE_S) + _BUILD_S + render + surfaces + assembly
     workers = min(os.cpu_count() or 1, 8)
