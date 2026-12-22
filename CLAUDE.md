@@ -10,6 +10,7 @@ mise run check     # lint + format check + types + tests; must pass before you r
 mise run test      # tests only, in parallel (4 workers at most)
 mise run test-release  # materials tests on the real OpenSpecLib release; run before merging any change to orss.materials
 mise run test-render   # renderer tests; needs the `render` extra (Mitsuba)
+mise run rust-check    # Rust format, lint, licences and tests; run before merging any change under rust/
 mise run test-all      # everything except gpu, network and external; over half an hour, only when needed
 mise run fmt       # apply formatting
 mise run doctor    # report which optional components (Mitsuba, libRadtran, CUDA) are available

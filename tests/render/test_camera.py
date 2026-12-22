@@ -1,9 +1,12 @@
+import math
+
 import numpy as np
 import pytest
 from validation.l1.geometry import View
 
 from orss.errors import RenderError
 from orss.render.camera import Camera
+from orss.render.view_geometry import slant_range_m
 
 VIEWS = [
     View(8, 12, 0.5),
@@ -29,8 +32,16 @@ def test_rays_agree_with_the_validation_camera(view: View):
     rng = np.random.default_rng(1)
     u, v = rng.random(50) * view.columns, rng.random(50) * view.rows
     mine, expected = camera.rays(u, v), view.rays(u, v)
+    # the validation camera is on a flat Earth; a pointed satellite is nearer (ADR-0005)
+    flat_m = view.altitude_m / math.cos(math.radians(view.view_zenith_deg))
+    nearer = slant_range_m(view.altitude_m, view.view_zenith_deg) / flat_m
+    assert (nearer < 1.0) == (view.altitude_m == 600_000)
+    target = np.array(view.target_m)
+    origins = expected[0]
+    if nearer != 1.0:
+        origins = target + (origins - target) * nearer
     # positions up to 600 km: the last bits of float64
-    np.testing.assert_allclose(mine[0], expected[0], rtol=0, atol=1e-8)
+    np.testing.assert_allclose(mine[0], origins, rtol=0, atol=1e-8)
     np.testing.assert_allclose(mine[1], expected[1], rtol=0, atol=1e-12)
 
 

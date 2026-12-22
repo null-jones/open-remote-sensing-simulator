@@ -15,8 +15,10 @@ from orss.core import SpectralGrid
 from orss.errors import SpecValidationError
 from orss.io import read_zarr
 from orss.materials import MaterialPack
+from orss.scene.spec import ClassSpectrum
 from orss.services.run import open_materials, run_file
 from orss.services.run.api import default_output_dir
+from orss.services.run.materials import RunSpectra
 
 GRID = SpectralGrid(np.arange(400.0, 1001.0, 5.0))
 
@@ -222,3 +224,116 @@ def test_a_sun_replaced_by_the_run_is_warned_with_both_values(
 def test_default_output_directory_is_named_after_the_run() -> None:
     assert default_output_dir("a/yard.run.yaml") == Path("outputs/yard")
     assert default_output_dir("yard.run.json", preview=True) == Path("outputs/yard-preview")
+
+
+@pytest.mark.parametrize(
+    ("grid_nm", "needed_nm"),
+    # the transfer grid reaches past the pack, and its last bin overlaps a band at the end
+    [((981.0, 991.0, 1001.0, 1011.0), (994.0, 1000.0)), ((389.0, 399.0, 409.0), (400.0, 406.0))],
+)
+def test_a_band_at_the_end_of_the_pack_can_use_its_spectra(
+    pack: MaterialPack, grid_nm: tuple[float, ...], needed_nm: tuple[float, float]
+) -> None:
+    spectra = RunSpectra(np.array(grid_nm), pack, [needed_nm], lambda: None)
+    spectra.check(ClassSpectrum(type="class", **{"class": "soil.dry.loam"}), "scene", "/x")
+    value = spectra.draw("soil.dry.loam", np.random.default_rng(1)).values
+    assert value == pytest.approx(np.full(len(grid_nm), 0.4), rel=1e-6, abs=0)
+
+
+# WP-2.3g: nothing is extrapolated without a record
+
+
+def _edge_pack() -> MaterialPack:
+    """Two soils on 400 to 1000 nm: one rising to the end, one bright that stops at 940 nm."""
+    grid = SpectralGrid(np.arange(400.0, 1001.0, 5.0))
+    wavelength = grid.wavelength_nm
+    rising = 0.2 + 0.4 * (wavelength - 400.0) / 600.0
+    short = np.where(wavelength <= 940.0, 0.9, np.nan)
+    return make_pack(
+        grid,
+        [
+            Spec(rising, class_name="soil.dry.loam"),
+            Spec(short, class_name="soil.dry.loam"),
+        ],
+    )
+
+
+#: a coarse transfer grid whose last points lie past the pack, as a 50 nm step gives
+_COARSE = np.arange(466.0, 1067.0, 50.0)
+_LOAM = ClassSpectrum(type="class", **{"class": "soil.dry.loam"})
+
+
+def test_a_band_near_the_end_is_not_cut_short_by_the_transfer_grid() -> None:
+    """Under strict_spectra a spectrum that ends before the band is not used, and one band mean
+    is the pack's."""
+    pack = _edge_pack()
+    band = (978.0, 998.0)
+    spectra = RunSpectra(_COARSE, pack, [(506.0, 526.0), band], lambda: None, strict=True)
+    spectra.check(_LOAM, "scene", "/x")
+    fine = np.linspace(*band, 201)
+    for seed in range(8):
+        drawn = spectra.draw("soil.dry.loam", np.random.default_rng(seed))
+        mean = np.interp(fine, drawn.wavelength_nm, drawn.values).mean()
+        truth = np.interp(fine, pack.grid.wavelength_nm, pack.values[0]).mean()
+        # the transfer grid is coarse: linear interpolation of a ramp that ends at 1000 nm
+        assert mean == pytest.approx(truth, abs=0.01)
+    assert [s.id for s in spectra.spectra] == [pack.records[0].spectrum_id]
+    assert spectra.gap_fills == ()
+
+
+def test_a_band_past_the_pack_is_recorded_and_refused_when_strict() -> None:
+    pack = _edge_pack()
+    needed = [(506.0, 526.0), (985.0, 1015.0)]
+    spectra = RunSpectra(_COARSE, pack, needed, lambda: None)
+    spectra.spectrum(pack.records[0].spectrum_id)
+    (held,) = [f for f in spectra.gap_fills if f["method"] == "end_value_held"]
+    assert held["range_nm"] == [1000.0, 1015.0]
+    assert held["spectrum_id"] == pack.records[0].spectrum_id
+    assert any("holds its end value" in w.message for w in spectra.warnings)
+
+    strict = RunSpectra(_COARSE, pack, needed, lambda: None, strict=True)
+    with pytest.raises(SpecValidationError, match=r"band 2 \(985 to 1015 nm\) reads beyond"):
+        strict.check(_LOAM, "scene", "/x")
+
+
+def test_the_low_end_of_the_pack_is_treated_alike() -> None:
+    pack = _edge_pack()
+    grid = np.arange(387.0, 600.0, 50.0)
+    inside = RunSpectra(grid, pack, [(402.0, 422.0)], lambda: None, strict=True)
+    inside.check(_LOAM, "scene", "/x")
+    past = RunSpectra(grid, pack, [(390.0, 410.0)], lambda: None)
+    past.spectrum(pack.records[0].spectrum_id)
+    assert [f["range_nm"] for f in past.gap_fills] == [[390.0, 400.0]]
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_bands_wholly_beyond_the_pack_are_refused_by_name(strict: bool) -> None:
+    pack = _edge_pack()
+    spectra = RunSpectra(
+        np.array([1100.0, 1150.0]), pack, [(1110.0, 1130.0)], lambda: None, strict=strict
+    )
+    with pytest.raises(SpecValidationError, match=r"material pack \(400 to 1000 nm\)"):
+        spectra.check(_LOAM, "scene", "/x")
+
+
+def test_an_estimated_end_reaches_what_the_run_grid_reads() -> None:
+    """A spectrum that ends at 985 nm, a band to 984 nm, and a transfer grid whose 990 nm
+    point serves it: the estimate must reach that point too."""
+    grid = SpectralGrid(np.arange(400.0, 1001.0, 5.0))
+    short = np.where(grid.wavelength_nm <= 980.0, 0.3, np.nan)
+    pack = make_pack(grid, [Spec(short, class_name="soil.dry.loam")])
+    spectra = RunSpectra(np.arange(410.0, 991.0, 20.0), pack, [(970.0, 983.0)], lambda: None)
+    spectra.check(_LOAM, "scene", "/x")
+    value = spectra.draw("soil.dry.loam", np.random.default_rng(1)).values
+    assert value[-1] == pytest.approx(0.3, abs=0.01)
+    (filled,) = spectra.gap_fills
+    assert filled["range_nm"][1] >= 990.0
+
+
+def test_a_spectrum_that_ends_before_the_pack_is_recorded_as_held_from_its_own_end() -> None:
+    pack = _edge_pack()  # the second spectrum ends at 940 nm
+    needed = [(506.0, 526.0), (1010.0, 1020.0)]
+    spectra = RunSpectra(_COARSE, pack, needed, lambda: None)
+    spectra.spectrum(pack.records[1].spectrum_id)
+    (held,) = [f for f in spectra.gap_fills if f["method"] == "end_value_held"]
+    assert held["range_nm"] == [940.0, 1020.0]

@@ -124,6 +124,27 @@
         "title": "CameraSummary",
         "type": "object"
       },
+      "CarParkExample": {
+        "description": "What the car park example wrote into a project.",
+        "properties": {
+          "run": {
+            "description": "The name of its run document.",
+            "title": "Run",
+            "type": "string"
+          },
+          "vehicle_models": {
+            "description": "Real vehicle models from the server's asset library, not simple shapes.",
+            "title": "Vehicle Models",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "run",
+          "vehicle_models"
+        ],
+        "title": "CarParkExample",
+        "type": "object"
+      },
       "Change": {
         "additionalProperties": false,
         "description": "One difference between two revisions, addressed by JSON Pointer.",
@@ -187,6 +208,18 @@
               }
             ],
             "title": "Disk Bytes"
+          },
+          "time_max_s": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Max S"
           },
           "time_s": {
             "anyOf": [
@@ -3782,6 +3815,11 @@
             "title": "Run",
             "type": "string"
           },
+          "simple_shapes": {
+            "default": false,
+            "title": "Simple Shapes",
+            "type": "boolean"
+          },
           "summary": {
             "$ref": "#/components/schemas/RunSummary"
           },
@@ -6840,6 +6878,58 @@
         ]
       }
     },
+    "/api/v1/projects/{slug}/examples/car-park": {
+      "post": {
+        "operationId": "createCarParkExample",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarParkExample"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Create Car Park Example",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
     "/api/v1/projects/{slug}/file-edits": {
       "get": {
         "description": "Files under ``documents/`` that do not hold their document's current revision.",
@@ -8341,6 +8431,86 @@
         "summary": "Check",
         "tags": [
           "checks"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/runs/{name}/estimate": {
+      "post": {
+        "description": "The estimate of a job on the saved run ``name``: what submitting it would be told.",
+        "operationId": "estimateRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EstimateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CostEstimate"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Estimaterun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Estimate Of Run",
+        "tags": [
+          "jobs"
         ]
       }
     },
