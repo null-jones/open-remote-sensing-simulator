@@ -1,0 +1,378 @@
+"""The dataset document: what varies between the scenes of a dataset, and how much.
+
+A dataset is ``count`` scenes numbered from 0, one chip each. Everything drawn for scene ``i``
+depends on ``seed``, ``i`` and this document only (:mod:`orss.factory.draws`). The defaults are
+the choices of the mini dataset (docs/datasets.md); none of the distributions is a measurement
+of real car parks, lawns or weather.
+"""
+
+from typing import Annotated, Any, Literal, Self
+
+from pydantic import AllowInfNan, Field, Strict, model_validator
+
+from orss.instrument.spec.models import BandList, Detector
+from orss.specs.base import (
+    Metadata,
+    Problem,
+    SchemaVersion,
+    SpecModel,
+    StrictInt,
+    raise_problems,
+)
+from orss.specs.codes import IssueCode
+
+__all__ = ["SPLITS", "DatasetSpec", "IntRange", "Range", "SplitCounts", "interleaved"]
+
+SPLITS = ("train", "val", "test", "test_assets")
+"""``test_assets`` scenes are car parks with only the held-out vehicle models."""
+
+Number = Annotated[float, Strict(), AllowInfNan(False)]
+Share = Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=1)]
+
+_BANDS = (
+    ("blue", 475.0, 30.0),
+    ("green", 560.0, 30.0),
+    ("red", 670.0, 20.0),
+    ("red_edge", 720.0, 10.0),
+    ("nir", 840.0, 40.0),
+)
+
+
+def interleaved(counts: tuple[int, ...]) -> tuple[str, ...]:
+    """Split names, each as often as its count, spread evenly (smooth weighted round robin), so
+    that walking along bay counts visits every split all the way."""
+    total = sum(counts)
+    current = [0] * len(counts)
+    out = []
+    for _ in range(total):
+        current = [c + w for c, w in zip(current, counts, strict=True)]
+        chosen = current.index(max(current))
+        current[chosen] -= total
+        out.append(SPLITS[chosen])
+    return tuple(out)
+
+
+def _ordered(name: str, low: float, high: float) -> list[Problem]:
+    if low <= high:
+        return []
+    return [
+        Problem(
+            (name,),
+            IssueCode.OUT_OF_RANGE,
+            f"must not be above max; got min {low!r} and max {high!r}",
+            low,
+        )
+    ]
+
+
+class Range(SpecModel):
+    """Drawn uniformly from ``min`` to ``max``; equal values fix it."""
+
+    min: Number
+    max: Number
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        raise_problems(_ordered("min", self.min, self.max))
+        return self
+
+
+class IntRange(SpecModel):
+    """A whole number drawn uniformly from ``min`` to ``max``, both included."""
+
+    min: StrictInt
+    max: StrictInt
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        raise_problems(_ordered("min", self.min, self.max))
+        return self
+
+
+def _within(name: str, value: Range | IntRange, low: float, high: float) -> list[Problem]:
+    if low <= value.min and value.max <= high:
+        return []
+    return [
+        Problem(
+            (name,),
+            IssueCode.OUT_OF_RANGE,
+            f"must lie within {low:g} to {high:g}; got {value.min!r} to {value.max!r}",
+            value.min,
+        )
+    ]
+
+
+def _span(low: float, high: float) -> Any:
+    return Field(default_factory=lambda: Range(min=low, max=high))
+
+
+class SplitCounts(SpecModel):
+    """Scenes of each split in every block of consecutive scene numbers. The block is their sum;
+    which of its numbers is which split is shuffled with the seed, so a split's share is exact
+    for a whole number of blocks and adding scenes moves none."""
+
+    train: StrictInt = Field(default=14, ge=0, le=1000)
+    val: StrictInt = Field(default=2, ge=0, le=1000)
+    test: StrictInt = Field(default=2, ge=0, le=1000)
+    test_assets: StrictInt = Field(default=2, ge=0, le=1000)
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if not any(self.counts()):
+            raise_problems(
+                [Problem(("train",), IssueCode.OUT_OF_RANGE, "at least one split must be above 0")]
+            )
+        return self
+
+    def counts(self) -> tuple[int, ...]:
+        """In the order of :data:`SPLITS`."""
+        return (self.train, self.val, self.test, self.test_assets)
+
+
+class CarParks(SpecModel):
+    """The numbers of the ``car_park`` recipe that vary."""
+
+    bays: IntRange = Field(
+        default_factory=lambda: IntRange(min=16, max=48),
+        description="Bay counts. The counts are divided between the splits, interleaved, so "
+        "that no layout is in two splits.",
+    )
+    occupancy: Range = _span(0.1, 0.95)
+    condition: Range = _span(0.0, 1.0)
+    uk_share: Share = Field(default=0.5, description="Share with UK bays; the rest are US.")
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        raise_problems(
+            _within("bays", self.bays, 4, 400)
+            + _within("occupancy", self.occupancy, 0, 1)
+            + _within("condition", self.condition, 0, 1)
+        )
+        return self
+
+
+class Lawns(SpecModel):
+    """The numbers of the ``lawn`` recipe that vary."""
+
+    share: Share = Field(
+        default=0.2,
+        description="Share of the train, val and test scenes that are lawns (no vehicles); "
+        "test_assets scenes are all car parks.",
+    )
+    width_m: Range = _span(20.0, 45.0)
+    depth_m: Range = _span(20.0, 45.0)
+    trees: IntRange = Field(default_factory=lambda: IntRange(min=0, max=6))
+    condition: Range = _span(0.0, 1.0)
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        raise_problems(
+            _within("width_m", self.width_m, 12, 200)
+            + _within("depth_m", self.depth_m, 12, 200)
+            + _within("trees", self.trees, 0, 30)
+            + _within("condition", self.condition, 0, 1)
+        )
+        return self
+
+
+class Sun(SpecModel):
+    """A time and a latitude are drawn and redrawn until the sun is high enough; the sun's
+    angles follow from them."""
+
+    year: StrictInt = Field(default=2024, ge=1950, le=2100)
+    hour_utc: Range = Field(
+        default_factory=lambda: Range(min=8.0, max=16.0),
+        description="Hour of the day. The place is at longitude 0, so this is mean solar time.",
+    )
+    latitude_deg: Range = _span(35.0, 58.0)
+    max_zenith_deg: Number = Field(default=70.0, ge=20, le=85)
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        problems = _within("hour_utc", self.hour_utc, 0, 23.999) + _within(
+            "latitude_deg", self.latitude_deg, -66, 66
+        )
+        # noon on the equinox is within a degree of the latitude
+        nearest = min(abs(self.latitude_deg.min), abs(self.latitude_deg.max))
+        if not problems and nearest - 23.45 >= self.max_zenith_deg:
+            problems.append(
+                Problem(
+                    ("max_zenith_deg",),
+                    IssueCode.OUT_OF_RANGE,
+                    "is never reached at these latitudes; raise it or lower latitude_deg",
+                    self.max_zenith_deg,
+                )
+            )
+        raise_problems(problems)
+        return self
+
+
+class Air(SpecModel):
+    """Aerosol and water vapour. The standard profile is mid-latitude summer from April to
+    September and mid-latitude winter otherwise."""
+
+    aod_550nm_median: Number = Field(default=0.12, gt=0, le=2)
+    aod_550nm_sigma_ln: Number = Field(
+        default=0.5, ge=0, le=2, description="Standard deviation of ln(AOD): log-normal."
+    )
+    aod_550nm_limits: Range = _span(0.03, 0.6)
+    water_vapour_summer_cm: Range = _span(1.5, 4.0)
+    water_vapour_winter_cm: Range = _span(0.4, 1.4)
+    continental_share: Share = 0.6
+    urban_share: Share = 0.25
+    maritime_share: Share = 0.15
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        problems = (
+            _within("aod_550nm_limits", self.aod_550nm_limits, 0, 5)
+            + _within("water_vapour_summer_cm", self.water_vapour_summer_cm, 0, 10)
+            + _within("water_vapour_winter_cm", self.water_vapour_winter_cm, 0, 10)
+        )
+        total = self.continental_share + self.urban_share + self.maritime_share
+        if abs(total - 1.0) > 1e-9:
+            problems.append(
+                Problem(
+                    ("continental_share",),
+                    IssueCode.OUT_OF_RANGE,
+                    "continental_share, urban_share and maritime_share must add to 1; "
+                    f"got {total!r}",
+                    total,
+                )
+            )
+        raise_problems(problems)
+        return self
+
+
+class ViewDraws(SpecModel):
+    """Where the camera looks from and at. The image's heading is drawn from the whole compass."""
+
+    off_nadir_deg: Range = _span(0.0, 20.0)
+    gsd_m: Range = Field(
+        default_factory=lambda: Range(min=0.10, max=0.15),
+        description="Ground pixel at nadir; sets the focal length.",
+    )
+    offset_share: Share = Field(
+        default=0.25,
+        description="The image's centre is moved from the scene's by up to this share of the "
+        "paved area's (or lawn's) width and depth, each way.",
+    )
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        raise_problems(
+            _within("off_nadir_deg", self.off_nadir_deg, 0, 45)
+            + _within("gsd_m", self.gsd_m, 0.02, 2)
+        )
+        return self
+
+
+def _bands() -> BandList:
+    items = [{"id": i, "center_nm": c, "fwhm_nm": w} for i, c, w in _BANDS]
+    return BandList.model_validate({"type": "list", "items": items})
+
+
+class ChipSensor(SpecModel):
+    """The one camera of the dataset: a framing camera whose focal length follows from the
+    ground pixel drawn. The default is the generic five-band camera of
+    examples/sensors/uav_multispectral.yaml (illustrative numbers, not a product)."""
+
+    bands: BandList = Field(default_factory=_bands)
+    detector: Detector = Field(
+        default_factory=lambda: Detector(
+            quantum_efficiency=0.6,
+            integration_time_s=0.0005,
+            full_well_electrons=20000,
+            read_noise_electrons=5,
+            bit_depth=12,
+        )
+    )
+    f_number: Number = Field(
+        default=2.2,
+        ge=1,
+        le=32,
+        description="Focal length over aperture, the same whatever ground pixel is drawn, so "
+        "that the exposure does not depend on it.",
+    )
+    transmission: Share = 0.85
+    altitude_m: Number = Field(default=120.0, ge=20, le=10_000)
+    pixel_pitch_um: Number = Field(default=3.75, ge=0.5, le=100)
+    chip_px: StrictInt = Field(default=256, ge=16, le=2048)
+
+
+class Samples(SpecModel):
+    """Samples per pixel by recipe. Noise falls with their square root; the lawn's number is
+    provisional until it is measured."""
+
+    car_park: StrictInt = Field(default=64, ge=4, le=4096)
+    lawn: StrictInt = Field(default=64, ge=4, le=4096)
+
+
+class DatasetSpec(SpecModel):
+    """Dataset document v0."""
+
+    kind: Literal["dataset"] = Field(description="Document kind; always 'dataset'.")
+    schema_version: SchemaVersion = Field(description="Version of the dataset document; 0.")
+    metadata: Metadata = Field(default=Metadata(), description="Name, description and references.")
+    seed: StrictInt = Field(ge=0, le=2**63 - 1, description="Same seed, same draws.")
+    count: StrictInt = Field(default=100, ge=1, le=100_000, description="Scenes, one chip each.")
+    splits: SplitCounts = Field(default_factory=SplitCounts)
+    held_out_assets: tuple[Annotated[str, Strict(), Field(min_length=1, max_length=64)], ...] = (
+        Field(
+            default=(
+                "hatchback_supermini",
+                "saloon_compact",
+                "estate_large_1980s",
+                "offroad_short",
+                "sports_car_mid_engine",
+                "van_full_size",
+                "pickup_dual_rear_wheel",
+                "truck_box_cabover_deflector",
+            ),
+            max_length=100,
+            description="Vehicle models of the asset library that only test_assets scenes park, "
+            "and the only ones they park. Each kind of vehicle must keep a model for the others.",
+        )
+    )
+    car_park: CarParks = Field(default_factory=CarParks)
+    lawn: Lawns = Field(default_factory=Lawns)
+    sun: Sun = Field(default_factory=Sun)
+    air: Air = Field(default_factory=Air)
+    view: ViewDraws = Field(default_factory=ViewDraws)
+    sensor: ChipSensor = Field(default_factory=ChipSensor)
+    samples_per_pixel: Samples = Field(default_factory=Samples)
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        problems: list[Problem] = []
+        if len(set(self.held_out_assets)) != len(self.held_out_assets):
+            problems.append(
+                Problem(
+                    ("held_out_assets",), IssueCode.DUPLICATE_VALUE, "must name each model once"
+                )
+            )
+        if self.splits.test_assets and not self.held_out_assets:
+            problems.append(
+                Problem(
+                    ("held_out_assets",),
+                    IssueCode.MISSING_DEPENDENCY,
+                    "needs a model while splits.test_assets is above 0",
+                )
+            )
+        # every split that has car parks needs a bay count of its own
+        if self.lawn.share < 1:
+            pattern = interleaved(self.splits.counts())
+            count = self.car_park.bays.max - self.car_park.bays.min + 1
+            found = {pattern[i % len(pattern)] for i in range(count)}
+            if missing := sorted(set(pattern) - found):
+                problems.append(
+                    Problem(
+                        ("car_park", "bays"),
+                        IssueCode.OUT_OF_RANGE,
+                        f"has {count} counts, too few for every split to have one of its own "
+                        f"(none for {', '.join(missing)}); widen min to max",
+                        count,
+                    )
+                )
+        raise_problems(problems)
+        return self

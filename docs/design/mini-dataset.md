@@ -10,7 +10,7 @@ Goal: one command makes 100 labelled chips from car parks and lawns, with measur
 | lawn 64², warm | 15.1 s (11.9 s CPU) | 0.2 s | 7.6 s | 2.2 GB | 22 |
 
 256² at load 190-245 (upper bounds): car park 16 samples 71 s run, 63 s render; 64 samples 124 s run, 117 s render; lawn 16 samples 62 s. Startup adds about 12 s per process (105 s on the first). Peak 3.3-4.1 GB, product 4 MB.
-Sunlit median noise (an upper estimate, 1.5-2 times the true noise): car park 3.0 % at 16 samples, 1.5 % at 64; lawn 6 % at 16. Shadow: car park 16-23 % at 16, 8-13 % at 64.
+Sunlit median noise (the run's estimate, an upper one): car park 3.0 % at 16 samples, 1.5 % at 64; lawn 6 % at 16. Shadow: car park 16-23 % at 16, 8-13 % at 64.
 **Not measured:** 128 and 256 samples (by a line through 16 and 64: about 3 and 5.5 min render at that load), parallel workers, a quiet machine.
 ## 1. Dataset document (`kind: dataset`, `schema_version: 0`, `extra="forbid"`)
 | Varies | Distribution (recommended) |
@@ -46,7 +46,9 @@ Reason: explicit distributions in the document, no hidden randomness.
 - A new sensor band set or noise draw could reuse a trace, but the run service does not keep traces and the chips would be copies: not in v1.
 - Keep the material pack loaded in each worker and reuse the atmosphere cache; these do not couple chips. `manifest.jsonl` records scene index, split group, draws and hashes for every chip.
 ## 5. Run time, resources, failure
-- Samples: per recipe, the smallest power of two whose sunlit median noise estimate is at most 2 %: car park 64; lawn 256 (from 6 % at 16; not yet measured). `check` enforces the 2 %; the card states shadow noise.
+- Samples: car park 64 to start. Lawn not fixed until a 256² lawn is measured at 64; if it would need 256, find why it is so noisy first.
+- Render noise at most half of the chip sensor's own noise in sunlit pixels, computed from the sensor and checked in P3; shadow noise recorded per chip.
+- Chips run one at a time in the queue; the build is a job that stops and resumes by chip.
 - At the measured load: about 2 min per car park chip, so 3.5-4 h or more for 100 one at a time; less on a quiet machine.
 - With fresh sun and air per scene the atmosphere is computed every time (17 s measured once, loaded).
 - Workers: processes, default 2, at most `memory budget / 4.5 GB`; renderer threads compete, so measure 1, 2 and 3.
@@ -74,4 +76,4 @@ Reason: explicit distributions in the document, no hidden randomness.
 
 Order: P1 and P2 first, P3, P4, then P5 and P6, then P7.
 ## Open
-- Is render noise below the chip sensor's own? Compare with the sensor's computed SNR in P3; in shadow it will not be.
+- The lawn's sample count; whether render noise is within half the sensor's (P3).
