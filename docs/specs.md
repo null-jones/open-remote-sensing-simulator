@@ -458,6 +458,7 @@ detector:                     # optional; defaults (a silicon VNIR class) except
 optics:                       # optional
   aperture_diameter_mm: 25    # needed for DN; f-number must be >= 0.5
   transmission: 0.9           # (0, 1]
+  blur: null                  # optical blur (below); null or left out: none, and the plan warns
 ```
 
 **Bands** are given one of two ways:
@@ -486,6 +487,23 @@ grid derived for any accepted band (step FWHM / 3) is valid. The document keeps 
 the order written; `SensorSpec.band_table()` returns them sorted by centre (then id), each with
 its shape order. Tabulated (measured) response functions will be added as an option of a band
 list.
+
+**Native pixel size.** A listed band may give `native_gsd_m`, the ground size of its own pixel
+where it is coarser than the camera's (Sentinel-2's 20 and 60 m bands on a 10 m image): the band is
+blurred, averaged over its own pixels on a grid starting at the frame's top left corner, detected
+once per such pixel, and repeated on the image grid. For a `gsd` camera it must be a whole multiple
+of `gsd_m` (a `framing` camera: of the pixel at the platform's altitude, checked at planning).
+Products record it per band. Labels and surface reflectance stay on the image grid.
+
+**Blur** (`optics.blur`). The pixel's own footprint is always there; this adds the rest, to the
+radiance before noise and quantisation ([design](design/sensor-blur.md), error in
+[instrument.md](physics/instrument.md) section 7). Widths are in the band's own pixels. A
+`bands` entry replaces the statement for that band id; `null` there means no optical blur.
+
+| `blur.type` | Fields |
+|---|---|
+| `mtf_at_nyquist` | `across_track`, `along_track`: the system MTF at the band's Nyquist frequency, pixel included, in (0, 2/π]; `bands: {id: {across_track, along_track} or null}` |
+| `parts` | `diffraction` (true needs the aperture), `gaussian_px`, `jitter_px` (Gaussian standard deviations), `smear_px` (motion during the integration, along track); each 0 to 16; `bands: {id: {...} or null}` |
 
 **Camera** is one of:
 
@@ -531,6 +549,12 @@ FWHM midpoints. The Sentinel-2 and Landsat presets use order-8 super-Gaussians. 
 approximations, not the measured spectral response functions; ESA's published bandwidths for B8
 and B12 differ between its own tables. Preset cameras cover a 256-pixel chip, not the full
 swath. The real-sensor presets have no aperture, so a run cannot ask them for `dn`.
+
+**Blur and pixel sizes in the presets.** Sentinel-2: MTF 0.25 at Nyquist for the 10 and 20 m
+bands, a representative value within ESA's requirement of 0.15 to 0.3, not a measurement; no
+optical blur for the 60 m bands (b01, b09, b10). Landsat 8: motion smear only (0.85 of a pixel,
+0.425 for the panchromatic band); its optical blur is not known to us, so its images are sharper
+than real. The generic spectrometer's diffraction and 0.3 pixel Gaussian are illustrative.
 
 ---
 
