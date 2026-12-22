@@ -4,9 +4,11 @@ from typing import Any
 
 import numpy as np
 import pytest
+from tests.render.render_helpers import settings, small_camera
 
 from orss.render.materials import SPECULAR, Specular
 from orss.render.optical_constants import named_constants
+from orss.render.renderer import Renderer
 from orss.render.scene import compile_scene
 from orss.scene.smooth import optical_grid, reflectance_of
 from orss.scene.spec import SceneSpec
@@ -154,3 +156,41 @@ def test_glass_on_a_layered_and_on_a_dirty_surface_stays_glass() -> None:
         assert compiled.materials.has_specular
         assert (compiled.materials.kind == SPECULAR).any()
         assert compiled.layered is not None
+
+
+def test_a_layered_hit_split_over_its_diffuse_materials_keeps_its_glass() -> None:
+    """Worn ground records every diffuse material at the camera hit (WP-1.10g); glass in the
+    same surface is still picked. Under a uniform sky the pixels must mix the two by area."""
+    stripes = [
+        {"type": "segment", "start_m": [x, -3.0], "end_m": [x, 3.0], "width_m": 0.25}
+        for x in np.arange(-3.0, 3.0, 0.5)
+    ]
+    layered = {
+        "type": "layered",
+        "base": {"material": "grey"},
+        "layers": [
+            {"type": "noise", "name": "stain", "material": "dark", "coverage": 0.5,
+             "scales_m": [0.05], "softness": 1.0},
+            {"type": "markings", "name": "glazing", "material": "pane", "strokes": stripes},
+        ],
+    }  # fmt: skip
+    materials = {"pane": {"type": "glass"}, "dark": {"reflectance": 0.05}, "top": layered}
+    document = scene(materials)
+    document["ground"] = {"material": "top"}
+    compiled = compile_scene(SceneSpec.model_validate(document))
+    renderer = Renderer(
+        compiled,
+        small_camera(8, 8, 0.25, projection="orthographic"),
+        40.0,
+        150.0,
+        settings=settings(samples_per_pixel=512, seed=5),
+    )
+    grid = np.array([549.0, 550.0])
+    pane = reflectance_of(GlassMaterial(type="glass"))
+    glass = float(np.interp(550.0, pane.wavelength_nm, pane.values))
+    names = list(renderer.labels.materials)
+    values = {"grey": 0.3, "dark": 0.05, "pane": glass}
+    for tile in renderer.tiles():
+        sky = tile.transfer(grid).k_sky[0][..., 1]
+        want = tile.truth.material_abundance @ np.array([values[n] for n in names])
+        assert sky.mean() == pytest.approx(want.mean(), abs=0.004)
