@@ -19,7 +19,13 @@ from orss.mcp import content, results
 from orss.mcp.content import DocumentKind
 from orss.services.catalog import PresetKind, get_preset, get_schema
 from orss.services.drafts import DraftStore, patch_draft
-from orss.services.geometry import RunCheck, check_project_run, run_effects, with_run_limits
+from orss.services.geometry import (
+    RunCheck,
+    check_project_run,
+    run_effects,
+    run_qualities,
+    with_disk_warning,
+)
 from orss.services.jobs import JobRunner, JobStatus
 from orss.services.projects import (
     IssueInfo,
@@ -44,6 +50,7 @@ from orss.services.recipes import (
     save_recipe,
 )
 from orss.services.run.picture import job_picture
+from orss.services.run.product import product_issues
 from orss.services.specs.documents import dump_text
 from orss.services.specs.preset_catalog import list_presets
 from orss.services.specs.presets import load_preset
@@ -584,7 +591,9 @@ def _disk_warnings(check: RunCheck) -> list[IssueInfo]:
 def _check_run(root: Path, run: str, seen: dict[str, str]) -> dict[str, Any]:
     try:
         pinned = snapshot_run(root, run)
-        check = with_run_limits(check_project_run(root, run), root / "outputs")
+        check = with_disk_warning(check_project_run(root, run), root / "outputs")
+        qualities = run_qualities(check, root / "outputs")
+        unwritable = product_issues(check.bundle, preview=True)
     except (SpecValidationError, SpecLoadError) as exc:
         broken = tuple(IssueInfo.from_issue(i) for i in exc.issues)
         return {"run": run, "valid": False, **results.issues(broken)}
@@ -598,12 +607,20 @@ def _check_run(root: Path, run: str, seen: dict[str, str]) -> dict[str, Any]:
     }
     return {
         "run": run,
-        "valid": True,
+        # a run too large only at full quality is still valid: see "qualities"
+        "valid": not unwritable,
+        "qualities": qualities.model_dump(exclude_none=True),
         "revision": pinned.run.number,
         "uses": references,
         "summary": check.brief(),
         **_with_layout(
-            results.issues((*pinned.warnings, *_disk_warnings(check))),
+            results.issues(
+                (
+                    *(IssueInfo.from_issue(i) for i in unwritable),
+                    *pinned.warnings,
+                    *_disk_warnings(check),
+                )
+            ),
             _layout_issues(check, run, seen),
         ),
     }

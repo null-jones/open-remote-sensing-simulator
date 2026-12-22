@@ -18,7 +18,8 @@ from orss.services.geometry.run import (
     check_project_run,
     check_run,
     check_run_file,
-    with_run_limits,
+    run_qualities,
+    with_disk_warning,
 )
 from orss.services.geometry.summary import summarise_run
 from orss.services.geometry.text import render_check
@@ -38,7 +39,8 @@ __all__ = [
     "render_check",
     "report_run",
     "run_effects",
+    "run_qualities",
     "run_report",
     "summarise_run",
-    "with_run_limits",
+    "with_disk_warning",
 ]

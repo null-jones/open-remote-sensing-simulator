@@ -13,7 +13,7 @@ from orss.scene.spec.models import SceneSpec
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.checks import check_geometry
 from orss.services.geometry.instances import instances_of
-from orss.services.geometry.models import GeometryReport, RunSummary
+from orss.services.geometry.models import GeometryReport, Qualities, QualityCheck, RunSummary
 from orss.services.geometry.plan import draw_plan, ground_shapes
 from orss.services.geometry.summary import summarise_run
 from orss.services.geometry.sun import sun_angles
@@ -31,7 +31,9 @@ __all__ = [
     "check_project_run",
     "check_run",
     "check_run_file",
-    "with_run_limits",
+    "materials_needed_problem",
+    "run_qualities",
+    "with_disk_warning",
 ]
 
 
@@ -43,7 +45,7 @@ class RunCheck:
     geometry: GeometryReport
     warnings: tuple[Issue, ...]
     """Warnings of the documents themselves (:attr:`RunBundle.warnings`) and, where the run is
-    checked for simulating (:func:`with_run_limits`), of the machine."""
+    checked for simulating (:func:`with_disk_warning`), of the machine."""
     bundle: RunBundle
     mesh_bounds: Mapping[str, Bounds]
 
@@ -138,30 +140,64 @@ def check_run_file(run_path: Path) -> RunCheck:
     """
     bundle = load_run_bundle(run_path)
     check = check_run(bundle, run_path.parent, bundle.run.scene.path.rpartition("/")[0])
-    from orss.services.run.api import default_output_dir
-
-    return with_run_limits(check, default_output_dir(run_path))
-
-
-def with_run_limits(check: RunCheck, output: str | os.PathLike[str]) -> RunCheck:
-    """``check`` of a run that is to be simulated: refused if its product could not be written
-    or read back, with a warning if ``output``'s disk is too full for it.
-
-    Kept out of :func:`check_project_run`, whose other users (the plan picture, the 3D view)
-    have no product to write.
-
-    Raises:
-        SpecValidationError: as :func:`orss.services.run.product.require_product`.
-    """
     # Imported here: the run services load the renderer's modules.
-    from orss.services.run.estimate import estimate_run
-    from orss.services.run.product import disk_issue, require_product
+    from orss.services.run.api import default_output_dir
+    from orss.services.run.product import require_product
 
     require_product(check.bundle)
+    return with_disk_warning(check, default_output_dir(run_path))
+
+
+def with_disk_warning(check: RunCheck, output: str | os.PathLike[str]) -> RunCheck:
+    """``check`` with a warning if ``output``'s disk is too full for the full run."""
+    # Imported here: the run services load the renderer's modules.
+    from orss.services.run.estimate import estimate_run
+    from orss.services.run.product import disk_issue, product_issues
+
+    if product_issues(check.bundle):
+        return check  # refused anyway
     warning = disk_issue(estimate_run(check.bundle), output)
     if warning is None:
         return check
     return replace(check, warnings=(*check.warnings, warning))
+
+
+def materials_needed_problem(check: RunCheck) -> str | None:
+    """Why the run cannot be simulated for want of a material pack, or None."""
+    from orss.services.run.materials import needs_pack
+    from orss.services.run.plan import materials_problem
+
+    surroundings = check.bundle.run.surroundings
+    needed = needs_pack(
+        check.bundle.expanded_scene,
+        None if surroundings is None else surroundings.reflectance,
+    )
+    return materials_problem() if needed else None
+
+
+def run_qualities(check: RunCheck, output: str | os.PathLike[str]) -> Qualities:
+    """For a preview and a full run separately: would it start, and if not, why. The same
+    tests the start of a run makes: its product's size, the material pack, memory and disk."""
+    from orss.errors import RunOutputError
+    from orss.services.run.estimate import estimate_run
+    from orss.services.run.pipeline import check_resources
+    from orss.services.run.product import product_issues
+
+    materials = materials_needed_problem(check)
+
+    def quality(preview: bool) -> QualityCheck:
+        refused = product_issues(check.bundle, preview=preview)
+        if refused:
+            return QualityCheck(can_run=False, reason=" ".join(i.message for i in refused))
+        if materials is not None:
+            return QualityCheck(can_run=False, reason=materials)
+        try:
+            check_resources(estimate_run(check.bundle, preview=preview), Path(output))
+        except RunOutputError as exc:
+            return QualityCheck(can_run=False, reason=str(exc))
+        return QualityCheck(can_run=True)
+
+    return Qualities(preview=quality(True), full=quality(False))
 
 
 def check_project_run(

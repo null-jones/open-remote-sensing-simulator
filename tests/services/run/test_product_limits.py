@@ -47,6 +47,16 @@ PLANNED = (
     "max_chunk_bytes",
     "max_files",
 )
+#: How a message names each.
+SAID = {
+    "max_rows": "rows in one layer",
+    "max_cols": "columns in one layer",
+    "max_bands": "bands in one layer",
+    "max_layer_bytes": "for one layer",
+    "max_layers": "layers in one product",
+    "max_chunk_bytes": "for one chunk",
+    "max_files": "files in one product",
+}
 #: Metadata cannot be sized from the documents; their own limits (5000 objects, 1000 materials)
 #: keep it far below these. write_zarr refuses it.
 WRITE_ONLY = ("max_metadata_bytes", "max_total_metadata_bytes")
@@ -144,7 +154,8 @@ def test_planning_writing_and_reading_agree_at_the_limit_and_above(
     assert product_issues(bundle, limits=at) == ()
     refused = product_issues(bundle, limits=below)
     assert refused
-    assert all(i.code is IssueCode.TOO_MANY and field in i.message for i in refused)
+    assert all(i.code is IssueCode.TOO_MANY and SAID[field] in i.message for i in refused)
+    assert not any("ReadLimits" in i.message for i in refused)
 
     with read_zarr(made[1], limits=at):
         pass
@@ -207,8 +218,14 @@ def test_exactly_32_gib_is_allowed_and_one_band_more_is_not(write_run: RunWriter
         assert part in issue.message
     assert "fewer bands" in issue.message
     assert "leave" not in issue.message  # radiance is the only output
+    assert "the limit is 34.4 GB for one layer" in issue.message
+    assert issue.message.endswith("A preview of this run is possible.")
+    assert "ReadLimits" not in issue.message
     # a preview of the same run is small enough
     require_product(over, preview=True)
+    # and no promise where a preview is refused too
+    tight = replace(DEFAULT_READ_LIMITS, max_layer_bytes=1000)
+    assert all("preview" not in i.message for i in product_issues(over, limits=tight))
 
 
 def test_more_pixels_than_assembly_can_average(write_run: RunWriter) -> None:
@@ -232,17 +249,17 @@ def test_every_way_of_planning_refuses_before_anything_slow(
 
     monkeypatch.setattr(plan_module, "resolve_atmosphere", too_late)
     path = _huge(write_run, bands=33, noise_estimate=False)
-    with pytest.raises(SpecValidationError, match="max_layer_bytes"):
+    with pytest.raises(SpecValidationError, match="for one layer"):
         plan_run(load_run_bundle(path), path.parent)
-    with pytest.raises(SpecValidationError, match="max_layer_bytes"):
+    with pytest.raises(SpecValidationError, match="for one layer"):
         run_file(path, tmp_path / "out")
     assert not (tmp_path / "out").exists()
-    with pytest.raises(SpecValidationError, match="max_layer_bytes"):
+    with pytest.raises(SpecValidationError, match="for one layer"):
         check_run_file(path)
     for command in (["check", str(path)], ["run", str(path), "-o", str(tmp_path / "cli")]):
         result = CliRunner().invoke(app, command)
         assert result.exit_code == 1, result.output
-        assert "max_layer_bytes" in result.output
+        assert "for one layer" in result.output
 
 
 Usage = namedtuple("Usage", "total used free")

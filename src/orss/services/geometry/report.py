@@ -15,8 +15,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import orss
 from orss.errors import OrssError, RevisionConflictError
-from orss.services.geometry.models import GeometryProblem, ObjectCounts, RunSummary
-from orss.services.geometry.run import RunCheck, check_project_run, with_run_limits
+from orss.services.geometry.models import GeometryProblem, ObjectCounts, Qualities, RunSummary
+from orss.services.geometry.run import (
+    RunCheck,
+    check_project_run,
+    materials_needed_problem,
+    run_qualities,
+    with_disk_warning,
+)
 from orss.services.geometry.text import render_check
 from orss.services.projects import IssueInfo, RunSnapshot, get_document, snapshot_run
 
@@ -83,6 +89,8 @@ class RunReport(_Model):
     materials_problem: str | None = None
     """The run takes spectra from a material pack and no usable one is configured, so it
     cannot be simulated: why, in a phrase."""
+    qualities: Qualities
+    """``preview`` and ``full``: each ``can_run``, with the ``reason`` if not."""
     text: str
     """The summary and problems as short plain text."""
     key: str = Field(description="Changes when the plan picture may have changed.")
@@ -136,19 +144,6 @@ def _locate(problem: GeometryProblem, lines: dict[tuple[str, str], _Place]) -> L
     )
 
 
-def _materials_problem(check: RunCheck) -> str | None:
-    # Imported here: the run services load the renderer's and the pack's modules.
-    from orss.services.run.materials import needs_pack
-    from orss.services.run.plan import materials_problem
-
-    surroundings = check.bundle.run.surroundings
-    needed = needs_pack(
-        check.bundle.expanded_scene,
-        None if surroundings is None else surroundings.reflectance,
-    )
-    return materials_problem() if needed else None
-
-
 def _revisions(snapshot: RunSnapshot) -> list[str]:
     pins = (snapshot.scene, snapshot.sensor, snapshot.atmosphere)
     return [snapshot.run.revision_id] + [
@@ -156,13 +151,10 @@ def _revisions(snapshot: RunSnapshot) -> list[str]:
     ]
 
 
-def report_run(
-    root: str | os.PathLike[str], run_name: str, *, simulating: bool = True
-) -> tuple[RunReport, RunCheck]:
+def report_run(root: str | os.PathLike[str], run_name: str) -> tuple[RunReport, RunCheck]:
     """The report of a saved run and the check it came from (whose ``plan_png()`` draws the
-    plan of the same revisions). Unless only the picture is wanted (``simulating=False``), a run
-    that could not be simulated for the size of its product is refused
-    (:func:`~orss.services.geometry.run.with_run_limits`).
+    plan of the same revisions). A run too large to simulate is still reported; ``qualities``
+    says which quality can run.
 
     Raises:
         DocumentNotFoundError, SpecValidationError: as
@@ -172,8 +164,7 @@ def report_run(
     for _ in range(_ATTEMPTS):
         snapshot = snapshot_run(root, run_name)
         check = check_project_run(root, run_name)
-        if simulating:
-            check = with_run_limits(check, Path(root) / "outputs")
+        check = with_disk_warning(check, Path(root) / "outputs")
         if _revisions(snapshot_run(root, run_name)) == _revisions(snapshot):
             break
     else:
@@ -212,7 +203,8 @@ def report_run(
         notes=check.geometry.notes,
         warnings=tuple(IssueInfo.from_issue(i) for i in check.warnings),
         text=render_check(check),
-        materials_problem=_materials_problem(check),
+        materials_problem=materials_needed_problem(check),
+        qualities=run_qualities(check, Path(root) / "outputs"),
         key=hashlib.sha256(key.encode()).hexdigest()[:32],
     )
     return report, check

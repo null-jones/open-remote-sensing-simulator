@@ -87,8 +87,12 @@ by the run, so nothing is rendered that cannot be kept: a frame of more than 2^2
 section 8), the usual one being 32 GiB for one layer (pixels x bands x 4 bytes for radiance:
 16384 x 16384 pixels allow 32 bands). The message names the layer and what to change: fewer
 bands, a smaller frame, larger pixels, fewer `outputs`, or `noise_estimate: false`. A preview
-of such a run still works. `orss check` also warns when there is less disk free than the run
-needs.
+of such a run still works, and the message says so. `orss check` also warns when there is less
+disk free than the run needs.
+
+The check over HTTP and MCP answers for each quality separately: `qualities.preview` and
+`qualities.full` each hold `can_run` and, if false, the `reason` (product size, material pack,
+memory or disk).
 
 ## What is written
 

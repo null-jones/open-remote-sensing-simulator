@@ -2351,6 +2351,24 @@ export interface components {
              */
             slug?: string | null;
         };
+        /**
+         * Qualities
+         * @description A run at each quality it can be asked for.
+         */
+        Qualities: {
+            full: components["schemas"]["QualityCheck"];
+            preview: components["schemas"]["QualityCheck"];
+        };
+        /**
+         * QualityCheck
+         * @description Whether a run can be simulated at one quality.
+         */
+        QualityCheck: {
+            /** Can Run */
+            can_run: boolean;
+            /** Reason */
+            reason?: string | null;
+        };
         /** RegionSpectrum */
         RegionSpectrum: {
             /** Col */
@@ -2472,6 +2490,7 @@ export interface components {
              * @default []
              */
             problems: components["schemas"]["LocatedProblem"][];
+            qualities: components["schemas"]["Qualities"];
             /** Revision */
             revision: number;
             /** Run */

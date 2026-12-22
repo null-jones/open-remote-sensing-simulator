@@ -83,30 +83,33 @@ def _size(value: int, field: str) -> str:
     return f"{value:,}"
 
 
-def _issue(message: str) -> Issue:
-    return Issue("run", "/outputs", IssueCode.TOO_MANY, message)
+#: What each limit of the readers is a limit of.
+_LIMIT_OF = {
+    "max_rows": "rows in one layer",
+    "max_cols": "columns in one layer",
+    "max_bands": "bands in one layer",
+    "max_layer_bytes": "for one layer",
+    "max_layers": "layers in one product",
+    "max_chunk_bytes": "for one chunk of a layer",
+    "max_files": "files in one product",
+}
 
 
-def product_issues(
+def _refusals(
     bundle: RunBundle,
-    *,
-    preview: bool = False,
-    settings: PreviewSettings | None = None,
-    materials: int | None = None,
-    limits: ReadLimits | None = None,
-) -> tuple[Issue, ...]:
-    """Why the run's product could not be written or read back; empty if it can."""
+    preview: bool,
+    settings: PreviewSettings | None,
+    materials: int | None,
+    limits: ReadLimits | None,
+) -> list[str]:
     camera = run_camera(bundle, preview, settings or PreviewSettings())
     pixels = camera.rows * camera.columns
     frame = f"{camera.columns} x {camera.rows} pixels"
-    found: list[Issue] = []
+    found: list[str] = []
     if pixels > MAX_IMAGE_PIXELS:
         found.append(
-            _issue(
-                f"the frame of {frame} is {pixels:,} pixels, and a run can have at most "
-                f"{MAX_IMAGE_PIXELS:,}. Use a smaller frame or larger pixels, or run it as a "
-                "preview"
-            )
+            f"the frame of {frame} is {pixels:,} pixels, and a run can have at most "
+            f"{MAX_IMAGE_PIXELS:,}. Use a smaller frame or larger pixels."
         )
     layers = product_layers(bundle, preview=preview, settings=settings, materials=materials)
     shapes = {name: shape for name, shape, _ in layers}
@@ -124,13 +127,26 @@ def product_issues(
             listed = "instance_id" if output == "instance_mask" else output
             advice += f", or leave {listed!r} out of outputs"
         found.append(
-            _issue(
-                f"{what} needs {_size(problem.size, problem.field)}; the limit is "
-                f"{_size(problem.limit, problem.field)} (ReadLimits.{problem.field}, which "
-                f"readers of a product apply). {advice}"
-            )
+            f"{what} needs {_size(problem.size, problem.field)}; the limit is "
+            f"{_size(problem.limit, problem.field)} {_LIMIT_OF[problem.field]}. {advice}."
         )
-    return tuple(found)
+    return found
+
+
+def product_issues(
+    bundle: RunBundle,
+    *,
+    preview: bool = False,
+    settings: PreviewSettings | None = None,
+    materials: int | None = None,
+    limits: ReadLimits | None = None,
+) -> tuple[Issue, ...]:
+    """Why the run's product could not be written or read back; empty if it can. A full run
+    that is refused says so if its preview would not be."""
+    found = _refusals(bundle, preview, settings, materials, limits)
+    if found and not preview and not _refusals(bundle, True, settings, materials, limits):
+        found = [f"{message} A preview of this run is possible." for message in found]
+    return tuple(Issue("run", "/outputs", IssueCode.TOO_MANY, message) for message in found)
 
 
 def require_product(bundle: RunBundle, *, preview: bool = False) -> None:

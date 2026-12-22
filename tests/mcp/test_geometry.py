@@ -165,7 +165,7 @@ def test_view_plan_of_a_broken_run_says_why(project: Call) -> None:
     assert project("view_plan", project="demo", run="nope").is_error
 
 
-def test_a_run_too_large_to_write_is_not_valid(project: Call) -> None:
+def test_a_run_too_large_only_at_full_quality_says_so_per_quality(project: Call) -> None:
     """WP-1.17a."""
     bands = {"type": "regular", "start_nm": 450, "stop_nm": 850, "step_nm": 10, "fwhm_nm": 12}
     camera = {"type": "gsd", "gsd_m": 0.3, "swath_m": 4915.2}
@@ -178,6 +178,8 @@ def test_a_run_too_large_to_write_is_not_valid(project: Call) -> None:
         ],
     )
     checked = project("check_documents", project="demo").data
-    assert not checked["valid"]
-    (issue,) = [i for i in checked["runs"][0]["issues"] if i["severity"] == "error"]
-    assert "ReadLimits.max_layer_bytes" in issue["message"]
+    assert checked["valid"]
+    qualities = checked["runs"][0]["qualities"]
+    assert qualities["preview"] == {"can_run": True}
+    assert not qualities["full"]["can_run"]
+    assert "for one layer" in qualities["full"]["reason"]

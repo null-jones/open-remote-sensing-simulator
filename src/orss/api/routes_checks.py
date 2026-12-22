@@ -42,7 +42,7 @@ async def plan(slug: str, name: str, request: Request, context: ContextDep) -> R
     """The top-down plan of a saved run."""
 
     def work() -> Response:
-        report, run = report_run(context.project(slug), name, simulating=False)
+        report, run = report_run(context.project(slug), name)
         headers = {"ETag": f'"{report.key}"', "Cache-Control": "private, no-cache"}
         if unchanged(request, headers["ETag"]):
             return Response(status_code=304, headers=headers)

@@ -272,7 +272,9 @@ def test_a_discarded_comment_only_edit_is_in_the_history(
     assert second["text"] == "# a note\n" + saved
 
 
-def test_a_run_too_large_to_write_is_refused_by_the_check(client: httpx.Client, run: None) -> None:
+def test_a_run_too_large_only_at_full_quality_keeps_its_preview(
+    client: httpx.Client, run: None
+) -> None:
     """WP-1.17a."""
     sensor = (
         "kind: sensor\nschema_version: 0\n"
@@ -287,12 +289,22 @@ def test_a_run_too_large_to_write_is_refused_by_the_check(client: httpx.Client, 
     put(client, "run", "s2", changed, base=1)
 
     checked = client.get(f"{RUN}/check")
-    assert checked.status_code == 422, checked.text
-    first, second = checked.json()["issues"]  # one for each layer that is too large
-    assert (first["document"], first["path"]) == ("run", "/outputs")
-    assert "layer 'radiance'" in first["message"]
-    assert "leave 'radiance' out" in first["message"]
-    assert "layer 'surface_reflectance'" in second["message"]
-    assert "ReadLimits.max_layer_bytes" in second["message"]
-    # The picture of the scene from above needs no product, and is still drawn.
+    assert checked.status_code == 200, checked.text
+    qualities = checked.json()["qualities"]
+    assert qualities["preview"] == {"can_run": True, "reason": None}
+    assert qualities["full"]["can_run"] is False
+    for part in ("layer 'radiance'", "layer 'surface_reflectance'", "for one layer"):
+        assert part in qualities["full"]["reason"]
+    assert qualities["full"]["reason"].endswith("A preview of this run is possible.")
     assert client.get(f"{RUN}/plan.png").status_code == 200
+
+
+def test_the_check_says_why_neither_quality_can_start(
+    client: httpx.Client, run: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-1.17a."""
+    monkeypatch.setenv("ORSS_MEMORY_BUDGET_GB", "0.001")
+    qualities = client.get(f"{RUN}/check").json()["qualities"]
+    for quality in ("preview", "full"):
+        assert qualities[quality]["can_run"] is False
+        assert "of memory" in qualities[quality]["reason"]
