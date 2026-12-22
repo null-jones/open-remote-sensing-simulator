@@ -141,8 +141,14 @@ def memory_budget_bytes() -> int:
 
 def _surface_seconds(bundle: RunBundle, hits: float) -> float:
     """Time to evaluate layered surfaces at ``hits``, as if every one met the dearest surface."""
+    scene = bundle.expanded_scene
+    drawn = {scene.ground.material}
+    for item in scene.objects.values():
+        drawn.update((item.slots or {}).values())
+        if item.material is not None:
+            drawn.add(item.material)
     per_million = max(
-        (estimate_seconds_per_million(s) for _, s in surfaces_of(bundle.expanded_scene)),
+        (estimate_seconds_per_million(s) for name, s in surfaces_of(scene) if name in drawn),
         default=0.0,
     )
     return hits * per_million / 1e6 / _SURFACE_THREADS
