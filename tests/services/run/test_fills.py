@@ -16,6 +16,7 @@ from orss.errors import SpecValidationError
 from orss.io import read_zarr
 from orss.materials import MaterialPack
 from orss.services.run import run_file
+from orss.services.run.fills import fill_note
 
 GRID = SpectralGrid(np.arange(400.0, 1001.0, 5.0))
 
@@ -81,3 +82,47 @@ def test_a_complete_spectrum_gives_no_note(write_run: RunWriter, tmp_path: Path)
     assert provenance is not None
     assert provenance.to_dict()["extra"]["gap_fills"] == []
     assert "estimate" not in " ".join(json.loads((out / "summary.json").read_text())["warnings"])
+
+
+class _Band:
+    def __init__(self, low_nm: float, high_nm: float) -> None:
+        self.support = (low_nm, high_nm)
+
+    def support_nm(self, floor_log2: float) -> tuple[float, float]:
+        return self.support
+
+
+@pytest.mark.parametrize(("altitude_m", "said"), [(120.0, True), (2999.0, True), (8000.0, False)])
+def test_a_low_sensor_is_told_which_water_vapour_bands_hold_filled_values(
+    altitude_m: float, said: bool
+) -> None:
+    fill = {
+        "class": "surface.lawn",
+        "spectrum_id": "c1:s0000",
+        "range_nm": [1787.5, 1972.5],
+        "typical_error_p95": 0.007,
+    }
+    bands = [
+        _Band(540.0, 560.0),
+        _Band(1780.0, 1800.0),
+        _Band(1870.0, 1880.0),
+        _Band(1975.0, 1990.0),
+    ]
+    note = fill_note([fill], bands, altitude_m)
+    assert note is not None
+    assert "in bands 2-3 hold estimated values" in note
+    assert ("water-vapour bands 2-3 are not opaque and contain filled spectra" in note) == said
+
+
+def test_a_fill_that_no_band_reads_is_still_noted() -> None:
+    fill = {
+        "class": "surface.lawn",
+        "spectrum_id": "c1:s0000",
+        "range_nm": [2402.5, 2500.0],
+        "typical_error_p95": None,
+    }
+    note = fill_note([fill], [_Band(540.0, 560.0)], 500.0)
+    assert note is not None
+    assert "no band reads them" in note
+    assert "percentile" not in note
+    assert fill_note([], [], 500.0) is None
