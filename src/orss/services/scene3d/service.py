@@ -12,6 +12,7 @@ import json
 import os
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import orss
 from orss.atmosphere.sun import solar_position
@@ -22,11 +23,17 @@ from orss.errors import (
     SpecValidationError,
 )
 from orss.scene.scatter import expand_scatter
-from orss.scene.spec.models import Mesh, SceneSpec, SunAngles
+from orss.scene.spec.models import Material, Mesh, SceneSpec, SunAngles
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_project_run
 from orss.services.geometry.sun import sun_angles
+from orss.services.material_library import (
+    MaterialLibraryBuilding,
+    material_library_warming,
+    warm_material_library,
+)
 from orss.services.projects import get_document
+from orss.services.run.materials import needs_pack, used_materials
 from orss.services.scene3d.meshes import MeshLoader, file_mesh_loader
 from orss.services.scene3d.models import ViewSun
 from orss.services.scene3d.spectra import PackSpectra, configured_pack, pack_identity, run_draws
@@ -37,13 +44,23 @@ from orss.services.scene3d.view import (
     view_of,
 )
 from orss.services.specs.acquisition import EffectiveAcquisition
-from orss.services.specs.crosscheck import RunBundle, read_mesh_extents
+from orss.services.specs.crosscheck import read_mesh_extents
 from orss.services.specs.documents import check_text
 from orss.services.specs.run import RunSpec
 
 __all__ = ["build_view", "view_revision"]
 
 _SCENE_DIR = "scenes"
+
+
+def _uses_library(scene: SceneSpec) -> bool:
+    """Whether colouring the scene needs the material pack (layered surfaces and dirt may)."""
+    used = [scene.materials[name] for name in used_materials(scene)]
+    return (
+        needs_pack(scene)
+        or any(not isinstance(m, Material) for m in used)
+        or any(getattr(o, "dirt", None) is not None for o in scene.objects.values())
+    )
 
 
 def _one(scene: str | None, run: str | None) -> None:
@@ -196,24 +213,28 @@ def build_view(
         DocumentNotFoundError: no such document.
         SpecValidationError: the documents have errors; nothing is drawn.
         ViewTooLargeError: the scene is more than the view draws.
+        MaterialLibraryBuilding: the scene needs the material library, which is being built
+            in the background; ask again when :func:`material_library_warming` is false.
     """
+    warm_material_library()
     revision = view_revision(root, scene=scene, run=run, texture_px=texture_px)
     loader = loader or file_mesh_loader(Path(root) / "documents" / _SCENE_DIR)
-    pack, pack_problem = (None, None) if spectra else configured_pack()
 
-    def measured(scene: SceneSpec, run: RunBundle | None = None) -> SpectrumLookup | None:
-        if spectra or pack is None:
-            return spectra
-        if run is None:
-            return PackSpectra(scene, pack)
-        seed, transfer_nm, needed_nm = run_draws(run)
-        return PackSpectra(scene, pack, seed, transfer_nm, needed_nm, run.run.strict_spectra)
+    def measured(scene: SceneSpec, *draws: Any) -> tuple[SpectrumLookup | None, str | None]:
+        """The spectra to draw with, or why the configured pack was not read."""
+        if spectra or not _uses_library(scene):
+            return spectra, None
+        if material_library_warming():
+            raise MaterialLibraryBuilding
+        pack, problem = configured_pack()
+        return (None if pack is None else PackSpectra(pack, *draws)), problem
 
     if run is not None:
         check = check_project_run(root, run)
         bundle = check.bundle
         name = bundle.run.scene.path.rpartition("/")[2].removesuffix(".yaml")
         sun, notes = _run_sun(bundle.acquisition)
+        lookup, pack_problem = measured(bundle.expanded_scene, *run_draws(bundle))
         return view_of(
             bundle.expanded_scene,
             name=name,
@@ -225,7 +246,7 @@ def build_view(
             sun=sun,
             geometry=check.geometry,
             loader=loader,
-            spectra=measured(bundle.expanded_scene, bundle),
+            spectra=lookup,
             pack_problem=pack_problem,
             texture_px=texture_px,
             notes=notes,
@@ -241,6 +262,7 @@ def build_view(
         raise SpecValidationError(unreadable)
     sun, notes = _scene_sun(spec)
     expanded = expand_scatter(spec, bounds)
+    lookup, pack_problem = measured(expanded)
     return view_of(
         expanded,
         name=scene,
@@ -250,7 +272,7 @@ def build_view(
         scatter_ids=tuple(spec.scatter),
         sun=sun,
         loader=loader,
-        spectra=measured(expanded),
+        spectra=lookup,
         pack_problem=pack_problem,
         texture_px=texture_px,
         notes=notes,

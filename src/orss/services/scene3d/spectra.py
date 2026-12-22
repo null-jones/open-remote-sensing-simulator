@@ -19,9 +19,9 @@ import numpy as np
 from orss.core import SpectralGrid
 from orss.errors import OrssError
 from orss.instrument.spec.models import CORE_SUPPORT_LOG2
-from orss.render.scene import _Spectra
+from orss.render.scene import draw_spectrum
 from orss.scene.layered import CompiledMaterial
-from orss.scene.spec import ClassSpectrum, LibrarySpectrum, SceneSpec
+from orss.services.material_library import building
 from orss.services.run.materials import RunSpectra
 from orss.services.run.plan import MATERIAL_PACK_VARIABLE, open_materials
 from orss.services.specs.crosscheck import RunBundle
@@ -48,7 +48,10 @@ def pack_identity() -> tuple[str, ...]:
 
 @functools.lru_cache(maxsize=2)
 def _open(identity: tuple[str, ...]) -> object:
-    return open_materials(None)
+    if identity[0] or not identity[2]:
+        return open_materials(None)
+    with building():
+        return open_materials(None)
 
 
 def configured_pack() -> tuple[object | None, str | None]:
@@ -62,22 +65,22 @@ def configured_pack() -> tuple[object | None, str | None]:
 
 def run_draws(
     bundle: RunBundle,
-) -> tuple[int, np.ndarray, list[tuple[float, float]]]:
-    """The seed, transfer grid (nm) and needed ranges (nm) a run draws its spectra with, as
+) -> tuple[int, np.ndarray, list[tuple[float, float]], bool]:
+    """The seed, transfer grid (nm), needed ranges (nm) and ``strict_spectra`` a run draws its
+    spectra with, as
     :func:`orss.services.run.plan.plan_run` sets them."""
     grid = SpectralGrid(np.array(bundle.spectral_grid.wavelengths_nm()))
     step = bundle.run.transfer_step_nm
     steps = math.ceil((grid.stop_nm - grid.start_nm) / step - 1e-9)
     transfer = np.round(grid.start_nm + step * np.arange(max(steps, 1) + 1), 9)
     needed = [b.support_nm(CORE_SUPPORT_LOG2) for b in bundle.sensor.band_table()]
-    return bundle.run.seed, transfer, needed
+    return bundle.run.seed, transfer, needed, bundle.run.strict_spectra
 
 
 class PackSpectra:
     """A :data:`~orss.services.scene3d.view.SpectrumLookup` over a material pack.
 
     Args:
-        scene: the expanded scene drawn.
         pack: the material pack.
         seed: the run's seed (0 for a scene without a run).
         transfer_nm: the run's transfer grid, nm; decides which spectra cover the run.
@@ -87,7 +90,6 @@ class PackSpectra:
 
     def __init__(
         self,
-        scene: SceneSpec,
         pack: object,
         seed: int = 0,
         transfer_nm: np.ndarray | None = None,
@@ -107,20 +109,21 @@ class PackSpectra:
             strict=strict,
         )
         self._leave_out = OPAQUE_WATER_VAPOUR_NM
-        self._draws = _Spectra(scene, seed, self._resolver)
+        self._seed = seed
         self._visible: dict[str, np.ndarray] | None = None
 
     def __call__(
         self, material: CompiledMaterial, instance_id: int
     ) -> tuple[np.ndarray, np.ndarray] | str:
         source = material.spectrum
-        per_instance = (isinstance(source, ClassSpectrum) and source.draw == "per_instance") or (
-            isinstance(source, LibrarySpectrum) and len(source.spectrum_ids) > 1
-        )
         try:
             self._resolver.check(source, "scene", "")
-            curve = self._draws._make(
-                material.material_id, source, instance_id if per_instance else -1
+            curve = draw_spectrum(
+                material.material_id,
+                source,
+                seed=self._seed,
+                resolver=self._resolver,
+                instance_id=instance_id,
             )
             spectrum_id = curve.key.removeprefix("pack:")
             values = self._values().get(spectrum_id)

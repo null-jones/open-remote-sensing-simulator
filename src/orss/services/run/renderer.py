@@ -266,7 +266,8 @@ class _PathHistories:
         return RenderTile(tile.transfer(self.request.wavelength_nm), truth, tile.noise)
 
     def _surface_reflectance(self, window: Window) -> NDArray[np.float32]:
-        """Mean albedo of what a regular sub-pixel grid of camera rays sees first."""
+        """Mean albedo of what a regular sub-pixel grid of camera rays sees first; on a
+        layered surface, the mixture by its area fractions at each ray."""
         assert self._geometry is not None  # noqa: S101 - built when asked for
         assert self._spectra is not None  # noqa: S101
         scene, n = self.renderer.scene, _TRUTH_SIDE
@@ -283,6 +284,10 @@ class _PathHistories:
                 ground = -origin[:, 2] / direction[:, 2]
             ground[~(ground > 0)] = np.inf
             material = np.where(np.isfinite(ground), scene.ground_material, -1)
+            xy = None
+            if scene.layered is not None:
+                reach = np.where(np.isfinite(ground), ground, 0.0)
+                xy = origin[:, :2] + reach[:, None] * direction[:, :2] + self._origin[:2]
             index = hits.index
             nearer = hits.t <= ground[index] * (1 + 1e-6) + 1e-6
             if nearer.any():
@@ -290,6 +295,11 @@ class _PathHistories:
                     hits.instance[nearer], hits.face[nearer], hits.u[nearer], hits.v[nearer]
                 )
                 material[index[nearer]] = surface.material
+                if xy is not None:
+                    xy[index[nearer]] = surface.point[:, :2] + self._origin[:2]
+            if xy is not None:
+                self._mix_row(out[r], material, xy, window.columns)
+                continue
             material = material.reshape(n, window.columns, n).transpose(1, 0, 2)
             material = material.reshape(window.columns, n * n)
             for c in range(window.columns):
@@ -298,6 +308,36 @@ class _PathHistories:
                     counts = np.bincount(seen, minlength=len(scene.materials.materials))
                     out[r, c] = counts @ self._spectra[scene.materials.first] / seen.size
         return out
+
+    def _mix_row(
+        self,
+        out: NDArray[np.float32],
+        material: NDArray[np.int64],
+        xy_m: FloatArray,
+        columns: int,
+    ) -> None:
+        """One row of pixels of a scene with layered surfaces."""
+        assert self._spectra is not None  # noqa: S101
+        scene, n = self.renderer.scene, _TRUTH_SIDE
+        assert scene.layered is not None  # noqa: S101
+        size = len(scene.materials.materials)
+        # the rays come row by row of the sub-pixel grid: n rows of columns * n
+        column = np.tile(np.repeat(np.arange(columns), n), n)
+        seen = material >= 0
+        column, material, xy_m = column[seen], material[seen], xy_m[seen]
+        plain = scene.layered.entry_of[material] < 0
+        counts = (
+            np.bincount(column[plain] * size + material[plain], minlength=columns * size)
+            .reshape(columns, size)
+            .astype(np.float64)
+        )
+        for at, rows, fractions, _ in scene.layered.fractions(material, xy_m):
+            for row, fraction in zip(rows, fractions, strict=True):
+                counts[:, row] += np.bincount(column[at], weights=fraction, minlength=columns)
+        total = np.bincount(column, minlength=columns)
+        lit = total > 0
+        spectra = self._spectra[scene.materials.first]
+        out[lit] = counts[lit] @ spectra / total[lit, None]
 
 
 def default_backend() -> RenderBackend:
