@@ -95,7 +95,7 @@ def test_needs_a_resolver_and_an_expanded_scene(tmp_path):
     inside = tmp_path / "scene"
     inside.mkdir()
     (inside / "m.obj").symlink_to(tmp_path / "outside.obj")
-    with pytest.raises(RenderError, match="outside"):
+    with pytest.raises(RenderError, match="symbolic link"):
         compile_scene(scene(mesh, {}), assets_dir=inside)
     scattered = scene({}, {}).model_copy(update={"scatter": {"x": None}})
     with pytest.raises(RenderError, match="expand"):

@@ -122,7 +122,7 @@ class EmbreeIntersector:
         if geometry.n_triangles > MAX_FLATTENED_TRIANGLES:
             raise RenderError(
                 f"the scene has {geometry.n_triangles} triangles with instances expanded; the "
-                f"embree backend builds at most {MAX_FLATTENED_TRIANGLES}: use backend 'mitsuba'"
+                f"embree backend builds at most {MAX_FLATTENED_TRIANGLES}"
             )
         instances = list(range(len(geometry.instances)))
         vertices, faces = _world_triangles(geometry, instances)

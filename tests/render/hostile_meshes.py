@@ -1,8 +1,12 @@
 """Hostile and damaged mesh files, run as a child process so that a crash is a test failure.
 
+
+
 ``python -m tests.render.hostile_meshes [number of fuzz cases]`` prints one line per problem
 and exits 0 if every file was either read or refused with a RenderError.
 """
+
+# ruff: noqa: T201 - its output is how it reports
 
 import json
 import sys
