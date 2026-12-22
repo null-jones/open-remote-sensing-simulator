@@ -346,8 +346,8 @@ def test_the_bar_never_runs_backwards_while_another_process_builds(
     render_run(RenderRunParameters(), _context(output, events, _pinned(workspace)))
     fractions = [fraction for fraction, _ in events.stages]
     assert fractions == sorted(fractions)
-    assert fractions[2] > 0.0
-    assert fractions[3] == fractions[4] == fractions[2], "a lower share does not move the bar back"
+    assert fractions[1] > 0.0
+    assert fractions[2] == fractions[3] == fractions[1], "a lower share does not move the bar back"
 
 
 @pytest.mark.parametrize(("modelled_s", "share"), [(0.0, 0.6), (10.0, 0.5), (190.0, 0.05)])

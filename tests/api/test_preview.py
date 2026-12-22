@@ -160,6 +160,7 @@ def test_c6_c5_ending_without_success_leaves_no_picture(
         "job_state": state,
         "picture": "none",
         "live": None,
+        "product_id": None,
         "message": None,
     }
     gone = client.get(f"{JOBS}/{job_id}/preview.png")
