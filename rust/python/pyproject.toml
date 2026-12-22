@@ -1,0 +1,30 @@
+[build-system]
+requires = ["maturin==1.17.0"]
+build-backend = "maturin"
+
+[project]
+name = "orss-core"
+# The same as orss (src/orss/__init__.py) and rust/Cargo.toml. Static, so that `uv lock` can
+# read it on a machine without Rust.
+version = "0.1.0.dev0"
+description = "The compiled rendering core of the Open Remote Sensing Simulator"
+license = "Apache-2.0"
+license-files = ["LICENSE", "THIRD-PARTY-NOTICES.md"]
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.maturin]
+module-name = "orss_core"
+locked = true
+
+[tool.uv]
+# What makes uv build the wheel again; otherwise it reuses the one in its cache.
+cache-keys = [
+  { file = "pyproject.toml" },
+  { file = "Cargo.toml" },
+  { file = "src/**/*.rs" },
+  { file = "../Cargo.toml" },
+  { file = "../Cargo.lock" },
+  { file = "../core/Cargo.toml" },
+  { file = "../core/src/**/*.rs" },
+]
