@@ -478,16 +478,21 @@ def _inline(value: object, style: str | None = None) -> str:
     return dumped if style else dumped[1:-1]
 
 
-def _literal(value: str, column: int, indicator_line: str) -> str | None:
-    """``value`` as a ``|`` block, or ``None`` when that style cannot hold it simply."""
+def _literal(value: str, column: int, old: str) -> str | None:
+    """``value`` as a ``|`` block in place of the block ``old``, or ``None`` when that style
+    cannot hold it simply. The indentation of ``old`` is kept (at least ``column``), so that a
+    comment that followed it does not become part of the new block."""
     body = value.rstrip("\n")
-    if not body or body[0] in " \t\n" or "\r" in value:
-        return None
     ending = len(value) - len(body)
-    chomp = "-" if ending == 0 else "" if ending == 1 else "+"
+    # A value ending in blank lines needs "|+", which would also take any that follow it.
+    if not body or body[0] in " \t\n" or "\r" in value or ending > 1:
+        return None
+    chomp = "" if ending else "-"
+    indicator_line, *content = old.split("\n")
+    first = next((line for line in content if line.strip()), "")
+    column = max(len(first) - len(first.lstrip(" ")), column)
     comment = indicator_line[indicator_line.find("#") :] if "#" in indicator_line else ""
     lines = [" " * column + line if line else "" for line in body.split("\n")]
-    lines += [""] * max(ending - 1, 0)
     head = f"|{chomp}" + (f"  {comment}" if comment else "")
     return "\n".join([head, *lines]) + "\n"
 
@@ -586,7 +591,7 @@ def _render_rest(node: Work, entry: _Block, flow_siblings: bool) -> str:
     if node.kind == "scalar" and src.kind == "scalar":
         literal: str | None = None
         if src.style == "|" and isinstance(node.value, str):
-            literal = _literal(node.value, entry.column + 2, old.split("\n", 1)[0])
+            literal = _literal(node.value, entry.column + 2, old)
         written = literal or ""
         if literal is None:
             written = _inline(node.value, src.style)

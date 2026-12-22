@@ -501,3 +501,9 @@ def test_a_long_list_replaced_is_aligned_in_bounded_time() -> None:
     text = f"a: {old}  # keep\n"
     new = _patched(text, [{"op": "replace", "path": "/a", "value": [2, *old[1:-1], 3]}])
     assert new.endswith("  # keep\n")
+
+
+def test_a_new_block_keeps_the_old_indentation_so_a_comment_stays_outside() -> None:
+    text = "a: |-\n    old\n  # after\nb: 1\n"
+    new = _patched(text, [{"op": "replace", "path": "/a", "value": "new"}])
+    assert new == "a: |-\n    new\n  # after\nb: 1\n"
