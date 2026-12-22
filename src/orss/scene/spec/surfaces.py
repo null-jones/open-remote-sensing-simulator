@@ -29,7 +29,6 @@ from orss.scene.spec.common import (
     Region,
     Size2,
 )
-from orss.scene.surface.noise import MAX_SCALE_RATIO
 from orss.specs.base import (
     Id,
     Problem,
@@ -73,6 +72,12 @@ Size = Annotated[float, Strict(), AllowInfNan(False), Field(gt=0, le=10_000)]
 """A width, spacing or diameter in metres."""
 Distance = Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=10_000)]
 NoiseScale = Annotated[float, Strict(), AllowInfNan(False), Field(ge=MIN_SCALE_M, le=10_000)]
+
+
+MAX_SCALE_RATIO = 1.0e6
+"""The most the largest noise scale may exceed the smallest: the distribution table is keyed by
+the ratios rounded to six decimals, where a smaller ratio would be 0. It lives here, not beside the
+noise, because reading a scene must not import NumPy."""
 
 
 def _within_ratio(scales_m: tuple[float, ...]) -> tuple[float, ...]:

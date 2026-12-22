@@ -26,6 +26,7 @@ import numpy as np
 import numpy.typing as npt
 
 from orss import rust_core
+from orss.scene.spec.surfaces import MAX_SCALE_RATIO
 from orss.scene.surface._common import (
     CHUNK_POINTS,
     FloatArray,
@@ -60,9 +61,6 @@ _CALIBRATION_SEED = 0x0C0FFEE5EED
 _CALIBRATION_POINTS = 1 << 18
 _QUANTILES = 2049
 _LEVELS = 1 << 14
-#: The most the largest scale of :func:`uniform_noise` may exceed the smallest: the distribution
-#: table is keyed by the ratios rounded to six decimals, where a smaller ratio would be 0.
-MAX_SCALE_RATIO = 1.0e6
 #: Below this scale a coordinate of 1e8 m lies beyond 2**52 lattice spacings, where the lattice
 #: indices are no longer exact integers; only Python answers there.
 _MIN_CORE_SCALE_M = 1.0e-6
