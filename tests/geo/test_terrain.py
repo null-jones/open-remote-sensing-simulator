@@ -476,7 +476,7 @@ def test_criterion_5_thinning_keeps_the_mark() -> None:
     assert surface.filled_posts == 1
 
 
-# -- cropping, the skirt and refusals -----------------------------------------------------
+# -- cropping and refusals -----------------------------------------------------
 
 
 def test_crop_covers_the_extent_with_the_margin() -> None:
@@ -504,27 +504,6 @@ def test_shadow_margin() -> None:
     assert shadow_margin_m(100.0, 1.0) == 5000.0
     assert shadow_margin_m(100.0, -3.0) == 5000.0
     assert shadow_margin_m(0.0, 0.0) == 0.0
-
-
-def test_skirt_carries_the_edge_out_without_a_gap() -> None:
-    surface = rough_surface()
-    vertices, triangles = surface.skirt()
-    n = len(vertices) // 2
-    rows, cols = surface.filled.shape
-    assert n == 2 * (rows - 1) + 2 * (cols - 1) == len(triangles) // 2
-    mesh = surface.vertices()
-    assert all((mesh == v).all(axis=1).any() for v in vertices[:n])
-    np.testing.assert_array_equal(vertices[n:, 2], vertices[:n, 2])
-    a, b, c = (vertices[triangles[:, k], :2] for k in range(3))
-    area = 0.5 * ((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0])
-    assert (area > 0).all()
-    # the ring fills exactly what lies between the mesh and ten times its outline
-    x, y = vertices[:n, 0], vertices[:n, 1]
-    outline = 0.5 * np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y)
-    assert outline > 0
-    assert area.sum() == pytest.approx(99.0 * outline, rel=1e-9, abs=0)
-    with pytest.raises(InvalidGeoValueError):
-        surface.skirt(1.0)
 
 
 @pytest.mark.parametrize(

@@ -124,8 +124,6 @@ measured from grid north (+y).
   4 million), or larger while `max_error_m` still holds. The error is measured at every
   original post and reported; if the two limits conflict the call refuses. On rough mountains
   even k = 2 is metres off.
-- **Skirt.** `skirt()` carries the edge heights out to ten times the mesh's size, for the
-  renderer. It is not ground.
 - **Limits.** 25 million posts before thinning. For 2000 x 2000 posts: 2 s and a traced peak of
   241 MB (macOS arm64, 2026-12-21), thinned to every second post by the default limit, 0.03 m
   off on a smooth surface.

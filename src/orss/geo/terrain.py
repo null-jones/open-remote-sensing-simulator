@@ -34,7 +34,6 @@ takes about 100 bytes while the mesh is built and checked."""
 
 MAX_THINNING_STEP = 64
 MAX_SHADOW_MARGIN_M = 5000.0
-SKIRT_FACTOR = 10.0
 
 #: how far outside a triangle, in barycentric units, a point may be and still be on it:
 #: rounding only (0.3 micrometres on a 30 m cell)
@@ -93,7 +92,7 @@ class TerrainSurface:
 
     @property
     def triangle_count(self) -> int:
-        """Triangles of the mesh, without the skirt."""
+        """Triangles of the mesh."""
         rows, cols = self.filled.shape
         return int(2 * (rows - 1) * (cols - 1))
 
@@ -113,15 +112,18 @@ class TerrainSurface:
         sw, se = index[1:, :-1], index[1:, 1:]
         return np.stack([nw, sw, se, nw, se, ne], axis=-1).reshape(-1, 3)
 
-    def height(self, x_m: ArrayLike, y_m: ArrayLike) -> FloatArray:
+    def height(self, x_m: ArrayLike, y_m: ArrayLike, *, outside_nan: bool = False) -> FloatArray:
         """z of the ground at ``(x_m, y_m)``, metres, linear on each triangle.
+
+        Args:
+            outside_nan: give NaN, not an error, at points that are not on the mesh.
 
         Raises:
             OutsideTerrainError: a point that is not on the mesh.
             InvalidGeoValueError: a non-finite argument.
         """
         x, y = _points(x_m, y_m)
-        return self._locate(x, y)[0].reshape(x.shape)[()]
+        return self._locate(x, y, outside_nan)[0].reshape(x.shape)[()]
 
     def normal(self, x_m: ArrayLike, y_m: ArrayLike) -> FloatArray:
         """Unit upward normals, ``(..., 3)``, of the triangle at each point.
@@ -160,37 +162,8 @@ class TerrainSurface:
         x, y = _points(x_m, y_m)
         return self._locate(x, y)[2].reshape(x.shape)[()]
 
-    def skirt(self, factor: float = SKIRT_FACTOR) -> tuple[FloatArray, NDArray[np.int64]]:
-        """A ring around the mesh that carries its edge heights outwards (ADR-0003, 3).
-
-        Each boundary vertex is repeated ``factor`` times as far, horizontally, from the
-        middle of the mesh, at the same height. It is not ground: :meth:`height` refuses it.
-
-        Args:
-            factor: > 1.
-
-        Returns:
-            ``(vertices_m, triangles)``: ``(2 n, 3)`` positions, the first ``n`` being the
-            boundary vertices of the mesh exactly, and ``(2 n, 3)`` indices into them,
-            anticlockwise from above.
-        """
-        factor = scalar("factor", factor, 1.001, 1000.0)
-        v = self.vertices_m
-        # anticlockwise from above: down the west side, east, up the east side, west
-        ring = np.concatenate([v[:-1, 0], v[-1, :-1], v[:0:-1, -1], v[0, :0:-1]])
-        middle = 0.25 * (v[0, 0, :2] + v[0, -1, :2] + v[-1, 0, :2] + v[-1, -1, :2])
-        outer = ring.copy()
-        outer[:, :2] = middle + factor * (ring[:, :2] - middle)
-        n = len(ring)
-        a = np.arange(n, dtype=np.int64)
-        b = np.roll(a, -1)
-        triangles = np.concatenate(
-            [np.stack([a, a + n, b + n], axis=1), np.stack([a, b + n, b], axis=1)]
-        )
-        return np.concatenate([ring, outer]), triangles
-
     def _locate(
-        self, x: FloatArray, y: FloatArray
+        self, x: FloatArray, y: FloatArray, outside_nan: bool = False
     ) -> tuple[FloatArray, FloatArray, NDArray[np.bool_]]:
         """Height, normal and filled flag of flat arrays of points."""
         x, y = x.ravel(), y.ravel()
@@ -217,7 +190,7 @@ class TerrainSurface:
                 score[bad[better]] = other[better]
                 corners[bad[better]] = their[better]
                 bad = bad[score[bad] < -_EDGE]
-            if bad.size:
+            if bad.size and not outside_nan:
                 first = bad[0]
                 raise OutsideTerrainError(
                     "x_m", f"({px[first]:.3f}, {py[first]:.3f}) is not on the terrain"
@@ -225,6 +198,7 @@ class TerrainSurface:
             flat = self.vertices_m.reshape(-1, 3)
             p0, p1, p2 = flat[corners[:, 0]], flat[corners[:, 1]], flat[corners[:, 2]]
             height[part] = _plane_z(p0, p1, p2, px, py)
+            height[part.start + bad] = np.nan
             cross = np.cross(p1 - p0, p2 - p0)
             normal[part] = cross / np.linalg.norm(cross, axis=1, keepdims=True)
             filled[part] = self.filled.ravel()[corners].any(axis=1)
