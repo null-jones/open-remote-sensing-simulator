@@ -22,7 +22,7 @@ Already per pixel: ray directions, so surface BRDF, water glint and sky reflecti
 
 ## The error
 
-Calculated with the repository's discrete ordinates (32 streams at every gas point, no anchor correction), local HITRAN gas table, US Standard profile, sun zenith 45°, Lambertian ground of reflectance 0.05. Clear: continental, AOD 0.1; hazy: urban, AOD 0.5. Value: at-sensor radiance with the centre's angle over radiance with the edge pixel's own angle, minus 1, in %. "Away": the sensor is on the sun's side of the pixel (it looks away from the sun); "towards": the opposite. Flat uniform ground; satellite at 600 km, spherical Earth.
+Calculated with the repository's discrete ordinates (32 streams at every gas point, no anchor correction), local HITRAN gas table, US Standard profile at 1013.25 hPa, aerosol scale height 2 km, sun zenith 45°, Lambertian ground of reflectance 0.05. Clear: continental, AOD 0.1; hazy: urban, AOD 0.5. Value: at-sensor radiance with the centre's angle over radiance with the edge pixel's own angle, minus 1, in %. "Away": the sensor is on the sun's side of the pixel (it looks away from the sun); "towards": the opposite. Flat uniform ground; satellite at 600 km, spherical Earth.
 
 | Case, edge pixel | Air, direction | 450 | 550 | 670 | 865 | 940 | 1650 nm |
 |---|---|---|---|---|---|---|---|
@@ -37,7 +37,7 @@ Calculated with the repository's discrete ordinates (32 streams at every gas poi
 | Satellite 30° off nadir (33.2° at the ground), far edge of 100 km (36.9°) | clear away / towards | −3.8 / −2.6 | −2.9 / −2.1 | −2.0 / −1.7 | −1.0 / −1.2 | −0.4 / −0.6 | 0.0 / −0.4 |
 | | hazy away / towards | −3.8 / −4.3 | −3.1 / −4.7 | −2.3 / −4.7 | −1.3 / −4.1 | −0.8 / −3.9 | −0.2 / −1.9 |
 
-The near edge of the pointed satellite has the opposite sign and about the same size. Across the sun errors are smaller (up to 4.5 %, drone 45° hazy and airborne). At reflectance 0.3 they are mostly under 1 % and at most 1.8 %. **Every case in the brief exceeds 0.5 %.**
+The near edge of the pointed satellite has the opposite sign and about the same size. Across the sun errors are smaller (up to 4.0 %, airborne and drone 45°, both hazy). At reflectance 0.3 they are mostly under 1 % and at most 1.8 %. **Every case in the brief exceeds 0.5 %.**
 
 ## Decisions
 
@@ -45,9 +45,9 @@ The near edge of the pointed satellite has the opposite sign and about the same 
 
 **Decision.** With `δ` the largest angle, in degrees, between any pixel's view direction and the image centre's, and `θc` the centre's view zenith: one angle if `δ·(1 + 3·tan θc) ≤ 1`, else the view lattice (decision 2). So δ ≤ 1° at nadir, 0.37° at 30°, 0.25° at 45°, 0.16° at 60°.
 
-**Reason.** Calculated: pixels 1° from the centre direction differ by up to 0.54 % at nadir, 1.0 % at 30°, 2.2 % at 45° and 3.6 % at 60° (dark ground, worst of six wavelengths, two atmospheres, all directions; at 30° looking towards the sun 1.2 %). Taken linearly, the rule keeps the error near 0.6 % at sun 45°. At sun 70° (450 nm only) the figures per degree are up to 1.4 times larger, so near 1 %. Narrow frames take **today's code path, byte for byte**. Rejected: a fixed angle (too loose off nadir); deciding from the computed tables (exact, but output would switch code paths with haze and wavelength, and tests could not predict which).
+**Reason.** Calculated: pixels 1° from the centre direction differ by up to 0.54 % at nadir, 1.0 % at 30°, 2.2 % at 45° and 3.6 % at 60° (dark ground, worst of six wavelengths, two atmospheres, all directions; at 30° looking towards the sun 1.2 %). Taken linearly, the rule keeps the error near 0.6 % at sun 45°. At sun 70° (450 nm only) the figures per degree are up to 1.8 times larger, so up to 0.85 %. Narrow frames take **today's code path, byte for byte**. Rejected: a fixed angle (too loose off nadir); deciding from the computed tables (exact, but output would switch code paths with haze and wavelength, and tests could not predict which).
 
-Consequence: most drone frames and the demos leave the one-angle path (512 pixels of 10 cm at 500 m is already 4° to the corner), so their radiance changes once. That is the point, and it needs a release note.
+Consequence: most drone frames leave the one-angle path (512 pixels of 10 cm at 500 m is already 4° to the corner), so their radiance changes once. That is the point, and it needs a release note.
 
 ### 2. Atmosphere: one solve, a lattice of views
 
@@ -64,17 +64,17 @@ Calculated worst error against direct values every 1° and 5°, six wavelengths,
 | Cubic, 5° × 30° (**chosen**) | 0.06 % | 0.17 % | 0.40 % |
 | Cubic, 5° × 15° | 0.006 % | 0.02 % | 0.06 % |
 | Linear, 5° × 15° | 0.19 % | 0.35 % | 0.70 % |
-| Linear, 10° × 45° | 1.3 % | 2.5 % | 4.0 % |
+| Linear, 10° × 45° | 1.3 % | 2.5 % | 3.5 % |
 
-Coordinates airmass `1/μ` or `ln T` instead of angle gained little or lost. From 60 to 70° the cubic stencil was cut off at the top in the prototype (2 %); the 75° row removes that and the package must show it. Sun 60° and 70° were not tested for interpolation.
+Airmass `1/μ` as the coordinate, or `ln T` as the quantity, made no consistent difference. From 60 to 70° the cubic stencil was cut off at the top in the prototype (2 %); the 75° row removes that and the package must show it. Sun 60° and 70° were not tested for interpolation.
 
 **Forward peak and glint.** For an upwelling ray the scattering angle is at least `180° − θs − θv`, so with both zeniths at most 70° the haze's forward peak is never in the path radiance, and the Henyey-Greenstein backscatter is smooth. Glint is a surface effect and is traced per pixel.
 
-**In the image.** Tables are formed at control points on a grid fixed to the image, at most 2° of view direction apart, by the cubic above, and blended bilinearly between them per pixel, two control rows at a time. This holds assembly to 4 times the node arithmetic (16 times if each pixel used its cubic stencil) and memory to about 0.13 GB at 2101 wavelengths. The 2° spacing is **not yet measured**; the expected extra error is below 0.05 %, and it must be shown.
+**In the image.** Tables are formed at control points on a grid fixed to the image, at most 2° of view direction apart, by the cubic above, and blended bilinearly between them per pixel, two control rows at a time. This holds assembly to 4 times the node arithmetic (16 times if each pixel used its cubic stencil) and memory to about 0.13 GB for a 90° frame at 2101 wavelengths. The 2° spacing is **not yet measured**; the expected extra error is below 0.05 %, and it must be shown.
 
 **Cost** (measured on one loaded core). One solve pair costs 76 ms CPU at 32 streams and 2.7 ms at 8; evaluating 112 views instead of 1 adds 2.6 ms and 0.24 ms: **about +3 % and +9 %**. Gas products (`cell_mean`, `assembly_products`) take 1 ms per node at 400–1000 nm and 4 ms at 400–2500 nm: under 0.5 s for all 112. A node holds about 86 arrays: 0.4 MB and 1.4 MB for those two grids, at most 160 MB. The increase in assembly time is unmeasured.
 
-**Cache.** One entry per node, keyed as today plus the lattice indices and a lattice version. Vectorised evaluation differs from a single evaluation by up to 1e-14 (measured), so a node must never share a key with a one-angle table; the full lattice is always evaluated, so a node's bytes do not depend on which frame asked first. The default 500 MB bound holds 3 full-lattice sets at 2101 wavelengths; node files are smaller if only touched nodes are kept, as here.
+**Cache.** One entry per node, keyed as today plus the lattice indices and a lattice version. Vectorised evaluation differs from a single evaluation by up to 1e-14 (measured), so a node must never share a key with a one-angle table; the full lattice is always evaluated, so a node's bytes do not depend on which frame asked first. The default 500 MB bound holds 3 full-lattice sets at 2101 wavelengths, more when a frame touches few nodes.
 
 **Rejected:** a full solve per node (hundreds of times the cost); more one-angle tables at corners, blended (no accuracy bound, costs a solve each); scaling `T` by airmass and keeping `L_path` single (path radiance is the larger error); a lattice in the frame's own coordinates (values depend on the crop); tables per pixel (gas points × pixels).
 
