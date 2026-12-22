@@ -1,14 +1,13 @@
 """Checks of a run before rendering, and files changed by hand."""
 
 from fastapi import APIRouter, Request, Response
-from starlette.concurrency import run_in_threadpool
 
 from orss.api.context import ContextDep
 from orss.api.errors import error_response
 from orss.api.models import HandEditDiscard, HandEditTakeIn
 from orss.api.routes_documents import Kind
 from orss.services.errors_info import ServiceErrorInfo
-from orss.services.geometry import RunCheck, RunReport, report_run
+from orss.services.geometry import RunReport, report_run
 from orss.services.hand_edits import HandEdit, SetAside, describe_hand_edit, set_aside_hand_edit
 from orss.services.projects import FileEdit, SaveResult, file_edits, take_in_edits
 
@@ -40,17 +39,17 @@ async def check(slug: str, name: str, request: Request, context: ContextDep) -> 
 )
 async def plan(slug: str, name: str, request: Request, context: ContextDep) -> Response:
     """The top-down plan of a saved run."""
-
-    def checked() -> tuple[RunReport, RunCheck]:
-        return report_run(context.project(slug), name)
-
-    report, run = await context.heavy.run(request, checked)
-    headers = {"ETag": f'"{report.key}"', "Cache-Control": "private, no-cache"}
     wanted = request.headers.get("if-none-match", "")
-    if headers["ETag"] in (tag.strip().removeprefix("W/") for tag in wanted.split(",")):
-        return Response(status_code=304, headers=headers)
-    png = await run_in_threadpool(run.plan_png)
-    return Response(png, media_type="image/png", headers=headers)
+    known = {tag.strip().removeprefix("W/") for tag in wanted.split(",")}
+
+    def work() -> Response:
+        report, run = report_run(context.project(slug), name)
+        headers = {"ETag": f'"{report.key}"', "Cache-Control": "private, no-cache"}
+        if headers["ETag"] in known:
+            return Response(status_code=304, headers=headers)
+        return Response(run.plan_png(), media_type="image/png", headers=headers)
+
+    return await context.heavy.run(request, work)
 
 
 @router.get("/projects/{slug}/file-edits", operation_id="listFileEdits")

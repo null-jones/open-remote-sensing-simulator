@@ -34,6 +34,11 @@ export function HandEdits({ slug }: { slug: string }) {
           </button>
         </div>
       )}
+      {/* Always there, so that a change is announced when it appears. */}
+      <p className="sr" role="status">
+        {list.length > 0 &&
+          `${list.length} file${list.length > 1 ? 's' : ''} changed outside the Studio.`}
+      </p>
       {list.length > 0 && (
         <div className="hand-edits" role="region" aria-label="Files changed by hand">
           {list.map((e) => (
@@ -50,9 +55,6 @@ export function HandEdits({ slug }: { slug: string }) {
               </button>
             </div>
           ))}
-          <p className="sr" role="status">
-            {list.length} file{list.length > 1 ? 's' : ''} changed outside the Studio.
-          </p>
         </div>
       )}
       {open && (
@@ -129,7 +131,9 @@ function Review(props: {
               <ul aria-label="Problems in the file">
                 {data.issues.map((i, n) => (
                   <li key={n}>
-                    {i.line != null && !i.message.startsWith('line ') && <span className="mono muted">line {i.line} </span>}
+                    {i.line != null && !i.message.startsWith('line ') && (
+                      <span className="mono muted">line {i.line} </span>
+                    )}
                     {i.message}
                   </li>
                 ))}
