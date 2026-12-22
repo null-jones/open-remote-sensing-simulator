@@ -1134,8 +1134,13 @@ export interface components {
         /**
          * FieldIssue
          * @description One field at fault: ``path`` (for example ``parameters.steps``) and what is wrong.
+         *
+         *     For a document that could not be used, ``path`` is ``<document>:<path in it>`` (for example
+         *     ``scene:/materials/roof``) and ``code`` the issue code (for example ``unknown_reference``).
          */
         FieldIssue: {
+            /** Code */
+            code?: string | null;
             /** Message */
             message: string;
             /** Path */
@@ -2108,7 +2113,7 @@ export interface components {
             message?: string | null;
             /**
              * Picture
-             * @description none: no picture (not started, ended without success, a quick preview run, or the live preview is off); live: a picture of the running job; final: the finished product's quicklook
+             * @description none: no picture (not started, ended without success, a run too small to show one, or the live preview is off); live: a picture of the running job; final: the finished product's quicklook
              * @enum {string}
              */
             picture: "none" | "live" | "final";

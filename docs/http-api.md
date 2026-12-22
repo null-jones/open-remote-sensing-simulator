@@ -38,6 +38,9 @@ stored data, 401, 403, 413 and 415 for the security checks, 500 ours, 503 `busy`
 A 500 message never says more than to read the server log. Schema, preset and example lookups are
 in `orss.services.catalog`, so every interface gives the same codes.
 
+A job that failed on a document carries its problems in `error.field_errors`: `path` is
+`<document>:<path in it>` (`scene:/materials/roof`) and `code` the issue code.
+
 A save answers 409 `document_edited` when the document's file under `documents/` was edited by
 hand; see the routes below and [projects.md](projects.md#hand-edits).
 
@@ -95,9 +98,10 @@ quicklook; only sending its bytes does.
 
 `picture` is `live` while the job runs (once something has been published), `final` once it has
 succeeded (the same route then serves the product's `quicklook.png`, reduced as the live picture
-is, so a page switches without a gap or a jump), and `none` otherwise: queued, not yet published, cancelled, failed, a quick `preview` run, or
+is, so a page switches without a gap or a jump), and `none` otherwise: queued, not yet published, cancelled, failed,
 `live_preview: false`, or a run so small that it is over before a picture would help (the
-first pass would cost more than a tenth of it). If a state or picture cannot be served, `message`
+first pass would cost more than a tenth of it; a quick `preview` run has a smaller first pass, at
+most 3 % of its light paths and no refinement, and none if that would be under 32 pixels a side). If a state or picture cannot be served, `message`
 says why. `preview.png` answers 404 `preview_not_available` for `none`. A job of
 another project, or an unknown id, is 404 `unknown_job`.
 

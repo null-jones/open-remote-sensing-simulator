@@ -763,8 +763,19 @@
       },
       "FieldIssue": {
         "additionalProperties": false,
-        "description": "One field at fault: ``path`` (for example ``parameters.steps``) and what is wrong.",
+        "description": "One field at fault: ``path`` (for example ``parameters.steps``) and what is wrong.\n\nFor a document that could not be used, ``path`` is ``<document>:<path in it>`` (for example\n``scene:/materials/roof``) and ``code`` the issue code (for example ``unknown_reference``).",
         "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
           "message": {
             "title": "Message",
             "type": "string"
@@ -2990,7 +3001,7 @@
             "title": "Message"
           },
           "picture": {
-            "description": "none: no picture (not started, ended without success, a quick preview run, or the live preview is off); live: a picture of the running job; final: the finished product's quicklook",
+            "description": "none: no picture (not started, ended without success, a run too small to show one, or the live preview is off); live: a picture of the running job; final: the finished product's quicklook",
             "enum": [
               "none",
               "live",

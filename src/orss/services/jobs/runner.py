@@ -289,7 +289,8 @@ class _Scrub:
                 "detail": None if info.detail is None else self.text(info.detail),
                 "details": {key: self.json(item) for key, item in info.details.items()},
                 "field_errors": tuple(
-                    FieldIssue(path=f.path, message=self.text(f.message)) for f in info.field_errors
+                    FieldIssue(path=f.path, message=self.text(f.message), code=f.code)
+                    for f in info.field_errors
                 ),
             }
         )

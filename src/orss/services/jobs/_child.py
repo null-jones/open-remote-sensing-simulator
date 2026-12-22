@@ -16,7 +16,7 @@ from typing import Literal
 
 from pydantic import JsonValue, ValidationError
 
-from orss.errors import JobCancelledError, JobError, UnsafeJobOutputError
+from orss.errors import JobCancelledError, JobError, SpecError, UnsafeJobOutputError
 from orss.services.jobs._files import write_text
 from orss.services.jobs._layout import MAX_OUTCOME_BYTES, JobRecord, OutcomeFile
 from orss.services.jobs._project import current_project_id
@@ -30,6 +30,7 @@ from orss.services.jobs.registry import resolve_spec
 __all__ = ["run_job"]
 
 _TRACEBACK_CHARS = 4000
+_MAX_ISSUES = 20
 
 
 def _failure(exc: BaseException) -> JobErrorInfo:
@@ -40,6 +41,12 @@ def _failure(exc: BaseException) -> JobErrorInfo:
         issues = tuple(
             FieldIssue(path=".".join(str(p) for p in e["loc"]) or "(result)", message=e["msg"])
             for e in exc.errors()
+        )
+    elif isinstance(exc, SpecError):
+        issues = tuple(
+            FieldIssue(path=f"{i.document}:{i.path or '/'}", message=i.message, code=str(i.code))
+            for i in exc.issues[:_MAX_ISSUES]
+            if i.is_error
         )
     return JobErrorInfo(
         code="operation_failed",
