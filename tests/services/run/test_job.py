@@ -176,6 +176,36 @@ def test_a_job_that_cannot_run_fails_with_the_reason(
     assert "material pack" in error.field_errors[0].message
 
 
+def test_a_missing_mesh_file_is_reported_on_the_scene(workspace: Workspace) -> None:
+    """The document saves (a warning), the job fails and says where and why."""
+    scene = plate_scene()
+    scene["objects"] = {
+        "shed": {
+            "geometry": {"type": "mesh", "path": "meshes/shed.obj"},
+            "material": "grey",
+            "semantic_class": "building",
+            "instance_id": 1,
+        }
+    }
+    save_document(
+        workspace.path("yard"),
+        "scene",
+        "main",
+        scene,
+        base_revision=get_document(workspace.path("yard"), "scene", "main").revision.revision_id,
+    )
+    registry = OperationRegistry()
+    register_run_operation(registry)
+    runner = JobRunner.for_workspace(workspace, registry=registry)
+    job = runner.submit("render.run", {}, project="yard", run_name="main")
+    assert _finish(runner, job.job_id) == "failed"
+    error = runner.result(job.job_id).error
+    assert error is not None
+    assert [(f.path, f.code) for f in error.field_errors] == [
+        ("scene:/objects/shed/geometry/path", "reference_not_found")
+    ]
+
+
 def test_clients_cannot_name_a_file_unless_it_was_allowed(
     runner: JobRunner, run_path: Path
 ) -> None:
