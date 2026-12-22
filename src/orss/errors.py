@@ -1499,6 +1499,8 @@ class RunResourceError(RunOutputError):
     """This machine has too little memory or disk for the run. The message only says what is
     needed and what there is; an interface adds what its user can do about it."""
 
+    code = "run_resources"
+
 
 class RunRequestError(OrssError):
     """A simulation was asked for in a way that cannot work (for example neither a run name

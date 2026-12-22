@@ -42,6 +42,7 @@ _CONFLICT = (
     "document_edited",
     "hand_edit_not_discardable",
     "run_output",
+    "run_resources",
 )
 _INVALID = (
     "render_error",
