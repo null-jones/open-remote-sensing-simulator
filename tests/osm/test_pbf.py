@@ -458,6 +458,29 @@ def test_a_deleted_relation_an_unpacked_long_number_and_no_header() -> None:
         parse_osm(blob(b"Other", b""))
 
 
+def test_a_file_that_grows_after_it_was_measured_is_still_limited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "area.osm.pbf"
+    path.write_bytes(pbf(data_block([])))
+    real = os.fstat
+
+    def smaller(fd: int) -> os.stat_result:
+        found = list(real(fd))
+        found[6] = 1  # st_size
+        return os.stat_result(found)
+
+    monkeypatch.setattr(os, "fstat", smaller)
+    monkeypatch.setattr(limits, "MAX_FILE_BYTES", 40)
+    with pytest.raises(OsmLimitError, match="MAX_FILE_BYTES"):
+        read_osm(path)
+
+
+def test_a_group_entry_of_another_kind_is_skipped() -> None:
+    changeset = raw(5, num(1, 7))
+    assert sorted(parse_osm(pbf(data_block([], changeset, node(1, 0, 0)))).nodes) == [1]
+
+
 # limit: (a file, the value at which it is just accepted)
 BOUNDARIES: dict[str, tuple[bytes, int]] = {
     "MAX_FILE_BYTES": (_ONE, len(_ONE)),
