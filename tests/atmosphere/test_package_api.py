@@ -39,6 +39,7 @@ EXPECTED = {
     "AnalyticBackend",
     "DiscreteOrdinatesBackend",
     "TabulatedSky",
+    "PointSolution",
     "default_backend",
     "TableCache",
     "cache_key",
