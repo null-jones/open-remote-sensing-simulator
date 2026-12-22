@@ -1537,6 +1537,74 @@
       "title": "GeodeticOrigin",
       "type": "object"
     },
+    "GlassMaterial": {
+      "additionalProperties": false,
+      "description": "A pane of soda-lime glass over a dark interior: Fresnel reflection, absorption in the\nglass, and what comes back from behind it. Rays do not pass through.",
+      "properties": {
+        "type": {
+          "const": "glass",
+          "description": "Selects glass.",
+          "title": "Type",
+          "type": "string"
+        },
+        "glass": {
+          "default": "clear",
+          "description": "Which glass (measured by Rubin, 1985).",
+          "enum": [
+            "clear",
+            "low_iron",
+            "green",
+            "grey"
+          ],
+          "title": "Glass",
+          "type": "string"
+        },
+        "thickness_mm": {
+          "default": 4.0,
+          "description": "Thickness of the pane.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 100.0,
+          "title": "Thickness (mm)",
+          "type": "number"
+        },
+        "interior": {
+          "default": {
+            "type": "constant",
+            "value": 0.05
+          },
+          "description": "Diffuse reflectance behind the pane: a number (0.05) or a table.",
+          "discriminator": {
+            "mapping": {
+              "constant": "#/$defs/ConstantSpectrum",
+              "tabulated": "#/$defs/TabulatedSpectrum"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ConstantSpectrum"
+            },
+            {
+              "$ref": "#/$defs/TabulatedSpectrum"
+            }
+          ],
+          "title": "Interior"
+        },
+        "roughness": {
+          "default": 0.01,
+          "description": "GGX roughness alpha of the surface: 0 (perfectly smooth) or from 0.01 (nearly smooth) to 1 (matt).",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Roughness",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "GlassMaterial",
+      "type": "object"
+    },
     "InsideAreasMask": {
       "additionalProperties": false,
       "anyOf": [
@@ -2143,6 +2211,44 @@
         }
       },
       "title": "Metadata",
+      "type": "object"
+    },
+    "MetalMaterial": {
+      "additionalProperties": false,
+      "description": "A clean bare metal: Fresnel reflection from its optical constants. Not for painted,\nweathered or rusted metal, which are spectra.",
+      "properties": {
+        "type": {
+          "const": "metal",
+          "description": "Selects bare metal.",
+          "title": "Type",
+          "type": "string"
+        },
+        "metal": {
+          "description": "Which metal. Iron stands in for bare steel.",
+          "enum": [
+            "aluminium",
+            "stainless_steel",
+            "zinc",
+            "chromium",
+            "iron"
+          ],
+          "title": "Metal",
+          "type": "string"
+        },
+        "roughness": {
+          "default": 0.2,
+          "description": "GGX roughness alpha of the surface: 0 (perfectly smooth) or from 0.01 (nearly smooth) to 1 (matt).",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Roughness",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "metal"
+      ],
+      "title": "MetalMaterial",
       "type": "object"
     },
     "NearEdgeMask": {
@@ -5053,6 +5159,12 @@
           },
           {
             "$ref": "#/$defs/LayeredMaterial"
+          },
+          {
+            "$ref": "#/$defs/GlassMaterial"
+          },
+          {
+            "$ref": "#/$defs/MetalMaterial"
           }
         ]
       },

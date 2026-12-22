@@ -143,6 +143,8 @@ _DRAWN: dict[str, tuple[float, ...]] = {
     "roof": (0.10, 0.13, 0.16, 0.19, 0.24, 0.28, 0.25, 0.22),
     "metal": (0.20, 0.24, 0.26, 0.28, 0.30, 0.33, 0.32, 0.30),
     "glass": (0.07, 0.085, 0.080, 0.070, 0.060, 0.045, 0.040, 0.035),
+    "windscreen": (0.07, 0.085, 0.080, 0.070, 0.060, 0.045, 0.040, 0.035),
+    "side_window": (0.07, 0.085, 0.080, 0.070, 0.060, 0.045, 0.040, 0.035),
     "car_dirt": (0.08, 0.11, 0.15, 0.20, 0.27, 0.36, 0.31, 0.27),
     "car_white": (0.35, 0.58, 0.63, 0.64, 0.63, 0.40, 0.20, 0.15),
     "car_black": (0.030, 0.032, 0.032, 0.033, 0.040, 0.050, 0.050, 0.050),
@@ -204,6 +206,16 @@ NATURAL = ("soil", "dirt", "grass_lush", "grass_thin", "grass_dry", "thatch", "l
 """The roles drawn from measured classes by default: the illustrative greens look blue."""
 
 
+GLAZING: dict[str, Document] = {
+    # thicknesses are assumptions: 4 mm for windows, 5 mm (laminated) for windscreens; the
+    # tint of car side windows (green) is the common one, not a measurement of a model
+    "glass": {"type": "glass", "glass": "clear", "thickness_mm": 4.0},
+    "windscreen": {"type": "glass", "glass": "clear", "thickness_mm": 5.0},
+    "side_window": {"type": "glass", "glass": "green", "thickness_mm": 4.0},
+}
+"""The roles that are glass, unless a run of the recipe names a class for them."""
+
+
 class Materials:
     """The materials table of a document, filled as roles are used."""
 
@@ -259,6 +271,10 @@ class Materials:
         if role in self._ids:
             return self._ids[role]
         source = self._classes.get(role, self._roles.get(role))
+        if source is None and role in GLAZING:
+            self.table[role] = dict(GLAZING[role])
+            self._ids[role] = role
+            return role
         if source is None:
             name = f"illustrative_{role}"
             self.illustrative.append(name)

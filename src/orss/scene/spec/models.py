@@ -379,11 +379,72 @@ class Material(SpecModel):
     )
 
 
+Roughness = Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)]
+
+
+def _roughness(value: float) -> float:
+    if 0.0 < value < 0.01:
+        raise custom_error(
+            IssueCode.OUT_OF_RANGE,
+            "must be 0 (perfectly smooth) or from 0.01 to 1: between the two the reflection "
+            f"and the sun's disc are of like width, "
+            f"which the renderer cannot sample; got {value:g}",
+        )
+    return value
+
+
+_ROUGHNESS_HELP = (
+    "GGX roughness alpha of the surface: 0 (perfectly smooth) or from 0.01 (nearly smooth) to "
+    "1 (matt)."
+)
+
+
+class GlassMaterial(SpecModel):
+    """A pane of soda-lime glass over a dark interior: Fresnel reflection, absorption in the
+    glass, and what comes back from behind it. Rays do not pass through."""
+
+    type: Literal["glass"] = Field(description="Selects glass.")
+    glass: Literal["clear", "low_iron", "green", "grey"] = Field(
+        default="clear", description="Which glass (measured by Rubin, 1985)."
+    )
+    thickness_mm: float = Field(
+        default=4.0, gt=0.0, le=100.0, allow_inf_nan=False, description="Thickness of the pane."
+    )
+    interior: Annotated[
+        ConstantSpectrum | TabulatedSpectrum,
+        Field(discriminator="type"),
+        BeforeValidator(_number_means_constant),
+    ] = Field(
+        default=ConstantSpectrum(type="constant", value=0.05),
+        description="Diffuse reflectance behind the pane: a number (0.05) or a table.",
+    )
+    roughness: Roughness = Field(default=0.01, description=_ROUGHNESS_HELP)
+
+    _checked = field_validator("roughness")(_roughness)
+
+
+class MetalMaterial(SpecModel):
+    """A clean bare metal: Fresnel reflection from its optical constants. Not for painted,
+    weathered or rusted metal, which are spectra."""
+
+    type: Literal["metal"] = Field(description="Selects bare metal.")
+    metal: Literal["aluminium", "stainless_steel", "zinc", "chromium", "iron"] = Field(
+        description="Which metal. Iron stands in for bare steel."
+    )
+    roughness: Roughness = Field(default=0.2, description=_ROUGHNESS_HELP)
+
+    _checked = field_validator("roughness")(_roughness)
+
+
 def _material_tag(value: object) -> str:
     """Which kind of material a document entry is: a mapping with 'base' or 'layers', or of
     type 'layered', is a layered surface."""
     if isinstance(value, LayeredMaterial):
         return "layered"
+    if isinstance(value, GlassMaterial | MetalMaterial):
+        return value.type
+    if isinstance(value, Mapping) and value.get("type") in ("glass", "metal"):
+        return str(value["type"])
     if isinstance(value, Mapping) and (
         "base" in value or "layers" in value or value.get("type") == "layered"
     ):
@@ -392,10 +453,14 @@ def _material_tag(value: object) -> str:
 
 
 AnyMaterial = Annotated[
-    Annotated[Material, Tag("spectrum")] | Annotated[LayeredMaterial, Tag("layered")],
+    Annotated[Material, Tag("spectrum")]
+    | Annotated[LayeredMaterial, Tag("layered")]
+    | Annotated[GlassMaterial, Tag("glass")]
+    | Annotated[MetalMaterial, Tag("metal")],
     Discriminator(_material_tag),
 ]
-"""A material of the table: one spectrum (:class:`Material`) or a layered surface."""
+"""A material of the table: one spectrum (:class:`Material`), a layered surface, glass or
+bare metal."""
 
 
 # --------------------------------------------------------------------------- geometry
@@ -1043,7 +1108,7 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
         if (
             isinstance(name, str)
             and isinstance(entry, Mapping)
-            and _material_tag(entry) != ("spectrum")
+            and _material_tag(entry) == "layered"
         ):
             problems.append(
                 Problem(
@@ -1083,7 +1148,7 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
         if (
             isinstance(name, str)
             and isinstance(entry, Mapping)
-            and _material_tag(entry) != ("spectrum")
+            and _material_tag(entry) == "layered"
         ):
             problems.append(
                 Problem(

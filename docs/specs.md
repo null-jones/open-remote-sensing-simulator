@@ -216,6 +216,31 @@ when a taxonomy or material pack is supplied (`catalog=MaterialCatalog.of(classe
 spectrum_ids=pack.ids)` to `check_data`, `check_text`, `check_file` or `load_run_bundle`), with
 near matches suggested; without one only the syntax is checked.
 
+### Glass and bare metal
+
+```yaml
+materials:
+  windscreen: {type: glass, thickness_mm: 5}
+  window:     {type: glass, glass: green}
+  greenhouse: {type: glass, glass: low_iron, roughness: 0.03, interior: 0.2}
+  roof:       {type: metal, metal: zinc, roughness: 0.25}
+```
+
+| Field | Values | Default |
+|---|---|---|
+| `glass.glass` | `clear`, `low_iron`, `green`, `grey` (soda-lime, Rubin 1985) | `clear` |
+| `glass.thickness_mm` | above 0, at most 100 | 4 |
+| `glass.interior` | reflectance behind the pane: a number or a `tabulated` spectrum | 0.05 |
+| `glass.roughness` | 0, or 0.01 to 1 (GGX alpha) | 0.01 |
+| `metal.metal` | `aluminium`, `stainless_steel`, `zinc`, `chromium`, `iron` | required |
+| `metal.roughness` | 0, or 0.01 to 1 | 0.2 |
+
+They work wherever a material id does, layers and dirt included. Painted, weathered or rusted metal stays a spectrum. The optical constants are tables of the package ([optics](physics/optics.md)); a run cites them in `ATTRIBUTION.md`. A sensor band outside a table (zinc below 360 nm, stainless steel above 2500 nm) is refused. In `surface_reflectance` and the 3D view the material stands as its reflectance at normal incidence (glass: pane and interior).
+
+**Roughness.** Float glass is very flat: a specification for solar-mirror glass allows about ±1 mrad of slope (Sandia report CSP-1598, seen only in a search summary), against the 4.7 mrad radius of the sun. The default of 0.01, the smallest rough value, is a choice and not a measurement: with 0 a flat facade glints only at an exact angle. Use 0 for a mirror-flat pane.
+
+**Assumed, not measured:** 4 mm for windows, 5 mm for windscreens, green car side windows (the recipes).
+
 ### Layered surfaces
 
 A material may instead be a surface of a base and layers that cover it (ADR-0002): markings,

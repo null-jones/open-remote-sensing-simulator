@@ -21,6 +21,8 @@ amounts with no published source are marked "chosen".
 pack and draws the rest by hand; materials whose id starts with `illustrative_` are not
 measurements. `measured` uses measured asphalt and concrete too; `illustrative` uses none.
 
+Glass is physical, not drawn: building windows are 4 mm clear panes, windscreens 5 mm clear, car side windows 4 mm green ([glass and bare metal](specs.md#glass-and-bare-metal)). The thicknesses and the green tint are assumptions. Bare metal slots keep their drawn spectra.
+
 The hand-drawn spectra of green vegetation (`grass_lush`, `grass_thin`, `needles`, `weeds`,
 `leaves`) now have the red absorption and the red edge; before, red came out brighter than green
 and conifers and weeds looked brown. Images and documents of recipes with conifers or weeds, and

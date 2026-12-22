@@ -42,7 +42,7 @@ def test_assets_replace_primitives_and_bind_slots_by_class(library: AssetLibrary
     paints = {c["slots"]["body"] for c in cars}
     assert len(paints) >= 3
     assert all("car_" in p for p in paints)
-    assert {c["slots"]["windscreen"] for c in cars} == {"illustrative_glass"}
+    assert {c["slots"]["windscreen"] for c in cars} == {"windscreen"}
     assert {c["slots"]["trim"] for c in cars} == {"illustrative_car_black"}
     assert meshes(document, "tree")
     assert meshes(document, "shrub")

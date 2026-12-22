@@ -71,7 +71,7 @@ def test_placement_of_models(library: AssetLibrary) -> None:
     assert any(p["transform"].get("scale", [1.0])[0] < 0.99 for p in plants)
     assert {o["transform"]["translation_m"][2] for o in of(document, "shrub")} == {0.12}
     windows = {car["slots"]["windows"] for car in of(document, "vehicle")}
-    assert windows == {"illustrative_glass"}
+    assert windows == {"side_window"}
 
 
 def test_crowns_stay_out_of_the_building_and_each_other(library: AssetLibrary) -> None:

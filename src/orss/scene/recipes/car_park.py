@@ -1003,7 +1003,7 @@ def _cars(
                 "type": "layered",
                 "base": {"material": material},
                 "layers": [
-                    {"type": "markings", "name": "glazing", "material": use("glass"),
+                    {"type": "markings", "name": "glazing", "material": use("windscreen"),
                      "strokes": glass}
                 ],
             }  # fmt: skip

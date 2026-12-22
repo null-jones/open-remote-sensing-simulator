@@ -74,6 +74,7 @@ from orss.services.run.credits import ATTRIBUTION_NAME, attribution_text
 from orss.services.run.estimate import STRIP_BYTES, RunEstimate, memory_budget_bytes
 from orss.services.run.fills import fill_brief, fill_note
 from orss.services.run.live import LivePreview, PreviewSink, live_preview
+from orss.services.run.materials import used_constants
 from orss.services.run.notes import (
     brief_notes,
     glint_notes,
@@ -504,7 +505,9 @@ def _write(
     layers = _layers(plan, made.spectral, made.truth, _outputs(plan))
     layers += _noise_layers(made)
     write_zarr(Product(layers, provenance), staging, PRODUCT_NAME)
-    credit = attribution_text(plan.credits, plan.spectra, plan.attributions)
+    credit = attribution_text(
+        plan.credits, plan.spectra, plan.attributions, used_constants(plan.bundle.expanded_scene)
+    )
     if credit:
         (staging / ATTRIBUTION_NAME).write_text(credit, encoding="utf-8")
     warnings = _warning_texts(plan, environment)

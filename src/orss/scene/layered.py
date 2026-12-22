@@ -38,7 +38,8 @@ import numpy.typing as npt
 
 from orss.errors import InvalidSurfaceParameterError
 from orss.scene.scatter import expand_scatter
-from orss.scene.spec.models import ClassSpectrum, Material, SceneObject, SceneSpec, SpectrumSource
+from orss.scene.smooth import reflectance_of
+from orss.scene.spec.models import ClassSpectrum, SceneObject, SceneSpec, SpectrumSource
 from orss.scene.spec.surface_checks import bay_lines
 from orss.scene.spec.surfaces import (
     ArcStroke,
@@ -370,8 +371,8 @@ class _Table:
     def add(self, material: str | None, class_id: str | None, factor: float = 1.0) -> int:
         if material is not None:
             entry = self.scene.materials[material]
-            assert isinstance(entry, Material)  # noqa: S101 - checked by the scene model
-            name, spectrum = material, entry.reflectance
+            assert not isinstance(entry, LayeredMaterial)  # noqa: S101 - scene model
+            name, spectrum = material, reflectance_of(entry)
         else:
             assert class_id is not None  # noqa: S101 - checked by the scene model
             name = f"class:{class_id}"

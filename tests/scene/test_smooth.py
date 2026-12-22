@@ -1,0 +1,156 @@
+"""Glass and bare metal in scene documents."""
+
+from typing import Any
+
+import numpy as np
+import pytest
+
+from orss.render.materials import SPECULAR, Specular
+from orss.render.optical_constants import named_constants
+from orss.render.scene import compile_scene
+from orss.scene.smooth import optical_grid, reflectance_of
+from orss.scene.spec import SceneSpec
+from orss.scene.spec.models import GlassMaterial, MetalMaterial
+
+STROKE = {"type": "segment", "start_m": [0, 0], "end_m": [1, 0], "width_m": 0.2}
+
+
+def scene(materials: dict[str, Any], **parts: Any) -> dict[str, Any]:
+    return {
+        "kind": "scene",
+        "schema_version": 0,
+        "sun": {"type": "angles", "solar_zenith_deg": 40.0, "solar_azimuth_deg": 150.0},
+        "ground": {"material": "grey"},
+        "materials": {"grey": {"reflectance": 0.3}, **materials},
+        **parts,
+    }
+
+
+def box(material: str, **more: Any) -> dict[str, Any]:
+    return {
+        "objects": {
+            "thing": {
+                "geometry": {"type": "box", "size_m": [1, 1, 1]},
+                "material": material,
+                "instance_id": 1,
+                "semantic_class": "thing",
+                **more,
+            }
+        }
+    }
+
+
+def specular_entries(compiled: Any) -> list[Specular]:
+    return [m for m in compiled.materials.materials if isinstance(m, Specular)]
+
+
+def test_the_defaults() -> None:
+    spec = SceneSpec.model_validate(
+        scene({"a": {"type": "glass"}, "b": {"type": "metal", "metal": "zinc"}})
+    )
+    glass, metal = spec.materials["a"], spec.materials["b"]
+    assert isinstance(glass, GlassMaterial)
+    assert isinstance(metal, MetalMaterial)
+    assert (glass.glass, glass.thickness_mm, glass.roughness) == ("clear", 4.0, 0.01)
+    assert glass.interior.type == "constant"
+    assert glass.interior.value == 0.05
+    assert metal.roughness == 0.2
+    again = SceneSpec.model_validate(spec.model_dump(mode="json"))
+    assert again == spec
+
+
+@pytest.mark.parametrize(
+    ("material", "says"),
+    [
+        ({"type": "glass", "roughness": 0.005}, "(?s)roughness.*0 \\(perfectly smooth\\)"),
+        ({"type": "glass", "glass": "blue"}, "glass"),
+        ({"type": "glass", "interior": 1.5}, "interior"),
+        ({"type": "glass", "thickness_mm": 0}, "thickness_mm"),
+        ({"type": "metal"}, "metal"),
+        ({"type": "metal", "metal": "brass"}, "metal"),
+        ({"type": "metal", "metal": "zinc", "reflectance": 0.5}, "reflectance"),
+    ],
+)
+def test_what_is_refused_names_the_field(material: dict[str, Any], says: str) -> None:
+    with pytest.raises(ValueError, match=says):
+        SceneSpec.model_validate(scene({"a": material}))
+
+
+def test_glass_and_metal_have_no_brightness() -> None:
+    layered = {
+        "type": "layered",
+        "base": {"material": "grey"},
+        "layers": [
+            {
+                "type": "markings",
+                "name": "glazing",
+                "material": "pane",
+                "brightness": {"cv": 0.1, "patch_m": 0.5},
+                "strokes": [
+                    {"type": "segment", "start_m": [0, 0], "end_m": [1, 0], "width_m": 0.2}
+                ],
+            }
+        ],
+    }
+    with pytest.raises(ValueError, match="brightness"):
+        SceneSpec.model_validate(scene({"pane": {"type": "glass"}, "top": layered}))
+
+
+@pytest.mark.parametrize(
+    ("material", "name"),
+    [
+        ({"type": "glass", "glass": "green", "thickness_mm": 5, "roughness": 0}, "glass_green"),
+        ({"type": "metal", "metal": "zinc"}, "zinc"),
+    ],
+)
+def test_the_compiled_material_is_the_fresnel_one(material: dict[str, Any], name: str) -> None:
+    compiled = compile_scene(SceneSpec.model_validate(scene({"a": material}, **box("a"))))
+    (found,) = specular_entries(compiled)
+    assert "a" in compiled.labels.materials
+    grid = optical_grid(name)
+    constants = named_constants(name)
+    if material["type"] == "metal":
+        want = Specular.metal("want", constants, 0.2, grid)
+        assert found.transmittance_nodes is None
+    else:
+        from orss.render.materials import constant_curve
+
+        want = Specular.pane(
+            "want", constants, 0.0, grid, thickness_mm=5.0, interior=constant_curve(0.05)
+        )
+    assert np.array_equal(found.reflectance_nodes, want.reflectance_nodes)
+    assert found.alpha == want.alpha
+
+
+def test_the_stand_in_is_the_reflectance_at_normal_incidence() -> None:
+    n, k = named_constants("zinc").evaluate(np.array([550.0]))
+    index = complex(n[0], k[0])
+    want = abs((index - 1) / (index + 1)) ** 2
+    spectrum = reflectance_of(MetalMaterial(type="metal", metal="zinc"))
+    assert spectrum.type == "tabulated"
+    assert np.interp(550.0, spectrum.wavelength_nm, spectrum.values) == pytest.approx(want, 1e-9)
+    assert (spectrum.wavelength_nm[0], spectrum.wavelength_nm[-1]) == (360.0, 3000.0)
+
+
+def test_glass_on_a_layered_and_on_a_dirty_surface_stays_glass() -> None:
+    layered = {
+        "type": "layered",
+        "base": {"material": "grey"},
+        "layers": [
+            {
+                "type": "markings",
+                "name": "glazing",
+                "material": "pane",
+                "strokes": [
+                    {"type": "segment", "start_m": [0, 0], "end_m": [1, 0], "width_m": 0.2}
+                ],
+            }
+        ],
+    }
+    materials = {"pane": {"type": "glass"}, "top": layered, "mud": {"reflectance": 0.2}}
+    for parts in (box("top"), box("pane", dirt={"material": "mud", "amount": 0.3})):
+        compiled = compile_scene(SceneSpec.model_validate(scene(materials, **parts)))
+        assert specular_entries(compiled)
+        assert compiled.materials.has_specular
+        assert (compiled.materials.kind == SPECULAR).any()
+        assert compiled.layered is not None
