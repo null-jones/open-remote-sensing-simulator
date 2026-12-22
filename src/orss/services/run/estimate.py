@@ -1,0 +1,187 @@
+"""What a run will need, from its documents alone: nothing is rendered, no material pack is
+loaded and no mesh is read, so it is cheap enough to do before anything starts and safe to do
+for a client's project.
+
+Disk is what the pipeline writes. Time and memory are rough: rates measured on the example
+runs on an eight-core Mac with Embree, 2026-12.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+from dataclasses import dataclass, replace
+
+from orss.services.geometry.camera import Camera
+from orss.services.run.accuracy import noise_wavelengths
+from orss.services.run.materials import used_materials
+from orss.services.specs.crosscheck import RunBundle
+
+__all__ = [
+    "MEMORY_BUDGET_VARIABLE",
+    "PreviewSettings",
+    "RunEstimate",
+    "estimate_run",
+    "memory_budget_bytes",
+    "run_camera",
+]
+
+#: Environment variable that limits the memory a run may plan to use, in GB (10^9 bytes).
+MEMORY_BUDGET_VARIABLE = "ORSS_MEMORY_BUDGET_GB"
+#: Bytes of an assembly strip's spectra (the pipeline sizes its strips by it).
+STRIP_BYTES = 32 * 1024 * 1024
+#: Sky bases of the multiple-scattering atmosphere at most: isotropic and eight shapes.
+SKY_BASES = 9
+
+_ATMOSPHERE_S = 4.0
+_BUILD_S = 2.5
+_SAMPLES_PER_S = 5.0e5
+_ASSEMBLY_POINTS_PER_S = 1.2e7
+#: The range quoted around the modelled time: a little faster on a quiet machine (the car park
+#: demo, modelled at about 4 minutes, has run in 3.6), much slower on a busy or smaller one.
+_FAST_FACTOR = 0.7
+_SLOW_FACTOR = 3.0
+_PROCESS_BYTES = 600_000_000
+#: The store's metadata (with provenance), the picture and the summary, whatever the size.
+_METADATA_BYTES = 1_000_000
+_TILE_BYTES = 250_000_000
+
+
+@dataclass(frozen=True)
+class PreviewSettings:
+    """What ``preview`` reduces."""
+
+    max_side_px: int = 320
+    samples_per_pixel: int = 8
+    transfer_step_nm: float = 10.0
+
+
+@dataclass(frozen=True)
+class RunEstimate:
+    """What a run needs. ``scratch_bytes`` is removed when the run ends; ``disk_bytes`` is the
+    peak while it runs (scratch and output)."""
+
+    rows: int
+    columns: int
+    samples_per_pixel: int
+    time_s: float
+    time_max_s: float
+    memory_bytes: int
+    scratch_bytes: int
+    output_bytes: int
+
+    @property
+    def disk_bytes(self) -> int:
+        return self.scratch_bytes + self.output_bytes
+
+    def describe(self) -> str:
+        """One line for a person or a model."""
+        return (
+            f"{self.columns} x {self.rows} pixels at {self.samples_per_pixel} samples: "
+            f"{_duration(self.time_s)} to {_duration(self.time_max_s)}, at most about "
+            f"{self.memory_bytes / 1e9:.1f} GB of memory and {self.disk_bytes / 1e9:.2f} GB of "
+            "disk while it runs"
+        )
+
+
+def _duration(seconds: float) -> str:
+    if seconds < 90:
+        return f"{max(1, round(seconds))} s"
+    if seconds < 5400:
+        return f"{round(seconds / 60)} min"
+    return f"{seconds / 3600:.1f} h"
+
+
+def memory_beside_renderer(pixels: int) -> int:
+    """Bytes the run itself holds besides the renderer: assembly strips and the picture."""
+    return 4 * STRIP_BYTES + pixels * 3 * 8 * 2
+
+
+def run_camera(bundle: RunBundle, preview: bool, settings: PreviewSettings | None = None) -> Camera:
+    """The run's camera; a preview sees the same ground with fewer, larger pixels."""
+    camera = Camera.of(bundle.sensor, bundle.acquisition)
+    if not preview:
+        return camera
+    limit = (settings or PreviewSettings()).max_side_px
+    factor = max(1.0, max(camera.rows, camera.columns) / limit)
+    return replace(
+        camera,
+        rows=max(1, round(camera.rows / factor)),
+        columns=max(1, round(camera.columns / factor)),
+        nadir_gsd_m=camera.nadir_gsd_m * factor,
+    )
+
+
+def memory_budget_bytes() -> int:
+    """``ORSS_MEMORY_BUDGET_GB``, else 80 % of the machine's memory."""
+    given = os.environ.get(MEMORY_BUDGET_VARIABLE)
+    if given:
+        try:
+            return int(float(given) * 1e9)
+        except (ValueError, OverflowError):
+            pass
+    try:
+        return int(0.8 * os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"))
+    except (AttributeError, ValueError, OSError):  # pragma: no cover - not POSIX
+        return 8_000_000_000
+
+
+def estimate_run(
+    bundle: RunBundle, *, preview: bool = False, settings: PreviewSettings | None = None
+) -> RunEstimate:
+    """The needs of a loaded run."""
+    settings = settings or PreviewSettings()
+    run = bundle.run
+    camera = run_camera(bundle, preview, settings)
+    pixels = camera.rows * camera.columns
+    samples, step = run.samples_per_pixel, run.transfer_step_nm
+    if preview:
+        samples = min(samples, settings.samples_per_pixel)
+        step = max(step, settings.transfer_step_nm)
+    grid = bundle.spectral_grid.wavelengths_nm()
+    nodes = max(math.ceil((grid[-1] - grid[0]) / step - 1e-9), 1) + 1
+    bands = len(bundle.sensor.band_table())
+    clear = bundle.atmosphere.model.type == "none"
+    bases = 1 if clear else SKY_BASES
+    materials = len(used_materials(bundle.expanded_scene))
+    outputs = {"instance_mask" if o == "instance_id" else o for o in run.outputs}
+
+    # Bytes per pixel of each array, as the pipeline writes them.
+    layers = {
+        "radiance": 4 * bands,
+        "toa_reflectance": 4 * bands,
+        "surface_reflectance": 4 * bands,
+        "dn": 3 * bands,  # digital numbers and saturation flags
+        "instance_mask": 4,
+        "class_mask": 2,
+        "material_id": 2,
+        "abundance": 4 * materials,
+        "shadow_fraction": 4,
+        "height": 4,
+    }
+    scratch = (1 + bases) * nodes * 4 + 4 * bands  # transfer, and radiance always
+    if "surface_reflectance" in outputs:
+        scratch += nodes * 4
+    scratch += sum(size for name, size in layers.items() if name in outputs - {"radiance"})
+    output = sum(size for name, size in layers.items() if name in outputs) + 3  # and the picture
+    noisy = len(noise_wavelengths(grid, samples)) if run.noise_estimate else 0
+    if noisy:
+        # four estimates of every channel, the shadow map and the layer itself
+        scratch += noisy * 4 * (4 * (1 + bases) + 1) + 4
+        output += noisy * 4
+
+    render = pixels * samples / _SAMPLES_PER_S
+    assembly = pixels * len(grid) / _ASSEMBLY_POINTS_PER_S
+    seconds = (0.2 if clear else _ATMOSPHERE_S) + _BUILD_S + render + assembly
+    workers = min(os.cpu_count() or 1, 8)
+    memory = _PROCESS_BYTES + workers * _TILE_BYTES + memory_beside_renderer(pixels)
+    return RunEstimate(
+        camera.rows,
+        camera.columns,
+        samples,
+        _FAST_FACTOR * seconds,
+        _SLOW_FACTOR * seconds + 10.0,
+        memory,
+        pixels * scratch,
+        pixels * output + _METADATA_BYTES,
+    )

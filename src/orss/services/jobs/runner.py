@@ -300,13 +300,14 @@ class _ProjectInfo(NamedTuple):
     project_id: str | None
 
 
-def _estimate_of(op: ResolvedOperation, instance: BaseModel) -> CostEstimate | None:
+def _estimate_of(op: ResolvedOperation, instance: BaseModel, *run: object) -> CostEstimate | None:
     """The estimator's answer. An estimator is the operation author's code: whatever it raises
     (including a pydantic error for an invalid ``CostEstimate``) is the author's bug and
-    propagates; a wrong return type is one too."""
+    propagates; a wrong return type is one too. The estimator of an operation that
+    ``needs_run`` is also given the project's root and the pinned inputs at submit."""
     if op.estimator is None:
         return None
-    estimate = op.estimator(instance)
+    estimate = op.estimator(instance, *run)
     if not isinstance(estimate, CostEstimate):
         raise TypeError(
             f"the cost estimator of {op.spec.name!r} must return a CostEstimate, got "
@@ -697,8 +698,14 @@ class JobRunner:
             raise InvalidJobRequestError("area, inputs and run_name need project or project_root")
         found = self._check_project(project_root, area, inputs, run_name, slug=slug)
         root, area_name, job_inputs = found.root, found.area, found.inputs
+        if op.spec.needs_run and not any(i.kind == "run" for i in job_inputs):
+            raise InvalidJobRequestError(
+                f"operation {operation!r} simulates one run of a project: give project and "
+                "run_name",
+                field_errors=[("run_name", "required")],
+            )
         free_dir = self._check_free_dir(output_dir, check_empty=False)
-        estimate = _estimate_of(op, instance)
+        estimate = _estimate_of(op, instance, *((root, job_inputs) if op.spec.needs_run else ()))
         parameters_size = len(json.dumps(data, allow_nan=False).encode("utf-8"))
         if parameters_size > MAX_RECORD_BYTES // 2:
             raise InvalidJobParametersError(

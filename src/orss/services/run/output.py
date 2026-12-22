@@ -1,0 +1,259 @@
+"""The output directory of a run: what may be replaced, and how nothing half-made is left.
+
+A run is assembled in a staging directory and moved into place when complete. ``summary.json``
+lists every file the run wrote; only those are ever removed again. The staging directory is
+removed when the run ends in any way: by the run itself, by a small watcher process if the run
+is killed, and by a later run if both died.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from types import FrameType
+
+from orss.errors import RunOutputError
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows: no locks, so no sweeping
+    fcntl = None  # type: ignore[assignment]
+
+__all__ = [
+    "MARKER",
+    "PRODUCT_NAME",
+    "QUICKLOOK_NAME",
+    "SUMMARY_NAME",
+    "Terminated",
+    "check_output",
+    "release_lock",
+    "replace_output",
+    "staging_directory",
+    "stop_on_sigterm",
+    "sweep_dead_runs",
+    "written_files",
+]
+
+PRODUCT_NAME = "product.zarr"
+QUICKLOOK_NAME = "quicklook.png"
+SUMMARY_NAME = "summary.json"
+#: ``kind`` of a run's summary.
+MARKER = "orss.run_output"
+_LOCK = ".lock"
+#: Files a file browser adds on its own; they never stand in the way.
+_IGNORED = frozenset({".DS_Store"})
+_MAX_SUMMARY_BYTES = 10_000_000
+_NAMED = 5
+# Waits for the run's end of the pipe to close, then removes what the run left behind.
+_WATCHER = (
+    "import shutil, sys\nsys.stdin.buffer.read()\nshutil.rmtree(sys.argv[1], ignore_errors=True)\n"
+)
+
+
+class Terminated(KeyboardInterrupt):
+    """The process was asked to stop (SIGTERM)."""
+
+
+def written_files(directory: Path) -> list[str]:
+    """Every file under ``directory`` as relative POSIX paths, sorted, lock files aside."""
+    found = []
+    for folder, _, names in os.walk(directory):
+        relative = Path(folder).relative_to(directory)
+        found += [(relative / n).as_posix() for n in names if n != _LOCK]
+    return sorted(found)
+
+
+def _manifest(output: Path) -> frozenset[str] | None:
+    """The files the run in ``output`` says it wrote; ``None`` if it does not hold a run."""
+    marker = output / SUMMARY_NAME
+    try:
+        if marker.is_symlink() or not marker.is_file():
+            return None
+        if marker.stat().st_size > _MAX_SUMMARY_BYTES:
+            return None
+        summary = json.loads(marker.read_text(encoding="utf-8"))
+        if summary.get("kind") != MARKER:
+            return None
+        files = summary.get("files", [])
+        return frozenset(f for f in files if isinstance(f, str))
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+def _strangers(output: Path, files: frozenset[str]) -> list[str]:
+    """What is in ``output`` that the earlier run did not write."""
+    folders = {p.as_posix() for f in files for p in Path(f).parents}
+    found: list[str] = []
+    pending = [output]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                name = Path(entry.path).relative_to(output).as_posix()
+                if entry.is_dir(follow_symlinks=False):
+                    if name in folders:
+                        pending.append(Path(entry.path))
+                    else:
+                        found.append(f"{name}/")
+                elif entry.name not in _IGNORED and (entry.is_symlink() or name not in files):
+                    found.append(name)
+    return sorted(found)
+
+
+def check_output(output: Path, overwrite: bool) -> None:
+    """Refuse an output directory that holds anything but, with ``overwrite``, exactly what an
+    earlier run wrote.
+
+    Raises:
+        RunOutputError: naming what is in the way.
+    """
+    if output.is_symlink() or (output.exists() and not output.is_dir()):
+        raise RunOutputError(f"{output} exists and is not a directory; choose another --output")
+    if not output.exists() or all(p.name in _IGNORED for p in output.iterdir()):
+        return
+    files = _manifest(output)
+    if files is None:
+        raise RunOutputError(
+            f"{output} is not empty and does not hold an earlier run; choose another --output"
+        )
+    if not overwrite:
+        raise RunOutputError(f"{output} already holds a run; pass --overwrite to replace it")
+    if not files:
+        raise RunOutputError(
+            f"the run in {output} does not list the files it wrote, so none of them can be "
+            "removed safely; delete the directory yourself or choose another --output"
+        )
+    strangers = _strangers(output, files)
+    if strangers:
+        more = len(strangers) - _NAMED
+        raise RunOutputError(
+            f"{output} holds what the earlier run did not write: "
+            f"{', '.join(strangers[:_NAMED])}{f' and {more} more' if more > 0 else ''}; move "
+            "these away or choose another --output"
+        )
+
+
+def _remove_written(directory: Path, files: frozenset[str]) -> None:
+    """Remove the listed files (never through a link) and the directories that leaves empty."""
+    for folder, folders, names in os.walk(directory, topdown=False):
+        relative = Path(folder).relative_to(directory)
+        for name in names:
+            if name in _IGNORED or (relative / name).as_posix() in files:
+                Path(folder, name).unlink(missing_ok=True)
+        for name in folders:
+            path = Path(folder, name)
+            if not path.is_symlink() and not any(path.iterdir()):
+                path.rmdir()
+    if not any(directory.iterdir()):
+        directory.rmdir()
+
+
+def replace_output(staging: Path, output: Path, token: str, overwrite: bool) -> str | None:
+    """Move the finished ``staging`` directory to ``output``, replacing an earlier run.
+
+    Returns:
+        A warning if something appeared in the earlier run's directory meanwhile and was kept.
+    """
+    check_output(output, overwrite)
+    if not output.exists():
+        staging.replace(output)
+        return None
+    files = _manifest(output) or frozenset()
+    old = output.parent / f".{output.name}.old-{token}"
+    output.replace(old)
+    try:
+        staging.replace(output)
+    except OSError:
+        old.replace(output)
+        raise
+    _remove_written(old, files)
+    if old.exists():
+        return f"files added to the earlier output while the run finished are kept in {old}"
+    return None
+
+
+def _locked(path: Path) -> int | None:
+    """An open descriptor holding the lock of ``path``, or ``None`` if another process does."""
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(descriptor)
+        return None
+    return descriptor
+
+
+def sweep_dead_runs(parent: Path, name: str) -> None:
+    """Remove the staging directories of runs into ``parent/name`` whose process is gone.
+    A live run holds its directory's lock and is left alone."""
+    if fcntl is None or not parent.is_dir():  # pragma: no cover - Windows
+        return
+    for path in parent.iterdir():
+        lock = path / _LOCK
+        if not path.name.startswith(f".{name}.partial-") or path.is_symlink():
+            continue
+        if lock.is_symlink() or not lock.is_file():
+            continue
+        descriptor = _locked(lock)
+        if descriptor is not None:
+            try:
+                shutil.rmtree(path, ignore_errors=True)
+            finally:
+                os.close(descriptor)
+
+
+@contextmanager
+def staging_directory(staging: Path) -> Iterator[Path]:
+    """Make ``staging``, keep it locked while the run lives, and remove what remains of it."""
+    staging.mkdir()
+    descriptor = None
+    watcher = None
+    try:
+        if fcntl is not None:
+            descriptor = _locked(staging / _LOCK)
+        watcher = subprocess.Popen(  # noqa: S603 - our interpreter and a fixed program
+            [sys.executable, "-I", "-S", "-c", _WATCHER, str(staging)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        yield staging
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+        if watcher is not None:
+            assert watcher.stdin is not None  # noqa: S101
+            watcher.stdin.close()
+            watcher.wait()
+        if descriptor is not None:
+            os.close(descriptor)
+
+
+def release_lock(staging: Path) -> None:
+    """Drop the lock file from a finished ``staging`` just before it becomes the output."""
+    (staging / _LOCK).unlink(missing_ok=True)
+
+
+@contextmanager
+def stop_on_sigterm() -> Iterator[None]:
+    """Turn SIGTERM into :class:`Terminated`, so that a run cleans up as for Ctrl-C.
+    Only in the main thread (elsewhere signals cannot be handled)."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def stop(_signal: int, _frame: FrameType | None) -> None:
+        raise Terminated
+
+    previous = signal.signal(signal.SIGTERM, stop)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)

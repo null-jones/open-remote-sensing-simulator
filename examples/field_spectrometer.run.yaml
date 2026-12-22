@@ -1,4 +1,5 @@
 # The geolocated field seen by an airborne spectrometer at a high, dry site.
+# The scene's library ids are placeholders, so `orss run` refuses it until they name real spectra.
 kind: run
 schema_version: 0
 metadata:
