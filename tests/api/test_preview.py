@@ -313,7 +313,10 @@ def test_c5_cache_headers_and_conditional_requests(
 
     go(server, job_id)
     ended(client, job_id, "succeeded")
-    assert preview(client, job_id)["picture"] == "final"
+    finished = preview(client, job_id)
+    assert finished["picture"] == "final"
+    # the product is named at once, without waiting for the list of products
+    assert finished["product_id"] == f"{job_id}~product.zarr"
     head = client.head(url)
     assert head.status_code == 200
     assert head.headers["x-orss-preview-version"] == "final"

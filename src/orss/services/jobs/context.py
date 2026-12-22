@@ -151,6 +151,17 @@ class ProgressReporter:
             if self._last is not None:
                 self._write(self._last.fraction)
 
+    def withdraw_preview(self) -> None:
+        """Take the picture back, when no newer one will come: a picture and figures that no
+        longer move would read as the run's own. Best effort; counts as a change."""
+        directory = self._progress_path.parent
+        for name in ("preview.json", "preview.png"):  # the state first: it holds the figures
+            with contextlib.suppress(OSError):
+                (directory / name).unlink(missing_ok=True)
+        with self._lock:
+            if self._last is not None:
+                self._write(self._last.fraction)
+
     def log(self, message: str) -> None:
         """Append one line (truncated to :data:`MAX_LOG_LINE_CHARS`) to the job's log.
 

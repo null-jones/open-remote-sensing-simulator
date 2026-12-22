@@ -76,6 +76,10 @@ class Sink:
     def __init__(self) -> None:
         self.pictures: list[tuple[bytes, LiveState]] = []
         self.lines: list[str] = []
+        self.withdrawn = 0
+
+    def withdraw_preview(self) -> None:
+        self.withdrawn += 1
 
     def publish_preview(self, image: bytes, state: str) -> None:
         self.pictures.append((image, LiveState.model_validate_json(state)))
@@ -436,6 +440,7 @@ def test_c7_a_failing_preview_changes_nothing_and_says_so_once(
     assert files_of(tmp_path / "on") == files_of(tmp_path / "off")
     assert len(sink.lines) == 1
     assert "live preview stopped" in sink.lines[0]
+    assert sink.withdrawn == 1, "figures that no longer move are taken back"
 
 
 def test_c6_cancelling_during_the_coarse_pass_stops_the_run(
@@ -621,7 +626,16 @@ def test_c5_the_noise_figure_and_the_time_left(
     assert state.noise.relative_standard_error == pytest.approx(
         (0.02 * 128 * 128 + 0.2 * 44 * 44) / done, rel=1e-9, abs=0
     )
-    assert state.seconds_left == pytest.approx(100.0 * (90000 - done) / done, rel=0.02)
+    # the finishing (assembly, blur, noise, writing) is still to come after the last pixel
+    grid = found.plan.grid.wavelength_nm.size
+    finishing = 90000 * grid / live.FINISH_POINTS_PER_S
+    assert finishing > 1.0
+    assert state.seconds_left == pytest.approx(
+        100.0 * (90000 - done) / done + finishing, abs=0.5, rel=0
+    )
+    assert state.samples_done == done * 8, "of the finished pixels only"
+    assert state.samples_total == 90000 * 8
+    assert state.quick is False
     found._tiles += ["coarse"] * 12  # 2 of 21: less than a tenth
     found._publish()
     assert sink.pictures[-1][1].seconds_left is None

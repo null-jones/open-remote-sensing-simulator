@@ -86,6 +86,9 @@ _REFINE_OVER_S = 30.0
 #: Least time between two pictures, s, and as a multiple of what the last one cost.
 MIN_INTERVAL_S = 2.0
 _COST_MULTIPLE = 30.0
+#: Points (pixel x spectral sample) a second of what follows the last tile: assembly, blur, noise
+#: estimate and writing together (the car park demo: 1.2 million pixels x 471 in about 110 s).
+FINISH_POINTS_PER_S = 5e6
 _SEED_TAG = 0x5056
 _CHUNK_ROWS = 32
 
@@ -94,6 +97,8 @@ class PreviewSink(Protocol):
     """Where the pictures go (a job's progress reporter)."""
 
     def publish_preview(self, image: bytes, state: str) -> None: ...
+
+    def withdraw_preview(self) -> None: ...
 
     def log(self, message: str) -> None: ...
 
@@ -281,6 +286,8 @@ class LivePreview:
         if self.failed:
             return
         self.failed = True
+        with contextlib.suppress(Exception):
+            self.sink.withdraw_preview()
         with contextlib.suppress(Exception):
             self.sink.log(
                 f"the live preview stopped ({type(exc).__name__}: {exc}); the run is not affected"
@@ -519,8 +526,8 @@ class LivePreview:
         # an estimate from the first tile or two would be far off, and the finishing is unknown
         if self._stage == "rendering" and done * 10 >= len(self._tiles) and self._pixels_done:
             elapsed = time.monotonic() - self._started
-            assembly = total * plan.grid.size / 1.2e7
-            left = elapsed * (total - self._pixels_done) / self._pixels_done + assembly
+            finishing = total * plan.grid.size / FINISH_POINTS_PER_S
+            left = elapsed * (total - self._pixels_done) / self._pixels_done + finishing
         self._version += 1
         # the number travels in the picture, so that the two files cannot be mismatched
         info = PngImagePlugin.PngInfo()
@@ -535,6 +542,7 @@ class LivePreview:
                 relative_standard_error=self._noise_sum / self._noise_pixels,
             )
         state = LiveState(
+            quick=plan.preview,
             version=self._version,
             stage=self._stage,  # type: ignore[arg-type]
             width=canvas.columns,
