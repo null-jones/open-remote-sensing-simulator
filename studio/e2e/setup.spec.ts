@@ -1,4 +1,7 @@
 // WP-2.4d, first landing: Set up with the light, the air, the bands and Simulate.
+import { appendFileSync } from 'node:fs';
+import path from 'node:path';
+
 import type { APIRequestContext, Page } from '@playwright/test';
 
 import { createProject, expect, freePort, saveExample, Server, shot, test as base } from './server';
@@ -717,4 +720,88 @@ test('Undo never writes over somebody else’s later change', async ({ page, req
     seed: 7,
     atmosphere: { preset: 'midlatitude_summer_hazy' },
   });
+});
+
+test('Undo is not offered in another project', async ({ page, request }) => {
+  await flat(request, 'su-from');
+  await flat(request, 'su-onto');
+  await page.goto('/p/su-from');
+  await choose(page, 'Hazy');
+  await expect(toast(page).getByRole('button', { name: 'Undo' })).toBeVisible();
+  await page.getByRole('button', { name: /^Project / }).click();
+  await page
+    .getByRole('group', { name: 'Project menu' })
+    .getByRole('link', { name: /su-onto/ })
+    .click();
+  await expect(air(page, 'Clear')).toBeChecked();
+  await expect(toast(page)).toHaveCount(0);
+});
+
+test('with a file edited by hand, Simulate stays in reach and a change says where to look', async ({
+  page,
+  request,
+  server,
+}) => {
+  await flat(request, 'su-hand');
+  await page.goto('/p/su-hand');
+  await expect(simulate(page)).toBeEnabled();
+  appendFileSync(path.join(server.workspace, `su-hand/documents/runs/${RUN}.yaml`), '# by hand\n');
+  await expect(page.getByRole('region', { name: 'Files changed by hand' })).toBeVisible();
+  await expect(simulate(page)).toBeInViewport({ ratio: 1 });
+  await choose(page, 'Hazy');
+  await expect(toast(page)).toContainText('Edited on disk: not saved');
+  await still(page, '78-hand-edit');
+  await toast(page).getByRole('button', { name: 'Review' }).click();
+  await expect(page).toHaveURL(new RegExp(`/documents/run/${RUN}$`));
+});
+
+test('a typed value is applied by browser Back, and a reload is held while it saves', async ({
+  page,
+  request,
+}) => {
+  await flat(request, 'su-back');
+  await page.goto('/p/su-back/images');
+  await page.getByRole('link', { name: 'Set up', exact: true }).click();
+  const zenith = page.getByRole('textbox', { name: 'Zenith' });
+  await zenith.fill('44');
+  await page.goBack();
+  await expect
+    .poll(async () => (await document(request, 'su-back', 'scene', 'flat_site')).data.sun)
+    .toMatchObject({ solar_zenith_deg: 44 });
+
+  await page.goForward();
+  await expect(zenith).toHaveValue('44');
+  const held = () =>
+    page.evaluate(() => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+  expect(await held()).toBe(false);
+  await page.route(`**/documents/run/${RUN}`, async (route) => {
+    if (route.request().method() === 'PATCH')
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
+  await choose(page, 'Hazy');
+  expect(await held()).toBe(true);
+  await expect.poll(held).toBe(false);
+});
+
+test('nothing starts while a field is refused', async ({ page, request }) => {
+  await flat(request, 'su-refused');
+  const jobs: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().endsWith('/jobs')) jobs.push(r.url());
+  });
+  await page.goto('/p/su-refused');
+  await expect(simulate(page)).toBeEnabled();
+  const zenith = page.getByRole('textbox', { name: 'Zenith' });
+  await zenith.fill('99');
+  await simulate(page).click();
+  await expect(zenith).toBeFocused();
+  await expect(zenith).toHaveAttribute('aria-invalid', 'true');
+  await still(page, '79-refused');
+  await expect(page).toHaveURL(/\/p\/su-refused(\/view3d)?$/);
+  expect(jobs).toEqual([]);
 });
