@@ -561,8 +561,13 @@ Durations assume one to two engineers and are estimates.
 
 ### Phase 6: Thermal (MWIR/LWIR)
 
-- Emissivity from the library; atmospheric emission and downwelling; surface temperature from a heat-balance model or prescribed fields; day–night and history effects.
-- Validation against ECOSTRESS and Landsat TIRS scenes and published emissivity benchmarks.
+Design: [ADR-0007](adr/0007-thermal.md), 3 to 14 µm, packages WP-6.1 to 6.17. Built after optical v1.0; WP-6.0b (refuse thermal bands where emission is not simulated) comes now.
+
+- **Radiation first:** emission joins the path histories of the one trace; temperatures given by the user, sunlit and shaded; night runs. Needs no new data.
+- **Then the air:** a second gas table (HITRAN 689–3930 cm⁻¹, continuum from the user's own copy), path emission and downwelling; reflected sun in the MWIR; scattering last.
+- **Then a one-dimensional heat balance** with weather, shadow history and sky view from the renderer. Coupled three-dimensional heat transfer is out of scope.
+- **Instrument and labels:** NEdT, warm optics, two-point calibration, brightness temperature; surface temperature and emissivity truth.
+- Validation: closed forms (isothermal cavity, two plates), then a lake at night, ECOSTRESS, Landsat TIRS, SURFRAD and HyTES, subject to the owner's approval of the data.
 
 ### Phase 7: Active sensors
 
