@@ -268,7 +268,12 @@ def _is_partial(project: Path, product_id: str) -> bool:
 
 
 @contextmanager
-def _open(project: Path, product_id: str) -> Iterator[ZarrProduct]:
+def open_product(project: Path, product_id: str) -> Iterator[ZarrProduct]:
+    """The product of a project, open for reading.
+
+    Raises:
+        ProductNotFoundError, UnsafePathError.
+    """
     relative = _relative(product_id)
     try:
         if not isinstance(product_id, str) or "/" in product_id:
@@ -293,7 +298,7 @@ def product_revision(project: str | os.PathLike[str], product_id: str) -> str:
         ProductNotFoundError, UnsafePathError.
     """
     root = Path(project)
-    with _open(root, product_id):
+    with open_product(root, product_id):
         pass
     store = resolve_in_project(root, "outputs", _relative(product_id))
     digest = hashlib.sha256()
@@ -341,7 +346,7 @@ def list_products(
             partial=_is_partial(root, product_id),
         )
         try:
-            with _open(root, product_id) as product:
+            with open_product(root, product_id) as product:
                 summary = summary.model_copy(
                     update={"rows": product.rows, "cols": product.cols, "layers": product.names}
                 )
@@ -401,7 +406,7 @@ def describe_product(project: str | os.PathLike[str], product_id: str) -> Produc
         ProductNotFoundError, or another ProductError for an unreadable store.
     """
     root = Path(project)
-    with _open(root, product_id) as product:
+    with open_product(root, product_id) as product:
         georeference = product.georeference
         return ProductDetails(
             product_id=product_id,
@@ -457,7 +462,7 @@ def pixel_spectrum(
         ProductNotFoundError (no product or layer), InvalidProductError (a pixel outside the
         image).
     """
-    with _open(Path(project), product_id) as product:
+    with open_product(Path(project), product_id) as product:
         cube = _layer(product, layer)
         _check_index(row, "row", cube.shape[0])
         _check_index(col, "col", cube.shape[1])
@@ -489,7 +494,7 @@ def region_spectrum(
         ProductNotFoundError, InvalidProductError (a rectangle outside the image),
         LimitExceededError (more than ``MAX_REGION_SAMPLES`` values).
     """
-    with _open(Path(project), product_id) as product:
+    with open_product(Path(project), product_id) as product:
         cube = _cube(product, layer)
         height, width, bands = cube.shape
         _check_index(row, "row", height)
@@ -638,7 +643,7 @@ def render_layer(
     Raises:
         ProductNotFoundError, InvalidProductError (bad bands, window or options).
     """
-    with _open(Path(project), product_id) as product:
+    with open_product(Path(project), product_id) as product:
         source = _layer(product, layer)
         height, width = source.shape[:2]
         row = 0 if window[0] is None else window[0]
@@ -721,7 +726,7 @@ def label_image(
     ``(png, downsample_factor)``."""
     if not 1 <= max_dim <= 8192:
         raise InvalidProductError(f"max_dim must be from 1 to 8192; got {max_dim}")
-    with _open(Path(project), product_id) as product:
+    with open_product(Path(project), product_id) as product:
         source = _layer(product, layer)
         plane = _label_plane(source, band)
         nodata = _nodata_int(source)
@@ -756,7 +761,7 @@ def label_legend(
     Raises:
         LimitExceededError: more than ``MAX_LABEL_CLASSES`` distinct values.
     """
-    with _open(Path(project), product_id) as product:
+    with open_product(Path(project), product_id) as product:
         source = _layer(product, layer)
         values, counts = np.unique(_label_plane(source, band), return_counts=True)
         nodata = _nodata_int(source)

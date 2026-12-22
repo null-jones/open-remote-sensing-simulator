@@ -14,6 +14,7 @@ from orss.api.conditional import unchanged
 from orss.api.context import Context, ContextDep
 from orss.api.errors import ApiError
 from orss.errors import OrssError
+from orss.services.picks import PixelPicks, pick_pixels
 from orss.services.products import (
     ImageInfo,
     LabelLegend,
@@ -66,6 +67,12 @@ def products(
 @router.get(_PRODUCT, operation_id="getProduct")
 def product(slug: str, product_id: str, context: ContextDep) -> ProductDetails:
     return describe_product(context.project(slug), product_id)
+
+
+@router.get(_PRODUCT + "/picks", operation_id="getProductPicks")
+def picks(slug: str, product_id: str, context: ContextDep) -> PixelPicks:
+    """A few pixels on clearly different materials, to look at first."""
+    return pick_pixels(context.project(slug), product_id)
 
 
 def _cache_headers(context: Context, slug: str, product_id: str, key: object) -> dict[str, str]:

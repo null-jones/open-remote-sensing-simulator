@@ -81,6 +81,7 @@ from orss.services.run.estimate import STRIP_BYTES, RunEstimate, memory_budget_b
 from orss.services.run.fills import fill_brief, fill_note
 from orss.services.run.live import LivePreview, PreviewSink, live_preview
 from orss.services.run.notes import (
+    ILLUSTRATIVE,
     assumed_heights_note,
     brief_notes,
     key_notes,
@@ -506,7 +507,8 @@ def _write(
     stretch, quicklook = _quicklook(plan, made.tables, made.spectral["radiance"])
     Image.fromarray(quicklook, "RGB").save(staging / QUICKLOOK_NAME)
     labels = _labels(plan)
-    provenance = _provenance(plan, environment, labels, stretch, made.renderer)
+    materials = material_sources(plan.bundle)
+    provenance = _provenance(plan, environment, labels, stretch, made.renderer, materials)
     layers = _layers(plan, made.spectral, made.truth, _outputs(plan))
     layers += _noise_layers(made)
     write_zarr(Product(layers, provenance), staging, PRODUCT_NAME)
@@ -520,7 +522,6 @@ def _write(
     off_axis = made.view_angle
     if off_axis is not None and abs(off_axis.error) > VIEW_ERROR_WARNING:
         warnings.append(view_angle_text(off_axis))
-    materials = material_sources(plan.bundle)
     record = environment.provenance
     clear = plan.bundle.atmosphere.model.type == "none"
     notes = key_notes(
@@ -1146,12 +1147,28 @@ def _blur_record(plan: RunPlan, blur: SensorBlur) -> dict[str, Any]:
     }
 
 
+def _settings(plan: RunPlan, materials: dict[str, str]) -> dict[str, Any]:
+    """What the run was made with, as a person calls it, and which spectra were typed in."""
+    bundle = plan.bundle
+    scene, sensor, air = (
+        name or getattr(ref, "preset", None) or Path(str(getattr(ref, "path", ""))).stem
+        for name, ref in (
+            (bundle.scene.metadata.name, bundle.run.scene),
+            (bundle.sensor.metadata.name, bundle.run.sensor),
+            (bundle.atmosphere.metadata.name, bundle.run.atmosphere),
+        )
+    )
+    typed = sorted(n for n, t in materials.items() if t.startswith(ILLUSTRATIVE))
+    return {"scene": scene, "sensor": sensor, "air": air, "typed_materials": typed}
+
+
 def _provenance(
     plan: RunPlan,
     environment: Environment,
     labels: dict[str, Any],
     stretch: dict[str, Any],
     renderer: Renderer,
+    materials: dict[str, str],
 ) -> Provenance:
     blurred = {} if plan.blur is None else {"blur": _blur_record(plan, plan.blur)}
     extra = blurred | {
@@ -1171,6 +1188,7 @@ def _provenance(
         "geometry_problems": list(plan.geometry_problems),
         "quicklook_stretch": stretch,
         "preview": plan.preview,
+        "settings": _settings(plan, materials),
         "samples_per_pixel": plan.samples_per_pixel,
         "transfer_step_nm": float(plan.transfer_nm[1] - plan.transfer_nm[0]),
         "camera": {

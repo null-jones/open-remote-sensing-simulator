@@ -641,6 +641,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/products/{product_id}/picks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Picks
+         * @description A few pixels on clearly different materials, to look at first.
+         */
+        get: operations["getProductPicks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/runs/{name}/check": {
         parameters: {
             query?: never;
@@ -2037,6 +2057,20 @@ export interface components {
              */
             valid: boolean;
         };
+        /** PickedPixel */
+        PickedPixel: {
+            /** Col */
+            col: number;
+            /** Name */
+            name: string | null;
+            /** Row */
+            row: number;
+            /**
+             * Value
+             * @description The label at the pixel, if the product has labels.
+             */
+            value: number | null;
+        };
         /**
          * PinnedInput
          * @description What the run used for its scene, sensor or atmosphere.
@@ -2050,6 +2084,23 @@ export interface components {
             reference: string;
             /** Revision */
             revision: number | null;
+        };
+        /** PixelPicks */
+        PixelPicks: {
+            /**
+             * Label Layer
+             * @description The layer that says what each pixel is: a mask, or the abundance cube.
+             */
+            label_layer: string | null;
+            /**
+             * Names
+             * @description Label value to name.
+             */
+            names: {
+                [key: string]: string;
+            };
+            /** Picks */
+            picks: components["schemas"]["PickedPixel"][];
         };
         /**
          * PixelSize
@@ -4790,6 +4841,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RegionSpectrum"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getProductPicks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PixelPicks"];
                 };
             };
             /** @description The request was refused. */
