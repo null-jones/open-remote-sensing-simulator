@@ -3669,6 +3669,14 @@
               }
             ]
           },
+          "checks": {
+            "description": "Geometry check findings.",
+            "items": {
+              "$ref": "#/components/schemas/ViewCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
           "coarse": {
             "description": "Layered surfaces are baked coarsely; ask for full detail.",
             "title": "Coarse",
@@ -3723,14 +3731,6 @@
               }
             ],
             "title": "Origin M",
-            "type": "array"
-          },
-          "problems": {
-            "description": "Geometry checks' messages.",
-            "items": {
-              "type": "string"
-            },
-            "title": "Problems",
             "type": "array"
           },
           "revision": {
@@ -3797,7 +3797,7 @@
           "triangles",
           "stored_triangles",
           "glb_bytes",
-          "problems",
+          "checks",
           "notes",
           "material_notice"
         ],
@@ -4140,6 +4140,43 @@
           "footprint_m"
         ],
         "title": "ViewCamera",
+        "type": "object"
+      },
+      "ViewCheck": {
+        "additionalProperties": false,
+        "description": "One geometry check finding, short enough for a list.",
+        "properties": {
+          "advice": {
+            "description": "The check's whole message: where, and what would fix it.",
+            "title": "Advice",
+            "type": "string"
+          },
+          "more": {
+            "description": "Findings of the same check that have no line of their own.",
+            "title": "More",
+            "type": "integer"
+          },
+          "objects": {
+            "description": "The objects (or groups) it is about.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Objects",
+            "type": "array"
+          },
+          "text": {
+            "description": "One short line, such as `a overlaps b`.",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "objects",
+          "advice",
+          "more"
+        ],
+        "title": "ViewCheck",
         "type": "object"
       },
       "ViewGround": {

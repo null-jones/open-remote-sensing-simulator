@@ -300,7 +300,19 @@ def test_geometry_check_failures_are_marked_on_the_objects_they_name() -> None:
     found = {o.id: o.problems for o in view.info.objects}
     assert found["sunk"]
     assert not found["fine"]
-    assert view.info.problems
+    (check,) = [c for c in view.info.checks if "sunk" in c.objects]
+    assert check.text == "sunk is below the ground"
+    assert check.more == 0
+    assert "translation_m" in check.advice
+
+
+def test_each_overlapping_pair_has_its_own_short_line() -> None:
+    scene = scene_of({f"b{i}": box(i * 1.2, 0, 1, [2, 2, 2], i + 1) for i in range(14)})
+    lines = draw(scene).info.checks
+    pairs = [c for c in lines if " overlaps " in c.text]
+    assert len(pairs) == 10  # the first few have a line ...
+    assert all(len(c.objects) == 2 and c.text == " overlaps ".join(c.objects) for c in pairs)
+    assert [c.more for c in pairs] == [0] * 9 + [13 - 10]  # ... and the last counts the rest
 
 
 def test_too_many_triangles_are_refused_before_anything_is_baked(monkeypatch) -> None:

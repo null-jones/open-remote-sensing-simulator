@@ -262,7 +262,43 @@ test('failing a geometry check marks the object', async ({ page, request }) => {
   await expect(
     page.getByRole('button', { name: /north_box.*fails a geometry check/ }),
   ).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Geometry checks' })).toContainText('north_box');
+  const checks = page.getByRole('region', { name: 'Geometry checks' });
+  await expect(checks.getByRole('button', { name: 'north_box is below the ground' })).toBeVisible();
+  // The advice is behind the information mark, not on screen.
+  await expect(checks).not.toContainText('translation_m');
+  await checks.getByRole('button', { name: 'About: north_box is below the ground' }).click();
+  await expect(checks).toContainText('translation_m');
+});
+
+test('a check line selects and frames what it names', async ({ page, request }) => {
+  await project(request, 'pairs');
+  // west_box pushed into east_box
+  await put(
+    request,
+    'pairs',
+    'scene',
+    'met',
+    COMPASS.replace('translation_m: [-12, 0, 1]', 'translation_m: [11, 0, 1]'),
+  );
+  await page.goto('/p/pairs/view3d/scene/met');
+  await drawn(page);
+  const before = await at(page, [12, 0, 1]);
+  await page.getByRole('button', { name: 'east_box overlaps west_box' }).click();
+  // Both come to the middle of the picture, and nearer.
+  const box = (await canvas(page).boundingBox())!;
+  const after = await at(page, [11.5, 0, 1]);
+  expect(Math.hypot(after.x - box.width / 2, after.y - box.height / 2)).toBeLessThan(
+    box.width * 0.1,
+  );
+  const north = await at(page, [11.5, 2, 1]);
+  const south = await at(page, [11.5, 0, 1]);
+  expect(Math.hypot(north.x - south.x, north.y - south.y)).toBeGreaterThan(20);
+  expect(after).not.toEqual(before);
+  await shot(page, '3d-check-framed-dark');
+  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'east_box overlaps west_box' }).click();
+  const top = await at(page, [11.5, 0, 1]);
+  expect(Math.hypot(top.x - box.width / 2, top.y - box.height / 2)).toBeLessThan(box.width * 0.1);
 });
 
 test('by class and by material colour each object by name', async ({ page, request }) => {

@@ -140,6 +140,8 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
   const [selected, setSelected] = useState<string | undefined>(
     () => new URLSearchParams(window.location.search).get('select') ?? undefined,
   );
+  // The objects of the check chosen in the list, outlined together.
+  const [framed, setFramed] = useState<string[]>();
   const [overlay, setOverlay] = useState<Overlay>();
   const [noWebGL, setNoWebGL] = useState<string>();
   const [drawn, setDrawn] = useState<string>();
@@ -219,6 +221,24 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
   useEffect(() => stage.current?.setExposure(exposure), [exposure, drawn]);
   useEffect(() => stage.current?.setSelected(selected), [selected, drawn]);
   useEffect(() => stage.current?.setView(view, true), [view, drawn, shape]);
+  const select = (chosen: string | undefined) => {
+    setFramed(undefined);
+    setSelected(chosen);
+  };
+  const show = (check: Check) => {
+    const named = new Set(check.objects);
+    const ids = (info.data?.objects ?? [])
+      .filter((o) => named.has(o.id) || (o.group !== null && named.has(o.group)))
+      .map((o) => o.id);
+    // One object also gets its card.
+    setSelected(ids.length === 1 ? ids[0] : undefined);
+    setFramed(ids);
+    if (view === 'sensor') setView('orbit');
+  };
+  // After the view and the selection are in place.
+  useEffect(() => {
+    if (framed) stage.current?.frameObjects(framed);
+  }, [framed]);
 
   const keys = (event: KeyboardEvent) => {
     const s = stage.current;
@@ -443,7 +463,8 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
           info={data}
           mode={mode}
           selected={selected}
-          onSelect={setSelected}
+          onSelect={select}
+          onShow={show}
         />
       </div>
     </div>
@@ -500,7 +521,46 @@ function Compass({ overlay, view }: { overlay: Overlay; view: View }) {
   );
 }
 
-function Details(props: { slug: string; source: Source; info: Info; selected: string }) {
+type Check = Info['checks'][number];
+
+/** The findings that name an object; one line standing for them if none has its name. */
+function namingChecks(info: Info, o: Info['objects'][number]): Check[] {
+  const own = info.checks.filter(
+    (c) => c.objects.includes(o.id) || (o.group !== null && c.objects.includes(o.group)),
+  );
+  if (own.length) return own;
+  return [
+    { text: 'fails a geometry check', objects: [o.id], advice: o.problems.join(' '), more: 0 },
+  ];
+}
+
+function Checks({ checks, onShow }: { checks: Check[]; onShow: (check: Check) => void }) {
+  return (
+    <ul className="view3d-checks">
+      {checks.map((c) => (
+        <li key={`${c.text} ${c.objects.join()}`}>
+          {c.objects.length ? (
+            <button type="button" onClick={() => onShow(c)}>
+              {c.text}
+            </button>
+          ) : (
+            <span>{c.text}</span>
+          )}
+          {c.more > 0 && <span className="small">+{c.more} more</span>}
+          <About label={`About: ${c.text}`}>{c.advice}</About>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Details(props: {
+  slug: string;
+  source: Source;
+  info: Info;
+  selected: string;
+  onShow: (check: Check) => void;
+}) {
   const { slug, info, selected } = props;
   const scene = info.scene;
   const open = (object: string) =>
@@ -583,11 +643,7 @@ function Details(props: { slug: string; source: Source; info: Info; selected: st
         )}
       </dl>
       {o.note && <p className="caution">{o.note}</p>}
-      {o.problems.map((p) => (
-        <p key={p} className="bad">
-          ! {p}
-        </p>
-      ))}
+      {o.problems.length > 0 && <Checks checks={namingChecks(info, o)} onShow={props.onShow} />}
       <Link to={open(o.scatter ?? o.id)}>
         Show in document{o.scatter ? ` (scatter ${o.scatter})` : ''}
       </Link>
@@ -673,6 +729,7 @@ function Side(props: {
   mode: Mode;
   selected: string | undefined;
   onSelect: (id: string | undefined) => void;
+  onShow: (check: Check) => void;
 }) {
   const { info, mode, selected } = props;
   const [filter, setFilter] = useState('');
@@ -706,7 +763,13 @@ function Side(props: {
         </section>
       )}
       {info && selected && (
-        <Details slug={props.slug} source={props.source} info={info} selected={selected} />
+        <Details
+          slug={props.slug}
+          source={props.source}
+          info={info}
+          selected={selected}
+          onShow={props.onShow}
+        />
       )}
       {info && (
         <>
@@ -730,14 +793,10 @@ function Side(props: {
             filtered={wanted !== ''}
             onSelect={props.onSelect}
           />
-          {info.problems.length > 0 && (
+          {info.checks.length > 0 && (
             <section aria-label="Geometry checks">
               <h2>Geometry checks</h2>
-              {info.problems.map((p) => (
-                <p key={p} className="caution small">
-                  ! {p}
-                </p>
-              ))}
+              <Checks checks={info.checks} onShow={props.onShow} />
             </section>
           )}
           {props.source.kind === 'run' && <Simulated slug={props.slug} run={props.source.name} />}

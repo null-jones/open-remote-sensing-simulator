@@ -55,6 +55,7 @@ from orss.services.scene3d.meshes import CutOut, MeshLoader, SimpleMesh, ViewMes
 from orss.services.scene3d.models import (
     SceneViewInfo,
     ViewCamera,
+    ViewCheck,
     ViewGround,
     ViewObject,
     ViewSun,
@@ -953,11 +954,30 @@ def view_of(
         triangles=writer.triangles,
         stored_triangles=writer.stored,
         glb_bytes=len(glb),
-        problems=tuple(p.message for p in report.problems),
+        checks=_check_lines(report),
         notes=tuple(said),
         material_notice=_material_notice(colours.stand_ins, pack_problem),
     )
     return SceneView(info, glb)
+
+
+def _check_lines(report: GeometryReport) -> tuple[ViewCheck, ...]:
+    """A short line for each finding; the last of a kind counts those left out."""
+    found: list[ViewCheck] = []
+    for problem in report.problems:
+        # a report made without lines: its headline
+        lines = problem.lines or ((problem.message.split(": ")[0], problem.objects),)
+        for number, (text, objects) in enumerate(lines):
+            left = problem.count - len(lines) if number == len(lines) - 1 else 0
+            found.append(
+                ViewCheck(
+                    text=text,
+                    objects=objects,
+                    advice=problem.message,
+                    more=max(left, 0) if problem.lines else 0,
+                )
+            )
+    return tuple(found)
 
 
 def _material_notice(stand_ins: set[str], problem: str | None) -> str | None:
