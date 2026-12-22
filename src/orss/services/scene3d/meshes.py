@@ -18,12 +18,15 @@ from orss.errors import RenderError
 from orss.render.assets import AssetFiles
 from orss.render.geometry import TriangleMesh, box_mesh, cylinder_mesh, plane_mesh, sphere_mesh
 from orss.render.meshio import load_mesh
+from orss.render.scene import prism_mesh
+from orss.scene.spec.models import ExtrudedPolygon
 
 __all__ = [
     "CutOut",
     "MeshLoader",
     "SimpleMesh",
     "ViewMesh",
+    "extruded",
     "file_mesh_loader",
     "primitive",
 ]
@@ -131,6 +134,11 @@ def primitive(kind: str, level: int = 3) -> SimpleMesh:
     if kind == "cylinder":
         return _from_render(cylinder_mesh())
     raise ValueError(f"no primitive {kind!r}")
+
+
+def extruded(geometry: ExtrudedPolygon) -> SimpleMesh:
+    """The renderer's mesh of an extruded polygon, in metres, slots ``walls`` and ``roof``."""
+    return _from_render(prism_mesh(geometry))
 
 
 def file_mesh_loader(directory: Path) -> MeshLoader:

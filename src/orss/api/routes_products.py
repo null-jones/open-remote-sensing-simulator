@@ -49,6 +49,7 @@ _IMAGE_RESPONSES: dict[int | str, dict[str, Any]] = {
             "X-Orss-Bands": _HEADER,
             "X-Orss-Wavelengths-Nm": _HEADER,
             "X-Orss-Stretch": _HEADER,
+            "X-Orss-Widened": _HEADER,
         },
     },
     304: {"description": "The client's copy (If-None-Match) is current."},
@@ -90,8 +91,8 @@ def _cache_headers(context: Context, slug: str, product_id: str, key: object) ->
 class _ImageQuery:
     band: Annotated[list[int] | None, Query(max_length=3)] = None
     wavelength_nm: Annotated[list[float] | None, Query(max_length=3)] = None
-    p_low: float = 2.0
-    p_high: float = 98.0
+    p_low: float | None = None
+    p_high: float | None = None
     lo: Annotated[list[float] | None, Query(max_length=3)] = None
     hi: Annotated[list[float] | None, Query(max_length=3)] = None
     gamma: float = 1.0
@@ -126,7 +127,12 @@ async def _image(
                 layer,
                 bands=None if q.band is None else tuple(q.band),
                 wavelength_nm=None if q.wavelength_nm is None else tuple(q.wavelength_nm),
-                percentiles=(q.p_low, q.p_high),
+                percentiles=None
+                if q.p_low is None and q.p_high is None
+                else (
+                    2.0 if q.p_low is None else q.p_low,
+                    98.0 if q.p_high is None else q.p_high,
+                ),
                 stretch=stretch,
                 gamma=q.gamma,
                 window=(q.row, q.col, q.rows, q.cols),
@@ -161,6 +167,7 @@ async def image_png(
         "X-Orss-Bands": json.dumps(info.band_indices),
         "X-Orss-Wavelengths-Nm": json.dumps(info.wavelength_nm),
         "X-Orss-Stretch": json.dumps(info.stretch),
+        "X-Orss-Widened": json.dumps(info.widened),
     }
     return Response(image.png, media_type="image/png", headers=headers)
 

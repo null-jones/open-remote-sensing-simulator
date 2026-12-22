@@ -23,6 +23,7 @@ build/
 
 # Node (Web Studio)
 node_modules/
+*.tsbuildinfo
 
 # Local configuration and secrets
 .env
