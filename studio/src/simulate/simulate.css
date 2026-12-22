@@ -1,0 +1,132 @@
+/* The Simulate stage: the picture takes what the facts leave. Colours, sizes and times come from
+   ui/tokens.css; `#ui` lifts the rules above the older page styles (see ui/ui.css). */
+.simulate:is(.ui, #ui) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--ui-bg);
+
+  & .simulate-stage {
+    position: relative;
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    min-height: 0;
+    overflow: hidden;
+    /* Dark in both themes, so the text on it is too. */
+    background: var(--ui-stage);
+    color: #ececec;
+    container-type: size;
+    & .ui-label {
+      color: #a8a8a8;
+    }
+  }
+  & .simulate-picture {
+    position: relative;
+    width: min(100cqw - 24px, (100cqh - 24px) * var(--ratio));
+    aspect-ratio: var(--ratio);
+    & canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      image-rendering: pixelated;
+    }
+  }
+  & .simulate-tag {
+    position: absolute;
+    top: var(--ui-2);
+    left: var(--ui-2);
+    padding: 1px 8px;
+    border-radius: 4px;
+    background: rgb(0 0 0 / 0.75);
+    color: #ececec;
+    font-size: var(--ui-text-s);
+  }
+  & .simulate-none,
+  & .simulate-over {
+    display: grid;
+    justify-items: center;
+    gap: var(--ui-4);
+    max-width: min(520px, 100% - 32px);
+    text-align: center;
+    font-size: var(--ui-text-l);
+  }
+  & .simulate-over {
+    position: absolute;
+    bottom: var(--ui-4);
+    padding: var(--ui-3) var(--ui-4);
+    border-radius: var(--ui-radius);
+    background: rgb(0 0 0 / 0.82);
+  }
+
+  & .simulate-bar {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ui-3) var(--ui-5);
+    min-height: 68px;
+    padding: var(--ui-2) var(--ui-4);
+    border-top: 1px solid var(--ui-line);
+    background: var(--ui-panel);
+  }
+  & .simulate-facts {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ui-2) var(--ui-5);
+    min-width: 0;
+  }
+  & .simulate-left {
+    min-width: 6.5em;
+    & strong {
+      font-size: var(--ui-text-xl);
+      font-weight: 600;
+      line-height: 1.05;
+    }
+    & span {
+      color: var(--ui-muted);
+      font-size: var(--ui-text-l);
+    }
+  }
+  & .simulate-progress {
+    flex: 1 1 140px;
+    max-width: 320px;
+  }
+  & .simulate-fact {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-1);
+    white-space: nowrap;
+  }
+  & .simulate-action {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-3);
+    margin-left: auto;
+    & .ui-button {
+      min-width: 96px;
+      &[aria-disabled] {
+        color: var(--ui-muted);
+        cursor: default;
+      }
+    }
+  }
+}
+
+.simulate-about {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px var(--ui-3);
+  margin: var(--ui-2) 0;
+  overflow-wrap: anywhere;
+  & dt {
+    color: var(--ui-muted);
+  }
+  & dd {
+    margin: 0;
+  }
+}
