@@ -109,3 +109,25 @@ def test_a_product_without_spectra_has_nothing_to_pick(tmp_path: Path) -> None:
     mask = Layer("class_mask", np.zeros((8, 8), np.int16), LayerKind.MASK, "1", None, -1)
     write_zarr(Product([mask], _provenance({})), out, "product.zarr")
     assert pick_pixels(tmp_path, "job-1~product.zarr").picks == ()
+
+
+def test_a_large_surface_counts_before_a_small_one_that_differs_a_little_more() -> None:
+    labels = np.zeros((100, 100), dtype=np.int64)
+    labels[60:, :] = 1  # large, 0.3 from the ground
+    labels[5:10, 5:10] = 2  # tiny, 0.35 from the ground
+    reflectance = np.array([0.1, 0.4, 0.45])
+    spectra = reflectance[labels][:, :, None]
+    assert [value for _, _, value in choose_pixels(labels, spectra, count=2)] == [0, 1]
+
+
+def test_the_purest_part_of_a_surface_is_preferred_and_picks_stand_apart() -> None:
+    labels = np.zeros((100, 100), dtype=np.int64)
+    labels[40:60, 40:60] = 1
+    spectra = np.where(labels[:, :, None] == 1, 0.8, 0.1).astype(np.float64)
+    purity = np.full(labels.shape, 0.5)
+    purity[10:20, 70:80] = 1.0  # the ground is unmixed only here
+    purity[labels == 1] = 1.0
+    (row, col, _), (r2, c2, _), *_ = choose_pixels(labels, spectra, purity=purity)
+    assert purity[row, col] == 1.0
+    assert labels[row, col] == 0
+    assert np.hypot(row - r2, col - c2) >= 0.08 * np.hypot(100, 100)
