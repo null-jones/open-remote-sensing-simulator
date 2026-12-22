@@ -5,6 +5,7 @@ import { api, unwrap, type Schema } from '../api/client';
 import { Failure, projectHref, when } from '../components/ui';
 import { jobOf, jobTitle, useJobs } from '../lib/jobs';
 import { navigate } from '../lib/router';
+import { Info } from '../ui';
 import { format, unitLabel } from './math';
 import type { DisplayState, Product } from './useDisplay';
 import type { ImagesState } from './useImages';
@@ -66,10 +67,15 @@ export function Controls(props: {
       </label>
       {notes.length > 0 && (
         <details>
-          <summary>Before you rely on this picture ({notes.length})</summary>
-          <ul>
+          <summary>Limits of this picture ({notes.length})</summary>
+          <ul className="limits">
             {notes.map((n) => (
-              <li key={n}>{n}</li>
+              <li key={n}>
+                <details>
+                  <summary>{n}</summary>
+                  <p>{n}</p>
+                </details>
+              </li>
             ))}
           </ul>
         </details>
@@ -84,13 +90,18 @@ export function Controls(props: {
             <option key={l.name}>{l.name}</option>
           ))}
         </select>
-        <small>
-          {state.masksOnly ? 'classes' : unitLabel(layer.unit, layer.kind)}
-          {layer.bands !== null && ` · ${bandCount} band${bandCount > 1 ? 's' : ''}`}
-          {wavelengths.length > 1 &&
-            ` · ${format(Math.min(...wavelengths), 4)}–${format(Math.max(...wavelengths), 4)} nm`}
-        </small>
       </label>
+      <span className="ui">
+        <Info title={`layer ${layer.name}`}>
+          <p>
+            {state.masksOnly ? 'classes' : unitLabel(layer.unit, layer.kind)}
+            {layer.bands !== null && ` · ${bandCount} band${bandCount > 1 ? 's' : ''}`}
+            {wavelengths.length > 1 &&
+              ` · ${format(Math.min(...wavelengths), 4)}–${format(Math.max(...wavelengths), 4)} nm`}
+          </p>
+          <p>{layer.description}</p>
+        </Info>
+      </span>
 
       {layer.bands !== null && !state.masksOnly && (
         <fieldset>
@@ -152,11 +163,11 @@ export function Controls(props: {
           <legend>Contrast</legend>
           {(
             [
-              ['Black', 'low', 0, 49, 0.5, '%'],
-              ['White', 'high', 51, 100, 0.5, '%'],
-              ['Gamma', 'gamma', 0.4, 2.5, 0.05, ''],
+              ['Black', 'low', 0, 49, 0.5],
+              ['White', 'high', 51, 100, 0.5],
+              ['Gamma', 'gamma', 0.4, 2.5, 0.05],
             ] as const
-          ).map(([title, key, min, max, step, suffix]) => (
+          ).map(([title, key, min, max, step]) => (
             <label key={key} className="band">
               <span>{title}</span>
               <input
@@ -164,25 +175,38 @@ export function Controls(props: {
                 min={min}
                 max={max}
                 step={step}
-                value={key === 'gamma' && state.picture ? state.picture.gamma : display[key]}
+                value={
+                  key === 'gamma'
+                    ? state.gamma
+                    : state.picture
+                      ? key === 'low'
+                        ? 0
+                        : 100
+                      : display[key]
+                }
                 onChange={(e) =>
-                  set({
-                    contrast: 'own',
-                    gamma: state.picture?.gamma ?? display.gamma,
-                    [key]: Number(e.target.value),
-                  })
+                  set(
+                    key === 'gamma'
+                      ? { gamma: Number(e.target.value) }
+                      : { contrast: 'own', gamma: state.gamma, [key]: Number(e.target.value) },
+                  )
                 }
               />
               <output className="mono">
-                {key === 'gamma' && state.picture ? state.picture.gamma : display[key]}
-                {suffix}
+                {key === 'gamma'
+                  ? state.gamma
+                  : state.picture
+                    ? key === 'low'
+                      ? '0'
+                      : `refl. ${format(state.picture.white, 3)}`
+                    : `${display[key]}%`}
               </output>
             </label>
           ))}
           <button
             type="button"
             className="small"
-            onClick={() => set({ low: 2, high: 98, gamma: 1, contrast: undefined })}
+            onClick={() => set({ low: 2, high: 98, gamma: undefined, contrast: undefined })}
           >
             Reset contrast
           </button>

@@ -44,6 +44,7 @@ from orss.render.assembly import (
 )
 from orss.render.renderer import NoiseSamples, relative_standard_error
 from orss.render.transfer import TransferBlock
+from orss.services.colour import TRUE_COLOUR_NM, nearest_bands
 from orss.services.run.accuracy import (
     NOISE_MIN_SAMPLES,
     VIEW_ERROR_WARNING,
@@ -104,7 +105,6 @@ _GAMMA = 2.2
 #: Least apparent reflectance shown as white: a dark scene stays dark, and a few bright things
 #: among dark ground keep their colour.
 _LOWEST_WHITE = 0.4
-_TRUE_COLOUR_NM = (640.0, 550.0, 460.0)
 
 Progress = Callable[[float, str], None]
 TileOrder = Callable[[Sequence[Window]], Iterable[Window]]
@@ -888,7 +888,7 @@ def _quicklook(
 ) -> tuple[dict[str, Any], NDArray[np.uint8]]:
     """True colour: apparent reflectance, one linear stretch for all three, gamma."""
     centres = np.array([b.center_nm for b in plan.bundle.sensor.band_table()])
-    chosen = [int(np.argmin(np.abs(centres - w))) for w in _TRUE_COLOUR_NM]
+    chosen = nearest_bands(centres.tolist(), TRUE_COLOUR_NM)
     factor = _irradiance_factor(plan, tables)[chosen]
     image = np.asarray(radiance[:, :, chosen], dtype=np.float64) * factor
     finite = image[np.isfinite(image)]
@@ -896,7 +896,7 @@ def _quicklook(
     scaled = np.clip(np.nan_to_num(image / white), 0.0, 1.0) ** (1.0 / _GAMMA)
     pixels = np.floor(255.0 * scaled + 0.5).astype(np.uint8)
     pixels[~np.isfinite(image).all(axis=-1)] = (255, 0, 255)
-    shown = zip(chosen, _TRUE_COLOUR_NM, strict=True)
+    shown = zip(chosen, TRUE_COLOUR_NM, strict=True)
     true_colour = all(abs(centres[i] - w) <= 40.0 for i, w in shown)
     stretch = {
         "description": (

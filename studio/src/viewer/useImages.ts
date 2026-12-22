@@ -27,7 +27,9 @@ export function useImages(
   overlayName: string,
   labelBand: number,
 ) {
-  const { display, layer, shown, masksOnly, picture: quicklook } = state;
+  const { display, layer, shown, masksOnly, picture: quicklook, gamma } = state;
+  // Percentiles are sent only when the person set them: the server widens nothing they chose.
+  const own = display.contrast === 'own';
   const full = Math.min(MAX_IMAGE, Math.max(product.rows, product.cols));
   // The mask whose colours and classes are needed: the overlay, or the picture itself.
   const mask = masksOnly ? layer : state.labels.find((l) => l.name === overlayName);
@@ -38,9 +40,9 @@ export function useImages(
       ? {
           layer: layer.name,
           band: layer.bands ? shown : undefined,
-          p_low: quicklook ? undefined : display.low,
-          p_high: quicklook ? undefined : display.high,
-          gamma: quicklook ? quicklook.gamma : display.gamma,
+          p_low: own ? display.low : undefined,
+          p_high: own ? display.high : undefined,
+          gamma,
           lo: quicklook?.radiance_white_w_m2_sr_nm.map(() => 0),
           hi: quicklook?.radiance_white_w_m2_sr_nm,
         }

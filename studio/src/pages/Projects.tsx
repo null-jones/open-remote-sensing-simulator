@@ -3,11 +3,12 @@ import { useState, type FormEvent } from 'react';
 
 import { api, unwrap } from '../api/client';
 import { Dialog, Empty, Failure, Link, Loading, projectHref, when } from '../components/ui';
-import { createExample, EXAMPLES, freeSlug, slugify } from '../lib/example';
+import { useExample, useServerMaterials, type ExampleName } from '../components/useExample';
+import { EXAMPLES, freeSlug, slugify } from '../lib/example';
 import { navigate } from '../lib/router';
+import { Button, Info } from '../ui';
 
 export function Projects() {
-  const client = useQueryClient();
   const [creating, setCreating] = useState(false);
   const [filter, setFilter] = useState('');
   const projects = useQuery({
@@ -15,34 +16,27 @@ export function Projects() {
     queryFn: () => unwrap(api.GET('/api/v1/projects', { params: { query: { limit: 1000 } } })),
     refetchInterval: 5_000,
   });
-  const example = useMutation({
-    mutationFn: async (which: keyof typeof EXAMPLES) =>
-      createExample(
-        freeSlug('example', projects.data?.projects.map((p) => p.slug) ?? []),
-        EXAMPLES[which],
-      ),
-    onSuccess: (slug, which) => {
-      void client.invalidateQueries({ queryKey: ['projects'] });
-      navigate(projectHref(slug, 'documents', 'run', EXAMPLES[which].run));
-    },
-  });
   const all = projects.data?.projects ?? [];
   const needle = filter.trim().toLowerCase();
   const shown = all.filter((p) => `${p.name} ${p.slug}`.toLowerCase().includes(needle));
-  const exampleButtons = (
-    <>
-      <button type="button" disabled={example.isPending} onClick={() => example.mutate('carPark')}>
-        {example.isPending ? 'Creating the example…' : 'Create an example project'}
-      </button>
-      <button
-        type="button"
-        disabled={example.isPending}
-        onClick={() => example.mutate('flatSite')}
-        title={EXAMPLES.flatSite.description}
-      >
-        Flat site example
-      </button>
-    </>
+  const example = useExample(all.map((p) => p.slug ?? ''));
+  // The car park takes spectra from a material pack: without one the flat site comes first.
+  const withoutSpectra = !!useServerMaterials();
+  const order: ExampleName[] = withoutSpectra ? ['flatSite', 'carPark'] : ['carPark', 'flatSite'];
+  const exampleButtons = (main: boolean) => (
+    <span className="ui ui-row">
+      {order.map((which, i) => (
+        <Button
+          key={which}
+          kind={main && i === 0 ? 'main' : 'plain'}
+          disabled={example.isPending}
+          onClick={() => example.start(which)}
+          title={EXAMPLES[which].description}
+        >
+          {which === 'carPark' ? 'Car park example' : 'Flat site example'}
+        </Button>
+      ))}
+    </span>
   );
   return (
     <div className="page">
@@ -58,8 +52,12 @@ export function Projects() {
           />
         )}
         <span className="spacer" />
-        {all.length > 0 && exampleButtons}
-        <button type="button" className="primary" onClick={() => setCreating(true)}>
+        {all.length > 0 && exampleButtons(false)}
+        <button
+          type="button"
+          className={all.length > 0 ? 'primary' : ''}
+          onClick={() => setCreating(true)}
+        >
           New project
         </button>
       </div>
@@ -70,14 +68,20 @@ export function Projects() {
       )}
       {projects.data && all.length === 0 && (
         <Empty title="No projects yet">
-          <p>
-            A project holds the scene, sensor, atmosphere and run documents of one piece of work,
-            every saved version of them, and the images that runs produce.
-          </p>
           <p className="row">
-            {exampleButtons}
-            <span className="muted">{EXAMPLES.carPark.description}</span>
+            Start with an example.
+            <span className="ui">
+              <Info title="Examples">
+                <p>
+                  A project holds the scene, sensor, atmosphere and run documents of one piece of
+                  work, every saved version of them, and the images that runs produce.
+                </p>
+                <p>Car park: {EXAMPLES.carPark.description}</p>
+                <p>Flat site: {EXAMPLES.flatSite.description}</p>
+              </Info>
+            </span>
           </p>
+          <p className="row">{exampleButtons(true)}</p>
         </Empty>
       )}
       {all.length > 0 && (

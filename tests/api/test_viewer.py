@@ -1,8 +1,10 @@
 """What the image viewer relies on: orientation, windows, stretches, caching, labels, readouts
 and a server that stays responsive."""
 
+import dataclasses
 import io
 import json
+import os
 import socket
 import threading
 import time
@@ -231,36 +233,164 @@ def test_errors_table_covers_every_code() -> None:
     )
 
 
-def test_a_stretch_never_turns_noise_into_contrast(
+def _noise_layer(value: Any, nm: int = 400, shape: tuple[int, int] = (64, 64)) -> Layer:
+    data = np.broadcast_to(np.asarray(value, np.float32), shape).copy()
+    return Layer(f"radiance_noise_{nm}nm", data, LayerKind.TRUTH, "1")
+
+
+def _outputs(server: Server, project: str) -> Path:
+    return server.workspace / project / "outputs"
+
+
+def _image(client: httpx.Client, project: str, name: str, layer: str = "radiance") -> str:
+    return f"/projects/{project}/products/{name}.zarr/layers/{layer}/image"
+
+
+def _info(client: httpx.Client, url: str, **params: Any) -> dict[str, Any]:
+    response = client.get(f"{url}.json", params=params)
+    assert response.status_code == 200, response.text
+    return dict(response.json())
+
+
+def _grey(client: httpx.Client, url: str, **params: Any) -> np.ndarray[Any, Any]:
+    response = client.get(f"{url}.png", params=params)
+    assert response.status_code == 200, response.text
+    return np.asarray(Image.open(io.BytesIO(response.content)).convert("RGB"), dtype=float)
+
+
+def test_sampling_noise_stays_faint_and_real_contrast_stays(
     client: httpx.Client, server: Server, project: str
 ) -> None:
-    """WP-2.3c item 4: the percentile range is at least a few per cent of the value and at
-    least four standard errors of the recorded sampling noise."""
+    """WP-2.3c: the range spans at least 20 standard errors, so noise as recorded has a grey
+    level standard deviation of at most 255/20, about 13."""
     rng = np.random.default_rng(5)
-    flat = (100.0 * (1.0 + 0.002 * rng.standard_normal((32, 32, 1)))).astype(np.float32)
-    noisy = flat.copy()
-    ramp = np.linspace(10.0, 100.0, 1024, dtype=np.float32).reshape(32, 32, 1)
-    directory = server.workspace / project / "outputs"
-    write_product(directory, "flat.zarr", cube_layer(flat))
-    noise = Layer("radiance_noise_400nm", np.full((32, 32), 0.05, np.float32), LayerKind.TRUTH, "1")
-    write_product(directory, "noisy.zarr", cube_layer(noisy), noise)
-    write_product(directory, "ramp.zarr", cube_layer(ramp))
+    noise = 0.02
+    flat = (100.0 * (1.0 + noise * rng.standard_normal((64, 64, 1)))).astype(np.float32)
+    ramp = np.linspace(10.0, 100.0, 4096, dtype=np.float32).reshape(64, 64, 1)
+    directory = _outputs(server, project)
+    write_product(directory, "flat.zarr", cube_layer(flat), _noise_layer(noise))
+    write_product(directory, "ramp.zarr", cube_layer(ramp), _noise_layer(noise))
+    url = _image(client, project, "flat")
+    low, high = _info(client, url, band=0)["stretch"][0]
+    assert high - low == pytest.approx(20.0 * noise * (low + high) / 2.0, rel=0.02, abs=0)
+    assert _grey(client, url, band=0).std() <= 13.0
+    response = client.get(f"{url}.png", params={"band": 0})
+    assert response.headers["x-orss-widened"] == "true"
+    ramp_url = _image(client, project, "ramp")
+    assert _info(client, ramp_url, band=0)["widened"] is False
+    assert _grey(client, ramp_url, band=0).std() > 60.0  # a ramp keeps its contrast
+    assert client.get(f"{ramp_url}.png").headers["x-orss-widened"] == "false"
 
-    def info(name: str, **params: float) -> dict[str, Any]:
-        url = f"/projects/{project}/products/{name}.zarr/layers/radiance/image.json"
-        response = client.get(url, params={"band": 0, **params})
-        assert response.status_code == 200, response.text
-        return dict(response.json())
 
-    # flat: 2nd to 98th percentile spans 0.8 %; widened to 5 % of the value
-    low, high = info("flat")["stretch"][0]
-    assert info("flat")["widened"] is True
-    assert high - low == pytest.approx(5.0, rel=0.01)
-    # the same picture with 5 % recorded noise: widened to four standard errors
-    low, high = info("noisy")["stretch"][0]
-    assert high - low == pytest.approx(20.0, rel=0.01)
-    # real contrast, and limits given by the person, are left alone
-    assert info("ramp")["widened"] is False
-    given = info("flat", lo=99.9, hi=100.1)
-    assert given["widened"] is False
-    assert given["stretch"] == [[99.9, 100.1]]
+def test_the_noise_of_the_nearest_wavelength_is_used_and_its_median(
+    client: httpx.Client, server: Server, project: str
+) -> None:
+    flat = np.full((64, 64, 1), 100.0, np.float32)
+    flat[0, 0] = 100.1
+    near = np.full((64, 64), 0.01, np.float32)
+    near[:8] = 5.0  # a few wild pixels: the maximum would be 500 times the median
+    write_product(
+        _outputs(server, project),
+        "two.zarr",
+        cube_layer(flat),
+        _noise_layer(0.3, 900),
+        _noise_layer(near, 420),
+    )
+    low, high = _info(client, _image(client, project, "two"), band=0)["stretch"][0]
+    assert high - low == pytest.approx(20.0, rel=0.02, abs=0)  # 20 x 1 % of 100
+
+
+def test_widening_stays_within_the_quicklook_range(
+    client: httpx.Client, server: Server, project: str
+) -> None:
+    flat = np.full((64, 64, 1), 90.0, np.float32)
+    flat[0, 0] = 90.1
+    extra = {"quicklook_stretch": {"bands": [0], "radiance_white_w_m2_sr_nm": [100.0]}}
+    write_zarr(
+        Product(
+            [cube_layer(flat), _noise_layer(0.03)],
+            dataclasses.replace(PROVENANCE, extra=extra),
+        ),
+        _outputs(server, project),
+        "white.zarr",
+    )
+    low, high = _info(client, _image(client, project, "white"), band=0)["stretch"][0]
+    assert (low, high) == pytest.approx((100.0 - 54.0, 100.0), rel=0.02, abs=0)
+    write_zarr(
+        Product(
+            [cube_layer(flat), _noise_layer(0.5)], dataclasses.replace(PROVENANCE, extra=extra)
+        ),
+        _outputs(server, project),
+        "loud.zarr",
+    )
+    low, high = _info(client, _image(client, project, "loud"), band=0)["stretch"][0]
+    assert (low, high) == pytest.approx((0.0, 100.0), abs=0.2)
+
+
+def test_only_radiance_and_reflectance_are_widened(
+    client: httpx.Client, server: Server, project: str
+) -> None:
+    height = np.full((64, 64), 250.0, np.float32)
+    height[:, 32:] = 250.5  # half a metre of relief on 250 m
+    write_product(
+        _outputs(server, project),
+        "dem.zarr",
+        cube_layer(np.full((64, 64, 1), 1.0, np.float32)),
+        Layer("height_m", height, LayerKind.TRUTH, "m"),
+    )
+    info = _info(client, _image(client, project, "dem", "height_m"))
+    assert info["widened"] is False
+    assert info["stretch"] == [[250.0, 250.5]]
+
+
+def test_percentiles_a_person_set_are_never_widened(
+    client: httpx.Client, server: Server, project: str
+) -> None:
+    flat = np.full((64, 64, 1), 100.0, np.float32)
+    flat[:, 32:] = 100.2
+    write_product(_outputs(server, project), "own.zarr", cube_layer(flat))
+    url = _image(client, project, "own")
+    assert _info(client, url, band=0)["widened"] is True
+    for given in ({"p_low": 2}, {"p_high": 98}, {"lo": 100.0, "hi": 100.2}):
+        assert _info(client, url, band=0, **given)["widened"] is False, given
+
+
+def test_an_empty_or_constant_channel_does_not_stop_the_others(
+    client: httpx.Client, server: Server, project: str
+) -> None:
+    data = np.full((64, 64, 3), 100.0, np.float32)
+    data[:, 32:, :] = 100.2
+    data[..., 0] = np.nan
+    data[..., 2] = 0.0
+    write_product(_outputs(server, project), "holes.zarr", cube_layer(data))
+    info = _info(client, _image(client, project, "holes"), band=[0, 1, 2])
+    assert info["widened"] is True
+    assert info["stretch"][0] == [None, None]
+    low, high = info["stretch"][1]
+    assert high - low == pytest.approx(0.05 * 100.1, rel=0.02, abs=0)
+    assert info["stretch"][2][0] < info["stretch"][2][1]
+
+
+def test_images_come_newest_first(client: httpx.Client, server: Server, project: str) -> None:
+    directory = _outputs(server, project)
+    data = np.ones((2, 2, 1), np.float32)
+    for age_s, name in enumerate(["b", "c", "a"]):
+        write_product(directory, f"{name}.zarr", cube_layer(data))
+        os.utime(directory / f"{name}.zarr" / "zarr.json", (2e9 - age_s, 2e9 - age_s))
+    first = client.get(f"/projects/{project}/products", params={"limit": 2}).json()
+    assert [p["product_id"] for p in first["products"]] == ["b.zarr", "c.zarr"]
+    rest = client.get(
+        f"/projects/{project}/products", params={"cursor": first["next_cursor"]}
+    ).json()
+    ids = [p["product_id"] for p in rest["products"]]
+    assert ids[0] == "a.zarr"
+    assert not {"b.zarr", "c.zarr"} & set(ids)
+
+
+def test_true_colour_bands_are_given_by_the_service(
+    client: httpx.Client, server: Server, project: str
+) -> None:
+    n = 31  # 400 to 1000 nm in steps of 20
+    write_product(_outputs(server, project), "c.zarr", cube_layer(np.ones((2, 2, n), np.float32)))
+    layers = client.get(f"/projects/{project}/products/c.zarr").json()["layers"]
+    assert layers[0]["true_colour_bands"] == [12, 7, 3]  # 640, 540 and 460 nm

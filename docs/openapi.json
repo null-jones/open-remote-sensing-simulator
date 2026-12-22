@@ -1274,6 +1274,18 @@
             "title": "Api Version",
             "type": "string"
           },
+          "materials_problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why no material spectra can be used, or null.",
+            "title": "Materials Problem"
+          },
           "orss_version": {
             "title": "Orss Version",
             "type": "string"
@@ -2235,6 +2247,21 @@
             },
             "title": "Shape",
             "type": "array"
+          },
+          "true_colour_bands": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Bands to show as red, green and blue for true colour.",
+            "title": "True Colour Bands"
           },
           "unit": {
             "title": "Unit",
@@ -6912,9 +6939,15 @@
             "name": "p_low",
             "required": false,
             "schema": {
-              "default": 2.0,
-              "title": "P Low",
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "P Low"
             }
           },
           {
@@ -6922,9 +6955,15 @@
             "name": "p_high",
             "required": false,
             "schema": {
-              "default": 98.0,
-              "title": "P High",
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "P High"
             }
           },
           {
@@ -7166,9 +7205,15 @@
             "name": "p_low",
             "required": false,
             "schema": {
-              "default": 2.0,
-              "title": "P Low",
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "P Low"
             }
           },
           {
@@ -7176,9 +7221,15 @@
             "name": "p_high",
             "required": false,
             "schema": {
-              "default": 98.0,
-              "title": "P High",
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "P High"
             }
           },
           {

@@ -11,10 +11,10 @@ test('an empty workspace offers an example, and projects can be created and open
   await expect(page.getByRole('heading', { name: 'No projects yet' })).toBeVisible();
   await shot(page, '01-projects-empty');
 
-  await page.getByRole('button', { name: 'Create an example project' }).click();
+  await page.getByRole('button', { name: 'Car park example' }).click();
   await expect(page).toHaveURL(/\/p\/example\/documents\/run\/car_park_demo/);
   await expect(page.getByText(/Saved · revision 1/)).toBeVisible();
-  await expect(page.getByText('No problems')).toBeVisible();
+  await expect(page.getByText('No problems', { exact: true })).toBeVisible();
 
   await page.getByRole('link', { name: 'ORSS Studio' }).click();
   await page.getByRole('button', { name: 'Flat site example' }).click();

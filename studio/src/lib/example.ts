@@ -1,4 +1,4 @@
-import { api, unwrap, type Kind } from '../api/client';
+import { api, ApiFailure, unwrap, type Kind } from '../api/client';
 
 export function slugify(name: string): string {
   const slug = name
@@ -50,10 +50,24 @@ export const EXAMPLES = {
   },
 } as const satisfies Record<string, Example>;
 
+/** Makes the project under the first free name, even if someone else takes one meanwhile. */
+async function createProject(example: Example, taken: string[]): Promise<string> {
+  const { name, description } = example;
+  for (;;) {
+    const slug = freeSlug('example', taken);
+    try {
+      await unwrap(api.POST('/api/v1/projects', { body: { slug, name, description } }));
+      return slug;
+    } catch (error) {
+      if (!(error instanceof ApiFailure && error.info.code === 'project_exists')) throw error;
+      taken = [...taken, slug];
+    }
+  }
+}
+
 /** A project filled with the shipped example documents. */
-export async function createExample(slug: string, example: Example): Promise<string> {
-  const { name: title, description } = example;
-  await unwrap(api.POST('/api/v1/projects', { body: { slug, name: title, description } }));
+export async function createExample(example: Example, taken: string[]): Promise<string> {
+  const slug = await createProject(example, taken);
   for (const [kind, name] of example.documents) {
     const shipped = await unwrap(
       api.GET('/api/v1/examples/{kind}/{name}', { params: { path: { kind, name } } }),

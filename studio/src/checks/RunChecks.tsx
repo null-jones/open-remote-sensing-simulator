@@ -1,17 +1,9 @@
 /** What a saved run will see: summary, geometry checks and the plan, before anything renders. */
-import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
-
-import { api, ApiFailure, unwrap } from '../api/client';
+import { ApiFailure } from '../api/client';
 import { MaterialsNotice } from '../components/MaterialsNotice';
 import { Failure, Link, Loading, projectHref } from '../components/ui';
-import { navigate } from '../lib/router';
 import { PlanView } from './PlanView';
-
-const fetchReport = (slug: string, name: string) =>
-  unwrap(
-    api.GET('/api/v1/projects/{slug}/runs/{name}/check', { params: { path: { slug, name } } }),
-  );
-type Report = Awaited<ReturnType<typeof fetchReport>>;
+import { useRunReport, type Report } from './report';
 
 const metres = (v: number) => `${Number(v.toPrecision(3))} m`;
 
@@ -23,27 +15,8 @@ export function RunChecks(props: {
   dirty: boolean;
 }) {
   const { slug, name } = props;
-  const report = useQuery({
-    queryKey: ['run-check', slug, name, props.stamp],
-    placeholderData: keepPreviousData,
-    queryFn: () => fetchReport(slug, name),
-  });
+  const report = useRunReport(slug, name, props.stamp);
   const refused = report.error instanceof ApiFailure ? report.error.info.issues : [];
-  const simulate = useMutation({
-    mutationFn: () =>
-      unwrap(
-        api.POST('/api/v1/projects/{slug}/jobs', {
-          params: { path: { slug } },
-          body: {
-            operation: 'render.run',
-            parameters: { preview: true },
-            run_name: name,
-            inputs: [],
-          },
-        }),
-      ),
-    onSuccess: (job) => navigate(projectHref(slug, 'runs', job.job_id)),
-  });
   const problem = report.data?.materials_problem;
 
   return (
@@ -54,26 +27,10 @@ export function RunChecks(props: {
         <button type="button" className="small" onClick={() => void report.refetch()}>
           Check again
         </button>
-        <button
-          type="button"
-          className="small primary"
-          title="Start a preview simulation of the saved run"
-          disabled={
-            !report.data || !!report.error || props.dirty || !!problem || simulate.isPending
-          }
-          onClick={() => simulate.mutate()}
-        >
-          Simulate
-        </button>
       </div>
       {problem && <MaterialsNotice problem={problem} />}
-      {simulate.error && <Failure title="Not started." error={simulate.error} />}
       <p className="muted" role="status">
-        {report.isFetching
-          ? 'Checking…'
-          : report.data && !report.error
-            ? `Saved revision ${report.data.revision} checked.`
-            : ''}
+        {report.isFetching ? 'Checking…' : ''}
         {props.dirty && ' Unsaved edits are not checked: save to check them.'}
       </p>
       {report.isPending && <Loading what="the check" />}
@@ -112,7 +69,7 @@ function Found({ slug, report }: { slug: string; report: Report }) {
   return (
     <>
       <h3>
-        {count === 0 ? 'No layout problems' : `${count} layout problem${count > 1 ? 's' : ''}`}
+        {count === 0 ? 'Checked, no problems' : `${count} layout problem${count > 1 ? 's' : ''}`}
       </h3>
       <ul className="found" aria-label="Layout problems">
         {problems.map((p, n) => (

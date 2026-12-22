@@ -1,10 +1,17 @@
 """WP-2.3c: what is wrong with the configured material spectra, said before a run."""
 
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
+from tests.services.run.conftest import plate_scene
 
 from orss.materials.starter import load_starter_definition
+from orss.scene.spec.models import ClassSpectrum, SceneSpec
+from orss.services.geometry.report import RunCheck, _materials_problem
+from orss.services.jobs import OperationRegistry
+from orss.services.run.job import register_run_operation
 from orss.services.run.plan import materials_problem
 
 
@@ -42,3 +49,26 @@ def test_a_release_folder_must_hold_the_files_the_pack_is_built_from(
     for name in names:
         (tmp_path / f"{name}.parquet").touch()
     assert materials_problem() is None
+
+
+def test_the_surroundings_alone_can_ask_for_a_pack() -> None:
+    """A scene of plain numbers needs spectra once its surroundings name a class."""
+    scene = SceneSpec.model_validate(plate_scene())
+    plain = SimpleNamespace(
+        bundle=SimpleNamespace(run=SimpleNamespace(surroundings=None), expanded_scene=scene)
+    )
+    assert _materials_problem(cast(RunCheck, plain)) is None
+    around = SimpleNamespace(
+        reflectance=ClassSpectrum.model_validate({"type": "class", "class": "vegetation.grass"})
+    )
+    plain.bundle.run.surroundings = around
+    assert _materials_problem(cast(RunCheck, plain)) == "no material spectra are set up"
+
+
+def test_only_the_simulation_needs_a_run() -> None:
+    registry = OperationRegistry.with_builtins()
+    register_run_operation(registry)
+    needs = {info.name: info.needs_run for info in registry.infos()}
+    assert needs.pop("render.run") is True
+    assert needs
+    assert not any(needs.values())

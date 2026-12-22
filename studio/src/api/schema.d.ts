@@ -1332,6 +1332,11 @@ export interface components {
         Info: {
             /** Api Version */
             api_version: string;
+            /**
+             * Materials Problem
+             * @description Why no material spectra can be used, or null.
+             */
+            materials_problem?: string | null;
             /** Orss Version */
             orss_version: string;
         };
@@ -1735,6 +1740,11 @@ export interface components {
              * @description (rows, cols) or (rows, cols, bands).
              */
             shape: number[];
+            /**
+             * True Colour Bands
+             * @description Bands to show as red, green and blue for true colour.
+             */
+            true_colour_bands?: number[] | null;
             /** Unit */
             unit: string;
             /**
@@ -4187,8 +4197,8 @@ export interface operations {
             query?: {
                 band?: number[] | null;
                 wavelength_nm?: number[] | null;
-                p_low?: number;
-                p_high?: number;
+                p_low?: number | null;
+                p_high?: number | null;
                 lo?: number[] | null;
                 hi?: number[] | null;
                 gamma?: number;
@@ -4242,8 +4252,8 @@ export interface operations {
             query?: {
                 band?: number[] | null;
                 wavelength_nm?: number[] | null;
-                p_low?: number;
-                p_high?: number;
+                p_low?: number | null;
+                p_high?: number | null;
                 lo?: number[] | null;
                 hi?: number[] | null;
                 gamma?: number;

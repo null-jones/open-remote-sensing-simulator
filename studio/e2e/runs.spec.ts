@@ -9,9 +9,11 @@ test('start a run, watch it, cancel it, read a failure, remove it', async ({ pag
   await page.getByLabel(/^steps/).fill('600');
   await page.getByLabel(/^step_interval_s/).fill('0.1');
   await page.getByLabel(/^Label/).fill('Long count');
-  await page.getByRole('button', { name: 'Start run' }).click();
+  // A double click starts one run.
+  await page.getByRole('button', { name: 'Start run' }).dblclick();
   const long = page.getByTestId('job').filter({ hasText: 'Long count' });
   await expect(long).toContainText('running');
+  await expect(page.getByTestId('job')).toHaveCount(1);
   await expect(long).toContainText(/step \d+ of 600/);
   const first = await long.locator('progress').getAttribute('value');
   await expect
