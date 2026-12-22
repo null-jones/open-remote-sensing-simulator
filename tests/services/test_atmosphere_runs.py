@@ -18,6 +18,7 @@ from orss.render.assembly import ReflectanceBackground, assemble_radiance
 from orss.render.transfer import TransferBlock
 from orss.scene.spec.models import SunAngles
 from orss.services.atmosphere import AtmosphereSetup, resolve_atmosphere
+from orss.services.run.notes import key_notes
 from orss.services.specs.acquisition import EffectiveAcquisition
 from orss.services.specs.presets import load_preset
 
@@ -338,3 +339,44 @@ def test_every_irradiance_and_radiance_follows_the_inverse_square_law(
     ]
     assert np.array_equal(points[0].path_radiance, points[1].path_radiance)
     assert np.array_equal(points[0].diffuse_irradiance, points[1].diffuse_irradiance)
+
+
+@pytest.mark.parametrize(("ozone_du", "low", "high"), [(300.0, 0.2, 0.2), (None, 0.18, 0.26)])
+def test_ozone_comes_from_the_profile_and_is_counted_once(
+    ozone_du: float | None, low: float, high: float
+) -> None:
+    """A table with ozone only, at 2000 nm where nothing else attenuates: the two-way loss is
+    the Beer-Lambert law for the column (300 DU as asked, else the standard profile's)."""
+    edges = np.arange(1990.0, 2031.0, 2.0)
+    cells = edges.size - 1
+    sigma = 0.2 / (300.0 * 2.6868e16)  # molecules per cm2 in one Dobson unit
+    gas = replace(
+        table(1990.0, cells, range(0)),
+        point_cell=np.arange(cells),
+        wavelength_nm=edges[:-1] + 1.0,
+        weight=np.ones(cells),
+        cross_section_cm2={"O3": np.full((4, 4, cells), sigma)},
+    )
+    model = {} if ozone_du is None else {"ozone_du": ozone_du}
+    setup = resolve(spec(aod_550nm=0.0, **model), SpectralGrid([2001.0, 2011.0]), gas_table=gas)
+    tables = setup.compute_tables()
+    depth = -np.log(tables.two_way_direct_w_m2_nm / 1.5) / (1 / MU0 + 1 / MUV)
+    assert (depth > low - 0.002).all()
+    assert (depth < high + 0.002).all()
+
+
+def test_the_notes_say_what_the_table_lacks() -> None:
+    gas = replace(table(740.0, 4, range(1, 3)), absent=("NO2", "H2O continuum"))
+    setup = resolve(spec(aod_550nm=0.1), SpectralGrid([743.0, 745.0]), gas_table=gas)
+    assert setup.gas_table_absent == ("NO2", "H2O continuum")
+    assert any("NO2, H2O continuum" in w.message for w in setup.warnings)
+    notes = key_notes(
+        {},
+        sun_override=None,
+        no_gas_absorption=False,
+        synthetic_sun=False,
+        image_surroundings=False,
+        preview=False,
+        gas_absent=setup.gas_table_absent,
+    )
+    assert notes == ("The gas table lacks: NO2; H2O continuum.",)

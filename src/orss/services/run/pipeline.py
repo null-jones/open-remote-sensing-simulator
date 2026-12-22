@@ -374,6 +374,7 @@ def _write(
         materials,
         sun_override=plan.sun_override,
         no_gas_absorption=record.gas_absorption.startswith("none") and not clear,
+        gas_absent=plan.atmosphere.gas_table_absent,
         synthetic_sun=record.solar_is_synthetic,
         image_surroundings=plan.surroundings is None and not clear,
         preview=plan.preview,

@@ -841,6 +841,12 @@ document's water vapour and ozone columns scale it. The adjacent ground's mean t
 still a band value: line structure in the *surface* terms is not resolved (surfaces are
 smooth in wavelength).
 
+Ozone enters only through the gas table: the Rayleigh depth is molecular scattering and the
+aerosol depth is the document's particle depth, so neither holds it. With no `ozone_du` the
+US Standard profile's 344 DU is used (300 DU gives an optical depth of 0.0415 at 603 nm with
+the HITRAN-based table). What the table says it does not hold (`absent`) is in the run's
+warnings, key notes and provenance.
+
 ## References
 
 Only works that I consulted, or whose existence a DOI resolver confirmed, are listed.

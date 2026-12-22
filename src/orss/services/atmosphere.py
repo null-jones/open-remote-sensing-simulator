@@ -159,6 +159,12 @@ class AtmosphereSetup:
         table = getattr(self.backend, "gas_table", None)
         return None if table is None else str(table.content_sha256)
 
+    @property
+    def gas_table_absent(self) -> tuple[str, ...]:
+        """Absorbers the gas table in use says it does not hold; empty without a table."""
+        table = getattr(self.backend, "gas_table", None)
+        return () if table is None else tuple(table.absent)
+
     def compute_tables(self, grid: SpectralGrid | None = None) -> AtmosphereTables:
         """``backend.compute(state, geometry, grid)``, on the resolved grid by default (pass a
         chunk of it to compute in chunks); the backend's refusals propagate.

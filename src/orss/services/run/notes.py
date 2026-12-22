@@ -74,6 +74,7 @@ def key_notes(
     synthetic_sun: bool,
     image_surroundings: bool,
     preview: bool,
+    gas_absent: tuple[str, ...] = (),
 ) -> tuple[str, ...]:
     """The few things that most limit what the picture and the cube can be used for."""
     notes = []
@@ -86,6 +87,8 @@ def key_notes(
         )
     if no_gas_absorption:
         notes.append("No gas absorption: water vapour, oxygen and ozone features are missing.")
+    if gas_absent:
+        notes.append(f"The gas table lacks: {'; '.join(gas_absent)}.")
     if synthetic_sun:
         notes.append("The solar spectrum is synthetic (a black body), not measured.")
     if image_surroundings:
