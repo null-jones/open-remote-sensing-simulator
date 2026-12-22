@@ -123,6 +123,14 @@ export const test = base.extend<object, { server: Server }>({
 });
 
 /** The theme button goes round: system, light, dark. */
+/** The Look page picks three pixels by itself; waits for them, then takes them away. */
+export async function clearStartPins(page: Page) {
+  await expect(page.locator('.look-pins li')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Clear' }).click();
+  await expect(page.locator('.look-pins li')).toHaveCount(0);
+}
+/** Layers, bands, contrast and the other pictures are behind "Display". */
+export const openDisplay = (page: Page) => page.getByRole('button', { name: 'Display' }).click();
 export const nextTheme = (page: Page) => page.getByRole('button', { name: /^Theme:/ }).click();
 
 export const shot = (page: Page, name: string) =>

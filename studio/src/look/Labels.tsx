@@ -25,18 +25,18 @@ export function Labels(props: {
   const { state, images, overlay, onOverlay } = props;
   const { mask, legend } = images;
   const layers = state.labels;
-  if (!layers.length) return null;
-  // A product of masks alone always shows one; otherwise there is a choice of none.
+  // A product of masks alone is its own picture: there is nothing to choose, only colours to name.
+  if (!layers.length && !mask) return null;
   const options = [
-    ...(state.masksOnly ? [] : [{ value: '', label: 'None' }]),
+    { value: '', label: 'None' },
     ...layers.map((l) => ({ value: l.name, label: NAMES[l.name] ?? l.name })),
   ];
-  const chosen = overlay.name || (state.masksOnly ? (mask?.name ?? '') : '');
+  const chosen = overlay.name;
   const choose = (name: string) => onOverlay({ name, band: 0 });
   return (
     <section className="look-section look-legend" aria-label="Labels">
       <h2>Labels</h2>
-      {layers.every((l) => l.name in NAMES) ? (
+      {layers.length === 0 ? null : layers.every((l) => l.name in NAMES) ? (
         <Segmented label="Label layer" value={chosen} onChange={choose} options={options} />
       ) : (
         <Select label="Label layer" value={chosen} options={options} onChange={choose} />

@@ -2,7 +2,15 @@ import { readFileSync } from 'node:fs';
 
 import type { Page } from '@playwright/test';
 
-import { createProject, expect, nextTheme, shot, test } from './server';
+import {
+  clearStartPins,
+  createProject,
+  expect,
+  nextTheme,
+  openDisplay,
+  shot,
+  test,
+} from './server';
 
 test.beforeAll(async ({ playwright, server }) => {
   const request = await playwright.request.newContext({ baseURL: server.url });
@@ -17,6 +25,8 @@ async function open(page: Page, product = PROBE) {
   await page.goto(product);
   const stage = page.locator('.stage');
   await expect.poll(async () => Number(await stage.getAttribute('data-scale'))).toBeGreaterThan(0);
+  // A product of masks alone has no spectra to pick from.
+  if (!product.includes('masks')) await clearStartPins(page);
   const value = async (name: string) => Number(await stage.getAttribute(name));
   /** The screen position of a point of the image, in image pixels. */
   const at = async (row: number, col: number) => {
@@ -41,8 +51,11 @@ async function csv(page: Page) {
     .map((l) => l.split(/,(?![^"]*"(?:,|$))/));
 }
 
-const layerSelect = (page: Page) =>
-  page.locator('.controls').getByRole('combobox', { name: /^Layer/ });
+async function layerSelect(page: Page) {
+  const select = page.getByRole('combobox', { name: 'Layer', exact: true });
+  if (!(await select.isVisible())) await openDisplay(page);
+  return select;
+}
 
 const code = (band: number, row: number, col: number) => band * 100000 + row * 1000 + col;
 
@@ -55,7 +68,7 @@ test('a click reads the pixel under it, right up to its edges', async ({ page })
     [0.92, 0.08],
   ] as const) {
     await page.mouse.click(...(await at(20 + fy, 30 + fx)));
-    await expect(page.locator('.spectra header li')).toContainText('row 20, col 30');
+    await expect(page.locator('.look-pins li')).toContainText('row 20, col 30');
     await expect(page.getByTestId('cursor')).toContainText('row 20, col 30');
   }
   const lines = await csv(page);
@@ -69,8 +82,8 @@ test('a change of layer reads the same places again', async ({ page }) => {
   await page.mouse.click(...(await at(12.5, 41.5)));
   await expect(page.locator('.chart g[data-curve]')).toHaveCount(1);
   expect(Number((await csv(page))[1]![1])).toBe(code(0, 12, 41));
-  await layerSelect(page).selectOption('reflectance');
-  await expect(page.locator('.chart')).toContainText('fraction');
+  await (await layerSelect(page)).selectOption('reflectance');
+  await expect(page.locator('.chart')).toContainText('%');
   await expect.poll(async () => Number((await csv(page))[2]![1])).toBeCloseTo(0.12441, 5);
 });
 
@@ -83,9 +96,11 @@ test('no data is never a number, on screen or in the file', async ({ page }) => 
   await page.keyboard.down('Shift');
   await page.mouse.click(...(await at(30.5, 30.5)));
   await page.keyboard.up('Shift');
-  await page.locator('.chart rect').hover({ position: { x: 200, y: 20 } });
+  await page.locator('.chart svg > rect').hover({ position: { x: 200, y: 20 } });
   await expect(page.locator('.tooltip')).toContainText('row 7, col 15 —');
+  await page.getByRole('button', { name: 'About this picture' }).click();
   await expect(page.locator('.nodata-key')).toContainText('no data');
+  await page.keyboard.press('Escape');
   for (const theme of ['Dark', 'Light']) {
     // The journeys start dark.
     if (theme === 'Light') await nextTheme(page);
@@ -95,13 +110,13 @@ test('no data is never a number, on screen or in the file', async ({ page }) => 
 
 test('single planes and classes are read under the cursor and on click', async ({ page }) => {
   const { at } = await open(page);
-  await layerSelect(page).selectOption('height');
+  await (await layerSelect(page)).selectOption('height');
   await page.getByLabel('Label layer').selectOption('cover');
   await page.mouse.move(...(await at(22.5, 43.5)));
   await expect(page.getByTestId('cursor')).toHaveText('row 22, col 43 · 22.43 m · 2 water');
   await page.mouse.click(...(await at(22.5, 43.5)));
   await expect(page.getByLabel('Values')).toContainText('22.43 m');
-  await expect(page.locator('.spectra header li')).toContainText('cover: 2 water');
+  await expect(page.locator('.look-pins li')).toContainText('cover: 2 water');
   await page.mouse.move(...(await at(7.5, 15.5)));
   await expect(page.getByTestId('cursor')).toContainText('no data');
   await page.mouse.click(...(await at(7.5, 15.5)));
@@ -115,7 +130,7 @@ test('a product of masks alone is shown, with its classes', async ({ page }) => 
   await page.mouse.move(...(await at(3.5, 25.5)));
   await expect(page.getByTestId('cursor')).toContainText('1 grass');
   await page.mouse.click(...(await at(3.5, 5.5)));
-  await expect(page.locator('.spectra header li')).toContainText('cover: 0 soil');
+  await expect(page.locator('.look-pins li')).toContainText('cover: 0 soil');
 });
 
 test('a ninth selection is refused out loud', async ({ page }) => {
@@ -123,7 +138,7 @@ test('a ninth selection is refused out loud', async ({ page }) => {
   await page.keyboard.down('Shift');
   for (let i = 0; i < 9; i += 1) await page.mouse.click(...(await at(30.5, 2.5 + i * 3)));
   await page.keyboard.up('Shift');
-  await expect(page.locator('.spectra header li')).toHaveCount(8);
+  await expect(page.locator('.look-pins li')).toHaveCount(8);
   await expect(page.getByText('Eight is the most at once')).toBeVisible();
 });
 
@@ -131,6 +146,7 @@ test('on an image wider than it can be sent, the picture and the pixels agree', 
   page,
 }) => {
   const { stage, value } = await open(page, '/p/pos/images/wide~cube.zarr');
+  await openDisplay(page);
   await page.getByRole('slider', { name: /Black/ }).fill('0');
   await page.getByRole('slider', { name: /White/ }).fill('100');
   await expect(page.getByTestId('stretch')).toContainText('0–1000');

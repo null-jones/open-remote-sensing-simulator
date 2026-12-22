@@ -5,7 +5,7 @@ import path from 'node:path';
 
 import type { Page } from '@playwright/test';
 
-import { expect, freePort, Server, shot, test as base } from './server';
+import { expect, freePort, Server, shot, test as base, openDisplay } from './server';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const RELEASE = process.env['ORSS_OPENSPECLIB_DIR'] ?? path.join(ROOT, 'data/openspeclib/v0.3.0');
@@ -120,10 +120,12 @@ base('the flat site simulates with Mitsuba alone', async ({ page }) => {
     const job = page.getByTestId('job').filter({ hasText: 'flat_site_sentinel2' });
     await job.getByRole('link', { name: 'Open image' }).click({ timeout: 240_000 });
     await expect(page.getByTestId('stretch')).toContainText('as quicklook.png');
-    await expect(page.getByRole('button', { name: 'True colour' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    await expect(page.getByRole('radio', { name: 'True colour' })).toBeChecked();
+    // What it was made with, from the run's own record, and three pixels picked from its labels.
+    for (const text of ['Sentinel', 'UTC'])
+      await expect(page.getByTestId('settings')).toContainText(text);
+    await expect(page.locator('.look-pins li')).toHaveCount(3);
+    await expect(page.locator('.chart g[data-curve]')).toHaveCount(3);
     await shot(page, '33-flat-site-true-colour');
   } finally {
     await server.stop();
@@ -152,13 +154,29 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
     await shot(page, '31-simulating');
     await job.getByRole('link', { name: 'Open image' }).click({ timeout: 240_000 }); // 3
     await expect(page.getByTestId('stretch')).toContainText('as quicklook.png');
-    await expect(page.getByLabel(/^Image/).first()).toContainText('car_park_demo · ');
+    await expect(page.locator('.look-pins li')).toHaveCount(3);
+    for (const text of ['Car park', 'UAV', 'UTC', 'clear'])
+      await expect(page.getByTestId('settings')).toContainText(text);
+    for (const name of ['Thin grass', 'White car', 'Asphalt'])
+      await expect(page.locator('.look-pins')).toContainText(name);
+    // The white car's spectrum was typed in, the grass's measured.
+    await expect(page.locator('.look-pins li').nth(1)).toContainText('≈');
+    await expect(page.locator('.look-pins li').nth(0)).not.toContainText('≈');
+    await expect(page.getByLabel('Picked pixel', { exact: true })).not.toContainText(
+      'Not measured',
+    );
+    await page.locator('.look-pin-row').nth(1).click();
+    await expect(page.getByLabel('Picked pixel', { exact: true })).toContainText('≈ Not measured');
     await shot(page, '32-after-third-click');
     await page.locator('.stage').click(); // 4
     await expect(page.locator('.chart g[data-curve]')).toHaveCount(1);
     await shot(page, '32-first-picture');
-    await page.getByText(/^Limits of this picture/).click();
-    await expect(page.locator('.limits')).toContainText('Preview: coarse pixels');
+    await page.getByRole('button', { name: /caveats?, worst/ }).click();
+    await page.getByRole('group').filter({ hasText: 'Preview quality' }).locator('summary').click();
+    await expect(page.getByText(/Preview: coarse pixels/)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await openDisplay(page);
+    await expect(page.getByRole('combobox', { name: 'Picture' })).toContainText('car_park_demo · ');
 
     // It is this run's product, and its pixels are those of quicklook.png.
     const api = `${server.url}/api/v1/projects/example`;
