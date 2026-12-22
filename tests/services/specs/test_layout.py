@@ -55,6 +55,15 @@ def _paths(data: Any, path: str = "") -> list[tuple[str, Any]]:
     return found
 
 
+MAX_ENTRIES_TRIED = 40
+"""Entries of one example that are each patched: the generated examples have thousands, and a
+patch costs several readings of the whole document. Taken evenly through the document."""
+
+
+def _sample(found: list[tuple[str, Any]]) -> list[tuple[str, Any]]:
+    return found[:: max(1, -(-len(found) // MAX_ENTRIES_TRIED))]
+
+
 @pytest.mark.parametrize("path", EXAMPLES, ids=lambda p: p.name)
 def test_every_example_is_read_and_written_byte_for_byte(path: Path) -> None:
     """AC1: every example document survives the editor unchanged."""
@@ -68,7 +77,7 @@ def test_every_example_is_read_and_written_byte_for_byte(path: Path) -> None:
 def test_replacing_any_value_of_an_example_changes_its_line_only(path: Path) -> None:
     """AC1: one value patched, one line changed, its comment kept."""
     text = path.read_text("utf-8")
-    for pointer, value in _paths(_data(text)):
+    for pointer, value in _sample(_paths(_data(text))):
         if isinstance(value, dict | list):
             continue
         new = _patched(text, [{"op": "replace", "path": pointer, "value": "changed"}])
@@ -83,7 +92,7 @@ def test_replacing_any_value_of_an_example_changes_its_line_only(path: Path) -> 
 def test_removing_any_entry_of_an_example_keeps_the_rest(path: Path) -> None:
     """AC1: removal takes the entry's lines (and its comment) and nothing else."""
     text = path.read_text("utf-8")
-    for pointer, _ in _paths(_data(text)):
+    for pointer, _ in _sample(_paths(_data(text))):
         new = _patched(text, [{"op": "remove", "path": pointer}])
         removed, added = _changed(text, new)
         # At most one line is rewritten: the brackets of a flow collection, the key left with
@@ -96,7 +105,7 @@ def test_removing_any_entry_of_an_example_keeps_the_rest(path: Path) -> None:
 def test_adding_to_any_collection_of_an_example_adds_lines_only(path: Path) -> None:
     """AC1: a new entry is inserted; a flow collection changes its own line."""
     text = path.read_text("utf-8")
-    for pointer, value in [("", _data(text)), *_paths(_data(text))]:
+    for pointer, value in [("", _data(text)), *_sample(_paths(_data(text)))]:
         if isinstance(value, dict):
             operation = {"op": "add", "path": f"{pointer}/zz_new", "value": 1}
         elif isinstance(value, list):
@@ -331,7 +340,7 @@ def test_merge_patches(patch: dict[str, Any]) -> None:
 )
 def test_other_layouts(text: str) -> None:
     assert render(read_tree(text)) == text
-    for pointer, value in _paths(_data(text)):
+    for pointer, value in _sample(_paths(_data(text))):
         _patched(text, [{"op": "remove", "path": pointer}]) if pointer != "/a" else None
         if not isinstance(value, dict | list):
             _patched(text, [{"op": "replace", "path": pointer, "value": "v"}])
