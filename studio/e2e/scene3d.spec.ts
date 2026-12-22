@@ -748,3 +748,24 @@ test('a first view says that the material library is being built, and then draws
   release();
   await drawn(page);
 });
+
+test('objects shown as boxes are marked, and the button says why', async ({ page, request }) => {
+  await project(request, 'boxes');
+  // Millions of triangles are too slow to make here (the server's choice is tested in Python),
+  // so one object of the answer is marked as it would be.
+  await page.route('**/view3d?*', async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.objects[0].simplified = true;
+    await route.fulfill({ response, json });
+  });
+  await page.goto('/p/boxes/view3d/scene/compass');
+  await drawn(page);
+  await expect(page.getByText('1 as boxes')).toBeVisible();
+  await page.getByRole('button', { name: 'About the boxes' }).click();
+  await expect(page.getByRole('region', { name: 'About the boxes' })).toContainText(
+    'The simulation uses their full shapes.',
+  );
+  await expect(page.getByText('shown as a box')).toBeVisible();
+  await shot(page, '3d-boxes-dark');
+});

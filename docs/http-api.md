@@ -169,6 +169,7 @@ simulated image.
   | 8 M | 8 M | 50 MB | 17 ms | 210 MB |
   | 10 M | 1 M | 7 MB | 19 ms | 41 MB |
   | 20 M | 1 M | 7 MB | 34 ms | 43 MB |
+  | 40 M | 1 M | 7 MB | 65 ms | 46 MB |
 
 ## Studio
 
