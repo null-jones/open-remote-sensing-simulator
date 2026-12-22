@@ -13,6 +13,8 @@
   backend and the default (:func:`default_backend`), with its tabulated sky shapes
   :class:`~orss.atmosphere.sky.TabulatedSky`; and
   :class:`~orss.atmosphere.analytic.AnalyticBackend`, the single-scattering **preview**.
+  :meth:`DiscreteOrdinatesBackend.solve_points` returns a :class:`PointSolution` for the
+  monochromatic points of an absorbing gas (:mod:`orss.atmosphere.points`).
 * :class:`SkyBasis`, :class:`IsotropicSky` and the registry :func:`register_sky_basis` /
   :func:`sky_basis_from_spec`: the angular sky shapes, identified by name and spec.
 
@@ -60,6 +62,7 @@ if TYPE_CHECKING:
         register_sky_basis,
         sky_basis_from_spec,
     )
+    from orss.atmosphere.points import PointSolution
     from orss.atmosphere.sky import TabulatedSky
     from orss.atmosphere.solar_irradiance import (
         SolarSpectrum,
@@ -85,6 +88,7 @@ __all__ = [
     "DiscreteOrdinatesBackend",
     "IsotropicSky",
     "NoAtmosphereBackend",
+    "PointSolution",
     "SkyBasis",
     "SolarPosition",
     "SolarSpectrum",
@@ -108,6 +112,7 @@ _EXPORTS: dict[str, str] = {
     "AnalyticBackend": "orss.atmosphere.analytic",
     "DiscreteOrdinatesBackend": "orss.atmosphere.discrete_ordinates",
     "TabulatedSky": "orss.atmosphere.sky",
+    "PointSolution": "orss.atmosphere.points",
     "default_backend": "orss.atmosphere.discrete_ordinates",
     "CACHE_FORMAT_VERSION": "orss.atmosphere.cache",
     "TableCache": "orss.atmosphere.cache",
