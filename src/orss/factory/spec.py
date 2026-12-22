@@ -305,7 +305,7 @@ class ChipSensor(SpecModel):
 
 class Samples(SpecModel):
     """Samples per pixel by recipe. Noise falls with their square root; the lawn's number is
-    provisional until it is measured."""
+    provisional: noisier than the rule until the renderer weighs all materials (WP-1.10g)."""
 
     car_park: StrictInt = Field(default=64, ge=4, le=4096)
     lawn: StrictInt = Field(default=64, ge=4, le=4096)
