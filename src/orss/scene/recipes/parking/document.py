@@ -41,7 +41,7 @@ from orss.scene.recipes.parking.planting import kerb_solids, site_planting
 def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Document:
     """The scene document of a car park whose ``layout`` is not ``rows``."""
     kind = params.layout if params.layout != "any" else choose(params.bays, params.seed)
-    site = make_site(kind, params.bays, params.standard, params.seed)
+    site = make_site(kind, params.bays, params.standard, params.seed, params.heading_deg)
     use = Materials(params)
     ageing = wear_ageing(params)
     base_role = asphalt_surface(use, ageing)

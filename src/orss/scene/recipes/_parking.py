@@ -79,6 +79,12 @@ class CarParkParams(RecipeParams):
     sealed_share: float | None = Field(
         default=None, ge=0, le=1, description="Share of the crack length that is sealed."
     )
+    heading_deg: float | None = Field(
+        default=None,
+        ge=0,
+        lt=360,
+        description="Turn of a site that is not 'rows', anticlockwise; drawn from the seed.",
+    )
     patch_share: float | None = Field(
         default=None, ge=0, le=0.6, description="Share of the area that is repair patches."
     )

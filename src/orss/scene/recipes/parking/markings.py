@@ -8,6 +8,7 @@ from orss.scene.recipes._common import (
     Document,
     Materials,
     curve,
+    stream,
     xy,
 )
 from orss.scene.recipes._parking import (
@@ -16,7 +17,6 @@ from orss.scene.recipes._parking import (
     paint_segment,
 )
 from orss.scene.recipes.parking.boxes import markings_layers
-from orss.scene.recipes.parking.build import STREET_M
 from orss.scene.recipes.parking.geometry import (
     add,
     left_of,
@@ -101,7 +101,8 @@ def paint_layers(params: CarParkParams, site: Site, use: Materials) -> list[Docu
     if site.street is not None:
         street = site.street
         t = unit(street.a, street.b)
-        for s in np.arange(1.0, math.dist(street.a, street.b) - 3.0, 9.0):
+        first = float(stream(params.seed, "centre_line").uniform(0.0, 9.0))
+        for s in np.arange(first, math.dist(street.a, street.b) - 3.0, 9.0):
             arrows.append(
                 paint_segment(add(street.a, t, float(s)), add(street.a, t, float(s) + 3.0))
             )
@@ -110,24 +111,30 @@ def paint_layers(params: CarParkParams, site: Site, use: Materials) -> list[Docu
                 (road.a, road.b),
                 key=lambda p: abs((p[0] - street.a[0]) * t[1] - (p[1] - street.a[1]) * t[0]),
             )
+            if abs((end[0] - street.a[0]) * t[1] - (end[1] - street.a[1]) * t[0]) > 0.01:
+                continue  # this road leaves the scene: there is nothing to give way to
             out = unit(road.b if end == road.a else road.a, end)
-            line = add(end, out, -(STREET_M / 2 + 0.5))
+            line = add(end, out, -(street.width_m / 2 + 0.5))
             n = left_of(out)
             half = road.width_m / 2 - 0.2
             if abs(out[0] * t[0] + out[1] * t[1]) < 0.5:
                 arrows.append(paint_segment(add(line, n, -half), add(line, n, half), 0.3))
 
     drains = []
+    rng = stream(params.seed, "lot_drains")
     for way in site.aisles:
         t = unit(way.a, way.b)
         n = left_of(t)
-        for part in (0.3, 0.75):
-            at = add(add(way.a, t, math.dist(way.a, way.b) * part), n, way.width_m / 2 - 0.45)
+        side = (way.width_m / 2 - 0.45) * (1.0 if rng.random() < 0.5 else -1.0)
+        step = float(rng.uniform(14.0, 30.0))
+        for s in np.arange(float(rng.uniform(0.15, 0.85)) * step, math.dist(way.a, way.b), step):
+            at = add(add(way.a, t, float(s)), n, side)
             drains.append(paint_segment(add(at, t, -0.22), add(at, t, 0.22), 0.3))
 
     return [
         *markings_layers("bay_lines", white, bay_lines(site), left),
         *markings_layers("accessible_marks", use("yellow_paint"), yellow, left),
         *markings_layers("aisle_marks", white, arrows, traffic),
-        {"type": "markings", "name": "drains", "material": use("metal"), "strokes": drains},
+        # cast iron grates: dark
+        {"type": "markings", "name": "drains", "material": use("sealant"), "strokes": drains},
     ]

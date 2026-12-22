@@ -20,7 +20,7 @@ from orss.scene.recipes._parking import (
 from orss.scene.recipes._place import matching, mesh_object
 from orss.scene.recipes.assets import AssetLibrary
 from orss.scene.recipes.parking.boxes import Box, box_along, inscribed
-from orss.scene.recipes.parking.build import STREET_M, STREET_SIDE_M, pieces
+from orss.scene.recipes.parking.build import STREET_SIDE_M, pieces
 from orss.scene.recipes.parking.geometry import (
     Occupied,
     Polygon,
@@ -122,7 +122,9 @@ def site_planting(
         *(segment_box(w.a, w.b, w.width_m + 1.0) for w in site.roads),
     ]
     if site.street is not None:
-        paved.append(segment_box(site.street.a, site.street.b, STREET_M + 2 * STREET_SIDE_M))
+        paved.append(
+            segment_box(site.street.a, site.street.b, site.street.width_m + 2 * STREET_SIDE_M)
+        )
     crowns = Occupied()
 
     def verge_tree(at: Point, radius: float) -> bool:
@@ -141,10 +143,13 @@ def site_planting(
         put("shrub", mesh_object(model, params.pixel_m, use, (at[0], at[1], foot),
                                  float(rng.uniform(0, 360)), "shrub", scale=grown))  # fmt: skip
 
-    def lamp(at: Point, foot: float) -> None:
+    def lamp(at: Point, foot: float, towards_deg: float) -> None:
         if lamps:
-            put("lamp", mesh_object(lamps[0], params.pixel_m, use, (at[0], at[1], foot),
-                                    float(rng.uniform(0, 360)), "pole"))  # fmt: skip
+            model = lamps[0]
+            # the arms are the longer side of the model
+            heading = towards_deg - (0.0 if model.length_m >= model.width_m else 90.0)
+            put("lamp", mesh_object(model, params.pixel_m, use, (at[0], at[1], foot),
+                                    heading, "pole"))  # fmt: skip
         else:
             put(
                 "lamp",
@@ -182,8 +187,6 @@ def site_planting(
                 shrub(at, min(box.width_m, 1.6), foot)
         elif island.planting == "hedge":
             hedge(box, foot)
-        elif island.planting == "lamp":
-            lamp((box.x, box.y), foot)
 
     kerbed = KERB_HEIGHT_M
     for island in site.islands:
@@ -213,10 +216,27 @@ def site_planting(
     if site.street is not None:
         t = unit(site.street.a, site.street.b)
         n = left_of(t)
-        for s in np.arange(12.0, math.dist(site.street.a, site.street.b) - 4.0, 28.0):
-            at = add(add(site.street.a, t, float(s)), n, STREET_M / 2 + STREET_SIDE_M - 0.4)
-            if not any(contains_point(w, at) for w in (site.outline, *site.buildings)):
-                lamp(at, 0.0)
+        lamp_rng = stream(params.seed, "lamps")
+        spacing = float(lamp_rng.uniform(22.0, 38.0))
+        towards = math.degrees(math.atan2(-n[1], -n[0]))
+        off = [
+            *(segment_box(w.a, w.b, w.width_m + 1.0) for w in site.roads),
+            site.outline,
+            *site.buildings,
+            *site.drives,
+            *site.paths,
+        ]
+        x0, y0, x1, y1 = site.extent
+        beside = site.street.width_m / 2 + STREET_SIDE_M - 0.4
+        for s in np.arange(
+            float(lamp_rng.uniform(0.3, 1.0)) * spacing,
+            math.dist(site.street.a, site.street.b),
+            spacing,
+        ):
+            at = add(add(site.street.a, t, float(s)), n, beside)
+            inside = x0 + 1.0 < at[0] < x1 - 1.0 and y0 + 1.0 < at[1] < y1 - 1.0
+            if inside and not any(contains_point(w, at) for w in off):
+                lamp(at, 0.0, towards)
     x0, y0, x1, y1 = site.extent
     left = int((x1 - x0) * (y1 - y0) / 700.0)
     for _ in range(12 * left):

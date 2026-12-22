@@ -33,7 +33,7 @@ from orss.scene.recipes.parking.boxes import (
     near_footprints,
     polygon_area,
 )
-from orss.scene.recipes.parking.build import STREET_M, STREET_SIDE_M
+from orss.scene.recipes.parking.build import STREET_SIDE_M
 from orss.scene.recipes.parking.geometry import (
     Polygon,
     add,
@@ -169,7 +169,7 @@ def slab_footprints(site: Site) -> list[Document]:
     if site.street is not None:
         n = left_of(unit(site.street.a, site.street.b))
         for side in (-1.0, 1.0):
-            shift = side * (STREET_M + STREET_SIDE_M) / 2
+            shift = side * (site.street.width_m + STREET_SIDE_M) / 2
             a, b = add(site.street.a, n, shift), add(site.street.b, n, shift)
             slabs.append(box_along(a, b, STREET_SIDE_M).footprint())
     return slabs + [inscribed(d).footprint() for d in site.drives] + frontage(site)
@@ -200,6 +200,12 @@ def footways(params: CarParkParams, site: Site, use: Materials) -> list[Document
         )
     ]
     bays, joints = slab_joints(site, slabs)
+    x0, y0, x1, y1 = site.extent
+
+    def in_scene(stroke: Document) -> bool:  # a diagonal street leaves the scene sideways
+        return any(x0 < x < x1 and y0 < y < y1 for x, y in (stroke["start_m"], stroke["end_m"]))
+
+    bays, joints = [s for s in bays if in_scene(s)], [s for s in joints if in_scene(s)]
     rng = stream(params.seed, "footway_slabs")
     for name, share, mix in (("slab_darker", 0.2, 0.18), ("slab_dirtier", 0.08, 0.4)):
         chosen = [bay for bay in bays if rng.random() < share]
@@ -299,7 +305,9 @@ def verge_layers(params: CarParkParams, site: Site, use: Materials) -> list[Docu
     ]
     if site.street is not None:
         paved.append(
-            box_along(site.street.a, site.street.b, STREET_M + 2 * STREET_SIDE_M).footprint()
+            box_along(
+                site.street.a, site.street.b, site.street.width_m + 2 * STREET_SIDE_M
+            ).footprint()
         )
     for building in () if site.drives else site.buildings:
         box = inscribed(building)
