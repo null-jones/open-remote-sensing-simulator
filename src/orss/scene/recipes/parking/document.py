@@ -263,8 +263,8 @@ def _frontage(site: Site) -> list[Document]:
     return out
 
 
-def _paving(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
-    """Concrete footways: round buildings, along the street, and the drives."""
+def _slabs(site: Site) -> list[Document]:
+    """The concrete footways: round buildings, along the street, and the drives."""
     slabs = []
     for building in () if site.drives else site.buildings:
         box = _inscribed(building)
@@ -277,7 +277,12 @@ def _paving(params: CarParkParams, site: Site, use: Materials) -> list[Document]
             shift = side * (STREET_M + STREET_SIDE_M) / 2
             a, b = add(site.street.a, n, shift), add(site.street.b, n, shift)
             slabs.append(_along(a, b, STREET_SIDE_M).footprint())
-    slabs += [_inscribed(d).footprint() for d in site.drives] + _frontage(site)
+    return slabs + [_inscribed(d).footprint() for d in site.drives] + _frontage(site)
+
+
+def _paving(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
+    """The footways: concrete slabs with their joints, a few of them darker."""
+    slabs = _slabs(site)
     if not slabs:
         return []
     # not on what is driven on
@@ -296,16 +301,21 @@ def _paving(params: CarParkParams, site: Site, use: Materials) -> list[Document]
             1.0,
             [1.0],
             masks=masks,
-            brightness=curve(c, 0.05, 0.08, new=0.03),
+            brightness=curve(c, 0.02, 0.04, new=0.015),
         )
     ]
-    grime = curve(c, 0.12, 0.35)
+    bays, joints = _joints(site, slabs)
+    rng = stream(params.seed, "footway_slabs")
+    for name, share, mix in (("slab_darker", 0.2, 0.18), ("slab_dirtier", 0.08, 0.4)):
+        chosen = [bay for bay in bays if rng.random() < share]
+        layers += _markings(name, use.tone(name, "concrete", "grime", mix), chosen, 1.0)
+    grime = curve(c, 0.03, 0.15)
     if grime > 0:  # footways age with the lot
         layers.append(
-            _grass.noise("footway_grime", use("grime"), grime, [6.0, 1.5, 0.3], softness=1.0,
+            _grass.noise("footway_grime", use("grime"), grime, [6.0, 1.5], softness=1.0,
                          masks=masks)
         )  # fmt: skip
-    moss = curve(c, 0.04, 0.15)
+    moss = curve(c, 0.01, 0.08)
     if moss > 0:
         layers.append(
             _grass.noise("footway_weeds", use("weeds"), moss, [0.9, 0.25, 0.08], softness=0.3,
@@ -318,14 +328,16 @@ def _paving(params: CarParkParams, site: Site, use: Materials) -> list[Document]
              "spacing_m": mm(max(0.6, 0.9 / cracked)), "width_m": 0.008, "broken": 0.3,
              "rotation_deg": 0.0, "jagged_m": 0.02, "masks": masks}
         )  # fmt: skip
-    return layers + _markings("footway_joints", use("crack"), _joints(site, slabs), 0.9)
+    return layers + _markings("footway_joints", use("crack"), joints, 0.9)
 
 
-def _joints(site: Site, slabs: list[Document]) -> list[Document]:
-    """Joints across every narrow footway slab, about two metres apart, off the roads."""
+def _joints(site: Site, slabs: list[Document]) -> tuple[list[Document], list[Document]]:
+    """``(slabs, joints)`` of every narrow footway, the joints about two metres apart; none on
+    the roads."""
     ways = [*site.roads, *([site.street] if site.street else [])]
     driven = [segment_box(w.a, w.b, w.width_m) for w in ways]
-    out: list[Document] = []
+    whole: list[Document] = []
+    joints: list[Document] = []
     for slab in slabs:
         (x, y), (length, width) = slab["center_m"], slab["size_m"]
         turn = math.radians(slab["rotation_deg"])
@@ -337,8 +349,11 @@ def _joints(site: Site, slabs: list[Document]) -> list[Document]:
             at = add((x, y), u, float(s))
             p, q = add(at, n, -width / 2), add(at, n, width / 2)
             if not any(overlaps(segment_box(p, q, 0.05), d) for d in driven):
-                out.append(_segment(p, q, 0.02))
-    return out
+                joints.append(_segment(p, q, 0.025))
+                after = add(at, u, min(1.8, length / 2 - float(s)))
+                if not any(overlaps(segment_box(at, after, width), d) for d in driven):
+                    whole.append(_segment(at, after, width))
+    return whole, joints
 
 
 def _wheelchair(bay: Bay) -> list[Document]:
@@ -464,9 +479,11 @@ def _dirt(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
         )  # fmt: skip
     field = pick(params.dirt, c, 0.02, 0.08)
     if field > 0:
+        slabs = _slabs(site)
+        off = [_near(slabs, invert=True)] if slabs else None
         layers.append(
             _grass.noise("dirt", use("grime"), field, [2.5, 0.6, 0.2, 0.07], softness=1.0,
-                   warp=(0.3, 1.0))
+                   warp=(0.3, 1.0), masks=off)
         )  # fmt: skip
     weeds = pick(params.weeds, c, 0.08, 0.35)
     if weeds > 0:
@@ -779,32 +796,91 @@ def _houses(
     return out
 
 
-def _roof(params: CarParkParams, use: Materials, box: _Box, kind: str) -> Document:
-    """The surface of one flat roof, with its seams or ribs."""
+def _roof(
+    params: CarParkParams,
+    use: Materials,
+    box: _Box,
+    kind: str,
+    units: list[_Box],
+    rng: np.random.Generator,
+) -> Document:
+    """The surface of one flat roof: even, with drains, what collects at them, seams and the
+    patches on them."""
     c = params.condition
     cv, scales = {
-        "roof_gravel": (0.06, [2.0, 0.3, 0.1]),
-        "roof_membrane": (0.04, [4.0, 1.0]),
-        "roof_bitumen": (0.08, [3.0, 0.6]),
-        "roof_metal": (0.05, [6.0, 1.5]),
+        "roof_gravel": (0.025, [0.3, 0.1]),
+        "roof_membrane": (0.01, [2.0, 0.5]),
+        "roof_bitumen": (0.02, [1.0, 0.3]),
+        "roof_metal": (0.01, [3.0, 1.0]),
     }[kind]
-    layers = [
-        _grass.noise("stains", use("grime"), curve(c, 0.03, 0.12), [8.0, 2.5, 0.8], softness=1.0)
+    theta = math.radians(box.angle_deg)
+    u = (math.cos(theta), math.sin(theta))
+    n = left_of(u)
+    centre_at = (box.x, box.y)
+
+    def place(s: float, v: float) -> Point:
+        return add(add(centre_at, u, s), n, v)
+
+    # the roof falls to outlets just inside the two long parapets
+    half_l, half_w = box.length_m / 2 - 0.3, box.width_m / 2 - 0.55
+    half_w = max(half_w, 0.0)
+    count = max(1, int(box.length_m // 10))
+    drains = []
+    for side in (-1.0, 1.0):
+        for i in range(count):
+            s = -half_l + (i + 0.5 + float(rng.uniform(-0.2, 0.2))) * 2 * half_l / count
+            drains.append((s, side * half_w, side))
+    outlets = [_Box(*place(s, v), 0.25, 0.25, box.angle_deg) for s, v, _ in drains]
+    runs = [
+        [list(place(s, v)), list(place(s + float(rng.uniform(-0.8, 0.8)), v - side * run))]
+        for s, v, side in drains
+        for run in [min(float(rng.uniform(1.5, 4.0)), 2 * half_w)]
     ]
+    edges = [[list(place(-half_l, v)), list(place(half_l, v))] for v in (-half_w, half_w)]
+
+    def stain(name: str, coverage: float, strength: float, mask: Document) -> Document:
+        layer = _grass.noise(
+            name, use("grime"), coverage, [1.2, 0.4, 0.15], softness=1.0, masks=[mask]
+        )
+        layer["strength"] = round(strength, 4)
+        return layer
+
+    worn = curve(c, 0.6, 1.0)
+    layers = [
+        stain("ponding", worn, curve(c, 0.15, 0.35),
+              _near([o.footprint() for o in outlets], distance_m=1.1, fade_m=0.9)),
+        stain("edge_dirt", 0.5, curve(c, 0.1, 0.25),
+              {"type": "near_polyline", "polylines_m": edges, "distance_m": 0.5}),
+        stain("drain_streaks", worn, curve(c, 0.12, 0.3),
+              {"type": "near_polyline", "polylines_m": runs, "distance_m": 0.3}),
+    ]  # fmt: skip
+    if units:
+        layers.append(
+            stain("unit_stains", worn, curve(c, 0.12, 0.3),
+                  _near([o.footprint() for o in units], distance_m=0.45, fade_m=0.35))
+        )  # fmt: skip
     seam = {
-        "roof_membrane": (2.0, "grime"),
-        "roof_bitumen": (1.0, "sealant"),
-        "roof_metal": (0.6, "galvanised"),
+        "roof_membrane": (2.0, "grime", 0.35),
+        "roof_bitumen": (1.0, "sealant", 0.5),
+        "roof_metal": (0.6, "galvanised", 1.0),
     }.get(kind)
     if seam is not None:
-        theta = math.radians(box.angle_deg)
-        u = (math.cos(theta), math.sin(theta))
-        n = left_of(u)
-        lines = []
-        for s in np.arange(-box.length_m / 2 + seam[0], box.length_m / 2 - 0.2, seam[0]):
-            at = add((box.x, box.y), u, float(s))
-            lines.append(_segment(add(at, n, -box.width_m / 2), add(at, n, box.width_m / 2), 0.07))
-        layers += _markings("seams", use(seam[1]), lines, 1.0)
+        spacing, material, left = seam
+        lines, patches = [], []
+        for s in np.arange(-box.length_m / 2 + spacing, box.length_m / 2 - 0.2, spacing):
+            at = float(s)
+            lines.append(_segment(place(at, -box.width_m / 2), place(at, box.width_m / 2), 0.05))
+            if kind != "roof_metal" and rng.random() < curve(c, 0.04, 0.25):
+                v = float(rng.uniform(-half_w, half_w))
+                long = float(rng.uniform(0.4, 1.2))
+                wide = float(rng.uniform(0.3, 0.6))
+                patches.append(_segment(place(at, v - long / 2), place(at, v + long / 2), wide))
+        layers += _markings("seams", use(material), lines, left)
+        if patches:
+            tone = use.tone(f"{kind}_patch", kind, "grime", 0.2)
+            layers += _markings("seam_patches", tone, patches, 0.9)
+    grates = [_segment(place(s - 0.12, v), place(s + 0.12, v), 0.24) for s, v, _ in drains]
+    layers += _markings("outlets", use("sealant"), grates, 1.0)
     base = {"material": use(kind), "brightness": {"cv": cv, "scales_m": scales}}
     return {"type": "layered", "base": base, "layers": layers}
 
@@ -821,7 +897,6 @@ def _buildings(
         height = round(float(rng.uniform(3.5, 8.0)), 2)
         kind = _ROOFS[int(rng.choice(len(_ROOFS), p=[s for _, s in _ROOFS]))][0]
         name = f"roof_surface_{number}"
-        surfaces[name] = _roof(params, use, box, kind)
         parts = [box.solid(height, name, "building")]
         theta = math.radians(box.angle_deg)
         u = (math.cos(theta), math.sin(theta))
@@ -836,6 +911,7 @@ def _buildings(
             edge = _Box(mid[0], mid[1], 0.3, box.width_m - 0.6, box.angle_deg)
             parts.append(edge.solid(rise, rim, "building", height))
         taken = Occupied()
+        units: list[_Box] = []
         for _ in range(int(box.length_m * box.width_m // 90)):
             long, wide, tall = _UNITS[int(rng.integers(len(_UNITS)))]
             reach_u = max(box.length_m / 2 - 1.0 - long / 2, 0.0)
@@ -847,8 +923,11 @@ def _buildings(
                 continue
             taken.add(square)
             unit_box = _Box(at[0], at[1], long, wide, box.angle_deg)
+            units.append(unit_box)
             metal = use("metal" if rng.random() < 0.6 else "galvanised")
             parts.append(unit_box.solid(tall, metal, "building", height))
+        drains = stream(params.seed, f"drains_{number}")
+        surfaces[name] = _roof(params, use, box, kind, units, drains)
         for part in parts:
             part["group"] = f"building_{number}"
             out.append((f"building_{number}", part))

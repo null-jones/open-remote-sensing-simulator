@@ -139,3 +139,17 @@ def test_wp113k_roadside_houses_come_from_the_library(tmp_path: Path) -> None:
         assert not contains_point(site.outline, at)
     bare = car_park(layout="roadside", bays=20, seed=2)["objects"]
     assert not any(o["semantic_class"] == "building" for o in bare.values())
+
+
+def test_wp113k_flat_roofs_drain_and_their_stains_lie_at_the_drains_and_units() -> None:
+    document = car_park(layout="l_shape", bays=80, seed=2)
+    roofs = [m for name, m in document["materials"].items() if name.startswith("roof_surface_")]
+    assert roofs
+    for roof in roofs:
+        layers = {layer["name"]: layer for layer in roof["layers"]}
+        assert {"ponding", "edge_dirt", "drain_streaks", "outlets"} <= set(layers)
+        assert all(layer["masks"] for name, layer in layers.items() if name.startswith("stain"))
+        for name in ("ponding", "edge_dirt", "drain_streaks"):
+            assert layers[name]["masks"]
+            assert layers[name]["strength"] < 0.5
+        assert roof["base"]["brightness"]["cv"] <= 0.03

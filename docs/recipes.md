@@ -134,7 +134,7 @@ layout this page's photograph figures were fitted to, and its documents are unch
 
 All but `roadside` lie beside a street that crosses the scene, with entrance roads, kerbs and a
 footway; half are mirrored. The number of bays is exactly the one asked for: surplus places
-become planted islands, mostly at row ends. Bays near the door fill first, 90 degree bays are
+become planted islands, mostly at row ends. Islands closer together than a bay are one island. Bays near the door fill first, 90 degree bays are
 entered nose in or out, angled bays nose in along the one-way aisle, and about one car in 25
 stands over its line. `standard` may also be `nl` (bays 2.5 x 5.13 m); `rows` is only the
 number of rows of `layout=rows`.
@@ -155,8 +155,9 @@ car parks can use the same code. Each type draws its bay sizes a little above th
 Around the lot: grass with trees (crowns of 3 to 10 m, 2.5 to 4.5 m in islands), at most 16
 library trees in all because the renderer's default tracer copies every mesh and holds 20
 million triangles; further places take a shrub. Footways stain, crack and grow weeds with
-`condition`, and have joints. Buildings have flat roofs of gravel, light membrane, bitumen or
-metal sheet with a parapet and roof units. Beside `roadside` streets stand houses of the asset
+`condition`, and have joints and some darker slabs. Buildings have flat roofs of gravel, light membrane, bitumen or
+metal sheet with a parapet and roof units. Roofs are even; stains lie at the drains, along
+the drain sides and round the units, and patches lie on seams. Beside `roadside` streets stand houses of the asset
 library (those whose shape passes at `pixel_m`; at 0.1 m the farmhouse and the mobile home),
 scaled to their plots, else only front gardens with drives, never plain boxes. Bitumen and metal
 roofs, shingles, tiles and brick are bound to measured classes; gravel, membrane, render and
