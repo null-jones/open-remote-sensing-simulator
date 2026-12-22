@@ -34,20 +34,28 @@ The formats are described on the OSM wiki pages
 
 The result (`OsmExtract`) holds nodes, ways and relations by id, with tags, members, the bounds
 the file declares, the time the data was current, the generator and the file's copyright note.
-Ids may be negative. Version, changeset and user of an element are not kept.
+Ids may be negative. Version, changeset and user of an element are not kept; a version is used
+only to refuse two copies of one element that state different ones. A declared box whose `min_lon_deg` is above its `max_lon_deg` crosses the antimeridian; `bounds()`, computed
+from the positions held, does not wrap. Extracts can be pickled. Their mappings are safe against
+ids chosen to collide; a `dict` or `set` that you build from an untrusted file's ids is not.
+
+Tag values and other text come from the file and can hold control and bidirectional
+characters. Escape them before showing them, and never use them raw in file names or paths.
 
 - **Missing data is normal.** Ways with absent nodes and relations with absent members are kept
   as written and counted (`report()`); nothing is filled in.
 - Elements marked deleted (`visible="false"`, or `action="delete"`), nodes without a position,
-  and ways or relations with neither references nor tags are left out and counted.
+  and ways or relations with no references, tags, centre or points are left out and counted.
+- With `out ids geom` and `out tags geom` a way has points but no node ids
+  (`OsmWay.geometry`). `OsmExtract.member_positions` finds a member's points wherever they are.
 - With `out geom`, node positions given inside ways and node members become nodes (without tags,
   unless the node is also listed). Points of a way member whose way is not listed stay on the
-  member (`OsmMember.geometry`). Two different positions for one node are refused.
+  member (`OsmMember.geometry`); a member with no point at all has none. Two different
+  positions for one node are refused.
 - An element may be printed more than once, as in the common Overpass query
-  `out body; >; out skel qt;`. Copies that agree are merged and counted: same position (node) or
-  same references or members (way, relation), and tags (and centre, member geometry) equal or
-  absent on one side. Copies that contradict each other are refused, naming the id and what
-  differs.
+  `out body; >; out skel qt;`. Copies are merged and counted: what one leaves out (position,
+  references, members, tags, centre, geometry) is taken from the other. Copies that state
+  different values, or of which only one is deleted, are refused, naming the id and what differs.
 - An Overpass reply with a `remark` or `error` (for example a timeout) is refused, because data
   may be missing.
 
@@ -55,8 +63,9 @@ Ids may be negative. Version, changeset and user of an element are not kept.
 
 OSM XML has been read from one real Overpass extract (`tests/osm/test_external.py`, run with
 `ORSS_OSM_EXTRACT` set). PBF has **not been read from a file that other software wrote**; the
-same extract written by the tests' own encoder reads back equal to the XML. Overpass JSON is **not yet checked on a real reply**: it is tested only
-on hand-written fixtures that follow the public documentation.
+same extract written by the tests' own encoder reads back equal to the XML. Overpass JSON is
+**not yet checked on a real reply**: it is tested only on hand-written fixtures that follow the
+public documentation.
 
 ## Limits
 

@@ -10,18 +10,26 @@ import json
 import re
 from typing import Any
 
-from orss.errors import OsmFormatError, OsmIncompleteError
+from orss.errors import OsmError, OsmFormatError, OsmIncompleteError
 from orss.osm import limits
 from orss.osm._build import MEMBER_KINDS, Builder, MemberData, short
 from orss.osm.model import LatLon
 
 __all__ = ["parse_json"]
 
-_STRING = rb'"[^"\\]*(?:\\.[^"\\]*)*"'
+# Possessive repeats: a repeated group that may backtrack keeps state for every escape, some
+# 60 bytes of memory per byte of a hostile string.
+_STRING = rb'"[^"\\]*+(?:\\.[^"\\]*+)*+"'
 _STRING_AT = re.compile(_STRING, re.DOTALL)
 _STRUCTURE = re.compile(_STRING + rb'|[\[\]{}]|"', re.DOTALL)
 _SCALAR_AT = re.compile(rb"[^,:\[\]{}\s\"]+")
 _SPACE_AT = re.compile(rb"[ \t\r\n]*")
+
+
+_GEOJSON = (
+    "this is GeoJSON, not OSM data; export the raw OSM data instead (Overpass "
+    "'[out:json]' or '.osm')"
+)
 
 
 class _Reader:
@@ -62,20 +70,27 @@ class _Reader:
     def _end_of_value(self, limit: int, name: str) -> int:
         first = self.peek()
         start = self.at
+        # Nothing is scanned beyond the limit: one byte more shows that it was passed.
+        stop = min(len(self.data), start + limit + 1)
+
+        def cut() -> OsmError:
+            if stop - start > limit:
+                return self.builder.over("bytes in one value", name, limit)
+            return self.truncated()
+
         if first not in (b"{", b"["):
-            match = (_STRING_AT if first == b'"' else _SCALAR_AT).match(self.data, start)
+            pattern = _STRING_AT if first == b'"' else _SCALAR_AT
+            match = pattern.match(self.data, start, stop)
             if match is None:
                 if first == b'"':
-                    raise self.truncated()
+                    raise cut()
                 raise self.builder.fail(f"expected a value, found {short(first)}")
             if match.end() - start > limit:
                 raise self.builder.over("bytes in one value", name, limit)
             return match.end()
         depth = 0
-        for match in _STRUCTURE.finditer(self.data, start):
+        for match in _STRUCTURE.finditer(self.data, start, stop):
             token = match.group()
-            if match.end() - start > limit:
-                raise self.builder.over("bytes in one value", name, limit)
             if token in (b"{", b"["):
                 depth += 1
                 if depth > limits.MAX_JSON_ELEMENT_DEPTH:
@@ -84,10 +99,12 @@ class _Reader:
             elif token in (b"}", b"]"):
                 depth -= 1
                 if depth == 0:
+                    if match.end() - start > limit:
+                        break
                     return match.end()
-            elif token == b'"':  # a quote that never closes
+            elif token == b'"':  # a quote that does not close before the end
                 break
-        raise self.truncated()
+        raise cut()
 
     def value(self, limit: int, name: str) -> Any:
         """Parse the next value, at most ``limit`` bytes of it."""
@@ -207,6 +224,10 @@ def _element(item: Any, reader: _Reader) -> None:
     if not isinstance(item, dict):
         raise builder.fail(f"an element must be an object, got {short(item)}")
     type_ = item.get("type")
+    if type_ == "count":
+        raise builder.fail(
+            "an 'out count' reply holds no map data; query with 'out body' or 'out geom'"
+        )
     if not isinstance(type_, str) or type_ not in MEMBER_KINDS:
         raise builder.fail(f"element type {short(type_)} is not node, way or relation")
     kind = MEMBER_KINDS[type_]
@@ -215,6 +236,9 @@ def _element(item: Any, reader: _Reader) -> None:
     if item.get("visible") is False or item.get("action") == "delete":
         builder.deleted(kind, element_id)
         return
+    version = None
+    if "version" in item:
+        version = _integer(item["version"], "'version'", builder)
     tags: dict[str, str] = {}
     if "tags" in item:
         if not isinstance(item["tags"], dict):
@@ -224,14 +248,14 @@ def _element(item: Any, reader: _Reader) -> None:
                 raise builder.fail(f"tag {short(key)} must be a string, got {short(value)}")
             builder.tag(tags, key, value)
     if kind == "node":
-        builder.node(element_id, _position(item, "a node", builder), tags)
+        builder.node(element_id, _position(item, "a node", builder), tags, version)
         return
     center = None
     if "center" in item:
         center = _point(item["center"], "'center'", builder)
     if kind == "relation":
         members = _members(item.get("members", []), builder)
-        builder.relation(element_id, members, tags, center)
+        builder.relation(element_id, members, tags, center, version)
         return
     refs = _list(item.get("nodes", []), "'nodes'", builder)
     if len(refs) > limits.MAX_WAY_NODES:
@@ -243,12 +267,12 @@ def _element(item: Any, reader: _Reader) -> None:
     geometry: list[LatLon | None] = []
     if "geometry" in item:
         points = _list(item["geometry"], "'geometry'", builder)
-        if len(points) != len(node_ids):
+        if "nodes" in item and len(points) != len(node_ids):
             raise builder.fail(
                 f"'geometry' has {len(points)} points but 'nodes' has {len(node_ids)}"
             )
         geometry = [_point(p, "a geometry point", builder) for p in points]
-    builder.way(element_id, node_ids, geometry, tags, center)
+    builder.way(element_id, node_ids, geometry, tags, center, version)
 
 
 # ---------------------------------------------------------------------- document
@@ -281,6 +305,10 @@ def _header(key: str, value: Any, builder: Builder) -> None:
         )
     if key == "generator" and isinstance(value, str):
         builder.generator = builder.text(value)
+    elif key == "type" and value == "FeatureCollection":
+        raise builder.fail(_GEOJSON)
+    elif key in ("copyright", "attribution", "license") and isinstance(value, str):
+        builder.add_notice(value)
     elif key == "osm3s" and isinstance(value, dict):
         stamp = value.get("timestamp_osm_base", "")
         if not isinstance(stamp, str):
@@ -288,7 +316,7 @@ def _header(key: str, value: Any, builder: Builder) -> None:
         builder.set_timestamp(stamp)
         notice = value.get("copyright")
         if isinstance(notice, str):
-            builder.notice = builder.text(" ".join(notice.split()))
+            builder.add_notice(notice)
     elif key == "bounds":
         keys = ("minlat", "minlon", "maxlat", "maxlon")
         numbers = [value.get(k) for k in keys] if isinstance(value, dict) else []
@@ -316,6 +344,8 @@ def parse_json(data: bytes, builder: Builder) -> None:
                 raise builder.over("top-level keys", "MAX_JSON_KEYS", bound)
             keys.add(key)
             reader.expect(b":")
+            if key == "features":
+                raise builder.fail(_GEOJSON)
             if key == "elements":
                 _elements(reader)
             else:

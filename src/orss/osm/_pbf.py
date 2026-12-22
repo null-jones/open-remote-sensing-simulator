@@ -243,8 +243,11 @@ class _Pbf:
             raise self.fail("there are more tag values than keys")
         return tags
 
-    def visible(self, found: dict[int, _Value]) -> bool:
-        return self.number(self.message(self.view(found, 4), 6), 6, 1) != 0
+    def info(self, found: dict[int, _Value]) -> tuple[bool, int | None]:
+        """``(visible, version)`` from the element's ``Info``; no version is stored as -1."""
+        info = self.message(self.view(found, 4), 1, 6)
+        version = _signed(self.number(info, 1, (1 << 64) - 1))
+        return self.number(info, 6, 1) != 0, None if version < 0 else version
 
     def identify(self, kind: MemberKind, element_id: int) -> int:
         self.builder.count_element()
@@ -255,15 +258,17 @@ class _Pbf:
     def node(self, data: memoryview) -> None:
         found = self.message(data, 1, 2, 3, 4, 8, 9)
         element_id = self.identify("node", _zigzag(self.number(found, 1)))
-        if not self.visible(found):
+        visible, version = self.info(found)
+        if not visible:
             self.builder.deleted("node", element_id)
             return
         lat, lon = (_zigzag(self.number(found, n)) for n in (8, 9))
-        self.builder.node(element_id, self.position(lat, lon), self.tags(found))
+        self.builder.node(element_id, self.position(lat, lon), self.tags(found), version)
 
     def dense(self, data: memoryview) -> None:
         found = self.message(data, 1, 5, 8, 9, 10)
-        info = self.message(self.view(found, 5), 6)
+        info = self.message(self.view(found, 5), 1, 6)
+        versions = self.packed(self.view(info, 1))  # DenseInfo: not delta coded
         visible = self.packed(self.view(info, 6))
         lats, lons = self.deltas(self.view(found, 8)), self.deltas(self.view(found, 9))
         keys_values = self.view(found, 10)
@@ -276,6 +281,11 @@ class _Pbf:
             shown = next(visible, None)
             if shown is None and 6 in info:
                 raise self.fail("there are fewer 'visible' flags than ids")
+            version = next(versions, None)
+            if version is None and 1 in info:
+                raise self.fail("there are fewer versions than ids")
+            if version is not None and _signed(version) < 0:
+                version = None
             tags: dict[str, str] = {}
             while keys_values:  # empty: no node of the block has tags
                 key = next(stream, None)
@@ -288,15 +298,16 @@ class _Pbf:
             if shown == 0:
                 self.builder.deleted("node", element_id)
             else:
-                self.builder.node(element_id, self.position(lat, lon), tags)
+                self.builder.node(element_id, self.position(lat, lon), tags, version)
         self.element = ""
-        if any(next(rest, None) is not None for rest in (lats, lons, visible, stream)):
+        if any(next(rest, None) is not None for rest in (lats, lons, visible, versions, stream)):
             raise self.fail("the columns of the dense nodes have different lengths")
 
     def way(self, data: memoryview) -> None:
         found = self.message(data, 1, 2, 3, 4, 8, 9, 10)
         element_id = self.identify("way", _signed(self.number(found, 1)))
-        if not self.visible(found):
+        visible, version = self.info(found)
+        if not visible:
             self.builder.deleted("way", element_id)
             return
         node_ids: list[int] = []
@@ -315,12 +326,13 @@ class _Pbf:
             geometry.append(self.position(lat, lon))
         if (9 in found or 10 in found) and len(geometry) != len(node_ids):
             raise self.fail("there are fewer node locations than node references")
-        self.builder.way(element_id, node_ids, geometry, self.tags(found), None)
+        self.builder.way(element_id, node_ids, geometry, self.tags(found), None, version)
 
     def relation(self, data: memoryview) -> None:
         found = self.message(data, 1, 2, 3, 4, 8, 9, 10)
         element_id = self.identify("relation", _signed(self.number(found, 1)))
-        if not self.visible(found):
+        visible, version = self.info(found)
+        if not visible:
             self.builder.deleted("relation", element_id)
             return
         roles = self.packed(self.view(found, 8))
@@ -340,7 +352,7 @@ class _Pbf:
             members.append((_KINDS[kind], ref, self.string(role), ()))
         if next(roles, None) is not None or next(kinds, None) is not None:
             raise self.fail("there are more member roles or types than member ids")
-        self.builder.relation(element_id, members, self.tags(found), None)
+        self.builder.relation(element_id, members, self.tags(found), None, version)
 
 
 def _zigzag(value: int) -> int:

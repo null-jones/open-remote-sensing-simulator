@@ -80,13 +80,21 @@ def read_osm(path: str | os.PathLike[str]) -> OsmExtract:
     name = repr(file.name[:120])
     try:
         # Non-blocking, so that a FIFO cannot stall the reader before it is refused.
-        fd = os.open(file, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
-        with open(fd, "rb") as stream:  # noqa: PTH123 - a descriptor, not a path
+        try:
+            fd = os.open(file, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        except ValueError:  # a NUL in the path
+            raise OsmFileError(f"{name}: not a usable file name") from None
+        try:  # before open(), which would fail on a directory and leave fd open
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode):
                 raise OsmFileError(f"{name}: not a regular file")
             if info.st_size > limits.MAX_FILE_BYTES:
                 raise _too_big(name)
+            stream = open(fd, "rb")  # noqa: PTH123, SIM115 - a descriptor, closed below
+        except BaseException:
+            os.close(fd)
+            raise
+        with stream:
             return _parse(stream, name)
     except OSError as exc:
         raise OsmFileError(f"{name}: cannot be read: {exc.strerror or exc}") from None

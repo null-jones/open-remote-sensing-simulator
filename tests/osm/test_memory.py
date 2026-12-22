@@ -27,16 +27,26 @@ def _write(path: Path, elements: int, fmt: str) -> None:
         for i in range(1, nodes + 1):
             lat, lon = 10 + i * 1e-7, 20 - i * 1e-7
             if fmt == "xml":
-                out.write(f'<node id="{i}" lat="{lat:.7f}" lon="{lon:.7f}"/>\n')
+                out.write(f'<node id="{i}" version="2" lat="{lat:.7f}" lon="{lon:.7f}"/>\n')
             else:
-                out.write(f'{{"type":"node","id":{i},"lat":{lat:.7f},"lon":{lon:.7f}}},\n')
+                out.write(
+                    f'{{"type":"node","id":{i},"version":2,"lat":{lat:.7f},"lon":{lon:.7f}}},\n'
+                )
         for w in range(ways):
             refs = [1 + (w * 9 + k) % nodes for k in range(10)]
             if fmt == "xml":
                 body = "".join(f'<nd ref="{r}"/>' for r in refs)
-                out.write(f'<way id="{w + 1}">{body}<tag k="building" v="yes"/></way>\n')
+                out.write(
+                    f'<way id="{w + 1}" version="2">{body}<tag k="building" v="yes"/></way>\n'
+                )
             else:
-                way = {"type": "way", "id": w + 1, "nodes": refs, "tags": {"building": "yes"}}
+                way = {
+                    "type": "way",
+                    "version": 2,
+                    "id": w + 1,
+                    "nodes": refs,
+                    "tags": {"building": "yes"},
+                }
                 out.write(json.dumps(way) + (",\n" if w < ways - 1 else "\n"))
         out.write("</osm>\n" if fmt == "xml" else "]}\n")
 

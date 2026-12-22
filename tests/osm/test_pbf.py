@@ -283,7 +283,7 @@ def test_pbf_equals_the_xml_of_the_same_area(compress: bool, plain_nodes: bool) 
     # Exactly the float of the decimal text, through granularity 1000 and both offsets.
     assert (extract.nodes[6].lat_deg, extract.nodes[6].lon_deg) == (51.5007292, -0.1246254)
     assert extract.skipped_deleted == 2
-    assert extract.missing_node_ids == {99}
+    assert extract.missing_node_ids == (99,)
 
 
 def test_pbf_is_read_from_a_file_and_unknown_blocks_and_fields_are_skipped(
@@ -312,6 +312,30 @@ def test_dense_nodes_without_tags_and_repeated_elements() -> None:
     assert extract.merged_duplicates == 2
     with pytest.raises(OsmFormatError, match=r"block 3, node 1.*position"):
         parse_osm(pbf(data_block([], group), data_block([], node(1, 5, 0))))
+
+
+def _versioned(version: int) -> bytes:
+    return raw(4, num(1, version))
+
+
+@pytest.mark.parametrize("kind", ["node", "dense", "way", "relation"])
+def test_pbf_copies_of_different_versions_are_refused(kind: str) -> None:
+    def data(*versions: int) -> bytes:
+        def one(v: int) -> bytes:
+            if kind == "dense":
+                return dense([1], [0], [0], [], raw(5, packed(1, [v])))
+            if kind == "node":
+                return node(1, 0, 0, _versioned(v))
+            if kind == "way":
+                return way(1, [2], _versioned(v))
+            return relation(1, [(0, 2, 0)], _versioned(v))
+
+        return pbf(*[data_block([], one(v)) for v in versions])
+
+    assert parse_osm(data(3, 3)).merged_duplicates == 1
+    assert parse_osm(data(3, -1)).merged_duplicates == 1  # -1: no version
+    with pytest.raises(OsmFormatError, match="version 3 and version 4"):
+        parse_osm(data(3, 4))
 
 
 # ---------------------------------------------------------------- hostile and broken
@@ -391,6 +415,10 @@ REFUSED: dict[str, tuple[bytes, str]] = {
     "way_locations_long": (
         _data(way(1, [1], delta(9, [0, 0]), delta(10, [0, 0]))),
         "more node locations",
+    ),
+    "dense_versions": (
+        _data(dense([1, 2], [0, 0], [0, 0], [], raw(5, packed(1, [1])))),
+        "fewer versions",
     ),
     "member_type": (_data(relation(1, [(3, 1, 0)])), "member type 3"),
     "member_short": (_data(raw(4, num(1, 1) + delta(9, [1]))), "fewer member roles"),
