@@ -48,8 +48,10 @@ def test_oracle_agrees_with_the_tracer_closely(case):
     if case.name == "white_open_furnace":
         pytest.skip("tested without noise in test_furnace.py")
     case = case.with_vertices(8)
+    # as above: seeing 1% of the bright-patch sky on the shaded plate takes more paths
+    samples = 4000 if case.name == "sloped_receiver" else 1500
     results = run_case(
-        TracerRenderer(samples=1500), case, np.random.SeedSequence([1, 10, 4]), resolution=0.01
+        TracerRenderer(samples=samples), case, np.random.SeedSequence([1, 10, 4]), resolution=0.01
     )
     assert all(r.passed for r in results), "\n".join(map(str, results))
 
