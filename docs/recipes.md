@@ -72,7 +72,10 @@ orss scene new car-park --bays 40 --set pixel_m=0.1 --out site/car_park.yaml
   model, and the objects name it (`detail: <model>`). `detail: none` on an object, or
   `details: none` for the scene, draws without them; `maps=false` writes none, and
   `map_max_side=N` scales them down (the renderer takes 268 million map pixels in a scene).
-  Leaf slots are never mapped.
+  Leaf slots are never mapped. Map files that a user fetches separately and that are not there
+  are refused, by name and with what to run; `maps=false` draws without them.
+* A library building's bitumen membrane roof that has no map is drawn with roll seams every
+  metre, patches and dirt around four drains.
 * A car park gets a library building beside it that fits (chosen by the seed), or the one named
   by `building=<id>`; `building=box` keeps the plain box.
 

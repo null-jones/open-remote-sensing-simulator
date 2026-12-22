@@ -603,10 +603,13 @@ def compile_scene(
                         )
                     counts = slot_levels[id(mesh), number, sha256]
                     share = float(counts[factors * peak > 1].sum() / max(counts.sum(), 1))
+                    held = np.minimum(factors, 1 / peak)
+                    loss = 1 - float((counts * held).sum() / max((counts * factors).sum(), 1e-12))
                     note = (
                         f"{json_pointer(where)}: on {share:.0%} of the slot the brightness "
                         f"map is held back so that {name!r} does not reflect more than it "
-                        "receives; the slot is a little darker on average than its spectrum"
+                        f"receives; at its brightest wavelength the slot reflects {loss:.1%} "
+                        "less on average than the map asks for"
                     )
                     if share > CAP_SHARE_REPORTED:
                         notes.append(note)

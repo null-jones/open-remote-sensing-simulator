@@ -503,7 +503,14 @@ def _map_file_issues(
                     relative = f"{scene_dir}/{path}" if scene_dir else path
                     data = read_relative_file(base_dir, relative, limit + 1)
                 except FileProblem as problem:
-                    issues.append(Issue("scene", pointer, problem.code, problem.message, path))
+                    message = problem.message
+                    if path.startswith("assets/"):
+                        message += (
+                            "; the maps of a library asset come with its third-party files: "
+                            "fetch them in the asset library ('orss-assets import') and generate "
+                            "the scene again"
+                        )
+                    issues.append(Issue("scene", pointer, problem.code, message, path))
                     continue
                 if len(data) > limit:
                     message = f"the map is larger than can be read ({MAX_MESH_BYTES} bytes a file)"

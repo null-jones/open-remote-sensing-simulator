@@ -163,3 +163,58 @@ def test_the_manifest_gives_the_finest_pixel_with_maps(tmp_path: Path) -> None:
     manifest = root / "buildings" / "hut" / "asset.yaml"
     manifest.write_text(manifest.read_text() + "finest_pixel_maps_m: 0.1\n")
     assert AssetLibrary.open([root]).assets["hut"].finest_pixel_maps_m == 0.1
+
+
+def test_a_missing_map_file_is_refused_and_not_silently_left_out(library: AssetLibrary) -> None:
+    block = library.assets["block_brick"]
+    broken = AssetLibrary({"block_brick": replace(block, missing_maps=("third_party/maps/w.png",))})
+    with pytest.raises(InvalidRecipeParameterError, match=r"w\.png.*orss-assets import"):
+        car_park(broken, bays=20, seed=1, building="block_brick")
+    car_park(broken, bays=20, seed=1, building="block_brick", maps=False)
+
+
+def test_the_library_notes_the_map_files_that_are_not_there(tmp_path: Path) -> None:
+    root = make_library(tmp_path / "lib")
+    add_asset(root, "buildings", "hut", (6.0, 4.0, 3.0), 0.3, [{
+        "name": "w", "material_class": "wall.brick",
+        "detail": {"kind": "brightness", "limit": 0.2,
+                   "maps": [{"file": "third_party/maps/gone.png", "sha256": "0" * 64}]},
+    }])  # fmt: skip
+    hut = AssetLibrary.open([root]).assets["hut"]
+    assert hut.missing_maps == ("third_party/maps/gone.png",)
+
+
+def test_a_map_scaled_down_keeps_its_mean(library: AssetLibrary) -> None:
+    block = library.assets["block_brick"]
+    wall = next(s for s in block.slots if s.name == "wall")
+    assert wall.maps is not None
+    assert wall.maps.mix is not None
+    # every fourth column is white: taking the nearest texel would give 0 or 255 alone
+    values = np.zeros((64, 64), np.uint8)
+    values[:, ::4] = 252
+    out = io.BytesIO()
+    Image.fromarray(values, "L").save(out, "PNG")
+    wall.maps.mix.path.write_bytes(out.getvalue())
+    chosen = replace(wall.maps.mix, sha256=hashlib.sha256(out.getvalue()).hexdigest())
+    data, name = block.map_bytes(chosen, 16)
+    assert name.endswith(".16.png")
+    scaled = np.asarray(Image.open(io.BytesIO(data)), float)
+    assert scaled.shape == (16, 16)
+    assert scaled.mean() == pytest.approx(63.0, abs=0.6)
+
+
+def test_a_membrane_roof_without_maps_gets_seams_patches_and_ponding(
+    library: AssetLibrary,
+) -> None:
+    document = car_park(library, bays=20, seed=1, building="block_brick", maps=False)
+    assert document["objects"]["building"]["slots"]["roof"] == "membrane_surface"
+    layers = document["materials"]["membrane_surface"]["layers"]
+    assert [layer["name"] for layer in layers] == ["patches", "seams", "ponding"]
+    seams = layers[1]["strokes"]
+    assert len(seams) > 11  # a seam for every metre of the 12 m width, and the roll ends
+    spec_of(document)
+
+
+def test_a_membrane_roof_with_a_map_keeps_it(library: AssetLibrary) -> None:
+    document = car_park(library, bays=20, seed=1, building="block_brick")
+    assert document["objects"]["building"]["slots"]["roof"] != "membrane_surface"

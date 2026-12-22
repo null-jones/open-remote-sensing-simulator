@@ -110,6 +110,8 @@ class Asset:
     source_url: str
     finest_pixel_maps_m: float | None = None
     """The finest pixel when drawn with its maps, if the manifest says."""
+    missing_maps: tuple[str, ...] = ()
+    """Map files the manifest names that are not in the library."""
 
     def level_for(self, pixel_m: float) -> str:
         """``L1`` for airborne pixels, ``L0`` for coarse ones, whichever of them exists."""
@@ -319,7 +321,9 @@ def _scaled(data: bytes, name: str, side: int) -> tuple[bytes, str]:
     return out.getvalue(), f"{name.removesuffix('.png')}.{side}.png"
 
 
-def _map_file(root: Path, directory: Path, value: object, field: str) -> MapFile | None:
+def _map_file(
+    root: Path, directory: Path, value: object, field: str, missing: list[str]
+) -> MapFile | None:
     """The one map of a ``maps`` list; ``None`` if it is not one map or its file is not there."""
     if not isinstance(value, list):
         raise _FieldError(field, "must be a list")
@@ -333,7 +337,10 @@ def _map_file(root: Path, directory: Path, value: object, field: str) -> MapFile
     if relative.is_absolute() or _MAP_NAME.fullmatch(relative.name) is None:
         raise _FieldError(f"{field}.0.file", "must be a relative path to a .png")
     path = directory.joinpath(*relative.parts)
-    return MapFile(path, digest) if _plain_file(root, path) else None
+    if _plain_file(root, path):
+        return MapFile(path, digest)
+    missing.append(relative.as_posix())
+    return None
 
 
 def _limit(value: object, field: str) -> float:
@@ -342,16 +349,18 @@ def _limit(value: object, field: str) -> float:
     return float(value)
 
 
-def _slot_maps(root: Path, directory: Path, value: object, where: str) -> SlotMaps | None:
+def _slot_maps(
+    root: Path, directory: Path, value: object, where: str, missing: list[str]
+) -> SlotMaps | None:
     detail = _mapping(value, where)
     kind = detail.get("kind")
     if kind == "brightness":
-        found = _map_file(root, directory, detail.get("maps"), f"{where}.maps")
+        found = _map_file(root, directory, detail.get("maps"), f"{where}.maps", missing)
         limit = _limit(detail.get("limit"), f"{where}.limit")
         return None if found is None else SlotMaps(brightness=found, limit=limit)
     if kind != "mix":
         raise _FieldError(f"{where}.kind", "must be 'brightness' or 'mix'")
-    mix = _map_file(root, directory, detail.get("maps"), f"{where}.maps")
+    mix = _map_file(root, directory, detail.get("maps"), f"{where}.maps", missing)
     if mix is None:
         return None
     mix_class = str(detail.get("mix_class", ""))
@@ -359,12 +368,12 @@ def _slot_maps(root: Path, directory: Path, value: object, where: str) -> SlotMa
     if extra is None:
         return SlotMaps(mix=mix, mix_class=mix_class)
     second = _mapping(extra, f"{where}.brightness")
-    shade = _map_file(root, directory, second.get("maps"), f"{where}.brightness.maps")
+    shade = _map_file(root, directory, second.get("maps"), f"{where}.brightness.maps", missing)
     limit = _limit(second.get("limit"), f"{where}.brightness.limit")
     return SlotMaps(mix, mix_class, shade, 0.0 if shade is None else limit)
 
 
-def _slot(value: object, number: int, root: Path, directory: Path) -> Slot:
+def _slot(value: object, number: int, root: Path, directory: Path, missing: list[str]) -> Slot:
     where = f"slots.{number}"
     entry = _mapping(value, where)
     name, material = str(entry.get("name", "")), str(entry.get("material_class", ""))
@@ -383,7 +392,7 @@ def _slot(value: object, number: int, root: Path, directory: Path) -> Slot:
     detail = entry.get("detail")
     maps = None
     if detail is not None and not material.startswith(LEAF_CLASSES):
-        maps = _slot_maps(root, directory, detail, f"{where}.detail")
+        maps = _slot_maps(root, directory, detail, f"{where}.detail", missing)
     return Slot(name, material, tuple(map(str, variants)), maps)
 
 
@@ -416,6 +425,7 @@ def _asset(root: Path, directory: Path, data: bytes) -> Asset | None:
     if not levels:
         return None
     size = _mapping(loaded.get("dimensions_m"), "dimensions_m")
+    missing: list[str] = []
     finest = loaded.get("finest_pixel_m")
     fine = loaded.get("finest_pixel_maps_m")
     slots = loaded.get("slots")
@@ -451,10 +461,11 @@ def _asset(root: Path, directory: Path, data: bytes) -> Asset | None:
         height_m=_size(size.get("height_m"), "dimensions_m.height_m"),
         finest_pixel_m=None if finest is None else _size(finest, "finest_pixel_m"),
         finest_pixel_maps_m=None if fine is None else _size(fine, "finest_pixel_maps_m"),
-        slots=tuple(_slot(entry, n, root, directory) for n, entry in enumerate(slots)),
+        slots=tuple(_slot(entry, n, root, directory, missing) for n, entry in enumerate(slots)),
         levels=levels,
         attribution=attribution.read_bytes(),
         manifest=data,
+        missing_maps=tuple(missing),
         author=author,
         licence=licence,
         source_url=url,
@@ -586,6 +597,13 @@ def install_assets(
                 found = asset.map_file(path.rsplit("/", 1)[1])
                 if found is not None and found[1] == path:
                     wanted[path] = found[0]
+                    side = re.search(r"\.(\d+)\.png$", path)
+                    if side:
+                        wanted[f"{asset.folder()}/maps/CHANGES.{side[1]}.txt"] = (
+                            f"Maps named *.{side[1]}.png were scaled down to at most {side[1]} "
+                            "pixels (box filter) from the asset library's by Open Remote "
+                            "Sensing Simulator.\n"
+                        ).encode()
     written = []
     try:
         to_write = []

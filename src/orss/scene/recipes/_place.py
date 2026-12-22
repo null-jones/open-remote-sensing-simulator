@@ -4,6 +4,7 @@ import hashlib
 from collections.abc import Mapping
 from typing import Any
 
+from orss.errors import InvalidRecipeParameterError
 from orss.scene.recipes._common import Document, Materials, mm
 from orss.scene.recipes.assets import Asset, AssetLibrary, MapFile, used_assets
 
@@ -33,6 +34,7 @@ _CLASS_ROLES = {
     "pavement.concrete_aged": "concrete",
     "rock.generic": "concrete",
     "fabric.cotton": "fabric",
+    "paint.container": "car_white",
 }
 PAINT_VARIANTS = "paint.automotive.*"
 
@@ -77,6 +79,14 @@ def mesh_object(
         "slots": slots,
         "semantic_class": label,
     }
+    if use.maps and asset.missing_maps:
+        raise InvalidRecipeParameterError(
+            "maps",
+            f"the library's asset {asset.id!r} lacks {', '.join(asset.missing_maps)}; get the "
+            f"model from {asset.source_url or 'its source (see its ATTRIBUTION.md)'} and run "
+            f"'orss-assets import <file> --spec imports/{asset.id}.yaml' in the asset "
+            "repository, or give maps=false",
+        )
     if use.maps and _maps_of(asset, use):
         entry["detail"] = asset.id
     return entry
