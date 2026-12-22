@@ -83,7 +83,8 @@ function useArrival(where: string) {
     }
     const main = document.getElementById('main')!;
     const arrive = () => {
-      const heading = main.querySelector('h1');
+      // Shown: while a page's code loads, the one left behind is still there, hidden.
+      const heading = [...main.querySelectorAll('h1')].find((h) => h.getClientRects().length > 0);
       if (!heading) return false;
       if (document.activeElement === document.body) {
         heading.tabIndex = -1;
