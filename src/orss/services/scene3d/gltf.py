@@ -70,7 +70,7 @@ class Primitive:
     ``uvs`` have v up."""
 
     positions: FloatArray
-    indices: NDArray[np.int64]
+    indices: NDArray[np.integer[Any]]
     material: int
     uvs: FloatArray | None = None
     normals: FloatArray | None = None

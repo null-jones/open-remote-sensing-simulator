@@ -185,7 +185,7 @@ def test_the_nodes_of_a_frame_are_those_its_control_points_need() -> None:
     sun_azimuth = 150.0
     nodes = frame_view_nodes(camera, sun_azimuth)
     assert list(nodes) == sorted(set(nodes))
-    assert len(nodes) < 120  # of 208
+    assert len(nodes) < 140  # of 240
     seen = pixel_geometry(camera, slice(0, 400), 0.0, 30.0, sun_azimuth)
     u, v = control_points(camera)
     have = set(nodes)

@@ -13,15 +13,19 @@ The last zenith, 75 degrees, lies beyond the 70 the backend accepts for a single
 there to support interpolation up to 70 and is not to be used on its own.
 
 Between the nodes (:func:`view_stencil`, :func:`interpolate_tables`) the interpolation is a
-cubic convolution (Catmull-Rom; R. G. Keys, "Cubic convolution interpolation for digital image
-processing", IEEE Trans. ASSP 29, 1153, 1981) in view zenith and in relative azimuth, four nodes
-each way. It passes through the nodes and its first derivative is continuous. Below zenith 0 the
+cubic Hermite in view zenith and in relative azimuth, four nodes each way, with slopes from the
+parabola through a node and its neighbours; on equal spacing that is Catmull-Rom (R. G. Keys,
+"Cubic convolution interpolation for digital image processing", IEEE Trans. ASSP 29, 1153,
+1981). It passes through the nodes and its first derivative is continuous. Below zenith 0 the
 stencil continues at the azimuth 180 degrees away (the same great circle through nadir), and
-beyond relative azimuth 0 and 180 it is mirrored about the principal plane.
+beyond relative azimuth 0 and 180 it is mirrored about the principal plane. The azimuths at 7.5
+and 172.5 degrees are there for the path radiance on the side away from the sun; each has its
+mirror, so that the turn through nadir lands on nodes.
 """
 
 from __future__ import annotations
 
+import bisect
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 
@@ -35,6 +39,7 @@ from orss.errors import InvalidGeometryError, OutsideAnalyticValidityError
 
 __all__ = [
     "ALL_VIEW_NODES",
+    "INTERPOLATED_NOTE",
     "RELATIVE_AZIMUTHS_DEG",
     "VIEW_LATTICE_VERSION",
     "VIEW_ZENITHS_DEG",
@@ -47,11 +52,24 @@ __all__ = [
 FloatArray = NDArray[np.float64]
 
 #: Changes with the lattice or with how its values are evaluated: part of a node's cache key.
-VIEW_LATTICE_VERSION = 2
+VIEW_LATTICE_VERSION = 3
+#: Added to the ``approximation`` of interpolated tables.
+INTERPOLATED_NOTE = (
+    "view interpolated between the nodes of a lattice of views (path radiance within 0.5 "
+    "percent of a direct solution to view zenith 70, without gas lines)"
+)
+#: A view zenith or azimuth this close to a node's, degrees, is that node's.
+_AT_NODE = 1e-9
 #: View zenith angles of the lattice, degrees.
 VIEW_ZENITHS_DEG: tuple[float, ...] = tuple(5.0 * i for i in range(16))
 #: Relative azimuths of the lattice, degrees.
-RELATIVE_AZIMUTHS_DEG: tuple[float, ...] = tuple(15.0 * i for i in range(13))
+RELATIVE_AZIMUTHS_DEG: tuple[float, ...] = (
+    0.0,
+    7.5,
+    *(15.0 * i for i in range(1, 12)),
+    172.5,
+    180.0,
+)
 
 
 @dataclass(frozen=True, order=True)
@@ -117,16 +135,29 @@ def view_nodes(nodes: Iterable[ViewNode]) -> tuple[ViewNode, ...]:
     return tuple(sorted(set(given)))
 
 
-def _convolution(t: float) -> tuple[float, float, float, float]:
-    """Keys' cubic convolution weights (a = -1/2) of the nodes at -1, 0, 1 and 2 for a point
-    at ``t`` in [0, 1] between nodes 0 and 1."""
+def _cubic(t: float, before: float, step: float, after: float) -> tuple[float, ...]:
+    """Weights of four nodes for a point at ``t`` in [0, 1] between the middle two, which are
+    ``step`` apart, the outer ones ``before`` and ``after`` further: a cubic Hermite whose slope
+    at a middle node is that of the parabola through it and its neighbours. On equal spacing
+    this is Keys' cubic convolution (a = -1/2); it reproduces parabolas on any spacing."""
     t2, t3 = t * t, t * t * t
+    value_1, value_2 = 2.0 * t3 - 3.0 * t2 + 1.0, -2.0 * t3 + 3.0 * t2
+    slope_1 = (t3 - 2.0 * t2 + t) / (before + step)
+    slope_2 = (t3 - t2) / (step + after)
     return (
-        0.5 * (-t3 + 2.0 * t2 - t),
-        0.5 * (3.0 * t3 - 5.0 * t2 + 2.0),
-        0.5 * (-3.0 * t3 + 4.0 * t2 + t),
-        0.5 * (t3 - t2),
+        -slope_1 * step**2 / before,
+        value_1 + slope_1 * (step**2 / before - before) - slope_2 * after,
+        value_2 + slope_1 * before + slope_2 * (after - step**2 / after),
+        slope_2 * step**2 / after,
     )
+
+
+def _azimuth_deg(j: int) -> float:
+    """The azimuth of node ``j``, continued by mirroring beyond 0 and 180 degrees."""
+    last = len(RELATIVE_AZIMUTHS_DEG) - 1
+    if j < 0:
+        return -RELATIVE_AZIMUTHS_DEG[-j]
+    return 360.0 - RELATIVE_AZIMUTHS_DEG[2 * last - j] if j > last else RELATIVE_AZIMUTHS_DEG[j]
 
 
 def view_stencil(
@@ -174,12 +205,20 @@ def view_stencil(
         return ((ViewNode(0, 0), 1.0),)
     azimuth = abs((azimuth + 180.0) % 360.0 - 180.0)
     last_j = len(RELATIVE_AZIMUTHS_DEG) - 1
-    s = zenith / (VIEW_ZENITHS_DEG[1] - VIEW_ZENITHS_DEG[0])
-    u = azimuth / (RELATIVE_AZIMUTHS_DEG[1] - RELATIVE_AZIMUTHS_DEG[0])
-    k, m = int(s), min(int(u), last_j - 1)
+    step = VIEW_ZENITHS_DEG[1]
+    # rounding must not bring in neighbours with weights of 1e-17
+    zenith, azimuth = (
+        next((n for n in nodes if abs(x - n) < _AT_NODE), x)
+        for x, nodes in ((zenith, VIEW_ZENITHS_DEG), (azimuth, RELATIVE_AZIMUTHS_DEG))
+    )
+    k = int(zenith // step)
+    m = min(bisect.bisect_right(RELATIVE_AZIMUTHS_DEG, azimuth) - 1, last_j - 1)
+    before, low, high, after = (_azimuth_deg(m + q) for q in (-1, 0, 1, 2))
+    in_zenith = _cubic(zenith / step - k, 1.0, 1.0, 1.0)
+    in_azimuth = _cubic((azimuth - low) / (high - low), low - before, high - low, after - high)
     weights: dict[ViewNode, float] = {}
-    for p, weight_i in enumerate(_convolution(s - k)):
-        for q, weight_j in enumerate(_convolution(u - m)):
+    for p, weight_i in enumerate(in_zenith):
+        for q, weight_j in enumerate(in_azimuth):
             weight = weight_i * weight_j
             if weight == 0.0:
                 continue
@@ -200,6 +239,39 @@ def _blend(stack: FloatArray, weights: FloatArray) -> FloatArray:
     geometric = np.exp(np.tensordot(weights, logs, axes=1))
     linear = np.maximum(np.tensordot(weights, stack, axes=1), 0.0)
     return np.asarray(np.where(positive, geometric, linear), dtype=np.float64)
+
+
+def _check_alike(
+    node: ViewNode,
+    tables: AtmosphereTables,
+    first_node: ViewNode,
+    first: AtmosphereTables,
+    view: SunViewGeometry,
+) -> None:
+    """Refuse tables that differ from those of the first node in more than the view."""
+
+    def made_of(t: AtmosphereTables) -> tuple[tuple[str, object], ...]:
+        return (
+            ("state", t.state),
+            ("grid", t.grid),
+            ("backend_name", t.backend_name),
+            ("backend_version", t.backend_version),
+            ("solar_label", t.solar_label),
+            ("sky_bases", t._basis_keys),
+            ("line_products", t.line_products is not None),
+        )
+
+    for (name, value), (_, expected) in zip(made_of(tables), made_of(first), strict=True):
+        if value != expected:
+            raise InvalidGeometryError(
+                f"the tables of {node} and of {first_node} differ in {name}; take all nodes "
+                "from compute_views of one backend, atmosphere and grid"
+            )
+    if tables.geometry != node.geometry(view):
+        raise InvalidGeometryError(
+            f"the geometry of the tables given for {node} is not that node's for this sun and "
+            f"sensor height: {tables.geometry}"
+        )
 
 
 def interpolate_tables(
@@ -231,15 +303,30 @@ def interpolate_tables(
         view_azimuth_deg: from the scene towards the sensor, clockwise from north, degrees.
 
     Returns:
-        Tables with that view as their geometry.
+        Tables with that view as their geometry; their ``approximation`` says that they are
+        interpolated (:data:`INTERPOLATED_NOTE`).
 
     Raises:
-        InvalidGeometryError: a node of the stencil is missing, the tables differ in more than
-            the view, or a bad angle.
+        InvalidGeometryError: ``nodes`` is not a mapping of nodes to tables, a node of the
+            stencil is missing, the tables differ in more than the view (the field is named),
+            or a bad angle.
         OutsideAnalyticValidityError: a zenith above 70 degrees.
     """
-    if not nodes:
+    if not isinstance(nodes, Mapping):
+        raise InvalidGeometryError(
+            f"nodes must be a mapping of ViewNode to tables, got {type(nodes).__name__}"
+        )
+    if not nodes or not all(isinstance(t, AtmosphereTables) for t in nodes.values()):
         raise InvalidGeometryError("nodes must hold the tables of the view's stencil")
+    view_azimuth_deg = real_scalar(
+        "view_azimuth_deg",
+        view_azimuth_deg,
+        lo=None,
+        hi=None,
+        lo_inclusive=True,
+        hi_inclusive=True,
+        error=InvalidGeometryError,
+    )
     some = next(iter(nodes.values()))
     sun = some.geometry.solar_azimuth_deg
     stencil = view_stencil(view_zenith_deg, view_azimuth_deg - sun)
@@ -248,24 +335,18 @@ def interpolate_tables(
         raise InvalidGeometryError(f"the view needs the tables of {missing}")
     used = [nodes[node] for node, _ in stencil]
     first = used[0]
+    azimuth = view_azimuth_deg % 360.0
     view = SunViewGeometry(
         solar_zenith_deg=first.geometry.solar_zenith_deg,
         solar_azimuth_deg=sun,
         view_zenith_deg=view_zenith_deg,
-        view_azimuth_deg=view_azimuth_deg % 360.0,
+        # the remainder of -1e-15 is 360.0 in floating point
+        view_azimuth_deg=azimuth if azimuth < 360.0 else 0.0,
         earth_sun_distance_au=first.geometry.earth_sun_distance_au,
         sensor_altitude_m=first.geometry.sensor_altitude_m,
     )
-    for node, tables in zip((n for n, _ in stencil), used, strict=True):
-        if (
-            tables.state != first.state
-            or tables.grid != first.grid
-            or tables.geometry != node.geometry(view)
-        ):
-            raise InvalidGeometryError(
-                f"the tables of {node} are not those of that node for this atmosphere, sun, "
-                "sensor height and grid"
-            )
+    for (node, _), tables in zip(stencil, used, strict=True):
+        _check_alike(node, tables, stencil[0][0], first, view)
     weights = np.array([weight for _, weight in stencil])
     mu_nodes = np.array([t.geometry.cos_view_zenith for t in used])
     mu = view.cos_view_zenith
@@ -312,6 +393,7 @@ def interpolate_tables(
     return replace(
         first,
         geometry=view,
+        approximation=f"{first.approximation}; {INTERPOLATED_NOTE}",
         transmittance_up=t_up,
         transmittance_up_diffuse=np.minimum(
             blend(lambda t: t.transmittance_up_diffuse), 1.0 - t_up

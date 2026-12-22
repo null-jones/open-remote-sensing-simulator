@@ -11,6 +11,7 @@ import { api, ApiFailure, unwrap, type Kind, type Schema } from '../api/client';
 import { describe, Dialog, Failure, Loading, projectHref, when } from '../components/ui';
 import { CodeEditor, type EditorHandle, type Problem } from './CodeEditor';
 import { RunChecks } from '../checks/RunChecks';
+import { useSimulate } from '../checks/useSimulate';
 import { navigate } from '../lib/router';
 import { Conflict } from './Conflict';
 import { useObjectInAddress, View3DButton } from '../scene3d/EditorLink';
@@ -93,6 +94,13 @@ export function DocumentEditor(props: {
   const shown = draft?.text ?? stored?.text;
   useObjectInAddress(editor, shown);
   const dirty = !!draft;
+  const simulate = useSimulate(
+    slug,
+    name,
+    props.documents.map((d) => d.current?.revision_id).join(),
+    dirty,
+    kind === 'run',
+  );
   const saveKey = ['save', props.project, kind, name];
   // A save keeps going when its page is left, and its outcome is not somebody else's change.
   const saving = useIsMutating({ mutationKey: saveKey }) > 0;
@@ -388,15 +396,27 @@ export function DocumentEditor(props: {
         </button>
         <button
           type="button"
-          className="primary"
+          className={dirty ? 'primary' : ''}
           disabled={!dirty || saving}
           onClick={onSave}
           title="Save (Ctrl or ⌘ + S)"
         >
           {saving ? 'Saving…' : 'Save'}
         </button>
+        {kind === 'run' && head.data && (
+          <button
+            type="button"
+            className={dirty ? '' : 'primary'}
+            title="Start a preview simulation of the saved run"
+            disabled={simulate.disabled}
+            onClick={simulate.start}
+          >
+            Simulate
+          </button>
+        )}
       </div>
 
+      {simulate.error && <Failure title="Not started." error={simulate.error} />}
       {abandoned.map(left)}
       {elsewhere && (
         <div className="banner" role="status">

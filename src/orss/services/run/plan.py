@@ -17,7 +17,7 @@ from numpy.typing import NDArray
 from orss.atmosphere.gas_tables import stated_range_nm
 from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.core import BandSet, SpectralGrid
-from orss.errors import RenderError, SpecValidationError
+from orss.errors import RenderError, SpecValidationError, StarterPackDataError
 from orss.instrument import band_radiance, band_set_from_spec, detector_parameters_from_spec
 from orss.instrument.params import DetectorParameters
 from orss.instrument.spec.models import CORE_SUPPORT_LOG2, SensorSpec
@@ -40,6 +40,7 @@ from orss.services.run.estimate import (
     run_camera,
     with_gas_atmosphere,
 )
+from orss.services.run.fills import fill_note
 from orss.services.run.materials import RunSpectra, needs_pack
 from orss.services.run.notes import sun_override_warning
 from orss.services.run.renderer import RenderBackend, default_backend
@@ -54,6 +55,7 @@ __all__ = [
     "PreviewSettings",
     "RunPlan",
     "load_run",
+    "materials_problem",
     "open_leaves",
     "open_materials",
     "plan_run",
@@ -96,6 +98,8 @@ class RunPlan:
     solar_1au: SolarSpectrum
     #: the run's sun replaced the scene's (the warning's text), or None
     sun_override: str | None = None
+    #: the estimated stretches of the spectra drawn (``RunSpectra.gap_fills``)
+    gap_fills: tuple[dict[str, object], ...] = ()
 
     @property
     def image_extent_m(self) -> tuple[float, float]:
@@ -124,6 +128,9 @@ def _input_hash(
         acquisition = data.get("acquisition")
         if acquisition and acquisition.get("image_top_azimuth_deg") is None:
             acquisition.pop("image_top_azimuth_deg", None)
+        # Likewise strict_spectra at its default.
+        if data.get("strict_spectra") is False:
+            del data["strict_spectra"]
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
@@ -148,6 +155,40 @@ def _object_path(scene: SceneSpec, pointer: str | None, message: str) -> str:
             if parts[2].startswith(name):
                 return f"/scatter/{name}"
     return pointer
+
+
+def materials_problem() -> str | None:
+    """Why :func:`open_materials` without a source would not find a usable pack, or ``None``.
+
+    A cheap look, not a load: the saved pack is a Parquet file, or the release folder holds the
+    files the starter pack is built from. No path is named: the text reaches clients.
+    """
+    from orss.materials.starter import (
+        OPENSPECLIB_DIR_VARIABLE,
+        load_starter_definition,
+        starter_sources,
+    )
+
+    pack = os.environ.get(MATERIAL_PACK_VARIABLE)
+    if pack:
+        try:
+            with Path(pack).open("rb") as handle:
+                magic = handle.read(4)
+        except OSError as exc:
+            return f"the file {MATERIAL_PACK_VARIABLE} names cannot be read ({exc.strerror})"
+        return None if magic == b"PAR1" else f"{MATERIAL_PACK_VARIABLE} does not name a pack file"
+    folder = os.environ.get(OPENSPECLIB_DIR_VARIABLE)
+    if not folder:
+        return "no material spectra are set up"
+    if not Path(folder).is_dir():
+        return f"the folder {OPENSPECLIB_DIR_VARIABLE} names does not exist"
+    try:
+        starter_sources()
+    except StarterPackDataError:
+        names = sorted(f"{n}.parquet" for n in load_starter_definition().collections)
+        lacking = [n for n in names if not (Path(folder) / n).is_file()]
+        return f"the folder {OPENSPECLIB_DIR_VARIABLE} names lacks {', '.join(lacking)}"
+    return None
 
 
 def open_materials(
@@ -392,11 +433,18 @@ def plan_run(
     warnings.extend(_beyond_gas_table(atmosphere, grid, band_set, sensor))
 
     needed = [b.support_nm(CORE_SUPPORT_LOG2) for b in sensor.band_table()]
-    resolver = RunSpectra(transfer_nm, pack, needed, lambda: open_leaves(leaves))
+    resolver = RunSpectra(
+        transfer_nm, pack, needed, lambda: open_leaves(leaves), strict=run.strict_spectra
+    )
     surroundings, compiled = _compile(
         bundle, scene, resolver, backend, base / scene_dir, camera.nadir_gsd_m
     )
     warnings.extend(resolver.warnings)
+    note = fill_note(resolver.gap_fills, sensor.band_table(), camera.altitude_m)
+    if note is not None:
+        warnings.append(
+            Issue("run", "/strict_spectra", IssueCode.APPROXIMATED, note, severity=Severity.WARNING)
+        )
 
     geometry = check_run(bundle, base, scene_dir).geometry
     packs = [pack if resolver.used else None, resolver.leaf_pack]
@@ -437,4 +485,5 @@ def plan_run(
         estimate,
         solar_1au,
         None if sun_warning is None else sun_warning.message,
+        resolver.gap_fills,
     )

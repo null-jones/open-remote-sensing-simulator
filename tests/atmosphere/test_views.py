@@ -70,15 +70,19 @@ def assert_same(one: AtmosphereTables, other: AtmosphereTables, rel: float) -> N
 
 
 def test_lattice_is_global_and_mirrors_the_principal_plane() -> None:
-    assert len(ALL_VIEW_NODES) == 16 * 13
+    assert len(ALL_VIEW_NODES) == 16 * 15
     assert {n.view_zenith_deg for n in ALL_VIEW_NODES} == {5.0 * i for i in range(16)}
-    assert {n.relative_azimuth_deg for n in ALL_VIEW_NODES} == {15.0 * i for i in range(13)}
-    seen = ViewNode(4, 12).geometry(geometry())
+    assert {n.relative_azimuth_deg for n in ALL_VIEW_NODES} == {
+        7.5,
+        172.5,
+        *(15.0 * i for i in range(13)),
+    }
+    seen = ViewNode(4, 14).geometry(geometry())
     assert (seen.view_zenith_deg, seen.view_azimuth_deg) == (20.0, 310.0)
     assert (seen.solar_zenith_deg, seen.earth_sun_distance_au) == (30.0, 1.01)
 
 
-@pytest.mark.parametrize("bad", [(16, 0), (0, 13), (-1, 0), (1.0, 0)])
+@pytest.mark.parametrize("bad", [(16, 0), (0, 15), (-1, 0), (1.0, 0)])
 def test_a_node_outside_the_lattice_is_refused(bad: tuple[int, int]) -> None:
     with pytest.raises(InvalidGeometryError, match="index"):
         ViewNode(*bad)
@@ -132,7 +136,7 @@ def replace_state(**changes: float) -> AtmosphereState:
 
 #: Nodes within the single view's limit of 70 degrees: nadir, the sun's own zenith on both
 #: sides (the solver's awkward case), a mid angle and the limit.
-CHECKED = tuple(ViewNode(*n) for n in [(0, 0), (6, 0), (6, 12), (9, 4), (14, 10)])
+CHECKED = tuple(ViewNode(*n) for n in [(0, 0), (6, 0), (6, 14), (9, 5), (14, 11)])
 
 
 @pytest.mark.parametrize("altitude", [None, 3000.0, 0.0])
@@ -149,7 +153,7 @@ def test_a_node_is_what_compute_gives_for_its_view(altitude: float | None) -> No
 
 def test_the_other_side_of_the_principal_plane_is_the_same() -> None:
     base = geometry(3000.0)
-    node = ViewNode(8, 4)  # 40 degrees, 60 from the sun's azimuth
+    node = ViewNode(8, 5)  # 40 degrees, 60 from the sun's azimuth
     tables = BACKEND.compute_views(STATE, base, GRID, [node])[node]
     mirrored = replace(node.geometry(base), view_azimuth_deg=(130.0 - 60.0) % 360.0)
     assert_same(BACKEND.compute(STATE, mirrored, GRID), tables, 1e-12)
@@ -243,7 +247,7 @@ def test_worker_processes_give_the_same_node_tables() -> None:
 
 
 def test_a_node_has_its_own_cache_key() -> None:
-    node = ViewNode(2, 6)  # 10 degrees, 90 from the sun
+    node = ViewNode(2, 7)  # 10 degrees, 90 from the sun
     seen = node.geometry(geometry())
     args = ("name", "1", "module.Class", STATE, seen, GRID)
     one_view = cache_key(*args)
