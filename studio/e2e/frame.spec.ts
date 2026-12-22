@@ -317,6 +317,7 @@ test('by keyboard alone: order, stages, menu, theme', async ({ page, request }) 
   await page.keyboard.press('Enter');
   await expect(heading(page, 'Set up')).toBeFocused();
   // The next step of Set up follows the heading.
+  await expect(page.getByRole('button', { name: 'Simulate' })).toBeEnabled();
   await tabTo(page, /^Simulate$/, 3);
 });
 
