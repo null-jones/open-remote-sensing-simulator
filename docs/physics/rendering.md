@@ -245,6 +245,17 @@ takes point `order[i]`, where `order` lists `0..N-1` sorted by `(mix(base + G (i
 16 bits replaced by i)`. Replicate `r` of a split sample takes point `r N + order[i]` of the same
 scrambled sequence, so that all `M N` points are one net.
 
+**Linked groups.** The noise estimate splits a pixel's samples into 4 groups: the quarters
+(aligned index blocks, each a net itself) of the position net. When the sample count is a power of
+two of at least 4, the other nets are reordered so that the same samples are also a quarter of
+each of them: with `q = N / 4`, samples are ranked by (their position point divided by `q`, then
+the top 62 bits of `mix(base + G (i + 2))`), where `base` is the stream of sample `2^33 + net`;
+`pi` lists `0..3` sorted by `mix(base + G (N + 2 + k))` with its low bits replaced by `k`, as for
+`order`; the sample of rank `r` takes point `pi[r div q] q + r mod q`. Each sample's points stay
+uniform and independent between nets, so every estimate keeps its expectation; only the scatter of
+the groups, which now shows what joint stratification gains, changes. It is done whether or not
+the estimate is asked for.
+
 **Sky density.** Bins of 32 (cos zenith) by 72 (azimuth). Each basis, averaged over 3 x 3 points of
 a bin, is scaled to a mean of 1; their sum is multiplied by the bin-centre cos zenith; the
 probability is 0.9 of that, normalised, plus 0.1 spread evenly. Next-event estimation keeps

@@ -14,6 +14,7 @@ from tests.render.render_helpers import WL, curve, parts_scene, plane, settings,
 
 from orss.atmosphere.model import IsotropicSky
 from orss.atmosphere.sky import TabulatedSky
+from orss.render import tracer
 from orss.render.geometry import box_mesh, transform_matrix
 from orss.render.materials import BiLambertian, Lambertian
 from orss.render.renderer import Renderer, RenderSettings, tile_bytes
@@ -142,6 +143,23 @@ def test_the_mean_is_that_without_the_split(splits: int) -> None:
         np.median(np.std([f["sky"][0][shadow] for f in found], axis=0)) for found in (mine, plain)
     ]
     assert spread[0] < 0.7 * spread[1]
+
+
+def test_linked_noise_groups_leave_the_mean_as_it_was(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Which samples' points are stratified together does not change what they average to:
+    |z| < 5 of the mean of each region, band and light, linked against unlinked, over 24
+    renders each with seeds from two entropies."""
+    regions = _regions(_render(_yard(1, 1)))
+    mine = [_render(_yard(4, int(s))) for s in np.random.SeedSequence(31).generate_state(24)]
+    monkeypatch.setattr(tracer, "link_blocks", lambda *args: None)
+    plain = [_render(_yard(4, int(s))) for s in np.random.SeedSequence(32).generate_state(24)]
+    for name, mask in regions.items():
+        for values in ("dir", "sky"):
+            a = np.array([np.moveaxis(f[values], (-3, -2), (0, 1))[mask].mean(0) for f in mine])
+            b = np.array([np.moveaxis(f[values], (-3, -2), (0, 1))[mask].mean(0) for f in plain])
+            error = np.sqrt((a.var(0, ddof=1) + b.var(0, ddof=1)) / len(a))
+            z = (a.mean(0) - b.mean(0)) / np.maximum(error, 1e-9)
+            assert np.abs(z).max() < 5, (name, values, z)
 
 
 @pytest.mark.parametrize("splits", [2, 16])

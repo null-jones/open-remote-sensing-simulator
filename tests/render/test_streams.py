@@ -11,6 +11,7 @@ from tests.render.render_helpers import WL, curve, parts_scene, plane, settings,
 from orss.atmosphere.model import IsotropicSky
 from orss.render.materials import Gloss, Lambertian, Mixture
 from orss.render.renderer import Renderer
+from orss.render.sampling import ScrambledNet, link_blocks
 from orss.render.streams import BSDF, mix, replicate_streams, sample_streams, uniform
 
 
@@ -78,3 +79,23 @@ def test_the_image_does_not_depend_on_tiles_batches_or_workers(change: dict[str,
     which can move the last bit (1e-6 of the value)."""
     for a, b in zip(_whole(_renderer(tile_size=64)), _whole(_renderer(**change)), strict=True):
         assert b == pytest.approx(a, rel=1e-6, abs=1e-7)
+
+
+@pytest.mark.parametrize("samples", [4, 16, 64, 256])
+def test_linked_nets_put_a_block_of_positions_on_a_block_of_every_net(samples: int) -> None:
+    """WP-1.10h: after linking, the samples of one group of the noise estimate (a quarter of the
+    position net) are a quarter of each other net, each still with every point once."""
+    pixels = np.arange(30)
+    position, other = (ScrambledNet(9, pixels, samples, net) for net in (0, 2))
+    before = other.order.copy()
+    link_blocks(9, pixels, position, [(2, other)], 4)
+    assert not np.array_equal(before, other.order)
+    quarter = samples // 4
+    assert np.array_equal(np.sort(other.order, axis=1), np.tile(np.arange(samples), (30, 1)))
+    for block in range(4):
+        theirs = other.order[position.order // quarter == block].reshape(30, quarter)
+        of_block = theirs // quarter
+        assert np.all(of_block == of_block[:, :1])
+    # which block goes with which is drawn for each pixel
+    first = np.take_along_axis(other.order, np.argsort(position.order, axis=1), axis=1)
+    assert len(np.unique(first[:, 0] // quarter)) == 4

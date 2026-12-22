@@ -19,7 +19,7 @@ from numpy.typing import NDArray
 from orss.atmosphere.model import SkyBasis
 from orss.render.streams import GOLDEN, mix, sample_streams
 
-__all__ = ["ScrambledNet", "SkyImportance", "nested_points", "owen_scramble"]
+__all__ = ["ScrambledNet", "SkyImportance", "link_blocks", "nested_points", "owen_scramble"]
 
 
 @lru_cache(maxsize=8)
@@ -59,6 +59,8 @@ def owen_scramble(x: NDArray[np.uint32], seed: NDArray[np.uint32]) -> NDArray[np
 
 #: the sample numbers from which the nets take their streams: above any run's samples
 _NET_STREAM = 1 << 32
+#: ... and from which the links between them take theirs
+_LINK_STREAM = 1 << 33
 
 
 def _shuffled(ranked: NDArray[np.uint64]) -> NDArray[np.int64]:
@@ -92,6 +94,39 @@ class ScrambledNet:
     def points(self, pixel: np.ndarray, sample: np.ndarray) -> NDArray[np.float32]:
         """``(n, 2)`` points in [0, 1) for sample number ``sample`` of ``pixel``."""
         return _scrambled(self, pixel, self.order[pixel, sample], self.size)
+
+
+def link_blocks(
+    key: int,
+    pixels: np.ndarray,
+    position: ScrambledNet,
+    others: Sequence[tuple[int, ScrambledNet]],
+    blocks: int,
+) -> None:
+    """Make every aligned block of ``size / blocks`` points of ``position`` an aligned block of
+    each of the ``others`` too (given with their net numbers), by reordering them.
+
+    For each pixel and net the samples are ranked by (their block in ``position``, a random
+    number) and the sample of rank ``r`` gets point ``pi[r // q] * q + r % q``, ``q`` the block's
+    size and ``pi`` a random permutation of the blocks. A sample's points stay uniform and
+    independent between nets (each net has its own scramble and no order looks at one), so
+    every estimate keeps its expectation; only which samples' points are stratified together
+    changes, and the groups of the noise estimate then show what stratification gains.
+    """
+    size = position.size
+    each = size // blocks
+    block = (position.order // each).astype(np.uint64)
+    place = np.arange(size, dtype=np.uint64)
+    for net, other in others:
+        base = sample_streams(key, pixels, np.full(len(pixels), _LINK_STREAM + net))
+        ranked = mix(base[:, None] + GOLDEN * np.arange(2, size + 2, dtype=np.uint64))
+        samples = _shuffled((block << np.uint64(62)) | (ranked >> np.uint64(2)))
+        permutation = _shuffled(mix(base[:, None] + GOLDEN * np.arange(
+            size + 2, size + 2 + blocks, dtype=np.uint64
+        )))  # fmt: skip
+        points = permutation[:, place.astype(np.int64) // each] * each
+        points += np.arange(size) % each
+        np.put_along_axis(other.order, samples, points.astype(other.order.dtype), axis=1)
 
 
 def nested_points(

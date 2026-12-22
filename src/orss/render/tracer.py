@@ -42,7 +42,7 @@ from orss.render.materials import (
     MaterialTable,
     sample_texture,
 )
-from orss.render.sampling import ScrambledNet, SkyImportance, nested_points
+from orss.render.sampling import ScrambledNet, SkyImportance, link_blocks, nested_points
 from orss.render.split import FirstHitSplit, split_first_hits
 from orss.render.streams import (
     BSDF,
@@ -442,6 +442,13 @@ def trace_block(
         if scene.layered is not None and scene.layered.picks
         else None
     )
+    # One group of the noise estimate is then a block of every net, not of the positions alone.
+    # Linked whether or not the estimate is asked for: it must not change the image.
+    if nets == 1 and spp >= NOISE_GROUPS and not spp & (spp - 1):
+        others = [(1, direction_net), (2, sky_net)]
+        if pick_net is not None:
+            others.append((3, pick_net))
+        link_blocks(key, numbered, pixel_net, others, NOISE_GROUPS)
 
     replicates = settings.shadow_splits
     # smaller batches where paths are split, so that a batch holds no more of them at once

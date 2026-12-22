@@ -192,16 +192,19 @@ def test_the_coarsest_spheres_lose_less_than_0_3_per_cent_in_a_white_furnace(rad
     compiled = compile_scene(scene({"ball": obj}, white, ground="white"), gsd_m=100.0)
     ball = compiled.meshes[compiled.instances[0].mesh]
     assert len(ball.faces) == 320  # the coarsest the renderer makes
-    renderer = Renderer(
-        compiled,
-        Camera(8, 8, radius_m / 4, projection="orthographic"),
-        0.0,
-        0.0,
-        settings=RenderSettings(samples_per_pixel=64, max_depth=60, seed=4),
-    )
-    (tile,) = renderer.tiles()
-    on_ball = tile.truth.instance_id == 1
-    seen = tile.transfer(WL).k_sky[0][on_ball][:, 0]
-    assert on_ball.sum() >= 40
-    loss = 1 - seen.mean()
+    losses = []
+    # several renders: one spreads by 0.07 % about a loss of 0.2 %, too near the bound
+    for seed in np.random.SeedSequence(4).generate_state(8):
+        renderer = Renderer(
+            compiled,
+            Camera(8, 8, radius_m / 4, projection="orthographic"),
+            0.0,
+            0.0,
+            settings=RenderSettings(samples_per_pixel=64, max_depth=60, seed=int(seed)),
+        )
+        (tile,) = renderer.tiles()
+        on_ball = tile.truth.instance_id == 1
+        assert on_ball.sum() >= 40
+        losses.append(1 - tile.transfer(WL).k_sky[0][on_ball][:, 0].mean())
+    loss = np.mean(losses)
     assert -0.001 < loss < 0.003, loss
