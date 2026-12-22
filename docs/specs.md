@@ -219,7 +219,8 @@ near matches suggested; without one only the syntax is checked.
 
 A material may instead be a surface of a base and layers that cover it (ADR-0002): markings,
 repairs, cracks, stains, dirt, worn grass. [`examples/scenes/car_park_worn.yaml`](../examples/scenes/car_park_worn.yaml)
-and [`lawn_worn.yaml`](../examples/scenes/lawn_worn.yaml) are complete.
+and [`lawn_worn.yaml`](../examples/scenes/lawn_worn.yaml) are complete (both written by a
+[recipe](recipes.md)).
 
 ```yaml
 seed: 11                       # scene level: all random surfaces and per-object draws
@@ -615,8 +616,8 @@ step and the number of points; give the run an explicit `spectral_grid` with a l
 steps (to within 1e-6 of a step) and at most 100 000 wavelengths; `transfer_step_nm` is at least
 the grid step; outputs are not repeated.
 
-`noise_estimate` (default `true`) writes each pixel's sampling noise as truth layers, at the price of
-a somewhat noisier image ([running.md](running.md#sampling-noise)).
+`noise_estimate` (default `true`) writes an upper estimate of each pixel's sampling noise as truth
+layers; the image does not depend on it ([running.md](running.md#sampling-noise)).
 
 ---
 

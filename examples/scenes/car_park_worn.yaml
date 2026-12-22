@@ -1,104 +1,1787 @@
-# A worn car park: two rows of eight bays either side of a 6 m aisle, with layered asphalt.
-# Amounts follow the "worn" column of docs/research/surface-variation.md.
-# Every spectrum here is illustrative (a flat number, not a measurement).
+# A worn car park, written by a recipe (docs/recipes.md):
+#   orss scene new car-park --bays 24 --condition 0.6 --seed 11
+# Soil and vegetation are material classes of the pack; materials named illustrative_* are not
+# measurements. Edit freely.
 #
-# Expected mean area fractions of the asphalt where only the everywhere layers act (repairs, then
-# grit, above the old asphalt: grit 0.02, repairs 0.03 x (1 - 0.02), asphalt the rest):
-# abundance: grit 0.0200
-# abundance: repair 0.0294
-# abundance: asphalt 0.9506
+# Expected mean area fractions where only the layers without a mask act (noise and
+# patches, w_k = c_k prod (1 - c_j) over the layers above, the rest to the base):
+# abundance: illustrative_grime 0.0320
+# abundance: illustrative_asphalt 0.9680
 kind: scene
 schema_version: 0
 metadata:
-  name: Worn car park with layered asphalt
+  name: Car park
+  description: 'A UK car park of 24 bays (1 accessible), 17 occupied, condition 0.6, seed 11.
+
+    Paved area about 39.8 m by 29.1 m. Written by the car_park recipe; edit freely.
+
+    Spectra of materials whose id starts with ''illustrative_'' were drawn by hand: they are not measurements.'
 seed: 11
-sun: {type: angles, solar_zenith_deg: 38, solar_azimuth_deg: 160}
-ground: {material: car_park, semantic_class: road}
+sun:
+  type: angles
+  solar_zenith_deg: 40.0
+  solar_azimuth_deg: 150.0
+ground:
+  material: pavement
+  semantic_class: ground
 materials:
-  asphalt: {reflectance: 0.11}        # illustrative
-  repair: {reflectance: 0.07}         # illustrative newer asphalt
-  sealant: {reflectance: 0.05}        # illustrative
-  paint: {reflectance: 0.55}          # illustrative white road paint
-  oil: {reflectance: 0.04}            # illustrative
-  grit: {reflectance: 0.22}           # illustrative soil and grit
-  litter: {reflectance: 0.35}         # illustrative mixed litter
-  white_car: {reflectance: 0.65}      # illustrative
-  grey_car: {reflectance: 0.22}       # illustrative
-  dark_car: {reflectance: 0.06}       # illustrative
-  car_park:
+  illustrative_asphalt:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.0766, 0.0927, 0.1103, 0.1202, 0.1294, 0.144, 0.1334, 0.1166]
+  illustrative_asphalt_polished:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.0881, 0.1066, 0.1268, 0.1382, 0.1488, 0.1656, 0.1534, 0.1341]
+  illustrative_oil:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.035, 0.038, 0.042, 0.048, 0.062, 0.095, 0.09, 0.08]
+  illustrative_asphalt_patch:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.0628, 0.076, 0.0904, 0.0985, 0.1061, 0.118, 0.1094, 0.0956]
+  illustrative_crack_shade:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.0421, 0.051, 0.0607, 0.0661, 0.0712, 0.0792, 0.0733, 0.0641]
+  illustrative_sealant:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.035, 0.04, 0.042, 0.042, 0.044, 0.06, 0.074, 0.07]
+  illustrative_concrete:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.14, 0.19, 0.24, 0.27, 0.29, 0.34, 0.3, 0.27]
+  illustrative_concrete_new:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.2, 0.26, 0.33, 0.36, 0.38, 0.4, 0.36, 0.33]
+  illustrative_crack:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.025, 0.028, 0.03, 0.032, 0.035, 0.045, 0.045, 0.04]
+  illustrative_grime:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.05, 0.065, 0.082, 0.1, 0.135, 0.185, 0.17, 0.15]
+  illustrative_line_paint:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.1728, 0.249, 0.2878, 0.3038, 0.3171, 0.3018, 0.2493, 0.2128]
+  illustrative_yellow_paint:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.08, 0.1, 0.42, 0.55, 0.6, 0.52, 0.4, 0.33]
+  illustrative_metal:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.2, 0.24, 0.26, 0.28, 0.3, 0.33, 0.32, 0.3]
+  dirt:
+    reflectance:
+      type: class
+      class: soil.dry.sandy_loam
+      draw: per_scene
+  illustrative_weeds:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.03, 0.045, 0.095, 0.055, 0.45, 0.3, 0.17, 0.09]
+  illustrative_litter:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.45, 0.62, 0.66, 0.68, 0.7, 0.55, 0.45, 0.4]
+  grass_lush:
+    reflectance:
+      type: class
+      class: surface.lawn
+      draw: per_scene
+  grass_thin:
+    reflectance:
+      type: class
+      class: surface.pasture
+      draw: per_scene
+  grass_dry:
+    reflectance:
+      type: class
+      class: surface.dry_grassland
+      draw: per_scene
+  thatch:
+    reflectance:
+      type: class
+      class: vegetation.dry_litter
+      draw: per_scene
+  soil:
+    reflectance:
+      type: class
+      class: soil.dry.loam
+      draw: per_scene
+  illustrative_car_black:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.03, 0.032, 0.032, 0.033, 0.04, 0.05, 0.05, 0.05]
+  illustrative_glass:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.07, 0.085, 0.08, 0.07, 0.06, 0.045, 0.04, 0.035]
+  illustrative_car_dirt:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.08, 0.11, 0.15, 0.2, 0.27, 0.36, 0.31, 0.27]
+  illustrative_car_grey:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.14, 0.17, 0.18, 0.18, 0.2, 0.18, 0.12, 0.1]
+  illustrative_car_silver:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.35, 0.45, 0.47, 0.47, 0.46, 0.38, 0.22, 0.18]
+  illustrative_car_white:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.35, 0.58, 0.63, 0.64, 0.63, 0.4, 0.2, 0.15]
+  illustrative_car_red:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.04, 0.045, 0.05, 0.4, 0.62, 0.3, 0.15, 0.1]
+  illustrative_car_blue:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.08, 0.2, 0.09, 0.035, 0.12, 0.1, 0.08, 0.07]
+  leaves:
+    reflectance:
+      type: class
+      class: vegetation.leaf_broadleaf
+      draw: per_scene
+  illustrative_roof:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0]
+      values: [0.1, 0.13, 0.16, 0.19, 0.24, 0.28, 0.25, 0.22]
+  pavement:
     type: layered
-    area: {type: rectangle, center_m: [11, 7.8], size_m: [22, 15.6]}
-    base: {material: asphalt, brightness: {cv: 0.15, scales_m: [15, 2]}}
+    base:
+      material: illustrative_asphalt
+      brightness:
+        cv: 0.064
+        scales_m: [24.0, 6.0, 1.5, 0.3]
     layers:
-      - {type: patches, name: repairs, material: repair, coverage: 0.03, size_m: [0.5, 3],
-         seam: {material: sealant, width_m: 0.04}}
-      - {type: cracks, name: open_cracks, material: sealant, spacing_m: 16, width_m: 0.006}
-      - {type: cracks, name: sealed_cracks, material: sealant, spacing_m: 16, width_m: 0.04}
-      - {type: paths, name: tyre_tracks, material: repair, strength: 0.2, width_m: 0.4,
-         gauge_m: 1.6, softness_m: 0.3, polylines_m: [[[-1, 7.8], [23, 7.8]]]}
-      - type: markings
-        name: bay_lines
-        material: paint
-        paint_left: 0.70
-        strokes:
-          - {type: bays, start_m: [1.4, 0.05], count: 8}
-          - {type: bays, start_m: [20.6, 15.55], count: 8, rotation_deg: 180}
-          - {type: arrow, tail_m: [9.8, 7.8], length_m: 2.4}
-      - type: spots
-        name: oil_drips
-        material: oil
-        share: 0.4                   # the share of bays with a stain
-        diameter_m: [0.2, 0.5]
-        scatter_m: 0.25
-        droplets: 6
-        centers_m:                   # about 1 m from the closed end of each bay
-          - [2.6, 1.1]
-          - [5.0, 1.1]
-          - [7.4, 1.1]
-          - [9.8, 1.1]
-          - [12.2, 1.1]
-          - [14.6, 1.1]
-          - [17.0, 1.1]
-          - [19.4, 1.1]
-          - [2.6, 14.5]
-          - [5.0, 14.5]
-          - [7.4, 14.5]
-          - [9.8, 14.5]
-          - [12.2, 14.5]
-          - [14.6, 14.5]
-          - [17.0, 14.5]
-          - [19.4, 14.5]
-      - {type: noise, name: grit, material: grit, coverage: 0.02, scales_m: [2.5, 0.8, 0.2], softness: 0.7}
-      - type: noise
-        name: kerb_grit
-        material: grit
-        coverage: 0.30
-        scales_m: [2, 0.6, 0.15]
-        softness: 0.6
-        masks:
-          - {type: near_edge, distance_m: 0.3, fade_m: 0.1,
-             polygon_m: [[0, 0], [22, 0], [22, 15.6], [0, 15.6]]}
-      - {type: spots, name: litter, material: litter, density_per_m2: 0.002,
-         diameter_m: [0.08, 0.2], strength: [0.9, 1], softness: 0.1}
-scatter:
-  cars:
-    region: {type: rectangle, center_m: [11, 7.8], size_m: [19.2, 15.6]}
-    layout:
-      type: rows
-      spacing_along_m: 2.4
-      spacing_between_m: 4.8
-      aisle_every_rows: 1
-      aisle_width_m: 6
-      headings_deg: [90, -90]
-      jitter_m: 0.1
-      jitter_deg: 2
-      empty_fraction: 0.35
-    seed: 3
-    choices:
-      - geometry: {type: box, size_m: [4.3, 1.8, 1.5]}
-        semantic_class: vehicle
-        materials:                   # each car draws its own paint
-          - {material: white_car, weight: 3}
-          - {material: grey_car, weight: 4}
-          - {material: dark_car, weight: 3}
-        dirt: {material: grit, amount: [0, 0.15]}
+    - type: paths
+      name: tyre_tracks
+      material: illustrative_asphalt_polished
+      polylines_m:
+      - - [-16.6, -7.95]
+        - [16.6, -7.95]
+      - - [-16.6, -4.95]
+        - [16.6, -4.95]
+      - - [-16.6, 7.65]
+        - [16.6, 7.65]
+      - - [-16.6, 10.65]
+        - [16.6, 10.65]
+      - - [-18.1, -20.55]
+        - [-18.1, 9.15]
+      - - [-15.1, -20.55]
+        - [-15.1, 9.15]
+      - - [15.1, -11.55]
+        - [15.1, 9.15]
+      - - [18.1, -11.55]
+        - [18.1, 9.15]
+      width_m: 0.6
+      gauge_m: 1.6
+      softness_m: 0.6
+      strength: 0.22
+      patchiness: 0.5
+    - type: paths
+      name: pale_aisles
+      material: illustrative_asphalt_polished
+      polylines_m:
+      - - [-16.6, -6.45]
+        - [16.6, -6.45]
+      - - [-16.6, 9.15]
+        - [16.6, 9.15]
+      width_m: 3.6
+      softness_m: 2.0
+      strength: 0.44
+      patchiness: 0.6
+    - type: paths
+      name: drip_line
+      material: illustrative_oil
+      polylines_m:
+      - - [-16.6, -7.95]
+        - [16.6, -7.95]
+      - - [-16.6, -4.95]
+        - [16.6, -4.95]
+      - - [-16.6, 7.65]
+        - [16.6, 7.65]
+      - - [-16.6, 10.65]
+        - [16.6, 10.65]
+      - - [-18.1, -20.55]
+        - [-18.1, 9.15]
+      - - [-15.1, -20.55]
+        - [-15.1, 9.15]
+      - - [15.1, -11.55]
+        - [15.1, 9.15]
+      - - [18.1, -11.55]
+        - [18.1, 9.15]
+      width_m: 0.3
+      softness_m: 0.6
+      strength: 0.104
+      patchiness: 0.9
+    - type: patches
+      name: patches
+      material: illustrative_asphalt_patch
+      coverage: 0.35
+      size_m: [0.5, 3.0]
+      ragged_m: 0.06
+      brightness:
+        cv: 0.06
+        scales_m: [2.5, 0.8]
+      seam:
+        material: illustrative_crack_shade
+        width_m: 0.02
+      masks:
+      - type: near_footprints
+        footprints:
+        - center_m: [-12.835, -4.8]
+          size_m: [9.0, 5.0]
+        - center_m: [15.217, 9.599]
+          size_m: [9.0, 5.0]
+        distance_m: 2.0
+        fade_m: 2.0
+    - type: paths
+      name: trench
+      material: illustrative_asphalt_patch
+      polylines_m:
+      - - [-11.125, -15.55]
+        - [-10.525, 12.15]
+      width_m: 0.5
+      softness_m: 0.02
+      strength: 1.0
+      ragged_m: 0.04
+      patchiness: 0.0
+    - type: cracks
+      name: cracks_sealed
+      material: illustrative_sealant
+      spacing_m: 6.051
+      width_m: 0.03
+      broken: 0.25
+      rotation_deg: 0.0
+      jagged_m: 0.02
+    - type: cracks
+      name: cracks
+      material: illustrative_crack_shade
+      spacing_m: 4.754
+      width_m: 0.009
+      broken: 0.25
+      rotation_deg: 0.0
+      jagged_m: 0.02
+    - type: cracks
+      name: fatigue
+      material: illustrative_crack_shade
+      pattern: block
+      spacing_m: 0.3
+      width_m: 0.012
+      area_fraction: 0.06
+      masks:
+      - type: near_polyline
+        polylines_m:
+        - - [-16.6, -7.95]
+          - [16.6, -7.95]
+        - - [-16.6, -4.95]
+          - [16.6, -4.95]
+        - - [-16.6, 7.65]
+          - [16.6, 7.65]
+        - - [-16.6, 10.65]
+          - [16.6, 10.65]
+        distance_m: 1.2
+        fade_m: 0.4
+    - type: spots
+      name: oil_drips
+      material: illustrative_oil
+      centers_m:
+      - [-1.6, -13.25]
+      - [2.8, -13.25]
+      - [7.6, -13.25]
+      - [10.0, -10.45]
+      - [-1.6, 0.35]
+      - [-4.0, -2.45]
+      - [-6.4, 0.35]
+      - [2.8, 0.35]
+      - [10.0, 0.35]
+      - [7.6, 5.15]
+      - [10.0, 2.35]
+      diameter_m: [0.4, 0.8]
+      strength: [0.12, 0.35]
+      softness: 1.0
+      droplets: 16
+      scatter_m: 0.25
+    - type: spots
+      name: oil_stains
+      material: illustrative_oil
+      centers_m:
+      - [-1.6, -13.25]
+      - [2.8, -13.25]
+      - [7.6, -13.25]
+      - [10.0, -10.45]
+      - [-1.6, 0.35]
+      - [-4.0, -2.45]
+      - [-6.4, 0.35]
+      - [2.8, 0.35]
+      - [10.0, 0.35]
+      - [7.6, 5.15]
+      - [10.0, 2.35]
+      diameter_m: [0.2, 0.4]
+      strength: [0.5, 0.95]
+      softness: 0.6
+      droplets: 6
+      scatter_m: 0.15
+    - type: noise
+      name: concrete
+      material: illustrative_concrete
+      coverage: 1.0
+      scales_m: [1.0]
+      softness: 0.8
+      masks:
+      - type: near_footprints
+        footprints:
+        - center_m: [0.6, -13.05]
+          size_m: [2.0, 2.4]
+        - center_m: [0.6, -10.65]
+          size_m: [2.0, 2.4]
+        - center_m: [0.6, -2.25]
+          size_m: [2.0, 2.4]
+        - center_m: [0.6, 0.15]
+          size_m: [2.0, 2.4]
+        - center_m: [0.6, 2.55]
+          size_m: [2.0, 2.4]
+        - center_m: [0.6, 4.95]
+          size_m: [2.0, 2.4]
+        - center_m: [-18.479, 13.35]
+          size_m: [2.843, 2.4]
+        - center_m: [-15.636, 13.35]
+          size_m: [2.843, 2.4]
+        - center_m: [-12.793, 13.35]
+          size_m: [2.843, 2.4]
+        - center_m: [-9.95, 13.35]
+          size_m: [2.843, 2.4]
+        - center_m: [-7.107, 13.35]
+          size_m: [2.843, 2.4]
+        - center_m: [-4.264, 13.35]
+          size_m: [2.843, 2.4]
+        - center_m: [-1.421, 13.35]
+          size_m: [2.843, 2.4]
+        - center_m: [1.421, 13.35]
+          size_m: [2.843, 2.4]
+        - center_m: [4.264, 13.35]
+          size_m: [2.843, 2.4]
+        - center_m: [7.107, 13.35]
+          size_m: [2.843, 2.4]
+        - center_m: [9.95, 13.35]
+          size_m: [2.843, 2.4]
+        - center_m: [12.793, 13.35]
+          size_m: [2.843, 2.4]
+        - center_m: [15.636, 13.35]
+          size_m: [2.843, 2.4]
+        - center_m: [18.479, 13.35]
+          size_m: [2.843, 2.4]
+        - center_m: [0.6, 15.05]
+          size_m: [3.0, 1.0]
+      brightness:
+        cv: 0.088
+        scales_m: [1.5, 0.25, 0.06]
+    - type: noise
+      name: slabs_replaced
+      material: illustrative_concrete_new
+      coverage: 1.0
+      scales_m: [1.0]
+      softness: 0.8
+      masks:
+      - type: near_footprints
+        footprints:
+        - center_m: [-7.107, 13.35]
+          size_m: [2.843, 2.4]
+        - center_m: [7.107, 13.35]
+          size_m: [2.843, 2.4]
+    - type: markings
+      name: slab_joints
+      material: illustrative_crack
+      strokes:
+      - type: segment
+        start_m: [-0.4, -14.25]
+        end_m: [1.6, -14.25]
+        width_m: 0.015
+      - type: segment
+        start_m: [-0.4, -11.85]
+        end_m: [1.6, -11.85]
+        width_m: 0.015
+      - type: segment
+        start_m: [-0.4, -9.45]
+        end_m: [1.6, -9.45]
+        width_m: 0.015
+      - type: segment
+        start_m: [-0.4, -3.45]
+        end_m: [1.6, -3.45]
+        width_m: 0.015
+      - type: segment
+        start_m: [-0.4, -1.05]
+        end_m: [1.6, -1.05]
+        width_m: 0.015
+      - type: segment
+        start_m: [-0.4, 1.35]
+        end_m: [1.6, 1.35]
+        width_m: 0.015
+      - type: segment
+        start_m: [-0.4, 1.35]
+        end_m: [1.6, 1.35]
+        width_m: 0.015
+      - type: segment
+        start_m: [-0.4, 3.75]
+        end_m: [1.6, 3.75]
+        width_m: 0.015
+      - type: segment
+        start_m: [-0.4, 6.15]
+        end_m: [1.6, 6.15]
+        width_m: 0.015
+      - type: segment
+        start_m: [-17.057, 12.15]
+        end_m: [-17.057, 14.55]
+        width_m: 0.015
+      - type: segment
+        start_m: [-14.214, 12.15]
+        end_m: [-14.214, 14.55]
+        width_m: 0.015
+      - type: segment
+        start_m: [-11.371, 12.15]
+        end_m: [-11.371, 14.55]
+        width_m: 0.015
+      - type: segment
+        start_m: [-8.529, 12.15]
+        end_m: [-8.529, 14.55]
+        width_m: 0.015
+      - type: segment
+        start_m: [-5.686, 12.15]
+        end_m: [-5.686, 14.55]
+        width_m: 0.015
+      - type: segment
+        start_m: [-2.843, 12.15]
+        end_m: [-2.843, 14.55]
+        width_m: 0.015
+      - type: segment
+        start_m: [0.0, 12.15]
+        end_m: [0.0, 14.55]
+        width_m: 0.015
+      - type: segment
+        start_m: [2.843, 12.15]
+        end_m: [2.843, 14.55]
+        width_m: 0.015
+      - type: segment
+        start_m: [5.686, 12.15]
+        end_m: [5.686, 14.55]
+        width_m: 0.015
+      - type: segment
+        start_m: [8.529, 12.15]
+        end_m: [8.529, 14.55]
+        width_m: 0.015
+      - type: segment
+        start_m: [11.371, 12.15]
+        end_m: [11.371, 14.55]
+        width_m: 0.015
+      - type: segment
+        start_m: [14.214, 12.15]
+        end_m: [14.214, 14.55]
+        width_m: 0.015
+      - type: segment
+        start_m: [17.057, 12.15]
+        end_m: [17.057, 14.55]
+        width_m: 0.015
+      wear: 0.0
+    - type: paths
+      name: foot_grime
+      material: illustrative_grime
+      polylines_m:
+      - - [0.6, -14.25]
+        - [0.6, 15.55]
+      - - [-17.9, 13.35]
+        - [17.9, 13.35]
+      width_m: 0.9
+      softness_m: 0.8
+      strength: 0.24
+      patchiness: 0.6
+    - type: markings
+      name: bay_lines
+      material: illustrative_line_paint
+      strokes:
+      - type: segment
+        start_m: [-10.0, -14.25]
+        end_m: [-10.0, -9.45]
+        width_m: 0.1
+      - type: segment
+        start_m: [-7.6, -14.25]
+        end_m: [-7.6, -9.45]
+        width_m: 0.1
+      - type: segment
+        start_m: [-5.2, -14.25]
+        end_m: [-5.2, -9.45]
+        width_m: 0.1
+      - type: segment
+        start_m: [-2.8, -14.25]
+        end_m: [-2.8, -9.45]
+        width_m: 0.1
+      - type: segment
+        start_m: [-0.4, -14.25]
+        end_m: [-0.4, -9.45]
+        width_m: 0.1
+      - type: segment
+        start_m: [1.6, -14.25]
+        end_m: [1.6, -9.45]
+        width_m: 0.1
+      - type: segment
+        start_m: [4.0, -14.25]
+        end_m: [4.0, -9.45]
+        width_m: 0.1
+      - type: segment
+        start_m: [6.4, -14.25]
+        end_m: [6.4, -9.45]
+        width_m: 0.1
+      - type: segment
+        start_m: [8.8, -14.25]
+        end_m: [8.8, -9.45]
+        width_m: 0.1
+      - type: segment
+        start_m: [11.2, -14.25]
+        end_m: [11.2, -9.45]
+        width_m: 0.1
+      - type: segment
+        start_m: [-10.0, -3.45]
+        end_m: [-10.0, 1.3]
+        width_m: 0.1
+      - type: segment
+        start_m: [-7.6, -3.45]
+        end_m: [-7.6, 1.3]
+        width_m: 0.1
+      - type: segment
+        start_m: [-5.2, -3.45]
+        end_m: [-5.2, 1.3]
+        width_m: 0.1
+      - type: segment
+        start_m: [-2.8, -3.45]
+        end_m: [-2.8, 1.3]
+        width_m: 0.1
+      - type: segment
+        start_m: [-0.4, -3.45]
+        end_m: [-0.4, 1.3]
+        width_m: 0.1
+      - type: segment
+        start_m: [1.6, -3.45]
+        end_m: [1.6, 1.3]
+        width_m: 0.1
+      - type: segment
+        start_m: [4.0, -3.45]
+        end_m: [4.0, 1.3]
+        width_m: 0.1
+      - type: segment
+        start_m: [6.4, -3.45]
+        end_m: [6.4, 1.3]
+        width_m: 0.1
+      - type: segment
+        start_m: [8.8, -3.45]
+        end_m: [8.8, 1.3]
+        width_m: 0.1
+      - type: segment
+        start_m: [11.2, -3.45]
+        end_m: [11.2, 1.3]
+        width_m: 0.1
+      - type: segment
+        start_m: [-11.25, 1.35]
+        end_m: [-0.35, 1.35]
+        width_m: 0.1
+      - type: segment
+        start_m: [1.55, 1.35]
+        end_m: [11.25, 1.35]
+        width_m: 0.1
+      - type: segment
+        start_m: [-11.2, 1.4]
+        end_m: [-11.2, 6.15]
+        width_m: 0.1
+      - type: segment
+        start_m: [-8.8, 1.4]
+        end_m: [-8.8, 6.15]
+        width_m: 0.1
+      - type: segment
+        start_m: [-6.4, 1.4]
+        end_m: [-6.4, 6.15]
+        width_m: 0.1
+      - type: segment
+        start_m: [-4.0, 1.4]
+        end_m: [-4.0, 6.15]
+        width_m: 0.1
+      - type: segment
+        start_m: [-2.8, 1.4]
+        end_m: [-2.8, 6.15]
+        width_m: 0.1
+      - type: segment
+        start_m: [-0.4, 1.4]
+        end_m: [-0.4, 6.15]
+        width_m: 0.1
+      - type: segment
+        start_m: [1.6, 1.4]
+        end_m: [1.6, 6.15]
+        width_m: 0.1
+      - type: segment
+        start_m: [4.0, 1.4]
+        end_m: [4.0, 6.15]
+        width_m: 0.1
+      - type: segment
+        start_m: [6.4, 1.4]
+        end_m: [6.4, 6.15]
+        width_m: 0.1
+      - type: segment
+        start_m: [8.8, 1.4]
+        end_m: [8.8, 6.15]
+        width_m: 0.1
+      - type: segment
+        start_m: [11.2, 1.4]
+        end_m: [11.2, 6.15]
+        width_m: 0.1
+      paint_left: 0.4
+    - type: markings
+      name: accessible_marks
+      material: illustrative_yellow_paint
+      strokes:
+      - type: segment
+        start_m: [-3.2, 1.45]
+        end_m: [-2.9, 1.75]
+        width_m: 0.1
+      - type: segment
+        start_m: [-3.8, 1.45]
+        end_m: [-2.9, 2.35]
+        width_m: 0.1
+      - type: segment
+        start_m: [-3.9, 1.95]
+        end_m: [-2.9, 2.95]
+        width_m: 0.1
+      - type: segment
+        start_m: [-3.9, 2.55]
+        end_m: [-2.9, 3.55]
+        width_m: 0.1
+      - type: segment
+        start_m: [-3.9, 3.15]
+        end_m: [-2.9, 4.15]
+        width_m: 0.1
+      - type: segment
+        start_m: [-3.9, 3.75]
+        end_m: [-2.9, 4.75]
+        width_m: 0.1
+      - type: segment
+        start_m: [-3.9, 4.35]
+        end_m: [-2.9, 5.35]
+        width_m: 0.1
+      - type: segment
+        start_m: [-3.9, 4.95]
+        end_m: [-2.9, 5.95]
+        width_m: 0.1
+      - type: segment
+        start_m: [-3.9, 5.55]
+        end_m: [-3.4, 6.05]
+        width_m: 0.1
+      - type: arc
+        center_m: [-1.55, 4.8]
+        radius_m: 0.36
+        start_deg: 290.0
+        sweep_deg: 290.0
+        width_m: 0.1
+      - type: arc
+        center_m: [-1.52, 3.95]
+        radius_m: 0.07
+        width_m: 0.14
+      - type: polyline
+        points_m:
+        - [-1.52, 4.11]
+        - [-1.58, 4.65]
+        - [-1.88, 4.65]
+        - [-2.02, 5.0]
+        width_m: 0.12
+      - type: segment
+        start_m: [-1.56, 4.35]
+        end_m: [-1.88, 4.35]
+        width_m: 0.1
+      paint_left: 0.4
+    - type: markings
+      name: aisle_marks
+      material: illustrative_line_paint
+      strokes:
+      - type: arrow
+        tail_m: [-6.6, -4.95]
+        rotation_deg: 0.0
+        length_m: 2.4
+      - type: arrow
+        tail_m: [-7.4, -7.95]
+        rotation_deg: 180.0
+        length_m: 2.4
+      - type: arrow
+        tail_m: [8.0, -4.95]
+        rotation_deg: 0.0
+        length_m: 2.4
+      - type: arrow
+        tail_m: [7.2, -7.95]
+        rotation_deg: 180.0
+        length_m: 2.4
+      - type: crossing
+        center_m: [0.6, -6.45]
+        rotation_deg: 90.0
+        span_m: 6.0
+        length_m: 2.0
+        stripe_m: 0.5
+        gap_m: 0.5
+      - type: arrow
+        tail_m: [-6.6, 10.65]
+        rotation_deg: 0.0
+        length_m: 2.4
+      - type: arrow
+        tail_m: [-7.4, 7.65]
+        rotation_deg: 180.0
+        length_m: 2.4
+      - type: arrow
+        tail_m: [8.0, 10.65]
+        rotation_deg: 0.0
+        length_m: 2.4
+      - type: arrow
+        tail_m: [7.2, 7.65]
+        rotation_deg: 180.0
+        length_m: 2.4
+      - type: crossing
+        center_m: [0.6, 9.15]
+        rotation_deg: 90.0
+        span_m: 6.0
+        length_m: 2.0
+        stripe_m: 0.5
+        gap_m: 0.5
+      - type: arrow
+        tail_m: [-18.1, -18.25]
+        rotation_deg: 90.0
+        length_m: 2.4
+      - type: arrow
+        tail_m: [-15.1, -16.85]
+        rotation_deg: 270.0
+        length_m: 2.4
+      - type: segment
+        start_m: [-16.4, -15.05]
+        end_m: [-13.8, -15.05]
+        width_m: 0.3
+      paint_left: 0.22
+    - type: markings
+      name: drains
+      material: illustrative_metal
+      strokes:
+      - type: segment
+        start_m: [-10.17, -9.0]
+        end_m: [-9.73, -9.0]
+        width_m: 0.3
+      - type: segment
+        start_m: [9.73, -9.0]
+        end_m: [10.17, -9.0]
+        width_m: 0.3
+      - type: segment
+        start_m: [-10.17, 6.6]
+        end_m: [-9.73, 6.6]
+        width_m: 0.3
+      - type: segment
+        start_m: [9.73, 6.6]
+        end_m: [10.17, 6.6]
+        width_m: 0.3
+    - type: noise
+      name: kerb_dirt
+      material: dirt
+      coverage: 0.38
+      scales_m: [3.0, 0.8, 0.2, 0.05]
+      softness: 0.8
+      masks:
+      - type: near_polyline
+        polylines_m:
+        - - [-19.9, -14.55]
+          - [-19.6, -14.55]
+          - [-19.6, -20.55]
+          - [-13.6, -20.55]
+          - [-13.6, -14.55]
+          - [19.9, -14.55]
+          - [19.9, 14.55]
+          - [2.1, 14.55]
+          - [2.1, 15.55]
+          - [-0.9, 15.55]
+          - [-0.9, 14.55]
+          - [-19.9, 14.55]
+          - [-19.9, -14.55]
+        distance_m: 0.6
+        fade_m: 0.4
+    - type: noise
+      name: silt
+      material: dirt
+      coverage: 0.38
+      scales_m: [1.2, 0.3, 0.08]
+      softness: 0.8
+      masks:
+      - type: near_footprints
+        footprints:
+        - center_m: [-9.95, -9.15]
+          size_m: [0.6, 0.6]
+        - center_m: [9.95, -9.15]
+          size_m: [0.6, 0.6]
+        - center_m: [-9.95, 6.45]
+          size_m: [0.6, 0.6]
+        - center_m: [9.95, 6.45]
+          size_m: [0.6, 0.6]
+        distance_m: 0.9
+    - type: noise
+      name: dirt
+      material: illustrative_grime
+      coverage: 0.032
+      scales_m: [2.5, 0.6, 0.2, 0.07]
+      softness: 1.0
+      warp:
+        amplitude_m: 0.3
+        scale_m: 1.0
+    - type: noise
+      name: weeds
+      material: illustrative_weeds
+      coverage: 0.134
+      scales_m: [1.5, 0.3, 0.08]
+      softness: 0.3
+      masks:
+      - type: near_polyline
+        polylines_m:
+        - - [-19.9, -14.55]
+          - [-19.6, -14.55]
+          - [-19.6, -20.55]
+          - [-13.6, -20.55]
+          - [-13.6, -14.55]
+          - [19.9, -14.55]
+          - [19.9, 14.55]
+          - [2.1, 14.55]
+          - [2.1, 15.55]
+          - [-0.9, 15.55]
+          - [-0.9, 14.55]
+          - [-19.9, 14.55]
+          - [-19.9, -14.55]
+        distance_m: 0.3
+        fade_m: 0.1
+    - type: spots
+      name: litter
+      material: illustrative_litter
+      density_per_m2: 0.0036
+      diameter_m: [0.06, 0.25]
+      strength: [0.7, 1.0]
+      softness: 0.1
+      irregularity: 1.4
+      core: 0.0
+    - type: blend
+      name: verge
+      masks:
+      - type: inside_polygon
+        polygon_m:
+        - [-19.9, -14.55]
+        - [-19.6, -14.55]
+        - [-19.6, -20.55]
+        - [-13.6, -20.55]
+        - [-13.6, -14.55]
+        - [19.9, -14.55]
+        - [19.9, 14.55]
+        - [2.1, 14.55]
+        - [2.1, 15.55]
+        - [-0.9, 15.55]
+        - [-0.9, 14.55]
+        - [-19.9, 14.55]
+        invert: true
+      scales_m: [9.0, 2.5, 0.7, 0.22, 0.07]
+      sharpness: 0.55
+      blend:
+      - material: grass_lush
+        share: 0.3266
+        brightness:
+          cv: 0.11
+          scales_m: [0.7, 0.25, 0.08]
+      - material: grass_thin
+        share: 0.3834
+        brightness:
+          cv: 0.11
+          scales_m: [0.7, 0.25, 0.08]
+      - material: grass_dry
+        share: 0.25
+        brightness:
+          cv: 0.11
+          scales_m: [0.7, 0.25, 0.08]
+      - material: thatch
+        share: 0.04
+        brightness:
+          cv: 0.11
+          scales_m: [0.7, 0.25, 0.08]
+    - type: noise
+      name: verge_soil
+      material: soil
+      coverage: 0.08
+      scales_m: [1.6, 0.6, 0.2, 0.07]
+      softness: 0.7
+      warp:
+        amplitude_m: 0.25
+        scale_m: 1.2
+      masks:
+      - type: inside_polygon
+        polygon_m:
+        - [-19.9, -14.55]
+        - [-19.6, -14.55]
+        - [-19.6, -20.55]
+        - [-13.6, -20.55]
+        - [-13.6, -14.55]
+        - [19.9, -14.55]
+        - [19.9, 14.55]
+        - [2.1, 14.55]
+        - [2.1, 15.55]
+        - [-0.9, 15.55]
+        - [-0.9, 14.55]
+        - [-19.9, 14.55]
+        invert: true
+    - type: paths
+      name: desire_path
+      material: soil
+      polylines_m:
+      - - [27.9, -22.55]
+        - [21.9, -15.55]
+        - [19.4, -8.45]
+      width_m: 0.68
+      softness_m: 0.4
+      strength: 0.66
+      masks:
+      - type: inside_polygon
+        polygon_m:
+        - [-19.9, -14.55]
+        - [-19.6, -14.55]
+        - [-19.6, -20.55]
+        - [-13.6, -20.55]
+        - [-13.6, -14.55]
+        - [19.9, -14.55]
+        - [19.9, 14.55]
+        - [2.1, 14.55]
+        - [2.1, 15.55]
+        - [-0.9, 15.55]
+        - [-0.9, 14.55]
+        - [-19.9, 14.55]
+        invert: true
+    area:
+      type: rectangle
+      center_m: [0.0, -2.5]
+      size_m: [55.8, 52.1]
+  island_surface:
+    type: layered
+    base:
+      scales_m: [9.0, 2.5, 0.7, 0.22, 0.07]
+      sharpness: 0.55
+      blend:
+      - material: grass_lush
+        share: 0.195
+        brightness:
+          cv: 0.11
+          scales_m: [0.7, 0.25, 0.08]
+      - material: grass_thin
+        share: 0.455
+        brightness:
+          cv: 0.11
+          scales_m: [0.7, 0.25, 0.08]
+      - material: grass_dry
+        share: 0.29
+        brightness:
+          cv: 0.11
+          scales_m: [0.7, 0.25, 0.08]
+      - material: thatch
+        share: 0.06
+        brightness:
+          cv: 0.11
+          scales_m: [0.7, 0.25, 0.08]
+    layers:
+    - type: noise
+      name: soil
+      material: soil
+      coverage: 0.2
+      scales_m: [1.5, 0.4, 0.1]
+      softness: 0.4
+  roof_surface:
+    type: layered
+    base:
+      material: illustrative_roof
+      brightness:
+        cv: 0.08
+        scales_m: [3.0, 0.4]
+    layers:
+    - type: noise
+      name: stains
+      material: illustrative_grime
+      coverage: 0.062
+      scales_m: [3.0, 0.8, 0.2]
+      softness: 1.0
+  surface_car_001:
+    type: layered
+    base:
+      material: illustrative_car_black
+    layers:
+    - type: markings
+      name: glazing
+      material: illustrative_glass
+      strokes:
+      - type: segment
+        start_m: [-2.32, -12.686]
+        end_m: [-0.72, -12.674]
+        width_m: 0.765
+      - type: segment
+        start_m: [-2.336, -10.616]
+        end_m: [-0.736, -10.604]
+        width_m: 0.45
+  surface_car_002:
+    type: layered
+    base:
+      material: illustrative_car_grey
+    layers:
+    - type: markings
+      name: glazing
+      material: illustrative_glass
+      strokes:
+      - type: segment
+        start_m: [-3.177, -11.204]
+        end_m: [-4.777, -11.221]
+        width_m: 0.765
+      - type: segment
+        start_m: [-3.155, -13.274]
+        end_m: [-4.755, -13.291]
+        width_m: 0.45
+  surface_car_003:
+    type: layered
+    base:
+      material: illustrative_car_silver
+    layers:
+    - type: markings
+      name: glazing
+      material: illustrative_glass
+      strokes:
+      - type: segment
+        start_m: [-7.993, -11.024]
+        end_m: [-9.513, -11.016]
+        width_m: 0.782
+      - type: segment
+        start_m: [-8.003, -12.772]
+        end_m: [-9.523, -12.764]
+        width_m: 0.46
+  surface_car_004:
+    type: layered
+    base:
+      material: illustrative_car_black
+    layers:
+    - type: markings
+      name: glazing
+      material: illustrative_glass
+      strokes:
+      - type: segment
+        start_m: [1.959, -12.469]
+        end_m: [3.438, -12.409]
+        width_m: 0.706
+      - type: segment
+        start_m: [1.883, -10.561]
+        end_m: [3.362, -10.502]
+        width_m: 0.415
+  surface_car_005:
+    type: layered
+    base:
+      material: illustrative_car_white
+    layers:
+    - type: markings
+      name: glazing
+      material: illustrative_glass
+      strokes:
+      - type: segment
+        start_m: [6.045, -11.179]
+        end_m: [4.528, -11.078]
+        width_m: 0.782
+      - type: segment
+        start_m: [5.929, -12.924]
+        end_m: [4.412, -12.822]
+        width_m: 0.46
+  surface_car_006:
+    type: layered
+    base:
+      material: illustrative_car_white
+    layers:
+    - type: markings
+      name: glazing
+      material: illustrative_glass
+      strokes:
+      - type: segment
+        start_m: [9.23, -12.689]
+        end_m: [10.71, -12.684]
+        width_m: 0.706
+      - type: segment
+        start_m: [9.222, -10.78]
+        end_m: [10.702, -10.775]
+        width_m: 0.415
+  surface_car_007:
+    type: layered
+    base:
+      material: illustrative_car_red
+    layers:
+    - type: markings
+      name: glazing
+      material: illustrative_glass
+      strokes:
+      - type: segment
+        start_m: [-0.764, -0.255]
+        end_m: [-2.284, -0.218]
+        width_m: 0.782
+      - type: segment
+        start_m: [-0.807, -2.003]
+        end_m: [-2.326, -1.966]
+        width_m: 0.46
+  surface_car_008:
+    type: layered
+    base:
+      material: illustrative_car_white
+    layers:
+    - type: markings
+      name: glazing
+      material: illustrative_glass
+      strokes:
+      - type: segment
+        start_m: [-8.003, -0.262]
+        end_m: [-9.483, -0.279]
+        width_m: 0.706
+      - type: segment
+        start_m: [-7.981, -2.171]
+        end_m: [-9.461, -2.188]
+        width_m: 0.415
+  surface_car_009:
+    type: layered
+    base:
+      material: illustrative_car_silver
+    layers:
+    - type: markings
+      name: glazing
+      material: illustrative_glass
+      strokes:
+      - type: segment
+        start_m: [3.775, -0.343]
+        end_m: [2.176, -0.269]
+        width_m: 0.799
+      - type: segment
+        start_m: [3.674, -2.503]
+        end_m: [2.076, -2.428]
+        width_m: 0.47
+  surface_car_010:
+    type: layered
+    base:
+      material: illustrative_car_black
+    layers:
+    - type: markings
+      name: glazing
+      material: illustrative_glass
+      strokes:
+      - type: segment
+        start_m: [4.322, -1.869]
+        end_m: [5.922, -1.86]
+        width_m: 0.765
+      - type: segment
+        start_m: [4.311, 0.201]
+        end_m: [5.911, 0.21]
+        width_m: 0.45
+  surface_car_011:
+    type: layered
+    base:
+      material: illustrative_car_white
+    layers:
+    - type: markings
+      name: glazing
+      material: illustrative_glass
+      strokes:
+      - type: segment
+        start_m: [-2.434, 3.038]
+        end_m: [-0.914, 2.993]
+        width_m: 0.782
+      - type: segment
+        start_m: [-2.381, 4.786]
+        end_m: [-0.862, 4.74]
+        width_m: 0.46
+  surface_car_012:
+    type: layered
+    base:
+      material: illustrative_car_black
+    layers:
+    - type: markings
+      name: glazing
+      material: illustrative_glass
+      strokes:
+      - type: segment
+        start_m: [-6.057, 3.149]
+        end_m: [-4.577, 3.155]
+        width_m: 0.706
+      - type: segment
+        start_m: [-6.065, 5.058]
+        end_m: [-4.585, 5.063]
+        width_m: 0.415
+  surface_car_013:
+    type: layered
+    base:
+      material: illustrative_car_white
+    layers:
+    - type: markings
+      name: glazing
+      material: illustrative_glass
+      strokes:
+      - type: segment
+        start_m: [-8.331, 2.932]
+        end_m: [-6.811, 2.916]
+        width_m: 0.782
+      - type: segment
+        start_m: [-8.313, 4.68]
+        end_m: [-6.793, 4.664]
+        width_m: 0.46
+  surface_car_014:
+    type: layered
+    base:
+      material: illustrative_car_grey
+    layers:
+    - type: markings
+      name: glazing
+      material: illustrative_glass
+      strokes:
+      - type: segment
+        start_m: [-10.896, 3.156]
+        end_m: [-9.416, 3.111]
+        width_m: 0.706
+      - type: segment
+        start_m: [-10.838, 5.064]
+        end_m: [-9.358, 5.019]
+        width_m: 0.415
+  surface_car_015:
+    type: layered
+    base:
+      material: illustrative_car_silver
+    layers:
+    - type: markings
+      name: glazing
+      material: illustrative_glass
+      strokes:
+      - type: segment
+        start_m: [2.084, 2.918]
+        end_m: [3.604, 2.959]
+        width_m: 0.782
+      - type: segment
+        start_m: [2.038, 4.666]
+        end_m: [3.557, 4.706]
+        width_m: 0.46
+  surface_car_016:
+    type: layered
+    base:
+      material: illustrative_car_red
+    layers:
+    - type: markings
+      name: glazing
+      material: illustrative_glass
+      strokes:
+      - type: segment
+        start_m: [4.416, 3.088]
+        end_m: [5.895, 3.12]
+        width_m: 0.706
+      - type: segment
+        start_m: [4.374, 4.997]
+        end_m: [5.854, 5.029]
+        width_m: 0.415
+  surface_car_017:
+    type: layered
+    base:
+      material: illustrative_car_blue
+    layers:
+    - type: markings
+      name: glazing
+      material: illustrative_glass
+      strokes:
+      - type: segment
+        start_m: [9.305, 3.017]
+        end_m: [10.784, 3.059]
+        width_m: 0.706
+      - type: segment
+        start_m: [9.251, 4.925]
+        end_m: [10.73, 4.967]
+        width_m: 0.415
+objects:
+  car_001:
+    geometry:
+      type: box
+      size_m: [4.5, 1.9, 1.7]
+    transform:
+      translation_m: [-1.525, -11.96, 0.85]
+      rotation_deg: [0.0, 0.0, 270.44]
+    material: surface_car_001
+    semantic_class: vehicle
+    dirt:
+      material: illustrative_car_dirt
+      amount: 0.113
+    instance_id: 1
+  car_002:
+    geometry:
+      type: box
+      size_m: [4.5, 1.9, 1.7]
+    transform:
+      translation_m: [-3.969, -11.933, 0.85]
+      rotation_deg: [0.0, 0.0, 90.6]
+    material: surface_car_002
+    semantic_class: vehicle
+    dirt:
+      material: illustrative_car_dirt
+      amount: 0.148
+    instance_id: 2
+  car_003:
+    geometry:
+      type: box
+      size_m: [4.6, 1.82, 1.45]
+    transform:
+      translation_m: [-8.757, -11.756, 0.725]
+      rotation_deg: [0.0, 0.0, 89.68]
+    material: surface_car_003
+    semantic_class: vehicle
+    dirt:
+      material: illustrative_car_dirt
+      amount: 0.004
+    instance_id: 3
+  car_004:
+    geometry:
+      type: box
+      size_m: [4.15, 1.78, 1.5]
+    transform:
+      translation_m: [2.672, -11.776, 0.75]
+      rotation_deg: [0.0, 0.0, 272.29]
+    material: surface_car_004
+    semantic_class: vehicle
+    dirt:
+      material: illustrative_car_dirt
+      amount: 0.133
+    instance_id: 4
+  car_005:
+    geometry:
+      type: box
+      size_m: [4.6, 1.82, 1.45]
+    transform:
+      translation_m: [5.238, -11.863, 0.725]
+      rotation_deg: [0.0, 0.0, 86.18]
+    material: surface_car_005
+    semantic_class: vehicle
+    dirt:
+      material: illustrative_car_dirt
+      amount: 0.1
+    instance_id: 5
+  car_006:
+    geometry:
+      type: box
+      size_m: [4.15, 1.78, 1.5]
+    transform:
+      translation_m: [9.967, -12.022, 0.75]
+      rotation_deg: [0.0, 0.0, 270.22]
+    material: surface_car_006
+    semantic_class: vehicle
+    dirt:
+      material: illustrative_car_dirt
+      amount: 0.023
+    instance_id: 6
+  car_007:
+    geometry:
+      type: box
+      size_m: [4.6, 1.82, 1.45]
+    transform:
+      translation_m: [-1.542, -0.972, 0.725]
+      rotation_deg: [0.0, 0.0, 88.61]
+    material: surface_car_007
+    semantic_class: vehicle
+    dirt:
+      material: illustrative_car_dirt
+      amount: 0.005
+    instance_id: 7
+  car_008:
+    geometry:
+      type: box
+      size_m: [4.15, 1.78, 1.5]
+    transform:
+      translation_m: [-8.736, -0.935, 0.75]
+      rotation_deg: [0.0, 0.0, 90.68]
+    material: surface_car_008
+    semantic_class: vehicle
+    dirt:
+      material: illustrative_car_dirt
+      amount: 0.095
+    instance_id: 8
+  car_009:
+    geometry:
+      type: box
+      size_m: [4.7, 1.9, 1.95]
+    transform:
+      translation_m: [2.941, -1.057, 0.975]
+      rotation_deg: [0.0, 0.0, 87.33]
+    material: surface_car_009
+    semantic_class: vehicle
+    dirt:
+      material: illustrative_car_dirt
+      amount: 0.122
+    instance_id: 9
+  car_010:
+    geometry:
+      type: box
+      size_m: [4.5, 1.9, 1.7]
+    transform:
+      translation_m: [5.118, -1.144, 0.85]
+      rotation_deg: [0.0, 0.0, 270.3]
+    material: surface_car_010
+    semantic_class: vehicle
+    dirt:
+      material: illustrative_car_dirt
+      amount: 0.02
+    instance_id: 10
+  car_011:
+    geometry:
+      type: box
+      size_m: [4.6, 1.82, 1.45]
+    transform:
+      translation_m: [-1.652, 3.751, 0.725]
+      rotation_deg: [0.0, 0.0, 268.27]
+    material: surface_car_011
+    semantic_class: vehicle
+    dirt:
+      material: illustrative_car_dirt
+      amount: 0.132
+    instance_id: 11
+  car_012:
+    geometry:
+      type: box
+      size_m: [4.15, 1.78, 1.5]
+    transform:
+      translation_m: [-5.32, 3.816, 0.75]
+      rotation_deg: [0.0, 0.0, 270.22]
+    material: surface_car_012
+    semantic_class: vehicle
+    dirt:
+      material: illustrative_car_dirt
+      amount: 0.007
+    instance_id: 12
+  car_013:
+    geometry:
+      type: box
+      size_m: [4.6, 1.82, 1.45]
+    transform:
+      translation_m: [-7.563, 3.66, 0.725]
+      rotation_deg: [0.0, 0.0, 269.41]
+    material: surface_car_013
+    semantic_class: vehicle
+    dirt:
+      material: illustrative_car_dirt
+      amount: 0.099
+    instance_id: 13
+  car_014:
+    geometry:
+      type: box
+      size_m: [4.15, 1.78, 1.5]
+    transform:
+      translation_m: [-10.136, 3.797, 0.75]
+      rotation_deg: [0.0, 0.0, 268.26]
+    material: surface_car_014
+    semantic_class: vehicle
+    dirt:
+      material: illustrative_car_dirt
+      amount: 0.124
+    instance_id: 14
+  car_015:
+    geometry:
+      type: box
+      size_m: [4.6, 1.82, 1.45]
+    transform:
+      translation_m: [2.825, 3.674, 0.725]
+      rotation_deg: [0.0, 0.0, 271.53]
+    material: surface_car_015
+    semantic_class: vehicle
+    dirt:
+      material: illustrative_car_dirt
+      amount: 0.124
+    instance_id: 15
+  car_016:
+    geometry:
+      type: box
+      size_m: [4.15, 1.78, 1.5]
+    transform:
+      translation_m: [5.141, 3.768, 0.75]
+      rotation_deg: [0.0, 0.0, 271.24]
+    material: surface_car_016
+    semantic_class: vehicle
+    dirt:
+      material: illustrative_car_dirt
+      amount: 0.134
+    instance_id: 16
+  car_017:
+    geometry:
+      type: box
+      size_m: [4.15, 1.78, 1.5]
+    transform:
+      translation_m: [10.026, 3.702, 0.75]
+      rotation_deg: [0.0, 0.0, 271.62]
+    material: surface_car_017
+    semantic_class: vehicle
+    dirt:
+      material: illustrative_car_dirt
+      amount: 0.121
+    instance_id: 17
+  kerb_1:
+    geometry:
+      type: box
+      size_m: [0.45, 0.15, 0.12]
+    transform:
+      translation_m: [-19.825, -14.625, 0.06]
+    material: illustrative_concrete
+    semantic_class: kerb
+    instance_id: 18
+  kerb_2:
+    geometry:
+      type: box
+      size_m: [33.65, 0.15, 0.12]
+    transform:
+      translation_m: [3.225, -14.625, 0.06]
+    material: illustrative_concrete
+    semantic_class: kerb
+    instance_id: 19
+  kerb_3:
+    geometry:
+      type: box
+      size_m: [0.15, 5.85, 0.12]
+    transform:
+      translation_m: [-19.675, -17.625, 0.06]
+    material: illustrative_concrete
+    semantic_class: kerb
+    instance_id: 20
+  kerb_4:
+    geometry:
+      type: box
+      size_m: [0.15, 5.85, 0.12]
+    transform:
+      translation_m: [-13.525, -17.625, 0.06]
+    material: illustrative_concrete
+    semantic_class: kerb
+    instance_id: 21
+  kerb_5:
+    geometry:
+      type: box
+      size_m: [0.15, 29.1, 0.12]
+    transform:
+      translation_m: [-19.975, 0.0, 0.06]
+    material: illustrative_concrete
+    semantic_class: kerb
+    instance_id: 22
+  kerb_6:
+    geometry:
+      type: box
+      size_m: [0.15, 29.1, 0.12]
+    transform:
+      translation_m: [19.975, 0.0, 0.06]
+    material: illustrative_concrete
+    semantic_class: kerb
+    instance_id: 23
+  kerb_7:
+    geometry:
+      type: box
+      size_m: [19.15, 0.15, 0.12]
+    transform:
+      translation_m: [-10.475, 14.625, 0.06]
+    material: illustrative_concrete
+    semantic_class: kerb
+    instance_id: 24
+  kerb_8:
+    geometry:
+      type: box
+      size_m: [17.95, 0.15, 0.12]
+    transform:
+      translation_m: [11.075, 14.625, 0.06]
+    material: illustrative_concrete
+    semantic_class: kerb
+    instance_id: 25
+  island_1:
+    geometry:
+      type: box
+      size_m: [3.2, 4.5, 0.12]
+    transform:
+      translation_m: [-11.85, -11.85, 0.06]
+    material: island_surface
+    semantic_class: island
+    instance_id: 26
+  lamp_1:
+    geometry:
+      type: cylinder
+      radius_m: 0.12
+      height_m: 6.0
+    transform:
+      translation_m: [-11.85, -11.85, 3.12]
+    material: illustrative_metal
+    semantic_class: pole
+    instance_id: 27
+  island_2:
+    geometry:
+      type: box
+      size_m: [2.0, 4.5, 0.12]
+    transform:
+      translation_m: [12.45, -11.85, 0.06]
+    material: island_surface
+    semantic_class: island
+    instance_id: 28
+  tree_2:
+    geometry:
+      type: sphere
+      radius_m: 0.98
+    transform:
+      translation_m: [12.45, -11.85, 3.0]
+    material: leaves
+    semantic_class: tree
+    instance_id: 29
+  island_3:
+    geometry:
+      type: box
+      size_m: [3.2, 4.5, 0.12]
+    transform:
+      translation_m: [-11.85, -1.05, 0.06]
+    material: island_surface
+    semantic_class: island
+    instance_id: 30
+  tree_3:
+    geometry:
+      type: sphere
+      radius_m: 1.3
+    transform:
+      translation_m: [-11.85, -1.05, 3.0]
+    material: leaves
+    semantic_class: tree
+    instance_id: 31
+  island_4:
+    geometry:
+      type: box
+      size_m: [2.0, 4.5, 0.12]
+    transform:
+      translation_m: [12.45, -1.05, 0.06]
+    material: island_surface
+    semantic_class: island
+    instance_id: 32
+  lamp_4:
+    geometry:
+      type: cylinder
+      radius_m: 0.12
+      height_m: 6.0
+    transform:
+      translation_m: [12.45, -1.05, 3.12]
+    material: illustrative_metal
+    semantic_class: pole
+    instance_id: 33
+  island_5:
+    geometry:
+      type: box
+      size_m: [2.0, 4.5, 0.12]
+    transform:
+      translation_m: [-12.45, 3.75, 0.06]
+    material: island_surface
+    semantic_class: island
+    instance_id: 34
+  tree_5:
+    geometry:
+      type: sphere
+      radius_m: 0.98
+    transform:
+      translation_m: [-12.45, 3.75, 3.0]
+    material: leaves
+    semantic_class: tree
+    instance_id: 35
+  island_6:
+    geometry:
+      type: box
+      size_m: [2.0, 4.5, 0.12]
+    transform:
+      translation_m: [12.45, 3.75, 0.06]
+    material: island_surface
+    semantic_class: island
+    instance_id: 36
+  tree_6:
+    geometry:
+      type: sphere
+      radius_m: 0.98
+    transform:
+      translation_m: [12.45, 3.75, 3.0]
+    material: leaves
+    semantic_class: tree
+    instance_id: 37
+  tree_7:
+    geometry:
+      type: sphere
+      radius_m: 2.41
+    transform:
+      translation_m: [-17.9, 17.41, 4.21]
+    material: leaves
+    semantic_class: tree
+    instance_id: 38
+  building:
+    geometry:
+      type: box
+      size_m: [23.88, 5.999, 3.5]
+    transform:
+      translation_m: [0.6, 18.55, 1.75]
+    material: roof_surface
+    semantic_class: building
+    instance_id: 39
+  roof_unit_1:
+    geometry:
+      type: box
+      size_m: [1.6, 1.2, 0.8]
+    transform:
+      translation_m: [-6.763, 19.483, 3.9]
+    material: illustrative_metal
+    semantic_class: building
+    instance_id: 40
+  roof_unit_2:
+    geometry:
+      type: box
+      size_m: [1.6, 1.2, 0.8]
+    transform:
+      translation_m: [-1.222, 18.901, 3.9]
+    material: illustrative_metal
+    semantic_class: building
+    instance_id: 41
+  roof_unit_3:
+    geometry:
+      type: box
+      size_m: [1.6, 1.2, 0.8]
+    transform:
+      translation_m: [4.369, 18.394, 3.9]
+    material: illustrative_metal
+    semantic_class: building
+    instance_id: 42
+  roof_unit_4:
+    geometry:
+      type: box
+      size_m: [1.6, 1.2, 0.8]
+    transform:
+      translation_m: [9.799, 18.062, 3.9]
+    material: illustrative_metal
+    semantic_class: building
+    instance_id: 43

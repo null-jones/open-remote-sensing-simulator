@@ -30,6 +30,12 @@ Nothing that decides where a path goes depends on a spectrum: roulette survives 
 probability, and a choice between two spectral terms uses geometry and texture only. So one trace
 serves any wavelengths and, with `tile.transfer(wl, spectra=...)`, new spectra.
 
+Paths are cut after `max_depth` (24) reflections; from the fifth, roulette lets one survive with
+probability `roulette_survival` (0.8) and divides its weight by it. Two effects show only in
+all-white test scenes and are harmless for real surfaces: a closed white scene loses 0.106 % at
+depth 24, and a white furnace reads 0.07 to 0.14 % low at survival 0.8 because rare large weights
+are seldom drawn (0.015 % at 0.95).
+
 ## Surfaces
 
 | Material | BSDF | Notes |
@@ -97,11 +103,11 @@ power of two of samples. The permutations take 6 bytes per pixel and sample.
 
 Error of one 10 m pixel of a town under a clear sky (550 nm, 48 seeds):
 
-| samples | radiance | sky-lit part | radiance, with the noise estimate | sky-lit part |
-|---|---|---|---|---|
-| 64 | 2.0 % | 5.9 % | 3.2 % | 7.8 % |
-| 256 | 1.1 % | 3.3 % | 1.4 % | 3.4 % |
-| 4096 | 0.14 % | 0.9 % | 0.17 % | 0.7 % |
+| samples | radiance | sky-lit part |
+|---|---|---|
+| 64 | 2.0 % | 5.9 % |
+| 256 | 1.1 % | 3.3 % |
+| 4096 | 0.14 % | 0.9 % |
 
 Production stratifies the position within the pixel. That leaves the mean unchanged but the
 noise of a pixel cut by an edge is not then binomial, so the validation runs use independent
@@ -109,12 +115,30 @@ positions; `test_oracle_case_with_stratified_pixels` runs cases with stratificat
 
 ### Noise estimate per pixel
 
-`settings.noise_wavelength_nm` splits each pixel's samples into four independent sub-nets and
-gives `tile.noise`: four estimates of the transfer at those wavelengths.
-`relative_standard_error(tile.noise, sun=, sky=, offset=)` turns them into the standard error of
-radiance relative to radiance. One pixel's figure is itself uncertain by about 40 %; summarise
-over many pixels as a root mean square. The smaller nets make the image noisier (table above),
-so ask only when the estimate is wanted. Below 4 samples per pixel `tile.noise` is None.
+`settings.noise_wavelength_nm` gives each tile `tile.noise`: the transfer at those wavelengths
+from each of four groups of the pixel's samples (sample number modulo four, random parts of the
+nets). Nothing traced changes, so the image is the same bytes with or without it.
+`relative_standard_error(tile.noise, sun=, sky=, offset=)` turns the scatter of the groups into
+the standard error of radiance relative to radiance. Below 4 samples per pixel `tile.noise` is
+None. It is an **upper estimate**: parts of a stratified set do not show what stratification
+across them gains. One pixel's figure is uncertain by about 40 %; summarise over many.
+
+How much it overstates, against 100 independent renders (car park demo scene, grey spectra,
+clear sky, 128 x 128 pixels of 0.12 m, 64 samples; median estimate over median true error):
+
+| pixels | 560 nm | 840 nm |
+|---|---|---|
+| sunlit (true error 0.3 to 0.4 %) | 2.1 | 1.5 |
+| part in shadow | 3.7 | 4.2 |
+| full shadow (true error 0.9 and 3.4 %) | 1.5 | 1.4 |
+
+So it is good to about 1.5 times where the noise matters most, the shadows, and much too high in
+pixels cut by a shadow edge, where stratification gains most. Other sample counts were not
+calibrated.
+
+`settings.noise_sub_nets` draws each group as its own net. The estimate is then unbiased, for a
+render that is noisier (2.0 % becomes 3.2 % in the town above at 64 samples); it is for
+calibration and the run does not use it.
 
 ## Checks
 

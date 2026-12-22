@@ -73,6 +73,7 @@ __all__ = [
     "InvalidProductError",
     "InvalidProgressError",
     "InvalidProjectError",
+    "InvalidRecipeParameterError",
     "InvalidResponseError",
     "InvalidRunRequestError",
     "InvalidSelectionError",
@@ -1499,6 +1500,23 @@ class InvalidSurfaceParameterError(SurfaceError):
     ``details``: ``parameter`` (its name)."""
 
     code = "invalid_surface_parameter"
+
+    def __init__(self, parameter: str, requirement: str) -> None:
+        self.parameter = parameter
+        super().__init__(f"{parameter}: {requirement}")
+
+    @property
+    def details(self) -> dict[str, object]:
+        return {"parameter": self.parameter}
+
+
+class InvalidRecipeParameterError(SurfaceError):
+    """A parameter of a scene recipe (``car_park``, ``lawn``) is unknown or out of range. The
+    message names the parameter and says what is valid.
+
+    ``details``: ``parameter`` (its name)."""
+
+    code = "invalid_recipe_parameter"
 
     def __init__(self, parameter: str, requirement: str) -> None:
         self.parameter = parameter

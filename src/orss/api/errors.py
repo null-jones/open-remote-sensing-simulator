@@ -64,6 +64,7 @@ _INVALID = (
     "mesh_format",
     "run_request",
     "invalid_surface_parameter",
+    "invalid_recipe_parameter",
     "view_too_large",
 )
 _STORED_DATA = (

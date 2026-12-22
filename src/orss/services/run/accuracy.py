@@ -194,9 +194,10 @@ def noise_layer_name(wavelength_nm: float) -> str:
 
 def noise_layer_description(wavelength_nm: float) -> str:
     return (
-        f"Sampling noise: standard error of the radiance at {wavelength_nm:g} nm as a fraction "
-        "of the pixel's radiance. From four groups of samples, so a single pixel's value is "
-        "itself uncertain by about 40 %: use medians over many pixels."
+        f"UPPER ESTIMATE of the sampling noise: standard error of the radiance at "
+        f"{wavelength_nm:g} nm as a fraction of the pixel's radiance; about 1.5 times the true "
+        "noise in full shadow, 1.5 to 2 times in sunlight and 4 times in part shadow. "
+        "One pixel's value is itself uncertain by about 40 %: use medians over many pixels."
     )
 
 
@@ -270,15 +271,18 @@ def noise_text(
         f"{v:.0%} at {w:g} nm" for w, v in zip(wavelength_nm, shadowed["median"], strict=True)
     )
     # Noise falls as one over the square root of the samples (stratified samples a little
-    # faster); nets like powers of two.
+    # faster) and the figure overstates it, so this errs towards too many; nets like powers of
+    # two.
     needed = 2 ** math.ceil(math.log2(samples_per_pixel * (worst / NOISE_WARNING) ** 2))
     how = (
-        f"about {needed} samples per pixel (samples_per_pixel) would bring it to "
-        f"{NOISE_WARNING:.0%}"
+        f"{needed} samples per pixel (samples_per_pixel) should bring it to "
+        f"{NOISE_WARNING:.0%}, a conservative figure since the estimate is high"
         if needed <= MAX_SAMPLES
         else f"even {MAX_SAMPLES} samples per pixel would not bring it to {NOISE_WARNING:.0%}"
     )
     return (
-        f"Pixels in full shadow are noisy: their typical (median) sampling noise is {levels} of "
-        f"the radiance, shared between bands, so it can pass for real variation; {how}."
+        f"Pixels in full shadow are noisy: an upper estimate of their typical (median) sampling "
+        f"noise is {levels} of the radiance (about 1.5 times the true noise in a test scene at 64 "
+        f"samples). It is shared between bands, so it can pass for real variation and "
+        f"averaging bands does not remove it; {how}."
     )
