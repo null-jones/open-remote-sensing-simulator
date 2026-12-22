@@ -60,6 +60,9 @@ _CALIBRATION_SEED = 0x0C0FFEE5EED
 _CALIBRATION_POINTS = 1 << 18
 _QUANTILES = 2049
 _LEVELS = 1 << 14
+#: The most the largest scale of :func:`uniform_noise` may exceed the smallest: the distribution
+#: table is keyed by the ratios rounded to six decimals, where a smaller ratio would be 0.
+MAX_SCALE_RATIO = 1.0e6
 #: Below this scale a coordinate of 1e8 m lies beyond 2**52 lattice spacings, where the lattice
 #: indices are no longer exact integers; only Python answers there.
 _MIN_CORE_SCALE_M = 1.0e-6
@@ -282,9 +285,15 @@ def _measure_quantiles(ratios: tuple[float, ...], amplitudes: tuple[float, ...])
     y = (uniform_from_hash(h, 2) - 0.5) * span
     values = np.empty(_CALIBRATION_POINTS)
     amps = np.array(amplitudes)
-    for start in range(0, _CALIBRATION_POINTS, CHUNK_POINTS):
-        sel = slice(start, start + CHUNK_POINTS)
-        values[sel] = _fractal_xy(x[sel], y[sel], _CALIBRATION_SEED, ratios, amps)[0]
+    core = _core_for(ratios)
+    if core is not None:  # the same values to the bit, several times faster
+        octaves = _octaves(_CALIBRATION_SEED, ratios, amps)
+        with rust_core.translated_errors(core):
+            core.fractal(np.stack([x, y], axis=1), _GRAD_X, _GRAD_Y, octaves, values)
+    else:
+        for start in range(0, _CALIBRATION_POINTS, CHUNK_POINTS):
+            sel = slice(start, start + CHUNK_POINTS)
+            values[sel] = _fractal_xy(x[sel], y[sel], _CALIBRATION_SEED, ratios, amps)[0]
     return np.asarray(np.quantile(values, np.linspace(0.0, 1.0, _QUANTILES)), dtype=np.float64)
 
 
@@ -298,11 +307,18 @@ def uniform_noise(
 
     ``u = F(fractal_noise(x))``, so that the fraction of the plane with ``u > 1 - c`` is ``c``
     (to about 0.002, the accuracy of the measured ``F``). Arguments as for
-    :func:`fractal_noise`.
+    :func:`fractal_noise`; the largest scale may be at most :data:`MAX_SCALE_RATIO` times the
+    smallest.
     """
     points = as_points(points_m)
     require_seed(seed)
     _check_scales(scales_m, weights)
+    require(
+        max(scales_m) <= MAX_SCALE_RATIO * min(scales_m),
+        "scales_m",
+        f"the largest may be at most {MAX_SCALE_RATIO:g} times the smallest, got "
+        f"{min(scales_m)!r} to {max(scales_m)!r} m",
+    )
     core = _core_for(scales_m)
     values = None if core is not None else fractal_noise(points, seed, scales_m, weights)
     ratios = tuple(round(float(s / max(scales_m)), 6) for s in scales_m)

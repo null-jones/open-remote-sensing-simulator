@@ -10,6 +10,7 @@ The models describe; :mod:`orss.scene.layered` turns them into functions of posi
 from typing import Annotated, Literal, Self
 
 from pydantic import (
+    AfterValidator,
     AllowInfNan,
     BeforeValidator,
     ConfigDict,
@@ -28,6 +29,7 @@ from orss.scene.spec.common import (
     Region,
     Size2,
 )
+from orss.scene.surface.noise import MAX_SCALE_RATIO
 from orss.specs.base import (
     Id,
     Problem,
@@ -71,7 +73,20 @@ Size = Annotated[float, Strict(), AllowInfNan(False), Field(gt=0, le=10_000)]
 """A width, spacing or diameter in metres."""
 Distance = Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=10_000)]
 NoiseScale = Annotated[float, Strict(), AllowInfNan(False), Field(ge=MIN_SCALE_M, le=10_000)]
-Scales = Annotated[tuple[NoiseScale, ...], Field(min_length=1, max_length=8)]
+
+
+def _within_ratio(scales_m: tuple[float, ...]) -> tuple[float, ...]:
+    if max(scales_m) > MAX_SCALE_RATIO * min(scales_m):
+        raise ValueError(
+            f"the largest may be at most {MAX_SCALE_RATIO:g} times the smallest, got "
+            f"{min(scales_m)!r} to {max(scales_m)!r} m"
+        )
+    return scales_m
+
+
+Scales = Annotated[
+    tuple[NoiseScale, ...], Field(min_length=1, max_length=8), AfterValidator(_within_ratio)
+]
 Range = Annotated[tuple[Size, Size], BeforeValidator(fixed_length(2, "[minimum, maximum]"))]
 FractionRange = Annotated[
     tuple[Fraction, Fraction], BeforeValidator(fixed_length(2, "[minimum, maximum]"))
