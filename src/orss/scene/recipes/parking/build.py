@@ -103,7 +103,9 @@ def _clipped(p: Point, t: Point, extent: tuple[float, float, float, float]) -> t
     return add(p, t, low), add(p, t, high)
 
 
-def pieces(p: Point, q: Point, blocked: list[Polygon], step_m: float = 0.5) -> list[tuple]:
+def pieces(
+    p: Point, q: Point, blocked: list[Polygon], step_m: float = 0.5
+) -> list[tuple[Point, Point]]:
     """What is left of the segment without the ``blocked`` polygons, to about ``step_m``."""
     length = math.dist(p, q)
     n = max(1, int(length / step_m))
