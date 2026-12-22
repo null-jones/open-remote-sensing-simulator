@@ -39,8 +39,7 @@ A 500 message never says more than to read the server log. Schema, preset and ex
 in `orss.services.catalog`, so every interface gives the same codes.
 
 A save answers 409 `document_edited` when the document's file under `documents/` was edited by
-hand. The API cannot yet take in or discard such an edit; use the MCP server or the services
-([projects.md](projects.md#hand-edits)).
+hand; see the routes below and [projects.md](projects.md#hand-edits).
 
 ## Documents
 
@@ -54,6 +53,22 @@ invalid document is a 422, except in a dry run, which answers 200 with `valid: f
 patched parts of the text; `GET` returns it exactly. `content` given as an object (or JSON text)
 holds no comments. A comments-only `PUT` is a new revision with the same `content_hash`
 ([comments and layout](projects.md#comments-and-layout)).
+
+## Run checks and hand edits
+
+| Route (after `/projects/{slug}`) | Gives |
+|---|---|
+| `GET /runs/{name}/check` | summary, geometry problems (each object with its line in the scene), warnings, the same as text |
+| `GET /runs/{name}/plan.png` | the plan from above; `ETag` changes with any revision it is drawn from |
+| `GET /file-edits` | files under `documents/` that do not hold their document's current revision |
+| `GET /documents/{kind}/{name}/file` | that file's difference, whether it can be taken in, and where discarding would leave it |
+| `POST /documents/{kind}/{name}/file/take-in` | saves it as a revision; 422 if it does not validate |
+| `POST /documents/{kind}/{name}/file/discard` | needs the `digest` seen (409 if the file changed since; 409 `hand_edit_not_discardable` if the text could not be kept) |
+
+The check and the plan wait in the same queue as images (503 `busy` when it is full). Discard
+saves a valid edit as a revision and then restores the previous one, so it stays in the history;
+an edit that cannot be a revision is kept only under `revisions/objects/`, and `recovery` says
+which.
 
 ## Job events
 

@@ -218,7 +218,8 @@ class ResolveFileEdit(_Args):
     name: str = Name
     action: Literal["take_in", "discard"] = Field(
         description="take_in: validate the file and save it as a new revision. discard: put "
-        "the current revision back into the file (ask the user first)."
+        "the current revision back into the file (ask the user first; refused when no copy of "
+        "the file could be kept)."
     )
     message: str = Message
 

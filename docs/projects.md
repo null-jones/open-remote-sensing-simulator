@@ -228,7 +228,9 @@ overwrites an edit either.
   revision, as written (see [Comments and layout](#comments-and-layout)); an edit of comments
   alone too. An invalid file is a result with issues and stays as it is.
 * `discard_document_edit(root, kind, name)` puts the current revision back into the file, keeping
-  the discarded bytes in `revisions/objects`.
+  the discarded bytes in `revisions/objects`. A file of which no copy can be kept (over the size
+  limit, or unreadable), or one never saved as a document, is left as it is
+  (`hand_edit_not_discardable`).
 * A file holding an **earlier** revision's content (a view left behind by a failed write, or an
   old copy put back by hand) loses nothing when replaced: the next save replaces it and says so
   with a `view_replaced` warning.
@@ -503,6 +505,7 @@ changed once released) and may carry structured data in `details`.
 |---|---|---|
 | `corrupt_revision` | `CorruptRevisionError` | A revision record or content file does not match its hash, or a revision is missing from the sequence. |
 | `document_edited` | `DocumentEditedError` | A file under `documents/` was edited by hand, so a save would overwrite it; see [Hand edits](#hand-edits). `details`: `kind`, `name`. |
+| `hand_edit_not_discardable` | `HandEditNotDiscardableError` | Discarding a hand edit (MCP, HTTP, Studio or `discard_document_edit`) would destroy work no copy can be kept of (too large, unreadable), or there is no saved revision to put back. Move the file away yourself. |
 | `draft_not_found` | `DraftNotFoundError` | A `draft_id` is unknown, expired or of another document. |
 | `document_not_found` | `DocumentNotFoundError` | The project has no document of that kind and name; the message lists the ones it has. |
 | `invalid_argument` | `InvalidArgumentError` | An argument is unusable (a flag, a page size, a message or name that is too long). |

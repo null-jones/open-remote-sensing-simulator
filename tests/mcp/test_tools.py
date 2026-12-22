@@ -1,5 +1,6 @@
 """Tool behaviour through a real MCP client session (in process)."""
 
+import os
 from collections.abc import Callable
 from typing import Any, get_args
 
@@ -10,6 +11,7 @@ from orss.services.jobs import JobRunner
 from orss.services.projects import Workspace
 from orss.services.specs.documents import check_text
 from orss.services.specs.preset_catalog import list_presets
+from orss.services.specs.serialization import MAX_DOCUMENT_BYTES
 
 from .conftest import Reply
 
@@ -590,3 +592,26 @@ def test_references_that_cannot_work_are_named(project: Call) -> None:
     )
     assert not wrong.data["valid"]
     assert "paint.automotive.red" in wrong.data["issues"][0]["message"]
+
+
+@pytest.mark.parametrize("why", ["too-large", "unreadable"])
+def test_a_file_that_cannot_be_kept_is_not_discarded(
+    project: Call, workspace: Workspace, why: str
+) -> None:
+    view = workspace.path("demo") / "documents" / "scenes" / "main.yaml"
+    content = view.read_bytes() + b"# mine\n"
+    if why == "too-large":
+        content += b"#" * MAX_DOCUMENT_BYTES
+    view.write_bytes(content)
+    if why == "unreadable":
+        view.chmod(0)
+    try:
+        if why == "unreadable" and os.access(view, os.R_OK):
+            pytest.skip("this user can read a file without permission to")
+        refused = project(
+            "resolve_file_edit", project="demo", kind="scene", name="main", action="discard"
+        )
+        assert refused.data["error"]["code"] == "hand_edit_not_discardable"
+    finally:
+        view.chmod(0o644)
+    assert view.read_bytes() == content

@@ -10,8 +10,10 @@ from typing import Any
 import pytest
 import yaml
 
+from orss.errors import HandEditNotDiscardableError
 from orss.services.projects import (
     diff_documents,
+    discard_document_edit,
     document_history,
     documents,
     get_document,
@@ -463,3 +465,12 @@ def test_many_operations_that_write_defaults_are_not_quadratic(root: Path) -> No
     ops += [{"op": "replace", "path": "/materials/m0/reflectance/value", "value": 0.4}]
     done = patch_document(root, "scene", "many", ops)
     assert done.valid, done.issues
+
+
+def test_a_file_never_saved_is_not_discarded(root: Path) -> None:
+    path = root / "documents" / "scenes" / "handmade.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("# mine\n", "utf-8")
+    with pytest.raises(HandEditNotDiscardableError, match="never saved"):
+        discard_document_edit(root, "scene", "handmade")
+    assert path.read_text("utf-8") == "# mine\n"

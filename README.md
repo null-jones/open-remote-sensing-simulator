@@ -68,6 +68,18 @@ or [activate mise](https://mise.jdx.dev/getting-started.html#activate-mise) in y
 Day-to-day tasks are `mise run fmt`, `lint`, `typecheck`, `test`, `check`, `doctor` and `clean`; `mise tasks` lists them. Tests run in parallel. Those marked `slow`, `gpu`, `network`, `external` or `exhaustive` are skipped by default; run them with, for example, `mise exec -- uv run pytest -m slow`. Run `mise run test-release` before merging a change to `orss.materials`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow.
 <!-- getting-started:end -->
 
+### Open the Web Studio
+
+In the checkout, after `mise run setup`:
+
+```bash
+mise run studio-setup
+mise run studio-build
+mise exec -- uv run orss serve --workspace ~/orss-workspace
+```
+
+Then open <http://127.0.0.1:8000/>. More in [docs/studio.md](docs/studio.md).
+
 ## Documentation
 
 | Document | What it covers |
