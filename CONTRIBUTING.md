@@ -15,7 +15,7 @@ mise run check      # lint, format check, type check and tests
 mise run doctor     # Python, platform and optional components
 ```
 
-`mise run setup` runs `mise install` and `uv sync --locked`, so your environment matches `uv.lock` exactly. If `mise run check` passes on your machine it should pass in CI, which runs the same two commands (plus the [render job](#renderer-tests)).
+`mise run setup` runs `mise install` and `uv sync --locked`, so your environment matches `uv.lock` exactly; where a Rust toolchain is there it also builds the optional [Rust core](docs/rust.md). If `mise run check` passes on your machine it should pass in CI, which runs the same two commands (plus the [render job](#renderer-tests)).
 
 ### Running ad hoc commands
 
@@ -42,7 +42,9 @@ Alternatively, [activate mise](https://mise.jdx.dev/getting-started.html#activat
 | `mise run test-release` | The tests that need the OpenSpecLib release |
 | `mise run test-render` | Install the `render` extra and run the Mitsuba smoke test |
 | `mise run check-docs` | `lint`, `fmt-check` and the tests that read documentation |
-| `mise run check` | `lint`, `fmt-check`, `typecheck` and `test`, in that order. Must pass before you open a pull request |
+| `mise run check` | `lint`, `fmt-check`, `typecheck`, `test` and `rust-check`, in that order. Must pass before you open a pull request |
+| `mise run rust-check` | rustfmt, clippy and `cargo test` of the Rust core; skipped, and said so, without its toolchain |
+| `mise run rust-wheel` | Build, check, install and test the `orss-core` wheel ([docs/rust.md](docs/rust.md)) |
 | `mise run doctor` | `orss doctor`: Python, platform and optional components (Mitsuba, libRadtran, CUDA) |
 | `mise run clean` | Remove caches, coverage and build outputs (keeps `.venv`) |
 

@@ -725,6 +725,12 @@ def test_c1_the_variant_shares_nothing_the_run_reports(
     traced = dict(renderer.renderer._truncated)
     record = json.dumps(renderer.provenance(), sort_keys=True, default=str)
     other = renderer.variant(plan.camera, 1, 5, plan.transfer_nm)
+    # whatever a renderer collects into, now or later, the preview has its own
+    collected = {
+        k: v for k, v in vars(renderer.renderer).items() if isinstance(v, dict | list | set)
+    }
+    assert collected
+    assert [k for k, v in collected.items() if vars(other.renderer)[k] is v] == []
     for window in other.windows():
         other.render(window)
     other.renderer._notes.append("only the preview's")

@@ -1,7 +1,7 @@
 """Building the material library ahead of the first view that needs it.
 
 With ``ORSS_OPENSPECLIB_DIR`` set (and no ``ORSS_MATERIAL_PACK``), the first use of a measured
-material builds the starter pack, some 45 CPU seconds. :func:`warm_material_library` does that
+material builds the starter pack, some 5 CPU seconds. :func:`warm_material_library` does that
 in a separate process, so the server goes on answering meanwhile; the pack is
 then read from the cache (:mod:`orss.services.pack_cache`). Without a cache there is nowhere
 to leave it, and the first view builds it as before.

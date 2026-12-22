@@ -69,7 +69,7 @@ def test_off_nadir_centre_pixel_is_stretched_by_the_cosine() -> None:
         rows=64,
         columns=64,
         nadir_gsd_m=1.0,
-        altitude_m=10_000.0,
+        altitude_m=1_000.0,
         view_zenith_deg=60.0,
         view_azimuth_deg=90.0,
     )
@@ -78,7 +78,18 @@ def test_off_nadir_centre_pixel_is_stretched_by_the_cosine() -> None:
     # Seen from the east looking west with north up, the image's top is north, so columns run
     # along the line of sight (east): gsd / cos^2 = 4 m, and rows run across it: gsd / cos = 2 m.
     assert size == pytest.approx((4.0, 2.0), rel=1e-6, abs=0)
-    assert camera.position_m == pytest.approx([10_000 * math.sqrt(3), 0, 10_000], abs=1e-6)
+    assert camera.position_m == pytest.approx([1000 * math.sqrt(3), 0, 1000], abs=1e-6)
+
+
+def test_a_pointed_satellite_is_as_far_as_on_a_spherical_earth() -> None:
+    """600 km at 30 degrees from the target's vertical: the law of cosines at the Earth's
+    centre, ``(R + h)^2 = R^2 + d^2 + 2 R d cos z``."""
+    camera = Camera(rows=8, columns=8, nadir_gsd_m=10.0, altitude_m=600_000.0, view_zenith_deg=30.0)
+    radius, distance = 6_371_008.8, camera.slant_range_m
+    seen = math.sqrt(radius**2 + distance**2 + 2 * radius * distance * math.cos(math.pi / 6))
+    assert seen == pytest.approx(radius + 600_000.0, rel=1e-12, abs=0)
+    assert np.linalg.norm(camera.position_m) == pytest.approx(distance, rel=1e-12, abs=0)
+    assert distance < 0.99 * 600_000.0 / math.cos(math.pi / 6)
 
 
 def test_the_horizon_has_no_footprint() -> None:

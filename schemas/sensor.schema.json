@@ -693,7 +693,7 @@
     },
     "Platform": {
       "additionalProperties": false,
-      "description": "Where the sensor is and where it looks (flat-Earth geometry in v0).",
+      "description": "Where the sensor is and where it looks (flat ground in v0).",
       "properties": {
         "type": {
           "const": "fixed",
@@ -703,7 +703,7 @@
           "type": "string"
         },
         "altitude_m": {
-          "description": "Height of the sensor above the scene's ground plane (z = 0) in metres. With view_zenith_deg this is flat-Earth geometry in v0.",
+          "description": "Height of the sensor above the scene's ground plane (z = 0) in metres. With view_zenith_deg the distance to the target is that on a spherical Earth.",
           "maximum": 40000000.0,
           "minimum": 0.1,
           "title": "Altitude (m)",

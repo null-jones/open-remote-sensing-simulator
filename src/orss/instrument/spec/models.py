@@ -15,7 +15,7 @@ a centre must be at least 1.5 FWHM (a Gaussian) from either end; each band's FWH
 
 Angles follow the scene conventions: zenith from the local vertical (geometric),
 azimuth clockwise from north, both in degrees. ``altitude_m`` with
-``view_zenith_deg`` is flat-Earth geometry in v0.
+``view_zenith_deg`` places the camera (spherical Earth for its distance, flat ground).
 """
 
 import math
@@ -43,6 +43,7 @@ from orss.specs.base import (
     safe_count,
 )
 from orss.specs.codes import IssueCode, Severity
+from orss.specs.hashing import NEW_FIELD, Added
 
 __all__ = [
     "CORE_SUPPORT_LOG2",
@@ -197,7 +198,7 @@ class ListedBand(SpecModel):
     shape: BandShape | None = Field(
         default=None, description="Response shape of this band; defaults to the list's shape."
     )
-    native_gsd_m: FiniteFloat | None = Field(
+    native_gsd_m: Annotated[FiniteFloat | None, Added(NEW_FIELD, neutral=None)] = Field(
         default=None,
         ge=0.001,
         le=100_000,
@@ -354,7 +355,7 @@ Camera = Annotated[FramingCamera | GsdCamera, Field(discriminator="type")]
 
 
 class Platform(SpecModel):
-    """Where the sensor is and where it looks (flat-Earth geometry in v0)."""
+    """Where the sensor is and where it looks (flat ground in v0)."""
 
     type: Literal["fixed"] = Field(
         default="fixed",
@@ -365,7 +366,7 @@ class Platform(SpecModel):
         ge=0.1,
         le=4.0e7,
         description="Height of the sensor above the scene's ground plane (z = 0) in metres. With "
-        "view_zenith_deg this is flat-Earth geometry in v0.",
+        "view_zenith_deg the distance to the target is that on a spherical Earth.",
     )
     view_zenith_deg: FiniteFloat = Field(
         default=0.0,
@@ -635,7 +636,7 @@ class Optics(SpecModel):
     transmission: FiniteFloat = Field(
         default=0.9, gt=0, le=1, description="Optical transmission, 0 to 1 (flat in v0)."
     )
-    blur: Blur | None = Field(
+    blur: Annotated[Blur | None, Added(NEW_FIELD, neutral=None)] = Field(
         default=None,
         description="Spatial blur of optics and motion. Without it the image has the pixel's "
         "footprint only, so it is sharper than any real camera's.",

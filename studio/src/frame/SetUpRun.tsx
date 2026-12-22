@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useRunReport } from '../checks/report';
 import { useSimulate } from '../checks/useSimulate';
 import { MaterialsNotice } from '../components/MaterialsNotice';
+import { SimpleShapesNotice } from '../components/SimpleShapesNotice';
 import { Failure } from '../components/ui';
 import { documentsQuery } from '../lib/documents';
 import { defaultSource } from '../lib/sources';
@@ -31,6 +32,7 @@ export function useSetUpRun(slug: string, run?: { name: string; stamp: string })
     disabled: simulate.disabled || offline || !!reason,
     reason,
     problem: report.data?.materials_problem,
+    simpleShapes: !!report.data?.simple_shapes,
   };
 }
 
@@ -42,7 +44,7 @@ export function SimulateButton({ run }: { run: ReturnType<typeof useSetUpRun> })
   );
 }
 
-/** Why the step is refused, and the way out. */
+/** What to know before the step: why it is refused and the way out, and what stands in. */
 export function Refusal({ run }: { run: ReturnType<typeof useSetUpRun> }) {
   return (
     <>
@@ -52,6 +54,7 @@ export function Refusal({ run }: { run: ReturnType<typeof useSetUpRun> }) {
         </div>
       )}
       {run.problem && !run.reason && <MaterialsNotice problem={run.problem} />}
+      {run.simpleShapes && <SimpleShapesNotice />}
       {run.error && <Failure title="Not started." error={run.error} />}
     </>
   );

@@ -364,9 +364,9 @@ export function DocumentEditor(props: {
   return (
     <div className="editor">
       <div className="toolbar">
-        <h1>
+        <h2 className="editor-title">
           <span className="muted">{kind} /</span> {name}
-        </h1>
+        </h2>
         <span className={dirty ? 'state dirty' : 'state'} role="status">
           {state}
           {head.data && !dirty && (

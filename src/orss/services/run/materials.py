@@ -36,6 +36,9 @@ if TYPE_CHECKING:
 
 __all__ = ["RunSpectra", "needs_pack", "used_materials"]
 
+#: a band end this close to the end of the pack is inside it
+_IN_PACK_TOL_NM = 0.01
+
 FloatArray = NDArray[np.float64]
 
 
@@ -116,6 +119,7 @@ class RunSpectra:
 
     def _record_fills(self, key: str, view: RunView, row: int, quantity: str) -> None:
         record = view.records[row]
+        self._record_held(key, view, row, quantity)
         for part in view.bridged[row]:
             self.fills[f"{key}:{part.low_nm:09.3f}"] = {
                 "class": record.class_name,
@@ -136,14 +140,69 @@ class RunSpectra:
                     typical_error_note="not measured",
                 )
 
+    def _record_held(self, key: str, view: RunView, row: int, quantity: str) -> None:
+        """One record per end of the pack that a band reads past."""
+        pack = self.leaf_pack if quantity == "transmittance" else self.pack
+        assert pack is not None  # noqa: S101 - the view was made from it
+        low, high = pack.grid.start_nm, pack.grid.stop_nm
+        first = min(a for a, _ in self.needed_nm)
+        last = max(b for _, b in self.needed_nm)
+        record = view.records[row]
+        if first >= low - _IN_PACK_TOL_NM and last <= high + _IN_PACK_TOL_NM:
+            return
+        # the value is held from where this spectrum (or its estimate) ends, not the pack
+        index = next(i for i, r in enumerate(pack.records) if r.spectrum_id == record.spectrum_id)
+        known = pack.grid.wavelength_nm[np.isfinite(pack.values[index])]
+        bottom = min([float(known[0]), *(p.low_nm for p in view.bridged[row])])
+        top = max([float(known[-1]), *(p.high_nm for p in view.bridged[row])])
+        for start, stop, past in (
+            (first, max(bottom, low), first < low),
+            (min(top, high), last, last > high),
+        ):
+            if not past or stop - start <= _IN_PACK_TOL_NM:
+                continue
+            self.fills[f"{key}:{start:09.3f}"] = {
+                "class": record.class_name,
+                "spectrum_id": record.spectrum_id,
+                "quantity": quantity,
+                "range_nm": [start, stop],
+                "width_nm": stop - start,
+                "method": "end_value_held",
+                "level": None,
+                "typical_error_p95": None,
+                "typical_error_p95_vapour": None,
+                "typical_error_note": "not measured",
+            }
+
     def _for_run(self, pack: MaterialPack, *, complete_only: bool = False) -> RunView:
         from orss.materials import OPAQUE_WATER_VAPOUR_NM, GapBridge
 
         low, high = pack.grid.start_nm, pack.grid.stop_nm
-        needed = [(max(a, low), min(b, high)) for a, b in self.needed_nm if a < high and b > low]
+        # A needed range is cut only to the pack itself. The transfer grid may reach past it:
+        # those points hold the end value (hold_beyond_pack), and a band that does so too is
+        # recorded (_record_held) or, under strict_spectra, refused (_check_in_pack).
+        needed = [
+            (max(a, low), min(b, high))
+            for a, b in self.needed_nm
+            if min(b, high) - max(a, low) > _IN_PACK_TOL_NM
+        ]
+        if not needed:
+            raise SpecValidationError(
+                [
+                    Issue(
+                        "run",
+                        "/spectral_grid",
+                        IssueCode.UNKNOWN_REFERENCE,
+                        f"every band lies wholly beyond the measured spectra of the material "
+                        f"pack ({low:g} to {high:g} nm): use a sensor with bands inside it, or "
+                        "plain reflectance values",
+                    )
+                ]
+            )
         return pack.for_run(
             SpectralGrid(self.wavelength_nm),
-            needed or [(low, high)],
+            needed,
+            hold_beyond_pack=True,
             leave_out_nm=OPAQUE_WATER_VAPOUR_NM,
             fill="linear",
             bridge=None if self.strict or complete_only else GapBridge(),
@@ -223,6 +282,8 @@ class RunSpectra:
 
     def check(self, source: SpectrumSpec, document: str, path: str) -> None:
         """Refuse a class or library source the run cannot draw from."""
+        if self.strict and isinstance(source, ClassSpectrum | LibrarySpectrum):
+            self._check_in_pack(document, path)
         if isinstance(source, ClassSpectrum):
             _, found = self._classes(source.class_id)
             if not found:
@@ -240,7 +301,8 @@ class RunSpectra:
                             f"{path}/class",
                             IssueCode.UNKNOWN_REFERENCE,
                             f"no spectrum of class {source.class_id!r} in the material pack "
-                            f"covers this run{why}. It has {', '.join(available)}",
+                            f"covers this run{why}. It has "
+                            f"{', '.join(available) or 'no class that does'}",
                             source.class_id,
                         )
                     ]
@@ -301,6 +363,35 @@ class RunSpectra:
         return scene.model_copy(update={"materials": materials})
 
     # ------------------------------------------------------------------ SpectrumResolver
+
+    def _check_in_pack(self, document: str, path: str) -> None:
+        """Under ``strict_spectra``, refuse bands that reach past the pack: all they could
+        read there is a held end value."""
+        self._run_view()
+        assert self.pack is not None  # noqa: S101 - _run_view checked
+        low, high = self.pack.grid.start_nm, self.pack.grid.stop_nm
+        outside = [
+            f"{number} ({a:g} to {b:g} nm)"
+            for number, (a, b) in enumerate(self.needed_nm, start=1)
+            if a < low - _IN_PACK_TOL_NM or b > high + _IN_PACK_TOL_NM
+        ]
+        if outside:
+            shown = ", ".join(outside[:6]) + (
+                f" and {len(outside) - 6} more" if len(outside) > 6 else ""
+            )
+            raise SpecValidationError(
+                [
+                    Issue(
+                        document,
+                        path,
+                        IssueCode.UNKNOWN_REFERENCE,
+                        f"strict_spectra: band {shown} reads beyond the material pack "
+                        f"({low:g} to {high:g} nm), where only a held end value exists; set "
+                        "strict_spectra: false to hold it (it is recorded), or use a sensor "
+                        "without bands there",
+                    )
+                ]
+            )
 
     def spectrum(self, spectrum_id: str) -> Curve:
         view = self._run_view()
