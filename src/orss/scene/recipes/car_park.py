@@ -1079,6 +1079,30 @@ def _islands(
         )
         centre = [mm((x0 + x1) / 2), mm((y0 + y1) / 2)]
         low_m = min(x1 - x0, y1 - y0)
+        away = -1.0 if centre[0] < 0 else 1.0  # from the island's bays, toward the aisle
+        lamp: Document | None = None
+        taken: tuple[float, float, float] | None = None  # the lamp's x and half sizes
+        if n % 3 == 1 and lamps:
+            model = lamps[0]
+            turned = model.width_m < model.length_m  # the short side toward the bays
+            turn = (90.0 if turned else 0.0) + 180.0 * float(planting.integers(2))
+            half_x = min(model.length_m, model.width_m) / 2
+            half_y = max(model.length_m, model.width_m) / 2
+            shift = max(0.0, half_x - (x1 - x0) / 2)
+            if shift < (x1 - x0) / 2 - 0.2:  # the column still stands on the island
+                at_x = mm(centre[0] + away * shift)
+                lamp = mesh_object(
+                    model, params.pixel_m, use, (at_x, centre[1], KERB_HEIGHT_M), turn, "pole"
+                )
+                taken = (at_x, half_x, half_y)
+        if n % 3 == 1 and lamp is None:
+            lamp = {
+                "geometry": {"type": "cylinder", "radius_m": 0.12, "height_m": 6.0},
+                "transform": {"translation_m": [*centre, KERB_HEIGHT_M + 3.0]},
+                "material": use("metal"),
+                "semantic_class": "pole",
+            }
+            taken = (centre[0], 0.12, 0.12)
         for k in range(int(planting.integers(1, 4)) if shrubs else 0):
             bush = shrubs[int(planting.integers(len(shrubs)))]
             size = max(bush.length_m, bush.width_m)
@@ -1087,30 +1111,25 @@ def _islands(
             at = (centre[0] + float(planting.uniform(-room, room)),
                   y0 + (y1 - y0) * (0.2 + 0.6 * (k % 2)), KERB_HEIGHT_M)  # fmt: skip
             turn = float(planting.uniform(0, 360))
+            reach = grown * math.hypot(bush.length_m, bush.width_m) / 2
+            if taken is not None and (
+                abs(at[0] - taken[0]) < taken[1] + reach
+                and abs(at[1] - centre[1]) < taken[2] + reach
+            ):
+                continue  # it would grow into the lamp
             objects.append((f"shrub_{n}_{k + 1}", mesh_object(
                 bush, params.pixel_m, use, at, turn, "shrub", scale=grown)))  # fmt: skip
-        if n % 3 == 1 and lamps:
-            objects.append((f"lamp_{n}", mesh_object(
-                lamps[0], params.pixel_m, use, (centre[0], centre[1], KERB_HEIGHT_M),
-                float(planting.integers(4)) * 90.0, "pole")))  # fmt: skip
-        elif n % 3 == 1:
-            objects.append(
-                (
-                    f"lamp_{n}",
-                    {
-                        "geometry": {"type": "cylinder", "radius_m": 0.12, "height_m": 6.0},
-                        "transform": {"translation_m": [*centre, KERB_HEIGHT_M + 3.0]},
-                        "material": use("metal"),
-                        "semantic_class": "pole",
-                    },
-                )
-            )
+        if lamp is not None:
+            objects.append((f"lamp_{n}", lamp))
         elif trees:
             tree = trees[int(planting.integers(len(trees)))]
-            size = max(tree.length_m, tree.width_m)
-            grown = float(planting.uniform(0.8, 1.0)) * min(1.0, (low_m + 0.8) / size)
+            across = math.hypot(tree.length_m, tree.width_m) / 2
+            # the crown may not reach over the bays: it is set toward the aisle instead
+            most = min(x1 - x0 - 0.2, (y1 - y0) / 2 + 0.1)
+            grown = float(planting.uniform(0.8, 1.0)) * min(1.0, most / across)
+            at_x = mm(centre[0] + away * max(0.0, grown * across - (x1 - x0) / 2))
             objects.append((f"tree_{n}", mesh_object(
-                tree, params.pixel_m, use, (centre[0], centre[1], KERB_HEIGHT_M),
+                tree, params.pixel_m, use, (at_x, centre[1], KERB_HEIGHT_M),
                 float(planting.uniform(0, 360)), "tree", scale=grown)))  # fmt: skip
         else:
             radius = mm(min((x1 - x0) / 2 - 0.02, (y1 - y0) / 2 - 0.02, 1.3))

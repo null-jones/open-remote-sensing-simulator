@@ -55,6 +55,9 @@ orss scene new car-park --bays 40 --set pixel_m=0.1 --out site/car_park.yaml
   more than a fifth of the cars when five or more qualify. Where the models that qualify cannot
   give the stated mix, the description says what the mix is instead. Paint colours follow the Axalta
   Global Automotive Color Popularity Report 2025 (see `car_park._PAINTS`).
+* Island crowns and lamp heads are set toward the aisle so that they do not reach over parked
+  cars, and island trees are scaled to fit; an island with a lamp has shrubs only where they
+  clear it.
 * The manifests' surface detail maps are not used: the scene format has no place for them.
   Buildings are not placed, because the brick buildings carry their windows in such maps.
 
