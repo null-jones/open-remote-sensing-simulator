@@ -573,6 +573,10 @@ def _write(
         # exactly what --overwrite may remove
         "files": sorted([*written, SUMMARY_NAME]),
     }
+    # said only when it is not the flattened one, so that other summaries stay as they were
+    intersector = made.renderer.provenance().get("intersector")
+    if intersector == "embree-instanced":
+        summary["intersector"] = intersector
     (staging / SUMMARY_NAME).write_text(
         json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )

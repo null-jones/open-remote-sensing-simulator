@@ -29,7 +29,7 @@ from orss.render.geometry import (
     sphere_mesh,
     transform_matrix,
 )
-from orss.render.intersect import MAX_FLATTENED_TRIANGLES
+from orss.render import intersect
 from orss.render.layered import MAX_LAYERED_LABELS, LayeredSurfaces, SurfaceEntry
 from orss.render.materials import (
     BiLambertian,
@@ -558,11 +558,18 @@ def compile_scene(
                 classes.index(obj.semantic_class),
             )
         )
-    triangles = sum(len(meshes[i.mesh].faces) for i in instances)
-    if triangles > MAX_FLATTENED_TRIANGLES:
+    plan = intersect.plan_storage(
+        [len(m.faces) for m in meshes],
+        [i.mesh for i in instances],
+        np.array([i.matrix[:, :3] for i in instances]).reshape(-1, 3, 3),
+    )
+    if plan.stored > intersect.MAX_STORED_TRIANGLES:
         raise RenderError(
-            f"the objects add up to {triangles} triangles; the renderer holds at most "
-            f"{MAX_FLATTENED_TRIANGLES}. Use fewer objects or meshes with fewer triangles",
+            f"the objects need {plan.stored} triangles and placements to be stored "
+            f"({plan.flat_triangles} triangles written out, {plan.shared_triangles} in repeated "
+            f"meshes, {plan.placements} placements of those); the renderer holds at most "
+            f"{intersect.MAX_STORED_TRIANGLES}. Use fewer different meshes, a coarser level of "
+            "detail, or fewer objects",
             pointer="/objects",
         )
     compiled = build_scene(

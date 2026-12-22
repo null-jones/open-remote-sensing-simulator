@@ -487,6 +487,9 @@ class Renderer:
         origin = np.array([camera.target_m[0], camera.target_m[1], height])
         geometry = scene.geometry(origin)
         self.intersector = make_intersector(geometry, self.settings.backend)
+        note = getattr(self.intersector, "note", None)
+        if note:
+            self._notes.append(note)
         top = float(geometry.bounds()[1][2])
         ground = None
         if terrain is not None:
