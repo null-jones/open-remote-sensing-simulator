@@ -144,3 +144,10 @@ These are clean, smooth metals. Weathered zinc or rusted steel are not metals op
 - **Accepted for now:** thin pane over a dark interior, no real transmission.
 - **Open:** downloading the CC0 tables (asked of the owner). Until then only the published glass formula is built in.
 - 1.15b starts when layered surfaces are on main, since both change the renderer's materials.
+
+## Note, 2026-12-22 (WP-1.15b)
+
+- Section 1 said the energy lobe uses the existing `lobe_albedo`. Its 128 midpoints overstate `E` by up to 0.0026 at `alpha` 0.05, so a white metal read 0.996. The specular material has its own finer quadrature. `Gloss` is unchanged: the error makes it reflect slightly less, never more than it receives.
+- Section 4's `R + T²ρ ≤ 1` also holds for rough panes: by quadrature the albedo stays below 0.96 with `ρ` = 1 (`n` 1.3–4). No change to the interior weighting.
+- Sampling needs a third density, for the energy lobe: it peaks near grazing, and visible normals and cosine alone give sample weights of several hundred on a nearly smooth surface.
+
