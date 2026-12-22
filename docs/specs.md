@@ -358,7 +358,11 @@ The roof takes a layered surface like the top of a box. The walls take a materia
 Geometry checks judge a polygon by the ground it covers, not by its bounding box: two objects
 overlap when their heights share more than 5 cm and their footprints more than 0.5 m² (or, if
 less, 10% of the smaller footprint; 25% for a mesh). A shared wall covers no area, and a car in
-the yard of an L-shaped block is clear of it. The 3D view does not draw them yet.
+the yard of an L-shaped block is clear of it. The 3D view draws the triangles
+the renderer traces, with the walls and the roof in their own colours; a layered roof is baked
+to a texture, as the top of a box is. Polygons of one shape share one mesh, and a view over its
+size limits shows the smallest and farthest as their boxes, as with meshes. A shape the view
+cannot draw is shown as its box (or, if its size is unknown, a pin) with a note.
 
 ### Material slots of a mesh
 

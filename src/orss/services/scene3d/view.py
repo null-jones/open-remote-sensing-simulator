@@ -33,6 +33,7 @@ from orss.scene.spec.models import (
     ClassSpectrum,
     ConstantSpectrum,
     Cylinder,
+    ExtrudedPolygon,
     LibrarySpectrum,
     Mesh,
     Plane,
@@ -52,7 +53,14 @@ from orss.services.geometry.instances import Instances, instances_of
 from orss.services.geometry.models import GeometryReport
 from orss.services.scene3d.colour import linear_to_srgb, reflectance_to_linear_rgb
 from orss.services.scene3d.gltf import GlbBuilder, Primitive
-from orss.services.scene3d.meshes import CutOut, MeshLoader, SimpleMesh, ViewMesh, primitive
+from orss.services.scene3d.meshes import (
+    CutOut,
+    MeshLoader,
+    SimpleMesh,
+    ViewMesh,
+    extruded,
+    primitive,
+)
 from orss.services.scene3d.models import (
     SceneViewInfo,
     ViewCamera,
@@ -388,7 +396,8 @@ def _padded(
 
 
 def _shape(obj: SceneObject) -> tuple[str, tuple[float, float, float]]:
-    """The primitive drawn for an object and its size before the object's scale."""
+    """The primitive drawn for an object and its size before the object's scale: ``polygon`` and
+    ``mesh`` have meshes of their own, in metres; ``unknown`` is a shape the view cannot draw."""
     g = obj.geometry
     if isinstance(g, Box):
         return "box", g.size_m
@@ -398,7 +407,9 @@ def _shape(obj: SceneObject) -> tuple[str, tuple[float, float, float]]:
         return "sphere", (g.radius_m, g.radius_m, g.radius_m)
     if isinstance(g, Cylinder):
         return "cylinder", (g.radius_m, g.radius_m, g.height_m)
-    return "mesh", (1.0, 1.0, 1.0)
+    if isinstance(g, ExtrudedPolygon):
+        return "polygon", (1.0, 1.0, 1.0)
+    return ("mesh" if isinstance(g, Mesh) else "unknown"), (1.0, 1.0, 1.0)
 
 
 def _own_size(half: FloatArray) -> tuple[float, float, float]:
@@ -800,6 +811,8 @@ def view_of(
     unread: set[str] = set()
     kinds: dict[str, tuple[str, _Kind]] = {}
     failed: dict[str, str] = {}
+    prisms: dict[tuple[object, ...], str] = {}  # one mesh for polygons of one shape
+    unknown: list[str] = []
     for object_id, obj in scene.objects.items():
         shape = _shape(obj)[0]
         if shape == "sphere":
@@ -807,6 +820,25 @@ def view_of(
             if key not in shared:
                 shared[key] = primitive("sphere", level)
             kinds[object_id] = (key, _Kind(shared[key]))
+            continue
+        if shape == "polygon":
+            g = obj.geometry
+            assert isinstance(g, ExtrudedPolygon)  # noqa: S101
+            outline = (g.outline_m, g.holes_m, g.base_m, g.top_m)
+            # "mesh:" keys are drawn part by part, by slot
+            key = prisms.setdefault(outline, f"mesh:polygon{len(prisms)}")
+            if key not in shared:
+                shared[key] = extruded(g)
+            kinds[object_id] = (key, _Kind(shared[key]))
+            continue
+        if shape == "unknown":
+            unknown.append(object_id)
+            failed[object_id] = (
+                f"The 3D view cannot draw the shape {obj.geometry.type!r} yet: it shows the "
+                "object's box, or only its place. The simulation is not affected."
+            )
+            if object_id in index_of:
+                kinds[object_id] = ("placeholder", _Kind(shared["box"], placeholder=True))
             continue
         if shape != "mesh":
             kinds[object_id] = (shape, _Kind(shared[shape], thin=shape == "plane"))
@@ -945,10 +977,12 @@ def view_of(
         said.append("surfaces in a magenta and black pattern have no colour to show")
     if run is None and spectra is not None and colours.measured:
         said.append("measured spectra are drawn with seed 0; open a run to see its own draws")
-    boxed = [o.id for o in infos if o.placeholder]
+    boxed = [o.id for o in infos if o.placeholder and o.id not in unknown]
     missing = [o.id for o in infos if not o.drawn]
     if boxed:
         said.append(f"shown as an outlined box in place of the mesh: {_counted(boxed)}")
+    if unknown:
+        said.append(f"a shape the 3D view cannot draw yet: {_counted(unknown)}")
     if missing:
         said.append(f"not drawn, size unknown (a pin marks the place): {_counted(missing)}")
 
