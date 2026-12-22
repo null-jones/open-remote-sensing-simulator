@@ -60,6 +60,20 @@ def uniform_mix(share: float) -> dict[str, Any]:
     }
 
 
+def layered_of(first: str, second: str, share: float) -> dict[str, Any]:
+    """``share`` of ``second`` everywhere, as a layered surface of two named materials."""
+    return {
+        "type": "layered",
+        "base": {
+            "blend": [
+                {"material": first, "share": 1 - share},
+                {"material": second, "share": share},
+            ],
+            "sharpness": 0,
+        },
+    }
+
+
 NOISE = {"type": "noise", "material": "high", "coverage": 0.4, "scales_m": [1.5, 0.3]}
 
 
@@ -361,3 +375,45 @@ def test_members_of_a_group_keep_their_own_layers_and_dirt() -> None:
     for name, column in columns.items():
         got = (low[column], high[column], grit[column])
         assert got == pytest.approx(expected[name], abs=1e-6), name
+
+
+def test_dirt_on_a_plain_material_is_mixed_not_picked() -> None:
+    """The same amount of dirt all over an opaque diffuse object is one mixed reflectance:
+    the same image as a clean object of that reflectance (so no noise of choosing), the same
+    mean as choosing paint or dirt for each path (|z| < 5), and the same abundances."""
+    share = 0.3
+    mixed = R1 * (1 - share) + R2 * share
+    camera = small_camera(8, 8, 0.6, view_zenith_deg=40.0, view_azimuth_deg=180.0)
+    grit = {"grit": {"reflectance": R2}, "body": {"reflectance": R1}}
+
+    def wall(material: str, dirt: float = 0.0, **extra: Any) -> RenderScene:
+        doc = document({"reflectance": 0.5}, material, **grit, **extra)
+        if dirt:
+            doc["objects"]["wall"]["dirt"] = {"material": "grit", "amount": dirt}
+        return compiled(doc)
+
+    def make(scene: RenderScene, shift: int = 0) -> Any:
+        return lambda seed: renderer(scene, seed + shift, camera=camera, samples_per_pixel=64)
+
+    dirty, clean = wall("body", share), wall("grey", grey={"reflectance": mixed})
+    dirty_dir, dirty_sky, dirty_share = truth_of(make(dirty)(5))
+    clean_dir, clean_sky, _ = truth_of(make(clean)(5))
+    assert dirty_dir == pytest.approx(clean_dir, rel=1e-5, abs=1e-9)
+    assert dirty_sky == pytest.approx(clean_sky, rel=1e-5, abs=1e-9)
+
+    # the stochastic version of the same wall: a layered surface, which picks for each path
+    picked = wall("speckle", speckle=layered_of("body", "grit", share))
+    a_dir, a_sky = renders(make(dirty), 16, 1310)
+    b_dir, b_sky = renders(make(picked, 7), 16, 1311)
+    assert np.abs(z_of_means(a_dir, b_dir)).max() < 5
+    assert np.abs(z_of_means(a_sky, b_sky)).max() < 5
+    # choosing is what made it noisy
+    wall_noise = lambda runs: runs.std(0, ddof=1).max()  # noqa: E731
+    assert wall_noise(b_dir) > 2 * wall_noise(a_dir)
+
+    _, _, picked_share = truth_of(make(picked)(5))
+    for name, expected in (("body", 1 - share), ("grit", share)):
+        found = dirty_share[..., dirty.labels.materials.index(name)]
+        other = picked_share[..., picked.labels.materials.index(name)]
+        assert found == pytest.approx(other, abs=1e-6)
+        assert found.max() == pytest.approx(expected, rel=1e-6, abs=0)

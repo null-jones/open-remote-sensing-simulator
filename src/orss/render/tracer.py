@@ -258,7 +258,9 @@ def trace_block(
     direction_net = ScrambledNet(rng, n_pix, spp)
     sky_net = ScrambledNet(rng, n_pix, spp)
     # only made when needed, so that other scenes use the same numbers as before
-    pick_net = None if scene.layered is None else ScrambledNet(rng, n_pix, spp)
+    pick_net = (
+        None if scene.layered is None or not scene.layered.picks else ScrambledNet(rng, n_pix, spp)
+    )
 
     batches = range(0, spp, settings.samples_per_batch)
     # a child generator per batch: its numbers do not depend on earlier batches
@@ -304,12 +306,13 @@ def trace_block(
                 stratified_sky, first_sky = first_sky[index], None
             parts: list[Part] = []
             if scene.layered is not None:
-                pick = child.random(len(index), dtype=np.float32)
-                if bounce == 0 and first_pick is not None:
-                    pick, first_pick = first_pick[index], None
                 xy = surface.point[:, :2] + scene.geometry.origin_m[:2]
                 parts = scene.layered.fractions(surface.material, xy)
-                scene.layered.pick(parts, surface.material, pick.astype(np.float64))
+                if scene.layered.picks:
+                    pick = child.random(len(index), dtype=np.float32)
+                    if bounce == 0 and first_pick is not None:
+                        pick, first_pick = first_pick[index], None
+                    scene.layered.pick(parts, surface.material, pick.astype(np.float64))
             paths = _scatter(
                 tracer,
                 paths,

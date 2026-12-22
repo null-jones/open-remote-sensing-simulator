@@ -8,6 +8,11 @@ abundances of a pixel are the mean of the *fractions* over its camera samples, n
 
 A surface appears in the material table as a *marker* entry, which geometry and ground refer to;
 the marker is replaced by the picked material before anything looks at it.
+
+Where the fractions are the same all over a surface (dirt on a plain material), the marker is
+instead the mixture itself, its reflectance the fraction-weighted mean: the same expected
+radiance without the noise of picking. Nothing is picked there; the fractions still make the
+abundances.
 """
 
 from __future__ import annotations
@@ -39,6 +44,9 @@ class SurfaceEntry:
 
     surface: CompiledSurface
     materials: NDArray[np.int64]
+    mixed: bool = False
+    """The marker is itself the mixture of the materials (their fractions are the same all over
+    an opaque Lambertian surface): nothing is picked, the fractions are only for the truth."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -52,6 +60,11 @@ class LayeredSurfaces:
 
     entry_of: NDArray[np.int64]  # per material table entry: its surface, or -1
     entries: tuple[SurfaceEntry, ...]
+
+    @property
+    def picks(self) -> bool:
+        """Whether any surface needs a random number to pick its material."""
+        return not all(entry.mixed for entry in self.entries)
 
     def fractions(self, material: NDArray[np.int64], xy_m: FloatArray) -> list[Part]:
         """The fractions at the hits whose material is a marker."""
@@ -71,11 +84,12 @@ class LayeredSurfaces:
             out.append((at, surface.materials, weights))
         return out
 
-    @staticmethod
-    def pick(parts: list[Part], material: NDArray[np.int64], u: FloatArray) -> None:
+    def pick(self, parts: list[Part], material: NDArray[np.int64], u: FloatArray) -> None:
         """Replace each marker in ``material`` by one of its materials, chosen by ``u`` in
         [0, 1) in proportion to the fractions."""
         for at, rows, weights in parts:
+            if self.entries[self.entry_of[material[at[0]]]].mixed:
+                continue
             cumulative = np.cumsum(weights, axis=0)
             # u < 1, so the count is below the number of materials, and one with no share
             # (two equal cumulative values) is never counted to.

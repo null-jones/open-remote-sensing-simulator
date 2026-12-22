@@ -367,6 +367,32 @@ def _has_layers(scene: SceneSpec) -> bool:
     return any(isinstance(scene.materials[name], LayeredMaterial) for name in used)
 
 
+def _mixed(paint: Curve, dirt: Curve, amount: float) -> Curve:
+    """``(1 - amount) paint + amount dirt`` per wavelength, unknown (NaN) where either
+    spectrum with a share is.
+
+    For opaque Lambertian materials in fixed shares, the radiance is linear in each bounce's
+    reflectance and the choices at different bounces are independent, so reflecting with this
+    mean gives the same expected radiance as choosing one of the two for each path, without
+    the noise of choosing.
+    """
+    if amount <= 0:
+        return paint
+    if amount >= 1:
+        return dirt
+    key = f"mix:{paint.key}:{amount!r}:{dirt.key}"
+    grids = [c.wavelength_nm for c in (paint, dirt) if c.wavelength_nm is not None]
+    if not grids:
+        return Curve(key, None, (1 - amount) * paint.values + amount * dirt.values)
+    grid = np.unique(np.concatenate(grids))
+    grid = grid[(grid >= max(g[0] for g in grids)) & (grid <= min(g[-1] for g in grids))]
+    if not grid.size:  # no wavelength in common: unknown everywhere
+        grid, values = grids[0], np.full(grids[0].shape, np.nan)
+    else:
+        values = (1 - amount) * paint.evaluate(grid) + amount * dirt.evaluate(grid)
+    return Curve(key, grid, values)
+
+
 def _brightened(scene: SceneSpec, found: CompiledMaterial, curve: Curve) -> Curve:
     """``curve`` times the brightness factor, refused if that exceeds 1 anywhere."""
     values = curve.values * found.factor
@@ -523,9 +549,17 @@ def compile_scene(
         key = (id(compiled), rows)
         if key not in marker_index:
             marker_index[key] = len(materials)
-            materials.append(materials[rows[0]])
+            # dirt on a plain material is the same everywhere: mix the reflectances once
+            # instead of picking paint or dirt path by path
+            mixed = dirty and not isinstance(scene.materials[name], LayeredMaterial)
+            table = materials[rows[0]]
+            if mixed and len(rows) == 2:
+                amount = float(compiled.weights(np.zeros((1, 2)))[1, 0])
+                table = Lambertian(_mixed(curves[rows[0]], curves[rows[1]], amount))
+            materials.append(table)
             names.append(names[rows[0]])
-            entries.append((marker_index[key], SurfaceEntry(compiled, np.array(rows, np.int64))))
+            entry = SurfaceEntry(compiled, np.array(rows, np.int64), mixed)
+            entries.append((marker_index[key], entry))
         return marker_index[key]
 
     ground = surface(scene.ground.material, 0)
