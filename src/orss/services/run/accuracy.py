@@ -204,7 +204,8 @@ def noise_layer_description(wavelength_nm: float) -> str:
     return (
         f"UPPER ESTIMATE of the sampling noise: standard error of the radiance at "
         f"{wavelength_nm:g} nm as a fraction of the pixel's radiance; about 1.5 times the true "
-        "noise in full shadow, 1.5 to 2 times in sunlight and 4 times in part shadow. "
+        "noise in shadow and 1.5 to 2.2 times in sunlight (up to 4 times in part shadow "
+        "when the number of samples is not a power of two). "
         "One pixel's value is itself uncertain by about 40 %: use medians over many pixels."
     )
 

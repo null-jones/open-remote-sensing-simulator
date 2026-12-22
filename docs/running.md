@@ -27,7 +27,12 @@ starter_transmittance_pack("data/openspeclib/v0.3.0").save("leaves.parquet")
 export ORSS_MATERIAL_PACK=$PWD/starter.parquet ORSS_LEAF_PACK=$PWD/leaves.parquet
 ```
 
-Setting `ORSS_OPENSPECLIB_DIR` to the folder instead builds them on every run that needs them.
+Setting `ORSS_OPENSPECLIB_DIR` to the folder instead builds them when a run needs them (some 45
+CPU seconds) and keeps them in the user's cache directory, so that later runs read them in well
+under a second. An entry is named by the release files' contents, the code and pack rules and the
+library versions, so a changed one of these builds anew; a damaged entry is built again.
+`ORSS_PACK_CACHE` names another directory or `off` (`ORSS_TABLE_CACHE=off` turns it off too), and
+`ORSS_PACK_CACHE_MB` bounds its size (default 200).
 
 | Option | Meaning |
 |---|---|
@@ -126,9 +131,11 @@ By default a run estimates it for every pixel and writes `radiance_noise_560nm` 
 `radiance_noise_840nm` (the sensor's nearest wavelengths): the standard error of the radiance as a
 fraction of that radiance. It is an **upper estimate**, from the scatter of four groups of each
 pixel's samples. In its calibration on the car park scene at 64 samples the median estimate over
-the median true error was, at 560 and 840 nm, 1.46 and 1.36 in full shadow, 2.15 and 1.47 in
-sunlight and 3.72 and 4.25 in partial shadow, and never below 0.8
-([rendering.md](physics/rendering.md)); at 256 samples and other counts it was not calibrated.
+the median true error was, at 560 and 840 nm, 1.5 and 1.4 in full shadow, 2.2 and 1.5 in
+sunlight and 1.6 and 1.5 in partial shadow, and never below the true error on average
+([rendering.md](physics/rendering.md)). When the number of samples is not a power of two the
+estimate in partial shadow is coarser, about 4 times the true error; 256 samples and other counts
+were not calibrated.
 **One pixel's figure is also uncertain by about 40 %**; use medians or root mean squares over many
 pixels. `summary.json` (`sampling_noise`) gives both for sunlit and for shadowed pixels, and when
 the typical figure in shadow is above 3 % the run says how many samples would bring it down. That

@@ -20,6 +20,21 @@ mise exec -- uv run python studio/scripts/make_sample_products.py ~/orss-workspa
 `--test-operations` on `orss serve` adds jobs that count and fail on purpose, for trying the
 Runs page.
 
+## 3D view
+
+The **3D view** tab draws a saved scene, or a run with its sensor's camera and sun, so that you
+can check by eye that things are where, how big, which way up and what colour you meant. It is a
+quick preview (sun and soft sky light, no atmosphere or sensor), not a simulated image. Click an
+object, or choose it in the list, for its details and a link into the document; **3D view** in
+the editor selects the object the cursor is in. Exposure 0 shows a level surface of reflectance 1
+in full sun as white. It updates when a document is saved.
+Measured materials need the server's material pack ([running.md](../docs/running.md));
+without one they are placeholder greys and a banner says so.
+
+It uses [three.js](https://threejs.org) 0.187 (MIT), chosen for its glTF loader with
+instancing, orbit controls and picking; it is loaded only when the tab is opened, about 170 kB
+compressed (670 kB unpacked).
+
 ## Develop
 
 `mise exec -- pnpm dev` (in `studio/`) serves with hot reload and proxies `/api` to
@@ -39,8 +54,9 @@ changes its own draft. A draft left by a closed tab is offered on its document.
 | Editor | Ctrl/⌘+S save · Ctrl+Space complete                                                                                                                    |
 | Image  | arrows move the pixel cursor (Shift: 10) · Enter read, Shift+Enter add · R start a region · W A S D pan · + − zoom · 0 fit · 1 1:1 · I inspect · H pan |
 | Chart  | ← → read values · Enter show that band                                                                                                                 |
+| 3D     | arrows turn (Shift or top view: move) · + − zoom · R reset · T top · S from sensor · [ ] previous, next object · Esc deselect                          |
 
 ## Layout
 
 `src/api` typed client, `src/editor` YAML editor, completion, merge and history, `src/viewer`
-canvas, chart and CSV, `src/pages` the four pages, `e2e` Playwright journeys.
+canvas, chart and CSV, `src/scene3d` the 3D view, `src/pages` the four pages, `e2e` Playwright journeys.

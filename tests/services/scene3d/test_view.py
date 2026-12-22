@@ -1,0 +1,396 @@
+"""WP-2.3b: materials, textures, meshes, limits."""
+
+import io
+
+import numpy as np
+import pytest
+from PIL import Image
+from view_helpers import Glb, box, scene_of
+
+from orss.errors import OrssError, RenderError, ViewTooLargeError
+from orss.scene.layered import compile_scene
+from orss.scene.scatter import expand_scatter
+from orss.services.scene3d import view as view_module
+from orss.services.scene3d.colour import linear_to_srgb, reflectance_to_linear_rgb
+from orss.services.scene3d.meshes import CutOut, SimpleMesh, file_mesh_loader, primitive
+from orss.services.scene3d.view import view_of
+
+RED = {"reflectance": {"type": "tabulated", "wavelength_nm": [350, 590, 610, 1100],
+                       "values": [0.05, 0.05, 0.7, 0.7]}}  # fmt: skip
+INFRARED = {
+    "reflectance": {"type": "tabulated", "wavelength_nm": [900, 1100], "values": [0.4, 0.4]}
+}
+CLASS = {"reflectance": {"type": "class", "class": "paint.automotive.red"}}
+
+
+def linear(channel: np.ndarray) -> np.ndarray:
+    c = channel / 255
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+def material_of(glb: Glb, name: str) -> dict:
+    for extras, mesh, _ in glb.copies():
+        if extras["id"] == name:
+            number = glb.json["meshes"][mesh]["primitives"][0]["material"]
+            return glb.json["materials"][number]
+    raise KeyError(name)
+
+
+def draw(scene, **more):
+    return view_of(scene, name="s", run=None, revision="r", mesh_bounds={}, **more)
+
+
+def test_base_colour_is_the_materials_colour_in_linear_srgb() -> None:
+    scene = scene_of(
+        {"a": box(0, 0, 1, [1, 1, 2], 1), "b": box(3, 0, 1, [1, 1, 2], 2, material="red")},
+        {"red": RED},
+    )
+    view = draw(scene)
+    glb = Glb(view.glb)
+    assert material_of(glb, "a")["pbrMetallicRoughness"]["baseColorFactor"] == [0.5, 0.5, 0.5, 1]
+    wanted = reflectance_to_linear_rgb([350, 590, 610, 1100], [0.05, 0.05, 0.7, 0.7])
+    assert wanted is not None
+    found = material_of(glb, "b")["pbrMetallicRoughness"]["baseColorFactor"]
+    assert found[:3] == pytest.approx(list(wanted), abs=1e-6)
+    hexes = {o.id: o.colour for o in view.info.objects}
+    assert hexes["a"] == "#bcbcbc"  # sRGB of linear 0.5
+    assert view.info.ground.colour == "#595959"  # sRGB of linear 0.1
+
+
+@pytest.mark.parametrize(
+    ("material", "why"),
+    [(CLASS, "not in the pack"), (INFRARED, "visible")],
+)
+def test_a_material_without_a_colour_shows_the_pattern_and_why(material: dict, why: str) -> None:
+    scene = scene_of({"a": box(0, 0, 1, [1, 1, 2], 1, material="x")}, {"x": material})
+    view = draw(scene, spectra=lambda material, instance_id: "not in the pack")
+    (obj,) = view.info.objects
+    assert obj.colour is None
+    assert why in (obj.no_colour or "")
+    glb = Glb(view.glb)
+    drawn = material_of(glb, "a")
+    assert why in drawn["extras"]["no_colour"]
+    number = drawn["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+    picture = np.array(Image.open(io.BytesIO(glb.image(glb.json["textures"][number]["source"]))))
+    magenta = picture[0, 0]
+    assert magenta[0] > 200
+    assert magenta[2] > 200
+    assert magenta[1] < 20
+    assert any("magenta" in n for n in view.info.notes)
+
+
+@pytest.mark.parametrize(
+    "material", [CLASS, {"reflectance": {"type": "library", "spectrum_ids": ["a:b"]}}]
+)
+def test_a_measured_material_with_no_pack_is_a_placeholder_grey(material: dict) -> None:
+    view = draw(scene_of({"a": box(0, 0, 1, [1, 1, 2], 1, material="x")}, {"x": material}))
+    (obj,) = view.info.objects
+    assert obj.colour is not None
+    assert obj.colour[1:3] == obj.colour[3:5] == obj.colour[5:7]
+    assert "material pack" in (obj.no_colour or "")
+    assert view.info.material_notice is not None
+    assert "textures" not in Glb(view.glb).json
+    assert not any("magenta" in n for n in view.info.notes)
+
+
+def test_a_spectrum_lookup_supplies_class_spectra() -> None:
+    asked = []
+
+    def lookup(material, instance_id):
+        asked.append((material.material_id, instance_id))
+        return [380, 780], [0.25, 0.25]
+
+    scene = scene_of({"a": box(0, 0, 1, [1, 1, 2], 7, material="x")}, {"x": CLASS})
+    (obj,) = draw(scene, spectra=lookup).info.objects
+    assert obj.colour == "#898989"
+    assert asked == [("x", 7)]
+
+
+def layered_scene(**objects):
+    materials = {
+        "dark": {"reflectance": 0.05},
+        "pale": {"reflectance": 0.6},
+        "car_park": {
+            "type": "layered",
+            "area": {"type": "rectangle", "center_m": [5, 4], "size_m": [10, 8]},
+            "base": {"material": "dark"},
+            "layers": [
+                {"type": "noise", "name": "n", "material": "pale", "coverage": 0.4,
+                 "scales_m": [1.5]},
+                {"type": "markings", "name": "m", "material": "paint",
+                 "strokes": [{"type": "segment", "start_m": [1, 1], "end_m": [9, 1],
+                              "width_m": 0.5}]},
+            ],
+        },
+    }  # fmt: skip
+    return scene_of(objects, materials, ground={"material": "car_park"}, seed=4)
+
+
+def texture_of(glb: Glb, material_name: str) -> np.ndarray:
+    (found,) = [m for m in glb.json["materials"] if m["name"] == material_name]
+    number = found["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+    png = glb.image(glb.json["textures"][number]["source"])
+    return np.array(Image.open(io.BytesIO(png)).convert("RGB"))
+
+
+def test_a_layered_grounds_mean_colour_is_the_abundance_weighted_mean() -> None:
+    scene = layered_scene()
+    view = draw(scene)
+    glb = Glb(view.glb)
+    (detail,) = [t for t in view.info.textures if t.target == "ground"]
+    picture = linear(texture_of(glb, "surface:ground").astype(float))
+    # The rectangle the texture covers, from the node that carries it.
+    ground = glb.placed("ground")
+    west, south = ground[:, :2].min(0)
+    east, north = ground[:, :2].max(0)
+    if len(view.info.textures) > 1:  # the first node of that name is the detail plate
+        assert east - west < view.info.ground.extent_m[2] - view.info.ground.extent_m[0]
+    assert detail.texel_cm == pytest.approx(100 * (east - west) / detail.width, rel=0.02, abs=0)
+
+    compiled = compile_scene(scene)
+    surface = compiled.surface(0)
+    values = np.array([compiled.materials[i].spectrum.value for i in surface.indices])
+    n = 900
+    xs = west + (np.arange(n) + 0.5) / n * (east - west)
+    ys = south + (np.arange(n) + 0.5) / n * (north - south)
+    x, y = np.meshgrid(xs, ys)
+    expected = values @ surface.weights(np.column_stack([x.ravel(), y.ravel()])).mean(axis=1)
+    # 8-bit sRGB rounds by up to half a step; point sampling of the edges adds a little.
+    assert picture.mean() == pytest.approx(expected, abs=0.004)
+    assert picture.std() > 0.05  # it has features; it is not one flat colour
+
+
+def test_north_is_the_top_row_of_the_texture_and_east_its_right() -> None:
+    """The marking runs along the south side, y = 1: low in the picture, not high."""
+    glb = Glb(draw(layered_scene()).glb)
+    picture = linear(texture_of(glb, "surface:ground").astype(float))[..., 0]
+    painted = np.abs(picture - 0.5) < 0.02
+    rows = np.flatnonzero(painted.mean(axis=1) > 0.5)
+    assert len(rows)
+    assert rows.min() > picture.shape[0] / 2
+    mesh = next(m for e, m, _ in glb.copies() if e["id"] == "ground")
+    primitive_ = glb.json["meshes"][mesh]["primitives"][0]
+    uv = glb.accessor(primitive_["attributes"]["TEXCOORD_0"])
+    position = glb.accessor(primitive_["attributes"]["POSITION"])
+    north_east = np.argmax(position[:, 0] - position[:, 2])
+    assert uv[north_east].tolist() == [1.0, 0.0]  # glTF's v = 0 is the image's top row
+
+
+def test_an_object_with_a_layered_surface_gets_its_own_texture() -> None:
+    scene = layered_scene(
+        roof=box(5, 4, 1, [6, 4, 2], 1, material="car_park"),
+        roof_2=box(20, 4, 1, [6, 4, 2], 2, material="car_park"),
+    )
+    view = draw(scene)
+    assert {t.target for t in view.info.textures} >= {"roof", "roof_2"}
+    assert all(o.textured for o in view.info.objects)
+    glb = Glb(view.glb)
+    np.testing.assert_allclose(glb.placed("roof").max(0), [8, 6, 2], atol=1e-3)
+
+
+def test_more_layered_objects_than_the_limit_show_their_mean_colour(monkeypatch) -> None:
+    monkeypatch.setattr(view_module, "MAX_TEXTURED_OBJECTS", 1)
+    scene = layered_scene(
+        one=box(1, 1, 1, [1, 1, 1], 1, material="car_park"),
+        two=box(5, 1, 1, [1, 1, 1], 2, material="car_park"),
+    )
+    view = draw(scene)
+    assert [o.textured for o in view.info.objects] == [True, False]
+    assert view.info.objects[1].colour is not None
+    assert any("first 1 layered" in n for n in view.info.notes)
+
+
+def test_dirt_mixes_its_colour_in_by_its_amount() -> None:
+    scene = scene_of(
+        {"a": box(0, 0, 1, [1, 1, 2], 1, dirt={"material": "mud", "amount": 0.5})},
+        {"mud": {"reflectance": 0.1}},
+    )
+    (obj,) = draw(scene).info.objects
+    expected = linear_to_srgb(np.array(0.5 * 0.5 + 0.5 * 0.1))
+    assert obj.colour == "#" + f"{round(float(expected) * 255):02x}" * 3
+
+
+MESH = {"geometry": {"type": "mesh", "path": "meshes/tree.glb"}, "material": "paint",
+        "semantic_class": "tree", "instance_id": 1,
+        "transform": {"translation_m": [3, 4, 0], "scale": [2, 2, 2]}}  # fmt: skip
+BOUNDS = {"meshes/tree.glb": ((-1.0, -1.0, 0.0), (1.0, 1.0, 3.0))}
+
+
+def test_without_a_mesh_reader_a_mesh_is_a_marked_bounding_box() -> None:
+    scene = scene_of({"tree": MESH})
+    view = view_of(scene, name="s", run=None, revision="r", mesh_bounds=BOUNDS)
+    (obj,) = view.info.objects
+    assert obj.drawn
+    assert "not read" in (obj.note or "")
+    glb = Glb(view.glb)
+    points = glb.placed("tree")
+    np.testing.assert_allclose(points.min(0), [1, 2, 0], atol=1e-3)
+    np.testing.assert_allclose(points.max(0), [5, 6, 6], atol=1e-3)
+    assert material_of(glb, "tree")["alphaMode"] == "BLEND"
+
+
+def test_a_mesh_without_known_extent_is_listed_and_not_drawn() -> None:
+    view = view_of(scene_of({"tree": MESH}), name="s", run=None, revision="r", mesh_bounds={})
+    (obj,) = view.info.objects
+    assert not obj.drawn
+    assert obj.size_m is None
+    assert obj.height_m is None
+    assert "not drawn, size unknown (a pin marks the place): 1 object (tree)" in view.info.notes
+    assert "Put a readable file at meshes/tree.glb" in (obj.note or "")
+
+
+def leaf_tree() -> SimpleMesh:
+    """A trunk (slot 'bark') and a leaf card (slot 'leaf') with a cut-out."""
+    card = primitive("plane")
+    trunk = primitive("box")
+    vertices = np.concatenate([trunk.vertices, card.vertices + np.array([0, 0, 2])])
+    faces = np.concatenate([trunk.faces, card.faces + len(trunk.vertices)])
+    alpha = np.full((8, 8), 255, np.uint8)
+    alpha[:4] = 0
+    return SimpleMesh(
+        vertices,
+        faces,
+        np.concatenate([np.zeros((len(trunk.faces), 3, 2)), card.uvs]),
+        np.array([0] * len(trunk.faces) + [1] * len(card.faces)),
+        ("bark", "leaf"),
+        (CutOut(alpha, 0.4),),
+        np.array([-1] * len(trunk.faces) + [0] * len(card.faces)),
+    )
+
+
+def test_a_mesh_reader_plugs_in_with_slots_two_sided_leaves_and_masks() -> None:
+    tree = MESH | {"slots": {"leaf": "green"}}
+    scene = scene_of({"tree": tree}, {"green": {"reflectance": 0.3}})
+    view = view_of(
+        scene, name="s", run=None, revision="r", mesh_bounds=BOUNDS, loader=lambda p: leaf_tree()
+    )
+    glb = Glb(view.glb)
+    (mesh,) = [m for e, m, _ in glb.copies() if e["id"] == "tree"]
+    bark, leaf = (
+        glb.json["materials"][p["material"]] for p in glb.json["meshes"][mesh]["primitives"]
+    )
+    assert bark["doubleSided"]
+    assert leaf["doubleSided"]
+    assert leaf["alphaMode"] == "MASK"
+    assert leaf["alphaCutoff"] == 0.4
+    assert bark["pbrMetallicRoughness"]["baseColorFactor"][0] == 0.5
+    assert leaf["pbrMetallicRoughness"]["baseColorFactor"][0] == pytest.approx(0.3)
+    (obj,) = view.info.objects
+    assert obj.note is None
+    # scale 2: the trunk's unit box is 2 m, the card 4 m up.
+    points = glb.placed("tree")
+    np.testing.assert_allclose(points.max(0), [4, 5, 4], atol=1e-3)
+
+
+def test_a_mesh_that_cannot_be_read_says_so_and_shows_its_box() -> None:
+    def broken(path: str):
+        raise OrssError("is not a readable glb mesh")
+
+    view = view_of(
+        scene_of({"tree": MESH}), name="s", run=None, revision="r", mesh_bounds=BOUNDS,
+        loader=broken,
+    )  # fmt: skip
+    (obj,) = view.info.objects
+    assert "not a readable" in (obj.note or "")
+
+
+def test_geometry_check_failures_are_marked_on_the_objects_they_name() -> None:
+    scene = scene_of({"sunk": box(0, 0, -3, [1, 1, 1], 1), "fine": box(9, 0, 0.5, [1, 1, 1], 2)})
+    view = draw(scene)
+    found = {o.id: o.problems for o in view.info.objects}
+    assert found["sunk"]
+    assert not found["fine"]
+    assert view.info.problems
+
+
+def test_too_many_triangles_are_refused_before_anything_is_baked(monkeypatch) -> None:
+    monkeypatch.setattr(view_module, "MAX_TRIANGLES", 30)
+    monkeypatch.setattr(view_module, "compile_scene", lambda *a: pytest.fail("work was done"))
+    scene = scene_of({f"b{i}": box(i * 3, 0, 1, [1, 1, 1], i + 1) for i in range(5)})
+    with pytest.raises(ViewTooLargeError, match="fewer"):
+        draw(scene)
+
+
+def test_too_many_bytes_are_refused(monkeypatch) -> None:
+    monkeypatch.setattr(view_module, "MAX_GLB_BYTES", 100)
+    with pytest.raises(ViewTooLargeError, match="smaller texture"):
+        draw(scene_of({"a": box(0, 0, 1, [1, 1, 1], 1)}))
+
+
+def test_the_texture_budget_bounds_the_points_evaluated(monkeypatch) -> None:
+    monkeypatch.setattr(view_module, "MAX_BAKE_POINTS", 20_000)
+    seen = []
+    original = view_module._bake
+
+    def bake(surface, colours, rect, width, height, samples):
+        seen.append(width * height * samples * samples)
+        return original(surface, colours, rect, width, height, samples)
+
+    monkeypatch.setattr(view_module, "_bake", bake)
+    view = draw(layered_scene())
+    assert sum(seen[:-1]) <= 20_000  # the last is the mean colour's fixed 4096 samples
+    assert all(t.width * t.height <= 20_000 for t in view.info.textures)
+
+
+def test_the_same_scene_gives_the_same_bytes() -> None:
+    assert draw(layered_scene()).glb == draw(layered_scene()).glb
+
+
+def test_an_empty_scene_has_a_ground() -> None:
+    view = draw(scene_of({}))
+    assert view.info.objects == ()
+    west, south, east, north = view.info.ground.extent_m
+    assert east - west >= 20
+    assert north - south >= 20
+
+
+def test_scatter_must_be_expanded_first() -> None:
+    scatter = {"c": {"count": 1, "region": {"type": "rectangle", "size_m": [9, 9]},
+                     "choices": [{"geometry": {"type": "box", "size_m": [1, 1, 1]},
+                                  "material": "paint", "semantic_class": "x"}]}}  # fmt: skip
+    with pytest.raises(ValueError, match="expand"):
+        draw(scene_of({}, scatter=scatter))
+    assert expand_scatter(scene_of({}, scatter=scatter)).objects
+
+
+TRIANGLE_OBJ = "usemtl leaf\nv 0 0 0\nv 1 0 0\nv 0 0 2\nvn 0 -1 0\nf 1//1 2//1 3//1\n"
+
+
+def test_a_mesh_file_is_read_by_the_renderers_reader(tmp_path) -> None:
+    """The geometry drawn is the renderer's: OBJ is z up, as it takes it."""
+    (tmp_path / "meshes").mkdir()
+    (tmp_path / "meshes" / "tree.obj").write_text(TRIANGLE_OBJ)
+    tree = MESH | {"geometry": {"type": "mesh", "path": "meshes/tree.obj"}}
+    bounds = {"meshes/tree.obj": ((0.0, 0.0, 0.0), (1.0, 0.0, 2.0))}
+    view = view_of(
+        scene_of({"tree": tree}), name="s", run=None, revision="r", mesh_bounds=bounds,
+        loader=file_mesh_loader(tmp_path),
+    )  # fmt: skip
+    (obj,) = view.info.objects
+    assert obj.note is None
+    assert not obj.placeholder
+    np.testing.assert_allclose(Glb(view.glb).placed("tree").max(0), [5, 4, 4], atol=1e-3)
+
+
+@pytest.mark.parametrize("path", ["../outside.obj", "meshes/none.obj", "meshes/bad.glb"])
+def test_a_mesh_file_that_the_renderer_would_refuse_is_refused_here(tmp_path, path: str) -> None:
+    (tmp_path / "scenes" / "meshes").mkdir(parents=True)
+    (tmp_path / "outside.obj").write_text(TRIANGLE_OBJ)
+    (tmp_path / "scenes" / "meshes" / "bad.glb").write_bytes(b"glTF" + bytes(20))
+    with pytest.raises(RenderError):
+        file_mesh_loader(tmp_path / "scenes")(path)
+
+
+def test_meshes_that_differ_only_in_material_share_their_geometry() -> None:
+    scene = scene_of(
+        {"a": box(0, 0, 1, [1, 1, 1], 1), "b": box(3, 0, 1, [1, 1, 1], 2, material="red")},
+        {"red": RED},
+    )
+    glb = Glb(draw(scene).glb)
+    positions = [
+        glb.json["meshes"][mesh]["primitives"][0]["attributes"]["POSITION"]
+        for extras, mesh, _ in glb.copies()
+        if extras["id"] in ("a", "b")
+    ]
+    assert len(positions) == 2
+    assert positions[0] == positions[1]
