@@ -180,6 +180,22 @@ is smallest and comes from the sky and bounce directions, whose nets the groups 
 Other sample counts were not calibrated; those that are not powers of two keep the older
 grouping, which read about 4 times too high in pixels cut by a shadow edge.
 
+On layered (worn) ground the estimate is higher still at short wavelengths. The camera hit
+records every diffuse material there (`orss.render.split`), so little of the choosing is left,
+and what is left comes from the pick and the directions of later bounces and from the sky, which
+the groups do not follow. Median estimate over median true error, sunlit, 128 x 128 pixels, at
+560 and 840 nm (5 to 8 independent renders):
+
+| samples | lawn | worn car park |
+|---|---|---|
+| 8 | 2.3 and 1.2 | 1.9 and 1.1 |
+| 16 | 2.6 and 1.2 | 2.1 and 1.3 |
+| 32 | 3.0 and 1.2 | 2.4 and 1.5 |
+| 64 | 3.5 and 1.3 | 2.5 and 1.6 |
+
+In shadow it is 1.0 to 1.8. No better estimate of this cost is known: the groups are parts of
+the pixel-position net only, and independent nets would make the image noisier.
+
 `settings.noise_sub_nets` draws each group as its own net. The estimate is then unbiased, for a
 render that is noisier (2.0 % becomes 3.2 % in the town above at 64 samples); it is for
 calibration and the run does not use it.
