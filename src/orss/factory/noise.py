@@ -41,8 +41,9 @@ HELD = {
     "car_park": ("sunlit_ground", "shadowed_ground", "vehicles"),
     "lawn": ("sunlit_ground",),
 }
-"""The regions that keep a set from release. A lawn's shade and its trees stay noisier than the
-sensor at any sample count that can be afforded, so they are named and accepted."""
+"""The regions that keep a set from release. A lawn's shade, and trees and shrubs anywhere, stay
+noisier than the sensor at any sample count that can be afforded, so they are named and
+accepted."""
 MIN_PIXELS = 100
 """A region of fewer pixels is not judged in a chip; sunlit ground is, however small."""
 MEDIAN_OF_TRUE = 0.888

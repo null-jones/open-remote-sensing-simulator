@@ -246,8 +246,9 @@ chips without vehicles, and the green part of the grass.
 
 **The rule.** The aim is renderer noise at most the sensor's. A set is not for release if, in any
 chip, the median recorded noise of a pixel is above **0.85** of the sensor's (judged bands) in
-sunlit ground, or in a car park's shadowed ground or vehicles. A lawn's shade and its trees are
-named on the card but do not hold a set back. A region of under 100 pixels is not judged, sunlit
+sunlit ground, or in a car park's shadowed ground or vehicles. A lawn's shade, and trees and
+shrubs in either recipe (4 to 6 times in two chips made after this rule), are named on the card
+but do not hold a set back. A region of under 100 pixels is not judged, sunlit
 ground always is. The rule does not fail a build. Chips whose noise is not known are counted apart.
 It is judged in the bands for which the run has noise layers (560 and 840 nm for the default
 camera); the renderer's noise is correlated between bands.
