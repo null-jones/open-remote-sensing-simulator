@@ -202,7 +202,7 @@ def render_camera(camera: Camera) -> RenderCamera:
         camera.altitude_m,
         camera.view_zenith_deg,
         camera.view_azimuth_deg,
-        heading_deg=0.0,  # no document sets one: the top of the image is north at nadir
+        heading_deg=camera.image_top_azimuth_deg,
         target_m=(camera.target_m[0], camera.target_m[1], 0.0),
         projection="perspective",
     )
