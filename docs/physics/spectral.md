@@ -83,6 +83,13 @@ air, a shift of about 0.14 nm at 500 nm and 0.68 nm at 2500 nm, which matters fo
 bands and absorption lines. Convert air wavelengths to vacuum (for example with the Ciddor
 1996 refractive index) before building a grid.
 
+Vacuum is the convention for everything ORSS computes. The gas table is in vacuum (HITRAN
+wavenumbers), and so is the TSIS-1 HSRS (its variable is "Vacuum Wavelength"), so neither is
+converted. The material library states no medium for its spectra (laboratory and field
+spectrometers normally report air wavelengths); they are used as given, so their features may
+sit up to 0.7 nm short, well inside their sampling and the band widths of 1 nm and more that
+they are smooth on.
+
 ## 2. Grids and bins
 
 A `SpectralGrid` holds `n ≥ 2` wavelengths λ₀ < λ₁ < … < λₙ₋₁. It describes a spectrum on
