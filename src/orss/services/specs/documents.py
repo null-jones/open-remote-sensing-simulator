@@ -15,10 +15,13 @@ fields are invalid, so a bad angle does not hide an unknown material. Warnings
 are computed for valid documents. At most :data:`~orss.specs.issues.MAX_ISSUES`
 issues are returned.
 
-A scene given as text is validated once per process: :mod:`.scene_cache` keeps what
-was found, and each call gets its own copy.
+A scene text given to :func:`check_text` is validated once per process: :mod:`.scene_cache`
+keeps what was found, and each call gets its own copy. So it is for what is built on
+:func:`check_text`, such as loading a run and its documents. :func:`load_text`,
+:func:`load_file` and :func:`check_data` validate on every call.
 """
 
+import contextlib
 import pickle
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -362,7 +365,9 @@ def check_text(
             keep: list[_ValidScene] = []
             result = _read_and_check(text, text_format, kind, source, catalog, keep)
             if keep:
-                cache.put(key, pickle.dumps(keep[0], pickle.HIGHEST_PROTOCOL), limit)
+                # Without the memory to keep it, the result is still the caller's.
+                with contextlib.suppress(MemoryError):
+                    cache.put(key, pickle.dumps(keep[0], pickle.HIGHEST_PROTOCOL), limit)
             return result
     # Only bytes this process pickled from validated objects are ever unpickled here.
     valid = pickle.loads(found)  # noqa: S301

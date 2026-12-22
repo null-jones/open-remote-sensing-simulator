@@ -68,7 +68,7 @@ These environment variables apply to it:
 | `ORSS_TABLE_CACHE` | Atmosphere tables are kept and reused, so only the first run of a sun, view, atmosphere and band set computes them. A directory, or `off`; default the user's cache folder (`~/Library/Caches/orss` on macOS, else `$XDG_CACHE_HOME` or `~/.cache/orss`) |
 | `ORSS_TABLE_CACHE_MB` | Size limit of that cache, default 500; the tables unused longest are removed first |
 | `ORSS_SCENE_CACHE` | A scene text is validated once per process and remembered in memory. `off` switches that off |
-| `ORSS_SCENE_CACHE_MB` | Memory for the remembered scenes, default 128 (an entry takes about five times the size of its text); 0 is off |
+| `ORSS_SCENE_CACHE_MB` | Memory for the remembered scenes in MB, a whole number, default 128 (an entry takes about five times the size of its text); 0 is off |
 | `ORSS_SURFACE_CACHE` | The calibration tables of layered surfaces are kept and reused, identical to the bit, which saves a few seconds in each new process. A directory, or `off` (`ORSS_TABLE_CACHE=off` turns it off too); default the user's cache folder |
 | `ORSS_SURFACE_CACHE_MB` | Size limit of that cache, default 50 |
 

@@ -1,6 +1,7 @@
 """A scene text is validated once per process, and nobody can change what the next caller gets."""
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -11,7 +12,7 @@ import pytest
 
 from orss.scene.catalog import MaterialCatalog
 from orss.scene.spec.models import SceneSpec
-from orss.services.specs import documents, scene_cache
+from orss.services.specs import documents, scene_cache, serialization
 from orss.services.specs.documents import CheckResult, check_text
 from orss.services.specs.scene_cache import SCENES
 
@@ -258,8 +259,6 @@ def test_the_cache_is_bounded_in_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _limits() -> tuple[int, ...]:
-    from orss.services.specs import serialization
-
     return (serialization.MAX_DOCUMENT_BYTES, serialization.MAX_DEPTH, serialization.MAX_NODES)
 
 
@@ -309,6 +308,13 @@ for text in texts:  # import what validation needs
 SCENES.clear()
 seen, active = [], [True]
 
+environ = type(os.environ)
+read = environ.__getitem__
+def getitem(self, key):
+    if active and self is os.environ and key not in ("ORSS_SCENE_CACHE", "ORSS_SCENE_CACHE_MB"):
+        seen.append(f"environ {key}")
+    return read(self, key)
+
 def hook(event, args):
     if active and event in ("open", "os.scandir", "os.listdir", "subprocess.Popen"):
         seen.append(f"{event} {args[0]}")
@@ -321,6 +327,7 @@ def stat(path, *a, **k):
 
 sys.addaudithook(hook)
 os.stat = stat
+environ.__getitem__ = getitem
 for text in texts:
     result = check_text(text, kind="scene")
     assert result.spec is not None
@@ -368,3 +375,93 @@ def test_the_module_imports_nothing_heavy(clean_subprocess_env: dict[str, str]) 
         check=True,
     )
     assert done.stdout.strip() == "[]"
+
+
+def test_the_format_is_part_of_the_key() -> None:
+    """The same bytes read as JSON and as YAML, each as without the cache."""
+    for text_format in ("json", "yaml", "json", "yaml"):
+        cached = check_text(WARNED, text_format=text_format, kind="scene")  # type: ignore[arg-type]
+        kept = len(SCENES)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setenv("ORSS_SCENE_CACHE", "off")
+            fresh = check_text(WARNED, text_format=text_format, kind="scene")  # type: ignore[arg-type]
+        assert cached.issues == fresh.issues
+        assert cached.spec == fresh.spec
+        assert len(SCENES) == kept
+    # A YAML answer carries line numbers, a JSON one none: one must not stand in for the other.
+    assert any(i.line is not None for i in check_text(WARNED, kind="scene").issues)
+    as_json = check_text(WARNED, text_format="json", kind="scene")
+    assert all(i.line is None for i in as_json.issues)
+    assert len(SCENES) == 2
+
+
+@pytest.mark.parametrize("limit", ["MAX_NODES", "MAX_DEPTH", "MAX_DOCUMENT_BYTES"])
+def test_the_limits_are_part_of_the_key(limit: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert check_text(FLAT, kind="scene").ok
+    monkeypatch.setattr(serialization, limit, 2)
+    lowered = check_text(FLAT, kind="scene")
+    assert not lowered.ok
+    monkeypatch.setenv("ORSS_SCENE_CACHE", "off")
+    assert lowered.issues == check_text(FLAT, kind="scene").issues
+
+
+@pytest.mark.parametrize("where", ["pickling", "storing"])
+def test_a_result_that_cannot_be_kept_is_still_given(
+    where: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_memory(*args: object) -> None:
+        raise MemoryError
+
+    if where == "pickling":
+        monkeypatch.setattr(documents.pickle, "dumps", no_memory)
+    else:
+        monkeypatch.setattr(SCENES, "put", no_memory)
+    result = check_text(FLAT, kind="scene")
+    assert result.ok
+    assert result.spec is not None
+    assert len(SCENES) == 0
+    assert not SCENES._working
+
+
+def test_a_replaced_entry_is_counted_once() -> None:
+    key = scene_cache.text_key("a", "yaml", ())
+    SCENES.put(key, b"x" * 100, 10_000)
+    one = SCENES.size_bytes
+    SCENES.put(key, b"y" * 100, 10_000)
+    assert SCENES.size_bytes == one
+    SCENES.put(key, b"z" * 40, 10_000)
+    assert SCENES.size_bytes == one - 60
+    assert len(SCENES) == 1
+
+
+_FORKS = """
+import os, sys
+from orss.services.specs.scene_cache import SCENES, text_key
+key = text_key("a", "yaml", ())
+with SCENES.working_on(key):
+    with SCENES._lock:  # a thread of the parent holds it at the moment of the fork
+        child = os.fork()
+        if child == 0:
+            import signal
+            signal.alarm(20)  # a child that waits for the parent's lock dies instead
+            with SCENES.working_on(key):
+                SCENES.put(key, b"x", 10_000)
+            os._exit(0 if SCENES.get(key) == b"x" else 3)
+_, status = os.waitpid(child, 0)
+sys.exit(os.waitstatus_to_exitcode(status) != 0)
+"""
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="no fork")
+def test_a_forked_child_does_not_wait_for_its_parents_locks(
+    clean_subprocess_env: dict[str, str],
+) -> None:
+    done = subprocess.run(
+        [sys.executable, "-c", _FORKS],
+        env=clean_subprocess_env,
+        capture_output=True,
+        text=True,
+        timeout=100,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr

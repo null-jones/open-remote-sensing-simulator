@@ -105,13 +105,14 @@ def test_every_example_and_recipe_is_pinned() -> None:
 def test_an_example_hashes_as_on_main(name: str) -> None:
     pinned = _pinned()[name]
     assert _document(name) == pinned
-    assert _document(name) == pinned  # and again, from the cache of validated scenes
+    # and again: the scene of a run document now comes from the cache of validated scenes
+    # (loading a file of any other kind validates each time)
+    assert _document(name) == pinned
 
 
 @pytest.mark.parametrize("name", sorted(RECIPES))
 def test_a_recipe_scene_hashes_as_on_main(name: str) -> None:
     pinned = _pinned()[f"recipe:{name}"]
-    assert _recipe(name) == pinned
     assert _recipe(name) == pinned
 
 
