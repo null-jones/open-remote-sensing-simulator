@@ -19,6 +19,8 @@ pytestmark = pytest.mark.external
 pytest.importorskip("embreex", reason="the 'render' extra is not installed")
 
 ROOT = Path(__file__).resolve().parents[2]
+#: read at import: the tests' own environment hides it
+_DIRECTORY = os.environ.get("ORSS_ASSET_LIBRARY")
 _MODELS = (
     "vegetation/broadleaf_tree_small",
     "vegetation/conifer_fir_young",
@@ -29,10 +31,9 @@ _MODELS = (
 
 
 def _library() -> Path:
-    directory = os.environ.get("ORSS_ASSET_LIBRARY")
-    if not directory:
+    if not _DIRECTORY:
         pytest.skip("ORSS_ASSET_LIBRARY is not set")
-    return Path(directory)
+    return Path(_DIRECTORY)
 
 
 def _model(name: str, level: str) -> TriangleMesh:
@@ -41,7 +42,7 @@ def _model(name: str, level: str) -> TriangleMesh:
 
 
 def test_both_routes_agree_on_library_models(monkeypatch):
-    """25 placements (some mirrored and unevenly scaled) of five models, 1.2 million rays."""
+    """25 placements (some mirrored and unevenly scaled) of five models, over a million rays."""
     monkeypatch.setattr(intersect, "FLAT_TRIANGLES", 0)
     monkeypatch.setattr(intersect, "MIN_SAVED_TRIANGLES", 0)
     meshes = [_model(name, "l0") for name in _MODELS]
@@ -57,7 +58,7 @@ def test_both_routes_agree_on_library_models(monkeypatch):
     geometry = Geometry(meshes, instances)
     rays = differing = 0
     for kind in ("camera", "among the leaves"):
-        n = 400_000
+        n = 450_000
         if kind == "camera":
             origin = np.column_stack([rng.uniform(-18, 18, (n, 2)), np.full(n, 60.0)])
             direction = np.column_stack([rng.normal(0, 0.1, (n, 2)), -np.ones(n)])
@@ -114,7 +115,7 @@ def test_300_library_trees_render_within_4_gb():
     out = subprocess.run(
         [sys.executable, "-c", _GROVE],
         cwd=ROOT,
-        env={**os.environ, "PYTHONPATH": str(ROOT)},
+        env={**os.environ, "PYTHONPATH": str(ROOT), "ORSS_ASSET_LIBRARY": str(_library())},
         capture_output=True,
         text=True,
         timeout=1200,
