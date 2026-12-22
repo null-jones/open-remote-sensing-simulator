@@ -722,7 +722,9 @@ def _render(
     materials = len(plan.scene.labels.materials)
     truth: dict[str, NDArray[Any]] = {}
     # the view layers are measured to the surface each pixel sees
-    needed = outputs | ({"height"} if outputs & set(VIEW_LAYERS) else set())
+    needed = set(outputs)
+    if outputs & set(VIEW_LAYERS):
+        needed |= {"height"} if plan.ground is None else {"height", "ground_elevation"}
     for name in sorted(needed & set(_TRUTH_LAYERS)):
         _, dtype, *_ = _TRUTH_LAYERS[name]
         shape = (rows, columns, materials) if name == "abundance" else (rows, columns)
@@ -1039,8 +1041,12 @@ def _view_layers(plan: RunPlan, made: _Simulated, scratch: Path) -> tuple[Layer,
     step = max(1, STRIP_BYTES // (camera.cols * 512))
     for start in range(0, camera.rows, step):
         strip = slice(start, start + step)
+        height = made.truth["height"][strip]
+        if plan.ground is not None:  # there "height" is above the ground, not above z = 0
+            ground_m = made.truth["ground_elevation"][strip] - plan.ground.surface.reference_m
+            height = height + ground_m
         # a pixel that sees nothing is measured at the height of the target
-        height = np.nan_to_num(made.truth["height"][strip], nan=camera.target_m[2])
+        height = np.nan_to_num(height, nan=camera.target_m[2])
         seen = pixel_geometry(
             camera, strip, height, geometry.solar_zenith_deg, geometry.solar_azimuth_deg
         )

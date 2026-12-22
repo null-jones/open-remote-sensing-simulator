@@ -615,3 +615,37 @@ def test_an_oblique_view_is_meshed_round_what_it_sees(write_run: RunWriter, tmp_
     y = plan.ground.surface.vertices_m[..., 1]
     assert -500.0 < y.min() < -150.0
     assert 150.0 < y.max() < 500.0
+
+
+def test_the_view_layers_of_a_terrain_run_are_measured_to_the_ground(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    """A nadir camera H above the target over ground rising east at s: the ray that would
+    meet the target's level d metres east meets the slope at x = d / (1 + d tan(s) / H), at
+    height x tan(s), so its range is (H - x tan(s)) sqrt(1 + (d / H)^2). Measured to flat
+    ground it would be H sqrt(1 + (d / H)^2), 1.3 % out at the edges here."""
+    pixels, altitude = 32, 500.0
+    sha = _dem(tmp_path / "case", _plane(3.0))
+    sensor = sensor_document(pixels=pixels, gsd_m=1.0, altitude_m=altitude)
+    run = write_run(
+        _scene(sha, hut=False),
+        sensor,
+        outputs=["radiance", "slant_range_m", "view_zenith_deg"],
+        noise_estimate=False,
+    )
+    bundle, pack = load_run(run)
+    layers = _layers(plan_run(bundle, run.parent, pack=pack), tmp_path / "out")
+    d = np.arange(pixels) + 0.5 - pixels / 2
+    tan_s = 3.0 / _EAST_M
+    x = d / (1 + d * tan_s / altitude)
+    north = (pixels / 2 - 0.5 - np.arange(pixels))[:, None]
+    stretch = np.sqrt(1 + (d**2 + north**2) / altitude**2)
+    expected = (altitude - x * tan_s) * stretch
+    assert np.ptp(x * tan_s) > 5.0  # metres of relief in the frame
+    # 0.1 m: the post spacing is rounded in _EAST_M and the Earth falls away by under 1 mm
+    np.testing.assert_allclose(layers["slant_range_m"], expected, atol=0.1)
+    np.testing.assert_allclose(
+        layers["view_zenith_deg"], np.degrees(np.arctan(np.sqrt(stretch**2 - 1))), atol=0.02
+    )
+    assert "height" not in layers
+    assert "ground_elevation" not in layers
