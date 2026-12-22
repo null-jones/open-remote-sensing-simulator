@@ -56,9 +56,7 @@ WHITE = [{"op": "replace", "path": "/objects/car/material", "value": "white"}]
 def _cube(side_m: float) -> str:
     corners = [(x, y, z) for x in (0, side_m) for y in (0, side_m) for z in (0, side_m)]
     faces = ["1 2 4 3", "5 7 8 6", "1 5 6 2", "3 4 8 7", "1 3 7 5", "2 6 8 4"]
-    return "".join(f"v {x} {y} {z}\n" for x, y, z in corners) + "".join(
-        f"f {f}\n" for f in faces
-    )
+    return "".join(f"v {x} {y} {z}\n" for x, y, z in corners) + "".join(f"f {f}\n" for f in faces)
 
 
 @pytest.fixture
@@ -92,7 +90,9 @@ def test_patching_an_opened_document_validates_twice(
     get_document(project, "scene", "main")
     validations.clear()
     patched = patch_document(project, "scene", "main", WHITE)
-    assert patched.valid and patched.saved and patched.text is not None
+    assert patched.valid
+    assert patched.saved
+    assert patched.text is not None
     # the patched data, and the new text read back; the current text is remembered
     assert len(validations) == 2
     assert validations[0] == patched.document
@@ -105,7 +105,8 @@ def test_patching_in_a_new_process_validates_three_different_texts(
     before = parse_text(SCENE, "yaml").data
     SCENES.clear()
     patched = patch_document(project, "scene", "main", WHITE)
-    assert patched.valid and patched.text is not None
+    assert patched.valid
+    assert patched.text is not None
     current, filled, new = validations
     assert current == before  # 1: the current text, to know what the patch applies to
     assert filled == patched.document  # 2: the patched document with every default

@@ -128,7 +128,7 @@ class _Document(BaseModel):
     name: str
     inner: _Inner = _Inner()
     many: tuple[_Inner, ...] = ()
-    keyed: dict[str, _Inner] = {}  # noqa: RUF012 - pydantic copies it
+    keyed: dict[str, _Inner] = {}
     layer: Annotated[int, Added(INPUT_HASH, neutral=0)] = 0
     # the default is no longer what a document without the field meant
     flag: Annotated[bool, Added(NEW_FIELD, neutral=False)] = True
@@ -176,4 +176,5 @@ class _Root(BaseModel):
 )
 def test_an_unmarked_new_field_is_named_with_what_to_do(field: str, advice: str) -> None:
     found = [p for p in _problems([_Root], {"_Root.nested"}) if p.startswith(field)]
-    assert len(found) == 1 and advice in found[0]
+    assert len(found) == 1
+    assert advice in found[0]

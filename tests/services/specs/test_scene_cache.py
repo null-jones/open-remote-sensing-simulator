@@ -4,7 +4,6 @@ import json
 import subprocess
 import sys
 import threading
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +66,12 @@ CROWDED = _scene(
 BROKEN = _scene(ground={"material": "nothing"})
 
 
+@pytest.fixture(autouse=True)
+def _default_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ORSS_SCENE_CACHE", raising=False)
+    monkeypatch.delenv("ORSS_SCENE_CACHE_MB", raising=False)
+
+
 @pytest.fixture
 def validations(monkeypatch: pytest.MonkeyPatch) -> list[object]:
     """The data of every scene model that gets built."""
@@ -111,7 +116,8 @@ def test_the_result_is_the_one_without_the_cache(
 def test_messages_and_order_of_a_scene_with_warnings_and_errors() -> None:
     catalog = MaterialCatalog.of(classes=["pavement.asphalt"])
     first = check_text(WARNED, kind="scene", catalog=catalog)
-    assert first.errors and first.warnings
+    assert first.errors
+    assert first.warnings
     assert check_text(WARNED, kind="scene", catalog=catalog).issues == first.issues
 
 
@@ -159,7 +165,8 @@ def test_a_document_that_builds_no_model_is_not_kept(validations: list[object]) 
 def test_a_scene_with_placement_errors_stays_an_error(validations: list[object]) -> None:
     for _ in range(2):
         result = check_text(CROWDED, kind="scene")
-        assert result.spec is not None and not result.ok
+        assert result.spec is not None
+        assert not result.ok
     assert len(validations) == 1
 
 
@@ -215,12 +222,17 @@ def test_of_two_threads_one_validates_and_the_other_waits(
     go.set()
     first.join(30)
     second.join(30)
-    assert not first.is_alive() and not second.is_alive()
+    assert not first.is_alive()
+    assert not second.is_alive()
     good = [r for r in results if isinstance(r, CheckResult)]
     if fail_first:
-        assert len(calls) == 2 and len(good) == 1 and good[0].ok
+        assert len(calls) == 2
+        assert len(good) == 1
+        assert good[0].ok
     else:
-        assert len(calls) == 1 and len(good) == 2 and good[0].spec is not good[1].spec
+        assert len(calls) == 1
+        assert len(good) == 2
+        assert good[0].spec is not good[1].spec
     assert not SCENES._working
 
 
@@ -254,7 +266,8 @@ def _limits() -> tuple[int, ...]:
 def test_an_entry_over_the_limit_is_not_kept(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(scene_cache, "limit_bytes", lambda: 100)
     assert check_text(FLAT, kind="scene").ok
-    assert len(SCENES) == 0 and SCENES.size_bytes == 0
+    assert len(SCENES) == 0
+    assert SCENES.size_bytes == 0
 
 
 @pytest.mark.parametrize(
@@ -267,7 +280,8 @@ def test_the_cache_can_be_switched_off(
     monkeypatch.setenv(name, value)
     check_text(FLAT, kind="scene")
     check_text(FLAT, kind="scene")
-    assert len(validations) == 2 and len(SCENES) == 0
+    assert len(validations) == 2
+    assert len(SCENES) == 0
 
 
 @pytest.mark.parametrize(
@@ -354,10 +368,3 @@ def test_the_module_imports_nothing_heavy(clean_subprocess_env: dict[str, str]) 
         check=True,
     )
     assert done.stdout.strip() == "[]"
-
-
-@pytest.fixture(autouse=True)
-def _default_size(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.delenv("ORSS_SCENE_CACHE", raising=False)
-    monkeypatch.delenv("ORSS_SCENE_CACHE_MB", raising=False)
-    yield
