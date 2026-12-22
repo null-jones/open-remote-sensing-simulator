@@ -19,10 +19,10 @@ or wrong field is refused with its path and what would be valid.
 | Varies | Default |
 |---|---|
 | Recipe | car park; 20 % of the train, val and test scenes are lawns |
-| Car park | 16 to 48 bays, UK or US (test_assets: US), occupancy 0.1 to 0.95, condition 0 to 1 |
+| Car park | 16 to 48 bays, UK or US (test_assets: US), occupancy 0.1 to 0.95 (5 % are empty), condition 0 to 1 |
 | Lawn | 20 to 45 m each way, 0 to 6 trees, condition 0 to 1 |
-| Sun | a day of 2024, 8 to 16 h at longitude 0, 35 to 58° N, redrawn above 70° zenith |
-| Air | mid-latitude summer (April to September) or winter; AOD550 log-normal (median 0.12, 0.03 to 0.6); water vapour 1.5 to 4 cm or 0.4 to 1.4 cm; continental, urban, maritime |
+| Sun | a day of 2024, 8 to 16 h at longitude 0, latitude 35 to 58° N (a document may go south), redrawn above 70° zenith |
+| Air | mid-latitude summer (April to September north of the equator, October to March south of it) or winter; the tropical profile within 23.44° of the equator; AOD550 log-normal (median 0.12, 0.03 to 0.6); water vapour 1.5 to 4 cm or 0.4 to 1.4 cm; continental, urban, maritime |
 | View | ground pixel 0.10 to 0.15 m, up to 20° off nadir from any azimuth, any image heading, centre moved by up to a quarter of the paved area |
 | Camera | fixed: five bands, 256 x 256 pixels, 120 m up, f/2.2 |
 
@@ -34,20 +34,39 @@ car park near condition 0.9 is not checked against photographs.
 `train`, `val`, `test` and `test_assets`, 14 : 2 : 2 : 2 in every block of 20 scene numbers, so
 100 scenes are 70, 10, 10 and 10, and adding scenes moves none.
 
-* A car park's layout follows from its bays and standard, not from its seed, so the bay counts
-  are divided between the splits, interleaved: every split has small and large car parks.
-* `held_out_assets` lists eight vehicle models, one of each kind that has two or more. Only
-  `test_assets` scenes park them, and they park nothing else.
+* A car park's layout follows from its bays and standard, not from its seed, and neighbouring
+  bay counts are nearly the same place (31 bays lie inside 32). So the unit held out is the
+  **site**: bay counts whose car park has the same number of rows and the same outline, with UK
+  or with US bays. There are 18 sites from 16 to 48 bays (ten with three rows, eight with
+  four), interleaved between the splits.
+* **What this does not separate: the layout.** The recipe builds every car park from the same
+  grid of bays, aisles and walkway, with one bay size per standard, so a car park with a row
+  more or less, or longer rows, still has its bays in the same places. With the default splits,
+  **every val and test car park has all of its bays on bays of one training car park** after a
+  shift (test_assets: 98 % or more). Every pair of the 18 sites shares at least 65 % of the bays of one of the two, so no division of the bay counts can give unseen layouts: there is in effect one
+  layout for UK bays and one for US bays. Do not read val or test scores as scores on unseen
+  car parks: what they test is new cars, wear, cover, sun, air and view on a familiar plan.
+* `held_out_assets` lists nine vehicle models: one of each kind that has two or more, and both
+  forms of the box truck (with and without deflector). Only `test_assets` scenes park them, and
+  they park nothing else.
 * `test_assets` holds car parks only, and all with US bays (whatever `uk_share`): UK bays take no
   full-size van, dual-rear-wheel pickup or truck, so on them some held-out models could never
   appear. Compare its scores with those of the US car parks in `test`, not with all of `test`.
   Trucks are never on UK bays in any split.
 * Spectra, building and tree models are shared between splits.
 
+## What the chips do not show
+
+* **Nothing beyond the site**: outside the car park or lawn there is bare ground of one
+  material, no roads, buildings or fields.
+* **Seasons** follow from the date and hemisphere for the sun and the air only: plants are the
+  same in January and July.
+* Car paint and glass are flat, and the turf's blotches are uniform.
+
 ## Reproducibility
 
 Each purpose (layout, recipe numbers, sun, air, view, the two seeds) has its own generator from
-`SeedSequence(seed, spawn_key=(0, i, purpose))`; the split comes from
+`SeedSequence(seed, spawn_key=(0, i, purpose))` (the lawn-or-car-park choice has its own); the split comes from
 `spawn_key=(1, block)`. So scene 57 is the same drawn alone, in any order and with any `count`.
 `condition` is drawn to two decimals: with more, the car park recipe can write turf shares that
 add to 1.0001, which the scene document refuses.
@@ -76,10 +95,22 @@ and `json` read them.
 | `abundance.npy` | float32 `(rows, columns, 8)`: the share of each surface |
 | `mask_instance.png` | uint16: the object in each pixel; 0 the ground or nothing |
 | `shadow.tif` | float32: the shaded share of each pixel |
-| `annotations.json` | the vehicles the chip shows: COCO `bbox`, uncompressed RLE `segmentation`, `area`, `iscrowd` |
-| `chip.json` | band centres, class and surface names, calibration, noise, saturated share |
+| `annotations.json` | COCO: `images`, `annotations`, `categories` (only `vehicle`) |
+| `chip.json` | the draw (for a dataset), band names and centres, class and surface names, calibration, noise, saturated share, the run's input hash, seed, versions, pack hashes and assets, and a SHA-256 of the values in each image |
+| `ATTRIBUTION.md` | the run's credits: keep it with the chip |
 
-**Vehicles.** A vehicle is listed only if at least one of its pixels shows: none that lies
+Each TIFF's `ImageDescription` is JSON with `quantity`, `unit`, `bands` (names),
+`wavelength_nm`, `scale` (1: values are stored as they are) and `nodata` (NaN). Chips have **no
+georeference**: pixels are not tied to a map (the ground pixel is `gsd_m` in `chip.json`).
+The hashes are of decoded values, so they compare across machines whose compressors differ.
+
+**Ground.** The ground object's pixels are `vegetation` where `mask_surface.png` is grass or
+foliage and `ground` elsewhere, in lawns and in car parks alike. Grime counts as asphalt on the
+ground and as `other` on objects; bare `dirt` counts as soil.
+
+**Vehicles.** An annotation has a unique `id` (`image_id * 65536 + instance_id`), `image_id`,
+`category_id` 1, the library `asset_id` and `kind` (null for a plain shape), box, uncompressed
+RLE, `area` and `iscrowd`. A vehicle is listed only if at least one of its pixels shows: none that lies
 outside the image or is wholly hidden. Box, mask and `area` cover the visible pixels only (no
 amodal boxes). `visible_fraction` is the visible pixels over the vehicle's whole silhouette as
 the camera would see it unobstructed, so trees and the image edge both lower it.
@@ -93,8 +124,13 @@ them differently.
 
 **The image.** The run's detector adds shot, read, dark and quantisation noise; the digital
 numbers are turned back into radiance with one linear calibration per band
-(`orss.instrument.calibration`, rounding at most half a DN) and into reflectance with the run's
-own factor. There is **no optical blur or motion blur** (WP-1.7d): images are sharper than a
+(`orss.instrument.calibration`, rounding at most half a DN):
+
+    radiance = gain * DN + offset            (gain, offset: chip.json, per band)
+    reflectance = radiance * reflectance_per_radiance
+
+where the last factor is the run's own, pi / (E_toa cos(solar zenith)), E_toa being the band's
+solar irradiance above the atmosphere. There is **no optical blur or motion blur** (WP-1.7d): images are sharper than a
 real camera's. The renderer's sampling noise comes on top of the sensor's; `chip.json` gives
 both for the median sunlit and shadowed pixel. The renderer's figure is its own upper estimate.
 

@@ -18,7 +18,7 @@ def test_wp27_p2_a_minimal_document_has_the_stated_defaults() -> None:
     assert spec.count == 100
     assert spec.samples_per_pixel.car_park == 64
     assert spec.sensor.chip_px == 256
-    assert len(spec.held_out_assets) == 8
+    assert len(spec.held_out_assets) == 9
     assert [b.id for b in spec.sensor.bands.items] == ["blue", "green", "red", "red_edge", "nir"]
 
 

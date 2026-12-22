@@ -36,9 +36,9 @@ Reason: explicit distributions in the document, no hidden randomness.
 - TIFF (tifffile, already a dependency) and PNG (Pillow) load without ORSS; no new dependencies. STAC: later (scenes have no real place). TorchGeo: the folder pairs suit a `NonGeoDataset`; a loader comes with the pilot.
 ## 3. Splits
 - Unit of splitting is the **scene**; all crops and any re-imaging of it share a split.
-- A car park's layout depends on bays, rows and standard, not on the seed: the bay counts are partitioned between splits, interleaved (not in ranges), so no layout crosses splits and size does not separate them. Lawn sizes are continuous.
+- A car park's layout depends on bays, rows and standard, not on the seed. The unit held out is the site (same rows and outline), interleaved between splits. It does not separate layouts: every val and test car park's bays lie on those of a training car park (docs/datasets.md).
 - Scene index maps to a split by a seeded permutation within blocks of 20 (14 train, 2 val, 2 test, 2 test_assets); stable when the set grows.
-- 8 of the 37 vehicle models, at least one per kind, listed in the dataset document, appear **only** in `test_assets`; train, val and test never see them. This needs a filtered asset library (no recipe change expected).
+- 9 of the 37 vehicle models, at least one per kind, listed in the dataset document, appear **only** in `test_assets`; train, val and test never see them. This needs a filtered asset library (no recipe change expected).
 - Not held out: library spectra, hand-drawn car paints, building and tree models (stated in the card).
 ## 4. Cheap chips without dependence
 - **Recommend: one scene, one render, one chip in v1.** 100 chips are 100 scenes. Revisit with 2-4 crops once the 256²/512² times show what a crop saves.

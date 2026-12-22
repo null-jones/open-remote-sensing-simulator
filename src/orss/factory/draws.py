@@ -10,20 +10,31 @@ of the platform's arithmetic.
 import calendar
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 import numpy as np
 
 from orss.atmosphere.sun import solar_position
 from orss.errors import OrssError
-from orss.factory.spec import SPLITS, DatasetSpec, Range, interleaved
+from orss.factory.spec import SPLITS, DatasetSpec, Range, bay_sites, interleaved
 
-__all__ = ["AirDraw", "SceneDraw", "SunDraw", "ViewDraw", "describe", "draw_scene", "split_of"]
+__all__ = [
+    "AirDraw",
+    "SceneDraw",
+    "SunDraw",
+    "ViewDraw",
+    "describe",
+    "draw_facts",
+    "draw_scene",
+    "split_of",
+]
 
 _SCENE, _SPLIT = 0, 1
-_LAYOUT, _NUMBERS, _SUN, _AIR, _VIEW, _RECIPE_SEED, _RENDER_SEED = range(7)
-_SUMMER = range(4, 10)
+_LAYOUT, _NUMBERS, _SUN, _AIR, _VIEW, _RECIPE_SEED, _RENDER_SEED, _RECIPE, _EMPTY = range(9)
+_SUMMER = range(4, 10)  # north of the equator; the other months south of it
+_TROPIC_DEG = 23.44
+_SEASONS = ("winter", "spring", "summer", "autumn")
 _SUN_TRIES = 10_000
 
 
@@ -67,6 +78,9 @@ class SceneDraw:
     index: int
     split: str
     recipe: str
+    season: str
+    """Of the date and hemisphere (the calendar quarters shifted by a month). The sun and the
+    air follow it; the plants and the ground do not."""
     parameters: Mapping[str, object]
     sun: SunDraw
     air: AirDraw
@@ -109,10 +123,17 @@ def split_of(spec: DatasetSpec, index: int) -> str:
 
 
 def _bay_counts(spec: DatasetSpec, split: str) -> list[int]:
-    """The bay counts that only ``split`` uses."""
+    """The bay counts of the sites that only ``split`` uses."""
     pattern = interleaved(spec.splits.counts())
-    low, high = spec.car_park.bays.min, spec.car_park.bays.max
-    return [n for i, n in enumerate(range(low, high + 1)) if pattern[i % len(pattern)] == split]
+    sites = bay_sites(spec.car_park.bays.min, spec.car_park.bays.max)
+    return [n for i, site in enumerate(sites) if pattern[i % len(pattern)] == split for n in site]
+
+
+def _occupancy(spec: DatasetSpec, index: int, numbers: np.random.Generator) -> float:
+    """Drawn, or 0 for ``empty_share`` of the car parks, so that asphalt does not mean cars."""
+    drawn = _uniform(numbers, spec.car_park.occupancy)
+    empty = float(_stream(spec, index, _EMPTY).random()) < spec.car_park.empty_share
+    return 0.0 if empty else drawn
 
 
 def _car_park(spec: DatasetSpec, index: int, split: str) -> dict[str, object]:
@@ -125,7 +146,7 @@ def _car_park(spec: DatasetSpec, index: int, split: str) -> dict[str, object]:
         # UK bays take no full-size van, dual-rear-wheel pickup or truck: test_assets uses US
         # bays, which take every held-out model.
         "standard": "uk" if uk and split != "test_assets" else "us",
-        "occupancy": _uniform(numbers, spec.car_park.occupancy),
+        "occupancy": _occupancy(spec, index, numbers),
         "condition": _condition(numbers, spec.car_park.condition),
         "seed": _seed(spec, index, _RECIPE_SEED),
     }
@@ -167,16 +188,26 @@ def _sun(spec: DatasetSpec, index: int) -> SunDraw:
     )
 
 
-def _air(spec: DatasetSpec, index: int, time_utc: str) -> AirDraw:
+def _summer(time_utc: str, latitude_deg: float) -> bool:
+    return (int(time_utc[5:7]) in _SUMMER) == (latitude_deg >= 0)
+
+
+def _season(time_utc: str, latitude_deg: float) -> str:
+    quarter = int(time_utc[5:7]) % 12 // 3  # December to February is 0
+    return _SEASONS[(quarter + (0 if latitude_deg >= 0 else 2)) % 4]
+
+
+def _air(spec: DatasetSpec, index: int, time_utc: str, latitude_deg: float) -> AirDraw:
     rng, air = _stream(spec, index, _AIR), spec.air
-    summer = int(time_utc[5:7]) in _SUMMER
+    tropical = abs(latitude_deg) <= _TROPIC_DEG
+    summer = tropical or _summer(time_utc, latitude_deg)
     kinds = ("continental", "urban", "maritime")
     shares = np.array([air.continental_share, air.urban_share, air.maritime_share])
     aod = math.exp(math.log(air.aod_550nm_median) + air.aod_550nm_sigma_ln * rng.standard_normal())
     aod = min(max(aod, air.aod_550nm_limits.min), air.aod_550nm_limits.max)
     water = _uniform(rng, air.water_vapour_summer_cm if summer else air.water_vapour_winter_cm)
     return AirDraw(
-        "midlatitude_summer" if summer else "midlatitude_winter",
+        "tropical" if tropical else "midlatitude_summer" if summer else "midlatitude_winter",
         kinds[int(rng.choice(3, p=shares / shares.sum()))],
         round(aod, 4),
         water,
@@ -202,8 +233,7 @@ def draw_scene(spec: DatasetSpec, index: int) -> SceneDraw:
         raise OrssError(f"a scene's number is 0 or more; got {index}")
     split = split_of(spec, index)
     lawn = (
-        split != "test_assets"
-        and float(_stream(spec, index, _RENDER_SEED).random()) < spec.lawn.share
+        split != "test_assets" and float(_stream(spec, index, _RECIPE).random()) < spec.lawn.share
     )
     recipe = "lawn" if lawn else "car_park"
     sun = _sun(spec, index)
@@ -211,13 +241,22 @@ def draw_scene(spec: DatasetSpec, index: int) -> SceneDraw:
         index,
         split,
         recipe,
+        _season(sun.time_utc, sun.latitude_deg),
         _lawn(spec, index) if lawn else _car_park(spec, index, split),
         sun,
-        _air(spec, index, sun.time_utc),
+        _air(spec, index, sun.time_utc, sun.latitude_deg),
         _view(spec, index),
         spec.samples_per_pixel.lawn if lawn else spec.samples_per_pixel.car_park,
         _seed(spec, index, _RENDER_SEED),
     )
+
+
+def draw_facts(spec: DatasetSpec, draw: SceneDraw) -> dict[str, object]:
+    """Everything drawn for a scene, as plain data, with the dataset's seed."""
+    facts = asdict(replace(draw, parameters=dict(draw.parameters)))
+    facts["scene"] = facts.pop("index")
+    facts["dataset_seed"] = spec.seed
+    return facts
 
 
 def describe(draw: SceneDraw) -> str:
@@ -228,7 +267,8 @@ def describe(draw: SceneDraw) -> str:
         [
             f"scene {draw.index}: {draw.split}, {draw.recipe}",
             f"  {numbers}",
-            f"  {sun.time_utc} at {sun.latitude_deg} N: sun zenith {sun.solar_zenith_deg}, "
+            f"  {sun.time_utc} ({draw.season}) at {abs(sun.latitude_deg)} "
+            f"{'N' if sun.latitude_deg >= 0 else 'S'}: sun zenith {sun.solar_zenith_deg}, "
             f"azimuth {sun.solar_azimuth_deg}",
             f"  {air.profile}, {air.aerosol_type}, AOD550 {air.aod_550nm}, water vapour "
             f"{air.water_vapour_cm} cm",

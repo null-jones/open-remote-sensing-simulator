@@ -131,7 +131,14 @@ def scene_documents(
     spec: DatasetSpec, draw: SceneDraw, library: AssetLibrary | None = None
 ) -> SceneDocuments:
     """The documents of one drawn scene. Without a library, vehicles and trees are simple
-    shapes (and ``test_assets`` means nothing)."""
+    shapes (and ``test_assets`` means nothing).
+
+    Raises:
+        AssetLibraryError: ``held_out_assets`` does not fit the library
+            (:func:`check_held_out`).
+    """
+    if library is not None:
+        check_held_out(spec, library)
     width, depth = _extent_m(draw)
     east, north = draw.view.offset_share
     air = draw.air

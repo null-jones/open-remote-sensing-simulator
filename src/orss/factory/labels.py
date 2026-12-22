@@ -15,7 +15,6 @@ from PIL import Image, ImageDraw
 
 from orss.errors import OrssError
 from orss.render.assets import AssetFiles
-from orss.render.camera import Camera
 from orss.render.geometry import (
     TriangleMesh,
     box_mesh,
@@ -26,6 +25,7 @@ from orss.render.geometry import (
 )
 from orss.render.meshio import load_mesh
 from orss.scene.spec.models import Box, Cylinder, Mesh, Plane, SceneSpec, Sphere
+from orss.services.geometry.camera import Camera
 
 __all__ = [
     "CLASSES",
@@ -35,7 +35,7 @@ __all__ = [
     "Silhouette",
     "VehicleLabel",
     "class_map",
-    "project",
+    "ground_classes",
     "silhouettes",
     "surface_abundance",
     "surface_map",
@@ -66,21 +66,22 @@ MIN_VISIBLE_PX = 20
 
 _SUPERSAMPLE = 4
 # Material names without the ``illustrative_`` prefix of hand-drawn spectra. Cracks, their
-# sealant and oil lie on the pavement and count as it.
+# sealant and oil lie on the pavement and count as it; grime does on the ground only.
 _SURFACE_OF = {
     "asphalt": ("asphalt", "asphalt_polished", "asphalt_patch", "crack", "crack_shade",
-                "sealant", "oil", "grime"),
+                "sealant", "oil"),
     "concrete": ("concrete", "concrete_new"),
     "paint": ("line_paint", "white_paint", "yellow_paint"),
     "grass": ("grass_lush", "grass_thin", "grass_dry", "thatch"),
-    "soil": ("soil",),
+    "soil": ("soil", "dirt"),
     "foliage": ("leaves", "needles", "weeds"),
     "roof": ("roof",),
     "other": ("aluminium", "bark", "car_black", "car_blue", "car_brown", "car_dirt",
               "car_green", "car_grey", "car_red", "car_silver", "car_white", "car_yellow",
-              "dirt", "fabric", "galvanised", "glass", "litter", "metal", "plastic", "rubber"),
+              "fabric", "galvanised", "glass", "litter", "metal", "plastic", "rubber"),
 }  # fmt: skip
 _SURFACE_INDEX = {m: SURFACES.index(s) for s, names in _SURFACE_OF.items() for m in names}
+_SURFACE_INDEX["grime"] = SURFACES.index("asphalt")  # on the ground; see surface_abundance
 
 
 def surface_index(material: str) -> int:
@@ -112,12 +113,19 @@ def class_map(mask: NDArray[Any], names: Mapping[str, str]) -> NDArray[np.uint8]
     return out
 
 
-def surface_abundance(abundance: NDArray[Any], materials: list[str]) -> NDArray[np.float32]:
+def surface_abundance(
+    abundance: NDArray[Any], materials: list[str], ground: NDArray[np.bool_]
+) -> NDArray[np.float32]:
     """``(rows, columns, len(SURFACES))``: the run's abundances ``(rows, columns, materials)``
-    summed by surface group (fractions of the pixel)."""
+    summed by surface group (fractions of the pixel). Grime counts as asphalt in ``ground``
+    pixels and as ``other`` on objects."""
     out = np.zeros((*abundance.shape[:2], len(SURFACES)), np.float32)
     for i, material in enumerate(materials):
-        out[:, :, surface_index(material)] += abundance[:, :, i]
+        if material.removeprefix("illustrative_") == "grime":
+            out[:, :, SURFACES.index("asphalt")] += np.where(ground, abundance[:, :, i], 0)
+            out[:, :, SURFACES.index("other")] += np.where(ground, 0, abundance[:, :, i])
+        else:
+            out[:, :, surface_index(material)] += abundance[:, :, i]
     return out
 
 
@@ -127,17 +135,6 @@ def surface_map(grouped: NDArray[np.float32]) -> NDArray[np.uint8]:
     out = np.argmax(grouped, axis=2).astype(np.uint8)
     out[grouped.sum(axis=2) <= 0] = NO_LABEL
     return out
-
-
-def project(camera: Camera, points_m: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Image coordinates ``(n, 2)``, u across and v down in pixels, of points ``(n, 3)`` in
-    metres, seen by a perspective camera: the inverse of ``Camera.rays``."""
-    right, up, forward = camera.axes
-    relative = points_m - camera.position_m
-    scale = camera.altitude_m / (relative @ forward) / camera.gsd_m
-    u = camera.cols / 2 + (relative @ right) * scale
-    v = camera.rows / 2 - (relative @ up) * scale
-    return np.stack([u, v], axis=1)
 
 
 @dataclass(frozen=True)
@@ -200,7 +197,7 @@ def silhouettes(
             matrix = transform_matrix(t.translation_m, t.rotation_deg, t.scale)
             matrix[:, :3] *= size
             placed = mesh.vertices @ matrix[:, :3].T + matrix[:, 3]
-            polygons.append(project(camera, placed)[mesh.faces])
+            polygons.append(camera.project(placed)[0][mesh.faces])
         if not polygons:
             raise OrssError(f"the scene has no object with instance id {wanted}")
         triangles = np.concatenate(polygons) * _SUPERSAMPLE
@@ -212,11 +209,25 @@ def silhouettes(
             draw.polygon([(float(x), float(y)) for x, y in triangle], fill=1)
         covered = _area(np.asarray(canvas))
         x0, y0 = -low
-        width, height = camera.cols * _SUPERSAMPLE, camera.rows * _SUPERSAMPLE
+        width, height = camera.columns * _SUPERSAMPLE, camera.rows * _SUPERSAMPLE
         inside = covered[max(y0, 0) : max(y0 + height, 0), max(x0, 0) : max(x0 + width, 0)]
         out[wanted] = Silhouette(
             float(covered.sum()) / _SUPERSAMPLE**2, float(inside.sum()) / _SUPERSAMPLE**2
         )
+    return out
+
+
+def ground_classes(
+    classes: NDArray[np.uint8], surfaces: NDArray[np.uint8], ground: NDArray[np.bool_]
+) -> NDArray[np.uint8]:
+    """``classes`` with the ground object's pixels classed by what they show, not by what the
+    recipe calls its ground: ``vegetation`` where the surface group (:func:`surface_map`) is
+    grass or foliage, else ``ground``. Pixels of other objects and :data:`NO_LABEL` stay."""
+    plants = np.isin(surfaces, [SURFACES.index("grass"), SURFACES.index("foliage")])
+    chosen = ground & (classes != NO_LABEL)
+    out = classes.copy()
+    out[chosen & plants] = CLASSES.index("vegetation")
+    out[chosen & ~plants] = CLASSES.index("ground")
     return out
 
 

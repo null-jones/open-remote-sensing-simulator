@@ -64,6 +64,35 @@ def test_wp27_p2_a_scene_gives_four_valid_documents_that_agree(tmp_path: Path, r
     assert documents.run["seed"] == draw.render_seed
 
 
+def test_wp27_p2_the_documents_say_what_was_drawn() -> None:
+    spec = dataset()
+    for recipe in ("car_park", "lawn"):
+        draw = first(spec, recipe)
+        documents = scene_documents(spec, draw)
+        assert documents.scene["origin"]["latitude_deg"] == draw.sun.latitude_deg
+        model = documents.atmosphere["model"]
+        assert (model["profile"], model["aerosol_type"], model["aod_550nm"]) == (
+            draw.air.profile,
+            draw.air.aerosol_type,
+            draw.air.aod_550nm,
+        )
+        assert model["water_vapour_cm"] == draw.air.water_vapour_cm
+        assert documents.run["acquisition"]["view_azimuth_deg"] == draw.view.view_azimuth_deg
+    draw = first(spec, "lawn")
+    east, north = draw.view.offset_share
+    width, depth = float(draw.parameters["width_m"]), float(draw.parameters["depth_m"])  # type: ignore[arg-type]
+    assert abs(width - depth) > 1
+    offset = scene_documents(spec, draw).run["acquisition"]["scene_centre_offset_m"]
+    # written to the millimetre
+    assert offset == pytest.approx([east * width, north * depth], abs=6e-4)
+
+
+def test_wp27_p2_scene_documents_refuses_a_wrong_held_out_list(library: AssetLibrary) -> None:
+    spec = dataset(held_out_assets=("hatchback_superminni",))
+    with pytest.raises(AssetLibraryError, match="held_out_assets"):
+        scene_documents(spec, first(spec, "car_park"), library)
+
+
 def test_wp27_p2_a_drawn_document_is_reproducible(library: AssetLibrary) -> None:
     spec = dataset(held_out_assets=HELD)
     draw = first(spec, "car_park")
@@ -146,7 +175,7 @@ def test_wp27_p2_the_default_held_out_models_suit_the_real_library() -> None:
     library = AssetLibrary.open([REAL_LIBRARY])
     spec = dataset()
     check_held_out(spec, library)
-    assert len(spec.held_out_assets) == 8
+    assert len(spec.held_out_assets) == 9
     # a scene of each split builds, and test_assets parks held-out models only
     for split in SPLITS:
         documents = scene_documents(spec, first(spec, "car_park", split), library)

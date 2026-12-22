@@ -6,11 +6,14 @@ the choices of the mini dataset (docs/datasets.md); none of the distributions is
 of real car parks, lawns or weather.
 """
 
+import importlib
+from functools import lru_cache
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import AllowInfNan, Field, Strict, model_validator
 
 from orss.instrument.spec.models import BandList, Detector
+from orss.scene.recipes import CarParkParams
 from orss.specs.base import (
     Metadata,
     Problem,
@@ -21,7 +24,18 @@ from orss.specs.base import (
 )
 from orss.specs.codes import IssueCode
 
-__all__ = ["SPLITS", "DatasetSpec", "IntRange", "Range", "SplitCounts", "interleaved"]
+__all__ = [
+    "SPLITS",
+    "DatasetSpec",
+    "IntRange",
+    "Range",
+    "SplitCounts",
+    "bay_sites",
+    "interleaved",
+]
+
+# the package's ``car_park`` is the function; the module has the layout
+_CAR_PARK = importlib.import_module("orss.scene.recipes.car_park")
 
 SPLITS = ("train", "val", "test", "test_assets")
 """``test_assets`` scenes are car parks with only the held-out vehicle models."""
@@ -50,6 +64,34 @@ def interleaved(counts: tuple[int, ...]) -> tuple[str, ...]:
         current[chosen] -= total
         out.append(SPLITS[chosen])
     return tuple(out)
+
+
+@lru_cache(maxsize=64)
+def bay_sites(low: int, high: int) -> tuple[tuple[int, ...], ...]:
+    """The bay counts from ``low`` to ``high``, grouped by site: counts whose car park has the
+    same number of rows and the same outline, with UK or with US bays. Neighbouring counts
+    differ by a bay or two on the same site, so one split must take the whole group.
+
+    Groups are in ascending order of their first count.
+    """
+    group = {n: n for n in range(low, high + 1)}
+
+    def first(n: int) -> int:
+        while group[n] != n:
+            n = group[n]
+        return n
+
+    for standard in ("uk", "us"):
+        seen: dict[tuple[int, float, float], int] = {}
+        for n in range(low, high + 1):
+            plan = _CAR_PARK.layout(CarParkParams.model_validate({"bays": n, "standard": standard}))
+            key = (len(plan.rows), round(plan.width_m, 3), round(plan.depth_m, 3))
+            a, b = first(seen.setdefault(key, n)), first(n)
+            group[max(a, b)] = min(a, b)
+    sites: dict[int, list[int]] = {}
+    for n in range(low, high + 1):
+        sites.setdefault(first(n), []).append(n)
+    return tuple(tuple(v) for _, v in sorted(sites.items()))
 
 
 def _ordered(name: str, low: float, high: float) -> list[Problem]:
@@ -134,11 +176,16 @@ class CarParks(SpecModel):
 
     bays: IntRange = Field(
         default_factory=lambda: IntRange(min=16, max=48),
-        description="Bay counts. The counts are divided between the splits, interleaved, so "
-        "that no layout is in two splits.",
+        description="Bay counts. Counts with the same rows and outline (a site) go to one "
+        "split, the sites interleaved between the splits (bay_sites).",
     )
     occupancy: Range = _span(0.1, 0.95)
     condition: Range = _span(0.0, 1.0)
+    empty_share: Share = Field(
+        default=0.05,
+        description="Share of the car parks with no car (occupancy 0), so that asphalt does "
+        "not mean cars.",
+    )
     uk_share: Share = Field(
         default=0.5,
         description="Share with UK bays; the rest are US. test_assets scenes are all US.",
@@ -227,7 +274,20 @@ class Air(SpecModel):
 
     @model_validator(mode="after")
     def _check(self) -> Self:
-        problems = (
+        low, high = self.aod_550nm_limits.min, self.aod_550nm_limits.max
+        inside = (
+            []
+            if low <= self.aod_550nm_median <= high
+            else [
+                Problem(
+                    ("aod_550nm_median",),
+                    IssueCode.OUT_OF_RANGE,
+                    f"must lie within aod_550nm_limits, {low:g} to {high:g}",
+                    self.aod_550nm_median,
+                )
+            ]
+        )
+        problems = inside + (
             _within("aod_550nm_limits", self.aod_550nm_limits, 0, 5)
             + _within("water_vapour_summer_cm", self.water_vapour_summer_cm, 0, 10)
             + _within("water_vapour_winter_cm", self.water_vapour_winter_cm, 0, 10)
@@ -275,6 +335,9 @@ def _bands() -> BandList:
     return BandList.model_validate({"type": "list", "items": items})
 
 
+_SILICON_NM = (400.0, 1000.0)  # what a silicon camera detects, roughly
+
+
 class ChipSensor(SpecModel):
     """The one camera of the dataset: a framing camera whose focal length follows from the
     ground pixel drawn. The default is the generic five-band camera of
@@ -301,6 +364,36 @@ class ChipSensor(SpecModel):
     altitude_m: Number = Field(default=120.0, ge=20, le=10_000)
     pixel_pitch_um: Number = Field(default=3.75, ge=0.5, le=100)
     chip_px: StrictInt = Field(default=256, ge=16, le=2048)
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        low, high = _SILICON_NM
+        problems = [
+            Problem(
+                ("bands", "items", i, "center_nm"),
+                IssueCode.OUT_OF_RANGE,
+                f"the band must lie within {low:g} to {high:g} nm, a silicon camera's range",
+                band.center_nm,
+            )
+            for i, band in enumerate(self.bands.items)
+            if not (low <= band.center_nm - (band.fwhm_nm or 0) / 2)
+            or not (band.center_nm + (band.fwhm_nm or 0) / 2 <= high)
+        ]
+        whole: set[int] = set()
+        for i, band in enumerate(self.bands.items):
+            if round(band.center_nm) in whole:
+                problems.append(
+                    Problem(
+                        ("bands", "items", i, "center_nm"),
+                        IssueCode.OUT_OF_RANGE,
+                        "rounds to the same nanometre as another band; the run's noise layers "
+                        "are named by whole nanometres",
+                        band.center_nm,
+                    )
+                )
+            whole.add(round(band.center_nm))
+        raise_problems(problems)
+        return self
 
 
 class Samples(SpecModel):
@@ -330,6 +423,8 @@ class DatasetSpec(SpecModel):
                 "sports_car_mid_engine",
                 "van_full_size",
                 "pickup_dual_rear_wheel",
+                # the same truck with and without its deflector: both or neither
+                "truck_box_cabover",
                 "truck_box_cabover_deflector",
             ),
             max_length=100,
@@ -362,17 +457,17 @@ class DatasetSpec(SpecModel):
                     "needs a model while splits.test_assets is above 0",
                 )
             )
-        # every split that has car parks needs a bay count of its own
+        # every split that has car parks needs a site of its own
         if self.lawn.share < 1:
             pattern = interleaved(self.splits.counts())
-            count = self.car_park.bays.max - self.car_park.bays.min + 1
+            count = len(bay_sites(self.car_park.bays.min, self.car_park.bays.max))
             found = {pattern[i % len(pattern)] for i in range(count)}
             if missing := sorted(set(pattern) - found):
                 problems.append(
                     Problem(
                         ("car_park", "bays"),
                         IssueCode.OUT_OF_RANGE,
-                        f"has {count} counts, too few for every split to have one of its own "
+                        f"has {count} sites, too few for every split to have one of its own "
                         f"(none for {', '.join(missing)}); widen min to max",
                         count,
                     )

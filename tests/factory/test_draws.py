@@ -2,22 +2,28 @@
 
 from __future__ import annotations
 
+import json
 import random
 from collections import Counter
 from datetime import datetime
 
+import numpy as np
 import pytest
 
 from orss.atmosphere.sun import solar_position
 from orss.errors import OrssError
-from orss.factory.draws import SceneDraw, describe, draw_scene, split_of
-from orss.factory.spec import SPLITS, DatasetSpec, interleaved
+from orss.factory.draws import SceneDraw, describe, draw_facts, draw_scene, split_of
+from orss.factory.spec import SPLITS, DatasetSpec, bay_sites, interleaved
 
 
 def dataset(**fields: object) -> DatasetSpec:
     return DatasetSpec.model_validate(
         {"kind": "dataset", "schema_version": 0, "seed": 1234, **fields}
     )
+
+
+def _band(centre_nm: float, name: str = "a") -> dict[str, object]:
+    return {"id": name, "center_nm": centre_nm, "fwhm_nm": 20.0}
 
 
 @pytest.fixture(scope="module")
@@ -128,3 +134,130 @@ def test_wp27_p2_a_sun_never_high_enough_says_what_to_change() -> None:
     spec = dataset(sun={"hour_utc": {"min": 0, "max": 0.5}, "latitude_deg": {"min": 40, "max": 41}})
     with pytest.raises(OrssError, match=r"sun\.hour_utc"):
         draw_scene(spec, 0)
+
+
+def test_wp27_p2_no_site_is_in_two_splits(draws: list[SceneDraw]) -> None:
+    """A site is one outline and number of rows: neighbouring bay counts share it."""
+    sites = bay_sites(16, 48)
+    assert sorted(n for site in sites for n in site) == list(range(16, 49))
+    assert len(sites) == 18
+    assert (31, 32) in sites
+    site_of = {n: i for i, site in enumerate(sites) for n in site}
+    splits: dict[int, set[str]] = {}
+    for d in draws:
+        if d.recipe == "car_park":
+            splits.setdefault(site_of[int(d.parameters["bays"])], set()).add(d.split)  # type: ignore[call-overload]
+    assert all(len(found) == 1 for found in splits.values())
+    assert set().union(*splits.values()) == set(SPLITS)
+
+
+def test_wp27_p2_too_few_sites_for_the_splits_are_refused() -> None:
+    with pytest.raises(Exception, match="has 1 sites, too few"):
+        dataset(car_park={"bays": {"min": 16, "max": 18}})
+
+
+def test_wp27_p2_the_parts_of_a_draw_vary_on_their_own(draws: list[SceneDraw]) -> None:
+    parks = [d for d in draws if d.recipe == "car_park"]
+    lawns = [d for d in draws if d.recipe == "lawn"]
+    assert all(d.render_seed != d.parameters["seed"] for d in draws)
+    assert all(d.view.view_azimuth_deg != d.view.image_top_azimuth_deg for d in draws)
+    assert {d.air.aerosol_type for d in draws} == {"continental", "urban", "maritime"}
+    # log-normal with sigma 0.5: the quartiles are a factor exp(0.67) = 2 apart
+    low, high = np.quantile([d.air.aod_550nm for d in draws], [0.25, 0.75])
+    assert high / low == pytest.approx(1.96, rel=0.2, abs=0)
+    assert {d.parameters["trees"] for d in lawns} == set(range(7))
+    # bays and occupancy come from separate streams: |r| under 5 / sqrt(n)
+    trained = [d for d in parks if d.split == "train" and d.parameters["occupancy"]]
+    r = np.corrcoef(
+        [d.parameters["bays"] for d in trained], [d.parameters["occupancy"] for d in trained]
+    )[0, 1]
+    assert abs(r) < 5 / np.sqrt(len(trained))
+
+
+def test_wp27_p2_the_blocks_are_shuffled_each_on_its_own() -> None:
+    spec = dataset()
+    blocks = [tuple(split_of(spec, 20 * b + i) for i in range(20)) for b in range(8)]
+    assert len(set(blocks)) == 8
+
+
+def test_wp27_p2_a_few_car_parks_are_empty() -> None:
+    spec = dataset()
+    parks = [d for i in range(1200) if (d := draw_scene(spec, i)).recipe == "car_park"]
+    share = sum(d.parameters["occupancy"] == 0 for d in parks) / len(parks)
+    # binomial, p 0.05, n about 980: 5 standard errors is 0.035
+    assert share == pytest.approx(0.05, abs=0.035)
+    none = dataset(car_park={"empty_share": 0.0})
+    assert all(draw_scene(none, i).parameters.get("occupancy", 1) != 0 for i in range(200))
+
+
+def test_wp27_p2_south_of_the_equator_the_seasons_are_the_other_way() -> None:
+    spec = dataset(sun={"latitude_deg": {"min": -50, "max": -35}})
+    found = [draw_scene(spec, i) for i in range(60)]
+    for d in found:
+        month = int(d.sun.time_utc[5:7])
+        summer = not 4 <= month <= 9
+        assert d.air.profile == f"midlatitude_{'summer' if summer else 'winter'}"
+        if month in (12, 1, 2):
+            assert d.season == "summer"
+        if month in (6, 7, 8):
+            assert d.season == "winter"
+        assert " S: " in describe(d)
+
+
+def test_wp27_p2_the_tropics_take_the_tropical_profile() -> None:
+    spec = dataset(sun={"latitude_deg": {"min": -20, "max": 20}})
+    found = [draw_scene(spec, i) for i in range(30)]
+    assert {d.air.profile for d in found} == {"tropical"}
+    assert all(1.5 <= d.air.water_vapour_cm <= 4.0 for d in found)
+
+
+def test_wp27_p2_north_of_the_equator_the_seasons_follow_the_months(
+    draws: list[SceneDraw],
+) -> None:
+    names = {12: "winter", 1: "winter", 2: "winter", 3: "spring", 6: "summer", 9: "autumn"}
+    seen = 0
+    for d in draws:
+        month = int(d.sun.time_utc[5:7])
+        if month in names:
+            assert d.season == names[month]
+            seen += 1
+    assert seen > 100
+    assert " N: " in describe(draws[0])
+
+
+def test_wp27_p2_the_facts_of_a_draw_are_plain_data() -> None:
+    spec = dataset()
+    draw = draw_scene(spec, 5)
+    facts = json.loads(json.dumps(draw_facts(spec, draw)))
+    assert (facts["scene"], facts["dataset_seed"], facts["render_seed"]) == (
+        5,
+        1234,
+        draw.render_seed,
+    )
+    assert facts["sun"]["time_utc"] == draw.sun.time_utc
+    assert facts["air"]["aod_550nm"] == draw.air.aod_550nm
+    assert facts["view"]["gsd_m"] == draw.view.gsd_m
+
+
+@pytest.mark.parametrize(
+    ("change", "says"),
+    [
+        ({"air": {"aod_550nm_median": 0.7}}, "within aod_550nm_limits"),
+        ({"air": {"aod_550nm_median": 0.02}}, "within aod_550nm_limits"),
+        (
+            {"sensor": {"bands": {"type": "list", "items": [_band(1300.0)]}}},
+            "silicon camera",
+        ),
+        (
+            {"sensor": {"bands": {"type": "list", "items": [_band(395.0)]}}},
+            "silicon camera",
+        ),
+        (
+            {"sensor": {"bands": {"type": "list", "items": [_band(560.1), _band(560.3, "b")]}}},
+            "same nanometre",
+        ),
+    ],
+)
+def test_wp27_p2_impossible_values_are_refused(change: dict[str, object], says: str) -> None:
+    with pytest.raises(Exception, match=says):
+        dataset(**change)

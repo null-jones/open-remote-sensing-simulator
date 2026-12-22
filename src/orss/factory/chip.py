@@ -6,10 +6,15 @@ Optical blur (WP-1.7d) is not modelled; when it is, it belongs in the run, betwe
 radiance and the detector, and reaches the chip through the digital numbers.
 
 The files of a chip (``docs/datasets.md``) open with tifffile, Pillow, NumPy and ``json``.
+They have no georeference.
 """
 
+import hashlib
+import importlib
 import json
 import math
+import shutil
+import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -27,6 +32,7 @@ from orss.factory.labels import (
     SURFACES,
     VehicleLabel,
     class_map,
+    ground_classes,
     surface_abundance,
     surface_map,
     vehicle_labels,
@@ -38,12 +44,19 @@ from orss.instrument import (
     detector_parameters_from_spec,
     radiance_from_dn,
 )
-from orss.instrument.spec.models import SensorSpec
+from orss.instrument.spec.models import FramingCamera, SensorSpec
 from orss.io import read_zarr
-from orss.render.camera import Camera
 from orss.scene.spec.models import SceneSpec
+from orss.services.geometry.camera import Camera
 
 __all__ = ["RGB_WHITE", "draw_overlay", "export_chip"]
+
+# the package's ``car_park`` is the function; the module has the vehicle models
+_CAR_PARK = importlib.import_module("orss.scene.recipes.car_park")
+_MAX_INSTANCE = np.iinfo(np.uint16).max
+_ANNOTATION_IDS = _MAX_INSTANCE + 1  # per image
+_VEHICLE = 1  # the one COCO category
+_ATTRIBUTION = "ATTRIBUTION.md"
 
 RGB_WHITE = 0.45
 """The apparent reflectance shown as white in ``rgb.png``; the same for every chip."""
@@ -63,18 +76,21 @@ _LAYERS = (
 )
 
 
-def _load(run_dir: Path) -> tuple[dict[str, NDArray[Any]], dict[str, Any], list[float]]:
+def _load(
+    run_dir: Path,
+) -> tuple[dict[str, NDArray[Any]], dict[str, Any], list[float], dict[str, Any]]:
     with read_zarr(run_dir / "product.zarr") as product:
         if missing := [name for name in _LAYERS if name not in product.names]:
             raise OrssError(f"the run lacks the layers {', '.join(missing)}; add them to outputs")
         layers = {name: np.asarray(product[name][...]) for name in product.names}
         provenance = product.provenance
         assert provenance is not None  # noqa: S101 - a run product always has one
-        extra = json.loads(provenance.to_json())["extra"]
+        made = json.loads(provenance.to_json())
+        extra = made.pop("extra")
         bands = product["radiance"].bands
         assert bands is not None  # noqa: S101 - a radiance layer always has bands
         centres = [float(c) for c in bands.centre_nm]
-    return layers, extra, centres
+    return layers, extra, centres, made
 
 
 def _camera(extra: Mapping[str, Any]) -> Camera:
@@ -87,9 +103,42 @@ def _camera(extra: Mapping[str, Any]) -> Camera:
         place["sensor_altitude_m"],
         place["view_zenith_deg"],
         place["view_azimuth_deg"],
-        heading_deg=place.get("image_top_azimuth_deg", 0.0),
-        target_m=(east, north, 0.0),
+        target_m=(east, north),
+        image_top_azimuth_deg=place.get("image_top_azimuth_deg", 0.0),
     )
+
+
+def _refuse_other_documents(
+    scene: SceneSpec,
+    sensor: SensorSpec,
+    extra: Mapping[str, Any],
+    centres: list[float],
+    made: Mapping[str, Any],
+    input_hash: str | None,
+) -> None:
+    """Refuse a run that was not made from these documents."""
+    wrong = []
+    if input_hash is not None and made["input_documents_hash"] != input_hash:
+        wrong.append("the input hash")
+    names = {int(k): v for k, v in extra["labels"]["instance_mask"].items() if int(k)}
+    if names != {o.instance_id: k for k, o in scene.objects.items()} and not scene.scatter:
+        wrong.append("the object names")
+    bands = [b.center_nm for b in sensor.band_table()]
+    if len(bands) != len(centres) or not np.allclose(bands, centres, rtol=0, atol=1e-6):
+        wrong.append("the bands")
+    optics, found = sensor.camera, extra["camera"]
+    if isinstance(optics, FramingCamera):
+        altitude = extra["acquisition"]["sensor_altitude_m"]
+        gsd = altitude * optics.pixel_pitch_um * 1e-3 / optics.focal_length_mm
+        if (optics.rows, optics.columns) != (found["rows"], found["columns"]) or not math.isclose(
+            gsd, found["nadir_gsd_m"], rel_tol=1e-9
+        ):
+            wrong.append("the image size or ground pixel")
+    if wrong:
+        raise OrssError(
+            f"the run does not belong to these scene and sensor documents: {', '.join(wrong)} "
+            "differ; pass the documents the run was made from"
+        )
 
 
 def _median(values: NDArray[Any], chosen: NDArray[np.bool_]) -> float | None:
@@ -114,7 +163,7 @@ def _noise(
         record: dict[str, Any] = {"pixels": int(chosen.sum()), "bands": {}}
         for i, centre in enumerate(centres):
             layer = layers.get(f"radiance_noise_{centre:.0f}nm")
-            record["bands"][f"{centre:.0f}"] = {
+            record["bands"][f"{centre:g}"] = {
                 "electrons": _median(signal_e[:, :, i], chosen),
                 "sensor": _median(sensor[:, :, i], chosen),
                 "render": None if layer is None else _median(layer, chosen),
@@ -130,7 +179,26 @@ def _rgb(image: NDArray[np.float32], centres: list[float]) -> NDArray[np.uint8]:
     return pixels
 
 
-def _tiff(path: Path, data: NDArray[Any]) -> None:
+def _tiff(
+    path: Path,
+    data: NDArray[Any],
+    quantity: str,
+    unit: str,
+    bands: list[str],
+    centres_nm: list[float],
+) -> None:
+    """A float32 TIFF whose ImageDescription says, as JSON, what it holds: the quantity, its
+    unit, the names and centres of the bands (in the order of the last axis), ``scale`` (values
+    are stored as they are) and the value for missing data."""
+    description: dict[str, Any] = {
+        "quantity": quantity,
+        "unit": unit,
+        "bands": bands,
+        "scale": 1,
+        "nodata": "NaN",
+    }
+    if bands:
+        description["wavelength_nm"] = centres_nm
     tifffile.imwrite(
         path,
         data,
@@ -138,6 +206,7 @@ def _tiff(path: Path, data: NDArray[Any]) -> None:
         planarconfig="contig" if data.ndim == 3 else None,
         compression="zlib",
         metadata=None,
+        description=json.dumps(description, separators=(",", ":")),
     )
 
 
@@ -180,6 +249,24 @@ def draw_overlay(
     return picture
 
 
+def _digest(data: NDArray[Any]) -> str:
+    """SHA-256 of an array's type, shape and values: the same on every machine that decodes
+    the same pixels, whatever the compressor wrote."""
+    out = hashlib.sha256(f"{data.dtype.str}{data.shape}".encode())
+    out.update(np.ascontiguousarray(data).tobytes())
+    return out.hexdigest()
+
+
+def _vehicle(name: str, scene: SceneSpec) -> tuple[str | None, str | None]:
+    """The asset id and kind of a vehicle object; ``None`` for a plain shape."""
+    path = getattr(scene.objects[name].geometry, "path", None)
+    if path is None:
+        return None, None
+    asset = path.split("/")[-2].rsplit(".", 1)[0]
+    kind = next((k for k, ids in _CAR_PARK.VEHICLE_KINDS.items() if asset in ids), None)
+    return asset, kind
+
+
 def export_chip(
     run_dir: Path,
     scene: SceneSpec,
@@ -188,8 +275,13 @@ def export_chip(
     out: Path,
     chip_id: str,
     facts: Mapping[str, Any] | None = None,
+    *,
+    image_id: int = 0,
+    input_hash: str | None = None,
 ) -> dict[str, Any]:
     """Write the chip of the run in ``run_dir`` into the new folder ``out``.
+
+    The chip is written beside ``out`` and renamed into place, so ``out`` is whole or absent.
 
     Args:
         run_dir: a run's output folder, with the dataset's outputs.
@@ -198,19 +290,34 @@ def export_chip(
         out: the chip's folder; must not exist.
         chip_id: written into ``chip.json``.
         facts: more for ``chip.json`` (the draw, the split).
+        image_id: the COCO image id, unique in the dataset; annotation ids are
+            ``image_id * 65536 + instance_id``.
+        input_hash: the hash of the run's input documents, if known; a run with another one
+            is refused.
 
     Returns:
         The content of ``chip.json``: among others the calibration (W m^-2 sr^-1 nm^-1 per DN
-        and the factor from radiance to apparent reflectance, per band) and the noise of a
-        median sunlit and shadowed pixel, sensor against renderer.
+        and the factor from radiance to apparent reflectance, per band), the noise of a
+        median sunlit and shadowed pixel (sensor against renderer), the run's provenance and
+        a hash of the values in each image file.
 
     Raises:
-        OrssError: the run lacks a layer, or has a class or material the dataset does not know.
+        OrssError: ``out`` exists, the run does not belong to the documents, lacks a layer, or
+            has a class, material or instance id the dataset cannot hold.
     """
-    layers, extra, centres = _load(run_dir)
+    exists = OrssError(f"{out} already exists; a chip is written into a new folder")
+    if out.exists():
+        raise exists
+    layers, extra, centres, made = _load(run_dir)
+    _refuse_other_documents(scene, sensor, extra, centres, made, input_hash)
+    if int(layers["instance_mask"].max()) > _MAX_INSTANCE:
+        raise OrssError(
+            f"instance ids above {_MAX_INSTANCE} do not fit mask_instance.png (16 bits)"
+        )
     camera = _camera(extra)
-    lows = [b.center_nm - 3 * b.fwhm_nm for b in sensor.band_table() if b.fwhm_nm]
-    highs = [b.center_nm + 3 * b.fwhm_nm for b in sensor.band_table() if b.fwhm_nm]
+    table = sensor.band_table()
+    lows = [b.center_nm - 3 * b.fwhm_nm for b in table if b.fwhm_nm]
+    highs = [b.center_nm + 3 * b.fwhm_nm for b in table if b.fwhm_nm]
     grid = SpectralGrid.regular(math.floor(min(lows)), math.ceil(max(highs)), 1.0)
     params = detector_parameters_from_spec(sensor)
     found = calibration(grid, band_set_from_spec(sensor, grid), params)
@@ -230,30 +337,44 @@ def export_chip(
     signal = radiance * params.gain_electrons_per_dn / found.gain_w_m2_sr_nm
 
     labels = extra["labels"]
-    classes = class_map(layers["class_mask"], labels["class_mask"])
-    grouped = surface_abundance(layers["abundance"], labels["abundance"])
+    ground = layers["instance_mask"] == 0
+    grouped = surface_abundance(layers["abundance"], labels["abundance"], ground)
+    surfaces = surface_map(grouped)
+    classes = ground_classes(
+        class_map(layers["class_mask"], labels["class_mask"]), surfaces, ground
+    )
     instance = np.maximum(layers["instance_mask"], 0).astype(np.uint16)
-    vehicles = [_annotation(v) for v in vehicle_labels(instance, scene, assets_dir, camera)]
+    vehicles = [
+        _annotation(v, image_id, *_vehicle(v.name, scene))
+        for v in vehicle_labels(instance, scene, assets_dir, camera)
+    ]
     rgb = _rgb(image, centres)
 
-    out.mkdir(parents=True)
-    _tiff(out / "image.tif", image)
-    _tiff(out / "radiance.tif", layers["radiance"].astype(np.float32))
-    _tiff(out / "surface_reflectance.tif", layers["surface_reflectance"].astype(np.float32))
-    _tiff(out / "shadow.tif", layers["shadow_fraction"].astype(np.float32))
-    np.save(out / "abundance.npy", grouped)
-    Image.fromarray(rgb).save(out / "rgb.png")
-    Image.fromarray(classes).save(out / "mask_class.png")
-    Image.fromarray(surface_map(grouped)).save(out / "mask_surface.png")
-    Image.fromarray(instance).save(out / "mask_instance.png")
-    _json(out / "annotations.json", vehicles)
+    names = [b.name or b.id for b in table]
+    spectral = {
+        "image": (image, "apparent reflectance", "1"),
+        "radiance": (layers["radiance"].astype(np.float32), "radiance", "W m-2 sr-1 nm-1"),
+        "surface_reflectance": (
+            layers["surface_reflectance"].astype(np.float32),
+            "surface reflectance",
+            "1",
+        ),
+    }
+    shadow = layers["shadow_fraction"].astype(np.float32)
+    masks = {"mask_class": classes, "mask_surface": surfaces, "mask_instance": instance}
+    hashes = {name: _digest(data) for name, (data, _, _) in spectral.items()}
+    hashes |= {name: _digest(data) for name, data in masks.items()}
+    hashes |= {"shadow": _digest(shadow), "abundance": _digest(grouped), "rgb": _digest(rgb)}
+    extras = ("versions", "material_pack_sha256", "samples_per_pixel", "assets")
     chip = {
         **(facts or {}),
         "id": chip_id,
+        "image_id": image_id,
         "rows": camera.rows,
-        "columns": camera.cols,
-        "gsd_m": camera.gsd_m,
+        "columns": camera.columns,
+        "gsd_m": camera.nadir_gsd_m,
         "bands_nm": centres,
+        "band_names": names,
         "classes": list(CLASSES),
         "surfaces": list(SURFACES),
         "no_label": NO_LABEL,
@@ -265,13 +386,56 @@ def export_chip(
         "saturated_share": float(layers["saturated"].any(axis=2).mean()),
         "noise": _noise(layers, signal, params, centres),
         "vehicles": len(vehicles),
+        "run": {
+            "input_documents_hash": made["input_documents_hash"],
+            "renderer": f"{made['renderer_name']} {made['renderer_version']}",
+            "seed": str(made["seed"]),
+            **{key: extra.get(key) for key in extras},
+        },
+        "sha256_of_values": hashes,
     }
-    _json(out / "chip.json", chip)
+    coco = {
+        "images": [
+            {"id": image_id, "file_name": "rgb.png", "width": camera.columns, "height": camera.rows}
+        ],
+        "annotations": vehicles,
+        "categories": [{"id": _VEHICLE, "name": "vehicle"}],
+    }
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=f".{out.name}.", dir=out.parent))
+    try:
+        for name, (data, quantity, unit) in spectral.items():
+            _tiff(staging / f"{name}.tif", data, quantity, unit, names, centres)
+        _tiff(staging / "shadow.tif", shadow, "shadow fraction", "1", [], [])
+        np.save(staging / "abundance.npy", grouped)
+        Image.fromarray(rgb).save(staging / "rgb.png")
+        for name, data in masks.items():
+            Image.fromarray(data).save(staging / f"{name}.png")
+        _json(staging / "annotations.json", coco)
+        _json(staging / "chip.json", chip)
+        shutil.copyfile(run_dir / _ATTRIBUTION, staging / _ATTRIBUTION)
+        staging.chmod(0o755)
+        try:
+            staging.rename(out)
+        except OSError:
+            if out.exists():
+                raise exists from None
+            raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     return chip
 
 
-def _annotation(label: VehicleLabel) -> dict[str, Any]:
+def _annotation(
+    label: VehicleLabel, image_id: int, asset_id: str | None, kind: str | None
+) -> dict[str, Any]:
     return {
+        "id": image_id * _ANNOTATION_IDS + label.instance_id,
+        "image_id": image_id,
+        "category_id": _VEHICLE,
+        "asset_id": asset_id,
+        "kind": kind,
         "instance_id": label.instance_id,
         "name": label.name,
         "bbox": list(label.bbox),
