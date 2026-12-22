@@ -31,21 +31,55 @@ type Run = {
   } | null;
 };
 
-/** What of a run is fitted to its sensor and comes back with it. */
-export type Fitted = { sensor_altitude_m?: number; spectral_grid?: unknown };
+const VIEW = ['sensor_altitude_m', 'view_zenith_deg', 'view_azimuth_deg'] as const;
+const FIELDS = [...VIEW, 'spectral_grid', 'outputs'] as const;
+type Field = (typeof FIELDS)[number];
 
-export const fittedOf = (run: Run): Fitted => ({
-  sensor_altitude_m: run.acquisition?.sensor_altitude_m ?? undefined,
-  spectral_grid: run.spectral_grid ?? undefined,
-});
+/** Everything of a run that a switch of sensor may change; null where the run says nothing. */
+export type Fitted = Record<Field, unknown>;
 
-/**
- * What a sensor was left with, if it may come back: only when the run still holds what the last
- * switch wrote. Otherwise somebody has set these since, and theirs stands.
- */
-export function restorable(run: Run, left?: Fitted, wrote?: Fitted): Fitted | undefined {
-  if (!left || !wrote) return undefined;
-  return JSON.stringify(fittedOf(run)) === JSON.stringify(wrote) ? left : undefined;
+export function fittedOf(run: Run): Fitted {
+  const a = run.acquisition ?? {};
+  return {
+    sensor_altitude_m: a.sensor_altitude_m ?? null,
+    view_zenith_deg: a.view_zenith_deg ?? null,
+    view_azimuth_deg: a.view_azimuth_deg ?? null,
+    spectral_grid: run.spectral_grid ?? null,
+    outputs: run.outputs ?? null,
+  };
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** What the switches of one run remember, for as long as the page is open. */
+export type Memory = {
+  /** By sensor: what the run held when it was left, and what has been edited since. */
+  left: Map<string, { had: Fitted; edited: Set<Field> }>;
+  /** What the last switch found and what it wrote: anything else is somebody's edit. (Undo puts
+   * back what was found.) */
+  last?: { before: Fitted; wrote: Fitted };
+};
+
+export const newMemory = (): Memory => ({ left: new Map() });
+
+const editedSince = ({ last }: Memory, now: Fitted) =>
+  last ? FIELDS.filter((f) => !same(now[f], last.wrote[f]) && !same(now[f], last.before[f])) : [];
+
+/** What can come back to the sensor `key`, field by field: nothing that was edited since. */
+export function restorable(memory: Memory, run: Run, key: string): Partial<Fitted> | undefined {
+  const entry = memory.left.get(key);
+  if (!entry) return undefined;
+  const edited = new Set([...entry.edited, ...editedSince(memory, fittedOf(run))]);
+  return Object.fromEntries(FIELDS.filter((f) => !edited.has(f)).map((f) => [f, entry.had[f]]));
+}
+
+/** Takes note of a switch away from the sensor `from`, which wrote `after` over `run`. */
+export function remember(memory: Memory, from: string, run: Run, after: Run) {
+  const before = fittedOf(run);
+  for (const field of editedSince(memory, before))
+    for (const entry of memory.left.values()) entry.edited.add(field);
+  memory.left.set(from, { had: before, edited: new Set() });
+  memory.last = { before, wrote: fittedOf(after) };
 }
 
 /** Whether a sensor's figures of light become numbers: it needs optics and a detector. */
@@ -63,38 +97,45 @@ export function chosen(choice: SensorChoice, sensor: RunSensor): boolean {
 /** A preset is a satellite: it flies at its own orbit and looks straight down. */
 const isSatellite = (choice: SensorChoice) => 'preset' in choice;
 
-/** Whether turning to `choice` takes a tilt of the view away. */
-export const dropsView = (run: Run, choice: SensorChoice) =>
-  isSatellite(choice) &&
-  (run.acquisition?.view_zenith_deg != null || run.acquisition?.view_azimuth_deg != null);
-
 /**
  * The merge patch that turns a run to another sensor. What was fitted to the sensor before goes
  * with it: the spectral grid, the altitude it was flown at, raw numbers if the new one cannot
- * give them, and for a satellite the tilt. With `before`, the altitude and grid that the new
- * sensor had when it was left come back.
+ * give them, and for a satellite the tilt. A sensor the run has had before gets back what it
+ * had (`before`, see `restorable`); a field edited since keeps the edit, except that a
+ * satellite takes no altitude and no tilt from another.
  */
-export function sensorPatch(run: Run, choice: SensorChoice, numbers: boolean, before?: Fitted) {
-  const view: Record<string, number | null> = {};
-  const altitude = before?.sensor_altitude_m ?? null;
-  if (altitude !== (run.acquisition?.sensor_altitude_m ?? null))
-    view['sensor_altitude_m'] = altitude;
-  if (dropsView(run, choice)) {
-    view['view_zenith_deg'] = null;
-    view['view_azimuth_deg'] = null;
-  }
-  const outputs = numbers ? run.outputs : run.outputs?.filter((o) => o !== 'dn');
-  const grid = before?.spectral_grid ?? null;
+export function sensorPatch(
+  run: Run,
+  choice: SensorChoice,
+  numbers: boolean,
+  before?: Partial<Fitted>,
+) {
+  const now = fittedOf(run);
+  const wanted = (field: Field): unknown => {
+    if (before && field in before) return before[field];
+    if (isSatellite(choice) && (VIEW as readonly Field[]).includes(field)) return null;
+    if (before) return now[field];
+    if (field === 'sensor_altitude_m' || field === 'spectral_grid') return null;
+    if (field === 'outputs' && !numbers) return run.outputs?.filter((o) => o !== 'dn') ?? null;
+    return now[field];
+  };
+  const changed = FIELDS.map((f) => [f, wanted(f)] as const).filter(([f, v]) => !same(v, now[f]));
+  const view = changed.filter(([f]) => (VIEW as readonly Field[]).includes(f));
   return {
     sensor:
       'preset' in choice
         ? { preset: choice.preset, path: null }
         : { path: `sensors/${choice.document}.yaml`, preset: null },
-    ...(run.spectral_grid || grid ? { spectral_grid: grid } : {}),
-    ...(Object.keys(view).length ? { acquisition: view } : {}),
-    ...(outputs && outputs.join() !== (run.outputs ?? []).join() ? { outputs } : {}),
+    ...Object.fromEntries(changed.filter(([f]) => !(VIEW as readonly Field[]).includes(f))),
+    ...(view.length ? { acquisition: Object.fromEntries(view) } : {}),
   };
 }
+
+/** Whether a patch takes a tilt of the view away. */
+export const dropsView = (patch: ReturnType<typeof sensorPatch>) => {
+  const view = (patch as { acquisition?: Record<string, unknown> }).acquisition;
+  return view?.['view_zenith_deg'] === null || view?.['view_azimuth_deg'] === null;
+};
 
 const VEHICLES = new Set(['vehicle', 'van', 'car', 'truck']);
 const CAR_M = 4.5;

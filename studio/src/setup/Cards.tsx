@@ -14,15 +14,16 @@ import { icons, Info, toasts } from '../ui';
 import {
   chosen,
   dropsView,
-  fittedOf,
   givesNumbers,
   inPixels,
+  newMemory,
+  remember,
   restorable,
   SCENES,
   SENSORS,
   sensorPatch,
   sizeText,
-  type Fitted,
+  type Memory,
   type RunSensor,
   type SensorChoice,
 } from './choices';
@@ -56,19 +57,20 @@ function gsdOf({ camera, platform }: SensorData): number | undefined {
 const altitudeOf = ({ camera, platform }: SensorData) =>
   camera?.pixel_pitch_um ? platform?.altitude_m : undefined;
 
-/** What a run's sensor had when it was left, and what the last switch wrote into the run; both
- * kept while the tab is open. */
-const memory = (slug: string, run: string, { preset, path }: RunSensor) =>
-  `orss.fitted.${slug}.${run}.${preset ?? path}`;
-const written = (slug: string, run: string) => `orss.switched.${slug}.${run}`;
+/** What the switches of each run remember: in the page only, so a reload forgets. */
+const memories = new Map<string, Memory>();
+
+function memoryOf(slug: string, run: string): Memory {
+  const key = `${slug}/${run}`;
+  const memory = memories.get(key) ?? newMemory();
+  memories.set(key, memory);
+  return memory;
+}
+
+const keyOf = ({ preset, path }: RunSensor) => (preset ?? path)!;
 
 const refOf = (choice: SensorChoice): RunSensor =>
   'preset' in choice ? { preset: choice.preset } : { path: `sensors/${choice.document}.yaml` };
-
-function recall(key: string): Fitted | undefined {
-  const kept = sessionStorage.getItem(key);
-  return kept ? (JSON.parse(kept) as Fitted) : undefined;
-}
 
 async function sensorFacts(slug: string, choice: SensorChoice, inProject: boolean) {
   if ('preset' in choice) {
@@ -371,12 +373,9 @@ export function Cards(props: {
             {sensors.map((choice, i) => {
               const fact = facts[i]?.data;
               // What choosing it would give: at the altitude it was left at, if it was.
-              const before = restorable(
-                data,
-                recall(memory(slug, props.run, refOf(choice))),
-                recall(written(slug, props.run)),
-              );
-              const altitude = before?.sensor_altitude_m;
+              const memory = memoryOf(slug, props.run);
+              const before = restorable(memory, data, keyOf(refOf(choice)));
+              const altitude = before?.sensor_altitude_m as number | null | undefined;
               const scale = altitude && fact?.altitude ? altitude / fact.altitude : 1;
               const size = i === at ? gsd : fact?.gsd === undefined ? undefined : fact.gsd * scale;
               return (
@@ -390,19 +389,12 @@ export function Cards(props: {
                   onChoose={() => {
                     chosenCard.current = 'preset' in choice ? choice.preset : choice.document;
                     const patch = sensorPatch(data, choice, !!fact?.numbers, before);
-                    sessionStorage.setItem(
-                      memory(slug, props.run, data.sensor),
-                      JSON.stringify(fittedOf(data)),
-                    );
-                    sessionStorage.setItem(
-                      written(slug, props.run),
-                      JSON.stringify(fittedOf(merged(data, patch) as RunData)),
-                    );
+                    remember(memory, keyOf(data.sensor), data, merged(data, patch) as RunData);
                     change(
                       'sensor',
                       'document' in choice && choice.shipped ? choice.document : undefined,
                       patch,
-                      dropsView(data, choice) ? 'Saved: view straight down' : undefined,
+                      dropsView(patch) ? 'Saved: view straight down' : undefined,
                     );
                   }}
                 >

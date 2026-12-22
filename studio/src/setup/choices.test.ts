@@ -1,61 +1,116 @@
 import { describe, expect, it } from 'vitest';
 
-import { dropsView, fittedOf, inPixels, restorable, SENSORS, sensorPatch } from './choices';
+import {
+  dropsView,
+  inPixels,
+  newMemory,
+  remember,
+  restorable,
+  SENSORS,
+  sensorPatch,
+  type Memory,
+  type SensorChoice,
+} from './choices';
+import { merged } from './documents';
 
-const [drone, , sentinel] = SENSORS;
+const [drone, spectrometer, sentinel, landsat] = SENSORS;
 
 describe('choosing a sensor (WP-2.4d)', () => {
   it('writes the sensor and drops what was fitted to the one before', () => {
     const run = {
       outputs: ['radiance', 'dn'],
       spectral_grid: { start_nm: 400 },
-      acquisition: { sensor_altitude_m: 180 },
+      acquisition: { sensor_altitude_m: 180, view_zenith_deg: 10 },
     };
-    expect(sensorPatch(run, sentinel!, false)).toEqual({
+    const patch = sensorPatch(run, sentinel!, false);
+    expect(patch).toEqual({
       sensor: { preset: 'sentinel2a_msi', path: null },
       spectral_grid: null,
-      acquisition: { sensor_altitude_m: null },
+      acquisition: { sensor_altitude_m: null, view_zenith_deg: null },
       outputs: ['radiance'],
     });
+    expect(dropsView(patch)).toBe(true);
+    expect(dropsView(sensorPatch(run, spectrometer!, true))).toBe(false);
+  });
+});
+
+/** A run as a sensor card leaves it, turned as the cards turn it. */
+type Run = {
+  sensor: { preset?: string; path?: string };
+  outputs?: string[];
+  spectral_grid?: unknown;
+  acquisition?: Record<string, number>;
+};
+
+const keyOf = (run: Run) => (run.sensor.preset ?? run.sensor.path)!;
+const keyFor = (c: SensorChoice) => ('preset' in c ? c.preset : `sensors/${c.document}.yaml`);
+const givesDn = (c: SensorChoice) => !('preset' in c);
+
+function turn(memory: Memory, run: Run, to: SensorChoice): Run {
+  const before = restorable(memory, run, keyFor(to));
+  const after = merged(run, sensorPatch(run, to, givesDn(to), before)) as Run;
+  remember(memory, keyOf(run), run, after);
+  return after;
+}
+
+/** Everything a switch may change is set, so that everything has something to lose. */
+const full = (on: SensorChoice): Run => ({
+  sensor: 'preset' in on ? { preset: on.preset } : { path: `sensors/${on.document}.yaml` },
+  outputs: givesDn(on) ? ['radiance', 'dn'] : ['radiance'],
+  spectral_grid: { start_nm: 400 },
+  acquisition: { sensor_altitude_m: 180, view_zenith_deg: 10, view_azimuth_deg: 90 },
+});
+
+describe('going back to a sensor (B5)', () => {
+  it('gives exactly the first state back, for every pair, when nobody touched anything', () => {
+    for (const from of SENSORS)
+      for (const to of SENSORS) {
+        if (from === to) continue;
+        const memory = newMemory();
+        const start = full(from);
+        expect(turn(memory, turn(memory, start, to), from)).toEqual(start);
+      }
   });
 
-  it('gives a sensor back its altitude and grid, not what else was on the run', () => {
-    const drones = { outputs: ['radiance', 'dn'], acquisition: { sensor_altitude_m: 180 } };
-    const left = fittedOf(drones);
-    // As the switch to the satellite wrote it, then somebody else's edits of other things.
-    const wrote = fittedOf({ outputs: ['radiance'] });
-    const now = { outputs: ['class_mask'], acquisition: { view_zenith_deg: 0 } };
-    const before = restorable(now, left, wrote);
-    expect(sensorPatch(now, drone!, true, before)).toEqual({
-      sensor: { path: 'sensors/uav_multispectral.yaml', preset: null },
-      acquisition: { sensor_altitude_m: 180 },
-    });
+  it('gives it back through a third sensor too', () => {
+    const memory = newMemory();
+    const start = full(drone!);
+    const there = turn(memory, turn(memory, start, sentinel!), spectrometer!);
+    expect(turn(memory, there, drone!)).toEqual(start);
   });
 
-  it('gives nothing back over an altitude or grid set since the switch (B5)', () => {
-    const left = { sensor_altitude_m: 180 };
-    const wrote = fittedOf({});
-    expect(restorable({ acquisition: { sensor_altitude_m: 90 } }, left, wrote)).toBeUndefined();
-    expect(restorable({ spectral_grid: { start_nm: 1 } }, left, wrote)).toBeUndefined();
-    expect(restorable({}, left, undefined)).toBeUndefined();
-    expect(restorable({}, left, wrote)).toEqual(left);
+  it('keeps an edit made in between, and brings the other fields back', () => {
+    const memory = newMemory();
+    const start = full(drone!);
+    const satellite = turn(memory, start, sentinel!);
+    const edited = { ...satellite, outputs: ['class_mask'] };
+    expect(turn(memory, edited, drone!)).toEqual({ ...start, outputs: ['class_mask'] });
   });
 
-  it('takes the tilt away for a satellite, and only for a satellite', () => {
-    const run = { acquisition: { view_zenith_deg: 10, view_azimuth_deg: 90 } };
-    expect(dropsView(run, sentinel!)).toBe(true);
-    expect(sensorPatch(run, sentinel!, false).acquisition).toEqual({
-      view_zenith_deg: null,
-      view_azimuth_deg: null,
-    });
-    expect(dropsView(run, drone!)).toBe(false);
-    expect(sensorPatch(run, drone!, true).acquisition).toBeUndefined();
+  it('keeps an edit made before a third sensor was chosen', () => {
+    const memory = newMemory();
+    const start = full(drone!);
+    const satellite = turn(memory, start, sentinel!);
+    const edited = { ...satellite, acquisition: { view_zenith_deg: 3 } };
+    const back = turn(memory, turn(memory, edited, landsat!), drone!);
+    expect(back.acquisition).toEqual({ sensor_altitude_m: 180, view_azimuth_deg: 90 });
   });
 
-  it('touches nothing else when there is nothing to drop', () => {
-    expect(sensorPatch({ outputs: ['radiance', 'dn'] }, drone!, true)).toEqual({
-      sensor: { path: 'sensors/uav_multispectral.yaml', preset: null },
-    });
+  it('takes an Undo for no edit', () => {
+    const memory = newMemory();
+    const start = full(drone!);
+    const satellite = turn(memory, start, sentinel!);
+    turn(memory, satellite, spectrometer!);
+    // Undo of the last switch: the satellite's state is back.
+    expect(turn(memory, satellite, drone!)).toEqual(start);
+  });
+
+  it('does not put a satellite where a drone was flown', () => {
+    const memory = newMemory();
+    const satellite = turn(memory, full(drone!), sentinel!);
+    const flown = turn(memory, satellite, drone!);
+    const lower = { ...flown, acquisition: { sensor_altitude_m: 90, view_zenith_deg: 10 } };
+    expect(turn(memory, lower, sentinel!).acquisition).toEqual({});
   });
 });
 

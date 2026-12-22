@@ -58,8 +58,9 @@ Choosing a card or a value saves it in the documents at once; **Undo** takes it 
 change made elsewhere meanwhile is never written over; Ctrl+Z (Cmd+Z) takes back the last
 choice. A shipped scene or sensor is copied into the project when first chosen. Another sensor
 flies at its own altitude, and a satellite looks straight down; the run's spectral grid, and raw
-numbers if the sensor cannot give them, go with the old one. Going back to a sensor restores its
-altitude and grid if nobody has set them since.
+numbers if the sensor cannot give them, go with the old one. Going back to a sensor gives it
+everything the switch changed (altitude, grid, view angles, outputs), field by field, except what
+somebody has edited since. This is remembered while the page is open: a reload forgets it.
 
 A minus typed in latitude or longitude means south or west; the letter beside the field switches
 sides. **Simulate** waits for changes still being saved, and is off while the sun is down. A new,
