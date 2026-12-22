@@ -356,36 +356,43 @@ objects:
     geometry: {type: mesh, path: block/l0.glb}
     slots: {brick: wall_brick, metal: steel}
     detail:
-      brick: {map: {path: block/maps/brick.png, sha256: <64 hex digits>}, mix: window_glass}
-      metal: {map: {path: block/maps/metal.png, sha256: <64 hex digits>}, brightness: 0.2}
+      brick:
+        mix: {material: window_glass, map: {path: block/maps/brick_mix.png, sha256: <64 hex>}}
+        brightness: {max_change: 0.2, map: {path: block/maps/brick.png, sha256: <64 hex>}}
+      metal:
+        brightness: {max_change: 0.2, map: {path: block/maps/metal.png, sha256: <64 hex>}}
     semantic_class: residential
     instance_id: 1
 ```
 
-The map is an 8-bit single-channel PNG of at most 4096 pixels on a side, beside the document; its
-SHA-256 must be the one named. It is looked up with the mesh's first texture coordinates (glTF
-`TEXCOORD_0`; image row 0 is v = 1 of an OBJ and v = 0 of a glTF file), bilinear, repeating. The
-renderer reads only what the document names, not a glTF file's `extras`.
+A map is an 8-bit single-channel PNG of at most 4096 pixels on a side, beside the document; its
+SHA-256 must be the one named. `orss check` reads the hash and the header; the pixels are checked
+when the scene is built. Transparency (`tRNS`), gamma (`gAMA`) and other such chunks are
+ignored: the stored levels are what counts. A map is looked up with the mesh's first texture
+coordinates (glTF `TEXCOORD_0`; image row 0 is v = 1 of an OBJ and v = 0 of a glTF file),
+bilinear, repeating; every face of the slot needs them, within 1000 repeats of the image. The renderer reads only what the document
+names, not a glTF file's `extras`.
 
-Each entry has `mix`, `brightness` or both:
+Each entry has `mix`, `brightness` or both; each stands alone:
 
-| Key | At a point of level `v` |
+| Key | At a point of level `v` of its map |
 |---|---|
-| `mix: <material id>` | area fraction `w = v/255` of that material, the rest the slot's own: windows, doors, trim |
-| `brightness: b` (at most 0.3) | the slot's reflectance times `1 + b (v - 128)/127`, at every wavelength alike, and at most `1/max R` |
+| `mix: {material, map}` | area fraction `w = v/255` of `material`, the rest the slot's own: windows, doors, trim |
+| `brightness: {max_change, map}` (`max_change` at most 0.3) | the slot's reflectance times `1 + max_change (v - 128)/127`, at every wavelength alike, and at most `1/max R` |
 
 - Both materials need a `reflectance`; layered materials and leaf spectra cannot be mapped.
-- With both, `map` is the mix map and `brightness_map: {path, sha256}` the brightness map, and the
-  brightness changes the slot's own material only: bricks beside their windows.
-  `brick: {map: {...}, mix: window_glass, brightness: 0.3, brightness_map: {...}}`
-- **A brightness map changes the slot's mean reflectance by the map's mean factor.** The maps of
-  the asset library average close to 1 over the surfaces that use them.
+- With both, the brightness changes the slot's own material only: bricks beside their windows.
+- **A brightness map changes the slot's mean reflectance by the mean of its factor over the
+  slot's surface.** A map made for another mesh, or averaged over its pixels and not over the
+  surfaces that use them, can be several percent off 1. The maps of the asset library are made to
+  average 1 over the surface area of their model.
 
 **Deriving a brightness map from a base-colour texture** (the author's step, not the renderer's):
 decode sRGB to linear and take the luminance (0.2126, 0.7152, 0.0722); divide it by its mean over
 a window 1/8 of the image, counting only texels this material uses (leave out those of the `mix`
 material); compress smoothly into `1 +- b` with `1 + b tanh((ratio - 1)/b)`; rescale until the
-mean factor over those texels is 1, so the spectrum stays the average; encode
+mean factor over those texels, each weighted by the surface area that shows it, is 1, so the
+spectrum stays the average; encode
 `v = round(128 + 127 (f - 1)/b)` in 1 to 255. The window removes large-scale shading and colour
 blocks. **Shading baked into the texture at a smaller scale (mortar relief, the shadow of a sill
 or a reveal) stays, and darkens a second time under the rendered sun**; nothing detects it. Only

@@ -39,7 +39,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from orss.atmosphere.spec.models import AtmosphereSpec, StandardProfileAtmosphere
-from orss.errors import SpecError, SpecLoadError, SpecValidationError
+from orss.errors import RenderError, SpecError, SpecLoadError, SpecValidationError
 from orss.instrument.spec.models import (
     CORE_SUPPORT_LOG2,
     FULL_SUPPORT_LOG2,
@@ -47,6 +47,7 @@ from orss.instrument.spec.models import (
     ResolvedBand,
     SensorSpec,
 )
+from orss.render.detail import png_shape
 from orss.scene.catalog import MaterialCatalog
 from orss.scene.mesh_slots import (
     MeshFormatError,
@@ -417,6 +418,24 @@ class RunBundle:
     expanded_scene: SceneSpec
     """The scene to render: scatter placed, copies kept out of every object."""
     warnings: tuple[Issue, ...] = ()
+    map_pixels: int = 0
+    """Pixels of the distinct maps (``detail``) of the scene to render, from their headers."""
+
+
+def _map_pixels(scene: SceneSpec, base_dir: Path, scene_dir: str) -> int:
+    """The pixels of the distinct maps the scene's objects name (files already checked)."""
+    paths = {
+        chosen.sha256: chosen.path
+        for item in scene.objects.values()
+        for entry in (item.detail or {}).values()
+        for _, chosen in entry.maps()
+    }
+    total = 0
+    for path in paths.values():
+        relative = f"{scene_dir}/{path}" if scene_dir else path
+        height, width = png_shape(read_relative_file(base_dir, relative, 64))
+        total += height * width
+    return total
 
 
 def check_mesh_slots(scene: SceneSpec, base_dir: Path, scene_dir: str = "") -> list[Issue]:
@@ -453,8 +472,9 @@ def _map_file_issues(
     base_dir: Path,
     scene_dir: str,
 ) -> list[Issue]:
-    """Maps that cannot be read, or are not the files the document names by their hash. The
-    pixels are checked when the scene is built."""
+    """Maps that cannot be read, are not the files the document names by their hash, or are
+    not 8-bit greyscale PNGs by their header. The pixels are checked when the scene is
+    built."""
     found: dict[str, str | None] = {}  # path -> SHA-256, None if it cannot be read
     issues: list[Issue] = []
     budget = MAX_TOTAL_MESH_BYTES
@@ -462,14 +482,13 @@ def _map_file_issues(
         named = [
             (slot, field, chosen)
             for slot, entry in (detail or {}).items()
-            for field, chosen in (("map", entry.map), ("brightness_map", entry.brightness_map))
-            if chosen is not None
+            for field, chosen in entry.maps()
         ]
         for slot, field, chosen in named:
             if len(issues) > MAX_ISSUES:
                 return issues
             path = chosen.path
-            pointer = json_pointer((*where, "detail", slot, field))
+            pointer = json_pointer((*where, "detail", slot, field, "map"))
             if path not in found:
                 found[path] = None
                 limit = min(MAX_MESH_BYTES, budget)
@@ -485,6 +504,11 @@ def _map_file_issues(
                     continue
                 budget -= len(data)
                 found[path] = hashlib.sha256(data).hexdigest()
+                try:
+                    png_shape(data)
+                except RenderError as exc:
+                    message = f"the map {exc}"
+                    issues.append(Issue("scene", pointer, IssueCode.INVALID_VALUE, message, path))
             sha256 = found[path]
             if sha256 is not None and sha256 != chosen.sha256:
                 message = (
@@ -699,6 +723,7 @@ def load_run_bundle(run_path: Path, *, catalog: MaterialCatalog | None = None) -
                 effective_acquisition(run.acquisition, scene, sensor),
                 expanded,
                 tuple(_sorted(issues)),
+                _map_pixels(expanded, base_dir, scene_dir),
             )
     raise SpecValidationError(_sorted(issues))
 

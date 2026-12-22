@@ -21,11 +21,11 @@ from orss.errors import RenderError, SpecValidationError
 from orss.render.assets import AssetFiles
 from orss.render.detail import (
     MAX_UV,
+    MIX_TABLE,
     MapFiles,
     brightness_factors,
-    brightness_texture,
+    brightness_table,
     covered,
-    mix_texture,
 )
 from orss.render.geometry import (
     Geometry,
@@ -487,6 +487,9 @@ def compile_scene(
         return material_index[key]
 
     mapped_index: dict[tuple[object, ...], int] = {}
+    slot_uvs: dict[tuple[int, int], np.ndarray] = {}  # per (mesh, slot), checked
+    #: per (mesh, slot, map): the texels of each level that the slot's faces lie on
+    slot_levels: dict[tuple[int, int, str], np.ndarray] = {}
 
     def mapped(obj: SceneObject, object_id: str, slot: str, name: str, mesh: TriangleMesh) -> int:
         """The table entry of a slot with a map (``detail``)."""
@@ -497,24 +500,34 @@ def compile_scene(
         def refuse(message: str, *more: str) -> RenderError:
             return RenderError(f"slot {slot!r}: {message}", pointer=json_pointer([*where, *more]))
 
-        faces = mesh.face_slot == mesh.slots.index(slot)
+        number = mesh.slots.index(slot)
         if mesh.uvs is None:
             raise refuse("a map needs a mesh with texture coordinates; this one has none")
-        uvs = mesh.uvs[faces]
-        if not np.isfinite(uvs).all() or np.abs(uvs).max(initial=0.0) > MAX_UV:
-            raise refuse(f"its texture coordinates must be finite and at most {MAX_UV:g}")
-        try:
-            levels = maps.levels(detail.map.path, detail.map.sha256)
-        except RenderError as exc:
-            raise refuse(str(exc), "map") from exc
-        shade = levels  # the levels of the brightness map
-        if detail.brightness_map is not None:
-            try:
-                shade = maps.levels(detail.brightness_map.path, detail.brightness_map.sha256)
-            except RenderError as exc:
-                raise refuse(str(exc), "brightness_map") from exc
+        if (id(mesh), number) not in slot_uvs:
+            faces = mesh.face_slot == number
+            if mesh.face_uv is not None and not mesh.face_uv[faces].all():
+                raise refuse(
+                    "a map needs texture coordinates on every face of the slot; some of the "
+                    "file's primitives with this material have none"
+                )
+            uvs = mesh.uvs[faces]
+            if not np.isfinite(uvs).all() or np.abs(uvs).max(initial=0.0) > MAX_UV:
+                raise refuse(f"its texture coordinates must be finite and at most {MAX_UV:g}")
+            slot_uvs[id(mesh), number] = uvs
+        uvs = slot_uvs[id(mesh), number]
 
-        names_used = (name, detail.mix) if detail.mix is not None else (name,)
+        levels, second, shade = {}, None, None
+        for kind, chosen in detail.maps():
+            try:
+                levels[kind] = maps.levels(chosen.path, chosen.sha256)
+            except RenderError as exc:
+                raise refuse(str(exc), kind, "map") from exc
+        if detail.mix is not None:
+            second = detail.mix.material
+        if detail.brightness is not None:
+            shade = levels["brightness"]
+
+        names_used = (name, second) if second is not None else (name,)
         if any(isinstance(scene.materials[n], LayeredMaterial) for n in names_used):
             raise refuse("a map needs materials with a 'reflectance', not layered ones")
         curves_used = [spectra.curve(n, obj.instance_id) for n in names_used]
@@ -524,47 +537,57 @@ def compile_scene(
 
         dirt_entry: tuple[CompiledSurface, tuple[int, ...]] | None = None
         if obj.dirt is not None and layering is not None:
-            compiled = layering.surface(obj.instance_id, slot, object_id=object_id)
+            # two rows even when the dirt is of the slot's material: under a mix it still
+            # covers its share of the second one
+            compiled = layering.surface(obj.instance_id, slot, object_id=object_id).dirt_apart()
             rows = tuple(part(layering.materials[i], obj.instance_id) for i in compiled.indices)
             dirt_entry = (compiled, rows)
-            if len(rows) == 2:  # dirt over the whole slot, the same everywhere
-                amount = float(compiled.weights(np.zeros((1, 2)))[1, 0])
-                curves_used = [_mixed(c, curves[rows[1]], amount) for c in curves_used]
+            curves_used = [_mixed(c, curves[rows[1]], obj.dirt.amount) for c in curves_used]
 
         key = (
             names_used,
             tuple(c.key for c in curves_used),
-            detail.map.sha256,
-            None if detail.brightness_map is None else detail.brightness_map.sha256,
-            detail.brightness,
-            None if dirt_entry is None else (id(dirt_entry[0]), dirt_entry[1]),
+            tuple((kind, chosen.sha256) for kind, chosen in detail.maps()),
+            None if detail.brightness is None else detail.brightness.max_change,
+            None
+            if dirt_entry is None
+            else (dirt_entry[1], dirt_entry[0].row_classes, obj.dirt and obj.dirt.amount),
         )
         if key not in mapped_index:
             made: Material
             factor = None
             if detail.brightness is not None:  # of the slot's own material only
+                assert shade is not None  # noqa: S101
+                limit, sha256 = detail.brightness.max_change, detail.brightness.map.sha256
                 values = curves_used[0].values
                 peak = float(np.nanmax(values, initial=0.0))
-                factors = brightness_factors(detail.brightness)
-                factor = brightness_texture(shade, detail.brightness, peak)
+                factors = brightness_factors(limit)
+                factor = maps.texture(sha256, brightness_table(limit, peak))
                 if peak > 0 and factors.max() * peak > 1:
-                    on = covered(uvs, shade.shape)
-                    share = float((factors[shade[on]] * peak > 1).mean()) if on.any() else 0.0
-                    if share > CAP_SHARE_REPORTED:
-                        notes.append(
-                            f"{json_pointer(where)}: on {share:.0%} of the slot the brightness "
-                            f"map is held back so that {name!r} does not reflect more than it "
-                            "receives; the slot is a little darker on average than its spectrum"
+                    if (id(mesh), number, sha256) not in slot_levels:
+                        on = covered(uvs, shade.shape)
+                        slot_levels[id(mesh), number, sha256] = np.bincount(
+                            shade[on], minlength=256
                         )
+                    counts = slot_levels[id(mesh), number, sha256]
+                    share = float(counts[factors * peak > 1].sum() / max(counts.sum(), 1))
+                    note = (
+                        f"{json_pointer(where)}: on {share:.0%} of the slot the brightness "
+                        f"map is held back so that {name!r} does not reflect more than it "
+                        "receives; the slot is a little darker on average than its spectrum"
+                    )
+                    if share > CAP_SHARE_REPORTED:
+                        notes.append(note)
             if detail.mix is not None:
-                made = Mixture(curves_used[0], curves_used[1], mix_texture(levels), factor)
+                weight = maps.texture(detail.mix.map.sha256, MIX_TABLE)
+                made = Mixture(curves_used[0], curves_used[1], weight, factor)
                 notes.append(MATT_MAPS_NOTE)
             else:
                 assert factor is not None  # noqa: S101
                 made = Lambertian(curves_used[0], factor)
             mapped_index[key] = len(materials)
             materials.append(made)
-            names.append((name, detail.mix) if detail.mix is not None else name)
+            names.append((name, second) if second is not None else name)
             if dirt_entry is not None:
                 compiled, rows = dirt_entry
                 labels = [-1 if c is None else classes.index(c) for c in compiled.row_classes]
