@@ -21,6 +21,7 @@ from orss._fsutil import atomic_write
 from orss.atmosphere.gas import GasTable, save_gas_table
 from orss.atmosphere.gas_build.engine import WING_CM1, Engine, SasktranEngine
 from orss.atmosphere.gas_build.lines import REDISTRIBUTION_NOTICE, read_manifest
+from orss.atmosphere.gas_build.ozone import O3_FILE, O3_SOURCE_TERMS
 from orss.atmosphere.gas_build.reduce import GASES_BUILT, Grid, chunk_cells, reduce_chunk
 from orss.atmosphere.gas_build.report import accuracy_report
 from orss.atmosphere.gas_build.scenarios import held_out_atmospheres, training_atmospheres
@@ -66,8 +67,10 @@ def _run_chunk(grid: Grid, cells: range, target: Path, gases: tuple[str, ...]) -
     atomic_write(target.parent, target.name, buffer.getvalue(), overwrite=True)
 
 
-def _signature(grid: Grid, manifest: dict[str, Any], gases: tuple[str, ...], wings: str) -> str:
-    digest = hashlib.sha256(f"{_METHOD}|{grid.step_cm1}|{gases}|{wings}".encode())
+def _signature(
+    grid: Grid, manifest: dict[str, Any], gases: tuple[str, ...], wings: str, ozone_sha256: str
+) -> str:
+    digest = hashlib.sha256(f"{_METHOD}|{grid.step_cm1}|{gases}|{wings}|{ozone_sha256}".encode())
     for array in (
         grid.cell_edges_nm,
         grid.pressure_hpa,
@@ -106,7 +109,16 @@ def build_table(
     grid = Grid.default() if grid is None else grid
     manifest = read_manifest(directory)
     wings = make_engine(directory).water_line_wings
-    work = directory / "build" / _signature(grid, manifest, gases, wings)
+    absent: tuple[str, ...] = ABSENT
+    terms, ozone_sha256 = SOURCE_TERMS, ""
+    if (directory / O3_FILE).is_file():
+        gases = (*gases, "O3") if "O3" not in gases else gases
+        with (directory / O3_FILE).open("rb") as handle:
+            ozone_sha256 = hashlib.file_digest(handle, "sha256").hexdigest()
+    if "O3" in gases:
+        absent = tuple(item for item in ABSENT if not item.startswith("O3"))
+        terms = f"{SOURCE_TERMS} {O3_SOURCE_TERMS}"
+    work = directory / "build" / _signature(grid, manifest, gases, wings, ozone_sha256)
     work.mkdir(parents=True, exist_ok=True)
     chunks = chunk_cells(grid)
     targets = [work / f"chunk_{c.start:05d}.npz" for c in chunks]
@@ -171,8 +183,8 @@ def build_table(
             f"cross-section; {grid.step_cm1:g} cm-1 sampling; points by orss fit_cell; "
             f"build {work.name}, {datetime.datetime.now(tz=datetime.UTC).date().isoformat()}"
         ),
-        source_terms=SOURCE_TERMS,
-        absent=ABSENT,
+        source_terms=terms,
+        absent=absent,
         water_line_wings=wings,
     )
     path = directory / TABLE_NAME

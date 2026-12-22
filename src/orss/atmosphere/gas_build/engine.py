@@ -26,6 +26,7 @@ from numpy.typing import NDArray
 
 from orss.atmosphere.gas_build.cia import CiaBand, o2_cia_cross_section, read_cia
 from orss.atmosphere.gas_build.lines import CIA_FILES, MOLECULES
+from orss.atmosphere.gas_build.ozone import O3_FILE, OzoneData, ozone_cross_section, read_ozone
 from orss.errors import GasBuildError
 
 __all__ = [
@@ -216,6 +217,10 @@ class SasktranEngine:
         air, o2 = (read_cia(self.directory / name) for name in CIA_FILES)
         return air, o2
 
+    @cached_property
+    def _ozone(self) -> OzoneData:
+        return read_ozone(self.directory / O3_FILE)
+
     def cross_sections(
         self,
         gas: str,
@@ -224,6 +229,8 @@ class SasktranEngine:
         temperature_k: FloatArray,
         water_mole_fraction: FloatArray,
     ) -> FloatArray:
+        if gas == "O3":  # measured cross-sections, not lines
+            return ozone_cross_section(self._ozone, wavenumber_cm1, temperature_k)
         # SASKTRAN2 panics on arrays that are not contiguous.
         nu = np.ascontiguousarray(wavenumber_cm1, dtype=np.float64)
         t_k = np.ascontiguousarray(temperature_k, dtype=np.float64)

@@ -34,6 +34,7 @@ class Atmosphere:
     ch4_scale: float
     n2o_scale: float
     co_scale: float
+    o3_scale: float = 1.0
 
 
 def make_profile(atmosphere: Atmosphere) -> AtmosphereProfile:
@@ -48,6 +49,7 @@ def make_profile(atmosphere: Atmosphere) -> AtmosphereProfile:
         ("CH4", atmosphere.ch4_scale),
         ("N2O", atmosphere.n2o_scale),
         ("CO", atmosphere.co_scale),
+        ("O3", atmosphere.o3_scale),
     ):
         fractions[gas] = np.asarray(fractions[gas] * factor)
     return AtmosphereProfile(
@@ -68,6 +70,7 @@ def _random(rng: np.random.Generator) -> Atmosphere:
         ch4_scale=float(rng.uniform(0.8, 1.5)),
         n2o_scale=float(rng.uniform(0.8, 1.3)),
         co_scale=float(rng.uniform(0.5, 3.0)),
+        o3_scale=float(rng.uniform(0.6, 1.6)),  # drawn last: the other values do not move
     )
 
 
