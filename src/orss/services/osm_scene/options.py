@@ -1,0 +1,59 @@
+"""What a caller may change about how a scene is built."""
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from orss.services.osm_scene import assumptions
+
+
+def _positive(value: dict[str, float], known: dict[str, assumptions.Assumed]) -> dict[str, float]:
+    for key, number in value.items():
+        if key not in known:
+            raise ValueError(f"has no entry {key[:40]!r}; the entries are {', '.join(known)}")
+        if not 0.1 <= number <= 500:
+            raise ValueError(f"{key}: must be from 0.1 to 500 m, got {number!r}")
+    return value
+
+
+class BuilderOptions(BaseModel):
+    """Options of :func:`~orss.services.osm_scene.build_scene`; all have defaults."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    road_width_m: dict[str, float] = Field(default={}, description="By highway value.")
+    water_width_m: dict[str, float] = Field(default={}, description="By waterway value.")
+    building_height_m: dict[str, float] = Field(default={}, description="By building value.")
+    lane_width_m: float = Field(default=assumptions.LANE_WIDTH_M.value, ge=2, le=5)
+    level_height_m: float = Field(default=assumptions.LEVEL_HEIGHT_M.value, ge=2, le=6)
+    pavement_width_m: float = Field(default=assumptions.PAVEMENT_WIDTH_M.value, ge=0.5, le=10)
+    height_spread: float = Field(default=assumptions.HEIGHT_SPREAD.value, ge=0, le=0.5)
+    assumed_pavements: bool = Field(
+        default=False, description="Also draw pavements along streets that have no sidewalk tag."
+    )
+    unmapped_ground: str = Field(default="auto", pattern="^(auto|grass|soil|paving)$")
+    wear: float = Field(
+        default=0.5, ge=0, le=1, description="0 new, 0.5 worn, 1 neglected: the roads' wear."
+    )
+
+    @field_validator("road_width_m")
+    @classmethod
+    def _roads(cls, value: dict[str, float]) -> dict[str, float]:
+        return _positive(value, assumptions.ROAD_WIDTHS_M)
+
+    @field_validator("water_width_m")
+    @classmethod
+    def _water(cls, value: dict[str, float]) -> dict[str, float]:
+        return _positive(value, assumptions.WATER_WIDTHS_M)
+
+    @field_validator("building_height_m")
+    @classmethod
+    def _buildings(cls, value: dict[str, float]) -> dict[str, float]:
+        return _positive(value, assumptions.BUILDING_HEIGHTS_M)
+
+    def road_width(self, key: str) -> float:
+        return self.road_width_m.get(key, assumptions.ROAD_WIDTHS_M[key].value)
+
+    def water_width(self, key: str) -> float:
+        return self.water_width_m.get(key, assumptions.WATER_WIDTHS_M[key].value)
+
+    def building_height(self, key: str) -> float:
+        return self.building_height_m.get(key, assumptions.BUILDING_HEIGHTS_M[key].value)
