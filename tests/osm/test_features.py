@@ -13,6 +13,7 @@ import pytest
 from orss.errors import InvalidGeoValueError, OsmLimitError
 from orss.geo import LocalFrame
 from orss.osm import limits, parse_osm
+from orss.osm._rings import WorkBudget, _nest
 from orss.osm._values import parse_count, parse_lanes, parse_length_m
 from orss.osm.features import Features, Polygon, features_from_extract
 
@@ -294,7 +295,7 @@ def test_incomplete_and_open_ways() -> None:
 def test_outer_way_is_not_drawn_twice_only_for_the_same_kind() -> None:
     m = Map()
     same = m.way(square(0, 0, 50), GRASS)
-    other = m.way(square(100, 0, 50), {"building": "yes", "highway": "platform", **GRASS})
+    other = m.way(square(100, 0, 50), {"building": "yes", "highway": "footway", **GRASS})
     m.relation([(same, "outer")], GRASS)
     m.relation([(other, "outer")], GRASS)
     found = m.features()
@@ -556,3 +557,627 @@ def test_a_way_with_geometry_and_no_node_ids() -> None:
     )
     (building,) = features_from_extract(parse_osm(data.encode()), FRAME).buildings
     assert area_m2(building.polygons) == pytest.approx(100, abs=1)
+
+
+def test_hedges_walls_and_fences_are_typed_lines() -> None:
+    m = Map()
+    m.way([(0, 0), (20, 0)], {"barrier": "hedge", "height": "1,2", "width": "0.8"})
+    m.way([(0, 2), (20, 2)], {"barrier": "retaining_wall", "height": "tall"})
+    m.way(square(0, 10, 10), {"barrier": "fence", "landuse": "grass"})
+    m.way(square(20, 10, 4), {"barrier": "hedge", "area": "yes"})
+    m.way([(0, 4), (9, 4)], {"barrier": "kerb"})  # not one of them
+    found = m.features()
+    hedge, wall, fence = found.barriers
+    assert (hedge.kind, hedge.value, hedge.height_m, hedge.width_m) == ("hedge", "hedge", 1.2, 0.8)
+    assert near(hedge.line, [(0, 0), (20, 0)])
+    assert (wall.kind, wall.value, wall.height_m) == ("wall", "retaining_wall", None)
+    assert (fence.kind, len(fence.line)) == ("fence", 5)
+    assert [a.category for a in found.areas] == ["grass", "hedge"]
+    assert [u.key for u in found.unreadable] == ["height"]
+
+
+def test_a_multipolygon_outer_way_keeps_its_fence() -> None:
+    m = Map()
+    fenced = m.way(square(0, 0, 50), {"barrier": "fence", "landuse": "grass"})
+    bare = m.way(square(100, 0, 50), GRASS)
+    m.relation([(fenced, "outer"), (bare, "outer")], {})  # old style: tags on the ways
+    found = m.features()
+    assert [a.source.kind for a in found.areas] == ["relation"]
+    assert [b.source.id for b in found.barriers] == [fenced]
+
+
+@pytest.mark.parametrize(
+    ("tags", "kind", "value"),
+    [
+        ({"man_made": "tower", "tower:type": "communication"}, "tower", "communication"),
+        ({"man_made": "mast"}, "mast", "mast"),
+        ({"man_made": "water_tower"}, "water_tower", "water_tower"),
+        ({"power": "tower"}, "power_tower", "tower"),
+        ({"power": "pole"}, "power_pole", "pole"),
+        ({"highway": "street_lamp"}, "street_lamp", "street_lamp"),
+        ({"highway": "traffic_signals"}, "traffic_signals", "traffic_signals"),
+        ({"highway": "give_way"}, "sign", "give_way"),
+        ({"highway": "stop", "traffic_sign": "NL:B7"}, "sign", "NL:B7"),
+        ({"traffic_sign": "NL:A1"}, "sign", "NL:A1"),
+        ({"amenity": "waste_basket"}, "waste_basket", "waste_basket"),
+        ({"amenity": "waste_disposal"}, "waste_container", "waste_disposal"),
+        ({"amenity": "bench"}, "bench", "bench"),
+        ({"amenity": "bicycle_parking"}, "bicycle_rack", "bicycle_parking"),
+        ({"emergency": "fire_hydrant"}, "hydrant", "fire_hydrant"),
+        ({"barrier": "gate"}, "gate", "gate"),
+        ({"barrier": "bollard"}, "bollard", "bollard"),
+    ],
+)
+def test_standing_points(tags: dict[str, str], kind: str, value: str) -> None:
+    m = Map()
+    m.node((7, -3), **tags, height="4 m")
+    (thing,) = m.features().standing
+    assert (thing.kind, thing.value, thing.height_m, thing.on_road) == (kind, value, 4.0, False)
+    assert near([thing.position], [(7, -3)])
+    assert dict(thing.source.tags) == {**tags, "height": "4 m"}
+
+
+def test_standing_points_on_a_road_are_marked_and_selected() -> None:
+    m = Map()
+    signal = m.node((10, 0), node_id=500, highway="traffic_signals")
+    start = m.node((0, 0))
+    m.parts.append(
+        f'<way id="7"><nd ref="{start}"/><nd ref="{signal}"/><tag k="highway" v="primary"/></way>'
+    )
+    m.node((10, 5), highway="street_lamp")
+    m.node((900, 0), highway="street_lamp")
+    m.node((1, 1), highway="crossing")  # flat: not a standing thing
+    found = m.features(select_m=(0.0, -10.0, 100.0, 10.0))
+    assert [(s.kind, s.on_road) for s in found.standing] == [
+        ("street_lamp", False),
+        ("traffic_signals", True),
+    ]
+
+
+def test_far_standing_points_are_refused() -> None:
+    m = Map()
+    m.node((0.0, 60_000.0), amenity="bench")
+    with pytest.raises(OsmLimitError, match=r"node 1: 60 km"):
+        m.features()
+
+
+# --------------------------------------------------------------------------- the review of 8e8027e
+
+
+def test_b1_a_crossing_at_two_nodes_of_one_position_is_split_there() -> None:
+    m = Map()
+    at = [(-10, -10), (0, 0), (5, 5), (5, -5), (0, 0), (-10, 10)]
+    refs = []
+    for number, xy in enumerate(at, start=1):
+        m.ids.pop(xy, None)
+        refs.append(m.node(xy, node_id=number))
+    body = "".join(f'<nd ref="{r}"/>' for r in [*refs, 1])
+    m.parts.append(f'<way id="9">{body}<tag k="landuse" v="grass"/></way>')
+    found = m.features()
+    polygons = found.areas[0].polygons
+    assert (len(polygons), sum(len(p.holes) for p in polygons)) == (2, 0)
+    assert area_m2(polygons) == pytest.approx(125, abs=0.5)
+
+
+@pytest.mark.parametrize(
+    "tags", [{"height": "30", "building:levels": "9", "layer": "1", "name": "Toren"}]
+)
+def test_b2_old_style_takes_the_tags_of_the_outer_way(tags: dict[str, str]) -> None:
+    m = Map()
+    outer = m.way(square(0, 0, 100), {"building": "yes", **tags})
+    m.relation([(outer, "outer")], {})
+    (building,) = m.features().buildings
+    assert building.source.kind == "relation"
+    assert (building.height_m, building.levels, building.source.layer) == (30.0, 9.0, 1)
+    assert building.source.name == "Toren"
+
+
+def test_b2_a_tagged_relation_takes_what_only_its_outer_way_says() -> None:
+    m = Map()
+    outer = m.way(square(0, 0, 100), {"building": "yes", "height": "30"})
+    m.relation([(outer, "outer")], {"building": "yes"})
+    (building,) = m.features().buildings
+    assert (building.source.kind, building.height_m) == ("relation", 30.0)
+
+
+def heights(found: Features) -> list[tuple[int | None, float | None, int]]:
+    return [(b.source.index, b.height_m, round(area_m2(b.polygons))) for b in found.buildings]
+
+
+def two_outers(first: dict[str, str], second: dict[str, str], relation: dict[str, str]) -> Features:
+    m = Map()
+    a = m.way(square(0, 0, 20), first)
+    b = m.way(square(40, 0, 5), second)
+    m.relation([(a, "outer"), (b, "outer")], relation)
+    return m.features()
+
+
+def test_b2_a_height_stays_on_the_ring_it_is_on() -> None:
+    found = two_outers(
+        {"building": "yes", "height": "30"}, {"building": "yes"}, {"building": "yes"}
+    )
+    assert heights(found) == [(0, 30.0, 400), (1, None, 25)]
+    assert [b.source.kind for b in found.buildings] == ["relation"] * 2
+
+
+@pytest.mark.parametrize("relation", [{}, {"building": "yes"}])
+def test_b2_outers_that_differ_make_a_building_each(relation: dict[str, str]) -> None:
+    found = two_outers(
+        {"building": "house", "height": "30"}, {"building": "garage", "height": "3"}, relation
+    )
+    assert heights(found) == [(0, 30.0, 400), (1, 3.0, 25)]
+    values = ["yes", "yes"] if relation else ["house", "garage"]
+    assert [b.value for b in found.buildings] == values
+
+
+def test_b2_of_three_outers_two_agree() -> None:
+    m = Map()
+    ways = [
+        m.way(square(x, 0, 10), {"building": "yes", "height": h})
+        for x, h in [(0, "9"), (20, "9"), (40, "4")]
+    ]
+    m.relation([(w, "outer") for w in ways], {"building": "yes"})
+    found = m.features()
+    assert heights(found) == [(0, 9.0, 100), (1, 9.0, 100), (2, 4.0, 100)]
+    assert len({(b.source.kind, b.source.id, b.source.index) for b in found.buildings}) == 3
+
+
+def test_b2_outers_that_agree_stay_one_building() -> None:
+    both = {"building": "yes", "height": "9"}
+    found = two_outers(both, both, {"building": "yes", "name": "Hof"})
+    assert heights(found) == [(None, 9.0, 425)]
+
+
+def test_b2_areas_whose_outers_differ_in_value_are_apart() -> None:
+    found = two_outers({"landuse": "grass"}, {"landuse": "meadow"}, {})
+    assert [(a.source.index, a.value) for a in found.areas] == [(0, "grass"), (1, "meadow")]
+
+
+def test_b2_ways_of_one_ring_that_differ_are_reported() -> None:
+    m = Map()
+    ring = square(0, 0, 20)
+    a = m.way(ring[:3], {"height": "30"})
+    b = m.way(ring[2:], {"height": "3"})
+    other = m.way(square(40, 0, 5), {"height": "5"})
+    m.relation([(a, "outer"), (b, "outer"), (other, "outer")], {"building": "yes"})
+    found = m.features()
+    assert heights(found) == [(0, None, 400), (1, 5.0, 25)]
+    assert any("differ in height" in line for line in found.report())
+
+
+@pytest.mark.parametrize(
+    ("relation_tags", "way_tags"),
+    [
+        ({"leisure": "park"}, {"leisure": "pitch"}),
+        ({"landuse": "residential"}, {"landuse": "commercial"}),
+    ],
+)
+def test_b2_an_outer_way_of_another_value_is_still_drawn(
+    relation_tags: dict[str, str], way_tags: dict[str, str]
+) -> None:
+    m = Map()
+    outer = m.way(square(0, 0, 100), way_tags)
+    m.relation([(outer, "outer")], relation_tags)
+    assert sorted(a.value for a in m.features().areas) == sorted(
+        [*relation_tags.values(), *way_tags.values()]
+    )
+
+
+def test_b2_a_hole_with_an_empty_role_is_still_drawn() -> None:
+    m = Map()
+    outer = m.way(square(0, 0, 100), {})
+    meadow = m.way(square(20, 20, 30), {"landuse": "meadow"})
+    m.relation([(outer, ""), (meadow, "")], GRASS)
+    assert sorted(a.value for a in m.features().areas) == ["grass", "meadow"]
+
+
+def test_s2_inner_rings_that_share_an_edge_make_one_hole() -> None:
+    m = Map()
+    outer = m.way(square(0, 0, 100), {})
+    a = m.way(square(10, 10, 20), {})
+    b = m.way(square(30, 10, 20), {})
+    m.relation([(outer, "outer"), (a, "inner"), (b, "inner")], GRASS)
+    found = m.features()
+    (area,) = found.areas
+    assert area_m2(area.polygons) == pytest.approx(10_000 - 800, abs=2)
+
+
+def test_s3_a_doubled_node_and_a_tiny_inner_ring_are_repaired() -> None:
+    m = Map()
+    ring = square(0, 0, 100)
+    m.way([ring[0], ring[1], ring[1], *ring[2:]], {})
+    outer = m.ways + 1000
+    tiny = m.way(square(50, 50, 0.05), {})
+    m.relation([(outer, "outer"), (tiny, "inner")], GRASS)
+    found = m.features()
+    (area,) = found.areas
+    assert area_m2(area.polygons) == pytest.approx(10_000, abs=2)
+    assert found.report()
+
+
+def test_s4_a_pedestrian_multipolygon_is_paved() -> None:
+    m = Map()
+    outer = m.way(square(0, 0, 100), {})
+    m.relation([(outer, "outer")], {"highway": "pedestrian"})
+    assert [(a.category, a.value) for a in m.features().areas] == [("paved", "pedestrian")]
+
+
+@pytest.mark.parametrize("value", ["proposed", "construction", "razed", "elevator"])
+def test_s5_what_is_not_there_is_not_built(value: str) -> None:
+    m = Map()
+    m.way([(0, 0), (10, 0)], {"highway": value})
+    found = m.features()
+    assert found.roads == ()
+    assert any(value in line for line in found.report()), found.report()
+
+
+@pytest.mark.parametrize("value", ["proposed", "construction", "demolished"])
+def test_s5_no_building_that_is_not_there(value: str) -> None:
+    m = Map()
+    m.way(square(0, 0, 10), {"building": value})
+    assert m.features().buildings == ()
+
+
+@pytest.mark.parametrize("value", ["services", "rest_area", "platform"])
+def test_s5_closed_places_are_areas(value: str) -> None:
+    m = Map()
+    m.way(square(0, 0, 10), {"highway": value})
+    found = m.features()
+    assert (found.roads, [a.value for a in found.areas]) == ((), [value])
+
+
+def test_s6_what_was_not_used_is_counted() -> None:
+    m = Map()
+    m.node((0, 0), building="yes")
+    m.node((5, 0), amenity="parking")
+    way = m.way(square(20, 0, 10), {})
+    m.parts.append(
+        f'<relation id="9"><member type="way" ref="{way}" role="outer"/>'
+        '<tag k="type" v="boundary"/><tag k="landuse" v="grass"/></relation>'
+    )
+    lines = m.features().report()
+    for tag in ("building=yes", "amenity=parking", "landuse=grass"):
+        assert any(tag in line for line in lines), (tag, lines)
+
+
+@pytest.mark.parametrize(
+    ("tags", "key", "value"),
+    [
+        ({"leisure": "swimming_pool"}, "water_areas", "swimming_pool"),
+        ({"natural": "sand"}, "areas", "sand"),
+        ({"natural": "beach"}, "areas", "beach"),
+        ({"natural": "wetland"}, "areas", "wetland"),
+        ({"landcover": "grass"}, "areas", "grass"),
+        ({"waterway": "canal", "area": "yes"}, "water_areas", "canal"),
+    ],
+)
+def test_s6_more_kinds_of_ground(tags: dict[str, str], key: str, value: str) -> None:
+    m = Map()
+    m.way(square(0, 0, 10), tags)
+    assert [f.value for f in getattr(m.features(), key)] == [value]
+
+
+def test_s6_land_use_under_a_wood_keeps_both_in_order() -> None:
+    m = Map()
+    m.way(square(0, 0, 10), {"landuse": "residential", "natural": "wood"})
+    assert [a.value for a in m.features().areas] == ["residential", "wood"]
+
+
+def test_s7_one_far_relation_does_not_refuse_the_rest() -> None:
+    m = Map()
+    m.way(square(0, 0, 10), GRASS)
+    far = m.way(square(70_000, 0, 10), {})
+    relation = m.relation([(far, "outer")], {"natural": "water", "name": "Ver"})
+    found = m.features()
+    assert len(found.areas) == 1
+    assert any(str(relation) in line and "50 km" in line for line in found.report())
+
+
+@pytest.mark.parametrize(
+    ("tags", "key"),
+    [
+        ({"building": "yes", "height": "99999"}, "height"),
+        ({"building": "yes", "building:levels": "9999999"}, "building:levels"),
+        ({"building": "yes", "height": "0"}, "height"),
+        ({"highway": "primary", "width": "0"}, "width"),
+    ],
+)
+def test_s8_values_beyond_reason_are_unreadable(tags: dict[str, str], key: str) -> None:
+    m = Map()
+    m.way(square(0, 0, 10), tags)
+    assert [u.key for u in m.features().unreadable] == [key]
+
+
+def test_s8_a_floor_above_the_top_is_reported() -> None:
+    m = Map()
+    m.way(square(0, 0, 10), {"building": "yes", "height": "3", "min_height": "5"})
+    assert any("min_height" in line for line in m.features().report())
+
+
+def test_m1_m2_a_bad_value_is_counted_once_per_element_with_its_kind() -> None:
+    m = Map()
+    a, b, c = (m.node(p) for p in [(0, 0), (30, 0), (60, 0)])
+    m.parts.append(
+        f'<way id="6"><nd ref="{a}"/><nd ref="{b}"/><nd ref="903"/><nd ref="{c}"/><nd ref="{a}"/>'
+        '<tag k="highway" v="service"/><tag k="width" v="wide"/></way>'
+    )
+    found = m.features()
+    (unread,) = found.unreadable
+    assert unread.count == 1
+    assert "way 6" in found.report()[-1]
+
+
+def test_m3_the_report_is_of_the_selected_rectangle() -> None:
+    m = Map()
+    m.way([(200, 0), (210, 0), (210, 10)], GRASS)
+    m.way(square(300, 0, 10), {"building": "yes", "height": "tall"})
+    assert m.features(select_m=(0.0, 0.0, 100.0, 100.0)).report() == ()
+
+
+def test_m5_no_road_of_no_length() -> None:
+    m = Map()
+    m.way([(0, 0), (0, 0)], {"highway": "primary"})
+    assert m.features().roads == ()
+
+
+def test_m9_multi_storey_parking_is_marked() -> None:
+    m = Map()
+    m.way(square(0, 0, 10), {"amenity": "parking", "parking": "multi-storey"})
+    assert m.features().areas[0].parking == "multi-storey"
+
+
+def test_m8_building_and_part_on_one_way_is_one_solid() -> None:
+    m = Map()
+    m.way(square(0, 0, 10), {"building": "yes", "building:part": "yes"})
+    assert len(m.features().buildings) == 1
+
+
+def test_s1_the_positions_of_features_are_limited() -> None:
+    assert limits.MAX_FEATURE_POSITIONS <= 2_000_000
+
+
+def test_hand_computed_tree() -> None:
+    # WGS84 at 52 N: the meridian's radius of curvature a(1-e^2)/(1-e^2 sin^2)^1.5 is
+    # 6 375 162 m and the parallel's radius N cos(lat) is 3 934 958 m, so 0.001 degrees is
+    # 111.267 m north and 68.678 m east.
+    data = (
+        b'<osm version="0.6"><node id="1" lat="52.001" lon="5.001">'
+        b'<tag k="natural" v="tree"/></node></osm>'
+    )
+    (tree,) = features_from_extract(parse_osm(data), LocalFrame(52.0, 5.0)).trees
+    assert tree.position == pytest.approx((68.678, 111.267), abs=0.01, rel=0)
+
+
+@pytest.mark.parametrize(
+    ("tags", "where", "category", "value"),
+    [
+        *[({"natural": v}, "areas", "wood", v) for v in ("wood", "scrub", "heath")],
+        *[({"landuse": v}, "areas", "grass", v) for v in ("grass", "meadow", "village_green")],
+        ({"natural": "grassland"}, "areas", "grass", "grassland"),
+        ({"landuse": "forest"}, "areas", "wood", "forest"),
+        *[({"leisure": v}, "areas", "leisure", v) for v in ("park", "garden", "pitch")],
+        ({"leisure": "playground"}, "areas", "leisure", "playground"),
+        ({"landcover": "trees"}, "areas", "wood", "trees"),
+        ({"landcover": "bare"}, "areas", "land_use", "bare"),
+        *[({"landuse": v}, "water_areas", "", v) for v in ("reservoir", "basin")],
+        *[({"waterway": v}, "water_areas", "", v) for v in ("riverbank", "dock")],
+        *[({"waterway": v}, "water_lines", "", v) for v in ("river", "stream", "canal")],
+        *[({"waterway": v}, "water_lines", "", v) for v in ("ditch", "drain")],
+        *[({"barrier": v}, "barriers", "wall", v) for v in ("wall", "retaining_wall")],
+        ({"barrier": "city_wall"}, "barriers", "wall", "city_wall"),
+        ({"barrier": "fence"}, "barriers", "fence", "fence"),
+        ({"barrier": "hedge"}, "barriers", "hedge", "hedge"),
+        *[
+            ({"highway": v}, "unused", "", v)
+            for v in (
+                "proposed",
+                "planned",
+                "construction",
+                "razed",
+                "demolished",
+                "dismantled",
+                "abandoned",
+                "disused",
+            )
+        ],
+    ],
+)
+def test_every_value_of_the_tag_tables(
+    tags: dict[str, str], where: str, category: str, value: str
+) -> None:
+    m = Map()
+    m.way(square(0, 0, 10), tags)
+    found = m.features()
+    if where == "unused":
+        assert (found.roads, found.areas) == ((), ())
+        assert [u.tag for u in found.unused] == [f"highway={value}"]
+        return
+    (thing,) = getattr(found, where)
+    assert thing.value == value
+    if where == "areas":
+        assert thing.category == category
+    if where == "barriers":
+        assert thing.kind == category
+
+
+def test_levels_roof_shape_layers_and_where_it_came_from() -> None:
+    m = Map()
+    m.way(square(0, 0, 10), {"building": "yes", "building:min_level": "2", "layer": "-12"})
+    data = (
+        '<osm version="0.6"><meta osm_base="2024-01-02T03:04:05Z"/>' + "".join(m.parts) + "</osm>"
+    )
+    found = features_from_extract(parse_osm(data.encode()), FRAME)
+    (building,) = found.buildings
+    assert (building.min_level, building.roof_shape, building.source.layer) == (2.0, None, -12)
+    assert found.timestamp is not None
+    assert found.timestamp.isoformat() == "2024-01-02T03:04:05+00:00"
+    assert found.licence_url == "https://opendatacommons.org/licenses/odbl/1-0/"
+
+
+def test_an_inner_way_with_the_same_tags_is_drawn_in_its_hole() -> None:
+    m = Map()
+    outer = m.way(square(0, 0, 100), {})
+    inner = m.way(square(20, 20, 30), GRASS)
+    m.relation([(outer, "outer"), (inner, "inner")], GRASS)
+    found = m.features()
+    relation, way = sorted(found.areas, key=lambda a: a.source.kind)
+    assert (relation.source.kind, way.source.kind) == ("relation", "way")
+    assert area_m2(relation.polygons) == pytest.approx(9100, abs=2)
+    assert area_m2(way.polygons) == pytest.approx(900, abs=2)
+
+
+def test_a_member_way_with_a_missing_node_leaves_the_relation_out() -> None:
+    m = Map()
+    a, b, c = (m.node(p) for p in [(0, 0), (10, 0), (10, 10)])
+    body = "".join(f'<nd ref="{r}"/>' for r in (a, b, c, 999, a))
+    m.parts.append(f'<way id="7">{body}</way>')
+    relation = m.relation([(7, "outer")], GRASS)
+    found = m.features()
+    assert found.areas == ()
+    assert [(s.id, s.missing) for s in found.skipped] == [(relation, 1)]
+
+
+def test_an_island_in_a_hole_of_an_island_takes_the_nearest_ring_as_parent() -> None:
+    m = Map()
+    sides = [(0, 100), (10, 80), (20, 60), (30, 40)]
+    ways = [m.way(square(x, x, side), {}) for x, side in sides]
+    m.relation([(w, "") for w in ways], GRASS)
+    polygons = m.features().areas[0].polygons
+    island, lake = sorted(polygons, key=lambda p: p.area_m2)
+    assert (len(island.holes), len(lake.holes)) == (1, 1)
+    assert island.area_m2 == pytest.approx(2000, abs=2)
+    assert lake.area_m2 == pytest.approx(3600, abs=2)
+
+
+def test_the_work_of_nesting_is_charged(monkeypatch: pytest.MonkeyPatch) -> None:
+    m = Map()
+    ways = [m.way(square(0, 3 * i, 2), {}) for i in range(60)]  # a column: all boxes overlap in x
+    m.relation([(w, "") for w in ways], GRASS)
+    monkeypatch.setattr(limits, "MAX_SEGMENT_TESTS", 100_000)
+    assert m.features().skipped == ()
+    monkeypatch.setattr(limits, "MAX_SEGMENT_TESTS", 1_000)
+    with pytest.raises(OsmLimitError, match="MAX_SEGMENT_TESTS"):
+        m.features()
+
+
+def test_m6_lengths_in_other_units() -> None:
+    assert parse_length_m("1.5 km") == 1500.0
+    assert parse_length_m("10 yd") == pytest.approx(9.144, rel=1e-12, abs=0)
+    assert parse_length_m("1 nmi") == 1852.0
+    assert parse_length_m("0", allow_zero=True) == 0.0
+
+
+@pytest.mark.parametrize("seed", range(150))
+def test_grids_of_cells_match_their_areas_and_points(seed: int) -> None:
+    """Cells of a grid, some with holes and islands, outlines cut, reversed and shuffled.
+    Cells that touch at corners make rings that meet there; a shared side is cancelled."""
+    rng = np.random.default_rng(np.random.SeedSequence([2105, seed]))
+    size, n = 20.0, int(rng.integers(2, 6))
+    cells = [(i, j) for i in range(n) for j in range(n) if rng.random() < 0.55] or [(0, 0)]
+    outlines: list[list[XY]] = []
+    expected = 0.0
+    holed: set[tuple[int, int]] = set()
+    islands: set[tuple[int, int]] = set()
+    for i, j in cells:
+        x, y = i * size, j * size
+        outlines.append(square(x, y, size))
+        expected += size**2
+        if rng.random() < 0.4:
+            holed.add((i, j))
+            outlines.append(square(x + 4, y + 4, 12))
+            expected -= 12**2
+            if rng.random() < 0.5:
+                islands.add((i, j))
+                outlines.append(square(x + 8, y + 8, 4))
+                expected += 4**2
+    m = Map()
+    members = []
+    for outline in outlines:
+        ring = outline[:-1]
+        cuts = sorted(rng.choice(4, size=int(rng.integers(1, 4)), replace=False).tolist())
+        for start, stop in zip(cuts, [*cuts[1:], cuts[0] + 4], strict=True):
+            piece = [ring[k % 4] for k in range(start, stop + 1)]
+            members.append(m.way(piece[::-1] if rng.random() < 0.5 else piece, {}))
+    m.relation([(members[k], "") for k in rng.permutation(len(members))], GRASS)
+    found = m.features()
+    assert found.skipped == ()
+    polygons = found.areas[0].polygons
+    # corners move at most 1 cm by the 7 decimals
+    assert area_m2(polygons) == pytest.approx(expected, abs=0.01 * 80 * len(outlines), rel=0)
+
+    def covered(point: XY) -> bool:
+        i, j = int(point[0] // size), int(point[1] // size)
+        if (i, j) not in cells:
+            return False
+        dx, dy = point[0] - i * size, point[1] - j * size
+        if (i, j) in holed and 4 < dx < 16 and 4 < dy < 16:
+            return (i, j) in islands and 8 < dx < 12 and 8 < dy < 12
+        return True
+
+    for i in range(n):
+        for j in range(n):
+            for dx, dy in [(1.5, 1.7), (6.0, 6.3), (10.0, 9.5), (17.0, 14.0)]:
+                p = (i * size + dx, j * size + dy)
+                inside = sum(
+                    crossings(p, q.outer) % 2 == 1 and not any(crossings(p, h) % 2 for h in q.holes)
+                    for q in polygons
+                )
+                assert inside == covered(p), p
+
+
+@pytest.mark.parametrize("seed", range(200))
+def test_any_set_of_triangles_of_a_lattice_is_outlined_right(seed: int) -> None:
+    """Each triangle is a way of its own: shared sides cancel and what is left meets at
+    vertices in every possible way, where the edges have to be paired by angle."""
+    rng = np.random.default_rng(np.random.SeedSequence([2106, seed]))
+    side, n = 10.0, int(rng.integers(2, 6))
+    cut = rng.random((n, n)) < 0.5  # which diagonal
+    triangles: list[list[XY]] = []
+    for i in range(n):
+        for j in range(n):
+            x, y = i * side, j * side
+            a, b, c, d = (x, y), (x + side, y), (x + side, y + side), (x, y + side)
+            triangles += [[a, b, c], [a, c, d]] if cut[i, j] else [[a, b, d], [b, c, d]]
+    chosen = [t for t in triangles if rng.random() < 0.5] or triangles[:1]
+    m = Map()
+    ways = [m.way([*t, t[0]], {}) for t in chosen]
+    m.relation([(ways[k], "") for k in rng.permutation(len(ways))], GRASS)
+    found = m.features()
+    assert found.skipped == ()
+    polygons = found.areas[0].polygons
+    perimeter = 3 * side * 1.42 * len(chosen)
+    assert area_m2(polygons) == pytest.approx(len(chosen) * side**2 / 2, abs=0.01 * perimeter)
+    for t in triangles:
+        centre = (sum(p[0] for p in t) / 3, sum(p[1] for p in t) / 3)
+        inside = sum(
+            crossings(centre, q.outer) % 2 == 1
+            and not any(crossings(centre, h) % 2 for h in q.holes)
+            for q in polygons
+        )
+        assert inside == (t in chosen), centre
+
+
+def test_comparing_rings_is_charged_to_the_budget() -> None:
+    def ring(x: float, y: float, side: float) -> tuple[list[XY], set[str]]:
+        return square(x, y, side)[:-1], set()
+
+    column = [ring(0, 3 * i, 2) for i in range(60)]  # boxes that all overlap in x
+    budget = WorkBudget(10**9)
+    _nest(column, budget)
+    assert 10**9 - budget.pairs >= 60 * 59 // 2
+    nested = [ring(i, i, 100 - 2 * i) for i in range(20)]  # each inside all before it
+    budget = WorkBudget(10**9)
+    _nest(nested, budget)
+    assert 10**9 - budget.pairs >= 4 * 20 * 19 // 2 + 20 * 19 // 2
+
+
+def test_the_edges_of_all_areas_are_limited(monkeypatch: pytest.MonkeyPatch) -> None:
+    m = Map()
+    way = m.way(square(0, 0, 10), {})
+    for _ in range(5):
+        m.relation([(way, "outer")], GRASS)
+    monkeypatch.setattr(limits, "MAX_AREA_EDGES", 25)  # 5 nodes each time
+    assert len(m.features().areas) == 5
+    monkeypatch.setattr(limits, "MAX_AREA_EDGES", 24)
+    with pytest.raises(OsmLimitError, match="MAX_AREA_EDGES"):
+        m.features()
