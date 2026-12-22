@@ -18,6 +18,7 @@ from importlib import metadata
 from pathlib import Path
 
 import orss
+from validation.l1 import cases
 from validation.l1.checks import RenderFunction
 from validation.l1.path_histories import VERTICES, PathHistoryRenderer
 from validation.report.entries import ALL, QUICK, Entry
@@ -99,7 +100,8 @@ def _settings(renderer: RenderFunction) -> dict[str, str]:
         "stratified pixel positions": "yes" if renderer.stratify_pixels else "no",
     }
     try:
-        built = renderer.renderer(ALL[0].build().with_vertices(VERTICES), 0)
+        # a case with objects: without any there is nothing to cast rays at
+        built = renderer.renderer(cases.tilted_plate().with_vertices(VERTICES), 0)
         facts["ray caster"] = built.intersector.name
         facts["roulette"] = (
             f"from reflection {built.settings.roulette_from}, "

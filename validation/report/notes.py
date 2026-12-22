@@ -155,6 +155,9 @@ CASE_LIMITS = (
     "The orientation case is judged here by brightness; small shifts below about a pixel pass.",
     "The consistency checks pass any renderer that is wrong in a consistent way, for example one "
     "that draws the wrong geometry.",
+    "Two of the consistency checks are coarse (see their resolution): the perspective "
+    "reciprocity and the sum of suns find only errors of tens of per cent, such as a missing "
+    "factor of pi.",
 )
 
 #: results that exist elsewhere in the project; this command does not reproduce them

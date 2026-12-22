@@ -41,7 +41,9 @@ _SKY_NAMES = {"isotropic": "even sky", "gradient": "sky brighter to one side"}
 def scrub(text: str) -> str:
     """Text with no absolute path, user name, e-mail address or memory address of this machine."""
     text = text.replace(str(REPO), "<repository>")
-    for root in (tempfile.gettempdir(), str(Path(tempfile.gettempdir()).resolve())):
+    temporary = {tempfile.gettempdir(), str(Path(tempfile.gettempdir()).resolve())}
+    # longest first: on macOS one spelling (/private/var/...) holds the other
+    for root in sorted(temporary, key=len, reverse=True):
         text = re.sub(re.escape(root) + r"[^\s'\":]*", "<temporary path>", text)
     home = str(Path.home())
     if len(home) > 1:
@@ -240,7 +242,7 @@ def _check_sides(
         side = _Side(
             "brightness from the combined sky (K_sky)",
             "per unit sky radiance",
-            ("2 x sky A + 3 x sky B", "the combined sky"),
+            ("mix of two renders", "render of the mix"),
             mixed.mean(axis=0),
             direct.mean(axis=0),
             _error(direct - mixed),
@@ -339,6 +341,7 @@ def _check(
         side.expected,
         side.simulated,
         side.standard_error,
+        side.comparison.tolerance,
     )
     fine = [100 * resolution(s.comparison, s.renders) / s.scale for s in sides if s.scale > 0]
     return comparisons, headline, max(fine, default=None)

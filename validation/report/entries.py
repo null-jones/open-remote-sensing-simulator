@@ -201,7 +201,8 @@ CHECKS = (
     ),
     Entry(
         "sky_from_sun",
-        "Consistency: the sky result equals the sum of 200 sun results spread over the sky",
+        "Consistency: the sky result equals the sum of 200 sun results spread over the sky "
+        "(a coarse test)",
         _sum_of_suns,
         "sky_from_sun",
     ),

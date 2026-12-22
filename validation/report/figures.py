@@ -58,8 +58,11 @@ def maps(
     difference = simulated - expected
     both = np.concatenate([expected[mask], simulated[mask]])
     low, high = float(both.min()), float(both.max())
-    if high - low <= 1e-9 * max(abs(high), 1e-30):  # a flat image: one colour, not noise
-        low, high = low - 0.05 * max(abs(low), 1e-3), high + 0.05 * max(abs(high), 1e-3)
+    # a flat image must look flat: its noise belongs in the difference panel only
+    least = 0.02 * max(abs(high), abs(low), 1e-3)
+    if high - low < least:
+        middle = (low + high) / 2
+        low, high = middle - least / 2, middle + least / 2
     largest = float(np.abs(difference[mask]).max())
     bound = largest if largest > 0 else 1.0
     panels = (
@@ -96,10 +99,12 @@ def bars(
     expected: FloatArray,
     simulated: FloatArray,
     standard_error: FloatArray,
+    allowed: float,
 ) -> None:
     """Both sides of a consistency check per wavelength, and their difference.
 
-    The right panel has its own scale; the whiskers are five standard errors.
+    The right panel has its own scale; the whiskers are five standard errors. ``allowed`` is
+    the difference the check accepts before noise; it is written out when it matters.
     """
     canvas = Image.new("RGB", (640, 232), _SURFACE)
     draw = ImageDraw.Draw(canvas)
@@ -124,6 +129,9 @@ def bars(
     draw.text((360, 24), f"{names[1]} - {names[0]}", fill=_INK, font=_font())
     draw.text((360, 38), "own scale; whiskers: 5 standard errors", fill=_MUTED, font=_font())
     draw.line((360, middle, 620, middle), fill=_MUTED)
+    if allowed > 1e-4 * highest:
+        note = f"allowed before noise: +/-{allowed:.3g}"
+        draw.text((360, 214), note, fill=_INK, font=_font())
     for value, y in ((bound, top), (0.0, middle), (-bound, base)):
         draw.text((360, y - 12), f"{value:+.3g}" if value else "0", fill=_MUTED, font=_font())
 

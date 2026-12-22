@@ -2,6 +2,19 @@
 
 Expected transfer (`K_dir`, `K_sky`) for scenes simple enough to solve without a renderer (development plan, section 8; conventions from ADR-0001, Amendment 1). Written without sight of the renderer, so that the answers cannot share its mistakes.
 
+## The report
+
+```bash
+mise run validate                        # every case and check; writes out/validation/
+mise run validate -- --quick             # seven cheap ones
+mise run validate -- --case shadow_edge  # one, repeatable; --seed N changes the root seed
+mise exec -- uv run python -m validation.report --out DIR
+```
+
+`validation/report` runs every case below, and the checks of case 10, against the real renderer, and writes `report.md`, `report.html` (one file with the figures inside) and `report.json` (`validation/report/model.py`). The exit code is 1 if a test fails or cannot run. A run with `--quick` or `--case` says that it is partial. A committed copy of a full run is [docs/validation/l1-report.md](../docs/validation/l1-report.md).
+
+To add a case to the report, add it to `validation/report/entries.py` (a test compares that list with `all_cases()`). What the report says it does not test is in `validation/report/notes.py`; keep it in step with "Blind spots" below.
+
 ## Using it
 
 A renderer plugs in as one function:

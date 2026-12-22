@@ -119,7 +119,7 @@ def _blocks(report: Report) -> Iterator[tuple[str, Any]]:
             "text",
             "Maps show one image at one wavelength; the bar charts show a consistency check at "
             "all wavelengths. The difference always has a scale of its own, so noise looks "
-            "large in it: read its size from the scale.",
+            "large in it: read its size from the scale. Grey pixels: nothing is expected there.",
         )
         for row in ordered(level.rows):
             yield "h3", f"{row.id}: {RESULT[row.status]}"
