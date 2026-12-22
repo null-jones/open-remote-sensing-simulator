@@ -36,6 +36,7 @@ INSTRUCTIONS = (
 _SHARED_NOTE = "Run examples refer to documents saved under the name 'main'."
 EXAMPLE_NOTES: dict[str, str] = {
     "scene": _SHARED_NOTE
+    + " Parts of one thing share group, instance_id and semantic_class (the truck)."
     + " A material can instead name a measured class, {type: class, class: paint.automotive.red} "
     "(an unknown class is refused with near matches), and a scatter block places many copies "
     "(rows or random): see detail=json_schema.",
@@ -117,6 +118,9 @@ Scatter choices can draw materials: [{material, weight}] and dirt: {material, am
   centred on their origin, so a box standing on the ground has z = height / 2.
 - Solar azimuth is clockwise from north; object rotation about z is counter-clockwise.
 - Names (projects, documents, ids): lowercase letters, digits, _ and -.
+- One thing made of several primitives (a boat of hull, bow and cabin; a crane): give each
+  object the same group (a name, such as boat_1), instance_id and semantic_class. Parts of a
+  group may overlap without a warning, and are counted, named and labelled as one.
 
 ## Not available yet
 - Rendering: nothing produces images yet, so no job can be started from here. Say so if the

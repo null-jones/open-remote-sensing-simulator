@@ -70,6 +70,10 @@ def render_check(check: RunCheck) -> str:
         f"Objects: {counts.total} ({counts.in_view} in view, {counts.partly_in_view} partly, "
         f"{counts.out_of_view} out of view)"
     )
+    if counts.partly_in_view:
+        named = counts.partly_in_view_names
+        more = counts.partly_in_view - len(named)
+        lines.append(f"  partly: {', '.join(named)}" + (f" and {more} more" if more else ""))
     if g.extent is not None:
         low, high = g.extent.min_m, g.extent.max_m
         lines.append(
