@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -307,11 +308,14 @@ def test_the_job_says_it_is_building_the_material_library(
         f"{building}: 0%",
         f"{building}: 40%",
     ]
-    assert [fraction for fraction, _ in events.stages[1:4]] == pytest.approx([0.0, 0.0, 0.04])
+    share = events.stages[3][0] / 0.4  # the library's share of the bar
+    assert 0.0 < share <= 0.6
+    assert [fraction for fraction, _ in events.stages[1:4]] == pytest.approx(
+        [0.0, 0.0, 0.4 * share]
+    )
     fractions = [fraction for fraction, _ in events.stages]
     assert fractions == sorted(fractions)
-    assert fractions[4] >= 0.1
-    assert fractions[4] < 0.25, "building takes at most a tenth of the bar"
+    assert fractions[4] >= share
 
 
 def test_a_cached_library_takes_none_of_the_bar(
@@ -342,7 +346,29 @@ def test_the_bar_never_runs_backwards_while_another_process_builds(
     render_run(RenderRunParameters(), _context(output, events, _pinned(workspace)))
     fractions = [fraction for fraction, _ in events.stages]
     assert fractions == sorted(fractions)
-    assert fractions[2] == pytest.approx(0.08)
+    assert fractions[2] > 0.0
+    assert fractions[3] == fractions[4] == fractions[2], "a lower share does not move the bar back"
+
+
+@pytest.mark.parametrize(("modelled_s", "share"), [(0.0, 0.6), (10.0, 0.5), (190.0, 0.05)])
+def test_the_librarys_share_of_the_bar_is_its_share_of_the_time(
+    workspace: Workspace, monkeypatch: pytest.MonkeyPatch, modelled_s: float, share: float
+) -> None:
+    from orss.services.run import estimate
+
+    real = estimate.estimate_run
+    monkeypatch.setattr(
+        estimate, "estimate_run", lambda *a, **k: replace(real(*a, **k), time_s=modelled_s)
+    )
+    monkeypatch.setattr("orss.services.run.materials.needs_pack", lambda *_: True)
+    monkeypatch.setattr(
+        "orss.services.run.plan.open_materials",
+        lambda *_, progress, **__: progress(1.0),
+    )
+    events = _Progress()
+    output = workspace.path("yard") / "outputs" / "job-1"
+    render_run(RenderRunParameters(), _context(output, events, _pinned(workspace)))
+    assert events.stages[1][0] == pytest.approx(share)
 
 
 def test_what_the_studio_shows_of_the_parameters_names_no_address() -> None:

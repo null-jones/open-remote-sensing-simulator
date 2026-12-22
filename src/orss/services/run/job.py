@@ -79,8 +79,11 @@ class RenderRunResult(BaseModel):
     key_warnings: tuple[str, ...] = ()
 
 
-#: of the progress bar, where the material library has to be built first; none when it is cached
-_LIBRARY_SHARE = 0.1
+#: What building the material library takes on a quiet machine, s: its share of the progress bar
+#: is its share of this and the run's modelled time, at most :data:`_LIBRARY_SHARE_MAX`; none
+#: when it is cached.
+_LIBRARY_S = 10.0
+_LIBRARY_SHARE_MAX = 0.6
 
 
 def _in_project(directory: Path) -> bool:
@@ -112,6 +115,7 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
     context.progress.report(0.0, "reading the documents")
     said: list[str] = []
     reached = 0.0
+    library_share = 0.0
 
     def report(fraction: float, stage: str) -> None:
         nonlocal reached
@@ -124,7 +128,7 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
             stage += f": {share:.0%}"
         if not said or said[-1] != stage:
             said.append(stage)
-            report(_LIBRARY_SHARE * (share or 0.0), stage)
+            report(library_share * (share or 0.0), stage)
 
     if context.inputs:
         if run_path is not None:
@@ -135,6 +139,7 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
         scene_dir = base / bundle.run.scene.path.rpartition("/")[0]
         estimate = estimate_run(bundle, preview=parameters.preview, scene_dir=scene_dir)
         check_resources(estimate, output)
+        library_share = min(_LIBRARY_S / (_LIBRARY_S + estimate.time_s), _LIBRARY_SHARE_MAX)
         surroundings = bundle.run.surroundings
         source = None if surroundings is None else surroundings.reflectance
         pack = None
@@ -154,7 +159,7 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
         check_resources(estimate, output)
         bundle, pack = load_run(run_path)
 
-    built = _LIBRARY_SHARE if said else 0.0  # the bar does not go back after a build
+    built = library_share if said else 0.0  # the bar does not go back after a build
 
     def progress(fraction: float, stage: str) -> None:
         context.check_output_dir()
