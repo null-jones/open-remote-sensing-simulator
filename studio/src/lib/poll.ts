@@ -10,13 +10,12 @@
 import { type Query, type QueryClient } from '@tanstack/react-query';
 
 import { ApiFailure } from '../api/client';
+import { ACTIVE } from './states';
 
 export const BUSY_MS = 2_000;
 export const IDLE_MS = 10_000;
 export const POLL = { poll: 'steady' } as const;
 export const FOLLOW = { poll: 'work' } as const;
-
-const AT_WORK = new Set(['queued', 'starting', 'running']);
 
 const shown = (query: Query) => query.getObserversCount() > 0;
 
@@ -26,7 +25,7 @@ const atWork = (client: QueryClient) =>
     .findAll({ queryKey: ['jobs'], predicate: shown })
     .some((query) =>
       (query.state.data as { jobs?: { state: string }[] } | undefined)?.jobs?.some((j) =>
-        AT_WORK.has(j.state),
+        ACTIVE.has(j.state),
       ),
     );
 

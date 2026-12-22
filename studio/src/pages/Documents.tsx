@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 
+import { documentsQuery } from '../lib/documents';
 import { POLL } from '../lib/poll';
 import { api, KINDS, unwrap, type Kind } from '../api/client';
 import { Dialog, Empty, Failure, Link, Loading, projectHref } from '../components/ui';
@@ -15,18 +16,9 @@ const PLURAL: Record<Kind, string> = {
   run: 'Runs',
 };
 
-/** `watch` on the page of the documents: only there is the list asked for again and again. */
+/** `watch` joins the list to the poll loop (lib/poll.ts), as the rail of a project also does. */
 export function useDocuments(slug: string, watch = false) {
-  return useQuery({
-    queryKey: ['documents', slug],
-    queryFn: () =>
-      unwrap(
-        api.GET('/api/v1/projects/{slug}/documents', {
-          params: { path: { slug }, query: { limit: 1000 } },
-        }),
-      ),
-    meta: watch ? POLL : undefined,
-  });
+  return useQuery({ ...documentsQuery(slug), meta: watch ? POLL : undefined });
 }
 
 export function Documents(props: {

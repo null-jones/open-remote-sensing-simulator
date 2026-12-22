@@ -9,6 +9,7 @@ import { Info, Segmented } from '../ui';
 import { jobOf, jobsQuery, jobTitle } from '../lib/jobs';
 import { fieldHelp, fieldLabel } from '../lib/labels';
 import { navigate } from '../lib/router';
+import { ACTIVE } from '../lib/states';
 import { useDocuments } from './Documents';
 import { JobLog } from './JobLog';
 
@@ -16,7 +17,6 @@ type Job = Schema<'JobStatus'>;
 type Listing = Schema<'JobListing'>;
 type Operation = Schema<'OperationInfo'>;
 
-const ACTIVE = new Set(['queued', 'starting', 'running']);
 /** Browsers allow about six connections to one host: leave some for everything else. */
 const MAX_STREAMS = 3;
 
@@ -65,7 +65,7 @@ export function Runs({ slug, job }: { slug: string; job?: string }) {
       </aside>
       <div className="page">
         <div className="page-head">
-          <h1>Runs</h1>
+          <h2>Runs</h2>
           {list.some((j) => ACTIVE.has(j.state)) && (
             <span className="muted">{list.filter((j) => ACTIVE.has(j.state)).length} active</span>
           )}
