@@ -10,7 +10,6 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -56,6 +55,7 @@ from orss.services.run.renderer import RenderBackend, default_backend
 from orss.services.solar import open_solar
 from orss.services.specs.crosscheck import RunBundle, load_run_bundle
 from orss.specs.codes import IssueCode, Severity
+from orss.specs.hashing import INPUT_HASH, hashed_form
 from orss.specs.issues import Issue
 
 __all__ = [
@@ -158,18 +158,7 @@ def _input_hash(
 ) -> str:
     digest = hashlib.sha256()
     for spec in (bundle.run, bundle.scene, bundle.sensor, bundle.atmosphere):
-        data = spec.model_dump(mode="json", by_alias=True)
-        if spec is bundle.sensor:
-            _without_unset_blur(data)
-        # Where a scene came from changes nothing in the image.
-        data.pop("provenance", None)
-        # An unset heading is left out, so that runs without one hash as before it existed.
-        acquisition = data.get("acquisition")
-        if acquisition and acquisition.get("image_top_azimuth_deg") is None:
-            acquisition.pop("image_top_azimuth_deg", None)
-        # Likewise strict_spectra at its default.
-        if data.get("strict_spectra") is False:
-            del data["strict_spectra"]
+        data = hashed_form(spec, INPUT_HASH)
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
@@ -178,16 +167,6 @@ def _input_hash(
     if not solar.is_synthetic:
         digest.update(f"|sun:{solar.digest()}".encode())
     return f"sha256:{digest.hexdigest()}"
-
-
-def _without_unset_blur(sensor: dict[str, Any]) -> None:
-    """Leave the blur fields out of the hash where they are not given: a document from before
-    they existed keeps its hash."""
-    if sensor["optics"].get("blur") is None:
-        del sensor["optics"]["blur"]
-    for band in sensor["bands"].get("items", ()):
-        if band.get("native_gsd_m") is None:
-            del band["native_gsd_m"]
 
 
 def _blur_warnings(sensor: SensorSpec, blur: SensorBlur, camera: Camera) -> list[Issue]:

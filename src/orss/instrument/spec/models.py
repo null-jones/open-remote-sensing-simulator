@@ -43,6 +43,7 @@ from orss.specs.base import (
     safe_count,
 )
 from orss.specs.codes import IssueCode, Severity
+from orss.specs.hashing import NEW_FIELD, Added
 
 __all__ = [
     "CORE_SUPPORT_LOG2",
@@ -197,7 +198,7 @@ class ListedBand(SpecModel):
     shape: BandShape | None = Field(
         default=None, description="Response shape of this band; defaults to the list's shape."
     )
-    native_gsd_m: FiniteFloat | None = Field(
+    native_gsd_m: Annotated[FiniteFloat | None, Added(NEW_FIELD, neutral=None)] = Field(
         default=None,
         ge=0.001,
         le=100_000,
@@ -635,7 +636,7 @@ class Optics(SpecModel):
     transmission: FiniteFloat = Field(
         default=0.9, gt=0, le=1, description="Optical transmission, 0 to 1 (flat in v0)."
     )
-    blur: Blur | None = Field(
+    blur: Annotated[Blur | None, Added(NEW_FIELD, neutral=None)] = Field(
         default=None,
         description="Spatial blur of optics and motion. Without it the image has the pixel's "
         "footprint only, so it is sharper than any real camera's.",
