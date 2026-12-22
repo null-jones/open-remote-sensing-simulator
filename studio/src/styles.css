@@ -1169,3 +1169,12 @@ ul.values li {
     border-top: 1px solid var(--line);
   }
 }
+
+.limits summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.limits details[open] summary {
+  color: var(--muted, inherit);
+}

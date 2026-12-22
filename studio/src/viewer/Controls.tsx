@@ -1,7 +1,11 @@
 /** The panel beside the image: which product, layer and bands, how stretched, which labels. */
-import type { Schema } from '../api/client';
-import { Failure, projectHref } from '../components/ui';
+import { useQuery } from '@tanstack/react-query';
+
+import { api, unwrap, type Schema } from '../api/client';
+import { Failure, projectHref, when } from '../components/ui';
+import { jobOf, jobTitle, useJobs } from '../lib/jobs';
 import { navigate } from '../lib/router';
+import { Info } from '../ui';
 import { format, unitLabel } from './math';
 import type { DisplayState, Product } from './useDisplay';
 import type { ImagesState } from './useImages';
@@ -26,6 +30,22 @@ export function Controls(props: {
   const { slug, id, product, state, images, bandText } = props;
   const { display, set, layer, wavelengths, bandCount, presets, mode, rgb, shown } = state;
   const { mask, legend } = images;
+  const jobs = useJobs(slug).data?.jobs ?? [];
+  const path = props.products.find((p) => p.product_id === id)?.path;
+  const made = path ? jobOf(jobs, path) : undefined;
+  const result = useQuery({
+    queryKey: ['job-result', made?.job_id],
+    enabled: made?.state === 'succeeded',
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/v1/jobs/{job_id}/result', { params: { path: { job_id: made!.job_id } } }),
+      ),
+  });
+  const notes = (result.data?.result?.['key_warnings'] ?? []) as string[];
+  const title = (p: Schema<'ProductSummary'>) => {
+    const job = jobOf(jobs, p.path);
+    return job ? `${jobTitle(job)} · ${when(job.submitted_utc)}` : p.path.replace('outputs/', '');
+  };
   if (!layer) return null;
 
   return (
@@ -35,7 +55,7 @@ export function Controls(props: {
         <select value={id} onChange={(e) => navigate(projectHref(slug, 'images', e.target.value))}>
           {props.products.map((p) => (
             <option key={p.product_id} value={p.product_id}>
-              {p.path.replace('outputs/', '')}
+              {title(p)}
               {p.partial ? ' (partial)' : ''}
               {p.problem ? ' (unreadable)' : ''}
             </option>
@@ -45,6 +65,21 @@ export function Controls(props: {
           {product.cols} × {product.rows} px
         </small>
       </label>
+      {notes.length > 0 && (
+        <details>
+          <summary>Limits of this picture ({notes.length})</summary>
+          <ul className="limits">
+            {notes.map((n) => (
+              <li key={n}>
+                <details>
+                  <summary>{n}</summary>
+                  <p>{n}</p>
+                </details>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {product.partial && (
         <p className="notice">The job that wrote this did not succeed: it may be incomplete.</p>
       )}
@@ -55,13 +90,18 @@ export function Controls(props: {
             <option key={l.name}>{l.name}</option>
           ))}
         </select>
-        <small>
-          {state.masksOnly ? 'classes' : unitLabel(layer.unit, layer.kind)}
-          {layer.bands !== null && ` · ${bandCount} band${bandCount > 1 ? 's' : ''}`}
-          {wavelengths.length > 1 &&
-            ` · ${format(Math.min(...wavelengths), 4)}–${format(Math.max(...wavelengths), 4)} nm`}
-        </small>
       </label>
+      <span className="ui">
+        <Info title={`layer ${layer.name}`}>
+          <p>
+            {state.masksOnly ? 'classes' : unitLabel(layer.unit, layer.kind)}
+            {layer.bands !== null && ` · ${bandCount} band${bandCount > 1 ? 's' : ''}`}
+            {wavelengths.length > 1 &&
+              ` · ${format(Math.min(...wavelengths), 4)}–${format(Math.max(...wavelengths), 4)} nm`}
+          </p>
+          <p>{layer.description}</p>
+        </Info>
+      </span>
 
       {layer.bands !== null && !state.masksOnly && (
         <fieldset>
@@ -123,11 +163,11 @@ export function Controls(props: {
           <legend>Contrast</legend>
           {(
             [
-              ['Black', 'low', 0, 49, 0.5, '%'],
-              ['White', 'high', 51, 100, 0.5, '%'],
-              ['Gamma', 'gamma', 0.4, 2.5, 0.05, ''],
+              ['Black', 'low', 0, 49, 0.5],
+              ['White', 'high', 51, 100, 0.5],
+              ['Gamma', 'gamma', 0.4, 2.5, 0.05],
             ] as const
-          ).map(([title, key, min, max, step, suffix]) => (
+          ).map(([title, key, min, max, step]) => (
             <label key={key} className="band">
               <span>{title}</span>
               <input
@@ -135,19 +175,38 @@ export function Controls(props: {
                 min={min}
                 max={max}
                 step={step}
-                value={display[key]}
-                onChange={(e) => set({ [key]: Number(e.target.value) })}
+                value={
+                  key === 'gamma'
+                    ? state.gamma
+                    : state.picture
+                      ? key === 'low'
+                        ? 0
+                        : 100
+                      : display[key]
+                }
+                onChange={(e) =>
+                  set(
+                    key === 'gamma'
+                      ? { gamma: Number(e.target.value) }
+                      : { contrast: 'own', gamma: state.gamma, [key]: Number(e.target.value) },
+                  )
+                }
               />
               <output className="mono">
-                {display[key]}
-                {suffix}
+                {key === 'gamma'
+                  ? state.gamma
+                  : state.picture
+                    ? key === 'low'
+                      ? '0'
+                      : `refl. ${format(state.picture.white, 3)}`
+                    : `${display[key]}%`}
               </output>
             </label>
           ))}
           <button
             type="button"
             className="small"
-            onClick={() => set({ low: 2, high: 98, gamma: 1 })}
+            onClick={() => set({ low: 2, high: 98, gamma: undefined, contrast: undefined })}
           >
             Reset contrast
           </button>

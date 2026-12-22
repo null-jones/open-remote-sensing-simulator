@@ -34,13 +34,18 @@ from pydantic import (
 
 from orss.scene.spec.common import (
     CLASS_PATTERN,
+    MAX_CORNERS,
     MAX_EXTENT_M,
+    MAX_HOLES,
+    MAX_SCENE_CORNERS,
     MAX_SEED,
+    MIN_HEIGHT_M,
     Angle,
     ClassId,
     Coordinate,
     Fraction,
     Length,
+    Point2,
     PolygonRegion,
     RectangleRegion,
     Region,
@@ -94,6 +99,7 @@ __all__ = [
     "ClassSpectrum",
     "ConstantSpectrum",
     "Cylinder",
+    "ExtrudedPolygon",
     "FlatGround",
     "GeodeticOrigin",
     "Geometry",
@@ -101,6 +107,7 @@ __all__ = [
     "LibrarySpectrum",
     "Material",
     "Mesh",
+    "ObjectGeometry",
     "Plane",
     "PolygonRegion",
     "RandomLayout",
@@ -452,7 +459,72 @@ class Mesh(SpecModel):
 
 
 Geometry = Annotated[Box | Plane | Sphere | Cylinder | Mesh, Field(discriminator="type")]
-"""An object's shape: ``box``, ``plane``, ``sphere``, ``cylinder`` or ``mesh``."""
+"""A shape that can be placed anywhere: ``box``, ``plane``, ``sphere``, ``cylinder`` or
+``mesh``."""
+
+
+Ring = Annotated[tuple[Point2, ...], Field(min_length=3, max_length=MAX_CORNERS + 1)]
+"""Corners [x, y] of one ring in metres, in either winding order."""
+POLYGON_SLOTS = ("walls", "roof")
+"""Material slots of an extruded polygon."""
+
+
+class ExtrudedPolygon(SpecModel):
+    """A solid with vertical walls and a flat roof over an outline, such as a building."""
+
+    type: Literal["extruded_polygon"] = Field(description="Selects an extruded polygon.")
+    outer_m: Ring = Field(
+        description="Corners [x, y] of the outline in the object's own frame, metres, in order "
+        "round the boundary (either way; repeating the first at the end is allowed). Edges may "
+        f"not cross or touch. Outline and holes together have at most {MAX_CORNERS} corners.",
+    )
+    holes_m: tuple[Ring, ...] = Field(
+        default=(),
+        max_length=MAX_HOLES,
+        description="Rings inside the outline that are left open, such as courtyards. They may "
+        "not touch the outline or each other.",
+    )
+    base_m: Coordinate = Field(
+        default=0.0, description="Height of the underside above the object's origin, metres."
+    )
+    top_m: Coordinate = Field(
+        description=f"Height of the flat roof above the object's origin, metres; at least "
+        f"{MIN_HEIGHT_M} above base_m."
+    )
+
+    @model_validator(mode="after")
+    def _solid(self) -> Self:
+        # numpy is imported only when a document has a polygon: other checks stay light
+        from orss.scene.polygon import PolygonError, make_polygon
+
+        problems: list[Problem] = []
+        if not self.top_m - self.base_m >= MIN_HEIGHT_M - 1e-9:
+            problems.append(
+                Problem(
+                    ("top_m",),
+                    IssueCode.INVALID_RANGE,
+                    f"must be at least {MIN_HEIGHT_M} m above base_m ({self.base_m!r}); got "
+                    f"{self.top_m!r}",
+                    self.top_m,
+                )
+            )
+        try:
+            make_polygon(self.outer_m, self.holes_m)
+        except PolygonError as error:
+            where: tuple[str | int, ...] = (
+                ("outer_m",) if error.ring == 0 else ("holes_m", error.ring - 1)
+            )
+            if error.point is not None:
+                where = (*where, error.point)
+            problems.append(Problem(where, IssueCode.INVALID_VALUE, str(error)))
+        raise_problems(problems)
+        return self
+
+
+ObjectGeometry = Annotated[
+    Box | Plane | Sphere | Cylinder | Mesh | ExtrudedPolygon, Field(discriminator="type")
+]
+"""The shape of one object: those of :data:`Geometry` or an ``extruded_polygon``."""
 
 
 class Transform(SpecModel):
@@ -617,13 +689,33 @@ def _surface_problems(
                 "mesh's texture coordinates); remove detail",
             )
         ]
+    if slots is not None and isinstance(geometry, ExtrudedPolygon):
+        unknown = [
+            Problem(
+                ("slots", name),
+                IssueCode.INVALID_VALUE,
+                "is not a slot of an extruded polygon; its slots are 'walls' and 'roof'",
+                name,
+            )
+            for name in slots
+            if name not in POLYGON_SLOTS
+        ]
+        if unknown or material is not None or all(name in slots for name in POLYGON_SLOTS):
+            return unknown
+        return [
+            Problem(
+                ("material",),
+                IssueCode.REQUIRED,
+                "is required unless slots names both 'walls' and 'roof'",
+            )
+        ]
     if slots is not None and not isinstance(geometry, Mesh):
         return [
             Problem(
                 ("slots",),
                 IssueCode.CONFLICTING_FIELDS,
-                "slots apply only to geometry of type 'mesh'; remove slots and give "
-                "'material: <id>' instead",
+                "slots apply only to geometry of type 'mesh' or 'extruded_polygon'; remove "
+                "slots and give 'material: <id>' instead",
             )
         ]
     if material is None and slots is None and not drawn:
@@ -642,8 +734,9 @@ _MATERIAL_OR_SLOTS: dict[str, Any] = {
     "anyOf": [{"required": ["material"]}, {"required": ["slots"]}]
 }
 _SLOTS_HELP = (
-    "For a mesh only: material id for each named material slot of the file, for example "
-    "{paint: car_paint, glazing: glass}. Slots not listed use 'material'."
+    "For a mesh or an extruded polygon: material id for each named material slot, for "
+    "example {paint: car_paint, glazing: glass} for a mesh file's slots, or {roof: tiles} "
+    "('walls' and 'roof' of an extruded polygon). Slots not listed use 'material'."
 )
 _MATERIAL_OR_DRAWN: dict[str, Any] = {
     "anyOf": [{"required": ["material"]}, {"required": ["slots"]}, {"required": ["materials"]}]
@@ -656,7 +749,7 @@ class SceneObject(SpecModel):
 
     model_config = ConfigDict(json_schema_extra=_MATERIAL_OR_SLOTS)
 
-    geometry: Geometry = Field(description="The object's shape.")
+    geometry: ObjectGeometry = Field(description="The object's shape.")
     transform: Transform = Field(default=Transform(), description="Placement; default identity.")
     material: Id | None = Field(default=None, description=_MATERIAL_HELP)
     slots: dict[SlotName, Id] | None = Field(
@@ -1181,6 +1274,29 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
                         )
                         break
 
+    def check_walls(key: str, obj: Mapping[str, Any]) -> None:
+        geometry, slots = obj.get("geometry"), obj.get("slots")
+        if not isinstance(geometry, Mapping) or geometry.get("type") != "extruded_polygon":
+            return
+        own = isinstance(slots, Mapping) and "walls" in slots
+        name = slots["walls"] if own else obj.get("material")  # type: ignore[index]
+        entry = materials.get(name) if isinstance(materials, Mapping) else None
+        if (
+            isinstance(name, str)
+            and isinstance(entry, Mapping)
+            and _material_tag(entry) != ("spectrum")
+        ):
+            problems.append(
+                Problem(
+                    ("objects", key, "slots", "walls") if own else ("objects", key, "material"),
+                    IssueCode.INVALID_VALUE,
+                    f"material {name[:80]!r} is a layered surface, which walls cannot have "
+                    "yet; give the walls a material with a 'reflectance' "
+                    "(slots: {walls: <id>}); the roof may be layered",
+                    name,
+                )
+            )
+
     for key, entry in _items(materials):
         if len(problems) > limit:
             return problems
@@ -1196,6 +1312,7 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
         if len(problems) > limit:
             return problems
         check_surface(("objects", key), obj)
+        check_walls(key, obj)
         group = obj.get("group")
         if isinstance(group, str):
             if group in entries and entries[group].get("group") != group:
@@ -1320,6 +1437,28 @@ class SceneSpec(SpecModel):
         description="Materials keyed by material id (id rule). Kept sorted by id.",
         json_schema_extra=_table_schema,
     )
+
+    @field_validator("objects", mode="before")
+    @classmethod
+    def _corner_budget(cls, value: object) -> object:
+        """Refused before any outline is checked, which is the costly part."""
+        total = 0
+        for _, obj in _items(value):
+            geometry = obj.get("geometry")
+            if isinstance(geometry, Mapping) and geometry.get("type") == "extruded_polygon":
+                holes = geometry.get("holes_m")
+                rings = [
+                    geometry.get("outer_m"),
+                    *(holes if isinstance(holes, list | tuple) else ()),
+                ]
+                total += sum(len(r) for r in rings if isinstance(r, list | tuple))
+        if total > MAX_SCENE_CORNERS:
+            raise custom_error(
+                IssueCode.TOO_MANY,
+                f"the extruded polygons have {total} corners together; a scene may have at "
+                f"most {MAX_SCENE_CORNERS}: simplify the outlines or cut the area",
+            )
+        return value
 
     @field_validator("materials", "objects", "scatter")
     @classmethod

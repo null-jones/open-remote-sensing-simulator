@@ -502,11 +502,12 @@ def _stroke(stroke: Stroke) -> list[object]:
 
 def _footprint(obj: SceneObject) -> Footprint:
     geometry, place = obj.geometry, obj.transform
-    if geometry.type == "mesh":
+    if geometry.type in ("mesh", "extruded_polygon"):
         raise InvalidSurfaceParameterError(
             "semantic_classes",
-            "must select only box, plane, sphere or cylinder objects: the outline of a mesh "
-            "is not known here",
+            "must select only box, plane, sphere or cylinder objects: the outlines of meshes "
+            "and extruded polygons cannot be used here (use an 'inside_polygon' or "
+            "'near_edge' mask)",
         )
     if geometry.type in ("box", "plane"):
         length, width = geometry.size_m[0], geometry.size_m[1]

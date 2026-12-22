@@ -40,6 +40,7 @@ from orss.scene.spec.models import (
     MAX_OBJECTS,
     Box,
     Cylinder,
+    ExtrudedPolygon,
     Geometry,
     Mesh,
     Plane,
@@ -60,6 +61,8 @@ from orss.specs.issues import issues_from_problems
 
 if TYPE_CHECKING:  # numpy is imported when something is placed: the document checks stay light
     import numpy as np
+
+    from orss.scene.footprints import Rings
 
 __all__ = ["MAX_ATTEMPTS", "Bounds", "expand_scatter", "scatter_problems"]
 
@@ -111,6 +114,11 @@ class _Shape:
     radius: float
     cos: float = 1.0
     sin: float = 0.0
+
+    @property
+    def corner_cost(self) -> int:
+        """Comparisons an exact test of this shape counts as, beyond the one for looking."""
+        return 0
 
     def distance(self, x: float, y: float) -> float:
         dx, dy = x - self.x, y - self.y
@@ -205,8 +213,66 @@ def _copy_shape(
     return _placed_shape(low, high, x, y, heading_deg)
 
 
+class _Outline(_Shape):
+    """An obstacle with a footprint of its own, so that copies can stand in its yards. The
+    rectangle fields are its bounding box."""
+
+    __slots__ = ("rings",)
+    rings: "Rings"
+
+    def __init__(self, rings: "Rings") -> None:
+        low, high = rings.points.min(axis=0), rings.points.max(axis=0)
+        middle, half = (low + high) / 2, (high - low) / 2
+        super().__init__(float(middle[0]), float(middle[1]), float(half[0]), float(half[1]), 0.0)
+        object.__setattr__(self, "rings", rings)
+
+    @property
+    def corner_cost(self) -> int:
+        return len(self.rings.points)
+
+    def distance(self, x: float, y: float) -> float:
+        from orss.scene.footprints import distance
+
+        return distance(self.rings, x, y)
+
+    def overlaps(self, other: _Shape) -> bool:
+        from orss.scene.footprints import Rings, boundary_distance, distance, meets_rectangle
+
+        if other.half_x > 0 and other.half_y > 0:
+            box = (other.x, other.y, other.half_x, other.half_y, other.cos, other.sin)
+            if meets_rectangle(self.rings, *box):
+                return True
+            return (
+                other.radius > 0
+                and boundary_distance(self.rings, Rings.of(other.corners())) < other.radius
+            )
+        return distance(self.rings, other.x, other.y) < other.radius
+
+
+def _polygon_obstacle(geometry: ExtrudedPolygon, obj: SceneObject) -> _Shape:
+    import numpy as np
+
+    from orss.scene.footprints import Rings, to_world
+    from orss.scene.polygon import make_polygon
+
+    t = obj.transform
+    shape = make_polygon(geometry.outer_m, geometry.holes_m)
+    local = Rings.of(*(shape.ring(k) for k in range(shape.rings)))
+    rx, ry, rz = t.rotation_deg
+    if rx or ry:  # tilted: the circle that holds the whole shape
+        high = max(abs(geometry.base_m), abs(geometry.top_m)) * t.scale[2]
+        reach = math.hypot(float(np.abs(local.points).max()) * max(t.scale[:2]) * 2**0.5, high)
+        return _Shape(t.translation_m[0], t.translation_m[1], 0.0, 0.0, reach)
+    turn = np.radians(rz)
+    rotation = np.array([[np.cos(turn), -np.sin(turn)], [np.sin(turn), np.cos(turn)]])
+    points = to_world(local.points, rotation, t.scale, t.translation_m)
+    return _Outline(Rings(points, local.following))
+
+
 def _obstacle(obj: SceneObject, meshes: MeshBounds) -> _Shape | None:
     geometry, t = obj.geometry, obj.transform
+    if isinstance(geometry, ExtrudedPolygon):
+        return _polygon_obstacle(geometry, obj)
     bounds = None if isinstance(geometry, Plane) else _local_bounds(geometry, meshes)
     if bounds is None:
         return None
@@ -319,6 +385,11 @@ class _Placer:
         """Whether a point is at least ``clearance`` from every obstacle."""
         for obstacle in self.obstacles:
             self.checks -= 1
+            if obstacle.corner_cost:
+                # nothing is nearer than the box round it
+                if _Shape.distance(obstacle, x, y) >= clearance:
+                    continue
+                self.checks -= obstacle.corner_cost
             if obstacle.distance(x, y) < clearance:
                 return False
         return True
@@ -334,8 +405,10 @@ class _Placer:
                 + obstacle.radius
             )
             near = math.hypot(shape.x - obstacle.x, shape.y - obstacle.y) < reach
-            if near and shape.overlaps(obstacle):
-                return False
+            if near:
+                self.checks -= obstacle.corner_cost
+                if obstacle.overlaps(shape):
+                    return False
         return True
 
     def add(self, x: float, y: float, spacing: float) -> None:
