@@ -8,7 +8,7 @@ The mapped layers and the buildings are drawn on a raster, then every other cell
 * a garden, near any other building;
 * else it is left to the base of the ground (rough grass with bare patches).
 
-The cells of a kind become rectangles, which lie under everything mapped.
+The cells of a kind become smoothed outlines, which lie under everything mapped.
 """
 
 import itertools
@@ -22,6 +22,7 @@ import numpy.typing as npt
 from scipy import ndimage
 
 from orss.osm.features import Building
+from orss.scene.polygon import PolygonError, make_polygon
 from orss.services.osm_scene import assumptions, geometry
 
 PAVING = frozenset(["asphalt", "concrete", "concrete_paver", "brick_paver", "cobble", "gravel"])
@@ -30,6 +31,8 @@ _SPECK = 4
 _FREE, _PAVED, _BUILT, _OTHER = 0, 1, 2, 3
 Bools = npt.NDArray[np.bool_]
 Rectangle = tuple[float, float, float, float]
+Ring = list[tuple[float, float]]
+Shape = tuple[Ring, list[Ring]]
 
 
 @dataclass(frozen=True)
@@ -88,35 +91,95 @@ class Raster:
             out.append((i, j, np.hypot(gx - a[0] - t * dx, gy - a[1] - t * dy) <= half))
         return out
 
-    def rectangles(self, cells: Bools, hidden: Bools) -> list[list[list[float]]]:
-        """Rectangles covering ``cells``; they may also cover ``hidden`` ones, which are
-        painted over. Specks under ``_SPECK`` cells are left out."""
+    def outlines(self, cells: Bools, hidden: Bools) -> list[Shape]:
+        """Outlines with holes around ``cells``, smoothed: no stair steps.
+
+        They reach one cell under ``hidden`` ones, so the edge against anything mapped is that
+        thing's own. Elsewhere the outline runs through the middles of the cell edges and is
+        then simplified. Specks under ``_SPECK`` cells are left out.
+        """
         labels, count = ndimage.label(cells)
         if not count:
             return []
-        need = cells & (np.bincount(labels.ravel())[labels] >= _SPECK)
-        allowed = cells | hidden
-        c = self.cell_m
-        out = []
-        for i, j in np.argwhere(need):
-            if not need[i, j]:
+        cells = cells & (np.bincount(labels.ravel())[labels] >= _SPECK)
+        grown = cells | (ndimage.binary_dilation(cells) & hidden)
+        outers: list[npt.NDArray[np.float64]] = []
+        holes: list[npt.NDArray[np.float64]] = []
+        for loop in _boundaries(grown):
+            (outers if _signed_area(loop) > 0 else holes).append(loop)
+        found: list[tuple[npt.NDArray[np.float64], list[Ring]]] = [
+            (loop, []) for loop in sorted(outers, key=_signed_area)
+        ]
+        for loop in holes:
+            if -_signed_area(loop) < _SPECK:
                 continue
-            # as far as possible along the row, then up while the whole span may be covered
-            stop = np.flatnonzero(~allowed[i, j:])
-            j1 = int(j + stop[0]) if stop.size else self.columns
-            stop = np.flatnonzero(~allowed[i, :j])
-            j0 = int(stop[-1]) + 1 if stop.size else 0
-            i1 = i + 1
-            while i1 < self.rows and allowed[i1, j0:j1].all():
-                i1 += 1
-            rows, columns = np.nonzero(need[i:i1, j0:j1])
-            x0, x1 = (
-                geometry.mm(self.x0 + (j0 + k) * c) for k in (columns.min(), columns.max() + 1)
-            )
-            y0, y1 = (geometry.mm(self.y0 + (i + k) * c) for k in (rows.min(), rows.max() + 1))
-            need[i:i1, j0:j1] = False
-            out.append([[x0, y0], [x1, y0], [x1, y1], [x0, y1]])
-        return out
+            start = (loop[0] + loop[1]) / 2
+            for outer, inner in found:  # the smallest around it first
+                if geometry.inside((float(start[0]), float(start[1])), outer.tolist()):
+                    inner.append(self._smooth(loop))
+                    break
+        return [(self._smooth(outer), inner) for outer, inner in found]
+
+    def _smooth(self, loop: npt.NDArray[np.float64]) -> Ring:
+        """A loop of unit cell edges as metres, stair steps turned into slopes."""
+        middles = (loop + np.roll(loop, -1, axis=0)) / 2
+        points = [
+            (self.x0 + float(x) * self.cell_m, self.y0 + float(y) * self.cell_m) for x, y in middles
+        ]
+        closed = geometry.simplify(
+            [[geometry.mm(x), geometry.mm(y)] for x, y in [*points, points[0]]],
+            frozenset(),
+            0.75 * self.cell_m,
+        )[:-1]
+        ring = [(float(x), float(y)) for x, y in closed]
+        try:
+            make_polygon(ring, [])
+        except PolygonError:
+            return [(geometry.mm(x), geometry.mm(y)) for x, y in points]
+        return ring
+
+
+def _signed_area(loop: npt.NDArray[np.float64]) -> float:
+    """Positive for a loop with its cells on the left."""
+    x, y = loop[:, 0], loop[:, 1]
+    return float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y)) / 2
+
+
+def _boundaries(cells: Bools) -> list[npt.NDArray[np.float64]]:
+    """The closed loops of unit edges between set and unset cells, as (column, row) corners,
+    with the set cells on the left."""
+    edge = np.pad(cells, 1)
+    inner = edge[1:-1, 1:-1]
+    starts: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    # beside (dy, dx) is unset: the edge runs from corner a to corner b of the cell
+    for (dy, dx), a, b in (
+        ((-1, 0), (0, 0), (1, 0)),
+        ((0, 1), (1, 0), (1, 1)),
+        ((1, 0), (1, 1), (0, 1)),
+        ((0, -1), (0, 1), (0, 0)),
+    ):
+        rows, columns = np.nonzero(inner & ~edge[1 + dy : edge.shape[0] - 1 + dy,
+                                                   1 + dx : edge.shape[1] - 1 + dx])  # fmt: skip
+        for i, j in zip(rows.tolist(), columns.tolist(), strict=True):
+            starts.setdefault((j + a[0], i + a[1]), []).append((j + b[0], i + b[1]))
+    loops = []
+    while starts:
+        first = next(iter(starts))
+        at, came = first, (0, 0)
+        loop = []
+        while True:
+            options = starts[at]
+            if len(options) > 1:  # two cells touch at a corner: turn left, keeping them apart
+                options.sort(key=lambda p: came[0] * (p[1] - at[1]) - came[1] * (p[0] - at[0]))
+            to = options.pop()
+            if not options:
+                del starts[at]
+            loop.append(at)
+            came, at = (to[0] - at[0], to[1] - at[1]), to
+            if at == first:
+                break
+        loops.append(np.asarray(loop, np.float64))
+    return loops
 
 
 @dataclass(frozen=True)

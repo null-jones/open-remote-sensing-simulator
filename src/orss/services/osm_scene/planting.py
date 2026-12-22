@@ -24,6 +24,7 @@ from orss.services.osm_scene import geometry, hedges
 from orss.services.osm_scene.buildings import element_key, element_rng
 from orss.services.osm_scene.parking import CarPark
 from orss.services.osm_scene.report import BuildReport
+from orss.services.osm_scene.unmapped import Shape
 
 Point = tuple[float, float]
 Rectangle = tuple[float, float, float, float]
@@ -289,23 +290,23 @@ def _wood_trees(
 
 
 def _garden_trees(
-    gardens: Sequence[Sequence[Sequence[float]]],
+    gardens: Sequence[Shape],
     features: Features,
     rect_m: Rectangle,
     seed: int,
     taken: Taken,
     models: _Models,
 ) -> list[tuple[str, dict[str, Any], Source | None, set[str]]]:
-    places: list[tuple[list[Point], Source | None]] = [
-        (list(polygon.outer), area.source)
+    places: list[tuple[list[Point], list[list[Point]], Source | None]] = [
+        (list(polygon.outer), [list(h) for h in polygon.holes], area.source)
         for area in features.areas
         if area.value == "garden" and not area.source.underground
         for polygon in area.polygons
     ]
-    places += [([(p[0], p[1]) for p in ring], None) for ring in gardens]
+    places += [(outer, holes, None) for outer, holes in gardens]
     grid = geometry.Grid(GARDEN_SPACING_M)
     boxes = []
-    for number, (ring, _) in enumerate(places):
+    for number, (ring, _, _) in enumerate(places):
         boxes.append(geometry.bounds(ring))
         grid.add(number, boxes[number])
     found = []
@@ -324,7 +325,12 @@ def _garden_trees(
                     (i + float(rng.uniform(0, 1))) * GARDEN_SPACING_M,
                     (j + float(rng.uniform(0, 1))) * GARDEN_SPACING_M,
                 )
-                here = [n for n in grid.at(at) if geometry.inside(at, places[n][0])]
+                here = [
+                    n
+                    for n in grid.at(at)
+                    if geometry.inside(at, places[n][0])
+                    and not any(geometry.inside(at, hole) for hole in places[n][1])
+                ]
                 if here and _within(at, rect_m) and taken.clear(at, 1.2):
                     break
             else:
@@ -333,7 +339,7 @@ def _garden_trees(
             entry, assumed = models.tree(at, rng, False, None, None, small=True, light=True)
             taken.stem(at, _TRUNK_M)
             name = f"garden_tree_{i}_{j}".replace("-", "m")
-            found.append((name, entry, places[here[0]][1], assumed | {"position"}))
+            found.append((name, entry, places[here[0]][2], assumed | {"position"}))
     return found
 
 
@@ -367,7 +373,7 @@ def plant(
     pixel_m: float,
     recipe: RecipeMaterials,
     parks: Sequence[CarPark],
-    gardens: Sequence[Sequence[Sequence[float]]],
+    gardens: Sequence[Shape],
     cars: Mapping[str, Mapping[str, Any]],
     built: int,
     scatter: bool,

@@ -345,3 +345,24 @@ def test_a_hedge_is_solid_to_its_mapped_width_and_stops_at_a_building() -> None:
     corners = [p for e in hedge.values() for p in e["geometry"]["outer_m"]]
     assert all(abs(x) > 3.8 for x, _ in corners)
     assert max(abs(y) for _, y in corners) == pytest.approx(0.8, abs=0.1)
+
+
+def test_the_edge_of_assumed_ground_has_no_stair_steps() -> None:
+    import numpy as np
+
+    from orss.services.osm_scene.unmapped import Raster
+
+    raster = Raster(0.0, 0.0, 1.0, 40, 40)
+    rows, columns = np.indices((40, 40))
+    slope = (columns <= rows) & (rows < 30)  # a staircase of 1 m steps
+    ((outer, holes),) = raster.outlines(slope, np.zeros((40, 40), bool))
+    assert holes == []
+    assert len(outer) <= 6  # one straight slope, not sixty corners
+    ring = np.zeros((40, 40), bool)
+    ring[5:25, 5:25] = True
+    ring[10:20, 10:20] = False
+    ((_, (hole,)),) = raster.outlines(ring, np.zeros((40, 40), bool))
+    assert max(x for x, _ in hole) - min(x for x, _ in hole) == pytest.approx(10, abs=1.0)
+    touching = np.zeros((40, 40), bool)
+    touching[0:4, 0:4] = touching[4:8, 4:8] = True
+    assert len(raster.outlines(touching, np.zeros((40, 40), bool))) == 2

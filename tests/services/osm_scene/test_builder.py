@@ -129,9 +129,7 @@ def test_terraces_share_one_assumed_height_but_not_a_given_one() -> None:
 
 
 def test_defaults_can_be_changed_without_code() -> None:
-    options = BuilderOptions(
-        building_height_m={"house": 10}, height_spread=0, pitched_roofs=False
-    )
+    options = BuilderOptions(building_height_m={"house": 10}, height_spread=0, pitched_roofs=False)
     built = town().build(options=options)
     assert sorted(heights(built).values()) == [9.0, 10.0, 10.0, 12.0]
     with pytest.raises(ValueError, match="no entry 'castle'"):
@@ -275,7 +273,10 @@ def test_about_3500_houses_fit_a_scene_and_4900_do_not() -> None:
             "/materials/ground_surface/layers",
             ["by up to 0.1", "by up to 0.3", "wear is left out"],
         ),
-        ("/objects", ["assumed trees", "pitched roofs", "element ids", "by up to 0.1", "by up to 0.3"]),
+        (
+            "/objects",
+            ["assumed trees", "pitched roofs", "element ids", "by up to 0.1", "by up to 0.3"],
+        ),
     ],
 )
 def test_detail_is_given_up_as_the_problem_asks_and_then_refused(

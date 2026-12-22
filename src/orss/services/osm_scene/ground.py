@@ -9,7 +9,7 @@ areas of one rank, larger ones lie below.
 """
 
 import math
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -17,6 +17,7 @@ from orss.osm.features import Area, Features, Polygon, Road, Source
 from orss.scene.recipes._common import curve
 from orss.scene.spec.surfaces import (
     MAX_AREAS,
+    MAX_HOLES,
     MAX_MASK_CORNERS,
     MAX_WIDTH_LINES,
 )
@@ -597,9 +598,9 @@ def _wear(asphalt: dict[str, list[_Way]], out: Layers, options: BuilderOptions) 
         )  # fmt: skip
 
 
-def _unmapped(features: Features, out: Layers, report: BuildReport) -> list[list[list[float]]]:
+def _unmapped(features: Features, out: Layers, report: BuildReport) -> list[unmapped.Shape]:
     """Paint gaps, yards and gardens directly above the land use, under all else that is
-    mapped; returns the rectangles of the gardens."""
+    mapped; returns the outlines of the gardens."""
     buildings = [b for b in features.buildings if not _buried(b.source)]
     commercial = []
     for building in buildings:
@@ -623,19 +624,19 @@ def _unmapped(features: Features, out: Layers, report: BuildReport) -> list[list
         (i for i, x in enumerate(out.layers) if x["name"].startswith("land_use")), default=-1
     )
     after = out.layers[at - 1]["name"] if at else None
-    gardens = raster.rectangles(found.gardens, found.hidden)
+    gardens = raster.outlines(found.gardens, found.hidden)
     kinds: list[tuple[str, str | tuple[tuple[str, float], ...], list[Any], str | None]] = [
         ("garden_ground", _MIXES["gardens"], gardens, None),
-        ("yard_ground", _MIXES["yards"], raster.rectangles(found.yards, found.hidden), "paved"),
+        ("yard_ground", _MIXES["yards"], raster.outlines(found.yards, found.hidden), "paved"),
     ]
     kinds += [
-        (f"gap_{role}", role, raster.rectangles(cells, found.hidden), "paved")
+        (f"gap_{role}", role, raster.outlines(cells, found.hidden), "paved")
         for role, cells in found.gaps.items()
     ]
     top = after
-    for name, roles, rectangles, semantic_class in kinds:
-        for start in range(0, len(rectangles), MAX_AREAS):
-            areas = [{"outer_m": r, "holes_m": []} for r in rectangles[start : start + MAX_AREAS]]
+    for name, roles, shapes, semantic_class in kinds:
+        for part in _batches(shapes):
+            areas = [{"outer_m": outer, "holes_m": holes} for outer, holes in part]
             fields = out.paint(roles)
             mask = {"type": "inside_areas", "areas": areas}
             if top is None:  # nothing to lie above: the lowest layers
@@ -654,6 +655,24 @@ def _unmapped(features: Features, out: Layers, report: BuildReport) -> list[list
     if listed:
         report.note(f"unmapped ground is assumed: {listed}; the rest rough grass with bare soil")
     return gardens
+
+
+def _batches(shapes: Sequence[unmapped.Shape]) -> Iterator[list[unmapped.Shape]]:
+    """Shapes in groups that one mask holds."""
+    part: list[unmapped.Shape] = []
+    corners = 0
+    for outer, holes in shapes:
+        n = len(outer) + sum(map(len, holes))
+        if n > MAX_MASK_CORNERS or len(holes) > MAX_HOLES:
+            holes = []  # too ragged to leave them out: what is mapped there paints over
+            n = len(outer)
+        if part and (len(part) >= MAX_AREAS or corners + n > MAX_MASK_CORNERS):
+            yield part
+            part, corners = [], 0
+        part.append((outer, holes))
+        corners += n
+    if part:
+        yield part
 
 
 def base_surface(options: BuilderOptions, use: Materials) -> dict[str, Any]:
@@ -703,7 +722,7 @@ def build_ground(
     shared: frozenset[tuple[float, float]] = frozenset(),
 ) -> tuple[dict[str, Any], dict[str, list[Source]], dict[str, set[str]], list[Any]]:
     """The ground's layered material, the elements each layer draws, what it assumes, and the
-    rectangles of the assumed gardens."""
+    outlines of the assumed gardens."""
     out = Layers(use, rect_m, tolerance_m=tolerance_m, shared=shared)
     base = base_surface(options, use)
     _ground_areas(features, out, report, options)
