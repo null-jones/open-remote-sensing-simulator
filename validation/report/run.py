@@ -13,12 +13,11 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
-from scipy import stats
 
 from validation.l1 import checks
 from validation.l1.cases import Case
 from validation.l1.checks import RenderFunction, Transfer
-from validation.l1.compare import Z_LIMIT, Comparison
+from validation.l1.compare import Comparison
 from validation.l1.geometry import FloatArray
 from validation.l1.oracles import Oracle
 from validation.l1.path_histories import with_limit
@@ -29,12 +28,13 @@ from validation.report.entries import (
     SUPERPOSED_SKIES,
     Entry,
 )
-from validation.report.model import ComparisonRecord, Headline, Row, Seed
+from validation.report.model import ComparisonRecord, Headline, Line, Row, Seed
 
 REPO = Path(__file__).resolve().parents[2]
 #: independent renders of each image (``validation.l1.checks``)
 RENDERS = 16
-SUNS = 200
+SUNS = 1024
+REPLICATES = 16
 _SKY_NAMES = {"isotropic": "even sky", "gradient": "sky brighter to one side"}
 
 
@@ -58,18 +58,6 @@ def scrub(text: str) -> str:
     if len(user) >= 3:
         text = re.sub(rf"(?i)(?<![A-Za-z0-9]){re.escape(user)}(?![A-Za-z0-9])", "<user>", text)
     return re.sub(r"0x[0-9a-fA-F]{6,}", "0x...", text)
-
-
-def resolution(comparison: Comparison, renders: int) -> float:
-    """The observed offset of an image average above which the comparison fails.
-
-    ``Comparison.detectable`` counts ``Z_LIMIT`` standard errors, but the pass rule converts
-    Student's t into a normal score, so the real threshold is the t quantile of the same
-    probability (about 8 standard errors for 16 renders). This reports that one.
-    """
-    error = (comparison.detectable - comparison.tolerance) / Z_LIMIT
-    critical = float(stats.t.isf(stats.norm.sf(Z_LIMIT), renders - 1))
-    return comparison.tolerance + critical * error
 
 
 @dataclass
@@ -96,7 +84,6 @@ class _Side:
     simulated: FloatArray
     standard_error: FloatArray
     comparison: Comparison
-    renders: int
 
     @property
     def scale(self) -> float:
@@ -159,8 +146,12 @@ def _describe(image: str) -> tuple[str, str]:
 
 
 def _scene_case(
-    case: Case, seed: np.random.SeedSequence, render: RenderFunction, figure: Path
-) -> tuple[list[Comparison], Headline, float | None]:
+    entry: Entry,
+    case: Case,
+    seed: np.random.SeedSequence,
+    render: RenderFunction,
+    figures_dir: Path,
+) -> tuple[list[Comparison], list[Line]]:
     recorder = _Recorder(render)
     known: list[Oracle] = []
 
@@ -173,7 +164,7 @@ def _scene_case(
         return known[0]
 
     cached = replace(case, solver=solve)
-    comparisons = checks.run_case(recorder, cached, seed, renders=RENDERS)
+    comparisons = checks.run_case(recorder, cached, seed)
     oracle = cached.oracle()
     results = [transfer for _, transfer in recorder.calls]
 
@@ -187,10 +178,9 @@ def _scene_case(
     for name, stack, expected in checks._truth_layers(results, oracle):
         images[name] = (stack, expected)
 
-    sides, fine = [], []
+    sides = []
     for name, (stack, expected) in images.items():
-        mine = [c for c in comparisons if c.name.startswith(f"{case.name}, {name}, ")]
-        pixel, mean = mine
+        pixel, mean = (c for c in comparisons if c.name.startswith(f"{case.name}, {name}, "))
         means = stack[:, oracle.mask].mean(axis=1)
         quantity, unit = _describe(name)
         side = _Side(
@@ -201,30 +191,43 @@ def _scene_case(
             means.mean(axis=0),
             _error(means),
             mean,
-            RENDERS,
         )
         radiance = name.startswith("K_")
         largest = float(np.abs(expected[oracle.mask]).max())
-        if radiance and largest > 0:
-            fine.append(100 * resolution(mean, RENDERS) / largest)
+        fine = 100 * mean.detectable / largest if radiance and largest > 0 else None
         failed = not (pixel.passed and mean.passed)
         order = (failed, radiance, max(pixel.max_abs_z, mean.max_abs_z), largest)
-        sides.append((order, side, name))
-    _, side, name = max(sides, key=lambda item: item[0])
-    wavelength = case.wavelength_nm
-    if name.startswith(("abundance", "shadow")):
-        wavelength = np.array([wavelength[0]])
-    headline, band = _headline(side, wavelength)
-    stack, expected = images[name]
-    at = "" if len(wavelength) != len(case.wavelength_nm) else f", {headline.wavelength_nm:g} nm"
-    figures.maps(
-        figure,
-        f"{side.quantity}{at} [{side.unit}]",
-        expected[..., band],
-        stack.mean(axis=0)[..., band],
-        oracle.mask,
-    )
-    return comparisons, headline, max(fine, default=None)
+        sides.append((order, name, side, fine))
+
+    def line(chosen: list[tuple], figure: str) -> Line:  # type: ignore[type-arg]
+        """The line for the worst of these images, with the figures of all of them."""
+        _, name, side, _ = max(chosen, key=lambda item: item[0])
+        wavelength = case.wavelength_nm
+        if name.startswith(("abundance", "shadow")):
+            wavelength = np.array([wavelength[0]])
+        headline, band = _headline(side, wavelength)
+        stack, expected = images[name]
+        per_band = len(wavelength) == len(case.wavelength_nm)
+        at = f", {headline.wavelength_nm:g} nm" if per_band else ""
+        figures.maps(
+            figures_dir / figure,
+            f"{side.quantity}{at} [{side.unit}]",
+            expected[..., band],
+            stack.mean(axis=0)[..., band],
+            oracle.mask,
+        )
+        return Line(
+            headline=headline,
+            max_abs_z=max(item[0][2] for item in chosen),
+            resolution_pct=max((i[3] for i in chosen if i[3] is not None), default=None),
+            figure=f"figures/{figure}",
+        )
+
+    direct = [item for item in sides if item[1] == "K_dir"]
+    if not (entry.direct_sun_line and direct):
+        return comparisons, [line(sides, f"{entry.id}.png")]
+    others = [item for item in sides if item[1] != "K_dir"]
+    return comparisons, [line(direct, f"{entry.id}.png"), line(others, f"{entry.id}_sky.png")]
 
 
 def _check_sides(
@@ -232,11 +235,11 @@ def _check_sides(
 ) -> tuple[list[Comparison], list[_Side]]:
     """Run one check and recover the two sides of each of its comparisons."""
     recorder = _Recorder(render)
-    n = RENDERS
+    n = entry.renders
     calls = recorder.calls
     out: list[Comparison]
     if entry.check == "superposition":
-        result = checks.check_sky_superposition(recorder, case, *SUPERPOSED_SKIES, seed)
+        result = checks.check_sky_superposition(recorder, case, *SUPERPOSED_SKIES, seed, renders=n)
         sky = np.stack([t.k_sky for _, t in calls])
         mixed, direct = _means(2 * sky[:, 1] + 3 * sky[:, 2]), _means(sky[:, 3])
         side = _Side(
@@ -247,11 +250,10 @@ def _check_sides(
             direct.mean(axis=0),
             _error(direct - mixed),
             result,
-            n,
         )
         return [result], [side]
     if entry.check == "linearity":
-        out = checks.check_reflectance_linearity(recorder, case, seed)
+        out = checks.check_reflectance_linearity(recorder, case, seed, renders=n)
         sides = []
         for result, (name, unit, attribute) in zip(
             out,
@@ -272,12 +274,11 @@ def _check_sides(
                     double.mean(axis=0),
                     _error(double - full),
                     result,
-                    n,
                 )
             )
         return out, sides
     if entry.check == "reciprocity":
-        result = checks.check_reciprocity(recorder, case, RECIPROCAL_DIRECTION, seed)
+        result = checks.check_reciprocity(recorder, case, RECIPROCAL_DIRECTION, seed, renders=n)
         total = np.stack([t.k_dir_per_sr.sum(axis=(0, 1)) * c.view.pixel_area_m2 for c, t in calls])
         forward, back = total[:n], total[n:]
         side = _Side(
@@ -288,53 +289,44 @@ def _check_sides(
             back.mean(axis=0),
             _error(back - forward),
             result,
-            n,
         )
         return [result], [side]
-    out = checks.check_sky_from_sun(recorder, case, seed, suns=SUNS)
-    terms = []
-    for lit, transfer in calls[:SUNS]:
-        sun = lit.scene.sun
-        mean = transfer.k_dir_per_sr.mean(axis=(0, 1))
-        terms.append(
-            [
-                2
-                * math.pi
-                * float(s.evaluate(sun.solar_zenith_deg, sun.solar_azimuth_deg))  # type: ignore[union-attr]
-                * mean
-                for s in case.sky
-            ]
-        )
-    suns = np.array(terms)
+    out = checks.check_sky_from_sun(recorder, case, seed, suns=SUNS, replicates=REPLICATES)
+    terms = [checks.sun_term(case, lit, transfer) for lit, transfer in calls[:SUNS]]
+    nets = np.array(terms).reshape(REPLICATES, SUNS // REPLICATES, len(case.sky), -1).mean(axis=1)
     sky = np.stack([t.k_sky.mean(axis=(1, 2)) for _, t in calls[SUNS:]])
     sides = []
     for j, (shape, result) in enumerate(zip(case.sky, out, strict=True)):
         quantity, unit = _describe(f"K_sky {shape.name}")
+        variance = nets[:, j].var(axis=0, ddof=1) / len(nets)
+        variance += sky[:, j].var(axis=0, ddof=1) / len(sky)
         sides.append(
             _Side(
                 quantity,
                 unit,
                 ("sky rendered directly", "sum of suns"),
                 sky[:, j].mean(axis=0),
-                suns[:, j].mean(axis=0),
-                np.sqrt(
-                    suns[:, j].var(axis=0, ddof=1) / SUNS + sky[:, j].var(axis=0, ddof=1) / len(sky)
-                ),
+                nets[:, j].mean(axis=0),
+                np.sqrt(variance),
                 result,
-                SUNS,
             )
         )
     return out, sides
 
 
 def _check(
-    entry: Entry, case: Case, seed: np.random.SeedSequence, render: RenderFunction, figure: Path
-) -> tuple[list[Comparison], Headline, float | None]:
+    entry: Entry,
+    case: Case,
+    seed: np.random.SeedSequence,
+    render: RenderFunction,
+    figures_dir: Path,
+) -> tuple[list[Comparison], list[Line]]:
     comparisons, sides = _check_sides(entry, case, seed, render)
     side = max(sides, key=lambda s: (not s.comparison.passed, s.comparison.max_abs_z, s.scale))
     headline, _ = _headline(side, case.wavelength_nm)
+    figure = f"{entry.id}.png"
     figures.bars(
-        figure,
+        figures_dir / figure,
         f"{side.quantity} [{side.unit}]",
         [f"{w:g} nm" for w in case.wavelength_nm],
         side.labels,
@@ -343,8 +335,14 @@ def _check(
         side.standard_error,
         side.comparison.tolerance,
     )
-    fine = [100 * resolution(s.comparison, s.renders) / s.scale for s in sides if s.scale > 0]
-    return comparisons, headline, max(fine, default=None)
+    fine = [100 * s.comparison.detectable / s.scale for s in sides if s.scale > 0]
+    line = Line(
+        headline=headline,
+        max_abs_z=max(c.max_abs_z for c in comparisons),
+        resolution_pct=max(fine, default=None),
+        figure=f"figures/{figure}",
+    )
+    return comparisons, [line]
 
 
 def run_entry(entry: Entry, render: RenderFunction, root_seed: int, figures_dir: Path) -> Row:
@@ -352,16 +350,16 @@ def run_entry(entry: Entry, render: RenderFunction, root_seed: int, figures_dir:
     index = ALL.index(entry)
     started = time.perf_counter()
     seed = np.random.SeedSequence(root_seed, spawn_key=(index,))
-    name, headline, fine, message = entry.id, None, None, ""
+    name, message = entry.id, ""
     comparisons: list[Comparison] = []
-    figure = figures_dir / f"{entry.id}.png"
+    lines: list[Line] = []
     try:
         case = with_limit(entry.build())
         name = case.name
         if entry.check is None:
-            comparisons, headline, fine = _scene_case(case, seed, render, figure)
+            comparisons, lines = _scene_case(entry, case, seed, render, figures_dir)
         else:
-            comparisons, headline, fine = _check(entry, case, seed, render, figure)
+            comparisons, lines = _check(entry, case, seed, render, figures_dir)
         status = "pass" if all(c.passed for c in comparisons) else "fail"
         message = "; ".join(f"{c.name}: {c.reason}" for c in comparisons if not c.passed)
     except Exception as error:  # any failure to run is a failed test, and the others go on
@@ -375,9 +373,12 @@ def run_entry(entry: Entry, render: RenderFunction, root_seed: int, figures_dir:
         tests=entry.tests,
         status=status,  # type: ignore[arg-type]
         message=scrub(message)[:600],
-        headline=headline,
+        lines=lines,
         max_abs_z=max((c.max_abs_z for c in comparisons), default=None),
-        resolution_pct=fine,
+        resolution_pct=max(
+            (x.resolution_pct for x in lines if x.resolution_pct is not None), default=None
+        ),
+        limit=entry.limit,
         comparisons=[
             ComparisonRecord(
                 name=c.name,
@@ -391,7 +392,6 @@ def run_entry(entry: Entry, render: RenderFunction, root_seed: int, figures_dir:
             for c in comparisons
         ],
         seed=Seed(entropy=root_seed, spawn_key=[index]),
-        figure=f"figures/{figure.name}" if figure.is_file() else None,
         seconds=round(time.perf_counter() - started, 2),
     )
 

@@ -1,0 +1,87 @@
+"""WP-2.3b: the 3D view over HTTP, against a real server."""
+
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+
+EXAMPLES = Path(__file__).parents[2] / "examples"
+
+
+def put(client: httpx.Client, slug: str, kind: str, name: str, text: str) -> None:
+    response = client.put(
+        f"/projects/{slug}/documents/{kind}/{name}", json={"content": text, "author": "t"}
+    )
+    assert response.status_code in (200, 201), response.text
+
+
+@pytest.fixture
+def vehicles(client: httpx.Client, project: str) -> str:
+    put(client, project, "scene", "vehicles", (EXAMPLES / "scenes/vehicles.yaml").read_text())
+    return project
+
+
+def test_the_description_and_the_model(client: httpx.Client, vehicles: str) -> None:
+    url = f"/projects/{vehicles}/view3d"
+    described = client.get(url, params={"scene": "vehicles"})
+    assert described.status_code == 200, described.text
+    model = client.get(f"{url}/model.glb", params={"scene": "vehicles"})
+    assert model.status_code == 200
+    assert model.headers["content-type"] == "model/gltf-binary"
+    assert model.content[:4] == b"glTF"
+    assert len(model.content) == described.json()["glb_bytes"]
+    assert model.headers["etag"] == described.headers["etag"]
+    again = client.get(
+        f"{url}/model.glb",
+        params={"scene": "vehicles"},
+        headers={"If-None-Match": model.headers["etag"]},
+    )
+    assert again.status_code == 304
+
+
+@pytest.mark.parametrize(
+    ("params", "status", "code"),
+    [
+        ({}, 422, "invalid_argument"),
+        ({"scene": "vehicles", "run": "x"}, 422, "invalid_argument"),
+        ({"scene": "none"}, 404, "document_not_found"),
+        ({"run": "none"}, 404, "document_not_found"),
+        ({"scene": "../../x"}, 422, "invalid_document_name"),
+        ({"scene": "vehicles", "texture": 100000}, 422, "invalid_request"),
+    ],
+)
+def test_bad_requests(
+    client: httpx.Client, vehicles: str, params: dict, status: int, code: str
+) -> None:
+    response = client.get(f"/projects/{vehicles}/view3d", params=params)
+    assert (response.status_code, response.json()["code"]) == (status, code), response.text
+
+
+def test_an_oversized_scene_is_refused_and_the_server_goes_on(
+    client: httpx.Client, vehicles: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from orss.services.scene3d import view
+
+    monkeypatch.setattr(view, "MAX_TRIANGLES", 10)
+    response = client.get(f"/projects/{vehicles}/view3d", params={"scene": "vehicles"})
+    assert response.status_code == 422
+    assert response.json()["code"] == "view_too_large"
+    assert "fewer" in response.json()["message"]
+    assert client.get("/info").status_code == 200
+
+
+def test_a_hostile_scene_is_refused_quickly(client: httpx.Client, project: str) -> None:
+    text = (
+        "kind: scene\nschema_version: 0\nsun: {type: angles, solar_zenith_deg: 1, "
+        "solar_azimuth_deg: 1}\nground: {material: a}\nmaterials: {a: {reflectance: 0.1}}\n"
+        "scatter:\n  s:\n    count: 100000000\n    region: {type: rectangle, size_m: [9, 9]}\n"
+        "    choices: [{geometry: {type: box, size_m: [1, 1, 1]}, material: a, "
+        "semantic_class: x}]\n"
+    )
+    saved = client.put(f"/projects/{project}/documents/scene/h", json={"content": text})
+    assert saved.status_code == 422  # it cannot even be saved
+    started = time.monotonic()
+    response = client.get(f"/projects/{project}/view3d", params={"scene": "h"})
+    assert response.status_code == 404
+    assert time.monotonic() - started < 5

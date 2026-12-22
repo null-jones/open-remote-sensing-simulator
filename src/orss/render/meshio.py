@@ -27,6 +27,9 @@ from orss.specs.base import suffix_extension
 __all__ = ["load_mesh"]
 
 MAX_TRIANGLES = 20_000_000
+#: longest side of a cut-out texture, and the most texels a mesh file may have them decode to
+MAX_IMAGE_SIDE = 4096
+MAX_MASK_TEXELS = 4 * MAX_IMAGE_SIDE**2
 #: largest byteStride glTF 2.0 allows
 MAX_STRIDE = 252
 HARMLESS_EXTENSIONS = frozenset(
@@ -248,6 +251,7 @@ class _Gltf:
         self.doc, self.binary, self.read = document, binary, read
         self.buffers: dict[int, bytes] = {}
         self.masks: dict[int, AlphaMask] = {}
+        self.alphas: dict[int, Texture] = {}  # per image: materials share it
 
     def uri(self, uri: str) -> bytes:
         if uri.startswith("data:"):
@@ -323,19 +327,42 @@ class _Gltf:
         if entry.get("alphaMode") != "MASK":
             return None
         if material not in self.masks:
-            from PIL import Image
-
             texture = entry["pbrMetallicRoughness"]["baseColorTexture"]["index"]
-            image = self.entry("images", self.entry("textures", texture)["source"])
-            data = (
-                self.uri(image["uri"])
-                if "uri" in image
-                else bytes(self.view(image["bufferView"])[0])
-            )
-            with Image.open(io.BytesIO(data)) as picture:
-                alpha = np.asarray(picture.convert("RGBA"))[..., 3] / 255.0
-            self.masks[material] = AlphaMask(Texture(alpha), entry.get("alphaCutoff", 0.5))
+            source = self.entry("textures", texture)["source"]
+            if source not in self.alphas:
+                self.alphas[source] = self.alpha(self.entry("images", source))
+            self.masks[material] = AlphaMask(self.alphas[source], entry.get("alphaCutoff", 0.5))
         return self.masks[material]
+
+    def alpha(self, image: dict[str, Any]) -> Texture:
+        """The alpha channel of a PNG or JPEG image, its size checked before it is decoded:
+        a file of a few bytes can declare a picture of gigabytes."""
+        from PIL import Image
+
+        data = (
+            self.uri(image["uri"]) if "uri" in image else bytes(self.view(image["bufferView"])[0])
+        )
+        too_large = (
+            f"has a cut-out texture of more than {MAX_IMAGE_SIDE} pixels on a side; "
+            "make the texture smaller"
+        )
+        try:
+            # opening reads the header only
+            picture = Image.open(io.BytesIO(data), formats=("PNG", "JPEG"))
+        except Image.DecompressionBombError as exc:
+            raise RenderError(too_large) from exc
+        with picture:
+            width, height = picture.size
+            if max(width, height) > MAX_IMAGE_SIDE:
+                raise RenderError(f"{too_large} (it declares {width} x {height})")
+            decoded = sum(t.values.size for t in self.alphas.values())
+            if decoded + width * height > MAX_MASK_TEXELS:
+                raise RenderError(
+                    f"has cut-out textures of more than {MAX_MASK_TEXELS} pixels together; "
+                    "make them smaller or use fewer"
+                )
+            alpha = np.asarray(picture.convert("RGBA"))[..., 3]
+        return Texture(np.asarray(alpha, np.float32) / np.float32(255.0))
 
     def mesh(self) -> TriangleMesh:
         from orss.scene.mesh_slots import MAX_NODES
