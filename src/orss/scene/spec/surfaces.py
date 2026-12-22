@@ -337,9 +337,15 @@ LineWidth = Annotated[float, Strict(), AllowInfNan(False), Field(ge=0.05, le=200
 class AreaShape(SpecModel):
     """An outline with holes."""
 
-    outer_m: Ring = Field(description="Corners [east, north] in order; the last joins the first.")
+    outer_m: Ring = Field(
+        description="Corners [east, north] in order, either way round; the last joins the first "
+        "(repeating the first at the end is allowed)."
+    )
     holes_m: tuple[Ring, ...] = Field(
-        default=(), max_length=MAX_HOLES, description="Outlines of the parts left out."
+        default=(),
+        max_length=MAX_HOLES,
+        description="Outlines of the parts left out: a point is in the area when it is inside "
+        "outer_m and inside none of these. A hole reaching outside adds nothing.",
     )
 
 
@@ -358,6 +364,10 @@ class InsideAreasMask(_Mask):
     An area is decided by the even-odd rule over its outline and holes, with points on edges
     going to one side, so that each point on an edge shared by two areas lies in exactly one.
     """
+
+    model_config = ConfigDict(
+        json_schema_extra={"anyOf": [{"required": ["areas"]}, {"required": ["lines"]}]}
+    )
 
     type: Literal["inside_areas"] = Field(description="Selects this mask.")
     areas: tuple[AreaShape, ...] = Field(

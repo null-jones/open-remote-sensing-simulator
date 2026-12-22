@@ -73,17 +73,19 @@ each layer's weight among its spectra and brightness copies. No CI test depends 
 mapped scene has outlines of 250 corners with holes, and 105 road stretches of differing widths.
 
 **Mask `inside_areas`:** `areas: [{outer_m, holes_m}]` and `lines: [{points_m, width_m}]`,
-together at least one. It is 1 where the point is in any area (even-odd within one area, so holes
-are holes) or within half a width of any line, else 0; `invert` as for other masks. Hard edges:
+together at least one. It is 1 where the point is in any area (inside the outline and in none
+of its holes, each ring by the even-odd rule) or within half a width of any line, else 0; `invert` as for other masks. Hard edges:
 the pixel's samples anti-alias them. It multiplies with the other masks as before.
 
-A point on a side that two areas share is in exactly one of them: each edge is taken from its
-lower end, so both compute the same numbers (half-open rule). Lines have round ends and joins.
+A point on a side that two areas of an `inside_areas` mask share (the same two corners) is in
+exactly one of them: each edge is taken from its lower end, so both compute the same numbers
+(half-open rule). Other masks make no such promise. Lines have round ends and joins.
 Ragged natural borders will need more than a hard edge: a later optional field of the mask can
 add it without breaking documents.
 
 **Evaluation and index.** A uniform grid over the areas' boxes gives the candidates at a hit; each
-area keeps its edges in horizontal slabs (about 8 edges each) and a ray is cast through one slab
+area keeps its edges in horizontal slabs, cut at quantiles of the corners so that each holds about
+8 edges, and a ray is cast through one slab
 with the rule of `InsidePolygon`. Lines use the segment grid of `near_polyline`, comparing
 distance less half width. Built once per compiled surface.
 
@@ -112,7 +114,7 @@ a load average of about 260, so high):
 The Studio editor's own display time was not measured. Larger places should, later, keep their
 outlines in a file beside the scene, checked by hash like meshes, which several layers can name.
 
-The cost check adds 0.01 s per million points for each edge or line piece that a point may be
+The cost check adds 0.03 s per million points (measured 0.01 to 0.05 on a busy machine) for each edge or line piece that a point may be
 tested against where the mask is busiest, and refuses over 2 000 (this replaces the count of
 overlapping boxes first proposed, which did not see ragged outlines).
 

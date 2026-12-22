@@ -19,11 +19,12 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 from orss.scene.footprints import Rings
 from orss.scene.spec.models import SceneSpec
 from orss.scene.spec.surfaces import (
-    AreaShape,
+    BlendLayer,
     InsideAreasMask,
+    InsidePolygonMask,
     LayeredMaterial,
+    NoiseLayer,
     OfLayerMask,
-    WidthLine,
 )
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.instances import CYLINDER, SPHERE, Instances
@@ -154,17 +155,21 @@ def _ground_colour(ground_class: str) -> tuple[int, int, int]:
     return _WATER if words & _WATER_WORDS else _LAND
 
 
+_DRAWN_COVERAGE = 0.5
+"""A layer that covers less of its masks than this is too thin to fill on the plan."""
+
+
 @dataclass(frozen=True)
 class GroundShapes:
-    """Where one labelled layer of the ground lies: the outlines of its ``inside_areas`` mask."""
+    """Where one labelled layer of the ground lies: the product of these masks (everywhere if
+    there are none). ``masks`` is ``None`` for a layer the plan cannot draw."""
 
     semantic_class: str
-    areas: tuple[AreaShape, ...]
-    lines: tuple[WidthLine, ...]
+    masks: tuple[InsideAreasMask | InsidePolygonMask, ...] | None
 
 
 def ground_shapes(scene: SceneSpec) -> tuple[GroundShapes, ...]:
-    """The labelled layers of the scene's ground that say where they lie, lowest first."""
+    """The labelled layers of the scene's ground, lowest first."""
     material = scene.materials[scene.ground.material]
     if not isinstance(material, LayeredMaterial):
         return ()
@@ -172,16 +177,19 @@ def ground_shapes(scene: SceneSpec) -> tuple[GroundShapes, ...]:
     for layer in material.layers:
         if layer.semantic_class is None:
             continue
+        written: list[object] = []
         for mask in layer.masks:
             if isinstance(mask, OfLayerMask) and not mask.invert:
-                named = material.layer_masks(mask.layer)
+                written.extend(material.layer_masks(mask.layer))
             else:
-                named = (mask,)
-            found += [
-                GroundShapes(layer.semantic_class, m.areas, m.lines)
-                for m in named
-                if isinstance(m, InsideAreasMask) and not m.invert
-            ]
+                written.append(mask)  # an inverted region is not a product of drawn masks
+        masks = tuple(m for m in written if isinstance(m, InsideAreasMask | InsidePolygonMask))
+        drawable = (
+            isinstance(layer, NoiseLayer | BlendLayer)
+            and (layer.coverage is None or layer.coverage >= _DRAWN_COVERAGE)
+            and len(masks) == len(written)
+        )
+        found.append(GroundShapes(layer.semantic_class, masks if drawable else None))
     return tuple(found)
 
 
@@ -199,36 +207,48 @@ def _class_colours(classes: Sequence[str]) -> dict[str, tuple[int, int, int]]:
     return found
 
 
-def _fill(shapes: GroundShapes, to: "_Map") -> Image.Image:
-    """A mask of the map, 255 where the layer lies."""
-    mask = Image.new("L", (_MAP, _MAP), 0)
-    draw = ImageDraw.Draw(mask)
-    for area in shapes.areas:
-        outer = [to(*p) for p in area.outer_m]
-        if not area.holes_m:
-            draw.polygon(outer, fill=255)
-            continue
-        # A hole leaves out part of its own area only, not of another: draw it apart.
-        left = max(math.floor(min(x for x, _ in outer)), 0)
-        top = max(math.floor(min(y for _, y in outer)), 0)
-        right = min(math.ceil(max(x for x, _ in outer)) + 1, _MAP)
-        bottom = min(math.ceil(max(y for _, y in outer)) + 1, _MAP)
-        if right <= left or bottom <= top:
-            continue
-        apart = Image.new("L", (right - left, bottom - top), 0)
-        inner = ImageDraw.Draw(apart)
-        inner.polygon([(x - left, y - top) for x, y in outer], fill=255)
-        for hole in area.holes_m:
-            inner.polygon([(x - left, y - top) for x, y in (to(*p) for p in hole)], fill=0)
-        mask.paste(255, (left, top), apart)
-    for line in shapes.lines:
-        points = [to(*p) for p in line.points_m]
-        width = max(round(line.width_m * to.scale), 1)
-        draw.line(points, fill=255, width=width, joint="curve")
-        for x, y in (points[0], points[-1]):
-            radius = width / 2
-            draw.ellipse([x - radius, y - radius, x + radius, y + radius], fill=255)
-    return mask
+def _fill_mask(mask: InsideAreasMask | InsidePolygonMask, to: "_Map") -> Image.Image:
+    """A picture of the map, 255 where the mask is."""
+    picture = Image.new("L", (_MAP, _MAP), 0)
+    draw = ImageDraw.Draw(picture)
+    if isinstance(mask, InsidePolygonMask):
+        draw.polygon([to(*p) for p in mask.polygon_m], fill=255)
+    else:
+        for area in mask.areas:
+            outer = [to(*p) for p in area.outer_m]
+            if not area.holes_m:
+                draw.polygon(outer, fill=255)
+                continue
+            # A hole leaves out part of its own area only, not of another: draw it apart.
+            left = max(math.floor(min(x for x, _ in outer)), 0)
+            top = max(math.floor(min(y for _, y in outer)), 0)
+            right = min(math.ceil(max(x for x, _ in outer)) + 1, _MAP)
+            bottom = min(math.ceil(max(y for _, y in outer)) + 1, _MAP)
+            if right <= left or bottom <= top:
+                continue
+            apart = Image.new("L", (right - left, bottom - top), 0)
+            inner = ImageDraw.Draw(apart)
+            inner.polygon([(x - left, y - top) for x, y in outer], fill=255)
+            for hole in area.holes_m:
+                inner.polygon([(x - left, y - top) for x, y in (to(*p) for p in hole)], fill=0)
+            picture.paste(255, (left, top), apart)
+        for line in mask.lines:
+            points = [to(*p) for p in line.points_m]
+            # Wider than the map several times over is the whole map all the same.
+            width = min(max(round(line.width_m * to.scale), 1), 4 * _MAP)
+            draw.line(points, fill=255, width=width, joint="curve")
+            for x, y in (points[0], points[-1]):
+                radius = width / 2
+                draw.ellipse([x - radius, y - radius, x + radius, y + radius], fill=255)
+    return ImageChops.invert(picture) if mask.invert else picture
+
+
+def _fill(masks: Sequence[InsideAreasMask | InsidePolygonMask], to: "_Map") -> Image.Image:
+    """Where the product of ``masks`` is."""
+    found = Image.new("L", (_MAP, _MAP), 255)
+    for mask in masks:
+        found = ImageChops.darker(found, _fill_mask(mask, to))
+    return found
 
 
 def _overlaps(a: Box, b: Box) -> bool:
@@ -452,9 +472,12 @@ def _compose(
         outline = [to(*p) for p in footprint]
         draw.polygon(outline, fill=ground)
 
-    laid = _class_colours(list(dict.fromkeys(g.semantic_class for g in ground_layers)))
-    for shapes in ground_layers:
-        canvas.paste(laid[shapes.semantic_class], (0, 0), _fill(shapes, to))
+    drawn = [g for g in ground_layers if g.masks is not None]
+    laid = _class_colours(list(dict.fromkeys(g.semantic_class for g in drawn)))
+    missing = list(dict.fromkeys(g.semantic_class for g in ground_layers if g.masks is None))
+    for shapes in drawn:
+        assert shapes.masks is not None  # noqa: S101 - chosen above
+        canvas.paste(laid[shapes.semantic_class], (0, 0), _fill(shapes.masks, to))
     draw = ImageDraw.Draw(canvas)
 
     corners = items.corners()
@@ -657,6 +680,11 @@ def _compose(
     lines.append(("", None, _INK))
     lines.append((f"ground: {ground_class}", ground, _INK))
     lines += [(f"  {name}", swatch, _INK) for name, swatch in list(laid.items())[:8]]
+    if len(laid) > 8:
+        lines.append((f"  and {len(laid) - 8} more classes", None, _INK))
+    lines += [(f"  {name}: not drawn", None, _INK) for name in missing[:4]]
+    if len(missing) > 4:
+        lines.append((f"  and {len(missing) - 4} more not drawn", None, _INK))
     lines.append((f"Objects: {len(set(items.things))}", None, _INK))
     for c in classes[:12]:
         count = sum(1 for value in class_of.values() if value == c)

@@ -9,7 +9,9 @@ surface may have and how many may overlap one point.
 import functools
 import math
 from collections.abc import Iterator, Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
 
 from orss.scene.spec.surfaces import (
     ArcStroke,
@@ -252,11 +254,11 @@ def _layer_seconds(layer: object, surface: LayeredMaterial) -> float:
     for mask in _own_masks(surface, getattr(layer, "masks", ())):
         seconds += 0.1
         if isinstance(mask, InsideAreasMask):
-            seconds += 0.01 * _edge_tests(mask)
+            seconds += 0.03 * _edge_tests(mask)
     return seconds
 
 
-@functools.lru_cache(maxsize=64)
+@functools.lru_cache(maxsize=512)
 def _edge_tests(mask: InsideAreasMask) -> float:
     return InsideAreas(
         tuple((area.outer_m, area.holes_m) for area in mask.areas),
@@ -326,10 +328,57 @@ def _cost_problems(name: str, surface: LayeredMaterial, area_m2: float) -> Itera
 # --------------------------------------------------------------------------- the rules
 
 
+_MOST_CHECKED_CORNERS = 2000
+"""Longer rings are not tested for crossing themselves: the test takes the square of them."""
+
+
+def _crosses_itself(ring: "np.ndarray[Any, Any]") -> bool:
+    """Whether two edges cross at a point inside both."""
+    a, b = ring, np.roll(ring, -1, axis=0)
+    d = b - a
+    # side[i, j]: on which side of edge i the two ends of edge j lie
+    start = a[None, :, :] - a[:, None, :]
+    stop = b[None, :, :] - a[:, None, :]
+    first = d[:, None, 0] * start[..., 1] - d[:, None, 1] * start[..., 0]
+    second = d[:, None, 0] * stop[..., 1] - d[:, None, 1] * stop[..., 0]
+    apart = first * second < 0
+    return bool(np.any(apart & apart.T))
+
+
+@functools.lru_cache(maxsize=512)
+def _odd_ring(mask: InsideAreasMask) -> tuple[tuple[str | int, ...], str] | None:
+    """The first ring with no area or crossing itself, as (path in ``areas``, what)."""
+    for i, area in enumerate(mask.areas):
+        rings: list[tuple[tuple[str | int, ...], tuple[tuple[float, float], ...]]] = [
+            ((i, "outer_m"), area.outer_m)
+        ]
+        rings += [((i, "holes_m", k), hole) for k, hole in enumerate(area.holes_m)]
+        for where, points in rings:
+            ring = np.array(points, dtype=np.float64)
+            ring = ring - ring[0]
+            x, y = ring[:, 0], ring[:, 1]
+            twice = abs(float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))))
+            crossing = len(ring) <= _MOST_CHECKED_CORNERS and _crosses_itself(ring)
+            if crossing:
+                return where, "the outline crosses itself"
+            if twice < 2e-6:
+                return where, "the outline has no area"
+    return None
+
+
 def _mask_problems(scene: "SceneSpec", name: str, surface: LayeredMaterial) -> Iterator[Problem]:
-    """``near_objects`` masks must find objects whose outlines are known."""
+    """``near_objects`` masks must find objects whose outlines are known; an outline of an
+    ``inside_areas`` mask that looks mistaken is warned of."""
     for i, layer in enumerate(surface.layers):
         for j, mask in enumerate(layer.masks):
+            if isinstance(mask, InsideAreasMask) and (found := _odd_ring(mask)) is not None:
+                where, what = found
+                yield Problem(
+                    ("materials", name, "layers", i, "masks", j, "areas", *where),
+                    IssueCode.INVALID_VALUE,
+                    f"{what}; it is filled by the even-odd rule all the same",
+                    severity=Severity.WARNING,
+                )
             if not isinstance(mask, NearObjectsMask):
                 continue
             wanted = set(mask.semantic_classes)

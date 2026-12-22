@@ -6,9 +6,10 @@ import math
 import shutil
 from pathlib import Path
 
+import numpy as np
 import pytest
 from helpers import at, box, check, scene, sensor
-from PIL import Image
+from PIL import Image, ImageDraw
 from typer.testing import CliRunner
 
 from orss.cli.main import app
@@ -221,3 +222,75 @@ def test_the_plan_fills_the_areas_and_lines_of_the_ground_in_class_colours() -> 
     assert at_m(5, -5) == soil  # the hole
     assert at_m(-40, 22) == road  # inside the width, at the line's round end
     assert at_m(0, 27) == grass
+
+
+def test_the_plan_multiplies_masks_and_names_what_it_cannot_draw(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def ring(x: float, y: float, side: float) -> list[list[float]]:
+        return [[x, y], [x + side, y], [x + side, y + side], [x, y + side]]
+
+    def layer(cls: str, *masks: dict[str, object], coverage: float = 1) -> dict[str, object]:
+        return {
+            "type": "noise",
+            "material": "m",
+            "coverage": coverage,
+            "semantic_class": cls,
+            "masks": list(masks),
+        }
+
+    area = {"type": "inside_areas", "areas": [{"outer_m": ring(-30, -30, 60)}]}
+    right = {"type": "inside_polygon", "polygon_m": ring(0, -40, 80)}
+    hole = {"type": "inside_areas", "areas": [{"outer_m": ring(10, 10, 10)}], "invert": True}
+    near = {"type": "near_polyline", "polylines_m": [[[0, 0], [1, 1]]], "distance_m": 1}
+    layers = [layer("grass", area, right, hole), layer("moss", near), layer("dust", coverage=0.1)]
+    layers += [layer(f"class_{k}", area) for k in range(9)]
+    layers.insert(0, layers.pop(0))
+    document = {
+        "kind": "scene",
+        "schema_version": 0,
+        "sun": {"type": "angles", "solar_zenith_deg": 40, "solar_azimuth_deg": 150},
+        "ground": {"material": "land", "semantic_class": "soil"},
+        "materials": {
+            "m": {"reflectance": 0.2},
+            "land": {"type": "layered", "base": {"material": "m"}, "layers": layers[:3]},
+        },
+    }
+    built, camera = SceneSpec.model_validate(document), sensor()
+    where = Camera.of(camera, effective_acquisition(None, built, camera))
+
+    def plan(scene: SceneSpec) -> Image.Image:
+        png = draw_plan(
+            instances_of(scene, {}), where, None, check({}), "soil", ground_shapes(scene)
+        )
+        return Image.open(io.BytesIO(png)).convert("RGB")
+
+    words: list[str] = []
+    real = ImageDraw.ImageDraw.text
+
+    def noted(
+        self: ImageDraw.ImageDraw, at: object, text: str, *args: object, **kw: object
+    ) -> None:
+        words.append(text)
+        real(self, at, text, *args, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", noted)
+    image = plan(built)
+    footprint = where.footprint()
+    assert footprint is not None
+    span = max(float(np.ptp([p[0] for p in footprint])), 80.0) * 1.12
+
+    def at_m(x: float, y: float) -> object:
+        return image.getpixel((int(400 + x * 800 / span), int(400 - y * 800 / span)))
+
+    grass, soil = at_m(5, -5), at_m(-10, -5)
+    assert grass != soil  # in the area and the polygon
+    assert at_m(15, 15) == soil  # cut out by the inverted mask
+    assert "  moss: not drawn" in words
+    assert "  dust: not drawn" in words
+
+    document["materials"]["land"]["layers"] = layers[3:]  # type: ignore[index]
+    words.clear()
+    plan(SceneSpec.model_validate(document))
+    assert "  class_7" in words
+    assert "  and 1 more classes" in words

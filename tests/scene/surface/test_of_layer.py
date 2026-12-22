@@ -112,4 +112,5 @@ def test_a_labelled_layer_over_another_region_is_on_the_plan() -> None:
     doc = document(layer("a", AREAS), layer("b", of("a"), semantic_class="road"))
     (shapes,) = ground_shapes(SceneSpec.model_validate(doc))
     assert shapes.semantic_class == "road"
-    assert len(shapes.areas) == 1
+    assert shapes.masks is not None
+    assert len(shapes.masks) == 1
