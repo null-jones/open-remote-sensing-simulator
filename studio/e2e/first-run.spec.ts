@@ -146,6 +146,7 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
     await shot(page, '29-after-first-click');
     await simulate(page).click(); // 2
     const job = page.getByTestId('job').filter({ hasText: 'car_park_demo' });
+    await expect(job.getByRole('progressbar')).toBeVisible();
     await shot(page, '31-simulating');
     await job.getByRole('link', { name: 'Open image' }).click({ timeout: 240_000 }); // 3
     await expect(page.getByTestId('stretch')).toContainText('as quicklook.png');
