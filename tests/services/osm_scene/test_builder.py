@@ -253,21 +253,21 @@ def test_the_record_of_5000_objects_costs_what_is_said() -> None:
 
 
 @pytest.mark.parametrize(
-    ("problem", "steps"),
+    ("path", "steps"),
     [
         # too costly: the wear first; too large: the element ids first
-        ("estimated 40 s per million points", ["wear is left out", "by up to 0.1", "by up to 0.3"]),
-        ("the document has too many bytes", ["element ids", "by up to 0.1", "by up to 0.3"]),
+        ("/materials/ground_surface/layers", ["wear is left out", "by up to 0.1", "by up to 0.3"]),
+        ("/objects", ["element ids", "by up to 0.1", "by up to 0.3"]),
     ],
 )
 def test_detail_is_given_up_as_the_problem_asks_and_then_refused(
-    monkeypatch: pytest.MonkeyPatch, problem: str, steps: list[str]
+    monkeypatch: pytest.MonkeyPatch, path: str, steps: list[str]
 ) -> None:
     from orss.services.osm_scene import builder
 
     failures = [len(steps)]
     real = builder.check_data
-    refused = CheckResult(None, (Issue("scene", "/x", IssueCode.TOO_MANY, problem),))
+    refused = CheckResult(None, (Issue("scene", path, IssueCode.TOO_MANY, "too many"),))
 
     def strict(document: Any, kind: Any) -> Any:
         failures[0] -= 1
@@ -294,8 +294,14 @@ def test_simplified_neighbours_keep_their_common_side() -> None:
     from orss.services.osm_scene.report import BuildReport
 
     features = made.features()
-    found, _ = ground.build_ground(
-        features, (-50, -50, 50, 50), BuilderOptions(), Materials(), BuildReport(), 0.3
+    found, _, _ = ground.build_ground(
+        features,
+        (-50, -50, 50, 50),
+        BuilderOptions(),
+        Materials(),
+        BuildReport(),
+        0.3,
+        ground.shared_corners(features),
     )
     rings = [
         {tuple(p) for p in layer["masks"][0]["areas"][0]["outer_m"]} for layer in found["layers"]

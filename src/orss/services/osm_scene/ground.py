@@ -1,12 +1,14 @@
 """The ground: layers painted by place, bottom first (ADR-0002).
 
 Mapped outlines become ``inside_areas`` masks and lines with a width; nothing is cut. The
-order is: base, land use, sand and wetland, grass, wood, leisure, paved areas, parking,
-water, pavements, paths, roads, bridges, wear.
+order is: base, aprons, land use, parks and gardens (and other large leisure land), sand and
+wetland, grass, wood, paved areas, parking, pitches, playgrounds and tracks, hedge areas,
+water, pavements, paths, roads, bridges; wear lies directly above the road it wears. Among
+areas of one rank, larger ones lie below.
 """
 
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -30,9 +32,9 @@ SURFACES = {
     "paved": "concrete_paver",
     "bricks": "brick_paver",
     "brick": "brick_paver",
-    "sett": "brick_paver",
-    "cobblestone": "brick_paver",
-    "unhewn_cobblestone": "brick_paver",
+    "sett": "cobble",
+    "cobblestone": "cobble",
+    "unhewn_cobblestone": "cobble",
     "compacted": "gravel",
     "fine_gravel": "gravel",
     "gravel": "gravel",
@@ -45,7 +47,7 @@ SURFACES = {
     "sand": "sand",
     "grass": "lawn",
     "wood": "timber",
-    "metal": "metal",
+    "metal": "metal_light",
 }
 FOOT = frozenset(["footway", "path", "pedestrian", "steps", "cycleway", "bridleway", "corridor"])
 _BUILT_LAND = frozenset(
@@ -60,6 +62,22 @@ _MIXES: dict[str, tuple[tuple[str, float], ...]] = {
     "earth": (("soil", 0.55), ("loam", 0.3), ("dry_grass", 0.15)),
     "floor": (("litter", 0.45), ("loam", 0.3), ("leaves", 0.25)),
 }
+_RANKS = {"land_use": 0, "park": 1, "sand": 2, "wetland": 3, "grass": 4, "wood": 5, "paved": 6,
+          "parking": 7, "leisure": 8, "hedge": 9}  # fmt: skip
+_ON_TOP_LEISURE = ("pitch", "playground", "track")
+_CLASSES = {
+    "grass": "grass",
+    "wood": "woodland",
+    "paved": "paved",
+    "parking": "parking",
+    "sand": "sand",
+    "wetland": "wetland",
+    "leisure": "leisure",
+}
+_WETLAND_MIX = (("pasture", 0.45), ("lawn", 0.25), ("litter", 0.15), ("water", 0.15))
+ElementKey = tuple[str, int]
+Assumes = Callable[[Source], Iterable[str]]
+"""Which properties of a layer's content the map does not give."""
 
 
 @dataclass
@@ -70,6 +88,8 @@ class Layers:
     rect_m: tuple[float, float, float, float]
     layers: list[dict[str, Any]] = field(default_factory=list)
     sources: dict[str, list[Source]] = field(default_factory=dict)
+    assumed: dict[str, set[str]] = field(default_factory=dict)
+    """What is assumed in each layer, by its name."""
     tolerance_m: float = 0.0
     shared: frozenset[tuple[float, float]] = frozenset()
     """Corners of more than one outline or line: simplification keeps them."""
@@ -105,13 +125,21 @@ class Layers:
         masks: list[dict[str, Any]],
         semantic_class: str | None = None,
         sources: Sequence[Source] = (),
+        assumed: Iterable[str] = (),
+        after: str | None = None,
     ) -> str:
+        """Add a layer on top, or directly above the layer named ``after``."""
         layer = {**fields, "name": self._name(name), "masks": masks}
         if semantic_class:
             layer["semantic_class"] = semantic_class
-        self.layers.append(layer)
+        at = len(self.layers)
+        if after is not None:
+            at = 1 + next(i for i, x in enumerate(self.layers) if x["name"] == after)
+        self.layers.insert(at, layer)
         if sources:
             self.sources[layer["name"]] = list(sources)
+        if found := set(assumed):
+            self.assumed[layer["name"]] = found
         return str(layer["name"])
 
     def ring(self, points: Sequence[geometry.Point]) -> list[list[float]]:
@@ -139,6 +167,7 @@ class Layers:
         shapes: Iterable[tuple[Source, Sequence[Polygon]]],
         semantic_class: str | None = None,
         extra: dict[str, Any] | None = None,
+        assumes: Assumes | None = None,
     ) -> None:
         """One layer (more if a mask is full) over the polygons."""
         items: list[tuple[Source, dict[str, Any], int]] = []
@@ -152,8 +181,9 @@ class Layers:
                 items.append((source, {"outer_m": outer, "holes_m": holes}, size))
         for chunk in _chunks(items, MAX_AREAS):
             mask = {"type": "inside_areas", "areas": [item for _, item, _ in chunk]}
+            sources = [s for s, _, _ in chunk]
             self.add(name, {**self.paint(roles), **(extra or {})}, [mask, self.rectangle()],
-                     semantic_class, [s for s, _, _ in chunk])  # fmt: skip
+                     semantic_class, sources, _union(assumes, sources))  # fmt: skip
 
     def lines(
         self,
@@ -162,6 +192,7 @@ class Layers:
         lines: Iterable[tuple[Source, list[list[float]], float]],
         semantic_class: str | None,
         extra: dict[str, Any] | None = None,
+        assumes: Assumes | None = None,
     ) -> list[str]:
         items = [
             (source, {"points_m": points, "width_m": geometry.mm(width)}, len(points))
@@ -171,16 +202,26 @@ class Layers:
         names = []
         for chunk in _chunks(items, MAX_WIDTH_LINES):
             mask = {"type": "inside_areas", "lines": [item for _, item, _ in chunk]}
+            sources = [s for s, _, _ in chunk]
             names.append(
                 self.add(
                     name,
                     {**self.paint(role), **(extra or {})},
                     [mask],
                     semantic_class,
-                    [s for s, _, _ in chunk],
+                    sources,
+                    _union(assumes, sources),
                 )
             )
         return names
+
+
+def _union(assumes: Assumes | None, sources: Sequence[Source]) -> set[str]:
+    return set().union(*(assumes(s) for s in sources)) if assumes else set()
+
+
+def _element(source: Source) -> str:
+    return f"{source.kind} {source.id}"
 
 
 def _chunks[T](
@@ -209,19 +250,34 @@ def road_kind(road: Road) -> str:
     return value if value in assumptions.ROAD_WIDTHS_M else "other"
 
 
-def road_width(road: Road, options: BuilderOptions) -> tuple[float, bool]:
-    """``(width_m, assumed)``."""
+def _drawable(width_m: float) -> bool:
+    return assumptions.MIN_LINE_M <= width_m <= assumptions.MAX_LINE_M
+
+
+def road_width(
+    road: Road, options: BuilderOptions, report: BuildReport | None = None
+) -> tuple[float, bool]:
+    """``(width_m, assumed)``. A tagged width or lane count that cannot be drawn is not used."""
     if road.width_m is not None:
-        return road.width_m, False
+        if _drawable(road.width_m):
+            return road.width_m, False
+        if report:
+            report.group("roads with a width out of range, assumed instead", _element(road.source))
     if road.lanes:
-        return road.lanes * options.lane_width_m, True
+        width = road.lanes * options.lane_width_m
+        if _drawable(width):
+            return width, True
+        if report:
+            report.group(
+                "roads with a lane count out of range, assumed instead", _element(road.source)
+            )
     return options.road_width(road_kind(road)), True
 
 
 def road_material(road: Road) -> tuple[str, bool]:
     """``(role, assumed)``."""
-    if road.surface in SURFACES:
-        return SURFACES[road.surface], False
+    if role := SURFACES.get((road.surface or "").split(":")[0]):
+        return role, False
     kind = road.value.removesuffix("_link")
     default = assumptions.DEFAULT_SURFACE.get(kind, "asphalt")
     return SURFACES[default], True
@@ -231,78 +287,165 @@ def _buried(source: Source) -> bool:
     return bool(source.tunnel) or source.underground
 
 
-def _area_role(area: Area) -> str | None:
-    return SURFACES.get(area.surface or area.source.tags.get("surface", ""))
+def _area_role(area: Area, report: BuildReport) -> str | None:
+    value = area.surface or area.source.tags.get("surface", "")
+    role = SURFACES.get(value.split(":")[0])
+    if value and role is None:
+        report.unknown("surface", value)
+    return role
+
+
+def _size(polygons: Sequence[Polygon]) -> float:
+    return sum(geometry.ring_area(p.outer) for p in polygons)
+
+
+@dataclass
+class _Group:
+    """Areas of one layer."""
+
+    category: str
+    key: str
+    shapes: list[tuple[Source, Sequence[Polygon]]] = field(default_factory=list)
+    assumed: dict[ElementKey, set[str]] = field(default_factory=dict)
+    boxes: list[tuple[float, float, float, float]] = field(default_factory=list)
+
+    def overlaps(self, box: tuple[float, float, float, float]) -> bool:
+        return any(
+            box[0] < b[2] and b[0] < box[2] and box[1] < b[3] and b[1] < box[3] for b in self.boxes
+        )
+
+    def assumed_of(self, source: Source) -> set[str]:
+        return self.assumed.get((source.kind, source.id), set())
+
+
+def _classify(
+    area: Area, options: BuilderOptions, report: BuildReport
+) -> tuple[str, str, str, set[str]] | None:
+    """``(rank, category, role or mix, what is assumed)`` of an area that is drawn."""
+    element = (area.source.kind, area.source.id)
+    category, name = area.category, _element(area.source)
+    if category == "land_use":
+        if area.value in _BUILT_LAND:
+            if options.unmapped_ground != "auto":
+                report.group("built land uses left as the unmapped ground", name)
+                return None
+            key = "gardens" if area.value == "residential" else "yards"
+        elif area.value in _EARTH_LAND:
+            key = "earth"
+        else:
+            report.group(f"land uses not drawn: {area.value[:40]!r}", name)
+            return None
+        report.tally("land use areas: surface mix", True, element)
+        return category, category, key, {"surface mix"}
+    if category in ("grass", "wood", "wetland", "hedge"):
+        key = {"grass": "grass", "wood": "floor", "wetland": "=wetland", "hedge": "floor"}[category]
+        report.tally(f"{category} areas: cover mix", True, element)
+        if category == "hedge":
+            report.group("hedges mapped as areas drawn as woodland floor", name)
+        return category, category, key, {"cover mix"}
+    if category == "sand":
+        return category, category, "=sand", set()
+    role = _area_role(area, report)
+    if category in ("parking", "paved"):
+        report.tally(f"{category} areas: surface", role is None, element)
+        default = "asphalt" if category == "parking" else "concrete_paver"
+        return category, category, f"={role or default}", set() if role else {"surface"}
+    rank = "leisure" if area.value in _ON_TOP_LEISURE else "park"
+    if role is None and area.value not in (*_ON_TOP_LEISURE, "garden", "park", "dog_park"):
+        report.group(f"leisure areas not drawn: {area.value[:40]!r}", name)
+        return None
+    report.tally("leisure areas: surface", role is None, element)
+    if role is None:
+        default = {"playground": "=sand", "track": "=gravel"}.get(area.value, "grass")
+        return rank, "leisure", default, {"surface"}
+    return rank, "leisure", f"={role}", set()
 
 
 def _ground_areas(features: Features, out: Layers, report: BuildReport,
                   options: BuilderOptions) -> None:  # fmt: skip
-    by: dict[tuple[str, str], list[tuple[Source, Sequence[Polygon]]]] = {}
-    order = ["land_use", "sand", "wetland", "grass", "wood", "leisure", "paved", "parking", "hedge"]
-    for area in sorted(features.areas, key=lambda a: order.index(a.category)):
+    found = []
+    for area in features.areas:
         source = area.source
-        if _buried(source) or area.parking in ("multi-storey", "rooftop"):
+        if _buried(source) or area.parking == "rooftop":
             report.note(f"{source.kind} {source.id}: {area.value} not on the ground, not drawn")
             continue
-        role = _area_role(area)
-        if area.category == "land_use":
-            if area.value in _BUILT_LAND:
-                if options.unmapped_ground != "auto":
-                    continue
-                key = "gardens" if area.value == "residential" else "yards"
-            elif area.value in _EARTH_LAND:
-                key = "earth"
-            else:
-                continue
-        elif area.category == "grass":
-            key = "grass"
-        elif area.category == "wood":
-            key = "floor"
-        elif area.category == "sand":
-            key = "=sand"
-        elif area.category == "wetland":
-            key = "rough"
-        elif area.category == "hedge":
-            key = "floor"
-        elif area.category == "parking":
-            report.tally("parking areas: surface", role is None, (source.kind, source.id))
-            key = f"={role or 'asphalt'}"
-        elif area.category == "paved":
-            report.tally("paved areas: surface", role is None, (source.kind, source.id))
-            key = f"={role or 'concrete_paver'}"
-        else:  # leisure
-            if role is None and area.value not in ("pitch", "playground", "garden", "park",
-                                                   "dog_park", "track"):  # fmt: skip
-                continue
-            default = {"playground": "=sand", "track": "=gravel"}.get(area.value, "grass")
-            key = default if role is None else f"={role}"
-        by.setdefault((area.category, key), []).append((source, area.polygons))
-    classes = {"grass": "grass", "wood": "woodland", "paved": "paved", "parking": "parking",
-               "sand": "sand", "wetland": "wetland", "leisure": "leisure"}  # fmt: skip
-    for (category, key), shapes in sorted(by.items(), key=lambda kv: order.index(kv[0][0])):
-        roles = key[1:] if key.startswith("=") else _MIXES[key]
-        out.areas(category, roles, shapes, classes.get(category))
+        if area.parking == "multi-storey":  # built as a building
+            continue
+        if classified := _classify(area, options, report):
+            found.append((_RANKS[classified[0]], -_size(area.polygons), area, classified))
+    found.sort(key=lambda f: (f[0], f[1], f[2].source.kind, f[2].source.id))
+    groups: list[tuple[int, _Group]] = []
+    for rank, _, area, (_, category, key, assumed) in found:
+        box = geometry.bounds([p for polygon in area.polygons for p in polygon.outer])
+        group = None
+        for other_rank, candidate in reversed(groups):
+            if other_rank != rank:
+                break
+            if (candidate.category, candidate.key) == (category, key):
+                group = candidate
+                break
+            if candidate.overlaps(box):
+                break  # an area of another kind lies on top: this one goes above that
+        if group is None:
+            group = _Group(category, key)
+            groups.append((rank, group))
+        group.shapes.append((area.source, area.polygons))
+        group.assumed[(area.source.kind, area.source.id)] = assumed
+        group.boxes.append(box)
+    for _, group in groups:
+        key = group.key
+        if key == "=wetland":
+            roles: str | tuple[tuple[str, float], ...] = _WETLAND_MIX
+        else:
+            roles = key[1:] if key.startswith("=") else _MIXES[key]
+        out.areas(
+            group.category, roles, group.shapes, _CLASSES.get(group.category),
+            assumes=group.assumed_of,
+        )  # fmt: skip
 
 
 def _water(features: Features, out: Layers, report: BuildReport, options: BuilderOptions) -> None:
-    out.areas(
-        "water",
-        "water",
-        [(w.source, w.polygons) for w in features.water_areas if not _buried(w.source)],
-        "water",
-    )
+    areas = []
+    for lake in features.water_areas:
+        if _buried(lake.source):
+            report.group("water areas under the ground, not drawn", _element(lake.source))
+        else:
+            areas.append((lake.source, lake.polygons))
+    out.areas("water", "water", areas, "water")
     lines = []
+    assumed: set[ElementKey] = set()
     for water in features.water_lines:
-        if _buried(water.source):
-            report.note(f"{water.source.kind} {water.source.id}: water in a culvert, not drawn")
+        source = water.source
+        if _buried(source):
+            report.group("waterways in a culvert, not drawn", _element(source))
             continue
-        report.tally(
-            "waterways: width", water.width_m is None, (water.source.kind, water.source.id)
+        width = water.width_m
+        if width is not None and width < assumptions.MIN_LINE_M:
+            report.group("waterways with a width out of range, assumed instead", _element(source))
+            width = None
+        report.tally("waterways: width", width is None, (source.kind, source.id))
+        if width is None:
+            kind = water.value if water.value in assumptions.WATER_WIDTHS_M else "other"
+            width = options.water_width(kind)
+            assumed.add((source.kind, source.id))
+        line = out.line(water.line)
+        if width <= assumptions.MAX_LINE_M:
+            lines.append((source, line, width))
+            continue
+        # a line can be painted at most MAX_LINE_M wide: lay several side by side
+        count = math.ceil(width / (assumptions.MAX_LINE_M - 5))
+        report.group(
+            f"waterways wider than {assumptions.MAX_LINE_M:g} m drawn as strips", _element(source)
         )
-        kind = water.value if water.value in assumptions.WATER_WIDTHS_M else "other"
-        width = water.width_m if water.width_m is not None else options.water_width(kind)
-        lines.append((water.source, out.line(water.line), width))
-    out.lines("waterways", "water", lines, "water")
+        lines += [
+            (source, geometry.offset_line(line, (i + 0.5) * width / count - width / 2),
+             width / count + 2)
+            for i in range(count)
+        ]  # fmt: skip
+    out.lines(
+        "waterways", "water", lines, "water",
+        assumes=lambda s: ["width"] if (s.kind, s.id) in assumed else [],
+    )  # fmt: skip
 
 
 def _pavements(road: Road, width: float, options: BuilderOptions,
@@ -327,6 +470,10 @@ def _pavements(road: Road, width: float, options: BuilderOptions,
     ):  # fmt: skip
         left = right = "yes"
         report.tally("streets: pavements", True)
+    if any(v not in (None, "no", "separate", "none") for v in (left, right)):
+        element = (road.source.kind, road.source.id)
+        report.tally("pavements: width", True, element)
+        report.tally("pavements: surface", True, element)
     pavement = options.pavement_width_m
     centre = (width + pavement) / 2
     return [
@@ -348,27 +495,38 @@ def _roads(features: Features, out: Layers, report: BuildReport,
     """Paint the roads; returns the asphalt vehicle roads by their layer's name, to wear."""
     groups: dict[tuple[int, int, str, str], list[_Way]] = {}
     pavements: list[tuple[Source, list[list[float]], float]] = []
+    assumed: dict[ElementKey, set[str]] = {}
     for road in features.roads:
         source = road.source
         if _buried(source):
-            report.note(f"{source.kind} {source.id}: {road.value} in a tunnel, not drawn")
+            report.group(f"{road.value[:40]!r} ways in a tunnel, not drawn", _element(source))
             continue
-        width, width_assumed = road_width(road, options)
+        width, width_assumed = road_width(road, options, report)
         role, surface_assumed = road_material(road)
+        if road.surface and surface_assumed:
+            report.unknown("surface", road.surface)
         report.tally("roads and paths: width", width_assumed, (source.kind, source.id))
         report.tally("roads and paths: surface", surface_assumed, (source.kind, source.id))
+        flags = (("width", width_assumed), ("surface", surface_assumed))
+        assumed.setdefault((source.kind, source.id), set()).update(n for n, y in flags if y)
         label = "path" if road.value in FOOT else "road"
-        rank = (1 if source.bridge else 0, 0 if label == "path" else 1)
-        stack = (rank[0], (source.layer or 0) * 2 + rank[1], label, role)
+        level = (source.layer or 0) * 2 + (0 if label == "path" else 1)
+        stack = (1 if source.bridge else 0, level, label, role)
         groups.setdefault(stack, []).append(_Way(source, out.line(road.line), width))
         if not source.bridge:
             pavements += _pavements(road, width, options, report)
-    out.lines("pavements", "concrete_paver", pavements, "pavement")
+    out.lines(
+        "pavements", "concrete_paver", pavements, "pavement",
+        assumes=lambda s: ["width", "surface"],
+    )  # fmt: skip
     asphalt: dict[str, list[_Way]] = {}
     for (bridge, _, label, role), ways in sorted(groups.items()):
         name = f"{'bridge' if bridge else label}_{role}"
         mottle = {"brightness": {"cv": 0.08, "scales_m": [8.0, 2.0, 0.4]}}
-        names = out.lines(name, role, [(w.source, w.line, w.width) for w in ways], label, mottle)
+        names = out.lines(
+            name, role, [(w.source, w.line, w.width) for w in ways], label, mottle,
+            assumes=lambda s: assumed.get((s.kind, s.id), set()),
+        )  # fmt: skip
         if role == "asphalt" and label == "road" and not bridge:
             start = 0
             for layer in names:
@@ -379,14 +537,14 @@ def _roads(features: Features, out: Layers, report: BuildReport,
 
 
 def _wear(asphalt: dict[str, list[_Way]], out: Layers, options: BuilderOptions) -> None:
-    """Patches and cracks on the asphalt, at the amounts of a car park. Wheel tracks wait for
-    the asphalt surface functions of WP-1.13j."""
+    """Patches and cracks on the asphalt, at the amounts of a car park, directly above the
+    road they wear. Wheel tracks wait for the asphalt surface functions of WP-1.13j."""
     c = options.wear
     if c == 0:
         return
     for name in asphalt:
         region = [{"type": "of_layer", "layer": name}]
-        out.add(
+        patches = out.add(
             "patches",
             {"type": "patches", "material": out.use("asphalt"),
              "coverage": round(curve(c, 0.03, 0.1), 4),
@@ -395,6 +553,8 @@ def _wear(asphalt: dict[str, list[_Way]], out: Layers, options: BuilderOptions) 
              "brightness": {"cv": 0.14, "scales_m": [2.5, 0.8]},
              "seam": {"material": out.use("crack"), "width_m": 0.02}},
             region,
+            assumed=["wear"],
+            after=name,
         )  # fmt: skip
         wanted = curve(c, 0.25, 1.0)
         # One set of cracks, sealed and open together: a second layer costs as much again.
@@ -405,6 +565,8 @@ def _wear(asphalt: dict[str, list[_Way]], out: Layers, options: BuilderOptions) 
              "width_m": geometry.mm(curve(c, 0.012, 0.025, new=0.008)), "broken": 0.25,
              "jagged_m": 0.02, "rotation_jitter_deg": 90.0},
             region,
+            assumed=["wear"],
+            after=patches,
         )  # fmt: skip
 
 
@@ -417,6 +579,8 @@ def _aprons(features: Features, out: Layers, report: BuildReport) -> None:
         if a.category == "parking" and not _buried(a.source) and a.parking is None
     ]
     for building in features.buildings:
+        if _buried(building.source):
+            continue
         area = sum(geometry.ring_area(geometry.clean_ring(p.outer)) for p in building.polygons)
         if building.value in assumptions.COMMERCIAL or is_large_commercial(building, area):
             shapes.append((building.source, building.polygons))
@@ -428,7 +592,7 @@ def _aprons(features: Features, out: Layers, report: BuildReport) -> None:
             if len(ring) >= 3:
                 lines.append((source, [*ring, ring[0]], width))
     if lines:
-        out.lines("aprons", "concrete_paver", lines, "paved")
+        out.lines("aprons", "concrete_paver", lines, "paved", assumes=lambda s: ["paving"])
         report.note(
             f"unmapped ground within {assumptions.APRON_M.value:g} m of {len(shapes)} parking "
             "area(s) and commercial building(s) is assumed paved"
@@ -453,12 +617,14 @@ def base_surface(options: BuilderOptions, use: Materials) -> dict[str, Any]:
     }
 
 
-def _shared_corners(features: Features) -> frozenset[tuple[float, float]]:
+def shared_corners(features: Features) -> frozenset[tuple[float, float]]:
+    """Corners of more than one outline or line: simplification keeps them."""
     seen: set[tuple[float, float]] = set()
     shared: set[tuple[float, float]] = set()
     outlines: list[list[list[float]]] = []
     areas: list[tuple[Polygon, ...]] = [a.polygons for a in features.areas]
     areas += [w.polygons for w in features.water_areas]
+    areas += [b.polygons for b in features.buildings]
     for polygons in areas:
         for polygon in polygons:
             outlines += [geometry.clean_ring(r) for r in (polygon.outer, *polygon.holes)]
@@ -477,9 +643,9 @@ def build_ground(
     use: Materials,
     report: BuildReport,
     tolerance_m: float = 0.0,
-) -> tuple[dict[str, Any], dict[str, list[Source]]]:
-    """The ground's layered material, and the elements each layer draws."""
-    shared = _shared_corners(features) if tolerance_m else frozenset()
+    shared: frozenset[tuple[float, float]] = frozenset(),
+) -> tuple[dict[str, Any], dict[str, list[Source]], dict[str, set[str]]]:
+    """The ground's layered material, the elements each layer draws and what it assumes."""
     out = Layers(use, rect_m, tolerance_m=tolerance_m, shared=shared)
     base = base_surface(options, use)
     if options.unmapped_ground == "auto":
@@ -498,4 +664,4 @@ def build_ground(
             "size_m": [geometry.mm(math.fabs(x1 - x0)), geometry.mm(math.fabs(y1 - y0))],
         },
     }
-    return material, out.sources
+    return material, out.sources, out.assumed

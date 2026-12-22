@@ -17,6 +17,7 @@ CLASSES: dict[str, str] = {
     "soil": "soil.dry.sandy_loam",
     "loam": "soil.dry.loam",
     "sand": "sand.dry",
+    "cobble": "rock.granite",
     "timber": "timber.weathered",
     "brick_wall": "wall.brick",
     "concrete_wall": "pavement.concrete",
@@ -24,7 +25,6 @@ CLASSES: dict[str, str] = {
     "concrete_tile": "roof.concrete_tile",
     "shingle": "roof.asphalt_shingle",
     "bitumen": "roof.bitumen_membrane",
-    "metal": "metal.painted",
 }
 
 # Named spectra where a class holds colours that do not fit: the paver class includes a yellow

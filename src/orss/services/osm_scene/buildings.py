@@ -1,20 +1,27 @@
 """Buildings as flat-roofed solids.
 
 Heights are ``height``, else ``building:levels`` times a level height, else assumed by the
-building value. Terraces (assumed heights that share a wall) get one height. A building drawn
-in parts is built from its parts. Every random draw is seeded by the scene seed and the
-element id, so a larger rectangle does not change a building that was already in it.
+building value. Buildings of one kind that share a wall and have no height or levels get one
+(terraces). Parts stand in place of the outline they cover; what they leave of it is built at
+the outline's height. Every random draw is seeded by the scene seed and the element id (for a
+terrace, the lowest id of the group in the whole extract), so a larger rectangle does not
+change a building that was already in it.
+
+:func:`prepare_buildings` works out the solids once; :func:`build_objects` writes them, with
+simplified outlines if the scene must give up detail.
 """
 
 import math
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence, Set
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
 
 from orss.osm.features import Building, Features, Source
+from orss.osm.model import OsmExtract
 from orss.scene.polygon import PolygonError, make_polygon
+from orss.scene.spec.common import MAX_CORNERS, MAX_HOLES
 from orss.scene.spec.surfaces import MAX_LINE_POINTS, MAX_LINES
 from orss.services.osm_scene import assumptions, geometry
 from orss.services.osm_scene.materials import Materials
@@ -26,7 +33,7 @@ ROOF_ROLES = {
     "roof_tiles": "clay_tile",
     "clay": "clay_tile",
     "concrete": "concrete_tile",
-    "metal": "metal",
+    "metal": "metal_light",
     "bitumen": "bitumen",
     "tar_paper": "bitumen",
     "asphalt": "shingle",
@@ -38,12 +45,19 @@ WALL_ROLES = {
     "bricks": "brick_wall",
     "concrete": "concrete_wall",
     "plaster": "concrete_wall",
-    "metal": "metal",
+    "metal": "metal_light",
     "wood": "timber",
 }
 _NUDGE_M = 0.01
 _TONES = (0.0, 0.02, 0.04, 0.07)
 """Shares of grime mixed evenly into a roof: each building draws one, its tone."""
+_OPEN = ("roof", "carport")
+_HEIGHT_KEYS = ("height", "building:levels", "min_height", "building:min_level")
+_COVERED = 0.99
+_SAMPLES = 48
+_PUNCH_TRIES = 200
+ElementKey = tuple[str, int]
+Ring = list[list[float]]
 
 
 def element_rng(seed: int, source: Source, what: str) -> np.random.Generator:
@@ -64,21 +78,86 @@ def element_key(source: Source) -> str:
     return key if source.index is None else f"{key}_{source.index}"
 
 
+def height_kind(value: str, tags: Mapping[str, str] | None = None) -> str:
+    """The key of an assumed height."""
+    if tags is not None and tags.get("parking") == "multi-storey":
+        return "multi_storey_parking"
+    return value if value in assumptions.BUILDING_HEIGHTS_M else "other"
+
+
+class _Groups:
+    """Union and find over any keys."""
+
+    def __init__(self) -> None:
+        self.parent: dict[Any, Any] = {}
+
+    def root(self, key: Any) -> Any:
+        self.parent.setdefault(key, key)
+        while self.parent[key] != key:
+            self.parent[key] = self.parent[self.parent[key]]
+            key = self.parent[key]
+        return key
+
+    def join(self, a: Any, b: Any) -> None:
+        a, b = self.root(a), self.root(b)
+        if a != b:  # the lowest stays the root, whatever the order
+            self.parent[max(a, b)] = min(a, b)
+
+
+def terraces_of(extract: OsmExtract) -> dict[ElementKey, ElementKey]:
+    """For each building without height or levels, the lowest element id of the buildings of
+    its kind that it shares a wall with, directly or through others, in the whole extract."""
+    groups = _Groups()
+    walls: dict[tuple[str, int, int], ElementKey] = {}
+
+    def add(key: ElementKey, tags: Mapping[str, str], way_ids: Sequence[int]) -> None:
+        value = tags.get("building")
+        if value in (None, "", "no") or any(k in tags for k in _HEIGHT_KEYS):
+            return
+        kind = height_kind(str(value), tags)
+        groups.root(key)
+        for way_id in way_ids:
+            way = extract.ways.get(way_id)
+            if way is None:
+                continue
+            for a, b in zip(way.node_ids, way.node_ids[1:], strict=False):
+                edge = (kind, min(a, b), max(a, b))
+                groups.join(key, walls.setdefault(edge, key))
+
+    for way in extract.ways.values():
+        add(("way", way.id), way.tags, [way.id])
+    for relation in extract.relations.values():
+        outer = [m.ref for m in relation.members if m.kind == "way" and m.role != "inner"]
+        add(("relation", relation.id), relation.tags, outer)
+    return {key: groups.root(key) for key in list(groups.parent)}
+
+
 @dataclass
-class _Solid:
+class Solid:
     building: Building
     number: int  # of the polygon in the building
-    outline: list[list[float]]
-    holes: list[list[list[float]]]
+    outline: Ring
+    holes: list[Ring]
     top_m: float = 0.0
     base_m: float = 0.0
-    assumed: bool = False
+    assumed: str = ""
+    """``height``, ``level height`` or nothing."""
+
+    @property
+    def key(self) -> ElementKey:
+        return (self.building.source.kind, self.building.source.id)
 
 
-def _solid_rings(
-    outline: list[list[float]], holes: list[list[list[float]]]
-) -> tuple[list[list[float]], list[list[list[float]]], str | None] | None:
-    """Rings a solid accepts, with what was changed; ``None`` if there are none."""
+def _name(source: Source) -> str:
+    return f"{source.kind} {source.id}"
+
+
+def _solid_rings(outline: Ring, holes: list[Ring]) -> tuple[Ring, list[Ring], str | None] | str:
+    """Rings a solid accepts, with what was changed; else why there are none."""
+    if len(holes) > MAX_HOLES:
+        return f"buildings with more than {MAX_HOLES} courtyards, not built"
+    if len(outline) + sum(map(len, holes)) > MAX_CORNERS:
+        return f"buildings with more than {MAX_CORNERS} corners, not built"
     try:
         make_polygon(outline, holes)
         return outline, holes, None
@@ -86,18 +165,18 @@ def _solid_rings(
         pass
     # Map data lets rings touch; a solid may not. Move the touching corners into their hole.
     others = [outline, *holes]
-    moved: list[list[list[float]]] = []
+    ends = np.array([e for ring in others for e in zip(ring, [*ring[1:], ring[0]], strict=True)])
+    owner = np.repeat(np.arange(len(others)), [len(ring) for ring in others])
+    a, d = ends[:, 0], ends[:, 1] - ends[:, 0]
+    length = np.maximum((d**2).sum(axis=1), 1e-12)
+    moved: list[Ring] = []
     for k, hole in enumerate(holes, start=1):
         cx, cy = geometry.centroid(hole)
         ring = []
         for point in hole:
-            touches = any(
-                geometry.distance_to_segment(point, a, b) < 0.001
-                for j, other in enumerate(others)
-                if j != k
-                for a, b in zip(other, [*other[1:], other[0]], strict=True)
-            )
-            if touches:
+            t = np.clip(((point - a) * d).sum(axis=1) / length, 0.0, 1.0)
+            near = np.hypot(*(a + t[:, None] * d - point).T) < 0.001
+            if (near & (owner != k)).any():
                 away = math.hypot(cx - point[0], cy - point[1]) or 1.0
                 point = [
                     geometry.mm(point[0] + _NUDGE_M * (cx - point[0]) / away),
@@ -105,121 +184,218 @@ def _solid_rings(
                 ]
             ring.append(point)
         moved.append(ring)
-    for kept, change in ((moved, "a touching courtyard corner was moved 1 cm"),
-                         ([], "its courtyards were closed")):  # fmt: skip
+    changes: tuple[tuple[list[Ring], str], ...] = (
+        (moved, "buildings with a touching courtyard corner moved 1 cm"),
+        ([], "buildings whose courtyards were closed, as they cross"),
+    )
+    for kept, change in changes:
         try:
             make_polygon(outline, kept)
         except PolygonError:
             continue
         return outline, kept, change
-    return None
+    return "buildings whose outline crosses or touches itself, not built"
 
 
-def _solids(buildings: Sequence[Building], report: BuildReport) -> list[_Solid]:
-    found: list[_Solid] = []
+def _solids(buildings: Sequence[Building], report: BuildReport) -> list[Solid]:
+    found: list[Solid] = []
     for building in buildings:
         source = building.source
         if source.underground or source.tunnel:
-            report.note(f"{source.kind} {source.id}: building under the ground, not built")
+            report.group("buildings under the ground, not built", _name(source))
             continue
         for number, polygon in enumerate(building.polygons):
             outline = geometry.clean_ring(polygon.outer)
             holes = [r for h in polygon.holes if len(r := geometry.clean_ring(h)) >= 3]
-            rings = _solid_rings(outline, holes) if len(outline) >= 3 else None
-            if rings is None:
-                report.note(
-                    f"{source.kind} {source.id}: outline crosses or touches itself, not built"
-                )
+            rings = (
+                _solid_rings(outline, holes)
+                if len(outline) >= 3
+                else "buildings whose outline crosses or touches itself, not built"
+            )
+            if isinstance(rings, str):
+                report.group(rings, _name(source))
                 continue
             if rings[2]:
-                report.note(f"{source.kind} {source.id}: {rings[2]}")
-            found.append(_Solid(building, number, rings[0], rings[1]))
+                report.group(rings[2], _name(source))
+            found.append(Solid(building, number, rings[0], rings[1]))
     return found
 
 
-def _without_outlines(solids: list[_Solid], report: BuildReport) -> list[_Solid]:
-    """Drop an outline that its ``building:part``s cover (80% of its area or more)."""
-    parts = [(s, geometry.centroid(s.outline), geometry.ring_area(s.outline))
-             for s in solids if s.building.part]  # fmt: skip
-    kept = []
-    for solid in solids:
-        if not solid.building.part and parts:
-            within = [area for _, at, area in parts if geometry.inside(at, solid.outline)]
-            if within:
-                source = solid.building.source
-                if sum(within) >= 0.8 * geometry.ring_area(solid.outline):
-                    report.note(f"{source.kind} {source.id}: built from its {len(within)} part(s)")
-                    continue
-                report.note(
-                    f"{source.kind} {source.id}: outline and parts both built (the parts cover "
-                    "less than 80% of it)"
-                )
+def _stated_top(building: Building, base_m: float, level_m: float) -> tuple[float, str] | None:
+    if building.height_m is not None:
+        return building.height_m, ""
+    if building.levels is not None and building.levels > 0:
+        return building.levels * level_m, "level height"
+    return None
+
+
+def _set_height(
+    solid: Solid,
+    seed: int,
+    options: BuilderOptions,
+    terraces: Mapping[ElementKey, ElementKey],
+    inherited: Solid | None = None,
+) -> None:
+    b = solid.building
+    base = b.min_height_m
+    if base is None:
+        base = (b.min_level or 0.0) * options.level_height_m
+    stated = _stated_top(b, base, options.level_height_m)
+    if stated:
+        top, solid.assumed = stated
+    elif inherited is not None:
+        top, solid.assumed = inherited.top_m, inherited.assumed
+    else:
+        kind = height_kind(b.value, b.source.tags)
+        source = b.source
+        first = terraces.get(solid.key, solid.key)
+        if first != solid.key and not base:
+            source = replace(source, kind=first[0], id=first[1], index=None)
+        spread = options.height_spread
+        share = element_rng(seed, source, "height").uniform(-spread, spread)
+        top = base + options.building_height(kind) * (1 + float(share))
+        solid.assumed = "height"
+    if b.value in _OPEN and not b.part and b.min_height_m is None and b.min_level is None:
+        base = top - assumptions.SLAB_M
+    solid.top_m, solid.base_m = geometry.mm(top), geometry.mm(max(base, 0.0))
+
+
+def _stands(solid: Solid, report: BuildReport) -> bool:
+    source = solid.building.source
+    if solid.top_m > 1000:
+        report.note(f"{_name(source)}: height {solid.top_m:g} m is above 1000 m, not built")
+    elif solid.top_m - solid.base_m < 0.01:
+        report.note(f"{_name(source)}: height {solid.top_m:g} m not above its base, not built")
+    else:
+        return True
+    return False
+
+
+def _covered_share(outline: Solid, parts: Sequence[Solid]) -> float:
+    """The share of the outline's ground under any part, sampled on a grid."""
+    x0, y0, x1, y1 = geometry.bounds(outline.outline)
+    xs = x0 + (np.arange(_SAMPLES) + 0.5) * (x1 - x0) / _SAMPLES
+    ys = y0 + (np.arange(_SAMPLES) + 0.5) * (y1 - y0) / _SAMPLES
+
+    def inside(ring: Ring, gx: np.ndarray, gy: np.ndarray) -> np.ndarray:
+        found = np.zeros(gx.shape, bool)
+        for (ax, ay), (bx, by) in zip(ring, [*ring[1:], ring[0]], strict=True):
+            if ay != by:
+                found ^= ((ay > gy) != (by > gy)) & (gx < ax + (gy - ay) * (bx - ax) / (by - ay))
+        return found
+
+    grid_x, grid_y = np.meshgrid(xs, ys)
+    ground = inside(outline.outline, grid_x, grid_y)
+    for hole in outline.holes:
+        ground &= ~inside(hole, grid_x, grid_y)
+    covered = np.zeros(grid_x.shape, bool)
+    for part in parts:
+        box = geometry.bounds(part.outline)
+        i = slice(*np.searchsorted(xs, (box[0], box[2])))
+        j = slice(*np.searchsorted(ys, (box[1], box[3])))
+        covered[j, i] |= inside(part.outline, grid_x[j, i], grid_y[j, i])
+    total = int(ground.sum())
+    return float((ground & covered).sum()) / total if total else 0.0
+
+
+def _punch(outline: Solid, parts: Sequence[Solid]) -> bool:
+    """Cut the parts out of the outline as courtyards; whether all of them could be."""
+    all_cut, tries = True, 0
+    for part in sorted(parts, key=lambda p: -geometry.ring_area(p.outline)):
+        at = geometry.interior_point(part.outline)
+        if any(geometry.inside(at, hole) for hole in outline.holes):
+            continue  # stacked on a part already cut out
+        tries += 1
+        ring = geometry.shrink_ring(part.outline, _NUDGE_M)
+        ok = tries <= _PUNCH_TRIES and len(outline.holes) < MAX_HOLES
+        if ok:
+            try:
+                make_polygon(outline.outline, [*outline.holes, ring])
+            except PolygonError:
+                ok = False
+        if ok:
+            outline.holes = [*outline.holes, ring]
+        else:
+            all_cut = False
+    return all_cut
+
+
+def prepare_buildings(
+    features: Features,
+    seed: int,
+    options: BuilderOptions,
+    report: BuildReport,
+    terraces: Mapping[ElementKey, ElementKey] | None = None,
+) -> list[Solid]:
+    """The solids of the buildings, with their heights; ``terraces`` as :func:`terraces_of`
+    gives it, else worked out from the walls among the features."""
+    present = {(b.source.kind, b.source.id) for b in features.buildings}
+    parking = [
+        Building(source=a.source, value="parking", part=False, polygons=a.polygons)
+        for a in features.areas
+        if a.parking == "multi-storey" and (a.source.kind, a.source.id) not in present
+    ]
+    solids = _solids([*features.buildings, *parking], report)
+    if terraces is None:
+        terraces = _terraces_by_walls(solids)
+    outlines = [s for s in solids if not s.building.part]
+    for solid in outlines:
+        _set_height(solid, seed, options, terraces)
+    outlines = [s for s in outlines if _stands(s, report)]
+
+    grid = geometry.Grid()
+    for number, solid in enumerate(outlines):
+        grid.add(number, geometry.bounds(solid.outline))
+    within: dict[int, list[Solid]] = {}
+    parts: list[Solid] = []
+    inherited = 0
+    for part in (s for s in solids if s.building.part):
+        at = geometry.interior_point(part.outline)
+        found = [n for n in grid.at(at) if geometry.inside(at, outlines[n].outline)]
+        holder = min(found, key=lambda n: geometry.ring_area(outlines[n].outline), default=None)
+        parent = None if holder is None else outlines[holder]
+        b = part.building
+        _set_height(part, seed, options, terraces, parent)
+        if parent is not None and b.height_m is None and not b.levels:
+            inherited += 1
+        if not _stands(part, report):
+            continue
+        parts.append(part)
+        if holder is not None:
+            within.setdefault(holder, []).append(part)
+    if inherited:
+        report.note(f"{inherited} building part(s) without a height take their outline's")
+
+    kept: list[Solid] = []
+    for number, solid in enumerate(outlines):
+        own = within.get(number)
+        if own:
+            source = solid.building.source
+            if _covered_share(solid, own) >= _COVERED:
+                report.note(f"{_name(source)}: built from its {len(own)} part(s)")
+                continue
+            report.group(
+                "outlines built outside their parts, at the outline's height", _name(source)
+            )
+            if not _punch(solid, own):
+                report.group("outlines overlapping parts that reach beyond them", _name(source))
         kept.append(solid)
-    return kept
+    return [*kept, *parts]
 
 
-def _set_heights(solids: list[_Solid], seed: int, options: BuilderOptions,
-                 report: BuildReport) -> list[_Solid]:  # fmt: skip
+def _terraces_by_walls(solids: Sequence[Solid]) -> dict[ElementKey, ElementKey]:
+    """:func:`terraces_of` from the walls, for features that did not come with their extract."""
+    groups = _Groups()
+    walls: dict[tuple[str, geometry.Point, geometry.Point], ElementKey] = {}
     for solid in solids:
         b = solid.building
-        base = b.min_height_m
-        if base is None:
-            base = (b.min_level or 0.0) * options.level_height_m
-        if b.height_m is not None:
-            top = b.height_m
-        elif b.levels is not None and b.levels > 0:
-            top = b.levels * options.level_height_m
-        else:
-            value = b.value if b.value in assumptions.BUILDING_HEIGHTS_M else "other"
-            if b.source.tags.get("parking") == "multi-storey":
-                value = "multi_storey_parking"
-            spread = options.height_spread
-            share = element_rng(seed, b.source, "height").uniform(-spread, spread)
-            top = base + options.building_height(value) * (1 + float(share))
-            solid.assumed = True
-        solid.base_m, solid.top_m = max(base, 0.0), top
-    _one_height_per_terrace(solids)
-    built = []
-    for solid in solids:
-        solid.top_m, solid.base_m = geometry.mm(solid.top_m), geometry.mm(solid.base_m)
-        source = solid.building.source
-        if solid.top_m - solid.base_m < 0.01 or solid.top_m > 1000:
-            report.note(f"{source.kind} {source.id}: height {solid.top_m:g} m not above its base")
+        stated = b.height_m is not None or b.levels or b.min_height_m or b.min_level
+        if b.part or stated:
             continue
-        report.tally("buildings: height", solid.assumed, (source.kind, source.id))
-        built.append(solid)
-    return built
-
-
-def _one_height_per_terrace(solids: list[_Solid]) -> None:
-    """Assumed heights that share a wall become that of the lowest element id among them."""
-    group = list(range(len(solids)))
-
-    def root(i: int) -> int:
-        while group[i] != i:
-            group[i] = group[group[i]]
-            i = group[i]
-        return i
-
-    walls: dict[tuple[geometry.Point, geometry.Point], int] = {}
-    for i, solid in enumerate(solids):
-        if not solid.assumed or solid.building.part or solid.base_m:
-            continue
+        kind = height_kind(b.value, b.source.tags)
         for edge in geometry.edges(solid.outline):
-            j = walls.setdefault(edge, i)
-            group[root(i)] = root(j)
-    first: dict[int, _Solid] = {}
-    for i, solid in enumerate(solids):
-        key = root(i)
-        source = solid.building.source
-        if key not in first or (source.kind, source.id) < (
-            first[key].building.source.kind,
-            first[key].building.source.id,
-        ):
-            first[key] = solid
-    for i, solid in enumerate(solids):
-        if solid.assumed and not solid.building.part and not solid.base_m:
-            solid.top_m = first[root(i)].top_m
+            groups.join(solid.key, walls.setdefault((kind, *edge), solid.key))
+    return {key: groups.root(key) for key in list(groups.parent)}
 
 
 def is_large_commercial(building: Building, area_m2: float) -> bool:
@@ -230,7 +406,7 @@ def is_large_commercial(building: Building, area_m2: float) -> bool:
     )
 
 
-def _roofs(use: Materials, outlines: dict[str, list[list[list[float]]]]) -> None:
+def _roofs(use: Materials, outlines: dict[str, list[Ring]]) -> None:
     """A surface for each roof material: nearly even, with a little moss, and grime along the
     edges of its roofs."""
     for role, rings in outlines.items():
@@ -258,61 +434,103 @@ def _roofs(use: Materials, outlines: dict[str, list[list[list[float]]]]) -> None
         }
 
 
+def _simplified(
+    solid: Solid, shared: Set[tuple[float, float]], tolerance_m: float
+) -> tuple[Ring, list[Ring]]:
+    """The outline and holes with fewer corners, or as they are if that would break them."""
+
+    def ring(points: Ring) -> Ring:
+        if len(points) <= 4:
+            return points
+        closed = geometry.simplify([*points, points[0]], shared, tolerance_m)[:-1]
+        return closed if len(closed) >= 3 else points
+
+    outline, holes = ring(solid.outline), [ring(h) for h in solid.holes]
+    try:
+        make_polygon(outline, holes)
+    except PolygonError:
+        return solid.outline, solid.holes
+    return outline, holes
+
+
+def _role(value: str, known: Mapping[str, str], key: str, report: BuildReport) -> str | None:
+    role = known.get(value.split(":")[0])
+    if value and role is None:
+        report.unknown(key, value)
+    return role
+
+
 def build_objects(
-    features: Features, seed: int, options: BuilderOptions, use: Materials, report: BuildReport
+    solids: Sequence[Solid],
+    seed: int,
+    use: Materials,
+    report: BuildReport,
+    tolerance_m: float = 0.0,
+    shared: Set[tuple[float, float]] = frozenset(),
 ) -> tuple[dict[str, Any], dict[str, Source]]:
     """The building objects of a scene by id, and the element each comes from."""
-    parking = [
-        Building(source=a.source, value="parking", part=False, polygons=a.polygons)
-        for a in features.areas
-        if a.parking == "multi-storey"
-        and (a.source.kind, a.source.id)
-        not in {(b.source.kind, b.source.id) for b in features.buildings}
-    ]
-    solids = _solids([*features.buildings, *parking], report)
-    solids = _set_heights(_without_outlines(solids, report), seed, options, report)
-    roofs: dict[str, list[list[list[float]]]] = {}
+    roofs: dict[str, list[Ring]] = {}
     objects: dict[str, Any] = {}
     sources: dict[str, Source] = {}
+    shaped = 0
     for instance, solid in enumerate(solids, start=1):
         building, source = solid.building, solid.building.source
+        element = (source.kind, source.id)
+        report.tally("buildings: height", solid.assumed == "height", element)
+        if solid.assumed == "level height" or building.levels:
+            report.tally("buildings: level height", solid.assumed == "level height", element)
         name = f"building_{element_key(source)}"
         if len(building.polygons) > 1:
             name = f"{name}_p{solid.number}"
         if name in objects:  # a way that is both a building and a part
             name = f"{name}_part"
+        outline, holes = (
+            _simplified(solid, shared, tolerance_m) if tolerance_m else (solid.outline, solid.holes)
+        )
         tags = source.tags
-        role = ROOF_ROLES.get(tags.get("roof:material", ""))
-        report.tally("buildings: roof material", role is None, (source.kind, source.id))
+        if building.roof_shape not in (None, "flat") or "roof:height" in tags or (
+            "roof:levels" in tags
+        ):  # fmt: skip
+            shaped += 1
+        role = _role(tags.get("roof:material", ""), ROOF_ROLES, "roof:material", report)
+        report.tally("buildings: roof material", role is None, element)
         if role is None:
-            if is_large_commercial(building, geometry.ring_area(solid.outline)):
+            if is_large_commercial(building, geometry.ring_area(outline)):
                 stock = "large_commercial"
             else:
                 stock = "flat_stock" if building.value in assumptions.FLAT_STOCK else "house"
             roles, shares = zip(*assumptions.ROOF_MIX[stock], strict=True)
             role = str(element_rng(seed, source, "roof").choice(roles, p=shares))
-        wall = WALL_ROLES.get(tags.get("building:material", ""))
-        report.tally("buildings: wall material", wall is None, (source.kind, source.id))
-        if wall is None:
-            industrial = building.value in ("industrial", "warehouse")
-            wall = "concrete_wall" if industrial else "brick_wall"
+        open_sided = building.value in _OPEN and not building.part
+        if open_sided:
+            report.group("carports and open roofs built as slabs", _name(source))
+            wall_material = f"roof_{role}"
+        else:
+            wall = _role(tags.get("building:material", ""), WALL_ROLES, "building:material", report)
+            report.tally("buildings: wall material", wall is None, element)
+            if wall is None:
+                industrial = building.value in ("industrial", "warehouse")
+                wall = "concrete_wall" if industrial else "brick_wall"
+            wall_material = use(wall)
         tone = float(element_rng(seed, source, "tone").choice(_TONES))
         entry: dict[str, Any] = {
             "geometry": {
                 "type": "extruded_polygon",
-                "outer_m": solid.outline,
-                "holes_m": solid.holes,
+                "outer_m": outline,
+                "holes_m": holes,
                 "base_m": solid.base_m,
                 "top_m": solid.top_m,
             },
-            "slots": {"roof": f"roof_{role}", "walls": use(wall)},
+            "slots": {"roof": f"roof_{role}", "walls": wall_material},
             "semantic_class": "building",
             "instance_id": instance,
         }
         if tone:
             entry["dirt"] = {"material": use("grime"), "amount": tone}
-        roofs.setdefault(role, []).append(solid.outline[: MAX_LINE_POINTS - 1])
+        roofs.setdefault(role, []).append(outline[: MAX_LINE_POINTS - 1])
         objects[name] = entry
         sources[name] = source
+    if shaped:
+        report.note(f"{shaped} mapped roof shape(s) built flat")
     _roofs(use, roofs)
     return objects, sources

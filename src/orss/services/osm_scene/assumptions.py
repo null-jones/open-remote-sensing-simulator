@@ -23,6 +23,11 @@ APRON_M = Assumed(
     15.0, "assumed: unmapped ground this near a parking area or a commercial building is paved"
 )
 LARGE_ROOF_M2 = Assumed(1000.0, "assumed: a larger flat roof of a commercial building is light")
+SLAB_M = 0.25
+"""Thickness of a carport or open roof."""
+MIN_LINE_M = 0.2
+MAX_LINE_M = 200.0
+"""The widths a line of the ground can be painted at."""
 HEIGHT_SPREAD = Assumed(0.15, "assumed: each assumed height is drawn within this share of it")
 
 ROAD_WIDTHS_M: dict[str, Assumed] = {
@@ -70,6 +75,8 @@ BUILDING_HEIGHTS_M: dict[str, Assumed] = {
     "garage": Assumed(3.0, _A),
     "garages": Assumed(3.0, _A),
     "multi_storey_parking": Assumed(9.0, _A),
+    "roof": Assumed(3.0, _A),
+    "carport": Assumed(2.5, _A),
     "other": Assumed(6.0, _A),
 }
 
