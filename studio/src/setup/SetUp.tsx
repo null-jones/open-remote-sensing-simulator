@@ -3,10 +3,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { lazy, useEffect, useState } from 'react';
 
-import { api, unwrap } from '../api/client';
 import { useRunReport } from '../checks/report';
 import { Failure, Link, projectHref } from '../components/ui';
 import { useDraftList } from '../editor/drafts';
+import { documentsQuery } from '../lib/documents';
 import { defaultSource } from '../lib/sources';
 import type { TopView } from '../scene3d/View3D';
 import { Toasts } from '../ui';
@@ -43,15 +43,7 @@ const typing = (element: Element | null) =>
 
 /** The run Set up is about: the one in the address, or the one it opens with. */
 function useShownRun(slug: string, kind?: string, name?: string) {
-  const documents = useQuery({
-    queryKey: ['documents', slug],
-    queryFn: () =>
-      unwrap(
-        api.GET('/api/v1/projects/{slug}/documents', {
-          params: { path: { slug }, query: { limit: 1000 } },
-        }),
-      ),
-  });
+  const documents = useQuery(documentsQuery(slug));
   const all = documents.data?.documents ?? [];
   const shown = kind && name ? { kind, name } : defaultSource(all);
   const run =

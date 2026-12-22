@@ -124,6 +124,9 @@ export const test = base.extend<object, { server: Server }>({
   baseURL: async ({ server }, use) => use(server.url),
 });
 
+/** The theme button goes round: system, light, dark. */
+export const nextTheme = (page: Page) => page.getByRole('button', { name: /^Theme:/ }).click();
+
 export const shot = (page: Page, name: string) =>
   page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
 

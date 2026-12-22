@@ -4,7 +4,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { api, unwrap, type Kind } from '../api/client';
 import { Link, projectHref } from '../components/ui';
+import { documentsQuery } from '../lib/documents';
 import { copyExample } from '../lib/example';
+import { POLL } from '../lib/poll';
 import { useLastPicture } from '../scene3d/Simulated';
 import { PATCH_M } from '../scene3d/patch';
 import type { TopView } from '../scene3d/View3D';
@@ -194,15 +196,7 @@ export function Cards(props: {
     if (document.activeElement === document.body) card?.focus();
     if (document.activeElement === card) chosenCard.current = undefined;
   });
-  const documents = useQuery({
-    queryKey: ['documents', slug],
-    queryFn: () =>
-      unwrap(
-        api.GET('/api/v1/projects/{slug}/documents', {
-          params: { path: { slug }, query: { limit: 1000 } },
-        }),
-      ),
-  });
+  const documents = useQuery(documentsQuery(slug));
   const names = (kind: Kind) =>
     (documents.data?.documents ?? []).filter((d) => d.kind === kind).map((d) => d.name);
 
@@ -223,7 +217,7 @@ export function Cards(props: {
         queryKey: ['sensor-card', slug, choice.key, inProject],
         enabled: !!documents.data,
         staleTime: inProject ? 0 : Infinity,
-        refetchInterval: inProject ? 5_000 : (false as const),
+        meta: inProject ? POLL : undefined,
         queryFn: () => sensorFacts(slug, choice, inProject),
       };
     }),

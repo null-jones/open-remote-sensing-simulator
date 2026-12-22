@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import type { APIRequestContext, Page } from '@playwright/test';
 
-import { createProject, expect, saveExample, shot, test } from './server';
+import { createProject, expect, nextTheme, saveExample, shot, test } from './server';
 
 type Vec = [number, number, number];
 
@@ -386,14 +386,14 @@ test('layered ground, parked cars, light theme and a narrow window', async ({ pa
   await put(request, 'light', 'run', 'park', run('car_park_worn'));
   await page.goto('/p/light/view3d/run/park');
   await drawn(page);
-  await page.getByRole('button', { name: 'Light theme' }).click();
+  await nextTheme(page);
   await expect(await about(page)).toContainText('cm per texel');
   await page.keyboard.press('Escape');
   await shot(page, '3d-park-light');
   await page.getByRole('button', { name: 'Top', exact: true }).click();
   await page.waitForTimeout(200);
   await shot(page, '3d-park-top-light');
-  await page.getByRole('button', { name: 'Dark theme' }).click();
+  await nextTheme(page);
   await shot(page, '3d-park-top-dark');
   await page.getByRole('button', { name: 'Sensor', exact: true }).click();
   await page.waitForTimeout(200);
@@ -407,7 +407,9 @@ test('layered ground, parked cars, light theme and a narrow window', async ({ pa
   expect(overflow).toBeLessThanOrEqual(0);
   await expect(canvas(page)).toBeVisible();
   await shot(page, '3d-narrow-dark');
-  await page.getByRole('button', { name: 'Light theme' }).click();
+  // From dark: by way of the system’s theme, which is dark here, to light.
+  await nextTheme(page);
+  await nextTheme(page);
   // Equal things are folded together; the group opens to its members.
   const group = page.getByRole('button', { name: /^vehicle, \d+$/ });
   await expect(group).toHaveAttribute('aria-expanded', 'false');
@@ -627,7 +629,7 @@ ${more}`;
   await expect(selected).toContainText('Put a readable file');
   await expect(selected).toContainText('Heightunknown');
   await shot(page, '3d-pin-dark');
-  await page.getByRole('button', { name: 'Light theme' }).click();
+  await nextTheme(page);
   await shot(page, '3d-pin-light');
 });
 

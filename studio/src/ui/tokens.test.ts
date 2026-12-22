@@ -58,6 +58,10 @@ describe.each(["[data-theme='dark']", "[data-theme='light']"])('%s', (selector) 
     'shape: %s on %s has 3 to 1',
     (a, b) => expect(contrast(c[a]!, c[b]!)).toBeGreaterThanOrEqual(3),
   );
+  it('tells what is chosen from what is raised', () => {
+    // A menu lies on `raised` and marks with `chosen`: they must be seen apart.
+    expect(contrast(c['chosen']!, c['raised']!)).toBeGreaterThanOrEqual(1.2);
+  });
   it('surrounds pictures with greys that have no tint', () => {
     for (const name of ['stage', 'well', 'bg', 'panel', 'raised', 'chosen', 'line', 'edge'])
       expect(new Set(channels(c[name]!)).size, name).toBe(1);

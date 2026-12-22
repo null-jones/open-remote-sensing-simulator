@@ -3,7 +3,16 @@ import path from 'node:path';
 
 import type { APIRequestContext, Page } from '@playwright/test';
 
-import { createProject, expect, saveExample, shot, test, type Server } from './server';
+import {
+  createProject,
+  expect,
+  freePort,
+  nextTheme,
+  saveExample,
+  Server,
+  shot,
+  test,
+} from './server';
 
 const rail = (page: Page) => page.getByRole('navigation', { name: 'Stages' });
 const stage = (page: Page, name: string) => rail(page).getByRole('link', { name, exact: true });
@@ -216,10 +225,10 @@ test('one main button on each stage, and one accent in both themes', async ({ pa
     await page.waitForLoadState('networkidle');
     await expect(mains).toHaveCount(count);
   }
-  for (const next of ['Light theme', 'Dark theme']) {
+  for (let i = 0; i < 2; i += 1) {
     const [old, ours] = await accents();
     expect(old).toBe(ours);
-    await page.getByRole('button', { name: next }).click();
+    await nextTheme(page);
   }
   // With projects there, the newest is the one marked.
   await createProject(request, 'one-newer', 'Newer');
@@ -291,12 +300,26 @@ async function tabTo(page: Page, wanted: RegExp, limit = 40) {
   throw new Error(`${wanted} cannot be reached with Tab: ${passed.join(', ')}`);
 }
 
-test('by keyboard alone: order, stages, menu, theme', async ({ page, request }) => {
+test('by keyboard alone: order, stages, menu, theme', async ({ page, playwright }) => {
+  // With the real operations, so that Simulate is on and can be reached.
+  const server = new Server(await freePort(), {}, false);
+  await server.start();
+  const request = await playwright.request.newContext({ baseURL: server.url });
+  try {
+    await byKeyboard(page, request, server.url);
+  } finally {
+    await request.dispose();
+    await server.stop();
+    server.dispose();
+  }
+});
+
+async function byKeyboard(page: Page, request: APIRequestContext, url: string) {
   await flatProject(request, 'keys-a', 'Keys A');
   await createProject(request, 'keys-b', 'Keys B');
-  await page.goto('/p/keys-a/runs');
+  await page.goto(`${url}/p/keys-a/runs`);
   await expect(page.getByRole('button', { name: 'Project Keys A' })).toBeVisible();
-  const order = await tabTo(page, /theme$/);
+  const order = await tabTo(page, /^Theme:/);
   expect(order).toEqual([
     'Skip to content',
     'ORSS Studio, all projects',
@@ -305,7 +328,7 @@ test('by keyboard alone: order, stages, menu, theme', async ({ page, request }) 
     'Look',
     'Documents',
     'Project Keys A',
-    expect.stringMatching(/theme$/),
+    expect.stringMatching(/^Theme:/),
   ]);
   const before = await page.locator('html').getAttribute('data-theme');
   await page.keyboard.press('Enter');
@@ -323,12 +346,12 @@ test('by keyboard alone: order, stages, menu, theme', async ({ page, request }) 
   await page.keyboard.press('Enter');
   await expect(heading(page, 'Documents')).toBeFocused();
 
-  await page.goto('/p/keys-a/images');
+  await page.goto(`${url}/p/keys-a/images`);
   await tabTo(page, /^Documents$/);
   await page.keyboard.press('Enter');
   await expect(heading(page, 'Documents')).toBeFocused();
   await page.keyboard.press('Shift+Tab');
-  await page.goto('/p/keys-a/images');
+  await page.goto(`${url}/p/keys-a/images`);
   await tabTo(page, /^Set up$/);
   await still(page, '54-keyboard-rail');
   await page.keyboard.press('Enter');
@@ -336,7 +359,7 @@ test('by keyboard alone: order, stages, menu, theme', async ({ page, request }) 
   // The next step of Set up comes after the picture's tools, the light, the air and the quality.
   await expect(page.getByRole('button', { name: 'Simulate', exact: true })).toBeEnabled();
   await tabTo(page, /^Simulate$/, 30);
-});
+}
 
 test('focus reaches a stage whose code is still loading', async ({ page, request }) => {
   await createProject(request, 'slow');
@@ -351,18 +374,43 @@ test('focus reaches a stage whose code is still loading', async ({ page, request
   await expect(heading(page, 'Simulate')).toBeFocused();
 });
 
-test('the theme follows the system until it is chosen, and the choice stays', async ({ page }) => {
+test('the theme button goes round system, light and dark, and the choice stays', async ({
+  page,
+}) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await page.goto('/');
   const theme = page.locator('html');
+  const button = page.getByRole('button', { name: /^Theme:/ });
+  await expect(button).toHaveAccessibleName('Theme: system');
+  await expect(button).toHaveAttribute('title', 'Theme: system');
   await expect(theme).toHaveAttribute('data-theme', 'light');
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect(theme).toHaveAttribute('data-theme', 'dark');
-  await page.getByRole('button', { name: 'Light theme' }).click();
+  await nextTheme(page);
+  await expect(button).toHaveAttribute('title', 'Theme: light');
   await expect(theme).toHaveAttribute('data-theme', 'light');
   await page.reload();
   await expect(theme).toHaveAttribute('data-theme', 'light');
-  await expect(page.getByRole('button', { name: 'Dark theme' })).toBeVisible();
+  await nextTheme(page);
+  await expect(button).toHaveAccessibleName('Theme: dark');
+  await expect(theme).toHaveAttribute('data-theme', 'dark');
+  await nextTheme(page);
+  await expect(button).toHaveAccessibleName('Theme: system');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(theme).toHaveAttribute('data-theme', 'light');
+  await page.reload();
+  await expect(button).toHaveAccessibleName('Theme: system');
+
+  // A full storage keeps nothing, and the button still works.
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException('full', 'QuotaExceededError');
+    };
+  });
+  await page.reload();
+  await nextTheme(page);
+  await nextTheme(page);
+  await expect(theme).toHaveAttribute('data-theme', 'dark');
 });
 
 test('motion is the two tokens, and none for those who ask for less', async ({ page, request }) => {
@@ -397,15 +445,15 @@ for (const [width, height] of [
     await flatProject(request, slug, 'A project with a rather long name indeed');
     await picture(request, server, slug);
     await page.setViewportSize({ width, height });
-    const fits = async () => {
+    /** `within`: the page's own content may scroll sideways (today's viewer and editor on a phone). */
+    const fits = async (within = false) => {
       const over = await page.evaluate(() =>
         ['html', '#main', '.frame-top', '.ui-rail'].filter((s) => {
           const e = document.querySelector(s);
           return e && e.scrollWidth > e.clientWidth;
         }),
       );
-      // Today's image viewer and editor scroll within themselves on a phone.
-      expect(over.filter((s) => s !== '#main')).toEqual([]);
+      expect(within ? over.filter((s) => s !== '#main') : over).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
       );
@@ -427,7 +475,9 @@ for (const [width, height] of [
       await expect(heading(page, name)).toBeVisible();
       await expect(stage(page, name)).toBeInViewport({ ratio: 1 });
       await expect(arrived[name]).toBeVisible();
-      await fits();
+      // The frame's heading is the only one of its level on Simulate.
+      if (name === 'Simulate') await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+      await fits(width < 600 && (name === 'Look' || name === 'Documents'));
       await still(page, `56-${name.replace(' ', '')}-${width}-dark`);
     }
     const bar = (await rail(page).boundingBox())!;
@@ -441,7 +491,7 @@ for (const [width, height] of [
     await expect(menu(page).getByRole('button', { name: 'New project' })).toBeInViewport();
     await still(page, `57-menu-${width}-dark`);
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Light theme' }).click();
+    await nextTheme(page);
     await still(page, `58-Documents-${width}-light`);
     await stage(page, 'Set up').click();
     await expect(page.getByRole('button', { name: 'Simulate' })).toBeInViewport({ ratio: 1 });
@@ -475,4 +525,280 @@ test('the frame shows few words', async ({ page, request }) => {
   });
   console.log(`words in the frame: ${words.length}: ${words.join(' ')}`);
   expect(words.length).toBeLessThanOrEqual(8);
+});
+
+/** Choose a project in the menu of the open one. */
+async function choose(page: Page, name: RegExp) {
+  await openMenu(page);
+  await menu(page).getByRole('link', { name }).click();
+}
+
+test('choosing the open project in its own menu opens it at once', async ({
+  page,
+  request,
+  server,
+}) => {
+  await flatProject(request, 'same', 'Same');
+  await picture(request, server, 'same');
+  for (let i = 0; i < 2; i += 1) {
+    await page.goto('/p/same/images');
+    await expect(page.locator('.stage canvas')).toBeVisible();
+    await choose(page, /^Same ?same$/);
+    // Without the fix this takes until the next poll, 3.5 to 4.7 s.
+    await expect(heading(page, 'Set up')).toBeAttached({ timeout: 2_500 });
+  }
+});
+
+test('a bare address decides from what is there now', async ({ page, request }) => {
+  await createProject(request, 'later', 'Later');
+  await createProject(request, 'other', 'Other');
+  await page.goto('/p/later');
+  await expect(page.getByRole('heading', { name: 'This project is empty' })).toBeVisible();
+  await choose(page, /^Other/);
+  await expect(page.getByRole('button', { name: 'Project Other' })).toBeVisible();
+  await flatProjectDocuments(request, 'later');
+  await choose(page, /^Later/);
+  await expect(page).toHaveURL(/\/p\/later\/view3d$/);
+  // The heading takes the focus and is not shown.
+  await expect(heading(page, 'Set up')).toBeFocused();
+  expect((await heading(page, 'Set up').boundingBox())!.width).toBeLessThanOrEqual(1);
+  await page.goto('/p/later');
+  await expect(page).toHaveURL(/\/view3d$/);
+  await heading(page, 'Set up').focus();
+  expect((await heading(page, 'Set up').boundingBox())!.width).toBeLessThanOrEqual(1);
+});
+
+async function flatProjectDocuments(request: APIRequestContext, slug: string) {
+  await saveExample(request, slug, 'scene', 'flat_site');
+  await saveExample(request, slug, 'run', 'flat_site_sentinel2');
+}
+
+test('going to another project never names Documents on the way', async ({ page, request }) => {
+  await createProject(request, 'from', 'From');
+  await flatProject(request, 'onto', 'Onto');
+  await page.goto('/p/from/runs');
+  await expect(heading(page, 'Simulate')).toBeAttached();
+  await page.evaluate(() => {
+    const seen = ((window as unknown as { seen: string[] }).seen = [] as string[]);
+    new MutationObserver(() => {
+      seen.push(document.title, document.querySelector('h1')?.textContent ?? '');
+    }).observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+  });
+  await choose(page, /^Onto/);
+  await expect(heading(page, 'Set up')).toBeFocused();
+  const seen = await page.evaluate(() => (window as unknown as { seen: string[] }).seen);
+  expect(seen.filter((s) => s.includes('Documents'))).toEqual([]);
+});
+
+test('the figure is of the run under way, not of one that waits', async ({ page, request }) => {
+  await createProject(request, 'queue');
+  const long = { operation: 'test.sleep_count', parameters: { steps: 600, step_interval_s: 0.1 } };
+  const jobs = [];
+  for (let i = 0; i < 3; i += 1) jobs.push(await job(request, 'queue', long));
+  await page.goto('/p/queue/documents');
+  await expect(mark(page, 'Simulate')).toHaveText(/^[1-9]\d* %$/);
+  for (const { job_id } of jobs) await request.post(`/api/v1/jobs/${job_id}/cancel`);
+});
+
+test('a comment on many revisions is no change', async ({ page, request, server }) => {
+  await flatProject(request, 'long');
+  await picture(request, server, 'long');
+  for (let i = 0; i < 55; i += 1) await edit(request, 'long', (text) => `# ${i}\n${text}`);
+  await page.goto('/p/long/documents');
+  await told(page, 'Set up').toBe('done');
+  await expect(mark(page, 'Set up')).toHaveCount(0);
+});
+
+test('a run written elsewhere is seen on a page that asks for no documents', async ({
+  page,
+  request,
+}) => {
+  await createProject(request, 'elsewhere');
+  await page.goto('/p/elsewhere/images');
+  await page.waitForLoadState('networkidle');
+  await told(page, 'Set up').toBe('');
+  await flatProjectDocuments(request, 'elsewhere');
+  await told(page, 'Set up').toBe('done');
+});
+
+test('the end of a run is announced away from Simulate', async ({ page, request }) => {
+  await createProject(request, 'news');
+  await page.goto('/p/news/documents');
+  await page.waitForLoadState('networkidle');
+  const said = page.locator('.frame-rail [aria-live="polite"]');
+  await expect(said).toHaveText('');
+  await job(request, 'news', {
+    operation: 'test.fail',
+    parameters: { message: 'no' },
+    label: 'Broken',
+  });
+  await expect(said).toHaveText('Broken: failed');
+  await job(request, 'news', {
+    operation: 'test.sleep_count',
+    parameters: { steps: 1, step_interval_s: 0 },
+    label: 'Count',
+  });
+  await expect(said).toHaveText('Count: finished');
+});
+
+for (const width of [390, 320]) {
+  test(`at ${width} px a mark does not cover its icon`, async ({ page, request, server }) => {
+    const slug = `marks-${width}`;
+    await flatProject(request, slug);
+    await picture(request, server, slug);
+    await edit(request, slug, (text) =>
+      text.replace('samples_per_pixel: 64', 'samples_per_pixel: 32'),
+    );
+    await job(request, slug, { operation: 'test.fail', parameters: { message: 'no' } });
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(`/p/${slug}/documents`);
+    for (const name of ['Set up', 'Simulate']) {
+      await expect(mark(page, name)).toHaveCount(1);
+      const at = (await mark(page, name).boundingBox())!;
+      const icon = (await stage(page, name).locator('svg').boundingBox())!;
+      const label = await stage(page, name).evaluate((link) => {
+        const text = [...link.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!;
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const { x, y, width, height } = range.getBoundingClientRect();
+        return { x, y, width, height };
+      });
+      for (const box of [icon, label])
+        expect(
+          at.x >= box.x + box.width ||
+            at.x + at.width <= box.x ||
+            at.y >= box.y + box.height ||
+            at.y + at.height <= box.y,
+          `${name}: mark ${JSON.stringify(at)} over ${JSON.stringify(box)}`,
+        ).toBe(true);
+    }
+    await told(page, 'Set up').toBe('changed since the last picture');
+    await told(page, 'Simulate').toBe('the last run failed');
+    await still(page, `61-marks-${width}-dark`);
+  });
+}
+
+test('in the menu: the pointer is answered, New comes first, then the newest', async ({
+  page,
+  request,
+}) => {
+  // Folder names in the other order than the ages.
+  await createProject(request, 'z-old', 'Old');
+  await createProject(request, 'm-open', 'Open one');
+  await createProject(request, 'a-new', 'New');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/p/m-open/documents');
+  await openMenu(page);
+  const projects = menu(page).getByRole('region', { name: 'Projects' }).getByRole('listitem');
+  await expect(projects.first()).toContainText('m-open');
+  const order = await projects.locator('.ui-label').allTextContents();
+  expect(order.indexOf('a-new')).toBeLessThan(order.indexOf('z-old'));
+  const create = menu(page).getByRole('button', { name: 'New project' });
+  const first = projects.first().getByRole('link');
+  expect((await create.boundingBox())!.y).toBeLessThan((await first.boundingBox())!.y);
+
+  const link = projects.filter({ hasText: 'z-old' }).getByRole('link');
+  const painted = () => link.evaluate((e) => getComputedStyle(e).backgroundColor);
+  const under = () => menu(page).evaluate((e) => getComputedStyle(e).backgroundColor);
+  await link.hover();
+  await expect.poll(painted).not.toBe(await under());
+
+  // What the examples are stands behind a mark, not in a title.
+  await expect(menu(page).locator('button[title]')).toHaveCount(0);
+  await menu(page).getByRole('button', { name: 'About Examples' }).click();
+  await expect(menu(page)).toContainText('seen by a multispectral camera on a drone');
+  // The note stands beside what it explains, not over it.
+  const note = (await menu(page).getByRole('group', { name: 'Examples' }).boundingBox())!;
+  const about = (await menu(page).getByRole('region', { name: 'New' }).boundingBox())!;
+  expect(note.x >= about.x + about.width || note.y >= about.y + about.height).toBe(true);
+  await still(page, '62-menu-light');
+  await page.keyboard.press('Escape');
+  await expect(menu(page)).toBeVisible();
+});
+
+test('forced colours mark Documents and the open project', async ({ page, request }) => {
+  await createProject(request, 'contrast', 'Contrast');
+  await page.emulateMedia({ forcedColors: 'active' });
+  await page.goto('/p/contrast/documents');
+  const outline = (e: Element) => getComputedStyle(e).outlineStyle;
+  await expect(rail(page).locator('.frame-documents')).toHaveAttribute('aria-current', 'page');
+  expect(await rail(page).locator('.frame-documents').evaluate(outline)).toBe('solid');
+  await openMenu(page);
+  expect(await menu(page).locator('a[aria-current]').evaluate(outline)).toBe('solid');
+});
+
+test('a project removed elsewhere is said, headed and titled', async ({
+  page,
+  request,
+  server,
+}) => {
+  await createProject(request, 'doomed');
+  await page.goto('/p/doomed/runs');
+  await expect(heading(page, 'Simulate')).toBeAttached();
+  server.remove('doomed');
+  await expect(heading(page, 'This project is not there')).toBeFocused();
+  await expect(page).toHaveTitle('No such project · doomed · ORSS Studio');
+});
+
+test('a name no project can have is a project that is not there', async ({ page }) => {
+  let asked = 0;
+  page.on('request', (r) => void (r.url().includes('/api/v1/projects/a%20b') && (asked += 1)));
+  await page.goto('/p/a%20b');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('This project is not there');
+  await expect(rail(page)).toHaveCount(0);
+  const before = asked;
+  await page.waitForTimeout(5_000);
+  expect(asked).toBe(before);
+});
+
+test('a name of spaces is refused out loud, and a taken folder is not suggested', async ({
+  page,
+  request,
+}) => {
+  await createProject(request, 'taken');
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New project' }).click();
+  const name = page.getByLabel('Name', { exact: true });
+  await name.fill('   ');
+  await page.getByRole('button', { name: 'Create project' }).click();
+  expect(await name.evaluate((e: HTMLInputElement) => e.validationMessage)).toBe(
+    'A name needs more than spaces.',
+  );
+  await name.fill('Taken');
+  await expect(page.getByLabel('Folder name')).toHaveValue('taken-2');
+});
+
+test('Simulate is off, with the reason, without a renderer or a server', async ({
+  page,
+  playwright,
+}) => {
+  const server = new Server(await freePort());
+  const real = new Server(await freePort(), {}, false);
+  await server.start();
+  await real.start();
+  try {
+    for (const each of [server, real]) {
+      const request = await playwright.request.newContext({ baseURL: each.url });
+      await flatProject(request, 'off');
+      await request.dispose();
+    }
+    const simulate = page.getByRole('button', { name: 'Simulate' });
+    const why = page.getByText('This server has no renderer.');
+    await page.goto(`${server.url}/p/off/view3d`);
+    await expect(why).toBeVisible();
+    await expect(simulate).toBeDisabled();
+    await page.goto(`${real.url}/p/off/view3d`);
+    await expect(simulate).toBeEnabled();
+    await expect(why).toHaveCount(0);
+    await real.stop();
+    await expect(
+      page.getByRole('alert').filter({ hasText: 'Server not reachable.' }),
+    ).toBeVisible();
+    await expect(simulate).toBeDisabled();
+  } finally {
+    await server.stop();
+    await real.stop();
+    server.dispose();
+    real.dispose();
+  }
 });

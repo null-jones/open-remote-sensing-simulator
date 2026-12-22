@@ -41,14 +41,13 @@ class RenderRunParameters(BaseModel):
 
     preview: bool = Field(
         default=False,
-        description="quick low-quality version of the whole run (its product is coarse), at "
-        "most 320 pixels a side; not the live_preview",
+        description="A preview is a quick, coarse version of the whole run, at most 320 pixels "
+        "a side.",
     )
     live_preview: bool = Field(
         default=True,
-        description="while a full run works, publish a picture of it (GET "
-        "/projects/{project}/jobs/{job}/preview); the product is the same with or without. "
-        "Not the same as preview, which makes a quick low-quality run",
+        description="While a full run works, publish pictures of it. The product is the same "
+        "with or without.",
     )
 
 

@@ -1,13 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useId, useState, type FormEvent } from 'react';
 
 import { api, connection, unwrap, type Schema } from '../api/client';
 import { MaterialsNotice } from '../components/MaterialsNotice';
 import { Dialog, Empty, Failure, Link, Loading, projectHref, when } from '../components/ui';
 import { useOnce } from '../lib/once';
-import { Segmented } from '../ui';
+import { Info, Segmented } from '../ui';
 import { jobOf, jobsQuery, jobTitle } from '../lib/jobs';
+import { fieldHelp, fieldLabel } from '../lib/labels';
 import { navigate } from '../lib/router';
+import { ACTIVE } from '../lib/states';
 import { useDocuments } from './Documents';
 import { JobLog } from './JobLog';
 
@@ -15,7 +17,6 @@ type Job = Schema<'JobStatus'>;
 type Listing = Schema<'JobListing'>;
 type Operation = Schema<'OperationInfo'>;
 
-const ACTIVE = new Set(['queued', 'starting', 'running']);
 /** Browsers allow about six connections to one host: leave some for everything else. */
 const MAX_STREAMS = 3;
 
@@ -54,7 +55,7 @@ function useJobStreams(slug: string, jobs: Job[]) {
 }
 
 export function Runs({ slug, job }: { slug: string; job?: string }) {
-  const jobs = useQuery({ ...jobsQuery(slug), refetchInterval: 2_000 });
+  const jobs = useQuery(jobsQuery(slug));
   const list = jobs.data?.jobs ?? [];
   useJobStreams(slug, list);
   return (
@@ -64,7 +65,7 @@ export function Runs({ slug, job }: { slug: string; job?: string }) {
       </aside>
       <div className="page">
         <div className="page-head">
-          <h1>Runs</h1>
+          <h2>Runs</h2>
           {list.some((j) => ACTIVE.has(j.state)) && (
             <span className="muted">{list.filter((j) => ACTIVE.has(j.state)).length} active</span>
           )}
@@ -298,6 +299,9 @@ interface Parameter {
   max?: number;
 }
 
+/** Parameters sent at their default and not asked for: the Studio has no use for a choice yet. */
+const UNSHOWN = new Set(['live_preview']);
+
 /** A time estimate in words. */
 const about = (seconds: number) =>
   seconds < 45
@@ -319,6 +323,64 @@ function parameters(operation: Operation): Parameter[] {
     min: (p['minimum'] ?? p['exclusiveMinimum']) as number | undefined,
     max: p['maximum'] as number | undefined,
   }));
+}
+
+/** One field made from an operation's schema: a short label, its description behind the icon. */
+function Field(props: { parameter: Parameter; value: string; onChange: (value: string) => void }) {
+  const { parameter: f, value, onChange } = props;
+  const id = useId();
+  const quality = f.name === 'preview' && f.type === 'boolean';
+  const label = quality ? 'Quality' : fieldLabel(f.name);
+  return (
+    <div className="field">
+      <span className="field-head">
+        {quality ? <span>{label}</span> : <label htmlFor={id}>{label}</label>}
+        {f.help && (
+          <span className="ui">
+            <Info title={label}>
+              <p>{fieldHelp(f.help)}</p>
+            </Info>
+          </span>
+        )}
+      </span>
+      {quality ? (
+        <span className="ui">
+          <Segmented
+            label={label}
+            value={value}
+            onChange={onChange}
+            options={[
+              { value: 'true', label: 'Preview' },
+              { value: 'false', label: 'Full' },
+            ]}
+          />
+        </span>
+      ) : f.choices || f.type === 'boolean' ? (
+        <select
+          id={id}
+          value={value}
+          required={f.required}
+          onChange={(e) => onChange(e.target.value)}
+        >
+          {f.required && !f.initial && <option value="">Choose…</option>}
+          {(f.choices ?? ['true', 'false']).map((c) => (
+            <option key={c}>{c}</option>
+          ))}
+        </select>
+      ) : (
+        <input
+          id={id}
+          type={f.type === 'integer' || f.type === 'number' ? 'number' : 'text'}
+          step={f.type === 'integer' ? 1 : 'any'}
+          min={f.min}
+          max={f.max}
+          required={f.required}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      )}
+    </div>
+  );
 }
 
 function StartJob({ slug }: { slug: string }) {
@@ -434,51 +496,16 @@ function StartJob({ slug }: { slug: string }) {
           </select>
         </label>
       )}
-      {fields.map((f) =>
-        f.name === 'preview' && f.type === 'boolean' ? (
-          <div key={`${operation.name}.${f.name}`} className="field">
-            <span>Quality</span>
-            <span className="ui">
-              <Segmented
-                label="Quality"
-                value={values[f.name] ?? f.initial}
-                onChange={(v) => setValues((all) => ({ ...all, [f.name]: v }))}
-                options={[
-                  { value: 'true', label: 'Preview' },
-                  { value: 'false', label: 'Full' },
-                ]}
-              />
-            </span>
-          </div>
-        ) : (
-          <label key={`${operation.name}.${f.name}`} className="field">
-            <span className="mono">{f.name}</span>
-            {f.choices || f.type === 'boolean' ? (
-              <select
-                value={values[f.name] ?? f.initial}
-                required={f.required}
-                onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}
-              >
-                {f.required && !f.initial && <option value="">Choose…</option>}
-                {(f.choices ?? ['true', 'false']).map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
-              </select>
-            ) : (
-              <input
-                type={f.type === 'integer' || f.type === 'number' ? 'number' : 'text'}
-                step={f.type === 'integer' ? 1 : 'any'}
-                min={f.min}
-                max={f.max}
-                required={f.required}
-                value={values[f.name] ?? f.initial}
-                onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}
-              />
-            )}
-            {f.help && <small>{f.help.replaceAll('``', '')}</small>}
-          </label>
-        ),
-      )}
+      {fields
+        .filter((f) => !UNSHOWN.has(f.name))
+        .map((f) => (
+          <Field
+            key={`${operation.name}.${f.name}`}
+            parameter={f}
+            value={values[f.name] ?? f.initial}
+            onChange={(value) => setValues((all) => ({ ...all, [f.name]: value }))}
+          />
+        ))}
       {(runs.length > 0 || needsRun) && (
         <label className="field">
           <span>

@@ -5,6 +5,7 @@ import { api, unwrap } from '../api/client';
 import type { Report } from '../checks/report';
 import { MaterialsNotice } from '../components/MaterialsNotice';
 import { Failure, projectHref } from '../components/ui';
+import { useCannotSimulate } from '../frame/useCannotSimulate';
 import { useOnce } from '../lib/once';
 import { navigate } from '../lib/router';
 import { Button, icons, Info, Segmented } from '../ui';
@@ -24,6 +25,7 @@ export function Simulate(props: {
 }) {
   const { slug, run, report, times, quality } = props;
   const once = useOnce();
+  const { offline, reason } = useCannotSimulate();
   const start = useMutation({
     mutationFn: (preview: boolean) =>
       unwrap(
@@ -42,7 +44,7 @@ export function Simulate(props: {
   });
   const problem = report?.materials_problem;
   const state = simulateState(report, quality, props.broken, props.blocked);
-  const off = state.off || start.isPending;
+  const off = state.off || offline || !!reason || start.isPending;
   const each = { quick: times?.preview, full: times?.full };
   const chosen = each[quality];
   const unfit = (['quick', 'full'] as const).filter((q) => refused(report, q));
@@ -64,9 +66,9 @@ export function Simulate(props: {
     <div className="setup-next">
       {problem && <MaterialsNotice problem={problem} />}
       {/* The picture says why, in full; this says that it is the reason here too. */}
-      {state.why && (
+      {(reason ?? state.why) && (
         <p className="setup-why" role="note">
-          {state.why}
+          {reason ?? state.why}
         </p>
       )}
       {start.error && <Failure title="Not started." error={start.error} />}

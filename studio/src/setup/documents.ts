@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { api, ApiFailure, Unreachable, unwrap, type Kind } from '../api/client';
 import { projectHref } from '../components/ui';
+import { POLL } from '../lib/poll';
 import { navigate } from '../lib/router';
 import { toasts } from '../ui';
 
@@ -90,7 +91,7 @@ export function useStored(slug: string, kind: Kind, name: string | undefined) {
   return useQuery({
     queryKey: key(slug, kind, name ?? ''),
     enabled: !!name,
-    refetchInterval: () => (pending.get(`${slug}/${kind}/${name}`) ? false : 2_500),
+    meta: pending.get(`${slug}/${kind}/${name}`) ? undefined : POLL,
     queryFn: async () =>
       (await unwrap(
         api.GET('/api/v1/projects/{slug}/documents/{kind}/{name}', {
