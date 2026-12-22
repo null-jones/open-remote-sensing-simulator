@@ -683,10 +683,20 @@ export class Stage {
     const away = radius / Math.sin((20 * Math.PI) / 180) / Math.min(1, this.aspect());
     // From the south and a little west, looking north.
     const from = new Vector3(-0.25, 0.7, 0.67).normalize();
-    const corners = info.camera?.footprint_m?.map(
-      (c) => new Vector3(...toWorld([c[0], c[1], 0], info.origin_m)),
-    );
-    if (corners) return this.fit(corners, from, away);
+    // The camera's frame, as far as it lies on the scene: a camera looking near the horizon
+    // sees kilometres of ground, which would leave the scene a dot.
+    const corners = info.camera?.footprint_m?.map((c) => {
+      const point = new Vector3(...toWorld([c[0], c[1], 0], info.origin_m));
+      point.x = Math.min(Math.max(point.x, box.min.x), box.max.x);
+      point.z = Math.min(Math.max(point.z, box.min.z), box.max.z);
+      return point;
+    });
+    if (corners) {
+      const seen = new Box3().setFromPoints(corners).getSize(new Vector3());
+      const all = box.getSize(new Vector3());
+      // A frame that only grazes the scene says nothing about where to look.
+      if (seen.x > all.x / 4 && seen.z > all.z / 4) return this.fit(corners, from, away);
+    }
     this.persp.position.copy(centre).addScaledVector(from, away);
     this.persp.lookAt(centre);
     return centre;

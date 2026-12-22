@@ -618,6 +618,8 @@ ${more}`;
   const info = await (await request.get('/api/v1/projects/mesh/view3d?scene=models')).json();
   expect(info.objects.find((o: { id: string }) => o.id === 'shed').drawn).toBe(false);
   await shot(page, '3d-pin-top-dark');
+  // The note lies over the tools: shut it before reaching for one.
+  await page.getByRole('button', { name: 'About this preview' }).click();
   await page.getByRole('button', { name: 'Reset', exact: true }).click();
   await listed.click();
   const selected = page.getByRole('region', { name: 'Selected' });
