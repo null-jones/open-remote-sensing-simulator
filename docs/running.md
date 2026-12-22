@@ -90,6 +90,14 @@ more disk than is free is refused before anything is loaded or rendered.
 | `ATTRIBUTION.md` | Who made the 3D models and the library spectra, with licences, sources and the changes made. Keep it with the picture: CC BY asks for that. Absent if there is nobody to credit. A model is credited from the `asset.yaml` and `ATTRIBUTION.md` beside its mesh; the product's provenance lists the same under `extra.assets`, and each spectrum's licence and citation under `spectra` |
 | `summary.json` | Written last. `key_warnings` (the few limits that matter most), `materials` (where each spectrum comes from), `labels` (id to name for each mask; material names in abundance order), `warnings`, seed and sizes |
 
+**Label masks.** `instance_mask` is the object that the most camera samples of a pixel hit first
+(0 the ground), and `class_mask` the class with the largest share of them. Where several classes
+share the most (equal within 1e-6 of the pixel, which is rounding), `class_mask` takes the class
+of the pixel's `instance_mask` if it is one of them, and otherwise the first in the class table.
+So a pixel half covered by a car is a car in both masks. They can still differ where another
+class has a strictly larger share than the object's, for example a pixel shared by two ground
+classes and one vehicle, or a layer with a class of its own (dirt, markings).
+
 A material whose reflectance is a number or a table typed into a document is marked
 **illustrative**: nothing says it was measured. `library` and `class` spectra come from the
 material pack.

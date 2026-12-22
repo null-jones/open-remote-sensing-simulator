@@ -301,7 +301,8 @@ its spectrum times the brightness factor is used. A layered surface is opaque. I
   material's name, a class named in a surface appears as `class:<id>`, and dirt and drawn paints
   appear under their materials. At most 128 names in a scene with layered surfaces or dirt.
 - `material_id` is the most abundant material of the pixel; `class_mask` and `instance_id` are
-  those of the object or ground, except where a layer has a `semantic_class` (below).
+  those of the object or ground, except where a layer has a `semantic_class` (below). A tie of classes is
+  settled as [running.md](running.md) says ("Label masks").
 - `surface_reflectance` is the mixture by the fractions, over the same camera samples.
 
 A class or library spectrum that a brightness factor takes above 1 is an error at `orss run`
