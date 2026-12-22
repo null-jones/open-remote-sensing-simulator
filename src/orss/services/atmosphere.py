@@ -371,10 +371,13 @@ def resolve_atmosphere(
                 f"(at least {SPACE_ALTITUDE_M:g} m); use the multiple-scattering atmosphere",
                 acquisition.sensor_altitude_m,
             )
+        height = model.aerosol_scale_height_m
         backend = (
             AnalyticBackend(solar_1au)
             if single
-            else default_backend(solar_1au, model.aerosol_scale_height_m)
+            else default_backend(solar_1au)
+            if height is None
+            else default_backend(solar_1au, height)
         )
         warnings.append(
             _warning(

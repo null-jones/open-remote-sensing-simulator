@@ -9,6 +9,7 @@ from orss.scene.spec.models import (
     ClassSpectrum,
     ConstantSpectrum,
     LibrarySpectrum,
+    Material,
     SunAngles,
     TabulatedSpectrum,
 )
@@ -40,7 +41,11 @@ def _describe(source: SpectrumSpec) -> str:
 def material_sources(bundle: RunBundle) -> dict[str, str]:
     """What the reflectance of every material in use (and of the surroundings) is."""
     scene = bundle.expanded_scene
-    found = {n: _describe(scene.materials[n].reflectance) for n in used_materials(scene)}
+    found = {
+        n: _describe(m.reflectance)
+        for n in used_materials(scene)
+        if isinstance(m := scene.materials[n], Material)
+    }
     if bundle.run.surroundings is not None:
         found["(surroundings)"] = _describe(bundle.run.surroundings.reflectance)
     return found

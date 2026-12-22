@@ -17,7 +17,13 @@ from orss.core import SpectralGrid
 from orss.errors import MixedScaleError, SpecValidationError
 from orss.io import SpectrumSource
 from orss.render.materials import Curve
-from orss.scene.spec import ClassSpectrum, ConstantSpectrum, LibrarySpectrum, TabulatedSpectrum
+from orss.scene.spec import (
+    ClassSpectrum,
+    ConstantSpectrum,
+    LibrarySpectrum,
+    Material,
+    TabulatedSpectrum,
+)
 from orss.scene.spec.models import SpectrumSource as SpectrumSpec
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue, json_pointer
@@ -44,7 +50,9 @@ def used_materials(scene: SceneSpec) -> tuple[str, ...]:
 
 def needs_pack(scene: SceneSpec, surroundings: SpectrumSpec | None = None) -> bool:
     """Whether any material used by the scene (or the surroundings) comes from a pack."""
-    sources = [scene.materials[name].reflectance for name in used_materials(scene)]
+    # A layered surface cannot be rendered yet, so plan_run refuses it: no pack is loaded.
+    found = [scene.materials[name] for name in used_materials(scene)]
+    sources = [m.reflectance for m in found if isinstance(m, Material)]
     if surroundings is not None:
         sources.append(surroundings)
     return any(isinstance(s, ClassSpectrum | LibrarySpectrum) for s in sources)
@@ -166,6 +174,18 @@ class RunSpectra:
         materials = dict(scene.materials)
         for name in used_materials(scene):
             material = materials[name]
+            if not isinstance(material, Material):
+                raise SpecValidationError(
+                    [
+                        Issue(
+                            "scene",
+                            json_pointer(["materials", name]),
+                            IssueCode.UNSUPPORTED_BY_BACKEND,
+                            "layered surfaces are described by scenes but the renderer cannot "
+                            "draw them yet; give this material one reflectance",
+                        )
+                    ]
+                )
             source = material.reflectance
             path = json_pointer(["materials", name, "reflectance"])
             self.check(source, "scene", path)
