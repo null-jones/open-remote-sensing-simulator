@@ -9,9 +9,11 @@ path can be traced once and the spectra multiplied in afterwards (spike S1d). A 
 * :class:`BiLambertian`: a thin leaf, ``rho/pi`` to the side the light came from and ``tau/pi``
   to the other, ``rho + tau <= 1``.
 * :class:`Mixture`: ``f = ((1 - m) rho_1 + m rho_2) / pi``, ``m`` a number or a map.
-* :class:`Gloss`: diffuse plus an isotropic GGX lobe with Schlick's Fresnel term,
-  ``f = rho/pi + D G / (4 cos_i cos_o) (F0 (1 - s) + s)``, ``s = (1 - wo.h)^5`` (Schlick,
-  Comput. Graph. Forum 13, 233, 1994; Walter et al., EGSR 2007, eqs. 33-34).
+* :class:`Gloss`: an isotropic GGX lobe with Schlick's Fresnel term over a diffuse substrate
+  that gets what the lobe leaves it,
+  ``f = D G (F0 (1 - s) + s) / (4 cos_i cos_o) + rho g(cos_i) g(cos_o) / (pi n)``,
+  ``s = (1 - wo.h)^5``; ``g`` and ``n`` are in :mod:`orss.render.gloss` (Schlick, Comput. Graph.
+  Forum 13, 233, 1994; Walter et al., EGSR 2007, eqs. 33-34).
 
 Anything else (dispersion, wavelength-dependent roughness, exact conductor Fresnel, media) does
 not fit and is refused.

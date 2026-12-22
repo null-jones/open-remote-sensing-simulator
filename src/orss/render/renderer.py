@@ -14,6 +14,7 @@ A tile keeps its histories, so new spectra need only shading.
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -75,6 +76,10 @@ class RenderSettings:
     buffer_limit: int = 2_000_000
     backend: str = "auto"
     workers: int = 0
+    #: wavelengths at which each tile also gets a noise estimate (:attr:`Tile.noise`), nm.
+    #: The samples are then four independent sub-nets, which changes the image and makes it
+    #: noisier (in a town at 64 samples by up to 1.6 times, at 4096 by 1.2)
+    noise_wavelength_nm: tuple[float, ...] = ()
     #: memory for tiles being worked on, bytes; 0: a quarter of the machine's, up to 2 GiB
     memory_budget_bytes: int = 0
 
@@ -141,7 +146,9 @@ def tile_bytes(
     pixel were measured on macOS with 9 channels and 405 wavelengths.
     """
     pixels = min(settings.tile_size, rows) * min(settings.tile_size, cols)
-    return pixels * (_TRACE_BYTES_PER_PIXEL + _VALUE_BYTES * (1 + n_sky_bases) * n_wavelengths)
+    sampler = 6 * settings.samples_per_pixel  # the random permutations of the three nets
+    values = _VALUE_BYTES * (1 + n_sky_bases) * n_wavelengths
+    return pixels * (_TRACE_BYTES_PER_PIXEL + sampler + values)
 
 
 @dataclass(frozen=True)
@@ -199,6 +206,44 @@ class TruthBlock:
 
 
 @dataclass(frozen=True, eq=False)
+class NoiseSamples:
+    """Independent estimates of a tile's transfer at a few wavelengths, one per sub-net.
+
+    ``k_dir`` is ``(groups, rows, cols, K)``, ``k_sky`` ``(groups, bases, rows, cols, K)``, in
+    the units of a :class:`~orss.render.transfer.TransferBlock`; their mean over the groups is
+    the tile's transfer. NaN where the camera missed.
+    """
+
+    wavelength_nm: NDArray[np.float64]
+    k_dir: NDArray[np.float32]
+    k_sky: NDArray[np.float32]
+
+
+def relative_standard_error(
+    noise: NoiseSamples, *, sun: ArrayLike, sky: ArrayLike, offset: ArrayLike = 0.0
+) -> NDArray[np.float32]:
+    """Standard error of each pixel's radiance divided by the radiance, ``(rows, cols, K)``.
+
+    Radiance is ``L = sun k_dir + sum_j sky[j] k_sky[j] + offset`` with ``sun`` ``(K,)`` and
+    ``sky`` ``(bases, K)`` the factors of the assembly at ``noise.wavelength_nm`` and ``offset``
+    ``(K,)`` what the atmosphere adds regardless of the surface. With ``g`` independent group
+    estimates ``L_g``: ``std(L_g) / sqrt(g) / mean(L_g)``. NaN where ``L`` is 0 or missing.
+
+    From four groups a single pixel's value is itself uncertain by some 40 per cent; summarise
+    over many pixels (as a root mean square) for a figure to rely on.
+    """
+    radiance = noise.k_dir * np.asarray(sun, np.float64) + np.einsum(
+        "gbrck,bk->grck", noise.k_sky, np.asarray(sky, np.float64)
+    )
+    radiance = radiance + np.asarray(offset, np.float64)
+    mean = radiance.mean(axis=0)
+    error = radiance.std(axis=0, ddof=1) / math.sqrt(len(radiance))
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out: NDArray[np.float32] = np.where(mean > 0, error / mean, np.nan).astype(np.float32)
+    return out
+
+
+@dataclass(frozen=True, eq=False)
 class Tile:
     """One traced tile: histories and truth."""
 
@@ -210,6 +255,8 @@ class Tile:
     truth: TruthBlock
     truncated_fraction: float
     vertices_per_path: float
+    #: with ``settings.noise_wavelength_nm`` and at least 4 samples per pixel, else None
+    noise: NoiseSamples | None = None
 
     def transfer(self, wavelength_nm: ArrayLike, spectra: ArrayLike | None = None) -> TransferBlock:
         """The tile's transfer at ``wavelength_nm``.
@@ -239,6 +286,19 @@ class Tile:
             row_offset=self.row_offset,
             col_offset=self.col_offset,
         )
+
+
+def _noise(
+    wavelength_nm: NDArray[np.float64],
+    estimates: np.ndarray,
+    missed: np.ndarray,
+    shape: tuple[int, int],
+) -> NoiseSamples:
+    groups, channels, _, n_wl = estimates.shape
+    cube = estimates.astype(np.float32)
+    cube[:, :, missed] = np.nan
+    cube = cube.reshape(groups, channels, *shape, n_wl)
+    return NoiseSamples(wavelength_nm, cube[:, 0], cube[:, 1:])
 
 
 class Renderer:
@@ -349,8 +409,19 @@ class Renderer:
             samples_per_batch=s.samples_per_batch,
             buffer_limit=s.buffer_limit,
         )
+        wavelengths = np.array(s.noise_wavelength_nm, np.float64)
+        noise_spectra = None
+        if wavelengths.size:
+            noise_spectra = self.scene.materials.spectra(wavelengths)
         result = trace_block(
-            self._trace_scene, self.camera, self.sun, self.sky_bases, trace_settings, rng, block
+            self._trace_scene,
+            self.camera,
+            self.sun,
+            self.sky_bases,
+            trace_settings,
+            rng,
+            block,
+            noise_spectra,
         )
         self._truncated[(row, col)] = (result.truncated_fraction, rows * cols)
         shape = (rows, cols)
@@ -381,6 +452,9 @@ class Renderer:
             truth,
             result.truncated_fraction,
             result.vertices_per_path,
+            None
+            if result.noise is None
+            else _noise(wavelengths, result.noise, result.missed, shape),
         )
 
     def tiles_in_flight(self, n_wavelengths: int = 0) -> int:
