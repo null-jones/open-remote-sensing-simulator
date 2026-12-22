@@ -48,6 +48,9 @@ def test_save_and_load_round_trip(make, tmp_path):
     checksum = save_gas_table(table, tmp_path / "gas.npz")
     assert len(checksum) == 64
     loaded = load_gas_table(tmp_path / "gas.npz")
+    assert table.content_sha256 == checksum
+    assert loaded.content_sha256 == checksum
+    assert make(provenance="other").content_sha256 != checksum
     assert loaded.wavelength_medium == "vacuum"
     assert loaded.absent == ("H2O continuum",)
     assert loaded.n_cells == 2
@@ -57,6 +60,18 @@ def test_save_and_load_round_trip(make, tmp_path):
         np.testing.assert_allclose(
             loaded.cross_section_cm2[gas], table.cross_section_cm2[gas], rtol=1e-6
         )
+
+
+def test_the_line_wing_form_is_stored_and_checksummed(make, tmp_path):
+    path = tmp_path / "gas.npz"
+    save_gas_table(make(water_line_wings="cut_25cm_minus_pedestal"), path)
+    assert load_gas_table(path).water_line_wings == "cut_25cm_minus_pedestal"
+    with np.load(path) as data:
+        meta = json.loads(str(data["metadata"][()]))
+    rewrite(path, metadata=np.array(json.dumps({**meta, "water_line_wings": "cut_25cm"})))
+    with pytest.raises(InvalidGasTableError, match="checksum"):
+        load_gas_table(path)
+    assert make().water_line_wings == "unrecorded"
 
 
 def rewrite(path, **changes):
@@ -118,6 +133,7 @@ def test_damaged_or_foreign_files_are_refused(make, tmp_path):
         ({"cross_section_cm2": {"CO2": np.full((30, 11, 3), 1e-3)}}, "cm2 per molecule"),
         ({"cross_section_cm2": {"CO2": np.full((30, 11, 3), np.nan)}}, "finite"),
         ({"weight": ["a", "b", "c"]}, "real numbers"),
+        ({"water_line_wings": "continuum"}, "water_line_wings"),
     ],
 )
 def test_invalid_tables_are_refused(make, overrides, message):

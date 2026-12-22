@@ -3614,11 +3614,27 @@
           "type": "string"
         },
         "instance_id": {
-          "description": "Value written to the instance mask; unique per scene. 0 is the ground.",
+          "description": "Value written to the instance mask. Unique per scene, except that the objects of one group share it. 0 is the ground.",
           "maximum": 2147483647,
           "minimum": 1,
           "title": "Instance ID",
           "type": "integer"
+        },
+        "group": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Makes several objects one thing (a boat of hull, bow and cabin): give each the same group, instance_id and semantic_class. They may overlap, are counted and labelled once, and are named by the group. Default: the object is a thing on its own.",
+          "title": "Group"
         },
         "dirt": {
           "anyOf": [

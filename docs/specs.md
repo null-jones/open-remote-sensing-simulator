@@ -126,6 +126,23 @@ materials:                    # keyed by material id
     brdf: {type: lambertian}                      # the default; the only model in v0
 ```
 
+**Groups.** Several objects can be one thing, such as a boat of hull, bow and cabin, or a crane:
+
+```yaml
+objects:
+  hull: {geometry: {type: box, size_m: [10, 3, 2]}, transform: {translation_m: [0, 0, 1]},
+         material: white_paint, semantic_class: boat, instance_id: 7, group: boat_1}
+  cabin: {geometry: {type: box, size_m: [3, 2, 2]}, transform: {translation_m: [-2, 0, 2.5]},
+          material: white_paint, semantic_class: boat, instance_id: 7, group: boat_1}
+```
+
+Members of a group must have the same `instance_id` and `semantic_class` (materials may
+differ); no other objects may use that id. The group is named by its own id, which must not be
+the id of an object outside it. In geometry checks and the plan a group is one thing: its parts
+may overlap, it is counted and drawn once, and messages name a part as `boat_1 (part cabin)`.
+`group` is optional and additive to schema version 0, so older scenes are unchanged. Scatter
+copies are never grouped.
+
 **Sun.** Give it one of two ways:
 
 - `type: angles` with `solar_zenith_deg`, `solar_azimuth_deg` and optionally
@@ -264,7 +281,7 @@ horizontal position).
 
 **Compiled form** (for renderers): `orss.scene.layered.compile_scene(spec)` returns a
 `CompiledScene` with `materials` (a spectrum source and brightness `factor` each, without
-repeats), `surface(instance_id, slot)`, and per surface `indices` and
+repeats), `surface(instance_id, slot)` (`object_id=` for a member of a group whose members differ), and per surface `indices` and
 `weights(points_m) -> (len(indices), n)`. Both are immutable, picklable and safe to call from
 several threads; see the module docstring.
 
@@ -704,7 +721,7 @@ materials:
 ```
 
 ```json
-{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/colour", "line": 11, "severity": "error", "code": "unknown_field", "message": "'colour' is not a field here; valid fields are geometry, transform, material, slots, semantic_class, instance_id, dirt", "value": "red"}
+{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/colour", "line": 11, "severity": "error", "code": "unknown_field", "message": "'colour' is not a field here; valid fields are geometry, transform, material, slots, semantic_class, instance_id, group, dirt", "value": "red"}
 {"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/geometry/size_m", "line": 7, "severity": "error", "code": "wrong_length", "message": "must be a list of exactly 3 numbers [x, y, z]; got 2 items", "value": "[4.5, 1.8]"}
 {"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/material", "line": 8, "severity": "error", "code": "unknown_reference", "message": "material 'red_pain' is not in the materials table; defined materials are 'grass', 'red_paint'; did you mean 'red_paint'?", "value": "red_pain"}
 {"document": "scene", "source": "scene.yaml", "path": "/sun/solar_zenith_deg", "line": 3, "severity": "error", "code": "out_of_range", "message": "must be at least 0 and less than 90 degrees; got 123.0", "value": 123.0}
@@ -860,7 +877,7 @@ with north at the top of the image as nearly as the line of sight allows.
 | `below_ground`, `partly_below_ground` | An object is under z = 0; partly means deeper than 2 cm and 2% of its height |
 | `coplanar_with_ground` | A plane or flat mesh within 0.5 mm of the ground |
 | `floating` | A gap over 10 cm (and 2% of the height) with nothing touching that reaches the ground. `aircraft`, `drone`, `bird`, `cloud` and similar classes are exempt; `tree`, `canopy` and similar are exempt while the gap is at most their height, and `solar`/`pv` panels up to 3 m |
-| `objects_overlap` | Solid objects reach into each other by more than 5 cm and 10% of the smaller one's smallest side (25% for a mesh). Touching, stacking, sitting up to 20% into the object below and interlocking vegetation are not reported |
+| `objects_overlap` | Solid objects reach into each other by more than 5 cm and 10% of the smaller one's smallest side (25% for a mesh). Touching, stacking, sitting up to 20% into the object below, parts of one group and interlocking vegetation are not reported. The message says which of the two to move (the smaller), which way and how far |
 | `nothing_in_view`, `out_of_view` | Objects entirely outside the image; scattered copies only when most of their entry is outside |
 | `smaller_than_a_pixel` | An object whose outline is under one pixel |
 | `scene_much_larger_than_image`, `scene_much_smaller_than_image` | Objects span over 5 times the footprint's longer side, or under 1/50 of its shorter side |

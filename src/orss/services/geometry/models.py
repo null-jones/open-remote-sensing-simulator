@@ -38,6 +38,8 @@ class ObjectCounts(_Model):
     in_view: int | None = None
     partly_in_view: int | None = None
     out_of_view: int | None = None
+    partly_in_view_names: tuple[str, ...] = ()
+    """The first few of the objects (a group by its name) partly in view."""
 
 
 class SceneExtent(_Model):
@@ -57,7 +59,10 @@ class GeometryReport(_Model):
     notes: tuple[str, ...] = ()
     """What was approximated or could not be checked."""
     flagged: tuple[str, ...] = Field(default=(), exclude=True)
-    """Every object named by a problem (at most 2000), for drawing; not serialised."""
+    """Every object (a group by its name) named by a problem, at most 2000, for drawing; not
+    serialised."""
+    flagged_codes: dict[str, tuple[str, ...]] = Field(default_factory=dict, exclude=True)
+    """The problem codes of each flagged object, for drawing; not serialised."""
 
 
 class CameraSummary(_Model):
