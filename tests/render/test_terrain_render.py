@@ -25,7 +25,9 @@ from orss.render.geometry import TriangleMesh
 from orss.render.intersect import available_backends
 from orss.render.materials import Lambertian, Texture
 from orss.render.renderer import Renderer, estimate_render
+from orss.render.scene import compile_scene
 from orss.render.terrain import _faces
+from orss.scene.spec.models import SceneSpec
 
 pytest.importorskip("embreex", reason="the 'render' extra is not installed")
 
@@ -623,6 +625,75 @@ def test_an_object_past_the_edge_does_not_blank_the_heights_of_its_pixel():
     assert 0 < abundance[0] < 1  # the roof is part of the pixel
     assert np.isfinite(tile.truth.height_m).all()
     assert tile.truth.ground_elevation_m.item() == pytest.approx(BASE_M, abs=1e-3)
+
+
+def test_a_pixel_that_sees_only_a_roof_past_the_edge_has_its_reflectance():
+    """Seen from the west at 60 degrees, a pixel aimed at the ground 2.5 m inside the edge meets
+    a roof 2 m up and 1 m outside it: no terrain under what it sees, so no height, but the
+    roof's reflectance."""
+    terrain = terrain_of(level, 50, 50)
+    roof = Lambertian(curve("roof", 0.7, 0.3, 0.1))
+    scene = parts_scene([(*plane(4.0, 2.0, at=(-52.0, 0.0)), [0])], [roof], Lambertian(RHO))
+    camera = nadir(
+        1, 1, 0.5, view_zenith_deg=60.0, view_azimuth_deg=270.0, target_m=(-47.5, 0.0, 0.0)
+    )
+    (tile,) = Renderer(
+        scene, camera, 30.0, 0.0, settings=settings(surface_reflectance=True), terrain=terrain
+    ).tiles()
+    assert tile.truth.instance_id.item() == 1
+    assert np.isnan(tile.truth.height_m).all()
+    np.testing.assert_allclose(tile.surface_reflectance(WL)[0, 0], roof.reflectance.evaluate(WL))
+
+
+def test_surface_reflectance_of_paint_on_a_tilted_plane_is_abundance_times_spectra():
+    """Paint drawn on layered ground lies on the slope. A nadir orthographic view keeps plan
+    areas, so the paint seen also adds up to the stroke's length times its width."""
+    values = {"low": (0.05, 0.1, 0.4), "paint": (0.5, 0.9, 0.2)}
+    stroke = {"type": "segment", "start_m": [-3, -1], "end_m": [3, -0.6], "width_m": 0.3}
+    document = {
+        "kind": "scene",
+        "schema_version": 0,
+        "sun": {"type": "angles", "solar_zenith_deg": 30.0, "solar_azimuth_deg": 130.0},
+        "ground": {"material": "worn"},
+        "materials": {
+            **{
+                name: {
+                    "reflectance": {
+                        "type": "tabulated",
+                        "wavelength_nm": [float(w) for w in WL],
+                        "values": list(v),
+                    }
+                }
+                for name, v in values.items()
+            },
+            "worn": {
+                "type": "layered",
+                "base": {"material": "low"},
+                "layers": [{"type": "markings", "material": "paint", "strokes": [stroke]}],
+            },
+        },
+    }
+    scene = compile_scene(SceneSpec.model_validate(document), seed=3)
+    terrain = terrain_of(slope_towards(40.0, 25.0), 30, 30)
+    renderer = Renderer(
+        scene,
+        nadir(16, 16, 0.5).on_terrain(terrain),
+        30.0,
+        130.0,
+        settings=settings(samples_per_pixel=64, surface_reflectance=True),
+        terrain=terrain,
+    )
+    (tile,) = renderer.tiles()
+    names = renderer.labels.materials
+    table = np.array([values.get(name, (0.0, 0.0, 0.0)) for name in names])
+    abundance = tile.truth.material_abundance
+    reflectance = tile.surface_reflectance(WL)
+    assert np.abs(reflectance - abundance @ table).max() < 1e-6  # float32 rounding
+    share = abundance[..., names.index("paint")]
+    assert ((share > 0.05) & (share < 0.95)).sum() > 3
+    # 2 %: 64 stratified samples in each of the pixels the stroke crosses
+    length = math.hypot(6.0, 0.4)
+    assert float(share.sum()) * 0.5**2 == pytest.approx(length * 0.3, rel=0.02, abs=0)
 
 
 def test_sky_light_is_stopped_by_terrain_with_two_sky_bases():
