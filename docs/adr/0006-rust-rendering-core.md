@@ -83,7 +83,7 @@ The Rust loop works in batches. It gives Python an array of rays, Python asks th
 
 **So instancing in Rust comes after the loop, not with it.** WP-1.18 removes the reason to hurry.
 
-**Condition for going native:** after the loop is in Rust, ray hits take more than a quarter of the CPU time on the worn car park or a target scene. Then compare on hostile and real meshes:
+**Condition for going native:** after the loop is in Rust, ray hits take more than a quarter of the CPU time on the worn car park or a target scene, **and** a prototype is at least 1.5 times faster than Embree on the grove's rays (amended, below). Then compare on hostile and real meshes:
 
 | Candidate | For | Against |
 |---|---|---|
@@ -91,6 +91,22 @@ The Rust loop works in batches. It gives Python an array of rays, Python asks th
 | Embree 4 by its C interface | proven, robust mode, fast build, instance arrays; Apache-2.0; the draft of WP-1.18 already calls it from Python | `unsafe` bindings; bundles about 12 MB of C++ libraries (with TBB) or needs a C++ build |
 | `obvhs` 0.4.0 | MIT or Apache-2.0, fast build | its documentation shows no instancing or watertight test; brings about ten more crates |
 | `embree4-rs` | exists | early version, licence field "non-standard", needs Embree anyway |
+
+**Amendment (study of 2026-12-22): a native intersector is not expected to beat Embree on
+foliage.** The grove of 300 library trees (WP-1.18) spends its ray time traversing leaves, 1.2 to
+1.6 µs a bounce or shadow ray against about 0.2 on the worn car park, so the share alone says
+nothing about what a tree of our own would gain. All 15.6 million grove rays, replayed on one
+thread of a busy Apple M1 Max; Embree alone takes about 21 CPU s, and x86 was not measured:
+
+| Change | CPU s saved on the grove | Same hits |
+|---|---|---|
+| Build quality HIGH (shared trees, top scene, both) | none beyond noise (±0.4) | yes |
+| One ray a call instead of packets of 16; rays sorted by octant and cell | 0.5; sorting none | yes |
+| COMPACT scenes | −12 (55 % slower), 37 % less Embree memory | equal distances, 424 rays another triangle |
+| Robust mode off (with and without HIGH) | about 1 to 2 | no: 1.17 million distances differ, 9 hits, 24 occlusions |
+
+So nothing changes and robust mode stays. **COMPACT is a memory option** if a very large scene
+needs one. Calling Embree from Python is 6 to 9 % of the time in ray hits on that route.
 
 ### 2. Boundary with Python: PyO3, two packages
 
