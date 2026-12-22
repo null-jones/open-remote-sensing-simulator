@@ -84,6 +84,11 @@ no strip or tile is inflated past its declared size. The file is read once whole
 SHA-256, then only the blocks the crop touches. Not detected: a changed sample in an
 uncompressed file, except through the hash.
 
+**Memory.** For a 102 by 102 crop of a 10 000 by 10 000 float32 file (330 to 400 MB), the
+traced peak was 3 MB with 512-pixel deflate tiles or 16-row strips and 8 MB with uncompressed
+1024-pixel tiles, in 0.4 to 0.6 s including the hash (macOS arm64, 2026-12-21). Reading that
+whole file peaked at 388 MB, little more than the 381 MiB grid itself.
+
 **Decoding.** `tifffile` reads the tags. Deflate uses `zlib`. LZW uses Pillow's libtiff, which
 is given the bytes as an 8-bit image: given the real sample type, Pillow 13.0.0 cannot read
 float64, and returns wrong values without an error for big-endian compressed int16 and
