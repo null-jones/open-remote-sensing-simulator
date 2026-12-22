@@ -13,6 +13,17 @@ soil called a leaf, a dry grass called green); they do not prove a spectrum righ
   two shoulders (Clark and Roush 1984, J. Geophys. Res. 89, 6329-6340). Polyethylene has a
   C-H feature near 2310 nm and PVC one near 1715 nm.
 
+* Wood has a cellulose and hemicellulose band near 2100 nm (Schwanninger et al. 2011,
+  J. Near Infrared Spectrosc. 19, 287-308).
+* Aromatic polyester resin (glass-fibre reinforced plastic) has C-H features near 1680 and
+  2140 nm.
+* Carbon-black plastics are dark and featureless in the visible to shortwave infrared
+  (Rozenstein et al. 2017, Waste Management 68, 38-44).
+* Snow is bright in the visible, dark beyond 1500 nm, with an ice band near 1030 nm (Warren
+  1982, Rev. Geophys. Space Phys. 20, 67-89).
+* Wetting darkens sand, more where water absorbs more, so at 2200 nm more than at 1650 nm
+  (Lobell and Asner 2002, Soil Sci. Soc. Am. J. 66, 722-727).
+
 The thresholds are engineering choices of this package, not published limits, except where a
 reference gives them. A range test (painted metal) is weak and says so.
 The tests cannot identify a material: each
@@ -168,6 +179,43 @@ PLAUSIBILITY_TESTS: Final = {
     "pvc": _man_made(
         "C-H band depth at 1715 nm (shoulders 1650 and 1785 nm) >= 0.1",
         lambda r: band_depth(r.w, r.v, 1715, 1650, 1785) >= 0.1,
+    ),
+    "timber": _test(
+        "cellulose band at 2100 nm (shoulders 2000 and 2215 nm) >= 0.05, R860 > R550 and "
+        "NDVI < 0.4",
+        lambda r: (
+            r.ndvi() < 0.4 and r(860) > r(550) and band_depth(r.w, r.v, 2100, 2000, 2215) >= 0.05
+        ),
+    ),
+    "grp": _man_made(
+        "aromatic C-H band depths at 1680 nm (shoulders 1590 and 1785 nm) >= 0.2 and at 2140 nm "
+        "(shoulders 2050 and 2210 nm) >= 0.15",
+        lambda r: (
+            band_depth(r.w, r.v, 1680, 1590, 1785) >= 0.2
+            and band_depth(r.w, r.v, 2140, 2050, 2210) >= 0.15
+        ),
+    ),
+    "black_plastic": _man_made(
+        "every measured value < 0.1 and R2200 <= R550",
+        lambda r: float(_measured(r).max()) < 0.1 and r(2200) <= r(550),
+    ),
+    "black_iron": _man_made(
+        "every measured value < 0.1 and R1650 > R550",
+        lambda r: float(_measured(r).max()) < 0.1 and r(1650) > r(550),
+    ),
+    "sand_dry": _test(
+        "R860 > R550, R1650 >= R860 and R2200 >= 0.85 R1650 (a dry mineral surface); NDVI < 0.25",
+        lambda r: r.ndvi() < 0.25 and r(860) > r(550) and r(1650) >= r(860) and r(2200) >= 0.85 * r(1650),
+    ),
+    "sand_moist": _test(
+        "R860 > R550, R1650 < 0.25 and R2200 <= 0.85 R1650 (water in a mineral surface); NDVI < 0.25",
+        lambda r: r.ndvi() < 0.25 and r(860) > r(550) and r(1650) < 0.25 and r(2200) <= 0.85 * r(1650),
+    ),
+    "snow": _test(
+        "R550 >= 0.5, R1650 < 0.15 and an ice band at 1030 nm (shoulders 930 and 1090 nm) >= 0.1",
+        lambda r: (
+            r(550) >= 0.5 and r(1650) < 0.15 and band_depth(r.w, r.v, 1030, 930, 1090) >= 0.1
+        ),
     ),
     "flat_grey": _test(
         "every value equal to the first (synthetic flat panel)",
