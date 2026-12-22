@@ -181,7 +181,11 @@ def with_disk_warning(check: RunCheck, output: str | os.PathLike[str]) -> RunChe
 
     if product_issues(check.bundle):
         return check  # refused anyway
-    warning = disk_issue(estimate_run(check.bundle), output)
+    try:
+        estimate = estimate_run(check.bundle)
+    except SpecValidationError:
+        return check  # planning refuses it, with the field; see run_qualities
+    warning = disk_issue(estimate, output)
     if warning is None:
         return check
     return replace(check, warnings=(*check.warnings, warning))
@@ -220,6 +224,8 @@ def run_qualities(check: RunCheck, output: str | os.PathLike[str]) -> Qualities:
             check_resources(estimate_run(check.bundle, preview=preview), Path(output))
         except RunResourceError as exc:
             return QualityCheck(can_run=False, reason=str(exc))
+        except SpecValidationError as exc:  # for one, a blur too wide at this quality
+            return QualityCheck(can_run=False, reason=" ".join(i.message for i in exc.issues))
         return QualityCheck(can_run=True)
 
     preview, full = quality(True), quality(False)

@@ -15,10 +15,13 @@ from typer.testing import CliRunner
 from orss.cli.main import app
 from orss.errors import InvalidProductError, LimitExceededError, SpecValidationError
 from orss.io import DEFAULT_READ_LIMITS, ReadLimits, read_zarr, store_problems, write_zarr, zarr_io
+from orss.render import assembly
 from orss.render.assembly import MAX_IMAGE_PIXELS
 from orss.services.geometry import RunCheck, check_run, check_run_file, run_qualities
 from orss.services.run import plan as plan_module
+from orss.services.run import product as product_module
 from orss.services.run.api import run_file
+from orss.services.run.estimate import estimate_run
 from orss.services.run.plan import plan_run
 from orss.services.run.product import product_issues, product_layers, require_product
 from orss.services.specs.crosscheck import load_run_bundle
@@ -338,3 +341,41 @@ def test_no_preview_is_promised_when_it_cannot_start_either(
     reason = run_qualities(unrefused_check(path), tmp_path).full.reason
     assert reason is not None
     assert "preview" not in reason
+
+
+def test_the_pixel_limit_is_the_frames_not_the_blurs_border(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A blurred run renders a border round the frame; assembly averages the frame alone, so a
+    frame at the limit runs, and one pixel above it is refused when planned."""
+    sensor = sensor_document()
+    sensor["optics"]["blur"] = {"type": "parts", "gaussian_px": 0.8}
+    path = write_run(plate_scene(), sensor)
+    for module in (assembly, product_module):
+        monkeypatch.setattr(module, "MAX_IMAGE_PIXELS", 32 * 32)
+    run_file(path, tmp_path / "out")
+    with read_zarr(tmp_path / "out" / "product.zarr") as product:
+        assert product.provenance.extra["blur"]["margin_px"] > 0
+        assert product["radiance"].shape[:2] == (32, 32)
+    plain = estimate_run(load_run_bundle(write_run(plate_scene(), name="sharp")))
+    blurred = estimate_run(load_run_bundle(path))
+    assert blurred.memory_bytes > plain.memory_bytes  # the border is rendered and held
+    assert blurred.scratch_bytes > plain.scratch_bytes
+
+    for module in (assembly, product_module):
+        monkeypatch.setattr(module, "MAX_IMAGE_PIXELS", 32 * 32 - 1)
+    with pytest.raises(SpecValidationError, match="1,024 pixels"):
+        run_file(path, tmp_path / "refused")
+
+
+def test_a_blur_that_cannot_be_simulated_is_the_reason_of_the_quality(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    sensor = sensor_document()
+    sensor["optics"]["blur"] = {"type": "parts", "gaussian_px": 12.0}
+    path = write_run(plate_scene(), sensor)
+    check = check_run_file(path)
+    full = run_qualities(check, tmp_path).full
+    assert not full.can_run
+    assert full.reason is not None
+    assert "the stated blur is too wide" in full.reason
