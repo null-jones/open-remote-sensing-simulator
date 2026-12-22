@@ -93,7 +93,8 @@ def _plural(count: int, word: str = "object") -> str:
 @dataclass
 class _Found:
     problems: list[GeometryProblem]
-    flagged: dict[str, None]
+    flagged: dict[str, list[str]]
+    """Thing to the codes of the problems that name it."""
 
     def add(
         self,
@@ -116,13 +117,25 @@ class _Found:
             )
         )
         for name in names:
-            if len(self.flagged) >= _FLAGGED:
-                break
-            self.flagged[name] = None
+            if name not in self.flagged and len(self.flagged) >= _FLAGGED:
+                continue
+            codes = self.flagged.setdefault(name, [])
+            if code not in codes:
+                codes.append(code)
 
 
 def _kinds(classes: Sequence[str], words: frozenset[str]) -> BoolArray:
     return np.array([bool(words & set(re.split(r"[_.\-]", c))) for c in classes], dtype=bool)
+
+
+def _label(items: Instances, k: int) -> str:
+    thing, name = items.things[k], items.names[k]
+    return name if thing == name else f"{thing} (part {name})"
+
+
+def _things(items: Instances, indices: Sequence[int] | NDArray[np.intp]) -> list[str]:
+    """The things these objects are part of, each once, in order."""
+    return list(dict.fromkeys(items.things[int(k)] for k in indices))
 
 
 def _below_ground(items: Instances, z_of: Mapping[str, float], found: _Found) -> None:
@@ -133,10 +146,10 @@ def _below_ground(items: Instances, z_of: Mapping[str, float], found: _Found) ->
     if len(coplanar):
         found.add(
             "coplanar_with_ground",
-            f"{_plural(len(coplanar))} flat on the ground at exactly the same height, which "
-            "renders as speckle",
-            [items.names[k] for k in coplanar],
-            [items.names[k] for k in coplanar[:_EXAMPLES]],
+            f"{_plural(len(_things(items, coplanar)))} flat on the ground at exactly the same "
+            "height, which renders as speckle",
+            _things(items, coplanar),
+            [_label(items, k) for k in coplanar[:_EXAMPLES]],
             "Lift painted patches to translation_m z = 0.01",
         )
     tolerance = np.maximum(BURIED_M, BURIED_FRACTION * height)
@@ -155,14 +168,15 @@ def _below_ground(items: Instances, z_of: Mapping[str, float], found: _Found) ->
             name = items.names[k]
             z = z_of[name]
             examples.append(
-                f"{name} at {_at(items.center[k])} reaches {_n(-low[k])} m below; for it to "
-                f"stand on the ground use translation_m z = {_n(z - low[k])} (now {_n(z)}), "
+                f"{_label(items, k)} at {_at(items.center[k])} reaches {_n(-low[k])} m below; "
+                f"for it to stand on the ground use translation_m z = {_n(z - low[k])} "
+                f"(now {_n(z)}), "
                 f"half its height of {_n(height[k])} m for a centred shape"
             )
         found.add(
             code,
-            f"{_plural(len(indices))} {words}",
-            [items.names[k] for k in indices],
+            f"{_plural(len(_things(items, indices)))} {words}",
+            _things(items, indices),
             examples,
             "Primitives are centred on their origin: a box stands on the ground at z = height / 2",
         )
@@ -213,19 +227,17 @@ def _floating(
         others = sizes[group[k]] - 1
         carried = f" (with {_plural(int(others), 'other object')} on it)" if others else ""
         examples.append(
-            f"{items.names[k]} at {_at(items.center[k])} hangs {_n(gap[k])} m above {over}"
+            f"{_label(items, k)} at {_at(items.center[k])} hangs {_n(gap[k])} m above {over}"
             f"{carried}; lower its translation_m z by {_n(gap[k])}"
         )
-    names = [items.names[k] for k in firsts]
-    names += [items.names[k] for k in members if k not in set(firsts.tolist())]
+    names = _things(items, [*firsts, *members])
     found.add(
         "floating",
-        f"{_plural(len(members))} not touching the ground or anything that reaches it",
+        f"{_plural(len(names))} not touching the ground or anything that reaches it",
         names,
         examples,
         "A centred shape stands on the ground at z = height / 2; ignore this for something "
         "meant to be in the air",
-        count=len(members),
     )
 
 
@@ -239,7 +251,8 @@ def _overlapping(
     meshes = (items.kind[i] == MESH) | (items.kind[j] == MESH)
     share = np.where(meshes, MESH_OVERLAP_FRACTION, OVERLAP_FRACTION)
     limit = np.maximum(OVERLAP_M, share * size[smaller].min(axis=1))
-    bad = (reach > limit) & ~patch[i] & ~patch[j]
+    things = np.array(items.things, dtype=object)
+    bad = (reach > limit) & ~patch[i] & ~patch[j] & (things[i] != things[j]).astype(bool)
     low, high = items.low[:, 2], items.high[:, 2]
     higher = np.where(items.center[i, 2] >= items.center[j, 2], i, j)
     lower = np.where(higher == i, j, i)
@@ -254,22 +267,65 @@ def _overlapping(
     if not len(chosen):
         return
     chosen = chosen[np.argsort(-reach[chosen], kind="stable")]
+    # One entry for each pair of things, however many of their parts meet; deepest first.
+    pairs: dict[tuple[str, str], list[int]] = {}
+    for k in chosen.tolist():
+        a, b = sorted((items.things[i[k]], items.things[j[k]]))
+        pairs.setdefault((a, b), []).append(k)
+    bulk: dict[str, float] = {}
+    for thing, amount in zip(items.things, volume.tolist(), strict=True):
+        bulk[thing] = bulk.get(thing, 0.0) + amount
     examples = []
-    for k in chosen[:_EXAMPLES]:
-        a, b = int(i[k]), int(j[k])
-        approx = " (approximate: mesh bounding box)" if meshes[k] else ""
-        examples.append(
-            f"{items.names[a]} and {items.names[b]} at {_at(items.center[a])} reach "
-            f"{_n(reach[k])} m into each other{approx}; move one {_n(reach[k])} m away or on top"
-        )
-    names = list(dict.fromkeys(items.names[x] for k in chosen for x in (i[k], j[k])))
+    for (first, second), found_pairs in list(pairs.items())[:_EXAMPLES]:
+        # The smaller thing is the one to move.
+        mover, other = (second, first) if bulk[second] <= bulk[first] else (first, second)
+        parts = [
+            (int(i[k]), int(j[k])) if items.things[i[k]] == mover else (int(j[k]), int(i[k]))
+            for k in found_pairs
+        ]
+        examples.append(_how_to_part(items, mover, other, parts, float(reach[found_pairs[0]])))
+    names = list(dict.fromkeys(name for pair in pairs for name in pair))
     found.add(
         "objects_overlap",
-        f"{_plural(len(chosen), 'pair')} of objects overlap",
+        f"{_plural(len(pairs), 'pair')} of objects overlap",
         names,
         examples,
-        "Touching and stacking are fine; ignore this if they are parts of one thing",
-        count=len(chosen),
+        "Touching and stacking are fine. If two of these are parts of one thing (a hull and "
+        "its bow), give both the same group, instance_id and semantic_class",
+        count=len(pairs),
+    )
+
+
+def _how_to_part(
+    items: Instances, mover: str, other: str, parts: Sequence[tuple[int, int]], reach: float
+) -> str:
+    """Which to move, which way and how far, so that the meeting parts (``(mover's, other's)``)
+    come apart. The distance separates their world-aligned boxes, so it is enough for turned
+    shapes too."""
+    low, high = items.low, items.high
+    ways = []
+    for axis, sign, word in ((0, 1, "east"), (0, -1, "west"), (1, 1, "north"), (1, -1, "south")):
+        need = max(
+            float(high[b, axis] - low[a, axis]) if sign > 0 else float(high[a, axis] - low[b, axis])
+            for a, b in parts
+        )
+        ways.append((need, axis, sign, word))
+    need, axis, sign, word = min(ways, key=lambda w: w[0])
+    need = math.ceil(round(need * 100, 6)) / 100
+    a, b = parts[0]
+    grouped = sum(t == mover for t in items.things) > 1
+    what = f"all parts of {mover}" if grouped else mover
+    where = ""
+    if not grouped:
+        now = float(items.center[a, axis])
+        where = f" (translation_m {'x' if axis == 0 else 'y'} {_n(now)} to {_n(now + sign * need)})"
+    top = float(high[b, 2] - low[a, 2])
+    approx = " (approximate: mesh bounding box)" if MESH in (items.kind[a], items.kind[b]) else ""
+    return (
+        f"{' and '.join(sorted((_label(items, a), _label(items, b))))} at "
+        f"{_at(items.center[a])} overlap by "
+        f"{_n(reach)} m{approx}: move {what} {_n(need)} m {word}{where}, or raise it "
+        f"{_n(top)} m to stand on {other}"
     )
 
 
@@ -287,9 +343,10 @@ def _camera_checks(items: Instances, camera: Camera, found: _Found) -> None:
     if len(chosen):
         found.add(
             "camera_inside_object",
-            f"the camera at {_at(position)}, height {height} m, is inside {_plural(len(chosen))}",
-            [items.names[k] for k in chosen],
-            [f"{items.names[k]} (top {_n(items.high[k, 2])} m)" for k in chosen[:_EXAMPLES]],
+            f"the camera at {_at(position)}, height {height} m, is inside "
+            f"{_plural(len(_things(items, chosen)))}",
+            _things(items, chosen),
+            [f"{_label(items, k)} (top {_n(items.high[k, 2])} m)" for k in chosen[:_EXAMPLES]],
             "Raise the sensor's altitude_m above it or move the object",
         )
     above = np.flatnonzero((items.high[:, 2] >= position[2]) & ~inside)
@@ -298,10 +355,11 @@ def _camera_checks(items: Instances, camera: Camera, found: _Found) -> None:
         top = float(items.high[above[0], 2])
         found.add(
             "object_above_camera",
-            f"the camera is {height} m above the ground, below the top of {_plural(len(above))}",
-            [items.names[k] for k in above],
+            f"the camera is {height} m above the ground, below the top of "
+            f"{_plural(len(_things(items, above)))}",
+            _things(items, above),
             [
-                f"{items.names[k]} at {_at(items.center[k])} reaches {_n(items.high[k, 2])} m"
+                f"{_label(items, k)} at {_at(items.center[k])} reaches {_n(items.high[k, 2])} m"
                 for k in above[:_EXAMPLES]
             ],
             f"Set sensor_altitude_m (or platform.altitude_m) well above {_n(top)}",
@@ -343,47 +401,55 @@ def _visibility(
             f"the image covers east {_n(min(east))} to {_n(max(east))} m, north "
             f"{_n(min(north))} to {_n(max(north))} m"
         )
-    if view.outside.all():
+    # A thing is out of the image when all of it is; small when all of it is.
+    parts: dict[str, list[int]] = {}
+    for k, thing in enumerate(items.things):
+        parts.setdefault(thing, []).append(k)
+    names = list(parts)
+    out = np.array([view.outside[parts[n]].all() for n in names])
+    if out.all():
         middle = (items.low.min(axis=0) + items.high.max(axis=0)) / 2
         found.add(
             "nothing_in_view",
-            f"none of the {_plural(len(items))} is in the image; "
+            f"none of the {_plural(len(names))} is in the image; "
             f"{where or 'the camera sees past them'}, and the objects are centred at {_at(middle)}",
-            list(items.names),
+            names,
             [],
             f"Set acquisition.scene_centre_offset_m to [{_n(middle[0])}, {_n(middle[1])}] or "
             "move the objects",
         )
         return
-    lost = view.outside.copy()
+    lost = out.copy()
     # Scattered context may spill past the image; it is a mistake when most of it does.
-    entries = np.array([e or "" for e in entry_of])
+    entries = np.array([entry_of[parts[n][0]] or "" for n in names])
     for entry in set(entries[lost].tolist()) - {""}:
         of_entry = entries == entry
-        if view.outside[of_entry].mean() <= 0.5:
+        if out[of_entry].mean() <= 0.5:
             lost &= ~of_entry
     chosen = np.flatnonzero(lost)
     if len(chosen):
         found.add(
             "out_of_view",
             f"{_plural(len(chosen))} entirely outside the image ({where})",
-            [items.names[k] for k in chosen],
-            [f"{items.names[k]} at {_at(items.center[k])}" for k in chosen[:_EXAMPLES]],
+            [names[k] for k in chosen],
+            [f"{names[k]} at {_at(items.center[parts[names[k]][0]])}" for k in chosen[:_EXAMPLES]],
             "Move them inside, raise the altitude or widen the view, or move the image with "
             "acquisition.scene_centre_offset_m",
         )
-    small = np.flatnonzero(~view.outside & (view.pixels < MIN_PIXELS))
+    biggest = np.array([np.max(view.pixels[parts[n]]) for n in names])  # NaN: partly behind
+    small = np.flatnonzero(~out & (biggest < MIN_PIXELS))
     if len(small):
-        small = small[np.argsort(view.pixels[small], kind="stable")]
+        small = small[np.argsort(biggest[small], kind="stable")]
         sizes = 2 * items.extent
+        first = [parts[names[k]][0] for k in small]
         found.add(
             "smaller_than_a_pixel",
             f"{_plural(len(small))} smaller than one pixel (nadir GSD {_n(camera.nadir_gsd_m)} m)",
-            [items.names[k] for k in small],
+            [names[k] for k in small],
             [
-                f"{items.names[k]} ({_n(sizes[k, 0])} x {_n(sizes[k, 1])} x {_n(sizes[k, 2])} m, "
-                f"{_n(view.pixels[k])} pixel across)"
-                for k in small[:_EXAMPLES]
+                f"{names[k]} ({_n(sizes[p, 0])} x {_n(sizes[p, 1])} x {_n(sizes[p, 2])} m, "
+                f"{_n(biggest[k])} pixel across)"
+                for k, p in list(zip(small, first, strict=True))[:_EXAMPLES]
             ],
             "Use a finer GSD (lower altitude, longer focal length) or larger objects, or expect "
             "them only as part of mixed pixels",
@@ -407,7 +473,7 @@ def _scale(items: Instances, camera: Camera, found: _Found) -> None:
             [],
             [],
             "Fly higher or use a coarser GSD to see more, or make the scene smaller",
-            count=len(items),
+            count=len(set(items.things)),
         )
     elif span * SCENE_MUCH_SMALLER < image.min():
         found.add(
@@ -416,7 +482,7 @@ def _scale(items: Instances, camera: Camera, found: _Found) -> None:
             [],
             [],
             "Fly lower or use a finer GSD, or check the object sizes and positions are in metres",
-            count=len(items),
+            count=len(set(items.things)),
         )
 
 
@@ -447,11 +513,12 @@ def _shadows(
         return
     found.add(
         "shadow_across_image",
-        f"with the sun {_n(90 - zenith)} degrees above the horizon, {_plural(len(chosen))} "
-        f"cast a shadow right across the image ({_n(far - near)} m that way)",
-        [items.names[k] for k in chosen],
+        f"with the sun {_n(90 - zenith)} degrees above the horizon, "
+        f"{_plural(len(_things(items, chosen)))} cast a shadow right across the image "
+        f"({_n(far - near)} m that way)",
+        _things(items, chosen),
         [
-            f"{items.names[k]} (top {_n(items.high[k, 2])} m) casts {_n(length[k])} m towards "
+            f"{_label(items, k)} (top {_n(items.high[k, 2])} m) casts {_n(length[k])} m towards "
             f"azimuth {_n(azimuth_deg(fall[0], fall[1]))}"
             for k in chosen[:_EXAMPLES]
         ],
@@ -528,10 +595,11 @@ def check_geometry(
         )
 
     total = len(items)
-    counts = ObjectCounts(total=total)
+    things = len(set(items.things))
+    counts = ObjectCounts(total=things)
     extent = None
     if camera is not None:
-        counts = ObjectCounts(total=total, in_view=0, partly_in_view=0, out_of_view=0)
+        counts = ObjectCounts(total=things, in_view=0, partly_in_view=0, out_of_view=0)
     if total:
         low, high = items.low.min(axis=0), items.high.max(axis=0)
         extent = SceneExtent(min_m=tuple(low.tolist()), max_m=tuple(high.tolist()))
@@ -551,12 +619,22 @@ def check_geometry(
             _camera_checks(items, camera, found)
             corners = items.corners()
             view = _view_of(corners, camera)
-            inside, outside = int(view.inside.sum()), int(view.outside.sum())
+            whole: dict[str, list[int]] = {}
+            for k, thing in enumerate(items.things):
+                whole.setdefault(thing, []).append(k)
+            inside = sum(bool(view.inside[p].all()) for p in whole.values())
+            outside = sum(bool(view.outside[p].all()) for p in whole.values())
+            partly = [
+                thing
+                for thing, p in whole.items()
+                if not view.inside[p].all() and not view.outside[p].all()
+            ]
             counts = ObjectCounts(
-                total=total,
+                total=things,
                 in_view=inside,
-                partly_in_view=total - inside - outside,
+                partly_in_view=len(partly),
                 out_of_view=outside,
+                partly_in_view_names=tuple(partly[:_NAMED]),
             )
             entry_of = (
                 [
@@ -577,6 +655,7 @@ def check_geometry(
         problems=tuple(found.problems),
         notes=tuple(notes),
         flagged=tuple(found.flagged),
+        flagged_codes={name: tuple(codes) for name, codes in found.flagged.items()},
     )
 
 
@@ -590,4 +669,5 @@ def _head(items: Instances, count: int) -> Instances:
         items.half[:count],
         items.extent[:count],
         items.round_radius[:count],
+        items.things[:count],
     )
