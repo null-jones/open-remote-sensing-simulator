@@ -33,6 +33,10 @@ from typing import TYPE_CHECKING, Any
 # spectral core (a tested rule of the spec foundation), and importing ``orss.instrument.spec``
 # first imports this package. The numerical API is therefore loaded on first use (PEP 562).
 if TYPE_CHECKING:
+    from orss.instrument.edge import (
+        EdgeMtf,
+        measure_edge_mtf,
+    )
     from orss.instrument.noise import (
         MAX_DRNU_RELATIVE_STD,
         MAX_PRNU_RELATIVE_STD,
@@ -105,6 +109,8 @@ if TYPE_CHECKING:
 
 _MODULE_OF = {
     "DnResult": "orss.instrument.noise",
+    "EdgeMtf": "orss.instrument.edge",
+    "measure_edge_mtf": "orss.instrument.edge",
     "FixedPatternMap": "orss.instrument.noise",
     "MAX_DRNU_RELATIVE_STD": "orss.instrument.noise",
     "MAX_PRNU_RELATIVE_STD": "orss.instrument.noise",
@@ -169,6 +175,7 @@ __all__ = [
     "BlurModel",
     "DetectorParameters",
     "DnResult",
+    "EdgeMtf",
     "FixedPatternMap",
     "SeedLike",
     "SensorBlur",
@@ -203,6 +210,7 @@ __all__ = [
     "make_offset_map",
     "make_prnu_map",
     "max_dn_for_bit_depth",
+    "measure_edge_mtf",
     "offset_pattern",
     "photon_band_weights",
     "pixel_mtf",

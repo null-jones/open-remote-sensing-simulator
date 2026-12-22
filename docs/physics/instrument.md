@@ -1,7 +1,7 @@
 # Instrument model v0: radiance to digital numbers
 
 Code: `orss.instrument` (`radiance.py`, `noise.py`, `snr.py`, `pipeline.py`, `params.py`, `streams.py`, `_defaults.py`).
-The point spread function is in `psf.py` and is not yet applied by runs ([sensor-blur.md](../design/sensor-blur.md)). Smile, keystone and pushbroom geometry are not modelled.
+Smile, keystone and pushbroom geometry are not modelled; the spatial blur is section 7.
 
 ## 1. Band radiance
 
@@ -367,6 +367,34 @@ super-Gaussian band of equivalent width 3.33 nm. The package agrees with the han
 paper's equations to 1e-6. Provenance (Grøtte et al. 2021): exposure 51.6 ms and L = 0.042 giving SNR
 about 133 are in Section III-C-2, the 33,022 e⁻ well depth in Section III-B; 55.6 ms is the frame
 period at 18 frames per second, not the exposure.
+
+## 7. Spatial blur (`psf.py`, `sensor_blur.py`)
+
+The system MTF is the pixel's footprint (`sinc(fx) sinc(fy)`; the renderer's samples fill the pixel
+uniformly) times diffraction of a circular aperture, Gaussian aberrations and jitter, and the
+`sinc` of motion smear along track. `optics.blur` states the last three, or the system MTF at
+Nyquist. A kernel on each band's pixel image applies it to the at-sensor radiance before noise and
+quantisation. A band with `native_gsd_m` is then averaged over its own pixels (aligned to the
+frame's top left corner), detected once per such pixel, and repeated on the image grid. Labels and
+`surface_reflectance` are not blurred. Design: [sensor-blur.md](../design/sensor-blur.md).
+
+**One error remains, and its cause.** The pixel image is sampled *before* the optical blur, so
+detail finer than two pixels aliases more than in a real camera, which blurs first and samples
+afterwards. Against an exact reference (`python -m validation.l4.blur_aliasing`), in % of the
+scene's contrast, rms / largest single pixel, over the pixels the blur changes, Gaussian optics:
+
+| MTF of the optics at Nyquist | edge | shapes | 0.3 px lines | rendering 2x finer (shapes, not built) |
+|---|---|---|---|---|
+| 0.8 (sharp) | 1.8 / 4.2 | 1.0 / 7.6 | 2.4 / 4.6 | 0.5 / 4.5 |
+| 0.4 | 2.2 / 4.7 | 1.1 / 8.1 | 2.5 / 5.1 | 0.3 / 2.4 |
+| 0.2 | 1.8 / 4.0 | 0.9 / 6.2 | 2.0 / 4.1 | 0.2 / 1.4 |
+
+So a single pixel can be wrong by up to 8 % of the contrast. A slanted-edge measurement cannot see
+this: it finds the stated MTF up to Nyquist.
+
+**Measuring an image's MTF.** `measure_edge_mtf(image)` (`edge.py`) applies the slanted-edge method
+of ISO 12233 to one straight edge and returns `EdgeMtf`, whose `.mtf(frequency_cyc_px)` is the MTF
+along the edge's normal.
 
 ## References
 
