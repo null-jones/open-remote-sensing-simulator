@@ -101,6 +101,7 @@ from orss.services.jobs.models import (
     utc_now,
 )
 from orss.services.jobs.registry import DEFAULT_REGISTRY, OperationRegistry, ResolvedOperation
+from orss.services.settling import wait_for_data
 
 if TYPE_CHECKING:
     from orss.services.projects import DeleteResult, Workspace
@@ -718,6 +719,9 @@ class JobRunner:
                 field_errors=[("run_name", "required")],
             )
         free_dir = self._check_free_dir(output_dir, check_empty=False)
+        # the estimate and the worker read the environment, which a starting server may still
+        # be filling
+        wait_for_data()
         estimate = _estimate_of(op, instance, *((root, job_inputs) if op.spec.needs_run else ()))
         parameters_size = len(json.dumps(data, allow_nan=False).encode("utf-8"))
         if parameters_size > MAX_RECORD_BYTES // 2:

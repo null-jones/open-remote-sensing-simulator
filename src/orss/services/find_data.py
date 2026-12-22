@@ -19,7 +19,9 @@ The rules (WP-2.0f, 2.0g):
   ``solar`` extra is installed and it reads.
 * Gas table: ``data/hitran/gas_table.npz``, likewise. It is opened and judged (it loads, its
   checksum holds, it has ozone and covers 400 to 2500 nm), one that fails is named, and a good
-  one is used only with :data:`GAS_BY_DEFAULT`; otherwise the line says where it is.
+  one is used (:data:`GAS_BY_DEFAULT`): ``ORSS_GAS_TABLE=`` (empty) turns gas absorption off.
+* What has to be opened is opened beside the start; jobs wait for it
+  (:mod:`orss.services.settling`).
 """
 
 from __future__ import annotations
@@ -34,9 +36,11 @@ import threading
 import tomllib
 from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 
 import orss
+from orss.services import settling
 from orss.services.environment import ComponentStatus, EnvironmentReport, collect_report
 
 __all__ = [
@@ -61,10 +65,9 @@ GAS_VARIABLE = "ORSS_GAS_TABLE"
 _SUN_FILE = "data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc"
 _GAS_FILE = "data/hitran/gas_table.npz"
 _MAIN_NOTE = "from the main checkout of this worktree"
-#: Whether a good gas table is used unasked. Off (WP-2.0g): the first preview of a new
-#: atmosphere then cost about 50 s more CPU for the flat site; the owner of the decision is the
-#: orchestrator.
-GAS_BY_DEFAULT = False
+#: Whether a good gas table is used unasked. On (WP-2.0g): whoever has one built it, or was
+#: given it, to have its bands in the image, and the cost is paid once per atmosphere and sensor.
+GAS_BY_DEFAULT = True
 #: the range a gas table must cover to serve every shipped reflective sensor, nm
 _GAS_RANGE_NM = (400.0, 2500.0)
 _RELEASE_NAME = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
@@ -171,10 +174,17 @@ def _tried(finding: Finding) -> Finding:
     problem = _problem(finding.variable, finding.path)
     if problem is not None:
         return Finding(finding.variable, note=f"{finding.path} {problem}")
-    if finding.variable == GAS_VARIABLE and not GAS_BY_DEFAULT:
+    if finding.variable != GAS_VARIABLE:
+        return finding
+    if not GAS_BY_DEFAULT:
         unused = f"found {finding.path}; not used unless {GAS_VARIABLE} names it: slower"
         return Finding(finding.variable, note=unused)
-    return finding
+    return replace(finding, note=_gas_note(finding.note))
+
+
+def _gas_note(found: str) -> str:
+    cost = f"first runs take longer; {GAS_VARIABLE}= turns gas off"
+    return f"{cost}; {found}" if found else cost
 
 
 def _problem(variable: str, path: Path) -> str | None:
@@ -225,7 +235,9 @@ def use_found_data(
 
     ``say`` is given one line of each kind. What has to be opened first is opened beside the
     start (the returned thread): the sun and the gas table are used only once they have been,
-    and an asset library that does not load is taken out again.
+    and an asset library that does not load is taken out again. Jobs wait for that
+    (:func:`orss.services.settling.wait_for_data`); what takes longer than they wait is not
+    used until the server is started again.
     """
     environ = os.environ if environ is None else environ
     findings = find_data(environ, package_file, load=False)
@@ -240,21 +252,53 @@ def use_found_data(
     models = findings.models.path
     if models is None and not later:
         return None
+    unchecked = [name for name, _, finding in findings.named() if finding in later]
+    if models is not None:
+        unchecked.append("models")
+
+    def give_up() -> None:
+        # in the environment since the start, so that pages could show it
+        if "models" in unchecked:
+            environ.pop(ASSET_VARIABLE, None)
+        say(
+            f"Data: {', '.join(unchecked)} not checked within {settling.LIMIT_S:.0f} s, so this "
+            "server runs without; restart orss serve to try again."
+        )
+
+    look = settling.begin(give_up)
 
     def check() -> None:
-        for name, _, finding in findings.named():
-            if finding in later:
-                tried = _tried(finding)
-                if tried.path is not None:
-                    environ[tried.variable] = str(tried.path)
-                say(_line(name, tried))
-        if models is not None and not library_loads(models):
-            environ.pop(ASSET_VARIABLE, None)
-            say(f"The asset library {models} does not load, so it is not used.")
+        try:
+            for name, _, finding in findings.named():
+                if finding in later:
+                    tried = _tried(finding)
+                    if look.use(partial(_take, environ, tried, say, _line(name, tried))):
+                        unchecked.remove(name)
+            if models is not None:
+                loads = library_loads(models)
+                look.use(partial(_keep_library, environ, models, loads, say))
+        finally:
+            look.done()
 
     thread = threading.Thread(target=check, name="orss-find-data", daemon=True)
     thread.start()
     return thread
+
+
+def _take(
+    environ: MutableMapping[str, str], finding: Finding, say: Callable[[str], None], line: str
+) -> None:
+    if finding.path is not None:
+        environ[finding.variable] = str(finding.path)
+    say(line)
+
+
+def _keep_library(
+    environ: MutableMapping[str, str], models: Path, loads: bool, say: Callable[[str], None]
+) -> None:
+    if not loads:
+        environ.pop(ASSET_VARIABLE, None)
+        say(f"The asset library {models} does not load, so it is not used.")
 
 
 def library_loads(path: Path) -> bool:

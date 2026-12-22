@@ -3,6 +3,8 @@
 import ast
 import os
 import shutil
+import threading
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -10,6 +12,7 @@ import h5py
 import numpy as np
 import pytest
 from tests.scene.recipes.fake_library import make_library
+from tests.services.jobs.conftest import make_runner as make_runner
 from tests.services.run.test_gas_hook import transparent_table
 from typer.testing import CliRunner
 
@@ -18,11 +21,26 @@ from orss.api import server as api_server
 from orss.atmosphere.gas import save_gas_table
 from orss.cli import main as cli
 from orss.materials.starter import load_starter_definition
+from orss.services import car_park_example, settling
 from orss.services import find_data as finding
 from orss.services.find_data import components, find_data, library_loads, use_found_data
+from orss.services.jobs.runner import JobRunner
 
 posix = pytest.mark.skipif(os.name != "posix", reason="owners and modes are POSIX")
 SRC = Path(orss.__file__).parent
+
+
+class _StopError(Exception):
+    """Raised where the example would first write."""
+
+
+def _stop() -> None:
+    raise _StopError
+
+
+@pytest.fixture(autouse=True)
+def _no_look(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settling, "_current", None)
 
 
 def _project(folder: Path, name: str) -> None:
@@ -264,34 +282,29 @@ def _served(package: Path, environ: dict[str, str]) -> list[str]:
     return said
 
 
-def test_a_good_gas_table_is_named_and_left(package: Path) -> None:
-    table = _table(package.parents[2])
-    environ: dict[str, str] = {}
-    said = _served(package, environ)
-    assert "ORSS_GAS_TABLE" not in environ
-    assert f"found {table}" in said[-1]
-    assert "not used unless ORSS_GAS_TABLE" in said[-1]
-
-
-def test_the_sun_and_the_gas_table_of_the_checkout_are_used(
-    package: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The gas table as it will be if it becomes a default."""
-    monkeypatch.setattr(finding, "GAS_BY_DEFAULT", True)
+def test_the_sun_and_the_gas_table_of_the_checkout_are_used(package: Path) -> None:
     root = package.parents[2]
     sun, table = _sun_file(root), _table(root)
     environ: dict[str, str] = {}
     said = _served(package, environ)
     assert environ == {"ORSS_SOLAR_SPECTRUM": str(sun), "ORSS_GAS_TABLE": str(table)}
     assert [line.split()[1] for line in said] == ["no", "no", "measured", "gas"]
+    assert "ORSS_GAS_TABLE= turns gas off" in said[-1]
     listed = components(find_data({}, package))
     assert [c.available for c in listed] == [False, False, True, True]
 
 
-def test_a_worktree_finds_them_in_the_main_checkout(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(finding, "GAS_BY_DEFAULT", True)
+def test_doctor_says_how_to_turn_the_gas_off(package: Path) -> None:
+    # a short name: doctor's detail has a length limit, and test paths are long
+    given = finding.Findings(
+        *[finding.Finding("x")] * 3,
+        finding._tried(finding.Finding("ORSS_GAS_TABLE", _table(package.parents[2]))),
+    )
+    listed = components(replace(given, gas=replace(given.gas, path=Path("gas_table.npz"))))
+    assert "ORSS_GAS_TABLE= turns gas off" in listed[-1].detail
+
+
+def test_a_worktree_finds_them_in_the_main_checkout(tmp_path: Path) -> None:
     main, tree = tmp_path / "main", tmp_path / "tree"
     package = _checkout(tree)
     own = main / ".git" / "worktrees" / "tree"
@@ -371,3 +384,120 @@ def test_a_sun_file_that_does_not_read_is_not_used(package: Path) -> None:
     lines = _served(package, environ)
     assert "ORSS_SOLAR_SPECTRUM" not in environ
     assert "cannot be read" in lines[-1]
+
+
+# Jobs and the example wait for the look
+
+
+def _held(monkeypatch: pytest.MonkeyPatch, name: str, result: object) -> threading.Event:
+    """``finding.<name>`` answers ``result`` only once the returned event is set."""
+    release = threading.Event()
+
+    def slow(_: Path) -> object:
+        assert release.wait(60)
+        return result
+
+    monkeypatch.setattr(finding, name, slow)
+    return release
+
+
+def _in_thread(work: Callable[[], object]) -> tuple[threading.Thread, list[object]]:
+    done: list[object] = []
+    thread = threading.Thread(target=lambda: done.append(work()), daemon=True)
+    thread.start()
+    return thread, done
+
+
+def test_a_job_waits_until_the_gas_table_has_been_looked_at(
+    package: Path, make_runner: Callable[..., JobRunner], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    table = _table(package.parents[2])
+    release = _held(monkeypatch, "gas_table_problem", None)
+    environ: dict[str, str] = {}
+    thread = use_found_data(lambda _: None, environ, package)
+    assert thread is not None
+    runner = make_runner()
+    submit, done = _in_thread(
+        lambda: (
+            runner.submit("test.sleep_count", {"steps": 1, "step_interval_s": 0}),
+            dict(environ),
+        )
+    )
+    submit.join(0.5)
+    assert not done
+    assert runner.list_jobs().jobs == ()  # other calls answer meanwhile
+    release.set()
+    submit.join(60)
+    thread.join(60)
+    assert done[0][1] == {"ORSS_GAS_TABLE": str(table)}  # type: ignore[index]
+
+
+def test_a_look_that_takes_too_long_is_given_up_for_good(
+    package: Path, make_runner: Callable[..., JobRunner], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first job goes without, so every later one does too."""
+    _table(package.parents[2])
+    release = _held(monkeypatch, "gas_table_problem", None)
+    monkeypatch.setattr(settling, "LIMIT_S", 0.1)
+    said: list[str] = []
+    environ: dict[str, str] = {}
+    thread = use_found_data(said.append, environ, package)
+    assert thread is not None
+    make_runner().submit("test.sleep_count", {"steps": 1, "step_interval_s": 0})
+    assert "gas table not checked within" in said[-1]
+    assert "restart orss serve" in said[-1]
+    release.set()
+    thread.join(60)
+    assert environ == {}
+    assert not settling.settling()
+
+
+@posix
+@pytest.mark.parametrize("loads", [True, False, None])
+def test_the_example_waits_for_the_asset_library(
+    tmp_path: Path, package: Path, monkeypatch: pytest.MonkeyPatch, loads: bool | None
+) -> None:
+    """None: the library is not looked at in time."""
+    library = _assets(package.parents[3])
+    release = _held(monkeypatch, "library_loads", loads)
+    if loads is None:
+        monkeypatch.setattr(settling, "LIMIT_S", 0.1)
+    monkeypatch.delenv("ORSS_ASSET_LIBRARY")
+    seen: list[str | None] = []
+    monkeypatch.setattr(
+        car_park_example,
+        "save_document",
+        lambda *a, **k: seen.append(os.environ.get("ORSS_ASSET_LIBRARY")) or _stop(),
+    )
+    thread = use_found_data(lambda _: None, None, package)
+    assert thread is not None
+    assert os.environ["ORSS_ASSET_LIBRARY"] == str(library)  # for pages, meanwhile
+
+    def example() -> None:
+        with pytest.raises(_StopError):
+            car_park_example.save_car_park_example(tmp_path, author="test")
+
+    caller, _ = _in_thread(example)
+    if loads is not None:
+        caller.join(0.3)
+        assert not seen
+        release.set()
+    caller.join(60)
+    assert seen == [str(library) if loads else None]
+    release.set()
+    thread.join(60)
+
+
+def test_a_job_queued_before_the_start_waits_without_holding_anyone(
+    make_runner: Callable[..., JobRunner],
+) -> None:
+    before = make_runner(max_concurrent=1)
+    first = before.submit("test.sleep_count", {"steps": 600, "step_interval_s": 0.1})
+    queued = before.submit("test.sleep_count", {"steps": 1, "step_interval_s": 0})
+    look = settling.begin(lambda: None)
+    runner = make_runner(max_concurrent=4)  # there is room for it now
+    assert runner.status(queued.job_id).state == "queued"
+    look.done()
+    assert runner.wait(queued.job_id, timeout_s=60).status.state == "succeeded"
+    runner.cancel(first.job_id)
+    runner.wait(first.job_id, timeout_s=60)
