@@ -921,7 +921,8 @@ def _mix_note(models: Mapping[str, list[Asset]], mix: Mapping[str, float]) -> li
 
 
 def _car(
-    params: CarParkParams,
+    pixel_m: float,
+    glazing: bool,
     use: Materials,
     name: str,
     place: tuple[float, float, float],
@@ -937,13 +938,13 @@ def _car(
     length, width, height = size
     turn = math.radians(heading)
     if asset is not None:
-        entry = mesh_object(asset, params.pixel_m, use, (x, y, 0.0), heading, "vehicle", paint=role)
+        entry = mesh_object(asset, pixel_m, use, (x, y, 0.0), heading, "vehicle", paint=role)
         if amount > 0:
             entry["dirt"] = {"material": use("car_dirt"), "amount": amount}
         return entry, {}
     surfaces: dict[str, Document] = {}
     material = use(role)
-    if params.glazing:
+    if glazing:
         surface = f"surface_{name}"
         ahead = (math.cos(turn), math.sin(turn))
         aside = (-ahead[1], ahead[0])
@@ -1035,7 +1036,8 @@ def _cars(
             y = bay.y_back - math.copysign(reach_y, bay.y_back - bay.y_open)
         name = f"car_{number:03d}"
         entry, glazed = _car(
-            params,
+            params.pixel_m,
+            params.glazing,
             use,
             name,
             (x, y, heading),

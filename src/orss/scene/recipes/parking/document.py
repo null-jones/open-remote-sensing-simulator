@@ -10,7 +10,6 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
-import numpy.typing as npt
 
 from orss.scene.recipes import _grass
 from orss.scene.recipes._common import (
@@ -27,29 +26,22 @@ from orss.scene.recipes._common import (
 from orss.scene.recipes._place import matching, mesh_object, metadata, shapes_note, stretch_note
 from orss.scene.recipes.assets import Asset, AssetLibrary
 from orss.scene.recipes.car_park import (
-    _CARS,
     _CRACK_AREA,
-    _MIX,
-    _PAINTS,
     BROKEN,
     KERB_HEIGHT_M,
     CarParkParams,
     _ageing,
     _arrow,
     _asphalt,
-    _car,
     _crack,
-    _engine_at_back,
-    _model_shares,
-    _models,
     _oil_layers,
     _paler,
     _patch,
     _segment,
-    _Standard,
     _tree,
 )
 from orss.scene.recipes.parking.build import STREET_M, STREET_SIDE_M, choose, make_site, pieces
+from orss.scene.recipes.parking.cars import place_cars
 from orss.scene.recipes.parking.geometry import (
     Occupied,
     Polygon,
@@ -69,8 +61,6 @@ _HEDGE_M = 1.0
 _MAX_TREES = 16
 """Library trees have up to 0.6 million triangles and the renderer holds 20 million in all:
 at most this many are trees (spread over the places that ask for one), the rest shrubs."""
-_PARALLEL_FIT_M = 2.2
-"""Widest car in a parallel bay: its far mirror may reach over the footway (chosen)."""
 
 
 @dataclass(frozen=True)
@@ -512,145 +502,6 @@ def _verge(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
     return layers
 
 
-# --------------------------------------------------------------------------- cars
-
-
-def _car_shape(
-    base: Point, across: Point, offset: float, car: tuple[float, float, float]
-) -> tuple[Point, Polygon]:
-    """``(middle, footprint)`` of a car ``(length, width, heading in degrees)``, moved
-    ``offset`` along ``across`` from ``base``."""
-    length, width, heading = car
-    middle = add(base, across, offset)
-    ahead = (math.cos(math.radians(heading)), math.sin(math.radians(heading)))
-    a, b = add(middle, ahead, -length / 2), add(middle, ahead, length / 2)
-    return middle, segment_box(a, b, width)
-
-
-def _cars(
-    params: CarParkParams, site: Site, use: Materials, library: AssetLibrary | None
-) -> tuple[list[tuple[str, Document]], dict[str, Document], list[list[float]]]:
-    """``(cars, their layered surfaces, oil stain places)``. Bays near the door fill first;
-    every bay draws its car whether used or not."""
-    n = len(site.bays)
-    dims = DIMS[site.standard]
-    standard = "uk" if params.standard == "nl" else params.standard
-    rng = stream(params.seed, "cars")
-    kinds = rng.choice(len(_CARS), size=n, p=[t.share for t in _CARS])
-    paints = _PAINTS[standard]
-    paint = rng.choice(len(paints), size=n, p=[s for _, s in paints])
-    offsets = np.clip(rng.normal(0.0, (0.08, 0.12), size=(n, 2)), -0.25, 0.25)
-    yaw = np.clip(rng.normal(0.0, 1.5, size=n), -4.0, 4.0)
-    swapped = rng.random(n) < 0.1
-    at_back = _engine_at_back(params.seed, n) ^ swapped
-    drawn = stream(params.seed, "models").random(n)
-    soil = stream(params.seed, "car_dirt").random(n)
-    careless = stream(params.seed, "careless").random(n) < 0.04  # over the line
-    most = params.car_dirt if params.car_dirt is not None else curve(params.condition, 0.12, 0.3)
-
-    narrow = min((b.width_m for b in site.bays if b.kind != "parallel"), default=_PARALLEL_FIT_M)
-    fleets: dict[bool, tuple[list[Asset], npt.NDArray[np.float64]]] = {}
-    mix = _MIX[standard]
-    for parallel, width, depth in (
-        (False, narrow, dims.bay_depth_m),
-        (True, _PARALLEL_FIT_M, dims.parallel_m[0] - 0.7),
-    ):
-        fit = _Standard(width, depth, 0.0, 0.0, dims.keeps_left)
-        models = _models(library, fit, params.pixel_m)
-        fleet = [a for found in models.values() for a in found]
-        edges = np.asarray(np.cumsum(_model_shares(models, mix) if fleet else []), np.float64)
-        fleets[parallel] = (fleet, edges)
-
-    keys = stream(params.seed, "occupancy").random(n)
-    order = []
-    for i, bay in enumerate(site.bays):
-        weight = 0.25 + math.exp(-math.dist(bay.centre, site.door) / 20.0)
-        if bay.kind == "accessible":
-            weight *= 0.3
-        order.append((-(keys[i] ** (1.0 / weight)), i))
-    used = sorted(i for _, i in sorted(order)[: round(params.occupancy * n)])
-
-    stain_share = params.oil_bay_share
-    if stain_share is None:
-        stain_share = curve(params.condition, 0.40, 0.70)
-    stained = stream(params.seed, "oil").permutation(n)[: round(stain_share * n)]
-    stains = []
-    for i in sorted(int(s) for s in stained):
-        bay = site.bays[i]
-        theta = math.radians(bay.axis_deg)
-        end = bay.length_m / 2 - 1.0
-        sign = 1.0 if at_back[i] else -1.0
-        stains.append(xy(*add(bay.centre, (math.cos(theta), math.sin(theta)), sign * end)))
-
-    placed = Occupied()
-    objects: list[tuple[str, Document]] = []
-    surfaces: dict[str, Document] = {}
-    for number, index in enumerate(used, start=1):
-        bay = site.bays[index]
-        kind = _CARS[kinds[index]]
-        length, width, height = kind.size
-        asset = None
-        fleet, edges = fleets[bay.kind == "parallel"]
-        if fleet:
-            found = int(np.searchsorted(edges, drawn[index]))
-            asset = fleet[min(found, len(fleet) - 1)]
-            length, width, height = asset.length_m, asset.width_m, asset.height_m
-        towards = bay.axis_deg
-        u = (math.cos(math.radians(towards)), math.sin(math.radians(towards)))
-        v = left_of(u)
-        if bay.kind == "parallel":
-            # with the traffic of its side of the road
-            aisle = site.aisles[bay.aisle]
-            t = unit(aisle.a, aisle.b)
-            to_left = (bay.centre[0] - aisle.a[0]) * -t[1] + (bay.centre[1] - aisle.a[1]) * t[0]
-            if not aisle.one_way and (to_left > 0) != dims.keeps_left:
-                towards += 180.0
-        elif not at_back[index] and not site.aisles[bay.aisle].one_way:
-            towards += 180.0
-        spare = max(0.0, bay.width_m - 0.02 - width)
-        limit = max(0.0, math.degrees(math.asin(min(1.0, spare / length))) - 0.005)
-        turn = float(np.clip(yaw[index], -limit, limit))
-        cos, sin = abs(math.cos(math.radians(turn))), abs(math.sin(math.radians(turn)))
-        reach_u = (length * cos + width * sin) / 2
-        reach_v = (length * sin + width * cos) / 2
-        slack_v = max(0.0, bay.width_m / 2 - reach_v - 0.001)
-        slack_u = max(0.0, bay.length_m / 2 - reach_u - 0.001)
-        across = float(np.clip(offsets[index, 0], -slack_v, slack_v))
-        along = float(np.clip(offsets[index, 1], -slack_u, slack_u))
-        if 2 * reach_u > bay.length_m and bay.kind != "parallel":  # out into the aisle
-            along = bay.length_m / 2 - reach_u
-
-        base = add(bay.centre, u, along)
-        heading = towards + turn
-        car = (length, width, heading)
-        middle, shape = _car_shape(base, v, across, car)
-        if careless[index]:  # a wheel over the line, if the neighbour leaves room
-            wide = math.copysign(slack_v + 0.18, offsets[index, 0])
-            other, over = _car_shape(base, v, wide, car)
-            clear = bay.width_m + 0.3
-            if not placed.hits(over) and not any(
-                math.dist(other, site.bays[j].centre) < clear and j != index and j in used
-                for j in range(index + 1, n)
-            ):
-                middle, shape = other, over
-        placed.add(shape)
-        name = f"car_{number:03d}"
-        entry, glazed = _car(
-            params,
-            use,
-            name,
-            (middle[0], middle[1], round(heading % 360.0, 2)),
-            kind.name,
-            (length, width, height),
-            asset,
-            paints[paint[index]][0],
-            round(float(most * soil[index]), 3),
-        )
-        surfaces |= glazed
-        objects.append((name, entry))
-    return objects, surfaces, stains
-
-
 # --------------------------------------------------------------------------- kerbs and planting
 
 
@@ -996,7 +847,19 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
     use = Materials(params)
     ageing = _ageing(params)
     base_role = _asphalt(use, ageing)
-    cars, car_surfaces, stains = _cars(params, site, use, library)
+    parked = place_cars(
+        site,
+        use,
+        library,
+        seed=params.seed,
+        occupancy=params.occupancy,
+        condition=params.condition,
+        pixel_m=params.pixel_m,
+        glazing=params.glazing,
+        car_dirt=params.car_dirt,
+        oil_bay_share=params.oil_bay_share,
+    )
+    cars, stains = parked.objects, list(parked.stains)
 
     layers = _wear(params, site, use)
     layers += _oil_layers(params, None, use, stains)  # type: ignore[arg-type]
@@ -1065,7 +928,7 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
     extra = {}
     if any(o.get("material") == "island_surface" for o in objects.values()):
         extra["island_surface"] = surface
-    materials = {**use.table, "pavement": pavement, **extra, **roofs, **car_surfaces}
+    materials = {**use.table, "pavement": pavement, **extra, **roofs, **parked.surfaces}
     accessible = sum(bay.kind == "accessible" for bay in site.bays)
     text = description(
         [

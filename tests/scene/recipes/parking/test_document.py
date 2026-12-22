@@ -10,10 +10,13 @@ from tests.scene.recipes.fake_library import make_library
 from tests.scene.recipes.helpers import spec_of
 
 from orss.errors import InvalidRecipeParameterError
-from orss.scene.recipes import car_park
+from orss.scene.recipes import CarParkParams, car_park
+from orss.scene.recipes._common import Materials
 from orss.scene.recipes.assets import AssetLibrary
+from orss.scene.recipes.parking import place_cars
 from orss.scene.recipes.parking.build import make_site
 from orss.scene.recipes.parking.geometry import Polygon, contains_point, overlaps, segment_box
+from orss.scene.recipes.parking.site import moved
 from orss.scene.recipes.parking.types import TYPES
 
 BAYS = 36
@@ -86,3 +89,33 @@ def test_wp113k_a_large_lot_keeps_its_trees_few(tmp_path: Path) -> None:
     for layout in ("angled", "blocks"):
         objects = car_park(library, layout=layout, bays=400, seed=1)["objects"]
         assert sum(o["semantic_class"] == "tree" for o in objects.values()) <= 16
+
+
+def test_wp113k_two_car_parks_share_one_scene() -> None:
+    use = Materials(CarParkParams(glazing=True))
+    first = make_site("blocks", 30, "uk", 1)
+    second = moved(make_site("angled", 20, "uk", 2), 200.0, 0.0)
+    objects: dict[str, Any] = {}
+    surfaces: dict[str, Any] = {}
+    for prefix, site, seed in (("a_", first, 1), ("b_", second, 2)):
+        parked = place_cars(site, use, None, seed=seed, occupancy=0.5, glazing=True, prefix=prefix)
+        assert len(parked.objects) == round(0.5 * len(site.bays))
+        assert len(parked.stains) > 0
+        for name, entry in parked.objects:
+            assert name.startswith(prefix)
+            assert name not in objects
+            objects[name] = {**entry, "instance_id": len(objects) + 1}
+        surfaces |= parked.surfaces
+    assert (len(objects), len(surfaces)) == (25, 25)
+    spec_of(
+        {
+            "kind": "scene",
+            "schema_version": 0,
+            "metadata": {"name": "two car parks"},
+            "seed": 1,
+            "sun": {"type": "angles", "solar_zenith_deg": 40.0, "solar_azimuth_deg": 150.0},
+            "ground": {"material": use("concrete"), "semantic_class": "ground"},
+            "materials": {**use.table, **surfaces},
+            "objects": objects,
+        }
+    )
