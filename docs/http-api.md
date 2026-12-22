@@ -101,6 +101,11 @@ units (once, or once per channel), so that windows and products compare. `gamma`
 window `row`, `col`, `rows`, `cols` (default: the whole image; only its chunks are read). No-data
 is transparent. `image.json` gives the limits used, the window and the image size.
 
+**Flat images.** Percentile limits of a float layer are at least 5 % of the middle value
+apart, and four standard errors of its `radiance_noise_*nm` layer; `widened` in `image.json`
+(header `X-Orss-Widened`) says when they were set further apart. Given `lo` and `hi` are used
+as they are.
+
 **Pixel centres.** With downsample factor `f` (`downsample_factor`, header `X-Orss-Downsample`),
 image pixel `(i, j)` covers source rows `row + i*f` to `row + i*f + f - 1` and is centred on
 `row + i*f + (f - 1)/2` (columns likewise). The last block of a row or column may be partial: use

@@ -903,6 +903,9 @@ def _quicklook(
         ),
         "white": round(white, 6),
         "gamma": _GAMMA,
+        # The same picture in the units of the radiance layer, for a viewer.
+        "bands": chosen,
+        "radiance_white_w_m2_sr_nm": [float(white / f) for f in factor],
         "wavelength_nm": [float(centres[i]) for i in chosen],
     }
     return stretch, pixels

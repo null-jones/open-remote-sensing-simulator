@@ -79,6 +79,9 @@ class RunReport(_Model):
     notes: tuple[str, ...] = ()
     warnings: tuple[IssueInfo, ...] = ()
     """Warnings of the documents themselves."""
+    materials_missing: bool = False
+    """The run takes spectra from a material pack and none is configured, so it cannot be
+    simulated."""
     text: str
     """The summary and problems as short plain text."""
     key: str = Field(description="Changes when the plan picture may have changed.")
@@ -129,6 +132,21 @@ def _locate(problem: GeometryProblem, lines: dict[tuple[str, str], _Place]) -> L
         message=problem.message,
         count=problem.count,
         objects=_sources(problem.objects, lines),
+    )
+
+
+def _materials_missing(check: RunCheck) -> bool:
+    # Imported here: the run services load the renderer's and the pack's modules.
+    from orss.services.run.materials import needs_pack
+    from orss.services.run.plan import materials_configured
+
+    surroundings = check.bundle.run.surroundings
+    return (
+        needs_pack(
+            check.bundle.expanded_scene,
+            None if surroundings is None else surroundings.reflectance,
+        )
+        and not materials_configured()
     )
 
 
@@ -189,6 +207,7 @@ def report_run(root: str | os.PathLike[str], run_name: str) -> tuple[RunReport, 
         notes=check.geometry.notes,
         warnings=tuple(IssueInfo.from_issue(i) for i in check.warnings),
         text=render_check(check),
+        materials_missing=_materials_missing(check),
         key=hashlib.sha256(key.encode()).hexdigest()[:32],
     )
     return report, check

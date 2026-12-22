@@ -24,6 +24,27 @@ Already have the checkout? `git pull`, then the last three commands. If the brow
 Studio has not been built, run `mise run studio-build` and reload. Port 8000 taken? Add
 `--port 8010`.
 
+## First run
+
+1. **Create an example project**: a car park seen from a drone. **Flat site example** is the
+   smaller one.
+2. **Simulate**, beside the run check: a preview of the saved run.
+3. **Open image** when it ends, then click a pixel for its spectrum.
+
+The car park takes spectra from a material pack. Start the server with `ORSS_MATERIAL_PACK`
+(a saved pack) or `ORSS_OPENSPECLIB_DIR` (an OpenSpecLib release) set; without either the
+Studio says so and does not start the run.
+
+On **Runs**, choose the run; a preview unless `preview` is set to `false`.
+
+## The image
+
+A run's picture opens as its `quicklook.png`. Moving a contrast slider, or choosing other
+bands, stretches between percentiles instead; those limits are kept at least 5 % of the value
+apart, and four times the recorded sampling noise, so noise is not shown as contrast.
+**Reset contrast** returns to the start. Images are listed by run name and time, and the run's
+notes are under **Before you rely on this picture**.
+
 ## Before rendering
 
 Open a run document. Beside its text is what the saved revision will see: any layout problems

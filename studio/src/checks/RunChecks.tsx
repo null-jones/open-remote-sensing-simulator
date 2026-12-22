@@ -1,8 +1,10 @@
 /** What a saved run will see: summary, geometry checks and the plan, before anything renders. */
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 
 import { api, ApiFailure, unwrap } from '../api/client';
+import { MaterialsNotice } from '../components/MaterialsNotice';
 import { Failure, Link, Loading, projectHref } from '../components/ui';
+import { navigate } from '../lib/router';
 import { PlanView } from './PlanView';
 
 const fetchReport = (slug: string, name: string) =>
@@ -27,6 +29,22 @@ export function RunChecks(props: {
     queryFn: () => fetchReport(slug, name),
   });
   const refused = report.error instanceof ApiFailure ? report.error.info.issues : [];
+  const simulate = useMutation({
+    mutationFn: () =>
+      unwrap(
+        api.POST('/api/v1/projects/{slug}/jobs', {
+          params: { path: { slug } },
+          body: {
+            operation: 'render.run',
+            parameters: { preview: true },
+            run_name: name,
+            inputs: [],
+          },
+        }),
+      ),
+    onSuccess: (job) => navigate(projectHref(slug, 'runs', job.job_id)),
+  });
+  const missing = !!report.data?.materials_missing;
 
   return (
     <aside className="checks" aria-label="Run check">
@@ -36,7 +54,18 @@ export function RunChecks(props: {
         <button type="button" className="small" onClick={() => void report.refetch()}>
           Check again
         </button>
+        <button
+          type="button"
+          className="small primary"
+          title="Start a preview simulation of the saved run"
+          disabled={!report.data || !!report.error || props.dirty || missing || simulate.isPending}
+          onClick={() => simulate.mutate()}
+        >
+          Simulate
+        </button>
       </div>
+      {missing && <MaterialsNotice />}
+      {simulate.error && <Failure title="Not started." error={simulate.error} />}
       <p className="muted" role="status">
         {report.isFetching
           ? 'Checking…'

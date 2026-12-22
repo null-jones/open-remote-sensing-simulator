@@ -17,6 +17,7 @@ import hashlib
 import io
 import math
 import os
+import re
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -34,7 +35,7 @@ from orss.errors import (
     ProductError,
     ProductNotFoundError,
 )
-from orss.io import ZarrLayer, ZarrProduct, read_zarr, render_quicklook
+from orss.io import Quicklook, ZarrLayer, ZarrProduct, read_zarr, render_quicklook
 from orss.services._common import (
     DEFAULT_PAGE,
     check_page_limit,
@@ -173,6 +174,11 @@ class ImageInfo(_Model):
     cols: int
     width: int = Field(description="Image width, pixels.")
     height: int
+    widened: bool = Field(
+        default=False,
+        description="The percentile limits were closer together than the sampling noise or a "
+        "few per cent of the value, so they were set further apart.",
+    )
 
 
 class LayerImage(_Model):
@@ -517,6 +523,49 @@ def region_spectrum(
 # ---------------------------------------------------------------------- images
 
 
+#: The least a percentile stretch may span, as a fraction of the value in its middle.
+MIN_CONTRAST = 0.05
+#: ... and in standard errors of the sampling noise: between its 2nd and 98th percentiles,
+#: pure noise spans about four.
+MIN_NOISE_SPANS = 4.0
+_NOISE_LAYER = re.compile(r"radiance_noise_(\d+)nm")
+
+
+def _relative_noise(product: ZarrProduct, wavelength_nm: float | None) -> float:
+    """Median relative standard error of the noise layer nearest ``wavelength_nm``; 0 if the
+    product records none."""
+    found = {int(m[1]): name for name in product.names if (m := _NOISE_LAYER.fullmatch(name))}
+    if not found or wavelength_nm is None:
+        return 0.0
+    plane = product[found[min(found, key=lambda w: abs(w - wavelength_nm))]]
+    if len(plane.shape) != 2 or plane.shape[0] * plane.shape[1] > MAX_REGION_SAMPLES:
+        return 0.0
+    values = np.asarray(plane[:, :], dtype=np.float64)
+    values = values[np.isfinite(values)]
+    return float(np.median(values)) if values.size else 0.0
+
+
+def _widened(product: ZarrProduct, look: Quicklook) -> list[tuple[float, float]] | None:
+    """Stretch limits that do not blow sampling noise up into contrast, or ``None`` if those
+    of ``look`` already do not."""
+    wavelengths: tuple[float | None, ...] = look.wavelength_nm or (None,) * len(look.stretch)
+    limits: list[tuple[float, float]] = []
+    widened = False
+    for (low, high), wavelength in zip(look.stretch, wavelengths, strict=False):
+        if not (math.isfinite(low) and math.isfinite(high)):
+            return None
+        middle = low / 2 + high / 2
+        noise = _relative_noise(product, wavelength)
+        least = max(MIN_CONTRAST, MIN_NOISE_SPANS * noise) * abs(middle)
+        if high - low < least:
+            widened = True
+            low, high = middle - least / 2, middle + least / 2
+        elif not low < high:
+            low, high = middle - 0.5, middle + 0.5
+        limits.append((low, high))
+    return limits if widened else None
+
+
 def render_layer(
     project: str | os.PathLike[str],
     product_id: str,
@@ -544,17 +593,26 @@ def render_layer(
         rows = height - row if window[2] is None else window[2]
         cols = width - col if window[3] is None else window[3]
         whole = (row, col, rows, cols) == (0, 0, height, width)
-        look = render_quicklook(
-            source,
-            bands=bands,
-            wavelength_nm=wavelength_nm,
-            percentiles=percentiles,
-            stretch=stretch,
-            gamma=gamma,
-            window=None if whole else (row, col, rows, cols),
-            max_dim=max_dim,
-            transparent_nodata=True,
-        )
+
+        def draw(limits: Sequence[tuple[float, float]] | None) -> Quicklook:
+            return render_quicklook(
+                source,
+                bands=bands,
+                wavelength_nm=wavelength_nm,
+                percentiles=percentiles,
+                stretch=limits,
+                gamma=gamma,
+                window=None if whole else (row, col, rows, cols),
+                max_dim=max_dim,
+                transparent_nodata=True,
+            )
+
+        look = draw(stretch)
+        wider = None
+        if stretch is None and source.dtype.kind == "f":
+            wider = _widened(product, look)
+        if wider is not None:
+            look = draw(wider)
     info = ImageInfo(
         band_indices=look.band_indices,
         wavelength_nm=look.wavelength_nm,
@@ -569,6 +627,7 @@ def render_layer(
         cols=cols,
         width=look.width,
         height=look.height,
+        widened=wider is not None,
     )
     return LayerImage(png=look.png, info=info)
 

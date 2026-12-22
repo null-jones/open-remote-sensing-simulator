@@ -229,3 +229,38 @@ def test_errors_table_covers_every_code() -> None:
     assert found == INTERNAL_CODES | set(STATUS_BY_CODE), json.dumps(
         sorted(found ^ (INTERNAL_CODES | set(STATUS_BY_CODE)))
     )
+
+
+def test_a_stretch_never_turns_noise_into_contrast(
+    client: httpx.Client, server: Server, project: str
+) -> None:
+    """WP-2.3c item 4: the percentile range is at least a few per cent of the value and at
+    least four standard errors of the recorded sampling noise."""
+    rng = np.random.default_rng(5)
+    flat = (100.0 * (1.0 + 0.002 * rng.standard_normal((32, 32, 1)))).astype(np.float32)
+    noisy = flat.copy()
+    ramp = np.linspace(10.0, 100.0, 1024, dtype=np.float32).reshape(32, 32, 1)
+    directory = server.workspace / project / "outputs"
+    write_product(directory, "flat.zarr", cube_layer(flat))
+    noise = Layer("radiance_noise_400nm", np.full((32, 32), 0.05, np.float32), LayerKind.TRUTH, "1")
+    write_product(directory, "noisy.zarr", cube_layer(noisy), noise)
+    write_product(directory, "ramp.zarr", cube_layer(ramp))
+
+    def info(name: str, **params: float) -> dict[str, Any]:
+        url = f"/projects/{project}/products/{name}.zarr/layers/radiance/image.json"
+        response = client.get(url, params={"band": 0, **params})
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    # flat: 2nd to 98th percentile spans 0.8 %; widened to 5 % of the value
+    low, high = info("flat")["stretch"][0]
+    assert info("flat")["widened"] is True
+    assert high - low == pytest.approx(5.0, rel=0.01)
+    # the same picture with 5 % recorded noise: widened to four standard errors
+    low, high = info("noisy")["stretch"][0]
+    assert high - low == pytest.approx(20.0, rel=0.01)
+    # real contrast, and limits given by the person, are left alone
+    assert info("ramp")["widened"] is False
+    given = info("flat", lo=99.9, hi=100.1)
+    assert given["widened"] is False
+    assert given["stretch"] == [[99.9, 100.1]]

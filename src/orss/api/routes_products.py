@@ -48,6 +48,7 @@ _IMAGE_RESPONSES: dict[int | str, dict[str, Any]] = {
             "X-Orss-Bands": _HEADER,
             "X-Orss-Wavelengths-Nm": _HEADER,
             "X-Orss-Stretch": _HEADER,
+            "X-Orss-Widened": _HEADER,
         },
     },
     304: {"description": "The client's copy (If-None-Match) is current."},
@@ -165,6 +166,7 @@ async def image_png(
         "X-Orss-Bands": json.dumps(info.band_indices),
         "X-Orss-Wavelengths-Nm": json.dumps(info.wavelength_nm),
         "X-Orss-Stretch": json.dumps(info.stretch),
+        "X-Orss-Widened": json.dumps(info.widened),
     }
     return Response(image.png, media_type="image/png", headers=headers)
 

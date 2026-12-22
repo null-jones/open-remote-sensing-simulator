@@ -1198,6 +1198,12 @@
             ],
             "title": "Wavelength Nm"
           },
+          "widened": {
+            "default": false,
+            "description": "The percentile limits were closer together than the sampling noise or a few per cent of the value, so they were set further apart.",
+            "title": "Widened",
+            "type": "boolean"
+          },
           "width": {
             "description": "Image width, pixels.",
             "title": "Width",
@@ -2422,6 +2428,11 @@
             "title": "Name",
             "type": "string"
           },
+          "needs_run": {
+            "default": false,
+            "title": "Needs Run",
+            "type": "boolean"
+          },
           "parameters_schema": {
             "additionalProperties": {
               "$ref": "#/components/schemas/JsonValue"
@@ -3399,6 +3410,11 @@
             "description": "Changes when the plan picture may have changed.",
             "title": "Key",
             "type": "string"
+          },
+          "materials_missing": {
+            "default": false,
+            "title": "Materials Missing",
+            "type": "boolean"
           },
           "notes": {
             "default": [],
@@ -7249,6 +7265,11 @@
                 }
               },
               "X-Orss-Wavelengths-Nm": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Orss-Widened": {
                 "schema": {
                   "type": "string"
                 }

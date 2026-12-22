@@ -51,6 +51,7 @@ __all__ = [
     "PreviewSettings",
     "RunPlan",
     "load_run",
+    "materials_configured",
     "open_leaves",
     "open_materials",
     "plan_run",
@@ -136,6 +137,13 @@ def _object_path(scene: SceneSpec, pointer: str | None, message: str) -> str:
             if parts[2].startswith(name):
                 return f"/scatter/{name}"
     return pointer
+
+
+def materials_configured() -> bool:
+    """Whether :func:`open_materials` without a source would find a pack to use."""
+    from orss.materials.starter import OPENSPECLIB_DIR_VARIABLE
+
+    return bool(os.environ.get(MATERIAL_PACK_VARIABLE) or os.environ.get(OPENSPECLIB_DIR_VARIABLE))
 
 
 def open_materials(

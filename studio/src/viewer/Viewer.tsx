@@ -201,6 +201,8 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
               {sharp.stretch.length === 1 ? 'black–white ' : 'ranges '}
               {sharp.stretch.map(([a, b]) => `${format(a, 3)}–${format(b, 3)}`).join(', ')}{' '}
               {unitLabel(layer.unit, layer.kind)}
+              {state.picture && ' · as quicklook.png'}
+              {sharp.widened && ' · widened past the noise'}
             </span>
           )}
           {images.picture && images.picture.downsample > 1 && (

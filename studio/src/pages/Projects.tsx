@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 
 import { api, unwrap } from '../api/client';
 import { Dialog, Empty, Failure, Link, Loading, projectHref, when } from '../components/ui';
-import { createExample, freeSlug, slugify } from '../lib/example';
+import { createExample, EXAMPLES, freeSlug, slugify } from '../lib/example';
 import { navigate } from '../lib/router';
 
 export function Projects() {
@@ -16,20 +16,33 @@ export function Projects() {
     refetchInterval: 5_000,
   });
   const example = useMutation({
-    mutationFn: async () =>
-      createExample(freeSlug('example', projects.data?.projects.map((p) => p.slug) ?? [])),
-    onSuccess: (slug) => {
+    mutationFn: async (which: keyof typeof EXAMPLES) =>
+      createExample(
+        freeSlug('example', projects.data?.projects.map((p) => p.slug) ?? []),
+        EXAMPLES[which],
+      ),
+    onSuccess: (slug, which) => {
       void client.invalidateQueries({ queryKey: ['projects'] });
-      navigate(projectHref(slug, 'documents', 'run', 'flat_site_sentinel2'));
+      navigate(projectHref(slug, 'documents', 'run', EXAMPLES[which].run));
     },
   });
   const all = projects.data?.projects ?? [];
   const needle = filter.trim().toLowerCase();
   const shown = all.filter((p) => `${p.name} ${p.slug}`.toLowerCase().includes(needle));
-  const exampleButton = (
-    <button type="button" disabled={example.isPending} onClick={() => example.mutate()}>
-      {example.isPending ? 'Creating the example…' : 'Create an example project'}
-    </button>
+  const exampleButtons = (
+    <>
+      <button type="button" disabled={example.isPending} onClick={() => example.mutate('carPark')}>
+        {example.isPending ? 'Creating the example…' : 'Create an example project'}
+      </button>
+      <button
+        type="button"
+        disabled={example.isPending}
+        onClick={() => example.mutate('flatSite')}
+        title={EXAMPLES.flatSite.description}
+      >
+        Flat site example
+      </button>
+    </>
   );
   return (
     <div className="page">
@@ -45,7 +58,7 @@ export function Projects() {
           />
         )}
         <span className="spacer" />
-        {all.length > 0 && exampleButton}
+        {all.length > 0 && exampleButtons}
         <button type="button" className="primary" onClick={() => setCreating(true)}>
           New project
         </button>
@@ -62,8 +75,8 @@ export function Projects() {
             every saved version of them, and the images that runs produce.
           </p>
           <p className="row">
-            {exampleButton}
-            <span className="muted">A flat calibration site seen by Sentinel-2A.</span>
+            {exampleButtons}
+            <span className="muted">{EXAMPLES.carPark.description}</span>
           </p>
         </Empty>
       )}

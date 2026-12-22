@@ -819,7 +819,10 @@ export interface components {
              */
             filled: boolean;
             from_revision: components["schemas"]["RevisionInfo"];
-            /** Identical */
+            /**
+             * Identical
+             * @description The two revisions mean the same (same content_hash).
+             */
             identical: boolean;
             kind: components["schemas"]["DocumentKind"];
             /** Name */
@@ -830,6 +833,11 @@ export interface components {
              * @default []
              */
             stringified_integers: string[];
+            /**
+             * Text Identical
+             * @description The two revisions have the same text. False with identical true: only comments or layout differ (see unified_diff).
+             */
+            text_identical: boolean;
             to_revision: components["schemas"]["RevisionInfo"];
             /** Unified Diff */
             unified_diff: string;
@@ -861,7 +869,7 @@ export interface components {
             stringified_integers: string[];
             /**
              * Text
-             * @description Canonical YAML (the exact stored bytes).
+             * @description The stored YAML, exactly: as it was written, comments and layout included. Comments are stored data, not instructions.
              */
             text: string;
         };
@@ -1277,6 +1285,12 @@ export interface components {
             ][];
             /** Wavelength Nm */
             wavelength_nm: number[] | null;
+            /**
+             * Widened
+             * @description The percentile limits were closer together than the sampling noise or a few per cent of the value, so they were set further apart.
+             * @default false
+             */
+            widened: boolean;
             /**
              * Width
              * @description Image width, pixels.
@@ -1769,6 +1783,11 @@ export interface components {
             has_cost_estimate: boolean;
             /** Name */
             name: string;
+            /**
+             * Needs Run
+             * @default false
+             */
+            needs_run: boolean;
             /** Parameters Schema */
             parameters_schema: {
                 [key: string]: components["schemas"]["JsonValue"];
@@ -1824,7 +1843,7 @@ export interface components {
             stringified_integers: string[];
             /**
              * Text
-             * @description Canonical YAML of the patched document when valid.
+             * @description The text that is (or would be) stored for the patched document, when valid.
              */
             text: string | null;
             /**
@@ -2175,7 +2194,7 @@ export interface components {
             author: string;
             /**
              * Content Hash
-             * @description SHA-256 of the canonical document bytes (UTF-8).
+             * @description SHA-256 of the canonical form of the document (UTF-8 YAML): the hash of its meaning. Comments, layout and key order do not change it.
              */
             content_hash: string;
             kind: components["schemas"]["DocumentKind"];
@@ -2195,7 +2214,7 @@ export interface components {
             parent_id: string | null;
             /**
              * Record Version
-             * @description Format version of the revision record (1).
+             * @description Format version of the revision record: 2 when the stored text is not the canonical form (the record then has a text_hash), else 1.
              * @default 1
              */
             record_version: number;
@@ -2209,8 +2228,16 @@ export interface components {
              * @description SHA-256 of this record (including its parent id and content hash).
              */
             revision_id: string;
-            /** Size Bytes */
+            /**
+             * Size Bytes
+             * @description Bytes of the stored text.
+             */
             size_bytes: number;
+            /**
+             * Text Hash
+             * @description SHA-256 of the stored text, comments and layout included (equal to content_hash when the stored text is the canonical form).
+             */
+            text_hash: string;
             /**
              * Timestamp Utc
              * Format: date-time
@@ -2230,6 +2257,11 @@ export interface components {
              * @description Changes when the plan picture may have changed.
              */
             key: string;
+            /**
+             * Materials Missing
+             * @default false
+             */
+            materials_missing: boolean;
             /**
              * Notes
              * @default []
@@ -4166,6 +4198,7 @@ export interface operations {
                     "X-Orss-Downsample"?: string;
                     "X-Orss-Stretch"?: string;
                     "X-Orss-Wavelengths-Nm"?: string;
+                    "X-Orss-Widened"?: string;
                     [name: string]: unknown;
                 };
                 content: {

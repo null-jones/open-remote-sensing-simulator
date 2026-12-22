@@ -1,6 +1,9 @@
 /** The panel beside the image: which product, layer and bands, how stretched, which labels. */
-import type { Schema } from '../api/client';
-import { Failure, projectHref } from '../components/ui';
+import { useQuery } from '@tanstack/react-query';
+
+import { api, unwrap, type Schema } from '../api/client';
+import { Failure, projectHref, when } from '../components/ui';
+import { jobOf, jobTitle, useJobs } from '../lib/jobs';
 import { navigate } from '../lib/router';
 import { format, unitLabel } from './math';
 import type { DisplayState, Product } from './useDisplay';
@@ -26,6 +29,22 @@ export function Controls(props: {
   const { slug, id, product, state, images, bandText } = props;
   const { display, set, layer, wavelengths, bandCount, presets, mode, rgb, shown } = state;
   const { mask, legend } = images;
+  const jobs = useJobs(slug).data?.jobs ?? [];
+  const path = props.products.find((p) => p.product_id === id)?.path;
+  const made = path ? jobOf(jobs, path) : undefined;
+  const result = useQuery({
+    queryKey: ['job-result', made?.job_id],
+    enabled: made?.state === 'succeeded',
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/v1/jobs/{job_id}/result', { params: { path: { job_id: made!.job_id } } }),
+      ),
+  });
+  const notes = (result.data?.result?.['key_warnings'] ?? []) as string[];
+  const title = (p: Schema<'ProductSummary'>) => {
+    const job = jobOf(jobs, p.path);
+    return job ? `${jobTitle(job)} · ${when(job.submitted_utc)}` : p.path.replace('outputs/', '');
+  };
   if (!layer) return null;
 
   return (
@@ -35,7 +54,7 @@ export function Controls(props: {
         <select value={id} onChange={(e) => navigate(projectHref(slug, 'images', e.target.value))}>
           {props.products.map((p) => (
             <option key={p.product_id} value={p.product_id}>
-              {p.path.replace('outputs/', '')}
+              {title(p)}
               {p.partial ? ' (partial)' : ''}
               {p.problem ? ' (unreadable)' : ''}
             </option>
@@ -45,6 +64,16 @@ export function Controls(props: {
           {product.cols} × {product.rows} px
         </small>
       </label>
+      {notes.length > 0 && (
+        <details>
+          <summary>Before you rely on this picture ({notes.length})</summary>
+          <ul>
+            {notes.map((n) => (
+              <li key={n}>{n}</li>
+            ))}
+          </ul>
+        </details>
+      )}
       {product.partial && (
         <p className="notice">The job that wrote this did not succeed: it may be incomplete.</p>
       )}
@@ -135,11 +164,17 @@ export function Controls(props: {
                 min={min}
                 max={max}
                 step={step}
-                value={display[key]}
-                onChange={(e) => set({ [key]: Number(e.target.value) })}
+                value={key === 'gamma' && state.picture ? state.picture.gamma : display[key]}
+                onChange={(e) =>
+                  set({
+                    contrast: 'own',
+                    gamma: state.picture?.gamma ?? display.gamma,
+                    [key]: Number(e.target.value),
+                  })
+                }
               />
               <output className="mono">
-                {display[key]}
+                {key === 'gamma' && state.picture ? state.picture.gamma : display[key]}
                 {suffix}
               </output>
             </label>
@@ -147,7 +182,7 @@ export function Controls(props: {
           <button
             type="button"
             className="small"
-            onClick={() => set({ low: 2, high: 98, gamma: 1 })}
+            onClick={() => set({ low: 2, high: 98, gamma: 1, contrast: undefined })}
           >
             Reset contrast
           </button>

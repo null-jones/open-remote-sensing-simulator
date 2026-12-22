@@ -2,7 +2,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 
 import { api, connection, unwrap, type Schema } from '../api/client';
+import { MaterialsNotice } from '../components/MaterialsNotice';
 import { Dialog, Empty, Failure, Link, Loading, projectHref, when } from '../components/ui';
+import { jobOf, jobsQuery, jobTitle } from '../lib/jobs';
 import { navigate } from '../lib/router';
 import { useDocuments } from './Documents';
 import { JobLog } from './JobLog';
@@ -50,16 +52,7 @@ function useJobStreams(slug: string, jobs: Job[]) {
 }
 
 export function Runs({ slug, job }: { slug: string; job?: string }) {
-  const jobs = useQuery({
-    queryKey: ['jobs', slug],
-    queryFn: () =>
-      unwrap(
-        api.GET('/api/v1/projects/{slug}/jobs', {
-          params: { path: { slug }, query: { limit: 100 } },
-        }),
-      ),
-    refetchInterval: 2_000,
-  });
+  const jobs = useQuery({ ...jobsQuery(slug), refetchInterval: 2_000 });
   const list = jobs.data?.jobs ?? [];
   useJobStreams(slug, list);
   return (
@@ -119,7 +112,7 @@ function JobRow({ slug, job, open }: { slug: string; job: Job; open: boolean }) 
   const [confirming, setConfirming] = useState(false);
   const products = useQuery({
     queryKey: ['products', slug],
-    enabled: open && !active,
+    enabled: job.state === 'succeeded' || (open && !active),
     queryFn: () =>
       unwrap(
         api.GET('/api/v1/projects/{slug}/products', {
@@ -127,7 +120,7 @@ function JobRow({ slug, job, open }: { slug: string; job: Job; open: boolean }) 
         }),
       ),
   });
-  const made = products.data?.products.find((p) => p.path.startsWith(`${job.output_path}/`));
+  const made = products.data?.products.find((p) => jobOf([job], p.path));
   const refresh = () => void client.invalidateQueries({ queryKey: ['jobs', slug] });
   const cancel = useMutation({
     mutationFn: () =>
@@ -142,7 +135,7 @@ function JobRow({ slug, job, open }: { slug: string; job: Job; open: boolean }) 
     onSuccess: refresh,
   });
   const percent = Math.round(job.progress.fraction * 100);
-  const title = job.label || job.operation;
+  const title = jobTitle(job);
   const state = job.cancel_requested && active ? 'cancelling' : job.state;
   return (
     <li className={`job ${job.state}`} data-testid="job">
@@ -159,6 +152,15 @@ function JobRow({ slug, job, open }: { slug: string; job: Job; open: boolean }) 
         <span className="muted mono">{duration(job, now)}</span>
         <span className="muted">{when(job.submitted_utc)}</span>
         <span className="spacer" />
+        {made && job.state === 'succeeded' && (
+          <button
+            type="button"
+            className="small primary"
+            onClick={() => navigate(projectHref(slug, 'images', made.product_id))}
+          >
+            Open image
+          </button>
+        )}
         {active && (
           <button type="button" disabled={job.cancel_requested} onClick={() => cancel.mutate()}>
             {job.cancel_requested ? 'Cancelling…' : 'Cancel'}
@@ -222,10 +224,7 @@ function JobRow({ slug, job, open }: { slug: string; job: Job; open: boolean }) 
                 <dt>Output</dt>
                 <dd>
                   <span className="mono">{job.output_path}</span>
-                  {job.outputs_partial && <span className="caution"> (partial)</span>}{' '}
-                  {made && (
-                    <Link to={projectHref(slug, 'images', made.product_id)}>Open its image</Link>
-                  )}
+                  {job.outputs_partial && <span className="caution"> (partial)</span>}
                 </dd>
               </>
             )}
@@ -312,8 +311,27 @@ function StartJob({ slug }: { slug: string }) {
   });
   const documents = useDocuments(slug);
   const runs = documents.data?.documents.filter((d) => d.kind === 'run') ?? [];
-  const operation = operations.data?.find((o) => o.name === chosen) ?? operations.data?.[0];
-  const fields = operation ? parameters(operation) : [];
+  const operation =
+    operations.data?.find((o) => o.name === chosen) ??
+    operations.data?.find((o) => o.name === 'render.run') ??
+    operations.data?.[0];
+  // A simulation is of one run, and a preview unless the person asks for the full picture.
+  const needsRun = !!operation?.needs_run;
+  const runName = run || (needsRun ? (runs[0]?.name ?? '') : '');
+  const fields = operation
+    ? parameters(operation).map((f) => (f.name === 'preview' ? { ...f, initial: 'true' } : f))
+    : [];
+  const check = useQuery({
+    queryKey: ['run-check', slug, runName],
+    enabled: needsRun && !!runName,
+    retry: false,
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/v1/projects/{slug}/runs/{name}/check', {
+          params: { path: { slug, name: runName } },
+        }),
+      ),
+  });
   const body = () =>
     Object.fromEntries(
       fields.flatMap((f) => {
@@ -348,7 +366,7 @@ function StartJob({ slug }: { slug: string }) {
           body: {
             operation: operation!.name,
             parameters: params,
-            run_name: run || null,
+            run_name: runName || null,
             label: label || null,
             inputs: [],
           },
@@ -419,20 +437,27 @@ function StartJob({ slug }: { slug: string }) {
           {f.help && <small>{f.help.replaceAll('``', '')}</small>}
         </label>
       ))}
-      {runs.length > 0 && (
+      {(runs.length > 0 || needsRun) && (
         <label className="field">
           <span>
-            Pin a run document <span className="muted">(optional)</span>
+            {needsRun ? (
+              'Run'
+            ) : (
+              <>
+                Pin a run document <span className="muted">(optional)</span>
+              </>
+            )}
           </span>
-          <select value={run} onChange={(e) => setRun(e.target.value)}>
-            <option value="">None</option>
+          <select value={runName} required={needsRun} onChange={(e) => setRun(e.target.value)}>
+            {!needsRun && <option value="">None</option>}
             {runs.map((r) => (
               <option key={r.name}>{r.name}</option>
             ))}
           </select>
-          <small>Records exactly which revisions this job used.</small>
+          {!needsRun && <small>Records exactly which revisions this job used.</small>}
         </label>
       )}
+      {check.data?.materials_missing && <MaterialsNotice />}
       <label className="field">
         <span>
           Label <span className="muted">(optional)</span>

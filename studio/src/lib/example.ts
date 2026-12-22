@@ -20,32 +20,49 @@ export function freeSlug(wanted: string, taken: (string | null | undefined)[]): 
   }
 }
 
-// The run refers to its scene, so the scene is saved first.
-const DOCUMENTS: readonly [Kind, string][] = [
-  ['scene', 'flat_site'],
-  ['run', 'flat_site_sentinel2'],
-];
+interface Example {
+  name: string;
+  description: string;
+  run: string;
+  /** In the order they refer to each other. */
+  documents: readonly (readonly [Kind, string])[];
+}
+
+export const EXAMPLES = {
+  carPark: {
+    name: 'Example: car park',
+    description: 'A car park seen by a multispectral camera on a drone.',
+    run: 'car_park_demo',
+    documents: [
+      ['sensor', 'uav_multispectral'],
+      ['scene', 'car_park_demo'],
+      ['run', 'car_park_demo'],
+    ],
+  },
+  flatSite: {
+    name: 'Example: flat calibration site',
+    description: 'The shipped flat-site scene and Sentinel-2A run.',
+    run: 'flat_site_sentinel2',
+    documents: [
+      ['scene', 'flat_site'],
+      ['run', 'flat_site_sentinel2'],
+    ],
+  },
+} as const satisfies Record<string, Example>;
 
 /** A project filled with the shipped example documents. */
-export async function createExample(slug: string): Promise<string> {
-  await unwrap(
-    api.POST('/api/v1/projects', {
-      body: {
-        slug,
-        name: 'Example: flat calibration site',
-        description: 'The shipped flat-site scene and Sentinel-2A run.',
-      },
-    }),
-  );
-  for (const [kind, name] of DOCUMENTS) {
-    const example = await unwrap(
+export async function createExample(slug: string, example: Example): Promise<string> {
+  const { name: title, description } = example;
+  await unwrap(api.POST('/api/v1/projects', { body: { slug, name: title, description } }));
+  for (const [kind, name] of example.documents) {
+    const shipped = await unwrap(
       api.GET('/api/v1/examples/{kind}/{name}', { params: { path: { kind, name } } }),
     );
     await unwrap(
       api.PUT('/api/v1/projects/{slug}/documents/{kind}/{name}', {
         params: { path: { slug, kind, name } },
         body: {
-          content: example.text,
+          content: shipped.text,
           author: 'studio',
           message: 'From the shipped example',
           dry_run: false,

@@ -12,9 +12,14 @@ test('an empty workspace offers an example, and projects can be created and open
   await shot(page, '01-projects-empty');
 
   await page.getByRole('button', { name: 'Create an example project' }).click();
-  await expect(page).toHaveURL(/\/p\/example\/documents\/run\/flat_site_sentinel2/);
+  await expect(page).toHaveURL(/\/p\/example\/documents\/run\/car_park_demo/);
   await expect(page.getByText(/Saved · revision 1/)).toBeVisible();
   await expect(page.getByText('No problems')).toBeVisible();
+
+  await page.getByRole('link', { name: 'ORSS Studio' }).click();
+  await page.getByRole('button', { name: 'Flat site example' }).click();
+  await expect(page).toHaveURL(/\/p\/example-2\/documents\/run\/flat_site_sentinel2/);
+  await expect(page.getByText(/Saved · revision 1/)).toBeVisible();
 
   await page.getByRole('link', { name: 'ORSS Studio' }).click();
   await page.getByRole('button', { name: 'New project' }).click();
