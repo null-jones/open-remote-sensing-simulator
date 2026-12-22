@@ -24,8 +24,13 @@ UV_PYTHON_DOWNLOADS = "never"
 COVERAGE_RCFILE = "{{config_root}}/pyproject.toml"
 
 [tasks.setup]
-description = "Install pinned tools and the locked Python environment"
+description = "Install pinned tools and the locked environment, with a renderer and the sun reader"
+# scripts/sync.py adds the extras `render` and `solar` and keeps those already installed.
 # Also builds the Rust core (orss-core) where the pinned toolchain is there (scripts/rust.py).
+run = ["mise install", "python scripts/sync.py", "python scripts/rust.py build"]
+
+[tasks.setup-slim]
+description = "setup without any extra: no renderer (CI jobs that test ORSS without one)"
 run = ["mise install", "uv sync --locked", "python scripts/rust.py build"]
 
 [tasks.fmt]

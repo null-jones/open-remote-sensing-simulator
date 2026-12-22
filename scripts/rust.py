@@ -120,7 +120,8 @@ def build(environ: Mapping[str, str]) -> None:
     if env is None:
         return
     # uv builds the wheel again only when the sources changed (rust/python/pyproject.toml).
-    _run(["uv", "sync", "--locked", "--extra", "core"], env)
+    # --inexact: the exact sync before this one chose the extras; keep them
+    _run(["uv", "sync", "--locked", "--inexact", "--extra", "core"], env)
     _say("orss-core is installed")
 
 
