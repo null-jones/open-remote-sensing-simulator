@@ -13,9 +13,11 @@ objects), because it holds 32-bit floats: 1 mm at 10 km from the scene origin wo
 import hashlib
 import io
 import math
+import pickle
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -58,6 +60,7 @@ from orss.services.scene3d.models import (
     ViewSun,
     ViewTexture,
 )
+from orss.services.view_cache import cached_arrays, digest_of
 
 __all__ = [
     "DEFAULT_TEXTURE_PX",
@@ -92,6 +95,12 @@ _FINEST_TEXEL_M = 0.005
 _MEAN_SAMPLES = 16
 _MIN_GROUND_M = 20.0
 _CHUNK = 250_000
+_COARSE_STEP = 4
+"""A first, coarse bake has this many times fewer texels per side."""
+_KEPT_POINTS = 4_000
+"""Textures with fewer points are quicker made than read."""
+_KEPT_FACES = 5_000
+"""So are joined meshes with fewer faces."""
 _TEXTURE_BYTES = 24 * 1024 * 1024
 """Kept of :data:`MAX_GLB_BYTES` for textures and the rest, when choosing what to draw."""
 #: linear colours of the "no colour" pattern: magenta and near black
@@ -206,10 +215,42 @@ def _bake(
     width: int,
     height: int,
     samples: int,
+    state: bytes | None = None,
 ) -> FloatArray:
     """Mean linear colour ``(height, width, 3)`` of each texel, row 0 at the north edge: the
     abundance-weighted mean at ``samples x samples`` points a texel. Materials without a colour
-    show the pattern in proportion to their share."""
+    show the pattern in proportion to their share. With the surface's ``state``
+    (:func:`_state`), all but the smallest are kept between runs."""
+    if state is None or width * height * samples * samples < _KEPT_POINTS:
+        return _baked(surface, colours, rect, width, height, samples)
+    key = digest_of(
+        "bake",
+        state,
+        repr([c.rgb for c in colours]),
+        repr((rect, width, height, samples)),
+    )
+    made = cached_arrays(
+        key,
+        # in single precision: half the room, and far finer than the texture's 8 bits
+        lambda: {"rgb": _baked(surface, colours, rect, width, height, samples).astype(np.float32)},
+    )
+    return made["rgb"]
+
+
+def _state(surface: CompiledSurface) -> bytes:
+    """What the weights of a surface are made from. Take it before the surface is first
+    evaluated: evaluation builds indexes that would be part of it."""
+    return pickle.dumps((surface._fields, surface._paints, surface._dirt, surface._dirt_row))
+
+
+def _baked(
+    surface: CompiledSurface,
+    colours: list[_Colour],
+    rect: tuple[float, float, float, float],
+    width: int,
+    height: int,
+    samples: int,
+) -> FloatArray:
     west, south, east, north = rect
     xs = west + (np.arange(width * samples) + 0.5) * (east - west) / (width * samples)
     ys = north - (np.arange(height * samples) + 0.5) * (north - south) / (height * samples)
@@ -240,12 +281,15 @@ def _mixed(rgb: tuple[float, float, float], colours: list[_Colour]) -> _Colour:
 
 
 def _mean_colour(
-    surface: CompiledSurface, colours: list[_Colour], rect: tuple[float, float, float, float]
+    surface: CompiledSurface,
+    colours: list[_Colour],
+    rect: tuple[float, float, float, float],
+    state: bytes,
 ) -> _Colour:
     reason = next((c.reason for c in colours if c.rgb is None), None)
     if reason:
         return _Colour(None, reason)
-    pixels = _bake(surface, colours, rect, 1, 1, _MEAN_SAMPLES * 4)
+    pixels = _bake(surface, colours, rect, 1, 1, _MEAN_SAMPLES * 4, state)
     r, g, b = (float(v) for v in pixels[0, 0])
     return _mixed((r, g, b), colours)
 
@@ -253,7 +297,8 @@ def _mean_colour(
 class _Budget:
     """Texture points left: a cap on count, and on the time the surfaces are expected to take."""
 
-    def __init__(self) -> None:
+    def __init__(self, coarse: bool = False) -> None:
+        self.coarse = coarse
         self.points = float(MAX_BAKE_POINTS)
         self.seconds = BAKE_SECONDS
 
@@ -275,6 +320,10 @@ class _Budget:
         used = columns * rows * samples * samples
         self.points = max(self.points - used, 0.0)
         self.seconds = max(self.seconds - used * cost / 1e6, 0.0)
+        if self.coarse:  # charged as in full, so that the full view shares out the same
+            columns = max(math.ceil(columns / _COARSE_STEP), 4)
+            rows = max(math.ceil(rows / _COARSE_STEP), 4)
+            samples = 2
         return columns, rows, samples
 
 
@@ -382,6 +431,7 @@ class _Writer:
         self.mesh_of: dict[tuple[object, ...], int] = {}
         self._parts: dict[tuple[str, int, bool], Primitive] = {}
         self.stored = 0
+        self.states = {id(surface): _state(surface) for surface in compiled.surfaces}
 
     def shared_part(
         self, key: str, number: int, mesh: ViewMesh, faces: NDArray[np.int64], material: int
@@ -469,7 +519,7 @@ class _Writer:
                 float(max(north, south + _FINEST_TEXEL_M)))  # fmt: skip
         colours = self.surface_colours(surface, placed.obj.instance_id)
         if self.textured >= MAX_TEXTURED_OBJECTS:
-            return None, rect, _mean_colour(surface, colours, rect)
+            return None, rect, _mean_colour(surface, colours, rect, self.states[id(surface)])
         self.textured += 1
         layered = self.scene.materials[material]
         assert isinstance(layered, LayeredMaterial)  # noqa: S101 - checked by is_layered
@@ -480,7 +530,7 @@ class _Writer:
             _OBJECT_TEXTURE_PX,
             0.25,
         )
-        pixels = _bake(surface, colours, rect, columns, rows, samples)
+        pixels = _bake(surface, colours, rect, columns, rows, samples, self.states[id(surface)])
         texture = self.glb.texture(_png(_srgb8(pixels)))
         self.textures.append(
             ViewTexture(
@@ -565,6 +615,46 @@ def _primitive_of(
     chosen = mesh.faces[faces]
     smooth = getattr(mesh, "normals", None)
     corner_uvs = mesh.uvs if textured and uvs is None else None
+
+    def joined_arrays() -> dict[str, NDArray[Any]]:
+        made = _joined(mesh, faces, chosen, smooth, corner_uvs, uvs)
+        # at the GLB's own precision and index size: half the room in the cache
+        return {
+            name: value.astype(np.uint32 if name == "indices" else np.float32)
+            for name, value in made.items()
+            if value is not None
+        }
+
+    if len(faces) < _KEPT_FACES:
+        arrays = joined_arrays()
+    else:
+        key = digest_of(
+            "mesh",
+            mesh.vertices,
+            chosen,
+            None if smooth is None else smooth[faces],
+            None if corner_uvs is None else corner_uvs[faces],
+            uvs,
+        )
+        arrays = cached_arrays(key, joined_arrays)
+    return Primitive(
+        arrays["positions"],
+        arrays["indices"],
+        material,
+        arrays.get("uvs"),
+        arrays.get("normals"),
+    )
+
+
+def _joined(
+    mesh: ViewMesh,
+    faces: NDArray[np.int64],
+    chosen: NDArray[np.int64],
+    smooth: FloatArray | None,
+    corner_uvs: FloatArray | None,
+    uvs: FloatArray | None,
+) -> dict[str, NDArray[Any] | None]:
+    """The arrays of :func:`_primitive_of`."""
     if corner_uvs is not None or smooth is not None:  # per corner: join the equal ones
         columns = [mesh.vertices[chosen].reshape(-1, 3)]
         if smooth is not None:
@@ -578,20 +668,19 @@ def _primitive_of(
         found, joined = _join(singles)
         corners = found.astype(np.float64)
         rest = corners[:, 3:]
-        return Primitive(
-            corners[:, :3],
-            joined.reshape(-1, 3),
-            material,
-            rest[:, -2:] if corner_uvs is not None or uvs is not None else None,
-            None if smooth is None else rest[:, :3],
-        )
+        return {
+            "positions": corners[:, :3],
+            "indices": joined.reshape(-1, 3),
+            "uvs": rest[:, -2:] if corner_uvs is not None or uvs is not None else None,
+            "normals": None if smooth is None else rest[:, :3],
+        }
     used, indices = np.unique(chosen, return_inverse=True)
-    return Primitive(
-        mesh.vertices[used],
-        indices.reshape(-1, 3),
-        material,
-        None if uvs is None else uvs[used],
-    )
+    return {
+        "positions": mesh.vertices[used],
+        "indices": indices.reshape(-1, 3),
+        "uvs": None if uvs is None else uvs[used],
+        "normals": None,
+    }
 
 
 @dataclass(frozen=True)
@@ -628,6 +717,7 @@ def view_of(
     spectra: SpectrumLookup | None = None,
     pack_problem: str | None = None,
     texture_px: int = DEFAULT_TEXTURE_PX,
+    coarse: bool = False,
     notes: tuple[str, ...] = (),
 ) -> SceneView:
     """The view of an expanded scene (no ``scatter``).
@@ -636,7 +726,8 @@ def view_of(
     placeholder. ``spectra`` supplies ``library`` and ``class`` spectra; without it they are
     shown in a placeholder grey (``pack_problem`` says why a configured pack was not read) and no
     colour. ``texture_px`` is the longest side of the ground texture, at most
-    :data:`MAX_TEXTURE_PX`.
+    :data:`MAX_TEXTURE_PX`. ``coarse`` bakes layered surfaces with a sixteenth of the texels,
+    for a first picture: ``info.coarse`` then says that the full view will differ.
 
     Raises:
         ViewTooLargeError: more triangles or bytes than the view draws.
@@ -716,7 +807,7 @@ def view_of(
 
     compiled = compile_scene(scene, mesh_bounds)
     colours = _Colours(scene, spectra)
-    budget = _Budget()
+    budget = _Budget(coarse)
     writer = _Writer(scene, compiled, colours, origin, budget)
 
     # The ground first: it gets the largest share of the texture budget.
@@ -858,6 +949,7 @@ def view_of(
         camera=camera_info,
         sun=sun,
         textures=tuple(writer.textures),
+        coarse=coarse and bool(writer.textures),
         triangles=writer.triangles,
         stored_triangles=writer.stored,
         glb_bytes=len(glb),
@@ -991,7 +1083,9 @@ def _place(writer: _Writer, key: str, kind: _Kind, placed: _Placed) -> tuple[_Co
             if writer.is_layered(name):
                 west, south = placed.translation[:2] + writer.origin[:2]
                 colours = writer.surface_colours(surface, obj.instance_id)
-                colour = _mean_colour(surface, colours, (west, south, west + 1, south + 1))
+                colour = _mean_colour(
+                    surface, colours, (west, south, west + 1, south + 1), writer.states[id(surface)]
+                )
             else:
                 colour = writer.solid_colour(surface, obj.instance_id)
             alpha = 0.55 if kind.placeholder else 1.0
@@ -1144,7 +1238,9 @@ def _ground(
             columns, rows, samples = writer.budget.size(
                 cost, rect[2] - rect[0], rect[3] - rect[1], side, share
             )
-            pixels = _bake(surface, colours, rect, columns, rows, samples)
+            pixels = _bake(
+                surface, colours, rect, columns, rows, samples, writer.states[id(surface)]
+            )
             index = writer.glb.material(
                 f"surface:{label}", texture=writer.glb.texture(_png(_srgb8(pixels)))
             )
@@ -1169,7 +1265,7 @@ def _ground(
                 ]
                 around = [r for r in around if r[2] - r[0] > 1e-9 and r[3] - r[1] > 1e-9]
                 plate(around, index, view, "ground (surroundings)")
-        colour = _mean_colour(surface, colours, detail)
+        colour = _mean_colour(surface, colours, detail, writer.states[id(surface)])
     return ViewGround(
         material=scene.ground.material,
         semantic_class=scene.ground.semantic_class,

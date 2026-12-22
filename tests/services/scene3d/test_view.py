@@ -322,7 +322,7 @@ def test_the_texture_budget_bounds_the_points_evaluated(monkeypatch) -> None:
     seen = []
     original = view_module._bake
 
-    def bake(surface, colours, rect, width, height, samples):
+    def bake(surface, colours, rect, width, height, samples, state=None):
         seen.append(width * height * samples * samples)
         return original(surface, colours, rect, width, height, samples)
 
@@ -528,3 +528,48 @@ def test_the_vertex_join_is_right_even_if_hashes_collide(monkeypatch: pytest.Mon
     found, place = view_module._join(rows)
     assert np.array_equal(found, rows[::-1])
     assert np.array_equal(found[place], rows)
+
+
+def test_the_coarse_first_picture_has_the_colours_of_the_full_one() -> None:
+    """WP-2.3e: the refinement does not change how bright a surface looks."""
+    car = {**box(5, 4, 0.5, [3, 2, 1], 1), "material": "car_park"}
+    full = draw(layered_scene(car=car))
+    coarse = draw(layered_scene(car=car), coarse=True)
+    assert coarse.info.coarse
+    assert not full.info.coarse
+    assert coarse.info.revision == full.info.revision
+    sizes = {t.target: (t.width, t.height) for t in full.info.textures}
+    assert len(sizes) >= 2  # the ground and the object
+    for texture in coarse.info.textures:
+        wide, high = sizes[texture.target]
+        assert texture.width <= wide // 3
+        assert texture.height <= high // 3
+        name = f"surface:{texture.target}"
+        means = [
+            linear(texture_of(Glb(v.glb), name).astype(float)).reshape(-1, 3).mean(axis=0)
+            for v in (coarse, full)
+        ]
+        # 0.01 of linear reflectance: under 3 levels of sRGB in a surface of 0.2
+        assert means[0] == pytest.approx(means[1], abs=0.01), texture.target
+
+
+def test_a_scene_with_nothing_to_bake_has_no_coarse_view() -> None:
+    assert not draw(scene_of({"a": box(0, 0, 1, [1, 1, 1], 1)}), coarse=True).info.coarse
+
+
+def test_a_view_made_from_kept_textures_and_meshes_is_the_same(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.3e: the second build reads what the first one baked."""
+    monkeypatch.setattr(view_module, "_KEPT_POINTS", 1)
+    monkeypatch.setattr(view_module, "_KEPT_FACES", 1)
+    car = {**box(5, 4, 0.5, [3, 2, 1], 1), "material": "car_park"}
+    without = draw(layered_scene(car=car)).glb
+    monkeypatch.setenv("ORSS_VIEW_CACHE", str(tmp_path))
+    first = draw(layered_scene(car=car)).glb
+    entries = sorted(p.name for p in tmp_path.iterdir())
+    monkeypatch.setattr(view_module, "_baked", lambda *a: pytest.fail("baked again"))
+    monkeypatch.setattr(view_module, "_joined", lambda *a: pytest.fail("joined again"))
+    assert draw(layered_scene(car=car)).glb == first == without
+    assert sorted(p.name for p in tmp_path.iterdir()) == entries
+    assert len(entries) > 3

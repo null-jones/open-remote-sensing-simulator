@@ -76,6 +76,8 @@ const canvas = (page: Page) => page.getByRole('application');
 async function drawn(page: Page) {
   await expect(canvas(page)).toHaveAttribute('data-frames', /\d+/);
   await expect(page.locator('.view3d-progress')).toHaveCount(0);
+  // Not the coarse first picture: the full one.
+  await expect(canvas(page)).toHaveAttribute('data-detail', 'full');
 }
 
 /** What is behind the information button beside "Preview". */
@@ -768,4 +770,31 @@ test('objects shown as boxes are marked, and the button says why', async ({ page
   );
   await expect(page.getByText('shown as a box')).toBeVisible();
   await shot(page, '3d-boxes-dark');
+});
+
+test('a coarse picture comes first and sharpens without moving the camera', async ({
+  page,
+  request,
+}) => {
+  await project(request, 'sharp');
+  await saveExample(request, 'sharp', 'scene', 'car_park_worn');
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/view3d?*detail=full*', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('/p/sharp/view3d/scene/car_park_worn');
+  await expect(canvas(page)).toHaveAttribute('data-detail', 'first');
+  await expect(page.getByText('Sharpening…')).toBeVisible();
+  await canvas(page).focus();
+  for (let i = 0; i < 4; i += 1) await page.keyboard.press('ArrowLeft');
+  const turned = await at(page, [10, 0, 0]);
+  await shot(page, '3d-first-dark');
+  release();
+  await expect(canvas(page)).toHaveAttribute('data-detail', 'full');
+  await expect(page.getByText('Sharpening…')).toHaveCount(0);
+  const after = await at(page, [10, 0, 0]);
+  expect(Math.hypot(after.x - turned.x, after.y - turned.y)).toBeLessThan(1);
+  await shot(page, '3d-sharp-dark');
 });

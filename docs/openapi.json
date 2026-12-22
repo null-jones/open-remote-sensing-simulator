@@ -3669,6 +3669,11 @@
               }
             ]
           },
+          "coarse": {
+            "description": "Layered surfaces are baked coarsely; ask for full detail.",
+            "title": "Coarse",
+            "type": "boolean"
+          },
           "glb_bytes": {
             "title": "Glb Bytes",
             "type": "integer"
@@ -3788,6 +3793,7 @@
           "camera",
           "sun",
           "textures",
+          "coarse",
           "triangles",
           "stored_triangles",
           "glb_bytes",
@@ -7906,6 +7912,22 @@
               "title": "Texture",
               "type": "integer"
             }
+          },
+          {
+            "description": "`first` answers as soon as it can, with layered surfaces baked coarsely unless the full view is already at hand (`coarse` says which).",
+            "in": "query",
+            "name": "detail",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "description": "`first` answers as soon as it can, with layered surfaces baked coarsely unless the full view is already at hand (`coarse` says which).",
+              "enum": [
+                "first",
+                "full"
+              ],
+              "title": "Detail",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -8007,6 +8029,22 @@
               "minimum": 64,
               "title": "Texture",
               "type": "integer"
+            }
+          },
+          {
+            "description": "`first` answers as soon as it can, with layered surfaces baked coarsely unless the full view is already at hand (`coarse` says which).",
+            "in": "query",
+            "name": "detail",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "description": "`first` answers as soon as it can, with layered surfaces baked coarsely unless the full view is already at hand (`coarse` says which).",
+              "enum": [
+                "first",
+                "full"
+              ],
+              "title": "Detail",
+              "type": "string"
             }
           }
         ],

@@ -2372,6 +2372,11 @@ export interface components {
                 number
             ];
             camera: components["schemas"]["ViewCamera"] | null;
+            /**
+             * Coarse
+             * @description Layered surfaces are baked coarsely; ask for full detail.
+             */
+            coarse: boolean;
             /** Glb Bytes */
             glb_bytes: number;
             ground: components["schemas"]["ViewGround"];
@@ -4559,6 +4564,8 @@ export interface operations {
                 run?: string | null;
                 /** @description Longest side of the ground texture. */
                 texture?: number;
+                /** @description `first` answers as soon as it can, with layered surfaces baked coarsely unless the full view is already at hand (`coarse` says which). */
+                detail?: "first" | "full";
             };
             header?: never;
             path: {
@@ -4611,6 +4618,8 @@ export interface operations {
                 run?: string | null;
                 /** @description Longest side of the ground texture. */
                 texture?: number;
+                /** @description `first` answers as soon as it can, with layered surfaces baked coarsely unless the full view is already at hand (`coarse` says which). */
+                detail?: "first" | "full";
             };
             header?: never;
             path: {

@@ -101,6 +101,7 @@ class SceneViewInfo(_Model):
     camera: ViewCamera | None
     sun: ViewSun | None
     textures: tuple[ViewTexture, ...]
+    coarse: bool = Field(description="Layered surfaces are baked coarsely; ask for full detail.")
     triangles: int = Field(description="Triangles drawn, every copy counted.")
     stored_triangles: int = Field(description="Triangles held, a repeated model counted once.")
     glb_bytes: int

@@ -89,31 +89,48 @@ export function View3D(props: { slug: string; kind?: string; name?: string }) {
 
 function Scene3D({ slug, source, choices }: { slug: string; source: Source; choices: string[] }) {
   const query = { [source.kind]: source.name } as { scene?: string; run?: string };
-  const info = useQuery({
+  const ask = async (detail: 'first' | 'full') =>
+    (await unwrap(
+      api.GET('/api/v1/projects/{slug}/view3d', {
+        params: { path: { slug }, query: { ...query, detail } },
+      }),
+    )) as Info;
+  // `first` comes back quickly, with coarse surfaces if the full view is not ready yet.
+  const first = useQuery({
     queryKey: ['view3d', slug, source.kind, source.name],
-    queryFn: async () =>
-      (await unwrap(
-        api.GET('/api/v1/projects/{slug}/view3d', { params: { path: { slug }, query } }),
-      )) as Info,
+    queryFn: () => ask('first'),
     // Saving the document (here or elsewhere) changes the revision, and the picture follows.
     refetchInterval: (q) => (q.state.error ? 5_000 : 2_500),
     retry: false,
   });
+  const [shownCoarse, setShownCoarse] = useState<string>();
+  const sharp = useQuery({
+    queryKey: ['view3d-full', slug, source.kind, source.name, first.data?.revision],
+    // Asked for once the coarse picture is on screen.
+    enabled: !!first.data?.coarse && shownCoarse === first.data.revision,
+    staleTime: Infinity,
+    gcTime: 30_000,
+    retry: 1,
+    queryFn: () => ask('full'),
+  });
+  const full = sharp.data?.revision === first.data?.revision ? sharp.data : undefined;
+  const info = { data: full ?? first.data, error: first.error, refetch: first.refetch };
   const revision = info.data?.revision;
+  const coarse = info.data?.coarse ?? false;
   const model = useQuery({
-    queryKey: ['view3d-model', slug, source.kind, source.name, revision],
+    queryKey: ['view3d-model', slug, source.kind, source.name, revision, coarse],
     enabled: !!revision,
     staleTime: Infinity,
     gcTime: 30_000,
     placeholderData: keepPreviousData,
     retry: false,
     queryFn: async () => {
-      const params = new URLSearchParams(query as Record<string, string>);
+      const params = new URLSearchParams({ ...query, detail: coarse ? 'first' : 'full' });
       const response = await send(
         `/api/v1/projects/${encodeURIComponent(slug)}/view3d/model.glb?${params}`,
       );
       if (!response.ok) throw await failure(response);
-      return { data: await response.arrayBuffer(), revision: revision! };
+      return { data: await response.arrayBuffer(), revision: revision!, coarse };
     },
   });
 
@@ -183,18 +200,20 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
     const data = model.data;
     const described = info.data;
     if (!stage.current || !data || !described || data.revision !== described.revision) return;
+    if (data.coarse !== described.coarse) return;
     stage.current
       .load(data.data.slice(0), described, shownFor.current === id)
       .then(() => {
         shownFor.current = id;
         setShownLabel(`${source.kind} ${source.name}`);
         setBroken(undefined);
-        setDrawn(data.revision);
+        setDrawn(`${data.revision}${data.coarse ? ' coarse' : ''}`);
+        if (data.coarse) setShownCoarse(data.revision);
       })
       .catch((error: unknown) => setBroken(error));
     // The description of one revision does not change, so the revision is what matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model.data, revision]);
+  }, [model.data, revision, coarse]);
 
   useEffect(() => stage.current?.setMode(mode), [mode, drawn]);
   useEffect(() => stage.current?.setExposure(exposure), [exposure, drawn]);
@@ -247,7 +266,7 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
   const data = info.data;
   const boxes = data?.objects.filter((o) => o.simplified).length ?? 0;
   const error = broken ?? info.error ?? model.error;
-  const loading = !noWebGL && !error && (!data || drawn !== data.revision);
+  const loading = !noWebGL && !error && (!data || drawn?.split(' ')[0] !== data.revision);
   const [kindLabel, label] = [source.kind, source.name];
   const old = shownLabel && shownLabel !== `${kindLabel} ${label}` ? shownLabel : undefined;
   const step = !data
@@ -293,6 +312,11 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
             {data && <AboutScene info={data} />}
           </About>
         </span>
+        {coarse && !sharp.error && (
+          <span className="view3d-mark" role="status">
+            Sharpening…
+          </span>
+        )}
         {boxes > 0 && (
           <span className="view3d-mark warning">
             {boxes} as boxes
@@ -378,6 +402,7 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
           <canvas
             ref={canvas}
             style={shape}
+            data-detail={drawn?.endsWith('coarse') ? 'first' : drawn && 'full'}
             tabIndex={0}
             role="application"
             aria-label={`3D view of ${kindLabel} ${label}. Arrows turn, Shift with arrows moves, plus and minus zoom, R resets, T looks from above, S looks from the sensor, brackets step through the objects. The list beside it says what is there.`}
