@@ -30,6 +30,8 @@ jobs:
     name: check (ubuntu)
     runs-on: ubuntu-24.04
     timeout-minutes: 45  # 22 to 31 minutes on two cores, depending on the machine
+    env:
+      ORSS_REQUIRE_RUST: "1"  # a missing toolchain or core is a failure here, never a skip
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,6 +42,16 @@ jobs:
           version: 2026.12.4
           install: true
           cache: true
+      - name: Cache the Rust build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            rust/target
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'rust/Cargo.lock') }}-${{ hashFiles('rust/**/*.rs', 'rust/**/*.toml') }}
+          restore-keys: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'rust/Cargo.lock') }}-
+      - name: Rust toolchain
+        run: mise run rust-install
       - name: Setup
         run: mise run setup
       - name: Check
@@ -52,6 +64,9 @@ jobs:
           else
             mise run check
           fi
+      # The wheel is built from what `setup` compiled, so this costs little.
+      - name: Wheel
+        run: mise run rust-wheel
 
   # macOS minutes are expensive on private repositories: manual dispatch only.
   check-macos:
@@ -59,6 +74,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 30
+    env:
+      ORSS_REQUIRE_RUST: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,6 +86,16 @@ jobs:
           version: 2026.12.4
           install: true
           cache: true
+      - name: Cache the Rust build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            rust/target
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'rust/Cargo.lock') }}-${{ hashFiles('rust/**/*.rs', 'rust/**/*.toml') }}
+          restore-keys: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'rust/Cargo.lock') }}-
+      - name: Rust toolchain
+        run: mise run rust-install
       - name: Setup
         run: mise run setup
       - name: Check
@@ -81,6 +108,67 @@ jobs:
           else
             mise run check
           fi
+      # The wheel is built from what `setup` compiled, so this costs little.
+      - name: Wheel
+        run: mise run rust-wheel
+
+  # macOS minutes count tenfold on a private repository, so the macOS wheel is built only when
+  # the Rust sources, the pin or this workflow changed (and on manual dispatch). The Linux wheel
+  # is built and tested by check-ubuntu on every push to main and every pull request.
+  rust-changes:
+    name: rust changes (ubuntu)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.changes.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.4
+          install: true
+          cache: true
+      - name: Find changes to the Rust core
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: echo "changed=$(mise run rust-changes)" >> "$GITHUB_OUTPUT"
+
+  wheel-macos:
+    name: wheel (macos arm64)
+    needs: rust-changes
+    if: github.event_name == 'workflow_dispatch' || needs.rust-changes.outputs.changed == 'true'
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      ORSS_REQUIRE_RUST: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.4
+          install: true
+          cache: true
+      - name: Cache the Rust build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            rust/target
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'rust/Cargo.lock') }}-${{ hashFiles('rust/**/*.rs', 'rust/**/*.toml') }}
+          restore-keys: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'rust/Cargo.lock') }}-
+      - name: Rust toolchain
+        run: mise run rust-install
+      - name: Setup
+        run: mise run setup
+      - name: Wheel
+        run: mise run rust-wheel
 
   # The optional Mitsuba renderer on the LLVM backend.
   render-ubuntu:

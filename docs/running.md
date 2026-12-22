@@ -67,6 +67,8 @@ These environment variables apply to it:
 | `ORSS_SOLAR_SPECTRUM` | The sun: the TSIS-1 HSRS NetCDF file, a two-column text file (nm, W m-2 nm-1 at 1 AU, vacuum wavelengths), or `synthetic`. Without it, `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc` under the working directory is used if present, else the synthetic (black body) sun, with a note. NetCDF needs the `solar` extra (`uv sync --extra solar`). The file is not distributed with ORSS; fetch it from LASP (doi:10.25980/ta3f-7h90). The spectrum's hash is in the input hash, and its file hash in the provenance |
 | `ORSS_TABLE_CACHE` | Atmosphere tables are kept and reused, so only the first run of a sun, view, atmosphere and band set computes them. A directory, or `off`; default the user's cache folder (`~/Library/Caches/orss` on macOS, else `$XDG_CACHE_HOME` or `~/.cache/orss`) |
 | `ORSS_TABLE_CACHE_MB` | Size limit of that cache, default 500; the tables unused longest are removed first |
+| `ORSS_SURFACE_CACHE` | The calibration tables of layered surfaces are kept and reused, identical to the bit, which saves a few seconds in each new process. A directory, or `off` (`ORSS_TABLE_CACHE=off` turns it off too); default the user's cache folder |
+| `ORSS_SURFACE_CACHE_MB` | Size limit of that cache, default 50 |
 
 Exit status: 0 done; 1 the documents ask for something that cannot be done (every problem is
 listed with its document and field, and nothing has been rendered); 2 other failures; 130
@@ -130,6 +132,13 @@ and renamed. An interrupted or failed run leaves the directory as it was, and th
 directory is removed: by the run, by a small watcher process if the run is killed, or by the next
 run into the same place. The same documents,
 seed and pack give identical files.
+
+### The same bytes
+
+Identical files are promised for **the same machine and the same core** (the same seed,
+documents, pack and versions). ORSS can compute with its Python version or with the Rust core
+([rust.md](rust.md)); provenance records which (`extra.core`). The two agree to 1e-12, but equal
+bytes between them are not promised, and the provenance alone already differs.
 
 ## Reading the products
 
