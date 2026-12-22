@@ -269,18 +269,23 @@ def _samples_needed(worst: float, samples_per_pixel: int) -> int:
     return int(2 ** math.ceil(math.log2(samples_per_pixel * (worst / NOISE_WARNING) ** 2)))
 
 
-def noise_brief(summary: Mapping[str, Mapping[str, Any]], samples_per_pixel: int) -> str | None:
+def noise_brief(
+    summary: Mapping[str, Mapping[str, Any]], samples_per_pixel: int, *, preview: bool = False
+) -> str | None:
     """:func:`noise_text` in one line, for a terminal."""
     worst = _worst_noise(summary)
     if worst is None:
         return None
     needed = _samples_needed(worst, samples_per_pixel)
-    more = (
-        f"; samples_per_pixel: {needed} brings it to {NOISE_WARNING:.0%}"
-        if needed <= MAX_SAMPLES
-        else ""
+    more = ""
+    if preview:
+        more = "; a full run has more samples"
+    elif needed <= MAX_SAMPLES:
+        more = f"; samples_per_pixel: {needed} should bring it to {NOISE_WARNING:.0%}"
+    return (
+        f"Shadows are noisy: typically at most {worst:.0%} of radiance there (an upper "
+        f"estimate){more}."
     )
-    return f"Shadows are noisy, up to about {worst:.0%} of radiance (an upper estimate){more}."
 
 
 def view_angle_brief(found: ViewAngleError) -> str:

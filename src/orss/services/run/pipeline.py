@@ -783,7 +783,7 @@ def _sampling_noise(plan: RunPlan, made: _Simulated) -> tuple[dict[str, Any] | N
 
 def _noise_brief(plan: RunPlan, made: _Simulated, record: dict[str, Any] | None) -> str | None:
     if record is not None:
-        return noise_brief(record, plan.samples_per_pixel)
+        return noise_brief(record, plan.samples_per_pixel, preview=plan.preview)
     if made.noise is None and plan.bundle.run.noise_estimate:
         return f"Noise not estimated: that takes {NOISE_MIN_SAMPLES} samples per pixel or more."
     return None

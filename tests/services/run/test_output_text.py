@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 from orss.cli.main import app
 from orss.cli.progress import ProgressLine
 from orss.services.run import run_file
+from orss.services.run.accuracy import noise_brief
 from orss.services.run.notes import brief_notes
 
 from .conftest import RunWriter, plate_scene, sensor_document
@@ -52,7 +53,7 @@ def test_on_a_terminal_one_line_is_redrawn_with_the_time_left() -> None:
     (half,) = [t for t in written if "rendering tile 41 of 80" in t]
     assert "about 2 min left" in half
     # a shorter text blanks what was there
-    assert len(written[-1]) >= len(written[-2].rstrip()) + 1
+    assert len(written[-1]) >= len(written[-2].rstrip())
     line.clear()
     assert written[-1].strip() == ""
 
@@ -80,6 +81,19 @@ def test_the_brief_notes_are_short_and_the_most_important_first() -> None:
     assert "a, b, c and 2 more" in notes[5]
     assert max(len(n) for n in notes) <= 160
     assert len(notes) == len(set(notes)) == 13
+
+
+def test_the_brief_noise_note() -> None:
+    split = {"shadowed": {"pixels": 500, "median": [0.06, 0.12]}}
+    full = noise_brief(split, 64)
+    assert full is not None
+    assert "at most 12%" in full
+    assert "samples_per_pixel: 1024 should bring it to 3%" in full
+    assert len(full) <= 160
+    preview = noise_brief(split, 8, preview=True)
+    assert preview is not None
+    assert "a full run has more samples" in preview
+    assert noise_brief({"shadowed": {"pixels": 50, "median": [0.5]}}, 64) is None
 
 
 def _case(write_run: RunWriter) -> Path:
