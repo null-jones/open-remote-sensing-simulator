@@ -475,6 +475,8 @@ for (const [width, height] of [
       await expect(heading(page, name)).toBeVisible();
       await expect(stage(page, name)).toBeInViewport({ ratio: 1 });
       await expect(arrived[name]).toBeVisible();
+      // The frame's heading is the only one of its level on Simulate.
+      if (name === 'Simulate') await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
       await fits(width < 600 && (name === 'Look' || name === 'Documents'));
       await still(page, `56-${name.replace(' ', '')}-${width}-dark`);
     }
@@ -705,6 +707,10 @@ test('in the menu: the pointer is answered, New comes first, then the newest', a
   await expect(menu(page).locator('button[title]')).toHaveCount(0);
   await menu(page).getByRole('button', { name: 'About Examples' }).click();
   await expect(menu(page)).toContainText('seen by a multispectral camera on a drone');
+  // The note stands beside what it explains, not over it.
+  const note = (await menu(page).getByRole('group', { name: 'Examples' }).boundingBox())!;
+  const about = (await menu(page).getByRole('region', { name: 'New' }).boundingBox())!;
+  expect(note.x >= about.x + about.width || note.y >= about.y + about.height).toBe(true);
   await still(page, '62-menu-light');
   await page.keyboard.press('Escape');
   await expect(menu(page)).toBeVisible();
@@ -730,8 +736,7 @@ test('a project removed elsewhere is said, headed and titled', async ({
   await page.goto('/p/doomed/runs');
   await expect(heading(page, 'Simulate')).toBeAttached();
   server.remove('doomed');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('This project is not there');
-  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+  await expect(heading(page, 'This project is not there')).toBeFocused();
   await expect(page).toHaveTitle('No such project · doomed · ORSS Studio');
 });
 
@@ -786,7 +791,9 @@ test('Simulate is off, with the reason, without a renderer or a server', async (
     await expect(simulate).toBeEnabled();
     await expect(why).toHaveCount(0);
     await real.stop();
-    await expect(page.getByRole('alert')).toContainText('Server not reachable.');
+    await expect(
+      page.getByRole('alert').filter({ hasText: 'Server not reachable.' }),
+    ).toBeVisible();
     await expect(simulate).toBeDisabled();
   } finally {
     await server.stop();

@@ -2,14 +2,13 @@
 import type { Schema } from '../api/client';
 import { projectHref } from '../components/ui';
 import { jobOf, jobTitle } from '../lib/jobs';
+import { ACTIVE } from '../lib/states';
 
 type Job = Schema<'JobStatus'>;
 type Product = Schema<'ProductSummary'>;
 type Document = Schema<'DocumentSummary'>;
 type Pin = Job['inputs'][number];
 type History = Schema<'HistoryResult'>;
-
-export const ACTIVE = new Set(['queued', 'starting', 'running']);
 
 export interface Work {
   hasRun: boolean;

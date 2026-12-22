@@ -76,7 +76,7 @@ function Contents({ slug, onNew }: { slug: string; onNew: () => void }) {
           {jobs.length > EARLIER && <Link to={stageHref(slug, 'simulate')}>All runs</Link>}
         </section>
       )}
-      <section aria-label="New">
+      <section aria-label="New" data-ui-about>
         <div className="ui-row frame-head">
           <h2>New</h2>
           <Info title="Examples">

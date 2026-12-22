@@ -5,7 +5,8 @@ import { api, unwrap } from '../api/client';
 import { documentsQuery } from '../lib/documents';
 import { jobsQuery } from '../lib/jobs';
 import { POLL } from '../lib/poll';
-import { ACTIVE, changedSince, hashAt, stateOfWork } from './work';
+import { ACTIVE } from '../lib/states';
+import { changedSince, hashAt, stateOfWork } from './work';
 
 /** A run that ended may have written an image: ask at once. */
 export function askForImages(
