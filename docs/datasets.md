@@ -153,7 +153,8 @@ fails a check, 130 or 143 when stopped.
 cache directory) under a key of the dataset document, the ORSS sources, the asset library, the
 material pack, the sun and the gas table, so running the command again continues where it
 stopped, and `count` may grow. A change of any of those starts anew. Nothing removes old keys:
-delete the folder to free the space. The build says how long the rest will take after two chips,
+delete the folder to free the space. The dataset's chip files are
+hard links to the cache's where the file system allows: do not edit them in place. The build says how long the rest will take after two chips,
 and refuses to start when the disk cannot hold the chips (about 5 MB each at 256 x 256).
 
 **Failures.** A chip that fails is written to `failures.jsonl` with its draw, and the build goes
