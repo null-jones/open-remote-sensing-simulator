@@ -17,6 +17,17 @@ orss run examples/orchard.run.yaml --preview -o /tmp/look    # quick and coarse
 | `--overwrite` | Replace an earlier run in the output directory. A directory holding anything else is never replaced |
 | `--quiet`, `-q` | No progress lines |
 
+### The atmosphere
+
+Runs use the multiple-scattering backend ([physics/atmosphere.md](physics/atmosphere.md), §7).
+These environment variables apply to it:
+
+| Variable | Meaning |
+|---|---|
+| `ORSS_GAS_TABLE` | Gas absorption table. Without one the run works, has no gas absorption, and warns which of its bands suffer. Its checksum is in the provenance and the input hash. The table is not distributed with ORSS (HITRAN terms) |
+| `ORSS_ATMOSPHERE_WORKERS` | Processes used to solve the gas table's points, 1 to 8; default the processors, at most 4. It does not change the result |
+| `ORSS_TABLE_CACHE` | Directory in which computed atmosphere tables are kept and reused; none by default |
+
 Exit status: 0 done; 1 the documents ask for something that cannot be done (every problem is
 listed with its document and field, and nothing has been rendered); 2 other failures; 130
 interrupted.

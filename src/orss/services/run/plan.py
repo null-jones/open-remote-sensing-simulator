@@ -106,6 +106,7 @@ def _input_hash(
     pack_sha256: Sequence[str],
     preview: bool,
     samples_per_pixel: int,
+    gas_sha256: str | None,
 ) -> str:
     digest = hashlib.sha256()
     for spec in (bundle.run, bundle.scene, bundle.sensor, bundle.atmosphere):
@@ -113,6 +114,8 @@ def _input_hash(
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
+    if gas_sha256 is not None:
+        digest.update(f"|gas:{gas_sha256}".encode())
     return f"sha256:{digest.hexdigest()}"
 
 
@@ -354,7 +357,7 @@ def plan_run(
         tuple(dict.fromkeys(warnings)),
         tuple(f"{p.code}: {p.message}" for p in geometry.problems),
         preview,
-        _input_hash(bundle, compiled.files, shas, preview, samples),
+        _input_hash(bundle, compiled.files, shas, preview, samples, atmosphere.gas_table_sha256),
         estimate,
         None if sun_warning is None else sun_warning.message,
     )

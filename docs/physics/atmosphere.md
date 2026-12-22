@@ -828,6 +828,19 @@ is zero to six decimals of the clear-sky one.
 Time with 4 worker processes, on a loaded Mac (load average 60 to 80, lowest priority): 38 s for
 all 10,281 points, 7 s for five visible and near-infrared bands (663 points).
 
+### 7.9 Tables with gas absorption (`gas_tables.py`)
+
+With a gas table (`orss.atmosphere.gas`) the backend solves every representative point of the
+cells under the grid, with that point's layer optical depths, and averages only finished
+products: `E T`, `E t_d`, the two-way terms, `t_d E` and the coupling terms
+`T E_k (s / (1 - s r0))^m`, `m = 1..3`, `r0 = 0.5` (`LineProducts`). Assembly expands the
+coupling in `<K_sky,iso> - r0`, whose truncation error is below `(s / (1 - s r0))^3 |r - r0|^3`,
+under 0.1 % for `s <= 0.2`. Solar irradiance is constant within a cell. Gas pressures and
+temperatures are those of the US Standard 1976 atmosphere whatever the document's profile; the
+document's water vapour and ozone columns scale it. The adjacent ground's mean transfer is
+still a band value: line structure in the *surface* terms is not resolved (surfaces are
+smooth in wavelength).
+
 ## References
 
 Only works that I consulted, or whose existence a DOI resolver confirmed, are listed.
