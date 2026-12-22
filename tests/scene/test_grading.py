@@ -97,6 +97,20 @@ def _with(area: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def test_a_hillside_beyond_the_bank_is_left_as_it_is() -> None:
+    """WP-2.9b-5b: the envelope of a bank also meets a mountain far off, which is no earthwork.
+
+    Flat ground round the pad, then a 1 in 1 face from 100 m east rising 300 m: it crosses the
+    1 in 2 envelope of the pad and runs to the edge of the mesh, and nothing may change."""
+
+    def face(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        return np.asarray(np.clip(x - 100.0, 0.0, 300.0) + 0.02 * x)
+
+    before = terrain_of(face, step=4.0, half=500.0)
+    after = graded(before)
+    np.testing.assert_allclose(after.vertices_m, before.vertices_m, atol=2e-3)
+
+
 def test_the_document_checks_the_outline_and_the_slopes() -> None:
     assert "ground.terrain.graded.0" in problems(
         _with({"outer_m": [[0, 0], [1, 1], [1, 0], [0, 1]]})

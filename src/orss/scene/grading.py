@@ -17,6 +17,8 @@ graded plane:
   bank that ends where it meets the natural ground. ``e`` rounds the shoulder: ``d^2 / (2 L)``
   up to ``L`` = 1.5 m and ``d - L / 2`` beyond. Where the bank meets the ground (the toe of a
   fill, the top of a cut) the two are blended over the same length. Corners come out as cones;
+* only ground joined to the area is moved: a bank ends where it first meets the natural
+  ground, and a hillside farther out that rises past the envelope is left as it is;
 * so that the toe is not a drawn line, ``d`` is shortened by up to a fifth by noise of 5 to
   12 m, from the scene's seed: the bank is nowhere steeper than about 1.3 times
   ``batter_percent``.
@@ -28,6 +30,7 @@ from dataclasses import replace
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy import ndimage
 
 from orss.errors import TerrainError
 from orss.geo import TerrainSurface
@@ -147,7 +150,13 @@ def grade_terrain(
         noise = fractal_noise(points, derive_seed(seed, _UNEVEN_STREAM + number), _UNEVEN_SCALES_M)
         away *= 1 - _UNEVEN * np.clip(0.5 + noise, 0.0, 1.0)
         new = _bank(natural, design, away, batter)
-        moved = (np.abs(new - natural) > _MOVED_M).reshape(window.shape[:2])
+        shape = window.shape[:2]
+        moved = (np.abs(new - natural) > _MOVED_M).reshape(shape)
+        pad = (away == 0.0).reshape(shape)
+        labels, _ = ndimage.label(moved | pad, structure=np.ones((3, 3)))
+        joined = np.isin(labels, np.unique(labels[pad]))
+        moved &= joined
+        new = np.where(joined.ravel(), new, natural)
         edges = [
             (row[0] == 0, moved[0]),
             (row[-1] == rows - 1, moved[-1]),
