@@ -486,6 +486,9 @@ def compile_scene(
     marker_index: dict[tuple[int, tuple[int, ...]], int] = {}
     entries: list[tuple[int, SurfaceEntry]] = []  # (marker's table index, surface)
 
+    curves: dict[int, Curve] = {}  # of the materials inside layered surfaces
+    opaque: set[str] = set()  # leaf spectra on layered or dirty thin surfaces
+
     def part(found: CompiledMaterial, instance_id: int) -> int:
         """The table entry of one material of a layered surface: its spectrum times factor."""
         curve = spectra.curve(found.material_id, instance_id, found.spectrum)
@@ -494,17 +497,27 @@ def compile_scene(
         key = (found.material_id, curve.key, False)
         if key not in material_index:
             material_index[key] = len(materials)
+            curves[material_index[key]] = curve
             materials.append(Lambertian(curve))
             names.append(found.material_id)
         return material_index[key]
 
-    def surface(name: str, instance_id: int, slot: str | None = None, thin: bool = False) -> int:
+    def surface(
+        name: str,
+        instance_id: int,
+        slot: str | None = None,
+        thin: bool = False,
+        dirty: bool = False,
+    ) -> int:
         """The table entry for a material of the ground or of an object's slot: the material
         itself, or the marker of its layers and dirt."""
-        if layering is None:
-            return material(name, instance_id, thin)
+        if layering is None or not (dirty or isinstance(scene.materials[name], LayeredMaterial)):
+            return material(name, instance_id, thin)  # a plain one, leaves included
         compiled = layering.surface(instance_id, slot)
         rows = tuple(part(layering.materials[i], instance_id) for i in compiled.indices)
+        through = getattr(resolver, "transmittance", None) if thin else None
+        if through is not None and any(through(curves[row]) for row in rows):
+            opaque.add(name)
         key = (id(compiled), rows)
         if key not in marker_index:
             marker_index[key] = len(materials)
@@ -541,7 +554,7 @@ def compile_scene(
                 what = "faces without a named material" if slot is None else f"slot {slot!r}"
                 raise RenderError(f"object {object_id!r}: no material for its {what}")
             thin = isinstance(geometry, Plane | Mesh)
-            per_slot.append(surface(chosen, obj.instance_id, slot, thin))
+            per_slot.append(surface(chosen, obj.instance_id, slot, thin, obj.dirt is not None))
         instances.append(
             Instance(
                 index,
@@ -576,4 +589,10 @@ def compile_scene(
         )
     noted: dict[str, str] = getattr(resolver, "issues", {})
     used = {curve.key for curve in compiled.materials.curves}
-    return replace(compiled, issues=tuple(noted[key] for key in sorted(used & set(noted))))
+    issues = [noted[key] for key in sorted(used & set(noted))]
+    issues += [
+        f"material {name!r} has a leaf spectrum on a layered or dirty surface, which is drawn "
+        "opaque: its transmittance is left out"
+        for name in sorted(opaque)
+    ]
+    return replace(compiled, issues=tuple(issues))

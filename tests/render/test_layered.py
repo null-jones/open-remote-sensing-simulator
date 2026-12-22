@@ -303,3 +303,29 @@ def test_too_many_material_labels_are_refused() -> None:
     del doc["materials"]["floor"]["layers"]
     doc["materials"]["floor"] = {"reflectance": 0.2}
     assert compiled(doc).layered is None  # plain scenes keep their old limit
+
+
+class _Leaves:
+    """A resolver whose leaf spectrum has a transmittance."""
+
+    def spectrum(self, spectrum_id: str) -> Curve:
+        return constant_curve(0.4)
+
+    def draw(self, class_id: str, rng: np.random.Generator) -> Curve:
+        return constant_curve(0.4)
+
+    def transmittance(self, reflectance: Curve) -> Curve | None:
+        return constant_curve(0.3)
+
+
+def test_leaves_stay_leaves_beside_layers_and_dirty_ones_are_reported() -> None:
+    leaf = {"reflectance": {"type": "class", "class": "vegetation.leaf.oak"}}
+    doc = document(layered(NOISE), "leaf", leaf=leaf)
+    doc["objects"]["wall"]["geometry"] = {"type": "plane", "size_m": [2, 2]}
+    clean = compiled(doc, resolver=_Leaves())
+    assert any(c.key == "constant:0.3" for c in clean.materials.curves)
+    assert clean.issues == ()
+    doc["objects"]["wall"]["dirt"] = {"material": "low", "amount": 0.1}
+    dirty = compiled(doc, resolver=_Leaves())
+    assert not any(c.key == "constant:0.3" for c in dirty.materials.curves)
+    assert "drawn opaque" in dirty.issues[0]
