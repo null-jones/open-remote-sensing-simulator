@@ -16,6 +16,16 @@ class Note:
     tests: tuple[str, ...] = ()
 
 
+#: what a pass does not mean, said up front
+NOT_SHOWN = (
+    "No simulated image has been compared with field or satellite measurements. A pass means "
+    "the renderer solves the mathematics of these scenes correctly, not that its images match "
+    "reality.",
+    "The sunlight spectrum used in full image runs is synthetic, not a measured solar spectrum.",
+    "The atmosphere has no gas absorption yet (no water vapour, oxygen, ozone or carbon "
+    "dioxide features), and it plays no part in the tests below.",
+)
+
 BLIND_SPOTS = (
     Note(
         "Light reflected off the object that casts a shadow",
@@ -162,6 +172,15 @@ CASE_LIMITS = (
 
 #: results that exist elsewhere in the project; this command does not reproduce them
 OTHER_MEANS = (
+    Note(
+        "Radiance against reflectance in a whole image run",
+        "In one full run of the car park demo at commit d6f818f, a straight line in surface "
+        "reflectance fitted the at-sensor radiance of open, sunlit, level asphalt, concrete, "
+        "lawn and two roof materials within 0.5% at 475 nm and 0.25% in the other four bands. "
+        "This shows the image chain is consistent with itself, not that the radiance level is "
+        "right. Checked once by hand; the method is in validation/README.md, section "
+        "'Radiance against reflectance'.",
+    ),
     Note(
         "Comparison with Mitsuba's own renderer",
         "A scene with a box and a panel on reflecting ground. The test accepts a difference of "

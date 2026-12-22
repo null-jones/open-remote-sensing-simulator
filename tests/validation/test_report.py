@@ -218,6 +218,17 @@ def test_a_partial_run_says_so_at_the_top(tmp_path, options):
     assert options[0] in report.command
 
 
+def test_the_report_says_up_front_what_a_pass_does_not_show(tmp_path):
+    """E: never more than was tested: no measurements, synthetic sun, no gases."""
+    _run(tmp_path, "--case", PLATE, renderer=truthful)
+    for name in ("report.md", "report.html"):
+        text = (tmp_path / name).read_text(encoding="utf-8")
+        start = text.index("What a pass does not show")
+        section = text[start : text.index("This run")]
+        for words in ("measurements", "synthetic", "no gas absorption"):
+            assert words in section, (name, words)
+
+
 def test_only_a_run_of_everything_is_complete(tmp_path):
     """E: a run without options lists every test; one that cannot run is a failure."""
 

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from validation.report.model import Report, Row
-from validation.report.notes import BLIND_SPOTS, CASE_LIMITS, OTHER_MEANS, Note
+from validation.report.notes import BLIND_SPOTS, CASE_LIMITS, NOT_SHOWN, OTHER_MEANS, Note
 
 COLUMNS = (
     "Test",
@@ -90,7 +90,11 @@ def _run_facts(report: Report) -> list[str]:
 
 
 def _note(note: Note) -> str:
-    where = " Covered elsewhere (not run here): " + ", ".join(f"`{t}`" for t in note.tests) if note.tests else ""
+    where = (
+        " Covered elsewhere (not run here): " + ", ".join(f"`{t}`" for t in note.tests)
+        if note.tests
+        else ""
+    )
     return f"**{note.topic}.** {note.text}{where}"
 
 
@@ -108,6 +112,8 @@ def _blocks(report: Report) -> Iterator[tuple[str, Any]]:
     if failed:
         yield "h2", "Failed tests"
         yield "list", [f"`{r.id}` ({RESULT[r.status]}): {r.message}" for r in failed]
+    yield "h2", "What a pass does not show"
+    yield "list", list(NOT_SHOWN)
     yield "h2", "This run"
     yield "list", _run_facts(report)
     for level in report.levels:

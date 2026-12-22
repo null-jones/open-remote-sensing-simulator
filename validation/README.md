@@ -15,6 +15,16 @@ mise exec -- uv run python -m validation.report --out DIR
 
 To add a case to the report, add it to `validation/report/entries.py` (a test compares that list with `all_cases()`). What the report says it does not test is in `validation/report/notes.py`; keep it in step with "Blind spots" below.
 
+## Radiance against reflectance
+
+A hand check of a whole `orss run`, not part of the report command and not repeated by any test (it needs a material pack). Made once at commit d6f818f on `examples/car_park_demo.run.yaml` (seed 11, starter pack from OpenSpecLib v0.3.0, 64 samples). From `product.zarr`, pixels were taken that hold one material only, are not shadowed (`shadow_fraction` 0 over a 15-pixel window) and are level (height range under 0.05 m over that window), for asphalt, concrete, lawn, bitumen membrane and clay tiles. For each band, `radiance = a + b x surface_reflectance` was fitted by least squares to the median of each material.
+
+| Band | 475 nm | 560 nm | 670 nm | 720 nm | 840 nm |
+|---|---|---|---|---|---|
+| Largest residual | 0.45% | 0.21% | 0.07% | 0.06% | 0.06% |
+
+A 31-pixel window gives the same within 0.04%. Limits: a straight line leaves out the small curvature from light bouncing between ground and air; concrete is far brighter than the rest in most bands and so largely fixes the line; and the slope and offset are fitted, so an error in the radiance level would not show.
+
 ## Using it
 
 A renderer plugs in as one function:
