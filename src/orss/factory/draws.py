@@ -1,0 +1,281 @@
+"""What each scene of a dataset is: every value that varies, drawn from the document.
+
+Scene ``i`` draws from generators seeded with ``SeedSequence(seed, spawn_key=(0, i, purpose))``,
+one per purpose, and its split from ``spawn_key=(1, block)``. Nothing else goes in, so a scene is
+the same drawn alone, in any order and whatever the dataset's ``count``. Drawn numbers are
+rounded to four decimals, so that the documents written from them do not depend on the last bit
+of the platform's arithmetic.
+"""
+
+import calendar
+import math
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime, timedelta
+
+import numpy as np
+
+from orss.atmosphere.sun import solar_position
+from orss.errors import OrssError
+from orss.factory.spec import SPLITS, DatasetSpec, Range, bay_sites, interleaved
+
+__all__ = [
+    "AirDraw",
+    "SceneDraw",
+    "SunDraw",
+    "ViewDraw",
+    "describe",
+    "draw_facts",
+    "draw_scene",
+    "split_of",
+]
+
+_SCENE, _SPLIT = 0, 1
+_LAYOUT, _NUMBERS, _SUN, _AIR, _VIEW, _RECIPE_SEED, _RENDER_SEED, _RECIPE, _EMPTY = range(9)
+_SUMMER = range(4, 10)  # north of the equator; the other months south of it
+_TROPIC_DEG = 23.44
+_SEASONS = ("winter", "spring", "summer", "autumn")
+_SUN_TRIES = 10_000
+
+
+@dataclass(frozen=True)
+class SunDraw:
+    """The time and place, and the sun they give."""
+
+    time_utc: str
+    latitude_deg: float
+    solar_zenith_deg: float
+    solar_azimuth_deg: float
+
+
+@dataclass(frozen=True)
+class AirDraw:
+    """The atmosphere."""
+
+    profile: str
+    aerosol_type: str
+    aod_550nm: float
+    water_vapour_cm: float
+
+
+@dataclass(frozen=True)
+class ViewDraw:
+    """The camera. ``offset_share`` is the move of the image's centre as shares of the paved
+    area's (or lawn's) width (east) and depth (north)."""
+
+    gsd_m: float
+    off_nadir_deg: float
+    view_azimuth_deg: float
+    image_top_azimuth_deg: float
+    offset_share: tuple[float, float]
+
+
+@dataclass(frozen=True)
+class SceneDraw:
+    """Scene ``index`` of a dataset. ``parameters`` are the recipe's (without ``pixel_m``,
+    which is the ground pixel of ``view``), its own seed among them."""
+
+    index: int
+    split: str
+    recipe: str
+    season: str
+    """Of the date and hemisphere (the calendar quarters shifted by a month). The sun and the
+    air follow it; the plants and the ground do not."""
+    parameters: Mapping[str, object]
+    sun: SunDraw
+    air: AirDraw
+    view: ViewDraw
+    samples_per_pixel: int
+    render_seed: int
+
+
+def _sequence(spec: DatasetSpec, *key: int) -> np.random.SeedSequence:
+    return np.random.SeedSequence(spec.seed, spawn_key=key)
+
+
+def _stream(spec: DatasetSpec, index: int, purpose: int) -> np.random.Generator:
+    return np.random.default_rng(_sequence(spec, _SCENE, index, purpose))
+
+
+def _seed(spec: DatasetSpec, index: int, purpose: int) -> int:
+    """53 bits, as a recipe's seed may have."""
+    word = _sequence(spec, _SCENE, index, purpose).generate_state(1, np.uint64)[0]
+    return int(word) >> 11
+
+
+def _uniform(rng: np.random.Generator, span: Range) -> float:
+    return round(float(rng.uniform(span.min, span.max)), 4)
+
+
+def _condition(rng: np.random.Generator, span: Range) -> float:
+    """Two decimals. The car park recipe rounds the shares of its turf blend each on its own,
+    and for many conditions with more decimals they add to 1.0001, which the scene document
+    refuses; every hundredth from 0 to 1 is accepted."""
+    return round(float(rng.uniform(span.min, span.max)), 2)
+
+
+def split_of(spec: DatasetSpec, index: int) -> str:
+    """The split of scene ``index``: its place in a shuffle of its block of scene numbers."""
+    labels = [name for name, n in zip(SPLITS, spec.splits.counts(), strict=True) for _ in range(n)]
+    block, place = divmod(index, len(labels))
+    order = np.random.default_rng(_sequence(spec, _SPLIT, block)).permutation(len(labels))
+    return labels[int(order[place])]
+
+
+def _bay_counts(spec: DatasetSpec, split: str) -> list[int]:
+    """The bay counts of the sites that only ``split`` uses."""
+    pattern = interleaved(spec.splits.counts())
+    sites = bay_sites(spec.car_park.bays.min, spec.car_park.bays.max)
+    return [n for i, site in enumerate(sites) if pattern[i % len(pattern)] == split for n in site]
+
+
+def _occupancy(spec: DatasetSpec, index: int, numbers: np.random.Generator) -> float:
+    """Drawn, or 0 for ``empty_share`` of the car parks, so that asphalt does not mean cars."""
+    drawn = _uniform(numbers, spec.car_park.occupancy)
+    empty = float(_stream(spec, index, _EMPTY).random()) < spec.car_park.empty_share
+    return 0.0 if empty else drawn
+
+
+def _car_park(spec: DatasetSpec, index: int, split: str) -> dict[str, object]:
+    layout, numbers = _stream(spec, index, _LAYOUT), _stream(spec, index, _NUMBERS)
+    bays = _bay_counts(spec, split)
+    count = bays[int(layout.integers(len(bays)))]
+    uk = float(layout.random()) < spec.car_park.uk_share
+    return {
+        "bays": count,
+        # UK bays take no full-size van, dual-rear-wheel pickup or truck: test_assets uses US
+        # bays, which take every held-out model.
+        "standard": "uk" if uk and split != "test_assets" else "us",
+        "occupancy": _occupancy(spec, index, numbers),
+        "condition": _condition(numbers, spec.car_park.condition),
+        "seed": _seed(spec, index, _RECIPE_SEED),
+    }
+
+
+def _lawn(spec: DatasetSpec, index: int) -> dict[str, object]:
+    layout, numbers = _stream(spec, index, _LAYOUT), _stream(spec, index, _NUMBERS)
+    trees = spec.lawn.trees
+    return {
+        "width_m": _uniform(layout, spec.lawn.width_m),
+        "depth_m": _uniform(layout, spec.lawn.depth_m),
+        "trees": int(layout.integers(trees.min, trees.max + 1)),
+        "condition": _condition(numbers, spec.lawn.condition),
+        "seed": _seed(spec, index, _RECIPE_SEED),
+    }
+
+
+def _sun(spec: DatasetSpec, index: int) -> SunDraw:
+    rng, sun = _stream(spec, index, _SUN), spec.sun
+    days = 366 if calendar.isleap(sun.year) else 365
+    start = datetime(sun.year, 1, 1, tzinfo=UTC)
+    for _ in range(_SUN_TRIES):
+        day = int(rng.integers(days))
+        hour = float(rng.uniform(sun.hour_utc.min, sun.hour_utc.max))
+        latitude = _uniform(rng, sun.latitude_deg)
+        time = start + timedelta(days=day, seconds=round(hour * 3600))
+        found = solar_position(time, latitude, 0.0, 0.0)
+        zenith = round(float(found.solar_zenith_deg), 4)
+        if zenith <= sun.max_zenith_deg:
+            return SunDraw(
+                time.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                latitude,
+                zenith,
+                round(float(found.solar_azimuth_deg), 4),
+            )
+    raise OrssError(
+        f"sun: no time within max_zenith_deg {sun.max_zenith_deg:g} in {_SUN_TRIES} draws; raise "
+        "it, or widen sun.hour_utc"
+    )
+
+
+def _summer(time_utc: str, latitude_deg: float) -> bool:
+    return (int(time_utc[5:7]) in _SUMMER) == (latitude_deg >= 0)
+
+
+def _season(time_utc: str, latitude_deg: float) -> str:
+    quarter = int(time_utc[5:7]) % 12 // 3  # December to February is 0
+    return _SEASONS[(quarter + (0 if latitude_deg >= 0 else 2)) % 4]
+
+
+def _air(spec: DatasetSpec, index: int, time_utc: str, latitude_deg: float) -> AirDraw:
+    rng, air = _stream(spec, index, _AIR), spec.air
+    tropical = abs(latitude_deg) <= _TROPIC_DEG
+    summer = tropical or _summer(time_utc, latitude_deg)
+    kinds = ("continental", "urban", "maritime")
+    shares = np.array([air.continental_share, air.urban_share, air.maritime_share])
+    aod = math.exp(math.log(air.aod_550nm_median) + air.aod_550nm_sigma_ln * rng.standard_normal())
+    aod = min(max(aod, air.aod_550nm_limits.min), air.aod_550nm_limits.max)
+    water = _uniform(rng, air.water_vapour_summer_cm if summer else air.water_vapour_winter_cm)
+    return AirDraw(
+        "tropical" if tropical else "midlatitude_summer" if summer else "midlatitude_winter",
+        kinds[int(rng.choice(3, p=shares / shares.sum()))],
+        round(aod, 4),
+        water,
+    )
+
+
+def _view(spec: DatasetSpec, index: int) -> ViewDraw:
+    rng, view = _stream(spec, index, _VIEW), spec.view
+    share = Range(min=-view.offset_share, max=view.offset_share)
+    compass = Range(min=0.0, max=360.0)
+    return ViewDraw(
+        _uniform(rng, view.gsd_m),
+        _uniform(rng, view.off_nadir_deg),
+        _uniform(rng, compass) % 360.0,
+        _uniform(rng, compass) % 360.0,
+        (_uniform(rng, share), _uniform(rng, share)),
+    )
+
+
+def draw_scene(spec: DatasetSpec, index: int) -> SceneDraw:
+    """Scene ``index`` (from 0) of the dataset; ``spec.count`` does not matter to it."""
+    if index < 0:
+        raise OrssError(f"a scene's number is 0 or more; got {index}")
+    split = split_of(spec, index)
+    lawn = (
+        split != "test_assets" and float(_stream(spec, index, _RECIPE).random()) < spec.lawn.share
+    )
+    recipe = "lawn" if lawn else "car_park"
+    sun = _sun(spec, index)
+    return SceneDraw(
+        index,
+        split,
+        recipe,
+        _season(sun.time_utc, sun.latitude_deg),
+        _lawn(spec, index) if lawn else _car_park(spec, index, split),
+        sun,
+        _air(spec, index, sun.time_utc, sun.latitude_deg),
+        _view(spec, index),
+        spec.samples_per_pixel.lawn if lawn else spec.samples_per_pixel.car_park,
+        _seed(spec, index, _RENDER_SEED),
+    )
+
+
+def draw_facts(spec: DatasetSpec, draw: SceneDraw) -> dict[str, object]:
+    """Everything drawn for a scene, as plain data, with the dataset's seed."""
+    facts = asdict(replace(draw, parameters=dict(draw.parameters)))
+    facts["scene"] = facts.pop("index")
+    facts["dataset_seed"] = spec.seed
+    return facts
+
+
+def describe(draw: SceneDraw) -> str:
+    """One scene in a few lines of text."""
+    numbers = ", ".join(f"{k} {v}" for k, v in draw.parameters.items() if k != "seed")
+    sun, air, view = draw.sun, draw.air, draw.view
+    return "\n".join(
+        [
+            f"scene {draw.index}: {draw.split}, {draw.recipe}",
+            f"  {numbers}",
+            f"  {sun.time_utc} ({draw.season}) at {abs(sun.latitude_deg)} "
+            f"{'N' if sun.latitude_deg >= 0 else 'S'}: sun zenith {sun.solar_zenith_deg}, "
+            f"azimuth {sun.solar_azimuth_deg}",
+            f"  {air.profile}, {air.aerosol_type}, AOD550 {air.aod_550nm}, water vapour "
+            f"{air.water_vapour_cm} cm",
+            f"  pixel {view.gsd_m} m, off nadir {view.off_nadir_deg} from azimuth "
+            f"{view.view_azimuth_deg}, image top {view.image_top_azimuth_deg}, centre moved "
+            f"{view.offset_share}",
+            f"  seeds: recipe {draw.parameters['seed']}, render {draw.render_seed}; "
+            f"{draw.samples_per_pixel} samples",
+        ]
+    )
