@@ -49,7 +49,13 @@ from orss.render.renderer import relative_standard_error
 from orss.render.transfer import TransferBlock
 from orss.services.geometry.camera import Camera
 from orss.services.run.accuracy import assembly_factors, noise_wavelengths
-from orss.services.run.colour import irradiance_factor, quicklook_bands, to_pixels, white_level
+from orss.services.run.colour import (
+    MISSING,
+    irradiance_factor,
+    quicklook_bands,
+    to_pixels,
+    white_level,
+)
 from orss.services.run.plan import RunPlan
 from orss.services.run.preview import LiveState, NoiseEstimate, TileState
 from orss.services.run.renderer import Renderer, RenderTile, Window
@@ -67,9 +73,9 @@ FINE_SIDE_PX = 512
 SAMPLES = 4
 #: Camera samples of all coarse passes, as a share of the run's (more only if the first pass
 #: alone needs more).
-EXTRA_SHARE = 0.02
+EXTRA_SHARE = 0.015
 #: Passes at the coarse size before the finer one.
-_COARSE_PASSES = 4
+_COARSE_PASSES = 2
 #: The refinement is spread over at least this long, so that the picture keeps changing.
 _REFINE_OVER_S = 30.0
 #: Least time between two pictures, s, and as a multiple of what the last one cost.
@@ -77,6 +83,13 @@ MIN_INTERVAL_S = 1.5
 _COST_MULTIPLE = 30.0
 _SEED_TAG = 0x5056
 _CHUNK_ROWS = 32
+#: Pixels whose colours the white level is taken from, at most about.
+_WHITE_PIXELS = 100_000
+_LUT_SIZE = 1 << 16
+#: the quicklook's gamma as a table over 0 to the white level: a picture is made often
+_LUT: NDArray[np.uint8] = to_pixels(
+    np.repeat(np.linspace(0.0, 1.0, _LUT_SIZE)[:, None, None], 3, axis=2), 1.0
+)[:, 0, 0]
 
 
 class PreviewSink(Protocol):
@@ -169,6 +182,17 @@ def _scaled(camera: Camera, side: int) -> Camera:
     )
 
 
+def _colours(reflectance: NDArray[np.float32], white: float) -> NDArray[np.uint8]:
+    """:func:`~orss.services.run.colour.to_pixels` by table: within one level of it above the
+    darkest values, at a fifth of the cost."""
+    with np.errstate(invalid="ignore"):
+        at = reflectance * np.float32((_LUT_SIZE - 1) / white) + np.float32(0.5)
+        at = np.clip(np.nan_to_num(at), 0.0, _LUT_SIZE - 1).astype(np.uint16)
+    pixels: NDArray[np.uint8] = _LUT[at]
+    pixels[~np.isfinite(reflectance).all(axis=-1)] = MISSING
+    return pixels
+
+
 def _nearest(size: int, source: int) -> NDArray[np.intp]:
     """For each of ``size`` cells the cell of ``source`` cells over the same length."""
     return ((np.arange(size) + 0.5) * source / size).astype(np.intp)
@@ -198,16 +222,16 @@ class _Canvas:
         # the picture's cell of each image row and column
         self.of_row = _nearest(image[0], self.rows)
         self.of_column = _nearest(image[1], self.columns)
-        self.total = np.zeros((*shape, 3))
-        self.done = np.zeros(shape)
+        self.total = np.zeros((*shape, 3), dtype=np.float32)
+        self.done = np.zeros(shape, dtype=np.float32)
         self.full = np.outer(
             np.bincount(self.of_row, minlength=self.rows),
             np.bincount(self.of_column, minlength=self.columns),
-        ).astype(np.float64)
-        self.missing = np.zeros(shape)
-        self.background = np.zeros((*shape, 3))
+        ).astype(np.float32)
+        self.missing = np.zeros(shape, dtype=np.float32)
+        self.background = np.zeros((*shape, 3), dtype=np.float32)
         # one image pixel per picture pixel, for the white level
-        self.point = np.full((*shape, 3), np.nan)
+        self.point = np.full((*shape, 3), np.nan, dtype=np.float32)
         self.has_point = np.zeros(shape, dtype=bool)
         self.point_row = np.searchsorted(self.of_row, np.arange(self.rows))
         self.point_column = np.searchsorted(self.of_column, np.arange(self.columns))
@@ -235,9 +259,9 @@ class _Canvas:
         at = np.ix_(ys[first_y], xs[first_x])
         good = np.isfinite(reflectance).all(axis=-1)
 
-        def summed(values: NDArray[Any]) -> FloatArray:
-            rows = np.add.reduceat(values.astype(np.float64), first_y, axis=0)
-            return np.asarray(np.add.reduceat(rows, first_x, axis=1), dtype=np.float64)
+        def summed(values: NDArray[Any]) -> NDArray[np.float32]:
+            rows = np.add.reduceat(values.astype(np.float32), first_y, axis=0)
+            return np.asarray(np.add.reduceat(rows, first_x, axis=1), dtype=np.float32)
 
         self.total[at] += summed(np.where(good[..., None], reflectance, 0.0))
         self.missing[at] += summed(~good)
@@ -255,7 +279,7 @@ class _Canvas:
 
     def picture(self) -> tuple[NDArray[np.uint8], float]:
         sample = np.where(self.has_point[..., None], self.point, self.background)
-        step = 2 if sample.size > 600_000 else 1
+        step = max(1, math.isqrt(self.rows * self.columns // _WHITE_PIXELS))
         white = white_level(sample[::step, ::step])
         left = (self.full - self.done)[..., None]
         coarse = np.where(left > 0, self.background, 0.0)
@@ -263,7 +287,7 @@ class _Canvas:
         with np.errstate(invalid="ignore", divide="ignore"):
             value = (self.total + left * coarse) / good[..., None]
         value[self.missing > 0.5 * self.full] = np.nan
-        return to_pixels(value, white), white
+        return _colours(value, white), white
 
 
 @dataclass(frozen=True)
@@ -290,12 +314,15 @@ class _Shading:
         # nodes without weight would only spread their missing values
         used = np.flatnonzero((self.weights != 0).any(axis=(0, 1)))
         at = used if nodes is None else nodes[used]
-        weights = self.weights[:, :, used]
+        weights = self.weights[:, :, used].astype(np.float32)
         for top in range(0, rows, _CHUNK_ROWS):
             part = slice(top, top + _CHUNK_ROWS)
-            k = np.concatenate([block.k_dir[part][None, ..., at], block.k_sky[:, part][..., at]])
-            radiance = np.einsum("crxn,bcn->rxb", k, weights) + self.offset
-            out[part] = np.where(radiance < 0.0, 0.0, radiance) * self.factor
+            total = np.zeros((*block.k_dir[part].shape[:2], 3), dtype=np.float32)
+            for channel in range(weights.shape[1]):
+                k = block.k_dir[part] if channel == 0 else block.k_sky[channel - 1, part]
+                total += k[..., at].astype(np.float32) @ weights[:, channel].T
+            radiance = total + self.offset.astype(np.float32)
+            out[part] = np.where(radiance < 0.0, 0.0, radiance) * self.factor.astype(np.float32)
         return out
 
 
