@@ -349,7 +349,8 @@ Corners are `[x, y]` metres in the object's own frame, in either winding order; 
 first at the end is allowed. Edges may not cross or touch, within a ring or between rings, not
 even at one point. Neighbouring corners are at least 1 mm apart, `top_m` at least 1 cm above
 `base_m`. An object has at most 2 000 corners and 100 holes and is at most 10 km wide; a scene
-has at most 60 000 corners. Neighbours that share a wall give the same corners.
+has at most 60 000 corners (a document also holds at most 200 000 values, a corner being three,
+so about 2 400 buildings of 20 corners). Neighbours that share a wall give the same corners.
 
 The roof takes a layered surface like the top of a box. The walls take a material with a
 `reflectance` for now (layered surfaces on walls are refused), and so does `material` when
