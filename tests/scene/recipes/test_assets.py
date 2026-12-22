@@ -59,13 +59,25 @@ def test_without_a_library_the_document_says_so() -> None:
 
 
 def test_the_pixel_chooses_level_and_leaves_out_coarse_shapes(library: AssetLibrary) -> None:
-    fine = car_park(library, bays=60, pixel_m=0.05)
+    fine = car_park(library, bays=60, pixel_m=0.06)  # under 0.75 of the compact's 0.1 m
     paths = [c["geometry"]["path"] for c in meshes(fine, "vehicle")]
     assert all(p.endswith("l1.glb") and "hatchback_compact" not in p for p in paths)
     coarse = car_park(library, bays=60, pixel_m=0.5)
     paths = [c["geometry"]["path"] for c in meshes(coarse, "vehicle")]
     assert all(p.endswith("l0.glb") for p in paths)
-    assert any("hatchback_compact" in p for p in paths)
+
+
+def test_an_asset_used_a_little_below_its_pixel_is_recorded(library: AssetLibrary) -> None:
+    stretched = car_park(library, bays=60, pixel_m=0.08)["metadata"]["description"]
+    assert "below their finest_pixel_m: hatchback_compact." in stretched
+    assert "below their finest" not in car_park(library, bays=60)["metadata"]["description"]
+
+
+def test_no_model_is_much_more_than_a_fifth(library: AssetLibrary) -> None:
+    document = car_park(library, bays=300, occupancy=1.0, seed=5)
+    ids = [c["geometry"]["path"].split("/")[2] for c in meshes(document, "vehicle")]
+    # five models fit, so each is expected at most 0.2; 4 standard errors above, n = 300
+    assert max(ids.count(i) for i in set(ids)) / len(ids) < 0.2 + 4 * (0.2 * 0.8 / 300) ** 0.5
 
 
 def test_north_american_bays_take_the_longer_vehicles(library: AssetLibrary) -> None:

@@ -30,6 +30,9 @@ MAX_ASSETS = 2000
 AIRBORNE_PIXEL_M = 0.15
 """Up to this ground pixel the finer level (L1) is used, above it L0 (chosen)."""
 PREFIX = "assets"
+FINEST_SLACK = 0.75
+"""A manifest's ``finest_pixel_m`` is a judgement, not a cliff: an asset is used down to this
+share of it, and the document records that it was (chosen)."""
 
 
 @dataclass(frozen=True)
@@ -68,8 +71,14 @@ class Asset:
         return next(name for name in order if name in self.levels)
 
     def suits(self, pixel_m: float) -> bool:
-        """Whether its shape passes for the real thing at this ground pixel."""
-        return self.finest_pixel_m is None or self.finest_pixel_m <= pixel_m
+        """Whether it may be used at this ground pixel: down to :data:`FINEST_SLACK` of the
+        finest pixel its manifest gives."""
+        finest = self.finest_pixel_m
+        return finest is None or pixel_m >= FINEST_SLACK * finest - 1e-9
+
+    def stretched(self, pixel_m: float) -> bool:
+        """Whether the pixel is finer than the one its shape was judged to pass at."""
+        return self.finest_pixel_m is not None and pixel_m < self.finest_pixel_m - 1e-9
 
     def mesh_path(self, level: str) -> str:
         return f"{PREFIX}/{self.category}/{self.id}/{level.lower()}.glb"

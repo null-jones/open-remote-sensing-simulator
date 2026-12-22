@@ -30,7 +30,7 @@ from orss.scene.recipes._common import (
     stream,
     xy,
 )
-from orss.scene.recipes._place import matching, mesh_object, metadata, shapes_note
+from orss.scene.recipes._place import matching, mesh_object, metadata, shapes_note, stretch_note
 from orss.scene.recipes.assets import AssetLibrary
 
 PATH_M = 1.8
@@ -307,6 +307,7 @@ def build_lawn(params: LawnParams, library: AssetLibrary | None = None) -> Docum
             f"A {params.width_m:g} m by {params.depth_m:g} m lawn, condition "
             f"{params.condition:g}, seed {params.seed}. Written by the lawn recipe; edit freely.",
             shapes_note(library),
+            *stretch_note(objects, library, params.pixel_m),
         ],
         use,
     )

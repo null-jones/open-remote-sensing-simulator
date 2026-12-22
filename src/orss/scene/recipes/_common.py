@@ -110,8 +110,8 @@ def parse[P: RecipeParams](model: type[P], values: Mapping[str, object]) -> P:
 _ILLUSTRATIVE: dict[str, tuple[float, ...]] = {
     # Drawn by hand (350 ... 2500 nm, see WAVELENGTHS_NM), guided by the values at
     # 450-2200 nm in docs/research/surface-variation.md, section 1. Not measurements.
-    "asphalt_dark": (0.05, 0.060, 0.070, 0.078, 0.088, 0.109, 0.106, 0.09),
-    "asphalt_aged": (0.12, 0.146, 0.176, 0.189, 0.197, 0.201, 0.178, 0.16),
+    "asphalt_dark": (0.055, 0.069, 0.083, 0.096, 0.110, 0.134, 0.128, 0.11),
+    "asphalt_aged": (0.14, 0.172, 0.213, 0.238, 0.250, 0.255, 0.226, 0.20),
     "concrete": (0.14, 0.19, 0.24, 0.27, 0.29, 0.34, 0.30, 0.27),
     "concrete_new": (0.20, 0.26, 0.33, 0.36, 0.38, 0.40, 0.36, 0.33),
     "sealant": (0.035, 0.040, 0.042, 0.042, 0.044, 0.060, 0.074, 0.070),
@@ -147,7 +147,7 @@ _ILLUSTRATIVE: dict[str, tuple[float, ...]] = {
     "car_grey": (0.14, 0.17, 0.18, 0.18, 0.20, 0.18, 0.12, 0.10),
     "car_silver": (0.35, 0.45, 0.47, 0.47, 0.46, 0.38, 0.22, 0.18),
     "car_blue": (0.08, 0.20, 0.09, 0.035, 0.12, 0.10, 0.08, 0.07),
-    "car_red": (0.04, 0.045, 0.050, 0.40, 0.62, 0.30, 0.15, 0.10),
+    "car_red": (0.04, 0.040, 0.035, 0.28, 0.40, 0.30, 0.15, 0.10),
     "car_green": (0.04, 0.06, 0.15, 0.055, 0.14, 0.11, 0.08, 0.07),
 }
 

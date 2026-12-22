@@ -17,6 +17,7 @@ have stood and an engine's end of the bay.
 """
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -38,7 +39,7 @@ from orss.scene.recipes._common import (
     stream,
     xy,
 )
-from orss.scene.recipes._place import matching, mesh_object, metadata, shapes_note
+from orss.scene.recipes._place import matching, mesh_object, metadata, shapes_note, stretch_note
 from orss.scene.recipes.assets import Asset, AssetLibrary
 
 LINE_M = 0.1
@@ -489,7 +490,7 @@ def _patch(use: Materials, ageing: float) -> str:
     """Newer than what is round it."""
     if use.measured:
         return use("asphalt_dark")
-    return use.tone("asphalt_patch", "asphalt_dark", "asphalt_aged", ageing, 0.82)
+    return use.tone("asphalt_patch", "asphalt_dark", "asphalt_aged", ageing, 0.90)
 
 
 def _crack(use: Materials, ageing: float) -> str:
@@ -648,8 +649,8 @@ def _concrete_layers(params: CarParkParams, plan: Layout, use: Materials) -> lis
 def _marking_layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Document]:
     left = params.paint_left
     if left is None:
-        left = round(1.0 - curve(params.condition, 0.55, 0.80), 4)
-    fade = round(curve(params.condition, 0.5, 0.8), 4)
+        left = round(1.0 - curve(params.condition, 0.40, 0.75), 4)
+    fade = round(curve(params.condition, 0.30, 0.75), 4)
     # Paint fades towards the asphalt's tone as well as flaking off.
     white = use.tone("line_paint", "white_paint", "asphalt_aged", fade)
     traffic = round(max(0.17, 1.0 - 1.3 * (1.0 - left)), 4)
@@ -849,6 +850,26 @@ def _stains(params: CarParkParams, plan: Layout) -> list[list[float]]:
     return out
 
 
+_MODEL_CAP = 0.2
+"""No one model is expected to make up more of the cars than this, when at least five qualify
+(chosen)."""
+
+
+def _model_shares(models: Mapping[str, list[Asset]], mix: Mapping[str, float]) -> list[float]:
+    """The probability of each model, in the order of ``models``: its kind's share split among
+    the models of that kind, then capped, the excess going to the others."""
+    raw = np.array([mix[kind] / len(found) for kind, found in models.items() for _ in found])
+    shares = raw / raw.sum()
+    cap = max(_MODEL_CAP, 1.0 / len(shares))
+    capped = np.zeros(len(shares), dtype=bool)
+    while bool((shares > cap + 1e-12).any()):
+        capped |= shares > cap
+        rest = raw[~capped]
+        shares = np.full(len(raw), cap)
+        shares[~capped] = rest * (1.0 - cap * capped.sum()) / rest.sum()
+    return [float(s) for s in shares]
+
+
 def _cars(
     params: CarParkParams, plan: Layout, use: Materials, library: AssetLibrary | None
 ) -> tuple[list[tuple[str, Document]], dict[str, Document]]:
@@ -861,7 +882,9 @@ def _cars(
     paint = rng.choice(len(paints), size=n, p=[s for _, s in paints])
     models = _models(library, plan.standard, params.pixel_m)
     mix = _MIX[params.standard]
-    drawn = stream(params.seed, "models").random((n, 2))
+    drawn = stream(params.seed, "models").random(n)
+    fleet = [a for found in models.values() for a in found]
+    edges = np.cumsum(_model_shares(models, mix)) if fleet else np.zeros(0)
     offsets = np.clip(rng.normal(0.0, (0.08, 0.12), size=(n, 2)), -0.25, 0.25)
     yaw = np.clip(rng.normal(0.0, 1.5, size=n), -4.0, 4.0)
     soil = stream(params.seed, "car_dirt").random(n)
@@ -878,13 +901,9 @@ def _cars(
         bay, car = plan.bays[index], _CARS[kind[index]]
         length, width, height = car.size
         asset = None
-        if models:
-            total = sum(mix.get(k, 0.0) for k in models)
-            edges = np.cumsum([mix.get(k, 0.0) / total for k in models])
-            chosen = list(models)[
-                min(int(np.searchsorted(edges, drawn[index, 0])), len(models) - 1)
-            ]
-            asset = models[chosen][int(drawn[index, 1] * len(models[chosen]))]
+        if fleet:
+            at = int(np.searchsorted(edges, drawn[index]))
+            asset = fleet[min(at, len(fleet) - 1)]
             length, width, height = asset.length_m, asset.width_m, asset.height_m
         towards_back = 90.0 if bay.y_back > bay.y_open else 270.0
         heading = (towards_back if at_back[index] else towards_back + 180.0) % 360.0
@@ -1185,6 +1204,7 @@ def build_car_park(params: CarParkParams, library: AssetLibrary | None = None) -
             f"Paved area about {plan.width_m:.1f} m by {plan.depth_m:.1f} m. "
             "Written by the car_park recipe; edit freely.",
             shapes_note(library),
+            *stretch_note(objects, library, params.pixel_m),
         ],
         use,
     )

@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from orss.scene.recipes._common import Document, Materials, mm
-from orss.scene.recipes.assets import Asset, AssetLibrary
+from orss.scene.recipes.assets import Asset, AssetLibrary, used_assets
 
 _CLASS_ROLES = {
     "glass.windscreen": "glass",
@@ -87,6 +87,19 @@ def shapes_note(library: AssetLibrary | None) -> str:
     )
 
 
+def stretch_note(
+    objects: Mapping[str, Mapping[str, Any]], library: AssetLibrary | None, pixel_m: float
+) -> list[str]:
+    """A line naming the assets used at a finer pixel than their manifest says, if any."""
+    if library is None:
+        return []
+    names = [a.id for a in used_assets({"objects": objects}, library).values()]
+    below = sorted({i for i in names if library.assets[i].stretched(pixel_m)})
+    if not below:
+        return []
+    return [f"Note: at {pixel_m} m these are used below their finest_pixel_m: {', '.join(below)}."]
+
+
 def metadata(
     name: str, text: str, objects: Mapping[str, Mapping[str, Any]], library: AssetLibrary | None
 ) -> Document:
@@ -100,8 +113,7 @@ def metadata(
 
 def references(objects: Mapping[str, Mapping[str, Any]], library: AssetLibrary) -> list[str]:
     """The attribution of every asset the objects use, one line each."""
-    paths = {str(o["geometry"].get("path", "")) for o in objects.values()}
-    ids = sorted({p.split("/")[2] for p in paths if p.startswith("assets/")})
+    ids = sorted({a.id for a in used_assets({"objects": objects}, library).values()})
     lines = [library.assets[i].reference() for i in ids]
     if len(lines) > 50:  # the document holds 50 references
         lines = [*lines[:49], f"and {len(lines) - 49} more: see assets/*/*/ATTRIBUTION.md"]
