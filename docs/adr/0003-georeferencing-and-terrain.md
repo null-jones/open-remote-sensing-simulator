@@ -107,7 +107,7 @@ At AOD 0.3 the satellite dark-target case reaches 7%. **Gas bands are worse and 
 | imagecodecs | BSD-3; bundles many codec libraries, licences not listed on PyPI: **not confirmed** [5] | no | no |
 | rasterio / GDAL wheels | GDAL bundled; GEOS (LGPL) inside, per the work package: **not inspected** | no | refused |
 | pyproj | MIT; wheel contents **not confirmed** [6] | no | not needed |
-| Own transverse Mercator (Krüger series; Karney 2011, from memory) | ours | — | **adopt**: WGS 84 and UTM, both directions |
+| Own transverse Mercator (Krüger series; Karney 2011) | ours | — | **adopt**: WGS 84 and UTM, both directions |
 | `json`, `xml.etree` (expat) | Python | — | **adopt**: Overpass JSON, OSM XML |
 | Own PBF reader (protobuf wire format and `zlib`) [7] | ours | — | **adopt** |
 | pyosmium (`osmium`) | BSD-2; source bundles libosmium and protozero, needs expat, zlib, bz2; wheel contents **not confirmed** [8] | no | fallback |
@@ -139,7 +139,7 @@ Renders use independent seeds (`SeedSequence`) and assert |z| < 5 **and** the st
 | Triangular ridge of height H on flat ground | with δ the angle between the sun's azimuth and the ridge normal, the lee side is shaded only if the flank's slope α has tan α > cot θs / cos δ (steeper than the sun's elevation projected onto the plane across the ridge); the shadow then ends H·tan θs·cos δ from the point under the crest, measured across the ridge (H·tan θs along the sun's azimuth). Test δ = 0° and 50°, and one case with no shadow | each edge within one pixel: pixel coverage |
 | Long straight valley, flat floor of width w, walls rising at β to height H | floor centre sky share = cos e, e = atan(H/(w/2 + H/tan β)); length ≫ H (2-D view factor) | 0.5% absolute; first bounce |
 | Slopes of an analytic Gaussian hill sampled to a DEM | analytic gradient, and Horn's 3 × 3 differences computed in the test | error within cell × largest curvature, and falls at least as fast as the cell when halved |
-| Projection | a published UTM worked example (Snyder, USGS PP 1395); distances against Vincenty written in the test | 0.01 m; 1 ppm below 10 km |
+| Projection | the EPSG 9807 worked example and PROJ's printed UTM output; distances against Vincenty written in the test | 5 mm (printed to 1 cm); 1.5 ppm below 10 km (the scale error is 1.2 ppm) |
 | Registration, nodata, predictor | TIFF bytes built in the test, both raster types | exact values and positions |
 | Flat DEM | the existing flat ground | radiance |z| < 5, labels equal away from edges |
 | Atmosphere elevation | hand-computed footprint mean | 0.1 m |
@@ -165,4 +165,4 @@ Split by interface, so that readers and geodesy can be built beside the renderer
 
 Read 2026-12-21. [1] dataspace.copernicus.eu, Copernicus DEM collection page. [2] catalog.data.gov, "1 meter DEMs, 3DEP". [3] catalog.data.gov, "1/3rd arc-second DEMs, 3DEP"; NAD83 from an archived NED page (search summary). [4] pypi.org/project/tifffile; `tifffile/_imagecodecs.py` on GitHub. [5] pypi.org/project/imagecodecs. [6] pypi.org/project/pyproj. [7] wiki.openstreetmap.org/wiki/PBF_Format. [8] pypi.org/project/osmium. [9] lxml.de and PyPI, via search. [10] opendatacommons.org/licenses/odbl/summary. [11] osmfoundation.org, "Produced Work – Guideline".
 
-Not verified: registration of the cloud-optimised GLO-30 distribution (reported half-cell confusion); compression of 3DEP files; the standard behind "1 to 2 m" datum offsets and "about 100 m" geoid height; Snyder's example was not re-read.
+Not verified: registration of the cloud-optimised GLO-30 distribution (reported half-cell confusion); compression of 3DEP files; the standard behind "1 to 2 m" datum offsets and "about 100 m" geoid height.
