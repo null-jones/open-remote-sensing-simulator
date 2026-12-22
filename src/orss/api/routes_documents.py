@@ -1,0 +1,179 @@
+"""Projects and their documents."""
+
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Query, Response
+
+from orss.api.context import ContextDep
+from orss.api.errors import error_response
+from orss.api.models import DocumentPatch, DocumentRestore, DocumentWrite, ProjectCreate
+from orss.services import (
+    DeleteResult,
+    DiffResult,
+    DocumentContent,
+    DocumentList,
+    HistoryResult,
+    PatchResult,
+    ProjectDescription,
+    ProjectList,
+    ProjectSummary,
+    SaveResult,
+    diff_documents,
+    document_history,
+    get_document,
+    list_documents,
+    patch_document,
+    restore_revision,
+    save_document,
+)
+from orss.services.errors_info import ServiceErrorInfo
+from orss.services.jobs import delete_project
+from orss.services.projects import IssueInfo
+
+__all__ = ["router"]
+
+router = APIRouter()
+
+Kind = Literal["scene", "sensor", "atmosphere", "run"]
+_DOCUMENT = "/projects/{slug}/documents/{kind}/{name}"
+
+
+def _invalid(message: str, issues: tuple[IssueInfo, ...]) -> Response:
+    info = ServiceErrorInfo(
+        code="spec_validation",
+        message=message[:2000],
+        error_type="SpecValidationError",
+        issues=issues[:100],
+    )
+    return error_response(422, info)
+
+
+@router.get("/projects", operation_id="listProjects")
+def list_projects(context: ContextDep, limit: int = 50, cursor: str | None = None) -> ProjectList:
+    return context.workspace.list(limit=limit, cursor=cursor)
+
+
+@router.post("/projects", operation_id="createProject", status_code=201)
+def create_project(body: ProjectCreate, context: ContextDep) -> ProjectSummary:
+    created = context.workspace.create(body.slug, body.name, body.description)
+    return created.model_copy(update={"slug": body.slug, "root": ""})
+
+
+@router.get("/projects/{slug}", operation_id="getProject")
+def get_project(slug: str, context: ContextDep) -> ProjectDescription:
+    return context.workspace.describe(slug)
+
+
+@router.delete("/projects/{slug}", operation_id="deleteProject")
+def remove_project(slug: str, context: ContextDep, force: bool = False) -> DeleteResult:
+    return delete_project(context.workspace, context.runner, slug, force=force)
+
+
+@router.get("/projects/{slug}/documents", operation_id="listDocuments")
+def documents(
+    slug: str,
+    context: ContextDep,
+    kind: Kind | None = None,
+    limit: int = 50,
+    cursor: str | None = None,
+) -> DocumentList:
+    return list_documents(context.project(slug), kind, limit=limit, cursor=cursor)
+
+
+@router.get(_DOCUMENT, operation_id="getDocument")
+def read_document(
+    slug: str, kind: Kind, name: str, context: ContextDep, revision: str | None = None
+) -> DocumentContent:
+    return get_document(context.project(slug), kind, name, revision=revision)
+
+
+@router.put(
+    _DOCUMENT,
+    operation_id="saveDocument",
+    response_model=SaveResult,
+    responses={201: {"model": SaveResult, "description": "The document was created."}},
+)
+def write_document(
+    slug: str, kind: Kind, name: str, body: DocumentWrite, context: ContextDep, response: Response
+) -> SaveResult | Response:
+    result = save_document(
+        context.project(slug),
+        kind,
+        name,
+        body.content,
+        base_revision=body.base_revision,
+        author=body.author,
+        message=body.message,
+        text_format=body.text_format,
+        dry_run=body.dry_run,
+    )
+    if not result.valid and not body.dry_run:
+        return _invalid(result.message, result.issues)
+    if result.created and result.revision is not None and result.revision.number == 1:
+        response.status_code = 201
+    return result
+
+
+@router.patch(_DOCUMENT, operation_id="patchDocument", response_model=PatchResult)
+def patch(
+    slug: str, kind: Kind, name: str, body: DocumentPatch, context: ContextDep
+) -> PatchResult | Response:
+    result = patch_document(
+        context.project(slug),
+        kind,
+        name,
+        body.patch,
+        patch_format=body.patch_format,
+        base_revision=body.base_revision,
+        dry_run=body.dry_run,
+        author=body.author,
+        message=body.message,
+    )
+    if not result.valid and not body.dry_run:
+        return _invalid("The patched document is invalid; nothing was saved.", result.issues)
+    return result
+
+
+@router.get(f"{_DOCUMENT}/history", operation_id="getDocumentHistory")
+def history(
+    slug: str,
+    kind: Kind,
+    name: str,
+    context: ContextDep,
+    limit: int = 50,
+    cursor: str | None = None,
+) -> HistoryResult:
+    return document_history(context.project(slug), kind, name, limit=limit, cursor=cursor)
+
+
+@router.get(f"{_DOCUMENT}/diff", operation_id="diffDocument")
+def diff(
+    slug: str,
+    kind: Kind,
+    name: str,
+    context: ContextDep,
+    from_revision: Annotated[str, Query(alias="from")],
+    to_revision: Annotated[str | None, Query(alias="to")] = None,
+    filled: bool = False,
+) -> DiffResult:
+    return diff_documents(
+        context.project(slug), kind, name, from_revision, to_revision, filled=filled
+    )
+
+
+@router.post(f"{_DOCUMENT}/restore", operation_id="restoreRevision", response_model=SaveResult)
+def restore(
+    slug: str, kind: Kind, name: str, body: DocumentRestore, context: ContextDep
+) -> SaveResult | Response:
+    result = restore_revision(
+        context.project(slug),
+        kind,
+        name,
+        body.revision,
+        base_revision=body.base_revision,
+        author=body.author,
+        message=body.message,
+    )
+    if not result.valid:
+        return _invalid(result.message, result.issues)
+    return result

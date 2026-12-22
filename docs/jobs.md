@@ -473,6 +473,9 @@ Before the index, 1,000 queued jobs made `submit` 169 ms and `status` 0.36 s. Wi
 final index), `rebuild_index` 0.3 / 2.5 s. A test counts the job files `submit` and `status` read
 and requires the count not to depend on the length of the queue.
 
+`read_log(job_id, offset)` returns the whole log in pieces (whole lines, at most 64 KiB, with
+`next_offset` and `complete`); `status` has only the tail.
+
 ## How an interface should poll
 
 Use the service, not the files. For all of these the typed models are JSON.

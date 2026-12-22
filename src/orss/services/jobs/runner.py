@@ -88,6 +88,7 @@ from orss.services.jobs.models import (
     JobErrorInfo,
     JobInput,
     JobListing,
+    JobLog,
     JobOutcome,
     JobProgress,
     JobStatus,
@@ -1117,6 +1118,48 @@ class JobRunner:
         _check_int(log_lines, "log_lines", minimum=0, maximum=1000)
         self._maintain()
         return self._status(job_id, log_lines=log_lines)
+
+    @_guarded
+    def read_log(self, job_id: str, offset: int = 0) -> JobLog:
+        """The log lines of ``job_id`` from byte ``offset``, at most 64 KiB at a time.
+
+        Only whole lines are returned while the job runs, so a line still being written comes
+        complete on a later call. ``status().log_tail`` has the last lines only; this reads all.
+
+        Raises:
+            UnknownJobError: no such job.
+            InvalidJobRequestError: a negative or non-integer offset.
+        """
+        _check_text(job_id, "job_id")
+        _check_int(offset, "offset", minimum=0)
+        status = self.status(job_id, log_lines=0)
+        scrub = self._scrub_for(self._store.read_record(job_id))
+        window = 1 << 16
+        try:
+            with self._store.paths(job_id).log.open("rb") as handle:
+                size = handle.seek(0, os.SEEK_END)
+                start = min(offset, size)
+                handle.seek(start)
+                data = handle.read(window)
+        except FileNotFoundError:
+            start, size, data = 0, 0, b""
+        ended = status.state in TERMINAL_STATES and start + len(data) >= size
+        end = data.rfind(b"\n") + 1
+        if (end == 0 and (ended or len(data) == window)) or ended:  # an unfinished or enormous line
+            end = len(data)
+        pieces = data[:end].split(b"\n")
+        if pieces and not pieces[-1]:
+            pieces.pop()
+        return JobLog(
+            job_id=job_id,
+            offset=start,
+            next_offset=start + end,
+            lines=tuple(
+                scrub.text(escape_text(piece.rstrip(b"\r").decode("utf-8", "replace"), 500))
+                for piece in pieces
+            ),
+            complete=status.state in TERMINAL_STATES and start + end >= size,
+        )
 
     @_guarded
     def inspect(self, job_id: str, *, log_lines: int = DEFAULT_LOG_LINES) -> JobDetails:
