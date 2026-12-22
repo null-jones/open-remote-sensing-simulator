@@ -47,7 +47,7 @@ astronomical units. Fields without a unit suffix are dimensionless: `value`, `va
 `transmission` and `quantum_efficiency` are fractions from 0 to 1, `aod_550nm` is an optical
 depth (550 nm is where it is measured, not a unit), `scale` is a ratio, `order` an exponent.
 
-**Image orientation.** Row 0 is the top of the image and columns run to the right. Images are never mirrored: they show the scene as seen from the sensor. At nadir with no heading, up is north and right is east. This holds for every image, label layer and written file.
+**Image orientation.** Row 0 is the top of the image and columns run to the right. Images are never mirrored: they show the scene as seen from the sensor. At nadir up is north and right is east unless the run turns the image with `acquisition.image_top_azimuth_deg`. This holds for every image, label layer and written file.
 
 **Frame.** A scene uses a local east-north-up (ENU) Cartesian frame in metres: x east, y north,
 z up. The ground plane is z = 0. When the scene has a geodetic `origin`, that point is the
@@ -606,9 +606,15 @@ acquisition:
   place: {latitude_deg: 51.5, longitude_deg: -0.1, height_m: 40}
   view_zenith_deg: 10
   view_azimuth_deg: 90
+  image_top_azimuth_deg: 30            # compass direction of the image's top; default 0 (north)
   sensor_altitude_m: 180
   scene_centre_offset_m: [20, -5]      # [east, north]; default [0, 0]
 ```
+
+`image_top_azimuth_deg` turns the image about the line of sight. It is a compass azimuth,
+clockwise from north like the sun's and the view's (0 north, 90 east); an object's
+`rotation_deg` counts the other way, counter-clockwise from east. The sun, the view direction and
+the scene stay where they are on the ground, so only the picture and its labels turn.
 
 `earth_sun_distance_au` may be given with a sun by angles. Errors, each naming both places:
 `time_utc` with solar angles or a distance; one solar angle without the other; a time with no
