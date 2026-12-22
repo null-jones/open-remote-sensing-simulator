@@ -31,7 +31,7 @@ from orss.render.camera import Camera, direction_vector
 from orss.render.histories import Histories
 from orss.render.intersect import make_intersector
 from orss.render.scene import RenderScene, SceneLabels
-from orss.render.tracer import TraceScene, TraceSettings, trace_block
+from orss.render.tracer import SurfaceShares, TraceScene, TraceSettings, trace_block
 from orss.render.transfer import TransferBlock
 
 __all__ = ["RenderSettings", "Renderer", "Tile", "TruthBlock", "transfer_grid"]
@@ -82,6 +82,8 @@ class RenderSettings:
     #: for calibrating that estimate only: draw each of its groups as an independent net,
     #: which makes the estimate unbiased and the image noisier
     noise_sub_nets: bool = False
+    #: keep what :meth:`Tile.surface_reflectance` needs; the image is the same bytes without
+    surface_reflectance: bool = False
     #: memory for tiles being worked on, bytes; 0: a quarter of the machine's, up to 2 GiB
     memory_budget_bytes: int = 0
 
@@ -263,6 +265,40 @@ class Tile:
     vertices_per_path: float
     #: with ``settings.noise_wavelength_nm`` and at least 4 samples per pixel, else None
     noise: NoiseSamples | None = None
+    #: with ``settings.surface_reflectance``: (pixel, symbol, share), see the tracer
+    surface_shares: SurfaceShares | None = None
+
+    def surface_reflectance(
+        self, wavelength_nm: ArrayLike, spectra: ArrayLike | None = None
+    ) -> NDArray[np.float32]:
+        """Mean reflectance of what each pixel's camera samples see first, ``(rows, cols, n)``.
+
+        For pixel p, ``r_p(lambda) = sum_s w_ps R_s(lambda)`` where ``R_s`` is the spectrum of
+        symbol s (fraction, 0 to 1) and ``w_ps`` the mean over the pixel's samples that hit
+        something of the share of that spectrum at the hit: the area fraction of a layer, the
+        weight of a mixture, times the factor of a scale map. The samples are those of the
+        radiance and the labels. It is the albedo of the materials (for gloss, the diffuse
+        part; for a leaf, its reflectance), with no shadow, shading or slope in it. NaN where
+        no sample hit anything. ``wavelength_nm`` in nm; ``spectra`` as in :meth:`transfer`.
+        """
+        if self.surface_shares is None:
+            raise RenderError("render with settings.surface_reflectance to have it")
+        wavelength = SpectralGrid(wavelength_nm).wavelength_nm
+        if spectra is None:
+            table = self.renderer.scene.materials.spectra(wavelength)
+        else:
+            table = np.asarray(spectra, np.float64)
+            if table.ndim != 2 or table.shape[1] != wavelength.size:
+                raise RenderError("spectra must be (symbols, wavelengths)")
+            self.renderer.scene.materials.check_spectra(table)
+        rows, cols = self.missed.shape
+        pixel, symbol, share = self.surface_shares
+        out = np.zeros((rows * cols, wavelength.size))
+        for number in np.unique(symbol):
+            at = symbol == number  # no pixel twice
+            out[pixel[at]] += share[at, None] * table[number]
+        out[np.isnan(self.truth.height_m).ravel()] = np.nan
+        return out.reshape(rows, cols, wavelength.size).astype(np.float32)
 
     def transfer(self, wavelength_nm: ArrayLike, spectra: ArrayLike | None = None) -> TransferBlock:
         """The tile's transfer at ``wavelength_nm``.
@@ -416,6 +452,7 @@ class Renderer:
             samples_per_batch=s.samples_per_batch,
             buffer_limit=s.buffer_limit,
             noise_sub_nets=s.noise_sub_nets,
+            surface_shares=s.surface_reflectance,
         )
         wavelengths = np.array(s.noise_wavelength_nm, np.float64)
         noise_spectra = None
@@ -463,6 +500,7 @@ class Renderer:
             None
             if result.noise is None
             else _noise(wavelengths, result.noise, result.missed, shape),
+            result.surface_shares,
         )
 
     def tiles_in_flight(self, n_wavelengths: int = 0) -> int:
