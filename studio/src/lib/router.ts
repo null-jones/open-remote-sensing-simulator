@@ -1,0 +1,49 @@
+import { useSyncExternalStore } from 'react';
+
+const listeners = new Set<() => void>();
+const notify = () => listeners.forEach((l) => l());
+
+if (typeof window !== 'undefined') window.addEventListener('popstate', notify);
+
+export function navigate(to: string, { replace = false } = {}) {
+  if (to === window.location.pathname + window.location.search) return;
+  window.history[replace ? 'replaceState' : 'pushState'](null, '', to);
+  notify();
+}
+
+export function useLocation(): string {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    () => window.location.pathname + window.location.search,
+  );
+}
+
+export type Route =
+  | { page: 'projects' }
+  | { page: 'documents'; slug: string; kind?: string; name?: string }
+  | { page: 'runs'; slug: string; job?: string }
+  | { page: 'images'; slug: string; product?: string }
+  | { page: 'missing' };
+
+export function parseRoute(location: string): Route {
+  const [path = ''] = location.split('?');
+  let parts: string[];
+  try {
+    parts = path.split('/').filter(Boolean).map(decodeURIComponent);
+  } catch {
+    return { page: 'missing' }; // A stray % is not a valid address.
+  }
+  if (parts.length === 0) return { page: 'projects' };
+  const [p, slug, section, a, b] = parts;
+  if (p !== 'p' || !slug) return { page: 'missing' };
+  if (section === 'runs') return { page: 'runs', slug, job: a };
+  if (section === 'images') return { page: 'images', slug, product: a };
+  if (section === undefined || section === 'documents')
+    return { page: 'documents', slug, kind: a, name: b };
+  return { page: 'missing' };
+}
+
+export const href = (...parts: string[]) => '/' + parts.map(encodeURIComponent).join('/');

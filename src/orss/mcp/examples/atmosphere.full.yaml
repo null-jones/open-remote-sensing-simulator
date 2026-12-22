@@ -8,4 +8,5 @@ model:
   profile: midlatitude_summer
   aerosol_type: urban
   aod_550nm: 0.6
+  aerosol_scale_height_m: 2000
   water_vapour_cm: 3.5

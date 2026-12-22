@@ -329,3 +329,35 @@ def test_leaves_stay_leaves_beside_layers_and_dirty_ones_are_reported() -> None:
     dirty = compiled(doc, resolver=_Leaves())
     assert not any(c.key == "constant:0.3" for c in dirty.materials.curves)
     assert "drawn opaque" in dirty.issues[0]
+
+
+def test_members_of_a_group_keep_their_own_layers_and_dirt() -> None:
+    """Three boxes of one group (one instance): one plain, one dirty, one layered."""
+    doc = document(
+        {"reflectance": 0.1},
+        deck=uniform_mix(0.5),
+        grit={"reflectance": 0.3},
+    )
+    doc["objects"] = {
+        name: {
+            "geometry": {"type": "box", "size_m": [1, 2, 0.5]},
+            "transform": {"translation_m": [x, 0, 0.25]},
+            "material": material,
+            "semantic_class": "vehicle",
+            "instance_id": 7,
+            "group": "truck",
+        }
+        for name, x, material in (("plain", -1.2, "high"), ("dirty", 0.0, "high"),
+                                  ("worn", 1.2, "deck"))
+    }  # fmt: skip
+    doc["objects"]["dirty"]["dirt"] = {"material": "grit", "amount": 0.25}
+    scene = compiled(doc)
+    found = renderer(scene, camera=small_camera(8, 36, 0.1), samples_per_pixel=16)
+    abundance = truth_of(found)[2]
+    names = scene.labels.materials
+    low, high, grit = (abundance[4, :, names.index(n)] for n in ("low", "high", "grit"))
+    columns = {"plain": 6, "dirty": 18, "worn": 30}
+    expected = {"plain": (0.0, 1.0, 0.0), "dirty": (0.0, 0.75, 0.25), "worn": (0.5, 0.5, 0.0)}
+    for name, column in columns.items():
+        got = (low[column], high[column], grit[column])
+        assert got == pytest.approx(expected[name], abs=1e-6), name

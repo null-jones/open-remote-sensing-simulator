@@ -508,12 +508,14 @@ def compile_scene(
         slot: str | None = None,
         thin: bool = False,
         dirty: bool = False,
+        object_id: str | None = None,
     ) -> int:
         """The table entry for a material of the ground or of an object's slot: the material
         itself, or the marker of its layers and dirt."""
         if layering is None or not (dirty or isinstance(scene.materials[name], LayeredMaterial)):
             return material(name, instance_id, thin)  # a plain one, leaves included
-        compiled = layering.surface(instance_id, slot)
+        # by object: the members of a group share an instance id but not their surfaces
+        compiled = layering.surface(instance_id, slot, object_id=object_id)
         rows = tuple(part(layering.materials[i], instance_id) for i in compiled.indices)
         through = getattr(resolver, "transmittance", None) if thin else None
         if through is not None and any(through(curves[row]) for row in rows):
@@ -554,7 +556,8 @@ def compile_scene(
                 what = "faces without a named material" if slot is None else f"slot {slot!r}"
                 raise RenderError(f"object {object_id!r}: no material for its {what}")
             thin = isinstance(geometry, Plane | Mesh)
-            per_slot.append(surface(chosen, obj.instance_id, slot, thin, obj.dirt is not None))
+            dirty = obj.dirt is not None
+            per_slot.append(surface(chosen, obj.instance_id, slot, thin, dirty, object_id))
         instances.append(
             Instance(
                 index,

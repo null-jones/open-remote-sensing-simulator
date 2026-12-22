@@ -374,6 +374,8 @@ def resolve_atmosphere(
         backend = (
             AnalyticBackend(solar_1au)
             if single
+            else default_backend(solar_1au)
+            if model.aerosol_scale_height_m is None
             else default_backend(solar_1au, model.aerosol_scale_height_m)
         )
         warnings.append(

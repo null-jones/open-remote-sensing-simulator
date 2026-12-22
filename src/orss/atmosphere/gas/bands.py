@@ -26,6 +26,7 @@ __all__ = [
     "cell_solar_irradiance",
     "cells_to_grid",
     "direct_beam",
+    "points_in_intervals",
 ]
 
 FloatArray = NDArray[np.float64]
@@ -48,6 +49,34 @@ def cell_mean(optical: GasOpticalDepth | GasTable, values: ArrayLike) -> FloatAr
         )
     first = np.flatnonzero(np.diff(optical.point_cell, prepend=-1))
     return np.asarray(np.add.reduceat(array * optical.weight, first, axis=-1))
+
+
+def points_in_intervals(table: GasTable, intervals_nm: ArrayLike) -> NDArray[np.bool_]:
+    """Which points lie in a cell that overlaps any of the intervals, shape ``(n_points,)``.
+
+    Only these need solving for a sensor: give the wavelength support of each of its bands.
+    :func:`cell_mean` of values at the chosen points of a ``GasOpticalDepth`` subset is the
+    means of the chosen cells, in order.
+
+    Args:
+        intervals_nm: ``(n_intervals, 2)``, nm, ``low < high``.
+
+    Raises:
+        InvalidGasArgumentError: a bad shape or an empty interval.
+    """
+    intervals = np.asarray(intervals_nm, dtype=np.float64)
+    if (
+        intervals.ndim != 2
+        or intervals.shape[1] != 2
+        or not np.isfinite(intervals).all()
+        or (intervals[:, 0] >= intervals[:, 1]).any()
+    ):
+        raise InvalidGasArgumentError("intervals_nm must be (n, 2) with low < high")
+    edges = table.cell_edges_nm
+    used = np.zeros(table.n_cells, dtype=bool)
+    for low, high in intervals:
+        used |= (edges[1:] > low) & (edges[:-1] < high)
+    return np.asarray(used[table.point_cell])
 
 
 def cell_solar_irradiance(table: GasTable, solar: SolarSpectrum) -> FloatArray:

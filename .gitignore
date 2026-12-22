@@ -39,3 +39,5 @@ data/
 
 # Simulation outputs
 outputs/
+studio/test-results/
+studio/playwright-report/
