@@ -370,15 +370,21 @@ function StartJob({ slug }: { slug: string }) {
     );
   const params = body();
   const estimate = useQuery({
-    queryKey: ['estimate', operation?.name, JSON.stringify(params)],
+    queryKey: ['estimate', operation?.name, JSON.stringify(params), slug, runName, check.data?.key],
     enabled: !!operation?.has_cost_estimate,
     retry: false,
-    queryFn: () =>
-      unwrap(
-        api.POST('/api/v1/jobs/estimate', {
-          body: { operation: operation!.name, parameters: params },
-        }),
-      ),
+    queryFn: () => {
+      const body = { operation: operation!.name, parameters: params };
+      // Of the chosen run; with none to name, only an order of magnitude.
+      return unwrap(
+        needsRun && runName
+          ? api.POST('/api/v1/projects/{slug}/runs/{name}/estimate', {
+              params: { path: { slug, name: runName } },
+              body,
+            })
+          : api.POST('/api/v1/jobs/estimate', { body }),
+      );
+    },
   });
   const once = useOnce();
   const submit = useMutation({

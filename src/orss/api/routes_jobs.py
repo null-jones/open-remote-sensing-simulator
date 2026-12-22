@@ -48,6 +48,16 @@ def estimate(body: EstimateRequest, context: ContextDep) -> CostEstimate | None:
     return context.runner.estimate(body.operation, body.parameters)
 
 
+@router.post("/projects/{slug}/runs/{name}/estimate", operation_id="estimateRun")
+def estimate_of_run(
+    slug: str, name: str, body: EstimateRequest, context: ContextDep
+) -> CostEstimate | None:
+    """The estimate of a job on the saved run ``name``: what submitting it would be told."""
+    return context.runner.estimate(
+        body.operation, body.parameters, project_root=context.project(slug), run_name=name
+    )
+
+
 @router.post("/projects/{slug}/jobs", operation_id="submitJob", status_code=202)
 def submit(slug: str, body: JobSubmit, context: ContextDep) -> JobStatus:
     return context.runner.submit(
