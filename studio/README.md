@@ -29,7 +29,10 @@ object, or choose it in the list, for its details and a link into the document; 
 the editor selects the object the cursor is in. Exposure 0 shows a level surface of reflectance 1
 in full sun as white. It updates when a document is saved.
 Measured materials need the server's material pack ([running.md](../docs/running.md));
-without one they are placeholder greys and a banner says so.
+without one they are placeholder greys, marked "Colours missing". Explanations are behind the
+information buttons (hover, focus or tap; Escape closes). The first use of a release folder
+builds the material library, which the page says while it lasts. A scene with more triangles than
+the view draws quickly has its smallest and farthest objects as boxes, marked "N as boxes".
 
 It uses [three.js](https://threejs.org) 0.187 (MIT), chosen for its glTF loader with
 instancing, orbit controls and picking; it is loaded only when the tab is opened, about 170 kB
