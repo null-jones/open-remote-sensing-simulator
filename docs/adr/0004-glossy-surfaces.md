@@ -159,3 +159,12 @@ These are clean, smooth metals. Weathered zinc or rusted steel are not metals op
 - **`alpha` = 0 is allowed** besides [0.01, 1] (changes section 1; approved). Float glass is flatter than 0.01: slope errors of a few milliradians against the sun's 4.7 mrad. The mirror direction is followed exactly and tested against the disc; there is no energy lobe. Values between 0 and 0.01 stay refused.
 - The adjacency clip applies **only to scenes with glass or metal**, so that other scenes keep the same bytes. **Known inconsistency:** light above 1/π also comes from interreflection between matt surfaces and from highlights on glossy paint, and it enters the adjacency mean unclipped or clipped depending on whether there is glass or metal somewhere in the scene. Measured in the worn car park (192 × 256 pixels, 64 samples, two sun directions): without glass or metal no pixel exceeds 1/π, the largest `K_dir` being 0.63/π with the sun mirrored into the view. With its windscreens as glass (`alpha` 0.02) and the sun mirrored, 1476 of 49 152 pixels glint and the clip removes up to 68 % of the image's mean `K_dir`, which would otherwise have entered the surroundings' light.
 - The switch for caustic roughening is a renderer setting; a field in the run document can follow when documents can make these materials.
+
+## Note, 2026-12-22 (WP-1.15d, documents)
+
+- Scene documents have `glass` and `metal` materials (section 3), with `glass.glass` for the tint. **Departure:** `glass.interior` takes a number or a `tabulated` spectrum, not a library or class spectrum.
+- Fresnel tables are made every 5 nm from 250 to 3000 nm, within the range of the constants.
+- Walls of extruded buildings may be glass or metal; brightness variation on them is refused.
+- Where only a reflectance is wanted (truth, 3D view, notes) the material stands as its reflectance at normal incidence.
+- The glass roughness default stays 0.01. A specification for solar-mirror float glass allows about ±1 mrad of slope (Sandia CSP-1598, seen only in a search summary), so a fresh flat pane is nearer to `alpha` = 0; the default avoids all-or-nothing glints and is a choice, not a measurement.
+- Recipes: building windows 4 mm clear, windscreens 5 mm clear, car side windows 4 mm green (thicknesses and tint assumed). Bare metal in recipes is still drawn spectra.
