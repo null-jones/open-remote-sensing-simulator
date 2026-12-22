@@ -270,3 +270,41 @@ def test_a_discarded_comment_only_edit_is_in_the_history(
     assert path.read_text() == saved
     second = client.get(f"{DOCUMENTS}/scene/flat_site", params={"revision": 2}).json()
     assert second["text"] == "# a note\n" + saved
+
+
+def test_a_run_too_large_only_at_full_quality_keeps_its_preview(
+    client: httpx.Client, run: None
+) -> None:
+    """WP-1.17a."""
+    sensor = (
+        "kind: sensor\nschema_version: 0\n"
+        "bands: {type: regular, start_nm: 450, stop_nm: 850, step_nm: 10, fwhm_nm: 12}\n"
+        "camera: {type: gsd, gsd_m: 0.3, swath_m: 4915.2}\n"
+        "platform: {altitude_m: 600000}\n"
+    )
+    put(client, "sensor", "big", sensor)
+    stored = client.get(f"{DOCUMENTS}/run/s2").json()["text"]
+    changed = stored.replace("{preset: sentinel2a_msi}", "{path: sensors/big.yaml}")
+    assert changed != stored
+    put(client, "run", "s2", changed, base=1)
+
+    checked = client.get(f"{RUN}/check")
+    assert checked.status_code == 200, checked.text
+    qualities = checked.json()["qualities"]
+    assert qualities["preview"] == {"can_run": True, "reason": None}
+    assert qualities["full"]["can_run"] is False
+    for part in ("layer 'radiance'", "layer 'surface_reflectance'", "for one layer"):
+        assert part in qualities["full"]["reason"]
+    assert qualities["full"]["reason"].endswith("A preview of this run is possible.")
+    assert client.get(f"{RUN}/plan.png").status_code == 200
+
+
+def test_the_check_says_why_neither_quality_can_start(
+    client: httpx.Client, run: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-1.17a."""
+    monkeypatch.setenv("ORSS_MEMORY_BUDGET_GB", "0.001")
+    qualities = client.get(f"{RUN}/check").json()["qualities"]
+    for quality in ("preview", "full"):
+        assert qualities[quality]["can_run"] is False
+        assert "of memory" in qualities[quality]["reason"]

@@ -1,10 +1,12 @@
 """Layered surfaces (ADR-0002) in the path tracer.
 
 At each hit on such a surface one of its materials is picked with probability equal to its area
-fraction at the hit's horizontal position. The pick uses a random number of the path and nothing
-about wavelength, so the histories stay valid for every spectrum (ADR-0001, Amendment 2): the
-expectation of the picked spectrum is the fraction-weighted mixture, at every bounce. The truth
-abundances of a pixel are the mean of the *fractions* over its camera samples, not of the picks.
+fraction at the hit's horizontal position (at the camera hit, the direct light is then recorded
+for every diffuse material there: :mod:`orss.render.split`). The pick uses a random number of the
+path and nothing about wavelength, so the histories stay valid for every spectrum (ADR-0001,
+Amendment 2): the expectation of the picked spectrum is the fraction-weighted mixture, at every
+bounce. The truth abundances of a pixel are the mean of the *fractions* over its camera samples,
+not of the picks.
 
 A surface appears in the material table as a *marker* entry, which geometry and ground refer to;
 the marker is replaced by the picked material before anything looks at it.
@@ -17,13 +19,12 @@ instead the mixture itself, its reflectance the fraction-weighted mean: the same
 radiance without the noise of picking. Nothing is picked there; the fractions still make the
 abundances.
 
-Possible improvement, not taken: stratify the pick jointly with the direction. The first pick
-has a stratified dimension of its own, and later picks are independent of everything. Measured
-with a wall beside an even half-and-half mix of reflectance 0.15 and 0.75 (16 seeds, 8 x 8
+Before the camera hit was averaged out (:mod:`orss.render.split`), the pick was most of the
+noise: with a wall beside an even half-and-half mix of reflectance 0.15 and 0.75 (16 seeds, 8 x 8
 pixels), the relative noise of the mixed ground was 2 to 3 times that of the plain mean grey in
 the sun term (0.026 against 0.012 at 16 samples, 0.012 against 0.004 at 64) and 1.6 to 2 times
-in the sky term (0.099 against 0.061, 0.045 against 0.022). Plain grey is the most that could
-be gained; how much a joint stratification would reach is not known.
+in the sky term (0.099 against 0.061, 0.045 against 0.022). Later bounces still pick; the first
+has a stratified dimension of its own, later ones are independent of everything.
 """
 
 from __future__ import annotations

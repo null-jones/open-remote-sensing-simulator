@@ -35,7 +35,7 @@ from orss.io.quicklook import (
     render_quicklook,
     write_quicklook,
 )
-from orss.io.zarr_io import ZarrLayer, ZarrProduct, read_zarr, write_zarr
+from orss.io.zarr_io import ZarrLayer, ZarrProduct, read_zarr, store_problems, write_zarr
 
 __all__ = [
     "DEFAULT_MAX_DIM",
@@ -60,6 +60,7 @@ __all__ = [
     "read_envi",
     "read_zarr",
     "render_quicklook",
+    "store_problems",
     "write_envi",
     "write_quicklook",
     "write_zarr",

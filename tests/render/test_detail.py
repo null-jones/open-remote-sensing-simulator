@@ -27,6 +27,7 @@ from orss.render.materials import (
 )
 from orss.render.renderer import Renderer, RenderSettings
 from orss.render.scene import compile_scene
+from orss.render.split import _diffuse
 from orss.scene.layered import used_spectra
 from orss.scene.scatter import expand_scatter
 from orss.scene.spec import SceneSpec
@@ -417,6 +418,16 @@ def test_a_map_on_the_material_of_a_layer_is_refused(tmp_path, what):
     )
     with pytest.raises(RenderError, match=rf"materials\[0\]: a {what} map"):
         replace(built, materials=table, layered=layered)
+
+
+def test_a_mapped_material_is_not_split_at_the_first_hit():
+    """The split records the plain spectra, which would leave a map's factor out."""
+    half = Texture(np.full((2, 2), 0.5))
+    a, b = constant_curve(0.2), constant_curve(0.3)
+    table = MaterialTable(
+        [Lambertian(a), Lambertian(a, half), Mixture(a, b, 0.5, half), Mixture(a, b, half)]
+    )
+    assert _diffuse(table).tolist() == [True, False, False, False]
 
 
 def test_a_brightness_map_beside_a_mix_changes_the_first_material_only(tmp_path):

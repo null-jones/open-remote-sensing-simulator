@@ -33,6 +33,8 @@ under a second. An entry is named by the release files' contents, the code and p
 library versions, so a changed one of these builds anew; a damaged entry is built again.
 `ORSS_PACK_CACHE` names another directory or `off` (`ORSS_TABLE_CACHE=off` turns it off too), and
 `ORSS_PACK_CACHE_MB` bounds its size (default 200).
+One process builds it at a time (server, simulation or command line); the others wait and then
+read what it saved.
 
 | Option | Meaning |
 |---|---|
@@ -65,6 +67,8 @@ These environment variables apply to it:
 | `ORSS_SOLAR_SPECTRUM` | The sun: the TSIS-1 HSRS NetCDF file, a two-column text file (nm, W m-2 nm-1 at 1 AU, vacuum wavelengths), or `synthetic`. Without it, `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc` under the working directory is used if present, else the synthetic (black body) sun, with a note. NetCDF needs the `solar` extra (`uv sync --extra solar`). The file is not distributed with ORSS; fetch it from LASP (doi:10.25980/ta3f-7h90). The spectrum's hash is in the input hash, and its file hash in the provenance |
 | `ORSS_TABLE_CACHE` | Atmosphere tables are kept and reused, so only the first run of a sun, view, atmosphere and band set computes them. A directory, or `off`; default the user's cache folder (`~/Library/Caches/orss` on macOS, else `$XDG_CACHE_HOME` or `~/.cache/orss`) |
 | `ORSS_TABLE_CACHE_MB` | Size limit of that cache, default 500; the tables unused longest are removed first |
+| `ORSS_SURFACE_CACHE` | The calibration tables of layered surfaces are kept and reused, identical to the bit, which saves a few seconds in each new process. A directory, or `off` (`ORSS_TABLE_CACHE=off` turns it off too); default the user's cache folder |
+| `ORSS_SURFACE_CACHE_MB` | Size limit of that cache, default 50 |
 
 Exit status: 0 done; 1 the documents ask for something that cannot be done (every problem is
 listed with its document and field, and nothing has been rendered); 2 other failures; 130
@@ -81,6 +85,19 @@ machine, loaded with other work, the demo took under 5 minutes and the preview 1
 that would need more memory than 80 % of the machine's (`ORSS_MEMORY_BUDGET_GB` overrides it) or
 more disk than is free is refused before anything is loaded or rendered.
 
+A run whose product could not be written or read back is refused too, by `orss check` as well as
+by the run, so nothing is rendered that cannot be kept: a frame of more than 2^28 pixels
+(16384 x 16384), or a layer above a limit that readers apply ([products.md](products.md),
+section 8), the usual one being 32 GiB for one layer (pixels x bands x 4 bytes for radiance:
+16384 x 16384 pixels allow 32 bands). The message names the layer and what to change: fewer
+bands, a smaller frame, larger pixels, fewer `outputs`, or `noise_estimate: false`. A preview
+of such a run still works, and the message says so. `orss check` also warns when there is less
+disk free than the run needs.
+
+The check over HTTP and MCP answers for each quality separately: `qualities.preview` and
+`qualities.full` each hold `can_run` and, if false, the `reason` (product size, material pack,
+memory or disk).
+
 ## What is written
 
 | File | Contents |
@@ -89,6 +106,14 @@ more disk than is free is refused before anything is loaded or rendered.
 | `quicklook.png` | The bands nearest 640, 550 and 460 nm as apparent reflectance, one stretch for all three from 0 to the 99th percentile (at least 0.4), gamma 2.2. No atmospheric correction. It is called "false colour" in `summary.json` when the sensor has no band near one of the three |
 | `ATTRIBUTION.md` | Who made the 3D models and the library spectra, with licences, sources and the changes made. Keep it with the picture: CC BY asks for that. Absent if there is nobody to credit. A model is credited from the `asset.yaml` and `ATTRIBUTION.md` beside its mesh; the product's provenance lists the same under `extra.assets`, and each spectrum's licence and citation under `spectra` |
 | `summary.json` | Written last. `key_warnings` (the few limits that matter most), `materials` (where each spectrum comes from), `labels` (id to name for each mask; material names in abundance order), `warnings`, seed and sizes |
+
+**Blur.** A sensor with `optics.blur` or a band with `native_gsd_m` ([specs.md](specs.md)) renders a
+margin beyond the frame, blurs radiance (and so `dn`, `toa_reflectance` and the sampling noise),
+averages coarser bands over their own pixels and leaves the labels and `surface_reflectance` as
+they are; `provenance.extra.blur` records what was applied. The blur is applied to whole pixels, so single
+pixels on sharp edges are typically off by 1 to 2 % of the local contrast and can be off by more than
+10 %. A sensor that states no blur gives an
+image sharper than any camera's, and the run says so.
 
 A material whose reflectance is a number or a table typed into a document is marked
 **illustrative**: nothing says it was measured. `library` and `class` spectra come from the
@@ -99,6 +124,13 @@ and renamed. An interrupted or failed run leaves the directory as it was, and th
 directory is removed: by the run, by a small watcher process if the run is killed, or by the next
 run into the same place. The same documents,
 seed and pack give identical files.
+
+### The same bytes
+
+Identical files are promised for **the same machine and the same core** (the same seed,
+documents, pack and versions). ORSS can compute with its Python version or with the Rust core
+([rust.md](rust.md)); provenance records which (`extra.core`). The two agree to 1e-12, but equal
+bytes between them are not promised, and the provenance alone already differs.
 
 ## Reading the products
 
@@ -132,11 +164,14 @@ at those two wavelengths correlates at 0.88), so in a spectrum it looks like rea
 
 By default a run estimates it for every pixel and writes `radiance_noise_560nm` and
 `radiance_noise_840nm` (the sensor's nearest wavelengths): the standard error of the radiance as a
-fraction of that radiance. It is an **upper estimate**, from the scatter of four groups of each
+fraction of that radiance. It is **usually too high, but can be too low**; it comes from the scatter of four groups of each
 pixel's samples. In its calibration on the car park scene at 64 samples the median estimate over
 the median true error was, at 560 and 840 nm, 1.5 and 1.4 in full shadow, 2.2 and 1.5 in
-sunlight and 1.6 and 1.5 in partial shadow, and never below the true error on average
-([rendering.md](physics/rendering.md)). When the number of samples is not a power of two the
+sunlight and 1.6 and 1.5 in partial shadow
+([rendering.md](physics/rendering.md)). Elsewhere it has been below the true error: 0.57 of it
+on a checkerboard aligned with the pixels, and 0.90 in the worn car park's shadow at 8 samples. On worn ground (layered surfaces) it is higher at 560 nm:
+1.9 to 3.5 times the true error in sunlight, more with more samples, so **fewer samples may do
+than the figure suggests**. When the number of samples is not a power of two the
 estimate in partial shadow is coarser, about 4 times the true error; 256 samples and other counts
 were not calibrated.
 **One pixel's figure is also uncertain by about 40 %**; use medians or root mean squares over many
@@ -185,7 +220,8 @@ the products are the same bytes with it or without, it is not recorded in them, 
 the job's directory and are removed when the job ends, and if it fails it stops with one line in the
 job's log. The extra camera samples are at most 1 % of the run's (the first pass alone may be more,
 up to 10 %; a run for which it would be more than that makes no pictures). A quick run (`preview: true`) makes none: it is over in seconds, and the coarse
-pass would add a good part to it. `orss run` on the command line makes none.
+pass would add a good part to it. `orss run` on the command line makes none. The pictures are
+without the sensor's blur (`without_blur` in the live state), so the finished one is less sharp.
 
 ## From Python
 
@@ -211,3 +247,4 @@ print("\n".join(report.lines()))
   ([specs.md](specs.md)).
 - Uniform plates, orientation and label alignment are tested; general scenes are not compared
   with an independent renderer through the whole chain.
+- The live picture is without the sensor's blur; the state says so (`without_blur`), Studio does not show it yet, and with a blur its tile grid is off by the traced margin, a few pixels.

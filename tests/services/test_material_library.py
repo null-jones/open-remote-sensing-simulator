@@ -1,4 +1,4 @@
-"""WP-2.3d: the material library is built in the background, at low priority, and views wait
+"""WP-2.3d: the material library is built in the background and views wait
 for it without holding the server up."""
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ def test_it_builds_once_in_another_process_and_says_so(fresh: None) -> None:
     finish()
     assert not library.material_library_building()
     library.warm_material_library()
-    assert Child.started == [[sys.executable, "-m", "orss.services.material_library"]]
+    assert Child.started == [[sys.executable, "-P", "-m", "orss.services.material_library"]]
 
 
 @pytest.mark.parametrize("why", ["a pack file", "no release", "no cache", "cached", "no files"])
@@ -96,27 +96,16 @@ def test_it_leaves_alone_what_needs_no_build(
     assert not library.material_library_building()
 
 
-def test_the_process_gives_way_and_leaves_the_pack_in_the_cache(
+def test_the_process_builds_at_the_priority_it_was_given(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A view or a job soon waits for it, and a priority cannot be raised again."""
     done: list[object] = []
-    monkeypatch.setattr(library.os, "nice", done.append)
+    if hasattr(library.os, "nice"):
+        monkeypatch.setattr(library.os, "nice", done.append)
     monkeypatch.setattr(library, "cached_starter_pack", lambda: done.append("built"))
     library.main()
-    assert done == [10, "built"]
-
-
-def test_a_priority_that_cannot_go_lower_does_not_stop_the_build(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def refused(_: int) -> None:
-        raise PermissionError("Operation not permitted")
-
-    built: list[int] = []
-    monkeypatch.setattr(library.os, "nice", refused)
-    monkeypatch.setattr(library, "cached_starter_pack", lambda: built.append(1))
-    library.main()
-    assert built == [1]
+    assert done == ["built"]
 
 
 def test_the_module_runs_by_itself() -> None:
@@ -132,3 +121,29 @@ def test_the_module_runs_by_itself() -> None:
     assert found.returncode != 0
     assert SRC in found.stderr
     assert "RuntimeWarning" not in found.stderr
+
+
+def test_the_process_runs_nothing_from_the_working_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """PYTHONPATH is still honoured: that is how the planted ``sitecustomize`` gets in."""
+    marking = "from pathlib import Path\nPath(__file__).with_suffix('.ran').touch()\n"
+    work, path = tmp_path / "work", tmp_path / "path"
+    work.mkdir()
+    path.mkdir()
+    (work / "numpy.py").write_text(marking)
+    (path / "sitecustomize.py").write_text(marking)
+    monkeypatch.chdir(work)
+    monkeypatch.setenv("PYTHONPATH", str(path))
+    monkeypatch.setenv(SRC, str(tmp_path))  # no release files: the build ends after the imports
+    monkeypatch.setenv("ORSS_PACK_CACHE", str(tmp_path / "cache"))
+    monkeypatch.delenv("ORSS_MATERIAL_PACK", raising=False)
+    monkeypatch.setattr(library, "_warmed", set())
+    monkeypatch.setattr(library, "_warming", None)
+    monkeypatch.setattr(library, "starter_pack_cached", lambda: False)
+    library.warm_material_library()
+    assert library._warming is not None
+    library._warming.join(120)
+    assert not library.material_library_warming()
+    assert (path / "sitecustomize.ran").exists()
+    assert not (work / "numpy.ran").exists()

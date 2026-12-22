@@ -68,6 +68,7 @@ from orss.scene.spec.surfaces import (
     NearObjectsMask,
     NearPolylineMask,
     NoiseLayer,
+    OfLayerMask,
     PatchesLayer,
     PathsLayer,
     PolylineStroke,
@@ -550,8 +551,22 @@ def _mask(mask: Mask, scene: SceneSpec) -> CoverageField:
     return Inverse(field) if mask.invert else field
 
 
-def _field(layer: Layer, seed: int, scene: SceneSpec) -> CoverageField:
-    masks = tuple(_mask(mask, scene) for mask in layer.masks)
+def _masks(
+    masks: Sequence[Mask], surface: LayeredMaterial, scene: SceneSpec
+) -> tuple[CoverageField, ...]:
+    """The mask fields of a layer. ``of_layer`` stands for the masks it names, written here."""
+    fields: list[CoverageField] = []
+    for mask in masks:
+        if not isinstance(mask, OfLayerMask):
+            fields.append(_mask(mask, scene))
+            continue
+        named = _masks(surface.layer_masks(mask.layer), surface, scene)
+        fields.extend((Inverse(Product(named)),) if mask.invert else named)
+    return tuple(fields)
+
+
+def _field(layer: Layer, seed: int, surface: LayeredMaterial, scene: SceneSpec) -> CoverageField:
+    masks = _masks(layer.masks, surface, scene)
     field: CoverageField
     if isinstance(layer, NoiseLayer):
         warps = (Warp(layer.warp.amplitude_m, layer.warp.scale_m),) if layer.warp else ()
@@ -664,7 +679,7 @@ def _layered(
     names: list[str] = []
     for layer, key in zip(surface.layers, _layer_keys(surface.layers), strict=True):
         own = layer.seed if layer.seed is not None else layer_seed(seed, name, key)
-        fields.append(_field(layer, own, table.scene))
+        fields.append(_field(layer, own, surface, table.scene))
         names.append(layer.name or layer.type)
         label = layer.semantic_class
         if isinstance(layer, BlendLayer):
@@ -675,7 +690,7 @@ def _layered(
         if isinstance(layer, PatchesLayer) and layer.seam is not None:
             seam: CoverageField = _patches(layer, own, layer.seam.width_m)
             if layer.masks:
-                seam = Product((*(_mask(m, table.scene) for m in layer.masks), seam))
+                seam = Product((*_masks(layer.masks, surface, table.scene), seam))
             fields.append(seam)
             names.append(f"{names[-1]}.seam")
             paints.append(collect.paint((layer.seam,), derive_seed(own, 700), label=label))

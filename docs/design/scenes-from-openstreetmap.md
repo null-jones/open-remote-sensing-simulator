@@ -22,9 +22,11 @@ WP-2.10c. The same input and seed give the same scene.
 
 ## Ground
 
-- Layers of ADR-0002, bottom first: soil or grass; land use; grass; wood floor; leisure; paved;
-  parking; water; paths; roads; bridges; markings; wear. `layer` and `bridge` order the roads.
-  Tunnels and underground parking are not drawn, and are reported.
+- Layers of ADR-0002, bottom first: soil or grass; land use; parks, gardens and other large
+  leisure land; sand and wetland; grass; wood floor; paved; parking; pitches, playgrounds and
+  tracks; water; paths; roads (each with its wear directly above it); bridges; markings. Within
+  one of these, larger areas lie below. `layer` and `bridge` order the roads. Tunnels and
+  underground parking are not drawn, and are reported.
 - Materials from measured spectra (grass and soil as in `lawn`, asphalt and concrete as in
   `car_park`, `surface=` picks paving or gravel). Water and roof choices are assumed; a missing
   spectrum is marked illustrative. Roads are worn like car parks, at a moderate condition, with
@@ -76,7 +78,9 @@ it is not part of 2.10b. Windows wait for WP-1.13h.
   properties. The report counts them.
 - Metadata and product provenance carry "© OpenStreetMap contributors", ODbL 1.0 with its URL,
   the extract time and the origin, beside the asset authors. No legal conclusion is drawn.
-- Over 5 000 objects or the mask's limits the request is refused, saying to shrink the bbox.
+- Over 5 000 objects, the document's limits or the mask's limits the request is refused,
+  saying to shrink the bbox. A scene of plain houses reaches the document's limit of values at
+  about 3 500, before the object limit.
 - Checks: 50 seeds validate; painted class areas match polygon areas (|z| < 5); one test with a
   rectangle that cuts roads, a lake with an island and a building; renders compared with an
   aerial photograph.
