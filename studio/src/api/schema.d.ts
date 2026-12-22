@@ -1956,6 +1956,8 @@ export interface components {
         MaterialLibraryState: {
             /** Building */
             building: boolean;
+            /** Share */
+            share?: number | null;
         };
         /** NoiseEstimate */
         NoiseEstimate: {
