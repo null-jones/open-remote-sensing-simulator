@@ -27,10 +27,12 @@ from orss.specs.issues import Issue
 
 __all__ = [
     "Content",
+    "comments_emptied_warning",
     "comments_lost_warning",
     "meaning_hash",
     "normalise_text",
     "prepare",
+    "says",
 ]
 
 
@@ -55,6 +57,9 @@ def normalise_text(content: str | bytes) -> str:
     return text if text.endswith("\n") else text + "\n"
 
 
+_JOINER = "\u200d"
+
+
 def _hidden_character(kind: str, text: str, canonical: str) -> Issue | None:
     """An error for an invisible character that the canonical form does not have, so that
     comments and layout cannot carry what no value may (text that reads differently from what
@@ -62,6 +67,11 @@ def _hidden_character(kind: str, text: str, canonical: str) -> Issue | None:
     found = [
         c for c in set(text) - set(canonical) if has_invisible_characters(c, keep_newlines=True)
     ]
+    # A zero-width joiner holds an emoji together: allowed in comments, not elsewhere.
+    if _JOINER in found and text.count(_JOINER) == sum(
+        line.count(_JOINER) for line in comment_lines(text)
+    ):
+        found.remove(_JOINER)
     if found:
         char = min(found, key=text.index)
         line = text.count("\n", 0, text.index(char)) + 1
@@ -87,7 +97,16 @@ def comments_lost_warning(kind: str, why: str) -> IssueInfo:
     )
 
 
-def _says(text: str, kind: DocumentKind, canonical: str) -> bool:
+def comments_emptied_warning(kind: str) -> IssueInfo:
+    return IssueInfo.warning(
+        kind,
+        "comments_not_kept",
+        "a list or mapping was emptied, and the comments inside it are not in the new "
+        "revision (they are still in the earlier ones)",
+    )
+
+
+def says(text: str, kind: DocumentKind, canonical: str) -> bool:
     """Whether reading ``text`` back gives the document whose canonical form is ``canonical``."""
     if len(text.encode("utf-8")) > MAX_DOCUMENT_BYTES:
         return False
@@ -138,16 +157,16 @@ def prepare(
             issues.append(hidden)
             return None
         # Text that was validated as it stands needs no second reading.
-        if text == content or _says(text, kind, canonical):
+        if text == content or says(text, kind, canonical):
             return Content(text, canonical)
         why = "the text would not read back as the document that was validated"
         lost = _has_comments(text)
     else:
         previous = None if head is None else read_text(layout, head)
-        if head is not None and previous is not None:
-            digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-            if head.content_hash == digest:
-                return Content(previous, canonical)
+        # What the current text means as it is read now: a default may have changed since it
+        # was saved, and then the recorded hash is of another document.
+        if previous is not None and says(previous, kind, canonical):
+            return Content(previous, canonical)
         why = (
             "the layout of the current text cannot be edited"
             if patching
