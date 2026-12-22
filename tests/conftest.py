@@ -12,6 +12,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 # Runs keep atmosphere tables in the user's cache folder by default; tests must neither write
 # there nor read what an earlier run left. Tests of the cache name a temporary directory.
 os.environ["ORSS_TABLE_CACHE"] = "off"
+# A measured solar spectrum in data/solar must not change what the tests compute.
+os.environ["ORSS_SOLAR_SPECTRUM"] = "synthetic"
 
 
 @pytest.fixture(scope="session")
