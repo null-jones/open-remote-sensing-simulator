@@ -38,3 +38,6 @@ mise.local.toml
 data/
 studio/test-results/
 studio/playwright-report/
+
+# Reports written by `mise run validate`
+out/

@@ -153,3 +153,7 @@ run = "pnpm run e2e"
 [tasks.clean]
 description = "Remove caches, coverage and build outputs (keeps .venv)"
 run = "rm -rf .mypy_cache .ruff_cache .pytest_cache .coverage .coverage.* coverage.xml htmlcov dist build"
+
+[tasks.validate]
+description = "Run the L1 validation cases against the renderer and write a report (out/validation/)"
+run = "uv run --locked python -m validation.report"
