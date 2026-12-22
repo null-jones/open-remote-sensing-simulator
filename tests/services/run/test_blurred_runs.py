@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from orss.instrument import measure_edge_mtf
 from orss.io import read_zarr
 from orss.services.run import pipeline, run_file, run_simulation
 from orss.services.run.api import load_run_bundle
@@ -169,3 +170,38 @@ def test_without_a_statement_the_product_is_as_before_and_the_run_says_so(
     assert "optics.blur" not in json.dumps(product.provenance.to_dict())
     assert product["radiance"].bands.native_gsd_m is None  # type: ignore[union-attr]
     assert files_of(silent / "product.zarr").keys() == files_of(stated / "product.zarr").keys()
+
+
+def test_a_slanted_edge_through_a_run_has_the_stated_mtf(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    """Oracle: the closed form, Gaussian times the pixel's sinc along the edge's normal. The
+    edge is a large plate turned 5 degrees; 64 samples on a jittered grid. Within 0.02 at and
+    below Nyquist (render noise, and the kernel's 0.03 of the optics' part)."""
+    scene = plate_scene(0.1)
+    scene["materials"]["white"] = {"reflectance": 0.6}
+    scene["objects"] = {
+        "plate": {
+            "geometry": {"type": "plane", "size_m": [40, 80]},
+            "transform": {"translation_m": [-20.0, 0, 0.001], "rotation_deg": [0, 0, 5]},
+            "material": "white",
+            "semantic_class": "building",
+            "instance_id": 1,
+        }
+    }
+    path = write_run(
+        scene,
+        sensor_document(pixels=64, gsd_m=0.25)
+        | {"optics": {"blur": {"type": "parts", "gaussian_px": 0.6}}},
+        samples_per_pixel=64,
+        outputs=["radiance"],
+    )
+    run_file(path, tmp_path / "out")
+    edge = measure_edge_mtf(_read(tmp_path / "out", "radiance")[:, :, 1])
+    assert edge.angle_deg == pytest.approx(5.0, abs=0.1)
+    f = np.array([0.125, 0.25, 0.375, 0.5])
+    a = np.radians(edge.angle_deg)
+    pixel = np.sinc(f * np.cos(a)) * np.sinc(f * np.sin(a))
+    np.testing.assert_allclose(
+        edge.mtf(f), pixel * np.exp(-2 * (np.pi * 0.6 * f) ** 2), atol=0.02
+    )

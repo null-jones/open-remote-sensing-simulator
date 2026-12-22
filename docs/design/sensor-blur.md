@@ -43,9 +43,9 @@ Presets:
 - Generic spectrometer (synthetic): `parts`, diffraction and 0.3 px Gaussian, illustrative.
 
 ## 5. Checks
-Done (`tests/instrument/test_psf*.py`): slanted edge within 3 % of the system MTF at Nyquist on an exact and on a rendered edge (ISO 12233 with the edge's position known); sum and uniform scene to rounding; no dark border; bit-identical strips; diffraction against the overlap of two discs, pixel, smear and Gaussian against integrals of their spreads. Step 2 adds the same edge through a whole run and DN from the blurred radiance.
+Done (`tests/instrument/test_psf*.py`): slanted edge within 3 % of the system MTF at Nyquist on an exact and on a rendered edge (ISO 12233 with the edge's position known); sum and uniform scene to rounding; no dark border; bit-identical strips; diffraction against the overlap of two discs, pixel, smear and Gaussian against integrals of their spreads. Through whole runs (`tests/services/run/test_blurred_runs.py`): the slanted edge, a uniform scene, strips and tile order, coarse blocks, DN.
 
 ## 6. What changes, and the record
 No `optics.blur`: bit-identical to today. With it: radiance, toa_reflectance, dn, saturated, quicklook and the sampling-noise layers (blurred group by group) change; labels change only by render noise. Presets that gain a blur change their results. Provenance and `summary.json` record the source, each band's parameters, MTF at Nyquist and kernel, the margin and the clipped count; rows are taken as along track (heading 0).
 
-Step 2 would touch: `instrument/spec/models.py` (`Optics`, `SensorSpec._check`), `schemas/`, the presets, a `blur_models_from_spec` in `instrument`; `services/run/plan.py` (`RunPlan`, `plan_run`, `_view`), `estimate.py` (`estimate_run`), `pipeline.py` (`_render`, `_assemble`, `_noise`, `_provenance`, `_write`), `notes.py`. `_assemble` would call `band_photon_radiance`, `apply_blur`, `detect_block` in place of `simulate_dn_block` when blurring. The renderer is not touched.
+The blur is applied in `services/run/pipeline.py` (`_assemble_blurred`, `_blur_noise`, `_blur_record`) and `spatial.py`; a run without blur takes the code path it took before. The live preview does not apply it.

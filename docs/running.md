@@ -90,6 +90,12 @@ more disk than is free is refused before anything is loaded or rendered.
 | `ATTRIBUTION.md` | Who made the 3D models and the library spectra, with licences, sources and the changes made. Keep it with the picture: CC BY asks for that. Absent if there is nobody to credit. A model is credited from the `asset.yaml` and `ATTRIBUTION.md` beside its mesh; the product's provenance lists the same under `extra.assets`, and each spectrum's licence and citation under `spectra` |
 | `summary.json` | Written last. `key_warnings` (the few limits that matter most), `materials` (where each spectrum comes from), `labels` (id to name for each mask; material names in abundance order), `warnings`, seed and sizes |
 
+**Blur.** A sensor with `optics.blur` or a band with `native_gsd_m` ([specs.md](specs.md)) renders a
+margin beyond the frame, blurs radiance (and so `dn`, `toa_reflectance` and the sampling noise),
+averages coarser bands over their own pixels and leaves the labels and `surface_reflectance` as
+they are; `provenance.extra.blur` records what was applied. A sensor that states no blur gives an
+image sharper than any camera's, and the run says so.
+
 A material whose reflectance is a number or a table typed into a document is marked
 **illustrative**: nothing says it was measured. `library` and `class` spectra come from the
 material pack.
