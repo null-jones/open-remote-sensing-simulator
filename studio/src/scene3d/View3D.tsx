@@ -1,6 +1,6 @@
 // The 3D view of a scene or run: a quick preview to check by eye that the scene is what was meant.
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
 import { api, ApiFailure, failure, send, unwrap } from '../api/client';
 import { describe, Empty, Failure, Link, Loading, projectHref } from '../components/ui';
@@ -117,6 +117,7 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
   });
 
   const [mode, setMode] = useState<Mode>('natural');
+  const [exposure, setExposure] = useState(0);
   const [view, setView] = useState<View>('orbit');
   const [selected, setSelected] = useState<string | undefined>(
     () => new URLSearchParams(window.location.search).get('select') ?? undefined,
@@ -183,6 +184,7 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
   }, [model.data, revision]);
 
   useEffect(() => stage.current?.setMode(mode), [mode, drawn]);
+  useEffect(() => stage.current?.setExposure(exposure), [exposure, drawn]);
   useEffect(() => stage.current?.setSelected(selected), [selected, drawn]);
   useEffect(() => stage.current?.setView(view, true), [view, drawn, shape]);
 
@@ -294,6 +296,22 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
             From sensor
           </button>
         </div>
+        <label className="view3d-exposure">
+          Exposure
+          <input
+            type="range"
+            min={-2}
+            max={3}
+            step={0.25}
+            value={exposure}
+            aria-valuetext={`${exposure} stops`}
+            onChange={(e) => setExposure(Number(e.target.value))}
+          />
+          <output>{exposure > 0 ? `+${exposure}` : exposure} EV</output>
+        </label>
+        <button type="button" disabled={exposure === 0} onClick={() => setExposure(0)}>
+          Reset exposure
+        </button>
       </div>
 
       <p className="view3d-warning">
@@ -441,7 +459,11 @@ function Details(props: { slug: string; source: Source; info: Info; selected: st
         <dt>Class</dt>
         <dd>{o.semantic_class}</dd>
         <dt>Material</dt>
-        <dd>{o.material}</dd>
+        <dd>
+          {o.material.split(', ').map((m) => (
+            <div key={m}>{m}</div>
+          ))}
+        </dd>
         {o.group && (
           <>
             <dt>Group</dt>
@@ -565,40 +587,13 @@ function Side(props: {
               onChange={(e) => setFilter(e.target.value)}
             />
           )}
-          <ul className="view3d-list">
-            <li>
-              <ObjectButton
-                current={selected === 'ground'}
-                onClick={() => props.onSelect('ground')}
-                name="ground"
-                detail={`${info.ground.semantic_class}, ${info.ground.material}`}
-              />
-            </li>
-            {matches.slice(0, LIST_LIMIT).map((o) => (
-              <li key={o.id}>
-                <ObjectButton
-                  current={selected === o.id}
-                  onClick={() => props.onSelect(o.id)}
-                  name={o.id}
-                  detail={describeObject(o)}
-                  flag={
-                    o.problems.length > 0
-                      ? 'fails a geometry check'
-                      : !o.drawn
-                        ? 'not drawn'
-                        : o.placeholder
-                          ? 'box stands in'
-                          : ''
-                  }
-                />
-              </li>
-            ))}
-          </ul>
-          {matches.length > LIST_LIMIT && (
-            <p className="muted small">
-              The first {LIST_LIMIT} of {matches.length}; filter to find the others.
-            </p>
-          )}
+          <ObjectList
+            ground={`${info.ground.semantic_class}`}
+            objects={matches}
+            selected={selected}
+            filtered={wanted !== ''}
+            onSelect={props.onSelect}
+          />
           {info.problems.length > 0 && (
             <section aria-label="Geometry checks">
               <h2>Geometry checks</h2>
@@ -623,6 +618,11 @@ function Side(props: {
               </p>
             ))}
             <p className="small muted">
+              At exposure 0 a level surface of reflectance 1 in full sun is white, and one of 0.1
+              (asphalt) dark grey, as in a photograph exposed for white. One stop up doubles the
+              light and clips what is brightest.
+            </p>
+            <p className="small muted">
               The ground is drawn {formatLength(info.ground.extent_m[2] - info.ground.extent_m[0])}{' '}
               by {formatLength(info.ground.extent_m[3] - info.ground.extent_m[1])}; in the
               simulation it has no end. Colours are those of each reflectance in daylight.
@@ -635,10 +635,95 @@ function Side(props: {
   );
 }
 
+/** Past this many objects, those of one class are folded together. */
+const GROUP_ABOVE = 10;
+
+function ObjectList(props: {
+  ground: string;
+  objects: ViewObject[];
+  selected: string | undefined;
+  filtered: boolean;
+  onSelect: (id: string) => void;
+}) {
+  const { objects, selected } = props;
+  const [opened, setOpened] = useState<Record<string, boolean>>({});
+  const byClass = new Map<string, ViewObject[]>();
+  for (const o of objects) {
+    const found = byClass.get(o.semantic_class);
+    if (found) found.push(o);
+    else byClass.set(o.semantic_class, [o]);
+  }
+  const fold = objects.length > GROUP_ABOVE && !props.filtered;
+  const item = (o: ViewObject) => (
+    <li key={o.id}>
+      <ObjectButton
+        current={selected === o.id}
+        onClick={() => props.onSelect(o.id)}
+        name={o.id}
+        detail={describeObject(o)}
+        flag={
+          o.problems.length > 0
+            ? 'fails a geometry check'
+            : !o.drawn
+              ? 'not drawn'
+              : o.placeholder
+                ? 'box stands in'
+                : ''
+        }
+      />
+    </li>
+  );
+  const rows: ReactNode[] = [];
+  let left = LIST_LIMIT;
+  for (const [name, members] of byClass) {
+    if (!fold || members.length < 3) {
+      for (const o of members.slice(0, left)) rows.push(item(o));
+      left -= Math.min(left, members.length);
+      continue;
+    }
+    // The one selected keeps its group open.
+    const chosen = members.find((o) => o.id === selected);
+    const open = opened[name] ?? !!chosen;
+    const bad = members.filter((o) => o.problems.length || !o.drawn).length;
+    const shown = members.slice(0, LIST_LIMIT);
+    if (chosen && !shown.includes(chosen)) shown.push(chosen);
+    rows.push(
+      <li key={`group ${name}`}>
+        <button
+          type="button"
+          className="view3d-group"
+          aria-expanded={open}
+          onClick={() => setOpened({ ...opened, [name]: !open })}
+        >
+          <span aria-hidden="true">{open ? '▾' : '▸'}</span> {name}, {members.length}
+          {bad > 0 && <span className="bad"> ! {bad} flagged or not drawn</span>}
+        </button>
+        {open && <ul className="view3d-list">{shown.map(item)}</ul>}
+      </li>,
+    );
+  }
+  return (
+    <>
+      <ul className="view3d-list">
+        <li>
+          <ObjectButton
+            current={selected === 'ground'}
+            onClick={() => props.onSelect('ground')}
+            name="ground"
+            detail={props.ground}
+          />
+        </li>
+        {rows}
+      </ul>
+      {left === 0 && (
+        <p className="muted small">The first {LIST_LIMIT} are listed; filter to find the others.</p>
+      )}
+    </>
+  );
+}
+
 const describeObject = (o: ViewObject) =>
-  `${o.semantic_class}, ${o.material}, ${
-    o.height_m === null ? 'height unknown' : `${metres(o.height_m)} m high`
-  }, ${place(o.center_m[0], o.center_m[1])}`;
+  `${o.semantic_class}, ${o.height_m === null ? 'height unknown' : `${metres(o.height_m)} m high`}`;
 
 function ObjectButton(props: {
   name: string;

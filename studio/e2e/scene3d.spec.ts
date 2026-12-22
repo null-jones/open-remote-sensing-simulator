@@ -285,7 +285,8 @@ test('the picture follows a saved document', async ({ page, request }) => {
   );
   await expect(canvas(page)).not.toHaveAttribute('data-revision', before!);
   await expect.poll(async () => dominant(await colourAt(page, [12, 12, 2]))).toBe('red');
-  await expect(page.getByRole('button', { name: /east_box/ })).toContainText('12.00 m north');
+  await page.getByRole('button', { name: /east_box/ }).click();
+  await expect(page.getByRole('region', { name: 'Selected' })).toContainText('12.00 m north');
 });
 
 test('the last simulated picture of the run stands beside it', async ({
@@ -343,7 +344,7 @@ test('layered ground, scattered cars, light theme and a narrow window', async ({
   await page.waitForTimeout(200);
   await shot(page, '3d-park-sensor-dark');
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: 'Reset' }).click();
+  await page.getByRole('button', { name: 'Reset', exact: true }).click();
   await page.waitForTimeout(300);
   const overflow = await page.evaluate(
     () => document.querySelector('main')!.scrollWidth - document.querySelector('main')!.clientWidth,
@@ -352,6 +353,10 @@ test('layered ground, scattered cars, light theme and a narrow window', async ({
   await expect(canvas(page)).toBeVisible();
   await shot(page, '3d-narrow-dark');
   await page.getByLabel('Theme').selectOption('light');
+  // Equal things are folded together; the group opens to its members.
+  const group = page.getByRole('button', { name: /vehicle, 12/ });
+  await expect(group).toHaveAttribute('aria-expanded', 'false');
+  await group.press('Enter');
   await page.getByRole('button', { name: /cars-0001/ }).click();
   await shot(page, '3d-narrow-light');
 });
@@ -407,7 +412,7 @@ test('without WebGL it says so and still lists the scene', async ({ page, reques
   });
   await page.goto('/p/nogl/view3d/scene/compass');
   await expect(page.getByRole('alert')).toContainText('WebGL is not available');
-  await expect(page.getByRole('button', { name: /north_box/ })).toContainText('12.00 m north');
+  await expect(page.getByRole('button', { name: /north_box/ })).toContainText('2.00 m high');
   await shot(page, '3d-no-webgl-dark');
 });
 
@@ -532,7 +537,7 @@ ${more}`;
   expect(dominant(await colourAt(page, [-1.5, -12, 3]))).toBe('green');
   expect(dominant(await colourAt(page, [1.5, -12, 3]))).toBe('blue');
   const listed = page.getByRole('button', { name: /^shed/ });
-  await expect(listed).toContainText('height unknown, 12.00 m east, 12.00 m south');
+  await expect(listed).toContainText('building, height unknown');
   await expect(listed).toContainText('not drawn');
   await expect(page.getByRole('region', { name: 'About this preview' })).toContainText(
     'not drawn, size unknown (a pin marks the place): 1 object (shed)',
@@ -541,7 +546,7 @@ ${more}`;
   const info = await (await request.get('/api/v1/projects/mesh/view3d?scene=models')).json();
   expect(info.objects.find((o: { id: string }) => o.id === 'shed').drawn).toBe(false);
   await shot(page, '3d-pin-top-dark');
-  await page.getByRole('button', { name: 'Reset' }).click();
+  await page.getByRole('button', { name: 'Reset', exact: true }).click();
   await listed.click();
   const selected = page.getByRole('region', { name: 'Selected' });
   await expect(selected).toContainText('meshes/shed.obj');
@@ -550,4 +555,31 @@ ${more}`;
   await shot(page, '3d-pin-dark');
   await page.getByLabel('Theme').selectOption('light');
   await shot(page, '3d-pin-light');
+});
+
+test('exposure brightens and resets, keeping the relation between materials', async ({
+  page,
+  request,
+}) => {
+  await project(request, 'expose');
+  await page.goto('/p/expose/view3d/scene/compass');
+  await drawn(page);
+  await page.getByRole('button', { name: 'Top' }).click();
+  // Linear 0.5 is sRGB 188; twice that is white (255).
+  expect((await colourAt(page, [8, 8, 0]))[0]).toBeLessThan(192);
+  const slider = page.getByRole('slider', { name: 'Exposure' });
+  await slider.fill('1');
+  await expect.poll(async () => (await colourAt(page, [8, 8, 0]))[0]).toBeGreaterThan(252);
+  // One stop down: linear 0.25 is sRGB 137.
+  await slider.fill('-1');
+  await expect
+    .poll(async () => Math.abs((await colourAt(page, [8, 8, 0]))[0] - 137))
+    .toBeLessThan(4);
+  await page.getByRole('button', { name: 'Reset exposure' }).click();
+  await expect
+    .poll(async () => Math.abs((await colourAt(page, [8, 8, 0]))[0] - 188))
+    .toBeLessThan(4);
+  await expect(page.getByRole('region', { name: 'About this preview' })).toContainText(
+    'reflectance 1 in full sun is white',
+  );
 });

@@ -340,6 +340,8 @@ class _Writer:
         self.textured = 0
         self.triangles = 0
         self._materials: dict[object, int] = {}
+        self.patterned: set[int] = set()
+        """Materials with a texture, which need texture coordinates."""
         self._pattern: int | None = None
         self.groups: dict[tuple[object, ...], list[_Placed]] = {}
         self.mesh_of: dict[tuple[object, ...], int] = {}
@@ -382,6 +384,8 @@ class _Writer:
                 cutoff=cutoff,
                 extras=extras,
             )
+            if texture is not None:
+                self.patterned.add(self._materials[key])
         return self._materials[key]
 
     def surface_colours(self, surface: CompiledSurface, instance_id: int) -> list[_Colour]:
@@ -438,6 +442,7 @@ class _Writer:
             )
         )
         index = self.glb.material(f"surface:{placed.name}", texture=texture, double_sided=True)
+        self.patterned.add(index)
         return index, rect, _Colour(None)
 
 
@@ -459,21 +464,38 @@ def _parts(mesh: ViewMesh) -> list[tuple[str | None, int, NDArray[np.int64]]]:
 
 
 def _primitive_of(
-    mesh: ViewMesh, faces: NDArray[np.int64], material: int, uvs: FloatArray | None
+    mesh: ViewMesh,
+    faces: NDArray[np.int64],
+    material: int,
+    uvs: FloatArray | None,
+    *,
+    textured: bool,
 ) -> Primitive:
-    """The chosen faces with their own vertices; ``uvs`` are per vertex of the whole mesh."""
+    """The chosen faces with their own vertices; ``uvs`` are per vertex of the whole mesh and
+    ``textured`` says whether the material needs any."""
     chosen = mesh.faces[faces]
     smooth = getattr(mesh, "normals", None)
-    corner_uvs = mesh.uvs if uvs is None else None
-    if corner_uvs is not None or smooth is not None:  # per corner: split the vertices
-        positions = mesh.vertices[chosen].reshape(-1, 3)
-        normals = None if smooth is None else smooth[faces].reshape(-1, 3)
+    corner_uvs = mesh.uvs if textured and uvs is None else None
+    if corner_uvs is not None or smooth is not None:  # per corner: join the equal ones
+        columns = [mesh.vertices[chosen].reshape(-1, 3)]
+        if smooth is not None:
+            columns.append(smooth[faces].reshape(-1, 3))
         if corner_uvs is not None:
-            corner: FloatArray | None = corner_uvs[faces].reshape(-1, 2)
-        else:
-            corner = None if uvs is None else uvs[chosen].reshape(-1, 2)
-        indices = np.arange(len(positions)).reshape(-1, 3)
-        return Primitive(positions, indices, material, corner, normals)
+            columns.append(corner_uvs[faces].reshape(-1, 2))
+        elif uvs is not None:
+            columns.append(uvs[chosen].reshape(-1, 2))
+        # joined at the GLB's precision
+        singles = np.concatenate(columns, axis=1).astype(np.float32)
+        found, joined = np.unique(singles, axis=0, return_inverse=True)
+        corners = found.astype(np.float64)
+        rest = corners[:, 3:]
+        return Primitive(
+            corners[:, :3],
+            joined.reshape(-1, 3),
+            material,
+            rest[:, -2:] if corner_uvs is not None or uvs is not None else None,
+            None if smooth is None else rest[:, :3],
+        )
     used, indices = np.unique(chosen, return_inverse=True)
     return Primitive(
         mesh.vertices[used],
@@ -795,7 +817,10 @@ def _place(writer: _Writer, key: str, kind: _Kind, placed: _Placed) -> tuple[_Co
         extras["placeholder"] = True
     placed.extras = extras
     if textured:  # its texture coordinates are its own place
-        primitives = [_primitive_of(mesh, faces, m, planar) for faces, m in materials]
+        primitives = [
+            _primitive_of(mesh, faces, m, planar, textured=m in writer.patterned)
+            for faces, m in materials
+        ]
         writer.glb.node(
             placed.name,
             writer.glb.mesh(primitives),
@@ -808,7 +833,10 @@ def _place(writer: _Writer, key: str, kind: _Kind, placed: _Placed) -> tuple[_Co
         group = (key, *looks)
         if group not in writer.mesh_of:
             writer.mesh_of[group] = writer.glb.mesh(
-                [_primitive_of(mesh, faces, m, None) for faces, m in materials]
+                [
+                    _primitive_of(mesh, faces, m, None, textured=m in writer.patterned)
+                    for faces, m in materials
+                ]
             )
         writer.groups.setdefault(group, []).append(placed)
     return colour_of_first, textured, len(mesh.faces)

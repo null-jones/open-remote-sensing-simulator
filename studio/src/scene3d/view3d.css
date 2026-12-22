@@ -124,13 +124,26 @@
 }
 .view3d-list button {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 6px;
   width: 100%;
+  height: auto;
   text-align: left;
   white-space: normal;
   background: none;
   border-color: transparent;
+}
+.view3d-list .view3d-list {
+  margin: 0 0 0 14px;
+}
+.view3d-exposure {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.view3d-exposure output {
+  min-width: 56px;
 }
 .view3d-list button[aria-current='true'] {
   border-color: var(--accent);

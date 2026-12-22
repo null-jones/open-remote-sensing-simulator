@@ -365,3 +365,18 @@ def test_a_mesh_file_that_the_renderer_would_refuse_is_refused_here(tmp_path, pa
     (tmp_path / "scenes" / "meshes" / "bad.glb").write_bytes(b"glTF" + bytes(20))
     with pytest.raises(RenderError):
         file_mesh_loader(tmp_path / "scenes")(path)
+
+
+def test_meshes_that_differ_only_in_material_share_their_geometry() -> None:
+    scene = scene_of(
+        {"a": box(0, 0, 1, [1, 1, 1], 1), "b": box(3, 0, 1, [1, 1, 1], 2, material="red")},
+        {"red": RED},
+    )
+    glb = Glb(draw(scene).glb)
+    positions = [
+        glb.json["meshes"][mesh]["primitives"][0]["attributes"]["POSITION"]
+        for extras, mesh, _ in glb.copies()
+        if extras["id"] in ("a", "b")
+    ]
+    assert len(positions) == 2
+    assert positions[0] == positions[1]

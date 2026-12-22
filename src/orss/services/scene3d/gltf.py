@@ -5,6 +5,7 @@ origin of their choice). glTF is y up, so everything is turned by ``(x, y, z) ->
 proper rotation, which keeps handedness and winding. East is +x, up is +y and north is -z.
 """
 
+import hashlib
 import json
 import struct
 from collections.abc import Mapping, Sequence
@@ -89,6 +90,7 @@ class GlbBuilder:
         self._images: list[dict[str, Any]] = []
         self._textures: list[dict[str, Any]] = []
         self._instanced = False
+        self._same: dict[tuple[bytes, str, int], int] = {}
 
     def _view(self, data: bytes, target: int | None = None) -> int:
         view: dict[str, Any] = {"buffer": 0, "byteOffset": self._length, "byteLength": len(data)}
@@ -105,6 +107,10 @@ class GlbBuilder:
     ) -> int:
         dtype = np.float32 if component == _FLOAT else np.uint32
         array = np.ascontiguousarray(values, dtype=dtype)
+        # Meshes that differ only in material share their geometry.
+        key = (hashlib.sha256(array.tobytes()).digest(), kind, component)
+        if key in self._same:
+            return self._same[key]
         accessor: dict[str, Any] = {
             "bufferView": self._view(array.tobytes(), target),
             "componentType": component,
@@ -115,7 +121,8 @@ class GlbBuilder:
             accessor["min"] = [float(v) for v in array.min(axis=0)]
             accessor["max"] = [float(v) for v in array.max(axis=0)]
         self._accessors.append(accessor)
-        return len(self._accessors) - 1
+        self._same[key] = len(self._accessors) - 1
+        return self._same[key]
 
     def texture(self, png: bytes, *, repeat: bool = False) -> int:
         """An image texture of PNG bytes."""

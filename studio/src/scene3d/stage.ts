@@ -11,6 +11,8 @@ import {
   HemisphereLight,
   Float32BufferAttribute,
   InstancedMesh,
+  LinearSRGBColorSpace,
+  LinearToneMapping,
   Line,
   LineBasicMaterial,
   LineSegments,
@@ -30,6 +32,7 @@ import {
   Vector2,
   Vector3,
   WebGLRenderer,
+  WebGLRenderTarget,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -119,6 +122,9 @@ export class Stage {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
     this.renderer.setClearColor(0x000000, 0);
+    // Multiplies linear light by the exposure and nothing else: at 1 a level surface in full
+    // sun shows exactly its own colour.
+    this.renderer.toneMapping = LinearToneMapping;
     this.scene.add(this.content, this.surround, this.pins);
     this.scene.add(this.marks, this.selection, this.footprint);
     this.scene.add(this.sun, this.sun.target, this.sky);
@@ -339,7 +345,7 @@ export class Stage {
     const geometry = new BufferGeometry().setFromPoints(segments.map((p) => new Vector3(...p)));
     const lines = new LineSegments(
       geometry,
-      new LineBasicMaterial({ color: colour, depthTest: false }),
+      new LineBasicMaterial({ color: colour, depthTest: false, toneMapped: false }),
     );
     lines.renderOrder = 3;
     return { lines, centre: at(0, 0, height), half };
@@ -363,7 +369,10 @@ export class Stage {
 
   private line(points: Vec3[], colour: number, onTop = true) {
     const geometry = new BufferGeometry().setFromPoints(points.map((p) => new Vector3(...p)));
-    const line = new Line(geometry, new LineBasicMaterial({ color: colour, depthTest: !onTop }));
+    const line = new Line(
+      geometry,
+      new LineBasicMaterial({ color: colour, depthTest: !onTop, toneMapped: false }),
+    );
     line.renderOrder = 2;
     return line;
   }
@@ -392,7 +401,7 @@ export class Stage {
     edges.applyMatrix4(matrix);
     const lines = new LineSegments(
       edges,
-      new LineBasicMaterial({ color: colour, depthTest: false }),
+      new LineBasicMaterial({ color: colour, depthTest: false, toneMapped: false }),
     );
     lines.renderOrder = 3;
     return lines;
@@ -409,6 +418,81 @@ export class Stage {
       seen.add(copy.extras.id);
       this.marks.add(this.outline(copy, PROBLEM));
     }
+  }
+
+  /** Exposure in stops: each one doubles the light. */
+  setExposure(stops: number) {
+    this.renderer.toneMappingExposure = 2 ** stops;
+    this.render();
+  }
+
+  /**
+   * The instance id at each pixel of the sensor's image (0: ground or nothing), row 0 at the
+   * top: what the view puts where, to hold against the simulator's instance truth.
+   */
+  instanceMask(): { columns: number; rows: number; ids: Int32Array } {
+    const camera = this.info!.camera!;
+    const { columns, rows } = camera;
+    const saved = new Map<Mesh, Material>();
+    const colours = new Map<InstancedMesh, InstancedMesh['instanceColor']>();
+    for (const { mesh, index, extras } of this.copies) {
+      if (!saved.has(mesh)) {
+        const own = this.originals.get(mesh) as MeshLambertMaterial;
+        saved.set(mesh, mesh.material as Material);
+        if (mesh instanceof InstancedMesh) {
+          colours.set(mesh, mesh.instanceColor);
+          mesh.instanceColor = null;
+        }
+        mesh.material = new MeshBasicMaterial({
+          side: DoubleSide,
+          toneMapped: false,
+          // Only the cut-outs of a mask may remove pixels, not the colours of a texture.
+          map: own.alphaTest > 0 ? own.map : null,
+          alphaTest: own.alphaTest,
+        });
+      }
+      const id = extras.ground ? 0 : extras.instance_id;
+      const colour = new Color().setRGB(
+        (id & 255) / 255,
+        ((id >> 8) & 255) / 255,
+        ((id >> 16) & 255) / 255,
+        LinearSRGBColorSpace,
+      );
+      if (mesh instanceof InstancedMesh) mesh.setColorAt(index, colour);
+      else (mesh.material as MeshBasicMaterial).color.copy(colour);
+    }
+    const hidden = [this.surround, this.pins, this.marks, this.selection, this.footprint];
+    hidden.forEach((group) => (group.visible = false));
+    const shown = this.persp.clone();
+    shown.fov = verticalFovDeg(camera);
+    shown.aspect = columns / rows;
+    shown.position.set(...toWorld(camera.position_m, this.info!.origin_m));
+    shown.up.set(...direction(camera.up));
+    shown.lookAt(shown.position.clone().add(new Vector3(...direction(camera.forward))));
+    shown.updateProjectionMatrix();
+    const target = new WebGLRenderTarget(columns, rows);
+    this.renderer.setRenderTarget(target);
+    this.renderer.render(this.scene, shown);
+    const pixels = new Uint8Array(columns * rows * 4);
+    this.renderer.readRenderTargetPixels(target, 0, 0, columns, rows, pixels);
+    this.renderer.setRenderTarget(null);
+    target.dispose();
+    hidden.forEach((group) => (group.visible = true));
+    for (const [mesh, material] of saved) {
+      (mesh.material as Material).dispose();
+      mesh.material = material;
+      if (mesh instanceof InstancedMesh) mesh.instanceColor = colours.get(mesh)!;
+    }
+    const ids = new Int32Array(columns * rows);
+    for (let row = 0; row < rows; row += 1)
+      for (let column = 0; column < columns; column += 1) {
+        const at = 4 * ((rows - 1 - row) * columns + column);
+        if (pixels[at + 3])
+          ids[row * columns + column] =
+            pixels[at]! + (pixels[at + 1]! << 8) + (pixels[at + 2]! << 16);
+      }
+    this.render();
+    return { columns, rows, ids };
   }
 
   setSelected(id: string | undefined) {
