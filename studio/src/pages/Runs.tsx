@@ -112,6 +112,9 @@ function JobRow({ slug, job, open }: { slug: string; job: Job; open: boolean }) 
     return () => clearInterval(timer);
   }, [active]);
   const [confirming, setConfirming] = useState(false);
+  // A run that did not finish shows its log at once; the choice is the user's after that.
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const details = chosen ?? (job.state === 'failed' || job.state === 'cancelled');
   const products = useQuery({
     queryKey: ['products', slug],
     enabled: job.state === 'succeeded' || (open && !active),
@@ -202,7 +205,12 @@ function JobRow({ slug, job, open }: { slug: string; job: Job; open: boolean }) 
               ))}
             </ul>
           ) : null}
-          <details>
+          <details
+            open={details}
+            onToggle={(e) => {
+              if (e.target === e.currentTarget) setChosen(e.currentTarget.open);
+            }}
+          >
             <summary>Details</summary>
             <dl>
               <dt>Operation</dt>
@@ -241,7 +249,8 @@ function JobRow({ slug, job, open }: { slug: string; job: Job; open: boolean }) 
                 <pre className="log">{job.error.detail}</pre>
               </details>
             )}
-            <JobLog job={job.job_id} ended={!active} tail={job.log_tail} />
+            {/* Mounted only when shown: the log is not asked for while nobody reads it. */}
+            {details && <JobLog job={job.job_id} ended={!active} tail={job.log_tail} />}
           </details>
           {!active && (
             <button type="button" onClick={() => setConfirming(true)}>

@@ -146,11 +146,24 @@ Reading OSM XML holds the elements only. Reading Overpass JSON also holds the fi
 scene document and a report; command line and Studio come later. The same input and seed give
 the same scene. Ground, roads, buildings and car parks are built; vegetation comes next.
 
+```python
+from orss.osm import read_osm
+from orss.services.osm_scene import scene_from_extract
+
+extract = read_osm("extract.xml")  # a saved extract of the place
+built = scene_from_extract(extract, (52.1158, 5.1303, 52.1199, 5.1370), seed=7)
+pathlib.Path("scene.json").write_text(json.dumps(built.document))  # then: orss check scene.json
+```
+
+(With `import json, pathlib`; the box is south, west, north, east in degrees, and `built.report`
+lists what was assumed and what was left out.)
+
 - The origin is the centre of the bbox. Every feature that touches it is kept, buildings whole.
   Tunnels and underground parts are not drawn, and are reported.
 - The ground is flat and painted in layers: aprons of paving by parking areas and large or
-  commercial buildings, land use, green and paved areas, water, pavements, paths, roads and
-  their wear.
+  commercial buildings, land use, parks and gardens, green and paved areas, pitches and
+  playgrounds, water, pavements, paths and roads with their wear. Trees, hedges, walls, fences
+  and standing things are not built yet, and are counted.
 - Buildings are flat-roofed solids. Where the map gives no height, level count or material,
   one is assumed (`services/osm_scene/assumptions.py` holds every value with its basis; widths
   and heights can be changed in `BuilderOptions`) and the report counts it. Metal roofs have
@@ -166,9 +179,12 @@ the same scene. Ground, roads, buildings and car parks are built; vegetation com
   models come from the asset library given to the builder, else boxes.
 - `provenance` in the scene names the source, licence and extract time, and for each object and
   ground layer its element ids and assumed properties. It changes neither the image nor the
-  input hash, and is credited in the products. 5 000 objects take about 0.7 MB of it.
+  input hash, and is credited in the products. Heights the map does not give are counted in the
+  run's key warnings.
 - A scene beyond the limits gives up detail and says so (roads' wear; element ids; outlines
-  simplified, shared corners kept), else it is refused: use a smaller bbox.
+  and building outlines simplified, shared corners kept), else it is refused: use a smaller
+  bbox. About 3 500 plain houses fit one scene. Any other failed check is an error naming the
+  element.
 
 ## Attribution and licence
 

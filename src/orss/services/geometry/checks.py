@@ -463,8 +463,14 @@ def _view_of(corners: FloatArray, camera: Camera) -> _View:
 
 
 def _visibility(
-    items: Instances, camera: Camera, view: _View, entry_of: Sequence[str | None], found: _Found
+    items: Instances,
+    camera: Camera,
+    view: _View,
+    entry_of: Sequence[str | None],
+    found: _Found,
+    mapped: bool = False,
 ) -> None:
+    """``mapped``: the scene is built from a map, and is meant to reach outside the image."""
     footprint = camera.footprint()
     where = ""
     if footprint is not None:
@@ -504,7 +510,7 @@ def _visibility(
     if len(chosen):
         # A scene much larger than the image is meant to reach outside it: say how many,
         # and mark none.
-        larger = _spans_far(items, camera)
+        larger = mapped or _spans_far(items, camera)
         found.add(
             "out_of_view",
             f"{_plural(len(chosen))} entirely outside the image ({where})",
@@ -744,7 +750,8 @@ def check_geometry(
                 if scatter_ids
                 else [None] * total
             )
-            _visibility(items, camera, view, entry_of, found)
+            mapped = scene.provenance is not None
+            _visibility(items, camera, view, entry_of, found, mapped)
             if not view.outside.all():
                 _scale(items, camera, found)
             if sun is not None:

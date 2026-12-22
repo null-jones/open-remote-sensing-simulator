@@ -1,6 +1,5 @@
 """WP-2.10b: features of a hand-made map to a scene."""
 
-import json
 from collections.abc import Sequence
 from typing import Any
 
@@ -244,30 +243,38 @@ def test_provenance_lists_elements_and_what_was_assumed() -> None:
     assert road.assumed == ("surface", "width")
 
 
-def test_the_record_of_5000_objects_costs_what_is_said() -> None:
-    entry = {"elements": ["w1059391053"], "assumed": ["height", "roof material", "wall material"]}
-    record = {f"building_w{i + 1059391053}": entry for i in range(5000)}
-    size = len(json.dumps(record))
-    # about 130 bytes an object: 0.66 MB of the 4 MiB a document may hold
-    assert 500_000 < size < 800_000
+def houses(count: int) -> Map:
+    made = Map()
+    for i in range(count):
+        x, y = 10 * (i % 70) - 350, 10 * (i // 70) - 350
+        made.box(x, y, x + 7, y + 7, building="house")
+    return made
+
+
+@pytest.mark.exhaustive
+def test_about_3500_houses_fit_a_scene_and_4900_do_not() -> None:
+    built = houses(3500).build(half_m=400)
+    assert len(built.document["objects"]) == 3500
+    with pytest.raises(SceneTooLargeError, match="smaller bbox"):
+        houses(4900).build(half_m=400)
 
 
 @pytest.mark.parametrize(
-    ("problem", "steps"),
+    ("path", "steps"),
     [
         # too costly: the wear first; too large: the element ids first
-        ("estimated 40 s per million points", ["wear is left out", "by up to 0.1", "by up to 0.3"]),
-        ("the document has too many bytes", ["element ids", "by up to 0.1", "by up to 0.3"]),
+        ("/materials/ground_surface/layers", ["wear is left out", "by up to 0.1", "by up to 0.3"]),
+        ("/objects", ["element ids", "by up to 0.1", "by up to 0.3"]),
     ],
 )
 def test_detail_is_given_up_as_the_problem_asks_and_then_refused(
-    monkeypatch: pytest.MonkeyPatch, problem: str, steps: list[str]
+    monkeypatch: pytest.MonkeyPatch, path: str, steps: list[str]
 ) -> None:
     from orss.services.osm_scene import builder
 
     failures = [len(steps)]
     real = builder.check_data
-    refused = CheckResult(None, (Issue("scene", "/x", IssueCode.TOO_MANY, problem),))
+    refused = CheckResult(None, (Issue("scene", path, IssueCode.TOO_MANY, "too many"),))
 
     def strict(document: Any, kind: Any) -> Any:
         failures[0] -= 1
@@ -294,8 +301,14 @@ def test_simplified_neighbours_keep_their_common_side() -> None:
     from orss.services.osm_scene.report import BuildReport
 
     features = made.features()
-    found, _ = ground.build_ground(
-        features, (-50, -50, 50, 50), BuilderOptions(), Materials(), BuildReport(), 0.3
+    found, _, _ = ground.build_ground(
+        features,
+        (-50, -50, 50, 50),
+        BuilderOptions(),
+        Materials(),
+        BuildReport(),
+        0.3,
+        ground.shared_corners(features),
     )
     rings = [
         {tuple(p) for p in layer["masks"][0]["areas"][0]["outer_m"]} for layer in found["layers"]

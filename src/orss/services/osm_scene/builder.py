@@ -7,30 +7,52 @@ A scene must pass the same checks as any other. When it does not for its size or
 builder gives up detail and reports each step. Too costly to evaluate: the roads' wear first.
 Too large: the element ids of the provenance first. Then, either way, corners of outlines and
 lines (within 0.1 m, then 0.3 m; corners that two shapes share stay). If it still does not
-pass, the request is refused.
+pass, the request is refused. Any other failed check is not a matter of size: it raises
+:class:`~orss.errors.SceneBuildError` naming the element.
 """
 
+import copy
 import dataclasses
-from collections.abc import Mapping
+import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from orss.errors import SceneTooLargeError
+from orss.errors import InvalidGeoValueError, SceneBuildError, SceneEmptyError, SceneTooLargeError
 from orss.geo.frames import LocalFrame
 from orss.osm.features import Features, Source, features_from_extract
 from orss.osm.model import OsmExtract
 from orss.scene.recipes.assets import AssetLibrary
-from orss.services.osm_scene.buildings import build_objects
-from orss.services.osm_scene.ground import build_ground
+from orss.scene.spec.common import MAX_SEED
+from orss.scene.spec.models import MAX_OBJECTS
+from orss.services.osm_scene import assumptions, geometry
+from orss.services.osm_scene.buildings import (
+    ElementKey,
+    Solid,
+    build_objects,
+    prepare_buildings,
+    terraces_of,
+)
+from orss.services.osm_scene.ground import build_ground, road_width, shared_corners
 from orss.services.osm_scene.materials import Materials
 from orss.services.osm_scene.options import BuilderOptions
-from orss.services.osm_scene.parking import car_parks, furnish
+from orss.services.osm_scene.parking import CarPark, car_parks, furnish
 from orss.services.osm_scene.report import BuildReport
 from orss.services.specs.documents import check_data
+from orss.specs.codes import IssueCode
+from orss.specs.issues import Issue
 
 _TOLERANCES_M = (0.1, 0.3)
-_COST_WORDS = ("seconds per million", "s per million", "tested against", "shapes")
-"""What the checks' messages say when a scene is too costly to evaluate, not too large."""
+_SIZE_CODES = frozenset([IssueCode.TOO_LARGE, IssueCode.TOO_MANY, IssueCode.TOO_DEEP])
+_MARGIN_M = assumptions.MAX_LINE_M / 2
+"""Half the widest line: a road whose centre is this far outside can reach in."""
+_MOST_METRES = 50_000.0
+"""ADR-0003: a scene is at most 50 km across."""
+
+
+def _costly(issue: Issue) -> bool:
+    """Whether the scene is too costly to evaluate, rather than too large."""
+    return issue.code == IssueCode.TOO_MANY and issue.path.startswith("/materials/")
 
 
 @dataclass(frozen=True)
@@ -41,10 +63,9 @@ class _Detail:
     ids: bool = True
     wear: bool = True
 
-    def less(self, problem: str) -> "tuple[_Detail, str] | None":
-        """The next step down for this problem, with what it gives up; ``None`` at the end."""
-        costly = any(word in problem for word in _COST_WORDS)
-        if costly and self.wear:
+    def less(self, costly: bool, worn: bool) -> "tuple[_Detail, str] | None":
+        """The next step down, with what it gives up; ``None`` at the end."""
+        if costly and self.wear and worn:
             return dataclasses.replace(self, wear=False), "the roads' wear is left out"
         if not costly and self.ids:
             return dataclasses.replace(
@@ -75,12 +96,10 @@ def _provenance(
     report: BuildReport,
     objects: Mapping[str, Source],
     layers: Mapping[str, list[Source]],
+    layer_assumed: Mapping[str, set[str]],
     ids: bool,
 ) -> dict[str, Any]:
-    def entry(sources: list[Source]) -> dict[str, Any]:
-        assumed: set[str] = set()
-        for source in sources:
-            assumed |= report.assumed_of.get((source.kind, source.id), set())
+    def entry(sources: list[Source], assumed: set[str]) -> dict[str, Any]:
         found: dict[str, Any] = {"assumed": sorted(assumed)}
         if ids:
             found["elements"] = list(dict.fromkeys(element_id(s) for s in sources))[:10_000]
@@ -97,25 +116,58 @@ def _provenance(
             "latitude_deg": features.origin_latitude_deg,
             "longitude_deg": features.origin_longitude_deg,
         },
-        "objects": {name: entry([source]) for name, source in objects.items()},
-        "layers": {name: entry(sources) for name, sources in layers.items()},
+        "objects": {
+            name: entry([s], report.assumed_of.get((s.kind, s.id), set()))
+            for name, s in objects.items()
+        },
+        "layers": {
+            name: entry(layers.get(name, []), layer_assumed.get(name, set()))
+            for name in dict.fromkeys([*layers, *layer_assumed])
+        },
     }
+
+
+def _counted(values: Sequence[str]) -> str:
+    counts: dict[str, int] = {}
+    for value in values:
+        counts[value[:40]] = counts.get(value[:40], 0) + 1
+    listed = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    return ", ".join(f"{n} {v!r}" for v, n in listed[:10])
+
+
+def _not_built(features: Features, report: BuildReport) -> None:
+    """What is mapped and not built yet, counted by kind."""
+    if features.trees:
+        report.note(f"{len(features.trees)} mapped tree(s) not built yet")
+    if features.tree_rows:
+        report.note(f"{len(features.tree_rows)} mapped tree row(s) not built yet")
+    if features.barriers:
+        values = [b.value for b in features.barriers]
+        report.note(f"{len(values)} hedge(s), wall(s) and fence(s) not built yet: "
+                    f"{_counted(values)}")  # fmt: skip
+    if features.standing:
+        values = [s.value for s in features.standing]
+        report.note(f"{len(values)} standing thing(s) not built yet: {_counted(values)}")
 
 
 def _build(
     features: Features,
+    solids: Sequence[Solid],
+    prepared: BuildReport,
     rect_m: tuple[float, float, float, float],
     seed: int,
     options: BuilderOptions,
-    tolerance_m: float,
-    ids: bool,
+    detail: _Detail,
+    parks: Sequence[CarPark],
     library: AssetLibrary | None,
 ) -> BuiltScene:
-    report = BuildReport()
+    report = copy.deepcopy(prepared)
     use = Materials()
-    ground, layer_sources = build_ground(features, rect_m, options, use, report, tolerance_m)
-    objects, object_sources = build_objects(features, seed, options, use, report)
-    parks = car_parks(features, report) if options.car_parks else []
+    shared = shared_corners(features) if detail.tolerance_m else frozenset()
+    ground, layer_sources, layer_assumed = build_ground(
+        features, rect_m, options, use, report, detail.tolerance_m, shared
+    )
+    objects, object_sources = build_objects(solids, seed, use, report, detail.tolerance_m, shared)
     added = furnish(
         parks, seed, options.occupancy, options.wear, options.pixel_m, library, use, report
     )
@@ -124,7 +176,10 @@ def _build(
         object_sources[name] = added.sources[name]
     ground["layers"] += added.layers
     for layer in added.layers:
-        layer_sources[layer["name"]] = [park.source for park in parks]
+        name = layer["name"]
+        layer_sources[name] = [park.source for park in parks]
+        layer_assumed[name] = {"cars"} if name == "oil_stains" else {"bay positions"}
+    _not_built(features, report)
     report.extend(features.report())
     lines = [
         "A scene built from OpenStreetMap data.",
@@ -141,7 +196,9 @@ def _build(
         "kind": "scene",
         "schema_version": 0,
         "metadata": {"name": "openstreetmap-scene", "description": "\n".join(lines)},
-        "provenance": _provenance(features, report, object_sources, layer_sources, ids),
+        "provenance": _provenance(
+            features, report, object_sources, layer_sources, layer_assumed, detail.ids
+        ),
         "origin": {
             "latitude_deg": features.origin_latitude_deg,
             "longitude_deg": features.origin_longitude_deg,
@@ -155,36 +212,141 @@ def _build(
     return BuiltScene(document, report.lines(), object_sources, layer_sources)
 
 
+def _culprit(issue: Issue, built: BuiltScene) -> str:
+    """The element or layer a failed check is about."""
+    path = issue.path.split("/")
+    if len(path) > 2 and path[1] == "objects" and path[2] in built.object_sources:
+        source = built.object_sources[path[2]]
+        return f" (from {source.kind} {source.id})"
+    if len(path) > 4 and path[2] == "ground_surface" and path[3] == "layers":
+        layers = built.document["materials"]["ground_surface"]["layers"]
+        name = layers[int(path[4])]["name"] if path[4].isdigit() else ""
+        found = built.layer_sources.get(name, [])
+        listed = ", ".join(f"{s.kind} {s.id}" for s in found[:3])
+        return f" (layer {name!r}" + (f", from {listed})" if listed else ")")
+    return ""
+
+
+def _check_seed(seed: int) -> None:
+    if type(seed) is not int or not 0 <= seed <= MAX_SEED:
+        raise InvalidGeoValueError("seed", f"must be a whole number from 0 to {MAX_SEED}")
+
+
 def build_scene(
     features: Features,
     rect_m: tuple[float, float, float, float],
     seed: int,
     options: BuilderOptions | None = None,
     library: AssetLibrary | None = None,
+    terraces: Mapping[ElementKey, ElementKey] | None = None,
 ) -> BuiltScene:
     """The scene of ``features`` over ``rect_m`` ``(min_x, min_y, max_x, max_y)``, metres.
 
+    ``terraces`` is :func:`~orss.services.osm_scene.buildings.terraces_of` the whole extract,
+    so that a larger rectangle changes no height.
+
     Raises:
+        InvalidGeoValueError: a seed or rectangle that is not one.
         SceneTooLargeError: the scene exceeds a limit even with the least detail.
+        SceneBuildError: the scene fails a check that is not about its size.
     """
+    _check_seed(seed)
+    if not (all(map(math.isfinite, rect_m)) and rect_m[0] < rect_m[2] and rect_m[1] < rect_m[3]):
+        raise InvalidGeoValueError("rect_m", "must be (min_x, min_y, max_x, max_y), not empty")
     options = options or BuilderOptions()
+    prepared = BuildReport()
+    solids = prepare_buildings(features, seed, options, prepared, terraces)
+    parks = car_parks(features, prepared) if options.car_parks else []
+    cars = sum(round(options.occupancy * len(park.bays)) for park in parks)
+    if len(solids) + cars > MAX_OBJECTS:
+        raise SceneTooLargeError(
+            f"{len(solids)} buildings and {cars} cars are above the limit of {MAX_OBJECTS} "
+            "objects a scene: use a smaller bbox"
+        )
     detail = _Detail()
     given_up: list[str] = []
     while True:
         chosen = options if detail.wear else options.model_copy(update={"wear": 0.0})
-        built = _build(features, rect_m, seed, chosen, detail.tolerance_m, detail.ids, library)
+        built = _build(features, solids, prepared, rect_m, seed, chosen, detail, parks, library)
         issues = check_data(built.document, "scene").issues
-        problems = [f"{i.path}: {i.message}" for i in issues if i.severity == "error"]
-        if not problems:
+        errors = [i for i in issues if i.severity == "error"]
+        if not errors:
             return dataclasses.replace(built, report=(*built.report, *given_up))
-        step = detail.less(problems[0])
+        other = next((i for i in errors if i.code not in _SIZE_CODES), None)
+        if other is not None:
+            raise SceneBuildError(
+                f"the built scene has an error at {other.path}: {other.message[:300]}"
+                f"{_culprit(other, built)}"
+            )
+        step = detail.less(_costly(errors[0]), options.wear > 0)
         if step is None:
             raise SceneTooLargeError(
                 "the scene of this rectangle is beyond the limits even without detail: use a "
-                f"smaller bbox ({problems[0][:300]})"
+                f"smaller bbox ({errors[0].path}: {errors[0].message[:300]})"
             )
         detail = step[0]
         given_up.append(f"{step[1]} to fit the limits")
+
+
+def _check_bbox(bbox: tuple[float, float, float, float]) -> None:
+    south, west, north, east = bbox
+    if not all(map(math.isfinite, bbox)):
+        raise InvalidGeoValueError("bbox", "must be four finite numbers, south west north east")
+    if not (-90 <= south < north <= 90):
+        raise InvalidGeoValueError("bbox", "south must be below north, both from -90 to 90")
+    if not (-180 <= west < east <= 180):
+        raise InvalidGeoValueError(
+            "bbox",
+            "west must be below east, both from -180 to 180: a box across the antimeridian is "
+            "not supported",
+        )
+
+
+def _data_bounds(extract: OsmExtract) -> tuple[float, float, float, float] | None:
+    """``(south, west, north, east)`` the extract says it covers, else that of its nodes."""
+    boxes: Sequence[Any] = extract.declared_bounds
+    if boxes:
+        return (
+            min(b.min_lat_deg for b in boxes),
+            min(b.min_lon_deg for b in boxes),
+            max(b.max_lat_deg for b in boxes),
+            max(b.max_lon_deg for b in boxes),
+        )
+    nodes = extract.nodes.values()
+    if not nodes:
+        return None
+    lats = [n.lat_deg for n in nodes]
+    lons = [n.lon_deg for n in nodes]
+    return (min(lats), min(lons), max(lats), max(lons))
+
+
+def _reaching(
+    features: Features, rect_m: tuple[float, float, float, float], options: BuilderOptions
+) -> tuple[Any, Any]:
+    """Roads and waterways of ``features`` whose painted width reaches into the rectangle."""
+
+    def touches(line: Sequence[geometry.Point], half: float) -> bool:
+        x0, y0, x1, y1 = geometry.bounds(line)
+        a, b, c, d = rect_m
+        return x0 - half <= c and x1 + half >= a and y0 - half <= d and y1 + half >= b
+
+    roads = tuple(r for r in features.roads if touches(r.line, road_width(r, options)[0] / 2))
+    water = tuple(
+        w
+        for w in features.water_lines
+        if touches(w.line, (w.width_m or options.water_width(_kind(w.value))) / 2)
+    )
+    return roads, water
+
+
+def _kind(value: str) -> str:
+    return value if value in assumptions.WATER_WIDTHS_M else "other"
+
+
+_CATEGORIES = (
+    "buildings", "roads", "areas", "water_areas", "water_lines", "trees", "tree_rows",
+    "barriers", "standing",
+)  # fmt: skip
 
 
 def scene_from_extract(
@@ -199,11 +361,37 @@ def scene_from_extract(
     The origin is the centre of the box; every feature that touches it is kept, whole.
 
     Raises:
-        SceneTooLargeError: as :func:`build_scene`.
+        InvalidGeoValueError: a box or seed that is not one, or a box over 50 km.
+        SceneEmptyError: nothing is mapped in the box (``allow_empty`` gives bare ground).
+        SceneTooLargeError, SceneBuildError: as :func:`build_scene`.
     """
+    _check_bbox(bbox)
+    _check_seed(seed)
+    options = options or BuilderOptions()
     south, west, north, east = bbox
     frame = LocalFrame((south + north) / 2, (west + east) / 2)
     x, y = frame.to_local([south, south, north, north], [west, east, west, east])
     rect = (float(x.min()), float(y.min()), float(x.max()), float(y.max()))
+    if max(rect[2] - rect[0], rect[3] - rect[1]) > _MOST_METRES:
+        raise InvalidGeoValueError("bbox", "a scene is at most 50 km across")
     features = features_from_extract(extract, frame, select_m=rect)
-    return build_scene(features, rect, seed, options, library)
+    wide = (rect[0] - _MARGIN_M, rect[1] - _MARGIN_M, rect[2] + _MARGIN_M, rect[3] + _MARGIN_M)
+    roads, water = _reaching(features_from_extract(extract, frame, select_m=wide), rect, options)
+    features = dataclasses.replace(features, roads=roads, water_lines=water)
+    notes = []
+    if not any(getattr(features, name) for name in _CATEGORIES):
+        if not options.allow_empty:
+            raise SceneEmptyError(
+                "nothing in the extract touches the bbox: check the box, or set allow_empty"
+            )
+        notes.append("nothing in the extract touches the bbox: bare ground only")
+    data = _data_bounds(extract)
+    if data is not None and (
+        south < data[0] or west < data[1] or north > data[2] or east > data[3]
+    ):  # fmt: skip
+        notes.append(
+            "the bbox reaches past the extract's data, "
+            f"{data[0]:.5f} {data[1]:.5f} {data[2]:.5f} {data[3]:.5f} (south west north east)"
+        )
+    built = build_scene(features, rect, seed, options, library, terraces_of(extract))
+    return dataclasses.replace(built, report=(*notes, *built.report))

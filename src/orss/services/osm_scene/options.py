@@ -5,12 +5,16 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from orss.services.osm_scene import assumptions
 
 
-def _positive(value: dict[str, float], known: dict[str, assumptions.Assumed]) -> dict[str, float]:
+def _positive(
+    value: dict[str, float], known: dict[str, assumptions.Assumed], most: float = 500
+) -> dict[str, float]:
     for key, number in value.items():
         if key not in known:
             raise ValueError(f"has no entry {key[:40]!r}; the entries are {', '.join(known)}")
-        if not 0.1 <= number <= 500:
-            raise ValueError(f"{key}: must be from 0.1 to 500 m, got {number!r}")
+        if not assumptions.MIN_LINE_M <= number <= most:
+            raise ValueError(
+                f"{key}: must be from {assumptions.MIN_LINE_M:g} to {most:g} m, got {number!r}"
+            )
     return value
 
 
@@ -30,6 +34,9 @@ class BuilderOptions(BaseModel):
         default=False, description="Also draw pavements along streets that have no sidewalk tag."
     )
     unmapped_ground: str = Field(default="auto", pattern="^(auto|grass|soil|paving)$")
+    allow_empty: bool = Field(
+        default=False, description="Return a scene of bare ground where nothing is mapped."
+    )
     wear: float = Field(
         default=0.5, ge=0, le=1, description="0 new, 0.5 worn, 1 neglected: the roads' wear."
     )
@@ -42,12 +49,12 @@ class BuilderOptions(BaseModel):
     @field_validator("road_width_m")
     @classmethod
     def _roads(cls, value: dict[str, float]) -> dict[str, float]:
-        return _positive(value, assumptions.ROAD_WIDTHS_M)
+        return _positive(value, assumptions.ROAD_WIDTHS_M, assumptions.MAX_LINE_M)
 
     @field_validator("water_width_m")
     @classmethod
     def _water(cls, value: dict[str, float]) -> dict[str, float]:
-        return _positive(value, assumptions.WATER_WIDTHS_M)
+        return _positive(value, assumptions.WATER_WIDTHS_M, assumptions.MAX_LINE_M)
 
     @field_validator("building_height_m")
     @classmethod
