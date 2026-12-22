@@ -92,6 +92,7 @@ from orss.services.run.output import (
     written_files,
 )
 from orss.services.run.plan import RunPlan
+from orss.services.run.product import free_disk_bytes
 from orss.services.run.renderer import Renderer, RenderRequest, Window, render_camera
 from orss.specs.issues import Issue
 
@@ -194,12 +195,11 @@ def check_resources(estimate: RunEstimate, output: Path) -> None:
             f"the run needs about {estimate.memory_bytes / 1e9:.1f} GB of memory and the limit "
             f"is {budget / 1e9:.1f} GB (80 % of this machine, or ORSS_MEMORY_BUDGET_GB); {less}"
         )
-    existing = next((p for p in (output, *output.parents) if p.exists()), Path("/"))
-    free = shutil.disk_usage(existing).free
+    free = free_disk_bytes(output)
     if estimate.disk_bytes > free:
         raise RunOutputError(
             f"the run needs about {estimate.disk_bytes / 1e9:.1f} GB of disk while it works and "
-            f"{existing} has {free / 1e9:.1f} GB free; {less}"
+            f"there are {free / 1e9:.1f} GB free for {output}; {less}"
         )
 
 

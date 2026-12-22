@@ -81,6 +81,15 @@ machine, loaded with other work, the demo took under 5 minutes and the preview 1
 that would need more memory than 80 % of the machine's (`ORSS_MEMORY_BUDGET_GB` overrides it) or
 more disk than is free is refused before anything is loaded or rendered.
 
+A run whose product could not be written or read back is refused too, by `orss check` as well as
+by the run, so nothing is rendered that cannot be kept: a frame of more than 2^28 pixels
+(16384 x 16384), or a layer above a limit that readers apply ([products.md](products.md),
+section 8), the usual one being 32 GiB for one layer (pixels x bands x 4 bytes for radiance:
+16384 x 16384 pixels allow 32 bands). The message names the layer and what to change: fewer
+bands, a smaller frame, larger pixels, fewer `outputs`, or `noise_estimate: false`. A preview
+of such a run still works. `orss check` also warns when there is less disk free than the run
+needs.
+
 ## What is written
 
 | File | Contents |

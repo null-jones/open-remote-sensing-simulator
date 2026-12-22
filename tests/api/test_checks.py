@@ -270,3 +270,29 @@ def test_a_discarded_comment_only_edit_is_in_the_history(
     assert path.read_text() == saved
     second = client.get(f"{DOCUMENTS}/scene/flat_site", params={"revision": 2}).json()
     assert second["text"] == "# a note\n" + saved
+
+
+def test_a_run_too_large_to_write_is_refused_by_the_check(client: httpx.Client, run: None) -> None:
+    """WP-1.17a."""
+    sensor = (
+        "kind: sensor\nschema_version: 0\n"
+        "bands: {type: regular, start_nm: 450, stop_nm: 850, step_nm: 10, fwhm_nm: 12}\n"
+        "camera: {type: gsd, gsd_m: 0.3, swath_m: 4915.2}\n"
+        "platform: {altitude_m: 600000}\n"
+    )
+    put(client, "sensor", "big", sensor)
+    stored = client.get(f"{DOCUMENTS}/run/s2").json()["text"]
+    changed = stored.replace("{preset: sentinel2a_msi}", "{path: sensors/big.yaml}")
+    assert changed != stored
+    put(client, "run", "s2", changed, base=1)
+
+    checked = client.get(f"{RUN}/check")
+    assert checked.status_code == 422, checked.text
+    first, second = checked.json()["issues"]  # one for each layer that is too large
+    assert (first["document"], first["path"]) == ("run", "/outputs")
+    assert "layer 'radiance'" in first["message"]
+    assert "leave 'radiance' out" in first["message"]
+    assert "layer 'surface_reflectance'" in second["message"]
+    assert "ReadLimits.max_layer_bytes" in second["message"]
+    # The picture of the scene from above needs no product, and is still drawn.
+    assert client.get(f"{RUN}/plan.png").status_code == 200

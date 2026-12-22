@@ -43,6 +43,7 @@ from orss.services.run.estimate import (
 from orss.services.run.fills import fill_note
 from orss.services.run.materials import RunSpectra, needs_pack
 from orss.services.run.notes import sun_override_warning
+from orss.services.run.product import product_issues, require_product
 from orss.services.run.renderer import RenderBackend, default_backend
 from orss.services.solar import open_solar
 from orss.services.specs.crosscheck import RunBundle, load_run_bundle
@@ -406,6 +407,7 @@ def plan_run(
         warnings.insert(0, sun_warning)
 
     camera, samples, transfer_step = _view(bundle, preview, settings, warnings)
+    require_product(bundle, preview=preview)
 
     grid = SpectralGrid(np.array(bundle.spectral_grid.wavelengths_nm()))
     band_set = band_set_from_spec(sensor, grid)
@@ -440,6 +442,11 @@ def plan_run(
         bundle, scene, resolver, backend, base / scene_dir, camera.nadir_gsd_m
     )
     warnings.extend(resolver.warnings)
+    # again with the compiled materials, which the abundance layer has one channel each of
+    if refused := product_issues(
+        bundle, preview=preview, settings=settings, materials=len(compiled.labels.materials)
+    ):
+        raise SpecValidationError(refused)
     note = fill_note(resolver.gap_fills, sensor.band_table(), camera.altitude_m)
     if note is not None:
         warnings.append(

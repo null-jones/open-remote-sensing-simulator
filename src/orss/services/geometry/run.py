@@ -2,7 +2,7 @@
 
 import os
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
@@ -26,7 +26,13 @@ from orss.services.specs.crosscheck import (
 )
 from orss.specs.issues import Issue
 
-__all__ = ["RunCheck", "check_project_run", "check_run", "check_run_file"]
+__all__ = [
+    "RunCheck",
+    "check_project_run",
+    "check_run",
+    "check_run_file",
+    "with_run_limits",
+]
 
 
 @dataclass(frozen=True)
@@ -36,7 +42,8 @@ class RunCheck:
     summary: RunSummary
     geometry: GeometryReport
     warnings: tuple[Issue, ...]
-    """Warnings of the documents themselves (:attr:`RunBundle.warnings`)."""
+    """Warnings of the documents themselves (:attr:`RunBundle.warnings`) and, where the run is
+    checked for simulating (:func:`with_run_limits`), of the machine."""
     bundle: RunBundle
     mesh_bounds: Mapping[str, Bounds]
 
@@ -130,7 +137,31 @@ def check_run_file(run_path: Path) -> RunCheck:
         SpecLoadError, SpecValidationError: as :func:`load_run_bundle`.
     """
     bundle = load_run_bundle(run_path)
-    return check_run(bundle, run_path.parent, bundle.run.scene.path.rpartition("/")[0])
+    check = check_run(bundle, run_path.parent, bundle.run.scene.path.rpartition("/")[0])
+    from orss.services.run.api import default_output_dir
+
+    return with_run_limits(check, default_output_dir(run_path))
+
+
+def with_run_limits(check: RunCheck, output: str | os.PathLike[str]) -> RunCheck:
+    """``check`` of a run that is to be simulated: refused if its product could not be written
+    or read back, with a warning if ``output``'s disk is too full for it.
+
+    Kept out of :func:`check_project_run`, whose other users (the plan picture, the 3D view)
+    have no product to write.
+
+    Raises:
+        SpecValidationError: as :func:`orss.services.run.product.require_product`.
+    """
+    # Imported here: the run services load the renderer's modules.
+    from orss.services.run.estimate import estimate_run
+    from orss.services.run.product import disk_issue, require_product
+
+    require_product(check.bundle)
+    warning = disk_issue(estimate_run(check.bundle), output)
+    if warning is None:
+        return check
+    return replace(check, warnings=(*check.warnings, warning))
 
 
 def check_project_run(

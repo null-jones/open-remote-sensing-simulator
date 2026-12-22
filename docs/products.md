@@ -519,8 +519,8 @@ chunk *decoded* (a stored chunk file may be zstd's documented worst case for tha
 4-byte checksum: `n + n/256 + (128 KiB - n)/2048` for `n < 128 KiB`, plus 4, so an incompressible
 chunk at the limit still reads), 200 000 entries (and so chunks) per Zarr store. **Writers
 apply the default limits too**: `write_zarr` and `write_envi` refuse (`InvalidProductError`,
-naming the limit, before reading or writing anything) a product the default `ReadLimits` would
-refuse: a million columns, 5 000 bands, a layer above 32 GiB, chunks above 256 MiB, a store of
+naming the limit, before reading or writing anything; a run is refused with the same limits
+when it is planned) a product the default `ReadLimits` would refuse: a million columns, 5 000 bands, a layer above 32 GiB, chunks above 256 MiB, a store of
 more than 200 000 entries, more than 256 layers. Pass `limits=ReadLimits(...)` to
 tighten or loosen them. `ReadLimits.untrusted()` is a tighter preset for input from people or
 services you do not control: 16 384 rows and columns, 512 bands, 2 GiB per layer, 32 layers,
