@@ -1525,3 +1525,29 @@ class InvalidRecipeParameterError(SurfaceError):
     @property
     def details(self) -> dict[str, object]:
         return {"parameter": self.parameter}
+
+
+class GeoError(OrssError):
+    """A georeferencing request cannot be carried out (:mod:`orss.geo`)."""
+
+    code = "geo_error"
+
+    def __init__(self, field: str, problem: str) -> None:
+        self.field = field
+        super().__init__(f"{field} {problem}")
+
+    @property
+    def details(self) -> dict[str, object]:
+        return {"field": self.field}
+
+
+class InvalidGeoValueError(GeoError):
+    """A coordinate, zone or projection parameter is not a finite number in its valid range."""
+
+    code = "invalid_geo_value"
+
+
+class OutsideProjectionError(GeoError):
+    """A point is too far from a projection's central meridian for its series to hold."""
+
+    code = "outside_projection"
