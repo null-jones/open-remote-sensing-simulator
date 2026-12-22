@@ -184,7 +184,9 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
       async (pair) => {
         const [a, b] = await Promise.all(
           pair.map(async (base64) => {
-            const blob = await (await fetch(`data:image/png;base64,${base64}`)).blob();
+            // Decoded here: the server's content security policy allows no fetch of a data URL.
+            const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+            const blob = new Blob([bytes], { type: 'image/png' });
             const picture = await createImageBitmap(blob, { colorSpaceConversion: 'none' });
             const canvas = new OffscreenCanvas(picture.width, picture.height);
             const context = canvas.getContext('2d')!;
