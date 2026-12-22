@@ -19,7 +19,7 @@ import { Labels, type Overlay } from './Labels';
 import './look.css';
 import { PinPanel } from './PinPanel';
 import { useStartPins, usePinFacts } from './pins';
-import { materialName } from './names';
+import { materialName, tellApart } from './names';
 import { creditsOf, extraOf, settingsOf } from './record';
 import { Credits } from './Credits';
 import { Spectra } from './Spectra';
@@ -157,11 +157,14 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
   const approx = new Set(
     picked.selections.flatMap((s, i) => (unmeasured[i]!.length ? [s.slot] : [])),
   );
-  const named = picked.selections.map((s, i) => {
-    const material = facts[i]?.material;
-    if (s.area) return `Area ${s.slot + 1}`;
-    return material ? materialName(material) : `Pixel ${s.slot + 1}`;
-  });
+  const named = tellApart(
+    picked.selections.map((s, i) => {
+      const material = facts[i]?.material;
+      if (s.area) return `Area ${s.slot + 1}`;
+      return material ? materialName(material) : `Pixel ${s.slot + 1}`;
+    }),
+    facts.map((f) => f.level),
+  );
   const marks: Mark[] = picked.selections.map((s) => ({
     ...s,
     id: String(s.slot),

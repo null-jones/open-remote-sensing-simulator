@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react';
 
 import { api, unwrap } from '../api/client';
 import type { Selection, useSelections } from '../viewer/useSelections';
+import { flatLevel } from './names';
 
 /** Three pixels on clearly different materials, chosen by the service from the run's labels. */
 export function useStartPins(slug: string, id: string, picked: ReturnType<typeof useSelections>) {
@@ -42,6 +43,8 @@ export interface PinFacts {
   /** The label at the pixel, where the product does not say how it is mixed. */
   material?: string;
   shadow?: number;
+  /** The reflectance, where it is the same in every band. */
+  level?: number;
 }
 
 /** Below this, a material is not worth naming. */
@@ -61,6 +64,7 @@ export function usePinFacts(
     labelLayer === 'abundance' ? undefined : labelLayer,
     has('abundance') && mixes ? 'abundance' : undefined,
     has('shadow_fraction') ? 'shadow_fraction' : undefined,
+    has('surface_reflectance') ? 'surface_reflectance' : undefined,
   ];
   const results = useQueries({
     queries: selections.flatMap((s) =>
@@ -81,7 +85,9 @@ export function usePinFacts(
     ),
   });
   return selections.map((_, i) => {
-    const [label, abundance, shadow] = [0, 1, 2].map((k) => results[i * 3 + k]?.data?.values);
+    const [label, abundance, shadow, reflectance] = wanted.map(
+      (_, k) => results[i * wanted.length + k]?.data?.values,
+    );
     const shares = (abundance ?? [])
       .map((share, k) => ({ material: mixes![k] ?? String(k), share: share ?? 0 }))
       .filter((m) => m.share >= TRACE)
@@ -94,6 +100,7 @@ export function usePinFacts(
         shares[0]?.material ??
         (value === null || value === undefined ? undefined : names[String(value)]),
       shadow: shadow?.[0] ?? undefined,
+      level: flatLevel(reflectance),
     };
   });
 }

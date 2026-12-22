@@ -127,6 +127,9 @@ base('the flat site simulates with Mitsuba alone', async ({ page }) => {
       await expect(page.getByTestId('settings')).toContainText(text);
     await expect(page.locator('.look-pins li')).toHaveCount(3);
     await expect(page.locator('.chart g[data-curve]')).toHaveCount(3);
+    // Two panels are told apart by what they reflect.
+    for (const name of ['Panel 60 %', 'Panel 5 %'])
+      await expect(page.locator('.look-pins')).toContainText(name);
     // Its spectra were typed into the scene: each pin says so, by its name where no numbers fit.
     for (const row of await page.locator('.look-pins li').all())
       await expect(row).toContainText('≈');
