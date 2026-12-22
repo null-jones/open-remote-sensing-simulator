@@ -13,7 +13,7 @@ export function NewProject({ taken, onClose }: { taken: string[]; onClose: () =>
   const [slug, setSlug] = useState<string>();
   const [description, setDescription] = useState('');
   const client = useQueryClient();
-  const folder = slug ?? (name ? freeSlug(slugify(name), taken) : '');
+  const folder = slug ?? (name.trim() ? freeSlug(slugify(name), taken) : '');
   const create = useMutation({
     mutationFn: () =>
       unwrap(api.POST('/api/v1/projects', { body: { slug: folder, name, description } })),
@@ -32,7 +32,18 @@ export function NewProject({ taken, onClose }: { taken: string[]; onClose: () =>
       <form onSubmit={submit} className="frame-form">
         <label>
           <span className="ui-label">Name</span>
-          <input value={name} onChange={(e) => setName(e.target.value)} required data-autofocus />
+          <input
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              // Spaces alone pass `required`: the browser says so in its own way.
+              e.target.setCustomValidity(
+                e.target.value && !e.target.value.trim() ? 'A name needs more than spaces.' : '',
+              );
+            }}
+            required
+            data-autofocus
+          />
         </label>
         <div>
           <span className="ui-row">

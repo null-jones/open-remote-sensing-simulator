@@ -7,9 +7,12 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { Empty, Failure, Link, Loading } from './components/ui';
 import { ProjectMenu } from './frame/ProjectMenu';
 import { Rail } from './frame/Rail';
+import { focusTaken } from './frame/arrival';
 import { Refusal, SimulateButton, useSetUpRun, useShownRun } from './frame/SetUpRun';
 import { STAGE_NAMES, stageHref, stageOf, type StageId } from './frame/stages';
 import { ThemeButton, useTheme } from './frame/theme';
+import { documentsQuery } from './lib/documents';
+import { followConnection } from './lib/reconnect';
 import { navigate, parseRoute, useLocation, type Route } from './lib/router';
 import { Projects } from './pages/Projects';
 import './ui';
@@ -26,14 +29,7 @@ const View3D = lazy(() => import('./scene3d/View3D').then((m) => ({ default: m.V
 function useOffline() {
   const [offline, setOffline] = useState(!connection.reachable);
   const client = useQueryClient();
-  useEffect(
-    () =>
-      connection.subscribe((reachable) => {
-        setOffline(!reachable);
-        if (reachable) void client.invalidateQueries();
-      }),
-    [client],
-  );
+  useEffect(() => followConnection(connection, client, setOffline), [client]);
   useEffect(() => {
     if (!offline) return;
     const timer = setInterval(() => void api.GET('/api/v1/info').catch(() => undefined), 1500);
@@ -42,12 +38,15 @@ function useOffline() {
   return offline;
 }
 
+const impossible = (error: unknown) => error instanceof ApiFailure && error.status === 422;
+
 /** The open project; asked again now and then, because it can be removed while it is shown. */
 function useProject(slug: string | undefined) {
   return useQuery({
     queryKey: ['project', slug],
     enabled: !!slug,
-    refetchInterval: 4_000,
+    // A name no project can have stays one.
+    refetchInterval: (query) => (impossible(query.state.error) ? false : 4_000),
     queryFn: () =>
       unwrap(api.GET('/api/v1/projects/{slug}', { params: { path: { slug: slug! } } })),
   });
@@ -56,16 +55,12 @@ function useProject(slug: string | undefined) {
 /** A project's own address opens Set up once it has a run, else Documents. True while unknown. */
 function useBareAddress(slug: string | null) {
   const documents = useQuery({
-    queryKey: ['documents', slug],
+    ...documentsQuery(slug!),
     enabled: !!slug,
-    queryFn: () =>
-      unwrap(
-        api.GET('/api/v1/projects/{slug}/documents', {
-          params: { path: { slug: slug! }, query: { limit: 1000 } },
-        }),
-      ),
-    // Decided from what is there now, not from what was there when last looked.
+    // Decided from what is there now, not from what was there when last looked: asked again on
+    // arriving, also when another part has just asked (else it waits for that part's next turn).
     refetchOnMount: 'always',
+    staleTime: 0,
   });
   // Decided once an arrival: a run written while Documents is shown must not take the page away.
   const [stayed, setStayed] = useState<string | null>(null);
@@ -80,45 +75,51 @@ function useBareAddress(slug: string | null) {
   return !!slug && stayed !== slug && !documents.isError;
 }
 
-/** On a new stage or project, focus goes to its heading; within one, when the clicked thing went. */
-function useArrival(stage: string, within: string) {
+/**
+ * On a new stage or project, focus goes to its heading; within one, when the clicked thing went.
+ * While it is not yet known which stage opens, nothing moves.
+ */
+function useArrival(stage: string, within: string, ready: boolean) {
   const last = useRef({ stage, within });
   useEffect(() => {
+    if (!ready) return;
     const before = last.current;
     if (before.stage === stage && before.within === within) return;
     last.current = { stage, within };
-    const held = document.activeElement;
-    // What the new page focused itself is left alone.
-    const taken =
-      held instanceof HTMLElement &&
-      held !== document.body &&
-      held.getClientRects().length > 0 &&
-      !!held.closest(before.stage === stage ? 'body' : '#main');
-    if (taken) return;
+    const scope = before.stage === stage ? 'body' : '#main';
+    if (focusTaken(document.activeElement, document.body, scope)) return;
     document.querySelector<HTMLElement>('[data-stage-heading]')?.focus();
-  }, [stage, within]);
+  }, [stage, within, ready]);
 }
 
 export function App() {
   const location = useLocation();
   const route = parseRoute(location);
-  const [theme, toggleTheme] = useTheme();
+  const theme = useTheme();
   const offline = useOffline();
   const slug = 'slug' in route ? route.slug : undefined;
   const project = useProject(slug);
-  const gone = project.error instanceof ApiFailure && project.error.status === 404;
+  const gone =
+    impossible(project.error) ||
+    (project.error instanceof ApiFailure && project.error.status === 404);
   const projectId = project.data?.manifest.project_id;
   const name = project.data?.manifest.name ?? slug;
-  const stage = stageOf(route);
-  const framed = slug !== undefined && !gone && stage !== undefined;
+  const deciding = useBareAddress(route.page === 'documents' && route.bare ? route.slug : null);
+  const framed = slug !== undefined && !gone && stageOf(route) !== undefined;
+  // A bare address has no stage until the documents have said which one.
+  const stage = deciding ? undefined : stageOf(route);
+  const heading = gone ? 'No such project' : stage && STAGE_NAMES[stage];
 
   useEffect(() => {
-    document.title = [stage && STAGE_NAMES[stage], name, 'ORSS Studio'].filter(Boolean).join(' · ');
-  }, [stage, name]);
+    document.title = [heading, name, 'ORSS Studio'].filter(Boolean).join(' · ');
+  }, [heading, name]);
 
-  const deciding = useBareAddress(route.page === 'documents' && route.bare ? route.slug : null);
-
-  useArrival([route.page, slug].join('/'), 'name' in route ? String(route.name) : '');
+  useArrival(
+    [route.page, slug, gone].join('/'),
+    'name' in route ? String(route.name) : '',
+    !deciding || gone,
+  );
+  const themeButton = <ThemeButton {...theme} />;
 
   return (
     <div className="app">
@@ -134,13 +135,11 @@ export function App() {
             name={name!}
             stage={stage}
             route={route}
-            theme={<ThemeButton theme={theme} onToggle={toggleTheme} />}
+            theme={themeButton}
           />
         ) : (
           <header className="ui frame-top">
-            <div className="frame-end">
-              <ThemeButton theme={theme} onToggle={toggleTheme} />
-            </div>
+            <div className="frame-end">{themeButton}</div>
           </header>
         )}
         {offline && (
@@ -161,13 +160,16 @@ export function App() {
               {slug && !gone && projectId && <HandEdits key={slug} slug={slug} />}
               {route.page === 'projects' && <Projects />}
               {slug && gone && (
-                <Empty title="This project is not there">
+                <div className="empty">
+                  <h1 data-stage-heading tabIndex={-1}>
+                    This project is not there
+                  </h1>
                   <p>
                     There is no project called <code>{slug}</code>. It may have been removed or
                     renamed while it was open. Unsaved edits are still kept in this browser.
                   </p>
                   <Link to="/">Go to the projects</Link>
-                </Empty>
+                </div>
               )}
               {route.page === 'documents' && !gone && projectId && !deciding && (
                 <Documents
@@ -214,7 +216,7 @@ export function App() {
 function Stage(props: {
   slug: string;
   name: string;
-  stage: StageId;
+  stage: StageId | undefined;
   route: Route;
   theme: React.ReactNode;
 }) {
@@ -227,9 +229,11 @@ function Stage(props: {
     <>
       <header className="ui frame-top">
         <ProjectMenu slug={slug} name={props.name} />
-        <h1 data-stage-heading tabIndex={-1}>
-          {STAGE_NAMES[stage]}
-        </h1>
+        {stage && (
+          <h1 data-stage-heading tabIndex={-1}>
+            {STAGE_NAMES[stage]}
+          </h1>
+        )}
         <div className="frame-end">
           {run && <SimulateButton run={next} />}
           {props.theme}

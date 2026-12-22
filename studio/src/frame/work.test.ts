@@ -4,7 +4,17 @@ import type { Schema } from '../api/client';
 import { parseRoute } from '../lib/router';
 import { defaultSource } from '../lib/sources';
 import { stageHref, stageOf } from './stages';
-import { stateOfWork } from './work';
+import {
+  changedSince,
+  endedSince,
+  hashAt,
+  HISTORY_PAGES,
+  news,
+  railStates,
+  runHref,
+  shownJob,
+  stateOfWork,
+} from './work';
 
 type Job = Schema<'JobStatus'>;
 
@@ -34,6 +44,7 @@ describe('the state of the work', () => {
       failed: false,
       hasImage: false,
       moved: [],
+      lost: false,
     });
   });
 
@@ -96,5 +107,121 @@ describe('addresses', () => {
     expect(defaultSource([scene, run])).toBe(run);
     expect(defaultSource([{ kind: 'sensor', name: 'x' }, scene])).toBe(scene);
     expect(defaultSource([])).toBeUndefined();
+  });
+});
+
+describe('the job the rail speaks of', () => {
+  it('runs rather than starts or waits, and is the oldest of those', () => {
+    const jobs = [job('4', 'queued'), job('3', 'running'), job('2', 'running'), job('1', 'starting')];
+    expect(shownJob(jobs)?.job_id).toBe('2');
+    expect(shownJob([job('2', 'queued'), job('1', 'starting')])?.job_id).toBe('1');
+    expect(shownJob([job('3', 'queued'), job('2', 'queued'), job('1', 'succeeded')])?.job_id).toBe(
+      '2',
+    );
+    expect(shownJob([job('1', 'failed')])).toBeUndefined();
+  });
+});
+
+const history = (ids: string[], next_cursor: string | null) =>
+  ({
+    revisions: ids.map((id) => ({ revision_id: id, content_hash: `c-${id}` })),
+    next_cursor,
+  }) as unknown as Schema<'HistoryResult'>;
+
+describe('what a pinned revision said', () => {
+  it('is found on an older page', async () => {
+    const asked: (string | undefined)[] = [];
+    const found = await hashAt('a1', async (cursor) => {
+      asked.push(cursor);
+      return cursor ? history(['a1'], null) : history(['a3', 'a2'], 'more');
+    });
+    expect(found).toBe('c-a1');
+    expect(asked).toEqual([undefined, 'more']);
+  });
+
+  it('is unknown past the last page, and past the bound', async () => {
+    expect(await hashAt('a1', async () => history(['a2'], null))).toBeNull();
+    let pages = 0;
+    expect(await hashAt('a1', async () => (pages++, history(['a2'], 'more')))).toBeNull();
+    expect(pages).toBe(HISTORY_PAGES);
+  });
+});
+
+describe('whether the documents have changed', () => {
+  const pin = { kind: 'run', name: 'r', revision_id: 'a1' } as const;
+  const moved = [{ pin, now: 'new' }];
+
+  it('compares what was said, and counts a removed document', () => {
+    expect(changedSince({ moved: [], lost: false }, [])).toBe(false);
+    expect(changedSince({ moved, lost: false }, ['new'])).toBe(false);
+    expect(changedSince({ moved, lost: false }, ['old'])).toBe(true);
+    expect(changedSince({ moved: [{ pin, now: undefined }], lost: false }, [undefined])).toBe(true);
+  });
+
+  it('says neither when it does not know', () => {
+    expect(changedSince({ moved, lost: false }, [undefined])).toBeUndefined();
+    expect(changedSince({ moved, lost: false }, [null])).toBeUndefined();
+    expect(changedSince({ moved: [], lost: true }, [])).toBeUndefined();
+  });
+
+  it('does not know when the picture is older than the jobs listed', () => {
+    const jobs = [job('9', 'succeeded')];
+    const only = [product('1')];
+    expect(stateOfWork(jobs, only, [], true).lost).toBe(true);
+    expect(stateOfWork(jobs, only, [], false).lost).toBe(false);
+    expect(stateOfWork(jobs, [product('9')], [], true).lost).toBe(false);
+    expect(stateOfWork(jobs, [], [], true).lost).toBe(false);
+  });
+});
+
+describe('what the rail says', () => {
+  const idle = { ...stateOfWork([], [], []), hasRun: true, changed: false };
+
+  it('names a waiting and a starting run in words', () => {
+    const waiting = job('1', 'queued', {
+      queue_position: 1,
+      progress: { fraction: 0, stage: '' },
+    } as Partial<Job>);
+    expect(railStates({ ...idle, running: waiting }).simulate).toMatchObject({
+      mark: 'queued',
+      says: 'waiting in the queue',
+    });
+    const starting = job('1', 'starting', { progress: { fraction: 0, stage: '' } } as Partial<Job>);
+    expect(railStates({ ...idle, running: starting }).simulate.says).toBe('starting');
+  });
+
+  it('reads out done for a stage that is, and only then', () => {
+    expect(railStates({ ...idle, hasImage: true }).simulate.says).toBe('done');
+    expect(railStates(idle).simulate.says).toBeUndefined();
+    expect(railStates(idle).setup.says).toBe('done');
+    expect(railStates({ ...idle, changed: undefined }).setup).toEqual({
+      mark: undefined,
+      says: undefined,
+    });
+  });
+});
+
+describe('the end of a run', () => {
+  const at = (id: string, state: Job['state']) =>
+    job(id, state, { submitted_utc: `2026-01-0${id}T00:00:00Z`, label: `job ${id}` });
+
+  it('is told once: for one that was under way, or that came and went', () => {
+    const before = [at('2', 'running'), at('1', 'succeeded')];
+    expect(endedSince(before, before)).toBeUndefined();
+    const done = [at('2', 'succeeded'), at('1', 'succeeded')];
+    expect(news(endedSince(before, done)!)).toBe('job 2: finished');
+    expect(endedSince(done, done)).toBeUndefined();
+    expect(news(endedSince(done, [at('3', 'failed'), ...done])!)).toBe('job 3: failed');
+    // An older job that only now enters the listing is not news; nor is a cancelled one.
+    expect(endedSince([at('2', 'succeeded')], done)).toBeUndefined();
+    expect(endedSince(before, [at('2', 'cancelled')])).toBeUndefined();
+  });
+});
+
+describe('an earlier run', () => {
+  it('leads to its picture if it has one, else to the run', () => {
+    expect(runHref('p', job('1', 'succeeded'), [product('1')])).toBe('/p/p/images/1');
+    expect(runHref('p', job('2', 'succeeded'), [product('1')])).toBe('/p/p/runs/2');
+    expect(runHref('p', job('1', 'failed'), [product('1')])).toBe('/p/p/runs/1');
   });
 });
