@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed (WP-1.14 design) |
+| Status | Accepted, 2026-12-22 (WP-1.14 design), with the conditions under [Conditions of acceptance](#conditions-of-acceptance) |
 | Affects | atmosphere backends, assembly, camera, sensor spec, run service, product, geometry checks and views |
 
 ## Context: where one angle or one position is used today
@@ -115,6 +115,18 @@ From geometry (not from a solver): across a 100 km swath the local sun zenith sp
 
 The present view-angle warning is removed for lattice runs; a note states the lattice and its error bound. `toa_reflectance` keeps the one sun angle and its layer note says so.
 
+## Conditions of acceptance
+
+Where these differ from the text above, these hold.
+
+- A run records which path it took, one angle or lattice. Radiance of wide frames changes once, with a release note.
+- One sun per image, with the warning and the true angles as labels, for now. Correcting it is package 1.14i.
+- A refusal above 70° names the edge of the image, how far over it is, and a tilt or field of view that would work. A shipped example or preset that hits it is reported to the owner.
+- The 75° row must bring interpolation from 60 to 70° under 0.5 %, shown at sun zeniths of 30, 60 and 70°.
+- The 2° spacing of the control points is measured with the worst case that has no glint.
+- The error table of this record is repeated at sun zenith 70° in package 1.14e.
+- No outside tables. Validation is: the single-scattering closed form at small optical depth, reciprocity, the principal-plane symmetry, and one comparison with a solver that shares no code with ORSS (a small Monte Carlo or successive-orders calculation written in the test), at two or three view angles off nadir, |z| < 5. A published case is cited only once its numbers have been read. This replaces the published comparison under Testing.
+
 ## Testing
 
 | Test | Oracle and tolerance |
@@ -145,5 +157,6 @@ About a day each. "Shared" marks files that WP-1.13f or WP-2.9b-4 also change; t
 | 1.14f Pushbroom camera | spec, schema errors, `PushbroomCamera`, a render over a marker grid lands where closed forms say | `instrument/spec/`, `render/camera.py`, `services/run/renderer.py`, `plan.py`, `estimate.py` | `camera.py`, `renderer.py`, `estimate.py` | c, 1.13f, 2.9b-4 |
 | 1.14g Pushbroom records and checks | per-line records in the product; geometry checks, plan and 3D views show the track | `io/`, `services/geometry/`, `services/scene3d/` | none seen | f |
 | 1.14h Ground height axis | two or three lattices blended by pixel height; error against direct solutions | `views.py`, `assembly.py`, `pipeline.py` | with terrain work | d, 2.9b-4 |
+| 1.14i Sun per tile | the sun direction of each tile in the renderer and its tables, against the 0.8 % of direct irradiance at 45° (1.7 % at 65°) between the middle and an edge of a 100 km swath | `render/renderer.py`, `tracer.py`, `assembly.py`, `pipeline.py` | `renderer.py`, `tracer.py` | d |
 
-`render/scene.py`, `tracer.py` and `render/renderer.py` need no change under this design.
+`render/scene.py`, `tracer.py` and `render/renderer.py` need no change under this design, apart from package 1.14i.
