@@ -14,7 +14,8 @@ metadata:
     over 256 x 256 pixels, 45 mm aperture (f/2). The detector values are illustrative,
     chosen for a VNIR-SWIR (for example HgCdTe) array that does not saturate: at 550 nm a
     30% reflector under a high sun gives about 1e5 electrons in the 0.2 ms integration,
-    well below the 1e6 electron full well. Not a model of any real instrument.
+    well below the 1e6 electron full well. The blur (diffraction and a Gaussian
+    of 0.3 pixels) is illustrative too. Not a model of any real instrument.
   references:
     - "Synthetic ORSS preset; values chosen for illustration, no external source."
 bands:
@@ -40,3 +41,7 @@ detector:
   bit_depth: 14
 optics:
   aperture_diameter_mm: 45
+  blur:
+    type: parts
+    diffraction: true
+    gaussian_px: 0.3

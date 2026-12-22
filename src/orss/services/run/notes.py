@@ -26,6 +26,7 @@ from orss.specs.issues import Issue
 
 __all__ = [
     "ILLUSTRATIVE",
+    "assumed_heights_note",
     "brief_notes",
     "key_notes",
     "material_sources",
@@ -202,6 +203,7 @@ def brief_notes(
     image_surroundings: bool,
     view_angle: str | None,
     surface_reflectance: bool,
+    filled: str | None = None,
 ) -> tuple[str, ...]:
     """The notes a terminal shows: one short sentence or two each, the most important first.
 
@@ -229,6 +231,8 @@ def brief_notes(
     illustrative = sorted(n for n, t in materials.items() if t.startswith(ILLUSTRATIVE))
     if illustrative:
         notes.append(f"Typed-in spectra, not measurements: {_some(illustrative)}.")
+    if filled:
+        notes.append(filled)
     if no_gas_absorption:
         notes.append("No gas absorption: no water vapour, oxygen or ozone features.")
     if synthetic_sun:
@@ -240,3 +244,20 @@ def brief_notes(
     if surface_reflectance:
         notes.append("surface_reflectance is material albedo: no shadow, shading or slope.")
     return tuple(notes)
+
+
+def assumed_heights_note(scene: SceneSpec) -> str | None:
+    """How many of the buildings of a scene built from a map have a height the map does not
+    give, or ``None`` if none or the scene has no provenance."""
+    if scene.provenance is None:
+        return None
+    entries = scene.provenance.objects
+    buildings = [k for k, o in scene.objects.items() if o.semantic_class == "building"]
+    assumed = sum(
+        bool({"height", "level height"} & set(entries[k].assumed))
+        for k in buildings
+        if k in entries
+    )
+    if not assumed:
+        return None
+    return f"{assumed} of {len(buildings)} building heights are assumed."
