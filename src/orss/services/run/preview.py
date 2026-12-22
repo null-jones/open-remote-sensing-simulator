@@ -8,22 +8,26 @@ last live picture to the final one without a gap. The live files are removed whe
 
 from __future__ import annotations
 
+import hashlib
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from orss.errors import UnknownJobError
+from orss.errors import PreviewNotAvailableError, UnknownJobError
 from orss.services.jobs import JobRunner, JobState, JobStatus
 from orss.services.projects import open_project
-from orss.services.run.picture import final_picture
+from orss.services.run.picture import job_picture, picture_identity
 
 __all__ = [
     "JobPreview",
     "LiveState",
     "NoiseEstimate",
+    "PictureSource",
     "PreviewStatus",
     "job_preview",
 ]
@@ -48,9 +52,9 @@ class LiveState(_Model):
 
     schema_version: Literal[0] = 0
     version: int = Field(description="counts the pictures of this job, from 1")
-    stage: Literal["coarse", "rendering", "assembling"] = Field(
+    stage: Literal["coarse", "rendering", "finishing"] = Field(
         description="coarse: no tile is finished yet; rendering: tiles are replacing the coarse "
-        "picture; assembling: all tiles are finished and the product is being made"
+        "picture; finishing: all tiles are finished and the product is being made"
     )
     width: int = Field(description="of the picture, at most 1024 pixels a side")
     height: int
@@ -68,7 +72,8 @@ class LiveState(_Model):
     preview_samples: int = Field(description="extra camera samples spent on the coarse picture")
     noise: NoiseEstimate | None = None
     seconds_left: float | None = Field(
-        default=None, description="rough; None until the first tile is finished"
+        default=None,
+        description="rough; None until a tenth of the tiles are finished, and while finishing",
     )
     white: float = Field(description="apparent reflectance shown as white; may change")
     updated_utc: datetime
@@ -85,12 +90,27 @@ class PreviewStatus(_Model):
         "finished product's quicklook"
     )
     live: LiveState | None = None
+    message: str | None = Field(
+        default=None, description="why there is no picture, where that would not be expected"
+    )
+
+
+@dataclass(frozen=True)
+class PictureSource:
+    """A job's picture, not yet made."""
+
+    #: changes exactly when the picture does
+    identity: str
+    #: the PNG; for a finished job this decodes and reduces the whole quicklook
+    render: Callable[[], bytes | None]
+    #: whether ``render`` is that expensive
+    heavy: bool
 
 
 @dataclass(frozen=True)
 class JobPreview:
     status: PreviewStatus
-    png: bytes | None
+    picture: PictureSource | None
 
 
 def job_preview(
@@ -99,7 +119,8 @@ def job_preview(
     slug: str,
     job_id: str,
 ) -> JobPreview:
-    """The picture of job ``job_id`` of the project ``slug`` and what it shows.
+    """What job ``job_id`` of the project ``slug`` looks like. Cheap: the picture itself is
+    made by :attr:`PictureSource.render`.
 
     Raises:
         UnknownJobError: no such job in this project.
@@ -109,22 +130,27 @@ def job_preview(
     if job.operation != "render.run":
         return _nothing(job)
     if job.state in ("starting", "running"):
-        files = runner.preview_files(job_id)
+        try:
+            files = runner.preview_files(job_id)
+        except PreviewNotAvailableError as exc:
+            return _nothing(job, str(exc))
         if files is not None:
             text, png = files
             try:
                 live = LiveState.model_validate_json(text)
-            except ValidationError:  # damaged: as good as none
-                return _nothing(job)
+            except ValidationError:
+                return _nothing(job, "the live picture's state is damaged")
             status = PreviewStatus(job_id=job_id, job_state=job.state, picture="live", live=live)
-            return JobPreview(status, png)
+            digest = hashlib.sha256(png).hexdigest()
+            return JobPreview(status, PictureSource(digest, lambda: png, heavy=False))
         # it may have ended between the two reads
         job = _of_project(runner, slug, project_id, job_id)
     if job.state == "succeeded" and job.output_path is not None:
-        final = final_picture(project_root, job.output_path)
-        if final is not None:
+        identity = picture_identity(project_root, job.output_path)
+        if identity is not None:
+            render = partial(job_picture, project_root, job.output_path)
             status = PreviewStatus(job_id=job_id, job_state=job.state, picture="final")
-            return JobPreview(status, final)
+            return JobPreview(status, PictureSource(f"{job_id}:{identity}", render, heavy=True))
     return _nothing(job)
 
 
@@ -135,5 +161,6 @@ def _of_project(runner: JobRunner, slug: str, project_id: str, job_id: str) -> J
     return job
 
 
-def _nothing(job: JobStatus) -> JobPreview:
-    return JobPreview(PreviewStatus(job_id=job.job_id, job_state=job.state, picture="none"), None)
+def _nothing(job: JobStatus, message: str | None = None) -> JobPreview:
+    status = PreviewStatus(job_id=job.job_id, job_state=job.state, picture="none", message=message)
+    return JobPreview(status, None)

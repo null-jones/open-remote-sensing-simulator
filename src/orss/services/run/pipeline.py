@@ -389,6 +389,7 @@ def _simulate(
             seed=plan.bundle.run.seed,
             surface_reflectance="surface_reflectance" in outputs,
             noise_wavelength_nm=noise_nm,
+            check_cancelled=check_cancelled,
         ),
     )
     transfer, truth, accumulator, samples = _render(
@@ -404,7 +405,7 @@ def _simulate(
     )
     clock.lap("render")
     if live is not None:
-        live.stage("assembling")
+        live.stage("finishing")
 
     environment = _environment(plan, tables, accumulator)
     spectral = _assemble(plan, tables, environment, transfer, truth, scratch, outputs, tell)

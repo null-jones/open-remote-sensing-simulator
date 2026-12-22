@@ -16,7 +16,10 @@ trusted only after it has been validated against the request (see :meth:`TableCa
 4. the :class:`SunViewGeometry` (:meth:`SunViewGeometry.canonical_bytes`): five
    little-endian float64, then ``sensor_altitude_m`` as a presence byte and, if present, a
    float64,
-5. the grid wavelengths as an array.
+5. the grid wavelengths as an array,
+6. only for a node of the view lattice (:mod:`orss.atmosphere.views`), the text
+   ``"view node <version> <zenith index> <azimuth index>"``: its tables agree with those of a
+   single view of the same geometry only to rounding, so the two never share an entry.
 
 The class is in the key so that a subclass never receives its parent's tables even when it
 inherits ``name`` and ``version``. A change to a backend's *output* still needs a new
@@ -178,6 +181,7 @@ def cache_key(
     state: AtmosphereState,
     geometry: SunViewGeometry,
     grid: SpectralGrid,
+    view_node: tuple[int, int, int] | None = None,
 ) -> str:
     """SHA-256 hex digest identifying a table request; see the module docstring for the
     byte encoding. Identical across processes, platforms and ``PYTHONHASHSEED``.
@@ -190,6 +194,8 @@ def cache_key(
         state: atmosphere state (fields in their units).
         geometry: sun-view geometry (angles in degrees, distance in AU).
         grid: wavelength grid, nm.
+        view_node: ``(lattice version, zenith index, azimuth index)`` for the tables of a
+            node of the view lattice (:mod:`orss.atmosphere.views`), else ``None``.
 
     Raises:
         CacheKeyError: ``backend_name``, ``backend_version`` or ``backend_class`` contains text
@@ -203,6 +209,8 @@ def cache_key(
     digest.update(state.canonical_bytes())
     digest.update(geometry.canonical_bytes())
     _update_array(digest, grid.wavelength_nm)
+    if view_node is not None:
+        _update_text(digest, "view node {} {} {}".format(*view_node), "view_node")
     return digest.hexdigest()
 
 
@@ -364,8 +372,10 @@ class TableCache:
         state: AtmosphereState,
         geometry: SunViewGeometry,
         grid: SpectralGrid,
+        view_node: tuple[int, int, int] | None = None,
     ) -> AtmosphereTables | None:
-        """The cached tables for the request, or ``None``.
+        """The cached tables for the request, or ``None`` (``view_node`` as in
+        :func:`cache_key`).
 
         An entry is trusted only if the file loads; the format version matches; the stored
         key equals the requested key; the stored backend class, name and version, state,
@@ -380,7 +390,13 @@ class TableCache:
             CacheKeyError: the backend's name or version cannot be encoded as UTF-8.
         """
         key = cache_key(
-            backend.name, backend.version, backend_class_name(backend), state, geometry, grid
+            backend.name,
+            backend.version,
+            backend_class_name(backend),
+            state,
+            geometry,
+            grid,
+            view_node,
         )
         path = self._path(key)
         if path.is_symlink() or not path.exists():
@@ -401,7 +417,12 @@ class TableCache:
                 path.unlink(missing_ok=True)
         return tables
 
-    def put(self, tables: AtmosphereTables, backend: Backend) -> None:
+    def put(
+        self,
+        tables: AtmosphereTables,
+        backend: Backend,
+        view_node: tuple[int, int, int] | None = None,
+    ) -> None:
         """Store ``tables``, which ``backend`` computed, under the key of the backend's class,
         the tables' backend name and version, state, geometry and grid.
 
@@ -428,6 +449,7 @@ class TableCache:
             tables.state,
             tables.geometry,
             tables.grid,
+            view_node,
         )
         path = self._path(key)
         if path.is_symlink():

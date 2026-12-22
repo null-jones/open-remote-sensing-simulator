@@ -1593,6 +1593,18 @@ class ElevationHashError(GeoError):
     code = "elevation_hash"
 
 
+class TerrainError(GeoError):
+    """A terrain surface cannot be built from an elevation grid as asked."""
+
+    code = "terrain"
+
+
+class OutsideTerrainError(GeoError):
+    """A point is not on the terrain mesh; heights are never extrapolated."""
+
+    code = "outside_terrain"
+
+
 class OsmError(OrssError, ValueError):
     """An OpenStreetMap extract cannot be read (:mod:`orss.osm`). The message names the file,
     the place in it and what is wrong."""

@@ -104,7 +104,9 @@ seed and pack give identical files.
 
 **`surface_reflectance` is the albedo of the materials** each pixel sees. It is not the apparent
 reflectance of the image: shadow, shading, slopes and light from neighbours are not in it. Use it
-as the truth about materials, and `toa_reflectance` or `radiance` for what the sensor sees.
+as the truth about materials, and `toa_reflectance` or `radiance` for what the sensor sees. It is
+the mean over the same camera samples as `radiance` and `abundance`, with layers, mixtures and
+scale maps as those samples saw them (for gloss, the diffuse part; for a leaf, its reflectance).
 
 **One view angle.** The atmosphere is computed for the view angle at the image centre and used for
 every pixel. The run computes the atmosphere again for the view directions of the frame's corners
@@ -177,12 +179,12 @@ reads whatever file they name.
 ### Live preview
 
 A full `render.run` job shows the frame while it works ([http-api.md](http-api.md#live-preview)):
-first a coarse picture of the whole frame (at most 256 pixels a side, 4 samples), refined while
+first a coarse picture of the whole frame (at most 256 pixels a side, 4 samples or the run's if fewer), refined while
 the first tiles are traced and replaced tile by tile with finished ones. It is made beside the run:
 the products are the same bytes with it or without, it is not recorded in them, its files live in
 the job's directory and are removed when the job ends, and if it fails it stops with one line in the
-job's log. The extra camera samples are at most 1 % of the run's (the first pass alone may be more
-for a small run). A quick run (`preview: true`) makes none: it is over in seconds, and the coarse
+job's log. The extra camera samples are at most 1 % of the run's (the first pass alone may be more,
+up to 10 %; a run for which it would be more than that makes no pictures). A quick run (`preview: true`) makes none: it is over in seconds, and the coarse
 pass would add a good part to it. `orss run` on the command line makes none.
 
 ## From Python
@@ -205,6 +207,7 @@ print("\n".join(report.lines()))
   37 % (O2 A). At 5 nm these are 1 % or less.
 - Lambertian surfaces and leaves only; layered surfaces (wear, patches, damage) can be written in
   a scene but are refused. One surroundings reflectance for the whole image.
-- No camera heading in the documents: the top of the image points north.
+- The top of the image points north unless the run sets `acquisition.image_top_azimuth_deg`
+  ([specs.md](specs.md)).
 - Uniform plates, orientation and label alignment are tested; general scenes are not compared
   with an independent renderer through the whole chain.

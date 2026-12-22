@@ -1818,15 +1818,15 @@ export interface components {
             schema_version: 0;
             /**
              * Seconds Left
-             * @description rough; None until the first tile is finished
+             * @description rough; None until a tenth of the tiles are finished, and while finishing
              */
             seconds_left?: number | null;
             /**
              * Stage
-             * @description coarse: no tile is finished yet; rendering: tiles are replacing the coarse picture; assembling: all tiles are finished and the product is being made
+             * @description coarse: no tile is finished yet; rendering: tiles are replacing the coarse picture; finishing: all tiles are finished and the product is being made
              * @enum {string}
              */
-            stage: "coarse" | "rendering" | "assembling";
+            stage: "coarse" | "rendering" | "finishing";
             /** Tile Columns */
             tile_columns: number;
             /**
@@ -2072,6 +2072,11 @@ export interface components {
             job_id: string;
             job_state: components["schemas"]["JobState"];
             live?: components["schemas"]["LiveState"] | null;
+            /**
+             * Message
+             * @description why there is no picture, where that would not be expected
+             */
+            message?: string | null;
             /**
              * Picture
              * @description none: no picture (not started, ended without success, a quick preview run, or the live preview is off); live: a picture of the running job; final: the finished product's quicklook
@@ -4284,9 +4289,7 @@ export interface operations {
     getJobPreviewImage: {
         parameters: {
             query?: never;
-            header?: {
-                "if-none-match"?: string | null;
-            };
+            header?: never;
             path: {
                 slug: string;
                 job_id: string;
@@ -4299,6 +4302,7 @@ export interface operations {
             200: {
                 headers: {
                     ETag?: string;
+                    "X-Orss-Preview-Version"?: string;
                     [name: string]: unknown;
                 };
                 content: {

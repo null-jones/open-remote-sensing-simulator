@@ -8,12 +8,14 @@ with regular expressions, so no value of any particular extract is written here.
 import html
 import os
 import re
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 
-from orss.osm import read_osm
+from orss.geo import LocalFrame
+from orss.osm import features_from_extract, read_osm
 
 pytestmark = pytest.mark.external
 
@@ -78,3 +80,57 @@ def test_a_real_extract_equals_an_independent_count_of_its_text() -> None:
     assert extract.timestamp == (datetime.fromisoformat(stamp.group(1)) if stamp else None)
     generator = re.search(r'<osm [^>]*generator="([^"]+)"', text)
     assert extract.generator == (html.unescape(generator.group(1)) if generator else None)
+
+
+def test_features_of_a_real_extract_equal_an_independent_count_of_its_text() -> None:
+    path = Path(os.environ["ORSS_OSM_EXTRACT"])
+    ways: dict[int, dict[str, str]] = {}
+    closed: set[int] = set()
+    areas: dict[int, tuple[dict[str, str], set[int]]] = {}  # multipolygons and outer ways
+    for kind, raw_id, _, body in _ELEMENT.findall(path.read_text(encoding="utf-8")):
+        tags = dict(re.findall(r'<tag k="([^"]*)" v="([^"]*)"', body))
+        if kind == "way":
+            refs = re.findall(r'<nd ref="(-?\d+)"', body)
+            if tags:
+                ways[int(raw_id)] = tags
+            if len(refs) > 2 and refs[0] == refs[-1]:
+                closed.add(int(raw_id))
+        elif kind == "relation" and tags.get("type") == "multipolygon":
+            outer = re.findall(r'<member type="way" ref="(-?\d+)" role="(?:outer)?"', body)
+            areas[int(raw_id)] = (tags, {int(r) for r in outer})
+
+    def wanted(is_it: Callable[[dict[str, str]], bool]) -> set[tuple[str, int]]:
+        relations = {i for i, (tags, _) in areas.items() if is_it(tags)}
+        drawn = {w for i in relations for w in areas[i][1]}
+        return {("relation", i) for i in relations} | {
+            ("way", i) for i, tags in ways.items() if is_it(tags) and i not in drawn
+        }
+
+    extract = read_osm(path)
+    box = extract.bounds()
+    assert box is not None
+    frame = LocalFrame(
+        (box.min_lat_deg + box.max_lat_deg) / 2, (box.min_lon_deg + box.max_lon_deg) / 2
+    )
+    features = features_from_extract(extract, frame)
+    left_out = {(s.kind, s.id) for s in features.skipped}
+
+    buildings = wanted(lambda t: t.get("building", "no") != "no")
+    assert {(b.source.kind, b.source.id) for b in features.buildings} == buildings - left_out
+
+    highways = {
+        i
+        for i, t in ways.items()
+        if t.get("highway") and not (i in closed and t.get("area") == "yes")
+    }
+    assert {r.source.id for r in features.roads} == highways - {i for _, i in left_out}
+
+    parking = wanted(lambda t: t.get("amenity") == "parking" and "building" not in t)
+    parking = {(k, i) for k, i in parking if k == "relation" or i in closed}
+    found = {(a.source.kind, a.source.id) for a in features.areas if a.category == "parking"}
+    assert found == parking - left_out
+    barriers = {i for i, t in ways.items() if t.get("barrier") in ("hedge", "wall", "fence")}
+    assert {b.source.id for b in features.barriers} == barriers - {i for _, i in left_out}
+
+    assert buildings
+    assert highways

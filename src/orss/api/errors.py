@@ -210,6 +210,8 @@ INTERNAL_CODES: frozenset[str] = frozenset(
         "elevation_file",
         "elevation_limit",
         "elevation_hash",
+        "terrain",
+        "outside_terrain",
     }
 )
 """Codes that answer 500: no request to this API can cause them except through a fault of ours.

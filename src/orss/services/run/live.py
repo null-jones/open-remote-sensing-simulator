@@ -29,13 +29,14 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import Any, Protocol
+from typing import Protocol
 
 import numpy as np
 from numpy.typing import NDArray
-from PIL import Image
+from PIL import Image, PngImagePlugin
 
 from orss.atmosphere.model import AtmosphereTables
+from orss.errors import JobCancelledError
 from orss.instrument import band_radiance
 from orss.render.assembly import (
     Environment,
@@ -49,14 +50,9 @@ from orss.render.renderer import relative_standard_error
 from orss.render.transfer import TransferBlock
 from orss.services.geometry.camera import Camera
 from orss.services.run.accuracy import assembly_factors, noise_wavelengths
-from orss.services.run.colour import (
-    MISSING,
-    irradiance_factor,
-    quicklook_bands,
-    to_pixels,
-    white_level,
-)
-from orss.services.run.picture import MAX_SIDE_PX, cells, reduced_size
+from orss.services.run.colour import irradiance_factor, quicklook_bands
+from orss.services.run.live_canvas import Canvas, Level
+from orss.services.run.picture import VERSION_KEY, reduced_size
 from orss.services.run.plan import RunPlan
 from orss.services.run.preview import LiveState, NoiseEstimate, TileState
 from orss.services.run.renderer import Renderer, RenderTile, Window
@@ -68,8 +64,11 @@ FloatArray = NDArray[np.float64]
 #: Longest side of the first coarse pass and of its refinement, pixels.
 COARSE_SIDE_PX = 256
 FINE_SIDE_PX = 512
-#: Samples per pixel of one coarse pass.
+#: Samples per pixel of one coarse pass, at most; never more than the run's.
 SAMPLES = 4
+#: The first pass may cost at most this share of the run's camera samples; a smaller run is
+#: over before a picture would help and gets none.
+COARSE_SHARE = 0.1
 #: Camera samples of all coarse passes, as a share of the run's (more only if the first pass
 #: alone needs more).
 EXTRA_SHARE = 0.01
@@ -82,13 +81,6 @@ MIN_INTERVAL_S = 2.0
 _COST_MULTIPLE = 30.0
 _SEED_TAG = 0x5056
 _CHUNK_ROWS = 32
-#: Pixels whose colours the white level is taken from, at most about.
-_WHITE_PIXELS = 100_000
-_LUT_SIZE = 1 << 16
-#: the quicklook's gamma as a table over 0 to the white level: a picture is made often
-_LUT: NDArray[np.uint8] = to_pixels(
-    np.repeat(np.linspace(0.0, 1.0, _LUT_SIZE)[:, None, None], 3, axis=2), 1.0
-)[:, 0, 0]
 
 
 class PreviewSink(Protocol):
@@ -97,12 +89,6 @@ class PreviewSink(Protocol):
     def publish_preview(self, image: bytes, state: str) -> None: ...
 
     def log(self, message: str) -> None: ...
-
-
-class _Variant(Renderer, Protocol):
-    def variant(
-        self, camera: Camera, samples_per_pixel: int, seed: int, wavelength_nm: FloatArray
-    ) -> Renderer: ...
 
 
 def band_weights(
@@ -176,109 +162,6 @@ def _scaled(camera: Camera, side: int) -> Camera:
     )
 
 
-def _colours(reflectance: NDArray[np.float32], white: float) -> NDArray[np.uint8]:
-    """:func:`~orss.services.run.colour.to_pixels` by table: within one level of it above the
-    darkest values, at a fifth of the cost."""
-    with np.errstate(invalid="ignore"):
-        at = reflectance * np.float32((_LUT_SIZE - 1) / white) + np.float32(0.5)
-        at = np.clip(np.nan_to_num(at), 0.0, _LUT_SIZE - 1).astype(np.uint16)
-    pixels: NDArray[np.uint8] = _LUT[at]
-    pixels[~np.isfinite(reflectance).all(axis=-1)] = MISSING
-    return pixels
-
-
-@dataclass
-class _Level:
-    """Coarse pictures at one size: reflectance summed with its sample counts."""
-
-    rows: int
-    columns: int
-    total: FloatArray
-    samples: FloatArray
-
-    @classmethod
-    def empty(cls, camera: Camera) -> _Level:
-        shape = (camera.rows, camera.columns)
-        return cls(*shape, np.zeros((*shape, 3)), np.zeros(shape))
-
-
-class _Canvas:
-    """The picture: finished full-resolution pixels averaged down over a coarse background."""
-
-    def __init__(self, image: tuple[int, int]) -> None:
-        self.rows, self.columns = reduced_size(*image, MAX_SIDE_PX)
-        shape = (self.rows, self.columns)
-        # the picture's cell of each image row and column
-        self.of_row = cells(image[0], self.rows)
-        self.of_column = cells(image[1], self.columns)
-        self.total = np.zeros((*shape, 3), dtype=np.float32)
-        self.done = np.zeros(shape, dtype=np.float32)
-        self.full = np.outer(
-            np.bincount(self.of_row, minlength=self.rows),
-            np.bincount(self.of_column, minlength=self.columns),
-        ).astype(np.float32)
-        self.missing = np.zeros(shape, dtype=np.float32)
-        self.background = np.zeros((*shape, 3), dtype=np.float32)
-        # one image pixel per picture pixel, for the white level
-        self.point = np.full((*shape, 3), np.nan, dtype=np.float32)
-        self.has_point = np.zeros(shape, dtype=bool)
-        self.point_row = np.searchsorted(self.of_row, np.arange(self.rows))
-        self.point_column = np.searchsorted(self.of_column, np.arange(self.columns))
-
-    def coarse(self, level: _Level, window: Window) -> None:
-        """Show what ``level`` now holds in ``window``."""
-        of_row = cells(self.rows, level.rows)
-        of_column = cells(self.columns, level.columns)
-        ys = np.flatnonzero((of_row >= window.row) & (of_row < window.row + window.rows))
-        xs = np.flatnonzero(
-            (of_column >= window.column) & (of_column < window.column + window.columns)
-        )
-        if ys.size and xs.size:
-            from_ = np.ix_(of_row[ys], of_column[xs])
-            with np.errstate(invalid="ignore"):
-                self.background[np.ix_(ys, xs)] = (
-                    level.total[from_] / level.samples[from_][..., None]
-                )
-
-    def finished(self, window: Window, reflectance: NDArray[np.float32]) -> None:
-        ys = self.of_row[window.row : window.row + window.rows]
-        xs = self.of_column[window.column : window.column + window.columns]
-        first_y = np.flatnonzero(np.diff(ys, prepend=-1))
-        first_x = np.flatnonzero(np.diff(xs, prepend=-1))
-        at = np.ix_(ys[first_y], xs[first_x])
-        good = np.isfinite(reflectance).all(axis=-1)
-
-        def summed(values: NDArray[Any]) -> NDArray[np.float32]:
-            rows = np.add.reduceat(values.astype(np.float32), first_y, axis=0)
-            return np.asarray(np.add.reduceat(rows, first_x, axis=1), dtype=np.float32)
-
-        self.total[at] += summed(np.where(good[..., None], reflectance, 0.0))
-        self.missing[at] += summed(~good)
-        self.done[at] += summed(np.ones(good.shape))
-        rows = (self.point_row >= window.row) & (self.point_row < window.row + window.rows)
-        columns = (self.point_column >= window.column) & (
-            self.point_column < window.column + window.columns
-        )
-        y, x = np.flatnonzero(rows), np.flatnonzero(columns)
-        if y.size and x.size:
-            here = np.ix_(y, x)
-            source = np.ix_(self.point_row[y] - window.row, self.point_column[x] - window.column)
-            self.point[here] = reflectance[source]
-            self.has_point[here] = True
-
-    def picture(self) -> tuple[NDArray[np.uint8], float]:
-        sample = np.where(self.has_point[..., None], self.point, self.background)
-        step = max(1, math.isqrt(self.rows * self.columns // _WHITE_PIXELS))
-        white = white_level(sample[::step, ::step])
-        left = (self.full - self.done)[..., None]
-        coarse = np.where(left > 0, self.background, 0.0)
-        good = self.full - self.missing
-        with np.errstate(invalid="ignore", divide="ignore"):
-            value = (self.total + left * coarse) / good[..., None]
-        value[self.missing > 0.5 * self.full] = np.nan
-        return _colours(value, white), white
-
-
 @dataclass(frozen=True)
 class _Tile:
     window: Window
@@ -323,6 +206,7 @@ class LivePreview:
     ) -> None:
         self.plan, self.sink, self._check = plan, sink, check_cancelled
         self.failed = False
+        self._raised: BaseException | None = None
         self._queue: queue.Queue[_Tile | str | None] = queue.Queue()
         self._thread: threading.Thread | None = None
         self._abort = threading.Event()
@@ -332,13 +216,14 @@ class LivePreview:
 
     def started(self, renderer: Renderer, tables: AtmosphereTables) -> LivePreview | None:
         """Trace the coarse picture and start the thread; None if there will be no pictures."""
-        if not hasattr(renderer, "variant"):
-            return None
         try:
-            self._prepare(renderer, tables)  # type: ignore[arg-type]
+            if not self._prepare(renderer, tables):
+                return None
+        except JobCancelledError:
+            raise
         except Exception as exc:  # the run goes on without pictures
-            if self._check:
-                self._check()  # a cancelled job is not a fault of the preview
+            if exc is self._raised:  # whatever the run's own check raises is for the run
+                raise
             self._fail(exc)
             return None
         return self
@@ -371,6 +256,15 @@ class LivePreview:
 
     # -- preparing ----------------------------------------------------------------------------
 
+    def _checked(self) -> None:
+        """The run's cancellation check, remembering what it raised."""
+        if self._check:
+            try:
+                self._check()
+            except BaseException as exc:
+                self._raised = exc
+                raise
+
     def _fail(self, exc: BaseException) -> None:
         if self.failed:
             return
@@ -380,7 +274,7 @@ class LivePreview:
                 f"the live preview stopped ({type(exc).__name__}: {exc}); the run is not affected"
             )
 
-    def _prepare(self, renderer: _Variant, tables: AtmosphereTables) -> None:
+    def _prepare(self, renderer: Renderer, tables: AtmosphereTables) -> bool:
         plan = self.plan
         self._renderer, self._tables = renderer, tables
         self._started = time.monotonic()
@@ -390,20 +284,22 @@ class LivePreview:
         wavelength = plan.transfer_nm[nodes]
 
         first = _scaled(plan.camera, COARSE_SIDE_PX)
-        coarse = renderer.variant(first, SAMPLES, self._seed(0), wavelength)
+        total = plan.camera.rows * plan.camera.columns * plan.samples_per_pixel
+        self._samples = min(SAMPLES, plan.samples_per_pixel)
+        if first.rows * first.columns * self._samples > COARSE_SHARE * total:
+            return False
+        coarse = renderer.variant(first, self._samples, self._seed(0), wavelength)
         windows = coarse.windows()
         tiles: list[RenderTile] = []
         pool = ThreadPoolExecutor(coarse.workers)
         try:
             pending = [pool.submit(coarse.render, window) for window in windows]
             while wait(pending, timeout=0.2).not_done:
-                if self._check:
-                    self._check()
+                self._checked()
             tiles = [future.result() for future in pending]
         finally:
             pool.shutdown(cancel_futures=True)
-        if self._check:
-            self._check()
+        self._checked()
 
         if plan.surroundings is None:
             accumulator = EnvironmentAccumulator((first.rows, first.columns))
@@ -425,8 +321,8 @@ class LivePreview:
             sun, sky, at_sensor = assembly_factors(tables, environment, wavelength, noise_nm)
             self._noise_factors = (noise_nm[0], sun, sky, at_sensor)
 
-        self._canvas = _Canvas((plan.camera.rows, plan.camera.columns))
-        self._levels = {COARSE_SIDE_PX: _Level.empty(first)}
+        self._canvas = Canvas((plan.camera.rows, plan.camera.columns))
+        self._levels = {COARSE_SIDE_PX: Level.empty(first)}
         for window, tile in zip(windows, tiles, strict=True):
             self._add_coarse(self._levels[COARSE_SIDE_PX], window, tile)
 
@@ -438,16 +334,14 @@ class LivePreview:
         self._index = {(w.row, w.column): i for i, w in enumerate(main)}
         self._pixels_done = 0
         self._noise_sum = self._noise_pixels = 0.0
-        self._seconds_left: float | None = None
-        total = plan.camera.rows * plan.camera.columns * plan.samples_per_pixel
-        self._extra_first = first.rows * first.columns * SAMPLES
-        self._extra = self._extra_first
-        self._extra_budget = EXTRA_SHARE * total - self._extra_first
+        self._extra = first.rows * first.columns * self._samples
+        self._extra_budget = EXTRA_SHARE * total - self._extra
         # with one window at a time the renderer must not be shared with the run's threads
         self._refinement = self._refine_steps(wavelength) if renderer.workers > 1 else iter(())
         self._version = 0
         self._thread = threading.Thread(target=self._loop, name="live-preview", daemon=True)
         self._thread.start()
+        return True
 
     def _noise_wavelengths(self) -> tuple[float, ...]:
         plan = self.plan
@@ -460,15 +354,15 @@ class LivePreview:
         sequence = np.random.SeedSequence([self.plan.bundle.run.seed, _SEED_TAG, number])
         return int(sequence.generate_state(1, np.uint64)[0])
 
-    def _add_coarse(self, level: _Level, window: Window, tile: RenderTile) -> None:
+    def _add_coarse(self, level: Level, window: Window, tile: RenderTile) -> None:
         reflectance = self._shading.reflectance(tile.transfer, None)
         where = (
             slice(window.row, window.row + window.rows),
             slice(window.column, window.column + window.columns),
         )
         good = np.isfinite(reflectance).all(axis=-1)
-        level.total[where] += np.where(good[..., None], reflectance, 0.0) * SAMPLES
-        level.samples[where] += np.where(good, SAMPLES, 0.0)
+        level.total[where] += np.where(good[..., None], reflectance, 0.0) * self._samples
+        level.samples[where] += np.where(good, self._samples, 0.0)
         self._canvas.coarse(level, window)
 
     def _tile(self, window: Window, tile: RenderTile) -> _Tile:
@@ -500,14 +394,14 @@ class LivePreview:
             side, camera = COARSE_SIDE_PX, coarse
             if number >= _COARSE_PASSES and fine != coarse:
                 side, camera = FINE_SIDE_PX, fine
-            renderer = self._renderer.variant(camera, SAMPLES, self._seed(number), wavelength)
-            level = self._levels.setdefault(side, _Level.empty(camera))
+            renderer = self._renderer.variant(camera, self._samples, self._seed(number), wavelength)
+            level = self._levels.setdefault(side, Level.empty(camera))
             traced = False
             # from the bottom up: the finished tiles come from the top down
             for window in reversed(renderer.windows()):
                 if self._covered(camera, window):
                     continue
-                cost = window.rows * window.columns * SAMPLES
+                cost = window.rows * window.columns * self._samples
                 if cost > self._extra_budget:
                     return
                 self._extra_budget -= cost
@@ -536,8 +430,11 @@ class LivePreview:
     def _loop(self) -> None:
         try:
             self._work()
+        except JobCancelledError:
+            return  # the run is stopping; that is no fault of the pictures
         except Exception as exc:  # pictures stop; the run does not
-            self._fail(exc)
+            if not self._abort.is_set():
+                self._fail(exc)
 
     def _work(self) -> None:
         dirty, urgent, refining = True, True, True
@@ -564,7 +461,7 @@ class LivePreview:
                         refining = False
                 continue
             if item is None:
-                if dirty:
+                if dirty and not self._abort.is_set():
                     self._publish()
                 return
             if isinstance(item, str):
@@ -592,18 +489,20 @@ class LivePreview:
         start = time.thread_time()
         plan, canvas = self.plan, self._canvas
         pixels, white = canvas.picture()
-        buffer = io.BytesIO()
-        Image.fromarray(pixels, "RGB").save(buffer, "PNG", compress_level=1)
         total = plan.camera.rows * plan.camera.columns
         done = self._tiles.count("finished")
         left = None
-        assembly = total * plan.grid.size / 1.2e7
-        if self._stage == "assembling":
-            left = assembly
-        elif self._pixels_done:
+        # an estimate from the first tile or two would be far off, and the finishing is unknown
+        if self._stage == "rendering" and done * 10 >= len(self._tiles) and self._pixels_done:
             elapsed = time.monotonic() - self._started
+            assembly = total * plan.grid.size / 1.2e7
             left = elapsed * (total - self._pixels_done) / self._pixels_done + assembly
         self._version += 1
+        # the number travels in the picture, so that the two files cannot be mismatched
+        info = PngImagePlugin.PngInfo()
+        info.add_text(VERSION_KEY, str(self._version))
+        buffer = io.BytesIO()
+        Image.fromarray(pixels, "RGB").save(buffer, "PNG", compress_level=1, pnginfo=info)
         noise = None
         if self._noise_pixels:
             assert self._noise_factors is not None  # noqa: S101 - set when there is noise

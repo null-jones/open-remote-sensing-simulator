@@ -56,6 +56,7 @@ from orss.errors import (
     JobNotFinishedError,
     JobStorageError,
     OrssError,
+    PreviewNotAvailableError,
     ProductError,
     ProjectBusyError,
     UnknownJobError,
@@ -1135,12 +1136,23 @@ class JobRunner:
 
         Raises:
             UnknownJobError: no such job.
+            PreviewNotAvailableError: the state or the picture is too large to be read.
         """
         _check_text(job_id, "job_id")
         paths = self._store.require_job(job_id)
+        limits = (
+            (paths.preview_state, "preview state", 4 << 20),
+            (paths.preview_image, "preview picture", 32 << 20),
+        )
+        for path, what, limit in limits:
+            with contextlib.suppress(OSError):
+                if (size := path.lstat().st_size) > limit:
+                    raise PreviewNotAvailableError(
+                        f"the {what} of job {job_id!r} is {size} bytes, more than the "
+                        f"{limit} that are served; the run is not affected"
+                    )
         try:
-            state = read_untrusted(paths.preview_state, "preview state", 1 << 20)
-            image = read_untrusted(paths.preview_image, "preview picture", 32 << 20)
+            state, image = (read_untrusted(*item) for item in limits)
         except ProductError:  # missing, or not a file this could have written
             return None
         return state.decode("utf-8", errors="replace"), image

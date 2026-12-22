@@ -99,6 +99,104 @@ def test_no_rule_binds_a_physical_class() -> None:
         # glossy: biconical collections only
         ("man_made", "Metal with paint", {"collection_id": "slum"}, "metal.painted"),
         ("man_made", "Metal with paint", {"collection_id": "ecostress"}, "man_made"),
+        # WP-2.0d: the state the name gives decides; other states are left unbound
+        (
+            "man_made",
+            "Wood Beam",
+            {"collection_id": "usgs_splib07", "name": "Wood Beam GDS363_Nw_Pine_2X4"},
+            "timber.new",
+        ),
+        (
+            "man_made",
+            "Cedar Shake",
+            {"collection_id": "usgs_splib07", "name": "Cedar Shake GDS357_Fresh"},
+            "timber.new",
+        ),
+        (
+            "man_made",
+            "Cedar Shake",
+            {"collection_id": "usgs_splib07", "name": "Cedar Shake GDS361_HiWeather"},
+            "timber.weathered",
+        ),
+        (
+            "man_made",
+            "Cedar Shake",
+            {"collection_id": "usgs_splib07", "name": "Cedar Shake GDS360_H_Weamoss"},
+            "man_made",
+        ),
+        (
+            "soil",
+            "Sand",
+            {"collection_id": "usgs_splib07", "name": "Sand DWO-3-DEL2ar1_no_oil"},
+            "sand.dry",
+        ),
+        (
+            "soil",
+            "Sand",
+            {"collection_id": "usgs_splib07", "name": "Sand DWO-3-DEL2ar2_wet_noOil"},
+            "sand.wet",
+        ),
+        (
+            "soil",
+            "Sand",
+            {"collection_id": "usgs_splib07", "name": "Sand GrndIsle1_no_oil"},
+            "soil",
+        ),
+        (
+            "snow_ice",
+            "Melting snow",
+            {"collection_id": "usgs_splib07", "name": "Melting snow mSnw09_(slush)"},
+            "snow.slush",
+        ),
+        (
+            "snow_ice",
+            "Melting snow",
+            {"collection_id": "usgs_splib07", "name": "Melting snow mSnw01a"},
+            "snow.aged",
+        ),
+        (
+            "mixture",
+            "Melting snow",
+            {"collection_id": "usgs_splib07", "name": "Melting snow mSnw01a+0.5_veg"},
+            "mixture",
+        ),
+        (
+            "snow_ice",
+            "Melting snow",
+            {"collection_id": "usgs_splib07", "name": "Melting snow mSnw16_(slush)"},
+            "snow_ice",
+        ),
+        (
+            "man_made",
+            "Plastic Pipe",
+            {"collection_id": "usgs_splib07", "name": "Plastic Pipe GDS342_Black"},
+            "polymer.black_plastic",
+        ),
+        (
+            "man_made",
+            "Plastic Pipe",
+            {"collection_id": "usgs_splib07", "name": "Plastic Pipe GDS344_Blue"},
+            "man_made",
+        ),
+        (
+            "man_made",
+            "Fiberglass",
+            {"collection_id": "usgs_splib07", "name": "Fiberglass GDS335_Wh_Roofing"},
+            "polymer.grp_white",
+        ),
+        (
+            "man_made",
+            "Fiberglass",
+            {"collection_id": "usgs_splib07", "name": "Fiberglass GDS336_Grn_Roofng"},
+            "man_made",
+        ),
+        (
+            "man_made",
+            "Iron",
+            {"collection_id": "slum", "sample_description": "Metal: Iron. Colour: Black."},
+            "metal.black_iron",
+        ),
+        ("man_made", "Iron", {"collection_id": "slum"}, "man_made"),
         # bare metals are physical models: nothing is bound to them
         ("man_made", "Aluminium", {"collection_id": "slum"}, "man_made"),
         # a needle or grass leaf is an integrating-sphere measurement, not a leaf clip

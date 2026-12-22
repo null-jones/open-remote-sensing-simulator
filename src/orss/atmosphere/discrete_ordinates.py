@@ -19,6 +19,7 @@ Source Software 9(103), 6442 (2024), doi:10.21105/joss.06442 (citation not check
 from __future__ import annotations
 
 import math
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from importlib.metadata import version as package_version
 
@@ -37,7 +38,7 @@ from orss.atmosphere.analytic import (
     rayleigh_optical_depth,
 )
 from orss.atmosphere.gas.table import GasTable
-from orss.atmosphere.gas_tables import compute_with_gas
+from orss.atmosphere.gas_tables import compute_views_with_gas, compute_with_gas
 from orss.atmosphere.model import (
     AtmosphereState,
     AtmosphereTables,
@@ -54,6 +55,12 @@ from orss.atmosphere.points import (
 )
 from orss.atmosphere.sky import TabulatedSky
 from orss.atmosphere.solar_irradiance import SolarSpectrum
+from orss.atmosphere.views import (
+    RELATIVE_AZIMUTHS_DEG,
+    VIEW_ZENITHS_DEG,
+    ViewNode,
+    view_nodes,
+)
 from orss.core import SpectralGrid
 from orss.errors import (
     InvalidAnalyticArgumentError,
@@ -243,9 +250,9 @@ class LayeredAtmosphere:
 class _Node:
     """Solver results at one wavelength, per unit extraterrestrial irradiance."""
 
-    path: float
+    path: float | FloatArray
     diffuse_irradiance: float
-    upward_diffuse: float
+    upward_diffuse: float | FloatArray
     spherical_albedo: float
     sky_bins: FloatArray
 
@@ -465,6 +472,19 @@ class DiscreteOrdinatesBackend:
             InvalidAnalyticArgumentError: a bad array or ``workers``.
             OutsideAnalyticValidityError: as :meth:`compute`, or a wavelength outside the range.
         """
+        return self._solve_points(state, geometry, wavelength_nm, absorption, workers, None)
+
+    def _solve_points(
+        self,
+        state: AtmosphereState,
+        geometry: SunViewGeometry,
+        wavelength_nm: ArrayLike,
+        absorption: ArrayLike,
+        workers: int,
+        nodes: tuple[ViewNode, ...] | None,
+    ) -> PointSolution:
+        """:meth:`solve_points`, or with ``nodes`` the same for those views of the lattice at
+        once: ``path_radiance`` and the upward transmittances are then ``(n_nodes, n)``."""
         profile, altitude = self._case(state, geometry)
         try:
             wavelength = np.asarray(wavelength_nm, dtype=np.float64)
@@ -490,19 +510,24 @@ class DiscreteOrdinatesBackend:
         if not isinstance(workers, int) or not 1 <= workers <= 8:
             raise InvalidAnalyticArgumentError(f"workers must be in [1, 8], got {workers!r}")
 
-        fine = _Solver(self, state, geometry, profile, altitude)
+        fine = _Solver(self, state, geometry, profile, altitude, nodes)
         coarse = _Solver(
             replace(self, streams=min(POINT_STREAMS, self.streams)),
             state,
             geometry,
             profile,
             altitude,
+            nodes,
         )
         tau_r = rayleigh_optical_depth(wavelength, state.surface_pressure_hpa)
         tau_a = aerosol_optical_depth(wavelength, state.aod_550nm, state.angstrom_exponent)
         down = np.exp(-(tau_r + tau_a + gas.sum(axis=1)) / geometry.cos_solar_zenith)
         below = tau_r * fine.below_r + tau_a * fine.below_a + gas @ fine.below_share
-        up = np.exp(-below / geometry.cos_view_zenith)
+        up = (
+            np.exp(-below / geometry.cos_view_zenith)
+            if nodes is None
+            else np.stack([np.exp(-below / _cos_deg(node.view_zenith_deg)) for node in nodes])
+        )
         return solve_points(
             fine,
             coarse,
@@ -534,6 +559,59 @@ class DiscreteOrdinatesBackend:
         profile, altitude = self._case(state, geometry)
         if self.gas_table is not None:
             return compute_with_gas(self, state, geometry, grid, self._approximation(altitude))
+        return self._clear_tables(state, geometry, grid, profile, altitude, None)[0]
+
+    def compute_views(
+        self,
+        state: AtmosphereState,
+        geometry: SunViewGeometry,
+        grid: SpectralGrid,
+        nodes: Iterable[ViewNode],
+    ) -> dict[ViewNode, AtmosphereTables]:
+        """Tables at nodes of the view lattice (:mod:`orss.atmosphere.views`), from one set of
+        solves (ADR-0005).
+
+        The tables of a node are those :meth:`compute` would give for ``node.geometry(geometry)``
+        (to rounding: under 1e-10, relative): the solves do not depend on the view, and their
+        result is evaluated at the whole lattice whichever nodes are asked for, so a node's
+        tables do not depend on the others. Nodes above 70 degrees exist for interpolation
+        only (:meth:`compute` refuses them).
+
+        Args:
+            state: the atmosphere.
+            geometry: sun, Earth-Sun distance and sensor height; its view angles are ignored.
+            grid: wavelengths, nm, as for :meth:`compute`.
+            nodes: the lattice nodes wanted, at least one.
+
+        Returns:
+            Tables of each node, in lattice order, with the node's geometry.
+
+        Raises:
+            InvalidGeometryError: no node, or a bad one.
+            InvalidSolarSpectrumError, OutsideAnalyticValidityError: as :meth:`compute`.
+        """
+        wanted = view_nodes(nodes)
+        if not isinstance(geometry, SunViewGeometry):
+            raise InvalidGeometryError("geometry must be a SunViewGeometry")
+        base = replace(geometry, view_zenith_deg=0.0, view_azimuth_deg=0.0)
+        profile, altitude = self._case(state, base)
+        if self.gas_table is not None:
+            note = self._approximation(altitude)
+            tables = compute_views_with_gas(self, state, base, grid, note, wanted)
+        else:
+            tables = self._clear_tables(state, base, grid, profile, altitude, wanted)
+        return dict(zip(wanted, tables, strict=True))
+
+    def _clear_tables(
+        self,
+        state: AtmosphereState,
+        geometry: SunViewGeometry,
+        grid: SpectralGrid,
+        profile: LayeredAtmosphere,
+        altitude: float | None,
+        nodes: tuple[ViewNode, ...] | None,
+    ) -> list[AtmosphereTables]:
+        """The tables without gases: of ``geometry``'s view, or of each node."""
         wavelength = grid.wavelength_nm
         toa = self.solar_1au.on_grid(grid).values / geometry.earth_sun_distance_au**2
 
@@ -546,16 +624,15 @@ class DiscreteOrdinatesBackend:
             tau_below = tau_r * profile.rayleigh_fraction_below(altitude) + (
                 tau_a * profile.aerosol_fraction_below(altitude)
             )
-        mu0, mu = geometry.cos_solar_zenith, geometry.cos_view_zenith
+        mu0 = geometry.cos_solar_zenith
         direct = toa * np.exp(-tau / mu0)
-        t_up = np.exp(-tau_below / mu)
 
         if wavelength.size <= self.wavelength_nodes:
             nodes_nm = np.asarray(wavelength, dtype=np.float64)
         else:
             nodes_nm = np.geomspace(wavelength[0], wavelength[-1], self.wavelength_nodes)
             nodes_nm[0], nodes_nm[-1] = wavelength[0], wavelength[-1]
-        solver = _Solver(self, state, geometry, profile, altitude)
+        solver = _Solver(self, state, geometry, profile, altitude, nodes)
         solved = [solver.solve(float(node)) for node in nodes_nm]
 
         def spectral(values: list[float]) -> FloatArray:
@@ -577,27 +654,42 @@ class DiscreteOrdinatesBackend:
             *(TabulatedSky(azimuth, shape.tolist()) for shape in fit.shapes),
         )
 
-        # The diffuse part alone is interpolated: the direct part is exact at every wavelength.
-        t_diffuse = np.minimum(spectral([n.upward_diffuse for n in solved]), 1.0 - t_up)
+        if nodes is None:
+            views = [(geometry, geometry.cos_view_zenith)]
+        else:
+            views = [(n.geometry(geometry), _cos_deg(n.view_zenith_deg)) for n in nodes]
+        # (wavelength,) for one view, (wavelength, node) for several
+        path = np.array([n.path for n in solved]).reshape(len(solved), -1)
+        upward = np.array([n.upward_diffuse for n in solved]).reshape(len(solved), -1)
+        coeff_w = coeff * toa
+        albedo = np.clip(spectral([n.spherical_albedo for n in solved]), 0.0, 1.0)
 
-        return AtmosphereTables.from_simple_products(
-            grid=grid,
-            solar_irradiance_toa_w_m2_nm=toa,
-            direct_irradiance_normal_w_m2_nm=direct,
-            sky_bases=bases,
-            sky_radiance_coeff_w_m2_sr_nm=coeff * toa,
-            transmittance_up=t_up,
-            transmittance_up_diffuse=t_diffuse,
-            path_radiance_w_m2_sr_nm=toa * spectral([n.path for n in solved]),
-            spherical_albedo=np.clip(spectral([n.spherical_albedo for n in solved]), 0.0, 1.0),
-            state=state,
-            geometry=geometry,
-            backend_name=self.name,
-            backend_version=self.version,
-            solar_label=self.solar_1au.label,
-            solar_is_synthetic=self.solar_1au.is_synthetic,
-            approximation=self._approximation(altitude),
-        )
+        out = []
+        for i, (view, mu) in enumerate(views):
+            t_up = np.exp(-tau_below / mu)
+            # The diffuse part alone is interpolated: the direct part is exact everywhere.
+            t_diffuse = np.minimum(spectral(upward[:, i].tolist()), 1.0 - t_up)
+            out.append(
+                AtmosphereTables.from_simple_products(
+                    grid=grid,
+                    solar_irradiance_toa_w_m2_nm=toa,
+                    direct_irradiance_normal_w_m2_nm=direct,
+                    sky_bases=bases,
+                    sky_radiance_coeff_w_m2_sr_nm=coeff_w,
+                    transmittance_up=t_up,
+                    transmittance_up_diffuse=t_diffuse,
+                    path_radiance_w_m2_sr_nm=toa * spectral(path[:, i].tolist()),
+                    spherical_albedo=albedo,
+                    state=state,
+                    geometry=view,
+                    backend_name=self.name,
+                    backend_version=self.version,
+                    solar_label=self.solar_1au.label,
+                    solar_is_synthetic=self.solar_1au.is_synthetic,
+                    approximation=self._approximation(altitude),
+                )
+            )
+        return out
 
 
 class _Solver:
@@ -610,6 +702,7 @@ class _Solver:
         geometry: SunViewGeometry,
         profile: LayeredAtmosphere,
         altitude_m: float | None,
+        lattice: tuple[ViewNode, ...] | None = None,
     ) -> None:
         self.state = state
         self.streams = backend.streams
@@ -635,6 +728,13 @@ class _Solver:
         self.view_phi = math.radians(
             geometry.view_azimuth_deg - geometry.solar_azimuth_deg - 180.0
         ) % (2.0 * math.pi)
+        # With nodes, the whole lattice is evaluated and these picked from it.
+        self.picked: NDArray[np.int64] | None = None
+        if lattice is not None:
+            across = len(RELATIVE_AZIMUTHS_DEG)
+            self.picked = np.array(
+                [n.zenith_index * across + n.azimuth_index for n in lattice], dtype=np.int64
+            )
 
         g = state.aerosol_asymmetry
         count = self.streams + 1
@@ -713,9 +813,11 @@ class _Solver:
         )
         # A sensor on the surface looks at the surface through nothing.
         on_ground = self.altitude_m is not None and self.altitude_m <= 0.0
-        path = 0.0
-        upward_diffuse = 0.0
-        if not on_ground:
+        path: float | FloatArray = 0.0
+        upward_diffuse: float | FloatArray = 0.0
+        if self.picked is not None:
+            path, upward_diffuse = self._lattice(sun[4], lit[4], sensor_tau, below, on_ground)
+        elif not on_ground:
             path = max(_value(sun[4](self.mu, sensor_tau, self.view_phi)), 0.0)
             # All the light seen from the unit source, less what arrives unscattered.
             total = min(_value(lit[4](self.mu, sensor_tau, 0.0)), 1.0)
@@ -729,6 +831,35 @@ class _Solver:
             radiance = np.asarray(sun[4](-mu, bottom, from_sun), dtype=np.float64)
             sky_bins = bin_sky(np.maximum(radiance.reshape(mu.size, from_sun.size), 0.0))
         return _Node(path, diffuse, upward_diffuse, albedo, sky_bins)
+
+    def _lattice(
+        self,
+        sun: Callable[..., object],
+        lit: Callable[..., object],
+        sensor_tau: float,
+        below: float,
+        on_ground: bool,
+    ) -> tuple[FloatArray, FloatArray]:
+        """Path radiance and diffuse upward transmittance at the picked nodes, as
+        :meth:`solve` forms them for one view, from the whole lattice evaluated at once."""
+        picked = self.picked
+        assert picked is not None  # noqa: S101
+        if on_ground:
+            return np.zeros(picked.size), np.zeros(picked.size)
+        mu = [_cos_deg(zenith) for zenith in VIEW_ZENITHS_DEG]
+        phi = [math.radians(d - 180.0) % (2.0 * math.pi) for d in RELATIVE_AZIMUTHS_DEG]
+        shape = (len(mu), len(phi))
+        radiance = np.asarray(sun(np.array(mu), sensor_tau, np.array(phi)), dtype=np.float64)
+        path = np.maximum(radiance.reshape(shape), 0.0).ravel()
+        total = np.asarray(lit(np.array(mu), sensor_tau, 0.0), dtype=np.float64).reshape(len(mu))
+        unscattered = np.array([math.exp(-below / m) for m in mu])
+        diffuse = np.maximum(np.minimum(total, 1.0) - unscattered, 0.0)
+        return path[picked], np.repeat(diffuse, len(phi))[picked]
+
+
+def _cos_deg(zenith_deg: float) -> float:
+    """As :attr:`SunViewGeometry.cos_view_zenith`."""
+    return math.cos(math.radians(zenith_deg))
 
 
 def _value(array: object) -> float:

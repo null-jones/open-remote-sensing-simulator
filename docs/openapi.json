@@ -2328,15 +2328,15 @@
                 "type": "null"
               }
             ],
-            "description": "rough; None until the first tile is finished",
+            "description": "rough; None until a tenth of the tiles are finished, and while finishing",
             "title": "Seconds Left"
           },
           "stage": {
-            "description": "coarse: no tile is finished yet; rendering: tiles are replacing the coarse picture; assembling: all tiles are finished and the product is being made",
+            "description": "coarse: no tile is finished yet; rendering: tiles are replacing the coarse picture; finishing: all tiles are finished and the product is being made",
             "enum": [
               "coarse",
               "rendering",
-              "assembling"
+              "finishing"
             ],
             "title": "Stage",
             "type": "string"
@@ -2921,6 +2921,18 @@
                 "type": "null"
               }
             ]
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "why there is no picture, where that would not be expected",
+            "title": "Message"
           },
           "picture": {
             "description": "none: no picture (not started, ended without success, a quick preview run, or the live preview is off); live: a picture of the running job; final: the finished product's quicklook",
@@ -6969,22 +6981,6 @@
               "title": "Job Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "if-none-match",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "If-None-Match"
-            }
           }
         ],
         "responses": {
@@ -7000,6 +6996,11 @@
             "description": "Successful Response",
             "headers": {
               "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Orss-Preview-Version": {
                 "schema": {
                   "type": "string"
                 }

@@ -2,7 +2,8 @@
 
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -31,10 +32,29 @@ def stand_in(server: Server, monkeypatch: pytest.MonkeyPatch) -> None:
     server.app.state.context.runner._registry.register(SPEC, replace=True)
 
 
+#: jobs of the test that is running, cancelled after it whatever happens to it
+_SUBMITTED: list[str] = []
+
+
+@pytest.fixture(autouse=True)
+def no_job_left_behind(client: httpx.Client) -> Iterator[None]:
+    _SUBMITTED.clear()
+    yield
+    for job_id in _SUBMITTED:
+        client.post(f"/jobs/{job_id}/cancel")
+    for job_id in _SUBMITTED:
+        until(partial(over, client, job_id))
+
+
+def over(client: httpx.Client, job_id: str) -> bool:
+    return client.get(f"/jobs/{job_id}").json()["state"] in {"succeeded", "failed", "cancelled"}
+
+
 def submit(client: httpx.Client, **parameters: Any) -> str:
     response = client.post(JOBS, json={"operation": "render.run", "parameters": parameters})
     assert response.status_code == 202, response.text
-    return str(response.json()["job_id"])
+    _SUBMITTED.append(str(response.json()["job_id"]))
+    return _SUBMITTED[-1]
 
 
 def until(found: Callable[[], Any], seconds: float = 120.0) -> Any:
@@ -106,10 +126,11 @@ def test_c5_a_new_picture_is_a_job_event(
     job_id = submit(client, pictures=2)
     live(client, job_id, 2)
     before = client.get(f"/jobs/{job_id}").json()["change_counter"]
-    runner = server.app.state.context.runner
-    progress = json.loads((runner.jobs_dir / job_id / "progress.json").read_text())
-    # the stand-in reports once, then each picture counts
-    assert progress["sequence"] == 3
+    path = server.app.state.context.runner.jobs_dir / job_id / "progress.json"
+    # the stand-in reports once, then each picture counts; the count is written after the
+    # picture, so it may be a moment behind what was just read
+    until(lambda: json.loads(path.read_text())["sequence"] == 3)
+    progress = json.loads(path.read_text())
     assert progress["stage"] == "rendering tile 1 of 1"
     assert before >= 3
     client.post(f"/jobs/{job_id}/cancel")
@@ -139,6 +160,7 @@ def test_c6_c5_ending_without_success_leaves_no_picture(
         "job_state": state,
         "picture": "none",
         "live": None,
+        "message": None,
     }
     gone = client.get(f"{JOBS}/{job_id}/preview.png")
     assert (gone.status_code, gone.json()["code"]) == (404, "preview_not_available")
@@ -258,3 +280,78 @@ def test_c5_a_real_render_over_http(
     until(watch, 300.0)
     assert seen >= {"live", "final"}
     assert files(server, job_id) == []
+
+
+def test_c5_cache_headers_and_conditional_requests(
+    client: httpx.Client, server: Server, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Weak tags and ``*`` match, HEAD answers, and nothing decodes the quicklook unless its
+    bytes are sent."""
+    from orss.services.run import preview as service
+
+    made: list[str] = []
+    plain = service.job_picture
+
+    def counting(project: Any, output_path: str) -> bytes | None:
+        made.append(output_path)
+        return plain(project, output_path)
+
+    monkeypatch.setattr(service, "job_picture", counting)
+    job_id = submit(client, then="succeed")
+    live(client, job_id)
+    url = f"{JOBS}/{job_id}/preview.png"
+    first = client.get(url)
+    assert first.headers["cache-control"] == "private, no-cache"
+    tag = first.headers["etag"]
+    for wanted in (f"W/{tag}", "*", f'"other", {tag}'):
+        again = client.get(url, headers={"If-None-Match": wanted})
+        assert (again.status_code, again.headers["cache-control"]) == (304, "private, no-cache")
+    head = client.head(url)
+    assert (head.status_code, head.content, head.headers["etag"]) == (200, b"", tag)
+    assert client.head(url, headers={"If-None-Match": tag}).status_code == 304
+    assert client.head(f"{JOBS}/{job_id}/preview").status_code == 200
+
+    go(server, job_id)
+    ended(client, job_id, "succeeded")
+    assert preview(client, job_id)["picture"] == "final"
+    head = client.head(url)
+    assert head.status_code == 200
+    assert head.headers["x-orss-preview-version"] == "final"
+    final = head.headers["etag"]
+    assert final != tag
+    assert client.get(url, headers={"If-None-Match": final}).status_code == 304
+    assert made == [], "neither the state, HEAD nor a 304 reads the quicklook"
+    one, two = client.get(url), client.get(url)
+    assert one.content == two.content
+    assert one.headers["etag"] == final
+    assert len(made) == 1, "rendered once, then from the cache"
+
+
+def test_c5_a_job_that_ends_between_the_two_reads_shows_the_final_picture(
+    client: httpx.Client, server: Server, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job_id = submit(client, then="succeed")
+    live(client, job_id)
+    runner = server.app.state.context.runner
+
+    def ending(job: str) -> None:
+        go(server, job)
+        ended(client, job, "succeeded")
+
+    monkeypatch.setattr(runner, "preview_files", ending)
+    assert preview(client, job_id)["picture"] == "final"
+
+
+def test_c5_a_picture_too_large_to_serve_is_said(
+    client: httpx.Client, server: Server, project: str
+) -> None:
+    job_id = submit(client)
+    live(client, job_id)
+    path = server.app.state.context.runner.jobs_dir / job_id / "preview.json"
+    path.write_bytes(b" " * ((4 << 20) + 1))
+    answer = preview(client, job_id)
+    assert answer["picture"] == "none"
+    assert "preview state" in answer["message"]
+    response = client.get(f"{JOBS}/{job_id}/preview.png")
+    assert response.status_code == 404
+    assert "bytes" in response.json()["message"]

@@ -282,6 +282,14 @@ def _asset(root: Path, directory: Path, data: bytes) -> Asset | None:
             "provenance.licence",
             f"{stated!r} is not accepted; accepted: {', '.join(ACCEPTED_LICENCES)}",
         )
+    author, url = _line(source.get("author"), 200), _line(source.get("source_url"), 500)
+    # only a model made for the asset repository may go without an author
+    if not author and (url or source.get("kind") != "generated"):
+        raise _FieldError(
+            "provenance.author",
+            "is needed for a model from elsewhere; only kind 'generated' without a "
+            "source_url may leave it empty",
+        )
     attribution = directory / "ATTRIBUTION.md"
     if not _plain_file(root, attribution) or attribution.stat().st_size > MAX_MANIFEST_BYTES:
         raise _FieldError(
@@ -299,9 +307,9 @@ def _asset(root: Path, directory: Path, data: bytes) -> Asset | None:
         levels=levels,
         attribution=attribution.read_bytes(),
         manifest=data,
-        author=_line(source.get("author"), 200),
+        author=author,
         licence=licence,
-        source_url=_line(source.get("source_url"), 500),
+        source_url=url,
     )
 
 
