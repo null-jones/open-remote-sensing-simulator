@@ -95,17 +95,27 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: var(--ui-2);
-  margin: 0;
   padding: var(--ui-3) var(--ui-4);
   border-top: 1px solid var(--ui-line);
   background: var(--ui-panel);
+  & dl,
+  & dl > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+  }
+  & dl {
+    gap: var(--ui-1) var(--ui-5);
+  }
+  & dl > div {
+    gap: var(--ui-2);
+  }
   & dt {
     color: var(--ui-muted);
   }
   & dd {
     display: inline-flex;
     gap: var(--ui-2);
-    margin-right: var(--ui-5);
     font-weight: 600;
   }
 }

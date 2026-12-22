@@ -129,27 +129,33 @@ function Controls(props: { slug: string; project: string; run: string; stamp: st
         <Bands slug={slug} run={run} stamp={stamp} />
         <Simulate slug={slug} run={run} stamp={stamp} blocked={disabled} />
       </aside>
-      <dl className="ui setup-strip">
-        <dt>Scene</dt>
-        <dd>{sceneName}</dd>
-        <dt>Sensor</dt>
-        <dd>
-          {sensor}
-          {gsd !== undefined && (
-            <span className="ui-unit">
-              {gsd < 1
-                ? `${formatNumber(gsd * 100, 0)} cm`
-                : `${formatNumber(gsd, gsd < 10 ? 1 : 0)} m`}
-            </span>
-          )}
-        </dd>
+      <div className="ui setup-strip">
+        <dl>
+          <div>
+            <dt>Scene</dt>
+            <dd>{sceneName}</dd>
+          </div>
+          <div>
+            <dt>Sensor</dt>
+            <dd>
+              {sensor}
+              {gsd !== undefined && (
+                <span className="ui-unit">
+                  {gsd < 1
+                    ? `${formatNumber(gsd * 100, 0)} cm`
+                    : `${formatNumber(gsd, gsd < 10 ? 1 : 0)} m`}
+                </span>
+              )}
+            </dd>
+          </div>
+        </dl>
         <Info title="Scene and sensor">
           <p>What the run names. The figure is the ground size of one pixel.</p>
           <p>
             <Link to={projectHref(slug, 'documents', 'run', run)}>Change them in the run</Link>
           </p>
         </Info>
-      </dl>
+      </div>
     </>
   );
 }
