@@ -19,6 +19,10 @@ _AISLE = "docs/research/surface-variation.md, section 3"
 LANE_WIDTH_M = Assumed(3.0, _LANE)
 LEVEL_HEIGHT_M = Assumed(3.0, _LEVELS)
 PAVEMENT_WIDTH_M = Assumed(1.8, _A)
+APRON_M = Assumed(
+    15.0, "assumed: unmapped ground this near a parking area or a commercial building is paved"
+)
+LARGE_ROOF_M2 = Assumed(1000.0, "assumed: a larger flat roof of a commercial building is light")
 HEIGHT_SPREAD = Assumed(0.15, "assumed: each assumed height is drawn within this share of it")
 
 ROAD_WIDTHS_M: dict[str, Assumed] = {
@@ -82,9 +86,12 @@ DEFAULT_SURFACE: dict[str, str] = {
 
 # Roof materials where the map gives none, with their share; a building draws one.
 ROOF_MIX: dict[str, tuple[tuple[str, float], ...]] = {
-    "pitched_stock": (("clay_tile", 0.45), ("bitumen", 0.35), ("concrete_tile", 0.2)),
-    "flat_stock": (("bitumen", 0.8), ("concrete_tile", 0.1), ("metal", 0.1)),
+    "house": (("clay_tile", 0.7), ("concrete_tile", 0.3)),
+    "flat_stock": (("bitumen", 0.8), ("concrete_tile", 0.2)),
+    "large_commercial": (("metal_light", 0.5), ("membrane", 0.5)),
 }
+COMMERCIAL = frozenset(["retail", "industrial", "commercial", "warehouse", "supermarket"])
+"""Building values taken as commercial use; so is ``yes`` on a roof over LARGE_ROOF_M2."""
 FLAT_STOCK = frozenset(
     [
         "apartments",

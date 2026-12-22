@@ -8,7 +8,6 @@ WAVELENGTHS_NM = (350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2600.0)
 CLASSES: dict[str, str] = {
     "asphalt": "pavement.asphalt_aged",
     "concrete": "pavement.concrete",
-    "concrete_paver": "pavement.concrete_paver",
     "brick_paver": "pavement.brick_paver",
     "lawn": "surface.lawn",
     "pasture": "surface.pasture",
@@ -26,6 +25,17 @@ CLASSES: dict[str, str] = {
     "shingle": "roof.asphalt_shingle",
     "bitumen": "roof.bitumen_membrane",
     "metal": "metal.painted",
+}
+
+# Named spectra where a class holds colours that do not fit: the paver class includes a yellow
+# block, and the painted metal class dark and blue paint.
+SPECTRA: dict[str, tuple[str, ...]] = {
+    "concrete_paver": (
+        "slum:C008_sw",
+        "slum:C002_sw",
+    ),
+    "metal_light": ("usgs_splib07:splib07a_Painted_Aluminum_GDS333_LgGr_ASDFRa_AREF",),
+    "membrane": ("usgs_splib07:splib07a_Plastic_PVC_GDS338_White_ASDFRa_AREF",),
 }
 
 # Drawn by hand, not measured: water, loose stone, crack shade, sealant, oil, moss.
@@ -49,15 +59,17 @@ class Materials:
     def __call__(self, role: str) -> str:
         key = f"illustrative_{role}" if role in DRAWN else role
         if key not in self.table:
-            spectrum: dict[str, Any] = (
-                {
+            spectrum: dict[str, Any]
+            if role in DRAWN:
+                spectrum = {
                     "type": "tabulated",
                     "wavelength_nm": list(WAVELENGTHS_NM),
                     "values": list(DRAWN[role]),
                 }
-                if role in DRAWN
-                else {"type": "class", "class": CLASSES[role], "draw": "per_scene"}
-            )
+            elif role in SPECTRA:
+                spectrum = {"type": "library", "spectrum_ids": list(SPECTRA[role])}
+            else:
+                spectrum = {"type": "class", "class": CLASSES[role], "draw": "per_scene"}
             self.table[key] = {"reflectance": spectrum}
         return key
 

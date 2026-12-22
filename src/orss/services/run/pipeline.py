@@ -44,6 +44,7 @@ from orss.render.assembly import (
 )
 from orss.render.renderer import NoiseSamples, relative_standard_error
 from orss.render.transfer import TransferBlock
+from orss.scene.spec.models import SceneSpec
 from orss.services.run.accuracy import (
     NOISE_MIN_SAMPLES,
     VIEW_ERROR_WARNING,
@@ -468,7 +469,9 @@ def _write(
     layers = _layers(plan, made.spectral, made.truth, _outputs(plan))
     layers += _noise_layers(made)
     write_zarr(Product(layers, provenance), staging, PRODUCT_NAME)
-    credit = attribution_text(plan.credits, plan.spectra, plan.attributions)
+    credit = attribution_text(
+        plan.credits, plan.spectra, plan.attributions, plan.bundle.scene.provenance
+    )
     if credit:
         (staging / ATTRIBUTION_NAME).write_text(credit, encoding="utf-8")
     warnings = _warning_texts(plan, environment)
@@ -883,6 +886,14 @@ def _labels(plan: RunPlan) -> dict[str, Any]:
     }
 
 
+def _scene_data(scene: SceneSpec) -> dict[str, Any]:
+    """The source and licence of a scene's content, without the element lists."""
+    if scene.provenance is None:
+        return {}
+    credit = scene.provenance.model_dump(mode="json", exclude={"objects", "layers"})
+    return {"scene_data": credit}
+
+
 def _quicklook(
     plan: RunPlan, tables: AtmosphereTables, radiance: NDArray[Any]
 ) -> tuple[dict[str, Any], NDArray[np.uint8]]:
@@ -948,6 +959,7 @@ def _provenance(
         "renderer": renderer.provenance(),
         "material_pack_sha256": plan.pack_sha256,
         "attributions": list(plan.attributions),
+        **_scene_data(plan.bundle.scene),
         "assets": [credit.to_dict() for credit in plan.credits],
         "geometry_problems": list(plan.geometry_problems),
         "quicklook_stretch": stretch,

@@ -19,7 +19,7 @@ import yaml
 
 from orss.io import SpectrumSource
 from orss.scene.recipes.assets import load_manifest
-from orss.scene.spec.models import Mesh, SceneSpec
+from orss.scene.spec.models import Mesh, SceneProvenance, SceneSpec
 from orss.services.specs.files import FileProblem, read_relative_file
 
 __all__ = ["ATTRIBUTION_NAME", "AssetCredit", "asset_credits", "attribution_text"]
@@ -119,15 +119,24 @@ def attribution_text(
     assets: Sequence[AssetCredit],
     spectra: Sequence[SpectrumSource],
     notices: Sequence[object],
+    data: SceneProvenance | None = None,
 ) -> str:
     """The Markdown that goes beside a run's picture; empty if there is nobody to credit."""
-    if not (assets or spectra or notices):
+    if not (assets or spectra or notices or data):
         return ""
     lines = [
         "# Attribution",
         "",
         "What the picture and data in this directory were made from. Keep this file with them.",
     ]
+    if data is not None:
+        url = f" ({data.licence_url})" if data.licence_url else ""
+        when = f" Data as of {data.extract_time}." if data.extract_time else ""
+        lines += ["", "## Scene data", ""]
+        lines.append(
+            f"- {_clean(data.source, 200)}: {_clean(data.attribution, 500)}. Licence: "
+            f"{_clean(data.licence, 100)}{_clean(url, 510)}.{_clean(when, 80)}"
+        )
     if assets:
         lines += ["", "## 3D models"]
         for asset in assets:

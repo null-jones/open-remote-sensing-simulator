@@ -120,6 +120,8 @@ def _input_hash(
     digest = hashlib.sha256()
     for spec in (bundle.run, bundle.scene, bundle.sensor, bundle.atmosphere):
         data = spec.model_dump(mode="json", by_alias=True)
+        # Where a scene came from changes nothing in the image.
+        data.pop("provenance", None)
         # An unset heading is left out, so that runs without one hash as before it existed.
         acquisition = data.get("acquisition")
         if acquisition and acquisition.get("image_top_azimuth_deg") is None:

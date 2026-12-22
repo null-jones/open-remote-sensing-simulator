@@ -14,12 +14,11 @@ from orss.osm.features import Area, Features, Polygon, Road, Source
 from orss.scene.recipes._common import curve
 from orss.scene.spec.surfaces import (
     MAX_AREAS,
-    MAX_LINE_POINTS,
-    MAX_LINES,
     MAX_MASK_CORNERS,
     MAX_WIDTH_LINES,
 )
 from orss.services.osm_scene import assumptions, geometry
+from orss.services.osm_scene.buildings import is_large_commercial
 from orss.services.osm_scene.materials import Materials
 from orss.services.osm_scene.options import BuilderOptions
 from orss.services.osm_scene.report import BuildReport
@@ -350,7 +349,7 @@ def _roads(features: Features, out: Layers, report: BuildReport,
     asphalt: dict[str, list[_Way]] = {}
     for (bridge, _, label, role), ways in sorted(groups.items()):
         name = f"{'bridge' if bridge else label}_{role}"
-        mottle = {"brightness": {"cv": 0.06, "scales_m": [3.0, 0.7, 0.15]}}
+        mottle = {"brightness": {"cv": 0.08, "scales_m": [8.0, 2.0, 0.4]}}
         names = out.lines(name, role, [(w.source, w.line, w.width) for w in ways], label, mottle)
         if role == "asphalt" and label == "road":
             start = 0
@@ -361,39 +360,12 @@ def _roads(features: Features, out: Layers, report: BuildReport,
     return asphalt
 
 
-def _pieces(line: list[list[float]]) -> Iterable[list[list[float]]]:
-    for start in range(0, len(line) - 1, MAX_LINE_POINTS - 1):
-        yield line[start : start + MAX_LINE_POINTS]
-
-
 def _wear(asphalt: dict[str, list[_Way]], out: Layers, options: BuilderOptions) -> None:
-    """Tracks, patches, cracks and oil on the asphalt, at the amounts of a car park."""
+    """Patches and cracks on the asphalt, at the amounts of a car park. Wheel tracks wait for
+    the asphalt surface functions of WP-1.13j."""
     c = options.wear
-    if c == 0 or not asphalt:
+    if c == 0:
         return
-    lanes = []
-    for ways in asphalt.values():
-        for way in ways:
-            if way.width >= 4.5:
-                offsets = (-way.width / 4, way.width / 4)
-                lanes += [p for o in offsets for p in _pieces(geometry.offset_line(way.line, o))]
-            else:
-                lanes += list(_pieces(way.line))
-    for start in range(0, len(lanes), MAX_LINES):
-        chunk = lanes[start : start + MAX_LINES]
-        out.add(
-            "tyre_tracks",
-            {"type": "paths", "material": out.use("concrete"), "polylines_m": chunk,
-             "width_m": 0.55, "gauge_m": 1.6, "softness_m": 0.6,
-             "strength": round(curve(c, 0.07, 0.12), 4), "patchiness": 0.5},
-            [],
-        )  # fmt: skip
-        out.add(
-            "drip_line",
-            {"type": "paths", "material": out.use("oil"), "polylines_m": chunk, "width_m": 0.3,
-             "softness_m": 0.6, "strength": round(curve(c, 0.08, 0.2), 4), "patchiness": 0.9},
-            [],
-        )  # fmt: skip
     for name in asphalt:
         region = [{"type": "of_layer", "layer": name}]
         out.add(
@@ -419,6 +391,33 @@ def _wear(asphalt: dict[str, list[_Way]], out: Layers, options: BuilderOptions) 
                  "rotation_jitter_deg": 90.0},
                 region,
             )  # fmt: skip
+
+
+def _aprons(features: Features, out: Layers, report: BuildReport) -> None:
+    """Paving on unmapped ground near parking areas and commercial buildings. It lies under
+    everything that is mapped, so it shows only where the map says nothing."""
+    shapes: list[tuple[Source, Sequence[Polygon]]] = [
+        (a.source, a.polygons)
+        for a in features.areas
+        if a.category == "parking" and not _buried(a.source) and a.parking is None
+    ]
+    for building in features.buildings:
+        area = sum(geometry.ring_area(geometry.clean_ring(p.outer)) for p in building.polygons)
+        if building.value in assumptions.COMMERCIAL or is_large_commercial(building, area):
+            shapes.append((building.source, building.polygons))
+    width = 2 * assumptions.APRON_M.value
+    lines = []
+    for source, polygons in shapes:
+        for polygon in polygons:
+            ring = geometry.clean_ring(polygon.outer)
+            if len(ring) >= 3:
+                lines.append((source, [*ring, ring[0]], width))
+    if lines:
+        out.lines("aprons", "concrete_paver", lines, "paved")
+        report.note(
+            f"unmapped ground within {assumptions.APRON_M.value:g} m of {len(shapes)} parking "
+            "area(s) and commercial building(s) is assumed paved"
+        )
 
 
 def base_surface(options: BuilderOptions, use: Materials) -> dict[str, Any]:
@@ -449,6 +448,8 @@ def build_ground(
     """The ground's layered material, and the elements each layer draws."""
     out = Layers(use, rect_m)
     base = base_surface(options, use)
+    if options.unmapped_ground == "auto":
+        _aprons(features, out, report)
     _ground_areas(features, out, report, options)
     _water(features, out, report, options)
     _wear(_roads(features, out, report, options), out, options)

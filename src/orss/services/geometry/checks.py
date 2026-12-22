@@ -463,13 +463,17 @@ def _visibility(
             lost &= ~of_entry
     chosen = np.flatnonzero(lost)
     if len(chosen):
+        # A scene much larger than the image is meant to reach outside it: say how many,
+        # and mark none.
+        larger = _spans_far(items, camera)
         found.add(
             "out_of_view",
             f"{_plural(len(chosen))} entirely outside the image ({where})",
-            [names[k] for k in chosen],
+            [] if larger else [names[k] for k in chosen],
             [f"{names[k]} at {_at(items.center[parts[names[k]][0]])}" for k in chosen[:_EXAMPLES]],
             "Move them inside, raise the altitude or widen the view, or move the image with "
             "acquisition.scene_centre_offset_m",
+            count=len(chosen),
         )
     biggest = np.array([np.max(view.pixels[parts[n]]) for n in names])  # NaN: partly behind
     small = np.flatnonzero(~out & (biggest < MIN_PIXELS))
@@ -489,6 +493,15 @@ def _visibility(
             "Use a finer GSD (lower altitude, longer focal length) or larger objects, or expect "
             "them only as part of mixed pixels",
         )
+
+
+def _spans_far(items: Instances, camera: Camera) -> bool:
+    footprint = camera.footprint()
+    if footprint is None:
+        return False
+    image = np.ptp(np.array(footprint), axis=0)
+    objects = items.high[:, :2].max(axis=0) - items.low[:, :2].min(axis=0)
+    return bool(objects.max() > SCENE_MUCH_LARGER * image.max())
 
 
 def _scale(items: Instances, camera: Camera, found: _Found) -> None:

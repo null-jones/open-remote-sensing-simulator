@@ -15,6 +15,7 @@ import numpy as np
 
 from orss.osm.features import Building, Features, Source
 from orss.scene.polygon import PolygonError, make_polygon
+from orss.scene.spec.surfaces import MAX_LINE_POINTS, MAX_LINES
 from orss.services.osm_scene import assumptions, geometry
 from orss.services.osm_scene.materials import Materials
 from orss.services.osm_scene.options import BuilderOptions
@@ -41,7 +42,7 @@ WALL_ROLES = {
     "wood": "timber",
 }
 _NUDGE_M = 0.01
-_TONES = (0.0, 0.08, 0.16, 0.24, 0.32)
+_TONES = (0.0, 0.02, 0.04, 0.07)
 """Shares of grime mixed evenly into a roof: each building draws one, its tone."""
 
 
@@ -221,26 +222,38 @@ def _one_height_per_terrace(solids: list[_Solid]) -> None:
             solid.top_m = first[root(i)].top_m
 
 
-def _roof(use: Materials, role: str) -> str:
-    """A flat roof with grime, a little moss and tone that varies over it."""
-    name = f"roof_{role}"
-    if name not in use.table:
+def is_large_commercial(building: Building, area_m2: float) -> bool:
+    """A roof over LARGE_ROOF_M2 of a building that is commercial, or says only ``yes``."""
+    value = building.value
+    return area_m2 > assumptions.LARGE_ROOF_M2.value and (
+        value in assumptions.COMMERCIAL or value == "yes"
+    )
+
+
+def _roofs(use: Materials, outlines: dict[str, list[list[list[float]]]]) -> None:
+    """A surface for each roof material: nearly even, with a little moss, and grime along the
+    edges of its roofs."""
+    for role, rings in outlines.items():
         base = use(role)
         grime, moss = use("grime"), use("moss")
-        use.table[name] = {
+        edges = [[*ring, ring[0]] for ring in rings]
+        layers: list[dict[str, Any]] = [
+            {"type": "noise", "name": "moss", "material": moss, "coverage": 0.008,
+             "scales_m": [2.0, 0.5, 0.15], "softness": 0.6},
+        ]  # fmt: skip
+        for start in range(0, len(edges), MAX_LINES):
+            layers.append(
+                {"type": "noise", "name": f"edge_grime_{start // MAX_LINES + 1}",
+                 "material": grime, "coverage": 0.25, "scales_m": [1.5, 0.4, 0.1],
+                 "softness": 0.9,
+                 "masks": [{"type": "near_polyline", "distance_m": 0.4, "fade_m": 0.4,
+                            "polylines_m": edges[start : start + MAX_LINES]}]}
+            )  # fmt: skip
+        use.table[f"roof_{role}"] = {
             "type": "layered",
-            "base": {
-                "material": base,
-                "brightness": {"cv": 0.08, "scales_m": [3.0, 0.8, 0.2]},
-            },
-            "layers": [
-                {"type": "noise", "name": "grime", "material": grime, "coverage": 0.08,
-                 "scales_m": [4.0, 1.2, 0.3], "softness": 0.9},
-                {"type": "noise", "name": "moss", "material": moss, "coverage": 0.025,
-                 "scales_m": [2.0, 0.5, 0.15], "softness": 0.5},
-            ],
-        }  # fmt: skip
-    return name
+            "base": {"material": base, "brightness": {"cv": 0.03, "scales_m": [3.0, 0.8, 0.2]}},
+            "layers": layers,
+        }
 
 
 def build_objects(
@@ -256,6 +269,7 @@ def build_objects(
     ]
     solids = _solids([*features.buildings, *parking], report)
     solids = _set_heights(_without_outlines(solids, report), seed, options, report)
+    roofs: dict[str, list[list[list[float]]]] = {}
     objects: dict[str, Any] = {}
     sources: dict[str, Source] = {}
     for instance, solid in enumerate(solids, start=1):
@@ -269,7 +283,10 @@ def build_objects(
         role = ROOF_ROLES.get(tags.get("roof:material", ""))
         report.tally("buildings: roof material", role is None)
         if role is None:
-            stock = "flat_stock" if building.value in assumptions.FLAT_STOCK else "pitched_stock"
+            if is_large_commercial(building, geometry.ring_area(solid.outline)):
+                stock = "large_commercial"
+            else:
+                stock = "flat_stock" if building.value in assumptions.FLAT_STOCK else "house"
             roles, shares = zip(*assumptions.ROOF_MIX[stock], strict=True)
             role = str(element_rng(seed, source, "roof").choice(roles, p=shares))
         wall = WALL_ROLES.get(tags.get("building:material", ""))
@@ -286,12 +303,14 @@ def build_objects(
                 "base_m": solid.base_m,
                 "top_m": solid.top_m,
             },
-            "slots": {"roof": _roof(use, role), "walls": use(wall)},
+            "slots": {"roof": f"roof_{role}", "walls": use(wall)},
             "semantic_class": "building",
             "instance_id": instance,
         }
         if tone:
             entry["dirt"] = {"material": use("grime"), "amount": tone}
+        roofs.setdefault(role, []).append(solid.outline[: MAX_LINE_POINTS - 1])
         objects[name] = entry
         sources[name] = source
+    _roofs(use, roofs)
     return objects, sources
