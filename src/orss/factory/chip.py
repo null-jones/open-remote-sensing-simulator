@@ -388,6 +388,10 @@ def export_chip(
         "saturated_share": float(layers["saturated"].any(axis=2).mean()),
         "noise": _noise(layers, signal, params, centres),
         "vehicles": len(vehicles),
+        "material_share": {
+            name: round(float(np.mean(layers["abundance"][:, :, i])), 6)
+            for i, name in enumerate(labels["abundance"])
+        },
         "view_and_sun_verified": input_hash is not None,
         "run": {
             "input_documents_hash": made["input_documents_hash"],
@@ -396,6 +400,11 @@ def export_chip(
             **{key: extra.get(key) for key in extras},
         },
         "sha256_of_values": hashes,
+    }
+    attributions = {
+        "assets": extra.get("assets", []),
+        "spectra": made.get("spectra", []),
+        "collections": extra.get("attributions", []),
     }
     coco = {
         "images": [
@@ -416,6 +425,7 @@ def export_chip(
         for name, data in masks.items():
             Image.fromarray(data).save(staging / f"{name}.png")
         _json(staging / "annotations.json", coco)
+        _json(staging / "attributions.json", attributions)
         _json(staging / "chip.json", chip)
         shutil.copyfile(run_dir / _ATTRIBUTION, staging / _ATTRIBUTION)
         staging.chmod(0o755)

@@ -277,6 +277,7 @@ def test_wp27_p3_a_chip_holds_these_files(chip: tuple[Path, dict[str, Any]]) -> 
         "ATTRIBUTION.md",
         "abundance.npy",
         "annotations.json",
+        "attributions.json",
         "chip.json",
         "image.tif",
         "mask_class.png",
@@ -418,6 +419,11 @@ def test_wp27_p3_the_run_and_the_pixels_are_recorded(chip: tuple[Path, dict[str,
         "assets": [],
     }
     assert facts["view_and_sun_verified"] is True
+    shares = facts["material_share"]
+    assert list(shares) == MATERIALS
+    assert shares["grass_dry"] == pytest.approx(float(_abundance()[:, :, 1].mean()), abs=1e-6)
+    credits = json.loads((out / "attributions.json").read_text())
+    assert credits == {"assets": [], "spectra": [], "collections": []}
     assert facts["band_names"] == list(NAMES)
     image = tifffile.imread(out / "image.tif")
     digest = hashlib.sha256(b"<f4(40, 40, 5)" + image.tobytes()).hexdigest()

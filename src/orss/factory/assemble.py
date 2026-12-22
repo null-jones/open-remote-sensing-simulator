@@ -1,0 +1,222 @@
+"""The dataset folder made from finished chips: annotations per split, manifest, contact
+sheet and card."""
+
+import json
+import os
+import shutil
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from PIL import Image, ImageDraw
+
+from orss.factory.checks import read_json, read_png, set_report
+from orss.factory.chip import draw_overlay
+from orss.factory.labels import CLASSES, SURFACES
+from orss.factory.spec import SPLITS, DatasetSpec
+
+__all__ = ["LIMITS", "assemble", "card", "contact_sheet"]
+
+_SHEET_COLUMNS = 5
+_SHEET_MOST = 40
+
+LIMITS = (
+    "No optical blur or motion blur: images are sharper than a real camera's.",
+    "Val and test car parks are not unseen layouts: the recipe builds every car park from the "
+    "same grid of bays (docs/datasets.md).",
+    "Nothing beyond the site: outside it is bare ground of one material.",
+    "Seasons move the sun and the air only; plants look the same all year.",
+    "Car paint and glass are flat; the turf's blotches are uniform.",
+    "The look of a car park near condition 0.9 is not checked against photographs.",
+    "Surfaces are Lambertian; the surroundings are one mean reflectance; the ground is flat.",
+    "Only car parks and lawns. Hand-drawn (illustrative) spectra stand in for several "
+    "materials. Nothing is validated against field data.",
+    "Thin lines rarely have the largest share of a pixel, so mask_surface.png mostly lacks "
+    "them; abundance.npy keeps their share.",
+)
+
+
+def _write_json(path: Path, value: Any) -> None:
+    path.write_text(json.dumps(value, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _link(source: str, target: str) -> None:
+    try:
+        os.link(source, target)
+    except OSError:  # another file system, or one without hard links
+        shutil.copy2(source, target)
+
+
+def assemble(
+    spec: DatasetSpec,
+    chips: Mapping[str, Path],
+    out: Path,
+    *,
+    failures: Sequence[Mapping[str, Any]] = (),
+    wanted: int,
+) -> dict[str, Any]:
+    """Write the dataset of the chips ``{id: folder}`` into the existing empty folder ``out``:
+    the chips (as hard links), ``annotations/<split>.json``, ``manifest.jsonl``,
+    ``failures.jsonl``, ``contact_sheet.png``, ``README.md`` and ``check.json``.
+
+    Returns:
+        The content of ``check.json`` (:func:`~orss.factory.checks.set_report`), with
+        ``complete`` true if all ``wanted`` chips are there.
+    """
+    (out / "chips").mkdir()
+    (out / "annotations").mkdir()
+    linked = {}
+    for key, folder in sorted(chips.items()):
+        linked[key] = out / "chips" / key
+        shutil.copytree(folder, linked[key], copy_function=_link)
+    facts = {key: read_json(folder / "chip.json") for key, folder in linked.items()}
+    for split in SPLITS:
+        images: list[dict[str, Any]] = []
+        annotations: list[dict[str, Any]] = []
+        for key, chip in facts.items():
+            if chip["split"] != split:
+                continue
+            coco = read_json(linked[key] / "annotations.json")
+            images += [{**i, "file_name": f"chips/{key}/{i['file_name']}"} for i in coco["images"]]
+            annotations += coco["annotations"]
+        if images:
+            _write_json(
+                out / "annotations" / f"{split}.json",
+                {
+                    "images": images,
+                    "annotations": annotations,
+                    "categories": [{"id": 1, "name": "vehicle"}],
+                },
+            )
+    with (out / "manifest.jsonl").open("w", encoding="utf-8") as manifest:
+        for key, chip in facts.items():
+            line = {
+                "id": key,
+                "split": chip["split"],
+                "recipe": chip["recipe"],
+                "input_documents_hash": chip["run"]["input_documents_hash"],
+                "sha256_of_values": chip["sha256_of_values"],
+            }
+            manifest.write(json.dumps(line, sort_keys=True) + "\n")
+    with (out / "failures.jsonl").open("w", encoding="utf-8") as failed:
+        for failure in failures:
+            failed.write(json.dumps(failure, sort_keys=True) + "\n")
+    report = set_report(spec, linked)
+    report["complete"] = len(linked) == wanted and not failures
+    _write_json(out / "check.json", report)
+    if linked:
+        contact_sheet(linked).save(out / "contact_sheet.png")
+    (out / "README.md").write_text(card(spec, linked, report), encoding="utf-8")
+    return report
+
+
+def contact_sheet(chips: Mapping[str, Path]) -> Image.Image:
+    """Up to 40 chips, evenly spread, with their vehicle boxes, in rows of five."""
+    keys = sorted(chips)
+    step = max(1, -(-len(keys) // _SHEET_MOST))
+    pictures = []
+    for key in keys[::step]:
+        folder = chips[key]
+        rgb = read_png(folder / "rgb.png")
+        instance = read_png(folder / "mask_instance.png")
+        vehicles = read_json(folder / "annotations.json")["annotations"]
+        picture = draw_overlay(rgb, vehicles, instance, scale=1)
+        ImageDraw.Draw(picture).text((3, picture.height - 12), key, fill=(255, 255, 255))
+        pictures.append(picture)
+    columns = min(_SHEET_COLUMNS, len(pictures))
+    width, height = pictures[0].size
+    sheet = Image.new("RGB", (columns * width, -(-len(pictures) // columns) * height))
+    for i, picture in enumerate(pictures):
+        sheet.paste(picture, ((i % columns) * width, (i // columns) * height))
+    return sheet
+
+
+def _credits(chips: Mapping[str, Path]) -> tuple[list[str], list[str], list[str]]:
+    assets: set[str] = set()
+    spectra: set[str] = set()
+    notices: set[str] = set()
+    for folder in chips.values():
+        found = read_json(folder / "attributions.json")
+        for a in found["assets"]:
+            assets.add(
+                f"{a.get('title')} by {a.get('author')}, {a.get('licence')}, {a.get('source_url')}"
+            )
+        for s in found["spectra"]:
+            spectra.add(f"{s.get('id')}, {s.get('license')}: {s.get('citation')}")
+        for c in found["collections"]:
+            if notice := c.get("notice"):
+                notices.add(str(notice))
+    return sorted(assets), sorted(spectra), sorted(notices)
+
+
+def _hand_drawn(chips: Mapping[str, Path]) -> list[str]:
+    names: set[str] = set()
+    for folder in chips.values():
+        shares = read_json(folder / "chip.json")["material_share"]
+        names |= {n for n in shares if n.startswith("illustrative_")}
+    return sorted(names)
+
+
+def card(spec: DatasetSpec, chips: Mapping[str, Path], report: Mapping[str, Any]) -> str:
+    """The dataset card (Markdown)."""
+    assets, spectra, notices = _credits(chips)
+    versions = sorted(
+        {
+            json.dumps(read_json(f / "chip.json")["run"]["versions"], sort_keys=True)
+            for f in chips.values()
+        }
+    )
+    lines = [
+        "# Synthetic car park and lawn chips",
+        "",
+        f"{len(chips)} chips made by ORSS from the dataset document in `dataset.yaml` "
+        f"(seed {spec.seed}). See `check.json` for the checks and the numbers.",
+        "",
+        "**This set is not complete.**" if not report["complete"] else "The set is complete.",
+    ]
+    if report["fails"]:
+        lines.append(f"**It failed {len(report['fails'])} checks** (check.json).")
+    if report["release"]:
+        lines.append(
+            f"**Not for release:** the renderer's noise is above half the sensor's in "
+            f"{len(report['release'])} chip bands."
+        )
+    lines += ["", "## Splits", ""]
+    lines += [
+        f"* {split}: {numbers['chips']} chips, {numbers['vehicles']} vehicle annotations"
+        for split, numbers in report["splits"].items()
+    ]
+    lines += [
+        "",
+        "Held-out vehicle models (test_assets only): " + ", ".join(spec.held_out_assets) + ".",
+        "",
+        "## Labels",
+        "",
+        "* classes: " + ", ".join(f"{i} {n}" for i, n in enumerate(CLASSES)),
+        "* surfaces: " + ", ".join(f"{i} {n}" for i, n in enumerate(SURFACES)),
+        "* `annotations/<split>.json`: COCO, vehicles only, from visible pixels. `iscrowd` marks "
+        "vehicles under 20 visible pixels, which is not COCO's meaning.",
+        "* Chips have no georeference.",
+        "",
+        "## Known limits",
+        "",
+        *[f"* {limit}" for limit in LIMITS],
+        "",
+        "## Credits",
+        "",
+        "Each chip's `ATTRIBUTION.md` must travel with it.",
+        "",
+        "3D models:",
+        *[f"* {a}" for a in assets or ["none"]],
+        "",
+        "Measured spectra:",
+        *[f"* {s}" for s in spectra or ["none"]],
+        "",
+        *notices,
+        "",
+        "Hand-drawn spectra: " + (", ".join(_hand_drawn(chips)) or "none") + ".",
+        "",
+        "Software: " + ("; ".join(versions) or "unknown") + ".",
+        "",
+    ]
+    return "\n".join(lines)

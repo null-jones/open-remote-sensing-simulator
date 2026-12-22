@@ -1,0 +1,503 @@
+"""WP-2.7 P4: building, resuming and checking a dataset, with a stand-in renderer."""
+
+import json
+import os
+import shutil
+from collections.abc import Callable
+from functools import partial
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import tifffile
+from PIL import Image
+from tests.factory.fake_run import fake_render
+from tests.factory.test_draws import dataset
+from tests.scene.recipes.fake_library import make_library
+from typer.testing import CliRunner
+
+from orss.cli.main import build_app
+from orss.errors import OrssError
+from orss.factory.checks import read_png, set_report
+from orss.factory.spec import DatasetSpec
+from orss.scene.recipes.assets import AssetLibrary
+from orss.services import datasets
+from orss.services.datasets import (
+    build_dataset,
+    check_dataset,
+    dataset_chip,
+    plan_dataset,
+)
+
+HELD = ("hatchback_supermini",)
+# read before the fixture that hides the variables from every test
+REAL_LIBRARY = os.environ.get("ORSS_ASSET_LIBRARY")
+REAL_SPECTRA = os.environ.get("ORSS_OPENSPECLIB_DIR")
+REAL_PACK = os.environ.get("ORSS_MATERIAL_PACK")
+
+
+def small(count: int = 20, **fields: Any) -> DatasetSpec:
+    fields.setdefault("held_out_assets", HELD)
+    return dataset(count=count, sensor={"chip_px": 32}, **fields)
+
+
+def refuses(*_: object, **__: object) -> Any:
+    raise AssertionError("the renderer must not be called")
+
+
+@pytest.fixture(scope="module")
+def library(tmp_path_factory: pytest.TempPathFactory) -> AssetLibrary:
+    return AssetLibrary.open([make_library(tmp_path_factory.mktemp("lib") / "library")])
+
+
+@pytest.fixture(scope="module")
+def built(
+    tmp_path_factory: pytest.TempPathFactory, library: AssetLibrary
+) -> tuple[Path, Path, datasets.BuildReport, list[str]]:
+    folder = tmp_path_factory.mktemp("built")
+    said: list[str] = []
+    report = build_dataset(
+        small(),
+        folder / "out",
+        library=library,
+        cache=folder / "cache",
+        render=fake_render,
+        progress=lambda _, message: said.append(message),
+    )
+    return folder / "out", folder / "cache", report, said
+
+
+def test_wp27_p4_a_build_writes_a_complete_checked_dataset(
+    built: tuple[Path, Path, datasets.BuildReport, list[str]],
+) -> None:
+    out, _, report, said = built
+    assert (report.chips, report.reused, report.failed, report.complete) == (20, 0, 0, True)
+    assert report.fails == ()
+    assert report.ok
+    assert report.release == ()
+    assert sorted(p.name for p in out.iterdir()) == [
+        "README.md",
+        "annotations",
+        "check.json",
+        "chips",
+        "contact_sheet.png",
+        "dataset.json",
+        "dataset.yaml",
+        "failures.jsonl",
+        "manifest.jsonl",
+    ]
+    assert len(list((out / "chips").iterdir())) == 20
+    assert not (out / "failures.jsonl").read_text()
+    assert any(m.startswith("from the first two chips: about") for m in said)
+    assert check_dataset(out) == json.loads((out / "check.json").read_text())
+
+
+def test_wp27_p4_the_annotations_load_with_a_plain_json_reader(
+    built: tuple[Path, Path, datasets.BuildReport, list[str]],
+) -> None:
+    out, *_ = built
+    manifest = [json.loads(line) for line in (out / "manifest.jsonl").read_text().splitlines()]
+    assert [m["id"] for m in manifest] == [f"{i:05d}" for i in range(20)]
+    images: list[int] = []
+    annotations: list[int] = []
+    for split in ("train", "val", "test", "test_assets"):
+        coco = json.loads((out / "annotations" / f"{split}.json").read_text())
+        assert coco["categories"] == [{"id": 1, "name": "vehicle"}]
+        here = {i["id"] for i in coco["images"]}
+        assert here == {int(m["id"]) for m in manifest if m["split"] == split}
+        for image in coco["images"]:
+            assert (out / image["file_name"]).is_file()
+        assert all(a["image_id"] in here for a in coco["annotations"])
+        images += sorted(here)
+        annotations += [a["id"] for a in coco["annotations"]]
+        models = {a["asset_id"] for a in coco["annotations"]}
+        if split == "test_assets":
+            assert models == set(HELD)
+        else:
+            assert not models & set(HELD)
+    assert sorted(images) == list(range(20))
+    assert len(set(annotations)) == len(annotations) > 0
+
+
+def test_wp27_p4_the_card_credits_and_states_limits(
+    built: tuple[Path, Path, datasets.BuildReport, list[str]],
+) -> None:
+    out, *_ = built
+    text = (out / "README.md").read_text()
+    for words in (
+        "The set is complete.",
+        "A car by Someone, CC0-1.0, https://example.org/car",
+        "A fake collection's notice.",
+        "illustrative_asphalt",
+        "not unseen layouts",
+        "Nothing beyond the site",
+        "Held-out vehicle models (test_assets only): hatchback_supermini.",
+    ):
+        assert words in text
+    assert "Not for release" not in text
+    assert (out / "chips" / "00000" / "ATTRIBUTION.md").is_file()
+    with Image.open(out / "contact_sheet.png") as sheet:
+        assert sheet.size == (5 * 32, 4 * 32)
+    numbers = json.loads((out / "check.json").read_text())
+    train = numbers["splits"]["train"]
+    assert train["chips"] == 14
+    assert sum(train["surface_share"].values()) == pytest.approx(1.0, abs=1e-3)
+    # half the grass of the stand-in is grass_lush
+    assert train["green_grass_share"] == pytest.approx(0.5, abs=1e-3)
+    assert numbers["drawn"]["gsd_m"][0] >= 0.10
+
+
+def test_wp27_p4_a_second_build_takes_every_chip_from_the_cache(
+    built: tuple[Path, Path, datasets.BuildReport, list[str]],
+    library: AssetLibrary,
+    tmp_path: Path,
+) -> None:
+    out, cache, *_ = built
+    again = build_dataset(small(), tmp_path / "again", library=library, cache=cache, render=refuses)
+    assert (again.chips, again.reused) == (20, 20)
+    assert (tmp_path / "again" / "manifest.jsonl").read_text() == (
+        out / "manifest.jsonl"
+    ).read_text()
+
+
+def test_wp27_p4_more_chips_render_only_the_new_ones(
+    built: tuple[Path, Path, datasets.BuildReport, list[str]],
+    library: AssetLibrary,
+    tmp_path: Path,
+) -> None:
+    _, cache, *_ = built
+    rendered = []
+
+    def counting(*args: Any, **kwargs: Any) -> Any:
+        rendered.append(args[0].run["seed"])
+        return fake_render(*args, **kwargs)
+
+    report = build_dataset(
+        small(22), tmp_path / "more", library=library, cache=cache, render=counting
+    )
+    assert (report.chips, report.reused, len(rendered)) == (22, 20, 2)
+
+
+def test_wp27_p4_another_document_does_not_reuse_chips(
+    built: tuple[Path, Path, datasets.BuildReport, list[str]],
+    library: AssetLibrary,
+    tmp_path: Path,
+) -> None:
+    _, cache, *_ = built
+    report = build_dataset(
+        small(2, seed=4321), tmp_path / "other", library=library, cache=cache, render=fake_render
+    )
+    assert report.reused == 0
+
+
+def test_wp27_p4_one_chip_alone_is_that_chip_of_a_build(
+    built: tuple[Path, Path, datasets.BuildReport, list[str]],
+    library: AssetLibrary,
+    tmp_path: Path,
+) -> None:
+    out, *_ = built
+    chip = dataset_chip(small(), 7, tmp_path / "seven", library=library, render=fake_render)
+    facts = json.loads((chip / "chip.json").read_text())
+    whole = json.loads((out / "chips" / "00007" / "chip.json").read_text())
+    assert facts["sha256_of_values"] == whole["sha256_of_values"]
+    with pytest.raises(OrssError, match="already exists"):
+        dataset_chip(small(), 7, chip, library=library, render=refuses)
+
+
+def failing(indices: set[int], spec: DatasetSpec) -> Callable[..., Any]:
+    from orss.factory.draws import draw_scene
+
+    seeds = {draw_scene(spec, i).render_seed for i in indices}
+
+    def render(documents: Any, work: Path, **kwargs: Any) -> Any:
+        if documents.run["seed"] in seeds:
+            raise OrssError("the scene would not render")
+        return fake_render(documents, work, **kwargs)
+
+    return render
+
+
+def test_wp27_p4_a_failed_chip_is_recorded_and_the_rest_are_made(tmp_path: Path) -> None:
+    spec = small()
+    report = build_dataset(
+        spec, tmp_path / "out", cache=tmp_path / "cache", render=failing({1}, spec)
+    )
+    assert (report.chips, report.failed, report.complete, report.ok) == (19, 1, False, False)
+    (line,) = (tmp_path / "out" / "failures.jsonl").read_text().splitlines()
+    failure = json.loads(line)
+    assert (failure["scene"], failure["dataset_seed"]) == (1, 1234)
+    assert failure["error"] == "OrssError: the scene would not render"
+    assert "**This set is not complete.**" in (tmp_path / "out" / "README.md").read_text()
+    assert not list((tmp_path / "cache").rglob(".work-*"))
+
+
+def test_wp27_p4_more_than_a_tenth_failed_stops_the_build(tmp_path: Path) -> None:
+    spec = small()
+    report = build_dataset(
+        spec, tmp_path / "out", cache=tmp_path / "cache", render=failing(set(range(20)), spec)
+    )
+    # 2 of 20 are a tenth; the third is more
+    assert (report.chips, report.failed, report.complete) == (0, 3, False)
+
+
+class StopError(Exception):
+    pass
+
+
+@pytest.mark.parametrize("inside", [False, True])
+def test_wp27_p4_a_stopped_build_keeps_its_chips_and_resumes(tmp_path: Path, inside: bool) -> None:
+    made: list[int] = []
+
+    def cancel() -> None:
+        if len(made) == 2:
+            raise StopError
+
+    def render(documents: Any, work: Path, **kwargs: Any) -> Any:
+        if inside:
+            kwargs["check_cancelled"]()  # as the run does between tiles
+        made.append(1)
+        return fake_render(documents, work, **kwargs)
+
+    with pytest.raises(StopError):
+        build_dataset(
+            small(4),
+            tmp_path / "out",
+            cache=tmp_path / "cache",
+            render=render,
+            check_cancelled=cancel,
+        )
+    assert not (tmp_path / "out").exists()
+    report = build_dataset(small(4), tmp_path / "out", cache=tmp_path / "cache", render=fake_render)
+    assert (report.chips, report.reused) == (4, 2)
+
+
+def test_wp27_p4_a_disk_too_small_is_refused_with_the_number(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    usage = shutil.disk_usage(tmp_path)._replace(free=1_000_000)
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: usage)
+    with pytest.raises(OrssError, match=r"100 chips need about 0\.50 GB .* 0\.00 GB free"):
+        build_dataset(
+            dataset(count=100), tmp_path / "out", cache=tmp_path / "cache", render=refuses
+        )
+
+
+def test_wp27_p4_a_folder_with_something_in_it_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "mine.txt").write_text("keep me")
+    with pytest.raises(OrssError, match="not empty"):
+        build_dataset(small(), tmp_path / "out", cache=tmp_path / "cache", render=refuses)
+    assert (tmp_path / "out" / "mine.txt").read_text() == "keep me"
+
+
+def test_wp27_p4_an_empty_folder_will_do(tmp_path: Path) -> None:
+    (tmp_path / "out").mkdir()
+    report = build_dataset(small(2), tmp_path / "out", cache=tmp_path / "c", render=fake_render)
+    assert report.chips == 2
+
+
+def test_wp27_p4_noise_above_half_the_sensor_s_keeps_a_set_from_release(tmp_path: Path) -> None:
+    report = build_dataset(
+        small(2),
+        tmp_path / "out",
+        cache=tmp_path / "cache",
+        render=partial(fake_render, noise=0.5),
+    )
+    assert report.ok  # the set is made; only its release is held back
+    assert len(report.release) == 2 * 5
+    assert "Not for release" in (tmp_path / "out" / "README.md").read_text()
+
+
+def _copy(out: Path, tmp_path: Path) -> dict[str, Path]:
+    shutil.copytree(out / "chips", tmp_path / "chips")
+    return {p.name: p for p in sorted((tmp_path / "chips").iterdir())}
+
+
+def _edit(chip: Path, **changes: Any) -> None:
+    facts = json.loads((chip / "chip.json").read_text())
+    facts.update(changes)
+    (chip / "chip.json").write_text(json.dumps(facts))
+
+
+def test_wp27_p4_the_set_checks_find_what_is_wrong(
+    built: tuple[Path, Path, datasets.BuildReport, list[str]], tmp_path: Path
+) -> None:
+    out, *_ = built
+    chips = _copy(out, tmp_path)
+    facts = {k: json.loads((v / "chip.json").read_text()) for k, v in chips.items()}
+    assert set_report(small(), chips)["fails"] == []
+    of = {s: [k for k, f in facts.items() if f["split"] == s] for s in ("train", "test_assets")}
+    park = [k for k in of["train"] if facts[k]["recipe"] == "car_park"]
+    # a train chip that says it is in val: its site is now in two splits
+    _edit(chips[park[0]], split="val")
+    fails = set_report(small(), chips)["fails"]
+    assert any("is in the splits train, val" in f for f in fails)
+    _edit(chips[park[0]], split="train")
+    # a test_assets chip in train: a held-out model is trained on
+    _edit(chips[of["test_assets"][0]], split="train")
+    fails = set_report(small(), chips)["fails"]
+    assert any("held-out model hatchback_supermini in train" in f for f in fails)
+    _edit(chips[of["test_assets"][0]], split="test_assets")
+    _edit(chips[park[0]], split="test_assets")
+    fails = set_report(small(), chips)["fails"]
+    assert any("of training in test_assets" in f for f in fails)
+    _edit(chips[park[0]], split="train")
+    # the same picture twice, one turned, in different splits
+    picture = read_png(chips["00000"] / "rgb.png")
+    Image.fromarray(np.rot90(picture)).save(chips["00001"] / "rgb.png")
+    assert "00000 and 00001 look alike" in set_report(small(), chips)["fails"]
+
+
+@pytest.mark.parametrize(
+    ("spoil", "says"),
+    [
+        (lambda c: (c / "image.tif").unlink(), "cannot be read"),
+        (lambda c: tifffile.imwrite(c / "image.tif", np.zeros((32, 32, 5), np.float32),
+                                    photometric="minisblack", planarconfig="contig"),
+         "constant"),
+        (lambda c: tifffile.imwrite(c / "radiance.tif", np.full((32, 32, 5), np.nan, np.float32),
+                                    photometric="minisblack", planarconfig="contig"),
+         "radiance has values that are not finite"),
+        (lambda c: np.save(c / "abundance.npy", np.zeros((8, 8, 8))), "abundance has size"),
+        (lambda c: Image.fromarray(np.full((32, 32), 99, np.uint8)).save(c / "mask_class.png"),
+         "mask_class has ids that name nothing"),
+        (lambda c: Image.fromarray(np.zeros((32, 32), np.uint16)).save(c / "mask_instance.png"),
+         "does not match mask_instance"),
+    ],
+)  # fmt: skip
+def test_wp27_p4_the_chip_checks_find_what_is_wrong(
+    built: tuple[Path, Path, datasets.BuildReport, list[str]],
+    tmp_path: Path,
+    spoil: Callable[[Path], object],
+    says: str,
+) -> None:
+    out, *_ = built
+    chips = _copy(out, tmp_path)
+    facts = {k: json.loads((v / "chip.json").read_text()) for k, v in chips.items()}
+    with_car = next(k for k, f in facts.items() if f["vehicles"])
+    spoil(chips[with_car])
+    fails = set_report(small(), chips)["fails"]
+    assert any(f.startswith(f"{with_car}: ") and says in f for f in fails), fails
+
+
+def test_wp27_p4_a_folder_that_is_no_dataset_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(OrssError, match="not a dataset"):
+        check_dataset(tmp_path)
+
+
+def test_wp27_p4_a_plan_says_what_a_build_would_make(library: AssetLibrary) -> None:
+    plan = plan_dataset(dataset(held_out_assets=HELD), library)
+    assert plan.count == 100
+    assert plan.splits == {"test": 10, "test_assets": 10, "train": 70, "val": 10}
+    assert sum(plan.recipes.values()) == 100
+    assert plan.bytes == 500_000_000
+    assert plan.held_out_assets == HELD
+
+
+def cli(*args: str) -> Any:
+    return CliRunner().invoke(build_app(), ["dataset", *args])
+
+
+def test_wp27_p4_the_command_plans_builds_checks_and_renders_one(
+    tmp_path: Path, library: AssetLibrary, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(datasets, "render_scene", fake_render)
+    for name in ("ORSS_ASSET_LIBRARY", "ORSS_MATERIAL_PACK", "ORSS_OPENSPECLIB_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    document = tmp_path / "dataset.yaml"
+    document.write_text(
+        "{kind: dataset, schema_version: 0, seed: 5, count: 3, sensor: {chip_px: 32}}"
+    )
+    planned = cli("plan", str(document))
+    assert planned.exit_code == 0, planned.output
+    assert "3 chips" in planned.output
+    cache = str(tmp_path / "cache")
+    made = cli("build", str(document), "--out", str(tmp_path / "out"), "--cache", cache)
+    assert made.exit_code == 0, made.output
+    assert "3 chips in" in made.output
+    checked = cli("check", str(tmp_path / "out"))
+    assert checked.exit_code == 0, checked.output
+    assert "complete" in checked.output
+    assert json.loads(cli("check", str(tmp_path / "out"), "--json").stdout)["chips"] == 3
+    one = cli("chip", str(document), "--index", "1", "--out", str(tmp_path / "one"))
+    assert one.exit_code == 0, one.output
+    assert (tmp_path / "one" / "chip.json").is_file()
+    again = cli("build", str(document), "--out", str(tmp_path / "out"), "--cache", cache)
+    assert again.exit_code == 1
+    assert "not empty" in again.output
+
+
+def test_wp27_p4_the_command_exits_1_for_a_wrong_document(tmp_path: Path) -> None:
+    document = tmp_path / "dataset.yaml"
+    document.write_text("{kind: dataset, schema_version: 0, seed: 5, count: -1}")
+    found = cli("plan", str(document))
+    assert found.exit_code == 1
+    assert "count" in found.output
+    assert cli("plan", str(tmp_path / "missing.yaml")).exit_code == 2
+
+
+def test_wp27_p4_the_cache_is_where_the_variable_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ORSS_DATASET_CACHE", str(tmp_path / "mine"))
+    assert datasets.default_cache() == tmp_path / "mine"
+    monkeypatch.delenv("ORSS_DATASET_CACHE")
+    assert datasets.default_cache().parts[-2:] == ("orss", "datasets")
+
+
+def test_wp27_p4_a_new_gas_table_starts_anew(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    table = tmp_path / "gas.npz"
+    table.write_bytes(b"one")
+    monkeypatch.setenv("ORSS_GAS_TABLE", str(table))
+    first = datasets._build_key(small(), None, None)
+    table.write_bytes(b"two")
+    assert datasets._build_key(small(), None, None) != first
+    assert datasets._build_key(small(3), None, None) == datasets._build_key(small(4), None, None)
+
+
+def test_wp27_p4_the_command_says_when_it_is_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def stopped(*_: object, **__: object) -> Any:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(datasets, "plan_dataset", stopped)
+    document = tmp_path / "dataset.yaml"
+    document.write_text("{kind: dataset, schema_version: 0, seed: 5}")
+    found = cli("plan", str(document))
+    assert found.exit_code == 130
+    assert "finished are kept" in found.output
+
+
+@pytest.mark.external
+def test_wp27_p4_two_real_chips_are_built_and_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real renderer, library and spectra, at 64 x 64 pixels and 4 samples."""
+    if not REAL_LIBRARY or not (REAL_SPECTRA or REAL_PACK):
+        pytest.skip("ORSS_ASSET_LIBRARY and ORSS_OPENSPECLIB_DIR are not set")
+    from orss.services.run import open_materials
+
+    spec = dataset(
+        count=2,
+        sensor={"chip_px": 64},
+        samples_per_pixel={"car_park": 4, "lawn": 4},
+    )
+    if REAL_SPECTRA:
+        monkeypatch.setenv("ORSS_OPENSPECLIB_DIR", REAL_SPECTRA)
+    report = build_dataset(
+        spec,
+        tmp_path / "out",
+        library=AssetLibrary.open([REAL_LIBRARY]),
+        pack=open_materials(REAL_PACK),
+        cache=tmp_path / "cache",
+    )
+    assert (report.chips, report.failed, report.complete) == (2, 0, True), (
+        tmp_path / "out" / "failures.jsonl"
+    ).read_text()
+    assert report.fails == ()
+    facts = json.loads((tmp_path / "out" / "chips" / "00000" / "chip.json").read_text())
+    assert facts["view_and_sun_verified"]

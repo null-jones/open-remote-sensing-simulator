@@ -281,6 +281,16 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
     scene_app.add_typer(new_app)
     _add_recipe_commands(new_app)
 
+    dataset_app = typer.Typer(
+        name="dataset",
+        help="Datasets of labelled chips: plan, build, check (docs/datasets.md).",
+        no_args_is_help=True,
+        add_completion=False,
+        pretty_exceptions_enable=False,
+    )
+    app.add_typer(dataset_app)
+    _add_dataset_commands(dataset_app)
+
     schema_app = typer.Typer(
         name="schema",
         help="JSON Schemas of the spec documents.",
@@ -496,6 +506,170 @@ _ASSETS = typer.Option(
 _PROJECT = typer.Option("--project", help="Save into this project directory instead.")
 _NAME = typer.Option("--name", help="With --project: the scene's name.")
 _BASE = typer.Option("--base-revision", help="With --project: the revision being replaced.")
+
+
+def _dataset_errors(work: Callable[[], bool]) -> None:
+    """Run a dataset command: exit 0 if ``work`` says all is well, 1 for a document, a folder or
+    a dataset that is wrong, 2 for other failures, 130 or 143 when stopped."""
+    from orss.errors import OrssError
+    from orss.services.run.output import Terminated, stop_on_sigterm
+
+    try:
+        with stop_on_sigterm():
+            fine = work()
+    except OrssError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    except (OSError, MemoryError) as exc:
+        typer.echo(f"error: {exc or type(exc).__name__}", err=True)
+        raise typer.Exit(code=2) from None
+    except KeyboardInterrupt as exc:
+        typer.echo("interrupted; the chips that are finished are kept", err=True)
+        raise typer.Exit(code=143 if isinstance(exc, Terminated) else 130) from None
+    if not fine:
+        raise typer.Exit(code=1)
+
+
+_DOCUMENT = typer.Argument(help="The dataset document (dataset.yaml).")
+_ASSETS = typer.Option(
+    "--assets", help="Asset library folder (repeatable); default $ORSS_ASSET_LIBRARY."
+)
+_PACK = typer.Option("--pack", help="Material pack; default as for orss run.")
+
+
+def _add_dataset_commands(dataset_app: typer.Typer) -> None:
+    @dataset_app.command("plan")
+    def plan(
+        document: Annotated[Path, _DOCUMENT],
+        assets: Annotated[list[Path] | None, _ASSETS] = None,
+    ) -> None:
+        """Say what a build would make, without rendering."""
+
+        def work() -> bool:
+            from orss.services.datasets import load_dataset, plan_dataset
+            from orss.services.recipes import asset_library
+
+            spec = load_dataset(document.read_bytes())
+            found = plan_dataset(spec, asset_library(assets))
+            typer.echo(f"{found.count} chips, about {found.bytes / 1e9:.2f} GB on disk")
+            typer.echo("splits: " + ", ".join(f"{k} {v}" for k, v in found.splits.items()))
+            typer.echo("recipes: " + ", ".join(f"{k} {v}" for k, v in found.recipes.items()))
+            typer.echo("held out: " + ", ".join(found.held_out_assets))
+            return True
+
+        _dataset_errors(work)
+
+    @dataset_app.command("build")
+    def build(
+        document: Annotated[Path, _DOCUMENT],
+        out: Annotated[Path, typer.Option("--out", help="The dataset's folder; new or empty.")],
+        assets: Annotated[list[Path] | None, _ASSETS] = None,
+        pack: Annotated[Path | None, _PACK] = None,
+        cache: Annotated[
+            Path | None,
+            typer.Option(
+                "--cache",
+                help="Where finished chips are kept, so that a build resumes; default "
+                "$ORSS_DATASET_CACHE, or the user's cache directory.",
+            ),
+        ] = None,
+        quiet: Annotated[bool, typer.Option("--quiet", "-q", help="No progress lines.")] = False,
+    ) -> None:
+        """Render the chips one at a time and write the dataset.
+
+        Exits 0 when the set is complete and passes its checks, 1 when it does not or something
+        is wrong, 2 for other failures.
+        """
+
+        def work() -> bool:
+            from orss.services.datasets import build_dataset, load_dataset
+            from orss.services.recipes import asset_library
+            from orss.services.run import open_materials
+
+            def progress(_: float, message: str) -> None:
+                if not quiet:
+                    typer.echo(message, err=True)
+
+            spec = load_dataset(document.read_bytes())
+            report = build_dataset(
+                spec,
+                out,
+                library=asset_library(assets),
+                pack=open_materials(pack),
+                cache=cache,
+                progress=progress,
+            )
+            typer.echo(
+                f"{report.chips} chips in {report.out} ({report.reused} from the cache, "
+                f"{report.failed} failed)"
+            )
+            for text in report.fails[:20]:
+                typer.echo(f"failed check: {text}", err=True)
+            if report.release:
+                typer.echo(
+                    f"not for release: the renderer's noise is above half the sensor's in "
+                    f"{len(report.release)} chip bands (check.json)",
+                    err=True,
+                )
+            if not report.complete:
+                typer.echo("the set is not complete (failures.jsonl)", err=True)
+            return report.ok
+
+        _dataset_errors(work)
+
+    @dataset_app.command("check")
+    def check(
+        folder: Annotated[Path, typer.Argument(help="A built dataset.")],
+        as_json: Annotated[
+            bool, typer.Option("--json", help="Print the report as JSON for machines.")
+        ] = False,
+    ) -> None:
+        """Check a built dataset again. Exits 1 if it is incomplete or fails a check."""
+
+        def work() -> bool:
+            from orss.services.datasets import check_dataset
+
+            report = check_dataset(folder)
+            if as_json:
+                typer.echo(json.dumps(report, indent=2))
+            else:
+                typer.echo(
+                    f"{report['chips']} chips, {len(report['fails'])} failed checks, "
+                    f"{len(report['release'])} chip bands over the noise rule, "
+                    f"{'complete' if report['complete'] else 'not complete'}"
+                )
+                for text in report["fails"][:20]:
+                    typer.echo(f"failed check: {text}", err=True)
+            return bool(report["complete"]) and not report["fails"]
+
+        _dataset_errors(work)
+
+    @dataset_app.command("chip")
+    def chip(
+        document: Annotated[Path, _DOCUMENT],
+        index: Annotated[int, typer.Option("--index", help="The scene's number, from 0.")],
+        out: Annotated[Path, typer.Option("--out", help="The chip's folder; must not exist.")],
+        assets: Annotated[list[Path] | None, _ASSETS] = None,
+        pack: Annotated[Path | None, _PACK] = None,
+    ) -> None:
+        """Render one chip of the dataset alone: the same as that chip of a build."""
+
+        def work() -> bool:
+            from orss.services.datasets import dataset_chip, load_dataset
+            from orss.services.recipes import asset_library
+            from orss.services.run import open_materials
+
+            written = dataset_chip(
+                load_dataset(document.read_bytes()),
+                index,
+                out,
+                library=asset_library(assets),
+                pack=open_materials(pack),
+            )
+            typer.echo(f"wrote {written}")
+            return True
+
+        _dataset_errors(work)
 
 
 def _add_recipe_commands(new_app: typer.Typer) -> None:
