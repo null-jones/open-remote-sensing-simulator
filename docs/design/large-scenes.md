@@ -1,6 +1,6 @@
 # Large scenes (WP-2.11a)
 
-Proposal, 2026-12-22. The document and service side of scenes with up to 200,000 objects. Ray
+Accepted, 2026-12-22 (orchestrator). The document and service side of scenes with up to 200,000 objects. Ray
 tracing and memory of the renderer are WP-1.16, tile-wise assembly is WP-1.17. Measurements:
 [spikes/large-scenes/RESULT.md](../../spikes/large-scenes/RESULT.md) (processor seconds, busy M2).
 
@@ -20,7 +20,7 @@ document's own limits (4 MiB, 200,000 values, 5,000 listed objects) **stay**.
 | 60,000 outline corners | Each outline is checked for crossings | 0.36 ms an outline of 9 corners |
 | Scatter work | Every try is compared with every obstacle | 2,000 trees among 2,900 houses: 7 s, at every validation |
 | 20,000 corners in a ground mask | They are text in the document | A 2 km town needs more, scaling from 600 m of Utrecht (a guess: about 30,000) |
-| 20 million triangles | The renderer copies every instance | Solved by WP-1.16c, not here |
+| 20 million triangles | The renderer copies every instance | For repeated models WP-1.18, then WP-1.16c; not here |
 | Studio 3D view | A description per object | 0.35 kB each: 70 MB at 200,000 |
 
 Hashing, provenance hashes and the overlap search are not the problem: 200,000 rows hash in 6 ms,
@@ -156,18 +156,27 @@ this one rule and holds the hashes of all examples in a test.
 - **WP-1.17:** tiles ask for "copies that touch this box", names and ids stay the scene's, and the
   labels of tiles merge by instance id.
 
-Until 1.16c, meshes stay within 20 million triangles: about 8,000 buildings are no problem, 20,000
-detailed trees are.
+On main today a scene stays within 20 million triangles, every copy counted: about 8,000 buildings
+are no problem, 20,000 detailed trees are. WP-1.18 (instancing through Embree, under way) stores a
+repeated model once and lifts this before the Rust core; its measured limits belong here when known.
+
+## Satellite scenes: less detail, said openly
+
+When a map scene is **built** for a pixel size, the builder simplifies outlines by up to a tenth of a
+pixel and leaves out paths narrower than about a third of a pixel. The choice is made then and only
+then: the pixel size is recorded with the scene, and the same scene is the same ground for every
+sensor. A run names it: the pixel size the map was simplified for, beside its own, and that small
+paths are missing.
 
 ## Use cases
 
 | Case | Described by | Works after |
 |---|---|---|
-| 2 x 2 km town | Building and ground tables, vehicle table or rows, trees by rule | e; trees also 1.16c |
-| Forest, 200,000 trees | One rule | f and 1.16c |
+| 2 x 2 km town | Building and ground tables, vehicle table or rows, trees by rule | e; detailed trees also 1.18 |
+| Forest, 200,000 trees | One rule | f, and 1.18 or 1.16c |
 | Harbour, 10,000 containers | Rows; stacks as one kind with a height | f |
 | Base or airport | Rules, tables, listed objects; car parks laid out by the builder | d, e |
-| 10 x 10 km from space | As the town, outlines simplified to a tenth of a pixel, no small paths | f, 1.17; size is a guess |
+| 10 x 10 km from space | As the town, simplified for the pixel (above) | f, 1.17; size is a guess |
 | Hundreds of varied scenes | One site, many cameras, suns and seeds | k |
 
 ## Steps
