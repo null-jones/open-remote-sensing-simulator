@@ -23,6 +23,8 @@ if TYPE_CHECKING:
     from orss.specs.issues import Issue
 
 __all__ = [
+    "AssemblyError",
+    "AssemblyMismatchError",
     "AtmosphereError",
     "BackendResultMismatchError",
     "BandCoverageError",
@@ -77,6 +79,7 @@ __all__ = [
     "InvalidSolarSpectrumError",
     "InvalidSpectrumError",
     "InvalidTimeError",
+    "InvalidTransferError",
     "InvalidVectorError",
     "JobCancelledError",
     "JobError",
@@ -85,6 +88,7 @@ __all__ = [
     "LimitExceededError",
     "MaterialError",
     "MaterialPackFormatError",
+    "MeshFormatError",
     "MissingApertureError",
     "MissingChunkError",
     "MissingDataError",
@@ -153,6 +157,7 @@ __all__ = [
     "UnknownPresetError",
     "UnknownSchemaError",
     "UnknownSpectrumError",
+    "UnphysicalEnvironmentError",
     "UnreplaceableTargetError",
     "UnsafeJobOutputError",
     "UnsafePathError",
@@ -216,6 +221,12 @@ class SchemaExportError(OrssError):
     """JSON Schema files could not be written or checked (for example an unusable directory)."""
 
     code = "schema_export_error"
+
+
+class MeshFormatError(OrssError, ValueError):
+    """A mesh file cannot be read for its material names or its extent."""
+
+    code = "mesh_format"
 
 
 class SpectralError(OrssError, ValueError):
@@ -586,6 +597,11 @@ class PackExistsError(MaterialError, FileExistsError):
     """Saving a material pack would overwrite an existing file and ``overwrite`` is False."""
 
     code = "pack_exists"
+
+
+class StarterPackDataError(MaterialError, FileNotFoundError):
+    """The OpenSpecLib files the starter pack is built from are missing or not the release it
+    was defined against; the message says where to get them."""
 
 
 class PackNotFoundError(MaterialError, FileNotFoundError):
@@ -1042,6 +1058,42 @@ class InvalidProjectError(ProjectError, ValueError):
     code = "invalid_project"
 
 
+class InvalidArgumentError(InvalidProjectError):
+    """An argument of a project call is not usable (a flag, a page size, a message or name that
+    is too long); the project itself is fine."""
+
+    code = "invalid_argument"
+
+
+class InvalidCursorError(InvalidArgumentError):
+    """A ``cursor`` was not the ``next_cursor`` of a previous page of the same listing."""
+
+    code = "invalid_cursor"
+
+
+class DocumentEditedError(ProjectError):
+    """A file under ``documents/`` was edited by hand, so saving would overwrite the edit.
+    Nothing was saved. Take the edit in (``take_in_edits``) or discard it
+    (``discard_document_edit``)."""
+
+    code = "document_edited"
+
+    def __init__(self, message: str, *, kind: str = "", name: str = "") -> None:
+        super().__init__(message)
+        self.kind = kind
+        self.name = name
+
+    @property
+    def details(self) -> dict[str, object]:
+        return {"kind": self.kind, "name": self.name}
+
+
+class DraftNotFoundError(ProjectError):
+    """A ``draft_id`` is unknown, expired or belongs to another document."""
+
+    code = "draft_not_found"
+
+
 class ProjectNotFoundError(ProjectError):
     """There is no project at the given directory (no ``project.yaml``)."""
 
@@ -1348,3 +1400,30 @@ class UnknownExampleError(OrssError):
     """There is no example document of that kind and name; the message lists the ones there are."""
 
     code = "unknown_example"
+
+
+class AssemblyError(OrssError, ValueError):
+    """Base class for errors of radiance assembly (:mod:`orss.render`)."""
+
+    code = "assembly"
+
+
+class InvalidTransferError(AssemblyError):
+    """A :class:`~orss.render.transfer.TransferBlock` has a wrong shape, offset, wavelength grid
+    or value (infinite or negative; NaN is allowed and means missing)."""
+
+    code = "invalid_transfer"
+
+
+class AssemblyMismatchError(AssemblyError):
+    """Blocks, tables or environment do not belong together (sky bases, wavelength grids,
+    image coverage, tables hash), or the tables' grid lies outside the transfer grid."""
+
+    code = "assembly_mismatch"
+
+
+class UnphysicalEnvironmentError(AssemblyError):
+    """The product of spherical albedo and environment reflectance is 1 or more, so the
+    surface-atmosphere coupling series does not converge."""
+
+    code = "unphysical_environment"

@@ -1,0 +1,24 @@
+{
+  "box_abundance": {
+    "max_abs": 0.08046874999999964,
+    "max_z": 2.5749999999999886,
+    "mean": 1.7700195312494175e-05
+  },
+  "shadow_fraction": {
+    "max_abs": 0.06796875000000036,
+    "max_z": 2.1750000000000114,
+    "mean": -1.8348693847654104e-05
+  },
+  "instance_wrong_pure_pixels": 0,
+  "abundance_sum_error_max": 0.0,
+  "mixed_pixel_abundance": {
+    "max_abs": 0.04983940972222145,
+    "max_z": 3.646138438471347,
+    "mean": -7.973403476820481e-19
+  },
+  "load_average_1_5_15_min_when_saved": [
+    172.2666015625,
+    117.1865234375,
+    72.5732421875
+  ]
+}

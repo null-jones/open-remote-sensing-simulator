@@ -38,6 +38,10 @@ stored data, 401, 403, 413 and 415 for the security checks, 500 ours, 503 `busy`
 A 500 message never says more than to read the server log. Schema, preset and example lookups are
 in `orss.services.catalog`, so every interface gives the same codes.
 
+A save answers 409 `document_edited` when the document's file under `documents/` was edited by
+hand. The API cannot yet take in or discard such an edit; use the MCP server or the services
+([projects.md](projects.md#hand-edits)).
+
 ## Documents
 
 `PUT` saves (201 when it creates), `PATCH` patches; both take `base_revision` and `dry_run`.

@@ -61,6 +61,16 @@ L_sensor = L_path + T_dir·L_surf' + t_d·⟨L_surf'⟩_env
 
 `⟨·⟩_env` is a spatial average around the pixel weighted by the atmosphere's point-spread function; the first implementation uses the scene mean. All products of line-structured terms are still formed by the atmosphere backend at its own resolution.
 
+**Correction (2026-12-21, coupling closure).** The lines `ρ_env`, `c` and `ΔL_sky` above are replaced by
+
+```
+ΔL_sky   = s·⟨L_surf⟩_env / (1 − s·⟨K_sky,iso⟩_env)
+```
+
+The light the atmosphere returns arrives as isotropic sky, so each further bounce multiplies by `s·⟨K_sky,iso⟩`. It equals the form above for a flat open Lambertian scene, needs no `E_g`, and does not refuse slopes or terrain facing the sun, whose `π⟨L_surf⟩/E_g` can exceed 1.
+
+**Note (2026-12-21, environment and gas absorption).** The environment is kept as mean transfer (`⟨K_dir⟩`, `⟨K_sky,j⟩`), so new atmospheres need no new pass, and the caller may supply it. A backend that resolves gas lines must supply `t_d·E_dir` and `t_d·E_sky,j` formed at its own resolution, to multiply `⟨K_dir⟩` and `⟨K_sky,j⟩`, and likewise the coupling term (`T_dir·ΔL_sky` and `t_d·ΔL_sky`). Until then assembly multiplies band values. Not yet in `AtmosphereTables`.
+
 **What this requires.**
 
 1. `AtmosphereTables` gains an upward diffuse transmittance for the view geometry, and backends supply it. The spherical albedo, already stored, is now used.
@@ -70,6 +80,18 @@ L_sensor = L_path + T_dir·L_surf' + t_d·⟨L_surf'⟩_env
 5. The tables state the sensor position. The first backends assume a sensor above the whole atmosphere; an airborne sensor needs a sensor-altitude input, which is added to the geometry now so the cache key and backends do not change shape later.
 6. The tables carry which solar spectrum was used and whether it is synthetic, and which approximation produced them, so a product's provenance can say so.
 
+## Amendment 2 (2026-12-21): the renderer records path histories
+
+Decision 3 (all channels share the same sub-pixel samples) is met by tracing each light path once and applying the spectra afterwards, not by one render per wavelength. Spike S1d (`spikes/s1d_path_histories/RESULT.md`) has the evidence.
+
+1. A path's contribution is a wavelength-independent weight times a product of spectra. The renderer stores, per pixel, the summed weight of each multiset of spectra, for the sun and for each sky basis, and expands it to transfer blocks tile by tile. All wavelengths share all paths exactly.
+2. The transfer terms are unchanged: `K_dir` per unit irradiance on a plane normal to the beam, `K_sky,j` per unit radiance of basis `j` over the upper hemisphere, basis 0 isotropic.
+3. The transfer is evaluated directly at the wavelengths asked for, so there is no interpolation error from a coarse transfer grid.
+4. Surfaces must be linear in their spectra, with sampling that does not depend on wavelength: Lambertian, leaves with reflectance and transmittance, mixtures by texture, grey maps, and diffuse plus Schlick gloss. Dispersive glass, wavelength-dependent roughness, exact conductor Fresnel and volumes such as water do not fit. They are refused, or rendered with common random numbers (spike S1c), which also stays as the independent check.
+5. Only ray intersection comes from Mitsuba. Sampling, weights and truth labels are ORSS code, so the correctness of the estimator is ours to prove: against `validation/`, Mitsuba's own integrator and closed forms.
+
+**Consequences.** A new material spectrum or wavelength grid needs only shading while the history table is kept. Measured on an Apple M2 at 421 wavelengths and 64 samples: about 6 s for a simple 256 by 256 image, 25 to 36 s for a dense canopy with 60 bounces, and 60 to 80 s with 30 leaf species, where most histories are distinct. A sky lobe narrower than about 20 degrees is noisier than with Mitsuba until the renderer samples the sky directly.
+
 ## Consequences
 
 - Changing the atmosphere state or the sensor (bands, smile, quantum efficiency) does not require re-rendering. The dataset factory can randomise both cheaply, and "re-image this scene with a different sensor" is a fast operation for the MCP server and the Studio.
@@ -77,7 +99,7 @@ L_sensor = L_path + T_dir·L_surf' + t_d·⟨L_surf'⟩_env
 - The fast GPU renderer planned for later is the same decomposition ("trace once, shade per band"), so the reference and fast renderers share one output contract.
 - The analytic single-scattering backend is a test and preview tool only. Against a scalar multiple-scattering solution, in the reference case (AOD 0.1, sun 30°, nadir) it underestimates path radiance by about 21% at 550 nm and 30% at 450 nm; inside its accepted range the shortfall is about 50% at slant optical depth 0.7 and 64% at the limit of 1. At slant depth 0.23 and above, diffuse upward transmittance is 15 to 39% low and spherical albedo 31 to 66% low. At-sensor radiance of a uniform scene is 7 to 12% low at 550 nm in the reference case, rising to about 50% at the limit. The synthetic Planck solar spectrum is low by 5% over 400 to 2500 nm and by 16% near 1600 nm. The case table is in `docs/physics/atmosphere.md` section 5; the tables carry an estimated accuracy note. Quantitative work needs the multiple-scattering backend and a measured solar spectrum.
 - An isotropic sky is exact for an unobstructed horizontal surface and badly wrong elsewhere: errors of tens of percent on slopes and a factor of two to four in shadow or with part of the sky blocked. Anisotropic sky bases are needed before 3D scenes are trusted.
-- New error terms to budget and test: interpolation of `K` between transfer-grid nodes (about 0.6% across a vegetation red edge at 5 nm), and the spectral variation of the sky's angular shape within a band.
+- New error terms to budget and test: interpolation of `K` between transfer-grid nodes (across a vegetation red edge at 5 nm: about 2.4% median and 6.2% worst at 1 nm, 1.4% and 3.6% after 10 nm averaging; corrected 2026-12-21 from 0.6%), and the spectral variation of the sky's angular shape within a band.
 - Stock Mitsuba has no diffuse-transmitting BSDF and no RPV, Hapke or Ross-Li plugin. Leaves and the planned BRDF models will need custom plugins; "no custom build" holds only for opaque Lambertian scenes.
 
 ## Alternatives rejected

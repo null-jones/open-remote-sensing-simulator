@@ -119,7 +119,7 @@ def test_dry_run_and_invalid_documents(client: httpx.Client, scene: str) -> None
             "revision_not_found",
         ),
         ("GET", "/projects/survey/documents/nonsense/flat", None, 422, "invalid_request"),
-        ("GET", "/projects?limit=0", None, 422, "invalid_project"),
+        ("GET", "/projects?limit=0", None, 422, "invalid_argument"),
         ("GET", "/projects?limit=abc", None, 422, "invalid_request"),
         ("POST", "/projects", {"slug": "../up", "name": "x"}, 422, "invalid_project"),
         ("POST", "/projects", {"slug": "a"}, 422, "invalid_request"),

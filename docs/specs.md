@@ -172,12 +172,107 @@ optional; the default is the identity.
 
 | `type` | Fields | Notes |
 |---|---|---|
-| `library` | `spectrum_ids` | One or more spectral-library ids `collection:local_id`, each once. Several ids give a set of spectra for within-class variability. Whether they exist is checked when material packs are built |
+| `class` | `class`, `draw` | A material class or pool; see [materials by class](#materials-by-class) |
+| `library` | `spectrum_ids` | One or more spectral-library ids `collection:local_id`, each once. Several ids give a set of spectra for within-class variability. Without a material pack they cannot be checked (`unverified_reference` warning); with one, a missing id is an error |
 | `constant` | `value` | The same fraction at every wavelength |
 | `tabulated` | `wavelength_nm`, `values` | 2 to 10 000 points; wavelengths strictly increasing; linearly interpolated, never extrapolated |
 
 A Lambertian reflectance is an albedo, so values lie in [0, 1]; slightly negative values from
 noisy measurements are rejected in v0 (clip them before use).
+
+A plain number is a constant: `reflectance: 0.05` means `{type: constant, value: 0.05}`.
+
+### Materials by class
+
+```yaml
+materials:
+  roof: {reflectance: {type: class, class: roof.clay_tile, draw: per_scene}}
+  paint: {reflectance: {type: class, class: "paint.automotive.*"}}   # quote the '*'
+```
+
+`class` is a dotted class id of at least two parts, or a pool `branch.*` (every class below it),
+the syntax of the asset repository's manifests. `draw` is `per_instance` (default: each object
+instance using the material gets its own spectrum; the ground is instance 0) or `per_scene`
+(one spectrum for every use). Draws come from the run's seed. Whether a class exists is checked
+when a taxonomy or material pack is supplied (`catalog=MaterialCatalog.of(classes=pack.classes,
+spectrum_ids=pack.ids)` to `check_data`, `check_text`, `check_file` or `load_run_bundle`), with
+near matches suggested; without one only the syntax is checked.
+
+### Material slots of a mesh
+
+```yaml
+objects:
+  car:
+    geometry: {type: mesh, path: meshes/car.glb}
+    slots: {paint: car_paint, glazing: glass}   # slot name in the file: material id
+    material: trim                              # optional: for every other slot
+    semantic_class: vehicle
+    instance_id: 1
+```
+
+A slot is the name of an OBJ `usemtl` or of a glTF material used by the mesh (PLY has none).
+`material` is optional only with `slots`. Loading a run (or `crosscheck.check_mesh_slots`) reads
+each mesh whose slots are mapped: a slot the file does not have is an error; a slot left out is a
+warning when `material` covers it and an error otherwise.
+
+### Scatter
+
+One entry places many copies of a few objects:
+
+```yaml
+scatter:
+  cars:                       # copies are cars-0001, cars-0002, ...
+    count: 200                # or density_per_ha
+    region: {type: rectangle, center_m: [0, 0], size_m: [120, 90], rotation_deg: 0}
+    # or  {type: polygon, vertices_m: [[0, 0], [100, 0], [0, 80]]}
+    min_spacing_m: 5.5        # between origins; default: the largest footprint diameter
+    rotation_deg: [0, 360]    # heading range (the default); [90, 90] aligns them
+    scale: [0.95, 1.05]       # uniform scale range
+    seed: 7                   # default 0
+    choices:
+      - {geometry: {type: box, size_m: [4.5, 1.8, 1.5]}, material: car_paint,
+         semantic_class: vehicle, weight: 4}
+      - {geometry: {type: box, size_m: [5.2, 2, 2.1]}, material: car_paint,
+         semantic_class: van}
+```
+
+**Rows** (parked cars, orchards, crops, container yards, solar arrays) replace random points
+with ordered places:
+
+```yaml
+    layout:
+      type: rows              # default layout: {type: random}
+      spacing_along_m: 2.7    # between places in a row
+      spacing_between_m: 5.6  # between row centre lines
+      direction_deg: 0        # the rows run this way, counter-clockwise from east
+      aisle_every_rows: 2     # optional, with aisle_width_m
+      aisle_width_m: 6.5
+      headings_deg: [90, -90] # relative to the row, one drawn per copy; default [0]
+      jitter_m: 0.1           # position, each way
+      jitter_deg: 2
+      empty_fraction: 0.12    # chance a place is empty
+```
+
+Places start half a spacing inside the region and are walked row by row, from the right of the
+row direction to its left. With `count`, copies fill places in that order and it is an error if
+too few are free; without it every free place is filled. `density_per_ha`, `min_spacing_m` and
+`rotation_deg` belong to the random layout and are refused with rows. Rows closer than a
+choice's footprint warn `overlap_possible`; at most 100 000 places.
+
+A choice takes `geometry`, `material` and/or `slots`, `semantic_class`, `weight` (default 1) and
+`z_m` (height of the origin; default: resting on the ground). `orss.scene.scatter.expand_scatter`
+turns entries into ordinary objects, deterministically: instance ids follow the largest in
+`objects`, entry by entry in id order, and raising `count` leaves earlier copies where they were.
+Random copies of spacing `s` stay `(s + s_other)/2` apart, and their footprint clear of
+obstacles. **Obstacles** are the explicit boxes, spheres, cylinders and meshes (the mesh's
+bounding box on the ground); planes, and meshes flatter than 1 cm, are painted patches and are
+not. Mesh extents need the files, so they apply when a run is loaded
+(`bundle.expanded_scene`) or through `crosscheck.expand_scene(scene, base_dir)`; checking a
+scene alone ignores them. glTF files are Y up and mapped `(x, y, z) -> (x, -z, y)`; OBJ and PLY
+are read as z up. `min_spacing_m` is required with a mesh choice in the random layout; below the
+footprint diameter it warns `overlap_possible`. A region too full is an error when the scene is
+checked. Limits: 100 entries, 5000 instances in all (objects and copies), 100 polygon vertices;
+placement work is bounded.
 
 **Checks within a scene:** every `material` reference (ground and objects) is in the table
 (`unknown_reference`, with a suggestion); instance ids are unique (`duplicate_value`, naming the
@@ -331,11 +426,9 @@ radiance), for analytic validation cases.
 
 - **Profiles** are the six standard atmospheres of Anderson et al. (1986), AFGL-TR-86-0110.
   Carbon dioxide and the other well-mixed gases take the profile's values in v0.
-- **Aerosol types** name the 6S tropospheric models: continental, maritime and urban mix the
-  dust-like, water-soluble, oceanic and soot components of the WMO/IAMAP Radiation Commission
-  (WCP-55, 1983), and desert is the background model of Shettle (1984); see the 6S User Guide
-  Version 2 (July 1997), Appendix III, subroutine AEROSO, pp. 88–91. Each backend maps these to
-  its nearest model.
+- **Aerosol types** (continental, maritime, urban, desert) are broad classes. No particular
+  code's model is promised; the backend states the optical properties it used (see
+  [physics/assembly.md](physics/assembly.md)).
 - **Surface.** `surface_elevation_m` is the ground's height above mean sea level. If neither it
   nor `surface_pressure_hpa` is given, it defaults to the scene origin's height when a scene is
   present, else to sea level. Water vapour and ozone are total columns above that surface.
@@ -368,8 +461,35 @@ seed: 7                       # required; 0 to 2**63 - 1
 outputs: [radiance, dn, material_id, class_mask, instance_mask]   # default [radiance]
 ```
 
+### Acquisition
+
+One optional block says when, where and from where, overriding the scene's sun and origin and the
+sensor's platform for this run. Every field is optional.
+
+```yaml
+acquisition:
+  time_utc: "2024-06-21T10:30:00Z"     # or solar_zenith_deg and solar_azimuth_deg
+  place: {latitude_deg: 51.5, longitude_deg: -0.1, height_m: 40}
+  view_zenith_deg: 10
+  view_azimuth_deg: 90
+  sensor_altitude_m: 180
+  scene_centre_offset_m: [20, -5]      # [east, north]; default [0, 0]
+```
+
+`earth_sun_distance_au` may be given with a sun by angles. Errors, each naming both places:
+`time_utc` with solar angles or a distance; one solar angle without the other; a time with no
+place in either document; a distance when the scene's sun is a time; and `place.height_m` more
+than 200 m from the atmosphere's `surface_elevation_m` (between the scene origin and the
+atmosphere this stays a warning).
+
+`services.specs.acquisition.effective_acquisition(run.acquisition, scene, sensor)` returns the
+values a run uses and the source of each; `load_run_bundle` records it as `bundle.acquisition`.
+Renderers and product metadata read these, not the documents.
+
 Outputs: `radiance`, `dn`, `toa_reflectance`, `surface_reflectance`, `material_id`,
-`class_mask`, `instance_mask`; each at most once. `dn` needs the sensor's
+`class_mask`, `instance_mask`, `instance_id`, `abundance` (material fractions per pixel),
+`shadow_fraction`, `height`; each at most once. `instance_id` and `instance_mask` name the same
+layer. `dn` needs the sensor's
 `optics.aperture_diameter_mm`.
 
 **Spectral sampling** follows [ADR-0001](adr/0001-render-decomposition.md). The renderer
@@ -452,9 +572,14 @@ documents are passed to `validate_run_documents`, these rules apply:
 | `missing_dependency` | `dn` requested, the sensor has no aperture | |
 | `elevation_mismatch` | | scene origin height and atmosphere surface elevation differ by more than 200 m |
 
+Resolving an atmosphere for a backend (`orss.services.atmosphere.resolve_atmosphere`) adds
+`not_honoured` and `approximated` warnings and `unsupported_by_backend` errors; see
+[physics/assembly.md](physics/assembly.md).
+
 An omitted grid is derived so that the band rules hold. When a band of a *preset* sensor is not
 covered, one more issue at `run:/spectral_grid` says what range is needed, since a preset cannot
-be edited. Library spectra are checked when material packs are built.
+be edited. Material classes and library spectra are checked when a catalog is given. Mesh files
+are read only for objects that map slots.
 
 ---
 
@@ -504,7 +629,7 @@ materials:
 ```
 
 ```json
-{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/colour", "line": 11, "severity": "error", "code": "unknown_field", "message": "'colour' is not a field here; valid fields are geometry, transform, material, semantic_class, instance_id", "value": "red"}
+{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/colour", "line": 11, "severity": "error", "code": "unknown_field", "message": "'colour' is not a field here; valid fields are geometry, transform, material, slots, semantic_class, instance_id", "value": "red"}
 {"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/geometry/size_m", "line": 7, "severity": "error", "code": "wrong_length", "message": "must be a list of exactly 3 numbers [x, y, z]; got 2 items", "value": "[4.5, 1.8]"}
 {"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/material", "line": 8, "severity": "error", "code": "unknown_reference", "message": "material 'red_pain' is not in the materials table; defined materials are 'grass', 'red_paint'; did you mean 'red_paint'?", "value": "red_pain"}
 {"document": "scene", "source": "scene.yaml", "path": "/sun/solar_zenith_deg", "line": 3, "severity": "error", "code": "out_of_range", "message": "must be at least 0 and less than 90 degrees; got 123.0", "value": 123.0}
@@ -639,3 +764,34 @@ print(list_presets("atmosphere"))
 `SpecLoadError` and `SpecValidationError` (both `OrssError`) carry the same `issues` list. The
 model base, rules and issue types are in `orss.specs`; the service functions above are in
 `orss.services.specs`.
+
+---
+
+## Checking a run before rendering
+
+`orss check <run.yaml>` (services: `orss.services.geometry`) prints what a run will see and
+warns about layout mistakes; `--plan plan.png` draws a top-down plan and `--json` prints the
+result for programs. Warnings never stop a save or a run, and the exit code is 0 with them.
+
+The summary gives the camera position, the ground point at the image centre, the view angles,
+where "up" in the image points, the pixel size on the ground at the centre and its range over
+the image, the footprint corners, bands, grids, sun and shadows, outputs and the number of
+camera rays (there is no cost estimate yet). The camera is the one the level L1 validation uses,
+with north at the top of the image as nearly as the line of sight allows.
+
+| Code | Reported when |
+|---|---|
+| `camera_inside_object`, `object_above_camera` | The camera is inside an object, or an object reaches its height |
+| `below_ground`, `partly_below_ground` | An object is under z = 0; partly means deeper than 2 cm and 2% of its height |
+| `coplanar_with_ground` | A plane or flat mesh within 0.5 mm of the ground |
+| `floating` | A gap over 10 cm (and 2% of the height) with nothing touching that reaches the ground. `aircraft`, `drone`, `bird`, `cloud` and similar classes are exempt; `tree`, `canopy` and similar are exempt while the gap is at most their height, and `solar`/`pv` panels up to 3 m |
+| `objects_overlap` | Solid objects reach into each other by more than 5 cm and 10% of the smaller one's smallest side (25% for a mesh). Touching, stacking, sitting up to 20% into the object below and interlocking vegetation are not reported |
+| `nothing_in_view`, `out_of_view` | Objects entirely outside the image; scattered copies only when most of their entry is outside |
+| `smaller_than_a_pixel` | An object whose outline is under one pixel |
+| `scene_much_larger_than_image`, `scene_much_smaller_than_image` | Objects span over 5 times the footprint's longer side, or under 1/50 of its shorter side |
+| `shadow_across_image` | A shadow crosses at least 90% of the image and reaches past it |
+| `horizon_in_view`, `sun_below_horizon` | The footprint is unbounded; the image is dark |
+
+Occlusion is not considered. Boxes and planes are exact, spheres and upright cylinders are round
+where two of them or the camera are concerned, and meshes are their oriented bounding boxes.
+Band coverage of the materials is checked with the documents (`spectrum_outside_grid`).

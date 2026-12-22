@@ -1860,6 +1860,12 @@
             "title": "Base Revision Id",
             "type": "string"
           },
+          "base_revision_number": {
+            "description": "The revision the patch was applied to.",
+            "minimum": 1.0,
+            "title": "Base Revision Number",
+            "type": "integer"
+          },
           "changed": {
             "description": "The patched document differs from the current revision.",
             "title": "Changed",
@@ -1943,6 +1949,7 @@
           "saved",
           "changed",
           "base_revision_id",
+          "base_revision_number",
           "revision",
           "issues",
           "document",

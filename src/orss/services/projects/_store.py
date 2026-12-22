@@ -36,6 +36,7 @@ from pydantic import ValidationError
 from orss._fsutil import atomic_file, atomic_write, check_path_arg, read_untrusted
 from orss.errors import (
     CorruptRevisionError,
+    DocumentEditedError,
     DocumentNotFoundError,
     InvalidProductError,
     InvalidProjectError,
@@ -690,6 +691,74 @@ def _store_blob(layout: Layout, data: bytes, digest: str) -> None:
                 handle.write(data)
 
 
+def read_view(layout: Layout, kind: str, name: str) -> bytes | None:
+    """The bytes of ``documents/<kind>/<name>.yaml``; ``None`` if there is no readable regular
+    file (a link or directory there is left for the view refresh to report). A file over the
+    document limit is returned cut at one byte more, so that it compares as different."""
+    path = layout.documents_dir(kind) / f"{name}.yaml"
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        with path.open("rb") as handle:
+            return handle.read(MAX_DOCUMENT_BYTES + 1)
+    except OSError:
+        return None
+
+
+def keep_view(layout: Layout, kind: str, name: str) -> str | None:
+    """Before a view is replaced, keep its bytes in the content store; returns their digest."""
+    data = read_view(layout, kind, name)
+    if data is None or len(data) > MAX_DOCUMENT_BYTES:
+        return None
+    digest = _digest(data)
+    if not (layout.objects / f"{digest}.yaml").exists():
+        _store_blob(layout, data, digest)
+    return digest
+
+
+@dataclass(frozen=True, slots=True)
+class ViewState:
+    """How a view file differs from its document: ``edited`` (it matches no revision) or it
+    holds the content of an earlier one (``holds``)."""
+
+    edited: bool
+    holds: int | None = None
+
+
+def view_state(layout: Layout, kind: str, name: str, head: RevisionInfo | None) -> ViewState | None:
+    """``None`` when there is no view or it holds the current revision."""
+    data = read_view(layout, kind, name)
+    if data is None:
+        return None
+    digest = _digest(data)
+    if head is None:
+        return ViewState(edited=True)
+    if digest == head.content_hash:
+        return None
+    for info in reversed(read_history(layout, kind, name)):
+        if info.content_hash == digest:
+            return ViewState(edited=False, holds=info.number)
+    return ViewState(edited=True)
+
+
+def edited_error(kind: str, name: str) -> DocumentEditedError:
+    path = f"documents/{KIND_DIRECTORIES[kind]}/{name}.yaml"
+    return DocumentEditedError(
+        f"{path} has been edited by hand and holds changes no revision has, so nothing was "
+        "saved. Take the edit in as a new revision (take_in_edits) or discard it "
+        "(discard_document_edit), then save again",
+        kind=kind,
+        name=name,
+    )
+
+
+def require_unedited(layout: Layout, kind: str, name: str, head: RevisionInfo | None) -> None:
+    """Raise :class:`~orss.errors.DocumentEditedError` if saving would overwrite a hand edit."""
+    state = view_state(layout, kind, name, head)
+    if state is not None and state.edited:
+        raise edited_error(kind, name)
+
+
 def materialise(layout: Layout, kind: str, name: str) -> None:
     """Write the newest revision's text to ``documents/`` until it is stable.
 
@@ -703,6 +772,7 @@ def materialise(layout: Layout, kind: str, name: str) -> None:
             return
         text = read_text(layout, head)
         ensure_directory(directory, layout.root)
+        keep_view(layout, kind, name)
         with atomic_file(directory, f"{name}.yaml", overwrite=True) as handle:
             handle.write(text.encode("utf-8"))
         again = head_revision(layout, kind, name)
@@ -724,6 +794,7 @@ class Committed:
     previous: RevisionInfo | None
     next_number: int
     view_warning: str | None = None
+    view_replaced: str | None = None
 
 
 def conflict(kind: str, name: str, head: RevisionInfo, base: object) -> RevisionConflictError:
@@ -780,6 +851,7 @@ def commit_revision(
     restored_from: str | None,
     clock: Clock,
     dry_run: bool = False,
+    taking_in: bool = False,
 ) -> Committed:
     """Append a revision holding ``text`` (already validated and canonical).
 
@@ -808,6 +880,15 @@ def commit_revision(
     if head is not None and head.content_hash == digest:
         return Committed(False, head, head, head.number)
     number = 1 if head is None else head.number + 1
+    state = None if taking_in else view_state(layout, kind, name, head)
+    if state is not None and state.edited:
+        raise edited_error(kind, name)
+    replaced = None
+    if state is not None:
+        replaced = (
+            f"documents/{KIND_DIRECTORIES[kind]}/{name}.yaml held the content of revision "
+            f"{state.holds}, not of the current revision; it is replaced by the new revision"
+        )
     if dry_run:
         return Committed(False, None, head, number)
     stamp = read_clock(clock)
@@ -840,7 +921,8 @@ def commit_revision(
     info = RevisionInfo.model_validate({**body, "revision_id": revision_id})
     _write_hint(layout, kind, name, revision_id, number)
     check_still_present(layout)
-    return Committed(True, info, head, number, refresh_view(layout, kind, name))
+    failed = refresh_view(layout, kind, name)
+    return Committed(True, info, head, number, failed, replaced)
 
 
 def refresh_view(layout: Layout, kind: str, name: str) -> str | None:

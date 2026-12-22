@@ -27,6 +27,7 @@ _NOT_FOUND = (
     "unknown_schema",
     "unknown_preset",
     "unknown_example",
+    "draft_not_found",
 )
 _CONFLICT = (
     "revision_conflict",
@@ -37,6 +38,7 @@ _CONFLICT = (
     "idempotency_conflict",
     "patch_test_failed",
     "store_changed",
+    "document_edited",
 )
 _INVALID = (
     "invalid_project",
@@ -54,6 +56,9 @@ _INVALID = (
     "limit_exceeded",
     "unsafe_path",
     "unsafe_job_output",
+    "invalid_argument",
+    "invalid_cursor",
+    "mesh_format",
 )
 _STORED_DATA = (
     # What is on disk is damaged or from a newer ORSS: the message says what, and it is not a
@@ -81,6 +86,10 @@ STATUS_BY_CODE: dict[str, int] = {
 INTERNAL_CODES: frozenset[str] = frozenset(
     {
         "orss_error",
+        "assembly",
+        "assembly_mismatch",
+        "invalid_transfer",
+        "unphysical_environment",
         "schema_export_error",
         "product_error",
         "missing_provenance",
