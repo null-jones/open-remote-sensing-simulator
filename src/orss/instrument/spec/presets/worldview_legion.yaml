@@ -1,0 +1,50 @@
+# WorldView Legion (Maxar, now Vantor): ORSS sensor preset.
+#
+# Published by the sources under metadata.references: the nine band edges, the ground sample
+# distances at nadir, the 10 km swath, the 518 km altitude and 11 bits (NASA; some resellers
+# say 14). Each band is an order-8 super-Gaussian whose half-maximum points are the published
+# edges: an ASSUMPTION. These are NOT the measured spectral response functions, and no open
+# Legion response table was found. No aperture, so a run cannot ask for DN and no noise is
+# modelled. The blur (MTF 0.2 at Nyquist) is assumed; no MTF is published by the maker.
+kind: sensor
+schema_version: 0
+metadata:
+  name: WorldView Legion
+  description: |-
+    WorldView Legion with its panchromatic and eight multispectral bands. Published: band
+    edges, 0.34 m panchromatic and 1.36 m multispectral GSD at nadir, 10 km swath, 518 km
+    orbit, 11-bit dynamic range (NASA; other public pages give 14). ASSUMED: each response is
+    an order-8 super-Gaussian between the published edges (approximate, NOT the measured
+    response), and the system MTF at Nyquist is 0.2 in both directions (plausible 0.15 to 0.3,
+    the range of the Sentinel-2 requirement; not a Legion value). There is no aperture, so this
+    preset gives radiance but not DN. The camera covers a 256-pixel panchromatic chip (87 m).
+    ORSS is not affiliated with or endorsed by Vantor or Maxar; the name says what the preset
+    describes.
+  references:
+    - "ESA Earth Online, WorldView Legion (bands, GSD, swath, altitude), https://earth.esa.int/eogateway/missions/worldview-legion (accessed 2026-12-22)"
+    - "NASA CSDA, Vantor vendor page (dynamic range 11 bits, bands), https://science.nasa.gov/earth-science/csda/vendor-vantor/ (accessed 2026-12-22)"
+    - "ESA SentiWiki, S2 Mission (the MTF requirement range used for the assumed blur), https://sentiwiki.copernicus.eu/web/s2-mission (accessed 2026-12-20)"
+bands:
+  type: list
+  shape: {type: super_gaussian, order: 8}
+  items:
+    - {id: pan, name: Panchromatic, center_nm: 625, fwhm_nm: 350}
+    - {id: coastal, name: Coastal blue, center_nm: 425, fwhm_nm: 50, native_gsd_m: 1.36}
+    - {id: blue, name: Blue, center_nm: 480, fwhm_nm: 60, native_gsd_m: 1.36}
+    - {id: green, name: Green, center_nm: 545, fwhm_nm: 70, native_gsd_m: 1.36}
+    - {id: yellow, name: Yellow, center_nm: 605, fwhm_nm: 40, native_gsd_m: 1.36}
+    - {id: red, name: Red, center_nm: 660, fwhm_nm: 60, native_gsd_m: 1.36}
+    - {id: red_edge_1, name: Red edge 1, center_nm: 705, fwhm_nm: 20, native_gsd_m: 1.36}
+    - {id: red_edge_2, name: Red edge 2, center_nm: 740, fwhm_nm: 20, native_gsd_m: 1.36}
+    - {id: nir, name: Near infrared, center_nm: 832.5, fwhm_nm: 125, native_gsd_m: 1.36}
+camera:
+  type: gsd
+  gsd_m: 0.34
+  swath_m: 87.04
+platform:
+  altitude_m: 518000
+detector:
+  bit_depth: 11
+optics:
+  # Assumed: no MTF is published.
+  blur: {type: mtf_at_nyquist, across_track: 0.2, along_track: 0.2}

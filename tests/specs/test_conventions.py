@@ -25,6 +25,7 @@ DIMENSIONLESS = {
     "aod_550nm",  # optical depth
     "scale",  # ratio
     "order",  # super-Gaussian exponent
+    "relative_response",  # relative, peak 1 by convention
     "bit_depth",
     "max_triangles",  # count
     "nodata",  # the sentinel as written in an elevation file, in the file's own values

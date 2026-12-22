@@ -1,0 +1,64 @@
+# Safran (Safran Reosc) SEEING 230 Ident: ORSS sensor preset.
+#
+# Published: 230 mm entrance pupil, 1550 mm focal length (f/6.7), 3.2 um panchromatic pixel,
+# 1.03 m native GSD at 500 km (1550 mm and 3.2 um give 1.032 m), seven multispectral bands and
+# one panchromatic band, panchromatic 500 to 750 nm, 450 to 900 nm in all, binned
+# multispectral pixels, 9.6 km swath. Not published: the edges of the seven bands, the binning
+# factor, the detector and the noise. See the description: the multispectral bands are
+# STAND-INS and these are NOT the measured spectral response functions.
+kind: sensor
+schema_version: 0
+metadata:
+  name: Safran SEEING 230 Ident
+  description: |-
+    Safran SEEING 230 Ident, a compact all-mirror imager for small satellites, at 500 km.
+    Published: 230 mm entrance pupil, 1550 mm focal length, 3.2 um panchromatic pixel, 1.03 m
+    native GSD at 500 km, 9.6 km swath (another sheet gives 9 x 6 km), seven multispectral
+    bands plus panchromatic, panchromatic 500 to 750 nm, total range 450 to 900 nm, binned
+    multispectral pixels, red edge bands among the seven. The optional 0.70 m super-resolution
+    mode is not modelled.
+    ASSUMED, not published: which seven bands and their edges (blue, green, red, three red edge
+    and near infrared, with the centres and widths of Sentinel-2A's B02, B03, B04, B05, B06,
+    B07 and B8A as stand-ins), order-8 super-Gaussian responses for all eight (approximate, NOT
+    the measured responses), 2 x 2 binning (2.06 m multispectral), system MTF 0.2 at Nyquist
+    (plausible 0.15 to 0.3, the Sentinel-2 requirement range), an integration time of 4.67 ms
+    (32 delay-and-integrate lines of 1.03 m at 7.06 km/s ground speed), 12 bits, a full well of
+    200000 electrons and ORSS generic detector values. Digital numbers and noise are therefore
+    illustrative, not the instrument's performance. The camera covers a 256-pixel chip
+    (264 m). ORSS is not affiliated with or endorsed by Safran; the name says what the preset
+    describes.
+  references:
+    - "Safran Reosc, SEEING 230 Ident datasheet and product page (pupil, focal length, GSD, bands, swath), https://www.safran-group.com/products-services/seeing-230-ident-small-instrument-earth-imaging (read through a web search excerpt, 2026-12-22)"
+    - "SEEING 230 IDENT: a compact, high-precision ZERODUR-based imager for smallsat, SmallSat conference (3.2 um pixel, panchromatic 500-750 nm, range 450-900 nm, binning, red edge bands), https://digitalcommons.usu.edu/cgi/viewcontent.cgi?article=6150&context=smallsat (read through a web search excerpt, 2026-12-22)"
+    - "ESA SentiWiki, S2 Mission, Table 3 (the stand-in band centres and widths) and the MTF requirement, https://sentiwiki.copernicus.eu/web/s2-mission (accessed 2026-12-20)"
+bands:
+  type: list
+  shape: {type: super_gaussian, order: 8}
+  items:
+    - {id: pan, name: Panchromatic, center_nm: 625, fwhm_nm: 250}
+    - {id: blue, name: Blue (assumed), center_nm: 492.7, fwhm_nm: 65, native_gsd_m: 2.06}
+    - {id: green, name: Green (assumed), center_nm: 559.9, fwhm_nm: 35, native_gsd_m: 2.06}
+    - {id: red, name: Red (assumed), center_nm: 664.6, fwhm_nm: 31, native_gsd_m: 2.06}
+    - {id: red_edge_1, name: Red edge 1 (assumed), center_nm: 704.1, fwhm_nm: 15, native_gsd_m: 2.06}
+    - {id: red_edge_2, name: Red edge 2 (assumed), center_nm: 740.5, fwhm_nm: 13, native_gsd_m: 2.06}
+    - {id: red_edge_3, name: Red edge 3 (assumed), center_nm: 782.8, fwhm_nm: 19, native_gsd_m: 2.06}
+    - {id: nir, name: Near infrared (assumed), center_nm: 864.7, fwhm_nm: 20, native_gsd_m: 2.06}
+camera:
+  type: gsd
+  gsd_m: 1.03
+  swath_m: 263.68
+platform:
+  altitude_m: 500000
+detector:
+  # Assumed throughout (see the description).
+  integration_time_s: 0.00467
+  full_well_electrons: 200000
+  quantum_efficiency: 0.7
+  read_noise_electrons: 10
+  dark_current_electrons_per_s: 10
+  bit_depth: 12
+optics:
+  aperture_diameter_mm: 230  # published
+  transmission: 0.9  # assumed
+  # Assumed: no MTF figure is published in what was read.
+  blur: {type: mtf_at_nyquist, across_track: 0.2, along_track: 0.2}
