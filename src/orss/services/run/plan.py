@@ -144,7 +144,8 @@ def open_materials(
 
     ``source`` is a pack, the path of a saved pack, or ``None``: then ``ORSS_MATERIAL_PACK``
     names a saved pack, or ``ORSS_OPENSPECLIB_DIR`` a folder to build the starter pack from
-    (about a minute), or there is none.
+    (under a minute; the built pack is
+    cached, see :mod:`orss.services.pack_cache`), or there is none.
 
     Raises:
         MaterialError: the file or folder cannot be read.
@@ -154,10 +155,11 @@ def open_materials(
     path = source or os.environ.get(MATERIAL_PACK_VARIABLE)
     if path:
         return MaterialPack.load(path)
-    from orss.materials.starter import OPENSPECLIB_DIR_VARIABLE, starter_pack
+    from orss.materials.starter import OPENSPECLIB_DIR_VARIABLE
+    from orss.services.pack_cache import cached_starter_pack
 
     if os.environ.get(OPENSPECLIB_DIR_VARIABLE):
-        return starter_pack()
+        return cached_starter_pack()
     return None
 
 
@@ -173,10 +175,11 @@ def open_leaves(source: MaterialPack | str | os.PathLike[str] | None) -> Materia
     path = source or os.environ.get(LEAF_PACK_VARIABLE)
     if path:
         return MaterialPack.load(path)
-    from orss.materials.starter import OPENSPECLIB_DIR_VARIABLE, starter_transmittance_pack
+    from orss.materials.starter import OPENSPECLIB_DIR_VARIABLE
+    from orss.services.pack_cache import cached_starter_transmittance_pack
 
     if os.environ.get(OPENSPECLIB_DIR_VARIABLE):
-        return starter_transmittance_pack()
+        return cached_starter_transmittance_pack()
     return None
 
 

@@ -116,7 +116,7 @@ At AOD 0.3 the satellite dark-target case reaches 7%. **Gas bands are worse and 
 - **GeoTIFF:** tifffile finds the tiles that cross the crop; each is wrapped as a one-tile TIFF in memory and decoded by Pillow's libtiff. This gives LZW, deflate and predictors, with bounded memory. A local round trip of float32 with predictor 3, deflate and LZW, was lossless; a file from another writer is not yet tested. Rejected: rasterio (licence); decoding whole files (a 10,812-square float tile is 470 MB). If wrapping proves fragile, the fallback is whole-image Pillow decoding under the 1 GiB cap.
 - **Coordinates:** only geographic WGS 84/NAD83/ETRS89 and UTM input; other systems are refused with the advice to reproject. Rejected: pyproj until a user needs another system.
 - **OSM XML:** refuse any DTD (entity expansion) and cap file size and element count; the PBF reader caps blob sizes as the format specifies.
-- **Existing matter, outside this package:** the installed macOS SciPy wheel bundles `libquadmath`, which is LGPL. SciPy is already a dependency, so the licence rule as written is not met today.
+- **Existing matter, outside this package:** the installed macOS SciPy wheel bundles `libquadmath`, which is LGPL. SciPy is already a dependency; the owner approved it as the one exception to the licence rule on 2026-12-21.
 
 ## 7. What OpenStreetMap scenes need (WP-2.10)
 
