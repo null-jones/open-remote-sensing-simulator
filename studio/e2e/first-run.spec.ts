@@ -29,9 +29,9 @@ async function served(env: Record<string, string | undefined>) {
 
 /**
  * The 3D view from the sensor, as it opens, is about as bright as the run's own picture: the
- * medians of the two (mostly ground) agree within 10 %.
+ * medians of the two (mostly ground) agree within `within`.
  */
-async function asBrightAsSimulated(page: Page, server: Server, run: string) {
+async function asBrightAsSimulated(page: Page, server: Server, run: string, within = 0.1) {
   const api = `${server.url}/api/v1/projects/example`;
   const made = (await (await page.request.get(`${api}/products`)).json()).products[0];
   const written = readFileSync(
@@ -57,7 +57,7 @@ async function asBrightAsSimulated(page: Page, server: Server, run: string) {
   const simulated = await median(written);
   await expect
     .poll(async () => Math.abs((await median(await view.screenshot())) / simulated - 1))
-    .toBeLessThan(0.1);
+    .toBeLessThan(within);
 }
 
 const simulate = (page: Page) => page.getByRole('button', { name: 'Simulate' });
@@ -162,7 +162,9 @@ base('the flat site simulates with Mitsuba alone', async ({ page }) => {
       'true',
     );
     await shot(page, '33-flat-site-true-colour');
-    await asBrightAsSimulated(page, server, 'flat_site_sentinel2');
+    // Seen from orbit, haze lifts this dark grass by about 14 %; the 3D view draws the
+    // surfaces alone.
+    await asBrightAsSimulated(page, server, 'flat_site_sentinel2', 0.2);
   } finally {
     await server.stop();
     server.dispose();
