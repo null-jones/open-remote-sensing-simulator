@@ -101,6 +101,14 @@ units (once, or once per channel), so that windows and products compare. `gamma`
 window `row`, `col`, `rows`, `cols` (default: the whole image; only its chunks are read). No-data
 is transparent. `image.json` gives the limits used, the window and the image size.
 
+**Flat images.** Without `p_low`, `p_high`, `lo` and `hi`, the range of a radiance or
+reflectance layer is at least 5 % of the middle value and twenty standard errors of its
+`radiance_noise_*nm` layer, shifted to stay between zero and the white of the run's quicklook
+where that is recorded. `widened` in `image.json` (header `X-Orss-Widened`) says when. Limits and
+percentiles that are given are used as they are.
+
+**Order.** Products are listed newest first, by when their store was written.
+
 **Pixel centres.** With downsample factor `f` (`downsample_factor`, header `X-Orss-Downsample`),
 image pixel `(i, j)` covers source rows `row + i*f` to `row + i*f + f - 1` and is centred on
 `row + i*f + (f - 1)/2` (columns likewise). The last block of a row or column may be partial: use

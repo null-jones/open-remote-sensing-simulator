@@ -1198,6 +1198,12 @@
             ],
             "title": "Wavelength Nm"
           },
+          "widened": {
+            "default": false,
+            "description": "The percentile limits were closer together than the sampling noise or a few per cent of the value, so they were set further apart.",
+            "title": "Widened",
+            "type": "boolean"
+          },
           "width": {
             "description": "Image width, pixels.",
             "title": "Width",
@@ -1267,6 +1273,18 @@
           "api_version": {
             "title": "Api Version",
             "type": "string"
+          },
+          "materials_problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why no material spectra can be used, or null.",
+            "title": "Materials Problem"
           },
           "orss_version": {
             "title": "Orss Version",
@@ -2230,6 +2248,21 @@
             "title": "Shape",
             "type": "array"
           },
+          "true_colour_bands": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Bands to show as red, green and blue for true colour.",
+            "title": "True Colour Bands"
+          },
           "unit": {
             "title": "Unit",
             "type": "string"
@@ -2435,6 +2468,11 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "needs_run": {
+            "default": false,
+            "title": "Needs Run",
+            "type": "boolean"
           },
           "parameters_schema": {
             "additionalProperties": {
@@ -3413,6 +3451,17 @@
             "description": "Changes when the plan picture may have changed.",
             "title": "Key",
             "type": "string"
+          },
+          "materials_problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Materials Problem"
           },
           "notes": {
             "default": [],
@@ -6890,9 +6939,15 @@
             "name": "p_low",
             "required": false,
             "schema": {
-              "default": 2.0,
-              "title": "P Low",
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "P Low"
             }
           },
           {
@@ -6900,9 +6955,15 @@
             "name": "p_high",
             "required": false,
             "schema": {
-              "default": 98.0,
-              "title": "P High",
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "P High"
             }
           },
           {
@@ -7144,9 +7205,15 @@
             "name": "p_low",
             "required": false,
             "schema": {
-              "default": 2.0,
-              "title": "P Low",
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "P Low"
             }
           },
           {
@@ -7154,9 +7221,15 @@
             "name": "p_high",
             "required": false,
             "schema": {
-              "default": 98.0,
-              "title": "P High",
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "P High"
             }
           },
           {
@@ -7317,6 +7390,11 @@
                 }
               },
               "X-Orss-Wavelengths-Nm": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Orss-Widened": {
                 "schema": {
                   "type": "string"
                 }

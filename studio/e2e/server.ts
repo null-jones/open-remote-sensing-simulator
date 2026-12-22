@@ -13,7 +13,7 @@ const SHOTS =
   process.env['ORSS_SHOTS'] ?? path.resolve(import.meta.dirname, '../test-results/shots');
 const PYTHON = path.join(ROOT, '.venv/bin/python');
 
-const freePort = () =>
+export const freePort = () =>
   new Promise<number>((resolve) => {
     const server = createServer().listen(0, '127.0.0.1', () => {
       const { port } = server.address() as { port: number };
@@ -25,7 +25,11 @@ export class Server {
   private child: ChildProcess | undefined;
   readonly workspace = mkdtempSync(path.join(tmpdir(), 'orss-e2e-'));
 
-  constructor(readonly port: number) {}
+  constructor(
+    readonly port: number,
+    private env: Record<string, string | undefined> = {},
+    private testOperations = true,
+  ) {}
 
   get url() {
     return `http://127.0.0.1:${this.port}`;
@@ -34,8 +38,12 @@ export class Server {
   async start() {
     this.child = spawn(
       path.join(ROOT, '.venv/bin/orss'),
-      ['serve', '--workspace', this.workspace, '--port', String(this.port), '--test-operations'],
-      { cwd: ROOT, stdio: 'ignore' },
+      [
+        'serve',
+        ...['--workspace', this.workspace, '--port', String(this.port)],
+        ...(this.testOperations ? ['--test-operations'] : []),
+      ],
+      { cwd: ROOT, stdio: 'ignore', env: { ...process.env, ...this.env } },
     );
     for (let i = 0; i < 600; i += 1) {
       const up = await fetch(`${this.url}/api/v1/info`).then(
