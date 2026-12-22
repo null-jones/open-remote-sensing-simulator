@@ -379,5 +379,5 @@ def test_large_mesh_files_count_towards_the_memory_before_a_run(tmp_path):
         }
         return SimpleNamespace(expanded_scene=SimpleNamespace(objects=objects))
 
-    assert mesh_memory_bytes(bundle("tree.glb", "tree.glb"), tmp_path) == 150_000_000
+    assert mesh_memory_bytes(bundle("tree.glb", "tree.glb"), tmp_path) == 200_000_000
     assert mesh_memory_bytes(bundle("pebble.glb", "absent.glb"), tmp_path) == 0

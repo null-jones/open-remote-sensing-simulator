@@ -162,8 +162,8 @@ def _surface_seconds(bundle: RunBundle, hits: float) -> float:
 
 
 #: Memory for each byte of a mesh file (a model is read and held once, whatever its copies):
-#: 600 000 triangles of a 29 MB library tree take about 400 MB.
-_BYTES_PER_MESH_BYTE = 15
+#: a grove of 420 library trees (86 MB of files) peaked at 2.8 GB with two threads.
+_BYTES_PER_MESH_BYTE = 20
 #: Below this the mesh files are within the figure for the process.
 _MESH_BYTES_NOTED = 100_000_000
 
