@@ -126,6 +126,31 @@ def test_scattering_depth_multiplies_each_point(syn, lines, fitted):
     )
 
 
+def test_the_points_do_not_turn_on_rounding(fitted):
+    """Relative noise of 1e-15, larger than the last-bit differences between machines."""
+    nu, train, fit = fitted
+    for seed in np.random.SeedSequence(11).spawn(5):
+        noise = np.random.default_rng(seed).standard_normal(train.shape)
+        again = fit_cell(
+            np.clip(train * (1 + 1e-15 * noise), 0, 1), np.ones(nu.size), tolerance=3e-3
+        )
+        np.testing.assert_array_equal(again.index, fit.index)
+        np.testing.assert_allclose(again.weight, fit.weight, rtol=0, atol=1e-6)
+
+
+def test_the_fit_finds_the_two_samples_that_make_the_mean():
+    """300 samples of two grey states in proportion 1 to 2, under 40 amounts of gas: two
+    points with weights 1/3 and 2/3 are exact, and one point is not."""
+    amounts = np.linspace(0.05, 3.0, 40)[:, np.newaxis]
+    depth = np.repeat([0.2, 2.0], [100, 200])
+    values = np.exp(-amounts * depth)
+    fit = fit_cell(values, np.ones(300), tolerance=1e-4)
+    assert sorted(depth[fit.index].tolist()) == [0.2, 2.0]
+    np.testing.assert_allclose(fit.weight[np.argsort(depth[fit.index])], [1 / 3, 2 / 3], rtol=1e-6)
+    with pytest.raises(GasFitError, match="1 points reach"):
+        fit_cell(values, np.ones(300), tolerance=1e-4, max_points=1)
+
+
 def test_solar_weighting_changes_the_target(syn):
     """A spectrum of two samples: the weights must follow the sample weights."""
     train = np.array([[1.0, 0.2], [1.0, 0.04]])

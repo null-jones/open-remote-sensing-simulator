@@ -42,6 +42,7 @@ __all__ = [
     "CorruptRevisionError",
     "DocumentNotFoundError",
     "DuplicateCollectionError",
+    "GasBuildError",
     "GasError",
     "GasFitError",
     "GridMismatchError",
@@ -817,6 +818,13 @@ class GasFitError(GasError):
     """No set of representative points meets the requested accuracy for a spectral cell."""
 
     code = "gas_fit_failed"
+
+
+class GasBuildError(AtmosphereError):
+    """The gas absorption table could not be built: missing key, failed or unusable download,
+    missing build dependency, or damaged build files."""
+
+    code = "gas_build_failed"
 
 
 class SolarPositionError(AtmosphereError):
