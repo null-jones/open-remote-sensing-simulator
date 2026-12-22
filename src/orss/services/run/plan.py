@@ -29,6 +29,7 @@ from orss.services.atmosphere import AtmosphereSetup, resolve_atmosphere
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_run
 from orss.services.run.accuracy import noise_wavelengths
+from orss.services.run.credits import AssetCredit, asset_credits
 from orss.services.run.estimate import (
     SKY_BASES,
     PreviewSettings,
@@ -80,6 +81,8 @@ class RunPlan:
     backend: RenderBackend
     pack_sha256: str | None
     attributions: tuple[object, ...]
+    #: who made the 3D models
+    credits: tuple[AssetCredit, ...]
     warnings: tuple[Issue, ...]
     geometry_problems: tuple[str, ...]
     preview: bool
@@ -355,6 +358,7 @@ def plan_run(
         backend,
         shas[0] if packs[0] is not None else None,
         tuple(attributions),
+        asset_credits(scene, base / scene_dir),
         tuple(dict.fromkeys(warnings)),
         tuple(f"{p.code}: {p.message}" for p in geometry.problems),
         preview,

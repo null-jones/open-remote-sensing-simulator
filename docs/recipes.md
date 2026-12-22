@@ -33,13 +33,14 @@ orss scene new car-park --bays 40 --set pixel_m=0.1 --out site/car_park.yaml
 
 * A scene names a mesh by a path beside itself, so the files used are copied to
   `assets/<category>/<id>/` next to the document (`documents/scenes/assets/` in a project), once
-  each, checked against the manifest's SHA-256, with each asset's `ATTRIBUTION.md`. A file that
+  each, checked against the manifest's SHA-256, with each asset's `asset.yaml` and
+  `ATTRIBUTION.md`. A file that
   is there and differs is not overwritten, and no link is followed. `--assets` or
   `ORSS_ASSET_LIBRARY` is the only way to name a library; the MCP server reads its own
   environment, and a document that is only returned (no project) has the simple shapes.
 * Each slot takes the material of the class in the manifest; slots that allow any car paint get
-  the car's colour. The document's `references` name every asset with author and licence. A run's
-  provenance does not yet carry them.
+  the car's colour. The document's `references` name every asset with author and licence, and a
+  run carries the credits on (see `docs/running.md`).
 * `pixel_m` is the ground pixel the scene is meant for. It chooses the level of detail (L1 up to
   0.15 m, else L0). An asset is used down to 0.75 of its `finest_pixel_m`, which is a judgement
   and no cliff; the description names those used below it. Finer than that it is left out.

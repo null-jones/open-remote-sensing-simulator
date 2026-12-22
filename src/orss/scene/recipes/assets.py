@@ -61,6 +61,7 @@ class Asset:
     slots: tuple[Slot, ...]
     levels: Mapping[str, Level]
     attribution: Path | None
+    manifest: Path
     author: str
     licence: str
     source_url: str
@@ -183,6 +184,7 @@ def _read(root: Path, manifest: Path) -> Asset | None:
             ),
             levels=levels,
             attribution=attribution if _plain_file(root, attribution) else None,
+            manifest=manifest,
             author=" ".join(str(source.get("author", "")).split())[:200],
             licence=" ".join(str(source.get("licence", "CC-BY-4.0")).split())[:80],
             source_url=" ".join(str(source.get("source_url", "")).split())[:500],
@@ -226,7 +228,7 @@ def _source(asset: Asset, level: str) -> bytes:
 def install_assets(
     document: Mapping[str, Any], library: AssetLibrary, directory: str | os.PathLike[str]
 ) -> list[str]:
-    """Copy the meshes ``document`` names, and their attributions, beside it.
+    """Copy the meshes ``document`` names, their manifests and attributions, beside it.
 
     ``directory`` is the one the document will lie in. Nothing is written unless everything can
     be: a file that is already there and differs, or a link on the way, is refused.
@@ -244,10 +246,13 @@ def install_assets(
         if level not in asset.levels:
             raise AssetLibraryError(f"asset {asset.id} has no level {level}")
         wanted[relative] = _source(asset, level)
+        folder = PurePosixPath(relative).parent
+        # a run reads title, author, licence and source from the manifest beside the mesh
+        wanted[str(folder / "asset.yaml")] = asset.manifest.read_bytes()[:MAX_MANIFEST_BYTES]
         if asset.attribution is not None:
-            wanted[str(PurePosixPath(relative).parent / "ATTRIBUTION.md")] = (
-                asset.attribution.read_bytes()[:MAX_MANIFEST_BYTES]
-            )
+            wanted[str(folder / "ATTRIBUTION.md")] = asset.attribution.read_bytes()[
+                :MAX_MANIFEST_BYTES
+            ]
     to_write: list[str] = []
     for relative, data in wanted.items():
         current = base
