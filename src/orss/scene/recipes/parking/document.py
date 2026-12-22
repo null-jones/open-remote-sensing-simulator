@@ -634,15 +634,24 @@ def _planting(
         counts[kind] = counts.get(kind, 0) + 1
         out.append((f"{kind}_{counts[kind]}", entry))
 
+    def clear(at: Point, reach: float) -> bool:
+        """Whether a crown of this radius stays off the buildings."""
+        square = segment_box((at[0] - reach, at[1]), (at[0] + reach, at[1]), 2 * reach)
+        return not any(overlaps(square, building) for building in site.buildings)
+
     def tree(at: Point, radius: float, foot: float) -> None:
         if trees:
             model = trees[int(rng.integers(len(trees)))]
             reach = math.hypot(model.length_m, model.width_m) / 2
             grown = float(rng.uniform(0.8, 1.0)) * min(1.0, radius / reach)
+            if not clear(at, max(model.length_m, model.width_m) / 2 * grown * math.sqrt(2)):
+                return
             put("tree", mesh_object(model, params.pixel_m, use, (at[0], at[1], foot),
                                     float(rng.uniform(0, 360)), "tree", scale=grown))  # fmt: skip
         else:
             size = mm(min(radius, 2.2) * float(rng.uniform(0.7, 1.0)))
+            if not clear(at, size * math.sqrt(2)):
+                return
             put("tree", _tree([mm(at[0]), mm(at[1])], size, size + 1.6, use))
 
     def shrub(at: Point, width: float, foot: float) -> None:
@@ -711,7 +720,7 @@ def _planting(
             soil = _Box(
                 box.x, box.y, box.length_m - 2 * _KERB_M, box.width_m - 2 * _KERB_M, box.angle_deg
             )
-            put("island", soil.solid(kerbed + 0.01, "island_surface", "island"))
+            put("island", soil.solid(0.01, "island_surface", "island", kerbed))
         planted(box, island, kerbed + 0.01)
 
     if site.street is not None:
@@ -733,10 +742,15 @@ def _buildings(params: CarParkParams, site: Site, use: Materials) -> list[Docume
         out.append(box.solid(height, "roof_surface", "building"))
         theta = math.radians(box.angle_deg)
         u = (math.cos(theta), math.sin(theta))
+        taken = Occupied()
         for _ in range(int(box.length_m * box.width_m // 120)):
             at = add((box.x, box.y), u, float(rng.uniform(-0.4, 0.4)) * box.length_m)
             at = add(at, left_of(u), float(rng.uniform(-0.3, 0.3)) * box.width_m)
             unit_box = _Box(at[0], at[1], 1.6, 1.2, box.angle_deg)
+            square = segment_box(add(at, u, -0.8), add(at, u, 0.8), 1.2)
+            if taken.hits(square):
+                continue
+            taken.add(square)
             out.append(unit_box.solid(0.8, use("metal"), "building", height))
     return out
 
@@ -769,8 +783,12 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
     for number, (name, entry) in enumerate(cars, start=1):
         entry["instance_id"] = number
         objects[name] = entry
-    for number, (name, entry) in enumerate(others, start=len(cars) + 1):
-        entry["instance_id"] = number
+    kerbs = len(cars) + 1  # one thing: its pieces meet at corners
+    for number, (name, entry) in enumerate(others, start=kerbs + 1):
+        if name == "kerb":
+            entry["instance_id"], entry["group"] = kerbs, "kerbs"
+        else:
+            entry["instance_id"] = number
         objects[name if name not in ("kerb", "building") else f"{name}_{number}"] = entry
 
     x0, y0, x1, y1 = site.extent
