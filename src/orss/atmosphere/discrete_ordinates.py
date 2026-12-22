@@ -1,0 +1,561 @@
+"""Multiple-scattering clear-sky backend on the PythonicDISORT discrete-ordinates solver.
+
+Plane-parallel layers of molecules (Rayleigh) and aerosol (Angstrom law, Henyey-Greenstein),
+with the same column optical properties as :mod:`orss.atmosphere.analytic`, solved scalar
+(polarisation is ignored) over a black surface, **without gas absorption**. Rayleigh optical
+depth is distributed by the pressure of the US Standard Atmosphere 1976, aerosol exponentially
+with a scale height. ``docs/physics/atmosphere.md`` derives the quantities and states the errors.
+
+Solver conventions (verified against the single-scattering formula in the tests): ``mu > 0``
+travels up; ``phi`` is the azimuth of propagation, the sunlight propagating at ``phi0 = 0``;
+``I0`` is the beam irradiance on a plane normal to it; phase-function moments are the unweighted
+``chi_l`` (``g^l`` for Henyey-Greenstein).
+
+The solver is PythonicDISORT (MIT licence), D. J. X. Ho, "PythonicDISORT: A Python
+reimplementation of the Discrete Ordinate Radiative Transfer package DISORT", Journal of Open
+Source Software 9(103), 6442 (2024), doi:10.21105/joss.06442 (citation not checked online).
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from importlib.metadata import version as package_version
+
+import numpy as np
+from numpy.polynomial.legendre import leggauss
+from numpy.typing import NDArray
+from PythonicDISORT.pydisort import pydisort
+from scipy.interpolate import CubicSpline, PchipInterpolator
+
+from orss.atmosphere._common import real_scalar
+from orss.atmosphere._sky_fit import SkyFit, bin_sky, sample_points
+from orss.atmosphere.analytic import (
+    MAX_ZENITH_DEG,
+    RAYLEIGH_SECOND_MOMENT,
+    aerosol_optical_depth,
+    rayleigh_optical_depth,
+)
+from orss.atmosphere.model import (
+    AtmosphereState,
+    AtmosphereTables,
+    IsotropicSky,
+    SkyBasis,
+    SunViewGeometry,
+)
+from orss.atmosphere.sky import TabulatedSky
+from orss.atmosphere.solar_irradiance import SolarSpectrum
+from orss.core import SpectralGrid
+from orss.errors import (
+    InvalidAnalyticArgumentError,
+    InvalidAtmosphereStateError,
+    InvalidGeometryError,
+    OutsideAnalyticValidityError,
+)
+
+__all__ = [
+    "MAX_ASYMMETRY",
+    "TOP_OF_ATMOSPHERE_M",
+    "DiscreteOrdinatesBackend",
+    "LayeredAtmosphere",
+    "default_backend",
+    "standard_pressure_hpa",
+]
+
+FloatArray = NDArray[np.float64]
+
+#: Height of the top of the model atmosphere above the surface, m.
+TOP_OF_ATMOSPHERE_M = 100_000.0
+#: Largest magnitude of the aerosol asymmetry parameter accepted.
+MAX_ASYMMETRY = 0.95
+# The solver refuses a single-scattering albedo of 1; 1e-6 below it changes fluxes by about
+# 1e-6 times the optical depth.
+_MAX_OMEGA = 1.0 - 1e-6
+_BASE_LEVELS_M = (0.0, 2e3, 5e3, 9e3, 15e3, 25e3, TOP_OF_ATMOSPHERE_M)
+_AEROSOL_QUANTILES = (0.75, 0.5, 0.25, 0.1, 0.02)
+_LEVEL_MERGE_M = 1.0
+
+_SKY_ERROR_TEXT = (
+    "sky radiance tabulated in 13 by 36 bins from the solver's own at chosen wavelengths "
+    "(irradiance on shaded surfaces within about 3 percent of the light they receive)"
+)
+
+# US Standard Atmosphere 1976: base geopotential height (m) and lapse rate (K/m) of each layer.
+_USSA_LAYERS = (
+    (0.0, -6.5e-3),
+    (11e3, 0.0),
+    (20e3, 1.0e-3),
+    (32e3, 2.8e-3),
+    (47e3, 0.0),
+    (51e3, -2.8e-3),
+    (71e3, -2.0e-3),
+)
+_USSA_GM_OVER_R = 9.80665 * 0.0289644 / 8.31432  # K/m
+
+
+def standard_pressure_hpa(altitude_m: float) -> float:
+    """Pressure of the US Standard Atmosphere 1976 at ``altitude_m``, hPa.
+
+    Equations, per layer of base ``h_b``, temperature ``T_b``, lapse ``L``::
+
+        p = p_b (T_b / (T_b + L (h - h_b)))^(g0 M / (R L))       (L != 0)
+        p = p_b exp(-g0 M (h - h_b) / (R T_b))                   (L == 0)
+
+    with ``p(0) = 1013.25`` hPa and ``T(0) = 288.15`` K. The argument is used as a geopotential
+    height (they differ by 1.6 % at 100 km, 0.2 % at 11 km), and the top layer is extrapolated
+    above 84.852 km, where the pressure is below 0.004 hPa.
+
+    Args:
+        altitude_m: height above sea level, m, finite and >= 0.
+
+    Raises:
+        InvalidAnalyticArgumentError: ``altitude_m`` negative or not finite.
+
+    Reference: U.S. Standard Atmosphere, 1976 (NOAA/NASA/USAF); constants recalled, checked in
+    the tests against the tabulated layer-base pressures.
+    """
+    altitude = real_scalar(
+        "altitude_m",
+        altitude_m,
+        lo=0.0,
+        hi=None,
+        lo_inclusive=True,
+        hi_inclusive=False,
+        error=InvalidAnalyticArgumentError,
+    )
+    pressure, temperature = 1013.25, 288.15
+    for index, (base, lapse) in enumerate(_USSA_LAYERS):
+        upper = _USSA_LAYERS[index + 1][0] if index + 1 < len(_USSA_LAYERS) else math.inf
+        step = min(altitude, upper) - base
+        if lapse == 0.0:
+            pressure *= math.exp(-_USSA_GM_OVER_R * step / temperature)
+        else:
+            top = temperature + lapse * step
+            pressure *= (temperature / top) ** (_USSA_GM_OVER_R / lapse)
+            temperature = top
+        if altitude <= upper:
+            break
+    return pressure
+
+
+def default_backend(
+    solar_1au: SolarSpectrum, aerosol_scale_height_m: float = 2000.0
+) -> DiscreteOrdinatesBackend:
+    """The atmosphere backend to use unless a preview is asked for: multiple scattering.
+
+    ``aerosol_scale_height_m`` is the atmosphere document's field of the same name.
+    :class:`~orss.atmosphere.analytic.AnalyticBackend` is the explicit preview: faster, single
+    scattering, and tens of percent low.
+    """
+    return DiscreteOrdinatesBackend(solar_1au, aerosol_scale_height_m=aerosol_scale_height_m)
+
+
+@dataclass(frozen=True)
+class LayeredAtmosphere:
+    """The vertical distribution: fractions of each column that lie below a height.
+
+    Rayleigh: ``(p(h0) - p(h0 + h)) / (p(h0) - p(h0 + top))`` of :func:`standard_pressure_hpa`,
+    with ``h0`` the height at which the standard atmosphere has the surface pressure (0 at
+    1013.25 hPa and above), so that a high site sees the profile above itself. Aerosol, from
+    the surface: ``(1 - exp(-h / H)) / (1 - exp(-top / H))``.
+
+    Attributes:
+        aerosol_scale_height_m: ``H``, m.
+        surface_pressure_hpa: hPa, > 0.
+    """
+
+    aerosol_scale_height_m: float
+    surface_pressure_hpa: float = 1013.25
+
+    @property
+    def site_altitude_m(self) -> float:
+        """``h0``, m above sea level of the standard atmosphere, >= 0."""
+        if self.surface_pressure_hpa >= standard_pressure_hpa(0.0):
+            return 0.0
+        low, high = 0.0, TOP_OF_ATMOSPHERE_M
+        for _ in range(60):
+            middle = 0.5 * (low + high)
+            if standard_pressure_hpa(middle) > self.surface_pressure_hpa:
+                low = middle
+            else:
+                high = middle
+        return 0.5 * (low + high)
+
+    def rayleigh_fraction_below(self, altitude_m: float) -> float:
+        """Fraction of the Rayleigh optical depth below ``altitude_m`` (above the surface)."""
+        site = self.site_altitude_m
+        ground = standard_pressure_hpa(site)
+        here = standard_pressure_hpa(site + min(altitude_m, TOP_OF_ATMOSPHERE_M))
+        return (ground - here) / (ground - standard_pressure_hpa(site + TOP_OF_ATMOSPHERE_M))
+
+    def aerosol_fraction_below(self, altitude_m: float) -> float:
+        """Fraction of the aerosol optical depth below ``altitude_m``."""
+        height = self.aerosol_scale_height_m
+        return math.expm1(-min(altitude_m, TOP_OF_ATMOSPHERE_M) / height) / math.expm1(
+            -TOP_OF_ATMOSPHERE_M / height
+        )
+
+    def levels_m(self, sensor_altitude_m: float | None) -> list[float]:
+        """Layer boundaries, m, from the top down to the surface, including the sensor's."""
+        levels = set(_BASE_LEVELS_M)
+        levels.update(
+            min(-self.aerosol_scale_height_m * math.log(q), TOP_OF_ATMOSPHERE_M)
+            for q in _AEROSOL_QUANTILES
+        )
+        kept: list[float] = []
+        for level in sorted(levels):
+            if not kept or level - kept[-1] > _LEVEL_MERGE_M:
+                kept.append(level)
+        if (
+            sensor_altitude_m is not None
+            and sensor_altitude_m < TOP_OF_ATMOSPHERE_M
+            and all(abs(sensor_altitude_m - k) > _LEVEL_MERGE_M for k in kept)
+        ):
+            kept.append(sensor_altitude_m)
+        return sorted(kept, reverse=True)
+
+
+@dataclass(frozen=True, slots=True)
+class _Node:
+    """Solver results at one wavelength, per unit extraterrestrial irradiance."""
+
+    path: float
+    diffuse_irradiance: float
+    upward_diffuse: float
+    spherical_albedo: float
+    sky_bins: FloatArray
+
+
+def _interpolate(nodes_nm: FloatArray, values: FloatArray, wavelength_nm: FloatArray) -> FloatArray:
+    """Interpolate a non-negative quantity in ``ln(wavelength)``: a cubic spline of its
+    logarithm, or a monotone (shape-preserving) interpolant where it reaches zero."""
+    if nodes_nm.size == wavelength_nm.size:
+        return values
+    x, target = np.log(nodes_nm), np.log(wavelength_nm)
+    result: FloatArray
+    if (values > 1e-12).all():
+        result = np.exp(CubicSpline(x, np.log(values))(target))
+    else:
+        result = np.maximum(PchipInterpolator(x, values)(target), 0.0)
+    return result
+
+
+@dataclass(frozen=True)
+class DiscreteOrdinatesBackend:
+    """Scalar multiple-scattering clear-sky tables (no gas absorption, polarisation ignored).
+
+    Each wavelength node takes two solves: the sunlit atmosphere (path radiance at the sensor
+    level, sky radiance and diffuse irradiance at the surface) and the atmosphere lit from
+    below by a unit isotropic radiance (total upward transmittance into the view direction and
+    spherical albedo), both over a black surface. Nodes are spaced geometrically in wavelength
+    and the results interpolated; direct transmittances are computed at every wavelength.
+
+    The sky basis is the isotropic shape and up to ``sky_shapes``
+    :class:`~orss.atmosphere.sky.TabulatedSky`, the solver's own sky at wavelengths chosen for
+    the case. Every wavelength is fitted to them with non-negative coefficients whose diffuse
+    horizontal irradiance is the solver's.
+
+    Attributes:
+        solar_1au: solar irradiance at 1 AU (see
+            :class:`~orss.atmosphere.analytic.AnalyticBackend`).
+        aerosol_scale_height_m: scale height of the aerosol, m, in [100, 20000].
+        streams: number of discrete ordinates, even, in [8, 64].
+        wavelength_nodes: number of wavelengths solved, in [4, 4000]; a grid with no more
+            wavelengths is solved at every one.
+        sky_shapes: largest number of tabulated sky shapes, in [1, 12].
+
+    Raises:
+        InvalidAnalyticArgumentError: a setting outside its range.
+    """
+
+    solar_1au: SolarSpectrum
+    aerosol_scale_height_m: float = 2000.0
+    streams: int = 32
+    wavelength_nodes: int = 32
+    sky_shapes: int = 8
+
+    def __post_init__(self) -> None:
+        height = real_scalar(
+            "aerosol_scale_height_m",
+            self.aerosol_scale_height_m,
+            lo=100.0,
+            hi=20000.0,
+            lo_inclusive=True,
+            hi_inclusive=True,
+            error=InvalidAnalyticArgumentError,
+        )
+        object.__setattr__(self, "aerosol_scale_height_m", height)
+        for name, lo, hi in (
+            ("streams", 8, 64),
+            ("wavelength_nodes", 4, 4000),
+            ("sky_shapes", 1, 12),
+        ):
+            value = getattr(self, name)
+            if not isinstance(value, int) or not lo <= value <= hi:
+                raise InvalidAnalyticArgumentError(
+                    f"{name} must be an integer in [{lo}, {hi}], got {value!r}"
+                )
+        if self.streams % 2:
+            raise InvalidAnalyticArgumentError(f"streams must be even, got {self.streams}")
+
+    @property
+    def name(self) -> str:
+        """``"discrete-ordinates"``."""
+        return "discrete-ordinates"
+
+    @property
+    def version(self) -> str:
+        """Algorithm version, the solver's version, every setting that changes the output, and
+        the solar digest."""
+        return (
+            f"3+PythonicDISORT{package_version('PythonicDISORT')}"
+            f"+H{self.aerosol_scale_height_m!r}+s{self.streams}+n{self.wavelength_nodes}+k{self.sky_shapes}"
+            f"+{self.solar_1au.digest()[:12]}"
+        )
+
+    def _approximation(self, sensor_altitude_m: float | None) -> str:
+        """The tables' account of what was left out, with the sizes measured for it."""
+        parts = [
+            "multiple scattering (discrete ordinates)",
+            "polarisation ignored (blue path radiance typically 2 to 4.5 percent low)",
+            "no gas absorption",
+            _SKY_ERROR_TEXT,
+        ]
+        if sensor_altitude_m is not None:
+            parts.append(
+                f"sensor inside the atmosphere, assumed aerosol scale height "
+                f"{self.aerosol_scale_height_m:g} m"
+            )
+        return "; ".join(parts)
+
+    def compute(
+        self, state: AtmosphereState, geometry: SunViewGeometry, grid: SpectralGrid
+    ) -> AtmosphereTables:
+        """Tables for ``state`` and ``geometry`` on ``grid``.
+
+        A ``sensor_altitude_m`` of ``None`` or at least :data:`TOP_OF_ATMOSPHERE_M` is a sensor
+        above the atmosphere. Below, path radiance and both upward transmittances are those
+        between the surface and that height.
+
+        Raises:
+            InvalidSolarSpectrumError: the solar spectrum does not cover the bins of ``grid``.
+            OutsideAnalyticValidityError: a zenith angle above 70 degrees (plane-parallel),
+                ``|g|`` above :data:`MAX_ASYMMETRY`, or a wavelength outside 250-2600 nm.
+        """
+        if not isinstance(state, AtmosphereState):
+            raise InvalidAtmosphereStateError("state must be an AtmosphereState")
+        if not isinstance(geometry, SunViewGeometry):
+            raise InvalidGeometryError("geometry must be a SunViewGeometry")
+        for label, zenith in (
+            ("solar_zenith_deg", geometry.solar_zenith_deg),
+            ("view_zenith_deg", geometry.view_zenith_deg),
+        ):
+            if zenith > MAX_ZENITH_DEG:
+                raise OutsideAnalyticValidityError(
+                    f"{label} must be at most {MAX_ZENITH_DEG:g} degrees (plane-parallel "
+                    f"atmosphere), got {zenith!r}"
+                )
+        if abs(state.aerosol_asymmetry) > MAX_ASYMMETRY:
+            raise OutsideAnalyticValidityError(
+                f"aerosol_asymmetry must be in [-{MAX_ASYMMETRY}, {MAX_ASYMMETRY}] for the "
+                f"discrete-ordinates backend, got {state.aerosol_asymmetry!r}"
+            )
+        wavelength = grid.wavelength_nm
+        toa = self.solar_1au.on_grid(grid).values / geometry.earth_sun_distance_au**2
+        profile = LayeredAtmosphere(self.aerosol_scale_height_m, state.surface_pressure_hpa)
+        altitude = geometry.sensor_altitude_m
+        if altitude is not None and altitude >= TOP_OF_ATMOSPHERE_M:
+            altitude = None
+
+        tau_r = rayleigh_optical_depth(wavelength, state.surface_pressure_hpa)
+        tau_a = aerosol_optical_depth(wavelength, state.aod_550nm, state.angstrom_exponent)
+        tau = tau_r + tau_a
+        if altitude is None:
+            tau_below = tau
+        else:
+            tau_below = tau_r * profile.rayleigh_fraction_below(altitude) + (
+                tau_a * profile.aerosol_fraction_below(altitude)
+            )
+        mu0, mu = geometry.cos_solar_zenith, geometry.cos_view_zenith
+        direct = toa * np.exp(-tau / mu0)
+        t_up = np.exp(-tau_below / mu)
+
+        if wavelength.size <= self.wavelength_nodes:
+            nodes_nm = np.asarray(wavelength, dtype=np.float64)
+        else:
+            nodes_nm = np.geomspace(wavelength[0], wavelength[-1], self.wavelength_nodes)
+            nodes_nm[0], nodes_nm[-1] = wavelength[0], wavelength[-1]
+        solver = _Solver(self, state, geometry, profile, altitude)
+        solved = [solver.solve(float(node)) for node in nodes_nm]
+
+        def spectral(values: list[float]) -> FloatArray:
+            return _interpolate(nodes_nm, np.array(values), wavelength)
+
+        e_diff = spectral([n.diffuse_irradiance for n in solved])
+        fit = SkyFit(
+            np.stack([n.sky_bins for n in solved]),
+            np.array([n.diffuse_irradiance for n in solved]),
+            self.sky_shapes,
+        )
+        targets = fit.targets
+        if nodes_nm.size != wavelength.size:
+            targets = CubicSpline(np.log(nodes_nm), targets, axis=0)(np.log(wavelength))
+        coeff = fit.coefficients(targets, e_diff)
+        azimuth = geometry.solar_azimuth_deg
+        bases: tuple[SkyBasis, ...] = (
+            IsotropicSky(),
+            *(TabulatedSky(azimuth, shape.tolist()) for shape in fit.shapes),
+        )
+
+        # The diffuse part alone is interpolated: the direct part is exact at every wavelength.
+        t_diffuse = np.minimum(spectral([n.upward_diffuse for n in solved]), 1.0 - t_up)
+
+        return AtmosphereTables.from_simple_products(
+            grid=grid,
+            solar_irradiance_toa_w_m2_nm=toa,
+            direct_irradiance_normal_w_m2_nm=direct,
+            sky_bases=bases,
+            sky_radiance_coeff_w_m2_sr_nm=coeff * toa,
+            transmittance_up=t_up,
+            transmittance_up_diffuse=t_diffuse,
+            path_radiance_w_m2_sr_nm=toa * spectral([n.path for n in solved]),
+            spherical_albedo=np.clip(spectral([n.spherical_albedo for n in solved]), 0.0, 1.0),
+            state=state,
+            geometry=geometry,
+            backend_name=self.name,
+            backend_version=self.version,
+            solar_label=self.solar_1au.label,
+            solar_is_synthetic=self.solar_1au.is_synthetic,
+            approximation=self._approximation(altitude),
+        )
+
+
+class _Solver:
+    """Everything that does not depend on wavelength, and the two solves at one wavelength."""
+
+    def __init__(
+        self,
+        backend: DiscreteOrdinatesBackend,
+        state: AtmosphereState,
+        geometry: SunViewGeometry,
+        profile: LayeredAtmosphere,
+        altitude_m: float | None,
+    ) -> None:
+        self.state = state
+        self.streams = backend.streams
+        self.altitude_m = altitude_m
+        levels = profile.levels_m(altitude_m)
+        below_r = np.array([profile.rayleigh_fraction_below(h) for h in levels])
+        below_a = np.array([profile.aerosol_fraction_below(h) for h in levels])
+        self.share_r = -np.diff(below_r)
+        self.share_a = -np.diff(below_a)
+        self.below_r = 1.0 if altitude_m is None else profile.rayleigh_fraction_below(altitude_m)
+        self.below_a = 1.0 if altitude_m is None else profile.aerosol_fraction_below(altitude_m)
+        # Share of each layer below the sensor, linear within a layer (for the gas seam).
+        top, base = np.array(levels[:-1]), np.array(levels[1:])
+        height = math.inf if altitude_m is None else altitude_m
+        self.below_share = np.clip((height - base) / (top - base), 0.0, 1.0)
+
+        self.mu0 = geometry.cos_solar_zenith
+        nodes = 0.5 * (leggauss(self.streams // 2)[0] + 1.0)
+        if np.min(np.abs(nodes - self.mu0)) < 1e-6:  # the solver is singular at a coincidence
+            self.mu0 += 2e-6
+        self.mu = geometry.cos_view_zenith
+        # Azimuth of propagation of the view ray relative to that of the sunlight.
+        self.view_phi = math.radians(
+            geometry.view_azimuth_deg - geometry.solar_azimuth_deg - 180.0
+        ) % (2.0 * math.pi)
+
+        g = state.aerosol_asymmetry
+        count = self.streams + 1
+        if g != 0.0:
+            count = max(count, math.ceil(math.log(1e-7) / math.log(abs(g))) + 1)
+        self.chi_a = g ** np.arange(count, dtype=np.float64)
+        self.chi_r = np.zeros(count)
+        self.chi_r[0], self.chi_r[2] = 1.0, RAYLEIGH_SECOND_MOMENT
+
+    def layers(
+        self, wavelength_nm: float, absorption: FloatArray | None = None
+    ) -> tuple[FloatArray, FloatArray, FloatArray, FloatArray, float, float, FloatArray]:
+        """The solver's inputs at one wavelength, from the top down: cumulative optical depth,
+        single-scattering albedo, phase-function moments and delta-M fraction of each layer;
+        then the column Rayleigh and aerosol optical depths and the layers' gas absorption."""
+        state = self.state
+        at = np.array([wavelength_nm])
+        tau_r = float(rayleigh_optical_depth(at, state.surface_pressure_hpa)[0])
+        tau_a = float(aerosol_optical_depth(at, state.aod_550nm, state.angstrom_exponent)[0])
+        gas = np.zeros_like(self.share_r) if absorption is None else absorption
+        layer_r = tau_r * self.share_r
+        layer_a = tau_a * self.share_a
+        extinction = layer_r + layer_a + gas
+        scatter_a = state.aerosol_single_scattering_albedo * layer_a
+        scatter = layer_r + scatter_a
+        boundaries = np.cumsum(extinction)
+        omega = np.minimum(scatter / extinction, _MAX_OMEGA)
+        moments = (np.outer(layer_r, self.chi_r) + np.outer(scatter_a, self.chi_a)) / scatter[
+            :, np.newaxis
+        ]
+        moments[:, 0] = 1.0
+        forward = np.maximum(moments[:, self.streams], 0.0)
+
+        return boundaries, omega, moments, forward, tau_r, tau_a, gas
+
+    def solve(self, wavelength_nm: float, absorption: FloatArray | None = None) -> _Node:
+        """Both solves at one wavelength, or at one monochromatic point of an absorbing gas.
+
+        ``absorption`` is the gas absorption optical depth of each layer, from the top down
+        (the layers of ``LayeredAtmosphere.levels_m(sensor altitude)``), or ``None``. It is the
+        seam for a gas model; the tables of this backend do not use it.
+        """
+        boundaries, omega, moments, forward, tau_r, tau_a, gas = self.layers(
+            wavelength_nm, absorption
+        )
+        bottom = float(boundaries[-1])
+        below = tau_r * self.below_r + tau_a * self.below_a + float(gas @ self.below_share)
+        sensor_tau = 0.0 if self.altitude_m is None else min(max(bottom - below, 0.0), bottom)
+
+        sun = pydisort(
+            boundaries,
+            omega,
+            moments,
+            self.mu0,
+            1.0,
+            0.0,
+            self.streams,
+            f_arr=forward,
+            NT_cor=True,
+            interpolate_mu=True,
+        )
+        lit = pydisort(
+            boundaries,
+            omega,
+            moments,
+            self.mu0,
+            0.0,
+            0.0,
+            self.streams,
+            b_pos=1.0,
+            f_arr=forward,
+            NFourier=1,
+            interpolate_mu=True,
+        )
+        # A sensor on the surface looks at the surface through nothing.
+        on_ground = self.altitude_m is not None and self.altitude_m <= 0.0
+        path = 0.0
+        upward_diffuse = 0.0
+        if not on_ground:
+            path = max(_value(sun[4](self.mu, sensor_tau, self.view_phi)), 0.0)
+            # All the light seen from the unit source, less what arrives unscattered.
+            total = min(_value(lit[4](self.mu, sensor_tau, 0.0)), 1.0)
+            upward_diffuse = max(total - math.exp(-below / self.mu), 0.0)
+        diffuse = max(float(np.ravel(sun[2](bottom)[0])[0]), 0.0)
+        albedo = min(max(float(np.ravel(lit[2](bottom)[0])[0]) / math.pi, 0.0), 1.0)
+
+        mu, from_sun, _, _ = sample_points()
+        sky = np.asarray(sun[4](-mu, bottom, from_sun), dtype=np.float64)
+        sky_bins = bin_sky(np.maximum(sky.reshape(mu.size, from_sun.size), 0.0))
+        return _Node(path, diffuse, upward_diffuse, albedo, sky_bins)
+
+
+def _value(array: object) -> float:
+    return float(np.ravel(np.asarray(array, dtype=np.float64))[0])

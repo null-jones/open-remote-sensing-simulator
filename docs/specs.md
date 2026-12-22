@@ -571,6 +571,7 @@ documents are passed to `validate_run_documents`, these rules apply:
 | `spectrum_outside_grid` | a tabulated material does not cover the bands' core supports | it does not cover the whole grid |
 | `missing_dependency` | `dn` requested, the sensor has no aperture | |
 | `elevation_mismatch` | | scene origin height and atmosphere surface elevation differ by more than 200 m |
+| `aerosol_profile_sensitive` | | sensor below 3000 m and `aod_550nm` above 0.3, and no `aerosol_scale_height_m` given: the aerosol scale height can change at-sensor radiance by up to 14 % |
 
 Resolving an atmosphere for a backend (`orss.services.atmosphere.resolve_atmosphere`) adds
 `not_honoured` and `approximated` warnings and `unsupported_by_backend` errors; see
