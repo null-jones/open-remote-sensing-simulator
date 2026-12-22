@@ -2,10 +2,12 @@
 
 import math
 from collections import Counter
+from typing import Any
 
 import numpy as np
 import pytest
 
+from orss.scene import polygon as polygon_module
 from orss.scene.polygon import (
     MAX_CORNERS,
     ROOF,
@@ -217,3 +219,28 @@ def test_crossing_says_which_edge_and_where() -> None:
 def test_top_below_base_is_refused() -> None:
     with pytest.raises(PolygonError, match="above the base"):
         extrude(make_polygon(SQUARE), 3.0, 3.0)
+
+
+def test_a_long_zigzag_is_triangulated_with_few_ear_tests(monkeypatch: pytest.MonkeyPatch) -> None:
+    # the reviewer's worst case: walking round the ring again and again was cubic
+    tests = 0
+    real = polygon_module._is_ear
+
+    def counted(*args: Any) -> bool:
+        nonlocal tests
+        tests += 1
+        return real(*args)
+
+    monkeypatch.setattr(polygon_module, "_is_ear", counted)
+    n = 500
+    zigzag = [[float(k), 5.0 if k % 2 else 0.0] for k in range(n // 2)]
+    ring = zigzag + [[x, y + 0.5] for x, y in zigzag[::-1]]
+    shape = make_polygon(ring)
+    faces = triangulate(shape)
+    assert len(faces) == n - 2
+    a, b, c = (shape.points_m[faces[:, k]] for k in range(3))
+    areas = ((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0]) / 2
+    assert (areas > 0).all()
+    assert areas.sum() == pytest.approx(shape.area_m2, rel=1e-12)
+    # every corner once, and two more for each ear cut
+    assert tests <= 3 * n
