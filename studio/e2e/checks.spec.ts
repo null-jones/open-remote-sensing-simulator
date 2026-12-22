@@ -119,6 +119,31 @@ test('the check in a narrow window, with unsaved edits and no server', async ({
   await expect(checks(page).getByRole('heading', { name: 'No layout problems' })).toBeVisible();
 });
 
+test('a problem that names a group, and objects partly in view', async ({ page, request }) => {
+  await project(request, 'grouped');
+  await openRun(page, 'grouped');
+  await theirs(request, 'grouped', (t) =>
+    t
+      // Two panels made one thing, far outside the picture; the third across its edge.
+      .replace(/^( +)instance_id: [12]$/gm, '$1instance_id: 1\n$1group: target')
+      .replace('[-40.0, 0.0, 0.01]', '[9000.0, 0.0, 0.01]')
+      .replace('[0.0, 0.0, 0.01]', '[9020.0, 0.0, 0.01]')
+      .replace('[40.0, 0.0, 0.01]', '[1280.0, 0.0, 0.01]'),
+  );
+  const panel = checks(page);
+  await expect(panel.getByRole('heading', { name: '1 layout problem' })).toBeVisible();
+  const partly = panel.getByRole('region', { name: 'Partly in view' });
+  await expect(partly.getByRole('heading', { name: '1 partly in view' })).toBeVisible();
+  await expect(partly.getByRole('link', { name: /panel_bright line \d+/ })).toBeVisible();
+  await shot(page, '39-run-check-group-and-partly');
+
+  await panel
+    .getByRole('list', { name: 'Layout problems' })
+    .getByRole('link', { name: /^target line \d+/ })
+    .click();
+  await expect(page.locator('.cm-activeLine')).toContainText('panel_dark:');
+});
+
 const banner = (page: Page) => page.getByRole('region', { name: 'Files changed by hand' });
 
 test('a hand edit is shown and taken in, by keyboard', async ({ page, request, server }) => {

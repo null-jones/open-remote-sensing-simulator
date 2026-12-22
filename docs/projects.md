@@ -440,6 +440,7 @@ changed once released) and may carry structured data in `details`.
 |---|---|---|
 | `corrupt_revision` | `CorruptRevisionError` | A revision record or content file does not match its hash, or a revision is missing from the sequence. |
 | `document_edited` | `DocumentEditedError` | A file under `documents/` was edited by hand, so a save would overwrite it; see [Hand edits](#hand-edits). `details`: `kind`, `name`. |
+| `hand_edit_not_discardable` | `HandEditNotDiscardableError` | Discarding a hand edit over HTTP or the Studio would destroy work no copy can be kept of (too large, unreadable), or there is no saved revision to put back. Move the file away yourself. |
 | `draft_not_found` | `DraftNotFoundError` | A `draft_id` is unknown, expired or of another document. |
 | `document_not_found` | `DocumentNotFoundError` | The project has no document of that kind and name; the message lists the ones it has. |
 | `invalid_argument` | `InvalidArgumentError` | An argument is unusable (a flag, a page size, a message or name that is too long). |

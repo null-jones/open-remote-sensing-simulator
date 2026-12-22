@@ -143,7 +143,9 @@ function Review(props: {
               <b>Take it in</b> saves the file as a new revision, in the standard form.
             </p>
             <p className={data.recovery === 'history' ? '' : 'caution'} id="discard-note">
-              <b>Discard</b> puts the saved revision back in the file. {data.recovery_note}
+              <b>Discard</b>{' '}
+              {data.can_discard ? 'puts the saved revision back in the file.' : 'is not offered.'}{' '}
+              {data.recovery_note}
             </p>
           </>
         )}
@@ -162,7 +164,7 @@ function Review(props: {
           disabled={!data?.can_discard || busy}
           onClick={() => discard.mutate(data!.digest)}
         >
-          {data && data.recovery !== 'history'
+          {data?.can_discard && data.recovery !== 'history'
             ? 'Discard (not kept in history)'
             : 'Discard the change'}
         </button>

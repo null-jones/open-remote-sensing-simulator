@@ -1695,6 +1695,11 @@ export interface components {
             out_of_view?: number | null;
             /** Partly In View */
             partly_in_view?: number | null;
+            /**
+             * Partly In View Names
+             * @default []
+             */
+            partly_in_view_names: string[];
             /** Total */
             total: number;
         };
@@ -2190,6 +2195,11 @@ export interface components {
              * @default []
              */
             notes: string[];
+            /**
+             * Partly In View
+             * @default []
+             */
+            partly_in_view: components["schemas"]["ObjectSource"][];
             /**
              * Problems
              * @default []

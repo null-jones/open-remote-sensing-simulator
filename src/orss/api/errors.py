@@ -39,6 +39,7 @@ _CONFLICT = (
     "patch_test_failed",
     "store_changed",
     "document_edited",
+    "hand_edit_not_discardable",
 )
 _INVALID = (
     "invalid_project",

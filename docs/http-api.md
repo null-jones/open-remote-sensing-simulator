@@ -58,7 +58,7 @@ invalid document is a 422, except in a dry run, which answers 200 with `valid: f
 | `GET /file-edits` | files under `documents/` that do not hold their document's current revision |
 | `GET /documents/{kind}/{name}/file` | that file's difference, whether it can be taken in, and where discarding would leave it |
 | `POST /documents/{kind}/{name}/file/take-in` | saves it as a revision; 422 if it does not validate |
-| `POST /documents/{kind}/{name}/file/discard` | needs the `digest` seen (409 if the file changed since) |
+| `POST /documents/{kind}/{name}/file/discard` | needs the `digest` seen (409 if the file changed since; 409 `hand_edit_not_discardable` if the text could not be kept) |
 
 The check and the plan wait in the same queue as images (503 `busy` when it is full). Discard
 saves a valid edit as a revision and then restores the previous one, so it stays in the history;

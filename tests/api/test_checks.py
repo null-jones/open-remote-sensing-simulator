@@ -1,5 +1,6 @@
 """WP-2.2b: run checks, plan and hand-edited files over HTTP."""
 
+import os
 from pathlib import Path
 
 import httpx
@@ -11,6 +12,7 @@ from orss.api import server as api_server
 from orss.cli.main import app as cli
 from orss.services.geometry.models import GeometryProblem
 from orss.services.geometry.report import _lines, _locate
+from orss.services.specs.serialization import MAX_DOCUMENT_BYTES
 
 DOCUMENTS = "/projects/survey/documents"
 RUN = "/projects/survey/runs/s2"
@@ -188,10 +190,32 @@ def test_a_file_never_saved_can_be_taken_in_but_not_discarded(
     refused = client.post(
         f"{DOCUMENTS}/scene/handmade/file/discard", json={"digest": shown["digest"]}
     )
-    assert refused.status_code == 404
+    assert (refused.status_code, refused.json()["code"]) == (409, "hand_edit_not_discardable")
     assert path.exists()
     assert client.post(f"{DOCUMENTS}/scene/handmade/file/take-in", json={}).status_code == 200
     assert client.get(f"{DOCUMENTS}/scene/handmade/file").status_code == 404
+
+
+@pytest.mark.parametrize("why", ["too-large", "unreadable"])
+def test_work_that_cannot_be_kept_is_never_discarded(
+    client: httpx.Client, server: Server, run: None, why: str
+) -> None:
+    path = scene_file(server)
+    edited = path.read_text() + "# " + "x" * (MAX_DOCUMENT_BYTES if why == "too-large" else 1)
+    path.write_text(edited)
+    if why == "unreadable":
+        path.chmod(0o200)
+        if os.access(path, os.R_OK):  # pragma: no cover - running as root
+            pytest.skip("permissions do not stop this user reading")
+    try:
+        shown = client.get(FILE).json()
+        assert (shown["can_discard"], shown["recovery"]) == (False, "none")
+        assert "yourself" in shown["recovery_note"]
+        refused = client.post(f"{FILE}/discard", json={"digest": shown["digest"]})
+        assert (refused.status_code, refused.json()["code"]) == (409, "hand_edit_not_discardable")
+    finally:
+        path.chmod(0o644)
+    assert path.read_text() == edited
 
 
 def test_serve_says_how_to_build_the_studio(

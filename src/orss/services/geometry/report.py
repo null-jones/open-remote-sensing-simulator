@@ -74,6 +74,8 @@ class RunReport(_Model):
     summary: RunSummary
     counts: ObjectCounts
     problems: tuple[LocatedProblem, ...] = ()
+    partly_in_view: tuple[ObjectSource, ...] = ()
+    """``counts.partly_in_view_names`` (the first few), with where each is written."""
     notes: tuple[str, ...] = ()
     warnings: tuple[IssueInfo, ...] = ()
     """Warnings of the documents themselves."""
@@ -104,9 +106,11 @@ def _lines(text: str) -> dict[tuple[str, str], _Place]:
     return found
 
 
-def _locate(problem: GeometryProblem, lines: dict[tuple[str, str], _Place]) -> LocatedProblem:
+def _sources(
+    names: tuple[str, ...], lines: dict[tuple[str, str], _Place]
+) -> tuple[ObjectSource, ...]:
     sources = []
-    for name in problem.objects:
+    for name in names:
         # A scatter copy is called "<entry>-0001"; a problem may name a group.
         places = (
             ("objects", name),
@@ -116,8 +120,15 @@ def _locate(problem: GeometryProblem, lines: dict[tuple[str, str], _Place]) -> L
         )
         section, key, line = next((lines[p] for p in places if p in lines), (None, None, None))
         sources.append(ObjectSource(id=name, section=section, key=key, line=line))
+    return tuple(sources)
+
+
+def _locate(problem: GeometryProblem, lines: dict[tuple[str, str], _Place]) -> LocatedProblem:
     return LocatedProblem(
-        code=problem.code, message=problem.message, count=problem.count, objects=tuple(sources)
+        code=problem.code,
+        message=problem.message,
+        count=problem.count,
+        objects=_sources(problem.objects, lines),
     )
 
 
@@ -174,6 +185,7 @@ def report_run(root: str | os.PathLike[str], run_name: str) -> tuple[RunReport, 
         summary=check.summary,
         counts=check.geometry.counts,
         problems=tuple(_locate(p, lines) for p in check.geometry.problems),
+        partly_in_view=_sources(check.geometry.counts.partly_in_view_names, lines),
         notes=check.geometry.notes,
         warnings=tuple(IssueInfo.from_issue(i) for i in check.warnings),
         text=render_check(check),

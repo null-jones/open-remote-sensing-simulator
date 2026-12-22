@@ -45,6 +45,7 @@ __all__ = [
     "GasError",
     "GasFitError",
     "GridMismatchError",
+    "HandEditNotDiscardableError",
     "IdempotencyConflictError",
     "InputShapeError",
     "InstrumentError",
@@ -1160,6 +1161,13 @@ class InvalidDocumentNameError(ProjectError, ValueError):
     and ``-``; see :func:`orss.services.projects.check_document_name`)."""
 
     code = "invalid_document_name"
+
+
+class HandEditNotDiscardableError(ProjectError):
+    """A hand edit is not discarded, because that would destroy work no copy can be kept of
+    (or there is no saved revision to put back). The file is left as it is."""
+
+    code = "hand_edit_not_discardable"
 
 
 class DocumentNotFoundError(ProjectError):

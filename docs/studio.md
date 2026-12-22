@@ -41,4 +41,6 @@ difference, and:
 - **Discard** puts the saved revision back. A valid edit is first saved as a revision, so it
   stays in the history. An edit that cannot be a revision (invalid, or only layout and
   comments) is kept only as a file under `revisions/objects/`, and the dialog says so before you
-  choose. A file that was never saved as a document cannot be discarded from the Studio.
+  choose. A file that was never saved as a document cannot be discarded from the Studio. Neither can one
+  too large to copy, or one that cannot be read: the Studio never destroys work it cannot keep,
+  so move such a file out of the project yourself.

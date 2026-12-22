@@ -93,31 +93,22 @@ function Found({ slug, report }: { slug: string; report: Report }) {
               {p.message}
             </p>
             {p.objects.length > 0 && (
-              <p className="row">
-                {p.objects.map((o) =>
-                  scene && o.line != null ? (
-                    <Link
-                      key={o.id}
-                      className="chip"
-                      to={`${projectHref(slug, 'documents', 'scene', scene)}?line=${o.line}`}
-                      title={`Show ${o.id} in the scene, line ${o.line}`}
-                    >
-                      {o.id} <span className="muted">line {o.line}</span>
-                    </Link>
-                  ) : (
-                    <span key={o.id} className="chip">
-                      {o.id}
-                    </span>
-                  ),
-                )}
-                {p.count > p.objects.length && (
-                  <span className="muted">and {p.count - p.objects.length} more</span>
-                )}
-              </p>
+              <Objects slug={slug} scene={scene} objects={p.objects} total={p.count} />
             )}
           </li>
         ))}
       </ul>
+      {(counts.partly_in_view ?? 0) > 0 && (
+        <section aria-label="Partly in view">
+          <h3>{counts.partly_in_view} partly in view</h3>
+          <Objects
+            slug={slug}
+            scene={scene}
+            objects={report.partly_in_view}
+            total={counts.partly_in_view!}
+          />
+        </section>
+      )}
       {report.warnings.length > 0 && (
         <>
           <h3>Document warnings</h3>
@@ -187,5 +178,37 @@ function Found({ slug, report }: { slug: string; report: Report }) {
         </pre>
       </details>
     </>
+  );
+}
+
+/** Named objects, each a link to where the scene document writes it. */
+function Objects(props: {
+  slug: string;
+  scene: string | null | undefined;
+  objects: Report['partly_in_view'];
+  total: number;
+}) {
+  const { slug, scene, objects, total } = props;
+  const list = objects ?? [];
+  return (
+    <p className="row">
+      {list.map((o) =>
+        scene && o.line != null ? (
+          <Link
+            key={o.id}
+            className="chip"
+            to={`${projectHref(slug, 'documents', 'scene', scene)}?line=${o.line}`}
+            title={`Show ${o.id} in the scene, line ${o.line}`}
+          >
+            {o.id} <span className="muted">line {o.line}</span>
+          </Link>
+        ) : (
+          <span key={o.id} className="chip">
+            {o.id}
+          </span>
+        ),
+      )}
+      {total > list.length && <span className="muted">and {total - list.length} more</span>}
+    </p>
   );
 }

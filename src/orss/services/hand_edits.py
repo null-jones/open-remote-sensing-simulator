@@ -12,28 +12,16 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from orss.errors import DocumentNotFoundError, RevisionConflictError
+from orss.errors import HandEditNotDiscardableError, RevisionConflictError
 from orss.services.projects import (
     FileEdit,
     IssueInfo,
     SaveResult,
     discard_document_edit,
-    file_edits,
+    file_edit_content,
     restore_revision,
     take_in_edits,
 )
-
-# The bytes of a changed file are only readable through the store, and only the checks that
-# `take_in_edits` itself makes can say whether it will accept them.
-from orss.services.projects._store import (
-    Layout,
-    head_revision,
-    open_layout,
-    read_text,
-    read_view,
-)
-from orss.services.projects.documents import _canonical, _infos, _validated
-from orss.services.projects.models import DocumentKind
 from orss.services.specs.serialization import MAX_DOCUMENT_BYTES
 
 __all__ = ["HandEdit", "SetAside", "describe_hand_edit", "set_aside_hand_edit"]
@@ -71,84 +59,72 @@ class SetAside(_Model):
     message: str
 
 
-def _find(root: str | os.PathLike[str], kind: str, name: str) -> FileEdit:
-    for edit in file_edits(root):
-        if edit.kind == kind and edit.name == name:
-            return edit
-    raise DocumentNotFoundError(f"the file of the {kind} document {name!r} has no hand edit")
-
-
-def _still_valid(layout: Layout, kind: DocumentKind, name: str, text: str) -> bool:
-    """Whether the saved text could be restored over another revision."""
-    _, issues = _validated(layout, kind, name, text, "yaml")
-    return not any(i.is_error for i in issues)
-
-
 def describe_hand_edit(root: str | os.PathLike[str], kind: str, name: str) -> HandEdit:
     """The difference between a changed file and the saved revision, and the choices.
+
+    Discarding is offered only where nothing is lost that could not be kept: a file over the
+    size limit, or one that cannot be read, has to be moved away by hand.
 
     Raises:
         DocumentNotFoundError: the file does not differ from its document.
     """
-    edit = _find(root, kind, name)
-    layout = open_layout(root)
-    data = read_view(layout, edit.kind, name) or b""
-    head = head_revision(layout, edit.kind, name)
-    saved = "" if head is None else read_text(layout, head)
+    found = file_edit_content(root, kind, name)
+    edit, saved = found.edit, found.saved
+    data = found.data or b""
     text = data[:MAX_DOCUMENT_BYTES].decode("utf-8", "replace")
-    label = "not saved" if head is None else f"revision {head.number}"
+    label = "not saved" if edit.revision is None else f"revision {edit.revision}"
     diff = "".join(
         difflib.unified_diff(
-            saved.splitlines(keepends=True),
+            (saved or "").splitlines(keepends=True),
             text.splitlines(keepends=True),
             fromfile=label,
             tofile=edit.path,
         )
     )
-    spec, issues = _validated(layout, edit.kind, name, data, "yaml")
-    _, canonical = _canonical(spec, edit.kind, name, issues)
-    valid = canonical is not None and not any(i.is_error for i in issues)
-    recovery: Recovery
-    if head is None:
-        recovery, note = (
-            "none",
+    can_discard = False
+    recovery: Recovery = "none"
+    if saved is None:
+        note = (
             "This file was never saved as a document, so it cannot be discarded here. "
-            "Take it in, or delete the file yourself.",
+            "Take it in, or move the file away yourself."
+        )
+    elif found.data is None:
+        note = (
+            f"The file cannot be read, so no copy of it can be kept and it is not discarded "
+            f"here. Move {edit.path} out of the project yourself."
         )
     elif len(data) > MAX_DOCUMENT_BYTES:
-        recovery, note = (
-            "none",
-            "The file is too large to be kept. Discarding it destroys it: copy it first.",
+        note = (
+            f"The file is too large for a copy to be kept, so it is not discarded here. Move "
+            f"{edit.path} out of the project yourself, then discard."
         )
     elif edit.holds_revision is not None:
-        recovery, note = (
-            "history",
-            f"The file holds revision {edit.holds_revision}, which stays in the history.",
-        )
-    elif valid and canonical != saved and _still_valid(layout, edit.kind, name, saved):
-        recovery, note = (
-            "history",
+        can_discard, recovery = True, "history"
+        note = f"The file holds revision {edit.holds_revision}, which stays in the history."
+    elif found.new_revision and found.saved_valid:
+        can_discard, recovery = True, "history"
+        note = (
             "The edit is first saved as a revision and then the current one is restored, so "
-            "you can get it back from the history.",
+            "you can get it back from the history."
         )
     else:
+        can_discard, recovery = True, "file"
         why = (
             "cannot be saved as a revision"
-            if not valid
+            if not found.valid
             else "differs only in layout or comments, which revisions do not hold"
         )
-        recovery, note = (
-            "file",
+        note = (
             f"The edit {why}, so it will NOT be in the history. A copy is kept as "
-            f"revisions/objects/{hashlib.sha256(data).hexdigest()}.yaml in the project.",
+            f"revisions/objects/{hashlib.sha256(data).hexdigest()}.yaml in the project."
         )
     return HandEdit(
         edit=edit,
         digest=hashlib.sha256(data).hexdigest(),
         diff=diff[:_MAX_DIFF_CHARS],
-        can_take_in=valid,
-        issues=_infos(issues),
-        can_discard=head is not None,
+        can_take_in=found.valid,
+        issues=found.issues,
+        can_discard=can_discard,
         recovery=recovery,
         recovery_note=note,
     )
@@ -168,14 +144,16 @@ def set_aside_hand_edit(
         digest: of the text the caller looked at; a file changed since is left alone.
 
     Raises:
-        DocumentNotFoundError: there is no hand edit, or no saved revision to go back to.
+        DocumentNotFoundError: there is no hand edit.
+        HandEditNotDiscardableError: discarding would destroy work that cannot be kept, or
+            there is no saved revision to go back to.
         RevisionConflictError: the file or the document changed meanwhile.
     """
     seen = describe_hand_edit(root, kind, name)
     if seen.digest != digest:
         raise RevisionConflictError("the file changed again; look at the difference once more")
     if not seen.can_discard:
-        raise DocumentNotFoundError(seen.recovery_note)
+        raise HandEditNotDiscardableError(seen.recovery_note)
     if seen.recovery == "history" and seen.edit.holds_revision is None:
         current = seen.edit.revision
         assert current is not None  # noqa: S101 - can_discard

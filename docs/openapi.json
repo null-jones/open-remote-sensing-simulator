@@ -2329,6 +2329,14 @@
             ],
             "title": "Partly In View"
           },
+          "partly_in_view_names": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Partly In View Names",
+            "type": "array"
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -3384,6 +3392,14 @@
               "type": "string"
             },
             "title": "Notes",
+            "type": "array"
+          },
+          "partly_in_view": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ObjectSource"
+            },
+            "title": "Partly In View",
             "type": "array"
           },
           "problems": {
