@@ -319,8 +319,6 @@ class _Simulated:
     noise: NDArray[np.float32] | None
     noise_nm: tuple[float, ...]
     shadow_fraction: NDArray[np.float32] | None
-    #: negative radiance values the blur left beside something dark, set to 0
-    clipped: int = 0
 
 
 def _execute(
@@ -395,11 +393,10 @@ def _simulate(
     clock.lap("render")
 
     environment = _environment(plan, tables, accumulator)
-    clipped = 0
     if plan.blur is None:
         spectral = _assemble(plan, tables, environment, transfer, truth, scratch, outputs, tell)
     else:
-        spectral, clipped = _assemble_blurred(
+        spectral = _assemble_blurred(
             plan, plan.blur, frame, tables, environment, transfer, truth, scratch, outputs, tell
         )
         if samples is not None:
@@ -418,7 +415,6 @@ def _simulate(
         noise,
         noise_nm,
         None if samples is None else samples.shadow_fraction,
-        clipped,
     )
 
 
@@ -483,7 +479,7 @@ def _write(
     stretch, quicklook = _quicklook(plan, made.tables, made.spectral["radiance"])
     Image.fromarray(quicklook, "RGB").save(staging / QUICKLOOK_NAME)
     labels = _labels(plan)
-    provenance = _provenance(plan, environment, labels, stretch, made.renderer, made.clipped)
+    provenance = _provenance(plan, environment, labels, stretch, made.renderer)
     layers = _layers(plan, made.spectral, made.truth, _outputs(plan))
     layers += _noise_layers(made)
     write_zarr(Product(layers, provenance), staging, PRODUCT_NAME)
@@ -795,10 +791,10 @@ def _assemble_blurred(
     scratch: Path,
     outputs: set[str],
     tell: Progress,
-) -> tuple[dict[str, NDArray[Any]], int]:
+) -> dict[str, NDArray[Any]]:
     """:func:`_assemble` for a sensor with blur: band means of the whole traced image first,
     then each band blurred (and averaged over its own pixels) into the frame, and the noise and
-    digital numbers from that. Also returns how many negative values were set to 0."""
+    digital numbers from that."""
     bands = plan.band_set.n_bands
     traced_rows, traced_columns = transfer.shape[:2]
     traced = (traced_rows, traced_columns, bands)
@@ -830,7 +826,7 @@ def _assemble_blurred(
     cubes: dict[str, NDArray[Any]] = {
         "radiance": _memmap(scratch / "radiance.npy", np.float32, size)
     }
-    clipped = blur_bands(blur, sharp, cubes["radiance"], frame)
+    blur_bands(blur, sharp, cubes["radiance"], frame)
     step = max(1, STRIP_BYTES // (frame.columns * plan.grid.size * 8 * 4))
     if "toa_reflectance" in outputs:
         cubes["toa_reflectance"] = _memmap(scratch / "toa.npy", np.float32, size)
@@ -861,7 +857,7 @@ def _assemble_blurred(
             cubes["saturated"],
             step,
         )
-    return cubes, clipped
+    return cubes
 
 
 def _dn_type(detector: DetectorParameters) -> type[np.unsignedinteger[Any]]:
@@ -1080,7 +1076,7 @@ def _clean(value: Any) -> Any:
     return value
 
 
-def _blur_record(plan: RunPlan, blur: SensorBlur, clipped: int) -> dict[str, Any]:
+def _blur_record(plan: RunPlan, blur: SensorBlur) -> dict[str, Any]:
     """What was done to the image, per band in the band order of the cubes. Widths are in
     image pixels."""
     stated = plan.bundle.sensor.optics.blur
@@ -1101,10 +1097,11 @@ def _blur_record(plan: RunPlan, blur: SensorBlur, clipped: int) -> dict[str, Any
         "block_px": list(blur.blocks),
         "native_gsd_m": list(blur.native_gsd_m),
         "optical_blur_unknown": list(blur.optics_unknown),
-        "mtf_at_native_nyquist": nyquist,
+        "mtf_at_native_nyquist": nyquist,  # as stated
+        "kernel_mtf_at_native_nyquist": [list(v) for v in blur.mtf_at_native_nyquist()],
+        "kernel_mtf_error": list(blur.mtf_errors()),
         "kernel_half_width_px": blur.half_width,
         "margin_px": plan.margin_px,
-        "negative_values_set_to_zero": clipped,
     }
 
 
@@ -1114,9 +1111,8 @@ def _provenance(
     labels: dict[str, Any],
     stretch: dict[str, Any],
     renderer: Renderer,
-    clipped: int,
 ) -> Provenance:
-    blurred = {} if plan.blur is None else {"blur": _blur_record(plan, plan.blur, clipped)}
+    blurred = {} if plan.blur is None else {"blur": _blur_record(plan, plan.blur)}
     extra = blurred | {
         "acquisition": plan.bundle.acquisition.to_dict(),
         "assembly": environment.provenance.to_dict(),

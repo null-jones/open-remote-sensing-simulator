@@ -14,10 +14,12 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy import ndimage
+from scipy.optimize import linprog
 
 from orss.errors import InstrumentShapeError, InvalidInstrumentParameterError
 from orss.instrument._validate import finite_non_negative, require_instance
@@ -33,6 +35,7 @@ __all__ = [
     "diffraction_mtf",
     "gaussian_mtf",
     "gaussian_sigma_for_mtf_px",
+    "kernel_mtf_error",
     "pixel_mtf",
     "smear_mtf",
 ]
@@ -46,7 +49,7 @@ MAX_KERNEL_HALF_WIDTH_PX = 16
 """Widest kernel built; a blur that needs more is refused."""
 
 #: intervals from 0 to Nyquist of the frequency grid a kernel is fitted on
-_HALF_GRID = 32
+_HALF_GRID = 24
 
 
 def diffraction_cutoff_cyc_px(
@@ -225,50 +228,103 @@ def _cosines(frequency: FloatArray, half: int) -> FloatArray:
     return out
 
 
+def kernel_mtf_error(model: BlurModel, kernel: ArrayLike, block: int = 1) -> float:
+    """Largest difference between the system MTF a kernel gives and the model's, over spatial
+    frequencies up to the Nyquist of a pixel ``block`` image pixels wide (both axes).
+
+    Equation: ``max |K(f) - H(f)| |sinc(block fx) sinc(block fy)|``, ``K`` the kernel's
+    transform, ``H`` :meth:`BlurModel.blur_mtf`; the sinc is the footprint of the pixel (image
+    pixel and block average together).
+    """
+    k = np.asarray(kernel, np.float64)
+    half = k.shape[0] // 2
+    f = np.arange(_HALF_GRID + 1) / (2.0 * _HALF_GRID * block)
+    one = np.cos(2.0 * math.pi * f[:, None] * np.arange(-half, half + 1))
+    transfer = one @ k @ one.T
+    pixel = np.abs(np.sinc(f * block))
+    difference = np.abs(transfer - model.blur_mtf(f[None, :], f[:, None]))
+    return float((difference * np.outer(pixel, pixel)).max())
+
+
 def _fit(model: BlurModel, half: int) -> tuple[FloatArray, float]:
-    """The kernel of half width ``half`` and the largest error of its transform."""
+    """The non-negative kernel of half width ``half`` with the smallest largest error of the
+    system MTF, and that error: a linear programme over one quadrant of taps."""
     f = np.arange(_HALF_GRID + 1) / (2.0 * _HALF_GRID)
-    target = model.blur_mtf(f[None, :], f[:, None])
+    pixel = np.abs(np.sinc(f))
+    weight = np.outer(pixel, pixel).ravel()
+    target = model.blur_mtf(f[None, :], f[:, None]).ravel() * weight
     one = _cosines(f, half)
-    design = np.kron(one, one)
-    # trapezoidal weights: the fit is over the whole band, of which this is one quadrant
-    edge = np.ones(f.size)
-    edge[[0, -1]] = 0.5
-    weight = np.outer(edge, edge).ravel()
-    # exact at zero frequency (energy) and at Nyquist on both axes and the corner
-    at = np.array([0, _HALF_GRID])
-    held = np.kron(one[at], one[at])
+    design = np.kron(one, one) * weight[:, None]
     size = design.shape[1]
-    system = np.zeros((size + 4, size + 4))
-    system[:size, :size] = (design * weight[:, None]).T @ design
-    system[:size, size:] = held.T
-    system[size:, :size] = held
-    right = np.concatenate([design.T @ (weight * target.ravel()), target[np.ix_(at, at)].ravel()])
-    taps = np.linalg.solve(system, right)[:size]
-    error = float(np.abs(design @ taps - target.ravel()).max())
+    square = np.arange(half + 1) ** 2
+    # unknowns: the taps and the largest error; among equal errors the more compact kernel
+    cost = np.append(1e-7 * np.add.outer(square, square).ravel(), 1.0)
+    slack = np.full((target.size, 1), -1.0)
+    upper = np.block([[design, slack], [-design, slack]])
+    total = np.append(np.kron(one[0], one[0]), 0.0)
+    found = linprog(
+        cost,
+        A_ub=upper,
+        b_ub=np.concatenate([target, -target]),
+        A_eq=total[None, :],
+        b_eq=[1.0],
+        bounds=(0.0, None),
+        method="highs",
+    )
+    if not found.success:  # pragma: no cover - a delta kernel is always feasible
+        raise InvalidInstrumentParameterError(f"no kernel found for {model}: {found.message}")
+    solved = np.asarray(found.x, np.float64)[:size]
+    taps = np.where(solved > 1e-12, solved, 0.0)
     quadrant = taps.reshape(half + 1, half + 1)
     mirrored = np.concatenate([quadrant[:0:-1], quadrant])
     kernel: FloatArray = np.concatenate([mirrored[:, :0:-1], mirrored], axis=1)
     normalised: FloatArray = kernel / kernel.sum()
-    return normalised, error
+    return normalised, float((np.abs(design @ taps - target)).max())
 
 
-def blur_kernel(model: BlurModel, *, tolerance: float = 0.03) -> FloatArray:
-    """The blur on the pixel grid: a small kernel whose transform follows the blur's MTF.
+@lru_cache(maxsize=4096)
+def _kernel(model: BlurModel, tolerance: float) -> FloatArray:
+    sigma = math.hypot(max(model.sigma_across_px, model.sigma_along_px), model.jitter_px)
+    start = max(1, math.ceil(2.0 * sigma + 0.5 * model.smear_px - 0.5))
+    if start > MAX_KERNEL_HALF_WIDTH_PX:
+        raise InvalidInstrumentParameterError(
+            f"the blur ({model}) needs a kernel wider than {MAX_KERNEL_HALF_WIDTH_PX} pixels "
+            "to each side; reduce smear_px, jitter_px or the Gaussian widths"
+        )
+    kernel, error = _fit(model, start)
+    half = start
+    while error > tolerance and half < MAX_KERNEL_HALF_WIDTH_PX:
+        half = min(MAX_KERNEL_HALF_WIDTH_PX, half + max(1, half // 3))
+        wider, smaller = _fit(model, half)
+        if smaller > error - 0.002:  # as close as non-negative taps come
+            break
+        kernel, error = wider, smaller
+    kernel.setflags(write=False)
+    return kernel
 
-    The symmetric kernel of half width ``h`` whose transform is closest, in the least-squares
-    sense over ``[-1/2, 1/2]^2`` cycles per pixel, to :meth:`BlurModel.blur_mtf`, and equal to
-    it at zero frequency (sum 1) and at Nyquist on both axes and the corner; ``h`` is the
-    smallest from 2 with a largest error at most ``tolerance``. Sampling or pixel-integrating
-    the point spread function instead would be wrong for a blur narrower than a pixel (the
-    latter counts the pixel twice). The kernel has small negative values.
+
+def blur_kernel(model: BlurModel, *, tolerance: float = 0.01) -> FloatArray:
+    """The blur on the pixel grid: a small non-negative kernel whose transform follows the
+    blur's MTF as closely as such a kernel can.
+
+    Taps are at least 0 and sum to 1, so an image never leaves the range of what was blurred:
+    no undershoot beside an edge, as in incoherent imaging. Among those kernels (symmetric, of
+    half width ``h``) it is the one with the smallest largest difference of the *system* MTF
+    (footprint included) from the model's over ``[0, 1/2]^2`` cycles per pixel (a linear
+    programme). ``h`` grows until the difference is within ``tolerance`` or stops falling.
+
+    What non-negative taps on whole pixels cannot do: for any such kernel with transform ``K``,
+    ``K(1/4) <= (1 + K(1/2)) / 2``, so an MTF that is high at a quarter cycle and low at
+    Nyquist (a blur narrower than about a pixel) is only approached. The difference reaches
+    0.07 in the worst case (motion of 1.5 to 2 pixels), 0.05 for a Gaussian of half a pixel;
+    :func:`kernel_mtf_error` gives it.
 
     Args:
         model: the band's blur.
-        tolerance: largest error of the kernel's transform, absolute, in [0.005, 0.1].
+        tolerance: the difference at which the kernel stops growing, in [0.005, 0.1].
 
     Returns:
-        ``(2 h + 1, 2 h + 1)`` float64, rows along track; ``[[1.0]]`` for no blur.
+        ``(2 h + 1, 2 h + 1)`` float64, rows along track, read-only; ``[[1.0]]`` for no blur.
 
     Raises:
         InvalidInstrumentParameterError: the blur needs more than
@@ -281,17 +337,10 @@ def blur_kernel(model: BlurModel, *, tolerance: float = 0.03) -> FloatArray:
         )
     if model.is_identity:
         return np.ones((1, 1))
-    for half in range(2, MAX_KERNEL_HALF_WIDTH_PX + 1):
-        kernel, error = _fit(model, half)
-        if error <= tolerance:
-            return kernel
-    raise InvalidInstrumentParameterError(
-        f"the blur ({model}) needs a kernel wider than {MAX_KERNEL_HALF_WIDTH_PX} pixels to each "
-        "side; reduce smear_px, jitter_px or the Gaussian widths, or raise the tolerance"
-    )
+    return _kernel(model, float(tolerance))
 
 
-def blur_kernels(models: Sequence[BlurModel], *, tolerance: float = 0.03) -> FloatArray:
+def blur_kernels(models: Sequence[BlurModel], *, tolerance: float = 0.01) -> FloatArray:
     """One :func:`blur_kernel` per band, padded with zeros to the widest: ``(bands, k, k)``."""
     if not len(models):
         raise InvalidInstrumentParameterError("models must name at least one band")
@@ -314,8 +363,8 @@ def apply_blur(block: ArrayLike, kernels: ArrayLike) -> FloatArray:
         kernels: ``(bands, 2 h + 1, 2 h + 1)`` from :func:`blur_kernels`.
 
     Returns:
-        ``(rows, cols, bands)`` float64 in the unit of ``block``. Where the scene is dark beside
-        something bright a value can be slightly negative; the caller decides what to do.
+        ``(rows, cols, bands)`` float64 in the unit of ``block``. With the kernels of
+        :func:`blur_kernels` every value lies within the range of the pixels it was made from.
     """
     data = np.asarray(block, np.float64)
     k = np.asarray(kernels, np.float64)

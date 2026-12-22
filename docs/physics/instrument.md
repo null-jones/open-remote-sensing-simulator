@@ -385,12 +385,20 @@ scene's contrast, rms / largest single pixel, over the pixels the blur changes, 
 
 | MTF of the optics at Nyquist | edge | shapes | 0.3 px lines | rendering 2x finer (shapes, not built) |
 |---|---|---|---|---|
-| 0.8 (sharp) | 1.8 / 4.2 | 1.0 / 7.6 | 2.4 / 4.6 | 0.5 / 4.5 |
-| 0.4 | 2.2 / 4.7 | 1.1 / 8.1 | 2.5 / 5.1 | 0.3 / 2.4 |
-| 0.2 | 1.8 / 4.0 | 0.9 / 6.2 | 2.0 / 4.1 | 0.2 / 1.4 |
+| 0.8 (sharp) | 1.7 / 3.9 | 1.0 / 7.7 | 2.4 / 4.7 | 0.8 / 3.3 |
+| 0.4 | 2.4 / 3.9 | 1.4 / 8.3 | 2.4 / 5.2 | 0.3 / 2.4 |
+| 0.2 | 1.8 / 3.4 | 1.1 / 6.4 | 2.0 / 4.2 | 0.1 / 1.4 |
 
 So a single pixel can be wrong by up to 8 % of the contrast. A slanted-edge measurement cannot see
-this: it finds the stated MTF up to Nyquist.
+this.
+
+**A second limit: no negative taps.** Kernels have taps of at least 0 and sum 1, so a step never
+leaves the range of its two sides, as in incoherent imaging. On whole pixels this cannot follow a
+blur narrower than about a pixel (`K(1/4) <= (1 + K(1/2)) / 2`): the image has less MTF at middle
+frequencies and more at Nyquist than stated. Sentinel-2's 10 m bands have 0.31 at Nyquist for
+0.25 stated (largest difference 0.055), Landsat 8 differs by 0.034, the generic spectrometer by
+0.048, the worst case found (motion of 1.5 to 2 pixels) by 0.07. Beyond 0.02 the run and
+`orss check` say so with the value reached.
 
 **Measuring an image's MTF.** `measure_edge_mtf(image)` (`edge.py`) applies the slanted-edge method
 of ISO 12233 to one straight edge and returns `EdgeMtf`, whose `.mtf(frequency_cyc_px)` is the MTF

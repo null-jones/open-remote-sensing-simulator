@@ -28,6 +28,7 @@ from orss.instrument import (
     diffraction_mtf,
     gaussian_mtf,
     gaussian_sigma_for_mtf_px,
+    kernel_mtf_error,
     pixel_mtf,
     smear_mtf,
 )
@@ -139,22 +140,60 @@ def test_bad_values_are_refused(call) -> None:  # type: ignore[no-untyped-def]
 
 
 @pytest.mark.parametrize("name", MODELS)
-def test_a_kernel_sums_to_one_is_symmetric_and_has_the_blurs_transform(name: str) -> None:
-    """Exact at zero and Nyquist (rounding, 1e-10); elsewhere within the default tolerance 0.03,
-    checked off the fitting grid (0.002 more for that)."""
+def test_a_kernel_is_non_negative_symmetric_and_says_how_far_it_is_from_the_blur(
+    name: str,
+) -> None:
+    """No tap below 0, sum 1 (rounding, 1e-12). The stated error is the largest difference of
+    the system MTF, checked off the fitting grid (0.002 more for that)."""
     model = MODELS[name]
     kernel = blur_kernel(model)
     assert kernel.shape[0] == kernel.shape[1] <= 2 * MAX_KERNEL_HALF_WIDTH_PX + 1
+    assert kernel.min() >= 0.0
     assert kernel.sum() == pytest.approx(1.0, abs=1e-12)
     np.testing.assert_allclose(kernel, kernel[::-1], atol=1e-12)
     np.testing.assert_allclose(kernel, kernel[:, ::-1], atol=1e-12)
-    for fx, fy in ((0.5, 0.0), (0.0, 0.5), (0.5, 0.5)):
-        assert kernel_transform(kernel, fx, fy) == pytest.approx(
-            float(model.blur_mtf(fx, fy)), abs=1e-10
-        )
+    error = kernel_mtf_error(model, kernel)
+    assert error <= 0.06
     for fx in np.linspace(0.0, 0.5, 23):
         for fy in np.linspace(0.0, 0.5, 19):
-            assert abs(kernel_transform(kernel, fx, fy) - model.blur_mtf(fx, fy)) <= 0.032
+            difference = abs(kernel_transform(kernel, fx, fy) - model.blur_mtf(fx, fy))
+            assert difference * np.sinc(fx) * np.sinc(fy) <= error + 0.002
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        BlurModel(sigma_across_px=0.4, sigma_along_px=0.4),
+        BlurModel(smear_px=1.5),
+        BlurModel(cutoff_cyc_px=2.5, sigma_across_px=0.3, sigma_along_px=0.3),
+    ],
+)
+def test_what_non_negative_taps_cannot_do(model: BlurModel) -> None:
+    """Oracle: ``K(f) = sum k_n cos(2 pi f n)`` with ``k >= 0`` and sum 1 gives
+    ``K(1/4) <= (1 + K(1/2)) / 2`` (term by term: ``cos(pi n / 2) <= (1 + cos(pi n)) / 2``).
+    A target above that bound cannot be met, and the kernel says so through its error."""
+    kernel = blur_kernel(model)
+    for fx, fy in (((0.25, 0.0), (0.5, 0.0)), ((0.0, 0.25), (0.0, 0.5))):
+        assert (
+            kernel_transform(kernel, *fx).real
+            <= (1 + kernel_transform(kernel, *fy).real) / 2 + 1e-12
+        )
+    shortfall = float(model.blur_mtf(0.0, 0.25) - (1 + model.blur_mtf(0.0, 0.5)) / 2)
+    assert shortfall > 0.03
+    # half the shortfall at least, seen through the pixel at a quarter cycle
+    assert kernel_mtf_error(model, kernel) > shortfall / 4
+
+
+@pytest.mark.parametrize("name", MODELS)
+def test_a_step_never_leaves_the_range_of_its_two_sides(name: str) -> None:
+    """As in incoherent imaging: no undershoot and no overshoot (rounding, 1e-12)."""
+    kernel = blur_kernel(MODELS[name])
+    half = kernel.shape[0] // 2
+    x = normal_coordinate(32 + 2 * half, 32 + 2 * half)
+    step = np.where(x > 0, 0.9, 0.02)
+    out = blurred(step, kernel)
+    assert out.min() >= 0.02 - 1e-12
+    assert out.max() <= 0.9 + 1e-12
 
 
 def test_no_blur_is_the_identity_and_narrower_kernels_are_padded() -> None:
@@ -248,19 +287,21 @@ def edge_images(model: BlurModel) -> tuple[np.ndarray, np.ndarray]:
 
 
 @pytest.mark.parametrize("name", MODELS)
-def test_the_slanted_edge_finds_the_system_mtf_within_3_percent_at_nyquist(name: str) -> None:
-    """The plan's L4 criterion (relative 3 %, or 0.003 absolute where the MTF is near zero),
-    on the exact square-pixel image of an edge."""
+def test_the_slanted_edge_finds_the_kernels_mtf_within_3_percent_at_nyquist(name: str) -> None:
+    """The measured MTF is that of the kernel and the pixel (relative 3 %, or 0.003 absolute
+    near zero), and within 0.06 of the configured one: a narrow blur cannot be had exactly from
+    non-negative taps (the plan's L4 criterion of 3 % holds only for wide ones)."""
     model = MODELS[name]
     a = np.radians(EDGE_ANGLE_DEG)
     fx, fy = 0.5 * np.cos(a), 0.5 * np.sin(a)
     sharp, soft = edge_images(model)
-    expected = float(model.system_mtf(fx, fy))
+    applied = kernel_transform(blur_kernel(model), fx, fy).real * float(pixel_mtf(fx, fy))
     measured = slanted_edge_mtf(soft, 0.5)
-    assert measured == pytest.approx(expected, rel=0.03, abs=0.003)
+    assert measured == pytest.approx(applied, rel=0.03, abs=0.003)
+    assert measured == pytest.approx(float(model.system_mtf(fx, fy)), abs=0.06)
     # and the measurement is not blind to the blur: without it, the pixel's own MTF
     assert slanted_edge_mtf(sharp, 0.5) == pytest.approx(float(pixel_mtf(fx, fy)), rel=0.03)
-    assert abs(measured - slanted_edge_mtf(sharp, 0.5)) > 0.05
+    assert abs(measured - slanted_edge_mtf(sharp, 0.5)) > 0.04
 
 
 @pytest.mark.parametrize("sigma", [0.2126, SIGMA_04, 0.571])

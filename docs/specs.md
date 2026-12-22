@@ -497,8 +497,10 @@ of `gsd_m` (a `framing` camera: of the pixel at the platform's altitude, checked
 Products record it per band. Labels and surface reflectance stay on the image grid.
 
 **Blur** (`optics.blur`). The pixel's own footprint is always there; this adds the rest, to the
-radiance before noise and quantisation ([design](design/sensor-blur.md), error in
-[instrument.md](physics/instrument.md) section 7). Widths are in the band's own pixels. A
+radiance before noise and quantisation ([design](design/sensor-blur.md), errors in
+[instrument.md](physics/instrument.md) section 7). The weights are never negative, so a blur
+narrower than about a pixel is only approached: where the image's MTF differs from the stated one
+by more than 0.02, the run and `orss check` give the value reached. Widths are in the band's own pixels. A
 `bands` entry replaces the statement for that band id; `null` there means no optical blur.
 
 | `blur.type` | Fields |
@@ -552,7 +554,8 @@ and B12 differ between its own tables. Preset cameras cover a 256-pixel chip, no
 swath. The real-sensor presets have no aperture, so a run cannot ask them for `dn`.
 
 **Blur and pixel sizes in the presets.** Sentinel-2: MTF 0.25 at Nyquist for the 10 and 20 m
-bands, a representative value within ESA's requirement of 0.15 to 0.3, not a measurement; no
+bands, a representative value within ESA's requirement of 0.15 to 0.3, not a measurement (the
+10 m images have 0.31); no
 optical blur for the 60 m bands (b01, b09, b10). Landsat 8: motion smear only (0.85 of a pixel,
 0.425 for the panchromatic band); its optical blur is not known to us, so its images are sharper
 than real. The generic spectrometer's diffraction and 0.3 pixel Gaussian are illustrative.

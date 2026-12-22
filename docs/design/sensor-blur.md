@@ -10,17 +10,19 @@ Error against a 16× finer reference, rms / largest, % of the scene's contrast, 
 
 | MTF, scene | none | (a) kernel | (b) spread rays | c2 | c4 |
 |---|---|---|---|---|---|
-| 0.8, slanted edge | 3.7 / 7.8 | 1.7 / 4.1 | 1.9 | 1.2 / 2.7 | 0.3 / 0.6 |
-| 0.8, random shapes | 2.6 / 14 | 1.0 / 8.2 | 1.7 | 0.5 / 5.1 | 0.1 / 1.4 |
-| 0.8, 0.3 px lines | 3.8 / 8.0 | 2.6 / 5.9 | 2.5 | 1.9 / 4.2 | 0.2 / 1.2 |
-| 0.4, slanted edge | 7.9 / 16 | 2.0 / 4.4 | 1.9 | 0.6 / 1.4 | 0.1 / 0.2 |
-| 0.4, random shapes | 6.1 / 29 | 1.1 / 8.3 | 1.7 | 0.3 / 2.8 | 0.0 / 0.6 |
-| 0.4, 0.3 px lines | 6.6 / 13 | 2.7 / 5.9 | 2.5 | 0.9 / 2.3 | 0.1 / 0.5 |
-| 0.2, slanted edge | 10 / 24 | 1.6 / 3.3 | 1.8 | 0.3 / 0.7 | 0.0 / 0.1 |
-| 0.2, random shapes | 8.2 / 39 | 0.9 / 6.3 | 1.8 | 0.2 / 1.6 | 0.0 / 0.3 |
-| 0.2, 0.3 px lines | 7.7 / 15 | 2.2 / 4.7 | 2.4 | 0.5 / 1.4 | 0.0 / 0.3 |
+| 0.8, slanted edge | 4.1 / 7.9 | 1.7 / 3.9 | 1.9 | 1.3 / 2.4 | 0.3 / 0.7 |
+| 0.8, random shapes | 2.6 / 13 | 1.0 / 7.7 | 1.7 | 0.8 / 3.3 | 0.1 / 1.1 |
+| 0.8, 0.3 px lines | 3.5 / 6.0 | 2.4 / 4.7 | 2.5 | 1.7 / 2.6 | 0.1 / 0.2 |
+| 0.4, slanted edge | 8.9 / 18 | 2.4 / 3.9 | 1.9 | 0.6 / 1.4 | 0.2 / 0.3 |
+| 0.4, random shapes | 6.1 / 29 | 1.4 / 8.3 | 1.7 | 0.3 / 2.4 | 0.1 / 0.6 |
+| 0.4, 0.3 px lines | 6.1 / 10 | 2.4 / 5.2 | 2.5 | 0.9 / 1.7 | 0.1 / 0.1 |
+| 0.2, slanted edge | 11 / 25 | 1.8 / 3.4 | 1.8 | 0.3 / 0.7 | 0.1 / 0.2 |
+| 0.2, random shapes | 8.3 / 39 | 1.1 / 6.4 | 1.8 | 0.1 / 1.4 | 0.1 / 0.3 |
+| 0.2, 0.3 px lines | 7.1 / 13 | 2.0 / 4.2 | 2.4 | 0.5 / 0.9 | 0.0 / 0.0 |
 
-**Recommend (a).** It is exact at zero and Nyquist, within 0.03 elsewhere, differs per band, costs almost nothing, and keeps ADR-0001 (a new sensor needs no new trace). Its error is the pixel image's aliasing, which no kernel on pixel values can remove.
+**Chosen: (a), with non-negative taps of sum 1.** A real point spread is never negative and incoherent imaging cannot undershoot; a kernel with negative lobes (the first choice, exact at Nyquist) left stripes in the shadows beside white cars. Each kernel has the smallest largest difference of system MTF that non-negative taps allow (a linear programme), differs per band, costs almost nothing and keeps ADR-0001 (a new sensor needs no new trace).
+
+**What that costs.** `K(1/4) <= (1 + K(1/2)) / 2` for any such kernel, so a blur narrower than about a pixel is only approached: the image is blurrier at middle frequencies and sharper at Nyquist. Largest difference of system MTF, and MTF at Nyquist stated → had: Sentinel-2 10 m bands 0.055, 0.25 → 0.31 (above the 0.3 end of ESA's range); 20 m bands 0.006, 0.25 → 0.25; Landsat 8 smear 0.034, 0.46 → 0.50 (pan 0.01); generic spectrometer 0.048, 0.37–0.40 → 0.42–0.45; worst found, motion of 1.5 to 2 pixels 0.072, Gaussian of 0.4 pixels 0.056. Above 0.02 the run and `orss check` say what is reached; nothing is sharpened. Only (c) removes this.
 - (b) is exact in the mean, but one blur serves all bands unless the path histories gain a weight channel per blur, and every change of optics re-traces. Diffraction varies: 5 µm pixels at f/8 give MTF 0.60 at 400 nm and 0.10 at 1000 nm (30 µm at f/2: 0.98 to 0.89). Labels would need their own rays.
 - (c) costs 4× (16×) the transfer scratch, shading and assembly. It is prepared, not built: an integer setting `supersample` (default 1) would trace a camera of `supersample` times the pixels over the same frame and margin, build the kernels with widths `supersample` times as large, blur, then `block_mean(image, supersample × block)`. `blur_from_sensor` already takes the image's pixel size, and `SensorBlur.apply` is the only place that averages down. Labels would be averaged down too (abundance exactly; masks by majority).
 - Rejected kernels: the point spread function sampled at pixel centres (MTF at Nyquist 1.25 to 2× too high) or integrated over pixels (1.2 to 1.3×); the exact band-limited kernel (same errors as (a), but about 50 pixels wide when truncated to 0.005).
@@ -28,7 +30,7 @@ Error against a 16× finer reference, rms / largest, % of the scene's contrast, 
 **Labels stay the geometric truth of the pixel** (abundance, masks, height, shadow, surface_reflectance), not blurred, not offered twice: they say what is there, and whoever wants the sensor's mixture can apply the recorded kernel to them.
 
 ## 3. Frame edges and tiles
-Trace `h` (the kernel's half width, 4 to 6 for the cases above) more pixels on every side with the same target and GSD, assemble, blur, crop every layer; the environment mean uses the frame only. Cost `(1 + 2h/N)²`: at h = 6, +20 % for N = 128, +10 % for 256, +2 % for 1024. The blur is a direct sum over the band cube, bit-identical for any strips. A blurred run's render noise differs from the unblurred one's (tiles are seeded by position). Mirroring the edge instead is free but invents scenery. Negative values (kernel lobes beside something dark) are set to 0 and counted.
+Trace `h` (the kernel's half width, usually 1 or 2) more pixels on every side with the same target and GSD, assemble, blur, crop every layer; the environment mean uses the frame only. Cost `(1 + 2h/N)²`, more with coarse bands (Sentinel-2: 11 pixels). The blur is a direct sum over the band cube, bit-identical for any strips. A blurred run's render noise differs from the unblurred one's (tiles are seeded by position). Mirroring the edge instead is free but invents scenery.
 
 ## 4. The sensor document
 Existing: aperture, focal length, pixel pitch or GSD, altitude, integration time. There is no velocity, so smear is stated in pixels. New, optional `optics.blur`, one of:
@@ -43,9 +45,9 @@ Presets:
 - Generic spectrometer (synthetic): `parts`, diffraction and 0.3 px Gaussian, illustrative.
 
 ## 5. Checks
-Done (`tests/instrument/test_psf*.py`): slanted edge within 3 % of the system MTF at Nyquist on an exact and on a rendered edge (ISO 12233 with the edge's position known); sum and uniform scene to rounding; no dark border; bit-identical strips; diffraction against the overlap of two discs, pixel, smear and Gaussian against integrals of their spreads. Through whole runs (`tests/services/run/test_blurred_runs.py`): the slanted edge, a uniform scene, strips and tile order, coarse blocks, DN.
+Done (`tests/instrument/test_psf*.py`): slanted edge within 3 % of the kernel's MTF at Nyquist on an exact and on a rendered edge, and within 0.06 of the stated one; a step stays within its two sides (ISO 12233 with the edge's position known); sum and uniform scene to rounding; no dark border; bit-identical strips; diffraction against the overlap of two discs, pixel, smear and Gaussian against integrals of their spreads. Through whole runs (`tests/services/run/test_blurred_runs.py`): the slanted edge, a uniform scene, strips and tile order, coarse blocks, DN.
 
 ## 6. What changes, and the record
-No `optics.blur`: bit-identical to today. With it: radiance, toa_reflectance, dn, saturated, quicklook and the sampling-noise layers (blurred group by group) change; labels change only by render noise. Presets that gain a blur change their results. Provenance and `summary.json` record the source, each band's parameters, MTF at Nyquist and kernel, the margin and the clipped count; the image's rows are taken as along track, whatever the camera's heading.
+No `optics.blur`: bit-identical to today. With it: radiance, toa_reflectance, dn, saturated, quicklook and the sampling-noise layers (blurred group by group) change; labels change only by render noise. Presets that gain a blur change their results. Provenance and `summary.json` record the source, each band's parameters, MTF at Nyquist stated and had, the kernel's largest difference and the margin; the image's rows are taken as along track, whatever the camera's heading.
 
 The blur is applied in `services/run/pipeline.py` (`_assemble_blurred`, `_blur_noise`, `_blur_record`) and `spatial.py`; a run without blur takes the code path it took before. The live preview does not apply it.

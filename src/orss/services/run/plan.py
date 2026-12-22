@@ -197,6 +197,9 @@ def _blur_warnings(sensor: SensorSpec, blur: SensorBlur, camera: Camera) -> list
                 "than the real sensor's",
             )
         )
+    every_id = [band.id for band in sensor.band_table()]
+    if sensor.optics.blur is not None and (text := blur.unreached(every_id)):
+        found.append(issue(IssueCode.APPROXIMATED, text))
     if blur.rounded:
         found.append(
             issue(

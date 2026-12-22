@@ -17,6 +17,7 @@ import pytest
 
 from orss.instrument import measure_edge_mtf
 from orss.io import read_zarr
+from orss.services.geometry import check_run_file
 from orss.services.run import pipeline, run_file, run_simulation
 from orss.services.run.api import load_run_bundle
 
@@ -177,7 +178,7 @@ def test_a_slanted_edge_through_a_run_has_the_stated_mtf(
 ) -> None:
     """Oracle: the closed form, Gaussian times the pixel's sinc along the edge's normal. The
     edge is a large plate turned 5 degrees; 64 samples on a jittered grid. Within 0.02 at and
-    below Nyquist (render noise, and the kernel's 0.03 of the optics' part)."""
+    below Nyquist (render noise; non-negative taps follow a blur this wide within 0.002)."""
     scene = plate_scene(0.1)
     scene["materials"]["white"] = {"reflectance": 0.6}
     scene["objects"] = {
@@ -192,7 +193,7 @@ def test_a_slanted_edge_through_a_run_has_the_stated_mtf(
     path = write_run(
         scene,
         sensor_document(pixels=64, gsd_m=0.25)
-        | {"optics": {"blur": {"type": "parts", "gaussian_px": 0.6}}},
+        | {"optics": {"blur": {"type": "parts", "gaussian_px": 1.0}}},
         samples_per_pixel=64,
         outputs=["radiance"],
     )
@@ -202,4 +203,14 @@ def test_a_slanted_edge_through_a_run_has_the_stated_mtf(
     f = np.array([0.125, 0.25, 0.375, 0.5])
     a = np.radians(edge.angle_deg)
     pixel = np.sinc(f * np.cos(a)) * np.sinc(f * np.sin(a))
-    np.testing.assert_allclose(edge.mtf(f), pixel * np.exp(-2 * (np.pi * 0.6 * f) ** 2), atol=0.02)
+    np.testing.assert_allclose(edge.mtf(f), pixel * np.exp(-2 * (np.pi * 1.0 * f) ** 2), atol=0.02)
+
+
+def test_check_says_what_the_stated_blur_reaches(write_run: RunWriter) -> None:
+    stated = {"type": "mtf_at_nyquist", "across_track": 0.25, "along_track": 0.25}
+    path = write_run(_scene(), _sensor(stated))
+    (warning,) = [w for w in check_run_file(path).warnings if w.path == "/optics/blur"]
+    assert "every band" in warning.message
+    assert "0.250 was stated" in warning.message
+    wide = write_run(_scene(), _sensor({"type": "parts", "gaussian_px": 1.0}), name="wide")
+    assert not [w for w in check_run_file(wide).warnings if w.path == "/optics/blur"]

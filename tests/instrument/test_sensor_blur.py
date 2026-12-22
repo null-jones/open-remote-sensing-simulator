@@ -172,3 +172,21 @@ def test_the_real_sensor_presets_state_what_is_known(preset: str) -> None:
     else:
         assert [by_id[b] for b in ("b02", "b05", "b01")] == [1, 2, 6]
         assert sorted(blur.optics_unknown) == ["b01", "b09", "b10"]
+
+
+def test_a_blur_too_narrow_for_non_negative_taps_is_said_with_what_is_reached() -> None:
+    """Sentinel-2's 0.25 on 10 m pixels: the image has about 0.30 at Nyquist. Wide enough on the
+    20 m bands, which are not named."""
+    sensor = load_preset("sensor", "sentinel2a_msi")
+    assert isinstance(sensor, SensorSpec)
+    blur = blur_from_sensor(sensor, image_gsd_m=10.0, full_gsd_m=10.0, altitude_m=786_000.0)
+    text = blur.unreached([b.id for b in sensor.band_table()])
+    assert text is not None
+    assert "bands b02, b03, b04, b08" in text
+    assert "0.30" in text
+    assert "0.250 was stated" in text
+    assert min(k.min() for k in blur.kernels) >= 0.0
+    for stated, got in zip(blur.mtf_at_native_nyquist(), blur.blocks, strict=True):
+        assert got == 1 or max(stated) == pytest.approx(0.25, abs=0.01) or max(stated) > 0.6
+    wide = resolve(document({"type": "parts", "gaussian_px": 1.0}))
+    assert wide.unreached(["a", "b"]) is None

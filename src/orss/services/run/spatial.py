@@ -97,18 +97,14 @@ def _groups(bands: int, pixels: int) -> Iterator[slice]:
         yield slice(start, min(bands, start + size))
 
 
-def blur_bands(blur: SensorBlur, traced: NDArray[Any], out: NDArray[Any], frame: Frame) -> int:
+def blur_bands(blur: SensorBlur, traced: NDArray[Any], out: NDArray[Any], frame: Frame) -> None:
     """``traced`` ``(rows + 2 m, cols + 2 m, bands)`` as the sensor's pixels record it, into
-    ``out`` ``(rows, cols, bands)``. Negative values, which the kernel's lobes can leave beside
-    something dark, are set to 0; returns how many."""
-    clipped = 0
+    ``out`` ``(rows, cols, bands)``."""
     for part in _groups(out.shape[2], traced.shape[0] * traced.shape[1]):
         images = np.asarray(traced[:, :, part], np.float64)
-        result = blur.apply(images, frame.rows, frame.columns, range(part.start, part.stop))
-        negative = result < 0.0
-        clipped += int(negative.sum())
-        out[:, :, part] = np.where(negative, 0.0, result)
-    return clipped
+        out[:, :, part] = blur.apply(
+            images, frame.rows, frame.columns, range(part.start, part.stop)
+        )
 
 
 def detect_blurred(

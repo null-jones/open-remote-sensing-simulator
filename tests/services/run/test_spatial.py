@@ -50,7 +50,7 @@ def test_a_tiles_frame_part() -> None:
     assert within == (slice(0, 5), slice(0, 7))
 
 
-def test_negative_lobes_beside_the_dark_are_zeroed_and_counted() -> None:
+def test_bright_beside_dark_stays_between_the_two() -> None:
     blur = blur_from_sensor(
         sensor(None, {"type": "parts", "smear_px": 1.0}),
         image_gsd_m=1.0,
@@ -62,8 +62,9 @@ def test_negative_lobes_beside_the_dark_are_zeroed_and_counted() -> None:
     traced = np.zeros((size, size, 2), np.float32)
     traced[: size // 2] = 1.0
     out = np.empty((8, 8, 2))
-    assert blur_bands(blur, traced, out, frame) > 0
-    assert out.min() == 0.0
+    blur_bands(blur, traced, out, frame)
+    assert out.min() >= 0.0
+    assert out.max() <= 1.0 + 1e-12
 
 
 @pytest.mark.parametrize("native", [None, 2.0])

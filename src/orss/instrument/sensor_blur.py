@@ -19,12 +19,16 @@ from orss.instrument.psf import (
     blur_kernels,
     diffraction_cutoff_cyc_px,
     gaussian_sigma_for_mtf_px,
+    kernel_mtf_error,
 )
 from orss.instrument.spec.models import BandBlurParts, BandMtf, MtfBlur, PartsBlur, SensorSpec
 
-__all__ = ["SensorBlur", "block_mean", "block_repeat", "blur_from_sensor"]
+__all__ = ["MTF_REACH_LIMIT", "SensorBlur", "block_mean", "block_repeat", "blur_from_sensor"]
 
 FloatArray = NDArray[np.float64]
+
+#: Largest difference of MTF a kernel may have from the stated blur before the run says so.
+MTF_REACH_LIMIT = 0.02
 
 
 def block_mean(image: ArrayLike, block: int) -> FloatArray:
@@ -67,6 +71,58 @@ class SensorBlur:
     optics_unknown: tuple[str, ...]
     kernels: FloatArray
     rounded: tuple[str, ...] = ()
+
+    def mtf_errors(self) -> tuple[float, ...]:
+        """For each band, the largest difference of its system MTF from the stated one, up to
+        the Nyquist of its own pixel (:func:`~orss.instrument.kernel_mtf_error`)."""
+        return tuple(
+            kernel_mtf_error(model, kernel, block)
+            for model, kernel, block in zip(self.models, self.kernels, self.blocks, strict=True)
+        )
+
+    def mtf_at_native_nyquist(self) -> tuple[tuple[float, float], ...]:
+        """``(across, along)`` system MTF of each band's kernel at the Nyquist of its own
+        pixel: what the image has, which for a sharp blur is above what was stated."""
+        out = []
+        for kernel, block in zip(self.kernels, self.blocks, strict=True):
+            f = 0.5 / block
+            taps = np.arange(kernel.shape[0]) - kernel.shape[0] // 2
+            wave = np.cos(2.0 * np.pi * f * taps)
+            footprint = abs(float(np.sinc(f * block)))
+            out.append(
+                (
+                    float(kernel.sum(axis=0) @ wave) * footprint,
+                    float(kernel.sum(axis=1) @ wave) * footprint,
+                )
+            )
+        return tuple(out)
+
+    def unreached(self, ids: Sequence[str]) -> str | None:
+        """What to tell the user when a stated blur is narrower than a non-negative kernel on
+        whole pixels can follow (:func:`~orss.instrument.blur_kernel`); None within
+        :data:`MTF_REACH_LIMIT`. ``ids`` are the bands', in order."""
+        errors = self.mtf_errors()
+        over = [i for i, error in enumerate(errors) if error > MTF_REACH_LIMIT]
+        if not over:
+            return None
+        worst = max(over, key=lambda i: errors[i])
+        f = 0.5 / self.blocks[worst]
+        footprint = abs(float(np.sinc(f * self.blocks[worst])))
+        stated = abs(float(self.models[worst].blur_mtf(f, 0.0))) * footprint
+        other = abs(float(self.models[worst].blur_mtf(0.0, f))) * footprint
+        axis = int(other < stated)  # the axis with more blur
+        named = (
+            "every band" if len(over) == len(ids) else f"bands {', '.join(ids[i] for i in over)}"
+        )
+        if len(named) > 80:
+            named = f"{len(over)} bands ({ids[over[0]]} to {ids[over[-1]]})"
+        return (
+            f"the stated blur of {named} is narrower than whole image pixels can carry without "
+            f"negative weights, so it is not sharpened to fit: at Nyquist band {ids[worst]} has "
+            f"an MTF of {self.mtf_at_native_nyquist()[worst][axis]:.3f} where "
+            f"{(stated, other)[axis]:.3f} was stated, and it differs by up to "
+            f"{errors[worst]:.3f} from the stated curve"
+        )
 
     @property
     def half_width(self) -> int:

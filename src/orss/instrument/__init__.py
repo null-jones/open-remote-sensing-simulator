@@ -79,6 +79,7 @@ if TYPE_CHECKING:
         diffraction_mtf,
         gaussian_mtf,
         gaussian_sigma_for_mtf_px,
+        kernel_mtf_error,
         pixel_mtf,
         smear_mtf,
     )
@@ -156,6 +157,7 @@ _MODULE_OF = {
     "diffraction_mtf": "orss.instrument.psf",
     "gaussian_mtf": "orss.instrument.psf",
     "gaussian_sigma_for_mtf_px": "orss.instrument.psf",
+    "kernel_mtf_error": "orss.instrument.psf",
     "pixel_mtf": "orss.instrument.psf",
     "smear_mtf": "orss.instrument.psf",
     "analytic_snr": "orss.instrument.snr",
@@ -206,6 +208,7 @@ __all__ = [
     "electrons_to_dn",
     "gaussian_mtf",
     "gaussian_sigma_for_mtf_px",
+    "kernel_mtf_error",
     "make_dark_current_map",
     "make_offset_map",
     "make_prnu_map",

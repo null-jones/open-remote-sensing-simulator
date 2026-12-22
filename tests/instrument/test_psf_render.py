@@ -43,7 +43,7 @@ def rendered_edge(size: int) -> np.ndarray:
     return np.asarray((image - image.min()) / (image.max() - image.min()))
 
 
-def test_the_renderers_pixel_is_a_square_box_and_the_blurred_edge_has_the_system_mtf() -> None:
+def test_the_renderers_pixel_is_a_square_box_and_the_blurred_edge_has_the_kernels_mtf() -> None:
     """64 stratified samples a pixel over about 90 rows leave far less than the 3 % of the L4
     criterion (seed 1707)."""
     model = BlurModel(sigma_across_px=0.4309, sigma_along_px=0.4309)
@@ -55,4 +55,10 @@ def test_the_renderers_pixel_is_a_square_box_and_the_blurred_edge_has_the_system
     a = np.radians(EDGE_ANGLE_DEG)
     fx, fy = 0.5 * np.cos(a), 0.5 * np.sin(a)
     assert slanted_edge_mtf(sharp, 0.5) == pytest.approx(float(pixel_mtf(fx, fy)), rel=0.03)
-    assert slanted_edge_mtf(soft, 0.5) == pytest.approx(float(model.system_mtf(fx, fy)), rel=0.03)
+    f = np.arange(kernel.shape[0]) - half
+    along = float((kernel.sum(axis=0) * np.cos(2 * np.pi * fx * f)).sum())
+    applied = along * float((kernel.sum(axis=1) * np.cos(2 * np.pi * fy * f)).sum())
+    # separable to well within the tolerance: a Gaussian
+    assert slanted_edge_mtf(soft, 0.5) == pytest.approx(
+        applied * float(pixel_mtf(fx, fy)), rel=0.03
+    )
