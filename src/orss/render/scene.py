@@ -189,18 +189,20 @@ class _Spectra:
                 pointer=json_pointer(["materials", material]),
             )
         source = entry.reflectance
-        if not _per_instance(source):
+        drawn_per_instance = (
+            isinstance(source, ClassSpectrum) and source.draw == "per_instance"
+        ) or (isinstance(source, LibrarySpectrum) and len(source.spectrum_ids) > 1)
+        if not drawn_per_instance:
             instance_id = -1
         key = (material, instance_id)
         if key not in self.cache:
-            self.cache[key] = draw_spectrum(
-                material,
-                source,
-                seed=self.seed,
-                resolver=self.resolver,
-                instance_id=instance_id,
-            )
+            self.cache[key] = self._make(material, source, instance_id)
         return self.cache[key]
+
+    def _make(self, material: str, source: object, instance_id: int) -> Curve:
+        return draw_spectrum(
+            material, source, seed=self.seed, resolver=self.resolver, instance_id=instance_id
+        )
 
 
 def _per_instance(source: object) -> bool:
