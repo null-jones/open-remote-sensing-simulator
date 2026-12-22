@@ -46,6 +46,8 @@ from orss.services.run.estimate import STRIP_BYTES, RunEstimate, memory_budget_b
 from orss.services.run.notes import key_notes, material_sources
 from orss.services.run.output import (
     MARKER,
+    PRODUCT_NAME,
+    QUICKLOOK_NAME,
     SUMMARY_NAME,
     check_output,
     release_lock,
@@ -67,8 +69,6 @@ __all__ = [
     "execute_run",
 ]
 
-PRODUCT_NAME = "product.zarr"
-QUICKLOOK_NAME = "quicklook.png"
 _GAMMA = 2.2
 #: Least apparent reflectance shown as white: a dark scene stays dark, and a few bright things
 #: among dark ground keep their colour.

@@ -29,6 +29,8 @@ except ImportError:  # pragma: no cover - Windows: no locks, so no sweeping
 
 __all__ = [
     "MARKER",
+    "PRODUCT_NAME",
+    "QUICKLOOK_NAME",
     "SUMMARY_NAME",
     "Terminated",
     "check_output",
@@ -40,6 +42,8 @@ __all__ = [
     "written_files",
 ]
 
+PRODUCT_NAME = "product.zarr"
+QUICKLOOK_NAME = "quicklook.png"
 SUMMARY_NAME = "summary.json"
 #: ``kind`` of a run's summary.
 MARKER = "orss.run_output"
