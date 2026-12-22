@@ -4,11 +4,11 @@ A pure function of its arguments: no file, network or clock is read, and the sam
 rectangle, seed and options give the same document.
 
 A scene must pass the same checks as any other. When it does not for its size or cost, the
-builder gives up detail and reports each step. Too costly to evaluate: corners of outlines and lines (within
-0.1 m, then 0.3 m; corners that two shapes share stay), then the roads' wear. Too large: the
-assumed trees, then the element ids of the provenance, then the corners. If it still does not
-pass, the request is refused. Any other failed check is not a matter of size: it raises
-:class:`~orss.errors.SceneBuildError` naming the element.
+builder gives up detail and reports each step. Too costly to evaluate: corners of outlines and
+lines (within 0.1 m, then 0.3 m; corners that two shapes share stay), then the roads' wear.
+Too large: the assumed trees, then the element ids of the provenance, then the corners. If it
+still does not pass, the request is refused. Any other failed check is not a matter of size:
+it raises :class:`~orss.errors.SceneBuildError` naming the element.
 """
 
 import copy

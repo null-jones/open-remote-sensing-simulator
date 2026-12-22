@@ -1,7 +1,7 @@
 """The ground: layers painted by place, bottom first (ADR-0002).
 
 Mapped outlines become ``inside_areas`` masks and lines with a width; nothing is cut. The
-order is: base, aprons, land use, parks and gardens (and other large leisure land), sand and
+order is: base, land use, assumed surroundings (gardens, yards, gaps), parks and gardens (and other large leisure land), sand and
 wetland, grass, wood, paved areas, parking, pitches, playgrounds and tracks, hedge areas,
 water, pavements, paths, roads, bridges; wear lies directly above the road it wears. Among
 areas of one rank, larger ones lie below.
