@@ -228,8 +228,9 @@ test('the air, the sun and Simulate by keyboard alone', async ({ page, request }
         (await document(request, 'su-keyed', 'scene', 'flat_site')).data.sun.solar_azimuth_deg,
     )
     .toBe(155);
-  await toast(page).getByRole('button', { name: 'Undo' }).focus();
-  await page.keyboard.press('Enter');
+  // Out of the text field, Ctrl+Z takes back the last choice.
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('ControlOrMeta+z');
   await expect
     .poll(
       async () =>
@@ -309,6 +310,10 @@ test('choosing a sensor copies it in, writes the run, and Undo takes it back', a
   expect((await document(request, 'su-sensor', 'sensor', 'uav_multispectral')).data.kind).toBe(
     'sensor',
   );
+  // The statement is of the quality chosen: a quick picture's pixels are larger than the sensor's.
+  await expect(drone).toContainText('8 cm');
+  await expect(page.locator('.setup-strip')).toContainText('1 px = 33 cm');
+  await choose(page, 'Full');
   await expect(page.locator('.setup-strip')).toContainText('1 px = 8 cm');
   await toast(page).getByRole('button', { name: 'Undo' }).click();
   await expect(card(page, 'sentinel2a_msi')).toHaveAttribute('aria-pressed', 'true');
@@ -524,4 +529,178 @@ test('Set up shows at most 45 words', async ({ page, request }) => {
   });
   console.log(`words on Set up: ${words.length}: ${words.join(' ')}`);
   expect(words.length).toBeLessThanOrEqual(45);
+});
+
+/** A run of the flat site lit by a time and a place. */
+async function timed(request: APIRequestContext, slug: string, time_utc: string) {
+  await flat(request, slug);
+  const run = await document(request, slug, 'run', RUN);
+  const patched = await request.patch(`/api/v1/projects/${slug}/documents/run/${RUN}`, {
+    data: {
+      patch: {
+        acquisition: { time_utc, place: { latitude_deg: 51.5, longitude_deg: -0.1 } },
+      },
+      patch_format: 'merge_patch',
+      base_revision: run.revision.revision_id,
+      author: 'test',
+    },
+  });
+  expect(patched.ok()).toBe(true);
+}
+
+test('Simulate waits for a change on its way, and stays if it fails (B1)', async ({
+  page,
+  request,
+}) => {
+  await flat(request, 'su-wait');
+  let fail = false;
+  await page.route(`**/documents/run/${RUN}`, async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    return fail ? route.abort() : route.continue();
+  });
+  const jobs: string[] = [];
+  await page.route('**/projects/su-wait/jobs', async (route) => {
+    if (route.request().method() === 'POST') {
+      const run = await document(request, 'su-wait', 'run', RUN);
+      jobs.push(run.data.atmosphere.preset);
+      return route.fulfill({ status: 500, json: { code: 'x', message: 'Not in this test' } });
+    }
+    return route.continue();
+  });
+  await page.goto('/p/su-wait');
+  await expect(simulate(page)).toBeEnabled();
+  fail = true;
+  await choose(page, 'Winter');
+  await simulate(page).click();
+  await expect(toast(page)).toContainText('Save not confirmed');
+  expect(jobs).toEqual([]);
+  fail = false;
+  await choose(page, 'Hazy');
+  await simulate(page).click();
+  await expect.poll(() => jobs).toEqual(['midlatitude_summer_hazy']);
+});
+
+test('at night Simulate is off and says why (B3)', async ({ page, request }) => {
+  await timed(request, 'su-night', '2024-06-21T23:30:00Z');
+  await page.goto('/p/su-night');
+  await expect(page.getByText('The sun is down at this time')).toBeVisible();
+  await expect(simulate(page)).toBeDisabled();
+});
+
+/** The sun's height, degrees, by Cooper's declination and a short equation of time: an estimate
+ * independent of the server's, good to about half a degree. */
+function sunHeight(dayOfYear: number, hourUtc: number, latitude: number, longitude: number) {
+  const rad = Math.PI / 180;
+  const declination = 23.45 * Math.sin((360 / 365) * (284 + dayOfYear) * rad);
+  const b = (360 / 364) * (dayOfYear - 81) * rad;
+  const minutes = 9.87 * Math.sin(2 * b) - 7.53 * Math.cos(b) - 1.5 * Math.sin(b);
+  const angle = 15 * (hourUtc + longitude / 15 + minutes / 60 - 12) * rad;
+  const sine =
+    Math.sin(latitude * rad) * Math.sin(declination * rad) +
+    Math.cos(latitude * rad) * Math.cos(declination * rad) * Math.cos(angle);
+  return Math.asin(sine) / rad;
+}
+
+test('a place in each quadrant is saved and lit as it is (B4)', async ({ page, request }) => {
+  await timed(request, 'su-globe', '2024-06-21T10:30:00Z');
+  await page.goto('/p/su-globe');
+  const latitude = page.getByRole('textbox', { name: 'Latitude' });
+  const longitude = page.getByRole('textbox', { name: 'Longitude' });
+  const lit = page.getByRole('img', { name: /above the horizon$/ });
+  const places = [
+    ['51.5 N', '151.21 E', 51.5, 151.21],
+    ['-33.87', '-75', -33.87, -75],
+    ['33.87 S', '151.21 E', -33.87, 151.21],
+    ['51.5 N', '75 W', 51.5, -75],
+  ] as const;
+  for (const [north, east, latitude_deg, longitude_deg] of places) {
+    await latitude.fill(north);
+    await latitude.press('Enter');
+    await longitude.fill(east);
+    await longitude.press('Enter');
+    await expect
+      .poll(async () => (await document(request, 'su-globe', 'run', RUN)).data.acquisition.place)
+      .toMatchObject({ latitude_deg, longitude_deg });
+    // 21 June 2024 is day 173.
+    const height = sunHeight(173, 10.5, latitude_deg, longitude_deg);
+    await expect
+      .poll(async () => {
+        const shown = /Sun (-?\d+)°/.exec((await lit.getAttribute('aria-label')) ?? '')?.[1];
+        return Math.abs(Number(shown) - height);
+      })
+      .toBeLessThan(1.5);
+  }
+  await page.getByRole('button', { name: 'Longitude is W: switch' }).click();
+  await expect
+    .poll(async () => (await document(request, 'su-globe', 'run', RUN)).data.acquisition.place)
+    .toMatchObject({ longitude_deg: 75 });
+});
+
+test('a time typed and left is saved', async ({ page, request }) => {
+  await timed(request, 'su-left', '2024-06-21T10:30:00Z');
+  await page.goto('/p/su-left');
+  await page.getByLabel('Time (UTC)').fill('9:05');
+  await page.getByLabel('Time (UTC)').press('Tab');
+  await expect
+    .poll(async () => (await document(request, 'su-left', 'run', RUN)).data.acquisition.time_utc)
+    .toBe('2024-06-21T09:05:00Z');
+});
+
+test('an empty project starts from a scene card; a scene of its own shows itself', async ({
+  page,
+  request,
+}) => {
+  await createProject(request, 'su-empty');
+  await page.goto('/p/su-empty/view3d');
+  await page.getByRole('button', { name: 'Flat site' }).click();
+  await expect(simulate(page)).toBeEnabled();
+  const scene = await document(request, 'su-empty', 'scene', 'flat_site');
+  const put = await request.put('/api/v1/projects/su-empty/documents/scene/mine', {
+    data: { content: scene.text, author: 'test', dry_run: false, text_format: 'yaml' },
+  });
+  expect(put.ok()).toBe(true);
+  const run = await document(request, 'su-empty', 'run', RUN);
+  await request.patch(`/api/v1/projects/su-empty/documents/run/${RUN}`, {
+    data: {
+      patch: { scene: { path: 'scenes/mine.yaml' } },
+      patch_format: 'merge_patch',
+      base_revision: run.revision.revision_id,
+      author: 'test',
+    },
+  });
+  // Its card is not blank: the view from above has been drawn into it.
+  await expect
+    .poll(() =>
+      card(page, 'mine')
+        .locator('canvas')
+        .evaluate((c: HTMLCanvasElement) => {
+          const data = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+          return c.width > 1 && data.some((v, i) => i % 4 === 3 && v > 0);
+        }),
+    )
+    .toBe(true);
+});
+
+test('Undo never writes over somebody else’s later change', async ({ page, request }) => {
+  await flat(request, 'su-later');
+  await page.goto('/p/su-later');
+  await choose(page, 'Hazy');
+  await expect(toast(page)).toContainText('Saved');
+  const now = await document(request, 'su-later', 'run', RUN);
+  await request.patch(`/api/v1/projects/su-later/documents/run/${RUN}`, {
+    data: {
+      patch: { seed: 7 },
+      patch_format: 'merge_patch',
+      base_revision: now.revision.revision_id,
+      author: 'someone',
+    },
+  });
+  await toast(page).getByRole('button', { name: 'Undo' }).click();
+  await expect(toast(page).filter({ hasText: 'elsewhere' })).toBeVisible();
+  const after = await document(request, 'su-later', 'run', RUN);
+  expect(after.data).toMatchObject({
+    seed: 7,
+    atmosphere: { preset: 'midlatitude_summer_hazy' },
+  });
 });
