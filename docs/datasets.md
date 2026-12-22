@@ -264,14 +264,22 @@ The worst band is 840 nm, except in the car park's sunlit ground at 32 samples a
 seconds per render of 128 pixels: car park 11, 16, 23, 54; lawn 8, 13, 20, 42 (machine load 50
 to 90).
 
+**With the camera's blur the noise is lower.** The figures above are without it. In a trial of 12
+chips at the defaults (64 and 32 samples, blur on) no chip was held back: car park shadowed
+ground came to 0.48 to 0.91 times the sensor's noise, vehicles 0.33 to 0.57, sunlit ground of
+both kinds at most 0.30; lawn shade (1.1 to 2.5) and, in one chip, lawn trees (4.6) were above.
+Twelve chips are few, and the table has not been measured with blur.
+
 **What to set** for the 100 chips of the default dataset (CPU time scaled from 128 to 256
 pixels, not measured at 256):
 
 | `samples_per_pixel` | CPU time | |
 |---|---|---|
-| `{car_park: 64, lawn: 32}` | about 2.6 h | the default; car park shadow is up to 1.9 times the sensor's noise |
-| `{car_park: 160, lawn: 32}` | about 6 h | **for a set to be published**; car park shadow at 840 nm still comes to about 1.1 times (extrapolated), so such a chip is marked |
-| `{car_park: 256, lawn: 32}` | about 9 h | car park shadow below the sensor's noise (about 0.85, extrapolated) |
+| `{car_park: 64, lawn: 32}` | about 2.6 h | the default; without blur car park shadow is up to 1.9 times the sensor's noise |
+| `{car_park: 160, lawn: 32}` | about 6 h | **for a set to be published**: a margin in shadow (about 1.1 times without blur, extrapolated) |
+| `{car_park: 256, lawn: 32}` | about 9 h | car park shadow below the sensor's noise even without blur (about 0.85, extrapolated) |
+
+The 12 trial chips took 17 CPU minutes, which would be about 2.3 h for 100.
 
 A lawn's shade would need about 1300 samples and its trees about 2800. The figures the plan
 quotes are in `orss/factory/noise.py`; measure them again, there and here, when the renderer's

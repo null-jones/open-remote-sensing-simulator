@@ -174,8 +174,10 @@ def noise_outlook(recipe: str, samples: int) -> str:
     ]
     held = [region for region, n in needed.items() if samples < n and region in HELD[recipe]]
     said = "not for release likely" if held else "likely to meet the noise rule"
-    return f"{recipe}: {samples} samples per pixel, {said}; " + (
-        f"noisier than the sensor: {', '.join(above)}" if above else "no region noisier"
+    found = f"noisier than the sensor: {', '.join(above)}" if above else "no region noisier"
+    return (
+        f"{recipe}: {samples} samples per pixel, {said}; {found} "
+        "(estimate from trial scenes without blur, which lowers noise)"
     )
 
 
