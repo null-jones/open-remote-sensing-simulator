@@ -2,7 +2,7 @@
 
 `orss mcp` lets a language model build, check and correct simulations through the
 [Model Context Protocol](https://modelcontextprotocol.io). It is a thin adapter over
-`orss.services` (`src/orss/mcp/`). Rendering is not available yet, so no tool starts a job.
+`orss.services` (`src/orss/mcp/`). `start_run` simulates a saved run ([running.md](running.md)).
 
 ## Running it
 
@@ -65,7 +65,8 @@ Add to `claude_desktop_config.json` (Settings, Developer, Edit Config), then res
 | `resolve_file_edit` | Take a hand edit of a file in as a revision, or discard it |
 | `get_history` | Revisions, or a diff from an earlier one (about 6,000 characters a call) |
 | `restore_revision` | Undo, as a new revision |
-| `list_jobs`, `watch_job`, `cancel_job` | Offered only when an operation can be started (none yet) |
+| `start_run` | Simulate a saved run (`preview` for a quick one); returns a job id and the estimate at once. Same job, limits and refusals as the HTTP route. Offered where `render.run` is registered (`orss mcp` registers it) |
+| `list_jobs`, `watch_job`, `cancel_job` | Offered when an operation can be started; `watch_job` shows a finished run's picture |
 
 After an edit of a scene, sensor or atmosphere the result names the runs that use it
 (`runs_checked`), those that are now invalid (`runs_now_invalid`; `was_already_invalid` when the
@@ -115,8 +116,8 @@ taken in or discarded ([projects.md](projects.md#hand-edits)).
 `orss://presets/<sensor|atmosphere>/<id>`. **Prompts:** `build_scene(description)`,
 `check_project(project)`.
 
-**Images:** `view_plan` returns MCP image content. `orss.mcp.results.png_image` (at most 5 MiB)
-is ready for quick-looks when rendering arrives.
+**Images:** `view_plan`, and `watch_job` for a finished run (at most 1024 pixels a side), return
+MCP image content (at most 5 MiB).
 
 ## Worked example
 
@@ -148,7 +149,7 @@ check_documents {"project": "demo"}
 
 These need the service layer, not this adapter:
 
-- Rendering, so no job can be started and no rendered image is returned.
+- Rendering layered surfaces: scenes can describe them, `start_run` refuses them.
 - Searching spectral materials by words and class (no service over material packs yet).
-- A time or memory estimate of a render, and occlusion in the layout checks.
+- Occlusion in the layout checks.
 - Uploading mesh files, and deleting documents or projects (deliberately not offered).

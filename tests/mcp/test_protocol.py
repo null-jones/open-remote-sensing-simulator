@@ -32,9 +32,10 @@ async def _session(target: Any) -> None:
     async with Client(target) as client:
         assert "get_guide" in (client.instructions or "")
         listed = (await client.list_tools()).tools
-        offered = [t.name for t in tools.TOOLS if not t.needs_operations]
+        # a served process can render, so it offers the run and job tools too
+        offered = [t.name for t in tools.TOOLS]
         assert [t.name for t in listed] == offered
-        assert "watch_job" not in offered
+        assert "start_run" in offered
         made = await client.call_tool("create_project", {"project": "p", "name": "P"})
         assert not made.is_error
         saved = await client.call_tool(

@@ -100,7 +100,7 @@ class ResolvedOperation:
     function: Callable[..., BaseModel]
     parameters_model: type[BaseModel]
     result_model: type[BaseModel]
-    estimator: Callable[[Any], CostEstimate] | None
+    estimator: Callable[..., CostEstimate] | None
 
 
 def _model_class(path: str, role: str, *, setting: str, value: object) -> type[BaseModel]:

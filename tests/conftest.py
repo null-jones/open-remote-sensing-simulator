@@ -1,6 +1,8 @@
 """Shared fixtures. Paths are derived from this file, never from the working directory."""
 
 import os
+import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -31,3 +33,16 @@ def clean_subprocess_env() -> dict[str, str]:
     env["PYTHONIOENCODING"] = "utf-8"
     env["NO_COLOR"] = "1"
     return env
+
+
+@pytest.fixture(autouse=True)
+def _restore_default_registry() -> Iterator[None]:
+    """``orss serve`` and ``orss mcp`` register operations for the whole process; a test that
+    runs them must not change what later tests see."""
+    module = sys.modules.get("orss.services.jobs.registry")
+    saved = dict(module.DEFAULT_REGISTRY._operations) if module else {}
+    yield
+    module = sys.modules.get("orss.services.jobs.registry")
+    if module:
+        module.DEFAULT_REGISTRY._operations.clear()
+        module.DEFAULT_REGISTRY._operations.update(saved)
