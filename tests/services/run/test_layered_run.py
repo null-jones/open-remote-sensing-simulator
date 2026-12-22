@@ -79,6 +79,27 @@ def test_layered_run_writes_abundances_labels_and_mixture_reflectance(
     assert (tmp_path / "out" / "quicklook.png").is_file()
 
 
+def test_a_view_away_from_the_origin_draws_the_surface_that_is_there(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    scene = yard()
+    stroke = scene["materials"]["yard"]["layers"][1]["strokes"][0]
+    stroke.update(start_m=[20, 30], end_m=[40, 30])
+    path = write_run(
+        scene,
+        sensor_document(pixels=16),
+        outputs=["radiance", "surface_reflectance", "abundance"],
+        acquisition={"scene_centre_offset_m": [30, 30]},
+    )
+    product = read_zarr(tmp_path / "out" / run_file(path, tmp_path / "out").product)
+    names = list(product.provenance.to_dict()["extra"]["labels"]["abundance"])
+    abundance = np.asarray(product["abundance"].read_block(slice(None), slice(None)))
+    assert abundance[..., names.index("paint")].max() > 0.9  # the line at the view's centre
+    truth = np.asarray(product["surface_reflectance"].read_block(slice(None), slice(None)))
+    mixture = abundance @ np.array([REFLECTANCE[n] for n in names])
+    assert np.abs(truth[..., 0] - mixture).max() < 0.05
+
+
 def test_preview_from_the_command_line_and_cost_estimate(
     write_run: RunWriter, tmp_path: Path
 ) -> None:

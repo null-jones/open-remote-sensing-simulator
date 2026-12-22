@@ -107,14 +107,29 @@ def seeds(count: int, entropy: int) -> list[int]:
     return [int(s) for s in np.random.SeedSequence(entropy).generate_state(count)]
 
 
-def test_flat_layered_pixels_are_the_abundance_mixture_of_their_materials() -> None:
+def spectrum(first: float, last: float) -> dict[str, Any]:
+    return {
+        "type": "tabulated",
+        "wavelength_nm": [400, 600, 900],
+        "values": [first, (first + last) / 2, last],
+    }
+
+
+@pytest.mark.parametrize(
+    "spectra",
+    [(R1, R2), (spectrum(0.05, 0.4), spectrum(0.85, 0.5))],
+    ids=["grey", "coloured"],
+)
+def test_flat_layered_pixels_are_the_abundance_mixture_of_their_materials(
+    spectra: tuple[Any, Any],
+) -> None:
     """Flat ground, so each plain material renders exactly; a layered pixel must equal its
     abundances times those, up to the noise of the picks (|z| < 5 over 24 renders)."""
-    plain = {
-        name: truth_of(renderer(compiled(document({"reflectance": value}))))
-        for name, value in (("low", R1), ("high", R2))
+    own = {
+        name: {"reflectance": value} for name, value in zip(("low", "high"), spectra, strict=True)
     }
-    scene = compiled(document(layered(NOISE)))
+    plain = {name: truth_of(renderer(compiled(document(own[name])))) for name in own}
+    scene = compiled(document(layered(NOISE), **own))
     low, high = scene.labels.materials.index("low"), scene.labels.materials.index("high")
     d_dir, d_sky, mixed = [], [], []
     for seed in seeds(24, 1301):
@@ -157,6 +172,12 @@ def test_later_bounces_see_the_layers() -> None:
     on_wall = wall_pixels.max(axis=-1) > 0
     assert on_wall.any()
     assert b_sky.mean() > 1.2 * dark_sky.mean()
+    # Every path picks for itself: each render is near the mixture. Were one number shared by
+    # the paths of a bounce, a whole render would see the ground all dark or all bright.
+    each = a_sky[:, :, on_wall].mean(axis=(1, 2, 3))
+    mixed_wall = b_sky[:, :, on_wall].mean()
+    effect = mixed_wall - dark_sky[:, :, on_wall].mean()
+    assert np.abs(each - mixed_wall).max() < 0.5 * effect
 
 
 def test_one_material_layered_equals_the_plain_material() -> None:
@@ -173,14 +194,25 @@ def test_one_material_layered_equals_the_plain_material() -> None:
         assert np.abs(z_of_means(first, second)).max() < 5
 
 
-def test_abundances_sum_to_one_and_are_the_fractions_averaged_over_the_pixel() -> None:
+@pytest.mark.parametrize(("x", "y"), [(0.0, 0.0), (41.0, -27.0)], ids=["origin", "elsewhere"])
+def test_abundances_sum_to_one_and_are_the_fractions_averaged_over_the_pixel(
+    x: float, y: float
+) -> None:
     stripe = {
         "type": "markings",
         "material": "paint",
-        "strokes": [{"type": "segment", "start_m": [-3, 0.3], "end_m": [3, 0.3], "width_m": 0.4}],
+        "strokes": [
+            {
+                "type": "segment",
+                "start_m": [x - 3, y + 0.3],
+                "end_m": [x + 3, y + 0.3],
+                "width_m": 0.4,
+            }
+        ],
     }
     scene = compiled(document(layered(NOISE, stripe), paint={"reflectance": 0.5}))
-    found = renderer(scene, samples_per_pixel=256)
+    camera = small_camera(gsd=0.5, target_m=(x, y, 0.0))
+    found = renderer(scene, camera=camera, samples_per_pixel=256)
     abundance = truth_of(found)[2]
     assert np.abs(abundance.sum(-1) - 1).max() < 1e-6
     assert scene.layered is not None

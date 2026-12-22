@@ -637,3 +637,23 @@ def test_skipping_what_higher_layers_hide_changes_no_weight(name: str) -> None:
         plain *= 1.0 - surface._dirt
         plain[surface._dirt_row] += surface._dirt
     np.testing.assert_allclose(surface.weights(at), plain, rtol=0, atol=1e-12)
+
+
+def test_two_surfaces_with_the_same_layers_have_patterns_of_their_own() -> None:
+    noise_layer = {"type": "noise", "material": "soil", "coverage": 0.4, "scales_m": [2, 0.5]}
+    document = scene([noise_layer])
+    document["materials"]["verge"] = deepcopy(document["materials"]["lot"])
+    document["objects"] = {
+        "slab": {
+            "geometry": {"type": "plane", "size_m": [10, 10]},
+            "transform": {"translation_m": [0, 0, 1]},
+            "material": "verge",
+            "semantic_class": "road",
+            "instance_id": 1,
+        }
+    }
+    result = compiled(document)
+    at = points(4000)
+    # where 0.4 of each surface is soil, independent patterns agree on 0.52 of points, not all
+    one, two = (result.surface(i).coverages(at)[0] > 0.5 for i in (0, 1))
+    assert 0.3 < np.mean(one == two) < 0.7
