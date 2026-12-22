@@ -27,12 +27,14 @@ Work is bounded: at most :data:`MAX_ATTEMPTS` placement attempts and
 :data:`MAX_CHECKS` distance comparisons per scene.
 """
 
+import hashlib
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from orss.errors import SpecValidationError
+from orss.scene.spec.common import polygon_area_m2
 from orss.scene.spec.models import (
     MAX_INSTANCE_ID,
     MAX_OBJECTS,
@@ -50,8 +52,8 @@ from orss.scene.spec.models import (
     SceneSpec,
     Sphere,
     Transform,
-    polygon_area_m2,
 )
+from orss.scene.spec.surfaces import Dirt
 from orss.specs.base import Problem
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import issues_from_problems
@@ -452,7 +454,8 @@ def _copy(
             rotation_deg=(0.0, 0.0, heading),
             scale=(scale, scale, scale),
         ),
-        material=choice.material,
+        # With 'materials' each copy's own is drawn afterwards (:func:`_drawn`).
+        material=choice.materials[0].material if choice.materials else choice.material,
         slots=choice.slots,
         semantic_class=choice.semantic_class,
         instance_id=instance_id,
@@ -470,6 +473,7 @@ class _Job:
     rng: "np.random.Generator"
     next_id: int
     meshes: MeshBounds
+    scene_seed: int
 
 
 def _random(job: _Job, placer: _Placer, count: int, attempts: int) -> tuple[list[SceneObject], int]:
@@ -501,7 +505,8 @@ def _random(job: _Job, placer: _Placer, count: int, attempts: int) -> tuple[list
         if point is None:
             break
         placer.add(*point, job.spacing)
-        copies.append(_copy(choice, *point, heading, scale, job.next_id + len(copies)))
+        copy = _copy(choice, *point, heading, scale, job.next_id + len(copies))
+        copies.append(_drawn(job, choice, len(copies) + 1, copy))
     return copies, attempts
 
 
@@ -569,7 +574,8 @@ def _rows(
         if not (placer.apart(x, y, job.spacing) and placer.clear(shape)):
             continue
         taken.append((x, y))
-        copies.append(_copy(choice, x, y, heading, scale, job.next_id + len(copies)))
+        copy = _copy(choice, x, y, heading, scale, job.next_id + len(copies))
+        copies.append(_drawn(job, choice, len(copies) + 1, copy))
     # Added afterwards: within one entry the rows themselves set the spacing.
     for x, y in taken:
         placer.add(x, y, job.spacing)
@@ -658,7 +664,16 @@ def _place(scene: SceneSpec, meshes: MeshBounds) -> tuple[dict[str, SceneObject]
     budget = MAX_ATTEMPTS
     for name, entry in scene.scatter.items():
         rng = np.random.default_rng(np.random.SeedSequence([entry.seed, *name.encode("ascii")]))
-        job = _Job(name, entry, areas[name], spacings[name], rng, first_id + len(placed), meshes)
+        job = _Job(
+            name,
+            entry,
+            areas[name],
+            spacings[name],
+            rng,
+            first_id + len(placed),
+            meshes,
+            scene.seed,
+        )
         room = MAX_OBJECTS - explicit - len(placed)
         layout = entry.layout
         if isinstance(layout, RowsLayout):
@@ -711,6 +726,35 @@ def _choose(choices: Sequence[ScatterChoice], weights: Sequence[float], u: float
         if target < 0:
             return choice
     return choices[-1]  # pragma: no cover - only rounding at u close to 1
+
+
+def _unit(*parts: object) -> float:
+    """A number in [0, 1) from a hash of ``parts``; it does not use the placement's generator."""
+    text = "\x00".join(str(part) for part in parts).encode()
+    return int.from_bytes(hashlib.sha256(text).digest()[:6], "little") / 2**48
+
+
+def _drawn(job: "_Job", choice: ScatterChoice, number: int, copy: SceneObject) -> SceneObject:
+    """Copy ``number`` of an entry with its own material and dirt, drawn from the scene seed,
+    the entry's seed and the copy's id, so that no other copy affects them."""
+    key = (job.scene_seed, job.entry.seed, f"{job.name}-{number:04d}")
+    update: dict[str, object] = {}
+    if choice.materials is not None:
+        target = _unit(*key, "material") * sum(m.weight for m in choice.materials)
+        for entry in choice.materials:
+            target -= entry.weight
+            if target < 0:
+                break
+        update["material"] = entry.material
+    if choice.dirt is not None:
+        low, high = choice.dirt.amount
+        update["dirt"] = Dirt.model_validate(
+            {
+                **choice.dirt.model_dump(by_alias=True, exclude={"amount"}, exclude_none=True),
+                "amount": low + (high - low) * _unit(*key, "dirt"),
+            }
+        )
+    return copy.model_copy(update=update) if update else copy
 
 
 def _between(limits: tuple[float, float], u: float) -> float:

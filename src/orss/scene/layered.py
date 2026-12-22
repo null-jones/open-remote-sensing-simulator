@@ -1,0 +1,608 @@
+"""Compile a scene's materials into what a renderer evaluates at each ray hit.
+
+The interface
+-------------
+:func:`compile_scene` turns a valid :class:`~orss.scene.spec.SceneSpec` into a
+:class:`CompiledScene`:
+
+* ``materials``: every :class:`CompiledMaterial` of the scene, ordered and without repeats.
+  A material is a spectrum (from the document) times a brightness ``factor``.
+* ``surface(instance_id, slot=None)``: the :class:`CompiledSurface` of an object (0 is the
+  ground). Its ``indices`` point into ``materials``.
+* ``CompiledSurface.weights(points_m)``: for hit positions of shape ``(n, 2)`` (world x east,
+  y north, metres) an array ``(len(indices), n)``: the area fraction of each of its materials.
+  Values are from 0 to 1 and each column sums to 1 (within 1e-12).
+
+A renderer picks material ``indices[k]`` with probability ``weights[k]``, independently of
+wavelength, and multiplies its spectrum by ``factor``. The same weights are the abundances.
+A plain material compiles to one row of ones.
+
+Threads and processes
+---------------------
+Both objects are immutable. ``weights`` may be called from any number of threads at once:
+indexes are built on first use, and two threads that build one at the same time get the same
+result. Both objects can be pickled, and a document compiled again in another process gives
+the same weights: all randomness comes from the scene's ``seed``, the surface's id and the
+layers' names. Call ``weights`` with large batches (tens of thousands of points); the work
+per point is much larger for tiny ones.
+"""
+
+import hashlib
+import json
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from functools import cached_property
+
+import numpy as np
+import numpy.typing as npt
+
+from orss.errors import InvalidSurfaceParameterError
+from orss.scene.scatter import expand_scatter
+from orss.scene.spec.models import ClassSpectrum, Material, SceneObject, SceneSpec, SpectrumSource
+from orss.scene.spec.surface_checks import bay_lines
+from orss.scene.spec.surfaces import (
+    ArcStroke,
+    ArrowStroke,
+    BaysStroke,
+    BlendLayer,
+    BlendPart,
+    Brightness,
+    CracksLayer,
+    CrossingStroke,
+    InsidePolygonMask,
+    Layer,
+    LayeredMaterial,
+    MarkingsLayer,
+    Mask,
+    NearEdgeMask,
+    NearFootprintsMask,
+    NearObjectsMask,
+    NearPolylineMask,
+    NoiseLayer,
+    PatchesLayer,
+    PathsLayer,
+    PolylineStroke,
+    RectangleStroke,
+    SegmentStroke,
+    SpotsLayer,
+    Stroke,
+)
+from orss.scene.surface import (
+    Arc,
+    Arrow,
+    BlockCracks,
+    CoverageField,
+    Cracks,
+    Crossing,
+    Footprint,
+    InsidePolygon,
+    Inverse,
+    Markings,
+    NearEdge,
+    NearFootprints,
+    NearPolyline,
+    NoiseCover,
+    Patches,
+    Paths,
+    Polyline,
+    Product,
+    RectangleOutline,
+    Segment,
+    Spots,
+    Uniform,
+    Warp,
+    blend_weights,
+    derive_seed,
+    layer_weights,
+    uniform_noise,
+    wear_for_paint_left,
+)
+
+FloatArray = npt.NDArray[np.float64]
+
+
+@dataclass(frozen=True)
+class CompiledMaterial:
+    """A spectrum of the document times a brightness factor.
+
+    ``material_id`` is the id in the materials table, or ``class:<class>`` for a class named
+    inside a layered surface; it is the material's label. ``spectrum`` may need resolving
+    (library, class). ``factor`` multiplies the reflectance; the product must not exceed 1,
+    which whoever resolves a library or class spectrum has to check.
+    """
+
+    material_id: str
+    spectrum: SpectrumSource
+    factor: float = 1.0
+
+
+@dataclass(frozen=True)
+class _Paint:
+    """One or several materials filling a layer's coverage, with fixed or varying shares."""
+
+    rows: tuple[int, ...]
+    seed: int = 0
+    scales_m: tuple[float, ...] = ()
+    shares: tuple[float, ...] = ()
+    sharpness: float = 0.0
+    split: tuple["_Split | None", ...] = ()
+
+    def fill(self, points: FloatArray, cover: FloatArray, out: FloatArray) -> None:
+        """Add ``cover`` (the layer's final weight) to the rows of ``out``."""
+        shares = None
+        if len(self.split) > 1:
+            shares = blend_weights(
+                points, len(self.split), self.seed, self.scales_m, self.shares, self.sharpness
+            )
+        row = 0
+        for number, split in enumerate(self.split):
+            part = cover if shares is None else cover * shares[:, number]
+            if split is None:
+                out[self.rows[row]] += part
+                row += 1
+                continue
+            lighter = uniform_noise(points, split.seed, split.scales_m)
+            out[self.rows[row]] += part * (1.0 - lighter)
+            out[self.rows[row + 1]] += part * lighter
+            row += 2
+
+
+@dataclass(frozen=True)
+class _Split:
+    seed: int
+    scales_m: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class CompiledSurface:
+    """The materials of one surface and where each is; see the module docstring.
+
+    ``indices`` are positions in :attr:`CompiledScene.materials`.
+    """
+
+    indices: tuple[int, ...]
+    layer_names: tuple[str, ...]
+    _fields: tuple[CoverageField, ...]
+    _paints: tuple[_Paint, ...]  # the base first, then one per field
+    _dirt: float = 0.0
+    _dirt_row: int = -1
+
+    def coverages(self, points_m: npt.ArrayLike) -> FloatArray:
+        """Each layer's own coverage, ``(layers, n)``, before higher ones hide it."""
+        points = np.asarray(points_m, dtype=np.float64)
+        out = np.empty((len(self._fields), len(points)))
+        for number, field in enumerate(self._fields):
+            out[number] = field.evaluate(points)
+        return out
+
+    def weights(self, points_m: npt.ArrayLike) -> FloatArray:
+        """The area fraction of each material of the surface, ``(len(indices), n)``."""
+        points = np.asarray(points_m, dtype=np.float64)
+        if points.ndim != 2 or points.shape[1] != 2:
+            raise InvalidSurfaceParameterError(
+                "points_m", f"must have shape (n, 2), got {points.shape}"
+            )
+        by_layer = layer_weights(self.coverages(points))
+        out = np.zeros((len(self.indices), len(points)))
+        for paint, cover in zip(self._paints, by_layer, strict=True):
+            paint.fill(points, cover, out)
+        if self._dirt_row >= 0:
+            out *= 1.0 - self._dirt
+            out[self._dirt_row] += self._dirt
+        return out
+
+
+@dataclass(frozen=True)
+class CompiledScene:
+    """Every material of a scene, and the surface of every object and slot."""
+
+    materials: tuple[CompiledMaterial, ...]
+    surfaces: tuple[CompiledSurface, ...]
+    assignments: tuple[tuple[int, str | None, int], ...]
+    """``(instance_id, slot, index into surfaces)``; slot ``None`` is the object's material.
+    The objects of a group share an ``instance_id``, so it may appear with several surfaces."""
+    object_assignments: tuple[tuple[str, str | None, int], ...] = ()
+    """The same by object id (the ground is not an object)."""
+
+    @cached_property
+    def _by_object(self) -> dict[tuple[str, str | None], int]:
+        return {(name, slot): number for name, slot, number in self.object_assignments}
+
+    @cached_property
+    def _mixed(self) -> frozenset[int]:
+        """Instances (groups) whose objects do not all have the same surfaces."""
+        seen: dict[tuple[int, str | None], set[int]] = {}
+        for instance, slot, number in self.assignments:
+            seen.setdefault((instance, slot), set()).add(number)
+        return frozenset(instance for (instance, _), found in seen.items() if len(found) > 1)
+
+    @cached_property
+    def _lookup(self) -> dict[tuple[int, str | None], int]:
+        return {(instance, slot): number for instance, slot, number in self.assignments}
+
+    def surface(
+        self, instance_id: int, slot: str | None = None, *, object_id: str | None = None
+    ) -> CompiledSurface:
+        """The surface of an object (0: the ground); an unmapped slot uses the material.
+
+        Give ``object_id`` for an object of a group, whose members may differ.
+
+        Raises:
+            InvalidSurfaceParameterError: there is no such instance or object, or
+                ``object_id`` is needed and missing.
+        """
+        if object_id is not None:
+            found = self._by_object.get((object_id, slot), self._by_object.get((object_id, None)))
+        elif instance_id in self._mixed:
+            raise InvalidSurfaceParameterError(
+                "object_id",
+                f"is needed: instance {instance_id!r} is a group whose objects differ in surface",
+            )
+        else:
+            found = self._lookup.get((instance_id, slot), self._lookup.get((instance_id, None)))
+        if found is None:
+            raise InvalidSurfaceParameterError(
+                "instance_id", f"must be an instance of the scene, got {instance_id!r}"
+            )
+        return self.surfaces[found]
+
+
+def layer_seed(scene_seed: int, surface_id: str, key: str) -> int:
+    """The seed of a layer: from the scene seed, the surface's id and the layer's stable key."""
+    text = f"{scene_seed}\x00{surface_id}\x00{key}".encode()
+    return int.from_bytes(hashlib.sha256(text).digest()[:8], "little")
+
+
+def _layer_keys(layers: Sequence[Layer]) -> Iterator[str]:
+    """A name for each layer that does not depend on its position: its ``name``, else what it
+    is (without brightness), numbered among layers that are identical."""
+    seen: dict[str, int] = {}
+    for layer in layers:
+        if layer.name is not None:
+            yield f"name:{layer.name}"
+            continue
+        content = layer.model_dump(mode="json", by_alias=True, exclude={"brightness", "seed"})
+        digest = hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()[:16]
+        number = seen.get(digest, 0)
+        seen[digest] = number + 1
+        yield f"{layer.type}:{digest}:{number}"
+
+
+class _Table:
+    """The materials of a scene, collected without repeats."""
+
+    def __init__(self, scene: SceneSpec) -> None:
+        self.scene = scene
+        self.materials: list[CompiledMaterial] = []
+        self._rows: dict[tuple[str, float], int] = {}
+
+    def add(self, material: str | None, class_id: str | None, factor: float = 1.0) -> int:
+        if material is not None:
+            entry = self.scene.materials[material]
+            assert isinstance(entry, Material)  # noqa: S101 - checked by the scene model
+            name, spectrum = material, entry.reflectance
+        else:
+            assert class_id is not None  # noqa: S101 - checked by the scene model
+            name = f"class:{class_id}"
+            spectrum = ClassSpectrum.model_validate(
+                {"type": "class", "class": class_id, "draw": "per_scene"}
+            )
+        key = (name, factor)
+        if key not in self._rows:
+            self._rows[key] = len(self.materials)
+            self.materials.append(CompiledMaterial(name, spectrum, factor))
+        return self._rows[key]
+
+
+class _Surface:
+    """Collects the rows of one surface; ``rows`` of a paint index the surface's own list."""
+
+    def __init__(self, table: _Table) -> None:
+        self.table = table
+        self.indices: list[int] = []
+
+    def row(self, material: str | None, class_id: str | None, factor: float = 1.0) -> int:
+        index = self.table.add(material, class_id, factor)
+        if index not in self.indices:
+            self.indices.append(index)
+        return self.indices.index(index)
+
+    def paint(
+        self,
+        parts: Sequence[object],
+        seed: int,
+        scales_m: tuple[float, ...] = (),
+        sharpness: float = 0.0,
+    ) -> _Paint:
+        rows: list[int] = []
+        splits: list[_Split | None] = []
+        shares: list[float] = []
+        for number, part in enumerate(parts):
+            material = getattr(part, "material", None)
+            class_id = getattr(part, "class_id", None)
+            brightness: Brightness | None = getattr(part, "brightness", None)
+            if isinstance(part, BlendPart):
+                shares.append(part.share)
+            if brightness is None:
+                rows.append(self.row(material, class_id))
+                splits.append(None)
+                continue
+            spread = float(np.sqrt(3.0)) * brightness.cv
+            rows.append(self.row(material, class_id, 1.0 - spread))
+            rows.append(self.row(material, class_id, 1.0 + spread))
+            splits.append(_Split(derive_seed(seed, 600 + number), brightness.scales_m))
+        total = sum(shares)
+        return _Paint(
+            tuple(rows),
+            seed,
+            scales_m,
+            tuple(s / total for s in shares),
+            sharpness,
+            tuple(splits),
+        )
+
+
+def _stroke(stroke: Stroke) -> list[object]:
+    if isinstance(stroke, SegmentStroke):
+        return [Segment(stroke.start_m, stroke.end_m, stroke.width_m)]
+    if isinstance(stroke, PolylineStroke):
+        return [Polyline(stroke.points_m, stroke.width_m)]
+    if isinstance(stroke, ArcStroke):
+        return [
+            Arc(
+                stroke.center_m,
+                stroke.radius_m,
+                stroke.start_deg,
+                stroke.sweep_deg,
+                stroke.width_m,
+            )
+        ]
+    if isinstance(stroke, RectangleStroke):
+        return [RectangleOutline(stroke.center_m, *stroke.size_m, stroke.rotation_deg,
+                                 stroke.width_m)]  # fmt: skip
+    if isinstance(stroke, ArrowStroke):
+        return [
+            Arrow(
+                stroke.tail_m,
+                stroke.rotation_deg,
+                stroke.length_m,
+                stroke.shaft_width_m,
+                stroke.head_length_m,
+                stroke.head_width_m,
+            )
+        ]
+    if isinstance(stroke, CrossingStroke):
+        return [
+            Crossing(
+                stroke.center_m,
+                stroke.rotation_deg,
+                stroke.span_m,
+                stroke.length_m,
+                stroke.stripe_m,
+                stroke.gap_m,
+            )
+        ]
+    assert isinstance(stroke, BaysStroke)  # noqa: S101 - the last kind
+    return [Segment(a, b, stroke.width_m) for a, b in bay_lines(stroke)]
+
+
+def _footprint(obj: SceneObject) -> Footprint:
+    geometry, place = obj.geometry, obj.transform
+    if geometry.type == "mesh":
+        raise InvalidSurfaceParameterError(
+            "semantic_classes",
+            "must select only box, plane, sphere or cylinder objects: the outline of a mesh "
+            "is not known here",
+        )
+    if geometry.type in ("box", "plane"):
+        length, width = geometry.size_m[0], geometry.size_m[1]
+    else:
+        length = width = 2.0 * geometry.radius_m
+    return Footprint(
+        (place.translation_m[0], place.translation_m[1]),
+        length * place.scale[0],
+        width * place.scale[1],
+        place.rotation_deg[2],
+    )
+
+
+def _mask(mask: Mask, scene: SceneSpec) -> CoverageField:
+    field: CoverageField
+    if isinstance(mask, InsidePolygonMask):
+        field = InsidePolygon(mask.polygon_m)
+    elif isinstance(mask, NearEdgeMask):
+        field = NearEdge(mask.polygon_m, mask.distance_m, mask.inside_only, mask.fade_m)
+    elif isinstance(mask, NearPolylineMask):
+        field = NearPolyline(mask.polylines_m, mask.distance_m, mask.fade_m)
+    elif isinstance(mask, NearFootprintsMask):
+        outlines = tuple(
+            Footprint(f.center_m, f.size_m[0], f.size_m[1], f.rotation_deg) for f in mask.footprints
+        )
+        field = NearFootprints(outlines, mask.distance_m, mask.fade_m)
+    else:
+        assert isinstance(mask, NearObjectsMask)  # noqa: S101 - the last kind
+        chosen = tuple(
+            _footprint(obj)
+            for obj in scene.objects.values()
+            if obj.semantic_class in mask.semantic_classes
+        )
+        field = NearFootprints(chosen, mask.distance_m, mask.fade_m)
+    return Inverse(field) if mask.invert else field
+
+
+def _field(layer: Layer, seed: int, scene: SceneSpec) -> CoverageField:
+    masks = tuple(_mask(mask, scene) for mask in layer.masks)
+    field: CoverageField
+    if isinstance(layer, NoiseLayer):
+        warps = (Warp(layer.warp.amplitude_m, layer.warp.scale_m),) if layer.warp else ()
+        # A mask scales the coverage locally, so that its soft edge stays patchy.
+        amount = None if not masks else Product(masks)
+        return NoiseCover(
+            layer.coverage,
+            seed,
+            layer.scales_m,
+            softness=layer.softness,
+            warps=warps,
+            amount=amount,
+        )
+    if isinstance(layer, BlendLayer):
+        field = Uniform(layer.coverage)
+    elif isinstance(layer, PatchesLayer):
+        field = _patches(layer, seed)
+    elif isinstance(layer, CracksLayer):
+        if layer.pattern == "block":
+            assert layer.area_fraction is not None  # noqa: S101 - required by the model
+            field = BlockCracks(seed, layer.spacing_m, layer.width_m, layer.area_fraction)
+        else:
+            field = Cracks(
+                seed,
+                layer.spacing_m,
+                layer.width_m,
+                layer.broken,
+                layer.rotation_deg,
+                layer.rotation_jitter_deg,
+                layer.random_fraction,
+                layer.jagged_m,
+                layer.branching,
+            )
+    elif isinstance(layer, MarkingsLayer):
+        strokes = tuple(part for stroke in layer.strokes for part in _stroke(stroke))
+        wear = layer.wear or 0.0
+        if layer.paint_left is not None:
+            wear = wear_for_paint_left(layer.paint_left)
+        field = Markings(strokes, wear, seed)  # type: ignore[arg-type]
+    elif isinstance(layer, PathsLayer):
+        field = Paths(
+            seed,
+            layer.polylines_m,
+            layer.width_m,
+            layer.softness_m,
+            layer.strength,
+            layer.gauge_m,
+            layer.ragged_m,
+            layer.patchiness,
+        )
+    else:
+        assert isinstance(layer, SpotsLayer)  # noqa: S101 - the last kind
+        field = Spots(
+            seed,
+            centres=layer.centers_m,
+            density_per_m2=layer.density_per_m2,
+            diameter_m=layer.diameter_m,
+            strength=layer.strength,
+            softness=layer.softness,
+            irregularity=layer.irregularity,
+            core=layer.core,
+            droplets=layer.droplets,
+            scatter_m=layer.scatter_m,
+            presence=layer.share,
+        )
+    return Product((field, *masks)) if masks else field
+
+
+def _patches(layer: PatchesLayer, seed: int, seam_m: float = 0.0) -> Patches:
+    return Patches(
+        seed,
+        coverage=layer.coverage,
+        density_per_m2=layer.density_per_m2,
+        size_m=layer.size_m,
+        shape=layer.shape,
+        aspect_min=layer.aspect_min,
+        angle_deg=layer.rotation_deg,
+        angle_jitter_deg=layer.rotation_jitter_deg,
+        ragged_m=layer.ragged_m,
+        seam_m=seam_m,
+    )
+
+
+def _layered(
+    table: _Table, name: str, surface: LayeredMaterial, dirt: tuple[object, float] | None
+) -> CompiledSurface:
+    collect = _Surface(table)
+    seed = table.scene.seed
+    base = surface.base
+    base_seed = layer_seed(seed, name, "base")
+    base_parts: Sequence[object] = base.blend if base.blend is not None else (base,)
+    paints = [collect.paint(base_parts, base_seed, base.scales_m, base.sharpness)]
+    fields: list[CoverageField] = []
+    names: list[str] = []
+    for layer, key in zip(surface.layers, _layer_keys(surface.layers), strict=True):
+        own = layer.seed if layer.seed is not None else layer_seed(seed, name, key)
+        fields.append(_field(layer, own, table.scene))
+        names.append(layer.name or layer.type)
+        if isinstance(layer, BlendLayer):
+            paints.append(collect.paint(layer.blend, own, layer.scales_m, layer.sharpness))
+        else:
+            paints.append(collect.paint((layer,), own))
+        if isinstance(layer, PatchesLayer) and layer.seam is not None:
+            seam: CoverageField = _patches(layer, own, layer.seam.width_m)
+            if layer.masks:
+                seam = Product((seam, *(_mask(m, table.scene) for m in layer.masks)))
+            fields.append(seam)
+            names.append(f"{names[-1]}.seam")
+            paints.append(collect.paint((layer.seam,), derive_seed(own, 700)))
+    return _finish(collect, names, fields, paints, dirt)
+
+
+def _finish(
+    collect: _Surface,
+    names: list[str],
+    fields: list[CoverageField],
+    paints: list[_Paint],
+    dirt: tuple[object, float] | None,
+) -> CompiledSurface:
+    amount, row = 0.0, -1
+    if dirt is not None:
+        part, amount = dirt
+        row = collect.row(getattr(part, "material", None), getattr(part, "class_id", None))
+    return CompiledSurface(
+        tuple(collect.indices), tuple(names), tuple(fields), tuple(paints), amount, row
+    )
+
+
+def compile_scene(
+    scene: SceneSpec, mesh_bounds: Mapping[str, tuple[object, object]] | None = None
+) -> CompiledScene:
+    """The materials and surfaces of a valid scene.
+
+    Scatter entries are expanded first (``mesh_bounds`` as for
+    :func:`~orss.scene.scatter.expand_scatter`); pass an expanded scene to skip that.
+    """
+    scene = expand_scatter(scene, mesh_bounds)  # type: ignore[arg-type]
+    table = _Table(scene)
+    surfaces: list[CompiledSurface] = []
+    built: dict[tuple[str, str | None, str | None, float], int] = {}
+
+    def surface(material: str, obj: SceneObject | None) -> int:
+        dirt = None if obj is None else obj.dirt
+        key = (
+            (material, None, None, 0.0)
+            if dirt is None
+            else (material, dirt.material, dirt.class_id, dirt.amount)
+        )
+        if key not in built:
+            entry = scene.materials[material]
+            mix = None if dirt is None else (dirt, dirt.amount)
+            if isinstance(entry, LayeredMaterial):
+                made = _layered(table, material, entry, mix)
+            else:
+                collect = _Surface(table)
+                only = _Paint((collect.row(material, None),), split=(None,))
+                made = _finish(collect, [], [], [only], mix)
+            built[key] = len(surfaces)
+            surfaces.append(made)
+        return built[key]
+
+    assignments: list[tuple[int, str | None, int]] = [
+        (0, None, surface(scene.ground.material, None))
+    ]
+    by_object: list[tuple[str, str | None, int]] = []
+    for name, obj in scene.objects.items():
+        if obj.material is not None:
+            by_object.append((name, None, surface(obj.material, obj)))
+        for slot, material in sorted((obj.slots or {}).items()):
+            by_object.append((name, slot, surface(material, obj)))
+    assignments += [(scene.objects[n].instance_id, slot, number) for n, slot, number in by_object]
+    return CompiledScene(
+        tuple(table.materials), tuple(surfaces), tuple(assignments), tuple(by_object)
+    )

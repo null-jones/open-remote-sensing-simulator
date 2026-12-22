@@ -53,10 +53,13 @@ A critical review of the whole project ([docs/reviews/2026-12-21-critical-review
 | WP-1.9 Gas absorption | Gas bands present, two-way terms resolved: 1.9a run-time from representative wavenumbers, tested on synthetic lines; 1.9b table built from HITRAN lines ([research](research/gas-absorption-and-solar.md)); 1.9c measured solar spectrum loader | 1.4j; 1.9b needs a HITRAN account | A |
 | WP-2.1 MCP server | A real model session builds a scene, runs it, looks at it and corrects it | 1.8, 2.0 | B |
 | WP-2.2 and 2.3a HTTP and a minimal Studio | Project list, document editor, run button, image with click-for-spectrum | 1.8, 1.10a | B |
+| WP-2.1d Plan view polish | Problem labels never overlap each other or hide small objects; the ground is in the legend; heights shown for tall and stacked objects; parts can be grouped into one object so intended overlaps do not warn; clearer overlap message | 2.1c | C |
+| WP-2.2b HTTP: checks and hand edits | Run summary, geometry checks and plan over HTTP; take in or discard a hand-edited file; the Studio uses all three | 2.2, 2.3a | B |
+| WP-2.3b Interactive 3D view | The Studio shows a scene in 3D in natural colour, for checking (owner's request of 2026-12-21): the same geometry the simulator renders, colours from the spectra, worn ground as a texture, the scene's real sun, a "view from the sensor", click an object to identify it. Marked as a preview, beside the last simulated picture | 2.3a; mesh files need 1.5b | B |
 | WP-2.7 Mini dataset | 100 labelled chips from one command, throughput measured, then a small train-on-synthetic pilot | 2.0 | A |
 | WP-2.8 First real comparison, 10 assets | A uniform Sentinel-2 site compared with the real product; ten assets seen through the renderer | 1.9, 2.0 | A |
 
-**Deferred until after M2:** 3D viewport, sensor designer and comparison views; OpenUSD (the YAML scene spec and glTF are enough until M3); asset breadth beyond ten. **Cut:** the engine comparison and Godot work, Pyxel integration, and the custom GPU renderer unless WP-1.5a fails.
+**Deferred until after M2:** editing by dragging in the 3D view, sensor designer and comparison views; OpenUSD (the YAML scene spec and glTF are enough until M3); asset breadth beyond ten. **Cut:** the engine comparison and Godot work, Pyxel integration, and the custom GPU renderer unless WP-1.5a fails.
 
 ## Phase 0: foundations
 

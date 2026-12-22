@@ -17,6 +17,9 @@ elevation_mismatch     acquisition place and atmosphere surface   scene origin a
                        differ by > 200 m                          surface differ by > 200 m
 missing_dependency     acquisition time without any place
 conflicting_fields     earth_sun_distance_au with a timed sun
+aerosol_profile_sensitive                                         sensor below 3000 m and AOD
+                                                                  above 0.3, scale height not
+                                                                  stated
 =====================  =========================================  ==================================
 
 When the run omits ``spectral_grid`` it is derived from the sensor
@@ -34,7 +37,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from orss.atmosphere.spec.models import AtmosphereSpec
+from orss.atmosphere.spec.models import AtmosphereSpec, StandardProfileAtmosphere
 from orss.errors import SpecError, SpecLoadError, SpecValidationError
 from orss.instrument.spec.models import (
     CORE_SUPPORT_LOG2,
@@ -51,7 +54,7 @@ from orss.scene.mesh_slots import (
     slot_problems,
 )
 from orss.scene.scatter import Bounds, expand_scatter
-from orss.scene.spec.models import Mesh, SceneSpec, TabulatedSpectrum
+from orss.scene.spec.models import Material, Mesh, SceneSpec, TabulatedSpectrum
 from orss.services.specs.acquisition import (
     ELEVATION_TOLERANCE_M,
     EffectiveAcquisition,
@@ -107,12 +110,34 @@ DERIVED_MAX_STEP_NM = 1.0
 """Largest step of a derived spectral grid."""
 
 
+LOW_SENSOR_ALTITUDE_M = 3000.0
+"""A sensor below this height is inside enough of the aerosol for its profile to matter."""
+HAZY_AOD_550NM = 0.3
+"""Aerosol optical depth above which the profile can change at-sensor radiance by 10 %."""
+
+
 class GridError(ValueError):
     """No valid spectral grid can be derived for a sensor."""
 
 
 def _g(value: float) -> str:
     return f"{value:.10g}"
+
+
+def _near(value: float) -> str:
+    """A wavelength or width for a message, to 0.01 nm."""
+    return _g(round(value, 2))
+
+
+def _down(value: float) -> str:
+    """To 0.1 nm, rounding down: never states more than is there, or less than is needed
+    of a lower end."""
+    return _g(math.floor(round(value * 10, 6)) / 10)
+
+
+def _up(value: float) -> str:
+    """To 0.1 nm, rounding up."""
+    return _g(math.ceil(round(value * 10, 6)) / 10)
 
 
 def effective_grid(run: RunSpec, sensor: SensorSpec) -> RegularGrid:
@@ -170,7 +195,7 @@ def _band_issues(
     run: RunSpec, sensor: SensorSpec, grid: RegularGrid, *, preset: bool
 ) -> list[Issue]:
     table = sensor.band_table()
-    covered = f"the run's spectral grid covers {_g(grid.start_nm)} to {_g(grid.stop_nm)} nm"
+    covered = f"the run's spectral grid covers {_up(grid.start_nm)} to {_down(grid.stop_nm)} nm"
     hint = (
         "widen the run's spectral_grid or omit it to derive one"
         if run.spectral_grid is not None
@@ -206,8 +231,9 @@ def _band_issues(
                 "sensor",
                 json_pointer(path),
                 IssueCode.BAND_OUTSIDE_GRID,
-                f"{subject} (centre {_g(band.center_nm)} nm, FWHM {_g(band.fwhm_nm)} nm) {what} be "
-                f"covered from {_g(low)} to {_g(high)} nm (response down to 2^-{level:g}), but "
+                f"{subject} (centre {_near(band.center_nm)} nm, "
+                f"FWHM {_near(band.fwhm_nm)} nm) {what} be "
+                f"covered from {_down(low)} to {_up(high)} nm (response down to 2^-{level:g}), but "
                 f"{covered}; {hint}",
                 band.id,
                 severity=severity,
@@ -224,8 +250,8 @@ def _band_issues(
                 "run",
                 "/spectral_grid",
                 IssueCode.BAND_OUTSIDE_GRID,
-                f"the preset sensor's bands need the grid to cover {_g(needed_low)} to "
-                f"{_g(needed_high)} nm, but {covered}; change start_nm and stop_nm or omit "
+                f"the preset sensor's bands need the grid to cover {_down(needed_low)} to "
+                f"{_up(needed_high)} nm, but {covered}; change start_nm and stop_nm or omit "
                 "spectral_grid to derive it",
                 None,
                 severity=severity,
@@ -244,8 +270,9 @@ def _band_issues(
                     "/spectral_grid/step_nm",
                     IssueCode.GRID_TOO_COARSE,
                     f"{'must' if severity is Severity.ERROR else 'should'} be at most "
-                    f"{_g(limit)} nm so that the narrowest band ({narrowest.id!r}, "
-                    f"FWHM {_g(narrowest.fwhm_nm)} nm) "
+                    f"{_g(math.floor(round(limit * 1000, 6)) / 1000)} nm so that the narrowest "
+                    f"band ({narrowest.id!r}, "
+                    f"FWHM {_near(narrowest.fwhm_nm)} nm) "
                     f"gets at least {samples:g} samples per FWHM; got {_g(grid.step_nm)} nm",
                     grid.step_nm,
                     severity=severity,
@@ -263,6 +290,8 @@ def _material_issues(scene: SceneSpec, sensor: SensorSpec, grid: RegularGrid) ->
     for name, material in scene.materials.items():
         if len(issues) > MAX_ISSUES:
             break
+        if not isinstance(material, Material):
+            continue  # a layered surface names materials of this table, checked on their own
         spectrum = material.reflectance
         if not isinstance(spectrum, TabulatedSpectrum):
             continue
@@ -282,8 +311,8 @@ def _material_issues(scene: SceneSpec, sensor: SensorSpec, grid: RegularGrid) ->
                 "scene",
                 json_pointer(["materials", name, "reflectance", "wavelength_nm"]),
                 IssueCode.SPECTRUM_OUTSIDE_GRID,
-                f"material {name!r} is tabulated from {_g(low)} to {_g(high)} nm but {why} "
-                f"{_g(needed[0])} to {_g(needed[1])} nm; spectra are never extrapolated",
+                f"material {name!r} is tabulated from {_up(low)} to {_down(high)} nm but {why} "
+                f"{_down(needed[0])} to {_up(needed[1])} nm; spectra are never extrapolated",
                 name,
                 severity=severity,
             )
@@ -315,6 +344,30 @@ def _acquisition_issues(run: RunSpec, scene: SceneSpec, atmosphere: AtmosphereSp
     ]
 
 
+def _aerosol_profile_issues(sensor: SensorSpec, atmosphere: AtmosphereSpec) -> list[Issue]:
+    model = atmosphere.model
+    if (
+        not isinstance(model, StandardProfileAtmosphere)
+        or model.aod_550nm <= HAZY_AOD_550NM
+        or sensor.platform.altitude_m >= LOW_SENSOR_ALTITUDE_M
+        or model.aerosol_scale_height_m is not None
+    ):
+        return []
+    return [
+        Issue(
+            "atmosphere",
+            "/model/aerosol_scale_height_m",
+            IssueCode.AEROSOL_PROFILE_SENSITIVE,
+            f"the sensor is at {_g(sensor.platform.altitude_m)} m, inside an aerosol of optical "
+            f"depth {_g(model.aod_550nm)}: the assumed scale height (2000 m) can change the "
+            "radiance at the sensor by up to 14 %; give the scale height you mean (stating "
+            "2000 also removes this warning)",
+            None,
+            severity=Severity.WARNING,
+        )
+    ]
+
+
 def validate_run_documents(
     run: RunSpec,
     scene: SceneSpec,
@@ -338,6 +391,7 @@ def validate_run_documents(
             *_material_issues(scene, sensor, grid),
             *_output_issues(run, sensor),
             *_acquisition_issues(run, scene, atmosphere),
+            *_aerosol_profile_issues(sensor, atmosphere),
         ]
     )
 

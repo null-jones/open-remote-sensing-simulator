@@ -408,6 +408,7 @@ and `FieldError`. `orss.errors` holds the exceptions. The cursor, flag and text 
 | `document_history(root, kind, name, *, limit, cursor)` | `HistoryResult`, newest first |
 | `diff_documents(root, kind, name, from_revision, to_revision=None, *, filled=False)` | `DiffResult` |
 | `snapshot_run(root, run_name)` | `RunSnapshot` |
+| `candidate_run(root, run_name, overrides)` | a run's texts and warnings with some documents' text replaced; nothing saved |
 | `restore_revision(root, kind, name, revision, *, base_revision, author, message, clock)` | `SaveResult` |
 | `patch_document(root, kind, name, patch, *, patch_format, base_revision, dry_run, author, message, clock)` | `PatchResult` |
 | `verify_project(root, *, repair_views=False)` | `VerifyResult` |
@@ -573,6 +574,13 @@ changed once released) and may carry structured data in `details`.
 | `assembly` | `AssemblyError` | Base class for errors of radiance assembly (`orss.render`). |
 | `invalid_transfer` | `InvalidTransferError` | A `orss.render.transfer.TransferBlock` has a wrong shape, offset, wavelength grid or value (infinite or negative; NaN is allowed and means missing). |
 | `unphysical_environment` | `UnphysicalEnvironmentError` | The product of spherical albedo and environment reflectance is 1 or more, so the surface-atmosphere coupling series does not converge. |
+
+**Surface fields**
+
+| Code | Class | Meaning |
+|---|---|---|
+| `surface` | `SurfaceError` | Base class for errors of the surface fields (`orss.scene.surface`). |
+| `invalid_surface_parameter` | `InvalidSurfaceParameterError` | A parameter of a surface field, mask or weighting function is invalid; the message names it and says what is valid. |
 
 **Spectral core**
 

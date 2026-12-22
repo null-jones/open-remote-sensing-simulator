@@ -37,6 +37,10 @@ EXPECTED = {
     "load_solar_irradiance_text",
     # backend and cache
     "AnalyticBackend",
+    "DiscreteOrdinatesBackend",
+    "TabulatedSky",
+    "PointSolution",
+    "default_backend",
     "TableCache",
     "cache_key",
     "CACHE_FORMAT_VERSION",

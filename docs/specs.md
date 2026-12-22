@@ -126,6 +126,23 @@ materials:                    # keyed by material id
     brdf: {type: lambertian}                      # the default; the only model in v0
 ```
 
+**Groups.** Several objects can be one thing, such as a boat of hull, bow and cabin, or a crane:
+
+```yaml
+objects:
+  hull: {geometry: {type: box, size_m: [10, 3, 2]}, transform: {translation_m: [0, 0, 1]},
+         material: white_paint, semantic_class: boat, instance_id: 7, group: boat_1}
+  cabin: {geometry: {type: box, size_m: [3, 2, 2]}, transform: {translation_m: [-2, 0, 2.5]},
+          material: white_paint, semantic_class: boat, instance_id: 7, group: boat_1}
+```
+
+Members of a group must have the same `instance_id` and `semantic_class` (materials may
+differ); no other objects may use that id. The group is named by its own id, which must not be
+the id of an object outside it. In geometry checks and the plan a group is one thing: its parts
+may overlap, it is counted and drawn once, and messages name a part as `boat_1 (part cabin)`.
+`group` is optional and additive to schema version 0, so older scenes are unchanged. Scatter
+copies are never grouped.
+
 **Sun.** Give it one of two ways:
 
 - `type: angles` with `solar_zenith_deg`, `solar_azimuth_deg` and optionally
@@ -198,6 +215,75 @@ when a taxonomy or material pack is supplied (`catalog=MaterialCatalog.of(classe
 spectrum_ids=pack.ids)` to `check_data`, `check_text`, `check_file` or `load_run_bundle`), with
 near matches suggested; without one only the syntax is checked.
 
+### Layered surfaces
+
+A material may instead be a surface of a base and layers that cover it (ADR-0002): markings,
+repairs, cracks, stains, dirt, worn grass. [`examples/scenes/car_park_worn.yaml`](../examples/scenes/car_park_worn.yaml)
+and [`lawn_worn.yaml`](../examples/scenes/lawn_worn.yaml) are complete.
+
+```yaml
+seed: 11                       # scene level: all random surfaces and per-object draws
+materials:
+  asphalt: {reflectance: 0.11}
+  paint: {reflectance: 0.55}
+  grit: {reflectance: 0.22}
+  car_park:
+    type: layered
+    area: {type: rectangle, center_m: [11, 7.8], size_m: [22, 15.6]}   # optional, for checks
+    base: {material: asphalt, brightness: {cv: 0.15, scales_m: [15, 2]}}
+    layers:                    # bottom first
+      - {type: markings, name: bays, material: paint, paint_left: 0.7,
+         strokes: [{type: bays, start_m: [1.4, 0], count: 8}]}
+      - type: noise
+        name: kerb_grit
+        material: grit
+        coverage: 0.3
+        masks: [{type: near_edge, distance_m: 0.3, polygon_m: [[0, 0], [22, 0], [22, 15.6], [0, 15.6]]}]
+```
+
+Each layer covers a fraction `c` of every point and hides that much of what lies below, so the
+area fraction of layer `k` is `c_k prod_{j>k} (1 - c_j)` and the base has the rest. The
+fractions add to 1 and are the abundance truth. Positions are metres (x east, y north); every
+`rotation_deg`, `start_deg` and `sweep_deg` is counter-clockwise from **east** (not the sun's
+clockwise-from-north).
+
+`base` is one `material` or `class`, or a `blend` of 2 to 8, each with a `share` (adding to 1),
+`scales_m` and `sharpness`. A layer names its `material` or `class` (not both), and may have
+`brightness: {cv, scales_m}`, which splits the material into copies `1 - sqrt(3) cv` and
+`1 + sqrt(3) cv` times as bright in proportions that vary over the ground.
+
+| `type` | Main fields | For |
+|---|---|---|
+| `noise` | `coverage`, `scales_m`, `softness`, `warp` | dirt, moss, dry or bare patches |
+| `blend` | `blend`, `coverage`, `scales_m` | mixtures that drift (age, species) |
+| `patches` | `coverage` or `density_per_m2`, `size_m`, `shape`, `seam` | repairs |
+| `cracks` | `pattern` (`linear`/`block`), `spacing_m`, `width_m` | cracks, sealed joints |
+| `markings` | `strokes`, `wear` or `paint_left` | paint |
+| `paths` | `polylines_m`, `width_m`, `strength`, `gauge_m` | tyre tracks, desire lines |
+| `spots` | `centers_m` or `density_per_m2`, `diameter_m`, `share` | oil, litter, weeds |
+
+Strokes are `segment`, `polyline`, `arc`, `rectangle`, `arrow`, `crossing` and `bays` (a row of
+`count` bays that opens to the left of `rotation_deg`). Any layer may have `masks` (all must
+hold; `invert` flips one): `inside_polygon`, `near_edge`, `near_polyline`, `near_footprints`,
+and `near_objects` (`semantic_classes`, for stains under parked vehicles; not meshes).
+
+**Randomness.** A layer's pattern comes from the scene `seed`, the surface's id and the layer's
+`name` (or, unnamed, its content other than brightness), never its position, so inserting a
+layer changes no other. Name a layer to keep its pattern while you tune it, or set `seed`.
+
+**Checks** (`orss check`, the service layer): unknown or nested materials, a layer hidden by
+one above with coverage 1, a marking outside the surface (error if wholly, warning if partly),
+brightness above reflectance 1, `near_objects` with no objects, and cost: at most 100 shapes
+near a point, 1 000 000 shapes over `area`, and an estimated 30 s per million points per
+surface. A layered surface on anything but a plane or box warns (it is evaluated at the
+horizontal position).
+
+**Compiled form** (for renderers): `orss.scene.layered.compile_scene(spec)` returns a
+`CompiledScene` with `materials` (a spectrum source and brightness `factor` each, without
+repeats), `surface(instance_id, slot)` (`object_id=` for a member of a group whose members differ), and per surface `indices` and
+`weights(points_m) -> (len(indices), n)`. Both are immutable, picklable and safe to call from
+several threads; see the module docstring.
+
 ### Material slots of a mesh
 
 ```yaml
@@ -260,7 +346,11 @@ too few are free; without it every free place is filled. `density_per_ha`, `min_
 choice's footprint warn `overlap_possible`; at most 100 000 places.
 
 A choice takes `geometry`, `material` and/or `slots`, `semantic_class`, `weight` (default 1) and
-`z_m` (height of the origin; default: resting on the ground). `orss.scene.scatter.expand_scatter`
+`z_m` (height of the origin; default: resting on the ground). Instead of `material` it may give
+`materials: [{material: white, weight: 3}, {material: grey}]`, from which each copy draws one, and
+`dirt: {material: grit, amount: [0, 0.15]}` (the share of its surface that is dirt, evenly mixed;
+drawn per copy; an explicit object takes one number). Both come from the scene `seed`, the
+entry's `seed` and the copy's id; the copy keeps its drawn material as its label. `orss.scene.scatter.expand_scatter`
 turns entries into ordinary objects, deterministically: instance ids follow the largest in
 `objects`, entry by entry in id order, and raising `count` leaves earlier copies where they were.
 Random copies of spacing `s` stay `(s + s_other)/2` apart, and their footprint clear of
@@ -571,6 +661,7 @@ documents are passed to `validate_run_documents`, these rules apply:
 | `spectrum_outside_grid` | a tabulated material does not cover the bands' core supports | it does not cover the whole grid |
 | `missing_dependency` | `dn` requested, the sensor has no aperture | |
 | `elevation_mismatch` | | scene origin height and atmosphere surface elevation differ by more than 200 m |
+| `aerosol_profile_sensitive` | | sensor below 3000 m and `aod_550nm` above 0.3, and no `aerosol_scale_height_m` given: the aerosol scale height can change at-sensor radiance by up to 14 % |
 
 Resolving an atmosphere for a backend (`orss.services.atmosphere.resolve_atmosphere`) adds
 `not_honoured` and `approximated` warnings and `unsupported_by_backend` errors; see
@@ -629,7 +720,7 @@ materials:
 ```
 
 ```json
-{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/colour", "line": 11, "severity": "error", "code": "unknown_field", "message": "'colour' is not a field here; valid fields are geometry, transform, material, slots, semantic_class, instance_id", "value": "red"}
+{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/colour", "line": 11, "severity": "error", "code": "unknown_field", "message": "'colour' is not a field here; valid fields are geometry, transform, material, slots, semantic_class, instance_id, group, dirt", "value": "red"}
 {"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/geometry/size_m", "line": 7, "severity": "error", "code": "wrong_length", "message": "must be a list of exactly 3 numbers [x, y, z]; got 2 items", "value": "[4.5, 1.8]"}
 {"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/material", "line": 8, "severity": "error", "code": "unknown_reference", "message": "material 'red_pain' is not in the materials table; defined materials are 'grass', 'red_paint'; did you mean 'red_paint'?", "value": "red_pain"}
 {"document": "scene", "source": "scene.yaml", "path": "/sun/solar_zenith_deg", "line": 3, "severity": "error", "code": "out_of_range", "message": "must be at least 0 and less than 90 degrees; got 123.0", "value": 123.0}
@@ -785,7 +876,7 @@ with north at the top of the image as nearly as the line of sight allows.
 | `below_ground`, `partly_below_ground` | An object is under z = 0; partly means deeper than 2 cm and 2% of its height |
 | `coplanar_with_ground` | A plane or flat mesh within 0.5 mm of the ground |
 | `floating` | A gap over 10 cm (and 2% of the height) with nothing touching that reaches the ground. `aircraft`, `drone`, `bird`, `cloud` and similar classes are exempt; `tree`, `canopy` and similar are exempt while the gap is at most their height, and `solar`/`pv` panels up to 3 m |
-| `objects_overlap` | Solid objects reach into each other by more than 5 cm and 10% of the smaller one's smallest side (25% for a mesh). Touching, stacking, sitting up to 20% into the object below and interlocking vegetation are not reported |
+| `objects_overlap` | Solid objects reach into each other by more than 5 cm and 10% of the smaller one's smallest side (25% for a mesh). Touching, stacking, sitting up to 20% into the object below, parts of one group and interlocking vegetation are not reported. The message says which of the two to move (the smaller), which way and how far |
 | `nothing_in_view`, `out_of_view` | Objects entirely outside the image; scattered copies only when most of their entry is outside |
 | `smaller_than_a_pixel` | An object whose outline is under one pixel |
 | `scene_much_larger_than_image`, `scene_much_smaller_than_image` | Objects span over 5 times the footprint's longer side, or under 1/50 of its shorter side |

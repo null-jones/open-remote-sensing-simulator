@@ -29,6 +29,7 @@ from orss.mcp import content, results
 from orss.mcp.tools import DEFAULT_AUTHOR, TOOLS, Context, ToolSpec
 from orss.services.drafts import DraftStore
 from orss.services.jobs import JobRunner
+from orss.services.preload import load_all
 from orss.services.projects import Workspace
 
 __all__ = [
@@ -112,6 +113,7 @@ async def call_tool(
 
 def build_server(workspace: Workspace, runner: JobRunner | None = None) -> Server:
     """An MCP server over ``workspace``. ``runner`` is for tests and later operations."""
+    load_all()
     base = Context(workspace, runner or JobRunner.for_workspace(workspace), DraftStore())
 
     async def on_list_tools(

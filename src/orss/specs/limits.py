@@ -18,11 +18,12 @@ Data that needs no change is returned as it is (no copy).
 
 import functools
 import typing
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 from typing import Any, get_args, get_origin
 
 import annotated_types
-from pydantic import BaseModel
+from pydantic import BaseModel, Discriminator
 
 from orss.specs.base import MAX_SEGMENT_CHARS, abbreviate_segment
 from orss.specs.issues import _union_variants, _unwrap
@@ -47,6 +48,8 @@ class _Plan:
     fields: dict[str, "_Plan"] | None = None
     variants: dict[str, "_Plan | None"] | None = None
     item: "_Plan | None" = None
+    select: Callable[[Any], Hashable] | None = None
+    """The callable discriminator of a union whose members are not all told apart by 'type'."""
 
 
 _DROP: Any = object()
@@ -68,7 +71,15 @@ def _build(tp: Any, constraints: list[Any], depth: int = 0) -> _Plan | None:
     if (tagged := _union_variants(core)) is not None:
         variants = {tag: _model_plan(model, depth + 1) for tag, model in tagged.items()}
         if any(variants.values()):
-            plan = _Plan(max_length, variants=variants)
+            select = next(
+                (
+                    c.discriminator
+                    for c in found
+                    if isinstance(c, Discriminator) and callable(c.discriminator)
+                ),
+                None,
+            )
+            plan = _Plan(max_length, variants=variants, select=select)
     elif _is_model(core):
         plan = _model_plan(core, depth + 1) or plan
         if max_length is not None:  # pragma: no cover - no model has a length limit itself
@@ -119,7 +130,7 @@ def _clean(
             out.append(Oversize(path, len(node), plan.max_length))
             return _DROP
         if plan is not None and plan.variants is not None:
-            tag = node.get("type")
+            tag = node.get("type") if plan.select is None else plan.select(node)
             plan = plan.variants.get(tag) if isinstance(tag, str) else None
         rebuilt: list[tuple[Any, Any]] = []
         changed = False

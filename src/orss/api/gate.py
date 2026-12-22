@@ -22,6 +22,8 @@ class Gate:
     def __init__(self, slots: int = 2, max_waiting: int = 16) -> None:
         self.max_waiting = max_waiting
         self.waiting = 0
+        self._capacity = slots + max_waiting
+        self._admitted = 0
         self._slots = asyncio.Semaphore(slots)
 
     async def run[T](self, request: Request, work: Callable[[], T]) -> T:
@@ -31,19 +33,25 @@ class Gate:
             ApiError: 503 ``busy`` with a full queue; 503 ``client_gone`` (which nobody
                 receives) when the client disconnected while waiting.
         """
-        if self._slots.locked() and self.waiting >= self.max_waiting:
+        # Admitted requests are counted, not the semaphore's state: a slot is granted a few
+        # event-loop turns after it is asked for, so a burst would be refused early or let past.
+        if self._admitted >= self._capacity:
             raise ApiError(
                 503, "busy", "Too many image requests are waiting; try again in a moment."
             )
-        self.waiting += 1
+        self._admitted += 1
         try:
-            await self._acquire(request)
+            self.waiting += 1
+            try:
+                await self._acquire(request)
+            finally:
+                self.waiting -= 1
+            try:
+                return await run_in_threadpool(work)
+            finally:
+                self._slots.release()
         finally:
-            self.waiting -= 1
-        try:
-            return await run_in_threadpool(work)
-        finally:
-            self._slots.release()
+            self._admitted -= 1
 
     async def _acquire(self, request: Request) -> None:
         turn = asyncio.ensure_future(self._slots.acquire())

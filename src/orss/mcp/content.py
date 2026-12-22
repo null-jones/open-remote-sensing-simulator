@@ -36,6 +36,7 @@ INSTRUCTIONS = (
 _SHARED_NOTE = "Run examples refer to documents saved under the name 'main'."
 EXAMPLE_NOTES: dict[str, str] = {
     "scene": _SHARED_NOTE
+    + " Parts of one thing share group, instance_id and semantic_class (the truck)."
     + " A material can instead name a measured class, {type: class, class: paint.automotive.red} "
     "(an unknown class is refused with near matches), and a scatter block places many copies "
     "(rows or random): see detail=json_schema.",
@@ -68,13 +69,15 @@ ORSS simulates spectral imagery. A PROJECT holds four kinds of DOCUMENT (YAML):
    sensors/<name>.yaml and atmospheres/<name>.yaml.
 4. To change part of a document use patch_document; dry_run=true tries it without saving.
 5. An edit of a scene, sensor or atmosphere is accepted even if it breaks a saved run; the
-   result then lists runs_now_invalid. check_documents(project) checks everything again.
+   result then lists runs_now_invalid and runs_new_problems. A patch with dry_run=true lists
+   runs_would_break instead. check_documents(project) checks everything again.
+6. Look at what you built: check_documents gives each run's pixel size, footprint, objects in
+   view and shadows, and view_plan draws it from above. Compare both with what was asked.
 
-A clean check (no errors; read any issues with severity warning) means the documents are
-complete and consistent. Nothing checks geometry: that
-objects do not overlap or sink into the ground, that the platform is above them, or that they
-are inside the camera's view. Work that out yourself. The image covers about
-altitude_m * pixel_pitch_um / focal_length_mm / 1000 metres per pixel, times columns and rows.
+A check with no errors means the documents are complete and consistent. Then read the
+warnings: those in document "layout" are likely mistakes (buried, floating or overlapping
+objects, a camera inside or below an object, objects out of view), though some are intended.
+Nothing checks occlusion, lighting or realism.
 
 ## Where the camera looks
 At the scene origin (x = 0, y = 0 on the ground; a run's acquisition.scene_centre_offset_m
@@ -83,6 +86,14 @@ platform.altitude_m, tilted by
 view_zenith_deg towards view_azimuth_deg (the direction from the scene to the sensor). Image
 row 0 is the top and columns run to the right; images are never mirrored. At nadir with no
 heading, north is up and east is right.
+
+## Layered surfaces (wear, markings, dirt)
+A material can be {type: layered, base: {material: asphalt}, layers: [...]}. Layers, bottom
+first, are noise, blend, patches, cracks, markings, paths or spots; each covers a fraction of
+what is below (see get_schema detail=json_schema for fields). Lengths are metres;
+rotation_deg is counter-clockwise from EAST. Name layers so their pattern survives edits; set
+the scene's seed for another variation. Base brightness {cv: 0.15} makes asphalt uneven.
+Scatter choices can draw materials: [{material, weight}] and dirt: {material, amount: [0, 0.2]}.
 
 ## How results work
 - A write that does not validate is NOT saved: valid=false with issues (document, path as a
@@ -105,6 +116,9 @@ heading, north is up and east is right.
   centred on their origin, so a box standing on the ground has z = height / 2.
 - Solar azimuth is clockwise from north; object rotation about z is counter-clockwise.
 - Names (projects, documents, ids): lowercase letters, digits, _ and -.
+- One thing made of several primitives (a boat of hull, bow and cabin; a crane): give each
+  object the same group (a name, such as boat_1), instance_id and semantic_class. Parts of a
+  group may overlap without a warning, and are counted, named and labelled as one.
 
 ## Not available yet
 - Rendering: nothing produces images yet, so no job can be started from here. Say so if the

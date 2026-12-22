@@ -1,15 +1,18 @@
 """A top-down plan of a run as a PNG: what the image covers, the objects and the sun.
 
-North is up. Object outlines are the outlines of their bounding boxes seen from above, so
-spheres and cylinders look square-cornered and meshes are approximate.
+North is up. Object outlines are the outlines of their bounding boxes seen from above (round
+for spheres and upright cylinders), so meshes are approximate.
 """
 
 import io
 import math
+import re
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.instances import CYLINDER, SPHERE, Instances
@@ -22,8 +25,9 @@ FloatArray = NDArray[np.float64]
 _MAP = 800
 _PANEL = 300
 _MARGIN = 20
-_GROUND = (214, 214, 208)
-_IMAGE = (246, 246, 240)
+_WATER = (190, 219, 240)
+_LAND = (222, 212, 184)
+_WATER_WORDS = frozenset({"water", "sea", "ocean", "river", "lake", "pond", "harbour", "canal"})
 _INK = (30, 30, 30)
 _RED = (204, 0, 0)
 _BLUE = (0, 70, 170)
@@ -34,13 +38,35 @@ _PALETTE = (
     (230, 159, 0),
     (0, 158, 115),
     (204, 121, 167),
-    (86, 180, 233),
     (213, 94, 0),
     (240, 228, 66),
     (110, 110, 110),
+    (86, 180, 233),  # last: the nearest to water
 )
 _MOST_SHADOWS = 5000
-_MOST_LABELS = 12
+MAX_PLAN_BYTES = 200_000
+_MOST_NUMBERS = 80
+_MOST_HEIGHTS = 25
+_NEAR_PX = 40.0
+SMALL_PX = 24.0
+"""An object smaller than this on the map (longer side) is never covered by a label."""
+TALL_M = 3.0
+STACKED_M = 0.5
+"""Heights are shown for objects reaching :data:`TALL_M`, or raised this far off the ground."""
+
+Box = tuple[float, float, float, float]
+"""``(left, top, right, bottom)`` in map pixels."""
+
+
+@dataclass(frozen=True)
+class PlanLayout:
+    """Where things and their labels are on the map."""
+
+    things: dict[str, Box]
+    markers: dict[str, Box]
+    heights: dict[str, Box]
+    small: dict[str, Box]
+    unplaced: tuple[str, ...]
 
 
 def _hull(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
@@ -104,14 +130,155 @@ def _arrow(
     draw.polygon([end, *head], fill=colour)
 
 
+def _ground_colour(ground_class: str) -> tuple[int, int, int]:
+    words = set(re.split(r"[_.\-]", ground_class))
+    return _WATER if words & _WATER_WORDS else _LAND
+
+
+def _overlaps(a: Box, b: Box) -> bool:
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def _free(box: Box, taken: Iterable[Box]) -> bool:
+    inside = box[0] >= 0 and box[1] >= 0 and box[2] <= _MAP and box[3] <= _MAP
+    return inside and not any(_overlaps(box, other) for other in taken)
+
+
+def _beside(target: Box, size: tuple[float, float], reaches: Sequence[float]) -> Iterator[Box]:
+    """Boxes of ``size`` round ``target``, nearest first."""
+    cx, cy = (target[0] + target[2]) / 2, (target[1] + target[3]) / 2
+    half_w, half_h = (target[2] - target[0]) / 2, (target[3] - target[1]) / 2
+    w, h = size
+    for reach in reaches:
+        for step in range(16):
+            angle = math.radians(-45 + 22.5 * step)
+            x = cx + math.cos(angle) * (half_w + reach + w / 2)
+            y = cy + math.sin(angle) * (half_h + reach + h / 2)
+            yield (x - w / 2, y - h / 2, x + w / 2, y + h / 2)
+
+
+def _anywhere(target: Box, size: tuple[float, float]) -> Iterator[Box]:
+    """Every place on the map, on a fine grid, nearest to ``target`` first."""
+    cx, cy = (target[0] + target[2]) / 2, (target[1] + target[3]) / 2
+    w, h = size
+    xs, ys = np.meshgrid(np.arange(w / 2, _MAP - w / 2, 6.0), np.arange(h / 2, _MAP - h / 2, 6.0))
+    order = np.argsort(np.hypot(xs - cx, ys - cy), axis=None, kind="stable")
+    for x, y in zip(xs.ravel()[order].tolist(), ys.ravel()[order].tolist(), strict=True):
+        yield (x - w / 2, y - h / 2, x + w / 2, y + h / 2)
+
+
+def _place(
+    target: Box, size: tuple[float, float], hard: Sequence[Box], soft: Sequence[Box]
+) -> Box | None:
+    """A free place for a label of ``target``: clear of everything if there is one close by,
+    else at least clear of ``hard`` (other labels, small objects, the map's furniture)."""
+    reaches = (4.0, 16.0, 32.0, 56.0, 90.0, 140.0)
+    for box in _beside(target, size, reaches):
+        if _free(box, hard) and _free(box, soft):
+            return box
+    for box in _beside(target, size, reaches):
+        if _free(box, hard):
+            return box
+    return next((box for box in _anywhere(target, size) if _free(box, hard)), None)
+
+
+def _leader(draw: ImageDraw.ImageDraw, box: Box, target: Box, colour: tuple[int, int, int]) -> None:
+    cx, cy = (target[0] + target[2]) / 2, (target[1] + target[3]) / 2
+    start = (min(max(cx, box[0]), box[2]), min(max(cy, box[1]), box[3]))
+    if math.hypot(start[0] - cx, start[1] - cy) > 4 and not _overlaps(box, target):
+        draw.line([start, (cx, cy)], fill=colour, width=1)
+
+
+def _alike(
+    things: Sequence[str], boxes: dict[str, Box], same: dict[str, tuple[str, str]]
+) -> list[list[str]]:
+    """``things`` in bunches of neighbours of one class and height, which need one label."""
+    bunches: list[list[str]] = []
+    for thing in things:
+        box = boxes[thing]
+        near = (box[0] - _NEAR_PX, box[1] - _NEAR_PX, box[2] + _NEAR_PX, box[3] + _NEAR_PX)
+        joined = [
+            bunch
+            for bunch in bunches
+            if same[bunch[0]] == same[thing] and any(_overlaps(near, boxes[o]) for o in bunch)
+        ]
+        merged = [thing]
+        for bunch in joined:
+            bunches.remove(bunch)
+            merged = bunch + merged
+        bunches.append(merged)
+    return bunches
+
+
+def _height_text(metres: float) -> str:
+    return f"{metres:.0f}m" if metres >= 10 else f"{round(metres, 1):g}m"
+
+
+def _parts_of(items: Instances, order: NDArray[np.intp]) -> dict[str, list[int]]:
+    found: dict[str, list[int]] = {}
+    for k in order.tolist():
+        found.setdefault(items.things[k], []).append(k)
+    return found
+
+
+def _draw_thing(
+    canvas: Image.Image,
+    items: Instances,
+    parts: Sequence[int],
+    pixels: Sequence[list[tuple[float, float]]],
+    fill: tuple[int, int, int],
+    bad: bool,
+) -> None:
+    """One object, or one group as a single shape with one outline."""
+    xs = [p[0] for corners in pixels for p in corners]
+    ys = [p[1] for corners in pixels for p in corners]
+    across = max(max(xs) - min(xs), max(ys) - min(ys))
+    draw = ImageDraw.Draw(canvas)
+    if across < 3:
+        cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+        r = 3 if bad else 1.5
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=_RED if bad else fill)
+        return
+    edge = _RED if bad else (50, 50, 50)
+    # A thick outline would hide the colour of a small object.
+    width = 1 if not bad else 2 if min(max(xs) - min(xs), max(ys) - min(ys)) < 14 else 3
+    left, top = math.floor(min(xs)) - 4, math.floor(min(ys)) - 4
+    right, bottom = math.ceil(max(xs)) + 4, math.ceil(max(ys)) + 4
+    mask = Image.new("L", (right - left, bottom - top), 0)
+    shape = ImageDraw.Draw(mask)
+    for k, corners in zip(parts, pixels, strict=True):
+        local = [(x - left, y - top) for x, y in corners]
+        if items.kind[k] in (SPHERE, CYLINDER) and not np.isnan(items.round_radius[k]):
+            px, py = [p[0] for p in local], [p[1] for p in local]
+            shape.ellipse([min(px), min(py), max(px), max(py)], fill=255)
+        else:
+            shape.polygon(_hull(local), fill=255)
+    rim = ImageChops.subtract(mask, mask.filter(ImageFilter.MinFilter(2 * width + 1)))
+    canvas.paste(fill, (left, top), mask)
+    canvas.paste(edge, (left, top), rim)
+
+
 def draw_plan(
     items: Instances,
     camera: Camera,
     sun: tuple[float, float] | None,
     report: GeometryReport,
+    ground_class: str = "ground",
 ) -> bytes:
-    """A PNG (1140 x 800) of the footprint, the objects by class, the sun and shadows, the
-    camera, a scale bar and north, with the problems listed beside it."""
+    """A PNG (1140 x 800) of the footprint, the ground, the objects by class (a group as one),
+    the heights of tall and stacked ones, the sun and shadows, the camera, a scale bar and
+    north. Objects with a problem are outlined red and numbered; the numbers are listed beside
+    the map."""
+    return _png(_compose(items, camera, sun, report, ground_class)[0])
+
+
+def _compose(
+    items: Instances,
+    camera: Camera,
+    sun: tuple[float, float] | None,
+    report: GeometryReport,
+    ground_class: str,
+) -> tuple[Image.Image, PlanLayout]:
     footprint = camera.footprint()
     image_points = np.array(footprint if footprint is not None else [camera.target_m])
     low, high = image_points.min(axis=0), image_points.max(axis=0)
@@ -127,20 +294,23 @@ def draw_plan(
         low, high = low - 50, high + 50
     to = _Map(low, high)
 
-    canvas = Image.new("RGB", (_MAP + _PANEL + _MARGIN * 2, _MAP), _GROUND)
+    ground = _ground_colour(ground_class)
+    outside = ground if footprint is None else tuple((c + 215) // 2 for c in ground)
+    canvas = Image.new("RGB", (_MAP + _PANEL + _MARGIN * 2, _MAP), outside)
     draw = ImageDraw.Draw(canvas)
     if footprint is not None:
         outline = [to(*p) for p in footprint]
-        draw.polygon(outline, fill=_IMAGE)
+        draw.polygon(outline, fill=ground)
 
     corners = items.corners()
-    classes = sorted(set(items.classes))
+    class_of = dict(zip(items.things, items.classes, strict=True))
+    classes = sorted(set(class_of.values()))
     colour = {c: _PALETTE[k % len(_PALETTE)] for k, c in enumerate(classes)}
     order = np.flatnonzero(shown)
     marked = set(report.flagged)
     # Flagged objects are drawn last, so that the others cannot hide them.
     top = items.high[order, 2]
-    order = order[np.lexsort((top, [items.names[k] in marked for k in order.tolist()]))]
+    order = order[np.lexsort((top, [items.things[k] in marked for k in order.tolist()]))]
 
     if sun is not None and sun[0] < 90:
         away = math.radians(sun[1] + 180)
@@ -157,34 +327,24 @@ def draw_plan(
         shade.paste(0, (_MAP, 0, canvas.width, canvas.height))
         canvas.paste((60, 60, 80), mask=shade)
 
-    labels: list[tuple[tuple[float, float], str]] = []
-    for k in order.tolist():
-        name = items.names[k]
-        bad = name in marked
-        pixel = [to(*p) for p in corners[k, :, :2].tolist()]
-        xs, ys = [p[0] for p in pixel], [p[1] for p in pixel]
-        if max(max(xs) - min(xs), max(ys) - min(ys)) < 3:
-            cx, cy = to(float(items.center[k, 0]), float(items.center[k, 1]))
-            r = 3 if bad else 1.5
-            draw.ellipse(
-                [cx - r, cy - r, cx + r, cy + r], fill=_RED if bad else colour[items.classes[k]]
-            )
-        else:
-            edge = _RED if bad else (50, 50, 50)
-            # A thick outline would hide the colour of a small object.
-            width = 1 if not bad else 2 if min(max(xs) - min(xs), max(ys) - min(ys)) < 14 else 3
-            fill = colour[items.classes[k]]
-            if items.kind[k] in (SPHERE, CYLINDER) and not np.isnan(items.round_radius[k]):
-                box = [min(xs), min(ys), max(xs), max(ys)]
-                draw.ellipse(box, fill=fill, outline=edge, width=width)
-            else:
-                draw.polygon(_hull(pixel), fill=fill, outline=edge, width=width)
-        if bad and len(labels) < _MOST_LABELS:
-            labels.append(((max(xs) + 3, min(ys) - 3), name))
+    boxes: dict[str, Box] = {}
+    tops: dict[str, float] = {}
+    bottoms: dict[str, float] = {}
+    for thing, parts in _parts_of(items, order).items():
+        pixels = [[to(*p) for p in corners[k, :, :2].tolist()] for k in parts]
+        _draw_thing(canvas, items, parts, pixels, colour[class_of[thing]], thing in marked)
+        xs = [p[0] for outline_ in pixels for p in outline_]
+        ys = [p[1] for outline_ in pixels for p in outline_]
+        boxes[thing] = (min(xs), min(ys), max(xs), max(ys))
+        tops[thing] = float(items.high[parts, 2].max())
+        bottoms[thing] = float(items.low[parts, 2].min())
+    draw = ImageDraw.Draw(canvas)
 
-    small = ImageFont.load_default(size=13)
+    small = ImageFont.load_default(size=12)
     font = ImageFont.load_default(size=15)
     large = ImageFont.load_default(size=19)
+    #: Where words and symbols of the map already are; labels keep clear of them.
+    furniture: list[Box] = []
 
     def text(
         at: tuple[float, float],
@@ -192,21 +352,16 @@ def draw_plan(
         colour: tuple[int, int, int] = _INK,
         face: ImageFont.ImageFont | ImageFont.FreeTypeFont = font,
     ) -> None:
+        furniture.append(draw.textbbox(at, words, font=face, stroke_width=3))
         draw.text(at, words, fill=colour, font=face, stroke_width=3, stroke_fill=(255, 255, 255))
 
     if footprint is not None:
         outline = [to(*p) for p in footprint]
         draw.line([*outline, outline[0]], fill=_BLUE, width=3)
-        top = ((outline[0][0] + outline[1][0]) / 2, (outline[0][1] + outline[1][1]) / 2)
-        if 0 <= top[0] <= _MAP and 0 <= top[1] <= _MAP:
-            text((top[0] - 40, top[1] + 4), "image top", _BLUE)
-    placed: list[tuple[float, float]] = []
-    for at, name in labels:
-        x, y = min(at[0], _MAP - 110), max(at[1], 2.0)
-        while any(abs(x - px) < 60 and abs(y - py) < 14 for px, py in placed):
-            y += 14
-        placed.append((x, y))
-        text((x, y), name, _RED, small)
+        middle_x = (outline[0][0] + outline[1][0]) / 2
+        middle_y = (outline[0][1] + outline[1][1]) / 2
+        if 0 <= middle_x <= _MAP and 0 <= middle_y <= _MAP:
+            text((middle_x - 40, middle_y + 4), "image top", _BLUE)
 
     position = camera.position_m
     centre, _ = to.clamp(*camera.target_m)
@@ -216,6 +371,7 @@ def draw_plan(
     if camera.view_zenith_deg > 0:
         _arrow(draw, eye, centre, _BLUE)
     draw.ellipse([eye[0] - 7, eye[1] - 7, eye[0] + 7, eye[1] + 7], outline=_BLUE, width=3)
+    furniture.append((eye[0] - 8, eye[1] - 8, eye[0] + 8, eye[1] + 8))
     text(
         (min(eye[0] + 10, _MAP - 170), min(eye[1] + 6, _MAP - 20)),
         "camera (off the plan)" if off else "camera",
@@ -224,6 +380,7 @@ def draw_plan(
 
     _arrow(draw, (34, 66), (34, 20), _INK)
     text((28, 70), "N", face=large)
+    furniture.append((20, 14, 48, 70))
     if sun is not None and sun[0] < 90:
         towards = math.radians(sun[1])
         step = (math.sin(towards), -math.cos(towards))
@@ -232,12 +389,81 @@ def draw_plan(
         _arrow(draw, hub, (hub[0] - 45 * step[0], hub[1] - 45 * step[1]), (60, 60, 80))
         draw.line([hub, at_sun], fill=_SUN, width=3)
         draw.ellipse([at_sun[0] - 9, at_sun[1] - 9, at_sun[0] + 9, at_sun[1] + 9], fill=_SUN)
+        furniture.append((hub[0] - 56, hub[1] - 56, hub[0] + 56, hub[1] + 56))
         text((_MAP - 130, 128), "sun / shadow", face=small)
 
     bar = _nice(to.span / 4)
     x0, y0 = 20.0, _MAP - 24.0
     draw.rectangle([x0, y0, x0 + bar * to.scale, y0 + 7], fill=_INK)
+    furniture.append((x0, y0, x0 + bar * to.scale, y0 + 7))
     text((x0, y0 - 22), _length(bar))
+
+    # Problem numbers, top to bottom and left to right, so that one is easy to find.
+    flagged = sorted((t for t in boxes if t in marked), key=lambda t: (boxes[t][1], boxes[t][0]))
+    tiny = {t: b for t, b in boxes.items() if max(b[2] - b[0], b[3] - b[1]) < SMALL_PX}
+    numbers = {thing: n for n, thing in enumerate(flagged[:_MOST_NUMBERS], start=1)}
+    markers: dict[str, Box] = {}
+    unplaced: list[str] = []
+    every = list(boxes.values())
+    for thing, number in numbers.items():
+        size = (draw.textlength(str(number), font=small) + 8, 16.0)
+        hard = [*furniture, *markers.values(), *tiny.values()]
+        at = _place(boxes[thing], size, hard, every)
+        if at is None:
+            unplaced.append(thing)
+        else:
+            markers[thing] = at
+
+    # Heights of the tall and the stacked, the highest first; only the top of a pile.
+    heights: dict[str, Box] = {}
+    words_of: dict[str, str] = {}
+    tall = [t for t in boxes if tops[t] >= TALL_M or (bottoms[t] >= STACKED_M and tops[t] >= 1)]
+    visible = []
+    for thing in sorted(tall, key=lambda t: (-tops[t], t)):
+        box = boxes[thing]
+        cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+        if not any(
+            tops[o] > tops[thing] and b[0] <= cx <= b[2] and b[1] <= cy <= b[3]
+            for o, b in boxes.items()
+            if o != thing
+        ):
+            visible.append(thing)
+    same = {t: (class_of[t], _height_text(tops[t])) for t in visible}
+    for bunch in _alike(visible, boxes, same):
+        if len(heights) >= _MOST_HEIGHTS:
+            break
+        # One label for the bunch, on its largest member.
+        thing = max(bunch, key=lambda t: (boxes[t][2] - boxes[t][0]) * (boxes[t][3] - boxes[t][1]))
+        box = boxes[thing]
+        cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+        words = same[thing][1] + (f" x{len(bunch)}" if len(bunch) > 1 else "")
+        w, h = draw.textlength(words, font=small) + 6, 15.0
+        others = [b for t, b in tiny.items() if t != thing]
+        hard = [*furniture, *markers.values(), *heights.values(), *others]
+        at = (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+        # Inside only if at least as much of the object stays in sight each way.
+        fits = 2 * w <= box[2] - box[0] and 2 * h <= box[3] - box[1]
+        if not (fits and _free(at, hard)):
+            # Beside it, with a leader: clear of everything, else at least of what matters.
+            beside = list(_beside(box, (w, h), (3.0, 12.0, 28.0, 48.0)))
+            clear = (b for b in beside if _free(b, hard) and _free(b, every))
+            found = next(clear, None) or next((b for b in beside if _free(b, hard)), None)
+            if found is None:
+                continue
+            at = found
+        heights[thing] = at
+        words_of[thing] = words
+
+    for thing, at in heights.items():
+        _leader(draw, at, boxes[thing], _INK)
+    for thing, at in markers.items():
+        _leader(draw, at, boxes[thing], _RED)
+    for thing, at in heights.items():
+        draw.rectangle(at, fill=(255, 255, 255), outline=(120, 120, 120))
+        draw.text((at[0] + 3, at[1] + 1), words_of[thing], fill=_INK, font=small)
+    for thing, at in markers.items():
+        draw.rectangle(at, fill=_RED, outline=(255, 255, 255))
+        draw.text((at[0] + 4, at[1] + 1), str(numbers[thing]), fill=(255, 255, 255), font=small)
 
     left = _MAP + _MARGIN
     draw.rectangle([_MAP, 0, canvas.width, canvas.height], fill=(255, 255, 255))
@@ -259,20 +485,25 @@ def draw_plan(
         lines.append(("horizon in view: no footprint", None, _RED))
     if sun is not None:
         lines.append((f"sun zenith {sun[0]:.0f}, azimuth {sun[1]:.0f}", None, _INK))
+    if heights:
+        lines.append(("boxed: top above ground (xN alike)", None, _INK))
     lines.append(("", None, _INK))
-    lines.append((f"Objects: {len(items)}", None, _INK))
-    for c in classes[:14]:
-        lines.append((f"{c} ({items.classes.count(c)})", colour[c], _INK))
-    if len(classes) > 14:
-        lines.append((f"and {len(classes) - 14} more classes", None, _INK))
+    lines.append((f"ground: {ground_class}", ground, _INK))
+    lines.append((f"Objects: {len(set(items.things))}", None, _INK))
+    for c in classes[:12]:
+        count = sum(1 for value in class_of.values() if value == c)
+        lines.append((f"{c} ({count})", colour[c], _INK))
+    if len(classes) > 12:
+        lines.append((f"and {len(classes) - 12} more classes", None, _INK))
     if not shown.all():
-        lines.append((f"{int((~shown).sum())} too far to show", None, _RED))
+        lines.append((f"{int((~shown).sum())} parts too far to show", None, _RED))
     lines.append(("", None, _INK))
+    letters = {p.code: chr(ord("a") + n) for n, p in enumerate(report.problems[:26])}
     if report.problems:
-        lines.append(("Problems (outlined red)", None, _RED))
+        lines.append(("Problems (red, numbered)", None, _RED))
         for problem in report.problems:
             many = f" ({problem.count})" if problem.count > 1 else ""
-            lines.append((f"{problem.code}{many}", None, _RED))
+            lines.append((f"{letters.get(problem.code, '?')}: {problem.code}{many}", None, _RED))
     else:
         lines.append(("No geometry problems", None, (0, 110, 60)))
     y = 16.0
@@ -282,8 +513,41 @@ def draw_plan(
             draw.rectangle([x, y + 2, x + 13, y + 15], fill=swatch, outline=_INK)
             x += 20
         draw.text((x, y), words[:40], fill=ink, font=font)
-        y += 22 if words else 10
+        y += 20 if words else 9
 
-    buffer = io.BytesIO()
-    canvas.save(buffer, format="PNG", optimize=False)
-    return buffer.getvalue()
+    # The numbered objects, in two columns under the legend.
+    entries: list[tuple[str, str, str]] = []
+    for thing, number in numbers.items():
+        codes = "".join(letters.get(c, "?") for c in report.flagged_codes.get(thing, ()))
+        entries.append((f"{number} ", thing, f" {codes}" if codes else ""))
+    column = _PANEL // 2 + 10
+    rows = max(0, int((_MAP - y - 24) // 15))
+    listed = entries[: 2 * rows]
+    per_column = max(1, math.ceil(len(listed) / 2))
+    for n, (head, name, tail) in enumerate(listed):
+        while name and draw.textlength(head + name + tail, font=small) > column - 6:
+            name = name[:-2] + "~" if len(name) > 2 else ""
+        at_x, at_y = left + column * (n // per_column), y + 4 + 15 * (n % per_column)
+        draw.text((at_x, at_y), head + name + tail, fill=_INK, font=small)
+    more = len(flagged) - len(listed)
+    if more > 0:
+        draw.text((left, _MAP - 18), f"+{more} more flagged objects", fill=_RED, font=small)
+
+    layout = PlanLayout(boxes, markers, heights, tiny, tuple(unplaced))
+    return canvas, layout
+
+
+def _png(canvas: Image.Image) -> bytes:
+    """The canvas as a PNG of at most :data:`MAX_PLAN_BYTES`: a busy plan loses colours,
+    then size."""
+    picture = canvas
+    while True:
+        buffer = io.BytesIO()
+        picture.save(buffer, format="PNG", optimize=False)
+        if buffer.tell() <= MAX_PLAN_BYTES or picture.width <= 300:
+            return buffer.getvalue()
+        if picture.mode == "RGB":
+            picture = picture.quantize(colors=64)
+        else:
+            size = (picture.width * 3 // 4, picture.height * 3 // 4)
+            picture = picture.convert("RGB").resize(size).quantize(colors=64)

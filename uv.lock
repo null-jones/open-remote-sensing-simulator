@@ -1459,6 +1459,7 @@ dependencies = [
     { name = "pillow" },
     { name = "pyarrow" },
     { name = "pydantic" },
+    { name = "pythonicdisort" },
     { name = "pyyaml" },
     { name = "rich" },
     { name = "scipy" },
@@ -1502,6 +1503,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=11" },
     { name = "pyarrow", specifier = ">=18" },
     { name = "pydantic", specifier = ">=2.9" },
+    { name = "pythonicdisort", specifier = ">=2.0.3" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "rich", specifier = ">=15.0.0" },
     { name = "sasktran2", marker = "extra == 'gas-table'", specifier = ">=2026.11.0" },
@@ -1980,6 +1982,19 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/fa/17/7e96d50b03f937bdd5702269da3c680d4fcd483f29d7caa6a38696332743/python_multipart-0.0.37.tar.gz", hash = "sha256:fb853e2f2e160cd6139a296c638bb656ab78c5fd37ae07b73e50801b7d936808", size = 57044, upload-time = "2026-12-18T14:58:26.201Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/ba/0c/7cac656d268ae5b1c7626759d5481e1235656c6dfd21db32d0c8cdd9f066/python_multipart-0.0.37-py3-none-any.whl", hash = "sha256:d5b93904aa435d764f9fe8136daf870671aeaba51655be8c1112131bfe8369cd", size = 33830, upload-time = "2026-12-18T14:58:25Z" },
+]
+
+[[package]]
+name = "pythonicdisort"
+version = "2.0.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+    { name = "scipy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/da/d3/92de56694f908670a9be7aceec7c527f5288ec162bc271cf2b0de3f84d50/pythonicdisort-2.0.3.tar.gz", hash = "sha256:f0265e7527da17db64ae71ce35945c63f06cc0a9aeb9140437bd561d6201af38", size = 54907, upload-time = "2026-12-16T08:10:01.306Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/bc/33/0c42c29f16830665f3a974e88acb2f532a6a3aafa2a55aaee9f38ec7549b/pythonicdisort-2.0.3-py3-none-any.whl", hash = "sha256:8b72cbccfa091ba63896884c11bfc3079bed5812d926cb17a577efd6d904c8da", size = 56866, upload-time = "2026-12-16T08:10:00.039Z" },
 ]
 
 [[package]]

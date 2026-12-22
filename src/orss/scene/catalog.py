@@ -7,10 +7,11 @@ accepted on their syntax alone.
 """
 
 import difflib
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from orss.scene.spec.models import surface_parts
 from orss.specs.base import Problem, name_listing
 from orss.specs.codes import IssueCode, Severity
 
@@ -45,6 +46,38 @@ def _close(name: str, known: list[str]) -> list[str]:
     return [c for c in known if c.startswith(branch)][:12]
 
 
+def _spectra(
+    data: Mapping[str, Any], materials: Mapping[Any, Any]
+) -> Iterator[tuple[tuple[str | int, ...], Mapping[str, Any]]]:
+    """Every spectrum source in raw scene data: the materials' reflectances, and the classes
+    named inside layered surfaces and as dirt."""
+
+    def named(
+        path: tuple[str | int, ...], part: object
+    ) -> Iterator[tuple[tuple[str | int, ...], Mapping[str, Any]]]:
+        if isinstance(part, Mapping) and part.get("class") is not None:
+            yield path, {"type": "class", "class": part["class"]}
+
+    for name, material in materials.items():
+        if not isinstance(name, str) or not isinstance(material, Mapping):
+            continue
+        reflectance = material.get("reflectance")
+        if isinstance(reflectance, Mapping):
+            yield ("materials", name, "reflectance"), reflectance
+        for path, part in surface_parts(material):
+            yield from named(("materials", name, *path), part)
+    for table in ("objects", "scatter"):
+        entries = data.get(table)
+        for key, entry in entries.items() if isinstance(entries, Mapping) else ():
+            if not isinstance(key, str) or not isinstance(entry, Mapping):
+                continue
+            yield from named((table, key, "dirt"), entry.get("dirt"))
+            choices = entry.get("choices")
+            for index, choice in enumerate(choices if isinstance(choices, list) else ()):
+                if isinstance(choice, Mapping):
+                    yield from named((table, key, "choices", index, "dirt"), choice.get("dirt"))
+
+
 def catalog_problems(
     data: Mapping[str, Any], catalog: MaterialCatalog | None, limit: int = 1000
 ) -> list[Problem]:
@@ -59,13 +92,9 @@ def catalog_problems(
     classes = None if catalog.classes is None else sorted(catalog.classes)
     problems: list[Problem] = []
     searches = 0
-    for name, material in materials.items():
+    for path, spectrum in _spectra(data, materials):
         if len(problems) > limit:
             break
-        spectrum = material.get("reflectance") if isinstance(material, Mapping) else None
-        if not isinstance(name, str) or not isinstance(spectrum, Mapping):
-            continue
-        path = ("materials", name, "reflectance")
         if spectrum.get("type") == "class" and classes is not None:
             wanted = spectrum.get("class")
             if not isinstance(wanted, str) or wanted in catalog.classes:  # type: ignore[operator]

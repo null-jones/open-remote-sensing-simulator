@@ -28,6 +28,7 @@ dependencies = [
     "pillow>=11",
     "pyarrow>=18",
     "pydantic>=2.9",
+    "pythonicdisort>=2.0.3",
     "pyyaml>=6.0",
     "rich>=15.0.0",
     "scipy>=1.14",
@@ -124,7 +125,9 @@ warn_unreachable = true
 # Libraries that ship no type information. Missing stubs only: errors in our
 # own code are never ignored.
 [[tool.mypy.overrides]]
-module = ["pyarrow", "pyarrow.*", "hapi", "sasktran2", "sasktran2.*"]
+module = [
+    "pyarrow", "pyarrow.*", "hapi", "sasktran2", "sasktran2.*", "PythonicDISORT", "PythonicDISORT.*",
+]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------- pytest
