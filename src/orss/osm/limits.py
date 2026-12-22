@@ -1,0 +1,63 @@
+"""Limits the OpenStreetMap readers apply to every file, with their reasons.
+
+An extract is untrusted input. A file beyond any limit raises
+:class:`orss.errors.OsmLimitError`; the readers check as they go, so memory stays bounded.
+ORSS scenes cover a few kilometres, so the limits leave ample room for real extracts of that
+size. Cut a larger file into smaller areas.
+"""
+
+MAX_FILE_BYTES = 256 * 2**20
+"""Largest file. A dense city square kilometre is some tens of MiB of OSM XML."""
+
+MAX_ELEMENTS = 2_000_000
+"""Most nodes, ways and relations together. At under 1 KiB each this is under 2 GiB."""
+
+MAX_REFERENCES = 8_000_000
+"""Most way node references, relation members and geometry points together: each costs
+memory without being an element."""
+
+MAX_TOTAL_TAGS = 4_000_000
+"""Most tags in the file."""
+
+MAX_TAGS_PER_ELEMENT = 1_000
+"""Most tags on one element. Heavily translated real objects have a few hundred."""
+
+MAX_BOUNDS = 1_000
+"""Most declared bounding boxes: a merged file has one for each input."""
+
+MAX_JSON_KEYS = 64
+"""Most top-level keys of an Overpass JSON reply (a real one has four or five)."""
+
+MAX_TEXT_CHARS = 1_024
+"""Longest tag key, tag value, member role, generator or notice. The OSM API stops at 255;
+the margin admits files from other editors."""
+
+MAX_WAY_NODES = 10_000
+"""Most node references of one way. The OSM API stops at 2 000."""
+
+MAX_RELATION_MEMBERS = 50_000
+"""Most members of one relation. The OSM API stops at 32 000."""
+
+MAX_XML_TOKEN_BYTES = 64 * 1024
+"""Longest run of an OSM XML file without ``<``. It bounds the size of any one start tag,
+which the XML parser holds whole before the reader sees it."""
+
+MAX_XML_ATTRIBUTES = 32
+"""Most attributes on one XML element (OSM uses at most about ten)."""
+
+MAX_XML_ATTRIBUTE_NAMES = 256
+"""Most different attribute names in a file: the XML parser keeps each name for good."""
+
+MAX_JSON_ELEMENT_BYTES = 16 * 2**20
+"""Largest single entry of ``elements`` in Overpass JSON, which is parsed whole. A relation
+at the member limit is about 2 MiB without geometry."""
+
+MAX_JSON_HEADER_BYTES = 64 * 1024
+"""Largest top-level JSON value other than ``elements``."""
+
+MAX_JSON_ELEMENT_DEPTH = 6
+"""Deepest nesting inside one element, the element itself being level 1. The deepest real
+case is element, ``members``, member, ``geometry``, point (5)."""
+
+MAX_NUMBER_CHARS = 40
+"""Longest number: a coordinate has about 12 characters and an id at most 20."""

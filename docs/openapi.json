@@ -2305,6 +2305,20 @@
         "title": "LocatedProblem",
         "type": "object"
       },
+      "MaterialLibraryState": {
+        "description": "What the server is doing about the material library.",
+        "properties": {
+          "building": {
+            "title": "Building",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "building"
+        ],
+        "title": "MaterialLibraryState",
+        "type": "object"
+      },
       "ObjectCounts": {
         "additionalProperties": false,
         "description": "Objects of the expanded scene, the ground not counted. The view counts are ``None``\nwithout a camera; they ignore one object hiding another.",
@@ -3764,6 +3778,11 @@
             "title": "Scene",
             "type": "string"
           },
+          "stored_triangles": {
+            "description": "Triangles held, a repeated model counted once.",
+            "title": "Stored Triangles",
+            "type": "integer"
+          },
           "sun": {
             "anyOf": [
               {
@@ -3800,6 +3819,7 @@
           "sun",
           "textures",
           "triangles",
+          "stored_triangles",
           "glb_bytes",
           "problems",
           "notes",
@@ -4352,6 +4372,11 @@
             "title": "Shape",
             "type": "string"
           },
+          "simplified": {
+            "description": "A box in place of its shape, to keep the view quick.",
+            "title": "Simplified",
+            "type": "boolean"
+          },
           "size_m": {
             "anyOf": [
               {
@@ -4402,6 +4427,7 @@
           "note",
           "drawn",
           "placeholder",
+          "simplified",
           "problems"
         ],
         "title": "ViewObject",
@@ -5107,6 +5133,48 @@
         "summary": "Result",
         "tags": [
           "jobs"
+        ]
+      }
+    },
+    "/api/v1/material-library": {
+      "get": {
+        "description": "Whether the material library is being built, to say why a view takes long.",
+        "operationId": "getMaterialLibrary",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaterialLibraryState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Material Library",
+        "tags": [
+          "view3d"
         ]
       }
     },

@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import { api, ApiFailure, failure, send, unwrap } from '../api/client';
 import { describe, Empty, Failure, Link, Loading, projectHref } from '../components/ui';
 import { navigate } from '../lib/router';
+import { About } from './About';
 import {
   formatLength,
   legend,
@@ -235,16 +236,27 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
     stage.current?.setView('orbit');
   };
 
+  // Only the server knows why a first answer takes long.
+  const library = useQuery({
+    queryKey: ['material-library'],
+    enabled: !info.data && !info.error,
+    refetchInterval: 1_000,
+    queryFn: () => unwrap(api.GET('/api/v1/material-library')),
+  });
+
   const data = info.data;
+  const boxes = data?.objects.filter((o) => o.simplified).length ?? 0;
   const error = broken ?? info.error ?? model.error;
   const loading = !noWebGL && !error && (!data || drawn !== data.revision);
   const [kindLabel, label] = [source.kind, source.name];
   const old = shownLabel && shownLabel !== `${kindLabel} ${label}` ? shownLabel : undefined;
   const step = !data
-    ? `preparing ${kindLabel} ${label} (placing objects, painting surfaces)`
+    ? library.data?.building
+      ? 'Building the material library (only the first time)'
+      : `Preparing ${kindLabel} ${label}`
     : !model.data || model.data.revision !== data.revision
-      ? `loading the model (${(data.glb_bytes / 1e6).toFixed(1)} MB, ${data.triangles.toLocaleString('en')} triangles)`
-      : 'drawing';
+      ? `Loading the model (${(data.glb_bytes / 1e6).toFixed(1)} MB)`
+      : 'Drawing';
 
   return (
     <div className="view3d">
@@ -271,6 +283,35 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
           </select>
         </label>
         <Link to={projectHref(slug, 'documents', source.kind, source.name)}>Open document</Link>
+        <span className="view3d-mark">
+          Preview
+          <About label="About this preview">
+            <p>
+              A quick preview, not a simulated image: simple lighting (sun and soft sky light), no
+              atmosphere and no sensor.
+            </p>
+            {data && <AboutScene info={data} />}
+          </About>
+        </span>
+        {boxes > 0 && (
+          <span className="view3d-mark warning">
+            {boxes} as boxes
+            <About label="About the boxes">
+              <p>
+                This scene has more triangles than the view draws quickly, so the smallest and
+                farthest objects are boxes of their size. The simulation uses their full shapes.
+              </p>
+            </About>
+          </span>
+        )}
+        {data?.material_notice && (
+          <span className="view3d-mark warning">
+            Colours missing
+            <About label="About the missing colours">
+              <p>{data.material_notice}</p>
+            </About>
+          </span>
+        )}
         <span className="spacer" />
         <div role="group" aria-label="Colour by" className="segmented">
           {(
@@ -332,26 +373,6 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
         </button>
       </div>
 
-      <p className="view3d-warning">
-        <strong>Quick preview, not a simulated image:</strong> simple lighting (sun and soft sky
-        light), no atmosphere and no sensor.
-        {data?.sun ? (
-          <span>
-            {' '}
-            Sun from {data.sun.source}: zenith {data.sun.zenith_deg.toFixed(1)}°, azimuth{' '}
-            {data.sun.azimuth_deg.toFixed(1)}° from north.
-          </span>
-        ) : (
-          data && <span> There is no sun here, so nothing casts a shadow.</span>
-        )}
-      </p>
-
-      {data?.material_notice && (
-        <p className="view3d-warning">
-          <strong>No real colour for some materials.</strong> {data.material_notice}
-        </p>
-      )}
-
       <div className="view3d-body">
         <div className="view3d-stage" ref={holder}>
           <canvas
@@ -365,7 +386,7 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
           {overlay && data && !error && !noWebGL && <Compass overlay={overlay} view={view} />}
           {loading && (
             <p className="view3d-progress" role="status">
-              3D view: {step}…{old && ` The picture is still of ${old}.`}
+              {step}…{old && ` Showing ${old}.`}
             </p>
           )}
           {noWebGL && (
@@ -442,10 +463,13 @@ function Compass({ overlay, view }: { overlay: Overlay; view: View }) {
           </text>
         </svg>
       </div>
-      <div className="view3d-scale" aria-label="Scale">
+      <div
+        className="view3d-scale"
+        aria-label="Scale"
+        title={view === 'top' ? undefined : 'True at the middle of the picture'}
+      >
         <span style={{ width: `${length / overlay.metresPerPixel}px` }} />
         {formatLength(length)}
-        {view !== 'top' && <small> at the middle</small>}
       </div>
     </>
   );
@@ -550,6 +574,33 @@ function texel(t: Info['textures'][number]) {
   return `${t.texel_cm.toPrecision(2)} cm per texel (${t.width} × ${t.height})`;
 }
 
+/** What the preview button tells about this scene, beyond what it is. */
+function AboutScene({ info }: { info: Info }) {
+  const { sun, ground } = info;
+  return (
+    <>
+      <p>
+        {sun
+          ? `Sun from ${sun.source}: zenith ${sun.zenith_deg.toFixed(1)}°, azimuth ${sun.azimuth_deg.toFixed(1)}° from north.`
+          : 'There is no sun here, so nothing casts a shadow.'}
+      </p>
+      <p>
+        Colours are those of each reflectance in daylight. At exposure 0 a level surface of
+        reflectance 1 in full sun is white, and one of 0.1 (asphalt) dark grey. One stop up doubles
+        the light and clips what is brightest.
+      </p>
+      <p>
+        The ground is drawn {formatLength(ground.extent_m[2] - ground.extent_m[0])} by{' '}
+        {formatLength(ground.extent_m[3] - ground.extent_m[1])}; in the simulation it has no end.
+      </p>
+      <Textures textures={info.textures} />
+      {info.notes.map((n) => (
+        <p key={n}>{n}</p>
+      ))}
+    </>
+  );
+}
+
 /** The ground's textures one by one; those of objects, however many, in one line. */
 function Textures({ textures }: { textures: Info['textures'] }) {
   const own = textures.filter((t) => !t.target.startsWith('ground'));
@@ -560,12 +611,12 @@ function Textures({ textures }: { textures: Info['textures'] }) {
       {textures
         .filter((t) => t.target.startsWith('ground'))
         .map((t) => (
-          <p key={t.target} className="small muted">
+          <p key={t.target}>
             {t.target}: layered surface baked at {texel(t)}.
           </p>
         ))}
       {own.length > 0 && (
-        <p className="small muted">
+        <p>
           {own.length === 1 ? '1 object' : `${own.length} objects`}: layered surfaces baked at{' '}
           {range.join(' to ')} cm per texel.
         </p>
@@ -664,25 +715,6 @@ function Side(props: {
               ))}
             </section>
           )}
-          <section aria-label="About this preview">
-            <h2>About this preview</h2>
-            <Textures textures={info.textures} />
-            {info.notes.map((n) => (
-              <p key={n} className="small muted">
-                {n}
-              </p>
-            ))}
-            <p className="small muted">
-              At exposure 0 a level surface of reflectance 1 in full sun is white, and one of 0.1
-              (asphalt) dark grey, as in a photograph exposed for white. One stop up doubles the
-              light and clips what is brightest.
-            </p>
-            <p className="small muted">
-              The ground is drawn {formatLength(info.ground.extent_m[2] - info.ground.extent_m[0])}{' '}
-              by {formatLength(info.ground.extent_m[3] - info.ground.extent_m[1])}; in the
-              simulation it has no end. Colours are those of each reflectance in daylight.
-            </p>
-          </section>
           {props.source.kind === 'run' && <Simulated slug={props.slug} run={props.source.name} />}
         </>
       )}
@@ -725,7 +757,9 @@ function ObjectList(props: {
               ? 'not drawn'
               : o.placeholder
                 ? 'box stands in'
-                : ''
+                : o.simplified
+                  ? 'shown as a box'
+                  : ''
         }
       />
     </li>

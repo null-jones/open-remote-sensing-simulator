@@ -178,6 +178,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/material-library": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Material Library
+         * @description Whether the material library is being built, to say why a view takes long.
+         */
+        get: operations["getMaterialLibrary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operations": {
         parameters: {
             query?: never;
@@ -1738,6 +1758,14 @@ export interface components {
             objects: components["schemas"]["ObjectSource"][];
         };
         /**
+         * MaterialLibraryState
+         * @description What the server is doing about the material library.
+         */
+        MaterialLibraryState: {
+            /** Building */
+            building: boolean;
+        };
+        /**
          * ObjectCounts
          * @description Objects of the expanded scene, the ground not counted. The view counts are ``None``
          *     without a camera; they ignore one object hiding another.
@@ -2411,6 +2439,11 @@ export interface components {
             run: string | null;
             /** Scene */
             scene: string;
+            /**
+             * Stored Triangles
+             * @description Triangles held, a repeated model counted once.
+             */
+            stored_triangles: number;
             sun: components["schemas"]["ViewSun"] | null;
             /** Textures */
             textures: components["schemas"]["ViewTexture"][];
@@ -2647,6 +2680,11 @@ export interface components {
             semantic_class: string;
             /** Shape */
             shape: string;
+            /**
+             * Simplified
+             * @description A box in place of its shape, to keep the view quick.
+             */
+            simplified: boolean;
             /**
              * Size M
              * @description Its own size after scaling, along its own x, y, z; null if unknown.
@@ -3133,6 +3171,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobOutcome"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getMaterialLibrary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialLibraryState"];
                 };
             };
             /** @description The request was refused. */

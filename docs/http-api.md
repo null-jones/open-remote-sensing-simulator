@@ -152,15 +152,34 @@ simulated image.
   run gives it. A class or id the pack lacks is magenta, with the reason. With no readable pack
   they are placeholder greys and `material_notice` says how to configure one. (The renderer
   does not draw layered surfaces yet; theirs are drawn by the same rule.)
+- The starter pack of `ORSS_OPENSPECLIB_DIR` is built in a separate low-priority process when
+  `orss serve` starts, if it is not cached. A view that needs it waits, outside the image queue,
+  and `GET /material-library` answers `{"building": true}` meanwhile.
+- A test (`tests/services/scene3d/test_against_renderer.py`) casts the renderer's camera rays
+  into the GLB and compares each object's base colour with the renderer's
+  `surface_reflectance`: at most 0.008 in linear sRGB.
 - Layered surfaces are baked from the weights of their layers; `textures` says the
   centimetres a texel covers.
 - A mesh that cannot be read is an outlined box of its extent (`placeholder`), or, if the extent
   is unknown, not drawn (`drawn: false`, `size_m` null); `note` says why and what to do.
 - The description and the GLB share an `ETag`, the view's `revision`; it changes when a document
   or a mesh file or the configured material pack does. Both answer `If-None-Match` with 304.
-- Limits: 4 million triangles, 96 MB of GLB, 2048 px of texture; beyond them 422
-  `view_too_large`, which says what to change. Views are built in the same queue as images and
-  kept in a cache of at most 128 MB.
+- Limits: 15 million triangles drawn (every copy), 6 million held (a repeated model counted
+  once), 96 MB of GLB, 2048 px of texture. Beyond the first three the smallest and farthest
+  objects are drawn as boxes (`simplified`, with a note); only what boxes cannot bring within
+  the limits is refused with 422 `view_too_large`. Views are built in the same queue as images
+  and kept in a cache of at most 128 MB.
+- The limits follow measurements in Chrome on an Apple M2, 1440 x 900, on a busy machine
+  (median time of a frame; JavaScript heap):
+
+  | Drawn | Held | GLB | Frame | Heap |
+  | --- | --- | --- | --- | --- |
+  | 2 M | 2 M | 13 MB | 9 ms | 63 MB |
+  | 4 M | 4 M | 26 MB | 11 ms | 111 MB |
+  | 8 M | 8 M | 50 MB | 17 ms | 210 MB |
+  | 10 M | 1 M | 7 MB | 19 ms | 41 MB |
+  | 20 M | 1 M | 7 MB | 34 ms | 43 MB |
+  | 40 M | 1 M | 7 MB | 65 ms | 46 MB |
 
 ## Studio
 

@@ -44,6 +44,7 @@ class ViewObject(_Model):
     note: str | None = Field(description="Why it is drawn differently, or not at all.")
     drawn: bool = Field(description="False: its size is unknown, only its place.")
     placeholder: bool = Field(description="Drawn as a box in place of its mesh.")
+    simplified: bool = Field(description="A box in place of its shape, to keep the view quick.")
     problems: tuple[str, ...] = Field(description="Geometry checks that name it.")
 
 
@@ -101,6 +102,7 @@ class SceneViewInfo(_Model):
     sun: ViewSun | None
     textures: tuple[ViewTexture, ...]
     triangles: int = Field(description="Triangles drawn, every copy counted.")
+    stored_triangles: int = Field(description="Triangles held, a repeated model counted once.")
     glb_bytes: int
     problems: tuple[str, ...] = Field(description="Geometry checks' messages.")
     notes: tuple[str, ...] = Field(description="What is approximated or missing.")
