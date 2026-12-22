@@ -110,6 +110,42 @@ without a library: documents differ from those of the first version of the recip
 The photographs show car parks mostly as broad, soft changes of tone (paler aisles, darker
 where cars stand) with faint thin lines and hardly any sharp cracks; the recipes follow that.
 
+## Car park layouts
+
+`--set layout=NAME` (default `rows`) draws the car park from the seed. `rows` is the straight
+layout this page's photograph figures were fitted to, and its documents are unchanged.
+
+| `layout` | What it looks like | Bays | Weight in `any` |
+|---|---|---|---|
+| `blocks` | Rows back to back on several aisles, sometimes a second direction | 4 to 400 | 0.35 |
+| `angled` | 45 or 60 degree bays on one-way aisles | 8 to 400 | 0.15 |
+| `l_shape` | An L-shaped lot beside a building, its door in a wall facing the bays | 30 to 400 | 0.12 |
+| `ring` | A building ringed by an aisle and bays on both sides of it | 30 to 400 | 0.15 |
+| `strip` | A long narrow lot, one aisle | 4 to 100 | 0.13 |
+| `roadside` | Parallel bays along a street with houses and drives | 4 to 60 | 0.10 |
+
+All but `roadside` lie beside a street that crosses the scene, with entrance roads, kerbs and a
+footway; half are mirrored. The number of bays is exactly the one asked for: surplus places
+become planted islands, mostly at row ends. Bays near the door fill first, 90 degree bays are
+entered nose in or out, angled bays nose in along the one-way aisle, and about one car in 25
+stands over its line. `standard` may also be `nl` (bays 2.5 x 5.13 m); `rows` is only the
+number of rows of `layout=rows`.
+
+A layout is plain data (`orss.scene.recipes.parking.site.Site`); `fill()` places bays along
+aisle runs inside any outline and `propose_aisles()` suggests aisles for one, so that mapped
+car parks can use the same code. Each type draws its bay sizes a little above the minimum.
+
+| Size | Value | Source |
+|---|---|---|
+| UK bay, parallel, accessible | 2.4 x 4.8 m, 2.0 x 6.0 m, 2.8 m and 1.2 m shared | Surrey County Council, Healthy Streets for Surrey, 10.4 |
+| UK one-way aisle, 45 and 60 degrees | 3.6 and 4.2 m | Nottinghamshire parking guidance, **read only as a search summary** |
+| NL bay, parallel, accessible, aisle | 2.5 x 5.13 m, 2 x 6 m, 3.5 m, 6.0 m (angled 4.0 m) | ASVV 2021 as quoted in [CVDR740425/2](https://lokaleregelgeving.overheid.nl/CVDR740425/2) |
+| US one-way aisle, 45, 60, 90 degrees | 3.96, 5.49, 7.32 m | town codes such as Forest Lake MN, **read only as search summaries** |
+| Accessible share | as for `rows` | see `car_park.accessible_bays` |
+| Weights, deviations, occupancy pattern, planting, houses | | chosen |
+
+Not drawn: family, motorcycle and loading bays, trolley shelters, zebra crossings.
+
 ## Limits
 
 * Hand-drawn spectra reach 2600 nm, past every shipped sensor. Measured vegetation classes do

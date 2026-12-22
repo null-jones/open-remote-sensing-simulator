@@ -67,3 +67,7 @@ def test_wp113k_an_outline_without_mapped_aisles_is_filled() -> None:
     assert len(aisles) == 2
     assert sum(b.kind == "accessible" for b in found.bays) == 2
     assert len(found.bays) >= 80
+
+
+def test_wp113k_a_bay_at_a_cut_corner_stays_on_the_lot_after_rounding() -> None:
+    assert not check(make_site("ring", 129, "nl", 727), 129)

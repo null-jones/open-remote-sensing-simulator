@@ -98,10 +98,10 @@ def _crosses(p: Point, q: Point, r: Point, s: Point) -> bool:
     return turn(p, q, r) * turn(p, q, s) < 0 and turn(r, s, p) * turn(r, s, q) < 0
 
 
-def within(inner: Polygon, outer: Polygon) -> bool:
+def within(inner: Polygon, outer: Polygon, touch_m: float = TOUCH_M) -> bool:
     """Whether ``inner`` (convex) lies inside ``outer`` (any simple polygon), up to
-    ``TOUCH_M``."""
-    small = shrunk(inner, 2 * TOUCH_M)
+    ``touch_m``."""
+    small = shrunk(inner, 2 * touch_m)
     if not all(contains_point(outer, p) for p in small):
         return False
     x0, y0, x1, y1 = bounds(small)

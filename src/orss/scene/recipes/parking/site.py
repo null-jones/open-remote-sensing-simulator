@@ -222,7 +222,7 @@ def fill(
         return min(first, last), last < first
 
     def free(polygon: Polygon) -> bool:
-        return within(polygon, outline) and not taken.hits(polygon)
+        return within(polygon, outline, PLACED_M) and not taken.hits(polygon)
 
     bays: list[Bay] = []
     hatches: list[Polygon] = []
