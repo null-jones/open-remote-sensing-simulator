@@ -491,8 +491,6 @@ def _patch(use: Materials, ageing: float) -> str:
 
 def _layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Document]:
     c = params.condition
-    std = plan.standard
-    walk0 = plan.walkway_x[0]
     ageing = _ageing(params)
     layers: list[Document] = []
 
@@ -508,9 +506,8 @@ def _layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Documen
         lengthways, max(ys) - min(ys), c, partial(stream, params.seed), use, ageing=ageing
     )
     lanes = _lanes(plan)
-    centres = [[xy(line[0][0], y), xy(-line[0][0], y)] for y in plan.aisles_y for line in lanes[:1]]
     layers += traffic_layers(
-        lanes, centres, std.aisle_m, c, use, ageing=ageing,
+        lanes, c, use, ageing=ageing,
         tyre_tracks=params.tyre_tracks, dirt=params.dirt,
     )  # fmt: skip
     patches = pick(params.patch_share, c, 0.03, 0.10)
@@ -520,20 +517,10 @@ def _layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Documen
         {"type": "patches", "name": "patches", "material": _patch(use, ageing),
          "coverage": _within_zones(patches, plan, zones), "size_m": [0.4, 4.5], "aspect_min": 0.18,
          "ragged_m": 0.12, "rotation_jitter_deg": 3.0,
-         "brightness": {"cv": 0.06, "scales_m": [2.5, 0.8]},
          "seam": {"material": _crack(use, ageing), "width_m": 0.02},
          "masks": [{"type": "near_footprints", "footprints": zones,
                     "distance_m": 2.0, "fade_m": 2.0}]},
     )  # fmt: skip
-    if c >= 0.4 and params.patch_share is None:  # a service trench dug across the lot (chosen)
-        x = mm(walk0 - (walk0 + plan.width_m / 2) * 0.55)
-        layers.append(
-            {"type": "paths", "name": "trench", "material": _patch(use, ageing),
-             "polylines_m": [[xy(x, -plan.depth_m / 2 - 1), xy(x + 0.6, plan.footway_y[0])]],
-             "width_m": 0.5, "softness_m": 0.02, "strength": 1.0, "ragged_m": 0.04,
-             "patchiness": 0.0}
-        )  # fmt: skip
-
     layers += crack_layers(
         c, use, ageing=ageing, fatigue_lanes=lanes[: 2 * len(plan.aisles_y)],
         crack_m_per_m2=params.crack_m_per_m2, sealed_share=params.sealed_share,
@@ -596,15 +583,6 @@ def _concrete_layers(params: CarParkParams, plan: Layout, use: Materials) -> lis
         {"type": "markings", "name": "slab_joints", "material": use("crack"), "strokes": joints,
          "wear": 0.0}
     )  # fmt: skip
-    grime = round(curve(c, 0.2, 0.4), 4) if params.dirt is None else params.dirt
-    if grime > 0:
-        layers.append(
-            {"type": "paths", "name": "foot_grime", "material": use("grime"),
-             "polylines_m": [[xy(door, plan.rows[0][0]), xy(door, y_top + 1.0)],
-                             [xy(-half + 2.0, (y_foot + y_top) / 2),
-                              xy(half - 2.0, (y_foot + y_top) / 2)]],
-             "width_m": 0.9, "softness_m": 0.8, "strength": grime, "patchiness": 0.6}
-        )  # fmt: skip
     return layers
 
 
@@ -624,22 +602,6 @@ def _marking_layers(params: CarParkParams, plan: Layout, use: Materials) -> list
         for x in (-plan.width_m / 4, plan.width_m / 4):
             at = y - plan.standard.aisle_m / 2 + 0.45
             drains.append(_segment((x - 0.22, at), (x + 0.22, at), 0.3))
-    # Where wheels roll over the crossing its stripes wear through first (chosen).
-    walk0, walk1 = plan.walkway_x
-    scuffed = round(min(1.0, 1.6 * (1.0 - left)), 4)
-    scuffs: list[Document] = []
-    if scuffed > 0:
-        rolled = [
-            _footprint(walk0, y - plan.standard.aisle_m / 2, walk1, y + plan.standard.aisle_m / 2)
-            for y in plan.aisles_y
-        ]
-        scuffs.append(
-            {"type": "paths", "name": "crossing_wear",
-             "material": _asphalt(use, _ageing(params)), "polylines_m": _lanes(plan),
-             "width_m": 0.55, "gauge_m": 1.6, "softness_m": 0.4, "strength": scuffed,
-             "patchiness": 0.7,
-             "masks": [{"type": "near_footprints", "footprints": rolled, "distance_m": 0.3}]}
-        )  # fmt: skip
     return [
         {"type": "markings", "name": "bay_lines", "material": white,
          "strokes": lines, "paint_left": left},
@@ -647,7 +609,6 @@ def _marking_layers(params: CarParkParams, plan: Layout, use: Materials) -> list
          "strokes": accessible, "paint_left": left},
         {"type": "markings", "name": "aisle_marks", "material": white,
          "strokes": _aisle_marks(plan), "paint_left": traffic},
-        *scuffs,
         {"type": "markings", "name": "drains", "material": use("metal"), "strokes": drains},
     ]  # fmt: skip
 
@@ -664,18 +625,8 @@ def _dirt_layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Do
     edge = pick(params.kerb_dirt, c, 0.30, 0.70)
     if edge > 0:
         layers.append(
-            _grass.noise("kerb_dirt", use("dirt"), edge, [3.0, 0.8, 0.2, 0.05],
+            _grass.noise("kerb_dirt", use("dirt"), edge, [2.0, 0.4, 0.08],
                    masks=near_kerb(0.6, 0.4))
-        )  # fmt: skip
-        drains = [
-            _footprint(x - 0.3, y - plan.standard.aisle_m / 2, x + 0.3,
-                       y - plan.standard.aisle_m / 2 + 0.6)
-            for y in plan.aisles_y
-            for x in (-plan.width_m / 4, plan.width_m / 4)
-        ]  # fmt: skip
-        layers.append(
-            _grass.noise("silt", use("dirt"), edge, [1.2, 0.3, 0.08],
-                   masks=[{"type": "near_footprints", "footprints": drains, "distance_m": 0.9}])
         )  # fmt: skip
     field = pick(params.dirt, c, 0.02, 0.08)
     if field > 0:
@@ -686,7 +637,7 @@ def _dirt_layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Do
     weeds = pick(params.weeds, c, 0.08, 0.35)
     if weeds > 0:
         layers.append(
-            _grass.noise("weeds", use("weeds"), weeds, [1.5, 0.3, 0.08], softness=0.3,
+            _grass.noise("weeds", use("weeds"), weeds, [1.0, 0.15], softness=0.3,
                    masks=near_kerb(0.3, 0.1))
         )  # fmt: skip
     litter = pick(params.litter_per_100m2, c, 0.2, 1.0)
@@ -713,7 +664,7 @@ def _verge_layers(params: CarParkParams, plan: Layout, use: Materials) -> list[D
     if soil > 0:
         layers.append(
             # most worn beside the paving, where feet and wheels stray, and less further out
-            _grass.noise("verge_soil", use("soil"), min(3 * soil, 1.0), [1.6, 0.6, 0.2, 0.07],
+            _grass.noise("verge_soil", use("soil"), min(3 * soil, 1.0), [1.6, 0.5, 0.12],
                          softness=0.7, warp=(0.25, 1.2),
                          masks=[*outside, {"type": "near_polyline",
                                            "polylines_m": [_closed(plan.paved)],

@@ -13,6 +13,7 @@ from orss.scene.layered import compile_scene
 from orss.scene.recipes import car_park, lawn
 from orss.scene.recipes.car_park import CarParkParams, accessible_bays, layout
 from orss.scene.spec.surface_checks import estimate_seconds_per_million
+from orss.scene.spec.surfaces import LayeredMaterial
 from orss.services.geometry import check_geometry
 from orss.services.specs.documents import check_text
 from orss.services.specs.serialization import dump_yaml
@@ -133,18 +134,18 @@ def test_same_seed_same_bytes_and_another_seed_changes_only_the_pattern() -> Non
         (
             car_park,
             {"paint_left": 0.4},
-            {"bay_lines", "accessible_marks", "aisle_marks", "crossing_wear"},
+            {"bay_lines", "accessible_marks", "aisle_marks"},
         ),
         (car_park, {"crack_m_per_m2": 1.5}, {"cracks", "cracks_sealed", "fatigue"}),
-        (car_park, {"patch_share": 0.2}, {"patches", "trench"}),
+        (car_park, {"patch_share": 0.01}, {"patches"}),  # large shares are capped in the zones
         (car_park, {"oil_bay_share": 0.0}, {"oil_drips", "oil_stains"}),
-        (car_park, {"tyre_tracks": 0.0}, {"tyre_tracks", "pale_aisles"}),
-        (car_park, {"kerb_dirt": 0.0}, {"kerb_dirt", "silt"}),
-        (car_park, {"dirt": 0.0}, {"dirt", "drip_line", "foot_grime"}),
+        (car_park, {"tyre_tracks": 0.0}, {"tyre_tracks"}),
+        (car_park, {"kerb_dirt": 0.0}, {"kerb_dirt"}),
+        (car_park, {"dirt": 0.0}, {"dirt", "drip_line"}),
         (car_park, {"weeds": 0.0}, {"weeds"}),
         (car_park, {"litter_per_100m2": 0.0}, {"litter"}),
         (car_park, {"car_dirt": 0.0}, set()),
-        (lawn, {"bare_soil": 0.3}, {"bare_patches", "trampled"}),
+        (lawn, {"bare_soil": 0.3}, {"bare_straw", "bare_patches", "trampled"}),
         (lawn, {"desire_cover": 0.1}, {"desire_margin", "desire_lines"}),
         (lawn, {"weeds_per_m2": 0.0}, {"weeds"}),
         (lawn, {"stripes": 0.0}, {"mowing"}),
@@ -175,8 +176,11 @@ def test_an_override_changes_only_its_effect(
     "extra", [{}, {"rows": 1}, {"standard": "us"}, {"rows": 1, "standard": "us"}]
 )
 def test_the_largest_car_park_is_within_the_checkers_limits(extra: dict[str, Any]) -> None:
-    result = check_text(dump_yaml(car_park(bays=400, condition=1.0, **extra)), kind="scene")
-    assert not result.issues
+    document = car_park(bays=400, condition=1.0, **extra)
+    assert not check_text(dump_yaml(document), kind="scene").errors
+    pavement = LayeredMaterial.model_validate(document["materials"]["pavement"])
+    # the checker allows 30: the rest is room for layouts with more aisles (WP-1.13k)
+    assert estimate_seconds_per_million(pavement) <= 24.0
 
 
 def test_a_200_bay_car_park_is_quick_and_within_the_limits() -> None:

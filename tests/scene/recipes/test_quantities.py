@@ -106,8 +106,8 @@ def test_condition_zero_is_clean_and_one_has_every_effect() -> None:
     assert layers(car_park(condition=0.0))["bay_lines"]["paint_left"] == 1.0
     old = set(layers(car_park(condition=1.0)))
     assert {
-        "tyre_tracks", "drip_line", "oil_drips", "oil_stains", "patches", "trench", "cracks",
-        "cracks_sealed", "fatigue", "slabs_replaced", "foot_grime", "kerb_dirt", "silt", "dirt",
+        "tyre_tracks", "drip_line", "oil_drips", "oil_stains", "patches", "cracks",
+        "cracks_sealed", "fatigue", "slabs_replaced", "kerb_dirt", "dirt",
         "weeds", "litter", "verge_soil", "desire_path",
     } <= old  # fmt: skip
     assert all("dirt" not in o for o in car_park(condition=0.0)["objects"].values())
@@ -122,7 +122,8 @@ def test_condition_zero_is_clean_and_one_has_every_effect() -> None:
         "swathes_dark",  # turf is never flat
     }
     assert {
-        "weeds", "bare_patches", "trampled", "under_trees", "desire_margin", "desire_lines",
+        "weeds", "bare_straw", "bare_patches", "trampled", "under_trees", "desire_margin",
+        "desire_lines",
         "edge_wear", "overgrowth", "litter",
     } <= set(layers(lawn(condition=1.0)))  # fmt: skip
 

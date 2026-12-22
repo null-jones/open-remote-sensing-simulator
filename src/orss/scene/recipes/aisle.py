@@ -27,18 +27,19 @@ _CRACK_AREA = 0.71
 and their widths vary. Measured on the field (0.66 to 0.72 for spacings of 0.8 to 6 m)."""
 _PASS_M = (2.5, 4.0)
 """Width of one pass of the paving machine (chosen)."""
-_PIECE_M = (14.0, 40.0)
+_PIECE_M = (25.0, 60.0)
 """Length over which a pass keeps its tone before the joint fades out (chosen)."""
 # A pass is never laid dead straight: two waves of these amplitudes and lengths (chosen), shared
 # by every strip and band of an aisle so that they move together.
 _WANDER = ((0.18, (14.0, 18.0)), (0.12, (20.0, 26.0)))
-_VERTEX_M = 6.0
+_VERTEX_M = 8.0
 # (the scene checker charges for every vertex, so there are no more than the waves need)
 # Bands drawn out along the driving direction, 5 to 8 times as long as wide, as the aerial
 # photographs of docs/recipes.md show. The share of the area and the strength are chosen.
 _BAND_WIDTH_M = 1.2
 _BAND_LENGTH_M = (6.0, 9.6)
 _PALE_LENGTH_M = (10.0, 20.0)
+_PALE_SHARE = 0.2
 """The pale streaks lie in the passes' layer, 2.5 m wide, so they are longer for their shape."""
 _BAND_SHARE = 0.35
 _BAND_STRENGTH = 0.75
@@ -159,6 +160,7 @@ def _bands(
     rng: np.random.Generator,
     wanders: Sequence[Wander],
     length_m: tuple[float, float],
+    share: float,
 ) -> list[list[list[float]]]:
     """Short lines along the aisles, scattered within ``width_m`` of them: the middles of bands
     of binder and dust that rolling and traffic have drawn out in the driving direction. A band
@@ -167,7 +169,7 @@ def _bands(
     for line, wander in zip(centre_lines, wanders, strict=True):
         ux, uy, start, end, middle = _frame(line)
         area = (end - start) * width_m
-        count = int(area * _BAND_SHARE / (_BAND_WIDTH_M * sum(length_m) / 2))
+        count = int(area * share / (_BAND_WIDTH_M * sum(length_m) / 2))
         count = min(count, MAX_LINES - len(out))
         along = rng.uniform(start, end, count)
         across = rng.uniform(middle - width_m / 2, middle + width_m / 2, count)
@@ -202,11 +204,15 @@ def paving_layers(
     }  # fmt: skip
     # Broad paler streaks are of the passes' own material and share their layer: the scene
     # checker bounds what a surface may cost to evaluate, and each layer counts.
-    pale = _bands(centre_lines, width_m, streams("bands_pale"), wanders, _PALE_LENGTH_M)
+    pale = _bands(
+        centre_lines, width_m, streams("bands_pale"), wanders, _PALE_LENGTH_M, _PALE_SHARE
+    )
     strips["polylines_m"] = (strips["polylines_m"] + pale)[:MAX_LINES]
     layers = [strips]
     for material in (darker(use, ageing),):
-        bands = _bands(centre_lines, width_m, streams("bands_dark"), wanders, _BAND_LENGTH_M)
+        bands = _bands(
+            centre_lines, width_m, streams("bands_dark"), wanders, _BAND_LENGTH_M, _BAND_SHARE
+        )
         if bands:
             layers.append(
                 {"type": "paths", "name": "bands_dark", "material": material,
@@ -236,8 +242,6 @@ def _beside(line: list[list[float]], off_m: float) -> list[list[list[float]]]:
 
 def traffic_layers(
     lanes: list[list[list[float]]],
-    centres: list[list[list[float]]],
-    width_m: float,
     condition: float,
     use: Materials,
     *,
@@ -245,10 +249,9 @@ def traffic_layers(
     tyre_tracks: float | None = None,
     dirt: float | None = None,
 ) -> list[Document]:
-    """What wheels leave: tyre tracks along ``lanes`` (polylines), a paler middle of each aisle
-    along ``centres``, and a drip line, joined on a neglected lot by dirt in the wheel tracks.
-    ``width_m`` is the aisle's. ``tyre_tracks`` overrides their strength; a given ``dirt``
-    leaves the dirt in the tracks out."""
+    """What wheels leave: tyre tracks along ``lanes`` (polylines) and a drip line, joined on a
+    neglected lot by dirt in the wheel tracks. ``tyre_tracks`` overrides the tracks' strength;
+    a given ``dirt`` leaves the dirt in them out."""
     layers: list[Document] = []
     # The materials are listed whether or not their layers are, in this order.
     pale, oil = paler(use, ageing), use("oil")
@@ -259,11 +262,6 @@ def traffic_layers(
             {"type": "paths", "name": "tyre_tracks", "material": pale,
              "polylines_m": lanes, "width_m": 0.6, "gauge_m": 1.6, "softness_m": 0.6,
              "strength": tracks, "patchiness": 0.5, "vary": 0.7, "wander_m": 0.2}
-        )  # fmt: skip
-        layers.append(
-            {"type": "paths", "name": "pale_aisles", "material": pale,
-             "polylines_m": centres, "width_m": mm(width_m * 0.6), "softness_m": 2.0,
-             "strength": min(1.0, 2 * tracks), "patchiness": 0.6}
         )  # fmt: skip
     drips = round(curve(condition, 0.08, 0.2), 4)
     # Dust bound by drips gathers where the wheels run, once a lot is no longer swept (chosen).
@@ -345,6 +343,6 @@ def aisle_layers(
         layer.setdefault("masks", near)
     return [
         *paving_layers(centre_lines, width_m, condition, streams, use, ageing=ageing),
-        *traffic_layers(lanes, centres, width_m, condition, use, ageing=ageing),
+        *traffic_layers(lanes, condition, use, ageing=ageing),
         *cracks,
     ]

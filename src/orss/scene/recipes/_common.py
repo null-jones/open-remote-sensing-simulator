@@ -122,7 +122,7 @@ _DRAWN: dict[str, tuple[float, ...]] = {
     "oil": (0.035, 0.038, 0.042, 0.048, 0.062, 0.095, 0.090, 0.080),
     "dirt": (0.07, 0.10, 0.14, 0.19, 0.27, 0.38, 0.33, 0.29),
     "grime": (0.050, 0.065, 0.082, 0.100, 0.135, 0.185, 0.170, 0.150),
-    "soil": (0.06, 0.09, 0.13, 0.18, 0.25, 0.36, 0.31, 0.27),
+    "soil": (0.07, 0.10, 0.14, 0.17, 0.25, 0.36, 0.31, 0.27),
     "litter": (0.45, 0.62, 0.66, 0.68, 0.70, 0.55, 0.45, 0.40),
     "grass_lush": (0.03, 0.040, 0.085, 0.050, 0.48, 0.30, 0.17, 0.09),
     "grass_thin": (0.04, 0.060, 0.110, 0.095, 0.42, 0.33, 0.20, 0.12),
@@ -171,6 +171,13 @@ MEASURED: dict[str, str] = {
 }
 """Roles that have measured spectra; all others stay illustrative."""
 
+_PICKED = {
+    # One dark grassland soil, the greyest brown of the measured loams (red/green 1.37). Only
+    # 'measured' names it: an id cannot be checked without a pack, and 'natural' is the
+    # default, which has to check clean.
+    "soil": "ecostress:soil.mollisol.argiustoll.none.all.90p128s.jhu.becknic",
+}
+
 NATURAL = ("soil", "dirt", "grass_lush", "grass_thin", "grass_dry", "thatch", "leaves")
 """The roles drawn from measured classes by default: the illustrative greens look blue."""
 
@@ -194,7 +201,7 @@ class Materials:
             )
         self._measured = params.spectra == "measured"
         self._roles = {
-            "measured": MEASURED,
+            "measured": {**MEASURED, **_PICKED},
             "natural": {k: v for k, v in MEASURED.items() if k in NATURAL},
             "illustrative": {},
         }[params.spectra]

@@ -13,6 +13,7 @@ a desire line over less than one, as in the airborne images of docs/recipes.md.
 """
 
 import math
+from typing import Any
 
 import numpy as np
 from pydantic import Field
@@ -37,6 +38,10 @@ from orss.scene.spec.surfaces import MAX_LINES
 
 PATH_M = 1.8
 _STRIPE_M = 1.5
+"""Width of one pass of the mower (chosen); each differs by up to a fifth."""
+_SOIL_STRENGTH = 0.6
+"""Most bare soil shows through turf this far; only a neglected lawn or a path is barer."""
+_SOIL_SCALES_M = [4.0, 1.4, 0.45, 0.15]
 
 
 class LawnParams(RecipeParams):
@@ -68,6 +73,13 @@ class LawnParams(RecipeParams):
     )
     stripes: float | None = Field(
         default=None, ge=0, le=1, description="Strength of the mowing stripes."
+    )
+    mowing_direction_deg: float | None = Field(
+        default=None,
+        ge=0,
+        lt=180,
+        description="The way the mower runs, counter-clockwise from east. By default along "
+        "the longer side.",
     )
     litter_per_100m2: float | None = Field(
         default=None, ge=0, le=20, description="Pieces of litter per 100 square metres."
@@ -113,18 +125,63 @@ def _turf(params: LawnParams, use: Materials) -> Document:
     )
 
 
-def _streaks(params: LawnParams, name: str, width_m: float) -> list[list[list[float]]]:
-    """Lines north to south, the way the mowing runs, five to ten times as long as wide,
-    scattered over the lawn: they cover about a third of it."""
-    rng = stream(params.seed, name)
+def _mowing(params: LawnParams) -> tuple[float, float, float, float, float]:
+    """The mowing direction ``(ux, uy)``, the lawn's half extent along and across it, and how
+    far the passes bow sideways in the middle."""
+    angle = params.mowing_direction_deg
+    if angle is None:
+        angle = 0.0 if params.width_m >= params.depth_m else 90.0
+    ux, uy = math.cos(math.radians(angle)), math.sin(math.radians(angle))
     half_x, half_y = params.width_m / 2, params.depth_m / 2
+    along = abs(ux) * half_x + abs(uy) * half_y
+    across = abs(uy) * half_x + abs(ux) * half_y
+    bow = float(stream(params.seed, "mowing_bow").uniform(0.01, 0.025)) * along
+    return ux, uy, along, across, bow
+
+
+def _mown(params: LawnParams, start: float, end: float, first: float, last: float) -> list[Any]:
+    """The line from ``(start, first)`` to ``(end, last)``, along and across the mowing."""
+    ux, uy, half, _, bow = _mowing(params)
+    count = max(math.ceil((end - start) / 12.0), 1) + 1
+    points = []
+    for along, across in zip(
+        np.linspace(start, end, count), np.linspace(first, last, count), strict=True
+    ):
+        across += bow * (1.0 - min((along / half) ** 2, 1.0))
+        points.append(xy(along * ux - across * uy, along * uy + across * ux))
+    return points
+
+
+def _passes(params: LawnParams) -> list[list[Any]]:
+    """Every second pass of the mower, of uneven width: a wide one is two lines side by side."""
+    _, _, half, across, _ = _mowing(params)
+    rng = stream(params.seed, "mowing")
+    out = []
+    edge, toned = -across - float(rng.uniform(0.0, _STRIPE_M)), True
+    while edge < across:
+        wide = _STRIPE_M * float(rng.uniform(0.8, 1.2))
+        if toned:
+            spare = (wide - 0.8 * _STRIPE_M) / 2
+            for side in (-spare, spare) if spare > 0.05 else (0.0,):
+                middle = edge + wide / 2 + side
+                out.append(_mown(params, -half - 1.0, half + 1.0, middle, middle))
+        edge, toned = edge + wide, not toned
+    return out
+
+
+def _streaks(params: LawnParams, name: str, width_m: float) -> list[list[Any]]:
+    """Lines the way the mowing runs, five to ten times as long as wide, scattered over the
+    lawn: they cover about a third of it."""
+    rng = stream(params.seed, name)
+    _, _, half, across, _ = _mowing(params)
     count = min(int(params.width_m * params.depth_m * 0.3 / (7.5 * width_m**2)), MAX_LINES)
-    x = rng.uniform(-half_x, half_x, count)
-    y = rng.uniform(-half_y, half_y, count)
-    half = rng.uniform(2.5, 5.0, count) * width_m
-    lean = half * np.tan(np.radians(rng.normal(0.0, 3.0, count)))
+    x = rng.uniform(-half, half, count)
+    y = rng.uniform(-across, across, count)
+    reach = rng.uniform(2.5, 5.0, count) * width_m
+    lean = reach * np.tan(np.radians(rng.normal(0.0, 3.0, count)))
     return [
-        [xy(a - d, b - h), xy(a + d, b + h)] for a, b, h, d in zip(x, y, half, lean, strict=True)
+        _mown(params, a - h, a + h, b - d, b + d)
+        for a, b, h, d in zip(x, y, reach, lean, strict=True)
     ]
 
 
@@ -144,20 +201,18 @@ def _layers(
     if stripes is None:
         stripes = round(curve(c, 0.25, 0.0, new=0.45), 4)  # a neglected lawn is not mown
     if stripes > 0:
-        x = -half_x + _STRIPE_M / 2
-        passes = []
-        while x < half_x:
-            passes.append([xy(x, -half_y - 1.0), xy(x, half_y + 1.0)])
-            x += 2 * _STRIPE_M
         layers.append(
             {"type": "paths", "name": "mowing", "material": use("grass_thin"),
-             "polylines_m": passes, "width_m": _STRIPE_M, "softness_m": 0.4,
-             "strength": stripes, "patchiness": 0.3, "ragged_m": 0.08}
+             "polylines_m": _passes(params), "width_m": round(0.8 * _STRIPE_M, 3),
+             "softness_m": 0.4, "strength": stripes, "patchiness": 0.3, "ragged_m": 0.08}
         )  # fmt: skip
     # Turf lies and grows in streaks along the way it is cut, mown or not: narrow ones, and
-    # broad ones a few passes wide.
-    pale = use("grass_thin") if use.measured else use.tone("turf_pale", "grass_thin", factor=1.1)
-    dark = use("grass_lush") if use.measured else use.tone("turf_dark", "grass_lush", factor=0.9)
+    # broad ones a few passes wide. They differ in brightness and not in hue.
+    if use.measured:
+        pale, dark = use("grass_thin"), use("grass_lush")
+    else:
+        pale = use.tone("turf_pale", "grass_lush", "grass_thin", 0.5, 1.2)
+        dark = use.tone("turf_dark", "grass_lush", "grass_thin", 0.5, 0.8)
     for name, material, wide in (
         ("streaks_pale", pale, 0.6),
         ("streaks_dark", dark, 0.6),
@@ -183,19 +238,28 @@ def _layers(
             {"type": "spots", "name": "weeds", "material": use("weeds"), "density_per_m2": weeds,
              "diameter_m": [0.1, 0.5], "strength": [0.5, 0.9], "softness": 0.6}
         )  # fmt: skip
-    bare = pick(params.bare_soil, c, 0.05, 0.20)
+    # Bare ground shows through between the blades, never as a cut-out: the turf thins, first
+    # to straw and then to soil. The straw shares the soil's pattern, so it lies around it.
+    bare = pick(params.bare_soil, c, 0.025, 0.20)
+    through = round(_SOIL_STRENGTH + 0.6 * max(0.0, c - 0.6), 4)
     if bare > 0:
-        layers.append(
-            _grass.noise("bare_patches", use("soil"), bare, [4.0, 1.4, 0.45, 0.15],
-                         softness=0.8, warp=(0.25, 1.2))
-        )  # fmt: skip
+        seed = int(stream(params.seed, "bare_pattern").integers(2**31))
+        for name, material, cover, strength in (
+            ("bare_straw", use("grass_dry"), min(1.8 * bare / through, 1.0), 0.6),
+            ("bare_patches", use("soil"), min(bare / through, 1.0), through),
+        ):
+            layers.append(
+                {**_grass.noise(name, material, cover, _SOIL_SCALES_M), "seed": seed,
+                 "spread": 1.0, "strength": strength}
+            )  # fmt: skip
 
     trample = round(curve(c, 0.35, 0.8), 4) if params.bare_soil is None else min(1.0, 4 * bare)
     if trample > 0:
         at_door = (door[0] - 1.0, door[1] - 0.6, door[0] + 1.0, door[1])
         layers.append(
-            _grass.noise("trampled", use("soil"), trample, [2.0, 0.6, 0.2, 0.06],
-                         softness=0.9, masks=_near([at_door], 5.0))
+            {**_grass.noise("trampled", use("soil"), trample, [2.0, 0.6, 0.2, 0.06],
+                            masks=_near([at_door], 5.0)),
+             "spread": 1.0, "strength": through}
         )  # fmt: skip
     if crowns and c > 0:
         under = [(x - r / 2, y - r / 2, x + r / 2, y + r / 2) for x, y, r in crowns]
@@ -228,8 +292,9 @@ def _layers(
     near_edge = [{"type": "near_polyline", "polylines_m": kerbs, "distance_m": 0.5, "fade_m": 0.35}]
     if edges > 0:
         layers.append(
-            _grass.noise("edge_wear", use("soil"), edges, [2.0, 0.5, 0.15, 0.05],
-                         masks=near_edge)
+            {**_grass.noise("edge_wear", use("soil"), edges, [2.0, 0.5, 0.15, 0.05],
+                            masks=near_edge),
+             "spread": 1.0, "strength": through}
         )  # fmt: skip
 
     walk_masks = _near(walks)
