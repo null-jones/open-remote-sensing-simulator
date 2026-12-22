@@ -36,7 +36,33 @@ Owner's decision, 2026-12-22: the rendering core may move to Rust, because very 
 | WP-1.16e Native ray hits | **Only if** ray hits take over a quarter of the CPU time after d. Same hits as Embree within stated tolerances on hostile and real meshes, several levels of instances, no slower than Embree through Python | d2 | B |
 | WP-1.16f Switch | Rust is the default; all validation reports repeated; a target scene of ADR-0006 meets its time and memory; Python tracer kept as the reference for tests | d3, 1.17 | A |
 
-Design and reasons: [ADR-0006](adr/0006-rust-rendering-core.md) (proposed); measurements: [spikes/rust-core/RESULT.md](../spikes/rust-core/RESULT.md).
+Design and reasons: [ADR-0006](adr/0006-rust-rendering-core.md) (accepted); measurements: [spikes/rust-core/RESULT.md](../spikes/rust-core/RESULT.md).
+
+### Large images and repeated models (WP-1.17, WP-1.18)
+
+| Package | Acceptance | State |
+|---|---|---|
+| WP-1.17a Refuse early | A run whose product exceeds a reader's limit is refused at planning, by the same rule the writer uses | merged 2026-12-22 |
+| WP-1.17 Assembly by tiles | Steps 2 to 8 of [the design](design/streaming-assembly.md): large runs are traced, assembled and written tile by tile, with a frozen first pass for the surroundings; error of the radiance below 1e-3; all other runs unchanged to the byte | after glint and terrain |
+| WP-1.18 Instancing | Repeated models are stored once through Embree's own instances; flat route byte-identical up to 5 million triangles; 300 detailed trees under 4 GB | in progress |
+
+### Large scenes: documents and services (WP-2.11)
+
+Rules and tables beside a short document, for scenes of up to 250,000 objects ([design](design/large-scenes.md), accepted 2026-12-22, with what not to build).
+In the order of the table; k can run beside c. Tracing such scenes is WP-1.16 and WP-1.18, assembling them in tiles WP-1.17.
+
+| Package | Acceptance | Needs | Review |
+|---|---|---|---|
+| WP-2.11b Read once, hashes held | Content and input hashes of every example and of recipe outputs are fixed in a test. One rule leaves out later-added unset fields, replacing the hand-written cases. Each distinct scene text is validated once per process: patching one object validates at most 2 times (now 4), checking a run once (now 3). No consumer changes a cached scene | none | B |
+| WP-2.11c Trees by ground layer and among buildings | Obstacles are found through an index: every example expands to the same bytes, and 2,000 trees among 2,900 houses need at most a tenth of today's comparisons (counted, not timed). `on` and `not_on` name ground layers: no copy on an excluded layer, density on the layer as asked (\|z\| < 5), soft-edged layers refused | b, 2.10b | B |
+| WP-2.11k Dataset chips from one site | A dataset recipe `site` takes a saved scene and draws camera place, sun and scatter seeds. Chips whose ground overlaps never fall in different splits. 20 chips from one site build, resume and pass `orss dataset check`. The site is read and validated once per process | b, 2.7 | A |
+| WP-2.11d Tables of places | `layout: {type: table, path, sha256}` in `scatter`, `region` then not needed, choices get a `name`. A safe reader: no links, 32 MB, exact columns, finite numbers, unique ids, errors naming row and column, fuzzed. Files are never overwritten; an older revision still loads its table. The same objects as table and as list give the same labels and picture. Command-line import. At most 20,000 objects in all until f | b | A |
+| WP-2.11e Tables of outlines | `geometry: outline` for buildings, and a table for `inside_areas`, read by a small linear WKT grammar. Each table is checked once per hash. A made-up town of 8,000 buildings builds, checks and previews. A map scene gives the same scene with and without tables. The map builder writes tables with OSM ids and an `assumed` column. Built for a pixel size, it simplifies outlines by up to a tenth of a pixel and leaves out paths narrower than about a third; the pixel size is recorded at build time only, and the run names it | d, 2.10b | A |
+| WP-2.11g Changes and freeze | Remove, move, turn, recolour or change the height of one copy; no other copy changes. After the rule is edited, a change more than 0.5 m from its copy is not applied and is named. `freeze` keeps names, ids and picture. A rebuilt map keeps changes by OSM id and lists the lost ones | d, e | B |
+| WP-2.11f Copies as arrays | Split by consumer: expansion and checks; run plan, notes and credits; views; renderer hand-over. Same result as the object path for every example. 200,000 copies check with a stated memory bound; plant pairs skipped before comparison. Names stay valid ids above 99,999 copies. Limit 250,000 | c, d; hand-over with 1.18 or 1.16c | A |
+| WP-2.11i Ask about objects | Summary by entry (count, class, in view, problems, heights). `query_objects` by entry, class, box or problem, at most 50 an answer with a cursor, over HTTP and MCP. The size of an answer does not grow with the scene | f (checks part) | B |
+| WP-2.11h Labels at size | Boxes, areas and masks from one pass over the mask, equal to today's on the mini dataset. Chips number the instances seen, with `instances.csv`. COCO ids never collide. Products store id ranges, not all names. GeoJSON of outlines on request, checked against the projection | d | A |
+| WP-2.11j Plan and 3D view by box | Plan picture of any box, density by class when far away. 3D view: instanced boxes for all, real shapes in a box round the point looked at. 200,000 objects within the 96 MB limit, no list of objects sent. Browser journey with a screenshot | f, i | B |
 
 ## Current sequence (from 2026-12-21)
 

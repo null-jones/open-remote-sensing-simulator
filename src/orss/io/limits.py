@@ -7,6 +7,7 @@ raises :class:`orss.errors.LimitExceededError`.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, fields
 
 from orss.errors import CorruptProductError, InvalidProductError, LimitExceededError
@@ -14,9 +15,12 @@ from orss.errors import CorruptProductError, InvalidProductError, LimitExceededE
 __all__ = [
     "DEFAULT_READ_LIMITS",
     "ZSTD_FRAME_OVERHEAD_BYTES",
+    "LimitProblem",
     "ReadLimits",
     "check_layer_size",
     "check_writable_layer",
+    "layer_problems",
+    "metadata_problems",
     "stored_chunk_limit",
     "zstd_compress_bound",
 ]
@@ -163,6 +167,82 @@ def stored_chunk_limit(max_chunk_bytes: int) -> int:
     return zstd_compress_bound(max_chunk_bytes) + ZSTD_FRAME_OVERHEAD_BYTES
 
 
+@dataclass(frozen=True, slots=True)
+class LimitProblem:
+    """One thing a reader with :class:`ReadLimits` would refuse to read.
+
+    Attributes:
+        field: the :class:`ReadLimits` field that is exceeded.
+        layer: the layer at fault, or None for the store as a whole.
+        size: what the layer or store would need, in the units of the field.
+        limit: the field's value.
+        message: the whole sentence for a person.
+    """
+
+    field: str
+    layer: str | None
+    size: int
+    limit: int
+    message: str
+
+
+def layer_problems(
+    name: str, shape: tuple[int, ...], itemsize: int, limits: ReadLimits = DEFAULT_READ_LIMITS
+) -> list[LimitProblem]:
+    """The dimensions and byte count of a ``(rows, cols[, bands])`` layer against ``limits``."""
+    found: list[LimitProblem] = []
+    names = ("max_rows", "max_cols", "max_bands")
+    for axis, size in enumerate(shape):
+        bound = getattr(limits, names[axis])
+        if size > bound:
+            message = (
+                f"layer {name!r}: {size} {('rows', 'columns', 'bands')[axis]} exceeds "
+                f"ReadLimits.{names[axis]} = {bound}, which readers apply by default; this "
+                "product could not be read back"
+            )
+            found.append(LimitProblem(names[axis], name, size, bound, message))
+    total = itemsize
+    for size in shape:
+        total *= size
+    if total > limits.max_layer_bytes:
+        message = (
+            f"layer {name!r}: {total} bytes exceeds ReadLimits.max_layer_bytes = "
+            f"{limits.max_layer_bytes}, which readers apply by default; this product could not "
+            "be read back"
+        )
+        found.append(LimitProblem("max_layer_bytes", name, total, limits.max_layer_bytes, message))
+    return found
+
+
+def metadata_problems(
+    sizes: Mapping[str, int], limits: ReadLimits = DEFAULT_READ_LIMITS
+) -> list[LimitProblem]:
+    """The byte counts of a store's metadata documents (by name) against ``limits``."""
+    found: list[LimitProblem] = []
+    for name, size in sizes.items():
+        if size > limits.max_metadata_bytes:
+            message = (
+                f"the metadata {name!r} is {size} bytes, above ReadLimits.max_metadata_bytes = "
+                f"{limits.max_metadata_bytes}, which readers apply by default"
+            )
+            found.append(
+                LimitProblem("max_metadata_bytes", None, size, limits.max_metadata_bytes, message)
+            )
+    total = sum(sizes.values())
+    if total > limits.max_total_metadata_bytes:
+        message = (
+            f"the metadata is {total} bytes together, above "
+            f"ReadLimits.max_total_metadata_bytes = {limits.max_total_metadata_bytes}, which "
+            "readers apply by default"
+        )
+        found.append(
+            LimitProblem(
+                "max_total_metadata_bytes", None, total, limits.max_total_metadata_bytes, message
+            )
+        )
+    return found
+
+
 def check_writable_layer(
     name: str, shape: tuple[int, ...], itemsize: int, limits: ReadLimits = DEFAULT_READ_LIMITS
 ) -> None:
@@ -172,21 +252,5 @@ def check_writable_layer(
     Raises:
         InvalidProductError: a dimension or the layer's byte count is above its limit.
     """
-    names = ("max_rows", "max_cols", "max_bands")
-    for axis, size in enumerate(shape):
-        bound = getattr(limits, names[axis])
-        if size > bound:
-            raise InvalidProductError(
-                f"layer {name!r}: {size} {('rows', 'columns', 'bands')[axis]} exceeds "
-                f"ReadLimits.{names[axis]} = {bound}, which readers apply by default; this "
-                "product could not be read back"
-            )
-    total = itemsize
-    for size in shape:
-        total *= size
-    if total > limits.max_layer_bytes:
-        raise InvalidProductError(
-            f"layer {name!r}: {total} bytes exceeds ReadLimits.max_layer_bytes = "
-            f"{limits.max_layer_bytes}, which readers apply by default; this product could not "
-            "be read back"
-        )
+    for problem in layer_problems(name, shape, itemsize, limits):
+        raise InvalidProductError(problem.message)
