@@ -1323,6 +1323,93 @@
       "title": "DirtRange",
       "type": "object"
     },
+    "ExtrudedPolygon": {
+      "additionalProperties": false,
+      "description": "A solid with vertical walls and a flat roof over an outline, such as a building.",
+      "properties": {
+        "type": {
+          "const": "extruded_polygon",
+          "description": "Selects an extruded polygon.",
+          "title": "Type",
+          "type": "string"
+        },
+        "outline_m": {
+          "description": "Corners [x, y] of the outline in the object's own frame, metres, in order round the boundary (either way; repeating the first at the end is allowed). Edges may not cross or touch. Outline and holes together have at most 2000 corners.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 2001,
+          "minItems": 3,
+          "title": "Outline (m)",
+          "type": "array"
+        },
+        "holes_m": {
+          "default": [],
+          "description": "Rings inside the outline that are left open, such as courtyards. They may not touch the outline or each other.",
+          "items": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                },
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 2001,
+            "minItems": 3,
+            "type": "array"
+          },
+          "maxItems": 100,
+          "title": "Holes (m)",
+          "type": "array"
+        },
+        "base_m": {
+          "default": 0.0,
+          "description": "Height of the underside above the object's origin, metres.",
+          "maximum": 1000000.0,
+          "minimum": -1000000.0,
+          "title": "Base (m)",
+          "type": "number"
+        },
+        "top_m": {
+          "description": "Height of the flat roof above the object's origin, metres; at least 0.01 above base_m.",
+          "maximum": 1000000.0,
+          "minimum": -1000000.0,
+          "title": "Top (m)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "outline_m",
+        "top_m"
+      ],
+      "title": "ExtrudedPolygon",
+      "type": "object"
+    },
     "FlatGround": {
       "additionalProperties": false,
       "description": "A flat ground plane at z = 0 under the whole scene. Its instance id is 0.",
@@ -3806,7 +3893,7 @@
             }
           ],
           "default": null,
-          "description": "For a mesh only: material id for each named material slot of the file, for example {paint: car_paint, glazing: glass}. Slots not listed use 'material'.",
+          "description": "For a mesh or an extruded polygon: material id for each named material slot, for example {paint: car_paint, glazing: glass} for a mesh file's slots, or {roof: tiles} ('walls' and 'roof' of an extruded polygon). Slots not listed use 'material'.",
           "title": "Slots"
         },
         "materials": {
@@ -3901,6 +3988,7 @@
             "mapping": {
               "box": "#/$defs/Box",
               "cylinder": "#/$defs/Cylinder",
+              "extruded_polygon": "#/$defs/ExtrudedPolygon",
               "mesh": "#/$defs/Mesh",
               "plane": "#/$defs/Plane",
               "sphere": "#/$defs/Sphere"
@@ -3922,6 +4010,9 @@
             },
             {
               "$ref": "#/$defs/Mesh"
+            },
+            {
+              "$ref": "#/$defs/ExtrudedPolygon"
             }
           ],
           "title": "Geometry"
@@ -3986,7 +4077,7 @@
             }
           ],
           "default": null,
-          "description": "For a mesh only: material id for each named material slot of the file, for example {paint: car_paint, glazing: glass}. Slots not listed use 'material'.",
+          "description": "For a mesh or an extruded polygon: material id for each named material slot, for example {paint: car_paint, glazing: glass} for a mesh file's slots, or {roof: tiles} ('walls' and 'roof' of an extruded polygon). Slots not listed use 'material'.",
           "title": "Slots"
         },
         "semantic_class": {

@@ -36,7 +36,7 @@ from orss.specs.base import Problem, name_listing
 from orss.specs.codes import IssueCode, Severity
 
 if TYPE_CHECKING:
-    from orss.scene.spec.models import SceneSpec
+    from orss.scene.spec.models import SceneSpec, Transform
 
 MAX_SECONDS_PER_MILLION = 30.0
 """Largest estimated time to evaluate one surface at a million points."""
@@ -143,6 +143,19 @@ def _inside(point: Point, polygon: Sequence[Point]) -> bool:
     return inside
 
 
+def _roof(outline_m: tuple[Point, ...], turn_deg: float, place: "Transform") -> list[Point]:
+    """An extruded polygon's outline on the ground (holes ignored)."""
+    c, s = math.cos(math.radians(turn_deg)), math.sin(math.radians(turn_deg))
+    east, north = place.translation_m[0], place.translation_m[1]
+    return [
+        (
+            east + c * x * place.scale[0] - s * y * place.scale[1],
+            north + s * x * place.scale[0] + c * y * place.scale[1],
+        )
+        for x, y in outline_m
+    ]
+
+
 def _areas(scene: "SceneSpec", name: str, surface: LayeredMaterial) -> list[list[Point]]:
     """Polygons the surface lies on: its ``area``, else the footprints of the flat objects that
     are its only users. Empty when unbounded or unknown."""
@@ -163,9 +176,15 @@ def _areas(scene: "SceneSpec", name: str, surface: LayeredMaterial) -> list[list
         if name not in (obj.material, *(obj.slots or {}).values()):
             continue
         geometry = obj.geometry
+        place = obj.transform
+        if geometry.type == "extruded_polygon":
+            # only its roof can be layered
+            if (obj.slots or {}).get("roof", obj.material) != name:
+                continue
+            found.append(_roof(geometry.outline_m, place.rotation_deg[2], place))
+            continue
         if geometry.type not in ("plane", "box"):
             return []
-        place = obj.transform
         size = (geometry.size_m[0] * place.scale[0], geometry.size_m[1] * place.scale[1])
         centre = (place.translation_m[0], place.translation_m[1])
         found.append(rectangle_corners(centre, size, place.rotation_deg[2]))
@@ -422,7 +441,8 @@ def surface_warnings(scene: "SceneSpec") -> list[Problem]:
     layered = {name for name, _ in surfaces_of(scene)}
     for key, obj in scene.objects.items():
         used = {obj.material, *(obj.slots or {}).values()}
-        if used & layered and obj.geometry.type not in ("plane", "box"):
+        flat_topped = ("plane", "box", "extruded_polygon")
+        if used & layered and obj.geometry.type not in flat_topped:
             found.append(
                 Problem(
                     ("objects", key, "material"),

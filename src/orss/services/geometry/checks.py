@@ -15,6 +15,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 from orss.instrument.spec.models import SensorSpec
+from orss.scene.footprints import contains, shared_area
 from orss.scene.scatter import Bounds, expand_scatter
 from orss.scene.spec.models import SceneSpec
 from orss.services.geometry.camera import Camera, azimuth_deg
@@ -25,7 +26,7 @@ from orss.services.geometry.models import (
     ObjectCounts,
     SceneExtent,
 )
-from orss.services.geometry.pairs import depths, flat, near_pairs
+from orss.services.geometry.pairs import depths, flat, footprint_of, meeting_footprints, near_pairs
 from orss.services.geometry.sun import sun_angles
 from orss.services.specs.acquisition import EffectiveAcquisition, effective_acquisition
 
@@ -48,6 +49,10 @@ OVERLAP_FRACTION = 0.1
 MESH_OVERLAP_FRACTION = 0.25
 """Overlapping: reaching into each other by more than the larger of 5 cm and 10% (25% where a
 mesh's bounding box stands for it) of the smaller object's smallest side."""
+OVERLAP_AREA_M2 = 0.5
+"""Extruded polygons are judged by the ground they cover: overlapping when their heights share
+more than 5 cm and their footprints more than this area, or the overlap fraction above of the
+smaller footprint if that is less. A shared wall covers no area."""
 SEATED_FRACTION = 0.2
 """Not overlapping: the upper object sits into the lower by at most 20% of its height."""
 COPLANAR_M = 5e-4
@@ -242,7 +247,12 @@ def _floating(
 
 
 def _overlapping(
-    items: Instances, i: NDArray[np.intp], j: NDArray[np.intp], reach: FloatArray, found: _Found
+    items: Instances,
+    i: NDArray[np.intp],
+    j: NDArray[np.intp],
+    reach: FloatArray,
+    shared: FloatArray,
+    found: _Found,
 ) -> None:
     patch = flat(items)
     size = 2 * items.half
@@ -252,7 +262,14 @@ def _overlapping(
     share = np.where(meshes, MESH_OVERLAP_FRACTION, OVERLAP_FRACTION)
     limit = np.maximum(OVERLAP_M, share * size[smaller].min(axis=1))
     things = np.array(items.things, dtype=object)
-    bad = (reach > limit) & ~patch[i] & ~patch[j] & (things[i] != things[j]).astype(bool)
+    deep = reach > limit
+    for n in np.flatnonzero(~np.isnan(shared)).tolist():
+        smallest = 0.0
+        if shared[n] > 0:
+            areas = [_ground_area(items, int(k)) for k in (i[n], j[n])]
+            smallest = min(OVERLAP_AREA_M2, float(share[n]) * min(areas))
+        deep[n] = reach[n] > OVERLAP_M and shared[n] > smallest
+    bad = deep & ~patch[i] & ~patch[j] & (things[i] != things[j]).astype(bool)
     low, high = items.low[:, 2], items.high[:, 2]
     higher = np.where(items.center[i, 2] >= items.center[j, 2], i, j)
     lower = np.where(higher == i, j, i)
@@ -283,7 +300,10 @@ def _overlapping(
             (int(i[k]), int(j[k])) if items.things[i[k]] == mover else (int(j[k]), int(i[k]))
             for k in found_pairs
         ]
-        examples.append(_how_to_part(items, mover, other, parts, float(reach[found_pairs[0]])))
+        deepest = found_pairs[0]
+        examples.append(
+            _how_to_part(items, mover, other, parts, float(reach[deepest]), float(shared[deepest]))
+        )
     names = list(dict.fromkeys(name for pair in pairs for name in pair))
     found.add(
         "objects_overlap",
@@ -296,8 +316,18 @@ def _overlapping(
     )
 
 
+def _ground_area(items: Instances, k: int) -> float:
+    footprint = footprint_of(items, k)
+    return shared_area(footprint, footprint)
+
+
 def _how_to_part(
-    items: Instances, mover: str, other: str, parts: Sequence[tuple[int, int]], reach: float
+    items: Instances,
+    mover: str,
+    other: str,
+    parts: Sequence[tuple[int, int]],
+    reach: float,
+    shared_m2: float = math.nan,
 ) -> str:
     """Which to move, which way and how far, so that the meeting parts (``(mover's, other's)``)
     come apart. The distance separates their world-aligned boxes, so it is enough for turned
@@ -321,10 +351,12 @@ def _how_to_part(
         where = f" (translation_m {'x' if axis == 0 else 'y'} {_n(now)} to {_n(now + sign * need)})"
     top = float(high[b, 2] - low[a, 2])
     approx = " (approximate: mesh bounding box)" if MESH in (items.kind[a], items.kind[b]) else ""
+    how = f"overlap by {_n(reach)} m{approx}"
+    if not math.isnan(shared_m2):
+        how = f"share {_n(shared_m2)} m2 of ground"
     return (
         f"{' and '.join(sorted((_label(items, a), _label(items, b))))} at "
-        f"{_at(items.center[a])} overlap by "
-        f"{_n(reach)} m{approx}: move {what} {_n(need)} m {word}{where}, or raise it "
+        f"{_at(items.center[a])} {how}: move {what} {_n(need)} m {word}{where}, or raise it "
         f"{_n(top)} m to stand on {other}"
     )
 
@@ -333,6 +365,9 @@ def _camera_checks(items: Instances, camera: Camera, found: _Found) -> None:
     position = camera.position_m
     local = np.einsum("nji,nj->ni", items.rotation, position[None, :] - items.center)
     inside = np.all(np.abs(local) < items.half, axis=1)
+    for k, outline in items.outlines.items():
+        if k < len(inside):
+            inside[k] &= contains(outline, position[None, :2])[0]
     offset = position[None, :] - items.center
     ball = (items.kind == SPHERE) & ~np.isnan(items.round_radius)
     inside[ball] = np.linalg.norm(offset[ball], axis=1) < items.round_radius[ball]
@@ -613,8 +648,9 @@ def check_geometry(
             )
         reach = depths(items, i, j, CONTACT_TOLERANCE_M)
         sub = items if looked == total else _head(items, looked)
+        i, j, reach, shared = meeting_footprints(sub, i, j, reach, CONTACT_TOLERANCE_M)
         _floating(sub, i, j, found, reach >= -CONTACT_TOLERANCE_M)
-        _overlapping(sub, i, j, reach, found)
+        _overlapping(sub, i, j, reach, shared, found)
         if camera is not None:
             _camera_checks(items, camera, found)
             corners = items.corners()
@@ -670,4 +706,5 @@ def _head(items: Instances, count: int) -> Instances:
         items.extent[:count],
         items.round_radius[:count],
         items.things[:count],
+        {k: v for k, v in items.outlines.items() if k < count},
     )

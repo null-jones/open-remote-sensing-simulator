@@ -1,0 +1,136 @@
+"""The extruded_polygon geometry in the scene document (WP-2.10b-3)."""
+
+from typing import Any
+
+import pytest
+
+from orss.scene.scatter import expand_scatter
+from orss.scene.spec import SceneSpec
+from orss.services.specs.documents import check_data
+
+SQUARE = [[0, 0], [4, 0], [4, 4], [0, 4]]
+
+
+def _scene(obj: dict[str, Any] | None = None, **extra: Any) -> dict[str, Any]:
+    house = {
+        "geometry": {"type": "extruded_polygon", "outline_m": SQUARE, "top_m": 3},
+        "material": "plain",
+        "semantic_class": "building",
+        "instance_id": 1,
+    } | (obj or {})
+    return {
+        "kind": "scene",
+        "schema_version": 0,
+        "sun": {"type": "angles", "solar_zenith_deg": 30, "solar_azimuth_deg": 90},
+        "ground": {"material": "plain"},
+        "materials": {
+            "plain": {"reflectance": 0.2},
+            "worn": {
+                "type": "layered",
+                "base": {"material": "plain"},
+                "layers": [
+                    {"type": "noise", "material": "plain", "coverage": 0.3, "scales_m": [1.0]}
+                ],
+            },
+        },
+        "objects": {"house": house},
+    } | extra
+
+
+def _problems(data: dict[str, Any]) -> dict[str, str]:
+    return {i.path: i.message for i in check_data(data).issues if i.severity == "error"}
+
+
+def _geometry(**values: Any) -> dict[str, Any]:
+    return _scene(
+        {"geometry": {"type": "extruded_polygon", "outline_m": SQUARE, "top_m": 3} | values}
+    )
+
+
+def test_valid_with_holes_slots_and_a_layered_roof() -> None:
+    data = _geometry(holes_m=[[[1, 1], [2, 1], [2, 2]]], base_m=-1)
+    data["objects"]["house"]["slots"] = {"roof": "worn"}
+    assert _problems(data) == {}
+    scene = SceneSpec.model_validate(data)
+    assert SceneSpec.model_validate(scene.model_dump(mode="json")) == scene
+
+
+@pytest.mark.parametrize(
+    ("values", "path", "words"),
+    [
+        ({"outline_m": [[0, 0], [4, 4], [4, 0], [0, 4]]}, "outline_m/0", "crosses or touches"),
+        ({"outline_m": [[0, 0], [1, 0]]}, "outline_m", "3"),
+        ({"holes_m": [[[5, 5], [6, 5], [6, 6]]]}, "holes_m/0", "outside"),
+        ({"holes_m": [[[0, 1], [1, 1], [1, 2]]]}, "outline_m/3", "rings may not cross or touch"),
+        ({"top_m": 0}, "top_m", "above base_m"),
+        ({"height_m": 4}, "height_m", ""),
+    ],
+)
+def test_errors_name_the_field(values: dict[str, Any], path: str, words: str) -> None:
+    problems = _problems(_geometry(**values))
+    found = problems[f"/objects/house/geometry/{path}"]
+    assert words in found
+
+
+@pytest.mark.parametrize(
+    ("obj", "path", "words"),
+    [
+        ({"slots": {"side": "plain"}}, "slots/side", "'walls' and 'roof'"),
+        ({"material": "worn"}, "material", "walls cannot have"),
+        ({"slots": {"walls": "worn"}}, "slots/walls", "walls cannot have"),
+        ({"material": None, "slots": {"roof": "plain"}}, "material", "both 'walls' and 'roof'"),
+        ({"slots": {"roof": "nothing"}}, "slots/roof", "not in the materials table"),
+    ],
+)
+def test_materials_of_walls_and_roof(obj: dict[str, Any], path: str, words: str) -> None:
+    assert words in _problems(_scene(obj))[f"/objects/house/{path}"]
+
+
+def test_both_slots_need_no_material() -> None:
+    assert not _problems(_scene({"material": None, "slots": {"roof": "worn", "walls": "plain"}}))
+
+
+def test_too_many_corners_in_a_scene(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("orss.scene.spec.models.MAX_SCENE_CORNERS", 3)
+    assert "4 corners together" in _problems(_scene())["/objects"]
+
+
+def test_a_scatter_choice_cannot_be_an_outline() -> None:
+    house = _scene()["objects"]["house"]
+    choice = {k: house[k] for k in ("geometry", "material", "semantic_class")}
+    data = _scene(
+        scatter={
+            "s": {
+                "choices": [choice],
+                "region": {"type": "rectangle", "size_m": [9, 9]},
+                "count": 1,
+            }
+        }
+    )
+    assert any(p.startswith("/scatter/s/choices/0/geometry") for p in _problems(data))
+
+
+@pytest.mark.parametrize("turn", [0.0, 90.0])
+def test_scattered_objects_stand_in_the_yard_but_not_in_the_building(turn: float) -> None:
+    ell = [[0, 0], [30, 0], [30, 10], [10, 10], [10, 30], [0, 30]]
+    region = {"type": "rectangle", "center_m": [15, 15], "size_m": [30, 30]}
+    if turn:
+        region["center_m"] = [-15, 15]
+    car = {
+        "geometry": {"type": "box", "size_m": [2, 1, 1]},
+        "material": "plain",
+        "semantic_class": "vehicle",
+    }
+    data = _scene(
+        {
+            "geometry": {"type": "extruded_polygon", "outline_m": ell, "top_m": 3},
+            "transform": {"rotation_deg": [0, 0, turn]},
+        },
+        scatter={"cars": {"choices": [car], "region": region, "count": 40, "seed": 2}},
+    )
+    placed = expand_scatter(SceneSpec.model_validate(data), {}).objects
+    cars = [o.transform.translation_m for k, o in placed.items() if k.startswith("cars")]
+    assert len(cars) == 40
+    local = [(y, -x) if turn else (x, y) for x, y, _ in cars]
+    assert not any((y < 10) or (x < 10) for x, y in local if 0 <= x <= 30 and 0 <= y <= 30)
+    assert any(x < 25 and y < 25 for x, y in local)  # the yard, inside the bounding box
