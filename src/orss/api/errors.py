@@ -59,6 +59,7 @@ _INVALID = (
     "invalid_argument",
     "invalid_cursor",
     "mesh_format",
+    "invalid_surface_parameter",
 )
 _STORED_DATA = (
     # What is on disk is damaged or from a newer ORSS: the message says what, and it is not a
@@ -86,6 +87,7 @@ STATUS_BY_CODE: dict[str, int] = {
 INTERNAL_CODES: frozenset[str] = frozenset(
     {
         "orss_error",
+        "surface",
         "assembly",
         "assembly_mismatch",
         "invalid_transfer",
