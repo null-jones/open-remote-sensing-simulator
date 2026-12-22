@@ -19,6 +19,7 @@ from orss.specs.codes import IssueCode
 from orss.specs.issues import Issue
 
 ORIGIN = (52.0, 5.0)
+FLAT = BuilderOptions(pitched_roofs=False)
 FRAME = LocalFrame(*ORIGIN)
 
 
@@ -106,7 +107,7 @@ def test_the_same_map_and_seed_give_the_same_scene() -> None:
 
 
 def test_heights_come_from_the_tags_and_otherwise_are_assumed_and_counted() -> None:
-    built = town().build()
+    built = town().build(options=FLAT)
     found = sorted(heights(built).values())
     assert 9.0 in found
     assert 12.0 in found  # 4 levels of 3 m
@@ -122,13 +123,15 @@ def test_terraces_share_one_assumed_height_but_not_a_given_one() -> None:
     for i in range(5):
         row.box(10 * i, 0, 10 * i + 10, 10, building="house")
     row.box(50, 0, 60, 10, building="house", height="20")
-    found = sorted(heights(row.build()).values())
+    found = sorted(heights(row.build(options=FLAT)).values())
     assert len(set(found[:-1])) == 1
     assert found[-1] == 20
 
 
 def test_defaults_can_be_changed_without_code() -> None:
-    options = BuilderOptions(building_height_m={"house": 10}, height_spread=0)
+    options = BuilderOptions(
+        building_height_m={"house": 10}, height_spread=0, pitched_roofs=False
+    )
     built = town().build(options=options)
     assert sorted(heights(built).values()) == [9.0, 10.0, 10.0, 12.0]
     with pytest.raises(ValueError, match="no entry 'castle'"):
@@ -236,7 +239,7 @@ def test_the_document_names_the_source_and_licence() -> None:
 
 
 def test_provenance_lists_elements_and_what_was_assumed() -> None:
-    built = town().build()
+    built = town().build(options=FLAT)
     found = valid(built).provenance
     assert found is not None
     assert found.licence == "ODbL 1.0"
@@ -272,7 +275,7 @@ def test_about_3500_houses_fit_a_scene_and_4900_do_not() -> None:
             "/materials/ground_surface/layers",
             ["by up to 0.1", "by up to 0.3", "wear is left out"],
         ),
-        ("/objects", ["assumed trees", "element ids", "by up to 0.1", "by up to 0.3"]),
+        ("/objects", ["assumed trees", "pitched roofs", "element ids", "by up to 0.1", "by up to 0.3"]),
     ],
 )
 def test_detail_is_given_up_as_the_problem_asks_and_then_refused(
@@ -335,7 +338,7 @@ def test_a_lone_wiggle_is_simplified() -> None:
 def test_large_shops_have_light_roofs() -> None:
     made = Map()
     made.box(0, 0, 30, 30, amenity="parking")
-    made.box(-60, -40, -20, 0, building="yes")  # 1600 m2
+    made.box(-60, -40, -20, 0, building="retail")  # 1600 m2
     made.box(50, 50, 60, 60, building="house")
     built = made.build()
     valid(built)
@@ -343,7 +346,7 @@ def test_large_shops_have_light_roofs() -> None:
     assert "aprons" not in names
     roofs = {v["slots"]["roof"] for k, v in buildings(built).items() if k.startswith("building")}
     assert "roof_metal_light" in roofs
-    assert roofs & {"roof_clay_tile", "roof_concrete_tile"}
+    assert any("_tile" in r for r in roofs)
     other = made.build(options=BuilderOptions(unmapped_ground="soil")).document
     assert "aprons" not in str(other["materials"]["ground_surface"]["layers"])
 

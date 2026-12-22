@@ -100,7 +100,10 @@ ROOF_MIX: dict[str, tuple[tuple[str, float], ...]] = {
     "house": (("clay_tile", 0.7), ("concrete_tile", 0.3)),
     "flat_stock": (("bitumen", 0.8), ("concrete_tile", 0.2)),
     "large_commercial": (("metal_light", 1.0),),
+    "plain_flat": (("bitumen", 0.6), ("gravel", 0.4)),
 }
+METAL_ROOF_VALUES = frozenset(["retail", "industrial", "commercial", "warehouse", "supermarket"])
+"""Buildings with a light metal roof; so are those in commercial or industrial land use."""
 COMMERCIAL = frozenset(["retail", "industrial", "commercial", "warehouse", "supermarket"])
 """Building values taken as commercial use; so is ``yes`` on a roof over LARGE_ROOF_M2."""
 FLAT_STOCK = frozenset(

@@ -40,6 +40,9 @@ class BuilderOptions(BaseModel):
     wear: float = Field(
         default=0.5, ge=0, le=1, description="0 new, 0.5 worn, 1 neglected: the roads' wear."
     )
+    pitched_roofs: bool = Field(
+        default=True, description="Give houses without a mapped roof shape a gable."
+    )
     car_parks: bool = Field(default=True, description="Lay out bays and cars in parking areas.")
     occupancy: float = Field(default=0.5, ge=0, le=1, description="Share of bays with a car.")
     assume_planting: bool = Field(

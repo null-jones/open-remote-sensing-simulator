@@ -232,9 +232,14 @@ def test_mapped_trees_lamps_and_hedges_stand_at_their_places() -> None:
     (lamp,) = named(scene, "lamp_").values()
     assert at(tree) == pytest.approx((10, 10), abs=0.05)
     assert at(lamp) == pytest.approx((-10, -10), abs=0.05)
-    hedge = named(scene, "hedge_").values()
-    assert len(hedge) == pytest.approx(40 / 0.9, abs=1.5)
-    assert all(abs(at(e)[1] - 30) < 0.05 and -50 < at(e)[0] < -10 for e in hedge)
+    hedge = list(named(scene, "hedge_").values())
+    assert len(hedge) == 10  # 40 m in pieces of 4 m
+    assert len({e["instance_id"] for e in hedge}) == 1  # one hedge, one thing
+    corners = [p for e in hedge for p in e["geometry"]["outer_m"]]
+    assert min(x for x, _ in corners) == pytest.approx(-50, abs=0.5)
+    assert max(x for x, _ in corners) == pytest.approx(-10, abs=0.5)
+    assert all(29.5 < y < 30.5 for _, y in corners)
+    assert all(1.3 < e["geometry"]["top_m"] < 1.7 for e in hedge)
     assert len(named(scene, "tree_row_")) == 6
     assert not any("not built yet" in line for line in scene.report)
 
@@ -330,3 +335,13 @@ def test_library_trees_are_the_light_level_and_stay_within_the_renderers_triangl
     held = scene(0.2)
     assert len(named(held, "wood_")) == planting.MOST_TRIANGLES // 1_000_000
     assert any(f"of {len(every)} assumed tree(s) left out" in line for line in held.report)
+
+
+def test_a_hedge_is_solid_to_its_mapped_width_and_stops_at_a_building() -> None:
+    made = Map()
+    made.way([(-30, 0), (30, 0)], barrier="hedge", width="1.6")
+    made.box(-4, -5, 4, 5, building="house")
+    hedge = named(built(made), "hedge_")
+    corners = [p for e in hedge.values() for p in e["geometry"]["outer_m"]]
+    assert all(abs(x) > 3.8 for x, _ in corners)
+    assert max(abs(y) for _, y in corners) == pytest.approx(0.8, abs=0.1)

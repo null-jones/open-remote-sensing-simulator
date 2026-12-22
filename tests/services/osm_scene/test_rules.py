@@ -32,7 +32,7 @@ from orss.services.specs.documents import check_data
 from orss.specs.codes import IssueCode
 from orss.specs.issues import Issue
 
-NO_WEAR = BuilderOptions(wear=0.0)
+NO_WEAR = BuilderOptions(wear=0.0, pitched_roofs=False)
 
 
 def built(made: Map, options: BuilderOptions = NO_WEAR, half_m: float = 100, seed: int = 1):
@@ -158,7 +158,7 @@ def test_the_roof_stock_follows_the_building() -> None:
     flat, houses = roofs[0::2], roofs[1::2]
     assert "roof_bitumen" in flat
     assert "roof_bitumen" not in houses
-    assert "roof_clay_tile" in houses
+    assert any(r.startswith("roof_clay_tile") for r in houses)
 
 
 def test_an_unknown_stated_value_is_listed() -> None:
@@ -184,7 +184,8 @@ def test_buildings_draw_their_tone_and_metal_roofs_no_moss() -> None:
     tones = {v.get("dirt", {}).get("amount", 0) for v in buildings(scene).values()}
     assert len(tones) > 1
     materials = scene.document["materials"]
-    assert "moss" in [layer["name"] for layer in materials["roof_clay_tile"]["layers"]]
+    tiled = next(v for k, v in materials.items() if k.startswith("roof_clay_tile"))
+    assert "moss" in [layer["name"] for layer in tiled["layers"]]
     for name in ("roof_metal_light", "roof_membrane"):
         if name in materials:
             assert "moss" not in [layer["name"] for layer in materials[name]["layers"]]
@@ -501,7 +502,7 @@ def test_multi_storey_parking_and_parking_lots_name_what_is_assumed_per_layer() 
 
 def test_everything_not_built_is_counted() -> None:
     made = Map()
-    made.box(0, 0, 10, 10, building="house", roof__shape="gabled")
+    made.box(0, 0, 10, 10, building="house", roof__shape="hipped")
     made.way([(-50, 30), (50, 30)], barrier="hedge")
     made.way([(-50, 40), (50, 40)], barrier="fence")
     made.box(-40, -40, -20, -20, landuse="allotments")
@@ -633,7 +634,7 @@ def test_building_outlines_are_simplified_when_the_scene_is_too_large() -> None:
     made = Map()
     wiggle = [(x / 2, 0.02 if x % 2 else 0.0) for x in range(41)]
     made.way([*wiggle, (20, 10), (0, 10)], closed=True, building="house")
-    solids = prepare_buildings(made.features(), 1, BuilderOptions(), BuildReport())
+    solids = prepare_buildings(made.features(), 1, NO_WEAR, BuildReport())
     exact, _ = build_objects(solids, 1, Materials(), BuildReport())
     coarse, _ = build_objects(solids, 1, Materials(), BuildReport(), 0.3)
     ((first,), (second,)) = (list(exact.values()), list(coarse.values()))

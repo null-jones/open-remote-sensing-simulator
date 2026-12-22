@@ -33,6 +33,12 @@ CLASSES: dict[str, str] = {
 # Worn asphalt is painted as it with its stone showing (ground.ASPHALT_MIX): both are measured.
 # Aggregate is the most neutral granite, not the whole class.
 SPECTRA: dict[str, tuple[str, ...]] = {
+    # one colour of tile for a row of houses
+    "clay_tile_r002": ("slum:R002_sw",),
+    "clay_tile_r007": ("slum:R007_sw",),
+    "clay_tile_r010": ("slum:R010_sw",),
+    "clay_tile_r012": ("slum:R012_sw",),
+    "concrete_tile_r006": ("slum:R006_sw",),
     "asphalt": ("slum:A008_sw",),
     "aggregate": ("ecostress:rock.igneous.felsic.solid.vswir.ward13.jpl.perkin",),
     "concrete_paver": (

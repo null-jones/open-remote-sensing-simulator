@@ -15,11 +15,12 @@ import numpy as np
 import yaml
 
 from orss.osm.features import Features, Source
+from orss.scene.polygon import PolygonError, make_polygon
 from orss.scene.recipes._common import Materials as RecipeMaterials
 from orss.scene.recipes._place import matching, mesh_object
 from orss.scene.recipes.assets import Asset, AssetLibrary
 from orss.scene.spec.models import MAX_OBJECTS
-from orss.services.osm_scene import geometry
+from orss.services.osm_scene import geometry, hedges
 from orss.services.osm_scene.buildings import element_key, element_rng
 from orss.services.osm_scene.parking import CarPark
 from orss.services.osm_scene.report import BuildReport
@@ -483,6 +484,41 @@ def plant(
     return out, dropped
 
 
+def _hedge_material(recipe: RecipeMaterials) -> str:
+    """Leaves with light and shadow at the scale of twigs and clumps."""
+    leaves = recipe("leaves")
+    recipe.table.setdefault(
+        "hedge_surface",
+        {
+            "type": "layered",
+            "base": {"material": leaves, "brightness": {"cv": 0.3, "scales_m": [0.35, 0.1]}},
+            "layers": [],
+        },
+    )
+    return "hedge_surface"
+
+
+def _hedge(
+    ring: Sequence[geometry.Point],
+    holes: Sequence[Sequence[geometry.Point]],
+    height_m: float,
+    material: str,
+    group: str,
+) -> dict[str, Any]:
+    return {
+        "geometry": {
+            "type": "extruded_polygon",
+            "outer_m": [[geometry.mm(x), geometry.mm(y)] for x, y in ring],
+            "holes_m": [[[geometry.mm(x), geometry.mm(y)] for x, y in h] for h in holes],
+            "top_m": geometry.mm(height_m),
+        },
+        # walls cannot be layered yet; the clipped top can
+        "slots": {"walls": "leaves", "roof": material},
+        "semantic_class": "shrub",
+        "group": group,
+    }
+
+
 def _hedges(
     features: Features,
     rect_m: Rectangle,
@@ -491,36 +527,50 @@ def _hedges(
     models: _Models,
     out: Planted,
 ) -> None:
+    def free(at: Point) -> bool:
+        return _within(at, rect_m) and taken.clear(at, 0.15, stems=False)
+
+    volumes: list[list[Point]] = []
     for barrier in features.barriers:
         if barrier.kind != "hedge":
             continue
         source = barrier.source
         rng = element_rng(seed, source, "hedge")
-        height = barrier.height_m or 1.2
-        assumed = {"species", "width"} | (set() if barrier.height_m else {"height"})
-        for k, (at, heading) in enumerate(_along(barrier.line, 0.9)):
-            turn, size = float(rng.uniform(0, 360)), float(rng.uniform(0.9, 1.1))
-            if not (_within(at, rect_m) and taken.clear(at, 0.3, stems=False)):
+        height = barrier.height_m or hedges.HEIGHT_M
+        width = barrier.width_m or hedges.WIDTH_M
+        assumed = {"species"} | (set() if barrier.width_m else {"width"})
+        assumed |= set() if barrier.height_m else {"height"}
+        group = ""
+        cut = (p for run in hedges.runs(barrier.line, free) for p in hedges.pieces(run))
+        for k, piece in enumerate(cut):
+            top, wide = float(rng.uniform(0.93, 1.07)), float(rng.uniform(0.92, 1.08))
+            ring = hedges.outline(piece, width * wide)
+            if ring is None:
                 continue
-            shrub = models.shrub
-            if shrub is None:
-                entry = {
-                    "geometry": {"type": "box", "size_m": [0.9, 0.7, geometry.mm(height)]},
-                    "transform": {
-                        "translation_m": [
-                            geometry.mm(at[0]),
-                            geometry.mm(at[1]),
-                            geometry.mm(height / 2),
-                        ],
-                        "rotation_deg": [0.0, 0.0, round(heading % 360.0, 2)],
-                    },
-                    "material": models.recipe("leaves"),
-                    "semantic_class": "shrub",
-                }
-            else:
-                scale = size * min(height / shrub.height_m, 1.2 / max(shrub.length_m, 0.1))
-                entry = models.mesh(shrub, at, turn, "shrub", max(scale, 0.3))
-            out.add(f"hedge_{element_key(source)}_{k}", entry, source, assumed)
+            name = f"hedge_{element_key(source)}_{k}"
+            group = group or name
+            volumes.append(ring)
+            material = _hedge_material(models.recipe)
+            out.add(name, _hedge(ring, [], height * top, material, group), source, assumed)
+    for area in features.areas:
+        if area.category != "hedge" or area.source.underground:
+            continue
+        for k, polygon in enumerate(area.polygons):
+            corners = [(x, y) for x, y in geometry.clean_ring(polygon.outer)]
+            holes = [[(x, y) for x, y in geometry.clean_ring(h)] for h in polygon.holes]
+            try:
+                make_polygon(corners, holes)
+            except PolygonError:
+                continue
+            if not free(geometry.interior_point(corners)):
+                continue
+            name = f"hedge_area_{element_key(area.source)}_{k}"
+            material = _hedge_material(models.recipe)
+            volumes.append(corners)
+            entry = _hedge(corners, holes, hedges.HEIGHT_M, material, name)
+            out.add(name, entry, area.source, {"species", "height"})
+    for ring in volumes:  # nothing is planted in a hedge
+        taken.area(ring)
 
 
 def _planters(

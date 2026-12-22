@@ -25,7 +25,7 @@ from orss.scene.polygon import PolygonError, make_polygon
 from orss.scene.spec.common import MAX_CORNERS, MAX_HOLES
 from orss.scene.spec.models import MAX_OBJECTS
 from orss.scene.spec.surfaces import MAX_LINE_POINTS, MAX_LINES, MAX_STROKES
-from orss.services.osm_scene import assumptions, geometry
+from orss.services.osm_scene import assumptions, gables, geometry
 from orss.services.osm_scene.materials import Materials
 from orss.services.osm_scene.options import BuilderOptions
 from orss.services.osm_scene.report import BuildReport
@@ -144,6 +144,9 @@ class Solid:
     base_m: float = 0.0
     assumed: str = ""
     """``height``, ``level height`` or nothing."""
+    commercial: bool = False
+    """Of a commercial value, or in commercial or industrial land use."""
+    gable: gables.Gable | None = None
 
     @property
     def key(self) -> ElementKey:
@@ -360,6 +363,7 @@ def prepare_buildings(
     options: BuilderOptions,
     report: BuildReport,
     terraces: Mapping[ElementKey, ElementKey] | None = None,
+    rows: Mapping[ElementKey, ElementKey] | None = None,
 ) -> list[Solid]:
     """The solids of the buildings, with their heights; ``terraces`` as :func:`terraces_of`
     gives it, else worked out from the walls among the features."""
@@ -415,7 +419,83 @@ def prepare_buildings(
             if not _punch(solid, own):
                 report.group("outlines overlapping parts that reach beyond them", _name(source))
         kept.append(solid)
-    return [*kept, *parts]
+    built = [*kept, *parts]
+    _mark_commercial(features, built)
+    if options.pitched_roofs:
+        _set_gables(built, seed, rows or {}, report)
+    return built
+
+
+def rows_of(extract: OsmExtract) -> dict[ElementKey, ElementKey]:
+    """For each building, the lowest element id of those it shares a wall with, directly or
+    through others, in the whole extract."""
+    groups = _Groups()
+    walls: dict[tuple[int, int], ElementKey] = {}
+    for way in extract.ways.values():
+        if way.tags.get("building") in (None, "", "no"):
+            continue
+        groups.root(("way", way.id))
+        for a, b in zip(way.node_ids, way.node_ids[1:], strict=False):
+            groups.join(("way", way.id), walls.setdefault((min(a, b), max(a, b)), ("way", way.id)))
+    return {key: groups.root(key) for key in list(groups.parent)}
+
+
+def _mark_commercial(features: Features, solids: Sequence[Solid]) -> None:
+    lands = [
+        p.outer
+        for a in features.areas
+        if a.category == "land_use" and a.value in ("commercial", "industrial", "retail")
+        for p in a.polygons
+    ]
+    for solid in solids:
+        at = geometry.interior_point(solid.outline)
+        solid.commercial = solid.building.value in assumptions.METAL_ROOF_VALUES or any(
+            geometry.inside(at, ring) for ring in lands
+        )
+
+
+def _set_gables(
+    solids: Sequence[Solid],
+    seed: int,
+    rows: Mapping[ElementKey, ElementKey],
+    report: BuildReport,
+) -> None:
+    """A gable for each house whose roof the map does not describe."""
+    walls: dict[tuple[geometry.Point, geometry.Point], list[int]] = {}
+    for number, solid in enumerate(solids):
+        for edge in geometry.edges(solid.outline):
+            walls.setdefault(edge, []).append(number)
+    party: dict[int, list[tuple[geometry.Point, geometry.Point]]] = {}
+    for edge, found in walls.items():
+        if len(set(found)) > 1:
+            for number in found:
+                party.setdefault(number, []).append(edge)
+    for number, solid in enumerate(solids):
+        b = solid.building
+        tags = b.source.tags
+        if (
+            b.part
+            or solid.holes
+            or solid.commercial
+            or solid.base_m
+            or b.value in _OPEN
+            or "roof:levels" in tags
+            or not gables.house_like(b.value, b.roof_shape, geometry.ring_area(solid.outline))
+        ):
+            continue
+        first = rows.get(solid.key, solid.key)
+        source = replace(b.source, kind=first[0], id=first[1], index=None)
+        tile, pitch = gables.tile_and_pitch(element_rng(seed, source, "row"))
+        gable = gables.fit(solid.outline, party.get(number, []), pitch, tile)
+        if gable is None:
+            continue
+        fitted = gables.heights(gable, solid.top_m, solid.assumed == "")
+        if fitted is None:
+            continue
+        eave, solid.gable = fitted
+        solid.top_m = geometry.mm(eave)
+        if b.roof_shape is None:
+            report.tally("buildings: roof shape", True, solid.key)
 
 
 def _terraces_by_walls(solids: Sequence[Solid]) -> dict[ElementKey, ElementKey]:
@@ -586,19 +666,31 @@ def build_objects(
             _simplified(solid, shared, tolerance_m) if tolerance_m else (solid.outline, solid.holes)
         )
         tags = source.tags
-        if building.roof_shape not in (None, "flat") or "roof:height" in tags or (
-            "roof:levels" in tags
-        ):  # fmt: skip
+        if solid.gable is None and (
+            building.roof_shape not in (None, "flat")
+            or "roof:height" in tags
+            or "roof:levels" in tags
+        ):
             shaped += 1
         role = _role(tags.get("roof:material", ""), ROOF_ROLES, "roof:material", report)
         report.tally("buildings: roof material", role is None, element)
         if role is None:
-            if is_large_commercial(building, geometry.ring_area(outline)):
-                stock = "large_commercial"
+            large = geometry.ring_area(outline) > assumptions.LARGE_ROOF_M2.value
+            if solid.gable is not None:
+                role = solid.gable.tile
             else:
-                stock = "flat_stock" if building.value in assumptions.FLAT_STOCK else "house"
-            roles, shares = zip(*assumptions.ROOF_MIX[stock], strict=True)
-            role = str(element_rng(seed, source, "roof").choice(roles, p=shares))
+                if solid.commercial:
+                    stock = "large_commercial"
+                elif building.value == "yes":
+                    stock = "plain_flat"
+                elif building.value in assumptions.FLAT_STOCK:
+                    stock = "flat_stock"
+                else:
+                    stock = "house"
+                roles, shares = zip(*assumptions.ROOF_MIX[stock], strict=True)
+                role = str(element_rng(seed, source, "roof").choice(roles, p=shares))
+                if stock == "plain_flat" and large:
+                    role = "gravel"
         open_sided = building.value in _OPEN and not building.part
         if open_sided:
             report.group("carports and open roofs built as slabs", _name(source))
@@ -628,6 +720,17 @@ def build_objects(
         roofs.setdefault(role, []).append((outline[: MAX_LINE_POINTS - 1], holes))
         objects[name] = entry
         sources[name] = source
+        if solid.gable is not None:
+            entry["group"] = name
+            parts = gables.objects(
+                solid.gable, solid.top_m, f"roof_{role}", wall_material, entry.get("dirt")
+            )
+            for suffix, part in parts.items():
+                label = f"gable_{element_key(source)}_{solid.number}_{suffix}"
+                objects[label] = {
+                    **part, "semantic_class": "building", "instance_id": instance, "group": name
+                }  # fmt: skip
+                sources[label] = source
     if shaped:
         report.note(f"{shaped} mapped roof shape(s) built flat")
     _roofs(use, roofs)

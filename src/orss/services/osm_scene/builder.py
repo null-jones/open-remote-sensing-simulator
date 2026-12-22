@@ -33,6 +33,7 @@ from orss.services.osm_scene.buildings import (
     Solid,
     build_objects,
     prepare_buildings,
+    rows_of,
     terraces_of,
 )
 from orss.services.osm_scene.ground import build_ground, road_width, shared_corners
@@ -66,6 +67,7 @@ class _Detail:
     ids: bool = True
     wear: bool = True
     scatter: bool = True
+    pitched: bool = True
 
     def less(self, costly: bool, worn: bool) -> "tuple[_Detail, str] | None":
         """The next step down, with what it gives up; ``None`` at the end."""
@@ -78,6 +80,8 @@ class _Detail:
             return None
         if self.scatter:
             return dataclasses.replace(self, scatter=False), "the assumed trees are left out"
+        if self.pitched:
+            return dataclasses.replace(self, pitched=False), "pitched roofs are built flat"
         if self.ids:
             return dataclasses.replace(
                 self, ids=False
@@ -179,6 +183,8 @@ def _build(
     ground, layer_sources, layer_assumed, gardens = build_ground(
         features, rect_m, options, use, report, detail.tolerance_m, shared
     )
+    if not detail.pitched:
+        solids = [dataclasses.replace(s, gable=None) for s in solids]
     objects, object_sources = build_objects(solids, seed, use, report, detail.tolerance_m, shared)
     recipe = RecipeMaterials(
         RecipeParams(seed=seed, condition=options.wear, pixel_m=options.pixel_m)
@@ -196,8 +202,14 @@ def _build(
     for key, value in recipe.table.items():  # ours win where a role has one id in both
         use.table.setdefault(key, value)
     standing = {n: e for n, e in added.objects.items() if n not in dropped}
+    last = max((e["instance_id"] for e in objects.values()), default=0)
+    labels: dict[str, int] = {}
     for name, entry in [*standing.items(), *planted.objects.items()]:
-        objects[name] = {**entry, "instance_id": len(objects) + 1}
+        group = entry.get("group", name)
+        if group not in labels:
+            last += 1
+            labels[group] = last
+        objects[name] = {**entry, "instance_id": labels[group]}
     object_sources = {
         **object_sources,
         **{name: added.sources[name] for name in standing},
@@ -281,6 +293,7 @@ def build_scene(
     options: BuilderOptions | None = None,
     library: AssetLibrary | None = None,
     terraces: Mapping[ElementKey, ElementKey] | None = None,
+    rows: Mapping[ElementKey, ElementKey] | None = None,
 ) -> BuiltScene:
     """The scene of ``features`` over ``rect_m`` ``(min_x, min_y, max_x, max_y)``, metres.
 
@@ -297,7 +310,7 @@ def build_scene(
         raise InvalidGeoValueError("rect_m", "must be (min_x, min_y, max_x, max_y), not empty")
     options = options or BuilderOptions()
     prepared = BuildReport()
-    solids = prepare_buildings(features, seed, options, prepared, terraces)
+    solids = prepare_buildings(features, seed, options, prepared, terraces, rows)
     parks = car_parks(features, prepared) if options.car_parks else []
     cars = sum(round(options.occupancy * len(park.bays)) for park in parks)
     if len(solids) + cars > MAX_OBJECTS:
@@ -307,6 +320,9 @@ def build_scene(
         )
     detail = _Detail()
     given_up: list[str] = []
+    if len(solids) + cars + 3 * sum(s.gable is not None for s in solids) > MAX_OBJECTS:
+        detail = dataclasses.replace(detail, pitched=False)
+        given_up.append("pitched roofs are built flat to fit the limits")
     while True:
         chosen = options if detail.wear else options.model_copy(update={"wear": 0.0})
         built = _build(features, solids, prepared, rect_m, seed, chosen, detail, parks, library)
@@ -435,5 +451,7 @@ def scene_from_extract(
             "the bbox reaches past the extract's data, "
             f"{data[0]:.5f} {data[1]:.5f} {data[2]:.5f} {data[3]:.5f} (south west north east)"
         )
-    built = build_scene(features, rect, seed, options, library, terraces_of(extract))
+    built = build_scene(
+        features, rect, seed, options, library, terraces_of(extract), rows_of(extract)
+    )
     return dataclasses.replace(built, report=(*notes, *built.report))
