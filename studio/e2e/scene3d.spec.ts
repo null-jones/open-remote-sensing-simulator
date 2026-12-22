@@ -324,10 +324,7 @@ test('the last simulated picture of the run stands beside it', async ({
   await shot(page, '3d-compare-dark');
 });
 
-test('layered ground, parked cars, light theme and a narrow window', async ({
-  page,
-  request,
-}) => {
+test('layered ground, parked cars, light theme and a narrow window', async ({ page, request }) => {
   await project(request, 'light');
   await saveExample(request, 'light', 'scene', 'car_park_worn');
   await put(request, 'light', 'run', 'park', run('car_park_worn'));
