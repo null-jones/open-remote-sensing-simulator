@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 __all__ = [
     "AssemblyError",
     "AssemblyMismatchError",
+    "AssetLibraryError",
     "AtmosphereError",
     "BackendResultMismatchError",
     "BandCoverageError",
@@ -1538,6 +1539,14 @@ class InvalidRecipeParameterError(SurfaceError):
     @property
     def details(self) -> dict[str, object]:
         return {"parameter": self.parameter}
+
+
+class AssetLibraryError(SurfaceError):
+    """The asset library of the scene recipes, or the copying of its files beside a document,
+    failed: no such directory, a manifest that cannot be read, a file that does not match its
+    manifest, a symbolic link, or a different file already in place. The message names it."""
+
+    code = "asset_library_error"
 
 
 class GeoError(OrssError):

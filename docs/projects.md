@@ -695,6 +695,7 @@ changed once released) and may carry structured data in `details`.
 | Code | Class | Meaning |
 |---|---|---|
 | `surface` | `SurfaceError` | Base class for errors of the surface fields (`orss.scene.surface`). |
+| `asset_library_error` | `AssetLibraryError` | The asset library of a scene recipe cannot be used, or copying its files beside the document would overwrite a different file or follow a link; the message names the file. |
 | `invalid_recipe_parameter` | `InvalidRecipeParameterError` | A parameter of a scene recipe (`car_park`, `lawn`) is unknown or out of range; the message names it and says what is valid. |
 | `invalid_surface_parameter` | `InvalidSurfaceParameterError` | A parameter of a surface field, mask or weighting function is invalid; the message names it and says what is valid. |
 

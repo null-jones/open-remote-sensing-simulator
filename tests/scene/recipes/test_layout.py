@@ -130,7 +130,11 @@ def test_same_seed_same_bytes_and_another_seed_changes_only_the_pattern() -> Non
 @pytest.mark.parametrize(
     ("recipe", "override", "changed"),
     [
-        (car_park, {"paint_left": 0.4}, {"bay_lines", "accessible_marks", "aisle_marks"}),
+        (
+            car_park,
+            {"paint_left": 0.4},
+            {"bay_lines", "accessible_marks", "aisle_marks", "crossing_wear"},
+        ),
         (car_park, {"crack_m_per_m2": 1.5}, {"cracks", "cracks_sealed", "fatigue"}),
         (car_park, {"patch_share": 0.2}, {"patches", "trench"}),
         (car_park, {"oil_bay_share": 0.0}, {"oil_drips", "oil_stains"}),
