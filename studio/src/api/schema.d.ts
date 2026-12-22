@@ -2411,6 +2411,16 @@ export interface components {
                 number
             ];
             camera: components["schemas"]["ViewCamera"] | null;
+            /**
+             * Checks
+             * @description Geometry check findings.
+             */
+            checks: components["schemas"]["ViewCheck"][];
+            /**
+             * Coarse
+             * @description Layered surfaces are baked coarsely; ask for full detail.
+             */
+            coarse: boolean;
             /** Glb Bytes */
             glb_bytes: number;
             ground: components["schemas"]["ViewGround"];
@@ -2432,11 +2442,6 @@ export interface components {
                 number,
                 number
             ];
-            /**
-             * Problems
-             * @description Geometry checks' messages.
-             */
-            problems: string[];
             /**
              * Revision
              * @description Changes when anything that is drawn changes.
@@ -2589,6 +2594,32 @@ export interface components {
             view_azimuth_deg: number;
             /** View Zenith Deg */
             view_zenith_deg: number;
+        };
+        /**
+         * ViewCheck
+         * @description One geometry check finding, short enough for a list.
+         */
+        ViewCheck: {
+            /**
+             * Advice
+             * @description The check's whole message: where, and what would fix it.
+             */
+            advice: string;
+            /**
+             * More
+             * @description Findings of the same check that have no line of their own.
+             */
+            more: number;
+            /**
+             * Objects
+             * @description The objects (or groups) it is about.
+             */
+            objects: string[];
+            /**
+             * Text
+             * @description One short line, such as `a overlaps b`.
+             */
+            text: string;
         };
         /** ViewGround */
         ViewGround: {
@@ -4599,6 +4630,8 @@ export interface operations {
                 run?: string | null;
                 /** @description Longest side of the ground texture. */
                 texture?: number;
+                /** @description `first` answers as soon as it can, with layered surfaces baked coarsely unless the full view is already at hand (`coarse` says which). */
+                detail?: "first" | "full";
             };
             header?: never;
             path: {
@@ -4651,6 +4684,8 @@ export interface operations {
                 run?: string | null;
                 /** @description Longest side of the ground texture. */
                 texture?: number;
+                /** @description `first` answers as soon as it can, with layered surfaces baked coarsely unless the full view is already at hand (`coarse` says which). */
+                detail?: "first" | "full";
             };
             header?: never;
             path: {

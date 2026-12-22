@@ -76,6 +76,8 @@ const canvas = (page: Page) => page.getByRole('application');
 async function drawn(page: Page) {
   await expect(canvas(page)).toHaveAttribute('data-frames', /\d+/);
   await expect(page.locator('.view3d-progress')).toHaveCount(0);
+  // Not the coarse first picture: the full one.
+  await expect(canvas(page)).toHaveAttribute('data-detail', 'full');
 }
 
 /** What is behind the information button beside "Preview". */
@@ -260,7 +262,45 @@ test('failing a geometry check marks the object', async ({ page, request }) => {
   await expect(
     page.getByRole('button', { name: /north_box.*fails a geometry check/ }),
   ).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Geometry checks' })).toContainText('north_box');
+  const checks = page.getByRole('region', { name: 'Geometry checks' });
+  await expect(
+    checks.getByRole('button', { name: 'north_box is below the ground', exact: true }),
+  ).toBeVisible();
+  // The advice is behind the information mark, not on screen.
+  await expect(checks).not.toContainText('translation_m');
+  await checks.getByRole('button', { name: 'About: north_box is below the ground' }).click();
+  await expect(checks).toContainText('translation_m');
+});
+
+test('a check line selects and frames what it names', async ({ page, request }) => {
+  await project(request, 'pairs');
+  // west_box pushed into east_box
+  await put(
+    request,
+    'pairs',
+    'scene',
+    'met',
+    COMPASS.replace('translation_m: [-12, 0, 1]', 'translation_m: [11, 0, 1]'),
+  );
+  await page.goto('/p/pairs/view3d/scene/met');
+  await drawn(page);
+  const before = await at(page, [12, 0, 1]);
+  await page.getByRole('button', { name: 'east_box overlaps west_box', exact: true }).click();
+  // Both come to the middle of the picture, and nearer.
+  const box = (await canvas(page).boundingBox())!;
+  const after = await at(page, [11.5, 0, 1]);
+  expect(Math.hypot(after.x - box.width / 2, after.y - box.height / 2)).toBeLessThan(
+    box.width * 0.1,
+  );
+  const north = await at(page, [11.5, 2, 1]);
+  const south = await at(page, [11.5, 0, 1]);
+  expect(Math.hypot(north.x - south.x, north.y - south.y)).toBeGreaterThan(20);
+  expect(after).not.toEqual(before);
+  await shot(page, '3d-check-framed-dark');
+  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'east_box overlaps west_box', exact: true }).click();
+  const top = await at(page, [11.5, 0, 1]);
+  expect(Math.hypot(top.x - box.width / 2, top.y - box.height / 2)).toBeLessThan(box.width * 0.1);
 });
 
 test('by class and by material colour each object by name', async ({ page, request }) => {
@@ -679,7 +719,7 @@ test('another scene is drawn on the same canvas, the old picture staying until i
   // Hold the next model back, to see what is shown meanwhile.
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route('**/view3d/model.glb?scene=other', async (route) => {
+  await page.route('**/view3d/model.glb?scene=other*', async (route) => {
     await held;
     await route.continue();
   });
@@ -768,4 +808,69 @@ test('objects shown as boxes are marked, and the button says why', async ({ page
   );
   await expect(page.getByText('shown as a box')).toBeVisible();
   await shot(page, '3d-boxes-dark');
+});
+
+test('a coarse picture comes first and sharpens without moving the camera', async ({
+  page,
+  request,
+}) => {
+  await project(request, 'sharp');
+  await saveExample(request, 'sharp', 'scene', 'car_park_worn');
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/view3d?*detail=full*', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('/p/sharp/view3d/scene/car_park_worn');
+  await expect(canvas(page)).toHaveAttribute('data-detail', 'first');
+  await expect(page.getByText('Sharpening…')).toBeVisible();
+  await canvas(page).focus();
+  for (let i = 0; i < 4; i += 1) await page.keyboard.press('ArrowLeft');
+  const turned = await at(page, [10, 0, 0]);
+  await shot(page, '3d-first-dark');
+  release();
+  await expect(canvas(page)).toHaveAttribute('data-detail', 'full');
+  await expect(page.getByText('Sharpening…')).toHaveCount(0);
+  const after = await at(page, [10, 0, 0]);
+  expect(Math.hypot(after.x - turned.x, after.y - turned.y)).toBeLessThan(1);
+  await shot(page, '3d-sharp-dark');
+});
+
+test('the first view of a run has the whole scene in frame, even for a flat camera', async ({
+  page,
+  request,
+}) => {
+  await project(request, 'flat');
+  await put(
+    request,
+    'flat',
+    'run',
+    'low',
+    run('compass', 'acquisition: {view_zenith_deg: 70, view_azimuth_deg: 180}\n'),
+  );
+  await page.goto('/p/flat/view3d/run/low');
+  await drawn(page);
+  await expect(canvas(page)).toHaveAttribute('data-view', 'orbit');
+  const box = (await canvas(page).boundingBox())!;
+  const corners: Vec[] = [];
+  for (const [x, y] of [
+    [12, 0],
+    [0, 12],
+    [-12, 0],
+  ])
+    for (const dx of [-1, 1])
+      for (const dy of [-1, 1]) for (const z of [0, 2]) corners.push([x! + dx, y! + dy, z]);
+  const points = [];
+  for (const corner of corners) points.push(await at(page, corner));
+  for (const p of points) {
+    expect(p.x).toBeGreaterThan(0);
+    expect(p.x).toBeLessThan(box.width);
+    expect(p.y).toBeGreaterThan(0);
+    expect(p.y).toBeLessThan(box.height);
+  }
+  // Not lost in the distance either: the scene takes up much of the picture.
+  const wide = Math.max(...points.map((p) => p.x)) - Math.min(...points.map((p) => p.x));
+  expect(wide).toBeGreaterThan(box.width * 0.35);
+  await shot(page, '3d-first-view-flat-run-dark');
 });

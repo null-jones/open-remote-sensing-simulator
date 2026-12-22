@@ -254,3 +254,51 @@
     border-top: 1px solid var(--line);
   }
 }
+
+.view3d-checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.view3d-checks li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.view3d-checks li::before {
+  content: '!';
+  color: var(--caution);
+  font-weight: 700;
+}
+.view3d .view3d-checks li > button {
+  border: 0;
+  background: none;
+  padding: 3px 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.view3d .view3d-checks li > button:hover {
+  text-decoration: underline;
+}
+.view3d-checks .view3d-about {
+  margin-left: auto;
+}
+.view3d-checks .view3d-about-text {
+  left: auto;
+  right: 0;
+}
+
+.view3d-sharpening {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  margin: 0;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--muted);
+  pointer-events: none;
+}
