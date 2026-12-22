@@ -24,7 +24,10 @@ from orss.render.histories import SYMBOL
 from orss.render.layered import LayeredSurfaces, Part
 from orss.render.materials import MaterialTable
 
-__all__ = ["FirstHitSplit", "Records", "split_first_hits"]
+__all__ = ["FirstHitSplit", "Records", "spectra_per_hit", "split_first_hits"]
+
+#: records expanded at a time, so that the memory of spreading does not grow with the materials
+_CHUNK = 1 << 17
 
 #: (pixel, history key, symbols (n, L), length, weight (n, channels))
 Records = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
@@ -32,14 +35,16 @@ Records = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
 
 @dataclass(frozen=True, eq=False)
 class FirstHitSplit:
-    """For each split camera hit of a batch, the spectra that stand for the picked one."""
+    """For each split camera hit of a batch, the spectra that stand for the picked one.
+
+    Only the spectra that occur in the batch are numbered, so that memory does not depend on how
+    many the scene has.
+    """
 
     of_hit: NDArray[np.int32]  # per camera hit of the batch: its number here, or -1
-    start: NDArray[np.int64]  # per split hit, into the two below
-    count: NDArray[np.int64]
-    symbol: NDArray[np.int64]
-    share: NDArray[np.float32]  # adds up to 1 over one hit
-    keys: NDArray[np.uint64]  # the history key of each symbol
+    symbol: NDArray[np.int64]  # the spectra that occur, by the number used in ``share``
+    share: NDArray[np.float32]  # (hits, spectra that occur); each row adds up to 1
+    keys: NDArray[np.uint64]  # the history key of each of ``symbol``
 
     def spread(
         self,
@@ -53,42 +58,79 @@ class FirstHitSplit:
         """The records with those straight from a split camera hit (``split`` >= 0, one
         spectrum) written for each material there, summed by pixel and spectrum.
 
-        ``weight`` is ``(n,)`` or ``(n, channels)``; it comes back ``(m, channels)``.
+        ``weight`` is ``(n,)`` or ``(n, channels)``; it comes back ``(m, channels)``. A pixel
+        and spectrum may come back twice; the histories add such records up.
         """
         columns = weight[:, None] if weight.ndim == 1 else weight
         lit = np.any(columns != 0, axis=1)
         parted = lit & (split >= 0) & (length == 1)
         kept = np.flatnonzero(lit & ~parted)
         parted = np.flatnonzero(parted)
-        number = split[parted]
-        count = self.count[number]
-        record = np.repeat(np.arange(len(parted)), count)
-        # each record's place among its hit's entries: 0, 1, ...
-        within = np.arange(len(record)) - np.repeat(np.cumsum(count) - count, count)
-        at = self.start[number][record] + within
-        record = parted[record]
+        out: list[Records] = [(pixel[kept], key[kept], symbols[kept], length[kept], columns[kept])]
+        step = max(_CHUNK // len(self.symbol), 1)
+        for first in range(0, len(parted), step):
+            chunk = parted[first : first + step]
+            out.append(self._summed(pixel[chunk], columns[chunk], split[chunk], symbols.shape[1]))
+        pixels, keys, rows, lengths, weights = (np.concatenate(a) for a in zip(*out, strict=True))
+        return pixels, keys, rows, lengths.astype(length.dtype), weights
 
-        n_symbols = len(self.keys)
-        flat = pixel[record] * n_symbols + self.symbol[at]
-        present = np.zeros(int(flat.max(initial=-1)) + 1, bool)
+    def _summed(
+        self, pixel: np.ndarray, columns: np.ndarray, number: np.ndarray, width: int
+    ) -> Records:
+        share = self.share[number]
+        record, spectrum = np.nonzero(share)
+        n_spectra = len(self.symbol)
+        lowest = int(pixel.min())
+        flat = (pixel[record] - lowest) * n_spectra + spectrum
+        present = np.zeros(int(flat.max()) + 1, bool)
         present[flat] = True
         found = np.flatnonzero(present)
         place = (np.cumsum(present) - 1)[flat]
-        share = self.share[at]
+        part = share[record, spectrum]
         summed = np.empty((len(found), columns.shape[1]), np.float32)
         for c in range(columns.shape[1]):
             summed[:, c] = np.bincount(
-                place, weights=columns[record, c] * share, minlength=len(found)
+                place, weights=columns[record, c] * part, minlength=len(found)
             )
-        one = np.zeros((len(found), symbols.shape[1]), SYMBOL)
-        one[:, :1] = (found % n_symbols)[:, None]
+        one = np.zeros((len(found), width), SYMBOL)
+        one[:, 0] = self.symbol[found % n_spectra]
         return (
-            np.concatenate([pixel[kept], found // n_symbols]),
-            np.concatenate([key[kept], self.keys[found % n_symbols]]),
-            np.concatenate([symbols[kept], one]),
-            np.concatenate([length[kept], np.ones(len(found), length.dtype)]),
-            np.concatenate([columns[kept], summed]),
+            found // n_spectra + lowest,
+            self.keys[found % n_spectra],
+            one,
+            np.ones(len(found), np.int32),
+            summed,
         )
+
+
+def _diffuse(table: MaterialTable) -> NDArray[np.bool_]:
+    """Which table rows scatter as one Lambertian lobe without a texture."""
+    return np.asarray(
+        (table.kind == 0) & (table.scale_texture < 0) & (table.mix_texture < 0), np.bool_
+    )
+
+
+def _spectra_of(table: MaterialTable, row: int) -> list[tuple[int, float]]:
+    """The spectra of a diffuse row and the part of the row that each is."""
+    mix = float(table.mix[row])
+    pairs = ((int(table.first[row]), 1.0 - mix), (int(table.second[row]), mix))
+    return [(symbol, part) for symbol, part in pairs if part > 0]
+
+
+def spectra_per_hit(table: MaterialTable, layered: LayeredSurfaces) -> int:
+    """The most spectra one camera hit of the scene can be split into, for the memory estimate."""
+    diffuse = _diffuse(table)
+    most = 0
+    for entry in layered.entries:
+        if not entry.mixed:
+            found = {
+                symbol
+                for row in entry.materials
+                if diffuse[row]
+                for symbol, _ in _spectra_of(table, row)
+            }
+            most = max(most, len(found))
+    return most
 
 
 def split_first_hits(
@@ -104,43 +146,41 @@ def split_first_hits(
     A hit is split where its picked material is diffuse and more than one diffuse spectrum is
     there. None if no hit is.
     """
-    diffuse = (table.kind == 0) & (table.scale_texture < 0) & (table.mix_texture < 0)
+    diffuse = _diffuse(table)
     # surfaces whose marker is the mixture itself: nothing was picked there
     mixed = {id(entry.materials) for entry in layered.entries if entry.mixed}
-    hits: list[np.ndarray] = []
-    symbols: list[np.ndarray] = []
-    shares: list[np.ndarray] = []
+    chosen = []  # (positions, rows, fractions) of each surface that can be split
+    used: set[int] = set()
     for at, rows, fractions, _ in parts:
         if id(rows) in mixed:
             continue
         keep = diffuse[picked[at]]
         at, fractions = at[keep], fractions[:, keep]
-        for row, fraction in zip(rows, fractions, strict=True):
-            if not diffuse[row]:
-                continue
-            there = np.flatnonzero(fraction > 0)
-            mix = table.mix[row]
-            for symbol, part in ((table.first[row], 1 - mix), (table.second[row], mix)):
-                if part > 0 and there.size:
-                    hits.append(at[there])
-                    symbols.append(np.full(there.size, symbol))
-                    shares.append(fraction[there] * part)
-    if not hits:
+        if not at.size:
+            continue
+        there = [
+            (row, fraction)
+            for row, fraction in zip(rows, fractions, strict=True)
+            if diffuse[row] and fraction.any()
+        ]
+        chosen.append((at, there))
+        used.update(symbol for row, _ in there for symbol, _ in _spectra_of(table, row))
+    if len(used) < 2:
         return None
-    hit = np.concatenate(hits)
-    order = np.argsort(hit, kind="stable")
-    hit = hit[order]
-    share = np.concatenate(shares)[order]
-    split, start, count = np.unique(hit, return_index=True, return_counts=True)
-    total = np.add.reduceat(share, start)
+    symbol = np.array(sorted(used), np.int64)
+    number = {int(s): i for i, s in enumerate(symbol)}
+    share = np.zeros((sum(at.size for at, _ in chosen), len(symbol)), np.float32)
     of_hit = np.full(len(picked), -1, np.int32)
-    several = np.flatnonzero(count > 1)
-    of_hit[split[several]] = several
-    return FirstHitSplit(
-        of_hit,
-        start,
-        count,
-        np.concatenate(symbols)[order],
-        (share / np.repeat(total, count)).astype(np.float32),
-        keys,
-    )
+    start = 0
+    for at, there in chosen:
+        block = share[start : start + at.size]
+        for row, fraction in there:
+            for spectrum, part in _spectra_of(table, row):
+                block[:, number[spectrum]] += fraction * part
+        several = np.flatnonzero((block > 0).sum(axis=1) > 1)
+        of_hit[at[several]] = start + several
+        block /= np.maximum(block.sum(axis=1, keepdims=True), np.float32(1e-30))
+        start += at.size
+    if not (of_hit >= 0).any():
+        return None
+    return FirstHitSplit(of_hit, symbol, share, keys[symbol])

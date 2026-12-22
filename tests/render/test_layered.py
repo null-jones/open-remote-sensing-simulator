@@ -145,8 +145,8 @@ def test_flat_layered_pixels_are_the_abundance_mixture_of_their_materials(
         # on the error is float32 rounding, which is not a random quantity.
         z = differences.mean(0) / np.maximum(error, 1e-6)
         assert np.abs(z).max() < 5
-        # and over the whole image (64 pixels, 24 x 16 samples each; standard error 0.002)
-        assert np.abs(differences.mean(axis=(0, 1, 2))).max() < 0.01
+        # and over the whole image, where only rounding is left
+        assert np.abs(differences.mean(axis=(0, 1, 2))).max() < 1e-5
 
 
 def test_later_bounces_see_the_layers() -> None:

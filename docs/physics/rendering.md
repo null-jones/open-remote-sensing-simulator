@@ -162,7 +162,7 @@ pixel-position net (the two leading bits of each sample's index in it), so itsel
 pixel; otherwise it is the sample number modulo four, random parts of the net.
 `relative_standard_error(tile.noise, sun=, sky=, offset=)` turns the scatter of the groups into
 the standard error of radiance relative to radiance. Below 4 samples per pixel `tile.noise` is
-None. It is an **upper estimate**: parts of a stratified set do not show all that stratification
+None. It is **meant as an upper estimate** (exceptions below): parts of a stratified set do not show all that stratification
 across them gains. One pixel's figure is uncertain by about 40 %; summarise over many.
 
 How much it overstates, against 40 independent renders (car park demo scene, grey spectra,
@@ -193,8 +193,13 @@ the groups do not follow. Median estimate over median true error, sunlit, 128 x 
 | 32 | 3.0 and 1.2 | 2.4 and 1.5 |
 | 64 | 3.5 and 1.3 | 2.5 and 1.6 |
 
-In shadow it is 1.0 to 1.8. No better estimate of this cost is known: the groups are parts of
-the pixel-position net only, and independent nets would make the image noisier.
+In shadow it is 1.0 to 1.8 at 64 samples; at 8 samples the car park's shadow reads 0.90, below
+the truth, and a checkerboard aligned with the pixels reads 0.57 (with or without the averaging).
+
+The estimate is high because the groups follow the pixel-position net only. A better one has been
+tried and is not yet used: making each group an aligned block of *every* net (blocks paired at
+random in each pixel) gave a ratio of 1.59 and 1.23 on the lawn at 64 samples instead of 3.41
+and 1.65, for the same image error and almost no cost. It changes the bytes of every scene.
 
 `settings.noise_sub_nets` draws each group as its own net. The estimate is then unbiased, for a
 render that is noisier (2.0 % becomes 3.2 % in the town above at 64 samples); it is for

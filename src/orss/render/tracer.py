@@ -609,8 +609,6 @@ def _scatter(
         reflected[index] = True
         # a camera path's weight is 1, so here ``weight`` is the factor of the scale map
         truth.first_hit(paths.pixel // truth.groups, surface, reflected & lit, mix, parts, weight)
-        if paths.split is not None:
-            mix[paths.split >= 0] = 0.0  # the split stands for both spectra of a mixture
     share = np.full((len(index), 1), 1.0 / settings.samples_per_pixel, np.float32)
     _light_records(tracer, histories, vertex, index, sun[index], 0, share)
 
