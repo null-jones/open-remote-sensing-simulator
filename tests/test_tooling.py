@@ -538,7 +538,10 @@ def test_ci_render_job_installs_llvm_and_renders(
     assert words[:6] == ["uv", "run", "--locked", "--extra", "render", "pytest"]
     assert words[-1] == "tests/render"
     assert mise["tasks"]["test-render"]["env"] == {"ORSS_REQUIRE_RENDER": "1"}
-    assert pyproject["project"]["optional-dependencies"]["render"] == ["mitsuba==3.9.1"]
+    assert pyproject["project"]["optional-dependencies"]["render"] == [
+        "embreex>=4.4.0.post1",
+        "mitsuba==3.9.1",
+    ]
 
 
 def test_ci_macos_job_is_manual_only(workflow: dict[Any, Any]) -> None:

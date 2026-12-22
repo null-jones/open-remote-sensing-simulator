@@ -42,6 +42,7 @@ _CONFLICT = (
     "hand_edit_not_discardable",
 )
 _INVALID = (
+    "render_error",
     "invalid_project",
     "invalid_document_name",
     "invalid_patch",
