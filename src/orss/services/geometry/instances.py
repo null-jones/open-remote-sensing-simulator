@@ -39,6 +39,8 @@ class Instances:
     half: FloatArray  # (n, 3)
     extent: FloatArray  # (n, 3)
     round_radius: FloatArray  # spheres and upright cylinders; NaN otherwise
+    things: tuple[str, ...]
+    """What each object is part of: its group, or its own name."""
 
     def __len__(self) -> int:
         return len(self.names)
@@ -84,6 +86,7 @@ def _rotations(degrees: FloatArray) -> FloatArray:
 def instances_of(scene: SceneSpec, mesh_bounds: Mapping[str, Bounds]) -> Instances:
     """The objects of an expanded scene. Meshes without bounds are left out."""
     names: list[str] = []
+    things: list[str] = []
     classes: list[str] = []
     kinds: list[int] = []
     rows: list[tuple[float, ...]] = []
@@ -106,6 +109,7 @@ def instances_of(scene: SceneSpec, mesh_bounds: Mapping[str, Bounds]) -> Instanc
         else:
             continue
         names.append(name)
+        things.append(obj.group or name)
         classes.append(obj.semantic_class)
         kinds.append(kind)
         rows.append((*t.translation_m, *t.rotation_deg, *t.scale, *half, *offset))
@@ -133,5 +137,13 @@ def instances_of(scene: SceneSpec, mesh_bounds: Mapping[str, Bounds]) -> Instanc
     )
     radius[is_round] = half_array[is_round, 0]
     return Instances(
-        tuple(names), tuple(classes), kind_array, center, rotation, half_array, extent, radius
+        tuple(names),
+        tuple(classes),
+        kind_array,
+        center,
+        rotation,
+        half_array,
+        extent,
+        radius,
+        tuple(things),
     )

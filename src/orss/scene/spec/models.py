@@ -20,6 +20,7 @@ spectrum, a mesh object may map its named material slots to materials, and a
 import difflib
 import re
 from collections.abc import Callable, Iterator, Mapping
+from dataclasses import replace
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
@@ -528,7 +529,14 @@ class SceneObject(SpecModel):
     instance_id: StrictInt = Field(
         ge=1,
         le=MAX_INSTANCE_ID,
-        description="Value written to the instance mask; unique per scene. 0 is the ground.",
+        description="Value written to the instance mask. Unique per scene, except that the "
+        "objects of one group share it. 0 is the ground.",
+    )
+    group: Id | None = Field(
+        default=None,
+        description="Makes several objects one thing (a boat of hull, bow and cabin): give each "
+        "the same group, instance_id and semantic_class. They may overlap, are counted and "
+        "labelled once, and are named by the group. Default: the object is a thing on its own.",
     )
 
     @model_validator(mode="after")
@@ -962,19 +970,54 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
     if isinstance(ground, Mapping):
         check_material(("ground", "material"), ground.get("material"))
     instances: list[tuple[tuple[str | int, ...], object]] = []
-    for key, obj in _items(data.get("objects")):
+    groups: dict[str, Mapping[str, Any]] = {}
+    entries = dict(_items(data.get("objects")))
+    for key, obj in entries.items():
         if len(problems) > limit:
             return problems
         check_surface(("objects", key), obj)
+        group = obj.get("group")
+        if isinstance(group, str):
+            if group in entries and entries[group].get("group") != group:
+                problems.append(
+                    Problem(
+                        ("objects", key, "group"),
+                        IssueCode.DUPLICATE_ID,
+                        f"is the id of an object outside the group; a group is named by its own "
+                        f"id, so choose another name or add {group[:64]!r} to the group",
+                        group,
+                    )
+                )
+            first = groups.setdefault(group, obj)
+            if first is not obj:
+                # One thing has one instance label and one class.
+                problems += [
+                    Problem(
+                        ("objects", key, field),
+                        IssueCode.CONFLICTING_FIELDS,
+                        f"must be {str(first.get(field))[:64]!r} like the other objects of group "
+                        f"{group[:64]!r}: a group is one thing with one {what}",
+                        obj.get(field),
+                    )
+                    for field, what in (
+                        ("instance_id", "instance label"),
+                        ("semantic_class", "class"),
+                    )
+                    if obj.get(field) != first.get(field)
+                ]
+                continue
         instance = obj.get("instance_id")
         if type(instance) is int:
             instances.append((("objects", key, "instance_id"), instance))
-    problems += duplicate_problems(
-        instances,
-        what="instance id",
-        code=IssueCode.DUPLICATE_VALUE,
-        limit=max(0, limit - len(problems)),
-    )
+    problems += [
+        replace(p, message=f"{p.message} (objects of one thing share it by having the same group)")
+        for p in duplicate_problems(
+            instances,
+            what="instance id",
+            code=IssueCode.DUPLICATE_VALUE,
+            limit=max(0, limit - len(problems)),
+        )
+    ]
     problems += _raw_scatter_problems(data, check_surface)
     sun = data.get("sun")
     if isinstance(sun, Mapping) and sun.get("type") == "time" and data.get("origin") is None:
