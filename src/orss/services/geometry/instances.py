@@ -60,6 +60,8 @@ class Instances:
     round_radius: FloatArray  # spheres and upright cylinders; NaN otherwise
     things: tuple[str, ...]
     """What each object is part of: its group, or its own name."""
+    translation: FloatArray = field(default_factory=lambda: np.empty((0, 3)))
+    """``(n, 3)``: each object's own ``translation_m``, which need not be its box's centre."""
     outlines: Mapping[int, Rings] = field(default_factory=dict)
     """The ground covered by each upright extruded polygon, by index."""
 
@@ -184,5 +186,6 @@ def instances_of(scene: SceneSpec, mesh_bounds: Mapping[str, Bounds]) -> Instanc
         extent,
         radius,
         tuple(things),
+        translation,
         outlines,
     )

@@ -383,7 +383,7 @@ def _how_to_part(
     what = f"all parts of {mover}" if grouped else mover
     where = ""
     if not grouped:
-        now = float(items.center[a, axis])
+        now = float(items.translation[a, axis])
         where = f" (translation_m {'x' if axis == 0 else 'y'} {_n(now)} to {_n(now + sign * need)})"
     top = float(high[b, 2] - low[a, 2])
     approx = " (approximate: mesh bounding box)" if MESH in (items.kind[a], items.kind[b]) else ""
@@ -757,5 +757,6 @@ def _head(items: Instances, count: int) -> Instances:
         items.extent[:count],
         items.round_radius[:count],
         items.things[:count],
+        items.translation[:count],
         {k: v for k, v in items.outlines.items() if k < count},
     )

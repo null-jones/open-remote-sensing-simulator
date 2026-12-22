@@ -162,3 +162,53 @@ def test_a_polygon_below_the_ground_is_not_called_centred() -> None:
     assert "translation_m z = 0 (now -1)" in found
     assert "base_m above its origin" in found
     assert "centred" not in found
+
+
+def test_the_move_is_given_in_the_objects_own_translation() -> None:
+    # outlines in absolute coordinates, both objects at translation 0
+    found = codes(
+        {
+            "house": outline(house(rect(500, 300, 510, 310))),
+            "shed": outline(house(rect(508, 302, 512, 304), top=3.0)),
+        }
+    )["objects_overlap"]
+    assert "move shed 2 m east (translation_m x 0 to 2)" in found
+
+
+def test_an_off_centre_mesh_is_moved_from_its_own_translation() -> None:
+    mesh = {"type": "mesh", "path": "a.obj"}
+    built = scene(
+        {
+            "big": (box(10, 10, 10), at(0, 0, 5), "building"),
+            "off": (mesh, at(1, 0, 0), "vehicle"),
+        }
+    )
+    report = check_geometry(built, mesh_bounds={"a.obj": ((3, -1, 0), (5, 1, 8))})
+    (problem,) = [p for p in report.problems if p.code == "objects_overlap"]
+    # its box is from x = 4 to 6, the other's edge is at 5
+    assert "move off 1 m east (translation_m x 1 to 2)" in problem.message
+
+
+def test_pairs_beyond_the_work_limit_are_said_not_to_be_checked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("orss.services.geometry.pairs.MAX_FOOTPRINT_WORK", 4_000)
+    # five-cornered, so that they are not judged by the quick way
+    shape = [[0, 0], [4, 0], [5, 2], [4, 4], [0, 4]]
+    report = check_geometry(scene({f"h{k}": outline(house(shape), k * 0.1) for k in range(4)}))
+    (note,) = [n for n in report.notes if "not checked for overlap" in n]
+    assert "5 pairs" in note
+    (problem,) = [p for p in report.problems if p.code == "objects_overlap"]
+    assert problem.count == 1
+    assert "floating" not in {p.code for p in report.problems}
+
+
+def test_a_pile_of_rectangles_is_checked_whole() -> None:
+    pile = {f"h{k}": outline(house(rect(0, 0, 10, 10)), k * 0.01) for k in range(200)}
+    took = time.process_time()
+    report = check_geometry(scene(pile))
+    # 19,900 pairs at once, about 0.2 s; one at a time they took over 5 s
+    assert time.process_time() - took < 4.0
+    assert not report.notes
+    (problem,) = [p for p in report.problems if p.code == "objects_overlap"]
+    assert problem.count == 200 * 199 // 2

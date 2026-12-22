@@ -1,11 +1,12 @@
 """The extruded_polygon geometry in the scene document (WP-2.10b-3)."""
 
+import math
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
-from orss.errors import SpecLoadError
+from orss.errors import SpecLoadError, SpecValidationError
 from orss.scene.scatter import expand_scatter
 from orss.scene.spec import SceneSpec
 from orss.scene.spec.common import MAX_SCENE_CORNERS
@@ -171,3 +172,29 @@ def test_scattered_objects_stand_in_the_yard_but_not_in_the_building(turn: float
     local = [(y, -x) if turn else (x, y) for x, y, _ in cars]
     assert not any((y < 10) or (x < 10) for x, y in local if 0 <= x <= 30 and 0 <= y <= 30)
     assert any(x < 25 and y < 25 for x, y in local)  # the yard, inside the bounding box
+
+
+def test_scatter_charges_an_outline_by_its_corners(monkeypatch: pytest.MonkeyPatch) -> None:
+    ring = [[20 * math.cos(k / 100), 20 * math.sin(k / 100)] for k in range(600)]
+    car = {
+        "geometry": {"type": "box", "size_m": [2, 1, 1]},
+        "material": "plain",
+        "semantic_class": "vehicle",
+    }
+    data = _scene(
+        {"geometry": {"type": "extruded_polygon", "outer_m": ring, "top_m": 3}},
+        scatter={
+            "cars": {
+                "choices": [car],
+                "region": {"type": "rectangle", "size_m": [50, 50]},
+                "count": 40,
+                "seed": 2,
+            }
+        },
+    )
+    scene = SceneSpec.model_validate(data)
+    expand_scatter(scene, {})
+    # enough for thousands of looks at a box, not for 40 at an outline of 600 corners
+    monkeypatch.setattr("orss.scene.scatter.MAX_CHECKS", 10_000)
+    with pytest.raises(SpecValidationError):
+        expand_scatter(scene, {})
