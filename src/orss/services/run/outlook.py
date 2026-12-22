@@ -8,7 +8,7 @@ import os
 from pydantic import BaseModel, ConfigDict
 
 from orss.services.geometry import check_project_run
-from orss.services.run.estimate import estimate_run
+from orss.services.run.estimate import estimate_run, run_camera
 
 __all__ = ["RunBand", "RunBands", "RunTimes", "TimeRange", "run_bands", "run_times"]
 
@@ -29,6 +29,9 @@ class TimeRange(_Model):
 class RunTimes(_Model):
     preview: TimeRange
     full: TimeRange
+    preview_gsd_m: float
+    """A pixel on the ground straight down, m: a preview's are larger than the sensor's."""
+    full_gsd_m: float
 
 
 class RunBand(_Model):
@@ -59,7 +62,12 @@ def run_times(root: str | os.PathLike[str], run_name: str) -> RunTimes:
             low_s=estimate.time_s, typical_s=estimate.typical_s, high_s=estimate.time_max_s
         )
 
-    return RunTimes(preview=at(True), full=at(False))
+    return RunTimes(
+        preview=at(True),
+        full=at(False),
+        preview_gsd_m=run_camera(bundle, True).nadir_gsd_m,
+        full_gsd_m=run_camera(bundle, False).nadir_gsd_m,
+    )
 
 
 def run_bands(root: str | os.PathLike[str], run_name: str) -> RunBands:

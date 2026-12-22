@@ -31,22 +31,21 @@ type Run = {
   } | null;
 };
 
-const VIEW = ['sensor_altitude_m', 'view_zenith_deg', 'view_azimuth_deg'] as const;
+/** What of a run is fitted to its sensor and comes back with it. */
+export type Fitted = { sensor_altitude_m?: number; spectral_grid?: unknown };
 
-/** What of a run is fitted to its sensor, to give it back when that sensor is chosen again. */
-export type Fitted = {
-  view: Partial<Record<(typeof VIEW)[number], number>>;
-  spectral_grid?: unknown;
-  outputs?: string[];
-};
+export const fittedOf = (run: Run): Fitted => ({
+  sensor_altitude_m: run.acquisition?.sensor_altitude_m ?? undefined,
+  spectral_grid: run.spectral_grid ?? undefined,
+});
 
-export function fittedOf(run: Run): Fitted {
-  const view: Fitted['view'] = {};
-  for (const name of VIEW) {
-    const value = run.acquisition?.[name];
-    if (typeof value === 'number') view[name] = value;
-  }
-  return { view, spectral_grid: run.spectral_grid, outputs: run.outputs ?? undefined };
+/**
+ * What a sensor was left with, if it may come back: only when the run still holds what the last
+ * switch wrote. Otherwise somebody has set these since, and theirs stands.
+ */
+export function restorable(run: Run, left?: Fitted, wrote?: Fitted): Fitted | undefined {
+  if (!left || !wrote) return undefined;
+  return JSON.stringify(fittedOf(run)) === JSON.stringify(wrote) ? left : undefined;
 }
 
 /** Whether a sensor's figures of light become numbers: it needs optics and a detector. */
@@ -61,22 +60,30 @@ export function chosen(choice: SensorChoice, sensor: RunSensor): boolean {
     : sensor.path === `sensors/${choice.document}.yaml`;
 }
 
+/** A preset is a satellite: it flies at its own orbit and looks straight down. */
+const isSatellite = (choice: SensorChoice) => 'preset' in choice;
+
+/** Whether turning to `choice` takes a tilt of the view away. */
+export const dropsView = (run: Run, choice: SensorChoice) =>
+  isSatellite(choice) &&
+  (run.acquisition?.view_zenith_deg != null || run.acquisition?.view_azimuth_deg != null);
+
 /**
  * The merge patch that turns a run to another sensor. What was fitted to the sensor before goes
- * with it: the spectral grid, the altitude it was flown at, and raw numbers if the new one
- * cannot give them. With `before`, what the new sensor had when it was left comes back.
+ * with it: the spectral grid, the altitude it was flown at, raw numbers if the new one cannot
+ * give them, and for a satellite the tilt. With `before`, the altitude and grid that the new
+ * sensor had when it was left come back.
  */
 export function sensorPatch(run: Run, choice: SensorChoice, numbers: boolean, before?: Fitted) {
   const view: Record<string, number | null> = {};
-  if (run.acquisition?.sensor_altitude_m) view['sensor_altitude_m'] = null;
-  if (before)
-    for (const name of VIEW) {
-      const value = before.view[name] ?? null;
-      if (value !== (run.acquisition?.[name] ?? null)) view[name] = value;
-      else delete view[name];
-    }
-  const without = !numbers ? run.outputs?.filter((o) => o !== 'dn') : run.outputs;
-  const outputs = before ? before.outputs : without;
+  const altitude = before?.sensor_altitude_m ?? null;
+  if (altitude !== (run.acquisition?.sensor_altitude_m ?? null))
+    view['sensor_altitude_m'] = altitude;
+  if (dropsView(run, choice)) {
+    view['view_zenith_deg'] = null;
+    view['view_azimuth_deg'] = null;
+  }
+  const outputs = numbers ? run.outputs : run.outputs?.filter((o) => o !== 'dn');
   const grid = before?.spectral_grid ?? null;
   return {
     sensor:

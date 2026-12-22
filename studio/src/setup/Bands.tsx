@@ -5,6 +5,24 @@ import { Info, Panel, Value } from '../ui';
 
 const TICKS_NM = [500, 1000, 1500, 2000];
 
+type Band = { id: string; center_nm: number; fwhm_nm: number };
+
+/** Where the bands stand on a strip 1000 wide, and the wavelengths at its ends: the solar range,
+ * widened for a sensor that goes beyond it. */
+export function strip(bands: readonly Band[]) {
+  const first = bands[0];
+  const last = bands.at(-1);
+  const from = Math.min(400, first ? first.center_nm - first.fwhm_nm : 400);
+  const to = Math.max(2500, last ? last.center_nm + last.fwhm_nm : 2500);
+  const x = (nm: number) => ((nm - from) / (to - from)) * 1000;
+  const marks = bands.map((b) => ({
+    id: b.id,
+    x: x(b.center_nm - b.fwhm_nm / 2),
+    width: Math.max((b.fwhm_nm / (to - from)) * 1000, 3),
+  }));
+  return { marks, x };
+}
+
 /** Every band of the run's sensor on one line of wavelengths. */
 export function Bands({ slug, run, stamp }: { slug: string; run: string; stamp: string }) {
   const answer = useQuery({
@@ -20,10 +38,7 @@ export function Bands({ slug, run, stamp }: { slug: string; run: string; stamp: 
   const bands = answer.data?.bands ?? [];
   const first = bands[0];
   const last = bands.at(-1);
-  // The solar range, widened for a sensor that goes beyond it.
-  const from = Math.min(400, first ? first.center_nm - first.fwhm_nm : 400);
-  const to = Math.max(2500, last ? last.center_nm + last.fwhm_nm : 2500);
-  const x = (nm: number) => ((nm - from) / (to - from)) * 1000;
+  const { marks, x } = strip(bands);
   return (
     <Panel
       title="Bands"
@@ -45,13 +60,8 @@ export function Bands({ slug, run, stamp }: { slug: string; run: string; stamp: 
         }
       >
         <svg viewBox="0 0 1000 1" preserveAspectRatio="none" aria-hidden="true">
-          {bands.map((b) => (
-            <rect
-              key={b.id}
-              x={x(b.center_nm - b.fwhm_nm / 2)}
-              width={Math.max((b.fwhm_nm / (to - from)) * 1000, 3)}
-              height="1"
-            />
+          {marks.map((m) => (
+            <rect key={m.id} x={m.x} width={m.width} height="1" />
           ))}
         </svg>
         <span className="setup-ticks" aria-hidden="true">

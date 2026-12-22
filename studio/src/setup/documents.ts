@@ -1,8 +1,9 @@
 /** The documents behind Set up: read at their head, and changed one value at a time. */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRef } from 'react';
 
-import { api, ApiFailure, unwrap, type Kind } from '../api/client';
+import { api, ApiFailure, Unreachable, unwrap, type Kind } from '../api/client';
+import { projectHref } from '../components/ui';
+import { navigate } from '../lib/router';
 import { toasts } from '../ui';
 
 export type Stored = {
@@ -15,6 +16,75 @@ const key = (slug: string, kind: Kind, name: string) => ['setup-document', slug,
 /** Changes on their way, by document: until the last has arrived, what is shown is ahead of
  * the server and must not be read back over. */
 const pending = new Map<string, number>();
+
+/** Work on its way to each project's documents; true when it arrived. */
+const under = new Map<string, Set<Promise<boolean>>>();
+
+const leaving = (event: BeforeUnloadEvent) => event.preventDefault();
+
+/** Holds the page open, and a simulation back, until `work` has ended. */
+export function track(slug: string, work: Promise<boolean>): void {
+  const set = under.get(slug) ?? new Set();
+  under.set(slug, set.add(work));
+  if (typeof window !== 'undefined') window.addEventListener('beforeunload', leaving);
+  void work.finally(() => {
+    set.delete(work);
+    if (![...under.values()].some((w) => w.size))
+      if (typeof window !== 'undefined') window.removeEventListener('beforeunload', leaving);
+  });
+}
+
+/** Waits for everything on its way; false if any of it did not arrive. */
+export async function saved(slug: string): Promise<boolean> {
+  let all = true;
+  for (let set = under.get(slug); set?.size; set = under.get(slug))
+    all = (await Promise.all(set)).every(Boolean) && all;
+  return all;
+}
+
+/** Why a change did not arrive, in a few words. */
+export function saveFailure(error: unknown): string {
+  if (error instanceof Unreachable) return 'Save not confirmed: check the value';
+  if (error instanceof ApiFailure) {
+    if (error.info.code === 'document_edited') return 'Edited on disk: not saved';
+    if (error.status === 409) return 'Changed elsewhere: reloaded';
+  }
+  return `Not saved: ${error instanceof Error ? error.message : String(error)}`;
+}
+
+/** Saves run one after another, whichever part of the page asked. */
+let chain = Promise.resolve();
+/** Our own saves: which revision followed which. */
+const followed = new Map<string, string>();
+/** Takes back the last saved choice, once. */
+let takeBack: (() => void) | undefined;
+
+export function undoLast(): boolean {
+  const run = takeBack;
+  takeBack = undefined;
+  run?.();
+  return !!run;
+}
+
+/** News and Undo belong to the project and run they were made in. */
+export function forget(): void {
+  takeBack = undefined;
+  toasts.clear();
+}
+
+/** Puts `revision` back, unless somebody has changed the document since `after`. */
+export function restore(
+  path: { slug: string; kind: Kind; name: string },
+  revision: string,
+  after: string,
+) {
+  return unwrap(
+    api.POST('/api/v1/projects/{slug}/documents/{kind}/{name}/restore', {
+      params: { path },
+      body: { revision, base_revision: after, author: 'studio', message: 'Undo' },
+    }),
+  );
+}
 
 export function useStored(slug: string, kind: Kind, name: string | undefined) {
   return useQuery({
@@ -49,9 +119,6 @@ export function merged(target: unknown, patch: unknown): unknown {
  */
 export function useSave(slug: string) {
   const client = useQueryClient();
-  const chain = useRef(Promise.resolve());
-  // Our own saves: which revision followed which.
-  const followed = useRef(new Map<string, string>());
 
   const refresh = (kind: Kind, name: string) =>
     Promise.all([
@@ -59,21 +126,26 @@ export function useSave(slug: string) {
       client.invalidateQueries({ queryKey: ['documents', slug] }),
     ]);
 
-  const failed = (error: unknown) => {
-    const conflict = error instanceof ApiFailure && error.status === 409;
-    toasts.show(
-      conflict
-        ? 'Changed elsewhere: reloaded'
-        : `Not saved: ${error instanceof Error ? error.message : String(error)}`,
-      { bad: true },
-    );
+  const failed = (error: unknown, kind: Kind, name: string) => {
+    const edited = error instanceof ApiFailure && error.info.code === 'document_edited';
+    toasts.show(saveFailure(error), {
+      bad: true,
+      action: edited
+        ? {
+            label: 'Review',
+            run: () => navigate(projectHref(slug, 'documents', kind, name)),
+          }
+        : undefined,
+    });
   };
 
-  const queue = (work: () => Promise<void>) => {
-    chain.current = chain.current.then(work);
+  const queue = (work: () => Promise<boolean>) => {
+    const done = chain.then(work);
+    chain = done.then(() => undefined);
+    track(slug, done);
   };
 
-  return (kind: Kind, name: string, patch: Record<string, unknown>) => {
+  return (kind: Kind, name: string, patch: Record<string, unknown>, news = 'Saved') => {
     const queryKey = key(slug, kind, name);
     const seen = client.getQueryData<Stored>(queryKey);
     if (!seen) return;
@@ -88,7 +160,8 @@ export function useSave(slug: string) {
     pending.set(id, (pending.get(id) ?? 0) + 1);
     queue(async () => {
       let base = seen.revision.revision_id;
-      for (let next; (next = followed.current.get(base));) base = next;
+      for (let next; (next = followed.get(base));) base = next;
+      let arrived = true;
       try {
         const saved = await unwrap(
           api.PATCH('/api/v1/projects/{slug}/documents/{kind}/{name}', {
@@ -105,39 +178,33 @@ export function useSave(slug: string) {
         );
         const after = saved.revision!.revision_id;
         if (after !== base) {
-          followed.current.set(base, after);
+          followed.set(base, after);
           const lost = saved.issues.find((i) => i.code.startsWith('comments_'));
-          toasts.show(lost ? `Saved. ${lost.message}` : 'Saved', {
-            action: {
-              label: 'Undo',
-              run: () =>
-                queue(async () => {
-                  try {
-                    const back = await unwrap(
-                      api.POST('/api/v1/projects/{slug}/documents/{kind}/{name}/restore', {
-                        params: { path },
-                        body: {
-                          revision: base,
-                          base_revision: after,
-                          author: 'studio',
-                          message: 'Undo',
-                        },
-                      }),
-                    );
-                    followed.current.set(after, back.revision!.revision_id);
-                  } catch (error) {
-                    failed(error);
-                  }
-                  await refresh(kind, name);
-                }),
-            },
+          const undo = () =>
+            queue(async () => {
+              let back = true;
+              try {
+                const restored = await restore(path, base, after);
+                followed.set(after, restored.revision!.revision_id);
+              } catch (error) {
+                failed(error, kind, name);
+                back = false;
+              }
+              await refresh(kind, name);
+              return back;
+            });
+          takeBack = undo;
+          toasts.show(lost ? `${news}. ${lost.message}` : news, {
+            action: { label: 'Undo', run: () => void (takeBack === undo ? undoLast() : undo()) },
           });
         }
       } catch (error) {
-        failed(error);
+        failed(error, kind, name);
+        arrived = false;
       }
       pending.set(id, pending.get(id)! - 1);
       if (!pending.get(id)) await refresh(kind, name);
+      return arrived;
     });
   };
 }

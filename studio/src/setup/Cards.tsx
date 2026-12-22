@@ -11,9 +11,11 @@ import type { TopView } from '../scene3d/View3D';
 import { icons, Info, toasts } from '../ui';
 import {
   chosen,
+  dropsView,
   fittedOf,
   givesNumbers,
   inPixels,
+  restorable,
   SCENES,
   SENSORS,
   sensorPatch,
@@ -22,14 +24,11 @@ import {
   type RunSensor,
   type SensorChoice,
 } from './choices';
+import { merged, saveFailure, track } from './documents';
 import { Fold } from './Fold';
 import { fileStem, sceneTitle, sensorTitle } from './names';
-import { averaged, pixelsAcross } from './pixels';
-
-const pictures = import.meta.glob<string>('./pictures/*.webp', {
-  eager: true,
-  import: 'default',
-});
+import { pictureOf } from './pictures';
+import { coarse } from './pixels';
 
 type RunData = Parameters<typeof sensorPatch>[0] & {
   scene: { path: string };
@@ -55,9 +54,11 @@ function gsdOf({ camera, platform }: SensorData): number | undefined {
 const altitudeOf = ({ camera, platform }: SensorData) =>
   camera?.pixel_pitch_um ? platform?.altitude_m : undefined;
 
-/** What a run's sensor had when it was left, kept while the tab is open. */
+/** What a run's sensor had when it was left, and what the last switch wrote into the run; both
+ * kept while the tab is open. */
 const memory = (slug: string, run: string, { preset, path }: RunSensor) =>
   `orss.fitted.${slug}.${run}.${preset ?? path}`;
+const written = (slug: string, run: string) => `orss.switched.${slug}.${run}`;
 
 const refOf = (choice: SensorChoice): RunSensor =>
   'preset' in choice ? { preset: choice.preset } : { path: `sensors/${choice.document}.yaml` };
@@ -144,12 +145,10 @@ function Coarse({ view, gsdM }: { view?: TopView; gsdM?: number }) {
     const canvas = ref.current;
     if (!canvas || !view || gsdM === undefined) return;
     const { width, height } = view.picture;
-    const columns = pixelsAcross(PATCH_M, gsdM, width);
-    const rows = Math.max(1, Math.round((columns * height) / width));
     const source = view.picture.getContext('2d')!.getImageData(0, 0, width, height);
-    const small = averaged(source, columns, rows);
-    Object.assign(canvas, { width: columns, height: rows });
-    const image = new ImageData(columns, rows);
+    const small = coarse(source, PATCH_M, gsdM);
+    Object.assign(canvas, { width: small.columns, height: small.rows });
+    const image = new ImageData(small.columns, small.rows);
     image.data.set(small.data);
     canvas.getContext('2d')!.putImageData(image, 0, 0);
   }, [view, gsdM]);
@@ -176,13 +175,25 @@ export function Cards(props: {
   data: RunData;
   /** The ground size of the run's own pixel, from the check. */
   gsdM?: number;
+  /** The same at the quality chosen: a quick picture has larger pixels. */
+  shownGsdM?: number;
   view?: TopView;
   disabled: boolean;
-  save: (kind: Kind, name: string, patch: Record<string, unknown>) => void;
+  save: (kind: Kind, name: string, patch: Record<string, unknown>, news?: string) => void;
 }) {
   const { slug, data } = props;
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The card just chosen is off while its change is on the way, which drops the focus.
+  const chosenCard = useRef<string>(undefined);
+  useEffect(() => {
+    if (busy || !chosenCard.current) return;
+    const card = document.querySelector<HTMLElement>(
+      `.setup-card[data-file="${chosenCard.current}"]`,
+    );
+    if (document.activeElement === document.body) card?.focus();
+    if (document.activeElement === card) chosenCard.current = undefined;
+  });
   const documents = useQuery({
     queryKey: ['documents', slug],
     queryFn: () =>
@@ -219,22 +230,34 @@ export function Cards(props: {
   });
 
   const sceneFile = fileStem(data.scene.path);
+  // The view from above is of the scene it was drawn for, until the next one arrives.
+  const [seen, setSeen] = useState({ view: props.view, sceneFile });
+  if (seen.view !== props.view) setSeen({ view: props.view, sceneFile });
+  const fresh = seen.view === props.view && seen.sceneFile === sceneFile;
   const disabled = props.disabled || busy || !documents.data;
-  const change = async (kind: Kind, name: string | undefined, patch: object) => {
+  const change = (kind: Kind, name: string | undefined, patch: object, news?: string) =>
+    track(slug, copyAndSave(kind, name, patch, news));
+  const copyAndSave = async (
+    kind: Kind,
+    name: string | undefined,
+    patch: object,
+    news?: string,
+  ) => {
     setBusy(true);
+    let arrived = true;
     try {
       // A shipped example is copied in the first time it is chosen.
       if (name && !names(kind).includes(name)) {
         await copyExample(slug, kind, name);
         await documents.refetch();
       }
-      props.save('run', props.run, patch as Record<string, unknown>);
+      props.save('run', props.run, patch as Record<string, unknown>, news);
     } catch (error) {
-      toasts.show(`Not changed: ${error instanceof Error ? error.message : String(error)}`, {
-        bad: true,
-      });
+      toasts.show(saveFailure(error), { bad: true });
+      arrived = false;
     }
     setBusy(false);
+    return arrived;
   };
 
   // The scenes: the one in use first, the rest behind the arrow.
@@ -273,14 +296,15 @@ export function Cards(props: {
           chosen={current}
           disabled={disabled}
           onChoose={() => {
+            chosenCard.current = scene.name;
             setMore(false);
-            void change('scene', scene.shipped ? scene.name : undefined, {
+            change('scene', scene.shipped ? scene.name : undefined, {
               scene: { path: `scenes/${scene.name}.yaml` },
             });
           }}
         >
           {scene.shipped ? (
-            <img src={pictures[`./pictures/${scene.name}.webp`]} alt="" />
+            <img src={pictureOf(scene.name)} alt="" />
           ) : (
             <Own slug={slug} name={scene.name} view={current ? props.view : undefined} />
           )}
@@ -344,15 +368,21 @@ export function Cards(props: {
                 <Link to={projectHref(slug, 'documents', 'run', props.run)}>Open the run</Link>
               </p>
             </Info>
-            {gsd !== undefined && <span>{inPixels(gsd, props.view?.classes ?? [])}</span>}
+            {gsd !== undefined && (
+              <span>{inPixels(props.shownGsdM ?? gsd, (fresh && props.view?.classes) || [])}</span>
+            )}
             <span className="setup-preview">Preview</span>
           </header>
           <div className="setup-cards">
             {sensors.map((choice, i) => {
               const fact = facts[i]?.data;
               // What choosing it would give: at the altitude it was left at, if it was.
-              const before = recall(memory(slug, props.run, refOf(choice)));
-              const altitude = before?.view.sensor_altitude_m;
+              const before = restorable(
+                data,
+                recall(memory(slug, props.run, refOf(choice))),
+                recall(written(slug, props.run)),
+              );
+              const altitude = before?.sensor_altitude_m;
               const scale = altitude && fact?.altitude ? altitude / fact.altitude : 1;
               const size = i === at ? gsd : fact?.gsd === undefined ? undefined : fact.gsd * scale;
               return (
@@ -364,14 +394,21 @@ export function Cards(props: {
                   chosen={i === at}
                   disabled={disabled || !fact}
                   onChoose={() => {
+                    chosenCard.current = 'preset' in choice ? choice.preset : choice.document;
+                    const patch = sensorPatch(data, choice, !!fact?.numbers, before);
                     sessionStorage.setItem(
                       memory(slug, props.run, data.sensor),
                       JSON.stringify(fittedOf(data)),
                     );
-                    void change(
+                    sessionStorage.setItem(
+                      written(slug, props.run),
+                      JSON.stringify(fittedOf(merged(data, patch) as RunData)),
+                    );
+                    change(
                       'sensor',
                       'document' in choice && choice.shipped ? choice.document : undefined,
-                      sensorPatch(data, choice, !!fact?.numbers, before),
+                      patch,
+                      dropsView(data, choice) ? 'Saved: view straight down' : undefined,
                     );
                   }}
                 >

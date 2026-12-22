@@ -3958,13 +3958,23 @@
           "full": {
             "$ref": "#/components/schemas/TimeRange"
           },
+          "full_gsd_m": {
+            "title": "Full Gsd M",
+            "type": "number"
+          },
           "preview": {
             "$ref": "#/components/schemas/TimeRange"
+          },
+          "preview_gsd_m": {
+            "title": "Preview Gsd M",
+            "type": "number"
           }
         },
         "required": [
           "preview",
-          "full"
+          "full",
+          "preview_gsd_m",
+          "full_gsd_m"
         ],
         "title": "RunTimes",
         "type": "object"

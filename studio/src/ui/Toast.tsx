@@ -45,6 +45,13 @@ export function createToasts() {
       return toast.id;
     },
     close,
+    /** Everything goes, bad news too: it was about something that is no longer shown. */
+    clear() {
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+      held = false;
+      set([]);
+    },
     /** While the pointer or the focus is on the toasts, none leaves. */
     hold(on: boolean) {
       held = on;

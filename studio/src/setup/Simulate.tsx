@@ -1,63 +1,28 @@
 /** The next step: simulate the run shown, quickly or at full quality. */
-import { useMutation, useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
 
 import { api, unwrap } from '../api/client';
-import { useRunReport } from '../checks/report';
+import type { Report } from '../checks/report';
 import { MaterialsNotice } from '../components/MaterialsNotice';
 import { Failure, projectHref } from '../components/ui';
-import { useWork } from '../frame/useWork';
 import { useOnce } from '../lib/once';
 import { navigate } from '../lib/router';
 import { Button, icons, Info, Segmented } from '../ui';
-
-type Quality = 'quick' | 'full';
-
-/** One rounded figure: "15 s", "4 min". */
-export const span = (seconds: number) => {
-  if (seconds >= 90) return `${Math.round(seconds / 60)} min`;
-  return `${seconds < 10 ? Math.max(1, Math.round(seconds)) : Math.round(seconds / 5) * 5} s`;
-};
-
-/** Quick until the project has its first picture; then whatever was chosen last there. */
-function useQuality(slug: string, project: string) {
-  const key = `orss.quality.${project}`;
-  const hasPicture = useWork(slug).products.length > 0;
-  const [chosen, setChosen] = useState<Quality>();
-  const kept = localStorage.getItem(key);
-  const quality: Quality = chosen ?? (hasPicture && kept === 'full' ? 'full' : 'quick');
-  const choose = (value: Quality) => {
-    setChosen(value);
-    localStorage.setItem(key, value);
-  };
-  return [quality, choose] as const;
-}
+import { saved } from './documents';
+import { qualityLabel, refused, simulateState, span, type Quality, type useTimes } from './quality';
 
 export function Simulate(props: {
   slug: string;
-  project: string;
   run: string;
-  stamp: string;
+  report: Report | undefined;
+  /** The check could not be made: the documents have errors. */
+  broken: boolean;
+  times: ReturnType<typeof useTimes>['data'];
+  quality: Quality;
+  onQuality: (quality: Quality) => void;
   blocked: boolean;
 }) {
-  const { slug, run, stamp } = props;
-  const report = useRunReport(slug, run, stamp);
-  const times = useQuery({
-    queryKey: ['run-estimate', slug, run, stamp],
-    placeholderData: (before) => before,
-    queryFn: () =>
-      unwrap(
-        api.GET('/api/v1/projects/{slug}/runs/{name}/estimate', {
-          params: { path: { slug, name: run } },
-        }),
-      ),
-  });
-  const [wanted, choose] = useQuality(slug, props.project);
-  // What cannot run is off, and the other quality is taken if that one can.
-  const refused = (q: Quality) =>
-    report.data?.qualities[q === 'quick' ? 'preview' : 'full'].can_run === false;
-  const other = wanted === 'quick' ? 'full' : 'quick';
-  const quality = refused(wanted) && !refused(other) ? other : wanted;
+  const { slug, run, report, times, quality } = props;
   const once = useOnce();
   const start = useMutation({
     mutationFn: (preview: boolean) =>
@@ -75,25 +40,33 @@ export function Simulate(props: {
     onSuccess: (job) => navigate(projectHref(slug, 'runs', job.job_id)),
     onSettled: once.done,
   });
-  const problem = report.data?.materials_problem;
-  const off =
-    !report.data ||
-    !!report.error ||
-    !!problem ||
-    refused(quality) ||
-    props.blocked ||
-    start.isPending;
-  const each = { quick: times.data?.preview, full: times.data?.full };
-  const label = (name: string, q: Quality) =>
-    each[q] ? `${name} · ${span(each[q].typical_s)}` : name;
+  const problem = report?.materials_problem;
+  const state = simulateState(report, quality, props.broken, props.blocked);
+  const off = state.off || start.isPending;
+  const each = { quick: times?.preview, full: times?.full };
   const chosen = each[quality];
+  const unfit = (['quick', 'full'] as const).filter((q) => refused(report, q));
+  // What was just changed goes first: the job takes the documents as they stand.
+  const go = () =>
+    once.start(() => {
+      const bad = document.querySelector<HTMLElement>('.setup [aria-invalid="true"]');
+      if (bad) {
+        bad.focus();
+        once.done();
+        return;
+      }
+      void saved(slug).then((all) => {
+        if (all) start.mutate(quality === 'quick');
+        else once.done();
+      });
+    });
   return (
     <div className="setup-next">
       {problem && <MaterialsNotice problem={problem} />}
       {/* The picture says why, in full; this says that it is the reason here too. */}
-      {report.error && (
+      {state.why && (
         <p className="setup-why" role="note">
-          The documents have errors.
+          {state.why}
         </p>
       )}
       {start.error && <Failure title="Not started." error={start.error} />}
@@ -101,17 +74,25 @@ export function Simulate(props: {
         <Segmented
           label="Quality"
           value={quality}
-          onChange={choose}
+          onChange={props.onQuality}
           options={[
-            { value: 'quick', label: label('Quick', 'quick'), disabled: refused('quick') },
-            { value: 'full', label: label('Full', 'full'), disabled: refused('full') },
+            {
+              value: 'quick',
+              label: qualityLabel('Quick', each.quick),
+              disabled: refused(report, 'quick'),
+            },
+            {
+              value: 'full',
+              label: qualityLabel('Full', each.full),
+              disabled: refused(report, 'full'),
+            },
           ]}
         />
-        <Info title="Quality" severity={refused('quick') || refused('full') ? 'caution' : 'note'}>
-          {(['quick', 'full'] as const).filter(refused).map((q) => (
+        <Info title="Quality" severity={unfit.length ? 'caution' : 'note'}>
+          {unfit.map((q) => (
             <p key={q}>
               {q === 'quick' ? 'Quick' : 'Full'} cannot run:{' '}
-              {report.data!.qualities[q === 'quick' ? 'preview' : 'full'].reason}
+              {report!.qualities[q === 'quick' ? 'preview' : 'full'].reason}
             </p>
           ))}
           <p>Quick is smaller and noisier. Full is the sensor’s own pixels and samples.</p>
@@ -123,13 +104,7 @@ export function Simulate(props: {
           )}
         </Info>
       </div>
-      <Button
-        kind="main"
-        wide
-        icon={<icons.PlayIcon />}
-        disabled={off}
-        onClick={() => once.start(() => start.mutate(quality === 'quick'))}
-      >
+      <Button kind="main" wide icon={<icons.PlayIcon />} disabled={off} onClick={go}>
         Simulate
       </Button>
     </div>

@@ -40,6 +40,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
   direction,
   legend,
+  onlyTooSmall,
   pixelLines,
   sunDirection,
   toWorld,
@@ -97,6 +98,8 @@ export class Stage {
   private scene = new Scene();
   private content = new Group();
   private marks = new Group();
+  /** With the details open, what is merely small is outlined too. */
+  private allMarks = false;
   private selection = new Group();
   private footprint = new Group();
   private surround = new Group();
@@ -466,11 +469,23 @@ export class Stage {
     return lines;
   }
 
+  markAll(on: boolean) {
+    if (on === this.allMarks) return;
+    this.allMarks = on;
+    if (!this.info) return;
+    this.marks.clear();
+    this.drawMarks();
+    this.render();
+  }
+
   private drawMarks() {
     const standIns = this.copies.filter((c) => c.extras.placeholder);
     for (const copy of standIns.slice(0, MAX_STAND_IN_OUTLINES))
       this.marks.add(this.outline(copy, STAND_IN));
-    const bad = new Set(this.info!.objects.filter((o) => o.problems.length).map((o) => o.id));
+    const flagged = this.info!.objects.filter(
+      (o) => o.problems.length && (this.allMarks || !onlyTooSmall(o.problems)),
+    );
+    const bad = new Set(flagged.map((o) => o.id));
     const seen = new Set<string>();
     for (const copy of this.copies) {
       if (!bad.has(copy.extras.id) || seen.has(copy.extras.id)) continue;

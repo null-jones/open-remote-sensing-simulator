@@ -279,6 +279,9 @@ def test_estimate_and_bands_of_a_saved_run(client: httpx.Client, run: None) -> N
         assert 0 < t["low_s"] < t["typical_s"] < t["high_s"]
     # Full quality traces eight times the samples of a preview.
     assert times["full"]["low_s"] > times["preview"]["low_s"]
+    # Sentinel-2's pixel is 10 m; a preview keeps the ground and takes at most 320 pixels a side.
+    assert times["full_gsd_m"] == pytest.approx(10.0, rel=1e-3, abs=0)
+    assert times["preview_gsd_m"] >= times["full_gsd_m"]
 
     bands = client.get(f"{RUN}/bands").json()["bands"]
     # Sentinel-2 MSI has 13 bands; B4, red, is centred near 665 nm (ESA, S2 spectral responses).

@@ -94,3 +94,8 @@ export const metres = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(1) : v.toFi
 export function place(east: number, north: number): string {
   return `${metres(Math.abs(east))} m ${east < 0 ? 'west' : 'east'}, ${metres(Math.abs(north))} m ${north < 0 ? 'south' : 'north'}`;
 }
+
+/** Whether an object's only fault is being smaller than a pixel: what a coarse sensor makes of
+ * small things, and no error in the scene. */
+export const onlyTooSmall = (problems: readonly string[]) =>
+  problems.length > 0 && problems.every((p) => p.includes('smaller than a pixel'));

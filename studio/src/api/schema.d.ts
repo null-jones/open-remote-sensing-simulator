@@ -2612,7 +2612,11 @@ export interface components {
         /** RunTimes */
         RunTimes: {
             full: components["schemas"]["TimeRange"];
+            /** Full Gsd M */
+            full_gsd_m: number;
             preview: components["schemas"]["TimeRange"];
+            /** Preview Gsd M */
+            preview_gsd_m: number;
         };
         /**
          * SaveResult

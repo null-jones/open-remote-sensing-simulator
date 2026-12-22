@@ -39,3 +39,10 @@ export function averaged(picture: Pixels, columns: number, rows: number): Pixels
   }
   return { width: columns, height: rows, data: out };
 }
+
+/** A picture of `patchM` metres of ground as pixels of `gsdM` metres would hold it. */
+export function coarse(source: Parameters<typeof averaged>[0], patchM: number, gsdM: number) {
+  const columns = pixelsAcross(patchM, gsdM, source.width);
+  const rows = Math.max(1, Math.round((columns * source.height) / source.width));
+  return { columns, rows, data: averaged(source, columns, rows).data };
+}

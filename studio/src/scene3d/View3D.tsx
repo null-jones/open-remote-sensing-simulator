@@ -15,6 +15,7 @@ import {
   place,
   type Info,
   type ViewObject,
+  onlyTooSmall,
 } from './geometry';
 import { PATCH_M } from './patch';
 import { Simulated } from './Simulated';
@@ -328,9 +329,11 @@ function Scene3D({
       : 'Drawing';
 
   const runs = choices.filter((c) => c.startsWith('run/')).length;
-  const flagged = data?.objects.filter((o) => o.problems.length).length ?? 0;
+  const flagged =
+    data?.objects.filter((o) => o.problems.length && !onlyTooSmall(o.problems)).length ?? 0;
   // Something selected has its card, and without a picture the list is all there is.
   const open = wanted || selected !== undefined || !!framed || !!noWebGL;
+  useEffect(() => stage.current?.markAll(open), [open, drawn]);
   const details = (
     <button
       type="button"

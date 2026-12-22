@@ -1,10 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
+import { useLatest } from '../lib/latest';
 import { icons, Info, NumberField, Panel, Value } from '../ui';
+import { readAngle, type Hemispheres } from './angle';
+import { readClock } from './clock';
 import type { Change, Sun } from './sun';
 import { SunDial } from './SunDial';
 
-/** A time or a date: saved when the field is left or Enter is pressed, not at every digit. */
+/** A time or a date: saved when the field is left, goes away or Enter is pressed. */
 function Typed(props: {
   label: string;
   type: 'time' | 'date';
@@ -13,59 +16,128 @@ function Typed(props: {
   onChange: (value: string) => void;
 }) {
   const [draft, setDraft] = useState<string>();
+  const [refused, setRefused] = useState(false);
   const apply = () => {
     if (draft === undefined) return;
+    if (draft && !readClock(draft, props.type)) return setRefused(true);
     setDraft(undefined);
-    if (draft && draft !== props.value) props.onChange(draft);
+    if (draft && draft !== props.value) props.onChange(readClock(draft, props.type)!);
   };
+  const latest = useLatest(apply);
+  useEffect(() => () => latest.current(), [latest]);
   return (
-    <span className="ui-field">
+    <span className="ui-field" data-bad={refused || undefined}>
       <input
-        type={props.type}
+        // A plain field for the time: a browser's own writes "10:30 AM" beside "UTC".
+        type={props.type === 'date' ? 'date' : 'text'}
+        inputMode={props.type === 'time' ? 'numeric' : undefined}
+        size={props.type === 'time' ? 5 : undefined}
         aria-label={props.label}
+        aria-invalid={refused || undefined}
+        title={refused ? (props.type === 'time' ? 'HH:MM' : 'A year from 1900') : undefined}
         value={draft ?? props.value}
         disabled={props.disabled}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          setRefused(false);
+        }}
         onBlur={apply}
         onKeyDown={(e) => {
           if (e.key === 'Enter') apply();
-          if (e.key === 'Escape') setDraft(undefined);
+          if (e.key === 'Escape') {
+            setDraft(undefined);
+            setRefused(false);
+          }
         }}
       />
     </span>
   );
 }
 
-/** A latitude or longitude, shown without a sign and with its hemisphere's letter. A minus sign
- * typed (or a step past zero) goes to the other hemisphere. */
+/** A latitude or longitude: the number, and its hemisphere as a button that switches it. */
 function Angle(props: {
   label: string;
-  hemispheres: [string, string];
+  hemispheres: Hemispheres;
   limit: number;
   value: number;
   disabled: boolean;
   onChange: (value: number) => void;
 }) {
-  const sign = props.value < 0 ? -1 : 1;
+  const { hemispheres, value } = props;
+  const [draft, setDraft] = useState<string>();
+  const [problem, setProblem] = useState<string>();
+  const shown = Math.abs(value).toFixed(1);
+  const read = () => readAngle(draft!, hemispheres, props.limit, value);
+  const apply = () => {
+    if (draft === undefined) return;
+    const typed = read();
+    if ('problem' in typed) return setProblem(typed.problem);
+    setDraft(undefined);
+    // The number as shown is rounded: left as it was, it changes nothing.
+    if (draft !== shown && typed.value !== value) props.onChange(typed.value);
+  };
+  const latest = useLatest(apply);
+  useEffect(() => () => latest.current(), [latest]);
+  const step = (way: number) => {
+    setDraft(undefined);
+    setProblem(undefined);
+    const next = Math.round((value + way) * 10) / 10;
+    props.onChange(Math.min(Math.max(next, -props.limit), props.limit));
+  };
+  const side = hemispheres[value < 0 ? 1 : 0];
   return (
-    <NumberField
-      label={props.label}
-      hideLabel
-      unit={`° ${props.hemispheres[sign < 0 ? 1 : 0]}`}
-      min={-props.limit}
-      max={props.limit}
-      step={0.5}
-      digits={1}
-      disabled={props.disabled}
-      value={Math.abs(props.value)}
-      onChange={(typed) => props.onChange(sign * typed)}
-    />
+    <span className="setup-angle">
+      <span className="ui-field" data-bad={problem ? true : undefined}>
+        <input
+          aria-label={props.label}
+          aria-invalid={problem ? true : undefined}
+          title={problem}
+          inputMode="decimal"
+          autoComplete="off"
+          size={6}
+          value={draft ?? shown}
+          disabled={props.disabled}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setProblem(undefined);
+          }}
+          onBlur={apply}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') apply();
+            if (e.key === 'Escape') {
+              setDraft(undefined);
+              setProblem(undefined);
+            }
+            if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+              e.preventDefault();
+              step(e.key === 'ArrowUp' ? 0.5 : -0.5);
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="setup-side-letter"
+          aria-label={`${props.label} is ${side}: switch`}
+          disabled={props.disabled || value === 0}
+          onClick={() => props.onChange(-value)}
+        >
+          ° {side}
+        </button>
+      </span>
+      <span role="alert" className="ui-problem">
+        {problem}
+      </span>
+    </span>
   );
 }
 
+/** Degrees above the horizon, rounded. */
+export const heightOf = (zenithDeg: number | undefined) =>
+  zenithDeg === undefined ? undefined : Math.round(90 - zenithDeg);
+
 /** The height of the sun above the horizon, with its icon. */
 export function SunHeight({ zenithDeg }: { zenithDeg: number | undefined }) {
-  const height = zenithDeg === undefined ? undefined : Math.round(90 - zenithDeg);
+  const height = heightOf(zenithDeg);
   return (
     <span
       className="ui-row"
