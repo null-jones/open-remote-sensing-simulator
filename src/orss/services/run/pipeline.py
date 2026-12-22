@@ -32,7 +32,7 @@ from PIL import Image
 from orss import __version__
 from orss.atmosphere.model import AtmosphereTables
 from orss.core import SpectralGrid
-from orss.errors import RenderError, RunOutputError
+from orss.errors import RenderError, RunResourceError
 from orss.instrument import (
     NO_DATA_DN,
     DetectorParameters,
@@ -99,6 +99,7 @@ from orss.services.run.output import (
     written_files,
 )
 from orss.services.run.plan import RunPlan
+from orss.services.run.product import free_disk_bytes
 from orss.services.run.renderer import Renderer, RenderRequest, Window, render_camera
 from orss.services.run.spatial import Frame, blur_bands, blur_noise, detect_blurred
 
@@ -192,21 +193,19 @@ def check_resources(estimate: RunEstimate, output: Path) -> None:
     """Refuse a run that would run out of memory or disk, before anything slow starts.
 
     Raises:
-        RunOutputError: saying what is needed, what there is and how to need less.
+        RunResourceError: saying what is needed and what there is.
     """
     budget = memory_budget_bytes()
-    less = "try --preview, a smaller camera, fewer outputs or a coarser transfer_step_nm"
     if estimate.memory_bytes > budget:
-        raise RunOutputError(
+        raise RunResourceError(
             f"the run needs about {estimate.memory_bytes / 1e9:.1f} GB of memory and the limit "
-            f"is {budget / 1e9:.1f} GB (80 % of this machine, or ORSS_MEMORY_BUDGET_GB); {less}"
+            f"is {budget / 1e9:.1f} GB (80 % of this machine, or ORSS_MEMORY_BUDGET_GB)"
         )
-    existing = next((p for p in (output, *output.parents) if p.exists()), Path("/"))
-    free = shutil.disk_usage(existing).free
+    free = free_disk_bytes(output)
     if estimate.disk_bytes > free:
-        raise RunOutputError(
+        raise RunResourceError(
             f"the run needs about {estimate.disk_bytes / 1e9:.1f} GB of disk while it works and "
-            f"{existing} has {free / 1e9:.1f} GB free; {less}"
+            f"{free / 1e9:.1f} GB is free where its output goes"
         )
 
 

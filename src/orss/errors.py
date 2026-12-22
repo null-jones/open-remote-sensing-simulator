@@ -145,6 +145,7 @@ __all__ = [
     "RevisionNotFoundError",
     "RunOutputError",
     "RunRequestError",
+    "RunResourceError",
     "SamplingError",
     "SchemaExportError",
     "SkyBasisRegistryError",
@@ -1492,6 +1493,11 @@ class RunOutputError(OrssError):
     """A run's output cannot be written where asked: it exists, or there is not enough room."""
 
     code = "run_output"
+
+
+class RunResourceError(RunOutputError):
+    """This machine has too little memory or disk for the run. The message only says what is
+    needed and what there is; an interface adds what its user can do about it."""
 
 
 class RunRequestError(OrssError):
