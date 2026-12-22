@@ -37,7 +37,7 @@ So every stored array depends on the atmosphere alone and the scene enters as po
 
 ## Table format (`orss.gas-table`, version 1)
 
-A `.npz` read with `allow_pickle=False`: `cell_edges_nm`, `point_cell`, `wavelength_nm`, `weight`, `pressure_hpa`, `temperature_k`, `water_mole_fraction`, `cross_section_cm2_<GAS>` (float32; `(n_p, n_T, n_points)`, with a leading water axis for H2O), and a JSON `metadata` string with format, version, `wavelength_medium` (`vacuum` or `air`), `provenance`, `source_terms`, `absent` and a SHA-256 of the content. No unit or wavelength conversion is done on loading.
+A `.npz` read with `allow_pickle=False`: `cell_edges_nm`, `point_cell`, `wavelength_nm`, `weight`, `pressure_hpa`, `temperature_k`, `water_mole_fraction`, `cross_section_cm2_<GAS>` (float32; `(n_p, n_T, n_points)`, with a leading water axis for H2O), and a JSON `metadata` string with format, version, `wavelength_medium` (`vacuum` or `air`), `provenance`, `source_terms`, `absent`, `water_line_wings` and a SHA-256 of the content. No unit or wavelength conversion is done on loading.
 
 Recommended grid: 30 pressures log-spaced from 0.01 to 1100 hPa, temperatures 150 to 350 K every 20 K, water mole fractions 0, 0.02, 0.04, 0.06. With seven gases this is 13 kB per point, about 130 MB for 10 000 points (the point count for real gases is a guess until the fit has been run on real lines).
 
@@ -55,7 +55,7 @@ Measured on single Voigt lines (lower-state energy 100 to 3000 cm-1, 0 to 9 cm-1
 
 ## Choosing points
 
-`fit_cell` takes high-resolution transmittances of training paths and solar weights and picks points greedily, then exchanges them, with non-negative weights. The training set must contain what the table will serve: columns above several heights, several air masses, the gases' amounts varied independently. On one synthetic 10 cm-1 cell (27 lines of H2O and CO2, 96 training paths, 2000 samples):
+`fit_cell` takes high-resolution transmittances of training paths and solar weights. It finds the non-negative weights over up to 150 candidate samples that minimise the worst error (a linear programme, SciPy HiGHS), then removes the smallest weights while the error stays within tolerance. The first version picked points greedily; it could flip between 2 and 5 points under 1e-15 noise, against the rule that no result may turn on rounding. The training set must contain what the table will serve: columns above several heights, several air masses, the gases' amounts varied independently. On one synthetic 10 cm-1 cell (27 lines of H2O and CO2, 96 training paths, 2000 samples), measured with the first, greedy, selection:
 
 | Tolerance | Points | Worst error on unseen atmospheres | Worst two-way error, whole chain |
 |---|---|---|---|
@@ -71,7 +71,7 @@ Errors are absolute transmittance. The fit controls transmittance only; scatteri
 
 ## Not included
 
-Water-vapour and other continua, collision-induced absorption, ozone's UV and visible bands (cross-section data, not lines), line mixing, Raman scattering. A table records what it omits in `absent`.
+Water-vapour and other continua, collision-induced absorption, ozone's UV and visible bands (cross-section data, not lines), line mixing, Raman scattering. A table records what it omits in `absent`, and in `water_line_wings` whether the H2O lines hold the whole profile inside the 25 cm-1 cut (`cut_25cm`) or have the value at 25 cm-1 subtracted (`cut_25cm_minus_pedestal`, the only form an MT_CKD continuum may be added to).
 
 ## What the table builder must supply
 

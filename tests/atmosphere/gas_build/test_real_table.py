@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from orss.atmosphere.gas import (
+    AtmosphereProfile,
     cell_mean,
     cells_to_grid,
     layer_optical_depth,
@@ -82,3 +83,71 @@ def test_the_cross_sections_agree_with_hapi(
     assert ours.mean() == pytest.approx(hapi.mean(), rel=1e-3, abs=0)
     assert np.median(np.abs(ours / hapi - 1)) < 2e-3
     assert np.abs(ours - hapi).max() < 0.01 * hapi.max()
+
+
+# Band transmittances of the direct beam from ASTM G173-03 (air mass 1.5, 1.4164 cm of water,
+# CO2 370 ppm; computed there with SMARTS 2.9.2): direct / extraterrestrial irradiance with the
+# Rayleigh optical depth 0.008569 u^-4 (1 + 0.0113 u^-2 + 0.00013 u^-4) (Hansen and Travis
+# 1974, u in micrometres) and an aerosol of 0.084 (u/0.5)^-a (a = 0.964 below 500 nm, 1.43
+# above) divided out, then the plain mean of the standard's samples from the first wavelength to
+# the last. Only these band values are kept here; the standard's table is not.
+# (first nm, last nm, sample spacing nm, transmittance, tolerance). The tolerances cover the
+# aerosol division (+-20 % of its depth moves a value by up to 0.015), SMARTS being a band model,
+# and, for water, our missing continuum. CO2 1995-2020 nm is left out: see
+# docs/physics/gas-table-build.md, "Open".
+ASTM_G173_BANDS = [
+    ("O2 A", 758, 771, 1, 0.682, 0.035),
+    ("H2O 820", 810, 835, 1, 0.870, 0.02),
+    ("H2O 940", 925, 965, 1, 0.466, 0.04),
+    ("CO2 1610", 1598, 1612, 1, 0.936, 0.015),
+    ("CH4 2300", 2290, 2350, 5, 0.831, 0.025),
+]
+
+
+def _cell_transmittance(water_vapour_cm: float, air_mass: float, **ppm: float):
+    """Table transmittance of each cell for the standard profile, and the cell centres, nm."""
+    table = load_gas_table(DATA / "gas_table.npz")
+    base = standard_profile(water_vapour_cm=water_vapour_cm)
+    fractions = dict(base.mole_fraction)
+    default_ppm = {"CO2": 420.0, "CH4": 1.9}
+    for gas, value in ppm.items():
+        fractions[gas] = fractions[gas] * value / default_ppm[gas]
+    profile = AtmosphereProfile(
+        base.altitude_m, base.pressure_hpa, base.temperature_k, fractions, 0.0
+    )
+    optical = layer_optical_depth(table, profile)
+    values = cell_mean(optical, np.exp(-air_mass * optical.optical_depth.sum(axis=0)))
+    return values, 0.5 * (table.cell_edges_nm[:-1] + table.cell_edges_nm[1:])
+
+
+@pytest.mark.parametrize(
+    ("name", "first", "last", "step", "expected", "tolerance"), ASTM_G173_BANDS
+)
+def test_band_transmittance_against_astm_g173(
+    name: str, first: int, last: int, step: int, expected: float, tolerance: float
+) -> None:
+    values, centre = _cell_transmittance(1.4164, 1.5, CO2=370.0, CH4=1.75)
+    # Each sample of the standard stands for the 1 nm cells within half its spacing.
+    samples = [values[np.abs(centre - x) < step / 2].mean() for x in range(first, last + 1, step)]
+    assert np.mean(samples) == pytest.approx(expected, abs=tolerance), name
+
+
+def test_water_band_transmittance_against_6s() -> None:
+    """6S v4.1 (Vermote et al. 1997, IEEE TGRS 35, 675), water vapour only, 2.0 cm, sun at 30
+    degrees and view at 45 (two-way air mass 2.569), mean over 812 to 822 nm: 0.728. The value
+    was computed by this package's scientific reviewer and is not re-run here (6S is not in the
+    repository). Tolerance: 6S's gas absorption is a band model, and we have no continuum."""
+    table = load_gas_table(DATA / "gas_table.npz")
+    base = standard_profile(water_vapour_cm=2.0)
+    fractions = {
+        gas: value if gas == "H2O" else value * 0.0 for gas, value in base.mole_fraction.items()
+    }
+    profile = AtmosphereProfile(
+        base.altitude_m, base.pressure_hpa, base.temperature_k, fractions, 0.0
+    )
+    optical = layer_optical_depth(table, profile)
+    air_mass = 1 / np.cos(np.radians(30.0)) + np.sqrt(2.0)
+    values = cell_mean(optical, np.exp(-air_mass * optical.optical_depth.sum(axis=0)))
+    low, high = table.cell_edges_nm[:-1], table.cell_edges_nm[1:]
+    share = np.clip(np.minimum(high, 822.0) - np.maximum(low, 812.0), 0.0, 1.0)
+    assert np.sum(values * share) / share.sum() == pytest.approx(0.728, abs=0.02)
