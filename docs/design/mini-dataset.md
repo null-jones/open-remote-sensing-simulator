@@ -10,7 +10,7 @@ Goal: one command makes 100 labelled chips from car parks and lawns, with measur
 | lawn 64², warm | 15.1 s (11.9 s CPU) | 0.2 s | 7.6 s | 2.2 GB | 22 |
 
 256² at load 190-245 (upper bounds): car park 16 samples 71 s run, 63 s render; 64 samples 124 s run, 117 s render; lawn 16 samples 62 s. Startup adds about 12 s per process (105 s on the first). Peak 3.3-4.1 GB, product 4 MB.
-Sunlit median noise (an upper estimate, 1.5-2 times the true noise): car park 3.0 % at 16 samples, 1.5 % at 64; lawn 6 % at 16. Shadow: car park 16-23 % at 16, 8-13 % at 64.
+Sunlit median noise (the run's estimate, an upper one): car park 3.0 % at 16 samples, 1.5 % at 64; lawn 6 % at 16. Shadow: car park 16-23 % at 16, 8-13 % at 64.
 **Not measured:** 128 and 256 samples (by a line through 16 and 64: about 3 and 5.5 min render at that load), parallel workers, a quiet machine.
 ## 1. Dataset document (`kind: dataset`, `schema_version: 0`, `extra="forbid"`)
 | Varies | Distribution (recommended) |
@@ -29,16 +29,16 @@ Reason: explicit distributions in the document, no hidden randomness.
 ## 2. One chip
 - 256 x 256 px (32 m at 0.125 m; a 4.5 x 1.8 m car is about 36 x 14 px; one chip holds several bays).
 - `images/<id>.tif` float32 TOA reflectance from **noisy** radiance (the run's `dn` chain, calibrated back: an inverse to add in `orss.instrument`), 5 bands; `radiance/<id>.tif` clean; `surface_reflectance/<id>.tif`; `rgb/<id>.png` (one fixed stretch for the whole set, not per image).
-- `masks/class/<id>.png`, `masks/surface/<id>.png` (asphalt, concrete, paint, grass, soil, ..., derived from material abundance, since today's class is only "ground" for all pavement and turf), `masks/instance/<id>.png` (16 bit), `shadow/<id>.tif`, `abundance/<id>.npz` over one fixed group list.
+- `masks/class/<id>.png`, `masks/surface/<id>.png` (asphalt, concrete, paint, grass, soil, ..., derived from material abundance, since today's class is only "ground" for all pavement and turf), `masks/instance/<id>.png` (16 bit), `shadow/<id>.tif`, `abundance/<id>.npy` over the fixed surface list.
 - Class ids differ from scene to scene today (alphabetic per scene): the factory remaps to one fixed taxonomy.
 - `annotations/<split>.json`: COCO, vehicles only, box from the visible instance mask, uncompressed RLE, plus `visible_px` and `visible_fraction` for every instance; under 20 px `iscrowd` (pycocotools ignores them; torchvision drops or mislabels some, as the card says). No amodal boxes.
-- Optical blur (WP-1.7d) is applied in one export step, before noise; until then the card says it is missing. No third-party photo crops in any image.
+- Optical blur (WP-1.7d) belongs in the run, between radiance and detector, and reaches the chip through the `dn`; until then the card says it is missing. No third-party photo crops in any image.
 - TIFF (tifffile, already a dependency) and PNG (Pillow) load without ORSS; no new dependencies. STAC: later (scenes have no real place). TorchGeo: the folder pairs suit a `NonGeoDataset`; a loader comes with the pilot.
 ## 3. Splits
 - Unit of splitting is the **scene**; all crops and any re-imaging of it share a split.
-- A car park's layout depends on bays, rows and standard, not on the seed: the bay counts are partitioned between splits, interleaved (not in ranges), so no layout crosses splits and size does not separate them. Lawn sizes are continuous.
+- A car park's layout depends on bays, rows and standard, not on the seed. The unit held out is the site (same rows and outline), interleaved between splits. It does not separate layouts: every val and test car park's bays lie on those of a training car park (docs/datasets.md).
 - Scene index maps to a split by a seeded permutation within blocks of 20 (14 train, 2 val, 2 test, 2 test_assets); stable when the set grows.
-- 8 of the 37 vehicle models, at least one per kind, listed in the dataset document, appear **only** in `test_assets`; train, val and test never see them. This needs a filtered asset library (no recipe change expected).
+- 9 of the 37 vehicle models, at least one per kind, listed in the dataset document, appear **only** in `test_assets`; train, val and test never see them. This needs a filtered asset library (no recipe change expected).
 - Not held out: library spectra, hand-drawn car paints, building and tree models (stated in the card).
 ## 4. Cheap chips without dependence
 - **Recommend: one scene, one render, one chip in v1.** 100 chips are 100 scenes. Revisit with 2-4 crops once the 256²/512² times show what a crop saves.
@@ -46,7 +46,9 @@ Reason: explicit distributions in the document, no hidden randomness.
 - A new sensor band set or noise draw could reuse a trace, but the run service does not keep traces and the chips would be copies: not in v1.
 - Keep the material pack loaded in each worker and reuse the atmosphere cache; these do not couple chips. `manifest.jsonl` records scene index, split group, draws and hashes for every chip.
 ## 5. Run time, resources, failure
-- Samples: per recipe, the smallest power of two whose sunlit median noise estimate is at most 2 %: car park 64; lawn 256 (from 6 % at 16; not yet measured). `check` enforces the 2 %; the card states shadow noise.
+- Samples: 64 for both. **The lawn's is provisional**: measured at 256², sunlit median 3.2 % (560 nm), 2.2 % (840), 114 s wall at load 140. Cause: each path picks one of the ground's materials; WP-1.10g counts them all by share. Repeat the lawn when it is on main.
+- Render noise at most half of the chip sensor's own noise in sunlit pixels, computed from the sensor and checked in P3; shadow noise recorded per chip.
+- Chips run one at a time in the queue; the build is a job that stops and resumes by chip.
 - At the measured load: about 2 min per car park chip, so 3.5-4 h or more for 100 one at a time; less on a quiet machine.
 - With fresh sun and air per scene the atmosphere is computed every time (17 s measured once, loaded).
 - Workers: processes, default 2, at most `memory budget / 4.5 GB`; renderer threads compete, so measure 1, 2 and 3.
@@ -74,4 +76,4 @@ Reason: explicit distributions in the document, no hidden randomness.
 
 Order: P1 and P2 first, P3, P4, then P5 and P6, then P7.
 ## Open
-- Is render noise below the chip sensor's own? Compare with the sensor's computed SNR in P3; in shadow it will not be.
+- The lawn's sample count; whether render noise is within half the sensor's (P3).
