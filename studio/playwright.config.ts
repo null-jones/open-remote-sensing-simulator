@@ -1,5 +1,9 @@
 import { defineConfig, devices } from '@playwright/test';
 
+// The servers the tests start inherit this: tests never read or fill the user's cache of
+// atmosphere tables.
+process.env['ORSS_TABLE_CACHE'] = 'off';
+
 // Each worker starts its own real `orss serve` (e2e/server.ts); nothing is mocked.
 export default defineConfig({
   testDir: 'e2e',

@@ -154,6 +154,23 @@ def _append(
     return symbols, length + used, key + np.where(used, keys[np.maximum(symbol, 0)], 0)
 
 
+def noise_groups(
+    net: ScrambledNet, pixel: np.ndarray, sample: np.ndarray, groups: int, samples_per_pixel: int
+) -> NDArray[np.int64]:
+    """The group, 0 to ``groups - 1``, of sample number ``sample`` of ``pixel``.
+
+    ``net`` places the samples in the pixel. When the sample count is a power of two (``groups``
+    is one too, and no larger) a group is the samples whose index in the net shares its leading
+    bits: an aligned block of a Sobol (0, 2)-sequence, so itself a net over the pixel, under the
+    scramble too. That shows in the scatter of the groups much of what stratification gains.
+    For other counts the blocks would be neither equal nor nets: the group is ``sample % groups``.
+    """
+    if groups == 1 or samples_per_pixel & (samples_per_pixel - 1):
+        return np.asarray(sample % groups, np.int64)
+    index = net.order[pixel, sample].astype(np.int64)
+    return np.asarray(index // (net.size // groups), np.int64)
+
+
 class _Recorder:
     """Takes the records of virtual pixels ``pixel * groups + group``.
 
@@ -205,6 +222,7 @@ class _Recorder:
         if self.spectra is None:
             return None
         n_virtual, channels, n_wl = self.sums.shape
+        # equal for a power of two; otherwise the group is the sample number modulo the groups
         of_group = np.arange(samples_per_pixel) % self.groups
         scale = samples_per_pixel / np.bincount(of_group, minlength=self.groups)
         sums = self.sums.reshape(n_virtual // self.groups, self.groups, channels, n_wl)
@@ -312,8 +330,8 @@ def trace_block(
     ``sun`` is the unit vector towards the sun; ``sky`` the bases, isotropic first.
 
     ``noise_spectra`` ``(symbols, wavelengths)`` asks for a noise estimate: with at least
-    :data:`NOISE_GROUPS` samples per pixel the records of sample ``s`` are also summed by
-    ``s % NOISE_GROUPS``, without any change to what is traced. With
+    :data:`NOISE_GROUPS` samples per pixel the records are also summed in that many groups of
+    each pixel's samples (:func:`noise_groups`), without any change to what is traced. With
     ``settings.noise_sub_nets`` each group is instead drawn as its own net, which makes the
     groups independent estimates and the image noisier.
     """
@@ -337,7 +355,9 @@ def trace_block(
         n_s = min(settings.samples_per_batch, spp - start)
         pixel = np.repeat(np.arange(n_pix), n_s)
         sample = start + np.tile(np.arange(n_s), n_pix)
-        virtual = pixel * groups + sample % groups
+        # sub-nets are dealt by sample number: the group decides which net is drawn from
+        group = sample % groups if nets > 1 else noise_groups(pixel_net, pixel, sample, groups, spp)
+        virtual = pixel * groups + group
         # which net, and which of its points
         net_pixel = virtual if nets > 1 else pixel
         point = sample // nets

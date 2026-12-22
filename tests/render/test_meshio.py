@@ -1,12 +1,14 @@
 import base64
 import io
 import json
+import zlib
 
 import numpy as np
 import pytest
 from PIL import Image
 
 from orss.errors import RenderError
+from orss.render import meshio
 from orss.render.meshio import load_mesh
 from orss.scene.mesh_slots import read_mesh_bounds, read_mesh_slots
 
@@ -80,7 +82,7 @@ def _png(alpha: np.ndarray) -> bytes:
     return out.getvalue()
 
 
-def glb(mask_alpha: np.ndarray | None = None, **extra) -> bytes:
+def glb(mask_alpha: np.ndarray | None = None, image: bytes | None = None, **extra) -> bytes:
     """A unit quad standing in glTF's xy plane (y up), placed by a translated, scaled node."""
     positions = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], "<f4")
     normals = np.tile(np.array([0, 0, 1], "<f4"), (4, 1))
@@ -88,7 +90,9 @@ def glb(mask_alpha: np.ndarray | None = None, **extra) -> bytes:
     indices = np.array([0, 1, 2, 0, 2, 3], "<u2")
     blobs = [positions.tobytes(), normals.tobytes(), uvs.tobytes(), indices.tobytes()]
     if mask_alpha is not None:
-        blobs.append(_png(mask_alpha))
+        image = _png(mask_alpha)
+    if image is not None:
+        blobs.append(image)
     views, binary = [], b""
     for blob in blobs:
         views.append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(blob)})
@@ -113,7 +117,7 @@ def glb(mask_alpha: np.ndarray | None = None, **extra) -> bytes:
         "buffers": [{"byteLength": len(binary)}],
         **extra,
     }  # fmt: skip
-    if mask_alpha is not None:
+    if image is not None:
         material["alphaMode"] = "MASK"
         material["pbrMetallicRoughness"] = {"baseColorTexture": {"index": 0}}
         document["textures"] = [{"source": 0}]
@@ -145,6 +149,40 @@ def test_glb_alpha_mask():
     assert mesh.masks[0].cutoff == 0.5
     np.testing.assert_allclose(mesh.masks[0].alpha.values, [[1, 0]])
     assert mesh.face_mask.tolist() == [0, 0]
+
+
+def declared_png(width: int, height: int) -> bytes:
+    """A PNG of under 100 bytes whose header declares ``width`` by ``height``."""
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        crc = zlib.crc32(kind + body)
+        return len(body).to_bytes(4, "big") + kind + body + crc.to_bytes(4, "big")
+
+    header = width.to_bytes(4, "big") + height.to_bytes(4, "big") + bytes([8, 6, 0, 0, 0])
+    pixels = zlib.compress(b"\0" * 16)
+    return (
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", pixels) + chunk(b"IEND", b"")
+    )
+
+
+@pytest.mark.parametrize(("width", "height"), [(4097, 1), (9000, 9000), (100_000, 100_000)])
+def test_a_small_file_declaring_a_huge_cut_out_is_refused_before_decoding(
+    width, height, monkeypatch
+):
+    def decoded(*_args, **_kwargs):
+        raise AssertionError("the picture was decoded")
+
+    monkeypatch.setattr(Image.Image, "convert", decoded)
+    data = glb(image=declared_png(width, height))
+    assert len(data) < 2000
+    with pytest.raises(RenderError, match="more than 4096 pixels on a side"):
+        load_mesh(data, "a.glb")
+
+
+def test_cut_out_textures_have_a_total_limit(monkeypatch):
+    monkeypatch.setattr(meshio, "MAX_MASK_TEXELS", 1)
+    with pytest.raises(RenderError, match="pixels together"):
+        load_mesh(glb(np.array([[255, 0]], np.uint8)), "a.glb")
 
 
 def test_gltf_with_data_uri_and_external_buffer():

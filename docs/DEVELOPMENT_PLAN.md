@@ -348,6 +348,7 @@ followed by the noise and quantisation chain in section 4.3.
 | Sensor radiometry | Band integration | PSF, smile, keystone, full noise chain | Stray light, ghosting |
 | Dynamics | Static | Moving objects sampled at line time | Platform vibration spectra |
 | Thermal | n/a | n/a | Phase 6 |
+| Water | Opaque surface with a measured spectrum | Cox-Munk glint on an opaque surface | Phase 8: waves, light inside the water, seabed |
 
 ### 6.3 Spectral sampling
 
@@ -567,6 +568,49 @@ Durations assume one to two engineers and are estimates.
 
 - LiDAR first (time-of-flight on the existing ray tracer, waveform and discrete returns), validated against HELIOS++.
 - SAR last: coherent simulation is a different rendering problem (phase history, speckle, layover) and should be scoped as its own project.
+
+### Phase 8: Water and bathymetry (much later)
+
+Owner's request of 2026-12-21. The aim is water realistic enough to develop and test bathymetry methods: the depth is known exactly, and the light travels through the surface, down, off the bottom and back.
+
+**What the user can set**
+
+| Setting | Meaning | Notes |
+|---|---|---|
+| Waves | Wind speed, direction and fetch, or a given wave spectrum; swell; calm water | Resolved waves as geometry, smaller ones as a slope distribution, so that total slope variance does not depend on pixel size |
+| Turbidity | Suspended mineral particles, g m⁻³ | Absorption and scattering per unit mass, by particle type |
+| Algae and cyanobacteria | Chlorophyll-a and phycocyanin, mg m⁻³; mixed through the water, in a layer, or as surface scum | Cyanobacteria are told apart by phycocyanin absorption near 620 nm; scum is a surface material with patches |
+| Dissolved organic matter | Absorption at 440 nm, m⁻¹, and spectral slope | Needed for lakes and coasts: it darkens the blue |
+| Depth | A constant, a slope, or a bathymetry grid read like a DEM | Vertical datum and water level stated; tide as an offset |
+| Benthic cover | Materials and fractions on the bottom: sand, mud, rock, seagrass, macroalgae, coral | Uses the layered surfaces of ADR-0002 |
+
+**The light path**
+
+- Refraction and Fresnel reflection at the wavy surface in both directions, total internal reflection, and the n² change of radiance across it. The bottom appears shallower and displaced off nadir; truth layers use the real position.
+- Absorption and multiple scattering in the water, from the inherent optical properties (absorption, scattering, phase function) of water and its constituents. Sun and sky glint, whitecaps, and light focused by waves on a shallow bottom.
+- Scattering depends on wavelength inside the medium, so the trace-once method of ADR-0001 does not carry over unchanged. A design record decides between path reweighting, wavelength groups and a precomputed water column before any code is written.
+- Later options: Raman scattering, chlorophyll and phycocyanin fluorescence, polarisation.
+
+**Truth layers:** water depth, bottom position, bottom cover fractions, constituent concentrations, glint radiance, water-leaving radiance, and the share of the signal that came from the bottom.
+
+**Validation**
+
+| Case | Reference |
+|---|---|
+| Flat surface | Fresnel equations and Snell's law, closed form |
+| Absorbing water without scattering over a known bottom | Beer–Lambert along the refracted path, closed form |
+| Sun glint against wind speed | Cox and Munk (1954) slope statistics |
+| Light field in deep and shallow water | Canonical problems of Mobley et al. (1993), published values |
+| Shallow-water reflectance against depth | Maritorena et al. (1994) and Lee et al. (1998, 1999), inside their stated validity |
+| Bathymetry end to end | Band-ratio (Stumpf et al., 2003) and model-inversion retrievals on simulated images recover the known depth in clear water, and fail in turbid water beyond the depth where the bottom signal drops below the noise |
+
+**Steps:** design record and data survey; flat clear water over a bottom; constituents; waves and glint; algae, cyanobacteria and scum; bathymetry grids and benthic cover; end-to-end bathymetry study.
+
+**Needs first:** refracting and glossy surfaces, terrain grids (WP-2.9), layered surfaces (WP-1.13), the instrument noise model. Green lidar bathymetry follows once both this phase and lidar (Phase 7) exist.
+
+**Known gaps:** OpenSpecLib has very few cyanobacteria, coral and mud spectra, and no optical properties of water or its constituents were found in it by name. Openly licensed sources must be found, and each download approved. HydroLight, the usual reference code, is commercial: published results are used instead.
+
+**Exit:** all validation cases pass, and simulated depth retrieval is documented with its limits.
 
 ---
 
