@@ -21,7 +21,7 @@ from orss.factory.checks import (
 )
 from orss.factory.chip import draw_overlay
 from orss.factory.labels import CLASSES, SURFACES
-from orss.factory.noise import MIN_PIXELS, NOISE_RATIO, region_name
+from orss.factory.noise import MIN_PIXELS, NOISE_LIMIT, region_name
 from orss.factory.spec import SPLITS, ChipSensor, DatasetSpec
 from orss.instrument.spec.models import MtfBlur, PartsBlur
 from orss.io import SpectrumSource, group_sources
@@ -48,6 +48,7 @@ LIMITS = (
     "Car paint and glass are flat; the turf's blotches are uniform.",
     "The look of a car park near condition 0.9 is not checked against photographs.",
     "Surfaces are Lambertian; the surroundings are one mean reflectance; the ground is flat.",
+    "Bright litter under trees is labelled grass or vegetation.",
     "Only car parks and lawns. Hand-drawn (illustrative) spectra stand in for several "
     "materials. Nothing is validated against field data.",
     "Thin lines rarely have the largest share of a pixel, so mask_surface.png mostly lacks "
@@ -98,6 +99,21 @@ def split_annotations(chips: Mapping[str, Path]) -> dict[str, dict[str, Any]]:
     }
 
 
+#: what each source licence asks, in a line; not legal advice
+_TERMS = {
+    "CC0-1.0": "nothing (public domain dedication).",
+    "CC-BY-4.0": "credit the author, link the licence and say what was changed.",
+    "ODC-By-1.0": "credit the source wherever the data, or works made from it, are used publicly.",
+    "LicenseRef-EcoSIS-CC-BY": "credit the authors (CC-BY; no version is stated).",
+    "LicenseRef-USGS-PublicDomain": "nothing (U.S. Government work); USGS asks to be credited.",
+    "LicenseRef-NASA-EOSDIS-Open": "nothing (openly shared, without restriction).",
+    "LicenseRef-ECOSTRESS-Terms": "free to use under the terms at https://speclib.jpl.nasa.gov; "
+    "cite its publications wherever the spectra, or results derived from them, are published.",
+    "MPL-2.0": "the files that hold the spectra stay under MPL-2.0, with its notice.",
+    "none": "no source states terms.",
+}
+
+
 def manifest_entry(key: str, folder: Path) -> dict[str, Any]:
     """The line of ``manifest.jsonl`` for the chip in ``folder``."""
     chip = read_json(folder / "chip.json")
@@ -121,6 +137,7 @@ def assemble(
     link: bool = False,
     sources: Mapping[str, str] | None = None,
     warnings: Sequence[str] = (),
+    stopped: str = "",
 ) -> dict[str, Any]:
     """Write the dataset of the chips ``{id: folder}`` into the existing empty folder ``out``:
     the chips (copies; with ``link``, hard links to the given files),
@@ -136,7 +153,12 @@ def assemble(
     linked = {}
     for key, folder in sorted(chips.items()):
         linked[key] = out / "chips" / key
-        shutil.copytree(folder, linked[key], copy_function=_link if link else _copy)
+        shutil.copytree(
+            folder,
+            linked[key],
+            copy_function=_link if link else _copy,
+            ignore=shutil.ignore_patterns(".*"),
+        )
     for split, coco in split_annotations(linked).items():
         _write_json(out / "annotations" / f"{split}.json", coco)
     with (out / "manifest.jsonl").open("w", encoding="utf-8") as manifest:
@@ -147,6 +169,8 @@ def assemble(
             failed.write(json.dumps(failure, sort_keys=True) + "\n")
     report = set_report(spec, linked)
     report["complete"] = len(linked) == wanted and not failures
+    report["warnings"] = list(warnings)
+    report["stopped"] = stopped
     _write_json(out / "check.json", report)
     if linked:
         contact_sheet(linked).save(out / "contact_sheet.png")
@@ -182,15 +206,17 @@ def contact_sheet(chips: Mapping[str, Path]) -> Image.Image:
 
 def _credits(
     chips: Mapping[str, Path],
-) -> tuple[list[str], list[SpectrumSource], list[str]]:
+) -> tuple[list[str], list[SpectrumSource], list[str], list[str]]:
     assets: set[str] = set()
     used: set[str] = set()
     spectra: set[SpectrumSource] = set()
     notices: set[str] = set()
+    licences: set[str] = set()
     for folder in chips.values():
         found = read_json(folder / "attributions.json")
         for a in found["assets"]:
             licence = str(a.get("licence"))
+            licences.add(licence)
             url = f" ({a['licence_url']})" if a.get("licence_url") else ""
             changed = (
                 ". Changed for ORSS; the chip's ATTRIBUTION.md says how"
@@ -203,13 +229,14 @@ def _credits(
             )
         for s in found["spectra"]:
             used.add(str(s["id"]).partition(":")[0])
+            licences.add(str(s["license"]))
             spectra.add(SpectrumSource(s["id"], s["license"], s["citation"]))
     for folder in chips.values():
         for c in read_json(folder / "attributions.json")["collections"]:
             # only the libraries that a spectrum of this set came from are due
             if (notice := c.get("notice")) and used.intersection(c.get("collections", [])):
                 notices.add(str(notice))
-    return sorted(assets), list(spectra), sorted(notices)
+    return sorted(assets), list(spectra), sorted(notices), sorted(licences)
 
 
 def _hand_drawn(records: Sequence[Mapping[str, Any]]) -> list[str]:
@@ -253,11 +280,13 @@ def _noise_lines(report: Mapping[str, Any]) -> list[str]:
         "Renderer noise divided by the sensor's noise, median pixel of a region, worst judged "
         "band of a chip. It is measured from four independent sets of samples in the bands "
         f"{', '.join(noise['judged_bands_nm']) or 'none'} nm; not in "
-        f"{', '.join(noise['unjudged_bands_nm']) or 'none'} nm. The aim is at most "
-        f"{NOISE_RATIO:g}. A region of under {MIN_PIXELS} pixels is left out, sunlit ground "
-        "never. The renderer's noise is correlated between bands: they share the light paths.",
+        f"{', '.join(noise['unjudged_bands_nm']) or 'none'} nm. The aim is at most 1; above "
+        f"{NOISE_LIMIT:g} counts as above, because these medians read low (the renderer's errors "
+        "are heavy tailed: 0.81 to 1.03 of the true noise when measured). A region of under "
+        f"{MIN_PIXELS} pixels is left out, sunlit ground never. The renderer's noise is "
+        "correlated between bands: they share the light paths.",
         "",
-        "| scene | region | chips | above the aim | lowest to highest | holds the set back |",
+        "| scene | region | chips | above the limit | lowest to highest | holds the set back |",
         "|---|---|---|---|---|---|",
         *rows,
         "",
@@ -339,15 +368,26 @@ def _blur_words(blur: MtfBlur | PartsBlur) -> str:
 
 def _blur_line(spec: DatasetSpec) -> str:
     blur = spec.sensor.blur
-    if isinstance(blur, PartsBlur) and not any(
-        part is not None
-        and (part.diffraction or part.gaussian_px or part.jitter_px or part.smear_px)
-        for part in (blur, *blur.bands.values())
+    if blur is None or (
+        isinstance(blur, PartsBlur)
+        and not any(
+            part is not None
+            and (part.diffraction or part.gaussian_px or part.jitter_px or part.smear_px)
+            for part in (blur, *blur.bands.values())
+        )
     ):
         return "No optical blur or motion blur: images are sharper than a real camera's."
-    text = f"{_blur_words(blur)}: the blur of these images, labels not included."
+    text = (
+        f"{_blur_words(blur)}: the blur of image.tif and radiance.tif; the labels and "
+        "surface_reflectance.tif are not blurred."
+    )
     if blur == ChipSensor().blur:
-        text += " It is our assumption for a small aerial camera, not a measurement of one."
+        text += (
+            " It is our assumption for a small aerial camera, not a measurement of one. Blur "
+            "also correlates the renderer's noise between neighbouring pixels (about 0.4): "
+            "averaged over 4 x 4 pixels it is 1.7 times what independent pixels would give, "
+            "while the sensor's noise is independent."
+        )
     moving = isinstance(blur, PartsBlur) and any(
         part is not None and (part.jitter_px or part.smear_px)
         for part in (blur, *blur.bands.values())
@@ -363,7 +403,8 @@ def noise_summary(report: Mapping[str, Any]) -> str:
     parts = []
     if noise["chips_above"]:
         parts.append(
-            f"the renderer's noise is above the sensor's in {noise['chips_above']} of {chips} ("
+            f"the renderer's noise is above {NOISE_LIMIT:g} of the sensor's in "
+            f"{noise['chips_above']} of {chips} ("
             + ", ".join(
                 f"{region_name(recipe)} {region_name(region)} up to {found['highest']:.1f} times"
                 for recipe, regions in noise["regions"].items()
@@ -386,7 +427,7 @@ def card(
 ) -> str:
     """The dataset card (Markdown). ``warnings`` are of the inputs of every chip (a synthetic
     sun, no gas absorption); they head the card and stand under its limits."""
-    assets, spectra, notices = _credits(chips)
+    assets, spectra, notices, licences = _credits(chips)
     records = [read_json(f / "chip.json") for f in chips.values()]
     runs = [chip["run"] for chip in records]
     versions = sorted({json.dumps(run["versions"], sort_keys=True) for run in runs})
@@ -404,12 +445,17 @@ def card(
         f"{_plural(len(chips), 'chip')} made by ORSS from the dataset document in `dataset.yaml` "
         f"(seed {spec.seed}). See `check.json` for the checks and the numbers.",
         "",
-        "**This set is not complete.**" if not report["complete"] else "The set is complete.",
+        "The set is complete."
+        if report["complete"]
+        else "**This set is not complete.**"
+        + (f" The build stopped: {report['stopped']}." if report.get("stopped") else ""),
     ]
     if report["fails"]:
         lines.append(f"**It failed {len(report['fails'])} checks** (check.json).")
     if held := noise_summary(report):
         lines.append(f"**Not for release:** {held} (check.json).")
+    if warnings:
+        lines.append("**Not for release:** the inputs of every chip are limited (see above).")
     lines += ["", "## Splits", ""]
     lines += [
         f"* {split}: {_plural(numbers['chips'], 'chip')}, "
@@ -461,6 +507,13 @@ def card(
         "and package versions give the same values on the same machine; another machine may "
         "differ in the last bits. `manifest.jsonl` holds the hashes, which find damage and "
         "mistakes but not a forger who rewrites the manifest too.",
+        "",
+        "## Licence",
+        "",
+        "The licence of this set has not been decided. Do not publish it before the owner has "
+        "chosen one. What the terms of its sources ask:",
+        "",
+        *[f"* {name}: {_TERMS.get(name, 'read its terms')}" for name in licences or ["none"]],
         "",
         "## Credits",
         "",

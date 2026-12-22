@@ -205,6 +205,22 @@ def test_independent_noise_is_the_scatter_of_independent_runs(
         assert chosen.sum() > 50
         said = float(np.median(np.stack(layers)[:, chosen])) / 0.888
         assert 0.75 < said / float(np.median(scatter[chosen])) < 1.25
+    # without bias: the mean recorded variance is the true one. Each run's mean square against
+    # the variance between the runs, its standard error by leaving one run out at a time
+    for chosen in (dark, lit):
+        said = np.mean(np.stack(layers)[:, chosen] ** 2, axis=1)
+        left_out = [
+            float(
+                np.mean(
+                    (np.delete(band, i, 0).std(axis=0, ddof=1) / band.mean(axis=0))[chosen] ** 2
+                )
+            )
+            for i in range(len(seeds))
+        ]
+        jackknife = (len(seeds) - 1) / len(seeds) * np.sum((left_out - np.mean(left_out)) ** 2)
+        true = np.mean((band.std(axis=0, ddof=1) / band.mean(axis=0))[chosen] ** 2)
+        error = math.sqrt(said.var(ddof=1) / len(seeds) + float(jackknife))
+        assert abs(float(said.mean() - true)) < 5 * error
     product = read_zarr(out / "product.zarr")
     assert product["radiance_noise_560nm"].description.startswith("Sampling noise")
     assert _summary(out)["sampling_noise"]["upper_estimate"] is False

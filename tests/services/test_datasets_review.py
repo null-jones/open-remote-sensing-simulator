@@ -251,8 +251,10 @@ def _wrapped() -> None:
         (lambda: (_ for _ in ()).throw(OSError(errno.ENOSPC, "full")), OSError),
         (lambda: (_ for _ in ()).throw(MemoryError()), MemoryError),
         (_wrapped, OrssError),
+        (lambda: (_ for _ in ()).throw(PermissionError(errno.EACCES, "denied")), PermissionError),
+        (lambda: (_ for _ in ()).throw(OSError(errno.EROFS, "read only")), OSError),
     ],
-    ids=["disk full", "memory", "quota, wrapped"],
+    ids=["disk full", "memory", "quota, wrapped", "denied", "read only"],
 )
 def test_wp27_p4_a_full_disk_or_memory_ends_the_build(
     tmp_path: Path, fail: Callable[[], None], raised: type[Exception]
@@ -439,8 +441,8 @@ def noise_record(recipe: str, pixels: int, ratio: float, region: str) -> dict[st
 @pytest.mark.parametrize(
     ("recipe", "region", "pixels", "ratio", "held"),
     [
-        ("car_park", "sunlit_ground", 1, 0.95, False),
-        ("car_park", "sunlit_ground", 1, 1.05, True),
+        ("car_park", "sunlit_ground", 1, 0.80, False),
+        ("car_park", "sunlit_ground", 1, 0.90, True),
         ("car_park", "shadowed_ground", 1000, 1.05, True),
         ("car_park", "vehicles", 1000, 1.05, True),
         ("car_park", "shadowed_ground", 99, 9.0, False),  # too few pixels to judge
@@ -448,6 +450,7 @@ def noise_record(recipe: str, pixels: int, ratio: float, region: str) -> dict[st
         ("lawn", "sunlit_ground", 1000, 1.05, True),
         ("lawn", "shadowed_ground", 1000, 9.0, False),
         ("lawn", "other_objects", 1000, 9.0, False),
+        ("lawn", "trees_and_shrubs", 1000, 9.0, False),
     ],
 )
 def test_wp27_p4_a_region_above_the_sensor_s_noise_holds_a_set_back_by_recipe(
@@ -482,31 +485,34 @@ def test_wp27_p4_unknown_noise_is_counted_apart_from_too_much(copy: Path) -> Non
         edit(copy / "chips" / key / "chip.json", without_475)
     assert set_report(small(), chips_in(copy))["noise"]["unjudged_bands_nm"] == ["475"]
     found = cli("check", str(copy))
-    assert "above the sensor's in 1 of 20 chips (" in found.output
+    assert "above 0.85 of the sensor's in 1 of 20 chips (" in found.output
     assert "); the noise is not known in 1 of 20" in found.output
 
 
 @pytest.mark.parametrize(
     ("recipe", "samples", "says"),
     [
-        ("lawn", 8, "not for release likely"),
-        ("lawn", 32, "likely to meet the noise rule; noisier than the sensor: shadowed ground"),
-        ("lawn", 4096, "likely to meet the noise rule; no region noisier"),
-        ("car_park", 64, "not for release likely; noisier than the sensor: shadowed ground"),
-        ("car_park", 160, "not for release likely; noisier than the sensor: shadowed ground"),
-        ("car_park", 256, "likely to meet the noise rule; no region noisier"),
+        ("lawn", 8, "noisier than the rule allows: sunlit ground (needs about 16)"),
+        ("lawn", 32, "noisier than the rule allows: shadowed ground (needs about 1800, accepted)"),
+        ("lawn", 4096, "no region noisier"),
+        ("car_park", 160, "noisier than the rule allows: shadowed ground (needs about 260)"),
+        ("car_park", 260, "no region noisier"),
     ],
 )
 def test_wp27_p4_plan_says_whether_the_noise_rule_is_likely_met(
     recipe: str, samples: int, says: str
 ) -> None:
-    assert f"{recipe}: {samples} samples per pixel, {says}" in noise_outlook(recipe, samples)
+    found = noise_outlook(recipe, samples)
+    assert found.startswith(
+        f"{recipe}: {samples} samples per pixel; in trial scenes without blur, "
+    )
+    assert says in found
 
 
 def test_wp27_p4_the_plan_command_prints_the_outlook(tmp_path: Path) -> None:
     (tmp_path / "d.yaml").write_text("{kind: dataset, schema_version: 0, seed: 5, count: 20}")
     found = cli("plan", str(tmp_path / "d.yaml"))
-    assert "lawn: 32 samples per pixel, likely to meet the noise rule" in found.output
+    assert "lawn: 32 samples per pixel; in trial scenes without blur" in found.output
     assert "as much again is needed for the cache" in found.output
 
 
@@ -619,7 +625,8 @@ class _Pack:
 
 
 @pytest.mark.parametrize(
-    "what", ["code", "packages", "sun", "gas", "pack", "leaves", "model", "credit", "samples"]
+    "what",
+    ["core", "code", "packages", "sun", "gas", "pack", "leaves", "model", "credit", "samples"],
 )
 def test_wp27_p4_the_cache_key_holds_everything_a_chip_depends_on(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, what: str
@@ -648,6 +655,8 @@ def test_wp27_p4_the_cache_key_holds_everything_a_chip_depends_on(
     elif what == "gas":
         (tmp_path / "gas").write_bytes(b"1")
         monkeypatch.setenv("ORSS_GAS_TABLE", str(tmp_path / "gas"))
+    elif what == "core":
+        monkeypatch.setattr(datasets.rust_core, "core_in_use", lambda: {"name": "other"})
     elif what == "pack":
         pack = _Pack("c")
     elif what == "leaves":

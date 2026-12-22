@@ -84,7 +84,9 @@ def test_wp27_plan_build_report_and_pictures(api: httpx.Client) -> None:
     assert save(api, "cars", document()).status_code == 201
     plan = api.get("/projects/p/datasets/cars/plan").json()
     assert "chips" in plan, plan
-    assert any(line.startswith("lawn: 32 samples per pixel, likely") for line in plan["noise"])
+    assert any(
+        line.startswith("lawn: 32 samples per pixel; in trial scenes") for line in plan["noise"]
+    )
     assert [w[:14] for w in plan["warnings"]] == ["the sun is a s", "no gas absorpt"]
     assert (plan["chips"], plan["needs_confirm_long"], plan["next_step"]) == (
         4,
@@ -102,7 +104,7 @@ def test_wp27_plan_build_report_and_pictures(api: httpx.Client) -> None:
     assert list(report)[:4] == ["complete", "for_release", "why", "next_step"]
     assert (report["complete"], report["for_release"]) == (True, True), report["why"]
     assert (report["chips"], report["wanted"], report["failed"]) == (4, 4, 0)
-    assert report["warnings"] == plan["warnings"]
+    assert report["warnings"] == []  # the stand-in build counts its inputs as measured
     assert report["output"] == f"outputs/{job['job_id']}/dataset"
     assert report["chip_ids"] == ["00000", "00001", "00002", "00003"]
     assert str(Path.home()) not in api.get(url).text
@@ -188,3 +190,72 @@ def test_wp27_the_generic_route_refuses_what_cannot_be_built(api: httpx.Client) 
     assert submit(api, "absent").status_code in (400, 422)
     other = api.post("/projects/p/jobs", json={"operation": "dataset.build", "parameters": {}})
     assert other.status_code == 422
+
+
+def finished(api: httpx.Client) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Build "cars" to the end: its report and the job's result."""
+    job = submit(api, "cars").json()["job_id"]
+    assert wait(api, job)["state"] == "succeeded"
+    report = api.get(f"/jobs/{job}/dataset").json()
+    return report, api.get(f"/jobs/{job}/result").json()["result"]
+
+
+def test_wp27_a_noisy_set_is_not_for_release_in_report_and_result(
+    api: httpx.Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ORSS_FAKE_NOISE", "0.5")
+    assert save(api, "cars", document()).status_code == 201
+    report, result = finished(api)
+    assert (result["complete"], result["for_release"]) == (True, False)
+    assert (report["complete"], report["for_release"]) == (True, False)
+    assert "above 0.85 of the sensor's" in report["why"]
+    assert "raise samples_per_pixel to about" in report["next_step"]
+
+
+def test_wp27_limited_inputs_are_not_for_release(
+    api: httpx.Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ORSS_FAKE_LIMITED", "1")
+    assert save(api, "cars", document()).status_code == 201
+    report, result = finished(api)
+    assert not result["for_release"]
+    assert not report["for_release"]
+    assert "the sun is a synthetic" in report["why"]
+    assert "ORSS_SOLAR_SPECTRUM" in report["next_step"]
+
+
+def test_wp27_the_parameter_and_the_pinned_dataset_must_agree(api: httpx.Client) -> None:
+    revisions = {}
+    for name in ("cars", "other"):
+        saved = save(api, name, document())
+        assert saved.status_code == 201
+        revisions[name] = api.get(f"/projects/p/documents/dataset/{name}").json()["revision"]
+    pinned = {"kind": "dataset", "name": "other"}
+    pinned["revision_id"] = revisions["other"]["revision_id"]
+    refused = api.post(
+        "/projects/p/jobs",
+        json={
+            "operation": "dataset.build",
+            "parameters": {"dataset": "cars"},
+            "inputs": [pinned],
+        },
+    )
+    assert refused.status_code == 422, refused.text
+    assert "different documents" in refused.json()["message"]
+
+
+def test_wp27_the_job_builds_the_pinned_revision(
+    api: httpx.Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ORSS_FAKE_CHIP_S", "0.5")
+    assert save(api, "first", document(count=2)).status_code == 201
+    assert save(api, "cars", document(count=2)).status_code == 201
+    head = api.get("/projects/p/documents/dataset/cars").json()["revision"]
+    # a second job waits in the queue while its document is saved again
+    running = submit(api, "first").json()["job_id"]
+    queued = submit(api, "cars").json()["job_id"]
+    changed = {"content": document(count=3), "base_revision": head["revision_id"]}
+    assert api.put("/projects/p/documents/dataset/cars", json=changed).status_code in (200, 201)
+    for job in (running, queued):
+        assert wait(api, job)["state"] == "succeeded"
+    assert api.get(f"/jobs/{queued}/result").json()["result"]["chips"] == 2

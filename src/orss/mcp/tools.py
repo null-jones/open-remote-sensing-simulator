@@ -1002,8 +1002,8 @@ TOOLS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "get_schema",
-        "How to write a scene, sensor, atmosphere or run. Returns a minimal and a commented full "
-        "example to copy; detail=json_schema lists every field and bound. Use before writing.",
+        "How to write a scene, sensor, atmosphere, run or dataset. Returns a minimal and a "
+        "commented full example to copy; detail=json_schema lists every field and bound. Use before writing.",
         GetSchema,
         _get_schema,
     ),

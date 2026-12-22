@@ -18,7 +18,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import lru_cache, partial
 from importlib.metadata import PackageNotFoundError, version
@@ -28,6 +28,7 @@ from typing import Any
 import numpy as np
 from pydantic import ValidationError
 
+from orss import rust_core
 from orss.errors import OrssError, SpecValidationError
 from orss.factory.assemble import assemble, manifest_entry, noise_summary, split_annotations
 from orss.factory.checks import damaged_files, file_digests, hash_record, read_json, set_report
@@ -163,21 +164,18 @@ def _check_disk(spec: DatasetSpec, folder: Path, out: Path, link: bool) -> None:
 
 
 def noise_outlook(recipe: str, samples: int) -> str:
-    """Which regions of chips of ``recipe`` at ``samples`` per pixel are likely to be noisier
-    than the sensor: an estimate from trial scenes (:mod:`orss.factory.noise`), not a
-    promise."""
+    """Which regions of chips of ``recipe`` at ``samples`` per pixel were noisier than the rule
+    allows in trial scenes without blur (:mod:`orss.factory.noise`): a hint, not a forecast."""
     needed = SAMPLES_NEEDED[recipe]
     above = [
         f"{region_name(region)} (needs about {n}{'' if region in HELD[recipe] else ', accepted'})"
         for region, n in needed.items()
         if samples < n
     ]
-    held = [region for region, n in needed.items() if samples < n and region in HELD[recipe]]
-    said = "not for release likely" if held else "likely to meet the noise rule"
-    found = f"noisier than the sensor: {', '.join(above)}" if above else "no region noisier"
+    found = f"noisier than the rule allows: {', '.join(above)}" if above else "no region noisier"
     return (
-        f"{recipe}: {samples} samples per pixel, {said}; {found} "
-        "(estimate from trial scenes without blur, which lowers noise)"
+        f"{recipe}: {samples} samples per pixel; in trial scenes without blur, {found} "
+        "(blur lowers noise, and these figures have not been measured with it)"
     )
 
 
@@ -244,7 +242,8 @@ def input_warnings() -> tuple[str, ...]:
 def _code_fingerprint() -> str:
     package = Path(__file__).resolve().parents[1]
     digest = hashlib.sha256()
-    for source in sorted(package.rglob("*.py")):
+    # the YAML too: catalogues and presets feed recorded values
+    for source in sorted([*package.rglob("*.py"), *package.rglob("*.yaml")]):
         digest.update(source.relative_to(package).as_posix().encode())
         digest.update(source.read_bytes())
     digest.update(f"{sys.version_info[:2]}".encode())
@@ -309,6 +308,7 @@ def _build_key(
         json.dumps(spec.model_dump(mode="json", exclude={"count", "metadata"}), sort_keys=True),
         _code_fingerprint(),
         _package_versions(),
+        json.dumps(rust_core.core_in_use(), sort_keys=True),  # the last bits may differ
         pack.content_sha256 if pack is not None else "",
         leaves.content_sha256 if leaves is not None else "",
         open_solar().spectrum.digest(),
@@ -369,6 +369,7 @@ def _make_chip(
     render: Renderer,
     check_cancelled: Callable[[], None] | None,
     record: bool,
+    sources: Mapping[str, str],
 ) -> None:
     """Make the chip's folder ``out``, whole or not at all; with ``record`` also the hashes of
     its files beside it (:func:`~orss.factory.checks.hash_record`)."""
@@ -387,6 +388,7 @@ def _make_chip(
             {**draw_facts(spec, draw), "warnings": list(made.warnings)},
             image_id=draw.index,
             input_hash=made.input_hash,
+            sources=sources,
         )
         if record:
             written = work / "hashes.json"
@@ -411,15 +413,17 @@ def dataset_chip(
     from orss.services.run.plan import open_leaves, open_materials
 
     target.parent.mkdir(parents=True, exist_ok=True)
+    pack, leaves = open_materials(pack), open_leaves(None)
     _make_chip(
         spec,
         draw_scene(spec, index),
         target,
         library=library,
-        pack=open_materials(pack),
-        render=render or partial(render_scene, leaves=open_leaves(None)),
+        pack=pack,
+        render=render or partial(render_scene, leaves=leaves),
         check_cancelled=None,
         record=False,
+        sources=_sources(pack, leaves),
     )
     return target
 
@@ -440,6 +444,12 @@ class BuildReport:
     """The same in one line."""
     warnings: tuple[str, ...] = ()
     """What is wrong with the inputs of every chip."""
+    stopped: str = ""
+    """Why the build ended before its last chip, if it did."""
+
+    @property
+    def for_release(self) -> bool:
+        return self.ok and not self.release and not self.warnings
 
     @property
     def ok(self) -> bool:
@@ -457,6 +467,11 @@ def _destination(out: str | os.PathLike[str], cache: Path) -> Path:
     root = cache.resolve()
     if target == root or root in target.parents or target in root.parents:
         raise OrssError(f"{target} and the cache {root} must lie outside each other")
+    if (target / _MARKER).is_file():
+        raise OrssError(
+            f"{target} exists and is not empty: it holds a dataset already, finished or not. "
+            "Delete or rename it, or choose a new folder; finished chips come from the cache"
+        )
     if target.exists() and (not target.is_dir() or any(target.iterdir())):
         raise OrssError(f"{target} exists and is not empty; choose a new folder")
     return target
@@ -480,11 +495,18 @@ def _move_into_place(staging: Path, target: Path) -> Path:
 
 
 def _ends_the_build(exc: BaseException | None) -> bool:
-    """A full disk or too little memory: not a fault of the chip that met it."""
+    """A full disk, too little memory or a place that may not be written: not a fault of the
+    chip that met it."""
     while exc is not None:
         if isinstance(exc, MemoryError):
             return True
-        if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
+        if isinstance(exc, OSError) and exc.errno in (
+            errno.ENOSPC,
+            errno.EDQUOT,
+            errno.EACCES,
+            errno.EPERM,
+            errno.EROFS,
+        ):
             return True
         exc = exc.__cause__ or exc.__context__
     return False
@@ -509,7 +531,7 @@ def build_dataset(
     Chips already in the cache are not rendered again. A chip that fails is recorded in
     ``failures.jsonl`` with its draw and the build goes on, without another seed (that would
     bias the set); the build stops once more than a tenth of the chips have failed, and the
-    set is then marked incomplete. A full disk or too little memory ends the build.
+    set is then marked incomplete. A full disk, too little memory or denied access ends the build.
 
     Args:
         spec: the dataset document.
@@ -598,6 +620,8 @@ def _build(
     folder.mkdir(parents=True, exist_ok=True)
     _remove_abandoned(folder, ".work-")
 
+    sources = _sources(pack, leaves)
+    stopped = ""
     chips: dict[str, Path] = {}
     failures: list[dict[str, Any]] = []
     reused, told = 0, set[str]()
@@ -624,7 +648,8 @@ def _build(
                 shutil.rmtree(chip)
             need = 2 * _chip_bytes(spec)
             if min(shutil.disk_usage(_existing(p)).free for p in (folder, target)) < need:
-                tell(index, f"under {need / 1e6:.0f} MB of disk is free; stopping")
+                stopped = f"under {need / 1e6:.0f} MB of disk was free"
+                tell(index, f"{stopped}; stopping")
                 break
             draw = draw_scene(spec, index)
             eta = ""
@@ -643,6 +668,7 @@ def _build(
                     render=render,
                     check_cancelled=stop,
                     record=True,
+                    sources=sources,
                 )
             except Exception as exc:
                 if cancelled or _ends_the_build(exc):
@@ -652,7 +678,8 @@ def _build(
                 )
                 tell(index + 1, f"chip {index + 1} failed: {type(exc).__name__}: {exc}"[:300])
                 if len(failures) > _MOST_FAILED * spec.count:
-                    tell(index + 1, "more than a tenth of the chips failed; stopping")
+                    stopped = "more than a tenth of the chips failed"
+                    tell(index + 1, f"{stopped}; stopping")
                     break
                 continue
         chips[chip.name] = chip
@@ -680,14 +707,22 @@ def _build(
             failures=failures,
             wanted=spec.count,
             link=link,
-            sources=_sources(pack, leaves),
+            sources=sources,
             warnings=warnings,
+            stopped=stopped,
         )
         (staging / "dataset.yaml").write_text(
             dump_yaml(spec.model_dump(mode="json", exclude_defaults=False)), encoding="utf-8"
         )
         (staging / _MARKER).write_text(
-            json.dumps({"kind": "orss-dataset", "cache_key": folder.name, "warnings": warnings})
+            json.dumps(
+                {
+                    "kind": "orss-dataset",
+                    "cache_key": folder.name,
+                    "warnings": warnings,
+                    "stopped": stopped,
+                }
+            )
             + "\n",
             encoding="utf-8",
         )
@@ -708,6 +743,7 @@ def _build(
         tuple(report["release"]),
         noise_summary(report),
         warnings,
+        stopped,
     )
 
 
@@ -729,6 +765,12 @@ def check_dataset(out: str | os.PathLike[str]) -> dict[str, Any]:
     except OSError as exc:
         raise OrssError(f"{folder} cannot be read: {exc}") from None
     report = set_report(spec, chips)
+    try:
+        marker = read_json(folder / _MARKER)
+        report["warnings"] = [str(w) for w in marker.get("warnings", ())]
+        report["stopped"] = str(marker.get("stopped", ""))
+    except (OSError, ValueError, AttributeError, TypeError):
+        report["warnings"], report["stopped"] = [], ""
     fails = report["fails"]
     fails += _manifest_problems(folder, chips)
     fails += _split_file_problems(folder, chips)

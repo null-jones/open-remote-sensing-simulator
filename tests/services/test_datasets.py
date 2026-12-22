@@ -4,7 +4,7 @@ import json
 import os
 import shutil
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -18,14 +18,17 @@ from tests.factory.test_draws import dataset
 from tests.scene.recipes.fake_library import make_library
 from typer.testing import CliRunner
 
+from orss import rust_core
 from orss.cli import main as cli_main
 from orss.cli.main import build_app
 from orss.errors import OrssError
 from orss.factory.assemble import CARD_NAME, _blur_line, _quality
 from orss.factory.checks import noise_problems, read_png, set_report
+from orss.factory.noise import REGIONS
 from orss.factory.spec import ChipSensor, DatasetSpec
 from orss.scene.recipes.assets import AssetLibrary
 from orss.services import datasets
+from orss.services.dataset_jobs import _samples_needed, _verdict
 from orss.services.datasets import (
     build_dataset,
     check_dataset,
@@ -55,6 +58,16 @@ def noise_chip(recipe: str, **regions: tuple[int, dict[str, Any]]) -> dict[str, 
     for name, (pixels, bands) in regions.items():
         noise[name] = {"pixels": pixels, "bands": bands}
     return {"recipe": recipe, "noise": noise}
+
+
+@pytest.fixture(autouse=True, scope="module")
+def no_real_spectra() -> Iterator[None]:
+    """A developer's spectra must not make these tests build the real material pack; the
+    external test sets the folder itself."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.delenv("ORSS_OPENSPECLIB_DIR", raising=False)
+        patch.delenv("ORSS_MATERIAL_PACK", raising=False)
+        yield
 
 
 def refuses(*_: object, **__: object) -> Any:
@@ -337,9 +350,12 @@ def test_wp27_p4_noise_above_half_the_sensor_s_keeps_a_set_from_release(tmp_path
         [x for x in report.release if "shadowed" in x or "vehicles" in x]
     )
     text = (tmp_path / "out" / CARD_NAME).read_text()
-    assert "Not for release:** the renderer's noise is above the sensor's in 2 of 2" in text
+    assert "Not for release:** the renderer's noise is above 0.85 of the sensor's in 2 of 2" in text
     checked = cli("check", str(tmp_path / "out"))
-    assert "not for release: the renderer's noise is above the sensor's in 2 of 2" in checked.output
+    assert (
+        "not for release: the renderer's noise is above 0.85 of the sensor's in 2 of 2"
+        in checked.output
+    )
 
 
 def _copy(out: Path, tmp_path: Path) -> dict[str, Path]:
@@ -735,3 +751,109 @@ def test_wp27_the_card_says_the_blur_in_words(blur: dict | None, line: str) -> N
     sensor = ChipSensor.model_validate({"chip_px": 32, "blur": blur})
     spec = spec.model_copy(update={"sensor": sensor})
     assert _blur_line(spec) == line
+
+
+@pytest.mark.parametrize(
+    ("ratios", "samples", "needed"),
+    [
+        # the lawn's own samples, not those of the car park read after it
+        ([("lawn", "sunlit_ground", 1.2), ("car_park", "vehicles", 0.5)], (32, 64), "lawn: 64"),
+        # one that meets the rule is not listed
+        ([("car_park", "vehicles", 0.84), ("lawn", "sunlit_ground", 1.2)], (64, 32), "lawn: 64"),
+        # noise falls with the square root: twice the limit needs four times the samples
+        ([("car_park", "vehicles", 1.7)], (64,), "car_park: 256"),
+        ([("car_park", "vehicles", 0.5)], (64,), ""),
+    ],
+)
+def test_wp27_the_report_says_the_samples_each_recipe_needs(
+    tmp_path: Path, ratios: list[tuple[str, str, float]], samples: tuple[int, ...], needed: str
+) -> None:
+    ids = [f"{i:05d}" for i in range(len(ratios))]
+    for key, (recipe, region, ratio), count in zip(ids, ratios, samples, strict=True):
+        quiet = {"560": {"render": 0.001, "sensor": 0.01}}
+        noise = {name: {"pixels": 1000, "bands": quiet} for name in REGIONS}
+        noise[region] = {
+            "pixels": 1000,
+            "bands": {"560": {"render": 0.01 * ratio, "sensor": 0.01}},
+        }
+        folder = tmp_path / "chips" / key
+        folder.mkdir(parents=True)
+        chip = {"recipe": recipe, "noise": noise, "samples_per_pixel": count}
+        (folder / "chip.json").write_text(json.dumps(chip))
+    assert _samples_needed(tmp_path, ids) == needed
+
+
+def test_wp27_a_low_disk_stop_is_said_everywhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made = 0
+    usage = shutil.disk_usage
+
+    def counting(documents: Any, work: Path, **kw: Any) -> Any:
+        nonlocal made
+        made += 1
+        return fake_render(documents, work, **kw)
+
+    def filling(path: Any) -> Any:
+        found = usage(path)
+        return found if not made else found._replace(free=1)
+
+    monkeypatch.setattr(datasets.shutil, "disk_usage", filling)
+    report = build_dataset(small(3), tmp_path / "out", cache=tmp_path / "c", render=counting)
+    assert (report.complete, report.chips, report.failed) == (False, 1, 0)
+    assert "of disk was free" in report.stopped
+    check = json.loads((tmp_path / "out" / "check.json").read_text())
+    assert check["stopped"] == report.stopped
+    assert f"The build stopped: {report.stopped}." in (tmp_path / "out" / CARD_NAME).read_text()
+    assert report.stopped in cli("check", str(tmp_path / "out")).output
+    why, step = _verdict(tmp_path / "out", check, 0, [])
+    assert why == f"incomplete: 0 chips failed; {report.stopped}"
+    assert step.startswith("free disk space")
+
+
+def test_wp27_a_folder_with_a_dataset_says_what_to_do(tmp_path: Path) -> None:
+    build_dataset(small(1), tmp_path / "out", cache=tmp_path / "c", render=fake_render)
+    with pytest.raises(OrssError, match="holds a dataset already"):
+        build_dataset(small(1), tmp_path / "out", cache=tmp_path / "c", render=fake_render)
+
+
+def test_wp27_a_stray_file_in_a_cached_chip_is_not_copied_into_a_set(tmp_path: Path) -> None:
+    build_dataset(small(1), tmp_path / "a", cache=tmp_path / "c", render=fake_render)
+    [chip] = (tmp_path / "c").glob("*/00000")
+    (chip / "notes.txt").write_text("mine")
+    (chip / ".DS_Store").write_text("a browser's")
+    report = build_dataset(small(1), tmp_path / "b", cache=tmp_path / "c", render=fake_render)
+    assert (report.reused, report.fails) == (0, ())  # rendered again
+    assert not (tmp_path / "b" / "chips" / "00000" / "notes.txt").exists()
+    (tmp_path / "b" / "chips" / "00000" / "notes.txt").write_text("mine")
+    assert any("notes.txt" in line for line in check_dataset(tmp_path / "b")["fails"])
+
+
+def test_wp27_chips_carry_the_sun_the_gas_and_the_core_and_the_card_the_licences(
+    tmp_path: Path,
+) -> None:
+    build_dataset(small(1), tmp_path / "out", cache=tmp_path / "c", render=fake_render)
+    chip = tmp_path / "out" / "chips" / "00000"
+    attribution = (chip / "ATTRIBUTION.md").read_text()
+    assert "## Sun and gas" in attribution
+    assert "* Sun spectrum: " in attribution
+    assert "* Gas absorption table: " in attribution
+    facts = json.loads((chip / "chip.json").read_text())
+    assert facts["blur"] == {"type": "parts", "diffraction": True, "gaussian_px": 0.45}
+    assert facts["run"]["core"] == rust_core.core_in_use()
+    card_text = (tmp_path / "out" / CARD_NAME).read_text()
+    licence = card_text.split("## Licence")[1].split("## ")[0]
+    assert "has not been decided. Do not publish it" in licence
+    assert "* CC-BY-4.0: credit" in licence or "* CC0-1.0: nothing" in licence
+
+
+def test_wp27_the_code_fingerprint_reads_the_package_s_yaml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "services").mkdir()
+    monkeypatch.setattr(datasets, "__file__", str(tmp_path / "services" / "datasets.py"))
+    found = []
+    for text in ("a: 1", "a: 2"):
+        (tmp_path / "errors.yaml").write_text(text)
+        found.append(datasets._code_fingerprint.__wrapped__())
+    assert found[0] != found[1]

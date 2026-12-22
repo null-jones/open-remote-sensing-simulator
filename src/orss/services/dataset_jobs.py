@@ -314,7 +314,7 @@ def build_project_dataset(
     )
     return BuildDatasetResult(
         complete=report.complete,
-        for_release=report.complete and not report.fails and not report.release,
+        for_release=report.for_release,
         chips=report.chips,
         reused=report.reused,
         failed=report.failed,
@@ -369,23 +369,22 @@ def _lines(path: Path) -> list[dict[str, Any]]:
 
 
 def _samples_needed(folder: Path, ids: Sequence[str]) -> str:
-    """The samples per pixel each kind of scene would need to meet the noise rule, from the
-    chips' own measurements (noise falls with at least the square root of the samples)."""
+    """The samples per pixel each kind of scene above the noise limit would need, from its own
+    chips' measurements (noise falls with at least the square root of the samples)."""
     from orss.factory.checks import chip_noise
-    from orss.factory.noise import HELD, NOISE_RATIO
+    from orss.factory.noise import HELD, NOISE_LIMIT
 
     need: dict[str, float] = {}
     for key in ids:
         chip = _json(folder / "chips" / key / "chip.json")
         noise = chip_noise(chip)
         for region, (ratio, _) in noise.ratios.items():
-            if region in HELD[noise.recipe]:
-                wanted = chip["samples_per_pixel"] * (ratio / NOISE_RATIO) ** 2
+            if region in HELD[noise.recipe] and ratio > NOISE_LIMIT:
+                wanted = chip["samples_per_pixel"] * (ratio / NOISE_LIMIT) ** 2
                 need[noise.recipe] = max(need.get(noise.recipe, 0.0), wanted)
     return ", ".join(
         f"{recipe}: {min(4096, 2 ** math.ceil(math.log2(value)))}"
         for recipe, value in sorted(need.items())
-        if value > chip["samples_per_pixel"]
     )
 
 
@@ -396,9 +395,13 @@ def _verdict(
     from orss.factory.assemble import noise_summary
 
     if not check["complete"]:
+        stopped = check.get("stopped")
         return (
-            f"incomplete: {failures} chips failed",
-            "read failures, remove the cause and start the build again; finished chips are kept",
+            f"incomplete: {failures} chips failed" + (f"; {stopped}" if stopped else ""),
+            "free disk space and start the build again; finished chips are kept"
+            if stopped and "disk" in stopped
+            else "read failures, remove the cause and start the build again; finished chips "
+            "are kept",
         )
     if check["fails"]:
         return (
@@ -411,6 +414,11 @@ def _verdict(
         needed = _samples_needed(folder, ids)
         advice = f" to about {needed}" if needed else ""
         return why, f"raise samples_per_pixel{advice} and build again"
+    if check.get("warnings"):
+        return (
+            "every check passed, but every chip is limited: " + "; ".join(check["warnings"]),
+            "set ORSS_SOLAR_SPECTRUM and ORSS_GAS_TABLE for the server and build again",
+        )
     return (
         "complete and every check passed",
         "use it; read README.md in the output folder first",
@@ -473,7 +481,10 @@ def dataset_report(runner: JobRunner, job_id: str, cursor: str | None = None) ->
     total = sum(classes.values()) or 1.0
     return DatasetReport(
         complete=check["complete"],
-        for_release=check["complete"] and not check["fails"] and not check["release"],
+        for_release=check["complete"]
+        and not check["fails"]
+        and not check["release"]
+        and not check.get("warnings"),
         why=why,
         next_step=step,
         warnings=tuple(_json(folder / "dataset.json").get("warnings", ())),

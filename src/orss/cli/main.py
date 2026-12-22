@@ -691,6 +691,10 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                     typer.echo(f"warning: {warning}", err=True)
             if report.held_back:
                 typer.echo(f"not for release: {report.held_back} (check.json)", err=True)
+            if report.warnings:
+                typer.echo("not for release: the inputs of every chip are limited", err=True)
+            if report.stopped:
+                typer.echo(f"the build stopped: {report.stopped}", err=True)
             if not report.complete:
                 typer.echo("the set is not complete (failures.jsonl)", err=True)
             return report.ok
@@ -720,6 +724,10 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                 )
                 if held_back := noise_summary(report):
                     typer.echo(f"not for release: {held_back}")
+                if report["warnings"]:
+                    typer.echo("not for release: the inputs of every chip are limited")
+                if report["stopped"]:
+                    typer.echo(f"the build stopped: {report['stopped']}")
                 for text in report["fails"][:20]:
                     typer.echo(f"failed check: {text}", err=True)
             return bool(report["complete"]) and not report["fails"]

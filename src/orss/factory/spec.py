@@ -9,7 +9,7 @@ of real car parks, lawns or weather.
 import importlib
 import math
 from functools import lru_cache
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, ClassVar, Literal, Self
 
 import numpy as np
 from pydantic import AllowInfNan, Field, Strict, model_validator
@@ -387,6 +387,8 @@ class ChipSensor(SpecModel):
     ground pixel drawn. The default is the generic five-band camera of
     examples/sensors/uav_multispectral.yaml (illustrative numbers, not a product)."""
 
+    null_means_none: ClassVar[frozenset[str]] = frozenset({"blur"})
+
     bands: BandList = Field(
         default_factory=_bands, description="Spectral bands, within 400 to 1000 nm."
     )
@@ -417,12 +419,12 @@ class ChipSensor(SpecModel):
     chip_px: StrictInt = Field(
         default=256, ge=16, le=2048, description="Rows and columns of a chip."
     )
-    blur: Blur = Field(
+    blur: Blur | None = Field(
         default_factory=lambda: PartsBlur(type="parts", diffraction=True, gaussian_px=0.45),
         description="Spatial blur of the camera, as in a sensor document. The default is our "
         "assumption for a small aerial camera, not a measurement: diffraction of the aperture "
-        "and a Gaussian of 0.45 pixels for the optics, as in the example UAV sensor. For none, "
-        'give {"type": "parts"}: the images are then sharper than any camera\'s.',
+        "and a Gaussian of 0.45 pixels for the optics, as in the example UAV sensor. null: none, "
+        "and the images are sharper than any camera's.",
     )
 
     @model_validator(mode="after")

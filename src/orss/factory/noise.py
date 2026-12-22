@@ -3,35 +3,40 @@
 **Measuring.** A chip's run draws each of the four groups of the renderer's noise estimate as
 its own set of samples (run document ``noise_independent``), so the product is their mean and
 the scatter between them is its noise. No sample is spent twice. A chip records, per region and
-judged band, the median noise of a pixel divided by :data:`MEDIAN_OF_TRUE`, beside the
-sensor's own.
+judged band, the median noise of a pixel divided by :data:`MEDIAN_OF_TRUE`, the root mean
+square of the same layer (``render_rms``, not judged) and the sensor's own.
 
-**The rule.** A set is not for release if, in any chip, the renderer's noise is above the
-sensor's in a region that :data:`HELD` names for the chip's recipe. Other regions that are
-above are named on the card. The rule does not fail a build.
+**The rule.** The aim is renderer noise at most the sensor's. A set is not for release if, in
+any chip, the recorded median is above :data:`NOISE_LIMIT` of the sensor's in a region that
+:data:`HELD` names for the chip's recipe. Other regions that are above are named on the card.
+The rule does not fail a build.
 
-**Checked** against 8 renders that differ only in their light paths: the recorded figure was
-0.93 to 1.01 of the true noise where a region has hundreds of pixels (0.80 in a lawn's sunlit
-ground at 840 nm).
+**Why below 1.** :data:`MEDIAN_OF_TRUE` holds for normal errors. A path tracer's are heavy
+tailed, so the recorded median reads low: with the default blur, against 10 and 10 renders at
+64 pixels (review of 886d318), 0.81 to 1.03 of the true noise (560 and 840 nm: car park sunlit
+0.98, 0.98; car park shade 0.88, 0.86, single chips 0.79 to 0.96; vehicles 0.90, 0.92; lawn
+sunlit 1.03, 0.81). The mean recorded variance was 1.00 and 1.02 of the true one at 840 nm, so
+the four-group estimate itself is sound.
 
 **The table.** :data:`SAMPLES_NEEDED` was measured on 2026-12-22 (8 renders per sample count,
-128 pixels, one car park and one lawn scene, without sensor blur, which only lowers noise). See
-docs/datasets.md. Measure it again when the renderer's noise changes.
+128 pixels, one car park and one lawn scene, without sensor blur, which only lowers noise),
+and scaled from a ratio of 1 to :data:`NOISE_LIMIT`. See docs/datasets.md. Measure it again when
+the renderer's noise changes.
 """
 
 __all__ = [
     "HELD",
     "MEDIAN_OF_TRUE",
     "MIN_PIXELS",
-    "NOISE_RATIO",
+    "NOISE_LIMIT",
     "REGIONS",
     "SAMPLES_NEEDED",
     "region_name",
 ]
 
-NOISE_RATIO = 1.0
-"""The most the renderer's noise may be of the sensor's."""
-REGIONS = ("sunlit_ground", "shadowed_ground", "vehicles", "other_objects")
+NOISE_LIMIT = 0.85
+"""The most the recorded median renderer noise may be of the sensor's."""
+REGIONS = ("sunlit_ground", "shadowed_ground", "vehicles", "trees_and_shrubs", "other_objects")
 HELD = {
     "car_park": ("sunlit_ground", "shadowed_ground", "vehicles"),
     "lawn": ("sunlit_ground",),
@@ -45,10 +50,10 @@ MEDIAN_OF_TRUE = 0.888
 standard error: ``sqrt(2.366 / 3)``, the median of a chi-square with three degrees of freedom
 over its degrees."""
 SAMPLES_NEEDED = {
-    "car_park": {"sunlit_ground": 16, "vehicles": 64, "shadowed_ground": 190},
-    "lawn": {"sunlit_ground": 16, "shadowed_ground": 1300, "other_objects": 2800},
+    "car_park": {"sunlit_ground": 16, "vehicles": 64, "shadowed_ground": 260},
+    "lawn": {"sunlit_ground": 16, "shadowed_ground": 1800, "trees_and_shrubs": 3900},
 }
-"""Samples per pixel at which the worst band of a region came to the sensor's noise; above 128
+"""Samples per pixel at which the worst band of a region comes to :data:`NOISE_LIMIT`; above 128
 an extrapolation. The car park's shadow is from renders with independent sets, as the chips'
 own."""
 

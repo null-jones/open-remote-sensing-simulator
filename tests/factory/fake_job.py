@@ -1,6 +1,7 @@
 """``dataset.build`` with the stand-in renderer, for the job, HTTP and MCP tests. The worker
 process imports it by name. ``ORSS_FAKE_CHIP_S`` makes a chip take that long; ``ORSS_FAKE_FAIL``
-names a dataset seed whose renders raise."""
+names a dataset seed whose renders raise; ``ORSS_FAKE_NOISE`` is the renderer's noise;
+the inputs count as measured unless ``ORSS_FAKE_LIMITED`` is set."""
 
 import os
 import time
@@ -8,6 +9,7 @@ from typing import Any
 
 from tests.factory.fake_run import fake_render
 
+from orss.services import datasets
 from orss.services.dataset_jobs import (
     BuildDatasetParameters,
     BuildDatasetResult,
@@ -23,8 +25,16 @@ def _render(*args: Any, check_cancelled: Any = None, **kwargs: Any) -> Rendered:
         if check_cancelled is not None:
             check_cancelled()
         time.sleep(0.05)
+    if noise := os.environ.get("ORSS_FAKE_NOISE"):
+        kwargs["noise"] = float(noise)
     return fake_render(*args, **kwargs)
 
 
 def build(parameters: BuildDatasetParameters, context: JobContext) -> BuildDatasetResult:
-    return build_project_dataset(parameters, context, render=_render)
+    found = datasets.input_warnings
+    if not os.environ.get("ORSS_FAKE_LIMITED"):
+        datasets.input_warnings = lambda: ()
+    try:
+        return build_project_dataset(parameters, context, render=_render)
+    finally:
+        datasets.input_warnings = found

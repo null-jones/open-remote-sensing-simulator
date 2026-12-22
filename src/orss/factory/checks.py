@@ -24,7 +24,7 @@ from PIL import Image
 
 from orss.factory.chip import value_digest
 from orss.factory.labels import CLASSES, NO_LABEL, SURFACES
-from orss.factory.noise import HELD, MIN_PIXELS, NOISE_RATIO, REGIONS, region_name
+from orss.factory.noise import HELD, MIN_PIXELS, NOISE_LIMIT, REGIONS, region_name
 from orss.factory.spec import DatasetSpec, bay_sites
 
 __all__ = [
@@ -103,6 +103,16 @@ def damaged_files(folder: Path) -> list[str]:
     return wrong + changed_files(folder)
 
 
+def stray_files(folder: Path) -> list[str]:
+    """What lies in a chip's folder that no chip has. Names that start with a dot (a file
+    browser's own) are left alone, and are not copied into a dataset."""
+    wanted = {*CHECKED_FILES, *(f"{n}.tif" for n in _TIFFS), "abundance.npy"}
+    wanted |= {f"{n}.png" for n in _PNGS}
+    return sorted(
+        p.name for p in folder.iterdir() if p.name not in wanted and not p.name.startswith(".")
+    )
+
+
 def changed_files(folder: Path) -> list[str]:
     """The files of a chip whose values are not those hashed in its ``chip.json``: edited,
     missing or unreadable."""
@@ -110,7 +120,7 @@ def changed_files(folder: Path) -> list[str]:
         hashes = dict(read_json(folder / "chip.json")["sha256_of_values"])
     except _DAMAGE:
         return ["chip.json"]
-    out = []
+    out = stray_files(folder)
     for name in (*_TIFFS, "abundance", *_PNGS):
         try:
             if name in _TIFFS:
@@ -250,7 +260,7 @@ def chip_noise(chip: Mapping[str, Any]) -> ChipNoise:
             ratio = values["render"] / values["sensor"]
             if ratio > ratios.get(region, (0.0, ""))[0]:
                 ratios[region] = (ratio, band)
-            if ratio > NOISE_RATIO and region in HELD[recipe]:
+            if ratio > NOISE_LIMIT and region in HELD[recipe]:
                 lines.append(
                     f"{region_name(region)}, {band} nm: render {values['render']:.4f}, "
                     f"sensor {values['sensor']:.4f}"
@@ -268,8 +278,8 @@ def chip_noise(chip: Mapping[str, Any]) -> ChipNoise:
 
 def noise_problems(chip: Mapping[str, Any]) -> list[str]:
     """Why a chip keeps the set from release: the regions and bands whose renderer noise is
-    above the sensor's, or that nothing can be judged. The run measures its noise in some
-    bands only; the others are not judged."""
+    above the limit (:data:`~orss.factory.noise.NOISE_LIMIT` of the sensor's), or that nothing
+    can be judged. The run measures its noise in some bands only; the others are not judged."""
     return chip_noise(chip).lines
 
 
@@ -286,7 +296,7 @@ def _noise_regions(noise: Mapping[str, ChipNoise]) -> dict[str, dict[str, dict[s
             worst, band = max(found)
             out.setdefault(recipe, {})[region] = {
                 "chips": len(found),
-                "above": sum(ratio > NOISE_RATIO for ratio, _ in found),
+                "above": sum(ratio > NOISE_LIMIT for ratio, _ in found),
                 "lowest": round(min(ratio for ratio, _ in found), 2),
                 "highest": round(worst, 2),
                 "highest_band_nm": band,

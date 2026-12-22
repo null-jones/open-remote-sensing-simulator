@@ -467,6 +467,7 @@ def test_wp27_p3_noise_is_recorded_for_sunlit_and_shadow(
     assert (sunlit["pixels"], shadowed["pixels"]) == (ground_sunlit.sum(), ground_shadowed.sum())
     assert facts["noise"]["vehicles"]["pixels"] == MASK.sum()
     assert facts["noise"]["other_objects"]["pixels"] == 0
+    assert facts["noise"]["trees_and_shrubs"]["pixels"] == 0
     green = sunlit["bands"]["560"]
     signal = (RADIANCE * _electrons_per_radiance())[:, :, 1]
     # the 1 nm grid and the rounding to 5 decimals: 0.1 %
@@ -481,6 +482,8 @@ def test_wp27_p3_noise_is_recorded_for_sunlit_and_shadow(
     assert green["sensor"] == pytest.approx(expected, rel=1e-3, abs=0)
     # the layer's median over the median of a standard error from four sets
     assert green["render"] == pytest.approx(0.004 / 0.888, rel=2e-3, abs=0)  # 5 decimals
+    # the root mean square of a constant layer is the constant, not divided
+    assert green["render_rms"] == pytest.approx(0.004, rel=2e-3, abs=0)
     assert sunlit["bands"]["840"]["render"] is None
     # four pixels saturated in one band and four others in another
     assert facts["saturated_share"] == pytest.approx(8 / 1600)
@@ -599,3 +602,30 @@ def test_wp27_the_median_factor_fits_the_renderers_noise_groups() -> None:
     freedom = tracer.NOISE_GROUPS - 1
     expected = math.sqrt(medians_of_chi2[freedom] / freedom)
     assert pytest.approx(expected, abs=5e-4) == MEDIAN_OF_TRUE
+
+
+def test_wp27_vehicles_trees_and_other_objects_have_regions_of_their_own() -> None:
+    instance = np.array([[0, 1, 2, 3, 3, 3]])  # ground, a car, a building, a tree
+    names = ("ground", "vehicle", "building", "tree", "shrub", "tree")
+    classes = np.array([[CLASSES.index(n) for n in names]], np.uint8)
+    layer = np.array([[0.001, 0.002, 0.004, 0.01, 0.03, 0.05]], np.float32)
+    layers = {
+        "shadow_fraction": np.zeros((1, 6), np.float32),
+        "instance_mask": instance,
+        "radiance_noise_560nm": layer,
+    }
+    params = detector_parameters_from_spec(SENSOR)
+    signal = np.full((1, 6, 1), 1000.0)
+    found = chip_module._noise(layers, signal, params, [560.0], [1], classes)
+    assert {k: v["pixels"] for k, v in found.items()} == {
+        "sunlit_ground": 1,
+        "shadowed_ground": 0,
+        "vehicles": 1,
+        "trees_and_shrubs": 3,
+        "other_objects": 1,
+    }
+    band = found["trees_and_shrubs"]["bands"]["560"]
+    assert band["render"] == pytest.approx(0.03 / 0.888, rel=1e-3, abs=0)
+    assert band["render_rms"] == pytest.approx(
+        math.sqrt((0.01**2 + 0.03**2 + 0.05**2) / 3), rel=1e-3, abs=0
+    )

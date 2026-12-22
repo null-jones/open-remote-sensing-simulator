@@ -123,7 +123,11 @@ def _sensor(spec: DatasetSpec, draw: SceneDraw) -> dict[str, Any]:
         "optics": {
             "aperture_diameter_mm": round(focal_mm / sensor.f_number, 6),
             "transmission": sensor.transmission,
-            "blur": sensor.blur.model_dump(mode="json", exclude_defaults=True),
+            **(
+                {}
+                if sensor.blur is None
+                else {"blur": sensor.blur.model_dump(mode="json", exclude_defaults=True)}
+            ),
         },
     }
 

@@ -964,7 +964,13 @@ class JobRunner:
                 "parameter dataset, the name of a saved dataset document",
                 field_errors=[("parameters.dataset", "required")],
             )
-        if any(i.kind == "dataset" for i in found.inputs):
+        pinned = [i.name for i in found.inputs if i.kind == "dataset"]
+        if pinned:
+            if any(other != name for other in pinned):
+                raise InvalidJobRequestError(
+                    "the parameter dataset and the pinned input name different documents",
+                    field_errors=[("parameters.dataset", "not the pinned dataset")],
+                )
             return found.inputs
         try:
             head = get_document(found.root, "dataset", name).revision
