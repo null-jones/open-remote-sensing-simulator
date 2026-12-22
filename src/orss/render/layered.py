@@ -34,8 +34,9 @@ MAX_LAYERED_LABELS = 128
 abundance truth)."""
 _CHUNK = 1 << 16
 
-#: (positions in the batch, table index of each material, their fractions (materials, n))
-Part = tuple[NDArray[np.int64], NDArray[np.int64], FloatArray]
+#: (positions in the batch, table index of each material, their fractions (materials, n),
+#: class index of each material or -1 for that of the ground or object)
+Part = tuple[NDArray[np.int64], NDArray[np.int64], FloatArray, NDArray[np.int64]]
 
 
 @dataclass(frozen=True, eq=False)
@@ -44,6 +45,7 @@ class SurfaceEntry:
 
     surface: CompiledSurface
     materials: NDArray[np.int64]
+    classes: NDArray[np.int64]
     mixed: bool = False
     """The marker is itself the mixture of the materials (their fractions are the same all over
     an opaque Lambertian surface): nothing is picked, the fractions are only for the truth."""
@@ -81,13 +83,13 @@ class LayeredSurfaces:
                 ],
                 axis=1,
             )
-            out.append((at, surface.materials, weights))
+            out.append((at, surface.materials, weights, surface.classes))
         return out
 
     def pick(self, parts: list[Part], material: NDArray[np.int64], u: FloatArray) -> None:
         """Replace each marker in ``material`` by one of its materials, chosen by ``u`` in
         [0, 1) in proportion to the fractions."""
-        for at, rows, weights in parts:
+        for at, rows, weights, _ in parts:
             if self.entries[self.entry_of[material[at[0]]]].mixed:
                 continue
             cumulative = np.cumsum(weights, axis=0)

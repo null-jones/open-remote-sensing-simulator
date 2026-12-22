@@ -177,6 +177,9 @@ class CompiledSurface:
     _paints: tuple[_Paint, ...]  # the base first, then one per field
     _dirt: float = 0.0
     _dirt_row: int = -1
+    row_classes: tuple[str | None, ...] = ()
+    """The label class of each of :attr:`indices`; ``None`` is that of the ground or object.
+    A material may appear once for each class it is used under."""
 
     def coverages(self, points_m: npt.ArrayLike) -> FloatArray:
         """Each layer's own coverage, ``(layers, n)``, before higher ones hide it."""
@@ -285,7 +288,9 @@ _LATER_FIELDS: dict[str, object] = {
 
 
 def _identity(layer: Layer) -> dict[str, object]:
-    content = layer.model_dump(mode="json", by_alias=True, exclude={"brightness", "seed"})
+    content = layer.model_dump(
+        mode="json", by_alias=True, exclude={"brightness", "seed", "semantic_class"}
+    )
     for name, default in _LATER_FIELDS.items():
         if name in content and content[name] == default:
             del content[name]
@@ -346,13 +351,19 @@ class _Surface:
 
     def __init__(self, table: _Table) -> None:
         self.table = table
-        self.indices: list[int] = []
+        self.rows: list[tuple[int, str | None]] = []  # (material, label class)
 
-    def row(self, material: str | None, class_id: str | None, factor: float = 1.0) -> int:
-        index = self.table.add(material, class_id, factor)
-        if index not in self.indices:
-            self.indices.append(index)
-        return self.indices.index(index)
+    def row(
+        self,
+        material: str | None,
+        class_id: str | None,
+        factor: float = 1.0,
+        label: str | None = None,
+    ) -> int:
+        row = (self.table.add(material, class_id, factor), label)
+        if row not in self.rows:
+            self.rows.append(row)
+        return self.rows.index(row)
 
     def paint(
         self,
@@ -360,6 +371,7 @@ class _Surface:
         seed: int,
         scales_m: tuple[float, ...] = (),
         sharpness: float = 0.0,
+        label: str | None = None,
     ) -> _Paint:
         rows: list[int] = []
         splits: list[_Split | None] = []
@@ -371,12 +383,12 @@ class _Surface:
             if isinstance(part, BlendPart):
                 shares.append(part.share)
             if brightness is None:
-                rows.append(self.row(material, class_id))
+                rows.append(self.row(material, class_id, label=label))
                 splits.append(None)
                 continue
             spread = float(np.sqrt(3.0)) * brightness.cv
-            rows.append(self.row(material, class_id, 1.0 - spread))
-            rows.append(self.row(material, class_id, 1.0 + spread))
+            rows.append(self.row(material, class_id, 1.0 - spread, label))
+            rows.append(self.row(material, class_id, 1.0 + spread, label))
             splits.append(_Split(derive_seed(seed, 600 + number), brightness.scales_m))
         total = sum(shares)
         return _Paint(
@@ -593,17 +605,19 @@ def _layered(
         own = layer.seed if layer.seed is not None else layer_seed(seed, name, key)
         fields.append(_field(layer, own, table.scene))
         names.append(layer.name or layer.type)
+        label = layer.semantic_class
         if isinstance(layer, BlendLayer):
-            paints.append(collect.paint(layer.blend, own, layer.scales_m, layer.sharpness))
+            blend = collect.paint(layer.blend, own, layer.scales_m, layer.sharpness, label)
+            paints.append(blend)
         else:
-            paints.append(collect.paint((layer,), own))
+            paints.append(collect.paint((layer,), own, label=label))
         if isinstance(layer, PatchesLayer) and layer.seam is not None:
             seam: CoverageField = _patches(layer, own, layer.seam.width_m)
             if layer.masks:
                 seam = Product((seam, *(_mask(m, table.scene) for m in layer.masks)))
             fields.append(seam)
             names.append(f"{names[-1]}.seam")
-            paints.append(collect.paint((layer.seam,), derive_seed(own, 700)))
+            paints.append(collect.paint((layer.seam,), derive_seed(own, 700), label=label))
     return _finish(collect, names, fields, paints, dirt)
 
 
@@ -618,8 +632,9 @@ def _finish(
     if dirt is not None:
         part, amount = dirt
         row = collect.row(getattr(part, "material", None), getattr(part, "class_id", None))
+    indices, classes = zip(*collect.rows, strict=True)
     return CompiledSurface(
-        tuple(collect.indices), tuple(names), tuple(fields), tuple(paints), amount, row
+        indices, tuple(names), tuple(fields), tuple(paints), amount, row, classes
     )
 
 

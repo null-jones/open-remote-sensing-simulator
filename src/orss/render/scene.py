@@ -344,9 +344,11 @@ def compile_scene(
     assets = AssetFiles(assets_dir)
     loaded: dict[str, TriangleMesh] = {}
     notes: list[str] = []
-    classes = sorted(
-        {o.semantic_class for o in scene.objects.values()} | {scene.ground.semantic_class}
-    )
+    layering = compile_surfaces(scene) if _has_layers(scene) else None
+    found = {o.semantic_class for o in scene.objects.values()} | {scene.ground.semantic_class}
+    for compiled_surface in layering.surfaces if layering else ():
+        found.update(c for c in compiled_surface.row_classes if c is not None)
+    classes = sorted(found)
     meshes: list[TriangleMesh] = []
     mesh_index: dict[str, int] = {}
     materials: list[Material] = []
@@ -392,7 +394,6 @@ def compile_scene(
                 meshes.append(read_mesh(object_id, geometry.path))
         return mesh_index[key]
 
-    layering = compile_surfaces(scene) if _has_layers(scene) else None
     marker_index: dict[tuple[int, tuple[int, ...]], int] = {}
     entries: list[tuple[int, SurfaceEntry]] = []  # (marker's table index, surface)
 
@@ -442,7 +443,10 @@ def compile_scene(
                 table = Lambertian(_mixed(curves[rows[0]], curves[rows[1]], amount))
             materials.append(table)
             names.append(names[rows[0]])
-            entry = SurfaceEntry(compiled, np.array(rows, np.int64), mixed)
+            labels = [-1 if c is None else classes.index(c) for c in compiled.row_classes]
+            entry = SurfaceEntry(
+                compiled, np.array(rows, np.int64), np.array(labels, np.int64), mixed
+            )
             entries.append((marker_index[key], entry))
         return marker_index[key]
 

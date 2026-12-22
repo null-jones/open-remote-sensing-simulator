@@ -414,6 +414,22 @@
           "title": "Masks",
           "type": "array"
         },
+        "semantic_class": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Label class where this layer is what shows, for example 'road_marking', instead of the class of the ground or object. By default the layer changes no class.",
+          "title": "Semantic class"
+        },
         "type": {
           "const": "blend",
           "description": "Selects a blend.",
@@ -833,6 +849,22 @@
           "maxItems": 8,
           "title": "Masks",
           "type": "array"
+        },
+        "semantic_class": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Label class where this layer is what shows, for example 'road_marking', instead of the class of the ground or object. By default the layer changes no class.",
+          "title": "Semantic class"
         },
         "type": {
           "const": "cracks",
@@ -1661,6 +1693,22 @@
           "title": "Masks",
           "type": "array"
         },
+        "semantic_class": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Label class where this layer is what shows, for example 'road_marking', instead of the class of the ground or object. By default the layer changes no class.",
+          "title": "Semantic class"
+        },
         "type": {
           "const": "markings",
           "description": "Selects markings.",
@@ -2276,6 +2324,22 @@
           "title": "Masks",
           "type": "array"
         },
+        "semantic_class": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Label class where this layer is what shows, for example 'road_marking', instead of the class of the ground or object. By default the layer changes no class.",
+          "title": "Semantic class"
+        },
         "type": {
           "const": "noise",
           "description": "Selects noise blotches.",
@@ -2512,6 +2576,22 @@
           "maxItems": 8,
           "title": "Masks",
           "type": "array"
+        },
+        "semantic_class": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Label class where this layer is what shows, for example 'road_marking', instead of the class of the ground or object. By default the layer changes no class.",
+          "title": "Semantic class"
         },
         "type": {
           "const": "patches",
@@ -2804,6 +2884,22 @@
           "maxItems": 8,
           "title": "Masks",
           "type": "array"
+        },
+        "semantic_class": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Label class where this layer is what shows, for example 'road_marking', instead of the class of the ground or object. By default the layer changes no class.",
+          "title": "Semantic class"
         },
         "type": {
           "const": "paths",
@@ -4103,6 +4199,22 @@
           "maxItems": 8,
           "title": "Masks",
           "type": "array"
+        },
+        "semantic_class": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Label class where this layer is what shows, for example 'road_marking', instead of the class of the ground or object. By default the layer changes no class.",
+          "title": "Semantic class"
         },
         "type": {
           "const": "spots",

@@ -188,7 +188,7 @@ def test_abundances_sum_to_one_and_are_the_fractions_averaged_over_the_pixel() -
     u, v = np.meshgrid((np.arange(cols * n) + 0.5) / n, (np.arange(rows * n) + 0.5) / n)
     origin, direction = found.camera.rays(u.ravel(), v.ravel(), np.zeros(3))
     xy = (origin - origin[:, 2:] / direction[:, 2:] * direction)[:, :2]
-    ((at, table_rows, fractions),) = scene.layered.fractions(
+    ((at, table_rows, fractions, _),) = scene.layered.fractions(
         np.full(len(xy), scene.ground_material), xy
     )
     dense = np.zeros((len(xy), len(scene.labels.materials)))
@@ -248,7 +248,7 @@ def test_hits_far_outside_the_area_and_on_edges_are_defined() -> None:
     scene = compiled(doc)
     assert scene.layered is not None
     xy = np.array([[0.5, 0.1], [0.0, 0.0], [1e6, -1e6], [3e12, 0.0], [-1e30, 1e30]])
-    ((_, _, fractions),) = scene.layered.fractions(np.full(5, scene.ground_material), xy)
+    ((_, _, fractions, _),) = scene.layered.fractions(np.full(5, scene.ground_material), xy)
     assert np.isfinite(fractions).all()
     assert fractions.sum(axis=0) == pytest.approx(np.ones(5), abs=1e-12)
     # A ray that grazes the horizon meets the ground beyond any drawing and still renders.
@@ -417,3 +417,33 @@ def test_dirt_on_a_plain_material_is_mixed_not_picked() -> None:
         other = picked_share[..., picked.labels.materials.index(name)]
         assert found == pytest.approx(other, abs=1e-6)
         assert found.max() == pytest.approx(expected, rel=1e-6, abs=0)
+
+
+def test_a_layer_with_its_own_class_takes_that_share_of_the_class_truth() -> None:
+    """Paint of class ``road_marking`` over half of each pixel row, the same paint without a
+    class beside it: class abundances are the layer's coverage, sum to 1, and follow the layer
+    even where the material is the same as the base's."""
+    half = {
+        "type": "noise",
+        "material": "low",  # the base's own material: only the class differs
+        "coverage": 1.0,
+        "masks": [{"type": "inside_polygon", "polygon_m": [[-9, -9], [0, -9], [0, 9], [-9, 9]]}],
+        "semantic_class": "road_marking",
+    }
+    scene = compiled(document(layered(half)))
+    found = renderer(scene, camera=small_camera(8, 8, 0.5))
+    classes = found.labels.classes
+    assert sorted(classes) == ["road", "road_marking"]
+    ((tile),) = tuple(found.tiles())
+    share = tile.truth.class_abundance
+    marked, road = classes.index("road_marking"), classes.index("road")
+    assert share.sum(axis=-1) == pytest.approx(np.ones((8, 8)), abs=1e-6)
+    assert share[..., marked] + share[..., road] == pytest.approx(share.sum(axis=-1), abs=1e-6)
+    west, east = share[:, :4, marked], share[:, 4:, marked]
+    assert west == pytest.approx(np.ones_like(west), abs=1e-6)
+    assert east == pytest.approx(np.zeros_like(east), abs=1e-6)
+    assert (tile.truth.class_id[:, :4] == marked).all()
+    assert (tile.truth.class_id[:, 4:] == road).all()
+    # one material, so the material truth does not split
+    low = found.labels.materials.index("low")
+    assert tile.truth.material_abundance[..., low] == pytest.approx(np.ones((8, 8)), abs=1e-6)

@@ -486,6 +486,11 @@ class _LayerCommon(SpecModel):
     masks: Annotated[tuple[Mask, ...], Field(max_length=8)] = Field(
         default=(), description="Where the layer may be: the product of these masks."
     )
+    semantic_class: Id | None = Field(
+        default=None,
+        description="Label class where this layer is what shows, for example 'road_marking', "
+        "instead of the class of the ground or object. By default the layer changes no class.",
+    )
 
 
 class Cluster(SpecModel):

@@ -610,3 +610,14 @@ def test_unknown_classes_inside_surfaces_and_dirt_are_named() -> None:
     assert f"{LAYER}/class" in paths
     document = yard(material="paint", dirt={"class": "soil.wett", "amount": [0, 1]})
     assert "/scatter/cars/choices/0/dirt/class" in {p for p, _ in _errors(document)}
+
+
+def test_a_layers_class_does_not_change_its_pattern_and_has_its_own_rows() -> None:
+    layer = {"type": "noise", "material": "paint", "coverage": 0.4}
+    at = points(500)
+    a = compiled(scene([layer])).surface(0)
+    b = compiled(scene([layer | {"semantic_class": "road_marking"}])).surface(0)
+    np.testing.assert_array_equal(a.coverages(at), b.coverages(at))
+    assert set(a.row_classes) == {None}
+    assert sorted(set(b.row_classes), key=str) == [None, "road_marking"]
+    np.testing.assert_allclose(a.weights(at), b.weights(at), atol=1e-12)

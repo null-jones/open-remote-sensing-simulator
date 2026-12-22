@@ -313,6 +313,11 @@ pixel, because it samples every pixel on its own 8 x 8 grid.
 - Paths: `fade_m` (both ends fade out), `vary` (width and strength along the track), `wander_m`
   (a curved track).
 
+**A class of its own:** `semantic_class` on a layer (`road_marking` on painted lines, say) labels
+the share of a pixel where that layer shows with that class, instead of the class of the ground
+or object; `class_mask` is the largest share. It changes neither the layer's pattern nor any
+material. Even dirt on an object takes the object's class.
+
 **Compiled form** (for renderers): `orss.scene.layered.compile_scene(spec)` returns a
 `CompiledScene` with `materials` (a spectrum source and brightness `factor` each, without
 repeats), `surface(instance_id, slot)` (`object_id=` for a member of a group whose members differ), and per surface `indices` and

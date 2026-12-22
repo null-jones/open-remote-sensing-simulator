@@ -96,6 +96,7 @@ the scene's seed for another variation.
 Real wear gathers in places (cluster: {scale_m, contrast}), is often only partial (strength
 below 1) and has grainy edges (grain_m on noise, edge_m on patches and spots); paths fade out
 (fade_m), vary (vary) and curve (wander_m). Base brightness {cv: 0.15} makes asphalt uneven.
+semantic_class on a layer (road_marking on paint) gives that share of a pixel its own class.
 Scatter choices can draw materials: [{material, weight}] and dirt: {material, amount: [0, 0.2]}.
 
 ## How results work

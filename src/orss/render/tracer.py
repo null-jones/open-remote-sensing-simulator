@@ -856,7 +856,15 @@ class _TruthSums:
         first, second = 1 - mix, mix
         if parts:  # a layered surface adds its fractions, not the material that was picked
             plain = np.ones(len(pixel), np.float32)
-            for at, rows, fractions in parts:
+            for at, rows, fractions, labels in parts:
+                for label, fraction in zip(labels, fractions, strict=True):
+                    if label >= 0:  # this much of the hit is the layer's class, not its own
+                        for name, sign in ((label, 1), (self.classes_of[slot[at]], -1)):
+                            self.classes += sign * np.bincount(
+                                pixel[at] * scene.n_classes + name,
+                                weights=fraction,
+                                minlength=self.classes.size,
+                            )
                 plain[at] = 0.0
                 for row, fraction in zip(rows, fractions, strict=True):
                     self.material += np.bincount(
@@ -892,7 +900,8 @@ class _TruthSums:
             histories,
             self.missed,
             self.material.reshape(self.n_pix, -1) / self.spp,
-            self.classes.reshape(self.n_pix, -1) / self.spp,
+            # (moving fractions between classes can leave -1e-17 where none is left)
+            np.maximum(self.classes, 0).reshape(self.n_pix, -1) / self.spp,
             instance,
             self.shadow / seen,
             np.where(self.count > 0, self.height / seen, np.nan),

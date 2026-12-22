@@ -331,7 +331,7 @@ class _PathHistories:
             .reshape(columns, size)
             .astype(np.float64)
         )
-        for at, rows, fractions in scene.layered.fractions(material, xy_m):
+        for at, rows, fractions, _ in scene.layered.fractions(material, xy_m):
             for row, fraction in zip(rows, fractions, strict=True):
                 counts[:, row] += np.bincount(column[at], weights=fraction, minlength=columns)
         total = np.bincount(column, minlength=columns)
