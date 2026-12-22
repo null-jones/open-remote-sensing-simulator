@@ -34,8 +34,10 @@ def _label(case):
 def test_oracle_agrees_with_the_tracer(case):
     """|z| < 5 per pixel and for the image mean; an error of 5% of the peak would be seen."""
     case = case.with_vertices(5)
+    # the bright-patch sky on the shaded plate needs more paths for its mean to see 5%
+    samples = 150 if case.name == "sloped_receiver" else 60
     results = run_case(
-        TracerRenderer(samples=60), case, np.random.SeedSequence([1, 10, 3]), resolution=0.05
+        TracerRenderer(samples=samples), case, np.random.SeedSequence([1, 10, 3]), resolution=0.05
     )
     assert all(r.passed for r in results), "\n".join(map(str, results))
 
