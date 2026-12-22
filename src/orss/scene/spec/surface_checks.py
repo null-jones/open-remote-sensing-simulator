@@ -145,7 +145,7 @@ def _inside(point: Point, polygon: Sequence[Point]) -> bool:
     return inside
 
 
-def _roof(outline_m: tuple[Point, ...], turn_deg: float, place: "Transform") -> list[Point]:
+def _roof(outer_m: tuple[Point, ...], turn_deg: float, place: "Transform") -> list[Point]:
     """An extruded polygon's outline on the ground (holes ignored)."""
     c, s = math.cos(math.radians(turn_deg)), math.sin(math.radians(turn_deg))
     east, north = place.translation_m[0], place.translation_m[1]
@@ -154,7 +154,7 @@ def _roof(outline_m: tuple[Point, ...], turn_deg: float, place: "Transform") -> 
             east + c * x * place.scale[0] - s * y * place.scale[1],
             north + s * x * place.scale[0] + c * y * place.scale[1],
         )
-        for x, y in outline_m
+        for x, y in outer_m
     ]
 
 
@@ -183,7 +183,7 @@ def _areas(scene: "SceneSpec", name: str, surface: LayeredMaterial) -> list[list
             # only its roof can be layered
             if (obj.slots or {}).get("roof", obj.material) != name:
                 continue
-            found.append(_roof(geometry.outline_m, place.rotation_deg[2], place))
+            found.append(_roof(geometry.outer_m, place.rotation_deg[2], place))
             continue
         if geometry.type not in ("plane", "box"):
             return []

@@ -631,6 +631,42 @@ export class Stage {
   }
 
   /** Near and far planes that hold everything drawn, as tight as the depth buffer needs. */
+  /** Outline these objects and bring them into the picture, keeping the direction of view. */
+  frameObjects(ids: string[]) {
+    if (!this.info || !ids.length) return;
+    const wanted = new Set(ids);
+    if (this.view === 'sensor') this.setView('orbit');
+    this.selection.children.forEach((c) => (c as LineSegments).geometry.dispose());
+    this.selection.clear();
+    for (const copy of this.copies)
+      if (copy.extras.id && wanted.has(copy.extras.id) && !copy.extras.ground)
+        this.selection.add(this.outline(copy, SELECT));
+    for (const o of this.info.objects)
+      if (wanted.has(o.id) && !o.drawn)
+        this.selection.add(this.pin(o.center_m[0], o.center_m[1], SELECT).lines);
+    const box = new Box3().setFromObject(this.selection);
+    if (box.isEmpty() || !this.controls) return this.render();
+    const centre = box.getCenter(new Vector3());
+    // Some of what is around them too, so that one can see where they are.
+    const radius = Math.max(box.getSize(new Vector3()).length() / 2, 2) * 1.6;
+    const move = centre.clone().sub(this.controls.target);
+    if (this.view === 'top') {
+      this.camera.position.add(new Vector3(move.x, 0, move.z));
+      this.controls.target.add(new Vector3(move.x, 0, move.z));
+      const half = Math.min(this.ortho.top, this.ortho.right);
+      this.ortho.zoom = half / radius;
+      this.ortho.updateProjectionMatrix();
+    } else {
+      const away = this.persp.position.clone().sub(this.controls.target).normalize();
+      const distance = radius / Math.sin((20 * Math.PI) / 180) / Math.min(1, this.aspect());
+      this.controls.target.copy(centre);
+      this.persp.position.copy(centre).addScaledVector(away, distance);
+    }
+    this.controls.update();
+    this.depthRange();
+    this.render();
+  }
+
   private depthRange() {
     const info = this.info!;
     const camera = this.camera;

@@ -300,7 +300,7 @@ def build_objects(
         entry: dict[str, Any] = {
             "geometry": {
                 "type": "extruded_polygon",
-                "outline_m": solid.outline,
+                "outer_m": solid.outline,
                 "holes_m": solid.holes,
                 "base_m": solid.base_m,
                 "top_m": solid.top_m,

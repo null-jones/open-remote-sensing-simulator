@@ -17,6 +17,7 @@ import hashlib
 import io
 import math
 import os
+import re
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -29,12 +30,13 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from orss.errors import (
     InvalidProductError,
+    InvalidProjectError,
     LimitExceededError,
     OrssError,
     ProductError,
     ProductNotFoundError,
 )
-from orss.io import ZarrLayer, ZarrProduct, read_zarr, render_quicklook
+from orss.io import Quicklook, ZarrLayer, ZarrProduct, read_zarr, render_quicklook
 from orss.services._common import (
     DEFAULT_PAGE,
     check_page_limit,
@@ -42,6 +44,7 @@ from orss.services._common import (
     encode_cursor,
     escape_text,
 )
+from orss.services.colour import true_colour_bands
 from orss.services.jobs import PARTIAL_MARKER_NAME
 from orss.services.projects import resolve_in_project
 
@@ -116,6 +119,9 @@ class LayerInfo(_Model):
     wavelength_nm: tuple[float, ...] | None = Field(description="Band centres.")
     fwhm_nm: tuple[float, ...] | None
     band_names: tuple[str, ...] | None
+    true_colour_bands: tuple[int, ...] | None = Field(
+        default=None, description="Bands to show as red, green and blue for true colour."
+    )
     nodata: int | Literal["NaN"] | None
     description: str
     is_label: bool = Field(description="Integer or bool mask: use the label image and legend.")
@@ -173,6 +179,11 @@ class ImageInfo(_Model):
     cols: int
     width: int = Field(description="Image width, pixels.")
     height: int
+    widened: bool = Field(
+        default=False,
+        description="The percentile limits were closer together than the sampling noise or a "
+        "few per cent of the value, so they were set further apart.",
+    )
 
 
 class LayerImage(_Model):
@@ -243,6 +254,14 @@ def _relative(product_id: str) -> str:
     return product_id.replace(_SEPARATOR, "/")
 
 
+def _written_ns(project: Path, product_id: str) -> int:
+    """When the store was written; 0 if that cannot be told."""
+    try:
+        return (project / "outputs" / _relative(product_id) / "zarr.json").stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
 def _is_partial(project: Path, product_id: str) -> bool:
     top = product_id.split(_SEPARATOR, 1)[0]
     return (project / "outputs" / top / PARTIAL_MARKER_NAME).is_file()
@@ -295,18 +314,24 @@ def _layer(product: ZarrProduct, name: str) -> ZarrLayer:
 def list_products(
     project: str | os.PathLike[str], *, limit: int = DEFAULT_PAGE, cursor: str | None = None
 ) -> ProductList:
-    """A page of the products under ``outputs/``, sorted by id.
+    """A page of the products under ``outputs/``, newest first (by when the store was
+    written; ties by id).
 
     Raises:
         InvalidProjectError: a bad ``limit`` or ``cursor``.
     """
     root = Path(project)
     check_page_limit(limit)
-    ids = _find_stores(root / "outputs")
+    ages = {i: -_written_ns(root, i) for i in _find_stores(root / "outputs")}
+    ids = sorted(ages, key=lambda i: (ages[i], i))
     start = 0
     if cursor is not None:
-        after = str(decode_cursor(cursor, "products"))
-        start = sum(1 for i in ids if i <= after)
+        age, _, name = str(decode_cursor(cursor, "products")).partition(":")
+        try:
+            after = (int(age), name)
+        except ValueError:
+            raise InvalidProjectError("the cursor is not one of this listing") from None
+        start = sum(1 for i in ids if (ages[i], i) <= after)
     page = ids[start : start + limit]
     summaries = []
     for product_id in page:
@@ -328,7 +353,7 @@ def list_products(
         products=tuple(summaries),
         total=len(ids),
         has_more=more,
-        next_cursor=encode_cursor("products", page[-1]) if more else None,
+        next_cursor=encode_cursor("products", f"{ages[page[-1]]}:{page[-1]}") if more else None,
     )
 
 
@@ -345,6 +370,7 @@ def _layer_info(layer: ZarrLayer) -> LayerInfo:
         wavelength_nm=None if bands is None else bands.centre_nm,
         fwhm_nm=None if bands is None else bands.fwhm_nm,
         band_names=None if bands is None else bands.names,
+        true_colour_bands=None if bands is None else true_colour_bands(bands.centre_nm),
         nodata="NaN" if isinstance(nodata, float) else nodata,
         description=layer.description,
         is_label=_is_label(layer),
@@ -517,6 +543,79 @@ def region_spectrum(
 # ---------------------------------------------------------------------- images
 
 
+#: The least a percentile stretch may span, as a fraction of the value in its middle.
+MIN_CONTRAST = 0.05
+#: ... and in standard errors of the sampling noise. Pure noise spans about four between its
+#: 2nd and 98th percentiles, so this leaves its standard deviation at most 1/20 of the range.
+MIN_NOISE_SPANS = 20.0
+_WIDENED_KINDS: Final = frozenset({"radiance", "reflectance"})
+_NOISE_LAYER = re.compile(r"radiance_noise_(\d+)nm")
+
+
+def _noise_name(product: ZarrProduct, wavelength_nm: float | None) -> str | None:
+    """The noise layer nearest ``wavelength_nm``, if the product records any."""
+    found = {int(m[1]): name for name in product.names if (m := _NOISE_LAYER.fullmatch(name))}
+    if not found or wavelength_nm is None:
+        return None
+    return found[min(found, key=lambda w: abs(w - wavelength_nm))]
+
+
+def _relative_noise(product: ZarrProduct, name: str) -> float:
+    """Median relative standard error of a noise layer; 0 if it cannot be used."""
+    plane = product[name]
+    if len(plane.shape) != 2 or plane.shape[0] * plane.shape[1] > MAX_REGION_SAMPLES:
+        return 0.0
+    values = np.asarray(plane[:, :], dtype=np.float64)
+    values = values[np.isfinite(values)]
+    return float(np.median(values)) if values.size else 0.0
+
+
+def _quicklook_whites(product: ZarrProduct) -> dict[int, float]:
+    """Radiance shown as white in the run's quicklook.png, by band index, where recorded."""
+    try:
+        record: Any = product.provenance.extra["quicklook_stretch"]
+        pairs = zip(record["bands"], record["radiance_white_w_m2_sr_nm"], strict=True)
+        return {int(band): float(white) for band, white in pairs if float(white) > 0.0}
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return {}
+
+
+def _widened(
+    product: ZarrProduct, look: Quicklook, whites: Mapping[int, float]
+) -> list[tuple[float, float]] | None:
+    """Stretch limits that do not blow sampling noise up into contrast, or ``None`` if those
+    of ``look`` already do not. A widened range stays between zero and the quicklook's white;
+    a channel without values gets a placeholder."""
+    wavelengths: tuple[float | None, ...] = look.wavelength_nm or (None,) * len(look.stretch)
+    noises: dict[str, float] = {}
+    limits: list[tuple[float, float]] = []
+    widened = False
+    for index, (low, high) in enumerate(look.stretch):
+        if not (math.isfinite(low) and math.isfinite(high)):
+            limits.append((0.0, 1.0))
+            continue
+        middle = low / 2 + high / 2
+        name = _noise_name(product, wavelengths[index])
+        if name is not None and name not in noises:
+            noises[name] = _relative_noise(product, name)
+        noise = 0.0 if name is None else noises[name]
+        least = max(MIN_CONTRAST, MIN_NOISE_SPANS * noise) * abs(middle)
+        if high - low < least:
+            start, end = middle - least / 2, middle + least / 2
+            white = whites.get(look.band_indices[index], math.inf)
+            if start < 0.0 <= low:
+                start, end = 0.0, end - start
+            if end > white:
+                start, end = max(0.0, start - (end - white)), white
+            start, end = min(start, low), max(end, high)
+            widened = widened or (start, end) != (low, high)
+            low, high = start, end
+        if not low < high:
+            low, high = middle - 0.5, middle + 0.5
+        limits.append((low, high))
+    return limits if widened else None
+
+
 def render_layer(
     project: str | os.PathLike[str],
     product_id: str,
@@ -524,7 +623,7 @@ def render_layer(
     *,
     bands: tuple[int, ...] | None = None,
     wavelength_nm: tuple[float, ...] | None = None,
-    percentiles: tuple[float, float] = (2.0, 98.0),
+    percentiles: tuple[float, float] | None = None,
     stretch: Sequence[tuple[float, float]] | None = None,
     gamma: float = 1.0,
     window: tuple[int | None, int | None, int | None, int | None] = (None, None, None, None),
@@ -532,6 +631,9 @@ def render_layer(
 ) -> LayerImage:
     """:func:`orss.io.render_quicklook` of one layer (no-data transparent), or of the window
     ``(row, col, rows, cols)`` of it (``None``: from the top left, to the far edge).
+
+    Without ``percentiles`` or ``stretch`` the range is that of the 2nd to 98th percentile,
+    widened for radiance and reflectance so that sampling noise does not look like contrast.
 
     Raises:
         ProductNotFoundError, InvalidProductError (bad bands, window or options).
@@ -544,23 +646,36 @@ def render_layer(
         rows = height - row if window[2] is None else window[2]
         cols = width - col if window[3] is None else window[3]
         whole = (row, col, rows, cols) == (0, 0, height, width)
-        look = render_quicklook(
-            source,
-            bands=bands,
-            wavelength_nm=wavelength_nm,
-            percentiles=percentiles,
-            stretch=stretch,
-            gamma=gamma,
-            window=None if whole else (row, col, rows, cols),
-            max_dim=max_dim,
-            transparent_nodata=True,
-        )
+
+        def draw(limits: Sequence[tuple[float, float]] | None) -> Quicklook:
+            return render_quicklook(
+                source,
+                bands=bands,
+                wavelength_nm=wavelength_nm,
+                percentiles=(2.0, 98.0) if percentiles is None else percentiles,
+                stretch=limits,
+                gamma=gamma,
+                window=None if whole else (row, col, rows, cols),
+                max_dim=max_dim,
+                transparent_nodata=True,
+            )
+
+        look = draw(stretch)
+        wider = None
+        if stretch is None and percentiles is None and source.kind.value in _WIDENED_KINDS:
+            whites = _quicklook_whites(product) if source.kind.value == "radiance" else {}
+            wider = _widened(product, look, whites)
+        empty = [not math.isfinite(low) for low, _ in look.stretch]
+        if wider is not None:
+            look = draw(wider)
     info = ImageInfo(
         band_indices=look.band_indices,
         wavelength_nm=look.wavelength_nm,
         stretch=tuple(
-            (None if math.isnan(lo) else lo, None if math.isnan(hi) else hi)
-            for lo, hi in look.stretch
+            (None, None)
+            if none
+            else (None if math.isnan(lo) else lo, None if math.isnan(hi) else hi)
+            for (lo, hi), none in zip(look.stretch, empty, strict=True)
         ),
         downsample_factor=look.downsample_factor,
         row=row,
@@ -569,6 +684,7 @@ def render_layer(
         cols=cols,
         width=look.width,
         height=look.height,
+        widened=wider is not None,
     )
     return LayerImage(png=look.png, info=info)
 

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 
 import { api, ApiFailure, connection, unwrap } from './api/client';
 import { HandEdits } from './checks/HandEdits';
@@ -73,6 +73,31 @@ const SECTIONS = [
   ['view3d', '3D view'],
 ] as const;
 
+/** After going somewhere new with the clicked thing gone, focus goes to the page's heading. */
+function useArrival(where: string) {
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    const main = document.getElementById('main')!;
+    const arrive = () => {
+      const heading = main.querySelector('h1');
+      if (!heading) return false;
+      if (document.activeElement === document.body) {
+        heading.tabIndex = -1;
+        heading.focus();
+      }
+      return true;
+    };
+    if (arrive()) return;
+    const watch = new MutationObserver(() => arrive() && watch.disconnect());
+    watch.observe(main, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, [where]);
+}
+
 export function App() {
   const location = useLocation();
   const route = parseRoute(location);
@@ -87,6 +112,9 @@ export function App() {
     const section = SECTIONS.find(([id]) => id === route.page)?.[1];
     document.title = [section, slug, 'ORSS Studio'].filter(Boolean).join(' · ');
   }, [route.page, slug]);
+
+  const where = [route.page, slug, 'name' in route ? route.name : ''].join('/');
+  useArrival(where);
 
   return (
     <div className="app">

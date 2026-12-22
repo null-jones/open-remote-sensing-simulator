@@ -1,6 +1,11 @@
 """WP-2.3b: materials, textures, meshes, limits."""
 
+import hashlib
 import io
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -10,10 +15,16 @@ from view_helpers import Glb, box, scene_of
 from orss.errors import OrssError, RenderError, ViewTooLargeError
 from orss.scene.layered import compile_scene
 from orss.scene.scatter import expand_scatter
+from orss.scene.spec.models import SceneSpec
+from orss.services.geometry.models import GeometryProblem, GeometryReport, ObjectCounts
+from orss.services.projects import Workspace
+from orss.services.recipes import asset_library, recipe_document, save_recipe
+from orss.services.scene3d import build_view
 from orss.services.scene3d import view as view_module
 from orss.services.scene3d.colour import linear_to_srgb, reflectance_to_linear_rgb
 from orss.services.scene3d.meshes import CutOut, SimpleMesh, file_mesh_loader, primitive
 from orss.services.scene3d.view import view_of
+from orss.services.specs.documents import check_text
 
 RED = {"reflectance": {"type": "tabulated", "wavelength_nm": [350, 590, 610, 1100],
                        "values": [0.05, 0.05, 0.7, 0.7]}}  # fmt: skip
@@ -300,7 +311,19 @@ def test_geometry_check_failures_are_marked_on_the_objects_they_name() -> None:
     found = {o.id: o.problems for o in view.info.objects}
     assert found["sunk"]
     assert not found["fine"]
-    assert view.info.problems
+    (check,) = [c for c in view.info.checks if "sunk" in c.objects]
+    assert check.text == "sunk is below the ground"
+    assert check.more == 0
+    assert "translation_m" in check.advice
+
+
+def test_each_overlapping_pair_has_its_own_short_line() -> None:
+    scene = scene_of({f"b{i}": box(i * 1.2, 0, 1, [2, 2, 2], i + 1) for i in range(14)})
+    lines = draw(scene).info.checks
+    pairs = [c for c in lines if " overlaps " in c.text]
+    assert len(pairs) == 10  # the first few have a line ...
+    assert all(len(c.objects) == 2 and c.text == " overlaps ".join(c.objects) for c in pairs)
+    assert [c.more for c in pairs] == [0] * 9 + [13 - 10]  # ... and the last counts the rest
 
 
 def test_too_many_triangles_are_refused_before_anything_is_baked(monkeypatch) -> None:
@@ -322,7 +345,7 @@ def test_the_texture_budget_bounds_the_points_evaluated(monkeypatch) -> None:
     seen = []
     original = view_module._bake
 
-    def bake(surface, colours, rect, width, height, samples):
+    def bake(surface, colours, rect, width, height, samples, state=None):
         seen.append(width * height * samples * samples)
         return original(surface, colours, rect, width, height, samples)
 
@@ -446,22 +469,21 @@ def test_a_model_in_two_colours_is_held_once() -> None:
     assert view.info.stored_triangles < 250  # the model once (200) and the ground
 
 
-@pytest.mark.parametrize(("limit", "value"), [("MAX_TRIANGLES", 500), ("MAX_GLB_BYTES", 60_000)])
+@pytest.mark.parametrize(("limit", "value"), [("MAX_TRIANGLES", 500), ("MAX_GLB_BYTES", 0)])
 def test_beyond_a_limit_the_smallest_are_boxes_and_the_rest_are_whole(
     monkeypatch: pytest.MonkeyPatch, limit: str, value: int
 ) -> None:
     """WP-2.3d: a scene is never refused for what boxes can stand in for."""
     scene, how = models(1, 3, 2)
     if limit == "MAX_GLB_BYTES":  # a model per object, so that bytes add up
-        monkeypatch.setattr(view_module, "_TEXTURE_BYTES", 45_000)
         scene, how = models(1, 3)
         second = scene.objects["o2"]
         scene.objects["o2"] = second.model_copy(
             update={"geometry": second.geometry.model_copy(update={"path": "n.obj"})}
         )
         how["mesh_bounds"]["n.obj"] = how["mesh_bounds"]["m.obj"]
-        how["loader"] = lambda path: grid(30)
-        value = 120_000
+        how["loader"] = lambda path: grid(30 if path == "m.obj" else 29)  # distinct
+        value = len(drawn_of(scene, how).glb) - 10_000  # one of the two models too many
     monkeypatch.setattr(view_module, limit, value)
     view = drawn_of(scene, how)
     simplified = {o.id for o in view.info.objects if o.simplified}
@@ -501,3 +523,312 @@ def test_files_well_beyond_the_limit_are_not_read(monkeypatch: pytest.MonkeyPatc
     view = drawn_of(scene, {**how, "loader": loader})
     assert read == ["m.obj"]
     assert all(o.simplified for o in view.info.objects)
+
+
+@pytest.mark.parametrize("columns", [3, 6, 8])
+def test_the_quick_vertex_join_gives_what_np_unique_gives(columns: int) -> None:
+    """WP-2.3e: the joined mesh is identical."""
+    rng = np.random.default_rng(np.random.SeedSequence([2, 3, 5, columns]))
+    # few distinct values, so that rows repeat and share leading columns; both zeros
+    values = np.array([-1.5, -0.0, 0.0, 0.25, 3.0, 1e-30], dtype=np.float32)
+    rows = values[rng.integers(len(values), size=(5000, columns))]
+    rows[2500:] = rows[:2500]
+    wanted, inverse = np.unique(rows, axis=0, return_inverse=True)
+    found, place = view_module._join(rows)
+    assert np.array_equal(found, wanted)
+    assert np.array_equal(place, inverse.reshape(-1))
+
+
+def test_the_vertex_join_is_right_even_if_hashes_collide(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = np.unique
+
+    def colliding(array, *args, **kwargs):
+        return real(array % np.uint64(3) if array.dtype == np.uint64 else array, *args, **kwargs)
+
+    rows = np.arange(30, dtype=np.float32).reshape(10, 3)[::-1].copy()
+    monkeypatch.setattr(view_module.np, "unique", colliding)
+    found, place = view_module._join(rows)
+    assert np.array_equal(found, rows[::-1])
+    assert np.array_equal(found[place], rows)
+
+
+def test_the_coarse_first_picture_has_the_colours_of_the_full_one() -> None:
+    """WP-2.3e: the refinement does not change how bright a surface looks."""
+    car = {**box(5, 4, 0.5, [3, 2, 1], 1), "material": "car_park"}
+    full = draw(layered_scene(car=car))
+    coarse = draw(layered_scene(car=car), coarse=True)
+    assert coarse.info.coarse
+    assert not full.info.coarse
+    assert coarse.info.revision == full.info.revision
+    sizes = {t.target: (t.width, t.height) for t in full.info.textures}
+    assert len(sizes) >= 2  # the ground and the object
+    for texture in coarse.info.textures:
+        wide, high = sizes[texture.target]
+        assert texture.width <= wide // 3
+        assert texture.height <= high // 3
+        name = f"surface:{texture.target}"
+        means = [
+            linear(texture_of(Glb(v.glb), name).astype(float)).reshape(-1, 3).mean(axis=0)
+            for v in (coarse, full)
+        ]
+        # 0.01 of linear reflectance: under 3 levels of sRGB in a surface of 0.2
+        assert means[0] == pytest.approx(means[1], abs=0.01), texture.target
+
+
+def test_a_scene_with_nothing_to_bake_has_no_coarse_view() -> None:
+    assert not draw(scene_of({"a": box(0, 0, 1, [1, 1, 1], 1)}), coarse=True).info.coarse
+
+
+def test_a_view_made_from_kept_textures_and_meshes_is_the_same(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.3e: the second build reads what the first one baked."""
+    monkeypatch.setattr(view_module, "_KEPT_POINTS", 1)
+    monkeypatch.setattr(view_module, "_KEPT_FACES", 1)
+    car = {**box(5, 4, 0.5, [3, 2, 1], 1), "material": "car_park"}
+    without = draw(layered_scene(car=car)).glb
+    monkeypatch.setenv("ORSS_VIEW_CACHE", str(tmp_path))
+    first = draw(layered_scene(car=car)).glb
+    entries = sorted(p.name for p in tmp_path.iterdir())
+    monkeypatch.setattr(view_module, "_baked", lambda *a: pytest.fail("baked again"))
+    monkeypatch.setattr(view_module, "_joined", lambda *a: pytest.fail("joined again"))
+    assert draw(layered_scene(car=car)).glb == first == without
+    assert sorted(p.name for p in tmp_path.iterdir()) == entries
+    assert len(entries) > 3
+
+
+def test_a_changed_surface_or_mesh_never_shows_a_kept_one(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.3e: with a cache already filled, every change gives what a fresh build gives."""
+    monkeypatch.setattr(view_module, "_KEPT_POINTS", 1)
+    monkeypatch.setattr(view_module, "_KEPT_FACES", 1)
+
+    def scene(change: str = ""):
+        made = layered_scene(tree=MESH)
+        data = made.model_dump(mode="json", exclude_defaults=False)
+        park = data["materials"]["car_park"]
+        noise, paint = park["layers"]
+        if change == "coverage":
+            noise["coverage"] = 0.55
+        if change == "width":
+            paint["strokes"][0]["width_m"] = 0.9
+        if change == "area":
+            park["area"]["size_m"] = [12, 8]
+        if change == "colour":
+            data["materials"]["pale"]["reflectance"] = 0.45
+        if change == "seed":
+            data["seed"] = 5
+        return type(made).model_validate(data)
+
+    def mesh(height: float):
+        def load(path: str) -> SimpleMesh:
+            vertices = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, height]], float)
+            faces = np.array([[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]])
+            return SimpleMesh(vertices, faces)
+
+        return load
+
+    def glb(change: str = "", height: float = 1.0) -> bytes:
+        bounds = {MESH["geometry"]["path"]: ((0.0, 0.0, 0.0), (1.0, 1.0, height))}
+        return view_of(
+            scene(change), name="s", run=None, revision="r", mesh_bounds=bounds,
+            loader=mesh(height),
+        ).glb  # fmt: skip
+
+    changes = [("", 1.5), *[(c, 1.0) for c in ("coverage", "width", "area", "colour", "seed")]]
+    fresh = [glb(*c) for c in changes]
+    monkeypatch.setenv("ORSS_VIEW_CACHE", str(tmp_path))
+    before = glb()
+    for change, expected in zip(changes, fresh, strict=True):
+        assert expected != before, change  # the change can be seen at all
+        assert glb(*change) == expected, change
+
+
+BUILDER = """
+import hashlib, sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import test_view as t
+from orss.services.scene3d import view
+view._KEPT_POINTS = view._KEPT_FACES = 1
+while not Path(sys.argv[2]).exists():
+    time.sleep(0.01)
+scene = t.layered_scene(car={**t.box(5, 4, 0.5, [3, 2, 1], 1), "material": "car_park"})
+print(hashlib.sha256(t.draw(scene).glb).hexdigest())
+"""
+
+
+def test_two_servers_building_the_same_scene_leave_a_valid_cache(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.3e: both write the same entries at once; what stays is complete and right."""
+    cache, go = tmp_path / "cache", tmp_path / "go"
+    car = {**box(5, 4, 0.5, [3, 2, 1], 1), "material": "car_park"}
+    expected = hashlib.sha256(draw(layered_scene(car=car)).glb).hexdigest()
+    monkeypatch.setenv("ORSS_VIEW_CACHE", str(cache))
+    here = str(Path(__file__).parent)
+    running = [
+        subprocess.Popen(
+            [sys.executable, "-c", BUILDER, here, str(go)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for _ in range(2)
+    ]
+    go.touch()
+    for process in running:
+        out, errors = process.communicate(timeout=120)
+        assert process.returncode == 0, errors
+        assert out.strip() == expected
+    assert not list(cache.glob("*.tmp"))
+    monkeypatch.setattr(view_module, "_KEPT_POINTS", 1)
+    monkeypatch.setattr(view_module, "_KEPT_FACES", 1)
+    monkeypatch.setattr(view_module, "_baked", lambda *a: pytest.fail("an entry is damaged"))
+    monkeypatch.setattr(view_module, "_joined", lambda *a: pytest.fail("an entry is damaged"))
+    assert hashlib.sha256(draw(layered_scene(car=car)).glb).hexdigest() == expected
+
+
+def test_a_finding_about_the_whole_scene_counts_nothing_left_out() -> None:
+    report = GeometryReport(
+        counts=ObjectCounts(total=3),
+        extent=None,
+        problems=(
+            GeometryProblem(
+                code="scene_much_smaller_than_image",
+                message="the objects span only a little. Fly lower",
+                count=3,
+                lines=(("objects fill very little of the image", ()),),
+            ),
+            GeometryProblem(code="old", message="made without lines: a, b. Fix", count=2,
+                            objects=("a", "b")),
+        ),
+    )  # fmt: skip
+    lines = view_module._check_lines(report)
+    assert [(c.text, c.more) for c in lines] == [
+        ("objects fill very little of the image", 0),
+        ("made without lines", 0),
+    ]
+
+
+def car_park() -> tuple[SceneSpec, dict]:
+    """The recipe's 40-bay car park of built-in shapes, with its worn surfaces."""
+    text = recipe_document("car_park", {"bays": 40, "seed": 0}).text
+    scene = check_text(text, kind="scene").spec
+    assert isinstance(scene, SceneSpec)
+    if scene.scatter:
+        scene = expand_scatter(scene, {})
+    return scene, {"mesh_bounds": {}}
+
+
+def scattered() -> tuple[SceneSpec, dict]:
+    """5,000 scattered objects: two models and two shapes in two materials each."""
+    choices = [
+        {"geometry": geometry, "material": material, "semantic_class": "plant"}
+        for material in ("red", "dull")
+        for geometry in (
+            {"type": "mesh", "path": "m.obj"},
+            {"type": "mesh", "path": "n.obj"},
+            {"type": "box", "size_m": [1, 1, 1]},
+            {"type": "sphere", "radius_m": 0.5},
+        )
+    ]
+    scene = scene_of(
+        {},
+        {"red": RED, "dull": {"reflectance": 0.2}},
+        scatter={
+            "s": {
+                "count": 5000,
+                "region": {"type": "rectangle", "size_m": [400, 400]},
+                "choices": choices,
+                "min_spacing_m": 2.0,
+            }
+        },
+        seed=3,
+    )
+    square = (np.array([-0.5, -0.5, 0.0]), np.array([0.5, 0.5, 0.0]))
+    bounds = {"m.obj": square, "n.obj": square}
+    how = {"mesh_bounds": bounds, "loader": lambda path: grid(40 if path == "m.obj" else 20)}
+    return expand_scatter(scene, bounds), how
+
+
+def estimated(monkeypatch: pytest.MonkeyPatch, scene: SceneSpec, how: dict) -> tuple:
+    """The view and the size of its GLB as estimated before it was written."""
+    found: list[int] = []
+    fit = view_module._fit_bytes
+
+    def watched(*arguments):
+        boxed, size = fit(*arguments)
+        found.append(size)
+        return boxed, size
+
+    monkeypatch.setattr(view_module, "_fit_bytes", watched)
+    view = drawn_of(scene, how)
+    monkeypatch.setattr(view_module, "_fit_bytes", fit)
+    return view, found[0]
+
+
+@pytest.mark.parametrize("make", [car_park, scattered])
+def test_the_size_estimate_is_close_to_the_written_size(
+    monkeypatch: pytest.MonkeyPatch, make
+) -> None:
+    """WP-2.3e: never too low, at most 20 % too high; so nothing is a box without need."""
+    scene, how = make()
+    view, estimate = estimated(monkeypatch, scene, how)
+    size = len(view.glb)
+    assert size <= estimate <= 1.2 * size, (size, estimate)
+    assert not any(o.simplified for o in view.info.objects)
+    # a limit just above the estimate, so within 20 % of the real size: nothing is a box
+    monkeypatch.setattr(view_module, "MAX_GLB_BYTES", estimate)
+    assert not any(o.simplified for o in drawn_of(scene, how).info.objects)
+
+
+def test_a_view_over_the_byte_limit_boxes_until_it_is_within(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scene, how = scattered()
+    for name in list(scene.objects)[:40]:  # models of their own, so that boxing saves bytes
+        obj = scene.objects[name]
+        if obj.geometry.type == "mesh":
+            path = f"{name}.obj"
+            geometry = obj.geometry.model_copy(update={"path": path})
+            scene.objects[name] = obj.model_copy(update={"geometry": geometry})
+            how["mesh_bounds"][path] = how["mesh_bounds"]["m.obj"]
+    sides: dict[str, int] = {}
+    how["loader"] = lambda path: grid(sides.setdefault(path, 40 + len(sides)))  # all distinct
+    size = len(drawn_of(scene, how).glb)
+    limit = size - 1_000_000
+    monkeypatch.setattr(view_module, "MAX_GLB_BYTES", limit)
+    view = drawn_of(scene, how)
+    assert any(o.simplified for o in view.info.objects)
+    # within the limit, and no more boxed than that takes
+    assert 0.8 * limit < len(view.glb) <= limit
+
+
+@pytest.mark.external
+def test_the_size_estimate_for_the_car_park_with_real_models(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    # not ORSS_ASSET_LIBRARY, which every test starts without
+    folder = os.environ.get("ORSS_TEST_ASSET_LIBRARY")
+    if not folder:
+        pytest.skip("set ORSS_TEST_ASSET_LIBRARY to the assets' folder")
+    library = asset_library([folder])
+    workspace = Workspace(tmp_path / "ws", create=True)
+    workspace.create("p", "p", "")
+    root = workspace.path("p")
+    save_recipe(root, "park", "car_park", {"bays": 40, "seed": 0}, library=library)
+    found: list[int] = []
+    fit = view_module._fit_bytes
+
+    def watched(*arguments):
+        boxed, size = fit(*arguments)
+        found.append(size)
+        return boxed, size
+
+    monkeypatch.setattr(view_module, "_fit_bytes", watched)
+    view = build_view(root, scene="park")
+    size = len(view.glb)
+    assert size <= found[0] <= 1.2 * size, (size, found[0])
+    assert not any(o.simplified for o in view.info.objects)

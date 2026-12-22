@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { api, unwrap, type Schema } from '../api/client';
 import { Failure, Loading } from '../components/ui';
+import { Info } from '../ui';
 import { Controls, type Labels } from './Controls';
 import { ImageCanvas, type Mark, type Tool } from './ImageCanvas';
 import { format, unitLabel, zoomAt, type View } from './math';
@@ -153,8 +154,11 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
             +
           </button>
           <span className="spacer" />
-          <span className="muted hint">
-            Click: read · Shift-click: add · Drag: area mean · Scroll: zoom
+          <span className="muted hint">Click a pixel for its spectrum.</span>
+          <span className="ui">
+            <Info title="the pointer">
+              <p>Shift-click adds a pixel. Dragging takes the mean of an area. Scrolling zooms.</p>
+            </Info>
           </span>
         </div>
         <div className="stage-box" ref={stageBox}>
@@ -201,6 +205,8 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
               {sharp.stretch.length === 1 ? 'black–white ' : 'ranges '}
               {sharp.stretch.map(([a, b]) => `${format(a, 3)}–${format(b, 3)}`).join(', ')}{' '}
               {unitLabel(layer.unit, layer.kind)}
+              {state.picture && ' · as quicklook.png'}
+              {sharp.widened && ' · widened past the noise'}
             </span>
           )}
           {images.picture && images.picture.downsample > 1 && (

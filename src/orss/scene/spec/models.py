@@ -509,7 +509,7 @@ class ExtrudedPolygon(SpecModel):
     """A solid with vertical walls and a flat roof over an outline, such as a building."""
 
     type: Literal["extruded_polygon"] = Field(description="Selects an extruded polygon.")
-    outline_m: Ring = Field(
+    outer_m: Ring = Field(
         description="Corners [x, y] of the outline in the object's own frame, metres, in order "
         "round the boundary (either way; repeating the first at the end is allowed). Edges may "
         f"not cross or touch. Outline and holes together have at most {MAX_CORNERS} corners.",
@@ -545,10 +545,10 @@ class ExtrudedPolygon(SpecModel):
                 )
             )
         try:
-            make_polygon(self.outline_m, self.holes_m)
+            make_polygon(self.outer_m, self.holes_m)
         except PolygonError as error:
             where: tuple[str | int, ...] = (
-                ("outline_m",) if error.ring == 0 else ("holes_m", error.ring - 1)
+                ("outer_m",) if error.ring == 0 else ("holes_m", error.ring - 1)
             )
             if error.point is not None:
                 where = (*where, error.point)
@@ -1268,7 +1268,10 @@ class SceneSpec(SpecModel):
             geometry = obj.get("geometry")
             if isinstance(geometry, Mapping) and geometry.get("type") == "extruded_polygon":
                 holes = geometry.get("holes_m")
-                rings = [geometry.get("outline_m"), *(holes if isinstance(holes, list) else ())]
+                rings = [
+                    geometry.get("outer_m"),
+                    *(holes if isinstance(holes, list | tuple) else ()),
+                ]
                 total += sum(len(r) for r in rings if isinstance(r, list | tuple))
         if total > MAX_SCENE_CORNERS:
             raise custom_error(
