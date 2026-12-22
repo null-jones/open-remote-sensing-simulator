@@ -1,6 +1,7 @@
 // The last picture a simulation of this run produced, to compare the preview with.
 import { useQuery } from '@tanstack/react-query';
 
+import { POLL } from '../lib/poll';
 import { api, unwrap } from '../api/client';
 import { Link, projectHref, when } from '../components/ui';
 import { imageUrl } from '../viewer/layers';
@@ -9,7 +10,7 @@ import { quicklookOf } from '../viewer/useDisplay';
 export function Simulated({ slug, run }: { slug: string; run: string }) {
   const found = useQuery({
     queryKey: ['simulated', slug, run],
-    refetchInterval: 8_000,
+    meta: POLL,
     queryFn: async () => {
       const jobs = await unwrap(
         api.GET('/api/v1/projects/{slug}/jobs', {

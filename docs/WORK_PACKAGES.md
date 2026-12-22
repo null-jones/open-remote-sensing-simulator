@@ -28,11 +28,11 @@ Owner's decision, 2026-12-22: the rendering core may move to Rust, because very 
 |---|---|---|---|
 | WP-1.16a Study and ADR-0006 | Where the time and memory of real scenes go, measured; target scenes with numbers (triangles, instances, layers, pixels, time, memory); choices for ray hits, Python binding, packaging, GPU path and licences, each with a reason; determinism across threads and platforms defined; order of the steps with a stop rule | none | A |
 | WP-1.16b Skeleton | Crates `core` (no `unsafe`) and `python` (PyO3) and the package `orss-core`, built by `mise run setup`; tests, rustfmt and clippy in `mise run check`; Rust pinned by mise in one toolchain folder for all worktrees; wheels for macOS arm64 and Linux x86-64 in CI. Content: `uniform_noise` and warps, within 1e-12 of Python and used by it. Without the package `orss` works and says so once. **Stop** if it needs more than PyO3 and maturin, or makes the check on Linux over 5 minutes longer | a; crates approved | B |
-| WP-1.16c1 Layered surfaces: noise covers, paths, masks, markings, mixtures | `CompiledSurface.weights` uses Rust where it knows every layer of a surface, Python otherwise; within 1e-12 on the gallery's scenes at 10⁵ points; same bytes on 1, 4 and 8 threads; the lawn's layered time in a run at least 3 times less | b | B |
+| WP-1.16c1 Layered surfaces: noise covers, paths, masks, markings, mixtures (**paused** on `wp/1.16c1-layers`: too little gain over Python with Rust noise, see ADR-0006, decision 6) | `CompiledSurface.weights` uses Rust where it knows every layer of a surface, Python otherwise; within 1e-12 on the gallery's scenes at 10⁵ points; same bytes on 1, 4 and 8 threads; the lawn's layered time in a run at least 3 times less | b | B |
 | WP-1.16c2 Layered surfaces: spots, cracks, patches, clusters, tile shapes | As c1 for every remaining layer kind; tiles kept within a byte limit; hostile parameters give errors. **Stop** if the worn car park's layered time falls by less than 3 times | c1 | B |
-| WP-1.16d1 Loop: plain scenes | Sampling, sun and sky, Lambertian and leaf materials, path histories; rays answered by Python's intersector in batches; same random numbers as Python; histories equal for at least 99.9 % of paths, \|z\| < 5 on 16 paired seeds; cancelling and live picture as before. **Stop** if the car park demo's loop is less than 2.5 times faster | c1, 1.18 | A |
-| WP-1.16d2 Loop: layered scenes | Split of the camera hit, truth layers, noise estimate, surface shares; proof as d1 on the lawn and the worn car park | c2, d1 | A |
-| WP-1.16d3 Loop: gloss, glass and metal, glint, detail maps, cut-outs, terrain | Proof as d1 for every material; the list of unsupported features is empty | d2; 1.13h, 1.15c merged | A |
+| WP-1.16d1 Loop: plain scenes | In this order, each with its own equality test: random streams, nets, camera rays, sun and sky sampling; hit data; Lambertian and leaf throughput and light records; path histories; noise groups and truth sums. Rays answered by Python's intersector in batches. Equality as in ADR-0006 ("The loop: WP-1.16d"): same bytes for random numbers, symbols and path keys; histories equal for at least 99.9 % of paths, weights within 1e-5 relative; \|z\| < 5 on 16 paired seeds; cancelling and live picture as before. **Stop** if the car park demo's loop is less than 2.5 times faster | 1.16b on main; 1.10h, 1.13h, 1.14d, 1.15c, 1.18 merged | A |
+| WP-1.16d2 Loop: layered scenes | Split of the camera hit, surface shares; layer fractions and picks are handed back to Python until layers are in Rust. Proof as d1 on the lawn and the worn car park | d1 | A |
+| WP-1.16d3 Loop: gloss, glass and metal, glint, detail maps, cut-outs, terrain | Proof as d1 for every material; the list of unsupported features is empty | d2 | A |
 | WP-1.16e Native ray hits | **Only if** ray hits take over a quarter of the CPU time after d. Same hits as Embree within stated tolerances on hostile and real meshes, several levels of instances, no slower than Embree through Python | d2 | B |
 | WP-1.16f Switch | Rust is the default; all validation reports repeated; a target scene of ADR-0006 meets its time and memory; Python tracer kept as the reference for tests | d3, 1.17 | A |
 
@@ -383,3 +383,8 @@ Every package in this phase is verified by using the running app or, for the MCP
 | 7 | Thermal infrared | M7 |
 | 8 | LiDAR, then SAR scoping | M8 |
 | 9 | Water and bathymetry (owner's request of 2026-12-21, much later): waves, turbidity, algae and cyanobacteria, depth, benthic cover, light path through the water; see Phase 8 in [the plan](DEVELOPMENT_PLAN.md) | M9 |
+
+## Backlog
+
+- The server says whether a renderer is installed (the Studio now learns it from a refused run).
+- On Simulate, Start run is off while the server is down (for the Simulate developer).

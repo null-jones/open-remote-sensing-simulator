@@ -128,7 +128,8 @@ def render(
             points.shape[0], n_x, 3
         )
 
-    objects = sorted(scene.objects.values(), key=lambda o: _shape(o)[2])
+    named = sorted(scene.objects.items(), key=lambda item: _shape(item[1])[2])
+    objects = [obj for _, obj in named]
 
     def window(x0: float, x1: float, y0: float, y1: float) -> tuple[slice, slice] | None:
         a = max(int((x0 - west) / fine), 0)
@@ -164,7 +165,7 @@ def render(
                 mask = _inside(grid, at, shape)
                 shadow[found] = np.where(mask, np.maximum(shadow[found], top), shadow[found])
 
-    for obj in objects:
+    for name, obj in named:
         shape = _shape(obj)
         radius = math.hypot(shape[0], shape[1])
         cx, cy = obj.transform.translation_m[:2]
@@ -175,7 +176,7 @@ def render(
         mask = _inside(points, (cx, cy), shape)
         if not mask.any():
             continue
-        surface = compiled.surface(obj.instance_id)
+        surface = compiled.surface(obj.instance_id, object_id=name)
         part = image[found]
         part[mask] = _paint(surface, colours, points[mask])
         image[found] = part

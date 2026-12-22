@@ -112,6 +112,15 @@ interrupted (Ctrl-C); 143 terminated (SIGTERM).
 
 ## Time, memory and disk
 
+Repeated 3D models are cheap. A scene of more than 5 million triangles (copies written out)
+stores each repeated mesh once: 300 library trees of up to 600 000 triangles each (150 million
+placed) render within 4 GB, and 5000 (2.5 billion placed) take about 1.2 GB for the scene. What
+counts towards the limit of 20 million is what is stored: each different mesh once, plus one per
+copy; a message that exceeds it says to use fewer different meshes, a coarser level of detail
+(the library's `l0.glb`) or fewer objects. The memory figure counts large mesh files by their
+size; the time figure does not look at meshes, so dense vegetation takes longer than it says.
+`summary.json` says `"intersector": "embree-instanced"` for such a run.
+
 The command first prints what to expect. The time is a range, measured on an eight-core machine
 with Embree; treat it as rough. The memory figure is a guard, "at most about": the car park demo
 (1280 x 960 at 64 samples, expected at most 2.8 GB) peaked at 2.7 GB and the orchard preview
@@ -143,7 +152,7 @@ looked into), and leaf transmittances are left to the run.
 
 | File | Contents |
 |---|---|
-| `product.zarr` | Layers with wavelengths and units ([products.md](products.md)): `radiance` and, as asked for in `outputs`, `dn` and `saturated`, `toa_reflectance`, `surface_reflectance`, `instance_mask`, `class_mask`, `material_id`, `abundance`, `shadow_fraction`, `height`; and, unless `noise_estimate: false`, the sampling noise (below). Provenance holds the seed, versions, renderer settings, the acquisition used, the atmosphere's approximations, the spectra used with licences and attributions, and the surroundings |
+| `product.zarr` | Layers with wavelengths and units ([products.md](products.md)): `radiance` and, as asked for in `outputs`, `dn` and `saturated`, `toa_reflectance`, `surface_reflectance`, `instance_mask`, `class_mask`, `material_id`, `abundance`, `shadow_fraction`, `height`, and the per-pixel geometry `view_zenith_deg`, `view_azimuth_deg`, `sun_zenith_deg`, `sun_azimuth_deg`, `slant_range_m`, `gsd_across_m`, `gsd_along_m` (spherical Earth; [physics/atmosphere.md](physics/atmosphere.md)); and, unless `noise_estimate: false`, the sampling noise (below). Provenance holds the seed, versions, renderer settings, the acquisition used, the atmosphere's approximations, the spectra used with licences and attributions, and the surroundings |
 | `quicklook.png` | The bands nearest 640, 550 and 460 nm as apparent reflectance, one stretch for all three from 0 to the 99th percentile (at least 0.4), gamma 2.2. No atmospheric correction. It is called "false colour" in `summary.json` when the sensor has no band near one of the three |
 | `ATTRIBUTION.md` | Who made the 3D models and the library spectra, with licences, sources and the changes made. Keep it with the picture: CC BY asks for that. Absent if there is nobody to credit. A model is credited from the `asset.yaml` and `ATTRIBUTION.md` beside its mesh; the product's provenance lists the same under `extra.assets`, and each spectrum's licence and citation under `spectra` |
 | `summary.json` | Written last. `key_warnings` (the few limits that matter most), `materials` (where each spectrum comes from), `labels` (id to name for each mask; material names in abundance order), `warnings`, seed and sizes |
