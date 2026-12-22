@@ -39,7 +39,12 @@ A 500 message never says more than to read the server log. Schema, preset and ex
 in `orss.services.catalog`, so every interface gives the same codes.
 
 A job that failed on a document carries its problems in `error.field_errors`: `path` is
-`<document>:<path in it>` (`scene:/materials/roof`) and `code` the issue code.
+`<document>:<path in it>` (`scene:/materials/roof`) and `code` the issue code. Only errors are
+listed, at most 20. A job that found no room on the disk has the error code `disk_full`.
+
+The run check (`GET /projects/{slug}/runs/{name}/check`) gives, for each of `qualities.preview` and
+`qualities.full` that can run, the picture's `columns` and `rows` and the modelled time range
+`time_s` to `time_max_s`.
 
 A save answers 409 `document_edited` when the document's file under `documents/` was edited by
 hand; see the routes below and [projects.md](projects.md#hand-edits).
@@ -105,6 +110,9 @@ most 3 % of its light paths and no refinement, and none if that would be under 3
 says why. `preview.png` answers 404 `preview_not_available` for `none`. A job of
 another project, or an unknown id, is 404 `unknown_job`.
 
+A `final` status names the finished product (`product_id`). If the live picture stops for a fault
+of its own, its two files are taken back and the status is `none` while the job runs on.
+
 A new picture counts as a change of the job, so it arrives as a `status` event of the job's event
 stream; fetch the preview then. A client that reconnects just asks again, and so does one after a
 server restart.
@@ -118,8 +126,8 @@ The live state says:
 - `tiles_done`/`tiles_total`, `samples_done`/`samples_total` (finished tiles), `preview_samples`
   (spent on the coarse picture);
 - `noise`: the upper estimate of the relative standard error near 550 nm, if the run estimates
-  noise; `seconds_left`: rough, null until a tenth of the
-  tiles are finished and while finishing; `white`: the stretch in use;
+  noise; `seconds_left`: rough, with the finishing after the last tile, null until a tenth of the
+  tiles are finished and while finishing; `quick`: a preview run; `white`: the stretch in use;
   `version`, `updated_utc`;
 - `without_blur`: the live picture does not show the sensor's blur. The finished picture does, so
   it is less sharp. With blur the renderer also traces a margin, which the pictures leave out; the

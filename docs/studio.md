@@ -68,7 +68,9 @@ document say so.
 
 The picture of the running simulation fills the page: a rough first pass, then the finished parts,
 with the time left, the light paths per pixel and the noise where the server states them, and one
-**Stop**. A stopped run keeps nothing. Earlier runs are a strip of small pictures; choosing one
+**Stop**. A stopped run keeps nothing. Beside a finished quick picture, **Full quality** simulates
+the same saved run at full size, with its size and time on the button; it becomes the main button
+once you have looked at the quick picture. Earlier runs are a strip of small pictures; choosing one
 shows it, and a run that has ended can be removed there (its files stay). When a run fails the page
 says why and leads to Set up, or to the document that names something that is not there.
 

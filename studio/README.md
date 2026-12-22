@@ -31,6 +31,13 @@ for only when the job has changed and only while the page is visible; the job it
 about by the page's one poll loop (`lib/poll.ts`). A quick run has the rough first pass and its
 finished tiles, unless it is too small to show one.
 
+A finished quick run offers **Full quality** beside **Look**, with its size and time range from the
+run check, refused with the reason behind a mark. Look is the main button until that picture has
+been opened in this browser (`simulate/opened.ts`). Only `checks/useSimulate` submits a run. Look
+is there as soon as the finished picture is (`product_id`), whether or not the list of pictures can
+be read. A live picture that stops is taken away with its figures. A run is "no longer there" only
+when the server answers 404.
+
 Earlier runs are a strip above the facts: a small picture, the time it was started (with the date if not today), and the settings by
 which the listed runs differ ("Quick" always). Choosing one shows it, with scene, sensor, time and
 air from its own record. A run that has ended can be removed there, after a question: its record
