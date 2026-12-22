@@ -21,6 +21,7 @@ from orss.scene.recipes._parking import (
 )
 from orss.scene.recipes._place import metadata, shapes_note, stretch_note
 from orss.scene.recipes.assets import AssetLibrary
+from orss.scene.recipes.parking.boxes import within_budget
 from orss.scene.recipes.parking.build import choose, make_site
 from orss.scene.recipes.parking.buildings import flat_buildings, library_houses
 from orss.scene.recipes.parking.cars import place_cars
@@ -95,6 +96,7 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
         objects[key] = entry
 
     x0, y0, x1, y1 = site.extent
+    layers = within_budget(layers, (x1 - x0) * (y1 - y0))
     pavement: Document = {
         "type": "layered",
         "base": {

@@ -103,3 +103,26 @@ def markings_layers(
         }
         for start in range(0, len(strokes), MAX_STROKES)
     ]
+
+
+_CRACK_PIECES = 600_000
+"""Most pieces of line cracks over one surface: a scene holds a million shapes in all (chosen
+to leave room for the rest)."""
+
+
+def _pieces_per_m2(spacing_m: float) -> float:
+    """As the scene's cost check counts them (``scene.spec.surface_checks``)."""
+    return 2.0 / spacing_m / min(spacing_m / 10, 0.4)
+
+
+def within_budget(layers: list[Document], area_m2: float) -> list[Document]:
+    """The layers, with all line cracks spaced wider where a surface of ``area_m2`` would
+    otherwise hold more than it may."""
+    cracks = [c for c in layers if c["type"] == "cracks" and c.get("pattern", "linear") == "linear"]
+    wider = 1.0
+    while sum(_pieces_per_m2(c["spacing_m"] * wider) for c in cracks) * area_m2 > _CRACK_PIECES:
+        wider *= 1.1
+    if wider > 1.0:
+        for c in cracks:
+            c["spacing_m"] = mm(c["spacing_m"] * wider)
+    return layers
