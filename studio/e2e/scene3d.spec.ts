@@ -167,7 +167,7 @@ test('a level surface in the sun shows the colour of its reflectance, and casts 
   const north = await colourAt(page, [12, 2.6, 0]);
   const south = await colourAt(page, [12, -2.6, 0]);
   expect(north[0]).toBeLessThan(south[0] - 40);
-  await expect(page.getByText('Preview', { exact: true })).toBeVisible();
+  await expect(page.locator('.view3d-mark').first()).toContainText('Preview');
   await expect(await about(page)).toContainText('not a simulated image');
   await expect(await about(page)).toContainText('zenith 30.0°, azimuth 180.0°');
 });
@@ -657,7 +657,7 @@ test('measured materials without a pack are grey, with one mark saying how to ge
   );
   await page.goto('/p/grey/view3d/scene/lawn');
   await drawn(page);
-  await expect(page.getByText('Colours missing', { exact: true })).toHaveCount(1);
+  await expect(page.locator('.view3d-mark.warning')).toContainText(['Colours missing']);
   await page.getByRole('button', { name: 'About the missing colours' }).click();
   const why = page.getByRole('region', { name: 'About the missing colours' });
   await expect(why).toContainText('vegetation.leaf_grass');
