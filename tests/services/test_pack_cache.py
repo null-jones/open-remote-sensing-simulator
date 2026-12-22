@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+import fcntl
 import os
 from collections.abc import Callable
 from pathlib import Path
@@ -13,8 +15,8 @@ from orss.materials import build_pack
 from orss.materials.pack import MaterialPack
 from orss.materials.starter import load_starter_definition, write_grey_panels
 from orss.materials.taxonomy import class_rule_requests
-from orss.services import pack_cache
-from orss.services.pack_cache import cached_pack, pack_cache_root
+from orss.services import material_library, pack_cache
+from orss.services.pack_cache import build_share, cached_pack, pack_cache_root
 
 
 @pytest.fixture
@@ -131,3 +133,47 @@ def test_a_build_says_how_far_it_is(source: Path) -> None:
     assert said[0] == (0, total)
     assert said[-1] == (total, total)
     assert [d for d, _ in said] == sorted(d for d, _ in said)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="needs flock")
+@pytest.mark.parametrize("code", [errno.ENOTSUP, errno.ENOLCK])
+def test_without_flock_it_builds_and_nobody_says_building(
+    cache: Path, source: Path, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    def fails(*_: object) -> None:
+        raise OSError(code, os.strerror(code))
+
+    build, built = _builder(source)
+    monkeypatch.setattr(pack_cache, "starter_sources", lambda **_: [source])
+    monkeypatch.setenv("ORSS_OPENSPECLIB_DIR", str(source.parent))
+    monkeypatch.delenv("ORSS_MATERIAL_PACK", raising=False)
+    monkeypatch.setattr(fcntl, "flock", fails)
+    cached_pack("transmittance", [source], build)  # the first load of the libraries behind it
+    before = sum(1 for _ in Path("/dev/fd").iterdir())
+    cached_pack("reflectance", [source], build, wait=False)
+    assert len(built) == 2
+    assert len(_entries(cache)) == 2
+    assert list(cache.rglob("*.lock"))  # there to be asked about
+    assert build_share() == (False, None)
+    assert not material_library.material_library_building()
+    assert sum(1 for _ in Path("/dev/fd").iterdir()) == before
+
+
+@pytest.mark.skipif(os.name != "posix", reason="needs flock")
+def test_a_held_lock_is_not_waited_for_when_asked_not_to(
+    cache: Path, source: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    build, built = _builder(source)
+    monkeypatch.setattr(pack_cache, "starter_sources", lambda **_: [source])
+    cached_pack("reflectance", [source], build)
+    (entry,) = _entries(cache)
+    held = os.open(entry.with_suffix(".lock"), os.O_RDWR)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        entry.unlink()
+        assert build_share()[0]
+        with pytest.raises(pack_cache.PackBeingBuilt):
+            cached_pack("reflectance", [source], build, wait=False)
+    finally:
+        os.close(held)
+    assert len(built) == 1

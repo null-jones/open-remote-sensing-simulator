@@ -94,16 +94,24 @@ def try_lock(path: Path, *, shared: bool = False, create: bool = True) -> int | 
     descriptor is returned without one.
 
     Raises:
-        OSError: the file cannot be opened.
+        OSError: the file cannot be opened or locked, for example on a file system without
+            ``flock`` (``ENOTSUP``, ``ENOLCK``). That is not the same as being held.
     """
     flags = (os.O_RDWR | os.O_CREAT) if create else os.O_RDONLY
     fd = os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), 0o644)
     if fcntl is not None:
-        try:
-            fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
-        except OSError:
-            os.close(fd)
-            return None
+        operation = (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB
+        while True:
+            try:
+                fcntl.flock(fd, operation)
+                break
+            except InterruptedError:
+                continue
+            except OSError as exc:
+                os.close(fd)
+                if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES):
+                    return None
+                raise
     return fd
 
 
