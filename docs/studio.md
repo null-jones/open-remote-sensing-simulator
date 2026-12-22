@@ -41,8 +41,10 @@ top right, changes between the dark and light theme; until you press it, the sys
 ## Set up
 
 The picture is the 3D view of the run shown. Beside it: **Light** (time, date and place, or the
-sun's two angles, whichever the documents use), **Air** and the sensor's **Bands**. Below it:
-**Scene** and **Sensor** cards. On a phone each is one row that opens in place.
+sun's two angles, whichever the documents use; with a time and a place, a dial shows the sun's arc
+that day, and dragging it or the arrow keys choose the time), **Air** and the sensor's **Bands**. Below it:
+**Scene** and **Sensor** cards. The faint grid on the ground is the sensor's pixels (the middle
+20 by 20 of a large image). On a phone each is one row that opens in place.
 
 Choosing a card or a value saves it in the documents at once; **Undo** takes it back, and a
 change made elsewhere meanwhile is never written over. A shipped scene or sensor is copied into
