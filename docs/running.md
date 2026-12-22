@@ -40,7 +40,9 @@ seed and pack give identical files.
 ## As a job
 
 The operation `render.run` runs the same simulation in the background, with progress by tile,
-cancellation between tiles and a cost estimate ([jobs.md](jobs.md)). Register it before use:
+cancellation between tiles and a cost estimate ([jobs.md](jobs.md)). `orss serve` offers it. Over HTTP, submit `{"operation": "render.run", "run_name": "main"}` to
+`/api/projects/<slug>/jobs` ([http-api.md](http-api.md)). The MCP server has no tool that
+starts a job yet, and does not offer it.
 
 ```python
 from orss.services.jobs import JobRunner
@@ -52,12 +54,12 @@ job = runner.submit("render.run", {"preview": True}, project="yard", run_name="m
 runner.wait(job.job_id, 30.0)
 ```
 
-Parameters: `preview`, and `run_path` for a job outside a project. A project's job takes its run
-by `run_name`, which pins the document revisions. The results are the files above in the job's
-output directory. A job takes its material pack from the environment variables. In a project the
-estimate is only an order of magnitude, because the parameters do not name the run.
-
-The MCP server can list, watch and cancel jobs but has no tool that starts one yet.
+A job takes its run by `run_name`, which pins the document revisions, and its material pack from
+the environment variables. The results are the files above in the job's output directory.
+Parameters: `preview`. A project job's estimate is only an order of magnitude, because the
+parameters do not name the run. Library code may register with `run_files=True` to also accept a
+`run_path`, which gives an estimate from the resolved run; never offer that to clients, since it
+reads whatever file they name.
 
 ## From Python
 

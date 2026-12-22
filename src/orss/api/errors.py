@@ -39,6 +39,7 @@ _CONFLICT = (
     "patch_test_failed",
     "store_changed",
     "document_edited",
+    "run_output",
 )
 _INVALID = (
     "invalid_project",
@@ -59,6 +60,8 @@ _INVALID = (
     "invalid_argument",
     "invalid_cursor",
     "mesh_format",
+    "render_error",
+    "run_request",
 )
 _STORED_DATA = (
     # What is on disk is damaged or from a newer ORSS: the message says what, and it is not a

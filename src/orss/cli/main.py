@@ -302,6 +302,7 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         from orss.api.app import ServerSettings, create_app
         from orss.api.security import LOOPBACK_HOSTS
         from orss.errors import OrssError
+        from orss.services.run.job import register_run_operation
 
         token = None
         if host not in LOOPBACK_HOSTS:
@@ -321,6 +322,7 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
             test_operations=test_operations,
             token=token,
         )
+        register_run_operation()
         try:
             application = create_app(settings)
         except OrssError as exc:

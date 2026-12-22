@@ -10,13 +10,19 @@ import pytest
 import yaml
 from tests.services.run.conftest import RunWriter, plate_scene, sensor_document
 
-from orss.errors import JobCancelledError, RunRequestError, SpecValidationError
+from orss.errors import (
+    InvalidJobParametersError,
+    JobCancelledError,
+    RunRequestError,
+    SpecValidationError,
+)
 from orss.services.jobs import JobRunner, OperationRegistry
 from orss.services.jobs.context import JobContext
 from orss.services.jobs.models import JobInput
-from orss.services.projects import Workspace, save_document, snapshot_run
+from orss.services.projects import Workspace, get_document, save_document, snapshot_run
 from orss.services.run.job import (
     RENDER_RUN_SPEC,
+    RenderRunFileParameters,
     RenderRunParameters,
     estimate_render_run,
     register_run_operation,
@@ -139,12 +145,42 @@ def test_a_cancelled_job_leaves_no_product(runner: JobRunner, workspace: Workspa
     assert output is None or not (Path(output) / "summary.json").exists()
 
 
-def test_a_job_that_cannot_run_fails_with_the_reason(runner: JobRunner) -> None:
-    job = runner.submit("render.run", {"run_path": "x.run.yaml"}, project="yard", run_name="main")
+def test_a_job_that_cannot_run_fails_with_the_reason(
+    workspace: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A scene that needs a material pack, in a worker that has none."""
+    monkeypatch.delenv("ORSS_MATERIAL_PACK", raising=False)
+    monkeypatch.delenv("ORSS_OPENSPECLIB_DIR", raising=False)
+    scene = plate_scene()
+    scene["materials"]["grey"]["reflectance"] = {"type": "class", "class": "soil.dry.loam"}
+    save_document(
+        workspace.path("yard"),
+        "scene",
+        "main",
+        scene,
+        base_revision=get_document(workspace.path("yard"), "scene", "main").revision.revision_id,
+    )
+    registry = OperationRegistry()
+    register_run_operation(registry)
+    runner = JobRunner.for_workspace(workspace, registry=registry)
+    job = runner.submit("render.run", {}, project="yard", run_name="main")
     assert _finish(runner, job.job_id) == "failed"
     error = runner.result(job.job_id).error
     assert error is not None
-    assert "not both" in error.message
+    assert "material pack" in error.message
+
+
+def test_clients_cannot_name_a_file_unless_it_was_allowed(
+    runner: JobRunner, run_path: Path
+) -> None:
+    with pytest.raises(InvalidJobParametersError):
+        runner.estimate("render.run", {"run_path": str(run_path)})
+    registry = OperationRegistry()
+    register_run_operation(registry, run_files=True)
+    allowed = JobRunner(run_path.parent / "jobs", registry=registry)
+    estimate = allowed.estimate("render.run", {"run_path": str(run_path)})
+    assert estimate is not None
+    assert estimate.disk_bytes is not None
 
 
 # ----------------------------------------------------------------------------- the operation
@@ -167,7 +203,9 @@ def test_cancel_between_steps_leaves_the_directory_empty(
 ) -> None:
     output = tmp_path / "job-out"
     with pytest.raises(JobCancelledError):
-        render_run(RenderRunParameters(run_path=str(run_path)), _context(output, _Progress(stage)))
+        render_run(
+            RenderRunFileParameters(run_path=str(run_path)), _context(output, _Progress(stage))
+        )
     assert list(output.iterdir()) == []
 
 
@@ -177,12 +215,12 @@ def test_requests_that_name_no_run_or_two_are_refused(
     project = workspace.path("yard") / "outputs" / "job-1"
     with pytest.raises(RunRequestError, match="not both"):
         render_run(
-            RenderRunParameters(run_path=str(run_path)),
+            RenderRunFileParameters(run_path=str(run_path)),
             _context(project, _Progress(), _pinned(workspace)),
         )
     with pytest.raises(RunRequestError, match="run_name"):
-        render_run(RenderRunParameters(run_path=str(run_path)), _context(project, _Progress()))
-    with pytest.raises(RunRequestError, match="run_name, or give run_path"):
+        render_run(RenderRunFileParameters(run_path=str(run_path)), _context(project, _Progress()))
+    with pytest.raises(RunRequestError, match="submit with run_name"):
         render_run(RenderRunParameters(), _context(tmp_path / "o", _Progress()))
     without = JobContext("job-1", None, _Progress(), _Progress())  # type: ignore[arg-type]
     with pytest.raises(RunRequestError, match="output directory"):
@@ -203,9 +241,11 @@ def test_estimate(run_path: Path) -> None:
     quick = estimate_render_run(RenderRunParameters(preview=True))
     assert quick.time_s is not None
     assert quick.time_s < unknown.time_s
-    known = estimate_render_run(RenderRunParameters(run_path=str(run_path)))
+    known = estimate_render_run(RenderRunFileParameters(run_path=str(run_path)))
     assert known.disk_bytes is not None
     assert known.disk_bytes > 0
     assert known.time_s is not None
     assert 0 < known.time_s < 60
     assert RENDER_RUN_SPEC.name == "render.run"
+    broken = estimate_render_run(RenderRunFileParameters(run_path=str(run_path.parent / "no.yaml")))
+    assert "cannot be resolved" in broken.basis

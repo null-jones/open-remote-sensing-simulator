@@ -5,7 +5,8 @@ Submit it for a project's run, which pins the document revisions::
     register_run_operation()
     runner.submit("render.run", {"preview": True}, project=slug, run_name="car_park")
 
-or, outside a project (library use), with ``run_path`` and an ``output_dir``.
+or, outside a project (library use), after ``register_run_operation(run_files=True)``, with
+``run_path`` and an ``output_dir``.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from orss.services.jobs.registry import DEFAULT_REGISTRY, OperationRegistry
 
 __all__ = [
     "RENDER_RUN_SPEC",
+    "RenderRunFileParameters",
     "RenderRunParameters",
     "RenderRunResult",
     "estimate_render_run",
@@ -48,6 +50,11 @@ class RenderRunParameters(BaseModel):
     preview: bool = Field(
         default=False, description="quick low-quality version, at most 320 pixels a side"
     )
+
+
+class RenderRunFileParameters(RenderRunParameters):
+    """Parameters of ``render.run`` where jobs may name a run file (library use only)."""
+
     run_path: str | None = Field(
         default=None,
         description="run document file; only for jobs without a project (in a project, submit "
@@ -91,24 +98,25 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
     from orss.services.run.plan import load_run, open_materials
     from orss.services.run.project import load_project_bundle
 
+    run_path = getattr(parameters, "run_path", None)
     output = context.output_dir
     if output is None:
         raise RunRequestError("render.run needs an output directory")
     context.progress.report(0.0, "reading the documents")
     if context.inputs:
-        if parameters.run_path is not None:
+        if run_path is not None:
             raise RunRequestError("give run_name or run_path, not both")
         bundle, base = load_project_bundle(output.parent.parent, context.inputs)
         surroundings = bundle.run.surroundings
         source = None if surroundings is None else surroundings.reflectance
         pack = open_materials(None) if needs_pack(bundle.expanded_scene, source) else None
     else:
-        if parameters.run_path is None:
-            raise RunRequestError("submit with run_name, or give run_path")
+        if run_path is None:
+            raise RunRequestError("submit with run_name, which pins the run's documents")
         if _in_project(output):
             raise RunRequestError("a project's job takes its run by run_name, not by a file path")
-        bundle, pack = load_run(parameters.run_path)
-        base = Path(parameters.run_path).parent
+        bundle, pack = load_run(run_path)
+        base = Path(run_path).parent
 
     def progress(fraction: float, stage: str) -> None:
         context.check_output_dir()
@@ -149,7 +157,8 @@ def estimate_render_run(parameters: RenderRunParameters) -> CostEstimate:
     confidence: it depends on the scene and the machine). A project job's parameters do not say
     which run it is, so only that is stated.
     """
-    if parameters.run_path is None:
+    run_path = getattr(parameters, "run_path", None)
+    if run_path is None:
         return CostEstimate(
             time_s=60.0 if parameters.preview else 600.0,
             confidence="low",
@@ -159,8 +168,8 @@ def estimate_render_run(parameters: RenderRunParameters) -> CostEstimate:
     from orss.services.run.plan import load_run, plan_run
 
     try:
-        bundle, pack = load_run(parameters.run_path)
-        base = Path(parameters.run_path).parent
+        bundle, pack = load_run(run_path)
+        base = Path(run_path).parent
         plan = plan_run(bundle, base, pack=pack, preview=parameters.preview)
     except (OrssError, OSError):
         # The job itself reports what is wrong; an estimator that raised would stop the submit.
@@ -197,6 +206,19 @@ RENDER_RUN_SPEC = OperationSpec(
 )
 
 
-def register_run_operation(registry: OperationRegistry = DEFAULT_REGISTRY) -> None:
-    """Offer ``render.run`` in ``registry`` (the runner's default); safe to call twice."""
-    registry.register(RENDER_RUN_SPEC, replace=True)
+def register_run_operation(
+    registry: OperationRegistry = DEFAULT_REGISTRY, *, run_files: bool = False
+) -> None:
+    """Offer ``render.run`` in ``registry`` (the runner's default); safe to call twice.
+
+    Args:
+        registry: where to register.
+        run_files: also accept a ``run_path`` parameter. Leave it off wherever parameters come
+            from a client: the job and its estimate would read any file they name.
+    """
+    spec = RENDER_RUN_SPEC
+    if run_files:
+        spec = spec.model_copy(
+            update={"parameters": "orss.services.run.job:RenderRunFileParameters"}
+        )
+    registry.register(spec, replace=True)

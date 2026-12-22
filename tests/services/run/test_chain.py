@@ -25,6 +25,8 @@ from orss.atmosphere.solar_irradiance import synthetic_solar_irradiance
 from orss.core import SpectralGrid
 from orss.io import read_zarr
 from orss.services.atmosphere import resolve_atmosphere
+from orss.services.products import label_legend
+from orss.services.projects import create_project
 from orss.services.run import load_run, renderer, run_file
 
 H_J_S, C_M_S, K_J_K = 6.62607015e-34, 2.99792458e8, 1.380649e-23
@@ -339,3 +341,13 @@ def test_surroundings_are_used_and_recorded(write_run: RunWriter, tmp_path: Path
     # Brighter surroundings add scattered light: more than 5 % at every band over a dark plate.
     ratio = layers(tmp_path / "b")["radiance"] / layers(tmp_path / "a")["radiance"]
     assert ratio.mean(axis=(0, 1)).min() > 1.05
+
+
+def test_a_viewer_names_the_labels(write_run: RunWriter, tmp_path: Path) -> None:
+    """The product viewer's legend (orss.services.products) finds the names of a run's ids."""
+    run = write_run(plate_scene(), sensor_document(pixels=16), outputs=["radiance", "material_id"])
+    project = tmp_path / "project"
+    create_project(project, "Legends")
+    run_file(run, project / "outputs" / "one")
+    legend = label_legend(project, "one~product.zarr", "material_id")
+    assert [c.name for c in legend.classes] == ["grey"]

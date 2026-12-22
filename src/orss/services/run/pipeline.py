@@ -652,6 +652,8 @@ def _provenance(
         "assembly": environment.provenance.to_dict(),
         "surroundings": environment.provenance.environment,
         "labels": labels,
+        # where a viewer's legend looks them up (orss.services.products)
+        "class_names": {k: v for k, v in labels.items() if isinstance(v, dict)},
         "renderer": renderer.provenance(),
         "material_pack_sha256": plan.pack_sha256,
         "attributions": list(plan.attributions),
