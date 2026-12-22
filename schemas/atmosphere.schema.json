@@ -119,12 +119,19 @@
           "type": "number"
         },
         "aerosol_scale_height_m": {
-          "default": 2000.0,
-          "description": "Height over which the aerosol falls to 1/e, in metres above the ground. It changes little for a sensor in space, but up to 14 % of the radiance at a sensor below about 3000 m when aod_550nm is above 0.3.",
-          "maximum": 20000,
-          "minimum": 100,
-          "title": "Aerosol scale height (m)",
-          "type": "number"
+          "anyOf": [
+            {
+              "maximum": 20000,
+              "minimum": 100,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Height over which the aerosol falls to 1/e, in metres above the ground. It changes little for a sensor in space, but up to 14 % of the radiance at a sensor below about 3000 m when aod_550nm is above 0.3. Omitted, 2000 m is assumed.",
+          "title": "Aerosol scale height (m)"
         },
         "water_vapour_cm": {
           "anyOf": [

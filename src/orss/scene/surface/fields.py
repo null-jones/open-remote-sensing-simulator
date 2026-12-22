@@ -1,0 +1,733 @@
+"""Coverage fields: each gives the fraction ``c`` in [0, 1] of a material at world positions.
+
+All fields are frozen dataclasses with ``evaluate(points_m)``; ``points_m`` has shape
+``(n, 2)`` in metres in a right-handed map frame, angles are degrees counter-clockwise from
+the +x axis. The value at a point depends only on that point, the parameters and the seed.
+
+Default sizes and amounts here are the author's choice, for looking plausible from above;
+cited values belong to the recipes (ADR-0002, rule 2).
+"""
+
+from dataclasses import dataclass, field
+from functools import cached_property
+from typing import Literal
+
+import numpy as np
+import numpy.typing as npt
+
+from orss.scene.surface._common import (
+    CoverageField,
+    FloatArray,
+    IntArray,
+    as_points,
+    ramp_below,
+    require,
+    require_fraction,
+    require_non_negative,
+    require_positive,
+    require_range,
+    require_seed,
+    smoothstep,
+)
+from orss.scene.surface._index import GridIndex, segment_boxes, segment_distance, split_segments
+from orss.scene.surface._scatter import Scattered, log_uniform, scatter_near
+from orss.scene.surface.noise import (
+    Warp,
+    cellular_noise,
+    derive_seed,
+    lattice_hash,
+    uniform_from_hash,
+    uniform_noise,
+    warp_points,
+)
+
+Points = tuple[tuple[float, float], ...]
+
+
+@dataclass(frozen=True)
+class Uniform:
+    """The same coverage everywhere."""
+
+    coverage: float
+
+    def __post_init__(self) -> None:
+        require_fraction(self.coverage, "coverage")
+
+    def evaluate(self, points_m: npt.ArrayLike) -> FloatArray:
+        """``coverage`` at every point."""
+        return np.full(len(as_points(points_m)), self.coverage)
+
+
+@dataclass(frozen=True)
+class NoiseCover:
+    """Irregular blotches that cover a requested fraction of the ground.
+
+    ``c = smoothstep((u - (1 - a)) / s + 1/2)`` with ``u`` uniform noise
+    (:func:`~orss.scene.surface.noise.uniform_noise`), ``a`` the local coverage and
+    ``s = min(softness, 2a, 2 - 2a)``. The symmetric ramp makes the mean of ``c`` equal ``a``
+    for every softness, to the accuracy of the noise distribution (about 0.002).
+
+    Attributes:
+        coverage: requested mean coverage, 0 to 1.
+        seed: 64-bit seed.
+        scales_m: feature sizes of the noise octaves, metres; large and small together give
+            blotches of many sizes.
+        weights: relative amplitude of each octave (default ``sqrt(scale)``).
+        softness: width of the edge in units of ``u``: 0 hard-edged, 1 a gradual haze.
+        warps: domain warping, which turns round blobs into ragged, stretched ones.
+        amount: optional field multiplying the coverage locally (more dirt near an edge).
+    """
+
+    coverage: float
+    seed: int
+    scales_m: tuple[float, ...] = (6.0, 2.0, 0.6, 0.2)
+    weights: tuple[float, ...] | None = None
+    softness: float = 0.2
+    warps: tuple[Warp, ...] = ()
+    amount: CoverageField | None = None
+
+    def __post_init__(self) -> None:
+        require_fraction(self.coverage, "coverage")
+        require_fraction(self.softness, "softness")
+        require_seed(self.seed)
+        uniform_noise(np.empty((0, 2)), self.seed, self.scales_m, self.weights)
+
+    def evaluate(self, points_m: npt.ArrayLike) -> FloatArray:
+        """Coverage at the points."""
+        points = as_points(points_m)
+        local = np.full(len(points), float(self.coverage))
+        if self.amount is not None:
+            local *= self.amount.evaluate(points)
+        wanted = local > 0.0
+        u = np.zeros(len(points))
+        u[wanted] = uniform_noise(
+            warp_points(points[wanted], self.seed, self.warps),
+            self.seed,
+            self.scales_m,
+            self.weights,
+        )
+        width = np.minimum(self.softness, 2.0 * np.minimum(local, 1.0 - local))
+        hard = (u > 1.0 - local).astype(np.float64)
+        soft = smoothstep((u - (1.0 - local)) / np.maximum(width, 1e-12) + 0.5)
+        out = np.where(width > 1e-9, soft, hard)
+        out[local <= 0.0] = 0.0
+        out[local >= 1.0] = 1.0
+        return np.asarray(out, dtype=np.float64)
+
+
+@dataclass(frozen=True)
+class Patches:
+    """Randomly placed patches: repairs, resurfaced areas, replaced slabs.
+
+    Patches are a Poisson process and may overlap (a Boolean model), so the mean coverage is
+    ``c = 1 - exp(-lambda E[A])`` with ``lambda`` patches per square metre of mean area
+    ``E[A]``. Give either ``coverage`` or ``density_per_m2``. The long side (or diameter) is
+    log-uniform in ``size_m``. For rectangles ``E[A] = E[L**2] (1 + aspect_min) / 2`` with
+    ``E[L**2] = (b**2 - a**2) / (2 ln(b/a))``. Irregular shapes have radius
+    ``R (1 + sum_k a_k cos(k t + p_k))``, of area ``pi R**2 (1 + sum_k a_k**2 / 2)``.
+
+    Attributes:
+        angle_deg, angle_jitter_deg: orientation of rectangles and its spread.
+        ragged_m: how far edges wander from the ideal shape, metres.
+        seam_m: above 0, cover only a band this wide inside each patch's edge (the sealed seam
+            of a repair); the same seed and parameters with 0 give the patches themselves.
+    """
+
+    seed: int
+    coverage: float | None = None
+    density_per_m2: float | None = None
+    size_m: tuple[float, float] = (0.6, 4.0)
+    shape: Literal["rectangle", "irregular"] = "rectangle"
+    aspect_min: float = 0.3
+    angle_deg: float = 0.0
+    angle_jitter_deg: float = 2.0
+    ragged_m: float = 0.03
+    seam_m: float = 0.0
+
+    _HARMONICS = ((2, 0.22), (3, 0.16), (5, 0.1))
+
+    def __post_init__(self) -> None:
+        require_seed(self.seed)
+        require(
+            (self.coverage is None) != (self.density_per_m2 is None),
+            "coverage",
+            "give exactly one of coverage and density_per_m2",
+        )
+        if self.coverage is not None:
+            require(0.0 <= self.coverage < 1.0, "coverage", "must be from 0 to below 1")
+        if self.density_per_m2 is not None:
+            require_non_negative(self.density_per_m2, "density_per_m2")
+        require_range(self.size_m, "size_m")
+        require(self.shape in ("rectangle", "irregular"), "shape", "rectangle or irregular")
+        require(0.0 < self.aspect_min <= 1.0, "aspect_min", "must be above 0 and at most 1")
+        require_non_negative(self.angle_jitter_deg, "angle_jitter_deg")
+        require(bool(np.isfinite(self.angle_deg)), "angle_deg", "must be finite")
+        require_non_negative(self.ragged_m, "ragged_m")
+        require_non_negative(self.seam_m, "seam_m")
+
+    @property
+    def mean_area_m2(self) -> float:
+        """Expected area of one patch."""
+        low, high = self.size_m
+        second = low**2 if low == high else (high**2 - low**2) / (2.0 * np.log(high / low))
+        if self.shape == "rectangle":
+            return float(second * (1.0 + self.aspect_min) / 2.0)
+        bumps = sum(amp**2 / 3.0 for _, amp in self._HARMONICS) / 2.0
+        return float(np.pi / 4.0 * second * (1.0 + bumps))
+
+    @property
+    def density(self) -> float:
+        """Patches per square metre."""
+        if self.density_per_m2 is not None:
+            return self.density_per_m2
+        assert self.coverage is not None  # noqa: S101 - checked in __post_init__
+        return float(-np.log1p(-self.coverage) / self.mean_area_m2)
+
+    def evaluate(self, points_m: npt.ArrayLike) -> FloatArray:
+        """1 inside a patch, else 0."""
+        points = as_points(points_m)
+        if self.density == 0.0:
+            return np.zeros(len(points))
+        warps = (Warp(self.ragged_m, 0.5), Warp(self.ragged_m * 0.4, 0.09)) if self.ragged_m else ()
+        margin = sum(warp.reach_m for warp in warps)
+        low, high = self.size_m
+        bulge = 1.0 + sum(amp for _, amp in self._HARMONICS)
+        reach = high * (0.5 * bulge if self.shape == "irregular" else 0.75)
+        items = scatter_near(points, self.seed, self.density, reach + margin)
+        size = log_uniform(items.uniform(1), low, high)
+        centres = items.centres_m
+        if self.shape == "rectangle":
+            aspect = self.aspect_min + (1.0 - self.aspect_min) * items.uniform(2)
+            half = np.stack([size, size * aspect], axis=1) / 2.0
+            turn = np.radians(
+                self.angle_deg + self.angle_jitter_deg * (2.0 * items.uniform(3) - 1.0)
+            )
+            cos, sin = np.cos(turn), np.sin(turn)
+            radius = np.hypot(half[:, 0], half[:, 1])
+
+            def value(p: FloatArray, i: IntArray) -> FloatArray:
+                rel = p - centres[i]
+                along = rel[:, 0] * cos[i] + rel[:, 1] * sin[i]
+                across = rel[:, 1] * cos[i] - rel[:, 0] * sin[i]
+                depth = np.minimum(half[i, 0] - np.abs(along), half[i, 1] - np.abs(across))
+                inside = depth >= 0.0
+                if self.seam_m > 0.0:
+                    inside &= depth <= self.seam_m
+                return np.asarray(inside.astype(np.float64), dtype=np.float64)
+
+        else:
+            radius = size / 2.0 * bulge
+            shape = _Harmonics.draw(items, self._HARMONICS, 10)
+            base = size / 2.0
+
+            def value(p: FloatArray, i: IntArray) -> FloatArray:
+                rel = p - centres[i]
+                limit = base[i] * shape.factor(np.arctan2(rel[:, 1], rel[:, 0]), i)
+                depth = limit - np.hypot(rel[:, 0], rel[:, 1])
+                inside = depth >= 0.0
+                if self.seam_m > 0.0:
+                    inside &= depth <= self.seam_m
+                return inside.astype(np.float64)
+
+        grown = radius[:, None] + margin
+        index = GridIndex(np.concatenate([centres - grown, centres + grown], axis=1))
+        out = np.zeros(len(points))
+        near = index.occupied(points)
+        out[near] = index.reduce(warp_points(points[near], self.seed, warps), value)
+        return out
+
+
+@dataclass(frozen=True)
+class _Harmonics:
+    """``1 + sum_k a_k cos(k t + p_k)`` per item."""
+
+    orders: tuple[int, ...]
+    amplitudes: FloatArray
+    phases: FloatArray
+
+    @classmethod
+    def draw(
+        cls, items: Scattered, harmonics: tuple[tuple[int, float], ...], stream: int
+    ) -> "_Harmonics":
+        amps = np.stack(
+            [amp * items.uniform(stream + 2 * n) for n, (_, amp) in enumerate(harmonics)], axis=1
+        )
+        phases = np.stack(
+            [2.0 * np.pi * items.uniform(stream + 2 * n + 1) for n in range(len(harmonics))],
+            axis=1,
+        )
+        return cls(tuple(k for k, _ in harmonics), amps, phases)
+
+    def factor(self, angle_rad: FloatArray, item: IntArray) -> FloatArray:
+        out = np.ones(len(item))
+        for n, order in enumerate(self.orders):
+            out += self.amplitudes[item, n] * np.cos(order * angle_rad + self.phases[item, n])
+        return out
+
+
+@dataclass(frozen=True)
+class Spots:
+    """Stains, drips and tufts: soft, irregular spots, placed by hand or at random.
+
+    Each spot has radius ``R (1 + sum_k a_k cos(k t + p_k))`` and a ramp of relative width
+    ``softness`` at its edge; its centre is darker (stronger) than its rim by ``core``. With
+    ``droplets`` above zero each spot has that many small satellites within three radii, as
+    dripping and splashing leave. Where spots overlap the strongest wins.
+
+    Attributes:
+        centres: positions for placed spots, metres; or ``None`` for random ones.
+        density_per_m2: random spots per square metre (with ``centres=None``).
+        diameter_m: range of diameters, log-uniform.
+        strength: range of peak coverage.
+        scatter_m: placed spots are moved randomly by up to this much.
+        presence: the chance that each spot is there at all (the share of bays with a stain).
+    """
+
+    seed: int
+    centres: Points | None = None
+    density_per_m2: float | None = None
+    diameter_m: tuple[float, float] = (0.15, 0.8)
+    strength: tuple[float, float] = (0.4, 0.95)
+    softness: float = 0.5
+    irregularity: float = 1.0
+    core: float = 0.3
+    droplets: int = 0
+    scatter_m: float = 0.0
+    presence: float = 1.0
+
+    _HARMONICS = ((2, 0.2), (3, 0.16), (5, 0.1), (9, 0.06))
+
+    def __post_init__(self) -> None:
+        require_seed(self.seed)
+        require(
+            (self.centres is None) != (self.density_per_m2 is None),
+            "centres",
+            "give exactly one of centres and density_per_m2",
+        )
+        if self.density_per_m2 is not None:
+            require_non_negative(self.density_per_m2, "density_per_m2")
+        require_range(self.diameter_m, "diameter_m")
+        require_range(self.strength, "strength")
+        require(self.strength[1] <= 1.0, "strength", "must be at most 1")
+        require_fraction(self.softness, "softness")
+        require(0.0 <= self.irregularity <= 1.5, "irregularity", "must be from 0 to 1.5")
+        require_fraction(self.core, "core")
+        require(0 <= self.droplets <= 40, "droplets", "must be from 0 to 40")
+        require_non_negative(self.scatter_m, "scatter_m")
+        require_fraction(self.presence, "presence")
+
+    def _placed(self, centres: Points) -> Scattered:
+        xy = np.asarray(centres, dtype=np.float64).reshape(-1, 2)
+        # Hash the coordinates themselves, not the position in the list.
+        bits = xy.view(np.int64) if xy.size else xy.astype(np.int64)
+        hashes = lattice_hash(bits[:, 0], bits[:, 1], derive_seed(self.seed, 9))
+        move = np.stack([uniform_from_hash(hashes, 101), uniform_from_hash(hashes, 102)], axis=1)
+        return Scattered(xy + self.scatter_m * (2.0 * move - 1.0), hashes)
+
+    @property
+    def _reach_factor(self) -> float:
+        bumps = self.irregularity * sum(a for _, a in self._HARMONICS)
+        return (1.0 + bumps) * (1.0 + self.softness / 2.0)
+
+    def evaluate(self, points_m: npt.ArrayLike) -> FloatArray:
+        """Coverage at the points."""
+        points = as_points(points_m)
+        if self.density_per_m2 == 0.0 or (self.centres is not None and len(self.centres) == 0):
+            return np.zeros(len(points))
+        radius = self.diameter_m[1] / 2.0
+        ragged = self.irregularity * radius * 0.25
+        warps = (Warp(ragged, max(radius, 0.05)), Warp(ragged * 0.35, max(radius / 5.0, 0.02)))
+
+        margin = sum(warp.reach_m for warp in warps) if ragged else 0.0
+        reach = radius * self._reach_factor * (4.0 if self.droplets else 1.0)
+
+        if self.centres is not None:
+            items = self._placed(self.centres)
+        else:
+            assert self.density_per_m2 is not None  # noqa: S101 - checked in __post_init__
+            items = scatter_near(points, self.seed, self.density_per_m2, reach + margin)
+        centres = items.centres_m
+        index = GridIndex(
+            np.concatenate([centres - reach - margin, centres + reach + margin], axis=1)
+        )
+        out = np.zeros(len(points))
+        near = index.occupied(points)
+        moved = warp_points(points[near], self.seed, warps) if ragged else points[near]
+        out[near] = self._covered(moved, items)
+        return out
+
+    def _covered(self, points: FloatArray, items: Scattered) -> FloatArray:
+        low, high = self.diameter_m
+        radius = log_uniform(items.uniform(1), low, high) / 2.0
+        strength = self.strength[0] + (self.strength[1] - self.strength[0]) * items.uniform(2)
+        shape = _Harmonics.draw(
+            items, tuple((k, a * self.irregularity) for k, a in self._HARMONICS), 10
+        )
+        strength = np.where(items.uniform(5) < self.presence, strength, 0.0)
+        out = self._discs(points, items.centres_m, radius, strength, shape)
+        if self.droplets:
+            count = len(radius)
+            owner = np.repeat(np.arange(count), self.droplets)
+            number = np.tile(np.arange(self.droplets), count)
+            h = lattice_hash(
+                items.hashes[owner].astype(np.int64), number, derive_seed(self.seed, 11)
+            )
+            angle = 2.0 * np.pi * uniform_from_hash(h, 1)
+            away = radius[owner] * (0.7 + 2.3 * uniform_from_hash(h, 2) ** 1.5)
+            centres = items.centres_m[owner] + away[:, None] * np.stack(
+                [np.cos(angle), np.sin(angle)], axis=1
+            )
+            small = radius[owner] * (0.04 + 0.22 * uniform_from_hash(h, 3) ** 3)
+            drop_strength = strength[owner] * (0.5 + 0.5 * uniform_from_hash(h, 4))
+            out = np.maximum(out, self._discs(points, centres, small, drop_strength, None))
+        return out
+
+    def _discs(
+        self,
+        points: FloatArray,
+        centres: FloatArray,
+        radius: FloatArray,
+        strength: FloatArray,
+        shape: _Harmonics | None,
+    ) -> FloatArray:
+        reach = radius * self._reach_factor
+
+        def value(p: FloatArray, i: IntArray) -> FloatArray:
+            rel = p - centres[i]
+            distance = np.hypot(rel[:, 0], rel[:, 1])
+            limit = radius[i]
+            if shape is not None:
+                limit = limit * shape.factor(np.arctan2(rel[:, 1], rel[:, 0]), i)
+            r = distance / np.maximum(limit, 1e-9)
+            edge = ramp_below(r, 1.0, self.softness)
+            return np.asarray(strength[i] * edge * (1.0 - self.core * np.minimum(r, 1.0) ** 2))
+
+        boxes = np.concatenate([centres - reach[:, None], centres + reach[:, None]], axis=1)
+        return GridIndex(boxes).reduce(points, value)
+
+
+@dataclass(frozen=True)
+class Cracks:
+    """Linear cracks: wandering lines, mostly along and across one direction, with branches.
+
+    Crack centres are a Poisson process. Each crack is a random walk whose heading wanders
+    about its own direction: ``angle_deg`` or ``angle_deg + 90`` (with ``angle_jitter_deg``),
+    or any direction for a fraction ``random_fraction``. Lengths are log-uniform from
+    ``0.6 spacing_m`` to ``4 spacing_m``, and the density gives a total length of about
+    ``2 / spacing_m`` metres per square metre, that of a square grid of that spacing.
+
+    Attributes:
+        width_m: typical width; each crack has 0.5 to 1.6 times it and tapers to its ends.
+        broken: fraction of the length that is missing (closed or filled), in irregular gaps.
+        jagged_m: how far the line wanders at the centimetre to decimetre scale.
+        branching: probability that a crack has a side branch.
+    """
+
+    seed: int
+    spacing_m: float = 4.0
+    width_m: float = 0.012
+    broken: float = 0.25
+    angle_deg: float = 0.0
+    angle_jitter_deg: float = 12.0
+    random_fraction: float = 0.2
+    jagged_m: float = 0.035
+    branching: float = 0.5
+
+    def __post_init__(self) -> None:
+        require_seed(self.seed)
+        require_positive(self.spacing_m, "spacing_m")
+        require_positive(self.width_m, "width_m")
+        require(self.width_m < self.spacing_m / 4, "width_m", "must be below spacing_m / 4")
+        require(0.0 <= self.broken < 1.0, "broken", "must be from 0 to below 1")
+        require(bool(np.isfinite(self.angle_deg)), "angle_deg", "must be finite")
+        require_non_negative(self.angle_jitter_deg, "angle_jitter_deg")
+        require_fraction(self.random_fraction, "random_fraction")
+        require_non_negative(self.jagged_m, "jagged_m")
+        require_fraction(self.branching, "branching")
+
+    def evaluate(self, points_m: npt.ArrayLike) -> FloatArray:
+        """1 on a crack, else 0."""
+        points = as_points(points_m)
+        warps = (
+            Warp(self.jagged_m * 3.0, self.spacing_m / 4.0),
+            Warp(self.jagged_m, 0.18),
+            Warp(self.jagged_m * 0.3, 0.045),
+        )
+
+        margin = sum(warp.reach_m for warp in warps)
+
+        covered = self._on_crack(points, warps, margin)
+        if self.broken > 0.0:
+            hit = covered > 0.0
+            gaps = uniform_noise(
+                points[hit], derive_seed(self.seed, 21), (1.3, 0.4, 0.12), (1.0, 0.8, 0.4)
+            )
+            covered[hit] = (gaps >= self.broken).astype(np.float64)
+        return covered
+
+    def _on_crack(self, points: FloatArray, warps: tuple[Warp, ...], margin: float) -> FloatArray:
+        low, high = 0.6 * self.spacing_m, 4.0 * self.spacing_m
+        mean_length = (high - low) / np.log(high / low)
+        density = 2.0 / self.spacing_m / (mean_length * (1.0 + 0.35 * self.branching))
+        step = min(self.spacing_m / 10.0, 0.4)
+        most = int(np.ceil(high / step))
+        # A crack reaches length / 2 from its item and a branch as much again: at most ``high``.
+        items = scatter_near(points, self.seed, float(density), high + margin)
+        length = log_uniform(items.uniform(1), low, high)
+        turn = np.radians(self.angle_jitter_deg * (2.0 * items.uniform(3) - 1.0))
+        heading = np.radians(self.angle_deg) + np.where(items.uniform(2) < 0.5, 0.0, np.pi / 2)
+        heading = np.where(
+            items.uniform(4) < self.random_fraction, 2.0 * np.pi * items.uniform(5), heading + turn
+        )
+        a, b, half = self._walk(items.hashes, items.centres_m, heading, length, step, most, 1)
+
+        branch = np.flatnonzero(items.uniform(6) < self.branching)
+        if len(branch):
+            # The branch starts on the parent: at one of its vertices.
+            owner_count = np.ceil(length[branch] / step).astype(np.int64)
+            offsets = np.cumsum(np.ceil(length / step).astype(np.int64))
+            first = offsets[branch] - owner_count
+            pick = first + (items.uniform(7)[branch] * owner_count).astype(np.int64)
+            side = np.where(items.uniform(8)[branch] < 0.5, -1.0, 1.0)
+            along = b[pick] - a[pick]
+            angle = np.arctan2(along[:, 1], along[:, 0]) + side * np.radians(
+                45.0 + 50.0 * items.uniform(9)[branch]
+            )
+            sub = length[branch] * (0.15 + 0.35 * items.uniform(10)[branch])
+            start = b[pick] + 0.5 * sub[:, None] * np.stack([np.cos(angle), np.sin(angle)], 1)
+            a2, b2, half2 = self._walk(
+                items.hashes[branch], start, angle, sub, step, most, 2, scale=0.7
+            )
+            a = np.concatenate([a, a2])
+            b = np.concatenate([b, b2])
+            half = np.concatenate([half, half2])
+
+        def value(p: FloatArray, i: IntArray) -> FloatArray:
+            distance, _ = segment_distance(p, a[i], b[i])
+            return (distance <= half[i]).astype(np.float64)
+
+        index = GridIndex(segment_boxes(a, b, half + margin))
+        out = np.zeros(len(points))
+        near = index.occupied(points)
+        moved = warp_points(points[near], self.seed, warps) if self.jagged_m else points[near]
+        out[near] = index.reduce(moved, value)
+        return out
+
+    def _walk(
+        self,
+        hashes: npt.NDArray[np.uint64],
+        middle: FloatArray,
+        heading: FloatArray,
+        length: FloatArray,
+        step: float,
+        most: int,
+        stream: int,
+        scale: float = 1.0,
+    ) -> tuple[FloatArray, FloatArray, FloatArray]:
+        """Segments ``a``, ``b`` and half widths of random walks centred on ``middle``."""
+        count = len(length)
+        steps = np.maximum(np.ceil(length / step).astype(np.int64), 1)
+        owner = np.repeat(np.arange(count), steps)
+        rank = np.arange(len(owner)) - (np.cumsum(steps) - steps)[owner]
+        h = lattice_hash(hashes[owner].astype(np.int64), rank, derive_seed(self.seed, 30 + stream))
+        # An autoregressive wander of the heading, computed on a padded table.
+        noise = np.zeros((count, most))
+        noise[owner, rank] = 2.0 * uniform_from_hash(h) - 1.0
+        wander = np.zeros_like(noise)
+        state = np.zeros(count)
+        for k in range(most):
+            state = 0.7 * state + 0.45 * noise[:, k]
+            wander[:, k] = state
+        angle = heading[owner] + wander[owner, rank]
+        size = (length / steps)[owner]
+        move = size[:, None] * np.stack([np.cos(angle), np.sin(angle)], axis=1)
+        table = np.zeros((count, most, 2))
+        table[owner, rank] = move
+        ends = np.cumsum(table, axis=1)
+        total = ends[np.arange(count), steps - 1]
+        b = middle[owner] - total[owner] / 2.0 + ends[owner, rank]
+        a = b - move
+        along = (rank + 0.5) / steps[owner]
+        width = self.width_m * scale * (0.5 + 1.1 * uniform_from_hash(hashes, 20 + stream) ** 2)
+        half = width[owner] / 2.0 * (0.35 + 0.65 * np.sin(np.pi * along) ** 0.4)
+        return a, b, half
+
+
+@dataclass(frozen=True)
+class BlockCracks:
+    """Fatigue ("alligator") or drying cracks: small polygons, only in some places.
+
+    Edges of warped cellular noise of cell size ``cell_m`` with width ``width_m``, kept where a
+    :class:`NoiseCover` of coverage ``area`` is set. ``area`` is the cracked fraction of the
+    ground, not the fraction covered by crack lines.
+    """
+
+    seed: int
+    cell_m: float = 0.3
+    width_m: float = 0.012
+    area: float = 0.08
+    patch_scales_m: tuple[float, ...] = (5.0, 1.5)
+
+    def __post_init__(self) -> None:
+        require_seed(self.seed)
+        require_positive(self.cell_m, "cell_m")
+        require_positive(self.width_m, "width_m")
+        require_fraction(self.area, "area")
+
+    def evaluate(self, points_m: npt.ArrayLike) -> FloatArray:
+        """1 on a crack, else 0."""
+        points = as_points(points_m)
+        where = NoiseCover(
+            self.area, derive_seed(self.seed, 1), self.patch_scales_m, softness=0.0
+        ).evaluate(points)
+        out = np.zeros(len(points))
+        inside = np.flatnonzero(where > 0)
+        if len(inside):
+            warps = (Warp(self.cell_m * 0.35, self.cell_m * 1.7), Warp(self.cell_m * 0.08, 0.05))
+            moved = warp_points(points[inside], self.seed, warps)
+            cells = cellular_noise(moved, derive_seed(self.seed, 2), self.cell_m)
+            keep = uniform_noise(points[inside], derive_seed(self.seed, 3), (self.cell_m * 1.3,))
+            edge = (cells.f2_m - cells.f1_m) / 2.0 <= self.width_m / 2.0
+            out[inside] = (edge & (keep > 0.2)).astype(np.float64)
+        return out
+
+
+def _polyline_segments(polylines: tuple[Points, ...]) -> tuple[FloatArray, FloatArray]:
+    starts, ends = [], []
+    for line in polylines:
+        xy = np.asarray(line, dtype=np.float64)
+        require(
+            xy.ndim == 2 and xy.shape[1] == 2 and len(xy) >= 2 and bool(np.all(np.isfinite(xy))),
+            "polylines",
+            "each must be at least two finite (x, y) points",
+        )
+        starts.append(xy[:-1])
+        ends.append(xy[1:])
+    require(bool(starts), "polylines", "must list at least one polyline")
+    return np.concatenate(starts), np.concatenate(ends)
+
+
+@dataclass(frozen=True)
+class PolylineDistance:
+    """Distance to the nearest of several polylines, exact up to ``max_m`` and ``inf`` beyond."""
+
+    polylines: tuple[Points, ...]
+    max_m: float
+
+    def __post_init__(self) -> None:
+        require_positive(self.max_m, "max_m")
+        _polyline_segments(self.polylines)
+
+    @cached_property
+    def _index(self) -> tuple[FloatArray, FloatArray, GridIndex]:
+        a, b = split_segments(*_polyline_segments(self.polylines), max(2.0, self.max_m))
+        return a, b, GridIndex(segment_boxes(a, b, self.max_m))
+
+    def __call__(self, points_m: npt.ArrayLike) -> FloatArray:
+        a, b, index = self._index
+
+        def value(p: FloatArray, i: IntArray) -> FloatArray:
+            return segment_distance(p, a[i], b[i])[0]
+
+        out = index.reduce(as_points(points_m), value, fill=np.inf, smallest=True)
+        out[out > self.max_m] = np.inf
+        return out
+
+
+@dataclass(frozen=True)
+class Paths:
+    """Worn tracks along polylines: desire paths, tyre tracks.
+
+    ``c = strength * (1 - smoothstep((d - w/2) / s + 1/2)) * (1 - patchiness * u)`` with ``d``
+    the distance to the track centre, ``w`` the width, ``s`` the softness and ``u`` uniform
+    noise. With ``gauge_m`` above zero there are two tracks, ``gauge_m`` apart, one each side
+    of the polyline (a vehicle's wheels).
+
+    Attributes:
+        ragged_m: irregularity of the edges, metres.
+        patchiness: 0 is even wear; 1 lets the track vanish in places.
+    """
+
+    seed: int
+    polylines: tuple[Points, ...]
+    width_m: float = 0.8
+    softness_m: float = 0.3
+    strength: float = 0.9
+    gauge_m: float = 0.0
+    ragged_m: float = 0.15
+    patchiness: float = 0.3
+
+    def __post_init__(self) -> None:
+        require_seed(self.seed)
+        require_positive(self.width_m, "width_m")
+        require_non_negative(self.softness_m, "softness_m")
+        require_fraction(self.strength, "strength")
+        require_non_negative(self.gauge_m, "gauge_m")
+        require_non_negative(self.ragged_m, "ragged_m")
+        require_fraction(self.patchiness, "patchiness")
+        _polyline_segments(self.polylines)
+
+    @property
+    def _warps(self) -> tuple[Warp, ...]:
+        if not self.ragged_m:
+            return ()
+        return (Warp(self.ragged_m, max(self.width_m, 0.3) * 1.5), Warp(self.ragged_m * 0.4, 0.15))
+
+    @cached_property
+    def _distance(self) -> PolylineDistance:
+        reach = (self.gauge_m + self.width_m + self.softness_m) / 2.0 + 0.01
+        reach += sum(warp.reach_m for warp in self._warps)
+        return PolylineDistance(self.polylines, reach)
+
+    def evaluate(self, points_m: npt.ArrayLike) -> FloatArray:
+        """Coverage at the points."""
+        points = as_points(points_m)
+
+        d = self._distance(points)
+        near = np.isfinite(d)
+        d[near] = self._distance(warp_points(points[near], self.seed, self._warps))
+        if self.gauge_m > 0.0:
+            d = np.abs(d - self.gauge_m / 2.0)
+        finite = np.isfinite(d)
+        out = np.zeros(len(points))
+        out[finite] = self.strength * ramp_below(d[finite], self.width_m / 2.0, self.softness_m)
+        if self.patchiness > 0.0:
+            hit = out > 0.0
+            u = uniform_noise(points[hit], derive_seed(self.seed, 31), (4.0, 1.2, 0.3))
+            out[hit] *= 1.0 - self.patchiness * u
+        return out
+
+
+@dataclass(frozen=True)
+class Stripes:
+    """Alternating bands, as mowing leaves in a lawn: 0 and ``strength`` in turn.
+
+    The bands are ``width_m`` wide, run along ``angle_deg`` and wander a little.
+    """
+
+    seed: int
+    width_m: float = 1.1
+    angle_deg: float = 0.0
+    strength: float = 0.5
+    wander_m: float = 0.08
+    softness_m: float = 0.15
+    _warp: Warp = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        require_seed(self.seed)
+        require_positive(self.width_m, "width_m")
+        require_fraction(self.strength, "strength")
+        require_non_negative(self.wander_m, "wander_m")
+        require_non_negative(self.softness_m, "softness_m")
+        object.__setattr__(self, "_warp", Warp(self.wander_m, 4.0))
+
+    def evaluate(self, points_m: npt.ArrayLike) -> FloatArray:
+        """Coverage at the points."""
+        points = self._warp.apply(points_m, self.seed)
+        turn = np.radians(self.angle_deg)
+        across = points[:, 1] * np.cos(turn) - points[:, 0] * np.sin(turn)
+        phase = np.mod(across / self.width_m, 2.0)
+        # Distance in metres into the odd band, negative outside it.
+        inside = (0.5 - np.abs(phase - 1.5)) * self.width_m
+        inside = np.where(phase < 0.5, -phase * self.width_m, inside)
+        return np.asarray(self.strength * ramp_below(-inside, 0.0, self.softness_m))

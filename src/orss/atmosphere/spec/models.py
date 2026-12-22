@@ -94,13 +94,13 @@ class StandardProfileAtmosphere(SpecModel):
         description="Aerosol optical depth at 550 nm of the vertical column above the surface, "
         "dimensionless.",
     )
-    aerosol_scale_height_m: FiniteFloat = Field(
-        default=2000.0,
+    aerosol_scale_height_m: FiniteFloat | None = Field(
+        default=None,
         ge=100,
         le=20000,
         description="Height over which the aerosol falls to 1/e, in metres above the ground. "
         "It changes little for a sensor in space, but up to 14 % of the radiance at a sensor "
-        "below about 3000 m when aod_550nm is above 0.3.",
+        "below about 3000 m when aod_550nm is above 0.3. Omitted, 2000 m is assumed.",
     )
     water_vapour_cm: FiniteFloat | None = Field(
         default=None,

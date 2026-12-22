@@ -78,6 +78,7 @@ __all__ = [
     "InvalidSkyBasisSpecError",
     "InvalidSolarSpectrumError",
     "InvalidSpectrumError",
+    "InvalidSurfaceParameterError",
     "InvalidTimeError",
     "InvalidTransferError",
     "InvalidVectorError",
@@ -147,6 +148,7 @@ __all__ = [
     "SpectralError",
     "SpectrumShapeError",
     "StoreChangedError",
+    "SurfaceError",
     "TableConsistencyError",
     "TableShapeError",
     "TableValueError",
@@ -1450,3 +1452,26 @@ class RunRequestError(OrssError):
     nor a run file)."""
 
     code = "run_request"
+
+
+class SurfaceError(OrssError, ValueError):
+    """Base class for errors of the surface fields (:mod:`orss.scene.surface`)."""
+
+    code = "surface"
+
+
+class InvalidSurfaceParameterError(SurfaceError):
+    """A parameter of a surface field, mask or weighting function is invalid. The message names
+    the parameter and says what is valid.
+
+    ``details``: ``parameter`` (its name)."""
+
+    code = "invalid_surface_parameter"
+
+    def __init__(self, parameter: str, requirement: str) -> None:
+        self.parameter = parameter
+        super().__init__(f"{parameter}: {requirement}")
+
+    @property
+    def details(self) -> dict[str, object]:
+        return {"parameter": self.parameter}

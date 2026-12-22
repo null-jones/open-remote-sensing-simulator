@@ -291,6 +291,9 @@ def test_low_sensor_in_haze_is_warned_about_the_aerosol_profile(
     assert found == ([expected] if warned else [])
     stated = {**model, "aerosol_scale_height_m": 2000}
     assert check(make_run(), sensor=sensor, atmosphere={**ATMOSPHERE, "model": stated}) == []
+    # Stating the assumed value survives the canonical form, which drops defaults.
+    spec = AtmosphereSpec.model_validate({**ATMOSPHERE, "model": stated})
+    assert "aerosol_scale_height_m: 2000" in dump_text(spec)
 
 
 # --------------------------------------------------------------------------- run bundles
