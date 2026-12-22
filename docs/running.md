@@ -100,6 +100,13 @@ directory is removed: by the run, by a small watcher process if the run is kille
 run into the same place. The same documents,
 seed and pack give identical files.
 
+### The same bytes
+
+Identical files are promised for **the same machine and the same core** (the same seed,
+documents, pack and versions). ORSS can compute with its Python version or with the Rust core
+([rust.md](rust.md)); provenance records which (`extra.core`). The two agree to 1e-12, but equal
+bytes between them are not promised, and the provenance alone already differs.
+
 ## Reading the products
 
 **`surface_reflectance` is the albedo of the materials** each pixel sees. It is not the apparent

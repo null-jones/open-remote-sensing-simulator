@@ -297,3 +297,25 @@ def test_no_task_but_setup_can_remove_the_core(repo_root: Path) -> None:
     assert syncing == {"setup"}
     steps = tasks["setup"]["run"]
     assert steps.index("uv sync --locked") < steps.index("python scripts/rust.py build")
+
+
+def test_the_wheel_is_installed_into_the_project_environment(
+    script: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-1.16b AC4: `uv pip` is told the environment; it must not take an active conda one."""
+    commands: list[list[str]] = []
+    monkeypatch.setattr(script, "ROOT", tmp_path)
+    monkeypatch.setattr(script, "find_toolchain", lambda root, environ: dict(environ))
+    monkeypatch.setattr(script, "missing_notices", lambda wheel: [])
+
+    def run(command: list[str], env: dict[str, str]) -> None:
+        commands.append(command)
+        if "maturin" in command:
+            out = Path(command[command.index("--out") + 1])
+            out.mkdir(parents=True)
+            (out / "orss_core-0-py3-none-any.whl").touch()
+
+    monkeypatch.setattr(script, "_run", run)
+    script.wheel({"CONDA_PREFIX": "/somewhere/else"})
+    (install,) = [c for c in commands if c[:3] == ["uv", "pip", "install"]]
+    assert install[install.index("--python") + 1] == str(tmp_path / ".venv")

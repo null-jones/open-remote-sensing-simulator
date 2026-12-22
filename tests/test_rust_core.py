@@ -20,15 +20,11 @@ from typing import Any
 
 import numpy as np
 import pytest
-from tests.services.run.conftest import RunWriter, sensor_document
-from tests.services.run.test_layered_run import yard
 
 from orss import __version__, rust_core
 from orss.errors import InvalidSurfaceParameterError, RenderError
-from orss.io import read_zarr
 from orss.scene.surface import noise
 from orss.scene.surface.noise import Warp, fractal_noise, uniform_noise, warp_points
-from orss.services.run import run_file
 
 #: The promise (docs/running.md): the two cores agree to 1e-12. Coordinates far from the origin
 #: have larger rounding steps than that, so warped positions also get two of their own steps.
@@ -122,7 +118,7 @@ SCALES: dict[str, tuple[tuple[float, ...], tuple[float, ...] | None]] = {
     "eight": (tuple(100.0 / 3.0**k for k in range(8)), None),
     "zero-weight": ((2.0, 1.0), (0.0, 1.0)),
     "smallest-in-core": ((1e-6,), None),
-    "below-the-core": ((3.0, 1e-9), None),
+    "below-the-core": ((3e-7, 1e-7), None),
     "vast": ((1e200,), None),
 }
 SEEDS = (0, 5, 2**63, 2**64 - 1)
@@ -349,29 +345,6 @@ def test_a_failed_copy_is_a_render_error() -> None:
     fake.CoreError = type("CoreError", (ValueError,), {})  # type: ignore[attr-defined]
     with pytest.raises(RenderError, match="no memory"), rust_core.translated_errors(fake):
         raise MemoryError("no memory")
-
-
-def test_a_run_records_its_core_and_keeps_its_input_hash(
-    both: Callable[..., Any], write_run: RunWriter, tmp_path: Path
-) -> None:
-    """WP-1.16b AC5/AC6: a layered run uses the noise; provenance names the core, the input
-    hash is the same, and so is the image."""
-    path = write_run(yard(), sensor_document(pixels=8), samples_per_pixel=4)
-    outputs = iter((tmp_path / "python", tmp_path / "rust"))
-
-    def run() -> tuple[dict[str, Any], np.ndarray]:
-        out = next(outputs)
-        report = run_file(path, out)
-        product = read_zarr(out / report.product)
-        radiance = np.asarray(product["radiance"].read_block(slice(None), slice(None)))
-        return product.provenance.to_dict(), radiance
-
-    (python, python_image), (rust, rust_image) = both(run)
-    assert python["extra"]["core"] == {"name": "python", "version": __version__}
-    assert rust["extra"]["core"] == {"name": "rust", "version": __version__}
-    assert python["input_documents_hash"] == rust["input_documents_hash"]
-    # float32 radiance; the fields agree to 1e-12, far below its own rounding step.
-    np.testing.assert_allclose(rust_image, python_image, rtol=1e-6, atol=0)
 
 
 # ------------------------------------------------------------------ the two packages

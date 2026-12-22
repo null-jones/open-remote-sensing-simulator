@@ -166,10 +166,20 @@ def wheel(environ: Mapping[str, str]) -> None:
     (built,) = out.glob("orss_core-*.whl")
     if missing := missing_notices(built):
         raise SystemExit(f"rust: {built.name} lacks {', '.join(missing)}")
-    _run(["uv", "pip", "install", "--reinstall", "--no-deps", str(built)], env)
+    # Name the environment: `uv pip` would otherwise take an active conda environment.
+    target = ["--python", str(ROOT / ".venv")]
+    _run(["uv", "pip", "install", *target, "--reinstall", "--no-deps", str(built)], env)
     env["ORSS_REQUIRE_RUST"] = "1"
     _run(
-        ["uv", "run", "--no-sync", "pytest", "--no-cov", "tests/test_rust_core.py"],
+        [
+            "uv",
+            "run",
+            "--no-sync",
+            "pytest",
+            "--no-cov",
+            "tests/test_rust_core.py",
+            "tests/services/run/test_core_choice.py",
+        ],
         env,
     )
 
