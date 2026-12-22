@@ -189,3 +189,20 @@ def test_a_geometry_type_nothing_knows_never_raises() -> None:
     assert not obj.drawn
     assert obj.shape == "cone"
     assert "cannot draw the shape 'cone'" in (obj.note or "")
+
+
+def test_a_rectangle_polygon_has_the_3d_bounds_of_a_box() -> None:
+    rectangle = prism([[-3, -2], [3, -2], [3, 2], [-3, 2]], 1, at=(7, 8))
+    boxed = {
+        **rectangle,
+        "geometry": {"type": "box", "size_m": [6, 4, 5]},
+        "transform": {"translation_m": [7, 8, 2.5]},
+    }
+    a, b = (draw(scene_of({"a": obj})).info for obj in (rectangle, boxed))
+    assert (a.bounds_min_m, a.bounds_max_m, a.triangles) == (
+        b.bounds_min_m,
+        b.bounds_max_m,
+        b.triangles,
+    )
+    assert a.objects[0].size_m == b.objects[0].size_m
+    assert a.objects[0].center_m == b.objects[0].center_m
