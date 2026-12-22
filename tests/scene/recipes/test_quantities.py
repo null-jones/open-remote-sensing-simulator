@@ -100,6 +100,7 @@ def test_condition_zero_is_clean_and_one_has_every_effect() -> None:
     assert new == {
         "concrete", "slab_joints", "bay_lines", "accessible_marks", "aisle_marks", "drains",
         "verge",
+        "paving_strips",  # sound asphalt is not flat: the paving passes show from the first day
     }  # fmt: skip
     assert layers(car_park(condition=0.0))["bay_lines"]["paint_left"] == 1.0
     old = set(layers(car_park(condition=1.0)))
@@ -115,3 +116,17 @@ def test_condition_zero_is_clean_and_one_has_every_effect() -> None:
         "weeds", "bare_patches", "trampled", "under_trees", "desire_margin", "desire_lines",
         "edge_wear", "overgrowth", "litter",
     } <= set(layers(lawn(condition=1.0)))  # fmt: skip
+
+
+def test_new_asphalt_has_soft_tone_and_paving_strips() -> None:
+    document = car_park(condition=0.0)
+    surface = document["materials"]["pavement"]
+    tone = surface["base"]["brightness"]
+    assert tone["cv"] >= 0.05
+    assert max(tone["scales_m"]) <= 8.0
+    assert min(tone["scales_m"]) >= 1.0
+    strips = layers(document)["paving_strips"]
+    assert strips["width_m"] == 3.0
+    ys = [line[0][1] for line in strips["polylines_m"]]
+    assert np.allclose(np.diff(ys), 6.0, atol=0.002)  # every second pass, along the aisles
+    assert all(line[0][1] == line[1][1] for line in strips["polylines_m"])

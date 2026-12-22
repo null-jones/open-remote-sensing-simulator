@@ -498,6 +498,25 @@ def _crack(use: Materials, ageing: float) -> str:
     return use.tone("crack_shade", "asphalt_dark", "asphalt_aged", ageing, 0.55)
 
 
+_STRIP_M = 3.0
+"""Width of one pass of the paving machine (chosen)."""
+_TONE_SCALES_M = [6.0, 2.5, 1.2]
+"""The sizes of the binder's uneven ageing: most of it shows within a few metres, as the soft
+mottling on the aerial photographs does (docs/recipes.md)."""
+
+
+def _paving_strips(plan: Layout) -> list[list[list[float]]]:
+    """Middle lines of every second paving pass, along the aisles (the driving direction)."""
+    xs = [p[0] for p in plan.paved]
+    ys = [p[1] for p in plan.paved]
+    count = int((max(ys) - min(ys)) / (2 * _STRIP_M)) + 1
+    return [
+        [xy(min(xs) - 1.0, y), xy(max(xs) + 1.0, y)]
+        for y in (min(ys) + _STRIP_M * (2 * k + 0.5) for k in range(count))
+        if y < max(ys)
+    ]
+
+
 def _layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Document]:
     c = params.condition
     std = plan.standard
@@ -509,13 +528,21 @@ def _layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Documen
         if amount > 0:
             layers.append(layer)
 
+    # Passes of the paving machine differ a little in binder and compaction, from the first day.
+    layers.append(
+        {"type": "paths", "name": "paving_strips", "material": _paler(use, ageing),
+         "polylines_m": _paving_strips(plan), "width_m": _STRIP_M, "softness_m": 0.5,
+         "strength": round(curve(c, 0.35, 0.3, new=0.3), 4), "ragged_m": 0.08,
+         "patchiness": 0.5, "vary": 0.6, "wander_m": 0.15}
+    )  # fmt: skip
+
     lanes = _lanes(plan)
     tracks = pick(params.tyre_tracks, c, 0.2, 0.3)
     add(
         tracks,
         {"type": "paths", "name": "tyre_tracks", "material": _paler(use, ageing),
          "polylines_m": lanes, "width_m": 0.6, "gauge_m": 1.6, "softness_m": 0.6,
-         "strength": tracks, "patchiness": 0.5},
+         "strength": tracks, "patchiness": 0.5, "vary": 0.7, "wander_m": 0.2},
     )  # fmt: skip
     add(
         tracks,
@@ -1240,10 +1267,11 @@ def build_car_park(params: CarParkParams, library: AssetLibrary | None = None) -
         "type": "layered",
         "base": {
             "material": base_role,
-            # Broad, soft tone; see docs/recipes.md for the measurements behind cv.
+            # Soft tone from binder ageing and dust, present on a new surface too; see
+            # docs/recipes.md for the measurements behind cv.
             "brightness": {
-                "cv": round(curve(params.condition, 0.06, 0.08, new=0.03), 4),
-                "scales_m": [24.0, 6.0, 1.5, 0.3],
+                "cv": round(curve(params.condition, 0.07, 0.085, new=0.062), 4),
+                "scales_m": _TONE_SCALES_M,
             },
         },
         "layers": layers,

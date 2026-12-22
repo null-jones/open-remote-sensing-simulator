@@ -3,7 +3,7 @@
 Usage (writes the table to stdout and, with ``--sheet``, a picture that shows photograph crops,
 so it must never be committed)::
 
-    python validation/surface_contrast.py PHOTO_DIR WORK_DIR [--sheet sheet.png]
+    python validation/surface_contrast.py PHOTO_DIR WORK_DIR [--sheet sheet.png] [--render]
 
 **Area.** Open asphalt only, in square windows of 4 m (50 pixels of 8 cm). Excluded: markings,
 arrows, concrete and kerbs, vehicles and other objects, their shadows, manholes and vegetation.
@@ -18,10 +18,23 @@ a fixed grid without overlap.
 
 **Statistic.** In each window, standard deviation over mean of the green reflectance of the
 blocks; the table gives the median over the windows. Photographs: the green channel of the
-display image, decoded as sRGB (the real tone curve is not known). Renders: radiance at
-560 nm with no atmosphere, which on flat ground is proportional to reflectance; two seeds are
-rendered and the sampling noise is removed, ``var = var((a + b) / 2) - var(a - b) / 4``.
-The photographs' own noise cannot be removed.
+display image, decoded as sRGB (the real tone curve is not known).
+
+**Ground.** By default the reflectance at 560 nm is taken from the document's own weight
+fields (16 samples a pixel, no noise), which on flat ground without atmosphere is what the
+renderer draws; ``--render`` renders instead (one layout, two seeds, sampling noise removed,
+``var = var((a + b) / 2) - var(a - b) / 4``) to check that.
+
+**Camera.** A render is also measured as the photographs saw the ground: a Gaussian blur of
+``BLUR_CM`` in linear light, scaled to the photographs' mean level, encoded as sRGB, and a JPEG
+round trip at quality 75 with 4:2:0 colour, the settings of the photograph files. ``BLUR_CM`` was
+fitted on 43 sharp straight edges of the four photographs (median 5.0 cm, quartiles 3.8 and
+5.8), as a step blurred by a Gaussian and integrated over the pixel; the same fit recovers 3, 5
+and 8 cm from synthetic edges put through the same JPEG to 0.3 cm. Looser criteria, which let
+in soft shadow and worn paint edges, give 7 cm: 5 cm is an upper estimate of the camera alone.
+
+**Tuning and hold-out.** Recipes are tuned on sites 1 and 2 only; sites 4 and 5 are reported
+apart and never tuned to.
 
 **Limits.** JPEG display images, not reflectance; compression and the camera's blur act most on
 the finest scale; haze lowers contrast; few sites, one region, one season; 4 m windows do not
@@ -32,6 +45,7 @@ Photographs: "Luchtfoto: Beeldmateriaal Nederland / PDOK, CC BY 4.0".
 """
 
 import argparse
+import io
 import math
 import sys
 from pathlib import Path
@@ -63,9 +77,16 @@ PHOTO_WINDOWS = {
     4: ((775, 755), (835, 800), (915, 860), (735, 725)),
     5: ((230, 680), (215, 640), (190, 665)),
 }
-CONDITIONS = (0.1, 0.5, 0.9)
+CONDITIONS = (0.1, 0.3, 0.5, 0.9)
 SEEDS = (1, 2)
 SWATH_M = 40.0
+SIDE_PIXELS = round(SWATH_M / GSD_M)
+LAYOUT_SEEDS = (1, 2, 3)
+BLUR_CM = 5.0
+JPEG = {"quality": 75, "subsampling": 2}
+TUNE_SITES, HELD_SITES = (1, 2), (4, 5)
+SAMPLES = 4
+"""Samples along each side of a pixel of the document's field."""
 EXCLUDED = ("paint", "concrete", "grass", "soil", "thatch", "leaves")
 
 
@@ -75,14 +96,19 @@ def blocks(values: Array, k: int) -> Array:
     return np.asarray(cut.reshape(rows // k, k, columns // k, k).mean((1, 3)))
 
 
-def photo_windows(directory: Path) -> list[Array]:
-    out = []
+def linear(encoded: Array) -> Array:
+    return np.asarray(
+        np.where(encoded <= 0.04045, encoded / 12.92, ((encoded + 0.055) / 1.055) ** 2.4)
+    )
+
+
+def photo_windows(directory: Path) -> dict[int, list[Array]]:
+    out = {}
     for site, centres in PHOTO_WINDOWS.items():
         image = np.asarray(Image.open(directory / f"asphalt_{site}_rgb.jpg").convert("RGB"))
-        green = image[..., 1] / 255.0
-        linear = np.where(green <= 0.04045, green / 12.92, ((green + 0.055) / 1.055) ** 2.4)
+        green = linear(image[..., 1] / 255.0)
         h = SIDE // 2
-        out += [linear[y - h : y + h, x - h : x + h] for x, y in centres]
+        out[site] = [green[y - h : y + h, x - h : x + h] for x, y in centres]
     return out
 
 
@@ -149,12 +175,19 @@ def ground_reflectance(document: dict[str, Any], side: int) -> tuple[Array, npt.
         values.append(float(rho) * material.factor)
     x, y = pixel_centres(side)
     field, excluded = np.zeros((side, side)), np.zeros((side, side))
-    for dx, dy in ((-0.25, -0.25), (-0.25, 0.25), (0.25, -0.25), (0.25, 0.25)):
-        points = np.column_stack([(x + dx * GSD_M).ravel(), (y + dy * GSD_M).ravel()])
-        weights = surface.weights(points)
-        field += (np.asarray(values) @ weights).reshape(side, side) / 4
-        bad = [i for i, n in enumerate(names) if any(word in n for word in EXCLUDED)]
-        excluded += weights[bad].sum(0).reshape(side, side) / 4
+    bad = [i for i, n in enumerate(names) if any(word in n for word in EXCLUDED)]
+    offsets = (np.arange(SAMPLES) + 0.5) / SAMPLES - 0.5
+    for first in range(0, side, 50):
+        rows = slice(first, first + 50)
+        for dx in offsets:
+            for dy in offsets:
+                points = np.column_stack(
+                    [(x[rows] + dx * GSD_M).ravel(), (y[rows] + dy * GSD_M).ravel()]
+                )
+                weights = surface.weights(points)
+                shape = x[rows].shape
+                field[rows] += (np.asarray(values) @ weights).reshape(shape) / SAMPLES**2
+                excluded[rows] += weights[bad].sum(0).reshape(shape) / SAMPLES**2
     clean = excluded < 0.01
     slope = math.tan(math.radians(document["sun"]["solar_zenith_deg"]))
     for entry in document["objects"].values():
@@ -191,17 +224,35 @@ def clean_windows(clean: npt.NDArray[np.bool_]) -> list[tuple[int, int]]:
     return found
 
 
-def render_table(a: Array, b: Array, corners: list[tuple[int, int]]) -> dict[str, float]:
-    out = {}
+def camera(image: Array, level: float) -> Array:
+    """The image as the photographs' camera would have stored it, in linear light: blurred,
+    scaled by ``level``, encoded, through JPEG and decoded."""
+    pad = 16
+    padded = np.pad(image, pad, mode="reflect")
+    fy = np.fft.fftfreq(padded.shape[0])[:, None]
+    fx = np.fft.fftfreq(padded.shape[1])[None, :]
+    sigma = BLUR_CM / 100.0 / GSD_M
+    blurred = np.real(
+        np.fft.ifft2(np.fft.fft2(padded) * np.exp(-2 * (np.pi * sigma) ** 2 * (fx**2 + fy**2)))
+    )[pad:-pad, pad:-pad]
+    scaled = np.clip(blurred * level, 0.0, 1.0)
+    encoded = np.where(scaled <= 0.0031308, scaled * 12.92, 1.055 * scaled ** (1 / 2.4) - 0.055)
+    grey = np.round(np.clip(encoded, 0, 1) * 255).astype(np.uint8)
+    buffer = io.BytesIO()
+    Image.fromarray(np.dstack([grey] * 3)).save(buffer, "JPEG", **JPEG)
+    return linear(np.asarray(Image.open(buffer))[..., 1] / 255.0)
+
+
+def window_cvs(a: Array, b: Array, corners: list[tuple[int, int]]) -> dict[str, list[float]]:
+    """Each window's statistic; ``a`` and ``b`` are two noisy views of one ground (or the same)."""
+    out: dict[str, list[float]] = {name: [] for name in FACTORS}
     for name, k in FACTORS.items():
-        values = []
         for row, column in corners:
             x = blocks(a[row : row + SIDE, column : column + SIDE], k)
             y = blocks(b[row : row + SIDE, column : column + SIDE], k)
             mean = (x + y) / 2
             variance = max(mean.var() - np.mean((x - y) ** 2) / 4, 0.0)
-            values.append(math.sqrt(variance) / mean.mean())
-        out[name] = float(np.median(values))
+            out[name].append(math.sqrt(variance) / mean.mean())
     return out
 
 
@@ -218,38 +269,63 @@ def grey(values: Array, scale: float) -> Image.Image:
     return Image.fromarray((encoded * 255).astype(np.uint8)).resize((200, 200), Image.NEAREST)
 
 
+def write_table(rows: dict[str, dict[str, float]]) -> None:
+    sys.stdout.write("| area | " + " | ".join(FACTORS) + " |\n|---|" + "---|" * len(FACTORS) + "\n")
+    for name, values in rows.items():
+        sys.stdout.write(f"| {name} | " + " | ".join(f"{values[k]:.3f}" for k in FACTORS) + " |\n")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("photos", type=Path)
     parser.add_argument("work", type=Path)
     parser.add_argument("--sheet", type=Path)
+    parser.add_argument("--render", action="store_true")
+    parser.add_argument("--conditions", type=float, nargs="+", default=CONDITIONS)
     args = parser.parse_args()
     photos = photo_windows(args.photos)
-    rows = {f"photographs ({len(photos)} windows)": photo_table(photos)}
-    shown = [("photograph", photos[::3][:6])]
-    for condition in CONDITIONS:
-        # no cars: they are excluded anyway, and the aisles' ground does not depend on them
-        document = car_park(
-            bays=60, condition=condition, seed=1, occupancy=0.0, spectra="illustrative"
-        )
-        work = args.work / f"c{int(condition * 10)}"
-        a, b = (render(document, work, seed) for seed in SEEDS)
-        field, clean = ground_reflectance(document, a.shape[0])
-        corners = clean_windows(clean)
-        rows[f"render, condition {condition} ({len(corners)} windows)"] = render_table(
-            a, b, corners
-        )
-        match = np.corrcoef(a[clean], field[clean])[0, 1]
-        sys.stdout.write(
-            f"condition {condition}: render against the document's field, r = {match:.2f}\n"
-        )
-        picks = corners[:: max(1, len(corners) // 6)][:6]
-        shown.append(
-            (f"render {condition}", [(a + b)[r : r + SIDE, c : c + SIDE] for r, c in picks])
-        )
-    sys.stdout.write("| area | " + " | ".join(FACTORS) + " |\n|---|" + "---|" * len(FACTORS) + "\n")
-    for name, values in rows.items():
-        sys.stdout.write(f"| {name} | " + " | ".join(f"{values[k]:.3f}" for k in FACTORS) + " |\n")
+    every = [w for windows in photos.values() for w in windows]
+    level_of_photos = float(np.median([w.mean() for w in every]))
+    rows = {f"photographs, all ({len(every)} windows)": photo_table(every)}
+    for label, sites in (("tuning sites", TUNE_SITES), ("held-out sites", HELD_SITES)):
+        rows[f"photographs, {label}"] = photo_table([w for n in sites for w in photos[n]])
+    medians = [photo_table(windows) for windows in photos.values()]
+    for label, pick in (("lowest site", min), ("highest site", max)):
+        rows[f"photographs, {label}"] = {k: pick(m[k] for m in medians) for k in FACTORS}
+    shown = [("photograph", every[::3][:6])]
+    for condition in args.conditions:
+        found: dict[str, dict[str, list[float]]] = {}
+        for layout_seed in (1,) if args.render else LAYOUT_SEEDS:
+            # no cars: they are excluded anyway, and the aisles' ground does not depend on them
+            document = car_park(
+                bays=60, condition=condition, seed=layout_seed, occupancy=0.0,
+                spectra="illustrative",
+            )  # fmt: skip
+            field, clean = ground_reflectance(document, SIDE_PIXELS)
+            corners = clean_windows(clean)
+            if args.render:
+                work = args.work / f"c{int(condition * 10)}"
+                a, b = (render(document, work, seed) for seed in SEEDS)
+            else:
+                a = b = field
+            level = level_of_photos / float(np.median(
+                [a[r : r + SIDE, c : c + SIDE].mean() for r, c in corners]
+            ))  # fmt: skip
+            seen_a, seen_b = camera(a, level), camera(b, level)
+            for label, x, y in (("as is", a, b), ("through the camera", seen_a, seen_b)):
+                into = found.setdefault(label, {name: [] for name in FACTORS})
+                for name, values in window_cvs(x, y, corners).items():
+                    into[name] += values
+            if layout_seed == 1:
+                picks = corners[:: max(1, len(corners) // 6)][:6]
+                views = [(seen_a + seen_b)[r : r + SIDE, c : c + SIDE] for r, c in picks]
+                shown.append((f"recipe {condition}, through the camera", views))
+        for label, values in found.items():
+            count = len(values["8 cm"])
+            rows[f"recipe {condition}, {label} ({count} windows)"] = {
+                name: float(np.median(v)) for name, v in values.items()
+            }
+    write_table(rows)
     if args.sheet:
         sheet = Image.new("L", (6 * 204, len(shown) * 218), 255)
         draw = ImageDraw.Draw(sheet)
