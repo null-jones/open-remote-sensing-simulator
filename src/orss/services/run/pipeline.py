@@ -49,17 +49,20 @@ from orss.services.run.accuracy import (
     VIEW_ERROR_WARNING,
     ViewAngleError,
     assembly_factors,
+    noise_brief,
     noise_layer_description,
     noise_layer_name,
     noise_summary,
     noise_text,
     noise_wavelengths,
+    view_angle_brief,
     view_angle_error,
     view_angle_text,
 )
 from orss.services.run.credits import ATTRIBUTION_NAME, attribution_text
 from orss.services.run.estimate import STRIP_BYTES, RunEstimate, memory_budget_bytes
 from orss.services.run.notes import (
+    brief_notes,
     key_notes,
     material_sources,
     opaque_vegetation,
@@ -125,24 +128,48 @@ class RunReport:
     seconds: dict[str, float]
     #: the few limits that matter most, also in ``summary.json``
     notes: tuple[str, ...] = ()
+    #: the notes as a terminal shows them: short, the most important first
+    brief: tuple[str, ...] = ()
+    #: warnings that are not in ``summary.json`` (they arose after it was written)
+    late_warnings: tuple[str, ...] = ()
 
-    def lines(self) -> list[str]:
-        """A short summary for a terminal."""
+    def lines(self, *, verbose: bool = False) -> list[str]:
+        """The summary for a terminal: the short notes, where the full text is, and last the
+        picture and how to look closer. ``verbose`` adds every warning, every note in full and
+        the time of each stage."""
         what = "preview" if self.preview else "run"
+        total = self.seconds.get("total")
         lines = [
-            f"Simulated {what}: {self.columns} x {self.rows} pixels, {self.bands} bands",
-            f"Cube:     {self.output_dir / self.product}  ({', '.join(self.layers)})",
-            f"Picture:  {self.output_dir / self.quicklook}",
-            f"Summary:  {self.output_dir / SUMMARY_NAME}",
-            "Time:     "
-            + ", ".join(f"{name} {value:.1f} s" for name, value in self.seconds.items()),
+            f"Simulated {what}: {self.columns} x {self.rows} pixels, {self.bands} bands"
+            + ("" if total is None else f", in {total:.0f} s")
         ]
-        if self.warnings:
-            lines.append(f"Warnings ({len(self.warnings)}):")
-            lines += [f"  - {text}" for text in self.warnings]
-        if self.notes:
+        lines += [f"  ! {text}" for text in self.late_warnings]
+        if verbose:
+            lines.append(
+                "Time:     "
+                + ", ".join(f"{name} {value:.1f} s" for name, value in self.seconds.items())
+            )
+            if self.warnings:
+                lines.append(f"Warnings ({len(self.warnings)}):")
+                lines += [f"  - {text}" for text in self.warnings]
+            if self.notes:
+                lines.append("Before you rely on this picture:")
+                lines += [f"  * {text}" for text in self.notes]
+        elif self.brief:
             lines.append("Before you rely on this picture:")
-            lines += [f"  * {text}" for text in self.notes]
+            lines += [f"  * {text}" for text in self.brief]
+        summary = self.output_dir / SUMMARY_NAME
+        hint = "" if verbose else " (--verbose prints them)"
+        cube = self.output_dir / self.product
+        lines += [
+            f"All {len(self.warnings)} warnings, with their sources, and the notes in full: "
+            f"{summary}{hint}",
+            f"Cube:    {cube}",
+            f"         layers: {', '.join(self.layers)}",
+            "Closer:  in Python, orss.io.read_zarr(<cube>)[<layer>][row, column] gives a pixel's "
+            'spectrum or label; summary.json "labels" names the ids',
+            f"Picture: {self.output_dir / self.quicklook}",
+        ]
         return lines
 
 
@@ -226,7 +253,7 @@ def execute_run(
         else:
             kept = replace_output(staging, output, token, overwrite)
             if kept:
-                report = replace(report, warnings=(*report.warnings, kept))
+                report = replace(report, warnings=(*report.warnings, kept), late_warnings=(kept,))
     if progress:
         progress(1.0, "done")
     return report
@@ -456,6 +483,27 @@ def _write(
     sampling_noise, noisy = _sampling_noise(plan, made)
     if noisy:
         notes = (*notes, noisy)
+    brief = brief_notes(
+        preview=plan.preview,
+        sun=None
+        if plan.sun_override is None
+        else (
+            plan.atmosphere.geometry.solar_zenith_deg,
+            plan.atmosphere.geometry.solar_azimuth_deg,
+        ),
+        layout=plan.geometry_problems,
+        renderer=made.renderer.provenance().get("issues", []),
+        opaque=opaque_vegetation(plan.bundle.expanded_scene),
+        noise=_noise_brief(plan, made, sampling_noise),
+        materials=materials,
+        no_gas_absorption=record.gas_absorption.startswith("none") and not clear,
+        synthetic_sun=record.solar_is_synthetic,
+        image_surroundings=plan.surroundings is None and not clear,
+        view_angle=view_angle_brief(off_axis)
+        if off_axis is not None and abs(off_axis.error) > VIEW_ERROR_WARNING
+        else None,
+        surface_reflectance="surface_reflectance" in {x.name for x in layers},
+    )
     layer_notes = {n: t for n, t in LAYER_NOTES.items() if n in {x.name for x in layers}}
     notes = (*notes, *layer_notes.values())
     written = [f for f in written_files(staging) if not f.startswith("scratch/")]
@@ -501,6 +549,7 @@ def _write(
         tuple(warnings),
         clock.seconds,
         notes,
+        brief,
     )
 
 
@@ -735,6 +784,14 @@ def _sampling_noise(plan: RunPlan, made: _Simulated) -> tuple[dict[str, Any] | N
         **split,
     }
     return record, noise_text(split, made.noise_nm, plan.samples_per_pixel)
+
+
+def _noise_brief(plan: RunPlan, made: _Simulated, record: dict[str, Any] | None) -> str | None:
+    if record is not None:
+        return noise_brief(record, plan.samples_per_pixel, preview=plan.preview)
+    if made.noise is None and plan.bundle.run.noise_estimate:
+        return f"Noise not estimated: that takes {NOISE_MIN_SAMPLES} samples per pixel or more."
+    return None
 
 
 def _layers(

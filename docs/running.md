@@ -37,6 +37,16 @@ Setting `ORSS_OPENSPECLIB_DIR` to the folder instead builds them on every run th
 | `--leaf-pack` | Leaf transmittance pack; default `$ORSS_LEAF_PACK`, else built from `$ORSS_OPENSPECLIB_DIR` |
 | `--overwrite` | Replace an earlier run in the output directory. Only the files that run listed in `summary.json` are removed; if the directory holds anything else (`.DS_Store` aside), the run is refused and names it |
 | `--quiet`, `-q` | No progress lines |
+| `--verbose`, `-v` | Also print every warning with its source, the notes in full and the time of each stage |
+
+On a terminal, progress is one line that updates in place with the stage, the percentage and, once
+rendering is under way, the time left. Elsewhere (a pipe, a log) a line is written when the stage
+changes or another tenth is done. `--quiet` writes no progress.
+
+At the end the command lists what most limits the picture, each in a line or two and the most
+important first, says where the rest is, and ends with the cube, how to read a pixel of it and the
+picture's path. Every warning, with the document and field it comes from, is in `summary.json`
+(`warnings`, and the notes in full in `key_warnings`); `--verbose` prints them.
 
 Exit status: 0 done; 1 the documents ask for something that cannot be done (every problem is
 listed with its document and field, and nothing has been rendered); 2 other failures; 130
