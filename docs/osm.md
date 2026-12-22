@@ -6,7 +6,7 @@ nothing; turning elements into buildings and roads is a later step.
 ```python
 from orss.osm import read_osm
 
-extract = read_osm("area.osm")  # or an Overpass JSON file
+extract = read_osm("area.osm")  # or .osm.pbf, or an Overpass JSON file
 print(len(extract.ways), extract.timestamp, extract.attribution, extract.licence)
 print(extract.report())  # what is missing; empty for a complete extract
 ```
@@ -18,7 +18,15 @@ print(extract.report())  # what is missing; empty for a complete extract
 | OSM XML (`.osm`) | `<osm>` from the OSM API, editors such as JOSM, and Overpass `[out:xml]` |
 | Overpass JSON | `[out:json]` with `out body`, `out geom` or `out center` |
 
-PBF is not read yet. The formats are described on the OSM wiki pages
+| PBF (`.osm.pbf`) | raw and zlib blocks, plain and dense nodes, `LocationsOnWays` |
+
+`LocationsOnWays` is used: its locations become node positions, as with `out geom`. A PBF file
+that requires any feature other than `OsmSchema-V0.6` and `DenseNodes` is refused by name,
+history files (`HistoricalInformation`) included, as are blocks compressed with lzma, bzip2,
+lz4 or zstd. A PBF file cut exactly between two blocks cannot be told from a whole one.
+The reader is built from the published format and is **not yet checked on a real file**.
+The formats are described on the OSM wiki pages
+[PBF Format](https://wiki.openstreetmap.org/wiki/PBF_Format),
 [OSM XML](https://wiki.openstreetmap.org/wiki/OSM_XML),
 [Overpass QL](https://wiki.openstreetmap.org/wiki/Overpass_API/Overpass_QL) and
 [Elements](https://wiki.openstreetmap.org/wiki/Elements), and in the Overpass
@@ -46,10 +54,11 @@ Ids may be negative. Version, changeset and user of an element are not kept.
 ## Limits
 
 A file is untrusted. Any document type declaration is refused, so no entity can be declared.
-The file must be UTF-8 and uncompressed. The limits are constants in `orss.osm.limits`, each
+Text files must be UTF-8 and uncompressed. The limits are constants in `orss.osm.limits`, each
 with its reason: file size 256 MiB, 2 million elements, 8 million references, 4 million tags,
 1 000 tags per element, 1 024 characters per text, 10 000 nodes per way, 50 000 members per
-relation, and bounds on the size and nesting of one XML tag or JSON element.
+relation, bounds on the size and nesting of one XML tag or JSON element, and for PBF 64 KiB per
+block header, 32 MiB per block and 2 GiB inflated in all.
 
 Reading OSM XML holds the elements only. Reading Overpass JSON also holds the file itself once.
 

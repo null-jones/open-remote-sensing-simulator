@@ -1,4 +1,4 @@
-"""Reading saved OpenStreetMap extracts (OSM XML and Overpass JSON) into one typed,
+"""Reading saved OpenStreetMap extracts (PBF, OSM XML and Overpass JSON) into one typed,
 immutable form, with the attribution and licence notice carried along.
 
 Files are untrusted: DTDs are refused and every size is limited (:mod:`orss.osm.limits`).

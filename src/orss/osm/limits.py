@@ -61,3 +61,16 @@ case is element, ``members``, member, ``geometry``, point (5)."""
 
 MAX_NUMBER_CHARS = 40
 """Longest number: a coordinate has about 12 characters and an id at most 20."""
+
+MAX_PBF_HEADER_BYTES = 64 * 1024
+"""Largest PBF ``BlobHeader``; the format's own limit."""
+
+MAX_PBF_BLOB_BYTES = 32 * 2**20
+"""Largest PBF blob, stored or inflated; the format's own limit."""
+
+MAX_PBF_DATA_BYTES = 2 * 2**30
+"""Most inflated bytes of a whole PBF file, which bounds the work a small file can ask for.
+Real files inflate by less than 8, so one at :data:`MAX_FILE_BYTES` fits."""
+
+MAX_PBF_STRINGS = 1_000_000
+"""Most entries of one block's string table. Writers put 8 000 elements in a block."""

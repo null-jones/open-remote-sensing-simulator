@@ -1,4 +1,4 @@
-"""Read a saved extract, recognising OSM XML and Overpass JSON by the first character."""
+"""Read a saved extract, recognising PBF, OSM XML and Overpass JSON by how they start."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from orss.errors import OsmFileError, OsmFormatError, OsmLimitError
 from orss.osm import limits
 from orss.osm._build import Builder
 from orss.osm._json import parse_json
+from orss.osm._pbf import looks_like_pbf, parse_pbf
 from orss.osm._xml import parse_xml
 from orss.osm.model import OsmExtract
 
@@ -23,6 +24,10 @@ _SNIFF_BYTES = 4096
 def _parse(stream: IO[bytes], name: str) -> OsmExtract:
     head = stream.read(_SNIFF_BYTES)
     stream.seek(0)
+    if looks_like_pbf(head):
+        builder = Builder(name)
+        parse_pbf(stream, builder)
+        return builder.finish()
     if head.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\0" in head[:4]:
         raise OsmFormatError(f"{name}: the file is UTF-16 or UTF-32; use UTF-8")
     if head.startswith(b"\x1f\x8b") or head.startswith(b"BZh"):
@@ -40,7 +45,7 @@ def _parse(stream: IO[bytes], name: str) -> OsmExtract:
             raise _too_big(name)
         parse_json(data, builder)
     else:
-        found = "is empty" if not head else "is neither OSM XML ('<') nor Overpass JSON ('{')"
+        found = "is empty" if not head else "is not PBF, OSM XML ('<') or Overpass JSON ('{')"
         raise OsmFormatError(f"{name}: the file {found}")
     return builder.finish()
 
@@ -55,7 +60,7 @@ def parse_osm(data: bytes, *, name: str = "<bytes>") -> OsmExtract:
     """Read an extract held in memory. ``name`` is used in error messages.
 
     Raises:
-        OsmFormatError: the data is not a well-formed OSM XML or Overpass JSON extract.
+        OsmFormatError: the data is not a well-formed PBF, OSM XML or Overpass JSON extract.
         OsmLimitError: it is beyond a limit of :mod:`orss.osm.limits`.
         OsmIncompleteError: it is an Overpass reply that reports a runtime error.
     """
@@ -65,7 +70,7 @@ def parse_osm(data: bytes, *, name: str = "<bytes>") -> OsmExtract:
 
 
 def read_osm(path: str | os.PathLike[str]) -> OsmExtract:
-    """Read a saved ``.osm`` or Overpass ``.json`` file.
+    """Read a saved ``.osm.pbf``, ``.osm`` or Overpass ``.json`` file.
 
     Raises:
         OsmFileError: the file cannot be opened or read, or is not a regular file.

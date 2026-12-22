@@ -550,7 +550,7 @@ REFUSED: dict[str, tuple[bytes, str]] = {
     "utf16_no_bom": ("<osm/>".encode("utf-16-le"), "UTF-16"),
     "gzip": (b"\x1f\x8b\x08rest", "compressed"),
     "empty": (b"", "is empty"),
-    "other_text": (b"id,lat,lon", "neither"),
+    "other_text": (b"id,lat,lon", "is not PBF"),
     "duplicate_tag": (
         _xml('<way id="1"><tag k="a" v="1"/><tag k="a" v="2"/></way>'),
         "tag key 'a' appears twice",
