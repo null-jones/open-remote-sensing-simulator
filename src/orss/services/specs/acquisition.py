@@ -22,6 +22,7 @@ from orss.scene.spec.models import (
     SceneSpec,
     SunAngles,
     SunFromTime,
+    TerrainGround,
 )
 from orss.specs.base import (
     FiniteFloat,
@@ -327,7 +328,12 @@ def acquisition_problems(
             )
     model = atmosphere.model
     place = (a.place if a is not None else None) or scene.origin
-    if place is None or not isinstance(model, StandardProfileAtmosphere):
+    if (
+        place is None
+        or not isinstance(model, StandardProfileAtmosphere)
+        # on terrain a run checks the elevation against the ground in view
+        or isinstance(scene.ground, TerrainGround)
+    ):
         return problems
     elevation = model.surface_elevation_m
     if elevation is None or abs(elevation - place.height_m) <= ELEVATION_TOLERANCE_M:

@@ -53,6 +53,14 @@ def placed(spec: SceneSpec) -> list[tuple[float, float]]:
     return [o.transform.translation_m[:2] for k, o in spec.objects.items() if "-" in k]
 
 
+def test_each_copy_is_seated_as_its_choice_says() -> None:
+    data = scene()
+    data["scatter"]["cars"]["choices"] = [CAR | {"seat": "tilt"}]
+    copies = [o for k, o in expand(data).objects.items() if "-" in k]
+    assert copies
+    assert {o.seat for o in copies} == {"tilt"}
+
+
 def test_rows_fill_every_place_in_order() -> None:
     """WP-2.0a rows: places half a spacing inside the region, row by row, heading applied."""
     out = expand(scene())
