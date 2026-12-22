@@ -478,6 +478,7 @@ SlotName = Name
 """A material slot of a mesh: the name of an OBJ ``usemtl`` or glTF material."""
 
 
+MAX_DETAIL_SETS = 2000
 MAX_BRIGHTNESS_LIMIT = 0.3
 """Largest relative change a brightness map may make (the asset library's limit)."""
 
@@ -558,10 +559,40 @@ class SlotDetail(SpecModel):
         return self
 
 
+NO_MAPS = "none"
+"""``detail: none`` (an object) and ``details: none`` (the scene): drawn without maps."""
+
+SlotMaps = Annotated[dict[SlotName, SlotDetail], Field(min_length=1, max_length=MAX_SLOTS)]
+"""``{slot name: its maps}``."""
+
+
+def _table_or_name(value: object) -> str:
+    return "name" if isinstance(value, str) else "table"
+
+
+ObjectDetail = Annotated[
+    Annotated[SlotMaps, Tag("table")] | Annotated[Id, Tag("name")],
+    Discriminator(_table_or_name),
+]
+
 _DETAIL_HELP = (
-    "For a mesh with texture coordinates only: a map over the surface of named material slots, "
-    "for example {brick: {map: {path: maps/brick.png, sha256: ...}, mix: window_glass}}."
+    "For a mesh with texture coordinates only: maps over the surface of named material slots, "
+    "as {brick: {map: {path: maps/brick.png, sha256: ...}, mix: window_glass}}, or the name of "
+    "a set in the scene's 'details', or 'none' for no maps."
 )
+
+
+def slot_maps(scene: "SceneSpec", detail: object) -> Mapping[str, SlotDetail]:
+    """The maps an object (or scatter choice) with this ``detail`` is drawn with."""
+    if scene.details == NO_MAPS or detail is None or detail == NO_MAPS:
+        return {}
+    if isinstance(detail, str):
+        assert isinstance(scene.details, dict)  # noqa: S101 - checked with the references
+        found = scene.details[detail]
+        assert isinstance(found, dict)  # noqa: S101
+        return found
+    assert isinstance(detail, dict)  # noqa: S101
+    return detail
 
 
 def _surface_problems(
@@ -569,9 +600,9 @@ def _surface_problems(
     material: str | None,
     slots: Mapping[str, str] | None,
     drawn: bool = False,
-    detail: Mapping[str, SlotDetail] | None = None,
+    detail: object = None,
 ) -> list[Problem]:
-    if detail is not None and not isinstance(geometry, Mesh):
+    if detail not in (None, NO_MAPS) and not isinstance(geometry, Mesh):
         return [
             Problem(
                 ("detail",),
@@ -628,9 +659,7 @@ class SceneObject(SpecModel):
         max_length=MAX_SLOTS,
         description=_SLOTS_HELP,
     )
-    detail: dict[SlotName, SlotDetail] | None = Field(
-        default=None, min_length=1, max_length=MAX_SLOTS, description=_DETAIL_HELP
-    )
+    detail: ObjectDetail | None = Field(default=None, description=_DETAIL_HELP)
     semantic_class: Id = Field(
         description="Label class written to the class mask, for example 'vehicle' (id rule)."
     )
@@ -679,9 +708,7 @@ class ScatterChoice(SpecModel):
         description="Instead of 'material': each copy draws one of these by weight (from the "
         "scene seed, the scatter seed and the copy's id).",
     )
-    detail: dict[SlotName, SlotDetail] | None = Field(
-        default=None, min_length=1, max_length=MAX_SLOTS, description=_DETAIL_HELP
-    )
+    detail: ObjectDetail | None = Field(default=None, description=_DETAIL_HELP)
     dirt: DirtRange | None = Field(
         default=None, description="Dirt on each copy, an amount drawn from the range."
     )
@@ -1021,6 +1048,15 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
     after ``limit`` + 1 problems.
     """
     problems: list[Problem] = []
+    table = data.get("details")
+    if isinstance(table, Mapping) and NO_MAPS in table:
+        problems.append(
+            Problem(
+                ("details", NO_MAPS),
+                IssueCode.INVALID_VALUE,
+                "'none' is reserved (it switches maps off): give the set another name",
+            )
+        )
     materials = data.get("materials")
     known = (
         sorted(k for k in materials if isinstance(k, str)) if isinstance(materials, Mapping) else []
@@ -1088,6 +1124,24 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
                 if isinstance(slot, str):
                     check_material((*path, "slots", slot), name)
         detail = obj.get("detail")
+        if isinstance(detail, str):  # a set of the scene's, unless maps are off
+            sets = data.get("details")
+            if detail == NO_MAPS or sets == NO_MAPS:
+                detail = None
+            elif isinstance(sets, Mapping) and isinstance(sets.get(detail), Mapping):
+                detail = sets[detail]
+            else:
+                named_sets = sorted(k for k in sets or () if isinstance(k, str))
+                there = name_listing(named_sets) if named_sets else "none: 'details' has none"
+                problems.append(
+                    Problem(
+                        (*path, "detail"),
+                        IssueCode.UNKNOWN_REFERENCE,
+                        f"no set {detail[:80]!r} in 'details'; the sets there are {there}",
+                        detail,
+                    )
+                )
+                detail = None
         if isinstance(detail, Mapping):
             for slot, entry in detail.items():
                 if len(problems) > limit:
@@ -1191,6 +1245,17 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
     return problems
 
 
+SceneDetails = Annotated[
+    Annotated[
+        dict[Id, SlotMaps],
+        Field(max_length=MAX_DETAIL_SETS),
+        Tag("table"),
+    ]
+    | Annotated[Literal["none"], Tag("name")],
+    Discriminator(_table_or_name),
+]
+
+
 class SceneSpec(SpecModel):
     """Scene spec v0: a flat ground, primitive or mesh objects, materials and the sun."""
 
@@ -1235,6 +1300,12 @@ class SceneSpec(SpecModel):
         "'<id>-0001', ... and get instance ids above the largest one in objects.",
         json_schema_extra=_table_schema,
     )
+    details: SceneDetails | None = Field(
+        default=None,
+        description="Named sets of slot maps ('detail' of an object may name one), one for each "
+        "model; or 'none' to draw the whole scene without maps.",
+        json_schema_extra=_table_schema,
+    )
     materials: dict[Id, AnyMaterial] = Field(
         min_length=1,
         max_length=MAX_MATERIALS,
@@ -1246,6 +1317,11 @@ class SceneSpec(SpecModel):
     @classmethod
     def _sorted(cls, value: dict[str, Any]) -> dict[str, Any]:
         return dict(sorted(value.items()))
+
+    @field_validator("details")
+    @classmethod
+    def _sorted_sets(cls, value: object) -> object:
+        return dict(sorted(value.items())) if isinstance(value, dict) else value
 
     @model_validator(mode="after")
     def _check_references(self) -> Self:

@@ -13,7 +13,7 @@ import os
 from dataclasses import dataclass, replace
 
 from orss.render.detail import MAX_SCENE_TEXELS
-from orss.scene.spec.models import SceneSpec
+from orss.scene.spec.models import SceneSpec, slot_maps
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
 from orss.scene.surface import CACHE_BYTES
 from orss.services.geometry.camera import Camera
@@ -152,7 +152,7 @@ def _map_hashes(scene: SceneSpec) -> set[str]:
     return {
         m.sha256
         for item in scene.objects.values()
-        for d in (item.detail or {}).values()
+        for d in slot_maps(scene, item.detail).values()
         for m in (d.map, d.brightness_map)
         if m is not None
     }

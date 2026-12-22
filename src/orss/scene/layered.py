@@ -38,7 +38,14 @@ import numpy.typing as npt
 
 from orss.errors import InvalidSurfaceParameterError
 from orss.scene.scatter import expand_scatter
-from orss.scene.spec.models import ClassSpectrum, Material, SceneObject, SceneSpec, SpectrumSource
+from orss.scene.spec.models import (
+    ClassSpectrum,
+    Material,
+    SceneObject,
+    SceneSpec,
+    SpectrumSource,
+    slot_maps,
+)
 from orss.scene.spec.surface_checks import bay_lines
 from orss.scene.spec.surfaces import (
     ArcStroke,
@@ -710,7 +717,7 @@ def used_spectra(
 
     for key, obj in scene.objects.items():
         used.update((obj.slots or {}).values())
-        used.update(d.mix for d in (obj.detail or {}).values() if d.mix is not None)
+        used.update(d.mix for d in slot_maps(scene, obj.detail).values() if d.mix is not None)
         if obj.material is not None:
             used.add(obj.material)
         if obj.dirt is not None:

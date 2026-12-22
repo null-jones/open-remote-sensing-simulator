@@ -55,7 +55,14 @@ from orss.scene.mesh_slots import (
     slot_problems,
 )
 from orss.scene.scatter import Bounds, expand_scatter
-from orss.scene.spec.models import Material, Mesh, SceneSpec, SlotDetail, TabulatedSpectrum
+from orss.scene.spec.models import (
+    Material,
+    Mesh,
+    SceneSpec,
+    SlotDetail,
+    TabulatedSpectrum,
+    slot_maps,
+)
 from orss.services.specs.acquisition import (
     ELEVATION_TOLERANCE_M,
     EffectiveAcquisition,
@@ -434,10 +441,10 @@ def check_mesh_slots(scene: SceneSpec, base_dir: Path, scene_dir: str = "") -> l
         for i, c in enumerate(entry.choices)
     ]
     details: list[tuple[tuple[str | int, ...], object, Mapping[str, SlotDetail] | None]] = [
-        (("objects", k), o.geometry, o.detail) for k, o in scene.objects.items()
+        (("objects", k), o.geometry, slot_maps(scene, o.detail)) for k, o in scene.objects.items()
     ]
     details += [
-        (("scatter", k, "choices", i), c.geometry, c.detail)
+        (("scatter", k, "choices", i), c.geometry, slot_maps(scene, c.detail))
         for k, entry in scene.scatter.items()
         for i, c in enumerate(entry.choices)
     ]

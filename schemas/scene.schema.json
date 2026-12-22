@@ -3724,23 +3724,33 @@
         "detail": {
           "anyOf": [
             {
-              "additionalProperties": {
-                "$ref": "#/$defs/SlotDetail"
-              },
-              "maxProperties": 256,
-              "minProperties": 1,
-              "propertyNames": {
-                "maxLength": 200,
-                "minLength": 1
-              },
-              "type": "object"
+              "oneOf": [
+                {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/SlotDetail"
+                  },
+                  "maxProperties": 256,
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "maxLength": 200,
+                    "minLength": 1
+                  },
+                  "type": "object"
+                },
+                {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                  "type": "string"
+                }
+              ]
             },
             {
               "type": "null"
             }
           ],
           "default": null,
-          "description": "For a mesh with texture coordinates only: a map over the surface of named material slots, for example {brick: {map: {path: maps/brick.png, sha256: ...}, mix: window_glass}}.",
+          "description": "For a mesh with texture coordinates only: maps over the surface of named material slots, as {brick: {map: {path: maps/brick.png, sha256: ...}, mix: window_glass}}, or the name of a set in the scene's 'details', or 'none' for no maps.",
           "title": "Detail"
         },
         "dirt": {
@@ -3908,23 +3918,33 @@
         "detail": {
           "anyOf": [
             {
-              "additionalProperties": {
-                "$ref": "#/$defs/SlotDetail"
-              },
-              "maxProperties": 256,
-              "minProperties": 1,
-              "propertyNames": {
-                "maxLength": 200,
-                "minLength": 1
-              },
-              "type": "object"
+              "oneOf": [
+                {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/SlotDetail"
+                  },
+                  "maxProperties": 256,
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "maxLength": 200,
+                    "minLength": 1
+                  },
+                  "type": "object"
+                },
+                {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                  "type": "string"
+                }
+              ]
             },
             {
               "type": "null"
             }
           ],
           "default": null,
-          "description": "For a mesh with texture coordinates only: a map over the surface of named material slots, for example {brick: {map: {path: maps/brick.png, sha256: ...}, mix: window_glass}}.",
+          "description": "For a mesh with texture coordinates only: maps over the surface of named material slots, as {brick: {map: {path: maps/brick.png, sha256: ...}, mix: window_glass}}, or the name of a set in the scene's 'details', or 'none' for no maps.",
           "title": "Detail"
         },
         "semantic_class": {
@@ -4904,6 +4924,46 @@
       },
       "title": "Scatter",
       "type": "object"
+    },
+    "details": {
+      "anyOf": [
+        {
+          "oneOf": [
+            {
+              "maxProperties": 2000,
+              "patternProperties": {
+                "^[a-z][a-z0-9_-]{0,63}$": {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/SlotDetail"
+                  },
+                  "maxProperties": 256,
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "maxLength": 200,
+                    "minLength": 1
+                  },
+                  "type": "object"
+                }
+              },
+              "propertyNames": {
+                "maxLength": 64,
+                "minLength": 1
+              },
+              "type": "object"
+            },
+            {
+              "const": "none",
+              "type": "string"
+            }
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Named sets of slot maps ('detail' of an object may name one), one for each model; or 'none' to draw the whole scene without maps.",
+      "title": "Details"
     },
     "materials": {
       "additionalProperties": {

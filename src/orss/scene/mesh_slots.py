@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 from orss.errors import MeshFormatError
 from orss.scene.scatter import Bounds
-from orss.scene.spec.models import MAX_SLOTS, Mesh, SceneSpec
+from orss.scene.spec.models import MAX_SLOTS, Mesh, SceneSpec, slot_maps
 from orss.specs.base import Problem, name_listing, suffix_extension
 from orss.specs.codes import IssueCode, Severity
 
@@ -345,15 +345,15 @@ def slot_problems(scene: SceneSpec, meshes: Mapping[str, MeshSlots]) -> list[Pro
         if len(problems) > 1000:
             break
     mapped: list[tuple[tuple[str | int, ...], object, Mapping[str, object] | None]] = [
-        (("objects", k), o.geometry, o.detail) for k, o in scene.objects.items()
+        (("objects", k), o.geometry, slot_maps(scene, o.detail)) for k, o in scene.objects.items()
     ]
     mapped += [
-        (("scatter", k, "choices", i), c.geometry, c.detail)
+        (("scatter", k, "choices", i), c.geometry, slot_maps(scene, c.detail))
         for k, entry in scene.scatter.items()
         for i, c in enumerate(entry.choices)
     ]
     for path, geometry, detail in mapped:
-        if detail is None or not isinstance(geometry, Mesh) or geometry.path not in meshes:
+        if not detail or not isinstance(geometry, Mesh) or geometry.path not in meshes:
             continue
         names = meshes[geometry.path].names
         for slot in detail:

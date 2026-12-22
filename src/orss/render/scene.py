@@ -64,6 +64,7 @@ from orss.scene.spec.models import (
     SpectrumSource,
     Sphere,
     TabulatedSpectrum,
+    slot_maps,
 )
 from orss.scene.spec.models import Material as DocumentMaterial
 from orss.scene.spec.surfaces import LayeredMaterial
@@ -490,8 +491,7 @@ def compile_scene(
 
     def mapped(obj: SceneObject, object_id: str, slot: str, name: str, mesh: TriangleMesh) -> int:
         """The table entry of a slot with a map (``detail``)."""
-        assert obj.detail is not None  # noqa: S101
-        detail = obj.detail[slot]
+        detail = slot_maps(scene, obj.detail)[slot]
         where = ("objects", object_id, "detail", slot)
 
         def refuse(message: str, *more: str) -> RenderError:
@@ -648,7 +648,7 @@ def compile_scene(
                     f"{furthest:.3g} m from the scene's origin; check the mesh's units"
                 )
         per_slot = []
-        detail = obj.detail or {}
+        detail = slot_maps(scene, obj.detail)
         unknown = sorted(set(detail) - set(meshes[index].slots))
         if unknown:
             raise RenderError(
