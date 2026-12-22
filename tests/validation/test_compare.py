@@ -84,3 +84,20 @@ def test_image_mean_error_is_right_when_pixels_share_random_numbers():
     rng = np.random.default_rng(5)
     shared = rng.normal(scale=0.01, size=(16, 1, 1, 1)) + np.ones((16, 30, 30, 2))
     assert all(c.passed for c in compare_renders(shared, 1.0))
+
+
+@pytest.mark.parametrize("renders", [None, 4, 16, 64])
+def test_detectable_is_the_offset_the_pass_rule_fails(renders):
+    """What the resolution guard counts is what the z-test counts, Student's t included."""
+    threshold = compare(1.0, 1.0, 0.01, renders=renders).detectable
+    assert compare(1.0 + 0.999 * threshold, 1.0, 0.01, renders=renders).passed
+    assert not compare(1.0 + 1.001 * threshold, 1.0, 0.01, renders=renders).passed
+
+
+def test_the_resolution_guard_counts_students_t():
+    """With 16 renders a standard error of 0.15% does not let a 1% error be seen."""
+    noisy = compare(1.0, 1.0, 0.0015, renders=16, resolution=0.01)
+    assert not noisy.passed
+    assert "too noisy" in noisy.reason
+    assert compare(1.0, 1.0, 0.0015, resolution=0.01).passed  # a normal error: 5 of them
+    assert compare(1.0, 1.0, 0.0015, renders=64, resolution=0.01).passed

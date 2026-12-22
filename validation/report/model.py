@@ -27,6 +27,15 @@ class Headline(_Model):
     uncertainty_pct: float | None
 
 
+class Line(_Model):
+    """One line of the table: a headline with the |z| and resolution of its quantity."""
+
+    headline: Headline
+    max_abs_z: float
+    resolution_pct: float | None
+    figure: str | None
+
+
 class ComparisonRecord(_Model):
     """One statistical comparison (``validation.l1.compare.Comparison``)."""
 
@@ -55,12 +64,14 @@ class Row(_Model):
     tests: str
     status: Literal["pass", "fail", "error"]
     message: str
-    headline: Headline | None
+    #: one, or two for a plate (direct sun, then sky); none if the test did not run
+    lines: list[Line]
     max_abs_z: float | None
     resolution_pct: float | None
+    #: why the test cannot see a 1% error, where it cannot
+    limit: str
     comparisons: list[ComparisonRecord]
     seed: Seed
-    figure: str | None
     seconds: float
 
 
@@ -73,7 +84,7 @@ class Level(_Model):
 
 
 class Report(_Model):
-    schema_version: Literal[1] = 1
+    schema_version: Literal[2] = 2
     date: str
     orss_version: str
     git_commit: str
