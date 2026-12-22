@@ -30,6 +30,7 @@ from orss.scene.surface._common import (
     require_positive,
     require_seed,
 )
+from orss.scene.surface._tables import stored_table
 
 U64 = npt.NDArray[np.uint64]
 
@@ -224,6 +225,12 @@ def _quantile_table(ratios: tuple[float, ...], amplitudes: tuple[float, ...]) ->
     the scales), not on the seed or the unit of length, so this is a pure memo of the
     parameters. Sampling error of a quantile level is below 0.001.
     """
+    return stored_table(
+        "quantiles", (ratios, amplitudes), lambda: _measure_quantiles(ratios, amplitudes)
+    )
+
+
+def _measure_quantiles(ratios: tuple[float, ...], amplitudes: tuple[float, ...]) -> FloatArray:
     index = np.arange(_CALIBRATION_POINTS, dtype=np.int64)
     h = lattice_hash(index, np.zeros_like(index), _CALIBRATION_SEED)
     span = 2000.0 * max(ratios)
@@ -234,9 +241,7 @@ def _quantile_table(ratios: tuple[float, ...], amplitudes: tuple[float, ...]) ->
     for start in range(0, _CALIBRATION_POINTS, CHUNK_POINTS):
         sel = slice(start, start + CHUNK_POINTS)
         values[sel] = _fractal_xy(x[sel], y[sel], _CALIBRATION_SEED, ratios, amps)[0]
-    table = np.quantile(values, np.linspace(0.0, 1.0, _QUANTILES))
-    table.setflags(write=False)
-    return table
+    return np.asarray(np.quantile(values, np.linspace(0.0, 1.0, _QUANTILES)), dtype=np.float64)
 
 
 def uniform_noise(
