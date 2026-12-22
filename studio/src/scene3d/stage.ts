@@ -80,6 +80,8 @@ const STAND_IN = 0xff9a1f;
 const MAX_STAND_IN_OUTLINES = 500;
 /** How far the ground fades out past what is drawn, in its own longer sides. */
 const SKIRT = 2;
+/** Parts of each of its rounded corners. */
+const CORNER_STEPS = 12;
 /** How far behind, in units of the depth buffer, the ground is drawn: a few of its 24 bits. */
 const GROUND_BEHIND = 4e-7;
 
@@ -307,18 +309,30 @@ export class Stage {
     const info = this.info!;
     const [w, s, e, n] = info.ground.extent_m;
     const reach = SKIRT * Math.max(e - w, n - s);
-    const ring = (by: number) =>
-      [
-        [w - by, s - by],
-        [e + by, s - by],
-        [e + by, n + by],
-        [w - by, n + by],
-      ].map(([east, north]) => toWorld([east!, north!, 0], info.origin_m));
-    const points = [...ring(0), ...ring(reach)];
+    // Spokes from the ground's edge outwards, turning round each corner, so that the ground
+    // fades with the distance from it and no seam shows where two sides meet.
+    const corners = [
+      [e, n],
+      [w, n],
+      [w, s],
+      [e, s],
+    ] as const;
+    const spokes = corners.flatMap(([east, north], corner) =>
+      Array.from({ length: CORNER_STEPS + 1 }, (_, i) => {
+        const angle = (corner + i / CORNER_STEPS) * (Math.PI / 2);
+        return [
+          [east, north],
+          [east + reach * Math.cos(angle), north + reach * Math.sin(angle)],
+        ] as const;
+      }),
+    );
+    const points = spokes.flatMap((spoke) =>
+      spoke.map(([east, north]) => toWorld([east, north, 0], info.origin_m)),
+    );
     const index: number[] = [];
-    for (let i = 0; i < 4; i += 1) {
-      const j = (i + 1) % 4;
-      index.push(i, i + 4, j + 4, i, j + 4, j);
+    for (let i = 0; i < spokes.length; i += 1) {
+      const [a, b] = [2 * i, 2 * ((i + 1) % spokes.length)];
+      index.push(a, a + 1, b + 1, a, b + 1, b);
     }
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new Float32BufferAttribute(points.flat(), 3));
@@ -332,7 +346,7 @@ export class Stage {
     geometry.setAttribute(
       'color',
       new Float32BufferAttribute(
-        points.flatMap((_, i) => [1, 1, 1, i < 4 ? 1 : 0]),
+        points.flatMap((_, i) => [1, 1, 1, i % 2 ? 0 : 1]),
         4,
       ),
     );
