@@ -135,12 +135,13 @@ test('the rail tells what is done, what runs, what failed and what changed', asy
 
   // A comment makes a revision but says nothing new.
   await edit(request, 'state', (text) => `# a note\n${text}`);
+  const asked = page.waitForResponse((r) => r.url().includes('/history'));
   await page.reload();
   await told(page, 'Look').toBe('has an image');
-  await page.waitForResponse((r) => r.url().endsWith('/history') || r.url().includes('/history?'));
+  await asked;
   await expect(mark(page, 'Set up')).toHaveCount(0);
 
-  await edit(request, 'state', (text) => text.replace(/^name: .*/m, 'name: moved_on'));
+  await edit(request, 'state', (text) => text.replace('samples_per_pixel: 64', 'samples_per_pixel: 32'));
   await expect(mark(page, 'Set up')).toHaveText('changed');
   await told(page, 'Set up').toBe('changed since the last picture');
   await shot(page, '51-rail-changed');
@@ -258,6 +259,8 @@ test('the menu switches, makes projects and leads to earlier runs', async ({ pag
 
 /** Tab until the focused thing is the named one; returns the names passed on the way. */
 async function tabTo(page: Page, wanted: RegExp, limit = 40) {
+  // Not before there is a page to go through.
+  await expect(rail(page)).toBeVisible();
   const passed: string[] = [];
   for (let i = 0; i < limit; i += 1) {
     await page.keyboard.press('Tab');
@@ -433,7 +436,9 @@ test('the frame shows few words', async ({ page, request }) => {
       const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       for (let node = walk.nextNode(); node; node = walk.nextNode()) {
         const holder = node.parentElement!;
-        if (holder.closest('.ui-sr') || !holder.checkVisibility()) continue;
+        // Text clipped away (for screen readers) is one pixel wide.
+        const clipped = holder.closest('.ui-sr') || holder.getBoundingClientRect().width <= 1;
+        if (clipped || !holder.checkVisibility()) continue;
         found.push(...node.textContent!.split(/\s+/).filter((w) => /[a-z]/i.test(w)));
       }
     }
