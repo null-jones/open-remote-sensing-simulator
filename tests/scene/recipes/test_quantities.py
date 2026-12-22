@@ -100,7 +100,8 @@ def test_condition_zero_is_clean_and_one_has_every_effect() -> None:
     assert new == {
         "concrete", "slab_joints", "bay_lines", "accessible_marks", "aisle_marks", "drains",
         "verge",
-        "paving_strips",  # sound asphalt is not flat: the paving passes show from the first day
+        # sound asphalt is not flat: paving passes and drawn-out bands show from the first day
+        "paving_strips", "bands_pale", "bands_dark",
     }  # fmt: skip
     assert layers(car_park(condition=0.0))["bay_lines"]["paint_left"] == 1.0
     old = set(layers(car_park(condition=1.0)))
@@ -122,7 +123,7 @@ def test_new_asphalt_has_soft_tone_and_paving_strips() -> None:
     document = car_park(condition=0.0)
     surface = document["materials"]["pavement"]
     tone = surface["base"]["brightness"]
-    assert tone["cv"] >= 0.05
+    assert tone["cv"] >= 0.02  # the round part; the bands below carry the rest
     assert max(tone["scales_m"]) <= 8.0
     assert min(tone["scales_m"]) >= 1.0
     strips = layers(document)["paving_strips"]
@@ -130,3 +131,15 @@ def test_new_asphalt_has_soft_tone_and_paving_strips() -> None:
     ys = [line[0][1] for line in strips["polylines_m"]]
     assert np.allclose(np.diff(ys), 6.0, atol=0.002)  # every second pass, along the aisles
     assert all(line[0][1] == line[1][1] for line in strips["polylines_m"])
+
+
+def test_soft_bands_run_along_the_aisles_four_to_eight_times_as_long_as_wide() -> None:
+    surface = layers(car_park(condition=0.3))
+    for name in ("bands_pale", "bands_dark"):
+        band = surface[name]
+        ends = np.asarray(band["polylines_m"])
+        along, across = np.abs(ends[:, 1] - ends[:, 0]).T
+        ratio = along / band["width_m"]
+        assert ratio.min() >= 4.9  # 5 to 8, less the millimetre rounding of the ends
+        assert ratio.max() <= 8.1
+        assert np.median(across / along) < np.tan(np.radians(3.0))

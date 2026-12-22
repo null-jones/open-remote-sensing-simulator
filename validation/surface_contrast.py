@@ -55,6 +55,7 @@ import numpy as np
 import numpy.typing as npt
 import yaml
 from PIL import Image, ImageDraw
+from scipy import ndimage
 
 from orss.io import read_zarr
 from orss.scene.layered import compile_scene
@@ -256,6 +257,43 @@ def window_cvs(a: Array, b: Array, corners: list[tuple[int, int]]) -> dict[str, 
     return out
 
 
+def directional(window: Array, size_m: float) -> tuple[float, float]:
+    """Contrast along and across a window's banding at one size.
+
+    The window is averaged over ``size_m`` and compared with itself ``size_m`` away: the RMS
+    difference, over the mean and sqrt(2). "Along" is the direction with the least difference,
+    "across" is at right angles to it. The direction is read from the window itself because
+    the photographs' lanes run at unrecorded angles; photographs and renders get the same
+    estimator, so the bias of choosing the direction affects both alike.
+    """
+    k = round(size_m / GSD_M)
+    smooth = ndimage.uniform_filter(window, k, mode="reflect")
+    inner = np.mgrid[0:SIDE, 0:SIDE].astype(np.float64)
+
+    def difference(angle_deg: int) -> float:
+        step = k * np.array(
+            [math.sin(math.radians(angle_deg)), math.cos(math.radians(angle_deg))]
+        ).reshape(2, 1, 1)
+        there = inner + step
+        inside = np.all((there >= 0) & (there <= SIDE - 1), axis=0)
+        moved = ndimage.map_coordinates(smooth, there, order=1)
+        return float(np.sqrt(np.mean((moved - smooth)[inside] ** 2) / 2) / smooth.mean())
+
+    values = {angle: difference(angle) for angle in range(0, 360, 10)}
+    both = {a: math.hypot(values[a], values[a + 180]) / math.sqrt(2) for a in range(0, 180, 10)}
+    along = min(both, key=both.__getitem__)
+    return both[along], both[(along + 90) % 180]
+
+
+def direction_row(windows: list[Array]) -> str:
+    """The median along, across and across/along at 32 and 96 cm, as table cells."""
+    cells = []
+    for size_m in (0.32, 0.96):
+        along, across = np.median([directional(w, size_m) for w in windows], axis=0)
+        cells.append(f"{along:.3f} | {across:.3f} | {across / along:.2f}")
+    return " | ".join(cells)
+
+
 def cv(field: Array, keep: npt.NDArray[np.bool_], k: int) -> float:
     """Over a whole area: blocks that are mostly kept, each the mean of its kept pixels."""
     total = blocks(np.where(keep, field, 0.0), k)
@@ -293,6 +331,10 @@ def main() -> None:
     for label, pick in (("lowest site", min), ("highest site", max)):
         rows[f"photographs, {label}"] = {k: pick(m[k] for m in medians) for k in FACTORS}
     shown = [("photograph", every[::3][:6])]
+    banding = {
+        "photographs, tuning sites": [w for n in TUNE_SITES for w in photos[n]],
+        "photographs, held-out sites": [w for n in HELD_SITES for w in photos[n]],
+    }
     for condition in args.conditions:
         found: dict[str, dict[str, list[float]]] = {}
         for layout_seed in (1,) if args.render else LAYOUT_SEEDS:
@@ -313,6 +355,10 @@ def main() -> None:
             ))  # fmt: skip
             seen_a, seen_b = camera(a, level), camera(b, level)
             for label, x, y in (("as is", a, b), ("through the camera", seen_a, seen_b)):
+                if label == "through the camera":
+                    banding.setdefault(f"recipe {condition}, through the camera", []).extend(
+                        (x + y)[r : r + SIDE, c : c + SIDE] / 2 for r, c in corners
+                    )
                 into = found.setdefault(label, {name: [] for name in FACTORS})
                 for name, values in window_cvs(x, y, corners).items():
                     into[name] += values
@@ -326,6 +372,12 @@ def main() -> None:
                 name: float(np.median(v)) for name, v in values.items()
             }
     write_table(rows)
+    sys.stdout.write(
+        "\n| area | along 32 cm | across 32 cm | ratio | along 96 cm | across 96 cm | ratio |\n"
+        "|---|---|---|---|---|---|---|\n"
+    )
+    for name, windows in banding.items():
+        sys.stdout.write(f"| {name} | {direction_row(windows)} |\n")
     if args.sheet:
         sheet = Image.new("L", (6 * 204, len(shown) * 218), 255)
         draw = ImageDraw.Draw(sheet)

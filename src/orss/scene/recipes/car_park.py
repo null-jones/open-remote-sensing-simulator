@@ -41,6 +41,7 @@ from orss.scene.recipes._common import (
 )
 from orss.scene.recipes._place import matching, mesh_object, metadata, shapes_note, stretch_note
 from orss.scene.recipes.assets import Asset, AssetLibrary
+from orss.scene.spec.surfaces import MAX_LINES
 
 LINE_M = 0.1
 MARGIN_M = 0.3
@@ -486,6 +487,13 @@ def _paler(use: Materials, ageing: float) -> str:
     return use.tone("asphalt_polished", "asphalt_dark", "asphalt_aged", ageing, 1.15)
 
 
+def _darker(use: Materials, ageing: float) -> str:
+    """Richer in binder."""
+    if use.measured:
+        return use("asphalt_dark")
+    return use.tone("asphalt_binder", "asphalt_dark", "asphalt_aged", ageing, 0.87)
+
+
 def _patch(use: Materials, ageing: float) -> str:
     """Newer than what is round it."""
     if use.measured:
@@ -495,11 +503,19 @@ def _patch(use: Materials, ageing: float) -> str:
 
 def _crack(use: Materials, ageing: float) -> str:
     """The shaded inside of a crack."""
-    return use.tone("crack_shade", "asphalt_dark", "asphalt_aged", ageing, 0.55)
+    return use.tone("crack_shade", "asphalt_dark", "asphalt_aged", ageing, 0.7)
 
 
 _STRIP_M = 3.0
 """Width of one pass of the paving machine (chosen)."""
+# Bands drawn out along the driving direction, 4 to 8 times as long as wide, as the aerial
+# photographs of docs/recipes.md show. The share of the area and the strength are chosen.
+_BAND_WIDTH_M = 1.2
+_BAND_LENGTH_M = (6.0, 9.6)
+_BAND_SHARE = 0.35
+_BAND_STRENGTH = 0.75
+_ROUND_SHARE = 0.35
+"""How much of the binder's soft variation is left round; the bands carry the rest."""
 _TONE_SCALES_M = [6.0, 2.5, 1.2]
 """The sizes of the binder's uneven ageing: most of it shows within a few metres, as the soft
 mottling on the aerial photographs does (docs/recipes.md)."""
@@ -514,6 +530,23 @@ def _paving_strips(plan: Layout) -> list[list[list[float]]]:
         [xy(min(xs) - 1.0, y), xy(max(xs) + 1.0, y)]
         for y in (min(ys) + _STRIP_M * (2 * k + 0.5) for k in range(count))
         if y < max(ys)
+    ]
+
+
+def _bands(plan: Layout, seed: int, tone: str) -> list[list[list[float]]]:
+    """Short lines along the aisles, scattered over the paved area: the middles of bands of
+    binder and dust that rolling and traffic have drawn out in the driving direction."""
+    rng = stream(seed, f"bands_{tone}")
+    xs = [p[0] for p in plan.paved]
+    ys = [p[1] for p in plan.paved]
+    area = (max(xs) - min(xs)) * (max(ys) - min(ys))
+    count = min(int(area * _BAND_SHARE / (_BAND_WIDTH_M * sum(_BAND_LENGTH_M) / 2)), MAX_LINES)
+    x = rng.uniform(min(xs), max(xs), count)
+    y = rng.uniform(min(ys), max(ys), count)
+    half = rng.uniform(*_BAND_LENGTH_M, count) / 2
+    rise = half * np.tan(np.radians(rng.normal(0.0, 1.5, count)))
+    return [
+        [xy(a - h, b - r), xy(a + h, b + r)] for a, b, h, r in zip(x, y, half, rise, strict=True)
     ]
 
 
@@ -532,9 +565,17 @@ def _layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Documen
     layers.append(
         {"type": "paths", "name": "paving_strips", "material": _paler(use, ageing),
          "polylines_m": _paving_strips(plan), "width_m": _STRIP_M, "softness_m": 0.5,
-         "strength": round(curve(c, 0.35, 0.3, new=0.3), 4), "ragged_m": 0.08,
-         "patchiness": 0.5, "vary": 0.6, "wander_m": 0.15}
+         "strength": round(curve(c, 0.28, 0.24, new=0.24), 4), "ragged_m": 0.0,
+         "patchiness": 0.0}
     )  # fmt: skip
+
+    for tone, material in (("pale", _paler(use, ageing)), ("dark", _darker(use, ageing))):
+        layers.append(
+            {"type": "paths", "name": f"bands_{tone}", "material": material,
+             "polylines_m": _bands(plan, params.seed, tone), "width_m": _BAND_WIDTH_M,
+             "softness_m": 0.6, "strength": _BAND_STRENGTH, "ragged_m": 0.0,
+             "patchiness": 0.0, "fade_m": 1.0}
+        )  # fmt: skip
 
     lanes = _lanes(plan)
     tracks = pick(params.tyre_tracks, c, 0.2, 0.3)
@@ -557,6 +598,14 @@ def _layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Documen
         drips,
         {"type": "paths", "name": "drip_line", "material": use("oil"), "polylines_m": lanes,
          "width_m": 0.3, "softness_m": 0.6, "strength": drips, "patchiness": 0.9},
+    )  # fmt: skip
+    # Dust bound by drips gathers where the wheels run, once a lot is no longer swept (chosen).
+    trails = round(max(0.0, curve(c, 0.0, 0.3)), 4) if params.dirt is None else 0.0
+    add(
+        trails,
+        {"type": "paths", "name": "track_grime", "material": use("grime"), "polylines_m": lanes,
+         "width_m": 0.35, "gauge_m": 1.6, "softness_m": 0.5, "strength": trails,
+         "patchiness": 0.8, "vary": 0.8},
     )  # fmt: skip
     patches = pick(params.patch_share, c, 0.03, 0.10)
     zones = _repair_zones(params, plan)
@@ -585,8 +634,8 @@ def _layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Documen
     if share is None:
         share = 0.5 if c <= 0.5 else round(0.5 - 0.6 * (c - 0.5), 4)
     for name, material, part, width in (
-        ("cracks_sealed", use("sealant"), share, 0.03),
-        ("cracks", _crack(use, ageing), 1.0 - share, curve(c, 0.006, 0.019, new=0.006)),
+        ("cracks_sealed", use("sealant"), share, 0.022),
+        ("cracks", _crack(use, ageing), 1.0 - share, curve(c, 0.005, 0.012, new=0.005)),
     ):
         wanted = length * part
         if wanted >= 0.002:
@@ -600,7 +649,7 @@ def _layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Documen
     if params.crack_m_per_m2 is None and fatigue > 0:
         layers.append(
             {"type": "cracks", "name": "fatigue", "material": _crack(use, ageing),
-             "pattern": "block", "spacing_m": 0.3, "width_m": 0.012, "area_fraction": fatigue,
+             "pattern": "block", "spacing_m": 0.3, "width_m": 0.008, "area_fraction": fatigue,
              "masks": [{"type": "near_polyline", "polylines_m": lanes[: 2 * len(plan.aisles_y)],
                         "distance_m": 1.2, "fade_m": 0.4}]}
         )  # fmt: skip
@@ -615,11 +664,11 @@ def _oil_layers(
     size = curve(params.condition, 0.35, 0.6, new=0.15)
     return [
         {"type": "spots", "name": "oil_drips", "material": use("oil"), "centers_m": stains,
-         "diameter_m": [mm(size), mm(2 * size)], "strength": [0.12, 0.35], "softness": 1.0,
-         "droplets": 16, "scatter_m": 0.25},
+         "diameter_m": [mm(size), mm(2 * size)], "strength": [0.1, 0.3], "softness": 1.0,
+         "droplets": 6, "scatter_m": 0.25},
         {"type": "spots", "name": "oil_stains", "material": use("oil"), "centers_m": stains,
-         "diameter_m": [mm(0.5 * size), mm(size)], "strength": [0.5, 0.95], "softness": 0.6,
-         "droplets": 6, "scatter_m": 0.15},
+         "diameter_m": [mm(0.5 * size), mm(size)], "strength": [0.3, 0.9], "softness": 0.85,
+         "droplets": 3, "scatter_m": 0.15},
     ]  # fmt: skip
 
 
@@ -746,8 +795,8 @@ def _dirt_layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Do
     field = pick(params.dirt, c, 0.02, 0.08)
     if field > 0:
         layers.append(
-            _grass.noise("dirt", use("grime"), field, [2.5, 0.6, 0.2, 0.07], softness=1.0,
-                   warp=(0.3, 1.0))
+            {**_grass.noise("dirt", use("grime"), field, [3.0, 0.8, 0.2]),
+             "spread": 1.5, "modulation": {"scale_m": 11.0, "contrast": 1.0}}
         )  # fmt: skip
     weeds = pick(params.weeds, c, 0.08, 0.35)
     if weeds > 0:
@@ -1270,7 +1319,7 @@ def build_car_park(params: CarParkParams, library: AssetLibrary | None = None) -
             # Soft tone from binder ageing and dust, present on a new surface too; see
             # docs/recipes.md for the measurements behind cv.
             "brightness": {
-                "cv": round(curve(params.condition, 0.07, 0.085, new=0.062), 4),
+                "cv": round(_ROUND_SHARE * curve(params.condition, 0.07, 0.085, new=0.062), 4),
                 "scales_m": _TONE_SCALES_M,
             },
         },

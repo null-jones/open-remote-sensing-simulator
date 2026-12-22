@@ -140,7 +140,7 @@ def test_same_seed_same_bytes_and_another_seed_changes_only_the_pattern() -> Non
         (car_park, {"oil_bay_share": 0.0}, {"oil_drips", "oil_stains"}),
         (car_park, {"tyre_tracks": 0.0}, {"tyre_tracks", "pale_aisles"}),
         (car_park, {"kerb_dirt": 0.0}, {"kerb_dirt", "silt"}),
-        (car_park, {"dirt": 0.0}, {"dirt", "foot_grime"}),
+        (car_park, {"dirt": 0.0}, {"dirt", "foot_grime", "track_grime"}),
         (car_park, {"weeds": 0.0}, {"weeds"}),
         (car_park, {"litter_per_100m2": 0.0}, {"litter"}),
         (car_park, {"car_dirt": 0.0}, set()),
