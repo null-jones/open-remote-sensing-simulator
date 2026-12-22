@@ -30,10 +30,14 @@ __all__ = [
 
 _MAX_RESULT_WARNINGS = 50
 
-#: Seconds for the atmosphere tables, and pixel samples rendered per second: see
-#: ``estimate_render_run``.
-_ATMOSPHERE_S = 8.0
-_SAMPLES_PER_S = 2.0e5
+#: Calibrated on the example runs on a eight-core Mac (Embree), 2026-12: seconds for the
+#: atmosphere tables and for building a scene, pixel samples rendered per second, and pixel
+#: by spectral-grid points assembled per second. The car park demo (1280 x 960, 64 samples,
+#: about 440 grid points) took 3 s, 112 s and 24 s.
+_ATMOSPHERE_S = 4.0
+_BUILD_S = 2.5
+_SAMPLES_PER_S = 7.0e5
+_ASSEMBLY_POINTS_PER_S = 2.0e7
 
 
 class RenderRunParameters(BaseModel):
@@ -140,9 +144,10 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
 def estimate_render_run(parameters: RenderRunParameters) -> CostEstimate:
     """Time and disk of a run.
 
-    With ``run_path``, from the resolved plan: a fixed time for the atmosphere plus pixel
-    samples at a nominal rate (low confidence: it depends on the scene and the machine). A
-    project job's parameters do not say which run it is, so only that is stated.
+    With ``run_path``, from the resolved plan: the atmosphere and scene, then the pixel samples
+    to render and the pixel spectra to assemble, at rates measured on the examples (low
+    confidence: it depends on the scene and the machine). A project job's parameters do not say
+    which run it is, so only that is stated.
     """
     if parameters.run_path is None:
         return CostEstimate(
@@ -162,14 +167,20 @@ def estimate_render_run(parameters: RenderRunParameters) -> CostEstimate:
         return CostEstimate(
             time_s=1.0, confidence="low", basis="the run cannot be resolved; the job will say why"
         )
-    samples = plan.camera.rows * plan.camera.columns * plan.samples_per_pixel
+    pixels = plan.camera.rows * plan.camera.columns
+    seconds = (
+        _ATMOSPHERE_S
+        + _BUILD_S
+        + pixels * plan.samples_per_pixel / _SAMPLES_PER_S
+        + pixels * plan.grid.size / _ASSEMBLY_POINTS_PER_S
+    )
     return CostEstimate(
-        time_s=_ATMOSPHERE_S + samples / _SAMPLES_PER_S,
+        time_s=seconds,
         disk_bytes=disk_bytes(plan),
         confidence="low",
         basis=f"{plan.camera.columns} x {plan.camera.rows} pixels at "
-        f"{plan.samples_per_pixel} samples, {_SAMPLES_PER_S:g} samples/s, plus "
-        f"{_ATMOSPHERE_S:g} s of atmosphere; disk is the peak while running",
+        f"{plan.samples_per_pixel} samples and {plan.grid.size} grid points, at rates measured "
+        "on an eight-core machine; disk is the peak while running",
     )
 
 

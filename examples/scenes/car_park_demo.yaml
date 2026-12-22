@@ -25,14 +25,14 @@ materials:
       values: [0.05, 0.06, 0.25, 0.55, 0.60]
 objects:
   lawn_north:
-    geometry: {type: plane, size_m: [300, 22]}
-    transform: {translation_m: [0, 50, 0.02]}
+    geometry: {type: plane, size_m: [300, 34]}
+    transform: {translation_m: [0, 56, 0.02]}
     material: lawn
     semantic_class: grass
     instance_id: 1
   lawn_south:
-    geometry: {type: plane, size_m: [300, 20]}
-    transform: {translation_m: [0, -50, 0.02]}
+    geometry: {type: plane, size_m: [300, 34]}
+    transform: {translation_m: [0, -57, 0.02]}
     material: lawn
     semantic_class: grass
     instance_id: 2
