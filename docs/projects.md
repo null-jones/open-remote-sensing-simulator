@@ -183,6 +183,13 @@ hold a `text_hash` is `record_version` 2, so an older ORSS says "upgrade" rather
 | `restore_revision` | the text of that revision |
 | `save_document` with a mapping or JSON text | these hold no comments. If they mean what the current revision means, its text stays; otherwise the canonical form, with a `comments_not_kept` warning if comments were replaced |
 
+**Validated once.** A scene text is validated once per process (the API server, the MCP server
+and one command line run are each a process): opening, checking and patching reuse what was
+found, and each caller gets its own copy. Meshes and material packs are read after that, on every
+call, so a changed file is seen. Patching a document that the process has read validates two
+texts, the patched data and the edited text; `ORSS_SCENE_CACHE=off` switches the memory off
+([running](running.md)).
+
 **Never a different meaning.** A text that was not validated exactly as it will be stored
 (normalised or patched) is parsed and validated again first; unless its canonical form is that of
 the validated document, the canonical form is stored instead and the result carries a
@@ -558,9 +565,13 @@ changed once released) and may carry structured data in `details`.
 | `unknown_preset` | `UnknownPresetError` | There is no preset of that kind and id; the message lists the ones there are. |
 | `unknown_schema` | `UnknownSchemaError` | There is no JSON Schema of that name; the message lists the ones there are. |
 | `mesh_format` | `MeshFormatError` | A mesh file could not be read for its material names or its extent. |
-| `run_output` | `RunOutputError` | A run's output directory is in use, or there is not enough disk space. |
+| `run_output` | `RunOutputError` | A run's output directory is in use or cannot be written. |
+| `run_resources` | `RunResourceError` | This machine has too little memory or free disk space for the run. |
 | `run_request` | `RunRequestError` | A simulation was asked for in a way that cannot work. |
 | `view_too_large` | `ViewTooLargeError` | A scene is too large for the 3D view (triangles, textures or bytes); the message says what to change. The simulation is not affected. |
+| `osm_scene_too_large` | `SceneTooLargeError` | The scene built from a map is beyond the limits of a scene even without detail; use a smaller bbox. |
+| `osm_scene_empty` | `SceneEmptyError` | Nothing is mapped in the bbox; check it, or allow an empty scene. |
+| `osm_scene_invalid` | `SceneBuildError` | The scene built from a map fails a check that is not about its size; the message names the element. |
 | `schema_export_error` | `SchemaExportError` | JSON Schema files could not be written or checked (for example an unusable directory). |
 | `spec_error` | `SpecError` | A spec document is invalid. |
 | `spec_load` | `SpecLoadError` | The text of a spec document could not be read (syntax, size, depth, duplicate keys). |

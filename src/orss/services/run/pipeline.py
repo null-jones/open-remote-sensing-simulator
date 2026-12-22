@@ -29,11 +29,18 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
-from orss import __version__
+from orss import __version__, rust_core
 from orss.atmosphere.model import AtmosphereTables
 from orss.core import SpectralGrid
-from orss.errors import RenderError, RunOutputError
-from orss.instrument import NO_DATA_DN, band_radiance, simulate_dn_block
+from orss.errors import RenderError, RunResourceError
+from orss.instrument import (
+    NO_DATA_DN,
+    DetectorParameters,
+    SensorBlur,
+    band_photon_radiance,
+    band_radiance,
+    simulate_dn_block,
+)
 from orss.io import BandTable, Layer, LayerKind, Product, Provenance, write_zarr
 from orss.render.assembly import (
     Environment,
@@ -44,6 +51,16 @@ from orss.render.assembly import (
 )
 from orss.render.renderer import NoiseSamples, relative_standard_error
 from orss.render.transfer import TransferBlock
+from orss.render.view_geometry import (
+    EARTH_RADIUS_M,
+    frame_span_deg,
+    off_nadir_deg,
+    one_view_suffices,
+    pixel_geometry,
+    slant_range_m,
+    sun_zenith_span_deg,
+)
+from orss.scene.spec.models import SceneSpec
 from orss.services.run.accuracy import (
     NOISE_MIN_SAMPLES,
     VIEW_ERROR_WARNING,
@@ -69,10 +86,16 @@ from orss.services.run.colour import (
     white_level,
 )
 from orss.services.run.credits import ATTRIBUTION_NAME, attribution_text
-from orss.services.run.estimate import STRIP_BYTES, RunEstimate, memory_budget_bytes
+from orss.services.run.estimate import (
+    STRIP_BYTES,
+    VIEW_LAYERS,
+    RunEstimate,
+    memory_budget_bytes,
+)
 from orss.services.run.fills import fill_brief, fill_note
 from orss.services.run.live import LivePreview, PreviewSink, live_preview
 from orss.services.run.notes import (
+    assumed_heights_note,
     brief_notes,
     key_notes,
     material_sources,
@@ -92,8 +115,9 @@ from orss.services.run.output import (
     written_files,
 )
 from orss.services.run.plan import RunPlan
+from orss.services.run.product import free_disk_bytes
 from orss.services.run.renderer import Renderer, RenderRequest, Window, render_camera
-from orss.specs.issues import Issue
+from orss.services.run.spatial import Frame, blur_bands, blur_noise, detect_blurred
 
 __all__ = [
     "PRODUCT_NAME",
@@ -185,21 +209,19 @@ def check_resources(estimate: RunEstimate, output: Path) -> None:
     """Refuse a run that would run out of memory or disk, before anything slow starts.
 
     Raises:
-        RunOutputError: saying what is needed, what there is and how to need less.
+        RunResourceError: saying what is needed and what there is.
     """
     budget = memory_budget_bytes()
-    less = "try --preview, a smaller camera, fewer outputs or a coarser transfer_step_nm"
     if estimate.memory_bytes > budget:
-        raise RunOutputError(
+        raise RunResourceError(
             f"the run needs about {estimate.memory_bytes / 1e9:.1f} GB of memory and the limit "
-            f"is {budget / 1e9:.1f} GB (80 % of this machine, or ORSS_MEMORY_BUDGET_GB); {less}"
+            f"is {budget / 1e9:.1f} GB (80 % of this machine, or ORSS_MEMORY_BUDGET_GB)"
         )
-    existing = next((p for p in (output, *output.parents) if p.exists()), Path("/"))
-    free = shutil.disk_usage(existing).free
+    free = free_disk_bytes(output)
     if estimate.disk_bytes > free:
-        raise RunOutputError(
+        raise RunResourceError(
             f"the run needs about {estimate.disk_bytes / 1e9:.1f} GB of disk while it works and "
-            f"{existing} has {free / 1e9:.1f} GB free; {less}"
+            f"{free / 1e9:.1f} GB is free where its output goes"
         )
 
 
@@ -376,6 +398,7 @@ def _simulate(
         check_cancelled,
     )
     clock.lap("atmosphere")
+    frame = Frame(plan.camera.rows, plan.camera.columns, plan.margin_px)
 
     tell(0.1, "building the scene")
     geometry = plan.atmosphere.geometry
@@ -383,7 +406,7 @@ def _simulate(
     renderer = plan.backend.prepare(
         plan.scene,
         RenderRequest(
-            camera=plan.camera,
+            camera=plan.traced_camera,
             solar_zenith_deg=geometry.solar_zenith_deg,
             solar_azimuth_deg=geometry.solar_azimuth_deg,
             sky_bases=tables.sky_bases,
@@ -411,7 +434,14 @@ def _simulate(
         live.stage("finishing")
 
     environment = _environment(plan, tables, accumulator)
-    spectral = _assemble(plan, tables, environment, transfer, truth, scratch, outputs, tell)
+    if plan.blur is None:
+        spectral = _assemble(plan, tables, environment, transfer, truth, scratch, outputs, tell)
+    else:
+        spectral = _assemble_blurred(
+            plan, plan.blur, frame, tables, environment, transfer, truth, scratch, outputs, tell
+        )
+        if samples is not None:
+            samples = _blur_noise(plan, plan.blur, frame, samples, noise_nm, scratch, tell)
     noise = None
     if samples is not None:
         noise = _noise(plan, tables, environment, samples, noise_nm, scratch)
@@ -493,11 +523,14 @@ def _write(
     provenance = _provenance(plan, environment, labels, stretch, made.renderer)
     layers = _layers(plan, made.spectral, made.truth, _outputs(plan))
     layers += _noise_layers(made)
+    layers += _view_layers(plan, made, staging / "scratch")
     write_zarr(Product(layers, provenance), staging, PRODUCT_NAME)
-    credit = attribution_text(plan.credits, plan.spectra, plan.attributions)
+    credit = attribution_text(
+        plan.credits, plan.spectra, plan.attributions, plan.bundle.scene.provenance
+    )
     if credit:
         (staging / ATTRIBUTION_NAME).write_text(credit, encoding="utf-8")
-    warnings = _warning_texts(plan, environment)
+    warnings = _warning_texts(plan, environment) + _flat_earth_warnings(plan)
     warnings += [f"renderer: {text}" for text in made.renderer.provenance().get("issues", [])]
     off_axis = made.view_angle
     if off_axis is not None and abs(off_axis.error) > VIEW_ERROR_WARNING:
@@ -514,6 +547,8 @@ def _write(
         image_surroundings=plan.surroundings is None and not clear,
         preview=plan.preview,
     )
+    if heights := assumed_heights_note(plan.bundle.scene):
+        notes = (*notes, heights)
     if opaque := opaque_vegetation(plan.bundle.expanded_scene):
         notes = (*notes, opaque_vegetation_text(opaque))
         warnings.append(opaque_vegetation_text(opaque))
@@ -547,6 +582,10 @@ def _write(
         else None,
         surface_reflectance="surface_reflectance" in {x.name for x in layers},
     )
+    if plan.blur_warnings:
+        sharper = "; ".join(issue.message for issue in plan.blur_warnings)
+        notes = (*notes, f"Sharpness: {sharper}.")
+        brief = (*brief, "Sharpness: not all of the sensor's blur is known or modelled.")
     layer_notes = {n: t for n, t in LAYER_NOTES.items() if n in {x.name for x in layers}}
     notes = (*notes, *layer_notes.values())
     written = [f for f in written_files(staging) if not f.startswith("scratch/")]
@@ -570,9 +609,15 @@ def _write(
         "layer_notes": layer_notes,
         "view_angle_error": None if off_axis is None else dataclasses.asdict(off_axis),
         "sampling_noise": sampling_noise,
+        # only for a blurred run, so that an unblurred summary is as before
+        **({"blur_mtf": list(plan.blur_mtf)} if plan.blur else {}),
         # exactly what --overwrite may remove
         "files": sorted([*written, SUMMARY_NAME]),
     }
+    # said only when it is not the flattened one, so that other summaries stay as they were
+    intersector = made.renderer.provenance().get("intersector")
+    if intersector == "embree-instanced":
+        summary["intersector"] = intersector
     (staging / SUMMARY_NAME).write_text(
         json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
@@ -608,11 +653,15 @@ def _render(
     live: LivePreview | None,
 ) -> tuple[NDArray[Any], dict[str, NDArray[Any]], EnvironmentAccumulator, _NoiseScratch | None]:
     rows, columns = plan.camera.rows, plan.camera.columns
+    frame = Frame(rows, columns, plan.margin_px)
+    traced = (plan.traced_camera.rows, plan.traced_camera.columns)
     nodes = plan.transfer_nm.size
-    transfer = _memmap(scratch / "transfer.npy", np.float32, (rows, columns, 1 + bases, nodes))
+    transfer = _memmap(scratch / "transfer.npy", np.float32, (*traced, 1 + bases, nodes))
     materials = len(plan.scene.labels.materials)
     truth: dict[str, NDArray[Any]] = {}
-    for name in sorted(outputs & set(_TRUTH_LAYERS)):
+    # the view layers are measured to the surface each pixel sees
+    needed = outputs | ({"height"} if outputs & set(VIEW_LAYERS) else set())
+    for name in sorted(needed & set(_TRUTH_LAYERS)):
         _, dtype, *_ = _TRUTH_LAYERS[name]
         shape = (rows, columns, materials) if name == "abundance" else (rows, columns)
         truth[name] = _memmap(scratch / f"{name}.npy", dtype, shape)
@@ -640,18 +689,14 @@ def _render(
             for window, future in zip(group, pending, strict=True):
                 tile = future.result()
                 block = tile.transfer
-                accumulator.add(block)
-                where = (
-                    slice(window.row, window.row + window.rows),
-                    slice(window.column, window.column + window.columns),
-                )
+                where = _slices(window)
                 transfer[(*where, 0)] = block.k_dir
                 for j, k_sky in enumerate(block.k_sky):
                     transfer[(*where, 1 + j)] = k_sky
                 if tile.noise is not None:
                     direct, sky = tile.noise.k_dir, tile.noise.k_sky
                     if noise is None:
-                        split = (rows, columns, len(direct), 1 + bases, direct.shape[-1])
+                        split = (*traced, len(direct), 1 + bases, direct.shape[-1])
                         noise = _NoiseScratch(
                             _memmap(scratch / "noise_transfer.npy", np.float32, split),
                             _memmap(scratch / "shadow.npy", np.float32, (rows, columns)),
@@ -660,10 +705,17 @@ def _render(
                     noise.transfer[(*where, slice(None), slice(1, None))] = np.moveaxis(
                         sky, (0, 1), (2, 3)
                     )
-                    noise.shadow_fraction[where] = tile.truth["shadow_fraction"]
+                # the surroundings and the truth are the frame's own
+                cropped = frame.crop(window, tile)
+                if cropped is None:
+                    continue
+                inside, framed = _slices(cropped[0]), cropped[1]
+                accumulator.add(framed.transfer)
+                if noise is not None:
+                    noise.shadow_fraction[inside] = framed.truth["shadow_fraction"]
                 for name, array in truth.items():
                     key = name if name == "surface_reflectance" else _TRUTH_LAYERS[name][0]
-                    array[where] = tile.truth[key]
+                    array[inside] = framed.truth[key]
     finally:
         pool.shutdown(cancel_futures=True)
     return transfer, truth, accumulator, noise
@@ -672,7 +724,8 @@ def _render(
 def _environment(
     plan: RunPlan, tables: AtmosphereTables, accumulator: EnvironmentAccumulator
 ) -> Environment:
-    warnings: tuple[Issue, ...] = plan.warnings
+    # what is not known about the blur is not part of the product: see _warning_texts
+    warnings = tuple(w for w in plan.warnings if w not in plan.blur_warnings)
     if plan.surroundings is None:
         return accumulator.finalize(tables, image_extent_m=plan.image_extent_m, warnings=warnings)
     surroundings = plan.bundle.run.surroundings
@@ -774,13 +827,173 @@ def _assemble(
     return cubes
 
 
+def _slices(window: Window) -> tuple[slice, slice]:
+    return (
+        slice(window.row, window.row + window.rows),
+        slice(window.column, window.column + window.columns),
+    )
+
+
+def _assemble_blurred(
+    plan: RunPlan,
+    blur: SensorBlur,
+    frame: Frame,
+    tables: AtmosphereTables,
+    environment: Environment,
+    transfer: NDArray[Any],
+    truth: dict[str, NDArray[Any]],
+    scratch: Path,
+    outputs: set[str],
+    tell: Progress,
+) -> dict[str, NDArray[Any]]:
+    """:func:`_assemble` for a sensor with blur: band means of the whole traced image first,
+    then each band blurred (and averaged over its own pixels) into the frame, and the noise and
+    digital numbers from that."""
+    bands = plan.band_set.n_bands
+    traced_rows, traced_columns = transfer.shape[:2]
+    traced = (traced_rows, traced_columns, bands)
+    size = (frame.rows, frame.columns, bands)
+    sharp = _memmap(scratch / "sharp_radiance.npy", np.float32, traced)
+    photons = None
+    if plan.detector is not None:
+        photons = _memmap(scratch / "sharp_photons.npy", np.float32, traced)
+    step = max(1, STRIP_BYTES // (traced_columns * plan.grid.size * 8 * 4))
+    whole = dataclasses.replace(environment, image_shape=(traced_rows, traced_columns))
+    for start in range(0, traced_rows, step):
+        tell(0.8 + 0.1 * start / traced_rows, "assembling")
+        part = np.asarray(transfer[start : start + step], dtype=np.float64)
+        block = TransferBlock(
+            wavelength_nm=plan.transfer_nm,
+            k_dir=part[:, :, 0],
+            k_sky=np.moveaxis(part[:, :, 1:], 2, 0),
+            row_offset=start,
+        )
+        radiance = assemble_block(block, tables, whole).radiance_w_m2_sr_nm
+        radiance = np.where(radiance < 0.0, 0.0, radiance)
+        where = slice(start, start + radiance.shape[0])
+        sharp[where] = _band_mean(radiance, plan)
+        if photons is not None:
+            photons[where] = band_photon_radiance(radiance, plan.grid, plan.band_set)
+        _require_finite("radiance", sharp[where], start)
+
+    tell(0.9, "applying the sensor's blur")
+    cubes: dict[str, NDArray[Any]] = {
+        "radiance": _memmap(scratch / "radiance.npy", np.float32, size)
+    }
+
+    def blurring(done: int, total: int) -> None:
+        tell(0.9 + 0.02 * done / total, "applying the sensor's blur")
+
+    blur_bands(blur, sharp, cubes["radiance"], frame, blurring)
+    step = max(1, STRIP_BYTES // (frame.columns * plan.grid.size * 8 * 4))
+    if "toa_reflectance" in outputs:
+        cubes["toa_reflectance"] = _memmap(scratch / "toa.npy", np.float32, size)
+        factor = irradiance_factor(plan, tables)
+        for start in range(0, frame.rows, step):
+            where = slice(start, start + step)
+            cubes["toa_reflectance"][where] = cubes["radiance"][where] * factor
+    if "surface_reflectance" in outputs:
+        # truth: what is in the pixel, not what the sensor makes of it
+        cubes["surface_reflectance"] = _memmap(scratch / "surface_bands.npy", np.float32, size)
+        for start in range(0, frame.rows, step):
+            where = slice(start, start + step)
+            seen = truth["surface_reflectance"][where]
+            cubes["surface_reflectance"][where] = _band_mean(_to_grid(seen, plan), plan)
+            _require_finite("surface_reflectance", cubes["surface_reflectance"][where], start)
+    if plan.detector is not None and photons is not None:
+        light = _memmap(scratch / "photons.npy", np.float32, size)
+        blur_bands(blur, photons, light, frame, blurring)
+        cubes["dn"] = _memmap(scratch / "dn.npy", _dn_type(plan.detector), size)
+        cubes["saturated"] = _memmap(scratch / "saturated.npy", np.bool_, size)
+        detect_blurred(
+            blur,
+            light,
+            plan.band_set,
+            plan.detector,
+            plan.bundle.run.seed,
+            cubes["dn"],
+            cubes["saturated"],
+            step,
+            blurring,
+        )
+    return cubes
+
+
+def _dn_type(detector: DetectorParameters) -> type[np.unsignedinteger[Any]]:
+    """The type :func:`simulate_dn_block` gives digital numbers."""
+    bits = detector.bit_depth
+    return np.uint8 if bits <= 8 else np.uint16 if bits <= 16 else np.uint32
+
+
+def _require_finite(name: str, values: NDArray[Any], start: int) -> None:
+    if not np.isfinite(values).all():
+        raise RenderError(
+            f"{name} came out with values that are not numbers in the strip from row "
+            f"{start + 1}; nothing was written. This is a fault in the simulator."
+        )
+
+
+def _blur_noise(
+    plan: RunPlan,
+    blur: SensorBlur,
+    frame: Frame,
+    samples: _NoiseScratch,
+    wavelength_nm: tuple[float, ...],
+    scratch: Path,
+    tell: Progress,
+) -> _NoiseScratch:
+    """The renderer's independent estimates as the sensor's pixels see them."""
+    shape = (frame.rows, frame.columns, *samples.transfer.shape[2:])
+    out = _memmap(scratch / "noise_blurred.npy", np.float32, shape)
+    centres = np.array([b.center_nm for b in plan.bundle.sensor.band_table()])
+
+    def blurring(done: int, total: int) -> None:
+        tell(0.92 + 0.02 * done / total, "blurring the noise estimate")
+
+    blur_noise(blur, samples.transfer, wavelength_nm, centres, frame, out, blurring)
+    return _NoiseScratch(out, samples.shadow_fraction)
+
+
 def _band_table(plan: RunPlan) -> BandTable:
     table = plan.bundle.sensor.band_table()
     return BandTable(
         tuple(b.center_nm for b in table),
         tuple(b.fwhm_nm for b in table),
         tuple(b.id for b in table),
+        # only where a band's own pixel is coarser than the image's
+        plan.blur.native_gsd_m if plan.blur and max(plan.blur.blocks) > 1 else None,
     )
+
+
+def _view_layers(plan: RunPlan, made: _Simulated, scratch: Path) -> tuple[Layer, ...]:
+    """The per-pixel geometry layers the run asks for, strip by strip (ADR-0005)."""
+    wanted = [name for name in VIEW_LAYERS if name in _outputs(plan)]
+    if not wanted:
+        return ()
+    camera = render_camera(plan.camera)
+    geometry = plan.atmosphere.geometry
+    shape = (camera.rows, camera.cols)
+    out = {name: _memmap(scratch / f"{name}.npy", np.float32, shape) for name in wanted}
+    step = max(1, STRIP_BYTES // (camera.cols * 512))
+    for start in range(0, camera.rows, step):
+        strip = slice(start, start + step)
+        # a pixel that sees nothing is measured at the height of the target
+        height = np.nan_to_num(made.truth["height"][strip], nan=camera.target_m[2])
+        seen = pixel_geometry(
+            camera, strip, height, geometry.solar_zenith_deg, geometry.solar_azimuth_deg
+        )
+        for name, array in out.items():
+            values = getattr(seen, name).astype(np.float32)
+            if name.endswith("azimuth_deg"):
+                values[values >= 360.0] = 0.0  # 359.99999999 rounds up in float32
+            array[strip] = values
+    layers = []
+    for name in wanted:
+        unit, description = VIEW_LAYERS[name]
+        layers.append(
+            Layer(name, out[name], LayerKind.TRUTH, unit, None, np.nan, description, copy=False)
+        )
+    return tuple(layers)
 
 
 def _noise_layers(made: _Simulated) -> tuple[Layer, ...]:
@@ -840,6 +1053,7 @@ def _layers(
     outputs: set[str],
 ) -> tuple[Layer, ...]:
     bands = _band_table(plan)
+    seen = "" if plan.blur is None else ", with the sensor's blur and pixel sizes"
     layers: list[Layer] = []
     if "radiance" in outputs:
         layers.append(
@@ -849,7 +1063,7 @@ def _layers(
                 LayerKind.RADIANCE,
                 "W m-2 sr-1 nm-1",
                 bands,
-                description="At-sensor spectral radiance, band mean",
+                description=f"At-sensor spectral radiance, band mean{seen}",
                 copy=False,
             )
         )
@@ -894,7 +1108,7 @@ def _layers(
                 )
             )
     for name, (_, _, kind, unit, nodata) in _TRUTH_LAYERS.items():
-        if name in truth:
+        if name in truth and name in outputs:
             layers.append(Layer(name, truth[name], kind, unit, None, nodata, copy=False))
     return tuple(layers)
 
@@ -907,6 +1121,14 @@ def _labels(plan: RunPlan) -> dict[str, Any]:
         "material_id": {str(i): name for i, name in enumerate(names.materials)},
         "abundance": list(names.materials),
     }
+
+
+def _scene_data(scene: SceneSpec) -> dict[str, Any]:
+    """The source and licence of a scene's content, without the element lists."""
+    if scene.provenance is None:
+        return {}
+    credit = scene.provenance.model_dump(mode="json", exclude={"objects", "layers"})
+    return {"scene_data": credit}
 
 
 def _quicklook(
@@ -942,6 +1164,7 @@ def _quicklook(
 def _warning_texts(plan: RunPlan, environment: Environment) -> list[str]:
     texts = [str(issue) for issue in environment.provenance.warnings]
     texts += [f"geometry: {text}" for text in plan.geometry_problems]
+    texts += [str(issue) for issue in plan.blur_warnings]
     return list(dict.fromkeys(texts))
 
 
@@ -956,6 +1179,70 @@ def _clean(value: Any) -> Any:
     return value
 
 
+def _blur_record(plan: RunPlan, blur: SensorBlur) -> dict[str, Any]:
+    """What was done to the image, per band in the band order of the cubes. Widths are in
+    image pixels."""
+    stated = plan.bundle.sensor.optics.blur
+    return {
+        "stated": None if stated is None else stated.model_dump(mode="json"),
+        "models": [dataclasses.asdict(m) for m in blur.models],
+        "block_px": list(blur.blocks),
+        "native_gsd_m": list(blur.native_gsd_m),
+        "optical_blur_unknown": list(blur.optics_unknown),
+        "mtf_at_native_nyquist": [list(v) for v in blur.mtf_at_native_nyquist_stated()],
+        "kernel_mtf_at_native_nyquist": [list(v) for v in blur.mtf_at_native_nyquist()],
+        "kernel_mtf_error": list(blur.mtf_errors()),
+        "mtf_tolerance": blur.tolerance,
+        "kernel_half_width_px": blur.half_width,
+        "margin_px": plan.margin_px,
+    }
+
+
+#: The sun's zenith angle may differ this much over an image before the run says so, degrees.
+_SUN_SPAN_WARNING_DEG = 0.25
+#: Farther than this from the image centre a flat ground is far from the Earth's, metres.
+_FLAT_HALF_WIDTH_M = 50_000.0
+
+
+def _flat_earth_warnings(plan: RunPlan) -> list[str]:
+    """What one sun and a flat ground leave out of a large image (ADR-0005, decision 5)."""
+    found = []
+    geometry = plan.atmosphere.geometry
+    span = sun_zenith_span_deg(
+        render_camera(plan.camera), geometry.solar_zenith_deg, geometry.solar_azimuth_deg
+    )
+    if span > _SUN_SPAN_WARNING_DEG:
+        found.append(
+            f"sun: its zenith angle differs by {span:.2f} degrees over the image; the light is "
+            "calculated with one angle for every pixel (the sun_zenith_deg layer has each)"
+        )
+    half = max(plan.image_extent_m) / 2.0
+    if half > _FLAT_HALF_WIDTH_M:
+        drop = half**2 / (2.0 * EARTH_RADIUS_M)
+        found.append(
+            f"scene: the ground is rendered as a flat plane; {half / 1000:.0f} km from the image "
+            f"centre it is {drop:.0f} m above the curved Earth, which shadows, long lines of "
+            "sight and the light leave out"
+        )
+    return found
+
+
+def _view_record(plan: RunPlan) -> dict[str, Any]:
+    """Which views the atmosphere used and how the frame is seen (ADR-0005): the zenith angle at
+    the ground, the camera's own angle off its nadir, and the distance, at the image centre."""
+    camera = render_camera(plan.camera)
+    span, zenith = frame_span_deg(camera)
+    known = math.isfinite(span) and math.isfinite(zenith)
+    return {
+        "atmosphere_path": "one view for the whole frame",
+        "one_view_suffices": one_view_suffices(span, zenith) if known else False,
+        "frame_span_deg": span if known else None,
+        "view_zenith_deg": camera.view_zenith_deg,
+        "off_nadir_deg": off_nadir_deg(camera.altitude_m, camera.view_zenith_deg),
+        "slant_range_m": slant_range_m(camera.altitude_m, camera.view_zenith_deg),
+    }
+
+
 def _provenance(
     plan: RunPlan,
     environment: Environment,
@@ -963,8 +1250,10 @@ def _provenance(
     stretch: dict[str, Any],
     renderer: Renderer,
 ) -> Provenance:
-    extra = {
+    blurred = {} if plan.blur is None else {"blur": _blur_record(plan, plan.blur)}
+    extra = blurred | {
         "acquisition": plan.bundle.acquisition.to_dict(),
+        "view_geometry": _view_record(plan),
         "assembly": environment.provenance.to_dict(),
         "surroundings": environment.provenance.environment,
         "labels": labels,
@@ -972,9 +1261,11 @@ def _provenance(
         "class_names": {k: v for k, v in labels.items() if isinstance(v, dict)},
         "layer_notes": {n: t for n, t in LAYER_NOTES.items() if n in _outputs(plan)},
         "renderer": renderer.provenance(),
+        "core": rust_core.core_in_use(),
         "material_pack_sha256": plan.pack_sha256,
         "gap_fills": list(plan.gap_fills),
         "attributions": list(plan.attributions),
+        **_scene_data(plan.bundle.scene),
         "assets": [credit.to_dict() for credit in plan.credits],
         "geometry_problems": list(plan.geometry_problems),
         "quicklook_stretch": stretch,

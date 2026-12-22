@@ -14,6 +14,7 @@ from orss.scene.surface._common import (
     require_non_negative,
     require_seed,
 )
+from orss.scene.surface._tables import stored_table
 from orss.scene.surface.noise import (
     derive_seed,
     lattice_hash,
@@ -54,6 +55,10 @@ def _softmax(z: FloatArray) -> FloatArray:
 @lru_cache(maxsize=128)
 def _offsets(shares: tuple[float, ...], sharpness: float) -> FloatArray:
     """Offsets ``b`` with ``E[softmax(sharpness z + b)] = shares`` for standard normal ``z``."""
+    return stored_table("offsets", (shares, sharpness), lambda: _solve_offsets(shares, sharpness))
+
+
+def _solve_offsets(shares: tuple[float, ...], sharpness: float) -> FloatArray:
     k = len(shares)
     count = 1 << 16
     index = np.arange(count, dtype=np.int64)
@@ -68,8 +73,7 @@ def _offsets(shares: tuple[float, ...], sharpness: float) -> FloatArray:
     for _ in range(200):
         mean = _softmax(sharpness * z + offsets).mean(axis=0)
         offsets += np.log(target / mean)
-    offsets.setflags(write=False)
-    return offsets
+    return np.asarray(offsets, dtype=np.float64)
 
 
 def blend_weights(
@@ -112,4 +116,4 @@ def blend_weights(
     for n in range(k):
         u = uniform_noise(points, derive_seed(seed, 500 + n), scales_m)
         z[:, n] = ndtri(np.clip(u, 1e-6, 1.0 - 1e-6))
-    return _softmax(sharpness * z + _offsets(tuple(shares), float(sharpness)))
+    return _softmax(sharpness * z + _offsets(tuple(map(float, shares)), float(sharpness)))

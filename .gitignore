@@ -45,3 +45,6 @@ studio/playwright-report/
 
 # Reports written by `mise run validate`
 out/
+
+# Rust build output
+rust/target/

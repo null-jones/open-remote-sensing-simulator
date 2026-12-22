@@ -20,6 +20,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from orss.errors import RenderError
 from orss.geo import TerrainSurface
+from orss.render.view_geometry import slant_range_m
 
 __all__ = ["Camera", "direction_vector", "project_points"]
 
@@ -131,7 +132,7 @@ class Camera:
     @property
     def position_m(self) -> FloatArray:
         """Camera position."""
-        distance = self.altitude_m / math.cos(math.radians(self.view_zenith_deg))
+        distance = slant_range_m(self.altitude_m, self.view_zenith_deg)
         to_camera = direction_vector(self.view_zenith_deg, self.view_azimuth_deg)
         out: FloatArray = np.asarray(self.target_m, np.float64) + distance * to_camera
         return out

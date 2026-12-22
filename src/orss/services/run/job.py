@@ -80,6 +80,10 @@ class RenderRunResult(BaseModel):
     key_warnings: tuple[str, ...] = ()
 
 
+#: of the progress bar, where the material library has to be built first
+_LIBRARY_SHARE = 0.5
+
+
 def _in_project(directory: Path) -> bool:
     from orss.services.projects import open_project
 
@@ -98,33 +102,58 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
     from orss.services.run.output import SUMMARY_NAME
     from orss.services.run.pipeline import check_resources
     from orss.services.run.plan import load_run, open_materials
+    from orss.services.run.product import require_product
     from orss.services.run.project import load_project_bundle
+    from orss.services.specs.crosscheck import load_run_bundle
 
     run_path = getattr(parameters, "run_path", None)
     output = context.output_dir
     if output is None:
         raise RunRequestError("render.run needs an output directory")
     context.progress.report(0.0, "reading the documents")
+    said: list[str] = []
+
+    def library(share: float | None) -> None:
+        stage = "Building the material library (only the first time)"
+        if share is not None:
+            stage += f": {share:.0%}"
+        if not said or said[-1] != stage:
+            said.append(stage)
+            context.progress.report(_LIBRARY_SHARE * (share or 0.0), stage)
+
     if context.inputs:
         if run_path is not None:
             raise RunRequestError("give run_name or run_path, not both")
         bundle, base = load_project_bundle(output.parent.parent, context.inputs)
         # before the pack, which can take a minute to load
-        check_resources(estimate_run(bundle, preview=parameters.preview), output)
+        require_product(bundle, preview=parameters.preview)
+        scene_dir = base / bundle.run.scene.path.rpartition("/")[0]
+        estimate = estimate_run(bundle, preview=parameters.preview, scene_dir=scene_dir)
+        check_resources(estimate, output)
         surroundings = bundle.run.surroundings
         source = None if surroundings is None else surroundings.reflectance
-        pack = open_materials(None) if needs_pack(bundle.expanded_scene, source) else None
+        pack = None
+        if needs_pack(bundle.expanded_scene, source):
+            pack = open_materials(
+                None, progress=library, check_cancelled=context.cancel.raise_if_cancelled
+            )
     else:
         if run_path is None:
             raise RunRequestError("submit with run_name, which pins the run's documents")
         if _in_project(output):
             raise RunRequestError("a project's job takes its run by run_name, not by a file path")
-        bundle, pack = load_run(run_path)
         base = Path(run_path).parent
+        documents = load_run_bundle(Path(run_path))
+        scene_dir = base / documents.run.scene.path.rpartition("/")[0]
+        estimate = estimate_run(documents, preview=parameters.preview, scene_dir=scene_dir)
+        check_resources(estimate, output)
+        bundle, pack = load_run(run_path)
+
+    built = _LIBRARY_SHARE if said else 0.0  # the bar does not go back after a build
 
     def progress(fraction: float, stage: str) -> None:
         context.check_output_dir()
-        context.progress.report(fraction, stage)
+        context.progress.report(built + (1.0 - built) * fraction, stage)
 
     report = run_simulation(
         bundle,
@@ -182,10 +211,11 @@ def estimate_render_run(
     try:
         if run_path is None:
             assert root is not None  # noqa: S101 - checked above
-            bundle = load_project_bundle(root, inputs)[0]
+            bundle, base = load_project_bundle(root, inputs)
         else:
-            bundle = load_run_bundle(Path(run_path))
-        estimate = estimate_run(bundle, preview=parameters.preview)
+            bundle, base = load_run_bundle(Path(run_path)), Path(run_path).parent
+        scene_dir = base / bundle.run.scene.path.rpartition("/")[0]
+        estimate = estimate_run(bundle, preview=parameters.preview, scene_dir=scene_dir)
     except (OrssError, OSError):
         # The job itself reports what is wrong; an estimator that raised would stop the submit.
         return CostEstimate(
