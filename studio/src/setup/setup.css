@@ -330,7 +330,7 @@ main > .setup {
   .setup-strip:is(.ui, #ui) {
     gap: var(--ui-4);
     & .setup-card {
-      width: 102px;
+      width: 96px;
       & > span {
         padding-inline: var(--ui-2);
       }
