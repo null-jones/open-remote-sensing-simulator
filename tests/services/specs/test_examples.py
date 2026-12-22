@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from orss.instrument import blur_from_sensor
+from orss.instrument.spec import SensorSpec
 from orss.services.specs.crosscheck import load_run_bundle
 from orss.services.specs.documents import check_text, format_for_path, kind_of, load_file
 from orss.specs.codes import IssueCode
@@ -109,3 +111,18 @@ def test_documented_issue_output_is_current() -> None:
         for i in check_text(document, source="scene.yaml").issues
     ]
     assert shown == produced
+
+
+@pytest.mark.parametrize(
+    "path", sorted((EXAMPLES / "sensors").glob("*.yaml")), ids=lambda p: p.stem
+)
+def test_every_example_sensor_states_a_blur_that_its_pixels_carry(path: Path) -> None:
+    """So that no example produces a remark about sharpness, in `check` or in a run."""
+    sensor = SensorSpec.model_validate(load_file(path))
+    camera, altitude_m = sensor.camera, sensor.platform.altitude_m
+    if camera.type == "gsd":
+        gsd = camera.gsd_m
+    else:
+        gsd = altitude_m * camera.pixel_pitch_um / camera.focal_length_mm / 1000
+    blur = blur_from_sensor(sensor, image_gsd_m=gsd, full_gsd_m=gsd, altitude_m=altitude_m)
+    assert blur.notes([band.id for band in sensor.band_table()]) == ()

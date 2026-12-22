@@ -116,7 +116,10 @@ The live state says:
 - `noise`: the upper estimate of the relative standard error near 550 nm, if the run estimates
   noise; `seconds_left`: rough, null until a tenth of the
   tiles are finished and while finishing; `white`: the stretch in use;
-  `version`, `updated_utc`.
+  `version`, `updated_utc`;
+- `without_blur`: the live picture does not show the sensor's blur. The finished picture does, so
+  it is less sharp. With blur the renderer also traces a margin, which the pictures leave out; the
+  first tile of each row and column is narrower than `tile_px` by it.
 
 Finished tiles use the quicklook's bands and gamma. Two things are only known at the end and are
 estimated until then: the white level (the 99th percentile) and the light from the surroundings,
@@ -196,9 +199,9 @@ simulated image.
   run gives it. A class or id the pack lacks is magenta, with the reason. With no readable pack
   they are placeholder greys and `material_notice` says how to configure one. (The renderer
   does not draw layered surfaces yet; theirs are drawn by the same rule.)
-- The starter pack of `ORSS_OPENSPECLIB_DIR` is built in a separate low-priority process when
-  `orss serve` starts, if it is not cached. A view that needs it waits, outside the image queue,
-  and `GET /material-library` answers `{"building": true}` meanwhile.
+- The starter pack of `ORSS_OPENSPECLIB_DIR` is built in a separate process when `orss serve`
+  starts, if it is not cached. A view that needs it waits, outside the image queue, and
+  `GET /material-library` answers `{"building": true, "share": 0.4}` meanwhile.
 - A test (`tests/services/scene3d/test_against_renderer.py`) casts the renderer's camera rays
   into the GLB and compares each object's base colour with the renderer's
   `surface_reflectance`: at most 0.008 in linear sRGB.

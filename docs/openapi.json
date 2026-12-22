@@ -2426,6 +2426,12 @@
             "description": "of the picture, at most 1024 pixels a side",
             "title": "Width",
             "type": "integer"
+          },
+          "without_blur": {
+            "default": false,
+            "description": "true: the sensor has a blur that the live picture does not show; the finished picture does, and is less sharp",
+            "title": "Without Blur",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2489,6 +2495,17 @@
           "building": {
             "title": "Building",
             "type": "boolean"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share"
           }
         },
         "required": [
@@ -3462,6 +3479,50 @@
         "title": "ProjectSummary",
         "type": "object"
       },
+      "Qualities": {
+        "additionalProperties": false,
+        "description": "A run at each quality it can be asked for.",
+        "properties": {
+          "full": {
+            "$ref": "#/components/schemas/QualityCheck"
+          },
+          "preview": {
+            "$ref": "#/components/schemas/QualityCheck"
+          }
+        },
+        "required": [
+          "preview",
+          "full"
+        ],
+        "title": "Qualities",
+        "type": "object"
+      },
+      "QualityCheck": {
+        "additionalProperties": false,
+        "description": "Whether a run can be simulated at one quality.",
+        "properties": {
+          "can_run": {
+            "title": "Can Run",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "can_run"
+        ],
+        "title": "QualityCheck",
+        "type": "object"
+      },
       "RegionSpectrum": {
         "additionalProperties": false,
         "properties": {
@@ -3710,6 +3771,9 @@
             "title": "Problems",
             "type": "array"
           },
+          "qualities": {
+            "$ref": "#/components/schemas/Qualities"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
@@ -3740,6 +3804,7 @@
           "inputs",
           "summary",
           "counts",
+          "qualities",
           "text",
           "key"
         ],

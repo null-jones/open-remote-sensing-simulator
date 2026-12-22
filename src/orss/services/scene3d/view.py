@@ -975,6 +975,11 @@ def view_of(
     shown: list[ViewObject | ViewGround] = [*infos, ground_info]
     if any(o.colour is None and o.no_colour for o in shown):
         said.append("surfaces in a magenta and black pattern have no colour to show")
+    if estimated := getattr(spectra, "estimated_materials", None):
+        said.append(
+            "the colour of these materials uses a spectrum estimated in part of the visible: "
+            f"{', '.join(escape_text(n, 80) for n in sorted(estimated))}"
+        )
     if run is None and spectra is not None and colours.measured:
         said.append("measured spectra are drawn with seed 0; open a run to see its own draws")
     boxed = [o.id for o in infos if o.placeholder and o.id not in unknown]
