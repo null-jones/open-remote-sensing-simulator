@@ -80,6 +80,12 @@ const STAND_IN = 0xff9a1f;
 const MAX_STAND_IN_OUTLINES = 500;
 /** How far the ground fades out past what is drawn, in its own longer sides. */
 const SKIRT = 2;
+/**
+ * The light that exposure 0 stands for in natural colour, "as simulated": a run's picture shows
+ * an apparent reflectance of 0.4 as white unless the scene has much that is brighter, so the two
+ * are about equally bright.
+ */
+const AS_SIMULATED = 1 / 0.4;
 /** Parts of each of its rounded corners. */
 const CORNER_STEPS = 12;
 /**
@@ -102,6 +108,7 @@ export class Stage {
   private footprint = new Group();
   private surround = new Group();
   private pins = new Group();
+  private stops = 0;
   private sun = new DirectionalLight(0xffffff, 0);
   /** Light from the sky: neutral, full on level surfaces, less on walls, so shapes show. */
   private sky = new HemisphereLight(0xffffff, new Color().setRGB(0.5, 0.5, 0.5), Math.PI);
@@ -138,6 +145,7 @@ export class Stage {
     this.renderer.setClearColor(0x000000, 0);
     // Multiplies linear light by the exposure and nothing else: at 1 a level surface in full
     // sun shows exactly its own colour.
+    this.renderer.toneMappingExposure = AS_SIMULATED;
     this.renderer.toneMapping = LinearToneMapping;
     this.scene.add(this.content, this.surround, this.pins);
     this.scene.add(this.marks, this.selection, this.footprint);
@@ -474,9 +482,16 @@ export class Stage {
     }
   }
 
+  /** Class and material colours are a key, not light: at exposure 0 they are drawn as given. */
+  private expose() {
+    const base = this.mode === 'natural' ? AS_SIMULATED : 1;
+    this.renderer.toneMappingExposure = base * 2 ** this.stops;
+  }
+
   /** Exposure in stops: each one doubles the light. */
   setExposure(stops: number) {
-    this.renderer.toneMappingExposure = 2 ** stops;
+    this.stops = stops;
+    this.expose();
     this.render();
   }
 
@@ -564,6 +579,7 @@ export class Stage {
 
   setMode(mode: Mode) {
     this.mode = mode;
+    this.expose();
     if (!this.info) return;
     this.colourSurround();
     const info = this.info;

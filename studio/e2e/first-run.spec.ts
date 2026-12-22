@@ -27,6 +27,39 @@ async function served(env: Record<string, string | undefined>) {
   return server;
 }
 
+/**
+ * The 3D view from the sensor, as it opens, is about as bright as the run's own picture: the
+ * medians of the two (mostly ground) agree within 10 %.
+ */
+async function asBrightAsSimulated(page: Page, server: Server, run: string) {
+  const api = `${server.url}/api/v1/projects/example`;
+  const made = (await (await page.request.get(`${api}/products`)).json()).products[0];
+  const written = readFileSync(
+    path.join(server.workspace, 'example', path.dirname(made.path), 'quicklook.png'),
+  );
+  await page.goto(`${server.url}/p/example/view3d/run/${run}`);
+  const view = page.getByRole('application');
+  await expect(view).toHaveAttribute('data-detail', 'full', { timeout: 90_000 });
+  await page.getByRole('button', { name: 'From sensor' }).click();
+  const median = async (png: Buffer) =>
+    page.evaluate(async (base64) => {
+      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+      const picture = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const canvas = new OffscreenCanvas(picture.width, picture.height);
+      const context = canvas.getContext('2d')!;
+      context.drawImage(picture, 0, 0);
+      const { data } = context.getImageData(0, 0, picture.width, picture.height);
+      const grey = [];
+      for (let i = 0; i < data.length; i += 4)
+        grey.push(0.2126 * data[i]! + 0.7152 * data[i + 1]! + 0.0722 * data[i + 2]!);
+      return grey.sort((a, b) => a - b)[grey.length >> 1]!;
+    }, png.toString('base64'));
+  const simulated = await median(written);
+  await expect
+    .poll(async () => Math.abs((await median(await view.screenshot())) / simulated - 1))
+    .toBeLessThan(0.1);
+}
+
 const simulate = (page: Page) => page.getByRole('button', { name: 'Simulate' });
 const notice = (page: Page) => page.getByRole('note', { name: 'Material spectra' });
 
@@ -129,6 +162,7 @@ base('the flat site simulates with Mitsuba alone', async ({ page }) => {
       'true',
     );
     await shot(page, '33-flat-site-true-colour');
+    await asBrightAsSimulated(page, server, 'flat_site_sentinel2');
   } finally {
     await server.stop();
     server.dispose();
@@ -219,6 +253,7 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
     await expect(page.getByTestId('stretch')).not.toContainText('as quicklook.png');
     await page.getByRole('button', { name: 'Reset contrast' }).click();
     await expect(page.getByTestId('stretch')).toContainText('as quicklook.png');
+    await asBrightAsSimulated(page, server, 'car_park');
   } finally {
     await server.stop();
     server.dispose();
