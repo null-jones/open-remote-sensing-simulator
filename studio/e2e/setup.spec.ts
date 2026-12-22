@@ -39,20 +39,20 @@ async function still(page: Page, name: string) {
 }
 
 test('air is saved at once, comments kept, and Undo takes it back', async ({ page, request }) => {
-  await flat(request, 'airs');
-  await page.goto('/p/airs');
+  await flat(request, 'su-airs');
+  await page.goto('/p/su-airs');
   await expect(air(page, 'Clear')).toBeChecked();
-  const before = await document(request, 'airs', 'run', RUN);
+  const before = await document(request, 'su-airs', 'run', RUN);
   await choose(page, 'Hazy');
   await expect(toast(page)).toContainText('Saved');
-  const after = await document(request, 'airs', 'run', RUN);
+  const after = await document(request, 'su-airs', 'run', RUN);
   expect(after.data.atmosphere).toMatchObject({ preset: 'midlatitude_summer_hazy' });
   expect(after.revision.number).toBe(before.revision.number + 1);
   expect(after.text).toContain('# The flat calibration site seen by Sentinel-2A');
   await toast(page).getByRole('button', { name: 'Undo' }).click();
   await expect(air(page, 'Clear')).toBeChecked();
   await expect
-    .poll(async () => (await document(request, 'airs', 'run', RUN)).text)
+    .poll(async () => (await document(request, 'su-airs', 'run', RUN)).text)
     .toBe(before.text);
 });
 
@@ -60,8 +60,8 @@ test('the sun by angles is saved in the scene, several changes in order', async 
   page,
   request,
 }) => {
-  await flat(request, 'angles');
-  await page.goto('/p/angles');
+  await flat(request, 'su-angles');
+  await page.goto('/p/su-angles');
   const zenith = page.getByRole('textbox', { name: 'Zenith' });
   await expect(zenith).toHaveValue('35');
   // Faster than the saves: each is made from the one before, and none is a conflict.
@@ -70,17 +70,17 @@ test('the sun by angles is saved in the scene, several changes in order', async 
     await expect(zenith).toHaveValue(value);
   }
   await expect
-    .poll(async () => (await document(request, 'angles', 'scene', 'flat_site')).data.sun)
+    .poll(async () => (await document(request, 'su-angles', 'scene', 'flat_site')).data.sun)
     .toMatchObject({ solar_zenith_deg: 38, solar_azimuth_deg: 150 });
   await expect(toast(page).filter({ hasText: 'elsewhere' })).toHaveCount(0);
-  const scene = await document(request, 'angles', 'scene', 'flat_site');
+  const scene = await document(request, 'su-angles', 'scene', 'flat_site');
   expect(scene.text).toContain('# clockwise from north');
 });
 
 test('time and place are saved with the run', async ({ page, request }) => {
-  await flat(request, 'timed');
-  const run = await document(request, 'timed', 'run', RUN);
-  await request.patch(`/api/v1/projects/timed/documents/run/${RUN}`, {
+  await flat(request, 'su-timed');
+  const run = await document(request, 'su-timed', 'run', RUN);
+  await request.patch(`/api/v1/projects/su-timed/documents/run/${RUN}`, {
     data: {
       patch: {
         acquisition: {
@@ -93,7 +93,7 @@ test('time and place are saved with the run', async ({ page, request }) => {
       author: 'test',
     },
   });
-  await page.goto('/p/timed');
+  await page.goto('/p/su-timed');
   const time = page.getByLabel('Time (UTC)');
   await expect(time).toHaveValue('10:30');
   const sunUp = page.getByRole('region', { name: 'Light', exact: true }).locator('.ui-panel-end');
@@ -102,7 +102,7 @@ test('time and place are saved with the run', async ({ page, request }) => {
   await time.fill('18:00');
   await time.press('Enter');
   await expect
-    .poll(async () => (await document(request, 'timed', 'run', RUN)).data.acquisition.time_utc)
+    .poll(async () => (await document(request, 'su-timed', 'run', RUN)).data.acquisition.time_utc)
     .toBe('2024-06-21T18:00:00Z');
   await expect(sunUp).not.toHaveText(noonish!);
   await expect(page.getByRole('img', { name: /^Sun \d+° above the horizon$/ })).toBeVisible();
@@ -114,19 +114,19 @@ test('time and place are saved with the run', async ({ page, request }) => {
   await latitude.fill('10');
   await latitude.press('Enter');
   await expect
-    .poll(async () => (await document(request, 'timed', 'run', RUN)).data.acquisition.place)
+    .poll(async () => (await document(request, 'su-timed', 'run', RUN)).data.acquisition.place)
     .toMatchObject({ latitude_deg: 10, longitude_deg: -0.1 });
 });
 
 test('a change by somebody else is not written over', async ({ page, request }) => {
-  await flat(request, 'clash');
-  await page.goto('/p/clash');
+  await flat(request, 'su-clash');
+  await page.goto('/p/su-clash');
   await expect(air(page, 'Clear')).toBeChecked();
   // Somebody else saves between what is shown here and this change arriving.
   await page.route(`**/documents/run/${RUN}`, async (route) => {
     if (route.request().method() === 'PATCH') {
-      const now = await document(request, 'clash', 'run', RUN);
-      await request.patch(`/api/v1/projects/clash/documents/run/${RUN}`, {
+      const now = await document(request, 'su-clash', 'run', RUN);
+      await request.patch(`/api/v1/projects/su-clash/documents/run/${RUN}`, {
         data: {
           patch: { seed: 7 },
           patch_format: 'merge_patch',
@@ -140,7 +140,7 @@ test('a change by somebody else is not written over', async ({ page, request }) 
   await choose(page, 'Hazy');
   await expect(toast(page)).toContainText('Changed elsewhere');
   await expect(air(page, 'Clear')).toBeChecked();
-  const kept = await document(request, 'clash', 'run', RUN);
+  const kept = await document(request, 'su-clash', 'run', RUN);
   expect(kept.data.seed).toBe(7);
   expect(kept.data.atmosphere).toMatchObject({ preset: 'midlatitude_summer_clear' });
 });
@@ -149,8 +149,8 @@ test('an unsaved edit in the editor turns the controls off and leads there', asy
   page,
   request,
 }) => {
-  await flat(request, 'drafty');
-  await page.goto(`/p/drafty/documents/run/${RUN}`);
+  await flat(request, 'su-drafty');
+  await page.goto(`/p/su-drafty/documents/run/${RUN}`);
   await page.locator('.cm-line', { hasText: 'seed:' }).click();
   await page.keyboard.press('End');
   await page.keyboard.type('1');
@@ -170,8 +170,8 @@ test('Simulate is quick until there is a picture, then keeps the last choice', a
   const server = new Server(await freePort(), {}, false);
   await server.start();
   const request = await playwright.request.newContext({ baseURL: server.url });
-  await flat(request, 'runs');
-  await page.goto(`${server.url}/p/runs`);
+  await flat(request, 'su-runs');
+  await page.goto(`${server.url}/p/su-runs`);
   const quick = page.getByRole('radio', { name: /^Quick · \d+ (s|min)$/ });
   const full = page.getByRole('radio', { name: /^Full · \d+ (s|min)$/ });
   await expect(quick).toBeChecked();
@@ -190,7 +190,7 @@ test('Simulate is quick until there is a picture, then keeps the last choice', a
   expect(await submitted()).toContain('at 8 samples');
   await expect(page).toHaveURL(/\/runs\/.+/);
   await expect(page.getByRole('link', { name: 'Open image' })).toBeVisible({ timeout: 120_000 });
-  await page.goto(`${server.url}/p/runs`);
+  await page.goto(`${server.url}/p/su-runs`);
   await choose(page, 'Full');
   await expect(full).toBeChecked();
   await page.reload();
@@ -201,8 +201,8 @@ test('Simulate is quick until there is a picture, then keeps the last choice', a
 });
 
 test('every band of the sensor stands on the strip', async ({ page, request }) => {
-  await flat(request, 'bands');
-  await page.goto('/p/bands');
+  await flat(request, 'su-bands');
+  await page.goto('/p/su-bands');
   await expect(page.getByRole('img', { name: '13 bands from 442.7 to 2202.4 nm' })).toBeVisible();
   await expect(page.locator('.setup-bands rect')).toHaveCount(13);
   const strip = page.locator('.setup-strip');
@@ -212,20 +212,20 @@ test('every band of the sensor stands on the strip', async ({ page, request }) =
 });
 
 test('the air, the sun and Simulate by keyboard alone', async ({ page, request }) => {
-  await flat(request, 'keyed');
-  await page.goto('/p/keyed');
+  await flat(request, 'su-keyed');
+  await page.goto('/p/su-keyed');
   await expect(simulate(page)).toBeEnabled();
   await air(page, 'Clear').focus();
   await page.keyboard.press('ArrowRight');
   await expect
-    .poll(async () => (await document(request, 'keyed', 'run', RUN)).data.atmosphere.preset)
+    .poll(async () => (await document(request, 'su-keyed', 'run', RUN)).data.atmosphere.preset)
     .toBe('midlatitude_summer_hazy');
   await page.getByRole('textbox', { name: 'Azimuth' }).focus();
   await page.keyboard.press('ArrowUp');
   await expect
     .poll(
       async () =>
-        (await document(request, 'keyed', 'scene', 'flat_site')).data.sun.solar_azimuth_deg,
+        (await document(request, 'su-keyed', 'scene', 'flat_site')).data.sun.solar_azimuth_deg,
     )
     .toBe(155);
   await toast(page).getByRole('button', { name: 'Undo' }).focus();
@@ -233,7 +233,7 @@ test('the air, the sun and Simulate by keyboard alone', async ({ page, request }
   await expect
     .poll(
       async () =>
-        (await document(request, 'keyed', 'scene', 'flat_site')).data.sun.solar_azimuth_deg,
+        (await document(request, 'su-keyed', 'scene', 'flat_site')).data.sun.solar_azimuth_deg,
     )
     .toBe(150);
 });
@@ -248,8 +248,8 @@ for (const [width, height] of [
     request,
   }) => {
     await page.setViewportSize({ width, height });
-    await flat(request, `wide-${width}`);
-    await page.goto(`/p/wide-${width}`);
+    await flat(request, `su-wide-${width}`);
+    await page.goto(`/p/su-wide-${width}`);
     await expect(simulate(page)).toBeEnabled();
     await still(page, `70-setup-${width}`);
     await expect(simulate(page)).toBeInViewport({ ratio: 1 });
@@ -279,8 +279,8 @@ for (const [width, height] of [
 }
 
 test('each sensor card shows the ground at its own pixel size', async ({ page, request }) => {
-  await flat(request, 'cards');
-  await page.goto('/p/cards');
+  await flat(request, 'su-cards');
+  await page.goto('/p/su-cards');
   // 48 m of ground: 5 pixels of 10 m, 2 of 30 m, 48 of 1 m and all 420 the picture has at 8 cm.
   for (const [file, columns] of [
     ['uav_multispectral', 420],
@@ -297,16 +297,16 @@ test('choosing a sensor copies it in, writes the run, and Undo takes it back', a
   page,
   request,
 }) => {
-  await flat(request, 'sensor');
-  await page.goto('/p/sensor');
+  await flat(request, 'su-sensor');
+  await page.goto('/p/su-sensor');
   const drone = card(page, 'uav_multispectral');
   await expect(drone).toBeEnabled();
   await drone.click();
   await expect(drone).toHaveAttribute('aria-pressed', 'true');
   await expect(toast(page)).toContainText('Saved');
-  const run = async () => (await document(request, 'sensor', 'run', RUN)).data;
+  const run = async () => (await document(request, 'su-sensor', 'run', RUN)).data;
   expect((await run()).sensor).toMatchObject({ path: 'sensors/uav_multispectral.yaml' });
-  expect((await document(request, 'sensor', 'sensor', 'uav_multispectral')).data.kind).toBe(
+  expect((await document(request, 'su-sensor', 'sensor', 'uav_multispectral')).data.kind).toBe(
     'sensor',
   );
   await expect(page.locator('.setup-strip')).toContainText('1 px = 8 cm');
@@ -316,23 +316,23 @@ test('choosing a sensor copies it in, writes the run, and Undo takes it back', a
 });
 
 test('a sensor chosen again is flown as it was when left', async ({ page, request }) => {
-  await flat(request, 'back');
-  await saveExample(request, 'back', 'sensor', 'uav_multispectral');
+  await flat(request, 'su-back');
+  await saveExample(request, 'su-back', 'sensor', 'uav_multispectral');
   // The drone at 180 m, not its own 120 m.
-  const patched = await request.patch(`/api/v1/projects/back/documents/run/${RUN}`, {
+  const patched = await request.patch(`/api/v1/projects/su-back/documents/run/${RUN}`, {
     data: {
       patch: {
         sensor: { path: 'sensors/uav_multispectral.yaml', preset: null },
         acquisition: { sensor_altitude_m: 180 },
       },
       patch_format: 'merge_patch',
-      base_revision: (await document(request, 'back', 'run', RUN)).revision.revision_id,
+      base_revision: (await document(request, 'su-back', 'run', RUN)).revision.revision_id,
       author: 'test',
       dry_run: false,
     },
   });
   expect(patched.ok()).toBe(true);
-  await page.goto('/p/back');
+  await page.goto('/p/su-back');
   const drone = card(page, 'uav_multispectral');
   await expect(drone).toContainText('12 cm');
   await card(page, 'sentinel2a_msi').click();
@@ -342,13 +342,13 @@ test('a sensor chosen again is flown as it was when left', async ({ page, reques
   await drone.click();
   await expect(drone).toHaveAttribute('aria-pressed', 'true');
   await expect
-    .poll(async () => (await document(request, 'back', 'run', RUN)).data.acquisition)
+    .poll(async () => (await document(request, 'su-back', 'run', RUN)).data.acquisition)
     .toMatchObject({ sensor_altitude_m: 180 });
 });
 
 test('choosing a scene by keyboard copies it in and shows it', async ({ page, request }) => {
-  await flat(request, 'scenes');
-  await page.goto('/p/scenes');
+  await flat(request, 'su-scenes');
+  await page.goto('/p/su-scenes');
   const more = page.getByRole('button', { name: 'Other scenes' });
   await more.focus();
   await page.keyboard.press('Enter');
@@ -360,7 +360,7 @@ test('choosing a scene by keyboard copies it in and shows it', async ({ page, re
   await page.keyboard.press('Enter');
   await expect(orchard).toHaveAttribute('aria-pressed', 'true');
   await expect(toast(page)).toContainText('Saved');
-  const run = await document(request, 'scenes', 'run', RUN);
+  const run = await document(request, 'su-scenes', 'run', RUN);
   expect(run.data.scene).toMatchObject({ path: 'scenes/orchard.yaml' });
   // The picture and the check follow.
   await expect(page.locator('canvas[data-detail="full"]')).toBeAttached();
@@ -371,8 +371,8 @@ test('the view refits to its new width until the camera has been moved', async (
   page,
   request,
 }) => {
-  await flat(request, 'refit');
-  await page.goto('/p/refit');
+  await flat(request, 'su-refit');
+  await page.goto('/p/su-refit');
   const canvas = page.locator('canvas[data-detail="full"]');
   await expect(canvas).toBeAttached();
   const camera = () =>
@@ -400,8 +400,8 @@ test('the view refits to its new width until the camera has been moved', async (
 
 test('Set up shows at most 45 words', async ({ page, request }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await flat(request, 'words');
-  await page.goto('/p/words');
+  await flat(request, 'su-words');
+  await page.goto('/p/su-words');
   await expect(page.getByRole('radio', { name: /^Full · / })).toBeAttached();
   const words = await page.evaluate(() => {
     const seen: string[] = [];
