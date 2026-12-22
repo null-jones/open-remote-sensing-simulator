@@ -463,8 +463,14 @@ def _view_of(corners: FloatArray, camera: Camera) -> _View:
 
 
 def _visibility(
-    items: Instances, camera: Camera, view: _View, entry_of: Sequence[str | None], found: _Found
+    items: Instances,
+    camera: Camera,
+    view: _View,
+    entry_of: Sequence[str | None],
+    found: _Found,
+    mapped: bool = False,
 ) -> None:
+    """``mapped``: the scene is built from a map, and is meant to reach outside the image."""
     footprint = camera.footprint()
     where = ""
     if footprint is not None:
@@ -502,14 +508,18 @@ def _visibility(
             lost &= ~of_entry
     chosen = np.flatnonzero(lost)
     if len(chosen):
+        # A scene much larger than the image is meant to reach outside it: say how many,
+        # and mark none.
+        larger = mapped or _spans_far(items, camera)
         found.add(
             "out_of_view",
             f"{_plural(len(chosen))} entirely outside the image ({where})",
-            [names[k] for k in chosen],
+            [] if larger else [names[k] for k in chosen],
             [f"{names[k]} at {_at(items.center[parts[names[k]][0]])}" for k in chosen[:_EXAMPLES]],
             "Move them inside, raise the altitude or widen the view, or move the image with "
             "acquisition.scene_centre_offset_m",
-            lines=_each([names[k] for k in chosen], "is outside the image"),
+            count=len(chosen),
+            lines=() if larger else _each([names[k] for k in chosen], "is outside the image"),
         )
     biggest = np.array([np.max(view.pixels[parts[n]]) for n in names])  # NaN: partly behind
     small = np.flatnonzero(~out & (biggest < MIN_PIXELS))
@@ -530,6 +540,15 @@ def _visibility(
             "them only as part of mixed pixels",
             lines=_each([names[k] for k in small], "is smaller than a pixel"),
         )
+
+
+def _spans_far(items: Instances, camera: Camera) -> bool:
+    footprint = camera.footprint()
+    if footprint is None:
+        return False
+    image = np.ptp(np.array(footprint), axis=0)
+    objects = items.high[:, :2].max(axis=0) - items.low[:, :2].min(axis=0)
+    return bool(objects.max() > SCENE_MUCH_LARGER * image.max())
 
 
 def _scale(items: Instances, camera: Camera, found: _Found) -> None:
@@ -731,7 +750,8 @@ def check_geometry(
                 if scatter_ids
                 else [None] * total
             )
-            _visibility(items, camera, view, entry_of, found)
+            mapped = scene.provenance is not None
+            _visibility(items, camera, view, entry_of, found, mapped)
             if not view.outside.all():
                 _scale(items, camera, found)
             if sun is not None:

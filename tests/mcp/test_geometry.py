@@ -176,3 +176,23 @@ def test_sun_path_gives_hourly_angles_and_the_day_edges(project: Call) -> None:
     assert len(path["points"]) == 25
     assert path["sunrise_utc"] < "05:00" < "19:00" < path["sunset_utc"]
     assert project("sun_path", date="2024-06-21", latitude_deg=99, longitude_deg=0).is_error
+
+
+def test_a_run_too_large_only_at_full_quality_says_so_per_quality(project: Call) -> None:
+    """WP-1.17a."""
+    bands = {"type": "regular", "start_nm": 450, "stop_nm": 850, "step_nm": 10, "fwhm_nm": 12}
+    camera = {"type": "gsd", "gsd_m": 0.3, "swath_m": 4915.2}
+    _patch(
+        project,
+        "sensor",
+        [
+            {"op": "replace", "path": "/bands", "value": bands},
+            {"op": "replace", "path": "/camera", "value": camera},
+        ],
+    )
+    checked = project("check_documents", project="demo").data
+    assert checked["valid"]
+    qualities = checked["runs"][0]["qualities"]
+    assert qualities["preview"] == {"can_run": True}
+    assert not qualities["full"]["can_run"]
+    assert "for one layer" in qualities["full"]["reason"]

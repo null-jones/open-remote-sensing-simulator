@@ -78,9 +78,11 @@ from orss.io._fs import (
 from orss.io._json import JSONValue, freeze_json, strict_loads, thaw_json
 from orss.io.limits import (
     DEFAULT_READ_LIMITS,
+    LimitProblem,
     ReadLimits,
     check_layer_size,
-    check_writable_layer,
+    layer_problems,
+    metadata_problems,
     stored_chunk_limit,
 )
 from orss.io.product import (
@@ -110,6 +112,7 @@ __all__ = [
     "ZarrProduct",
     "default_chunk_shape",
     "read_zarr",
+    "store_problems",
     "write_zarr",
 ]
 
@@ -328,13 +331,11 @@ def _copy_layer(
         )
 
 
-def _chunks_for(
-    layer: LayerSource, dtype: np.dtype[Any], chunk_side: int | None
-) -> tuple[int, ...]:
+def _chunks_for(shape: tuple[int, ...], itemsize: int, chunk_side: int | None) -> tuple[int, ...]:
     if chunk_side is None:
-        return default_chunk_shape(layer.shape, dtype.itemsize)
-    side = (min(chunk_side, layer.shape[0]), min(chunk_side, layer.shape[1]))
-    return (*side, *layer.shape[2:])
+        return default_chunk_shape(shape, itemsize)
+    side = (min(chunk_side, shape[0]), min(chunk_side, shape[1]))
+    return (*side, *shape[2:])
 
 
 def _store_entries(shape: tuple[int, ...], chunks: tuple[int, ...]) -> int:
@@ -345,42 +346,71 @@ def _store_entries(shape: tuple[int, ...], chunks: tuple[int, ...]) -> int:
     return 3 + dirs + math.prod(grid)
 
 
+def store_problems(
+    layers: Sequence[tuple[str, tuple[int, ...], int]],
+    *,
+    limits: ReadLimits | None = None,
+    chunk_side: int | None = None,
+) -> list[LimitProblem]:
+    """Everything a reader with ``limits`` (default :data:`~orss.io.limits.DEFAULT_READ_LIMITS`)
+    would refuse in the sizes of a store, from ``(name, shape, stored item size)`` per layer
+    alone: number of layers, dimensions, layer bytes, chunk bytes and files.
+
+    :func:`write_zarr` refuses with the first of these, and a run is refused with them when it
+    is planned, so the two cannot disagree.
+    """
+    limits = DEFAULT_READ_LIMITS if limits is None else limits
+    found: list[LimitProblem] = []
+    if len(layers) > limits.max_layers:
+        message = (
+            f"{len(layers)} layers exceed ReadLimits.max_layers = {limits.max_layers}, "
+            "which readers apply by default; this product could not be read back"
+        )
+        found.append(LimitProblem("max_layers", None, len(layers), limits.max_layers, message))
+    entries = 1  # the group's zarr.json
+    for name, shape, itemsize in layers:
+        found += layer_problems(name, shape, itemsize, limits)
+        chunks = _chunks_for(shape, itemsize, chunk_side)
+        chunk_bytes = math.prod(chunks) * itemsize
+        if chunk_bytes > limits.max_chunk_bytes:
+            message = (
+                f"layer {name!r}: chunks of {chunks} are {chunk_bytes} bytes, above "
+                f"ReadLimits.max_chunk_bytes = {limits.max_chunk_bytes}, which readers apply by "
+                "default; use a smaller chunk_side"
+            )
+            found.append(
+                LimitProblem("max_chunk_bytes", name, chunk_bytes, limits.max_chunk_bytes, message)
+            )
+        before = entries
+        entries += _store_entries(shape, chunks)
+        if before <= limits.max_files < entries:
+            message = (
+                f"layer {name!r}: the store would hold more than ReadLimits.max_files = "
+                f"{limits.max_files} files and directories (chunks of {chunks}), which readers "
+                "apply by default; use a larger chunk_side"
+            )
+            found.append(LimitProblem("max_files", name, entries, limits.max_files, message))
+    return found
+
+
 def _check_writable(
     product: ProductSource, keep_dtype: bool, chunk_side: int | None
 ) -> dict[str, tuple[np.dtype[Any], tuple[int, ...]]]:
     """Everything a reader would refuse, found before anything is written: layer metadata (the
-    same function the reader uses), dimensions and sizes, chunk sizes and the number of files,
-    all against :data:`~orss.io.limits.DEFAULT_READ_LIMITS`. Returns each layer's stored dtype
-    and chunk shape."""
-    limits = DEFAULT_READ_LIMITS
-    if len(product.layers) > limits.max_layers:
-        raise InvalidProductError(
-            f"{len(product.layers)} layers exceed ReadLimits.max_layers = {limits.max_layers}, "
-            "which readers apply by default; this product could not be read back"
-        )
-    plan: dict[str, tuple[np.dtype[Any], tuple[int, ...]]] = {}
-    entries = 1  # the group's zarr.json
+    same function the reader uses) and sizes (:func:`store_problems`). Returns each layer's
+    stored dtype and chunk shape."""
+    dtypes: dict[str, np.dtype[Any]] = {}
     for layer in product.layers:
         check_layer_source(layer)
-        dtype = _stored_dtype(layer, keep_dtype)
-        check_writable_layer(layer.name, tuple(layer.shape), dtype.itemsize)
-        chunks = _chunks_for(layer, dtype, chunk_side)
-        chunk_bytes = math.prod(chunks) * dtype.itemsize
-        if chunk_bytes > limits.max_chunk_bytes:
-            raise InvalidProductError(
-                f"layer {layer.name!r}: chunks of {chunks} are {chunk_bytes} bytes, above "
-                f"ReadLimits.max_chunk_bytes = {limits.max_chunk_bytes}, which readers apply by "
-                "default; use a smaller chunk_side"
-            )
-        entries += _store_entries(tuple(layer.shape), chunks)
-        if entries > limits.max_files:
-            raise InvalidProductError(
-                f"layer {layer.name!r}: the store would hold more than ReadLimits.max_files = "
-                f"{limits.max_files} files and directories (chunks of {chunks}), which readers "
-                "apply by default; use a larger chunk_side"
-            )
-        plan[layer.name] = (dtype, chunks)
-    return plan
+        dtypes[layer.name] = _stored_dtype(layer, keep_dtype)
+    declared = [
+        (layer.name, tuple(layer.shape), dtypes[layer.name].itemsize) for layer in product.layers
+    ]
+    for problem in store_problems(declared, chunk_side=chunk_side):
+        raise InvalidProductError(problem.message)
+    return {
+        name: (dtypes[name], _chunks_for(shape, size, chunk_side)) for name, shape, size in declared
+    }
 
 
 def _refuse_source_overwrite(product: ProductSource, target: Path) -> None:
@@ -497,6 +527,9 @@ def write_zarr(
                 config={"write_empty_chunks": True},
             )
             _copy_layer(layer, array, chunks, dtype)
+        written = ["zarr.json", *(f"{n}/zarr.json" for n in product.names)]
+        for problem in metadata_problems({n: (tmp / n).stat().st_size for n in written}):
+            raise InvalidProductError(problem.message)
     return target
 
 

@@ -25,3 +25,4 @@ detector:
   bit_depth: 14
 optics:
   aperture_diameter_mm: 25
+  blur: {type: parts, diffraction: true, gaussian_px: 0.3}  # illustrative, not a measurement
