@@ -276,6 +276,13 @@ input[type='radio'] {
   flex: 1;
   min-width: 0;
 }
+/* A stage's one h1 is in the frame; a page's own title looks as it did. */
+.page-head h2 {
+  font-size: 15px;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--text);
+}
 .page-head {
   display: flex;
   gap: 10px;
@@ -394,6 +401,11 @@ a.stretch::after {
 }
 .field > * {
   font-weight: 400;
+}
+.field-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .field small {
   color: var(--muted);
@@ -545,6 +557,11 @@ a.stretch::after {
   border-top: 1px solid var(--line);
   padding: 6px 12px;
   background: var(--panel);
+}
+.problems-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .problems ul {
   list-style: none;

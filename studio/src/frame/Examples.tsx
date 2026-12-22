@@ -1,6 +1,5 @@
 import { Failure } from '../components/ui';
 import { useExample, useServerMaterials, type ExampleName } from '../components/useExample';
-import { EXAMPLES } from '../lib/example';
 import { Button } from '../ui';
 
 const LABELS: Record<ExampleName, string> = {
@@ -22,7 +21,6 @@ export function Examples({ taken, main }: { taken: string[]; main?: boolean }) {
           kind={main && i === 0 ? 'main' : 'plain'}
           disabled={example.isPending}
           onClick={() => example.start(which)}
-          title={EXAMPLES[which].description}
         >
           {LABELS[which]}
         </Button>

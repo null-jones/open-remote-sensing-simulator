@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 
 import type { Page } from '@playwright/test';
 
-import { createProject, expect, shot, test } from './server';
+import { createProject, expect, nextTheme, shot, test } from './server';
 
 test.beforeAll(async ({ playwright, server }) => {
   const request = await playwright.request.newContext({ baseURL: server.url });
@@ -88,7 +88,7 @@ test('no data is never a number, on screen or in the file', async ({ page }) => 
   await expect(page.locator('.nodata-key')).toContainText('no data');
   for (const theme of ['Dark', 'Light']) {
     // The journeys start dark.
-    if (theme === 'Light') await page.getByRole('button', { name: 'Light theme' }).click();
+    if (theme === 'Light') await nextTheme(page);
     await shot(page, `22-no-data-hatch-${theme.toLowerCase()}`);
   }
 });

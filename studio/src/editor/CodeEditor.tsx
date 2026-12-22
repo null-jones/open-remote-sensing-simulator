@@ -133,7 +133,11 @@ export function CodeEditor(props: {
             ...defaultKeymap,
             indentWithTab,
           ]),
-          EditorView.contentAttributes.of({ 'aria-label': latest.current.label }),
+          EditorView.contentAttributes.of({
+            'aria-label': latest.current.label,
+            // Tab indents here: whoever cannot see the note on keys is told the way out.
+            'aria-description': 'Press Escape, then Tab, to leave the editor.',
+          }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !following.current)
               latest.current.onChange(update.state.doc.toString());

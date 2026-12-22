@@ -1,13 +1,15 @@
 import { useId, useRef, useState } from 'react';
 
 import { Link, projectHref, when } from '../components/ui';
-import { jobOf, jobTitle } from '../lib/jobs';
-import { Button, icons } from '../ui';
+import { EXAMPLES } from '../lib/example';
+import { jobTitle } from '../lib/jobs';
+import { Button, icons, Info } from '../ui';
 import { Examples } from './Examples';
 import { NewProject } from './NewProject';
 import { stageHref } from './stages';
 import { useProjects } from './useProjects';
 import { useWork } from './useWork';
+import { runHref } from './work';
 
 const EARLIER = 6;
 
@@ -60,29 +62,35 @@ function Contents({ slug, onNew }: { slug: string; onNew: () => void }) {
         <section aria-label="Earlier runs">
           <h2>Earlier runs</h2>
           <ul>
-            {jobs.slice(0, EARLIER).map((job) => {
-              const image = job.state === 'succeeded' && products.find((p) => jobOf([job], p.path));
-              return (
-                <li key={job.job_id}>
-                  <Link
-                    to={
-                      image
-                        ? projectHref(slug, 'images', image.product_id)
-                        : projectHref(slug, 'runs', job.job_id)
-                    }
-                  >
-                    <span>{jobTitle(job)}</span>
-                    <span className="ui-label">
-                      {job.state === 'succeeded' ? when(job.submitted_utc) : job.state}
-                    </span>
-                  </Link>
-                </li>
-              );
-            })}
+            {jobs.slice(0, EARLIER).map((job) => (
+              <li key={job.job_id}>
+                <Link to={runHref(slug, job, products)}>
+                  <span>{jobTitle(job)}</span>
+                  <span className="ui-label">
+                    {job.state === 'succeeded' ? when(job.submitted_utc) : job.state}
+                  </span>
+                </Link>
+              </li>
+            ))}
           </ul>
           {jobs.length > EARLIER && <Link to={stageHref(slug, 'simulate')}>All runs</Link>}
         </section>
       )}
+      <section aria-label="New" data-ui-about>
+        <div className="ui-row frame-head">
+          <h2>New</h2>
+          <Info title="Examples">
+            <p>Car park: {EXAMPLES.carPark.description}</p>
+            <p>Flat site: {EXAMPLES.flatSite.description}</p>
+          </Info>
+        </div>
+        <div className="frame-new">
+          <Button onClick={onNew} icon={<icons.PlusIcon />}>
+            New project
+          </Button>
+          <Examples taken={all.map((p) => p.slug ?? '')} />
+        </div>
+      </section>
       <section aria-label="Projects">
         <h2>Projects</h2>
         {all.length > 8 && (
@@ -96,8 +104,12 @@ function Contents({ slug, onNew }: { slug: string; onNew: () => void }) {
         )}
         <ul>
           {[...all]
-            // The open one first: it is what the others are chosen against.
-            .sort((a, b) => Number(b.slug === slug) - Number(a.slug === slug))
+            // The open one first, as what the others are chosen against; then the newest.
+            .sort(
+              (a, b) =>
+                Number(b.slug === slug) - Number(a.slug === slug) ||
+                b.created_utc.localeCompare(a.created_utc),
+            )
             .filter((p) => `${p.name} ${p.slug}`.toLowerCase().includes(needle))
             .map((p) => (
               <li key={p.slug}>
@@ -109,15 +121,6 @@ function Contents({ slug, onNew }: { slug: string; onNew: () => void }) {
             ))}
         </ul>
         <Link to="/">All projects</Link>
-      </section>
-      <section aria-label="New">
-        <h2>New</h2>
-        <div className="frame-new">
-          <Button onClick={onNew} icon={<icons.PlusIcon />}>
-            New project
-          </Button>
-          <Examples taken={all.map((p) => p.slug ?? '')} />
-        </div>
       </section>
     </>
   );

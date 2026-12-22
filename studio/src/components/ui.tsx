@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, type ReactNode } from 'react';
 
 import { ApiFailure, Unreachable } from '../api/client';
 import { href, navigate } from '../lib/router';
+import { opensElsewhere } from '../ui/click';
 
 export function Link(props: {
   to: string;
@@ -26,7 +27,7 @@ export function Link(props: {
       data-newest={props.newest || undefined}
       aria-current={props.current ? 'page' : undefined}
       onClick={(event) => {
-        if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+        if (opensElsewhere(event)) return;
         event.preventDefault();
         navigate(props.to);
       }}

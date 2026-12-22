@@ -1,5 +1,7 @@
 import { useId, type ReactNode } from 'react';
 
+import { opensElsewhere } from './click';
+
 export type Stage<T extends string> = {
   id: T;
   label: string;
@@ -21,7 +23,8 @@ export type Stage<T extends string> = {
 /** The stages of the work, in order. A bar at the bottom on a phone. */
 export function StageRail<T extends string>(props: {
   stages: readonly Stage<T>[];
-  current: T;
+  /** None while it is not yet known which stage is shown. */
+  current?: T;
   onGo: (id: T) => void;
   top?: ReactNode;
   children?: ReactNode;
@@ -91,7 +94,7 @@ function StageItem<T extends string>(props: {
       aria-current={props.current ? 'page' : undefined}
       aria-describedby={props.saysId}
       onClick={(event) => {
-        if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+        if (opensElsewhere(event)) return;
         event.preventDefault();
         props.onGo();
       }}

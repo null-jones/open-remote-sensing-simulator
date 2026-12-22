@@ -1,25 +1,18 @@
 /** The next step on Set up, until that stage has its own panel: simulate the run it shows. */
 import { useQuery } from '@tanstack/react-query';
 
-import { api, unwrap } from '../api/client';
 import { useRunReport } from '../checks/report';
 import { useSimulate } from '../checks/useSimulate';
 import { MaterialsNotice } from '../components/MaterialsNotice';
 import { Failure } from '../components/ui';
+import { documentsQuery } from '../lib/documents';
 import { defaultSource } from '../lib/sources';
 import { Button, icons } from '../ui';
+import { useCannotSimulate } from './useCannotSimulate';
 
 /** The run Set up shows: the one in the address, or the one it opens with. */
 export function useShownRun(slug: string, kind?: string, name?: string) {
-  const documents = useQuery({
-    queryKey: ['documents', slug],
-    queryFn: () =>
-      unwrap(
-        api.GET('/api/v1/projects/{slug}/documents', {
-          params: { path: { slug }, query: { limit: 1000 } },
-        }),
-      ),
-  });
+  const documents = useQuery(documentsQuery(slug));
   const all = documents.data?.documents ?? [];
   const shown = kind && name ? { kind, name } : defaultSource(all);
   if (shown?.kind !== 'run') return undefined;
@@ -32,7 +25,13 @@ export function useSetUpRun(slug: string, run?: { name: string; stamp: string })
   const name = run?.name ?? '';
   const report = useRunReport(slug, name, run?.stamp ?? '', !!run);
   const simulate = useSimulate(slug, name, run?.stamp ?? '', false, !!run);
-  return { ...simulate, problem: report.data?.materials_problem };
+  const { offline, reason } = useCannotSimulate(!!run);
+  return {
+    ...simulate,
+    disabled: simulate.disabled || offline || !!reason,
+    reason,
+    problem: report.data?.materials_problem,
+  };
 }
 
 export function SimulateButton({ run }: { run: ReturnType<typeof useSetUpRun> }) {
@@ -47,7 +46,12 @@ export function SimulateButton({ run }: { run: ReturnType<typeof useSetUpRun> })
 export function Refusal({ run }: { run: ReturnType<typeof useSetUpRun> }) {
   return (
     <>
-      {run.problem && <MaterialsNotice problem={run.problem} />}
+      {run.reason && (
+        <div className="notice" role="note">
+          {run.reason}
+        </div>
+      )}
+      {run.problem && !run.reason && <MaterialsNotice problem={run.problem} />}
       {run.error && <Failure title="Not started." error={run.error} />}
     </>
   );
