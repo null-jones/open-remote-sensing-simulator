@@ -1,23 +1,30 @@
-"""Finding spectra and models by itself, in a source checkout.
+"""Finding spectra, models, the measured sun and the gas table by itself, in a source checkout.
 
 ``orss serve`` uses what is found and ``orss doctor`` reports it; nothing else calls this, so
 library code, command-line runs and the tests read only what their environment names.
 
-The rules (WP-2.0f):
+The rules (WP-2.0f, 2.0g):
 
 * Only in a source checkout, recognised from where the installed package is (``<root>/src/orss``
   beside the ORSS ``pyproject.toml``), never from the current directory.
 * A variable that is set, even to nothing, wins: with ``ORSS_ASSET_LIBRARY`` set no models are
-  looked for, with ``ORSS_MATERIAL_PACK`` or ``ORSS_OPENSPECLIB_DIR`` set no spectra.
+  looked for, with ``ORSS_MATERIAL_PACK`` or ``ORSS_OPENSPECLIB_DIR`` set no spectra, and so
+  for ``ORSS_SOLAR_SPECTRUM`` and ``ORSS_GAS_TABLE``.
 * Spectra: the highest ``data/openspeclib/vX.Y.Z`` that holds every file the starter pack needs.
   A git worktree without one looks in the main checkout's ``data``.
 * Models: ``<root>/../open-remote-sensing-assets/assets``, only if that folder's
   ``pyproject.toml`` names the ORSS asset package, the library loads, and the folders belong to
   this user (or root) and nobody else can write to them: they are outside the checkout.
+* Measured sun: the TSIS-1 file in ``data/solar`` (the main checkout's, for a worktree), if the
+  ``solar`` extra is installed and it reads.
+* Gas table: ``data/hitran/gas_table.npz``, likewise. It is opened and judged (it loads, its
+  checksum holds, it has ozone and covers 400 to 2500 nm), one that fails is named, and a good
+  one is used only with :data:`GAS_BY_DEFAULT`; otherwise the line says where it is.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import re
 import stat
@@ -38,7 +45,9 @@ __all__ = [
     "components",
     "doctor_report",
     "find_data",
+    "gas_table_problem",
     "library_loads",
+    "sun_problem",
     "use_found_data",
 ]
 
@@ -47,6 +56,17 @@ RELEASE_VARIABLE = "ORSS_OPENSPECLIB_DIR"
 PACK_VARIABLE = "ORSS_MATERIAL_PACK"
 ASSET_REPOSITORY = "open-remote-sensing-assets"
 ASSET_PACKAGE = "orss-assets"
+SUN_VARIABLE = "ORSS_SOLAR_SPECTRUM"
+GAS_VARIABLE = "ORSS_GAS_TABLE"
+_SUN_FILE = "data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc"
+_GAS_FILE = "data/hitran/gas_table.npz"
+_MAIN_NOTE = "from the main checkout of this worktree"
+#: Whether a good gas table is used unasked. Off (WP-2.0g): the first preview of a new
+#: atmosphere then cost about 50 s more CPU for the flat site; the owner of the decision is the
+#: orchestrator.
+GAS_BY_DEFAULT = False
+#: the range a gas table must cover to serve every shipped reflective sensor, nm
+_GAS_RANGE_NM = (400.0, 2500.0)
 _RELEASE_NAME = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 _LOAD = (
     "import sys; from orss.scene.recipes.assets import AssetLibrary; "
@@ -74,28 +94,35 @@ class Finding:
 
 @dataclass(frozen=True)
 class Findings:
-    """Spectra and models as :func:`find_data` found them."""
+    """What :func:`find_data` found, one :class:`Finding` for each kind."""
 
     spectra: Finding
     models: Finding
+    sun: Finding
+    gas: Finding
+
+    def named(self) -> tuple[tuple[str, str, Finding], ...]:
+        """``(name in a line, name in doctor, finding)`` of each kind."""
+        return (
+            ("spectra", "Material spectra", self.spectra),
+            ("models", "Asset library", self.models),
+            ("measured sun", "Measured sun", self.sun),
+            ("gas table", "Gas table", self.gas),
+        )
 
     def environment(self) -> dict[str, str]:
         """The variables to set so that what was found is used."""
-        found = (self.spectra, self.models)
-        return {f.variable: str(f.path) for f in found if f.path is not None}
+        return {f.variable: str(f.path) for *_, f in self.named() if f.path is not None}
 
-    def line(self) -> str:
-        """One line for whoever starts the server."""
-        parts = []
-        for name, finding in (("spectra", self.spectra), ("models", self.models)):
-            if finding.path is not None:
-                parts.append(f"{name} {finding.path}" + _bracket(finding.note))
-            else:
-                parts.append(f"no {name}{_bracket(finding.note)}")
-        return (
-            f"Data: {'; '.join(parts)}. To choose yourself set {self.spectra.variable} or "
-            f"{self.models.variable} (set to nothing: none)."
-        )
+    def lines(self) -> tuple[str, ...]:
+        """One line of each kind for whoever starts the server."""
+        return tuple(_line(name, finding) for name, _, finding in self.named())
+
+
+def _line(name: str, finding: Finding) -> str:
+    if finding.path is None:
+        return f"Data: no {name}{_bracket(finding.note)} [{finding.variable}]"
+    return f"Data: {name} {finding.path}{_bracket(finding.note)} [{finding.variable}]"
 
 
 def _bracket(note: str) -> str:
@@ -106,28 +133,87 @@ def find_data(
     environ: Mapping[str, str] | None = None,
     package_file: str | os.PathLike[str] | None = None,
     *,
-    load_library: bool = True,
+    load: bool = True,
 ) -> Findings | None:
     """What a source checkout has beside it; ``None`` if this is not a source checkout.
 
     Args:
         environ: the environment; default ``os.environ``. It is not changed.
         package_file: ``orss/__init__.py``; default the installed one.
-        load_library: open a found asset library and drop one that does not load. A server
-            passes ``False`` and asks :func:`library_loads` beside its start, which this takes
-            some tenths of a second of.
+        load: open what was found (the library, the sun's file, the gas table) and drop what
+            does not serve, saying why. A server passes ``False`` and does that beside its
+            start, which this takes a second or so of.
     """
     environ = os.environ if environ is None else environ
     root = _checkout(Path(package_file or orss.__file__).resolve())
     if root is None:
         return None
-    findings = Findings(_spectra(root, environ), _models(root, environ))
-    models = findings.models
-    if load_library and models.path is not None and not library_loads(models.path):
-        findings = replace(
-            findings, models=Finding(ASSET_VARIABLE, note=f"{models.path} does not load")
-        )
-    return findings
+    findings = Findings(
+        _spectra(root, environ),
+        _models(root, environ),
+        _sun(root, environ),
+        _gas(root, environ),
+    )
+    if not load:
+        return findings
+    return replace(
+        findings,
+        models=_tried(findings.models),
+        sun=_tried(findings.sun),
+        gas=_tried(findings.gas),
+    )
+
+
+def _tried(finding: Finding) -> Finding:
+    """``finding``, or one that says why what was found is not used."""
+    if finding.path is None:
+        return finding
+    problem = _problem(finding.variable, finding.path)
+    if problem is not None:
+        return Finding(finding.variable, note=f"{finding.path} {problem}")
+    if finding.variable == GAS_VARIABLE and not GAS_BY_DEFAULT:
+        unused = f"found {finding.path}; not used unless {GAS_VARIABLE} names it: slower"
+        return Finding(finding.variable, note=unused)
+    return finding
+
+
+def _problem(variable: str, path: Path) -> str | None:
+    if variable == ASSET_VARIABLE:
+        return None if library_loads(path) else "does not load"
+    if variable == SUN_VARIABLE:
+        return sun_problem(path)
+    return gas_table_problem(path)
+
+
+def sun_problem(path: Path) -> str | None:
+    """Why the measured sun at ``path`` cannot be used, or ``None``."""
+    from orss.atmosphere.solar_file import MissingHdf5Error, load_solar_irradiance_netcdf
+    from orss.errors import AtmosphereError
+
+    try:
+        load_solar_irradiance_netcdf(path)
+    except (AtmosphereError, MissingHdf5Error, OSError) as exc:
+        return f"cannot be read: {exc}"
+    return None
+
+
+def gas_table_problem(path: Path) -> str | None:
+    """Why the gas table at ``path`` should not be used unasked, or ``None``."""
+    from orss.atmosphere.gas import load_gas_table
+    from orss.atmosphere.gas_tables import stated_range_nm
+    from orss.errors import GasError
+
+    again = "build it again (mise run build-gas-table)"
+    try:
+        table = load_gas_table(path)
+    except (GasError, OSError) as exc:
+        return f"cannot be read, so runs are without gas: {exc}; {again}"
+    if table.water_line_wings == "unrecorded" or any(a.startswith("O3") for a in table.absent):
+        return f"is an old build without ozone, so runs are without gas; {again}"
+    low, high = stated_range_nm(table)
+    if low > _GAS_RANGE_NM[0] or high < _GAS_RANGE_NM[1]:
+        return f"covers only {low:g} to {high:g} nm, so runs are without gas; {again}"
+    return None
 
 
 def use_found_data(
@@ -137,23 +223,34 @@ def use_found_data(
 ) -> threading.Thread | None:
     """Put what :func:`find_data` finds into ``environ`` for a server that is starting.
 
-    ``say`` is given one line saying what is used. A found asset library is tried beside the
-    start (the returned thread); one that does not load is taken out again, and ``say`` told.
+    ``say`` is given one line of each kind. What has to be opened first is opened beside the
+    start (the returned thread): the sun and the gas table are used only once they have been,
+    and an asset library that does not load is taken out again.
     """
     environ = os.environ if environ is None else environ
-    findings = find_data(environ, package_file, load_library=False)
+    findings = find_data(environ, package_file, load=False)
     if findings is None:
         return None
-    environ.update(findings.environment())
-    say(findings.line())
-    path = findings.models.path
-    if path is None:
+    later = [f for f in (findings.sun, findings.gas) if f.path is not None]
+    for name, _, finding in findings.named():
+        if finding not in later:
+            if finding.path is not None:
+                environ[finding.variable] = str(finding.path)
+            say(_line(name, finding))
+    models = findings.models.path
+    if models is None and not later:
         return None
 
     def check() -> None:
-        if not library_loads(path):
+        for name, _, finding in findings.named():
+            if finding in later:
+                tried = _tried(finding)
+                if tried.path is not None:
+                    environ[tried.variable] = str(tried.path)
+                say(_line(name, tried))
+        if models is not None and not library_loads(models):
             environ.pop(ASSET_VARIABLE, None)
-            say(f"The asset library {path} does not load, so it is not used.")
+            say(f"The asset library {models} does not load, so it is not used.")
 
     thread = threading.Thread(target=check, name="orss-find-data", daemon=True)
     thread.start()
@@ -180,10 +277,7 @@ def components(findings: Findings | None) -> tuple[ComponentStatus, ...]:
     if findings is None:
         return ()
     listed = []
-    for name, finding in (
-        ("Material spectra", findings.spectra),
-        ("Asset library", findings.models),
-    ):
+    for _, name, finding in findings.named():
         if finding.given:
             detail = finding.note
         elif finding.path is not None:
@@ -263,13 +357,47 @@ def _spectra(root: Path, environ: Mapping[str, str]) -> Finding:
             note = f"set by {variable}" if environ[variable] else f"turned off by {variable}"
             return Finding(RELEASE_VARIABLE, given=True, note=note)
     main = _main_checkout(root)
-    for checkout, note in ((root, ""), (main, "from the main checkout of this worktree")):
+    for checkout, note in ((root, ""), (main, _MAIN_NOTE)):
         if checkout is None:
             continue
         release = _newest_release(checkout / "data" / "openspeclib")
         if release is not None:
             return Finding(RELEASE_VARIABLE, release, note=note)
     return Finding(RELEASE_VARIABLE, note="no complete release in data/openspeclib")
+
+
+def _data_file(root: Path, relative: str) -> Finding | None:
+    """``relative`` in the checkout, or in the main checkout of a worktree."""
+    for checkout, note in ((root, ""), (_main_checkout(root), _MAIN_NOTE)):
+        if checkout is not None and (checkout / relative).is_file():
+            return Finding("", checkout / relative, note=note)
+    return None
+
+
+def _given(variable: str, environ: Mapping[str, str]) -> Finding:
+    named = environ[variable] not in ("", "synthetic")
+    note = "set by" if named else "not looked for:"
+    return Finding(variable, given=True, note=f"{note} {variable}")
+
+
+def _sun(root: Path, environ: Mapping[str, str]) -> Finding:
+    if SUN_VARIABLE in environ:
+        return _given(SUN_VARIABLE, environ)
+    found = _data_file(root, _SUN_FILE)
+    if found is None:
+        return Finding(SUN_VARIABLE, note="none in data/solar")
+    if importlib.util.find_spec("h5py") is None:
+        return Finding(SUN_VARIABLE, note="the 'solar' extra is not installed")
+    return replace(found, variable=SUN_VARIABLE)
+
+
+def _gas(root: Path, environ: Mapping[str, str]) -> Finding:
+    if GAS_VARIABLE in environ:
+        return _given(GAS_VARIABLE, environ)
+    found = _data_file(root, _GAS_FILE)
+    if found is None:
+        return Finding(GAS_VARIABLE, note="none in data/hitran")
+    return replace(found, variable=GAS_VARIABLE)
 
 
 def _only_this_user_writes(path: Path) -> bool:

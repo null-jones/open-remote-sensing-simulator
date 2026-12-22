@@ -18,6 +18,7 @@ os.environ["ORSS_SOLAR_SPECTRUM"] = "synthetic"
 # to nothing, it says there is none. A developer's own values still reach the external tests.
 os.environ.setdefault("ORSS_MATERIAL_PACK", "")
 os.environ.setdefault("ORSS_OPENSPECLIB_DIR", "")
+os.environ.setdefault("ORSS_GAS_TABLE", "")
 
 
 @pytest.fixture(scope="session")

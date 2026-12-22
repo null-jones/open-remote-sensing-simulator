@@ -18,6 +18,8 @@ const CAN_RENDER = CAN_RENDER_FLAT && existsSync(RELEASE);
 /** Nothing: not the shell's, nor what a checkout has beside it (which unset would find). */
 const NO_PACK = {
   ORSS_ASSET_LIBRARY: '',
+  ORSS_SOLAR_SPECTRUM: 'synthetic',
+  ORSS_GAS_TABLE: '',
   ORSS_MATERIAL_PACK: '',
   ORSS_OPENSPECLIB_DIR: '',
   ORSS_LEAF_PACK: '',

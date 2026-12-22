@@ -21,6 +21,8 @@ const NO_DATA = {
   ORSS_OPENSPECLIB_DIR: '',
   ORSS_LEAF_PACK: '',
   ORSS_ASSET_LIBRARY: '',
+  ORSS_SOLAR_SPECTRUM: 'synthetic',
+  ORSS_GAS_TABLE: '',
 };
 
 export const freePort = () =>

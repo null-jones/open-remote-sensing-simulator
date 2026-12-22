@@ -14,14 +14,22 @@ orss run examples/orchard.run.yaml --pack starter.parquet --preview -o /tmp/look
 
 ## Data `orss serve` finds by itself
 
-In a source checkout `orss serve --workspace DIR` needs nothing else. It prints one line saying
-what it uses, and `orss doctor` lists the same. Nothing else looks: command-line runs, Python code
+In a source checkout `orss serve --workspace DIR` needs nothing else. It prints one line for each
+kind of data saying what it uses, and `orss doctor` lists the same. Nothing else looks: command-line runs, Python code
 and the tests read only what the environment names.
 
 | Kind | Looked for | Choose yourself |
 |---|---|---|
 | Spectra | the highest `data/openspeclib/vX.Y.Z` holding every file the starter pack needs; a git worktree without one looks in the main checkout | `ORSS_OPENSPECLIB_DIR` or `ORSS_MATERIAL_PACK` |
 | Models | `../open-remote-sensing-assets/assets` beside the checkout | `ORSS_ASSET_LIBRARY` |
+| Measured sun | `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc`, with the `solar` extra; also in a worktree's main checkout | `ORSS_SOLAR_SPECTRUM` (`synthetic`: none) |
+| Gas table (named, not used unasked) | `data/hitran/gas_table.npz`; also in a worktree's main checkout | `ORSS_GAS_TABLE` |
+
+The sun and the gas table are read first, beside the start; the sun is used from then on. **The
+gas table is not used unasked**: the line says where it is, and `ORSS_GAS_TABLE` switches it on
+(with a cold cache the first preview of the flat site then took about 50 s more CPU). The line
+says why a table is no good if it does not load or its checksum does not hold, if it has no
+ozone, or if it does not cover 400 to 2500 nm: build it again with `mise run build-gas-table` ([gas-table-build.md](physics/gas-table-build.md)).
 
 A variable that is set wins, and one set to nothing (`ORSS_ASSET_LIBRARY=`) means none. The
 models are outside this repository, so they are used only if that folder's `pyproject.toml`
