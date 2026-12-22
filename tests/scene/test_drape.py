@@ -204,7 +204,10 @@ def test_the_car_park_recipe_drapes_its_kerbs_and_tilts_its_cars() -> None:
     seats = {name: entry.get("seat") for name, entry in document["objects"].items()}
     assert {seats[n] for n in seats if n.startswith(("kerb_", "island_"))} == {"drape"}
     assert {seats[n] for n in seats if n.startswith("car_")} == {"tilt"}
-    assert seats["building"] is None
+    assert seats["building"] == "plinth"
+    units = [e for n, e in document["objects"].items() if n.startswith("roof_unit_")]
+    assert units
+    assert {e["level_with"] for e in units} == {"building"}  # they stay on the roof
     SceneSpec.model_validate(document)
 
 

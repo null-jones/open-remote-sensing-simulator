@@ -185,7 +185,7 @@ def _input_hash(
         for entry in (data.get("scatter") or {}).values():
             objects += entry.get("choices") or []
         for obj in objects:
-            for name in ("seat", "level_with"):
+            for name in ("seat", "level_with", "plinth_material"):
                 if obj.get(name) is None:
                     obj.pop(name, None)
         # An unset heading is left out, so that runs without one hash as before it existed.

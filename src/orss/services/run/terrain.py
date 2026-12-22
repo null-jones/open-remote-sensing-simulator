@@ -350,7 +350,8 @@ def ground_of(camera: RenderCamera, surface: TerrainSurface) -> FloatArray:
 def _toward_sun(
     box: tuple[float, float, float, float], azimuth_deg: float, distance_m: float
 ) -> tuple[float, float, float, float]:
-    """The box round ``box`` and ``box`` moved ``distance_m`` towards the sun."""
+    """The box round ``box`` and ``box`` moved ``distance_m`` towards the azimuth (the sun's,
+    or the camera's)."""
     azimuth = math.radians(azimuth_deg)
     east, north = distance_m * math.sin(azimuth), distance_m * math.cos(azimuth)
     return (
@@ -400,6 +401,23 @@ def _camera_box(camera: Camera) -> tuple[float, float, float, float]:
     grow = 0.5 * float((high - low).max()) + 200.0
     (x0, y0), (x1, y1) = (low - grow).tolist(), (high + grow).tolist()
     return x0, y0, x1, y1
+
+
+def _seen_box(
+    seen: tuple[float, float, float, float], camera: RenderCamera, surface: TerrainSurface
+) -> tuple[float, float, float, float]:
+    """The ground the image needs: what it sees, ``seen``, grown by half its size and 200 m,
+    and towards the camera as far as ground of the relief read can stand in the line of sight."""
+    x0, y0, x1, y1 = seen
+    grow = 0.5 * max(x1 - x0, y1 - y0) + 200.0
+    box = (x0 - grow, y0 - grow, x1 + grow, y1 + grow)
+    east, north = (camera.position_m - np.asarray(camera.target_m))[:2]
+    away = math.hypot(east, north)
+    if away == 0.0:
+        return box
+    relief = float(np.ptp(surface.vertices_m[..., 2]))
+    distance = min(away, relief * math.tan(math.radians(camera.view_zenith_deg)))
+    return _union(box, _toward_sun(seen, math.degrees(math.atan2(east, north)), distance))
 
 
 def load_run_ground(
@@ -503,10 +521,11 @@ def load_run_ground(
         searched = min(limit, _reached(wide, in_view, azimuth))  # less than 5 km: said
         shading = shading_reach(wide, in_view, low_z, zenith, azimuth, searched)
         break
-    # the mesh the run uses: with the shadow margin, and as fine as the pixel asks
-    final = frame_box
+    # the mesh the run uses: round what is seen, with the shadow margin, and as fine as the
+    # pixel asks. The smaller it is, the finer: the point below an oblique camera is left out.
+    final = _seen_box(in_view, render, surface)
     if shading.margin_m > 0:
-        final = _union(frame_box, _toward_sun(in_view, azimuth, shading.margin_m))
+        final = _union(final, _toward_sun(in_view, azimuth, shading.margin_m))
     if shading.margin_m > 0 or ground.elevation.surface != "facets":
         surface = read(final, camera.nadir_gsd_m)
         target_z = float(surface.height(x, y))

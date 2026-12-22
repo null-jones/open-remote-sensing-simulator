@@ -4450,7 +4450,8 @@
                 "lowest",
                 "centre",
                 "tilt",
-                "drape"
+                "drape",
+                "plinth"
               ],
               "type": "string"
             },
@@ -4459,8 +4460,24 @@
             }
           ],
           "default": null,
-          "description": "How the object is put on terrain; flat ground ignores it. 'lowest': upright, on the lowest ground under its footprint, so that no corner stands clear (default for box, cylinder and extruded_polygon). 'centre': upright, on the ground under its position (default for mesh and sphere). 'tilt': turned to the slope under it, as a parked vehicle (default for plane). 'drape': the base and top follow the ground, as a kerb, wall or hedge does (upright box or extruded_polygon only; flat paint belongs in the layers of the ground's material instead).",
+          "description": "How the object is put on terrain; flat ground ignores it. 'lowest': upright, on the lowest ground under its footprint, so that no corner stands clear (default for box, cylinder and extruded_polygon). 'centre': upright, on the ground under its position (default for mesh and sphere). 'tilt': turned to the slope under it, as a parked vehicle (default for plane). 'drape': the base and top follow the ground, as a kerb, wall or hedge does (upright box or extruded_polygon only; flat paint belongs in the layers of the ground's material instead). 'plinth': a building on a slope, upright at the median ground height under it, with a plinth down to the lowest ground (upright box or extruded_polygon only).",
           "title": "Seat"
+        },
+        "plinth_material": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Material of the plinth of seat 'plinth' (a plain material, not a layered surface); default: the object's material, or that of its walls.",
+          "title": "Plinth material"
         },
         "level_with": {
           "anyOf": [

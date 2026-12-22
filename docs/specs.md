@@ -238,10 +238,14 @@ as on flat ground. Objects are placed by `seat`:
 | `centre` | upright, on the ground under its position | mesh, sphere |
 | `tilt` | turned to the plane fitted to the ground under it | plane |
 | `drape` | base and top follow the ground, so it keeps its height all along | never |
+| `plinth` | upright, its floor at the median ground height under it, on a plinth down to the lowest ground; `plinth_material` (a plain material) or else the walls' | buildings of the `car_park` and `lawn` recipes |
+
+On a `plinth` the ground rises against the uphill walls, and `top_m` counts from the floor, not
+from the lowest point as for `lowest`. Draping is for long thin solids; a building is not draped.
 
 A building's `top_m` is therefore measured from the lowest point where it meets the ground, as
 OpenStreetMap's
-[`height`](https://wiki.openstreetmap.org/wiki/Key:height) is. `level_with: <object>` puts an
+[`height`](https://wiki.openstreetmap.org/wiki/Key:height) is. `level_with: <object>` (an extruded polygon, or a box on a plinth) puts an
 object on the level of an extruded polygon, for the other parts of one building: the level is
 the lowest ground under all of them that reach the ground. The named object may not itself have
 `level_with`. Objects of one `group` are seated as one thing.
@@ -269,7 +273,10 @@ ground:
 
 Inside the outline the ground is one plane: the natural ground's best fit, made no steeper than
 `max_slope_percent`, cutting about as much as it fills. It runs one mesh diagonal past the
-outline; from there a bank at `batter_percent` returns to the natural ground. Areas are applied
+outline; from there a bank at `batter_percent` returns to the natural ground. Its shoulder and
+its toe are rounded over 1.5 m, and its reach is shortened here and there by up to a fifth
+(noise from the scene's `seed`), so that it does not end in a ruled line; locally it is up to
+about a third steeper than `batter_percent`. Areas are applied
 in order. A bank that runs off the terrain read is refused. The outline is kept to the mesh's
 resolution (at most two pixels unless the posts or `max_triangles` hold it coarser).
 

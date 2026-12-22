@@ -6,6 +6,7 @@ bank may not leave that plane faster than the batter.
 """
 
 import math
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -59,13 +60,15 @@ def test_far_off_is_untouched_and_the_bank_is_no_steeper_than_asked() -> None:
     north = np.maximum(np.maximum(-10 - y, y - 8), 0)
     away = np.hypot(east, north)
     # the ground differs from the graded plane by about (13 % - 5 %) of the distance from the
-    # middle, under 2 m here, which a 1 in 2 bank closes within 6 m beyond the 2.8 m shoulder
-    np.testing.assert_array_equal(moved[away > 10], 0.0)
+    # middle, under 2 m here, which a 1 in 2 bank closes within 9 m beyond the 2.8 m shoulder,
+    # counting the rounded shoulder and toe and the fifth that noise may take off the distance
+    np.testing.assert_array_equal(moved[away > 12], 0.0)
     assert moved.max() > 0.5  # filled below
     assert moved.min() < -0.5  # cut above
     assert abs(moved[away == 0].mean()) < 0.02  # as much cut as filled
     nx = after.vertices_m[..., 2]
-    assert np.abs(np.diff(nx, axis=1)).max() <= (0.5 + 0.05 + 1e-6) * 2.0
+    # the noise makes a bank locally steeper than the batter, by a third at most
+    assert np.abs(np.diff(nx, axis=1)).max() <= (0.5 * 1.34 + 0.05) * 2.0
 
 
 def test_gentle_ground_and_an_earlier_area_are_respected() -> None:
@@ -110,3 +113,33 @@ def test_loading_grades_the_terrain(tmp_path: Any) -> None:
     surface = load_terrain(SceneSpec.model_validate(data), tmp_path, pixel_m=1.0)
     x, y = np.meshgrid(np.linspace(-11, 13, 25), np.linspace(-9, 7, 17))
     assert np.ptp(surface.height(x, y)) < 1e-6
+
+
+def test_shoulder_and_toe_are_rounded() -> None:
+    # level ground, a level area raised 2 m above it by an earlier area: a plain fill
+    ground = terrain_of(
+        lambda x, y: np.where((np.abs(x) < 1) & (np.abs(y) < 1), 0.0, 0.0), step=0.5
+    )
+    mesh = ground.vertices_m.copy()
+    inside = (np.abs(mesh[..., 0]) <= 13) & (np.abs(mesh[..., 1]) <= 11)
+    mesh[..., 2] = np.where(inside, 2.0, 0.0)
+    after = grade_terrain(
+        replace(ground, vertices_m=mesh), (GradedArea(outer_m=OUTLINE, max_slope_percent=0),)
+    )
+    x = np.arange(14.0, 30.0, 0.5)
+    z = after.height(x, np.full(x.size, -1.0))
+    step = np.diff(z) / 0.5
+    assert np.all(step <= 1e-9)  # falling all the way
+    assert np.abs(np.diff(step)).max() < 0.3  # the slope turns gradually, never at a corner
+    assert step.min() < -0.45  # and the bank itself is there
+    assert z[-1] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_the_toe_follows_the_scenes_seed() -> None:
+    before = terrain_of(hill, step=1.0)
+    area = (GradedArea(outer_m=OUTLINE),)
+    one, again, other = (grade_terrain(before, area, seed) for seed in (1, 1, 2))
+    np.testing.assert_array_equal(one.vertices_m, again.vertices_m)
+    assert np.abs(one.vertices_m - other.vertices_m).max() > 0.05
+    x, y = np.meshgrid(np.linspace(-11, 13, 25), np.linspace(-9, 7, 17))
+    np.testing.assert_array_equal(one.height(x, y), other.height(x, y))  # the plane is the same

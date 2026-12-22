@@ -735,6 +735,8 @@ def used_spectra(
         used.update((obj.slots or {}).values())
         if obj.material is not None:
             used.add(obj.material)
+        if obj.plinth_material is not None:
+            used.add(obj.plinth_material)
         if obj.dirt is not None:
             add(obj.dirt, ("objects", key, "dirt"))
     for name in sorted(used):

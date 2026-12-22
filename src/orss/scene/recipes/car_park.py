@@ -1177,6 +1177,8 @@ def _islands(
         "roof_surface",
         "building",
     )
+    # on terrain: a floor at the middle height of its ground, on a concrete plinth
+    building |= {"seat": "plinth", "plinth_material": use("concrete")}
     objects.append(("building", building))
     for unit in range(4):  # plant on the roof
         x = (
@@ -1188,6 +1190,7 @@ def _islands(
         y = y_top + 2.0 + float(rng.uniform(0.0, 2.5))
         box = _box(x, y, x + 1.6, y + 1.2, 0.8, use("metal"), "building")
         box["transform"]["translation_m"][2] = 3.9
+        box["level_with"] = "building"
         objects.append((f"roof_unit_{unit + 1}", box))
     surface: Document = {
         "type": "layered",

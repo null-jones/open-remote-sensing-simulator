@@ -30,8 +30,9 @@ __all__ = [
 
 RigidSeat = Literal["lowest", "centre", "tilt"]
 """How an object that keeps its shape is put on terrain (ADR-0003, decision 4)."""
-Seat = Literal["lowest", "centre", "tilt", "drape"]
-"""As :data:`RigidSeat`, or following the ground (a long thin solid)."""
+Seat = Literal["lowest", "centre", "tilt", "drape", "plinth"]
+"""As :data:`RigidSeat`, or following the ground (a long thin solid), or a building at the middle
+height of its ground on a plinth."""
 
 ELEVATION_EXTENSIONS = (".tif", ".tiff")
 

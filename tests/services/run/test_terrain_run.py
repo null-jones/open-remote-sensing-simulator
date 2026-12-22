@@ -604,3 +604,14 @@ def test_a_blurred_run_needs_ground_for_its_margin_too(
         plan_run(bundle, path.parent, pack=pack)
     codes = [p.code for p in check_run_file(path).geometry.problems]
     assert "frame_past_terrain" in codes
+
+
+def test_an_oblique_view_is_meshed_round_what_it_sees(write_run: RunWriter, tmp_path: Path) -> None:
+    sha = _dem(tmp_path / "case", _plane(0.0))
+    # 2 km up and 40 degrees off: the camera is 1.7 km to the south of what it looks at
+    sensor = sensor_document(altitude_m=2000.0, view_zenith_deg=40.0, view_azimuth_deg=180.0)
+    plan = _plan(write_run, _scene(sha, hut=False), sensor=sensor)
+    assert plan.ground is not None
+    y = plan.ground.surface.vertices_m[..., 1]
+    assert -500.0 < y.min() < -150.0
+    assert 150.0 < y.max() < 500.0

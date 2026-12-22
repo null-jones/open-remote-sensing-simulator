@@ -50,6 +50,7 @@ FloatArray = NDArray[np.float64]
 GROUND_CONTACT_M = 0.01
 """An object whose base is no higher than this above the ground counts as standing on it."""
 _CIRCLE_SIDES = 32
+_MEDIAN_SAMPLES = 81  # a side of the grid the median ground is taken over
 _TILT_SAMPLES = 9  # a side of the grid the slope under a tilted object is fitted to
 SEATING_BYTES = 50_000_000
 """The most that seating holds at once: footprints are worked in bands of posts and blocks of
@@ -251,6 +252,21 @@ def _around(near: NDArray[np.intp], at: float, middles: FloatArray, size: int) -
     return max(closest - 1, 0), min(closest + 2, size)
 
 
+def _median_ground(surface: TerrainSurface, parts: list[Footprint]) -> float:
+    """The median height of the ground under the footprints together, over the middles of one
+    grid's cells, so that each part counts by its area."""
+    every = np.concatenate([part.rings.points for part in parts])
+    low, high = every.min(axis=0), every.max(axis=0)
+    share = (np.arange(_MEDIAN_SAMPLES) + 0.5) / _MEDIAN_SAMPLES
+    x, y = np.meshgrid(*(low[i] + share * (high[i] - low[i]) for i in (0, 1)))
+    grid = np.column_stack([x.ravel(), y.ravel()])
+    inside = np.zeros(len(grid), bool)
+    for part in parts:
+        inside |= contains(part.rings, grid)
+    points = grid[inside] if inside.any() else every
+    return float(np.median(surface.height(points[:, 0], points[:, 1])))
+
+
 def _slope_plane(
     surface: TerrainSurface, parts: list[Footprint], at: tuple[float, float]
 ) -> tuple[float, FloatArray]:
@@ -344,16 +360,20 @@ def seat_scene(
             still = np.array([part.at[0], part.at[1], 0.0])
             found[name] = Placement("drape", np.eye(3), still, low, high, part.top_m)
             continue
-        seat = "lowest" if "lowest" in seats else "centre" if "centre" in seats else "tilt"
+        seat = next((s for s in ("plinth", "lowest", "centre") if s in seats), "tilt")
         at = (
             float(np.mean([p.at[0] for p in parts])),
             float(np.mean([p.at[1] for p in parts])),
         )
         rotation = np.eye(3)
-        if seat == "lowest":
+        if seat == "plinth":
             pairs = zip(parts, ranges, strict=True)
-            standing = [r for p, r in pairs if p.base_m <= GROUND_CONTACT_M]
-            level = min(low for low, _ in standing or ranges)
+            standing = [p for p, _ in pairs if p.base_m <= GROUND_CONTACT_M]
+            level = _median_ground(surface, standing or parts)
+        elif seat == "lowest":
+            pairs = zip(parts, ranges, strict=True)
+            grounded = [r for p, r in pairs if p.base_m <= GROUND_CONTACT_M]
+            level = min(low for low, _ in grounded or ranges)
         elif seat == "centre":
             level = float(surface.height(*at))
         else:

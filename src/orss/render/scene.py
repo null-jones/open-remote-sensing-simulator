@@ -46,6 +46,7 @@ from orss.scene.drape import draped_mesh
 from orss.scene.layered import CompiledMaterial, brightness_use
 from orss.scene.layered import compile_scene as compile_surfaces
 from orss.scene.placement import seat_scene
+from orss.scene.plinth import plinth_mesh
 from orss.scene.polygon import extrude, make_polygon
 from orss.scene.spec.models import (
     Box,
@@ -280,11 +281,25 @@ def _has_layers(scene: SceneSpec) -> bool:
     used = {scene.ground.material}
     for obj in scene.objects.values():
         used.update((obj.slots or {}).values())
-        if obj.material is not None:
-            used.add(obj.material)
+        used.update(m for m in (obj.material, obj.plinth_material) if m is not None)
         if obj.dirt is not None:
             return True
     return any(isinstance(scene.materials[name], LayeredMaterial) for name in used)
+
+
+def _plinth_material(scene: SceneSpec, name: str) -> str:
+    """The stated plinth material, else that of the object's walls; a part joined to a plinth by
+    ``level_with`` or ``group`` without its own takes the one stated there."""
+    obj = scene.objects[name]
+    if obj.plinth_material is not None:
+        return obj.plinth_material
+    for other, item in scene.objects.items():
+        joined = other == obj.level_with or (obj.group is not None and item.group == obj.group)
+        if joined and item.plinth_material is not None:
+            return item.plinth_material
+    walls = (obj.slots or {}).get("walls") or obj.material
+    assert walls is not None  # noqa: S101 - validation: material, or slots for every face
+    return walls
 
 
 def _mixed(paint: Curve, dirt: Curve, amount: float) -> Curve:
@@ -591,6 +606,19 @@ def compile_scene(
                 instances[number] = replace(
                     instances[number], mesh=len(meshes) - 1, matrix=np.eye(3, 4)
                 )
+        plinths = []
+        for instance, (name, obj) in zip(instances, scene.objects.items(), strict=True):
+            if seats[name].seat != "plinth":
+                continue
+            base = plinth_mesh(name, obj, seats[name], bounds)
+            if base is None:
+                continue
+            material_id = _plinth_material(scene, name)
+            meshes.append(base)
+            row = surface(material_id, obj.instance_id, "plinth", object_id=name)
+            plinths.append(replace(instance, mesh=len(meshes) - 1, matrix=np.eye(3, 4),
+                                   materials=(row,)))  # fmt: skip
+        instances += plinths
     triangles = sum(len(meshes[i.mesh].faces) for i in instances)
     if triangles > MAX_FLATTENED_TRIANGLES:
         raise RenderError(

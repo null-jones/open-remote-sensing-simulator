@@ -13,8 +13,13 @@ graded plane:
   as much is cut as is filled;
 * within one mesh diagonal of the outline or inside it, the ground is ``p`` (every triangle
   inside the outline is then exactly on the plane);
-* a distance ``d`` farther out it is ``n`` held within ``p +- d batter_percent / 100``, a bank
-  that ends where it meets the natural ground.
+* a distance ``d`` farther out it is ``n`` held within ``p +- e(d) batter_percent / 100``, a
+  bank that ends where it meets the natural ground. ``e`` rounds the shoulder: ``d^2 / (2 L)``
+  up to ``L`` = 1.5 m and ``d - L / 2`` beyond. Where the bank meets the ground (the toe of a
+  fill, the top of a cut) the two are blended over the same length. Corners come out as cones;
+* so that the toe is not a drawn line, ``d`` is shortened by up to a fifth by noise of 5 to
+  12 m, from the scene's seed: the bank is nowhere steeper than about 1.3 times
+  ``batter_percent``.
 
 Distances are horizontal, in metres. The outline is kept to the mesh's resolution.
 """
@@ -29,6 +34,7 @@ from orss.geo import TerrainSurface
 from orss.scene.footprints import Rings, contains
 from orss.scene.polygon import make_polygon
 from orss.scene.spec.models import GradedArea
+from orss.scene.surface.noise import derive_seed, fractal_noise
 
 __all__ = ["grade_terrain", "graded_extent"]
 
@@ -36,6 +42,10 @@ FloatArray = NDArray[np.float64]
 
 _SAMPLES = 41  # a side of the grid the plane is fitted over
 _MOVED_M = 1e-3  # a change at the edge of the mesh that means the bank runs off it
+_ROUND_M = 1.5  # length over which the shoulder and the toe are rounded
+_UNEVEN = 0.2  # share of the distance from the shoulder that noise takes away, at most
+_UNEVEN_SCALES_M = (12.0, 5.0)
+_UNEVEN_STREAM = 0x70E  # of the scene's seed
 
 
 def graded_extent(areas: tuple[GradedArea, ...]) -> tuple[float, float, float, float] | None:
@@ -78,7 +88,27 @@ def _plane(surface: TerrainSurface, rings: Rings, steepest: float) -> tuple[Floa
     return centre, np.array([z.mean(), *gradient])
 
 
-def grade_terrain(surface: TerrainSurface, areas: tuple[GradedArea, ...]) -> TerrainSurface:
+def _smooth_min(a: FloatArray, b: FloatArray, width: FloatArray) -> FloatArray:
+    """``min(a, b)``, rounded where the two are within ``width`` of each other."""
+    share = np.clip(width - np.abs(a - b), 0.0, None) / np.where(width > 0, width, 1.0)
+    out: FloatArray = np.minimum(a, b) - share**2 * width / 4
+    return out
+
+
+def _bank(natural: FloatArray, design: FloatArray, away: FloatArray, batter: float) -> FloatArray:
+    """``natural`` held between the banks that leave ``design``, ``away`` metres beyond the
+    shoulder, with rounded shoulder and toe."""
+    run = np.where(away < _ROUND_M, away**2 / (2 * _ROUND_M), away - _ROUND_M / 2)
+    half = batter * run
+    # never wider than the bank is high there, so that ground on the graded plane stays on it
+    width = np.minimum(batter * _ROUND_M, half)
+    low = _smooth_min(natural, design + half, width)
+    return -_smooth_min(-low, half - design, width)
+
+
+def grade_terrain(
+    surface: TerrainSurface, areas: tuple[GradedArea, ...], seed: int = 0
+) -> TerrainSurface:
     """``surface`` with the areas levelled (see the module docstring).
 
     Raises:
@@ -103,7 +133,7 @@ def grade_terrain(surface: TerrainSurface, areas: tuple[GradedArea, ...]) -> Ter
         centre, (level, *gradient) = _plane(graded, rings, area.max_slope_percent / 100)
         # nothing farther than this can be moved: the bank has met the ground by then
         relief = float(np.ptp(mesh[..., 2]))
-        reach = shoulder + relief / batter
+        reach = shoulder + (relief / batter + _ROUND_M) / (1 - _UNEVEN)
         low, high = outline.min(axis=0) - reach, outline.max(axis=0) + reach
         x, y = mesh[..., 0], mesh[..., 1]
         column = np.flatnonzero((x.max(axis=0) >= low[0]) & (x.min(axis=0) <= high[0]))
@@ -114,7 +144,9 @@ def grade_terrain(surface: TerrainSurface, areas: tuple[GradedArea, ...]) -> Ter
         design = level + (points - centre) @ np.asarray(gradient)
         away = np.where(contains(rings, points), 0.0, _distance(points, rings))
         away = np.maximum(away - shoulder, 0.0)
-        new = np.clip(natural, design - batter * away, design + batter * away)
+        noise = fractal_noise(points, derive_seed(seed, _UNEVEN_STREAM + number), _UNEVEN_SCALES_M)
+        away *= 1 - _UNEVEN * np.clip(0.5 + noise, 0.0, 1.0)
+        new = _bank(natural, design, away, batter)
         moved = (np.abs(new - natural) > _MOVED_M).reshape(window.shape[:2])
         edges = [
             (row[0] == 0, moved[0]),

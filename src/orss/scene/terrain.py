@@ -125,7 +125,7 @@ def load_terrain(
     surface = build_terrain(grid, frame, fill_holes_m=elevation.fill_holes_m, max_triangles=limit)
     if pixel_m is not None and elevation.surface != "facets":
         surface = refine_terrain(surface, smooth_subdivision(surface, pixel_m, limit))
-    return grade_terrain(surface, ground.graded)
+    return grade_terrain(surface, ground.graded, scene.seed)
 
 
 def post_spacing_m(surface: TerrainSurface) -> float:
