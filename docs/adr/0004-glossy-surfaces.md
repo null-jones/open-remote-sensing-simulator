@@ -148,7 +148,7 @@ These are clean, smooth metals. Weathered zinc or rusted steel are not metals op
 ## Note, 2026-12-22 (WP-1.15b)
 
 - Section 1 said the energy lobe uses the existing `lobe_albedo`. Its 128 midpoints overstate `E` by up to 0.0026 at `alpha` 0.05, so a white metal read 0.996. The specular material has its own finer quadrature. The same midpoints are up to 0.0035 low near `alpha` 0.063, so `Gloss` with `f0 = 1` over a white substrate reaches an albedo of 1.0025 (for paint, about 1e-4). `Gloss` is unchanged here; fixing it changes its bytes and is a change of its own.
-- Section 4's `R + T²ρ ≤ 1` also holds for rough panes: by quadrature the albedo stays below 0.96 with `ρ` = 1 (`n` 1.3–4). No change to the interior weighting.
+- Section 4's `R + T²ρ ≤ 1` also holds for rough panes: by quadrature the albedo stays below 1.001 with `ρ` = 1 and the bounces below (`n` 1.3–2.4). No change to the interior weighting is needed.
 - Sampling needs a third density, for the energy lobe: it peaks near grazing, and visible normals and cosine alone give sample weights of several hundred on a nearly smooth surface.
 - Section 4 dropped the bounces between pane and interior. They are now included as `ρ/(1 − ρ F̄)`, `F̄` the pane's cosine-weighted mean reflectance (about 3 % at `ρ` = 0.2, which greenhouses have).
 
