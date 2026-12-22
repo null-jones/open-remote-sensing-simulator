@@ -1569,7 +1569,9 @@ records what it filled. The needle pairs probably read low (`R + T` about 0.57 t
 against 0.83 to 0.94 for broadleaf and grass); thin needles are hard to mount in a sphere.
 
 **Coverage.** Material spectra are measured from 400 to 2500 nm outside 1340-1460 and
-1790-1960 nm; leaves to 2400 nm; `surface.*` field spectra to 2400 nm outside 755-770, 925-950,
+1790-1960 nm. `sand.*`, `snow.aged` and `polymer.black_plastic` are only required to 2400 nm
+(melting snow and three black plastics end at 2420 to 2455 nm, the DEL2 sands at 2495 nm), so a
+run that needs their last wavelengths leaves those spectra out; leaves to 2400 nm; `surface.*` field spectra to 2400 nm outside 755-770, 925-950,
 1340-1460 and 1785-1975 nm. Grey panels are synthetic.
 
 **Tests.** Each spectrum passes its class's test in `orss.materials.plausibility`. These catch
@@ -1583,5 +1585,16 @@ Limits, none of which the data can settle:
 * USGS spectra of unstated geometry are admitted as assumed laboratory reflectance factors.
 * Some ECOSTRESS soils read near zero between 400 and 450 nm. That is instrument error, not the
   soil; the starter pack and the class rules leave out samples below 0.02 there.
+* The USGS timber, sand, black plastic and glass-fibre spectra record little more than the sample
+  name. That the DEL2 sample without "wet" in its name is dry is read from its partner's name,
+  and nothing says either is beach sand. `timber.*` is softwood from one laboratory, and the
+  weathered class is cedar shake only.
+* `polymer.grp_white` is one fibreglass roofing sheet, not a gelcoat. `metal.black_iron` is one
+  SLUM sample that its source calls iron (not cast iron), black and weathered; its flat level near
+  0.05 is not that of bare metal, so it is probably an oxide or paint coat (an inference).
+* `snow.aged` is one laboratory series of melting snow. Its visible reflectance falls from 0.83 to
+  0.51 as it melts, well below clean deep snow (above 0.9, Warren 1982): probably thin, wet
+  samples over a dark support (an inference).
+* There is no black rubber: the one tyre stops at 2349 nm.
 * The ground classes are field spectra from one campaign each (lawn and pasture: Hawaii grasses,
   not a mown lawn; dry grassland: three USGS canopies of one site).
