@@ -1138,7 +1138,7 @@ def _bake_objects(
                 continue
             placed = _placed(name, i, obj, kind, items, writer.origin)
             positions = _world(kind.mesh, placed) + writer.origin
-            surface = writer.compiled.surface(obj.instance_id, slot)
+            surface = writer.compiled.surface(obj.instance_id, slot, object_id=name)
             writer.bake_ahead(placed, number, surface, material, positions)
 
 
@@ -1198,7 +1198,7 @@ def _fit_bytes(
                 once((name, number), arrays(found, True) + min(image, texels + 1024))
                 size += _MATERIAL_JSON
                 continue
-            surface = writer.compiled.surface(obj.instance_id, slot)
+            surface = writer.compiled.surface(obj.instance_id, slot, object_id=name)
             colours = [] if material is None else writer.surface_colours(surface, obj.instance_id)
             missing = not colours or any(c.rgb is None for c in colours)
             textured = cut is not None or missing
@@ -1333,7 +1333,7 @@ def _place(writer: _Writer, key: str, kind: _Kind, placed: _Placed) -> tuple[_Co
     for number, (slot, mask, faces) in enumerate(parts):
         name = (obj.slots or {}).get(slot) if slot is not None else None
         name = name or obj.material
-        surface = writer.compiled.surface(obj.instance_id, slot)
+        surface = writer.compiled.surface(obj.instance_id, slot, object_id=placed.name)
         cut = None if mask < 0 else mesh.masks[mask]
         if name is None:
             colour = _Colour(None, f"no material for slot {slot!r}")
