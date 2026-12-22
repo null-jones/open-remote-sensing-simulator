@@ -223,5 +223,5 @@ def test_missing_nodes_and_tables_of_another_air_are_refused(
         interpolate_tables({node: lattice[node]}, 12.0, SUN_AZIMUTH_DEG)
     other = dataclasses.replace(lattice[node], state=dataclasses.replace(STATE, aod_550nm=0.4))
     mixed = {**lattice, ViewNode(3, 0): other}
-    with pytest.raises(InvalidGeometryError, match="not those of that node"):
+    with pytest.raises(InvalidGeometryError, match="differ in state"):
         interpolate_tables(mixed, 12.0, SUN_AZIMUTH_DEG)

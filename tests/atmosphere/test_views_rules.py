@@ -280,3 +280,28 @@ def test_with_gases_and_thin_aerosol_each_node_keeps_its_own_bound_on_t_d() -> N
         assert tables.transmittance_up_diffuse == pytest.approx(
             direct.transmittance_up_diffuse, rel=1e-10, abs=0
         )
+
+
+def test_the_worst_place_away_from_the_sun_holds_the_stated_error() -> None:
+    """View zenith 69, relative azimuth 170, sun 70, maritime aerosol, 2300 nm: the stated error
+    is 0.2 percent; measured 0.074 here, and 0.40 without the nodes at azimuth 172.5."""
+    state = replace(
+        STATE,
+        aod_550nm=0.1,
+        aerosol_single_scattering_albedo=0.99,
+        aerosol_asymmetry=0.76,
+        angstrom_exponent=0.3,
+    )
+    low_sun = geometry(3000.0, sun_zenith=70.0)
+    grid = SpectralGrid([2290.0, 2300.0])
+    nodes = [node for node, _ in view_stencil(69.0, 170.0)]
+    lattice = BACKEND.compute_views(state, low_sun, grid, nodes)
+    between = interpolate_tables(lattice, 69.0, low_sun.solar_azimuth_deg + 170.0)
+    direct = BACKEND.compute(
+        state,
+        replace(low_sun, view_zenith_deg=69.0, view_azimuth_deg=low_sun.solar_azimuth_deg + 170.0),
+        grid,
+    )
+    np.testing.assert_allclose(
+        between.path_radiance_w_m2_sr_nm, direct.path_radiance_w_m2_sr_nm, rtol=2e-3, atol=0
+    )

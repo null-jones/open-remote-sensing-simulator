@@ -196,8 +196,8 @@ def test_the_size_limit_holds_for_views_too(
     nodes = [ViewNode(i, 0) for i in range(6)]
     cached_views(VIEWS, STATE, GEOMETRY, GRID, nodes)
     size = entries(tmp_path)[0].stat().st_size
-    monkeypatch.setenv("ORSS_TABLE_CACHE_MB", str(2.5 * size / 1e6))
-    cached_views(VIEWS, STATE, GEOMETRY, GRID, nodes[:1])
+    monkeypatch.setattr(table_cache, "_limit_bytes", lambda: int(2.5 * size))
+    cached_views(VIEWS, STATE, GEOMETRY, GRID, [ViewNode(7, 0)])  # storing it trims
     assert len(entries(tmp_path)) <= 2
 
 
