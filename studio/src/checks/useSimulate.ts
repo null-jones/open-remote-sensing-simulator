@@ -4,7 +4,11 @@ import { api, unwrap } from '../api/client';
 import { projectHref } from '../components/ui';
 import { useOnce } from '../lib/once';
 import { navigate } from '../lib/router';
-import { useRunReport } from './report';
+import { useRunReport, type Report } from './report';
+
+/** Whether the saved run can be simulated as a preview, whatever its full quality can. */
+export const canPreview = (report: Report | undefined) =>
+  !!report && !report.materials_problem && report.qualities.preview.can_run;
 
 /** The one button that starts a preview simulation of the saved run. */
 export function useSimulate(
@@ -32,7 +36,7 @@ export function useSimulate(
     onSuccess: (job) => navigate(projectHref(slug, 'runs', job.job_id)),
     onSettled: once.done,
   });
-  const ready = !!report.data && !report.error && !dirty && !report.data.materials_problem;
+  const ready = canPreview(report.data) && !report.error && !dirty;
   return {
     disabled: !ready || start.isPending,
     error: start.error,

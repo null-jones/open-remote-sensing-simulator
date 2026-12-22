@@ -77,6 +77,11 @@ class LiveState(_Model):
     )
     white: float = Field(description="apparent reflectance shown as white; may change")
     updated_utc: datetime
+    without_blur: bool = Field(
+        default=False,
+        description="true: the sensor has a blur that the live picture does not show; the "
+        "finished picture does, and is less sharp",
+    )
 
 
 class PreviewStatus(_Model):

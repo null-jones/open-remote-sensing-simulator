@@ -86,3 +86,25 @@ def test_start_run_is_offered_only_where_rendering_is(workspace: Workspace) -> N
     names = anyio.run(go)
     assert "watch_job" in names
     assert "start_run" not in names
+
+
+@pytest.mark.usefixtures("yard")
+def test_a_job_for_a_run_too_large_to_write_fails_before_rendering(
+    workspace: Workspace, runner: JobRunner
+) -> None:
+    """WP-1.17a."""
+    sensor = sensor_document(pixels=16)
+    sensor["camera"] = {"type": "gsd", "gsd_m": 0.3, "swath_m": 0.3 * 40000}
+    save_document(workspace.path("yard"), "sensor", "main", sensor, base_revision=1)
+    server = build_server(workspace, runner)
+
+    async def go() -> str:
+        async with Client(server) as client:
+            started = await client.call_tool("start_run", {"project": "yard", "run": "main"})
+            said = str(Reply(started).data)
+            if job_id := Reply(started).data.get("job_id"):
+                watched = await client.call_tool("watch_job", {"job_id": job_id, "wait_s": 30})
+                said = str(Reply(watched).data)
+            return said
+
+    assert "a run can have at most" in anyio.run(go)

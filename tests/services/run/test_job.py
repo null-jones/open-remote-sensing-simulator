@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -250,6 +250,31 @@ def test_estimate(run_path: Path) -> None:
     assert RENDER_RUN_SPEC.name == "render.run"
     broken = estimate_render_run(RenderRunFileParameters(run_path=str(run_path.parent / "no.yaml")))
     assert "cannot be resolved" in broken.basis
+
+
+def test_the_job_says_it_is_building_the_material_library(
+    workspace: Workspace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-3d-first-build: the stage and a share done; the bar never goes back."""
+
+    def waited(_: object, *, progress: Callable[[float | None], None], **__: object) -> None:
+        for share in (None, 0.0, 0.4, 0.4):
+            progress(share)
+
+    monkeypatch.setattr("orss.services.run.materials.needs_pack", lambda *_: True)
+    monkeypatch.setattr("orss.services.run.plan.open_materials", waited)
+    events = _Progress()
+    output = workspace.path("yard") / "outputs" / "job-1"
+    render_run(RenderRunParameters(), _context(output, events, _pinned(workspace)))
+    building = "Building the material library (only the first time)"
+    assert events.stages[1:4] == [
+        (0.0, building),
+        (0.0, f"{building}: 0%"),
+        (0.2, f"{building}: 40%"),
+    ]
+    fractions = [fraction for fraction, _ in events.stages]
+    assert fractions == sorted(fractions)
+    assert fractions[4] >= 0.5
 
 
 def test_what_the_studio_shows_of_the_parameters_names_no_address() -> None:
