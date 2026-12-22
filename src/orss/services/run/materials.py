@@ -71,6 +71,8 @@ class RunSpectra:
         needed_nm: wavelength ranges a library spectrum must be measured over.
         leaves: opens the pack of leaf transmittances (``None`` if there is none); called once,
             when a leaf spectrum is first put on a thin surface.
+        strict: refuse a spectrum not measured over every needed wavelength, instead of
+            completing a short gap or end (:class:`~orss.materials.GapBridge`).
     """
 
     def __init__(
@@ -79,11 +81,16 @@ class RunSpectra:
         pack: MaterialPack | None,
         needed_nm: Sequence[tuple[float, float]],
         leaves: Callable[[], MaterialPack | None],
+        *,
+        strict: bool = False,
     ) -> None:
         self.wavelength_nm = wavelength_nm
         self.pack = pack
         self.needed_nm = needed_nm
+        self.strict = strict
         self.used: dict[str, SpectrumSource] = {}
+        #: the estimated stretches of the spectra used, by curve key and start
+        self.fills: dict[str, dict[str, object]] = {}
         self.warnings: list[Issue] = []
         #: what was done to a spectrum that the renderer should report, by curve key
         self.issues: dict[str, str] = {}
@@ -99,8 +106,26 @@ class RunSpectra:
         """Pack spectra used so far, sorted by id."""
         return tuple(self.used[i] for i in sorted(self.used))
 
+    @property
+    def gap_fills(self) -> tuple[dict[str, object], ...]:
+        """One record per estimated stretch of a spectrum used, sorted by spectrum."""
+        return tuple(self.fills[key] for key in sorted(self.fills))
+
+    def _record_fills(self, key: str, view: RunView, row: int, quantity: str) -> None:
+        record = view.records[row]
+        for part in view.bridged[row]:
+            self.fills[f"{key}:{part.low_nm:09.3f}"] = {
+                "class": record.class_name,
+                "spectrum_id": record.spectrum_id,
+                "quantity": quantity,
+                "range_nm": [part.low_nm, part.high_nm],
+                "width_nm": part.width_nm,
+                "method": part.method,
+                "typical_error_p95": part.error_p95,
+            }
+
     def _for_run(self, pack: MaterialPack) -> RunView:
-        from orss.materials import OPAQUE_WATER_VAPOUR_NM
+        from orss.materials import OPAQUE_WATER_VAPOUR_NM, GapBridge
 
         low, high = pack.grid.start_nm, pack.grid.stop_nm
         needed = [(max(a, low), min(b, high)) for a, b in self.needed_nm if a < high and b > low]
@@ -109,6 +134,7 @@ class RunSpectra:
             needed or [(low, high)],
             leave_out_nm=OPAQUE_WATER_VAPOUR_NM,
             fill="linear",
+            bridge=None if self.strict else GapBridge(),
         )
 
     def _run_view(self) -> RunView:
@@ -231,6 +257,7 @@ class RunSpectra:
         row = next(i for i, r in enumerate(view.records) if r.spectrum_id == spectrum_id)
         record = view.records[row]
         self.used[spectrum_id] = SpectrumSource(spectrum_id, record.license, record.citation)
+        self._record_fills(spectrum_id, view, row, "reflectance")
         # measurement noise leaves some values slightly negative
         values = np.clip(np.asarray(view.values[row], dtype=np.float64), 0.0, 1.0)
         return Curve(f"pack:{spectrum_id}", self.wavelength_nm, values)
@@ -274,6 +301,7 @@ class RunSpectra:
             values = np.where(excess > 0, 1.0 - reflectance.values, values)
         record = view.records[row]
         self.used[f"leaf:{pair}"] = SpectrumSource(pair, record.license, record.citation)
+        self._record_fills(f"leaf:{pair}", view, row, "transmittance")
         # its own key: curves with one key are one spectrum to the renderer
         return Curve(f"leaf:{pair}", self.wavelength_nm, values)
 

@@ -639,9 +639,9 @@ def make_run_view(
         for short in np.flatnonzero(~usable & keep).tolist():
             values = pack.values[short].astype(np.float64)
             class_name = pack.records[short].class_name
-            ranges = bridge_row(values, pack.grid, need, outside, class_name, bridge)
-            if ranges is not None:
-                completed[short] = (values, ranges)
+            estimated = bridge_row(values, pack.grid, need, outside, class_name, bridge)
+            if estimated is not None:
+                completed[short] = (values, estimated)
                 usable[short] = True
     candidates = np.flatnonzero(usable & keep)
 

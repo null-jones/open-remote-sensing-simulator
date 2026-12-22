@@ -437,7 +437,8 @@ what exists at its parent:
 ```
 operation 0 (replace): path '/sead' does not exist: no key 'sead'; (the document root) is an
 object with keys: 'kind', 'schema_version', 'metadata', 'scene', 'sensor', 'atmosphere',
-'spectral_grid', 'transfer_step_nm', 'samples_per_pixel', 'seed', 'outputs'
+'spectral_grid', 'transfer_step_nm', 'samples_per_pixel', 'strict_spectra', 'seed',
+'outputs'
 ```
 
 Array paths report the valid indexes (`/bands is an array of 3 items; valid indexes are 0-2`); use

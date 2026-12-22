@@ -942,6 +942,7 @@ def _provenance(
         "layer_notes": {n: t for n, t in LAYER_NOTES.items() if n in _outputs(plan)},
         "renderer": renderer.provenance(),
         "material_pack_sha256": plan.pack_sha256,
+        "gap_fills": list(plan.gap_fills),
         "attributions": list(plan.attributions),
         "geometry_problems": list(plan.geometry_problems),
         "quicklook_stretch": stretch,

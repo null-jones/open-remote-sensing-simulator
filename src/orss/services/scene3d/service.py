@@ -12,7 +12,6 @@ import json
 import os
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
 
 import orss
 from orss.atmosphere.sun import solar_position
@@ -38,7 +37,7 @@ from orss.services.scene3d.view import (
     view_of,
 )
 from orss.services.specs.acquisition import EffectiveAcquisition
-from orss.services.specs.crosscheck import read_mesh_extents
+from orss.services.specs.crosscheck import RunBundle, read_mesh_extents
 from orss.services.specs.documents import check_text
 from orss.services.specs.run import RunSpec
 
@@ -202,8 +201,13 @@ def build_view(
     loader = loader or file_mesh_loader(Path(root) / "documents" / _SCENE_DIR)
     pack, pack_problem = (None, None) if spectra else configured_pack()
 
-    def measured(scene: SceneSpec, *draws: Any) -> SpectrumLookup | None:
-        return spectra or (None if pack is None else PackSpectra(scene, pack, *draws))
+    def measured(scene: SceneSpec, run: RunBundle | None = None) -> SpectrumLookup | None:
+        if spectra or pack is None:
+            return spectra
+        if run is None:
+            return PackSpectra(scene, pack)
+        seed, transfer_nm, needed_nm = run_draws(run)
+        return PackSpectra(scene, pack, seed, transfer_nm, needed_nm, run.run.strict_spectra)
 
     if run is not None:
         check = check_project_run(root, run)
@@ -221,7 +225,7 @@ def build_view(
             sun=sun,
             geometry=check.geometry,
             loader=loader,
-            spectra=measured(bundle.expanded_scene, *run_draws(bundle)),
+            spectra=measured(bundle.expanded_scene, bundle),
             pack_problem=pack_problem,
             texture_px=texture_px,
             notes=notes,

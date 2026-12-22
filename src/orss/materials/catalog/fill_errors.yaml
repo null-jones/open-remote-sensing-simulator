@@ -1,0 +1,50 @@
+# 95th percentile of the absolute reflectance error of a filled value, by group and
+# width in nm. Written by validation/gap_filling/measure.py (OpenSpecLib v0.3.0).
+p95:
+  end:
+    dry_vegetation:
+      25: 0.017
+      55: 0.012
+      75: 0.03
+      100: 0.068
+    green_vegetation:
+      25: 0.009
+      55: 0.012
+      75: 0.011
+      100: 0.009
+    man_made:
+      25: 0.011
+      55: 0.013
+      75: 0.022
+      100: 0.025
+    snow:
+      25: 0.005
+      55: 0.005
+      75: 0.005
+      100: 0.006
+    soil_rock:
+      25: 0.015
+      55: 0.032
+      75: 0.048
+      100: 0.081
+  gap:
+    dry_vegetation:
+      10: 0.001
+      25: 0.004
+      50: 0.009
+    green_vegetation:
+      10: 0.002
+      25: 0.007
+      50: 0.018
+    man_made:
+      10: 0.001
+      25: 0.005
+      50: 0.012
+    snow:
+      10: 0.002
+      25: 0.007
+      50: 0.017
+    soil_rock:
+      10: 0.003
+      25: 0.004
+      50: 0.006

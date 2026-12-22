@@ -44,7 +44,8 @@ class GapBridge:
     * A missing stretch that contains one of ``features_nm`` is never filled (liquid-water
       bands: a line there removes a real absorption feature). For soil, rock, sand and concrete
       classes neither is one that overlaps ``mineral_features_nm`` (clay Al-OH and carbonate
-      bands; Clark et al. 1990, J. Geophys. Res. 95, 12653-12680).
+      bands; Clark et al. 1990, J. Geophys. Res. 95, 12653-12680), and for vegetation a gap that
+      overlaps ``red_edge_nm``: a straight line there is wrong by about 0.1.
 
     A spectrum with any needed stretch outside these rules is left out.
     """
@@ -54,9 +55,10 @@ class GapBridge:
     max_end_nm: float = 75.0
     green_ndvi: float = 0.5
     end_mean_nm: float = 10.0
-    end_slope_nm: float = 50.0
+    end_slope_nm: float = 25.0
     features_nm: tuple[float, ...] = (970.0, 1200.0)
     mineral_features_nm: tuple[tuple[float, float], ...] = ((2160.0, 2210.0), (2300.0, 2350.0))
+    red_edge_nm: tuple[float, float] = (680.0, 750.0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,7 +115,7 @@ def _errors() -> dict[str, dict[str, dict[int, float]]]:
 
 def _typical_error(kind: str, group: str, width_nm: float) -> float | None:
     """The p95 at the smallest tabulated width that is not below ``width_nm``."""
-    rows = _errors()[kind].get(group, {})
+    rows = _errors().get(kind, {}).get(group, {})
     for tabulated in sorted(rows):
         if width_nm <= tabulated + OVERLAP_TOL_NM:
             return rows[tabulated]
@@ -167,6 +169,9 @@ def bridge_row(
         if _is_mineral(class_name) and any(
             low < b and high > a for a, b in bridge.mineral_features_nm
         ):
+            return None
+        a, b = bridge.red_edge_nm
+        if interior and group.endswith("vegetation") and low < b and high > a:
             return None
         target = wavelength[first:last]
         if interior:
