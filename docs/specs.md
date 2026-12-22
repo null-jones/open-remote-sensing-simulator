@@ -348,7 +348,20 @@ warning when `material` covers it and an error otherwise.
 
 ### Maps over mesh slots (`detail`)
 
-A mesh slot (or a scatter choice's) may carry greyscale maps over its texture coordinates:
+A mesh slot (or a scatter choice's) may carry greyscale maps over its texture coordinates. An
+object's `detail` is one of: a mapping of its slots, as below; the name of a set in the scene's
+top-level `details:` (the same mapping, written once for all the copies of a model); or `none`.
+`details: none` draws the whole scene without maps. `none` is not a set's name. A material
+named in a set (`mix`) is one of the scene's materials.
+
+```yaml
+details:
+  saloon:
+    interior: {map: {path: assets/vehicles/saloon.1a2b3c4d5e/maps/interior.png, sha256: <64 hex>}, brightness: 0.2}
+objects:
+  car_001: {geometry: {...}, detail: saloon, ...}
+  car_002: {geometry: {...}, detail: none, ...}
+```
 
 ```yaml
 objects:

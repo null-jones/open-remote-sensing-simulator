@@ -60,8 +60,13 @@ orss scene new car-park --bays 40 --set pixel_m=0.1 --out site/car_park.yaml
 * Island crowns and lamp heads are set toward the aisle so that they do not reach over parked
   cars, and island trees are scaled to fit; an island with a lamp has shrubs only where they
   clear it.
-* The manifests' surface detail maps are not used: the scene format has no place for them.
-  Buildings are not placed, because the brick buildings carry their windows in such maps.
+* The manifests' surface detail maps are written into the scene's `details`, one set for each
+  model, and the objects name it (`detail: <model>`). `detail: none` on an object, or
+  `details: none` for the scene, draws without them; `maps=false` writes none, and
+  `map_max_side=N` scales them down (the renderer takes 268 million map pixels in a scene).
+  Leaf slots are never mapped.
+* A car park gets a library building beside it that fits (chosen by the seed), or the one named
+  by `building=<id>`; `building=box` keeps the plain box.
 
 ## Pictures without the renderer
 
