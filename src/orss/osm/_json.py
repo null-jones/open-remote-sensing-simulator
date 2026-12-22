@@ -236,6 +236,9 @@ def _element(item: Any, reader: _Reader) -> None:
     if item.get("visible") is False or item.get("action") == "delete":
         builder.deleted(kind, element_id)
         return
+    version = None
+    if "version" in item:
+        version = _integer(item["version"], "'version'", builder)
     tags: dict[str, str] = {}
     if "tags" in item:
         if not isinstance(item["tags"], dict):
@@ -245,14 +248,14 @@ def _element(item: Any, reader: _Reader) -> None:
                 raise builder.fail(f"tag {short(key)} must be a string, got {short(value)}")
             builder.tag(tags, key, value)
     if kind == "node":
-        builder.node(element_id, _position(item, "a node", builder), tags)
+        builder.node(element_id, _position(item, "a node", builder), tags, version)
         return
     center = None
     if "center" in item:
         center = _point(item["center"], "'center'", builder)
     if kind == "relation":
         members = _members(item.get("members", []), builder)
-        builder.relation(element_id, members, tags, center)
+        builder.relation(element_id, members, tags, center, version)
         return
     refs = _list(item.get("nodes", []), "'nodes'", builder)
     if len(refs) > limits.MAX_WAY_NODES:
@@ -269,7 +272,7 @@ def _element(item: Any, reader: _Reader) -> None:
                 f"'geometry' has {len(points)} points but 'nodes' has {len(node_ids)}"
             )
         geometry = [_point(p, "a geometry point", builder) for p in points]
-    builder.way(element_id, node_ids, geometry, tags, center)
+    builder.way(element_id, node_ids, geometry, tags, center, version)
 
 
 # ---------------------------------------------------------------------- document

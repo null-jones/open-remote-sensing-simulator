@@ -30,6 +30,7 @@ class _Element:
         self.kind = kind
         self.id = element_id
         self.deleted = deleted
+        self.version: int | None = None
         self.position: LatLon | None = None
         self.center: LatLon | None = None
         self.tags: dict[str, str] = {}
@@ -134,6 +135,8 @@ class _Handler:
             deleted = attributes.get("visible") == "false" or attributes.get("action") == "delete"
             element = _Element(tag, self._id(attributes, "id", tag), deleted)
             self.element = element
+            if "version" in attributes:
+                element.version = self._id(attributes, "version", tag)
             if tag == "node" and not deleted:
                 element.position = self._position(attributes, tag)
         elif tag == "bounds":
@@ -233,15 +236,22 @@ class _Handler:
         if element.deleted:
             self.builder.deleted(kind, element.id)
         elif kind == "node":
-            self.builder.node(element.id, element.position, element.tags)
+            self.builder.node(element.id, element.position, element.tags, element.version)
         elif kind == "way":
             if element.node_ids and len(element.node_ids) != len(element.geometry):
                 raise self.builder.fail("some <nd> of the way have a 'ref' and some do not")
             self.builder.way(
-                element.id, element.node_ids, element.geometry, element.tags, element.center
+                element.id,
+                element.node_ids,
+                element.geometry,
+                element.tags,
+                element.center,
+                element.version,
             )
         else:
-            self.builder.relation(element.id, element.members, element.tags, element.center)
+            self.builder.relation(
+                element.id, element.members, element.tags, element.center, element.version
+            )
 
     def characters(self, data: str) -> None:
         if self.text is not None:

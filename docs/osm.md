@@ -26,7 +26,8 @@ PBF is not read yet. The formats are described on the OSM wiki pages
 
 The result (`OsmExtract`) holds nodes, ways and relations by id, with tags, members, the bounds
 the file declares, the time the data was current, the generator and the file's copyright note.
-Ids may be negative. Version, changeset and user of an element are not kept. A declared box
+Ids may be negative. Version, changeset and user of an element are not kept; a version is used only to refuse two
+copies of one element that state different ones. A declared box
 whose `min_lon_deg` is above its `max_lon_deg` crosses the antimeridian; `bounds()`, computed
 from the positions held, does not wrap. Extracts can be pickled. Their mappings are safe against
 ids chosen to collide; a `dict` or `set` that you build from an untrusted file's ids is not.

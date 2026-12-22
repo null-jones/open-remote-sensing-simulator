@@ -1057,3 +1057,26 @@ def test_review_an_id_cannot_return_after_a_deleted_element(kind: str) -> None:
 def test_review_positions_a_resolution_step_apart_are_two_positions() -> None:
     with pytest.raises(OsmFormatError, match="position"):
         parse_osm(_elements(_n(), _n(lat=1.0000001)))
+
+
+@pytest.mark.parametrize("fmt", ["xml", "json"])
+@pytest.mark.parametrize("kind", ["node", "way", "relation"])
+def test_review_copies_of_different_versions_are_refused(kind: str, fmt: str) -> None:
+    element = {"node": _n(), "way": _w(), "relation": _r()}[kind]
+
+    def data(*versions: int | None) -> bytes:
+        copies = [{**element, **({} if v is None else {"version": v})} for v in versions]
+        if fmt == "json":
+            return _elements(*copies)
+        xml = []
+        for copy in copies:
+            text = _as_xml(copy)
+            if "version" in copy:
+                text = text.replace(' id="1"', f' id="1" version="{copy["version"]}"', 1)
+            xml.append(text)
+        return _xml("".join(xml))
+
+    assert parse_osm(data(3, 3)).merged_duplicates == 1
+    assert parse_osm(data(3, None)) == parse_osm(data(None, 4))  # versions are not kept
+    with pytest.raises(OsmFormatError, match=f"{kind} id 1 .*version 3 and version 4"):
+        parse_osm(data(3, None, 4))

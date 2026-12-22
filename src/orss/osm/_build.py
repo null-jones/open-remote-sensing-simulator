@@ -62,6 +62,7 @@ class Builder:
             k: {} for k in MEMBER_KINDS.values()
         }
         self._geometry: dict[bytes, tuple[int, LatLon]] = {}
+        self._versions: dict[MemberKind, dict[bytes, int]] = {k: {} for k in MEMBER_KINDS.values()}
         self._merged = 0
         self._elements = 0
         self._references = 0
@@ -162,6 +163,21 @@ class Builder:
     def _differ(self, kind: MemberKind, element_id: int, what: str) -> OsmFormatError:
         return self.fail(f"{kind} id {element_id} appears twice and the copies disagree: {what}")
 
+    def _same_version(
+        self, kind: MemberKind, key: bytes, element_id: int, version: int | None
+    ) -> None:
+        """Copies that both state a version must state the same one: otherwise one may give the
+        shape of an old state and the other the tags of a new one. Versions are not kept."""
+        if version is None:
+            return
+        held = self._versions[kind].setdefault(key, version)
+        if held != version:
+            what = (
+                f"version {held} and version {version}, so they show different states of the "
+                "data; export it again in one query"
+            )
+            raise self._differ(kind, element_id, what)
+
     def _not_deleted(self, kind: MemberKind, key: bytes, element_id: int) -> None:
         if key in self._deleted[kind]:
             raise self._differ(kind, element_id, "one is deleted and the other is not")
@@ -211,9 +227,16 @@ class Builder:
             self._merged += 1
         self._deleted[kind].add(key)
 
-    def node(self, element_id: int, position: LatLon | None, tags: dict[str, str]) -> None:
+    def node(
+        self,
+        element_id: int,
+        position: LatLon | None,
+        tags: dict[str, str],
+        version: int | None = None,
+    ) -> None:
         key = id_key(element_id)
         self._not_deleted("node", key, element_id)
+        self._same_version("node", key, element_id, version)
         new: Mapping[str, str] = Tags(tags) if tags else NO_TAGS
         old = self._nodes.get(key)
         stub = self._stubs["node"].get(key)
@@ -255,11 +278,13 @@ class Builder:
         geometry: list[LatLon | None],
         tags: dict[str, str],
         center: LatLon | None,
+        version: int | None = None,
     ) -> None:
         """``geometry`` is empty, or one point for each node, or (no ``node_ids``) the only
         positions the file gives."""
         key = id_key(element_id)
         self._not_deleted("way", key, element_id)
+        self._same_version("way", key, element_id, version)
         points = tuple(geometry) if any(p is not None for p in geometry) else ()
         refs = tuple(node_ids)
         old = self._ways.get(key)
@@ -296,9 +321,11 @@ class Builder:
         members: list[MemberData],
         tags: dict[str, str],
         center: LatLon | None,
+        version: int | None = None,
     ) -> None:
         key = id_key(element_id)
         self._not_deleted("relation", key, element_id)
+        self._same_version("relation", key, element_id, version)
         old = self._relations.get(key)
         empty = not (members or tags) and center is None
         if old is not None or key in self._stubs["relation"]:
@@ -374,6 +401,7 @@ class Builder:
                 tags = self._stubs["node"].pop(key, NO_TAGS)
                 self._nodes[key] = OsmNode(node_id, point.lat_deg, point.lon_deg, tags)
         self._geometry.clear()
+        self._versions.clear()
 
         missing_nodes: dict[bytes, int] = {}
         incomplete_ways = []
