@@ -7,7 +7,7 @@ import json
 import math
 import os
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -40,6 +40,7 @@ from orss.services.run.estimate import (
     run_camera,
     with_gas_atmosphere,
 )
+from orss.services.run.fills import fill_note
 from orss.services.run.materials import RunSpectra, needs_pack
 from orss.services.run.notes import sun_override_warning
 from orss.services.run.renderer import RenderBackend, default_backend
@@ -97,6 +98,8 @@ class RunPlan:
     solar_1au: SolarSpectrum
     #: the run's sun replaced the scene's (the warning's text), or None
     sun_override: str | None = None
+    #: the estimated stretches of the spectra drawn (``RunSpectra.gap_fills``)
+    gap_fills: tuple[dict[str, object], ...] = ()
 
     @property
     def image_extent_m(self) -> tuple[float, float]:
@@ -125,6 +128,9 @@ def _input_hash(
         acquisition = data.get("acquisition")
         if acquisition and acquisition.get("image_top_azimuth_deg") is None:
             acquisition.pop("image_top_azimuth_deg", None)
+        # Likewise strict_spectra at its default.
+        if data.get("strict_spectra") is False:
+            del data["strict_spectra"]
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
@@ -187,13 +193,19 @@ def materials_problem() -> str | None:
 
 def open_materials(
     source: MaterialPack | str | os.PathLike[str] | None,
+    *,
+    progress: Callable[[float | None], None] | None = None,
+    check_cancelled: Callable[[], None] | None = None,
+    wait: bool = True,
 ) -> MaterialPack | None:
     """The pack a run takes spectra from.
 
     ``source`` is a pack, the path of a saved pack, or ``None``: then ``ORSS_MATERIAL_PACK``
     names a saved pack, or ``ORSS_OPENSPECLIB_DIR`` a folder to build the starter pack from
     (under a minute; the built pack is
-    cached, see :mod:`orss.services.pack_cache`), or there is none.
+    cached, see :mod:`orss.services.pack_cache`), or there is none. ``progress``,
+    ``check_cancelled`` and ``wait`` are those of
+    :func:`~orss.services.pack_cache.cached_pack`, used only where a pack is built.
 
     Raises:
         MaterialError: the file or folder cannot be read.
@@ -207,7 +219,7 @@ def open_materials(
     from orss.services.pack_cache import cached_starter_pack
 
     if os.environ.get(OPENSPECLIB_DIR_VARIABLE):
-        return cached_starter_pack()
+        return cached_starter_pack(progress=progress, check_cancelled=check_cancelled, wait=wait)
     return None
 
 
@@ -427,11 +439,18 @@ def plan_run(
     warnings.extend(_beyond_gas_table(atmosphere, grid, band_set, sensor))
 
     needed = [b.support_nm(CORE_SUPPORT_LOG2) for b in sensor.band_table()]
-    resolver = RunSpectra(transfer_nm, pack, needed, lambda: open_leaves(leaves))
+    resolver = RunSpectra(
+        transfer_nm, pack, needed, lambda: open_leaves(leaves), strict=run.strict_spectra
+    )
     surroundings, compiled = _compile(
         bundle, scene, resolver, backend, base / scene_dir, camera.nadir_gsd_m
     )
     warnings.extend(resolver.warnings)
+    note = fill_note(resolver.gap_fills, sensor.band_table(), camera.altitude_m)
+    if note is not None:
+        warnings.append(
+            Issue("run", "/strict_spectra", IssueCode.APPROXIMATED, note, severity=Severity.WARNING)
+        )
 
     geometry = check_run(bundle, base, scene_dir).geometry
     packs = [pack if resolver.used else None, resolver.leaf_pack]
@@ -472,4 +491,5 @@ def plan_run(
         estimate,
         solar_1au,
         None if sun_warning is None else sun_warning.message,
+        resolver.gap_fills,
     )

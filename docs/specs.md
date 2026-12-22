@@ -296,7 +296,10 @@ horizontal position).
 
 **Rendering and truth.** `orss run` draws layered surfaces and dirt: at every hit, camera ray
 and each later bounce, one material is picked with probability equal to its area fraction, and
-its spectrum times the brightness factor is used. A layered surface is opaque. In the product:
+its spectrum times the brightness factor is used. The sun and sky light a camera ray gets
+straight from its first hit is not left to the pick: it is recorded for every diffuse material
+there, by its fraction, so it carries none of that noise. A layered surface is opaque. In the
+product:
 
 - `abundance` `(rows, cols, materials)` is the mean *fraction* (not the picks) over each pixel's
   camera samples; its names are in the provenance labels. Brightness copies share their
@@ -640,6 +643,7 @@ atmosphere: {path: atmospheres/hazy_urban.yaml}     # exactly one of path and pr
 spectral_grid: {type: regular, start_nm: 400, stop_nm: 1000, step_nm: 1}   # optional
 transfer_step_nm: 5           # default 5; at least the grid step
 samples_per_pixel: 128        # 1 to 65 536; default 64
+strict_spectra: false         # true: refuse spectra that need estimated values (physics/gap-filling.md)
 seed: 7                       # required; 0 to 2**63 - 1
 outputs: [radiance, dn, material_id, class_mask, instance_mask]   # default [radiance]
 ```
@@ -714,7 +718,7 @@ step and the number of points; give the run an explicit `spectral_grid` with a l
 steps (to within 1e-6 of a step) and at most 100 000 wavelengths; `transfer_step_nm` is at least
 the grid step; outputs are not repeated.
 
-`noise_estimate` (default `true`) writes an upper estimate of each pixel's sampling noise as truth
+`noise_estimate` (default `true`) writes an estimate, usually high, of each pixel's sampling noise as truth
 layers; the image does not depend on it ([running.md](running.md#sampling-noise)).
 
 ---

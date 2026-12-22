@@ -12,6 +12,7 @@ from orss.api.context import Context, ContextDep
 from orss.services.material_library import (
     MaterialLibraryBuilding,
     material_library_building,
+    material_library_share,
     material_library_warming,
 )
 from orss.services.scene3d import SceneView, SceneViewInfo, build_view, view_revision
@@ -31,6 +32,8 @@ class MaterialLibraryState(BaseModel):
 
     building: bool
     """It is being built (only the first time), and views of measured materials wait."""
+    share: float | None = None
+    """How much of the build is done, 0 to 1, where known."""
 
 
 Detail = Annotated[
@@ -89,7 +92,9 @@ def _headers(view: SceneView) -> dict[str, str]:
 @router.get("/material-library", operation_id="getMaterialLibrary")
 async def material_library() -> MaterialLibraryState:
     """Whether the material library is being built, to say why a view takes long."""
-    return MaterialLibraryState(building=material_library_building())
+    return MaterialLibraryState(
+        building=material_library_building(), share=material_library_share()
+    )
 
 
 @router.get(

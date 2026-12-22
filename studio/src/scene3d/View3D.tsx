@@ -321,7 +321,9 @@ function Scene3D({
   const old = shownLabel && shownLabel !== `${kindLabel} ${label}` ? shownLabel : undefined;
   const step = !data
     ? library.data?.building
-      ? 'Building the material library (only the first time)'
+      ? `Building the material library (only the first time)${
+          library.data.share == null ? '' : `: ${Math.round(library.data.share * 100)}%`
+        }`
       : `Preparing ${kindLabel} ${label}`
     : !model.data || model.data.revision !== data.revision
       ? `Loading the model (${(data.glb_bytes / 1e6).toFixed(1)} MB)`
