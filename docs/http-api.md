@@ -103,6 +103,35 @@ Measured on a 1000 x 1000 x 200 float32 cube (`pytest -m slow tests/api -s`, on 
 8-core Mac): list 0.04 s, metadata 0.01 s, pixel 0.04 s, 100 x 100 region 0.08 s, whole-image
 region 1.9 s, full-resolution true colour 1.7 s.
 
+## 3D view of a scene
+
+`GET /projects/{slug}/view3d` describes and `GET /projects/{slug}/view3d/model.glb` draws the
+latest saved `?scene=<name>` or `?run=<name>` (one of the two); `texture` (64 to 2048, default
+1024) is the longest side of the ground texture. It is for checking a scene by eye, not a
+simulated image.
+
+- The GLB is glTF 2.0, y up (`x` east, `y` up, `-z` north), in metres about
+  `asset.extras.orss.origin_m` (so that 32-bit floats keep millimetres far from the scene's
+  origin). Repeated objects use `EXT_mesh_gpu_instancing`. Node extras name `id`, `group`,
+  `instance_id`, `class` and `material` (instanced nodes: a list, `instances`).
+- The geometry is what the renderer traces: its primitives, its reader of mesh files and its
+  path rules, the scatter expansion and the camera of the geometry checks.
+- Colour is the reflectance spectrum under a 6504 K Planckian illuminant through the CIE 1931
+  observer (the multi-lobe fit of Wyman, Sloan and Shirley, *JCGT* 2(2), 2013, within about 1 %
+  of the peak of the tabulated functions), white-balanced so that reflectance 1 is white, in
+  linear sRGB (IEC 61966-2-1). A spectrum must cover 400 to 700 nm. `class` and `library`
+  spectra need a material pack, which the view cannot read yet: they get a magenta and black
+  pattern and a reason.
+- Layered surfaces are baked from the weights the renderer samples; `textures` says the
+  centimetres a texel covers.
+- A mesh that cannot be read is an outlined box of its extent (`placeholder`), or, if the extent
+  is unknown, not drawn (`drawn: false`, `size_m` null); `note` says why and what to do.
+- The description and the GLB share an `ETag`, the view's `revision`; it changes when a document
+  or a mesh file does. Both answer `If-None-Match` with 304.
+- Limits: 4 million triangles, 96 MB of GLB, 2048 px of texture; beyond them 422
+  `view_too_large`, which says what to change. Views are built in the same queue as images and
+  kept in a cache of at most 128 MB.
+
 ## Studio
 
 The server serves `studio/dist` (or `--studio DIR`) at `/`, answering unknown paths with
