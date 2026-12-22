@@ -280,7 +280,7 @@ horizontal position).
 
 **Compiled form** (for renderers): `orss.scene.layered.compile_scene(spec)` returns a
 `CompiledScene` with `materials` (a spectrum source and brightness `factor` each, without
-repeats), `surface(instance_id, slot)`, and per surface `indices` and
+repeats), `surface(instance_id, slot)` (`object_id=` for a member of a group whose members differ), and per surface `indices` and
 `weights(points_m) -> (len(indices), n)`. Both are immutable, picklable and safe to call from
 several threads; see the module docstring.
 

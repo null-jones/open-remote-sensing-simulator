@@ -75,7 +75,7 @@ without saving, as `runs_would_break`. A dry run on a `draft_id` does not. The a
 
 **What a run will see.** For each valid run `check_documents` returns a `summary`: pixel size at
 nadir, image size, footprint on the ground, camera position and angles, objects in and out of
-view, and the direction and length of shadows. Layout mistakes are `issues` with severity
+view (those partly in view by name, up to five), and the direction and length of shadows. Layout mistakes are `issues` with severity
 `warning` and document `layout` (buried or floating objects, overlaps, a camera inside or below an
 object, objects out of view and so on); a warning already given for an earlier run is shown as
 `same_as_run`. Occlusion is not considered.

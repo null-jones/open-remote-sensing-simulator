@@ -10,6 +10,8 @@ from helpers import at, box, check, codes, message, scene, sensor
 from PIL import Image
 from pydantic import ValidationError
 
+from orss.errors import InvalidSurfaceParameterError
+from orss.scene.layered import compile_scene
 from orss.scene.spec.models import SceneSpec
 from orss.services.geometry import GeometryReport, check_geometry
 from orss.services.geometry.camera import Camera
@@ -100,6 +102,45 @@ def test_a_group_cannot_take_the_name_of_an_object_outside_it() -> None:
     data = grouped({"bow": BOW, "hull": HULL}, {"bow": "hull"})
     with pytest.raises(ValidationError, match="outside the group"):
         SceneSpec.model_validate(data)
+
+
+def test_objects_partly_in_view_are_named_and_the_rest_counted() -> None:
+    # The image is 100 m square, so its east edge is at x = 50.
+    built = scene(
+        {f"slab_{k}": (box(6, 6, 1), at(50, -40 + 12 * k, 0.5), "slab") for k in range(7)}
+    )
+    counts = check_geometry(built, sensor=sensor()).counts
+    assert counts.partly_in_view == 7
+    assert counts.partly_in_view_names[:2] == ("slab_0", "slab_1")
+
+
+def test_members_of_a_group_keep_their_own_surfaces() -> None:
+    data = grouped({"bow": BOW, "hull": HULL}, {"bow": "g", "hull": "g"})
+    data["materials"] = {
+        "worn": {
+            "type": "layered",
+            "base": {"material": "m"},
+            "layers": [
+                {"type": "noise", "name": "grit", "material": "g", "coverage": 0.2,
+                 "scales_m": [1]}
+            ],
+        },
+        "m": {"reflectance": 0.2},
+        "g": {"reflectance": 0.3},
+    }  # fmt: skip
+    data["objects"]["hull"]["material"] = "worn"
+    built = SceneSpec.model_validate(data)
+    compiled = compile_scene(built)
+    instance = built.objects["hull"].instance_id
+    hull = compiled.surface(instance, object_id="hull")
+    bow = compiled.surface(instance, object_id="bow")
+    assert len(hull.indices) == 2
+    assert len(bow.indices) == 1
+    with pytest.raises(InvalidSurfaceParameterError, match="group"):
+        compiled.surface(instance)
+    _, layout, report = layout_of(built)
+    assert list(layout.things) == ["g"]
+    assert codes(report) == []
 
 
 # ------------------------------------------------------------------------------ the plan

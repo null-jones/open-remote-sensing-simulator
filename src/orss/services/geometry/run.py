@@ -83,6 +83,11 @@ class RunCheck:
             "partly": counts.partly_in_view,
             "out": counts.out_of_view,
         }
+        if counts.partly_in_view:
+            named = counts.partly_in_view_names[:5]
+            out["partly_in_view"] = [*named]
+            if counts.partly_in_view > len(named):
+                out["partly_in_view_more"] = counts.partly_in_view - len(named)
         sun = s.sun
         if sun is not None:
             out["shadows"] = {

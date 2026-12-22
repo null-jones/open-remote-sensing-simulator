@@ -38,6 +38,8 @@ class ObjectCounts(_Model):
     in_view: int | None = None
     partly_in_view: int | None = None
     out_of_view: int | None = None
+    partly_in_view_names: tuple[str, ...] = ()
+    """The first few of the objects (a group by its name) partly in view."""
 
 
 class SceneExtent(_Model):

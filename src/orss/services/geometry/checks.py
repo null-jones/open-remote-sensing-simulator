@@ -624,11 +624,17 @@ def check_geometry(
                 whole.setdefault(thing, []).append(k)
             inside = sum(bool(view.inside[p].all()) for p in whole.values())
             outside = sum(bool(view.outside[p].all()) for p in whole.values())
+            partly = [
+                thing
+                for thing, p in whole.items()
+                if not view.inside[p].all() and not view.outside[p].all()
+            ]
             counts = ObjectCounts(
                 total=things,
                 in_view=inside,
-                partly_in_view=things - inside - outside,
+                partly_in_view=len(partly),
                 out_of_view=outside,
+                partly_in_view_names=tuple(partly[:_NAMED]),
             )
             entry_of = (
                 [
