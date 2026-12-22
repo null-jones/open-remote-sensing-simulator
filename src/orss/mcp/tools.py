@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from orss.errors import SpecLoadError, SpecValidationError
 from orss.mcp import content, results
 from orss.mcp.content import DocumentKind
+from orss.services.catalog import PresetKind, get_preset, get_schema
 from orss.services.drafts import DraftStore, patch_draft
 from orss.services.jobs import JobRunner, JobStatus
 from orss.services.projects import (
@@ -36,9 +37,8 @@ from orss.services.projects import (
     take_in_edits,
 )
 from orss.services.specs.documents import dump_text
-from orss.services.specs.preset_catalog import PresetKind, list_presets
+from orss.services.specs.preset_catalog import list_presets
 from orss.services.specs.presets import load_preset
-from orss.services.specs.schema_export import json_schema
 
 __all__ = ["TOOLS", "Context", "ToolSpec"]
 
@@ -484,7 +484,7 @@ def _check_run(root: Path, run: str) -> dict[str, Any]:
 
 def _get_schema(context: Context, args: GetSchema) -> types.CallToolResult:
     if args.detail == "json_schema":
-        return results.result(json_schema(args.kind))
+        return results.result(get_schema(args.kind))
     return results.result(
         {
             "kind": args.kind,
@@ -502,6 +502,7 @@ def _describe_preset(context: Context, args: DescribePreset) -> types.CallToolRe
         chosen = kinds if args.kind is None else (args.kind,)
         return results.result({f"{kind}_presets": list(list_presets(kind)) for kind in chosen})
     kind = args.kind or ("atmosphere" if args.preset in list_presets("atmosphere") else "sensor")
+    get_preset(kind, args.preset)  # an unknown id is the catalogue's unknown_preset
     spec = load_preset(kind, args.preset)
     summary: dict[str, Any] = {"kind": kind, "preset": args.preset, "metadata": spec.metadata}
     if args.full:
