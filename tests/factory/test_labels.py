@@ -8,8 +8,8 @@ import pytest
 
 from orss.errors import OrssError
 from orss.factory import labels
+from orss.render.camera import Camera
 from orss.scene.spec.models import SceneSpec
-from orss.services.geometry.camera import Camera
 
 # 100 x 100 pixels of 0.1 m at nadir: the image spans x and y from -5 to 5 m, row 0 north.
 CAMERA = Camera(100, 100, 0.1, 100.0)

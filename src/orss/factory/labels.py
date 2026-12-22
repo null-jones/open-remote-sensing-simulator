@@ -15,6 +15,7 @@ from PIL import Image, ImageDraw
 
 from orss.errors import OrssError
 from orss.render.assets import AssetFiles
+from orss.render.camera import Camera
 from orss.render.geometry import (
     TriangleMesh,
     box_mesh,
@@ -25,7 +26,6 @@ from orss.render.geometry import (
 )
 from orss.render.meshio import load_mesh
 from orss.scene.spec.models import Box, Cylinder, Mesh, Plane, SceneSpec, Sphere
-from orss.services.geometry.camera import Camera
 
 __all__ = [
     "CLASSES",
@@ -209,7 +209,7 @@ def silhouettes(
             draw.polygon([(float(x), float(y)) for x, y in triangle], fill=1)
         covered = _area(np.asarray(canvas))
         x0, y0 = -low
-        width, height = camera.columns * _SUPERSAMPLE, camera.rows * _SUPERSAMPLE
+        width, height = camera.cols * _SUPERSAMPLE, camera.rows * _SUPERSAMPLE
         inside = covered[max(y0, 0) : max(y0 + height, 0), max(x0, 0) : max(x0 + width, 0)]
         out[wanted] = Silhouette(
             float(covered.sum()) / _SUPERSAMPLE**2, float(inside.sum()) / _SUPERSAMPLE**2

@@ -417,6 +417,7 @@ def test_wp27_p3_the_run_and_the_pixels_are_recorded(chip: tuple[Path, dict[str,
         "samples_per_pixel": 64,
         "assets": [],
     }
+    assert facts["view_and_sun_verified"] is True
     assert facts["band_names"] == list(NAMES)
     image = tifffile.imread(out / "image.tif")
     digest = hashlib.sha256(b"<f4(40, 40, 5)" + image.tobytes()).hexdigest()
@@ -472,8 +473,11 @@ def test_wp27_p3_the_same_run_gives_the_same_bytes(
         {"split": "val"},
         image_id=7,
     )
+    again = json.loads((tmp_path / "again" / "chip.json").read_text())
+    assert again["view_and_sun_verified"] is False
     for path in sorted(out.iterdir()):
-        assert (tmp_path / "again" / path.name).read_bytes() == path.read_bytes(), path.name
+        if path.name != "chip.json":
+            assert (tmp_path / "again" / path.name).read_bytes() == path.read_bytes(), path.name
 
 
 def test_wp27_p3_the_overlay_draws_boxes(chip: tuple[Path, dict[str, Any]]) -> None:
@@ -556,4 +560,6 @@ def test_wp27_p3_an_instance_id_that_does_not_fit_16_bits_is_refused(tmp_path: P
 
 def test_wp27_p3_the_camera_is_the_run_s(chip: tuple[Path, dict[str, Any]]) -> None:
     extra = chip_module._load(chip[0].parent / "run")[1]
-    assert chip_module._camera(extra) == CAMERA
+    found = chip_module._camera(extra)
+    points = np.array([[0.0, 0.0, 0.0], [2.0, -1.0, 0.5], [-1.0, 1.5, 1.2]])
+    assert found.project(points)[0] == pytest.approx(CAMERA.project(points)[0], abs=1e-9)

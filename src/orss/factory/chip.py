@@ -46,8 +46,8 @@ from orss.instrument import (
 )
 from orss.instrument.spec.models import FramingCamera, SensorSpec
 from orss.io import read_zarr
+from orss.render.camera import Camera
 from orss.scene.spec.models import SceneSpec
-from orss.services.geometry.camera import Camera
 
 __all__ = ["RGB_WHITE", "draw_overlay", "export_chip"]
 
@@ -103,8 +103,8 @@ def _camera(extra: Mapping[str, Any]) -> Camera:
         place["sensor_altitude_m"],
         place["view_zenith_deg"],
         place["view_azimuth_deg"],
-        target_m=(east, north),
-        image_top_azimuth_deg=place.get("image_top_azimuth_deg", 0.0),
+        heading_deg=place.get("image_top_azimuth_deg", 0.0),
+        target_m=(east, north, 0.0),
     )
 
 
@@ -293,7 +293,9 @@ def export_chip(
         image_id: the COCO image id, unique in the dataset; annotation ids are
             ``image_id * 65536 + instance_id``.
         input_hash: the hash of the run's input documents, if known; a run with another one
-            is refused.
+            is refused. Without it the documents are compared by object names, bands, image
+            size and ground pixel only, so a run that differs in view or sun passes, and
+            ``chip.json`` says ``view_and_sun_verified: false``.
 
     Returns:
         The content of ``chip.json``: among others the calibration (W m^-2 sr^-1 nm^-1 per DN
@@ -371,8 +373,8 @@ def export_chip(
         "id": chip_id,
         "image_id": image_id,
         "rows": camera.rows,
-        "columns": camera.columns,
-        "gsd_m": camera.nadir_gsd_m,
+        "columns": camera.cols,
+        "gsd_m": camera.gsd_m,
         "bands_nm": centres,
         "band_names": names,
         "classes": list(CLASSES),
@@ -386,6 +388,7 @@ def export_chip(
         "saturated_share": float(layers["saturated"].any(axis=2).mean()),
         "noise": _noise(layers, signal, params, centres),
         "vehicles": len(vehicles),
+        "view_and_sun_verified": input_hash is not None,
         "run": {
             "input_documents_hash": made["input_documents_hash"],
             "renderer": f"{made['renderer_name']} {made['renderer_version']}",
@@ -396,7 +399,7 @@ def export_chip(
     }
     coco = {
         "images": [
-            {"id": image_id, "file_name": "rgb.png", "width": camera.columns, "height": camera.rows}
+            {"id": image_id, "file_name": "rgb.png", "width": camera.cols, "height": camera.rows}
         ],
         "annotations": vehicles,
         "categories": [{"id": _VEHICLE, "name": "vehicle"}],
