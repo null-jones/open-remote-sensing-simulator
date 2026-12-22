@@ -18,6 +18,7 @@ from orss.services.catalog import (
     list_examples,
     schema_kinds,
 )
+from orss.services.run.plan import materials_problem
 
 __all__ = ["API_VERSION", "router"]
 
@@ -27,7 +28,11 @@ router = APIRouter()
 
 @router.get("/info", operation_id="getInfo")
 def info() -> Info:
-    return Info(orss_version=orss.__version__, api_version=API_VERSION)
+    return Info(
+        orss_version=orss.__version__,
+        api_version=API_VERSION,
+        materials_problem=materials_problem(),
+    )
 
 
 @router.get("/schemas", operation_id="listSchemas")

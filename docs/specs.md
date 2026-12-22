@@ -174,6 +174,7 @@ Giving fields of both forms is an `unknown_field` error on the extra field.
 | `sphere` | `radius_m` | Sphere |
 | `cylinder` | `radius_m`, `height_m` | Closed cylinder, axis along local +z |
 | `mesh` | `path` | Triangle mesh file: `.obj`, `.ply`, `.gltf` or `.glb`, coordinates in metres |
+| `extruded_polygon` | `outer_m`, `holes_m`, `base_m`, `top_m` | A solid with vertical walls and a flat roof over an outline, such as a building; see below. Objects only, not `scatter` choices |
 
 Sizes are > 0 and at most 1 000 000 m; coordinates are within ±1 000 000 m. A scene has at most
 5000 objects (larger scenes will use instancing in the scene contract) and 1000 materials.
@@ -273,7 +274,8 @@ and `near_objects` (`semantic_classes`, for stains under parked vehicles; not me
 `inside_areas` covers many outlines and lines at once, for mapped places: `areas`, each with
 `outer_m` and optional `holes_m`, and `lines`, each with `points_m` and `width_m`; it is 1 inside
 any area or within half a width of any line, with hard edges and round line ends. A point is in
-an area when it is inside the outline and inside no hole. Where two areas of an `inside_areas`
+an area when it is inside the outline and inside no hole; a hole outside the outline is accepted
+and adds nothing (an `extruded_polygon` object refuses one). Where two areas of an `inside_areas`
 mask share a side (the same two corners, to the last digit), each point of it is in exactly one.
 One mask holds at most 20 000 corners and line points.
 Give a layer `coverage: 1` and a `semantic_class` to label what it covers; `orss check --plan`
@@ -294,7 +296,10 @@ horizontal position).
 
 **Rendering and truth.** `orss run` draws layered surfaces and dirt: at every hit, camera ray
 and each later bounce, one material is picked with probability equal to its area fraction, and
-its spectrum times the brightness factor is used. A layered surface is opaque. In the product:
+its spectrum times the brightness factor is used. The sun and sky light a camera ray gets
+straight from its first hit is not left to the pick: it is recorded for every diffuse material
+there, by its fraction, so it carries none of that noise. A layered surface is opaque. In the
+product:
 
 - `abundance` `(rows, cols, materials)` is the mean *fraction* (not the picks) over each pixel's
   camera samples; its names are in the provenance labels. Brightness copies share their
@@ -338,6 +343,43 @@ material. Even dirt on an object takes the object's class.
 repeats), `surface(instance_id, slot)` (`object_id=` for a member of a group whose members differ), and per surface `indices` and
 `weights(points_m) -> (len(indices), n)`. Both are immutable, picklable and safe to call from
 several threads; see the module docstring.
+
+### Extruded polygons
+
+```yaml
+block:
+  geometry:
+    type: extruded_polygon
+    outer_m: [[0, 0], [20, 0], [20, 8], [8, 8], [8, 20], [0, 20]]
+    holes_m: [[[2, 2], [5, 2], [5, 5], [2, 5]]]   # optional courtyards
+    top_m: 6.2                                    # base_m defaults to 0
+  material: brick
+  slots: {roof: clay_tiles}                       # optional: `walls` and `roof`
+  semantic_class: building
+  instance_id: 1
+```
+
+Corners are `[x, y]` metres in the object's own frame, in either winding order; repeating the
+first at the end is allowed. Edges may not cross or touch, within a ring or between rings, not
+even at one point. Neighbouring corners are at least 1 mm apart, `top_m` at least 1 cm above
+`base_m`. An object has at most 2 000 corners and 100 holes and is at most 10 km wide; a scene
+has at most 60 000 corners (a document also holds at most 200 000 values, a corner being three,
+so about 2 400 buildings of 20 corners). Neighbours that share a wall give the same corners.
+
+The roof takes a layered surface like the top of a box. The walls take a material with a
+`reflectance` for now (layered surfaces on walls are refused), and so does `material` when
+`slots` names no `walls`. A `near_objects` mask cannot select extruded polygons.
+
+Geometry checks judge a polygon by the ground it covers, not by its bounding box: two objects
+overlap when their heights share more than 5 cm and their footprints more than 0.5 m² (or, if
+less, 10% of the smaller footprint; 25% for a mesh). A shared wall covers no area, and a car in
+the yard of an L-shaped block is clear of it. A polygon that is tilted (turned about x or y)
+is checked by its bounding box instead. Holes must lie inside the outline; the ground mask
+`inside_areas` accepts a hole outside its outline and ignores it, polygons refuse it. The 3D view draws the triangles
+the renderer traces, with the walls and the roof in their own colours; a layered roof is baked
+to a texture, as the top of a box is. Polygons of one shape share one mesh, and a view over its
+size limits shows the smallest and farthest as their boxes, as with meshes. A shape the view
+cannot draw is shown as its box (or, if its size is unknown, a pin) with a note.
 
 ### Material slots of a mesh
 
@@ -409,7 +451,7 @@ entry's `seed` and the copy's id; the copy keeps its drawn material as its label
 turns entries into ordinary objects, deterministically: instance ids follow the largest in
 `objects`, entry by entry in id order, and raising `count` leaves earlier copies where they were.
 Random copies of spacing `s` stay `(s + s_other)/2` apart, and their footprint clear of
-obstacles. **Obstacles** are the explicit boxes, spheres, cylinders and meshes (the mesh's
+obstacles. **Obstacles** are the explicit boxes, spheres, cylinders, extruded polygons (by their outlines, so copies can stand in a yard) and meshes (the mesh's
 bounding box on the ground); planes, and meshes flatter than 1 cm, are painted patches and are
 not. Mesh extents need the files, so they apply when a run is loaded
 (`bundle.expanded_scene`) or through `crosscheck.expand_scene(scene, base_dir)`; checking a
@@ -677,7 +719,7 @@ step and the number of points; give the run an explicit `spectral_grid` with a l
 steps (to within 1e-6 of a step) and at most 100 000 wavelengths; `transfer_step_nm` is at least
 the grid step; outputs are not repeated.
 
-`noise_estimate` (default `true`) writes an upper estimate of each pixel's sampling noise as truth
+`noise_estimate` (default `true`) writes an estimate, usually high, of each pixel's sampling noise as truth
 layers; the image does not depend on it ([running.md](running.md#sampling-noise)).
 
 ---
@@ -958,13 +1000,13 @@ with north at the top of the image as nearly as the line of sight allows.
 | `below_ground`, `partly_below_ground` | An object is under z = 0; partly means deeper than 2 cm and 2% of its height |
 | `coplanar_with_ground` | A plane or flat mesh within 0.5 mm of the ground |
 | `floating` | A gap over 10 cm (and 2% of the height) with nothing touching that reaches the ground. `aircraft`, `drone`, `bird`, `cloud` and similar classes are exempt; `tree`, `canopy` and similar are exempt while the gap is at most their height, and `solar`/`pv` panels up to 3 m |
-| `objects_overlap` | Solid objects reach into each other by more than 5 cm and 10% of the smaller one's smallest side (25% for a mesh). Touching, stacking, sitting up to 20% into the object below, parts of one group and interlocking vegetation are not reported. The message says which of the two to move (the smaller), which way and how far |
+| `objects_overlap` | Solid objects reach into each other by more than 5 cm and 10% of the smaller one's smallest side (25% for a mesh). Touching, stacking, sitting up to 20% into the object below, parts of one group and interlocking vegetation are not reported. The message says which of the two to move (the smaller), which way and how far. A pair with an extruded polygon is judged by shared footprint area (see Extruded polygons) |
 | `nothing_in_view`, `out_of_view` | Objects entirely outside the image; scattered copies only when most of their entry is outside |
 | `smaller_than_a_pixel` | An object whose outline is under one pixel |
 | `scene_much_larger_than_image`, `scene_much_smaller_than_image` | Objects span over 5 times the footprint's longer side, or under 1/50 of its shorter side |
 | `shadow_across_image` | A shadow crosses at least 90% of the image and reaches past it |
 | `horizon_in_view`, `sun_below_horizon` | The footprint is unbounded; the image is dark |
 
-Occlusion is not considered. Boxes and planes are exact, spheres and upright cylinders are round
+Occlusion is not considered. Boxes, planes and the footprints of extruded polygons are exact, spheres and upright cylinders are round
 where two of them or the camera are concerned, and meshes are their oriented bounding boxes.
 Band coverage of the materials is checked with the documents (`spectrum_outside_grid`).

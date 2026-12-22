@@ -17,7 +17,7 @@ from numpy.typing import NDArray
 from orss.atmosphere.gas_tables import stated_range_nm
 from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.core import BandSet, SpectralGrid
-from orss.errors import RenderError, SpecValidationError
+from orss.errors import RenderError, SpecValidationError, StarterPackDataError
 from orss.instrument import band_radiance, band_set_from_spec, detector_parameters_from_spec
 from orss.instrument.params import DetectorParameters
 from orss.instrument.spec.models import CORE_SUPPORT_LOG2, SensorSpec
@@ -55,6 +55,7 @@ __all__ = [
     "PreviewSettings",
     "RunPlan",
     "load_run",
+    "materials_problem",
     "open_leaves",
     "open_materials",
     "plan_run",
@@ -154,6 +155,40 @@ def _object_path(scene: SceneSpec, pointer: str | None, message: str) -> str:
             if parts[2].startswith(name):
                 return f"/scatter/{name}"
     return pointer
+
+
+def materials_problem() -> str | None:
+    """Why :func:`open_materials` without a source would not find a usable pack, or ``None``.
+
+    A cheap look, not a load: the saved pack is a Parquet file, or the release folder holds the
+    files the starter pack is built from. No path is named: the text reaches clients.
+    """
+    from orss.materials.starter import (
+        OPENSPECLIB_DIR_VARIABLE,
+        load_starter_definition,
+        starter_sources,
+    )
+
+    pack = os.environ.get(MATERIAL_PACK_VARIABLE)
+    if pack:
+        try:
+            with Path(pack).open("rb") as handle:
+                magic = handle.read(4)
+        except OSError as exc:
+            return f"the file {MATERIAL_PACK_VARIABLE} names cannot be read ({exc.strerror})"
+        return None if magic == b"PAR1" else f"{MATERIAL_PACK_VARIABLE} does not name a pack file"
+    folder = os.environ.get(OPENSPECLIB_DIR_VARIABLE)
+    if not folder:
+        return "no material spectra are set up"
+    if not Path(folder).is_dir():
+        return f"the folder {OPENSPECLIB_DIR_VARIABLE} names does not exist"
+    try:
+        starter_sources()
+    except StarterPackDataError:
+        names = sorted(f"{n}.parquet" for n in load_starter_definition().collections)
+        lacking = [n for n in names if not (Path(folder) / n).is_file()]
+        return f"the folder {OPENSPECLIB_DIR_VARIABLE} names lacks {', '.join(lacking)}"
+    return None
 
 
 def open_materials(

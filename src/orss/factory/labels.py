@@ -25,7 +25,16 @@ from orss.render.geometry import (
     transform_matrix,
 )
 from orss.render.meshio import load_mesh
-from orss.scene.spec.models import Box, Cylinder, Mesh, Plane, SceneSpec, Sphere
+from orss.render.scene import prism_mesh
+from orss.scene.spec.models import (
+    Box,
+    Cylinder,
+    ExtrudedPolygon,
+    Mesh,
+    Plane,
+    SceneSpec,
+    Sphere,
+)
 
 __all__ = [
     "CLASSES",
@@ -158,6 +167,8 @@ def _mesh(scene: SceneSpec, name: str, files: AssetFiles, loaded: dict[str, Tria
     if isinstance(geometry, Cylinder):
         r = geometry.radius_m
         return cylinder_mesh(), np.array([r, r, geometry.height_m])
+    if isinstance(geometry, ExtrudedPolygon):
+        return prism_mesh(geometry), size
     assert isinstance(geometry, Mesh)  # noqa: S101 - the last kind
     path = geometry.path
     if path not in loaded:
