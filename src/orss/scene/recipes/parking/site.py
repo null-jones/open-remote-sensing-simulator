@@ -27,7 +27,6 @@ from orss.scene.recipes.parking.geometry import (
     Point,
     Polygon,
     add,
-    bounds,
     left_of,
     segment_box,
     unit,
@@ -325,6 +324,7 @@ def moved(site: Site, dx: float, dy: float) -> Site:
 
 
 def centred(site: Site) -> Site:
-    """With the outline's bounding box about the origin."""
-    x0, y0, x1, y1 = bounds(site.outline)
+    """With the site's extent about the origin, so that a camera over the scene's origin sees
+    all of it."""
+    x0, y0, x1, y1 = site.extent
     return moved(site, -(x0 + x1) / 2, -(y0 + y1) / 2)
