@@ -8,12 +8,13 @@ from typing import Any
 import numpy as np
 import pytest
 from helpers import at, box, scene, sensor
-from PIL import Image
+from PIL import Image, ImageDraw
 
+from orss.scene.footprints import Rings
 from orss.services.geometry import check_geometry
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.instances import instances_of
-from orss.services.geometry.plan import draw_plan
+from orss.services.geometry.plan import _shade_outline, draw_plan
 from orss.services.specs.acquisition import effective_acquisition
 
 ELL = [[0, 0], [20, 0], [20, 8], [8, 8], [8, 20], [0, 20]]
@@ -247,9 +248,28 @@ def test_half_a_metre_beside_a_wall_is_not_resting_on_it(shape: list) -> None:
     assert "floating" not in codes({"h": outline(house(shape)), "car": car(-2.0, 4, z=3.0)})
 
 
-def test_the_shadow_of_a_raised_outline_starts_as_that_of_a_raised_box() -> None:
-    as_box = _plan({"b": (box(12, 8, 3), at(3, 2, 4.5), "building")})
-    raised = house(rect(-6, -4, 6, 4)) | {"base_m": 3.0}
-    as_polygon = _plan({"b": outline(raised, 3, 2)})
-    # edge pixels of two rasterisations; a shadow from the ground would add thousands
-    assert np.any(as_box != as_polygon, axis=-1).sum() <= 400
+def test_the_shadow_of_a_raised_outline_is_swept_from_its_base_not_from_the_ground() -> None:
+    # A 10 m square from 30 to 33 m up, shadows falling 2 m east per metre of height: the
+    # shadow of its base starts 60 m east and that of its top ends 76 m east.
+    canvas = Image.new("L", (100, 20), 0)
+    _shade_outline(
+        ImageDraw.Draw(canvas),
+        Rings.of(rect(0, 0, 10, 10)),
+        lambda x, y: (x, y),
+        np.array([2.0, 0.0]),
+        30.0,
+        33.0,
+        75,
+        canvas.size,
+    )
+    shaded = np.asarray(canvas)[5]
+    assert (shaded[61:76] == 75).all()
+    assert not shaded[:59].any()
+    assert not shaded[78:].any()
+
+
+def test_half_a_metre_from_a_wall_in_the_notch_of_an_l_is_not_resting_on_it() -> None:
+    # the boxes round the two overlap, so only the outlines can tell
+    block = outline(house(ELL))
+    assert "floating" in codes({"h": block, "car": car(10.5, 14, z=3.0)})
+    assert "floating" not in codes({"h": block, "car": car(10.0, 14, z=3.0)})
