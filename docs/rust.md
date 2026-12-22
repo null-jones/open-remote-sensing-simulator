@@ -116,3 +116,13 @@ CPU microseconds a point, boundary crossing included (`spikes/rust-core/speed.py
 | one warp | 256 | 0.78 | 0.10 | 7.6 |
 | one warp | 4,096 | 0.19 | 0.037 | 5.1 |
 | one warp | 262,144 | 0.17 | 0.033 | 5.3 |
+
+A whole run of the worn car park (128 x 128 pixels, 64 samples, 5 bands, 1.37 million layered
+points; `spikes/rust-core/measure.py`, CPU seconds, three runs each, same machine under load):
+
+| | Python | Rust noise | Times faster |
+|---|---|---|---|
+| Layered surfaces | 10.3 to 10.7 | 6.7 to 6.9 | 1.55 |
+| Whole run | 27.2 to 28.1 | 23.4 to 24.3 | 1.17 |
+
+Only the noise is in Rust so far; the rest of the layered surfaces is WP-1.16c.
