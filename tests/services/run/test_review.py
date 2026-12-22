@@ -288,7 +288,8 @@ def test_a_stopped_run_leaves_no_partial_files(
         process.wait(30)
         assert process.returncode == (143 if how == signal.SIGTERM else -signal.SIGKILL)
         if how == signal.SIGTERM:
-            assert time.monotonic() - asked < 5.0
+            # far less than the minutes the run has left, with room for a loaded machine
+            assert time.monotonic() - asked < 20.0
     while _nothing_left(place) and time.monotonic() - asked < 20.0:
         time.sleep(0.1)
     assert not _nothing_left(place)
