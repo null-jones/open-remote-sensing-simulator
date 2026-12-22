@@ -36,6 +36,7 @@ import itertools
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any
 
 import yaml
@@ -122,11 +123,17 @@ class _Reader:
         while at >= 0:
             self.starts.append(at + 1)
             at = text.find("\n", at + 1)
-        self.dashes: dict[int, list[int]] = {}
-        for token in yaml.scan(text, Loader=_CoreLoader):
+
+    @cached_property
+    def dashes(self) -> dict[int, list[int]]:
+        """Where each ``-`` of a block list is, by column (a second reading of the text, done
+        only if there is such a list)."""
+        found: dict[int, list[int]] = {}
+        for token in yaml.scan(self.text, Loader=_CoreLoader):
             if isinstance(token, yaml.BlockEntryToken):
                 index = token.start_mark.index
-                self.dashes.setdefault(self.column(index), []).append(index)
+                found.setdefault(self.column(index), []).append(index)
+        return found
 
     def line_start(self, pos: int) -> int:
         return self.starts[bisect.bisect_right(self.starts, pos) - 1]
