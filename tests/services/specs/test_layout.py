@@ -105,7 +105,13 @@ def test_adding_to_any_collection_of_an_example_adds_lines_only(path: Path) -> N
             continue
         removed, added = _changed(text, _patched(text, [operation]))
         assert len(removed) <= 1, (pointer, removed)
-        assert len(added) == len(removed) + (1 if not removed else 0), (pointer, removed, added)
+        if removed and len(added) == 2:
+            # A flow collection over several lines: the entry gets a line of its own, the
+            # last one gains a comma and the closing bracket moves down.
+            assert added[0] == removed[0][:-1] + ",", (pointer, removed, added)
+            assert added[1].strip() in ("zz_new: 1" + removed[0][-1], "1" + removed[0][-1])
+        else:
+            assert len(added) == 1, (pointer, removed, added)
 
 
 DOCUMENT = """\
