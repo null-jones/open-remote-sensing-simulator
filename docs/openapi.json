@@ -2338,6 +2338,17 @@
           "building": {
             "title": "Building",
             "type": "boolean"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share"
           }
         },
         "required": [

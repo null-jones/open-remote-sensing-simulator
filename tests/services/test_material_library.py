@@ -1,4 +1,4 @@
-"""WP-2.3d: the material library is built in the background, at low priority, and views wait
+"""WP-2.3d: the material library is built in the background and views wait
 for it without holding the server up."""
 
 from __future__ import annotations
@@ -96,27 +96,16 @@ def test_it_leaves_alone_what_needs_no_build(
     assert not library.material_library_building()
 
 
-def test_the_process_gives_way_and_leaves_the_pack_in_the_cache(
+def test_the_process_builds_at_the_priority_it_was_given(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A view or a job soon waits for it, and a priority cannot be raised again."""
     done: list[object] = []
-    monkeypatch.setattr(library.os, "nice", done.append)
+    if hasattr(library.os, "nice"):
+        monkeypatch.setattr(library.os, "nice", done.append)
     monkeypatch.setattr(library, "cached_starter_pack", lambda: done.append("built"))
     library.main()
-    assert done == [10, "built"]
-
-
-def test_a_priority_that_cannot_go_lower_does_not_stop_the_build(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def refused(_: int) -> None:
-        raise PermissionError("Operation not permitted")
-
-    built: list[int] = []
-    monkeypatch.setattr(library.os, "nice", refused)
-    monkeypatch.setattr(library, "cached_starter_pack", lambda: built.append(1))
-    library.main()
-    assert built == [1]
+    assert done == ["built"]
 
 
 def test_the_module_runs_by_itself() -> None:

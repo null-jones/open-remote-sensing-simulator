@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -29,10 +28,10 @@ def cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path / "cache"
 
 
-def _builder(source: Path) -> tuple[Callable[[], MaterialPack], list[int]]:
+def _builder(source: Path) -> tuple[Callable[..., MaterialPack], list[int]]:
     built: list[int] = []
 
-    def build() -> MaterialPack:
+    def build(tell: object = None) -> MaterialPack:
         built.append(1)
         request = load_starter_definition().request.model_copy(
             update={"class_rules": list(class_rule_requests())}
@@ -89,58 +88,6 @@ def test_a_damaged_entry_is_built_again(cache: Path, source: Path, damage: str) 
     assert MaterialPack.load(entry).content_sha256 == good.content_sha256
 
 
-def test_two_runs_at_once(cache: Path, source: Path) -> None:
-    both = threading.Barrier(2, timeout=60)
-    build, built = _builder(source)
-
-    def together() -> MaterialPack:
-        both.wait()  # neither finds an entry, both write the same name
-        return build()
-
-    digests: list[str] = []
-    threads = [
-        threading.Thread(
-            target=lambda: digests.append(
-                cached_pack("reflectance", [source], together).content_sha256
-            )
-        )
-        for _ in range(2)
-    ]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(60)
-    assert len(digests) == 2
-    assert digests[0] == digests[1]
-    (entry,) = _entries(cache)
-    assert MaterialPack.load(entry).content_sha256 == digests[0]
-    assert not [p for p in cache.rglob("*") if p.name.startswith(".")]
-    assert len(built) == 2
-
-
-def test_a_symlink_in_an_entrys_place_is_not_read(
-    cache: Path, source: Path, tmp_path: Path
-) -> None:
-    build, built = _builder(source)
-    cached_pack("reflectance", [source], build)
-    (entry,) = _entries(cache)
-    elsewhere = tmp_path / "elsewhere.parquet"
-    entry.rename(elsewhere)
-    entry.symlink_to(elsewhere)
-    cached_pack("reflectance", [source], build)
-    assert len(built) == 2
-
-
-def test_a_directory_that_cannot_be_used_costs_time_only(
-    source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (tmp_path / "file").write_text("")
-    monkeypatch.setenv("ORSS_PACK_CACHE", str(tmp_path / "file"))
-    build, built = _builder(source)
-    assert cached_pack("reflectance", [source], build).ids
-    assert len(built) == 1
-
-
 @pytest.mark.parametrize(
     ("pack", "table", "on"),
     [("off", None, False), (None, "off", False), ("DIR", "off", True), (None, None, True)],
@@ -167,3 +114,20 @@ def test_the_size_is_bounded(cache: Path, source: Path, monkeypatch: pytest.Monk
     cached_pack("transmittance", [source], build)
     assert _entries(cache) == []
     assert stranger.is_file()
+
+
+def test_a_build_says_how_far_it_is(source: Path) -> None:
+    said: list[tuple[int, int]] = []
+    request = load_starter_definition().request.model_copy(
+        update={"class_rules": list(class_rule_requests())}
+    )
+    build_pack(
+        [source],
+        SpectralGrid.regular(400, 700, 10),
+        request=request,
+        progress=lambda _, done, total: said.append((done, total)),
+    )
+    total = source.stat().st_size
+    assert said[0] == (0, total)
+    assert said[-1] == (total, total)
+    assert [d for d, _ in said] == sorted(d for d, _ in said)

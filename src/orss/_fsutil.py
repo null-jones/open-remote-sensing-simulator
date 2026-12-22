@@ -34,6 +34,11 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
+
 from orss.errors import (
     InvalidProductError,
     LimitExceededError,
@@ -80,6 +85,26 @@ O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)  # opening a FIFO must not wait for a 
 
 _NO_HARD_LINKS = (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS)
 """``link()`` failures that mean the file system has no hard links."""
+
+
+def try_lock(path: Path, *, shared: bool = False, create: bool = True) -> int | None:
+    """An open descriptor holding an ``flock`` on ``path``, or ``None`` if another open
+    descriptor (of any process) holds one that excludes it. Closing the descriptor releases the
+    lock; so does the death of its process. Where there is no ``flock`` (Windows) the
+    descriptor is returned without one.
+
+    Raises:
+        OSError: the file cannot be opened.
+    """
+    flags = (os.O_RDWR | os.O_CREAT) if create else os.O_RDONLY
+    fd = os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    if fcntl is not None:
+        try:
+            fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            return None
+    return fd
 
 
 def check_path_arg(value: object, argument: str) -> str:

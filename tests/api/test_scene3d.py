@@ -117,7 +117,7 @@ def test_a_view_waits_for_the_library_without_holding_up_other_requests(
         deadline = time.monotonic() + 30
         while not asked and time.monotonic() < deadline:
             time.sleep(0.01)
-        assert client.get("/material-library").json() == {"building": True}
+        assert client.get("/material-library").json() == {"building": True, "share": None}
         assert client.get("/info").status_code == 200
         assert not waiting.done()
         release.set()
