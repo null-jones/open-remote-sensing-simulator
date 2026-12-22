@@ -125,3 +125,19 @@ def test_wp27_p3_abundances_are_summed_by_surface() -> None:
     assert labels.surface_map(grouped).tolist() == [[asphalt, grass, labels.NO_LABEL]]
     with pytest.raises(OrssError, match="no surface group"):
         labels.surface_abundance(abundance[:, :, :1], ["cheese"])
+
+
+def test_wp27_p3_round_shapes_and_mesh_files_have_silhouettes(tmp_path: Path) -> None:
+    (tmp_path / "square.obj").write_text("v -1 -1 0\nv 1 -1 0\nv 1 1 0\nv -1 1 0\nf 1 2 3 4\n")
+    scene = _scene(
+        ("ball", "vehicle", 1, {"type": "sphere", "radius_m": 1.0}, (0.0, 0.0, 1.0)),
+        ("drum", "vehicle", 2, {"type": "cylinder", "radius_m": 1.0, "height_m": 0.01}, (0, 0, 0)),
+        ("card", "vehicle", 3, {"type": "mesh", "path": "square.obj"}, (0.0, 0.0, 0.001)),
+    )
+    found = labels.silhouettes(scene, tmp_path, CAMERA, [1, 2, 3])
+    # a disc of 10 px radius; the sphere is a little larger seen from 100 m
+    assert found[1].full_px == pytest.approx(np.pi * 100, rel=0.05, abs=0)
+    assert found[2].full_px == pytest.approx(np.pi * 100, rel=0.03, abs=0)
+    assert found[3].full_px == pytest.approx(400.0, rel=0.03, abs=0)
+    with pytest.raises(OrssError, match="instance id 9"):
+        labels.silhouettes(scene, tmp_path, CAMERA, [9])
