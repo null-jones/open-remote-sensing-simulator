@@ -87,10 +87,12 @@ its element's kind, id and tags, and `layer`, `level`, `tunnel`, `bridge`, `cove
   side that two member ways share is counted even-odd, so that two adjoining holes are one.
   Which ring is a hole follows from nesting, and roles that contradict it are reported. Member
   relations are not read.
-- **Tags of a multipolygon.** What only the outer ways say (height, levels, layer, name...) is
-  taken from those that are outer rings by geometry and say the same thing or nothing; where the
-  relation's tags are on the ways (the old style), they must agree. An outer way is not drawn
-  again as the same thing with the same value; anything else on it makes its own features.
+- **Tags of a multipolygon.** What only an outer way says (height, levels, layer, name...)
+  belongs to the outer ring the way is on, if it says the same thing as the relation or nothing;
+  the relation's own tags come first. If the outer rings differ in what they are or in such tags,
+  each makes a feature of its own (`Source.index` numbers them); else they make one. Where the
+  relation's tags are on the ways (the old style), each ring says what it is. An outer way is not
+  drawn again as the same thing with the same value; anything else on it makes its own features.
 - **Repaired or contradictory**, in `Features.notes`: joined nodes, shared sides, rings under
   0.01 m² dropped, outer ways that differ, `min_height` not below `height`.
 - **Left out and named** in `Features.skipped`: outlines that are not closed, cross themselves,

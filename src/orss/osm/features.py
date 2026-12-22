@@ -11,6 +11,7 @@ from __future__ import annotations
 import itertools
 import math
 import struct
+from collections import ChainMap
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -167,6 +168,9 @@ class Source:
     bridge: str | None = None
     covered: str | None = None
     underground: bool = False
+    index: int | None = None
+    """Which outer ring of a multipolygon this is, when its outer rings differ and each makes a
+    feature of its own; else ``None``. ``(kind, id, index)`` is unique among one category."""
 
     @property
     def name(self) -> str | None:
@@ -511,6 +515,16 @@ def _closed(path: _Path) -> bool:
     return len(points) > 2 and points[0] is not None and points[0] == points[-1]
 
 
+@dataclass(frozen=True, slots=True)
+class _Shape:
+    """One feature a multipolygon makes."""
+
+    polygons: tuple[Polygon, ...]
+    classes: Sequence[_Class]
+    tags: Mapping[str, str]
+    index: int | None
+
+
 @dataclass(slots=True)
 class _Count:
     positions: int = 0
@@ -534,6 +548,13 @@ def _surfaces(tags: Mapping[str, str], *, relation: bool = False) -> list[_Class
     """The classes that an outline can have: neither lines nor barriers."""
     found = _classify(tags, closed=True, relation=relation)
     return [c for c in found if c[0] not in _LINES]
+
+
+def _of_the_area(tags: Mapping[str, str]) -> Mapping[str, str]:
+    """The tags of an outer way that are about the area: not those of a barrier along it."""
+    if tags.get("barrier") not in _BARRIERS:
+        return tags
+    return {k: v for k, v in tags.items() if k not in ("barrier", "height", "width")}
 
 
 def _multipolygon(extract: OsmExtract, relation: OsmRelation, count: _Count) -> _Item | None:
@@ -826,40 +847,74 @@ class _Builder:
             self.roles.add(item.id)
         return tuple(polygons)
 
-    def outer_ways(self, item: _Item, shape: tuple[Polygon, ...]) -> list[OsmWay]:
-        """The member ways that run along an outer ring, whatever their roles say."""
+    def outer_ways(self, item: _Item, shape: tuple[Polygon, ...]) -> list[list[OsmWay]]:
+        """For each polygon, the member ways that run along its outer ring, whatever their
+        roles say."""
         edges = {
-            frozenset(pair)
-            for polygon in shape
+            frozenset(pair): number
+            for number, polygon in enumerate(shape)
             for pair in zip(polygon.outer, (*polygon.outer[1:], polygon.outer[0]), strict=True)
         }
-        found: dict[int, OsmWay] = {}
+        found: list[dict[int, OsmWay]] = [{} for _ in shape]
         for path in item.paths:
             way = self.extract.ways.get(path.way_id)
+            if way is None:
+                continue
             points = [p for p in self.points(path) if p is not None]
-            if way is not None and any(
-                frozenset(pair) in edges for pair in itertools.pairwise(points)
-            ):
-                found[way.id] = way
-        return list(found.values())
+            for pair in itertools.pairwise(points):
+                if (number := edges.get(frozenset(pair))) is not None:
+                    found[number][way.id] = way
+        return [list(ways.values()) for ways in found]
 
-    def from_outer_ways(
-        self, item: _Item, shape: tuple[Polygon, ...]
-    ) -> tuple[list[_Class], Mapping[str, str]]:
-        """What a multipolygon is and its tags, with what only its outer ways say. A way that
-        says it is the same thing (or nothing) gives its tags; it is not drawn again."""
-        ways = self.outer_ways(item, shape)
-        own = item.classes
-        if not own:  # old style: the ways must say the same
-            said = [c for c in (_surfaces(way.tags) for way in ways) if c]
-            if not said:
-                return [], item.tags
-            if any(c != said[0] for c in said):
-                self.note(
-                    "relation", item.id, "outer ways say different things; not built as one shape"
-                )
-                return [], item.tags
-            own = said[0]
+    def from_outer_ways(self, item: _Item, shape: tuple[Polygon, ...]) -> list[_Shape]:
+        """What a multipolygon makes. The tags of an outer way belong to the polygon whose
+        outer ring it is on. One shape of all polygons if they are and say the same; else one
+        for each."""
+        rings = self.outer_ways(item, shape)
+        said = [[_surfaces(way.tags) for way in ways] for ways in rings]
+        agreed: list[_Class] = item.classes  # empty: the old style, the ways say what it is
+        if not agreed:
+            all_said = [c for ring in said for c in ring if c]
+            if not all_said:
+                return []
+            if all(c == all_said[0] for c in all_said):
+                agreed = all_said[0]
+        parts: list[tuple[int, list[_Class], list[OsmWay]]] = []
+        for number, (ways, classes) in enumerate(zip(rings, said, strict=True)):
+            own = item.classes
+            if not own:
+                here = [c for c in classes if c]
+                if any(c != here[0] for c in here[1:]):
+                    text = "outer ways of one ring say different things; that ring is not built"
+                    self.note("relation", item.id, text)
+                    continue
+                own = here[0] if here else agreed
+                if not own:
+                    text = "an outer ring says nothing and the others differ; it is not built"
+                    self.note("relation", item.id, text)
+                    continue
+            parts.append((number, own, self.same_things(own, ways)))
+        extras = [self.extra_tags(item, same) for _, _, same in parts]
+        kinds = [
+            (own, {k: v for k, v in extra.items() if k in _SHAPING_KEYS})
+            for (_, own, _), extra in zip(parts, extras, strict=True)
+        ]
+        if len(parts) == len(shape) and all(kind == kinds[0] for kind in kinds):
+            every = {way.id: way for _, _, same in parts for way in same}
+            extra = self.extra_tags(item, list(every.values()))
+            return [_Shape(shape, parts[0][1], ChainMap(extra, dict(item.tags)), None)]
+        for (_, _, same), extra in zip(parts, extras, strict=True):
+            self.note_differences(item, same, extra)
+        return [
+            _Shape((shape[number],), own, ChainMap(extra, dict(item.tags)), number)
+            if len(shape) > 1
+            else _Shape(shape, own, ChainMap(extra, dict(item.tags)), None)
+            for (number, own, _), extra in zip(parts, extras, strict=True)
+        ]
+
+    def same_things(self, own: Sequence[_Class], ways: Sequence[OsmWay]) -> list[OsmWay]:
+        """The ways that say they are ``own``, or nothing. What they share with it is not
+        drawn again."""
         same: list[OsmWay] = []
         for way in ways:
             theirs = _surfaces(way.tags)
@@ -877,63 +932,86 @@ class _Builder:
                 self.used.add(("way", way.id))
             if shared or not theirs:
                 same.append(way)
-        tags = dict(item.tags)
-        said_by_ways: dict[str, dict[str, None]] = {}  # of each key, the values in order
-        for way in same:
-            for key, value in way.tags.items():
+        return same
+
+    def extra_tags(self, item: _Item, ways: Sequence[OsmWay]) -> dict[str, str]:
+        """What ``ways`` say, all alike, that the relation does not. Notes what they
+        contradict."""
+        said: dict[str, dict[str, None]] = {}  # of each key, the values in order
+        for way in ways:
+            for key, value in _of_the_area(way.tags).items():
                 if key != "type":
-                    said_by_ways.setdefault(key, {})[value] = None
-        for key, values_of in said_by_ways.items():
-            values = list(values_of)
+                    said.setdefault(key, {})[value] = None
+        extra: dict[str, str] = {}
+        for key, found in said.items():
+            values = list(found)
             if key in item.tags:
                 if key in _SHAPING_KEYS and values != [item.tags[key]]:
                     text = f"an outer way says {key}={values[0][:40]!r}; the relation's is used"
                     self.note("relation", item.id, text)
             elif len(values) == 1:
-                tags[key] = values[0]
-            elif key in _SHAPING_KEYS:
+                extra[key] = values[0]
+        return extra
+
+    def note_differences(
+        self, item: _Item, ways: Sequence[OsmWay], extra: Mapping[str, str]
+    ) -> None:
+        """Keys that the ways of one ring do not agree on, which are therefore not used."""
+        for key in _SHAPING_KEYS.difference(extra, item.tags):
+            if len({t[key] for way in ways if key in (t := _of_the_area(way.tags))}) > 1:
                 self.note("relation", item.id, f"outer ways differ in {key}, which is not used")
-        return own, tags
 
     def build(self, item: _Item) -> None:
-        classes, tags = item.classes, item.tags
-        shape: tuple[Polygon, ...] | None = None
-        shape_tried = False
         if item.kind == "relation":
-            shape, shape_tried = self.polygons(item, item.what), True
+            shape = self.polygons(item, item.what)
             if shape is None:
                 return
-            classes, tags = self.from_outer_ways(item, shape)
-            if not classes:
-                return
-            self.used.add((item.kind, item.id))
-            if any(m.kind == "relation" for m in self.extract.relations[item.id].members):
+            made = self.from_outer_ways(item, shape)
+            if made and any(m.kind == "relation" for m in self.extract.relations[item.id].members):
                 text = "member relations are not read: the area they cover is built as the rest"
                 self.note("relation", item.id, text)
-        source = self.source(item.kind, item.id, tags)
-        for family, category, value in classes:
-            if item.kind == "way" and (family, category) in self.drawn.get(id_key(item.id), ()):
+            for part in made:
+                self.used.add((item.kind, item.id))
+                source = self.source(item.kind, item.id, part.tags)
+                source = replace(source, index=part.index)
+                for family, category, value in part.classes:
+                    self.area(source, family, category, value, part.polygons)
+            return
+        source = self.source(item.kind, item.id, item.tags)
+        way_shape: tuple[Polygon, ...] | None = None
+        shape_tried = False
+        for family, category, value in item.classes:
+            if (family, category) in self.drawn.get(id_key(item.id), ()):
                 continue  # this way is the outline of a multipolygon that says the same
             what = f"building={value}" if family == "building" else f"{category}={value}"
             if family in _LINES:
                 self.line(item, source, family, value, what)
                 continue
             if not shape_tried:
-                shape, shape_tried = self.polygons(item, what), True
-            if shape is None:
+                way_shape, shape_tried = self.polygons(item, what), True
+            if way_shape is None:
                 continue
             self.used.add((item.kind, item.id))
-            if family == "building":
-                self.building(source, value, category == "part", shape)
-            elif family == "water_area":
-                self.out["water_areas"].append(WaterArea(source, value, shape))
-            else:
-                parking = tags.get("parking")
-                if category != "parking" or parking not in ("multi-storey", "rooftop"):
-                    parking = None
-                surface = tags.get("surface")
-                area = Area(source, category, value, shape, surface, parking)
-                self.out["areas"].append(area)
+            self.area(source, family, category, value, way_shape)
+
+    def area(
+        self,
+        source: Source,
+        family: str,
+        category: str,
+        value: str,
+        shape: tuple[Polygon, ...],
+    ) -> None:
+        if family == "building":
+            self.building(source, value, category == "part", shape)
+        elif family == "water_area":
+            self.out["water_areas"].append(WaterArea(source, value, shape))
+        else:
+            parking = source.tags.get("parking")
+            if category != "parking" or parking not in ("multi-storey", "rooftop"):
+                parking = None
+            surface = source.tags.get("surface")
+            self.out["areas"].append(Area(source, category, value, shape, surface, parking))
 
     def building(self, source: Source, value: str, part: bool, shape: tuple[Polygon, ...]) -> None:
         height = self.length(source, "height", _MAX_HEIGHT_M)
@@ -1128,9 +1206,9 @@ def features_from_extract(
             on_line = id_key(node.id) in on_road
             builder.out["standing"].append(Standing(source, *what, position, height, on_line))
 
-    def order(feature: object) -> tuple[bool, int]:
+    def order(feature: object) -> tuple[bool, int, int]:
         source: Source = feature.source  # type: ignore[attr-defined]
-        return source.kind == "relation", source.id
+        return source.kind == "relation", source.id, source.index or 0
 
     result: dict[str, tuple[object, ...]] = {}
     for key, found in builder.out.items():

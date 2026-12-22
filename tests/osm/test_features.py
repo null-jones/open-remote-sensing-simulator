@@ -680,13 +680,69 @@ def test_b2_a_tagged_relation_takes_what_only_its_outer_way_says() -> None:
     assert (building.source.kind, building.height_m) == ("relation", 30.0)
 
 
-def test_b2_outer_ways_that_differ_are_reported() -> None:
+def heights(found: Features) -> list[tuple[int | None, float | None, int]]:
+    return [(b.source.index, b.height_m, round(area_m2(b.polygons))) for b in found.buildings]
+
+
+def two_outers(first: dict[str, str], second: dict[str, str], relation: dict[str, str]) -> Features:
     m = Map()
-    a = m.way(square(0, 0, 10), {"building": "yes", "height": "30"})
-    b = m.way(square(20, 0, 10), {"building": "yes", "height": "3"})
-    m.relation([(a, "outer"), (b, "outer")], {})
+    a = m.way(square(0, 0, 20), first)
+    b = m.way(square(40, 0, 5), second)
+    m.relation([(a, "outer"), (b, "outer")], relation)
+    return m.features()
+
+
+def test_b2_a_height_stays_on_the_ring_it_is_on() -> None:
+    found = two_outers(
+        {"building": "yes", "height": "30"}, {"building": "yes"}, {"building": "yes"}
+    )
+    assert heights(found) == [(0, 30.0, 400), (1, None, 25)]
+    assert [b.source.kind for b in found.buildings] == ["relation"] * 2
+
+
+@pytest.mark.parametrize("relation", [{}, {"building": "yes"}])
+def test_b2_outers_that_differ_make_a_building_each(relation: dict[str, str]) -> None:
+    found = two_outers(
+        {"building": "house", "height": "30"}, {"building": "garage", "height": "3"}, relation
+    )
+    assert heights(found) == [(0, 30.0, 400), (1, 3.0, 25)]
+    values = ["yes", "yes"] if relation else ["house", "garage"]
+    assert [b.value for b in found.buildings] == values
+
+
+def test_b2_of_three_outers_two_agree() -> None:
+    m = Map()
+    ways = [
+        m.way(square(x, 0, 10), {"building": "yes", "height": h})
+        for x, h in [(0, "9"), (20, "9"), (40, "4")]
+    ]
+    m.relation([(w, "outer") for w in ways], {"building": "yes"})
     found = m.features()
-    assert any("height" in line for line in found.report()), found.report()
+    assert heights(found) == [(0, 9.0, 100), (1, 9.0, 100), (2, 4.0, 100)]
+    assert len({(b.source.kind, b.source.id, b.source.index) for b in found.buildings}) == 3
+
+
+def test_b2_outers_that_agree_stay_one_building() -> None:
+    both = {"building": "yes", "height": "9"}
+    found = two_outers(both, both, {"building": "yes", "name": "Hof"})
+    assert heights(found) == [(None, 9.0, 425)]
+
+
+def test_b2_areas_whose_outers_differ_in_value_are_apart() -> None:
+    found = two_outers({"landuse": "grass"}, {"landuse": "meadow"}, {})
+    assert [(a.source.index, a.value) for a in found.areas] == [(0, "grass"), (1, "meadow")]
+
+
+def test_b2_ways_of_one_ring_that_differ_are_reported() -> None:
+    m = Map()
+    ring = square(0, 0, 20)
+    a = m.way(ring[:3], {"height": "30"})
+    b = m.way(ring[2:], {"height": "3"})
+    other = m.way(square(40, 0, 5), {"height": "5"})
+    m.relation([(a, "outer"), (b, "outer"), (other, "outer")], {"building": "yes"})
+    found = m.features()
+    assert heights(found) == [(0, None, 400), (1, 5.0, 25)]
+    assert any("differ in height" in line for line in found.report())
 
 
 @pytest.mark.parametrize(
@@ -878,7 +934,6 @@ def test_m8_building_and_part_on_one_way_is_one_solid() -> None:
 
 def test_s1_the_positions_of_features_are_limited() -> None:
     assert limits.MAX_FEATURE_POSITIONS <= 2_000_000
-
 
 
 def test_hand_computed_tree() -> None:
