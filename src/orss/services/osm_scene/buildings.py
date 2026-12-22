@@ -235,12 +235,14 @@ def _roofs(use: Materials, outlines: dict[str, list[list[list[float]]]]) -> None
     edges of its roofs."""
     for role, rings in outlines.items():
         base = use(role)
-        grime, moss = use("grime"), use("moss")
+        grime = use("grime")
         edges = [[*ring, ring[0]] for ring in rings]
-        layers: list[dict[str, Any]] = [
-            {"type": "noise", "name": "moss", "material": moss, "coverage": 0.008,
-             "scales_m": [2.0, 0.5, 0.15], "softness": 0.6},
-        ]  # fmt: skip
+        layers: list[dict[str, Any]] = []
+        if role not in ("metal_light", "membrane"):  # moss does not settle on light sheet
+            layers.append(
+                {"type": "noise", "name": "moss", "material": use("moss"), "coverage": 0.008,
+                 "scales_m": [2.0, 0.5, 0.15], "softness": 0.6}
+            )  # fmt: skip
         for start in range(0, len(edges), MAX_LINES):
             layers.append(
                 {"type": "noise", "name": f"edge_grime_{start // MAX_LINES + 1}",
