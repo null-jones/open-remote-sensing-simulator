@@ -38,9 +38,29 @@ DIMENSIONLESS = {
     "weight",  # relative frequency
     "aisle_every_rows",  # a count of rows
     "empty_fraction",  # fraction 0-1
+    # layered surfaces (WP-1.13c): fractions of area or of length, and ratios
+    "amount",
+    "area_fraction",
+    "aspect_min",
+    "branching",
+    "broken",
+    "core",
+    "coverage",
+    "cv",  # coefficient of variation
+    "droplets",  # a count
+    "irregularity",
+    "paint_left",
+    "patchiness",
+    "random_fraction",
+    "share",
+    "sharpness",
+    "softness",
+    "strength",
+    "wear",
 }
 UNIT_SUFFIXES = (
     "_per_ha",  # per hectare (scatter density)
+    "_per_m2",
     "_deg",
     "_nm",
     "_m",
@@ -90,13 +110,22 @@ def all_models() -> set[type[BaseModel]]:
 def union_members() -> set[type[BaseModel]]:
     """Models that are a member of a union with at least two models."""
     members: set[type[BaseModel]] = set()
+
+    def visit(tp: Any) -> None:
+        if get_origin(tp) is Annotated:
+            visit(get_args(tp)[0])
+            return
+        if get_origin(tp) in (typing.Union, types.UnionType):
+            inner = [get_args(a)[0] if get_origin(a) is Annotated else a for a in get_args(tp)]
+            models = [m for m in inner if isinstance(m, type) and issubclass(m, BaseModel)]
+            if len(models) >= 2:
+                members.update(models)
+        for arg in get_args(tp):
+            visit(arg)
+
     for model in all_models():
         for field in model.model_fields.values():
-            for tp in [field.annotation, *get_args(field.annotation)]:
-                inner = get_args(tp) if get_origin(tp) in (typing.Union, types.UnionType) else ()
-                models = [m for m in inner if isinstance(m, type) and issubclass(m, BaseModel)]
-                if len(models) >= 2:
-                    members.update(models)
+            visit(field.annotation)
     return members
 
 

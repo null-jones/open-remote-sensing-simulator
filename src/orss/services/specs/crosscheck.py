@@ -51,7 +51,7 @@ from orss.scene.mesh_slots import (
     slot_problems,
 )
 from orss.scene.scatter import Bounds, expand_scatter
-from orss.scene.spec.models import Mesh, SceneSpec, TabulatedSpectrum
+from orss.scene.spec.models import Material, Mesh, SceneSpec, TabulatedSpectrum
 from orss.services.specs.acquisition import (
     ELEVATION_TOLERANCE_M,
     EffectiveAcquisition,
@@ -263,6 +263,8 @@ def _material_issues(scene: SceneSpec, sensor: SensorSpec, grid: RegularGrid) ->
     for name, material in scene.materials.items():
         if len(issues) > MAX_ISSUES:
             break
+        if not isinstance(material, Material):
+            continue  # a layered surface names materials of this table, checked on their own
         spectrum = material.reflectance
         if not isinstance(spectrum, TabulatedSpectrum):
             continue

@@ -1,0 +1,59 @@
+# A tired lawn with a shortcut worn across it. Amounts follow the "worn" column of
+# docs/research/surface-variation.md. Every spectrum is illustrative (a smooth curve drawn by
+# hand, not a measurement).
+#
+# Expected mean area fractions of the lawn where only the everywhere layers act (bottom to top
+# grass, dry 0.20, thatch 0.05, soil 0.05; each hides that fraction of what is below):
+# abundance: bare_soil 0.0500
+# abundance: thatch 0.0475
+# abundance: dry_grass 0.1805
+# abundance: lush_grass 0.3610
+# abundance: thin_grass 0.3610
+kind: scene
+schema_version: 0
+metadata:
+  name: Worn lawn
+seed: 5
+sun: {type: angles, solar_zenith_deg: 35, solar_azimuth_deg: 180}
+ground: {material: lawn, semantic_class: vegetation}
+materials:
+  lush_grass:   # illustrative
+    reflectance: {type: tabulated, wavelength_nm: [400, 550, 680, 750, 1300, 2400],
+                  values: [0.04, 0.12, 0.05, 0.45, 0.42, 0.10]}
+  thin_grass:   # illustrative
+    reflectance: {type: tabulated, wavelength_nm: [400, 550, 680, 750, 1300, 2400],
+                  values: [0.05, 0.13, 0.08, 0.36, 0.38, 0.14]}
+  dry_grass:    # illustrative
+    reflectance: {type: tabulated, wavelength_nm: [400, 550, 680, 750, 1300, 2400],
+                  values: [0.07, 0.17, 0.24, 0.34, 0.42, 0.20]}
+  thatch:       # illustrative
+    reflectance: {type: tabulated, wavelength_nm: [400, 550, 680, 750, 1300, 2400],
+                  values: [0.08, 0.20, 0.30, 0.35, 0.45, 0.25]}
+  bare_soil:    # illustrative
+    reflectance: {type: tabulated, wavelength_nm: [400, 550, 680, 750, 1300, 2400],
+                  values: [0.07, 0.12, 0.18, 0.22, 0.32, 0.28]}
+  lawn:
+    type: layered
+    area: {type: rectangle, size_m: [40, 40]}
+    base:
+      blend:
+        - {material: lush_grass, share: 0.5}
+        - {material: thin_grass, share: 0.5}
+      scales_m: [8, 1]
+    layers:
+      - {type: noise, name: dry, material: dry_grass, coverage: 0.20, scales_m: [8, 2.5, 0.7, 0.2],
+         softness: 0.8, warp: {amplitude_m: 0.3, scale_m: 3}}
+      - {type: noise, name: thatch, material: thatch, coverage: 0.05,
+         scales_m: [3, 1, 0.3], softness: 0.9}
+      - {type: patches, name: bare_patches, material: bare_soil, coverage: 0.05,
+         size_m: [0.2, 1.5], shape: irregular, ragged_m: 0.2}
+      - {type: paths, name: shortcut_thin_grass, material: thatch, width_m: 1.4,
+         strength: 0.45, softness_m: 0.6,
+         polylines_m: [[[-20, -16], [-8, -9], [2, 1], [11, 7], [20, 17]]]}
+      - type: paths
+        name: shortcut
+        material: bare_soil
+        width_m: 0.6
+        strength: 0.7
+        softness_m: 0.3
+        polylines_m: [[[-20, -16], [-8, -9], [2, 1], [11, 7], [20, 17]]]
