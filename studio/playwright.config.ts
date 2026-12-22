@@ -13,7 +13,6 @@ process.env['ORSS_PACK_CACHE'] ??= path.join(os.tmpdir(), 'orss-e2e-packs');
 // Each worker starts its own real `orss serve` (e2e/server.ts); nothing is mocked.
 export default defineConfig({
   testDir: 'e2e',
-  globalSetup: './e2e/warm.ts',
   outputDir: 'test-results',
   workers: 2,
   timeout: 120_000,

@@ -13,6 +13,14 @@ const SHOTS =
   process.env['ORSS_SHOTS'] ?? path.resolve(import.meta.dirname, '../test-results/shots');
 const PYTHON = path.join(ROOT, '.venv/bin/python');
 
+/** A journey must not depend on the spectra set up in the developer's shell: a server has them
+ * only when the test gives them to it. */
+const NO_SPECTRA = {
+  ORSS_MATERIAL_PACK: undefined,
+  ORSS_OPENSPECLIB_DIR: undefined,
+  ORSS_LEAF_PACK: undefined,
+};
+
 export const freePort = () =>
   new Promise<number>((resolve) => {
     const server = createServer().listen(0, '127.0.0.1', () => {
@@ -43,7 +51,7 @@ export class Server {
         ...['--workspace', this.workspace, '--port', String(this.port)],
         ...(this.testOperations ? ['--test-operations'] : []),
       ],
-      { cwd: ROOT, stdio: 'ignore', env: { ...process.env, ...this.env } },
+      { cwd: ROOT, stdio: 'ignore', env: { ...process.env, ...NO_SPECTRA, ...this.env } },
     );
     for (let i = 0; i < 600; i += 1) {
       const up = await fetch(`${this.url}/api/v1/info`).then(
