@@ -65,7 +65,9 @@ characters. Escape them before showing them, and never use them raw in file name
 
 `features_from_extract(extract, LocalFrame(lat, lon))` gives buildings (and `building:part`),
 roads and paths, areas (parking, paved, grass, wood, leisure, other land use), water areas and
-water lines, trees and tree rows, in metres east and north of the frame's origin. Each keeps
+water lines, trees and tree rows, barriers (hedge, wall, fence) and standing things mapped as
+nodes (towers, masts, power poles and pylons, street lamps, traffic signals, signs, bins,
+benches, bicycle stands, hydrants, gates, bollards), in metres east and north of the frame's origin. Each keeps
 its element's kind, id and tags, and `layer`, `level`, `tunnel`, `bridge`, `covered` and
 `underground`. Only what a tag states is set; anything else is `None`.
 

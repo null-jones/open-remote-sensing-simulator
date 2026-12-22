@@ -1,4 +1,5 @@
-"""Buildings, roads, areas, water and trees of an extract, in the metres of a local frame.
+"""Buildings, roads, areas, water, trees, barriers and standing things of an extract, in the metres
+of a local frame.
 
 :func:`features_from_extract` reads only what tags state. A value that is absent or cannot be
 read is ``None``; defaults belong to the scene builder. Nothing is clipped or closed by guess:
@@ -27,6 +28,7 @@ from orss.osm.model import LatLon, OsmExtract, OsmNode, OsmRelation, OsmWay
 __all__ = [
     "MAX_DISTANCE_M",
     "Area",
+    "Barrier",
     "Building",
     "Features",
     "Point",
@@ -34,6 +36,7 @@ __all__ = [
     "Road",
     "Skipped",
     "Source",
+    "Standing",
     "Tree",
     "TreeRow",
     "Unreadable",
@@ -51,6 +54,33 @@ _WOOD = frozenset(("wood", "scrub", "heath"))
 _GRASS = frozenset(("grass", "meadow", "village_green"))
 _LEISURE = frozenset(("park", "garden", "pitch", "playground"))
 _WATERWAYS = frozenset(("river", "stream", "canal", "ditch", "drain"))
+_BARRIERS = {
+    "hedge": "hedge",
+    "wall": "wall",
+    "retaining_wall": "wall",
+    "city_wall": "wall",
+    "fence": "fence",
+}
+# What stands up in an image and is mapped as a node, as (key, value, kind). The first that
+# matches names the node: one node is one thing.
+_STANDING = (
+    ("man_made", "tower", "tower"),
+    ("man_made", "mast", "mast"),
+    ("man_made", "water_tower", "water_tower"),
+    ("power", "tower", "power_tower"),
+    ("power", "pole", "power_pole"),
+    ("highway", "street_lamp", "street_lamp"),
+    ("highway", "traffic_signals", "traffic_signals"),
+    ("highway", "give_way", "sign"),
+    ("highway", "stop", "sign"),
+    ("amenity", "waste_basket", "waste_basket"),
+    ("amenity", "waste_disposal", "waste_container"),
+    ("amenity", "bench", "bench"),
+    ("amenity", "bicycle_parking", "bicycle_rack"),
+    ("emergency", "fire_hydrant", "hydrant"),
+    ("barrier", "gate", "gate"),
+    ("barrier", "bollard", "bollard"),
+)
 
 type _Class = tuple[str, str, str]  # family, category, value
 
@@ -147,6 +177,36 @@ class TreeRow:
 
 
 @dataclass(frozen=True, slots=True)
+class Barrier:
+    """A hedge, wall or fence along its line. ``kind`` is ``hedge``, ``wall`` or ``fence``;
+    ``value`` is the ``barrier`` tag. A hedge mapped as an area is an :class:`Area` instead."""
+
+    source: Source
+    kind: str
+    value: str
+    line: tuple[Point, ...]
+    height_m: float | None = None
+    width_m: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Standing:
+    """A thing that stands up at a point: a tower, pole, lamp, signal, sign, bin, bench, gate...
+
+    ``value`` says which sort, from ``tower:type`` or ``traffic_sign`` where there is one.
+    ``on_road`` is true when the node is part of a ``highway`` way: signals and signs are often
+    mapped on the road's centre line, not where their post stands.
+    """
+
+    source: Source
+    kind: str
+    value: str
+    position: Point
+    height_m: float | None = None
+    on_road: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class Skipped:
     """A feature (or, for a line, a stretch of it) that could not be built.
 
@@ -187,6 +247,8 @@ class Features:
     water_lines: tuple[WaterLine, ...]
     trees: tuple[Tree, ...]
     tree_rows: tuple[TreeRow, ...]
+    barriers: tuple[Barrier, ...]
+    standing: tuple[Standing, ...]
     skipped: tuple[Skipped, ...]
     unreadable: tuple[Unreadable, ...]
     role_disagreements: tuple[int, ...]
@@ -260,10 +322,30 @@ def _classify(tags: Mapping[str, str], *, closed: bool) -> list[_Class]:
         found.append(("area", "leisure", leisure))
     if natural == "tree_row":
         found.append(("tree_row", "tree_row", natural))
+    barrier = tags.get("barrier", "")
+    if kind := _BARRIERS.get(barrier):
+        if kind == "hedge" and closed and tags.get("area") == "yes":
+            found.append(("area", "hedge", barrier))
+        else:
+            found.append(("barrier", kind, barrier))
     return found
 
 
-_LINES = frozenset(("road", "water_line", "tree_row"))
+_LINES = frozenset(("road", "water_line", "tree_row", "barrier"))
+
+
+def _standing(tags: Mapping[str, str]) -> tuple[str, str] | None:
+    """``(kind, value)`` of a node that is a standing thing."""
+    for key, value, kind in _STANDING:
+        if tags.get(key) == value:
+            if kind == "tower" or kind == "mast":
+                return kind, tags.get("tower:type", value)
+            if kind == "sign":
+                return kind, tags.get("traffic_sign", value)
+            return kind, value
+    if sign := _set(tags, "traffic_sign"):
+        return "sign", sign
+    return None
 
 
 # ---------------------------------------------------------------------- collecting
@@ -319,7 +401,7 @@ def _multipolygon(extract: OsmExtract, relation: OsmRelation, count: _Count) -> 
     classes = _classify(relation.tags, closed=True)
     if not classes:  # old style: the tags are on the outer ways, all alike
         outer = [
-            _classify(way.tags, closed=True)
+            [c for c in _classify(way.tags, closed=True) if c[0] != "barrier"]
             for member in relation.members
             if member.kind == "way" and member.role != "inner"
             if (way := extract.ways.get(member.ref)) is not None
@@ -395,12 +477,14 @@ class _Builder:
                 "water_lines",
                 "trees",
                 "tree_rows",
+                "barriers",
+                "standing",
             )
         }
 
     # ------------------------------------------------------------ projection
 
-    def project(self, items: Sequence[_Item], trees: Sequence[OsmNode]) -> None:
+    def project(self, items: Sequence[_Item], nodes: Sequence[OsmNode]) -> None:
         """All positions in one call, and none further than :data:`MAX_DISTANCE_M`."""
         latitudes: list[float] = []
         longitudes: list[float] = []
@@ -413,8 +497,8 @@ class _Builder:
                     if point is not None:
                         latitudes.append(point.lat_deg)
                         longitudes.append(point.lon_deg)
-        self.first_tree = len(latitudes)
-        for node in trees:
+        self.first_node = len(latitudes)
+        for node in nodes:
             owners.append((len(latitudes), "node", node.id))
             latitudes.append(node.lat_deg)
             longitudes.append(node.lon_deg)
@@ -607,11 +691,33 @@ class _Builder:
             elif family == "water_line":
                 width = self.read(source, "width", parse_length_m)
                 self.out["water_lines"].append(WaterLine(source, value, run, width))
+            elif family == "barrier":
+                self.out["barriers"].append(
+                    Barrier(
+                        source,
+                        _BARRIERS[value],
+                        value,
+                        run,
+                        self.read(source, "height", parse_length_m),
+                        self.read(source, "width", parse_length_m),
+                    )
+                )
             else:
                 self.out["tree_rows"].append(TreeRow(source, run))
 
 
 # ---------------------------------------------------------------------- selection
+
+
+def _on_road(extract: OsmExtract, nodes: Sequence[OsmNode]) -> set[bytes]:
+    """Which of ``nodes`` are part of a ``highway`` way."""
+    wanted = {id_key(node.id) for node in nodes}
+    found: set[bytes] = set()
+    if wanted:
+        for way in extract.ways.values():
+            if "highway" in way.tags:
+                found.update(wanted.intersection(map(id_key, way.node_ids)))
+    return found
 
 
 def _segment_touches(a: Point, b: Point, box: tuple[float, float, float, float]) -> bool:
@@ -630,9 +736,9 @@ def _segment_touches(a: Point, b: Point, box: tuple[float, float, float, float])
 
 
 def _touches(feature: object, box: tuple[float, float, float, float]) -> bool:
-    if isinstance(feature, Tree):
+    if isinstance(feature, Tree | Standing):
         return _segment_touches(feature.position, feature.position, box)
-    if isinstance(feature, Road | WaterLine | TreeRow):
+    if isinstance(feature, Road | WaterLine | TreeRow | Barrier):
         return any(
             _segment_touches(a, b, box)
             for a, b in zip(feature.line, feature.line[1:], strict=False)
@@ -678,24 +784,28 @@ def features_from_extract(
         if not (min_x <= max_x and min_y <= max_y):
             raise InvalidGeoValueError("select_m", "must be (min_x, min_y, max_x, max_y)")
     items = _collect(extract)
-    tree_nodes = sorted(
-        (n for n in extract.nodes.values() if n.tags.get("natural") == "tree"), key=lambda n: n.id
-    )
-    builder.project(items, tree_nodes)
+    points: list[tuple[OsmNode, tuple[str, str] | None]] = []  # None: a tree
+    for node in sorted(extract.nodes.values(), key=lambda n: n.id):
+        if node.tags.get("natural") == "tree":
+            points.append((node, None))
+        elif node.tags and (stands := _standing(node.tags)) is not None:
+            points.append((node, stands))
+    builder.project(items, [node for node, _ in points])
     # Relations first, so that a way drawn through one is not drawn again.
     for item in sorted(items, key=lambda i: i.kind != "relation"):
         builder.build(item)
-    for offset, node in enumerate(tree_nodes):
-        at = builder.first_tree + offset
+    on_road = _on_road(extract, [node for node, what in points if what is not None])
+    for offset, (node, what) in enumerate(points):
+        at = builder.first_node + offset
         source = builder.source("node", node.id, node.tags)
-        builder.out["trees"].append(
-            Tree(
-                source,
-                (builder.x[at], builder.y[at]),
-                builder.read(source, "height", parse_length_m),
-                builder.read(source, "diameter_crown", parse_length_m),
-            )
-        )
+        position = (builder.x[at], builder.y[at])
+        height = builder.read(source, "height", parse_length_m)
+        if what is None:
+            crown = builder.read(source, "diameter_crown", parse_length_m)
+            builder.out["trees"].append(Tree(source, position, height, crown))
+        else:
+            on_line = id_key(node.id) in on_road
+            builder.out["standing"].append(Standing(source, *what, position, height, on_line))
 
     def order(feature: object) -> tuple[bool, int]:
         source: Source = feature.source  # type: ignore[attr-defined]

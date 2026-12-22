@@ -556,3 +556,85 @@ def test_a_way_with_geometry_and_no_node_ids() -> None:
     )
     (building,) = features_from_extract(parse_osm(data.encode()), FRAME).buildings
     assert area_m2(building.polygons) == pytest.approx(100, abs=1)
+
+
+def test_hedges_walls_and_fences_are_typed_lines() -> None:
+    m = Map()
+    m.way([(0, 0), (20, 0)], {"barrier": "hedge", "height": "1,2", "width": "0.8"})
+    m.way([(0, 2), (20, 2)], {"barrier": "retaining_wall", "height": "tall"})
+    m.way(square(0, 10, 10), {"barrier": "fence", "landuse": "grass"})
+    m.way(square(20, 10, 4), {"barrier": "hedge", "area": "yes"})
+    m.way([(0, 4), (9, 4)], {"barrier": "kerb"})  # not one of them
+    found = m.features()
+    hedge, wall, fence = found.barriers
+    assert (hedge.kind, hedge.value, hedge.height_m, hedge.width_m) == ("hedge", "hedge", 1.2, 0.8)
+    assert near(hedge.line, [(0, 0), (20, 0)])
+    assert (wall.kind, wall.value, wall.height_m) == ("wall", "retaining_wall", None)
+    assert (fence.kind, len(fence.line)) == ("fence", 5)
+    assert [a.category for a in found.areas] == ["grass", "hedge"]
+    assert [u.key for u in found.unreadable] == ["height"]
+
+
+def test_a_multipolygon_outer_way_keeps_its_fence() -> None:
+    m = Map()
+    fenced = m.way(square(0, 0, 50), {"barrier": "fence", "landuse": "grass"})
+    bare = m.way(square(100, 0, 50), GRASS)
+    m.relation([(fenced, "outer"), (bare, "outer")], {})  # old style: tags on the ways
+    found = m.features()
+    assert [a.source.kind for a in found.areas] == ["relation"]
+    assert [b.source.id for b in found.barriers] == [fenced]
+
+
+@pytest.mark.parametrize(
+    ("tags", "kind", "value"),
+    [
+        ({"man_made": "tower", "tower:type": "communication"}, "tower", "communication"),
+        ({"man_made": "mast"}, "mast", "mast"),
+        ({"man_made": "water_tower"}, "water_tower", "water_tower"),
+        ({"power": "tower"}, "power_tower", "tower"),
+        ({"power": "pole"}, "power_pole", "pole"),
+        ({"highway": "street_lamp"}, "street_lamp", "street_lamp"),
+        ({"highway": "traffic_signals"}, "traffic_signals", "traffic_signals"),
+        ({"highway": "give_way"}, "sign", "give_way"),
+        ({"highway": "stop", "traffic_sign": "NL:B7"}, "sign", "NL:B7"),
+        ({"traffic_sign": "NL:A1"}, "sign", "NL:A1"),
+        ({"amenity": "waste_basket"}, "waste_basket", "waste_basket"),
+        ({"amenity": "waste_disposal"}, "waste_container", "waste_disposal"),
+        ({"amenity": "bench"}, "bench", "bench"),
+        ({"amenity": "bicycle_parking"}, "bicycle_rack", "bicycle_parking"),
+        ({"emergency": "fire_hydrant"}, "hydrant", "fire_hydrant"),
+        ({"barrier": "gate"}, "gate", "gate"),
+        ({"barrier": "bollard"}, "bollard", "bollard"),
+    ],
+)
+def test_standing_points(tags: dict[str, str], kind: str, value: str) -> None:
+    m = Map()
+    m.node((7, -3), **tags, height="4 m")
+    (thing,) = m.features().standing
+    assert (thing.kind, thing.value, thing.height_m, thing.on_road) == (kind, value, 4.0, False)
+    assert near([thing.position], [(7, -3)])
+    assert dict(thing.source.tags) == {**tags, "height": "4 m"}
+
+
+def test_standing_points_on_a_road_are_marked_and_selected() -> None:
+    m = Map()
+    signal = m.node((10, 0), node_id=500, highway="traffic_signals")
+    start = m.node((0, 0))
+    m.parts.append(
+        f'<way id="7"><nd ref="{start}"/><nd ref="{signal}"/><tag k="highway" v="primary"/></way>'
+    )
+    m.node((10, 5), highway="street_lamp")
+    m.node((900, 0), highway="street_lamp")
+    m.node((1, 1), highway="crossing")  # flat: not a standing thing
+    found = m.features(select_m=(0.0, -10.0, 100.0, 10.0))
+    assert [(s.kind, s.on_road) for s in found.standing] == [
+        ("street_lamp", False),
+        ("traffic_signals", True),
+    ]
+
+
+def test_far_standing_points_are_refused() -> None:
+    m = Map()
+    m.node((0.0, 60_000.0), amenity="bench")
+    with pytest.raises(OsmLimitError, match=r"node 1: 60 km"):
+        m.features()
