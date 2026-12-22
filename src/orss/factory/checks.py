@@ -18,11 +18,13 @@ import tifffile
 from numpy.typing import NDArray
 from PIL import Image
 
+from orss.factory.chip import value_digest
 from orss.factory.labels import CLASSES, NO_LABEL, SURFACES
 from orss.factory.spec import DatasetSpec, bay_sites
 
 __all__ = [
     "NOISE_RATIO",
+    "changed_files",
     "chip_problems",
     "noise_problems",
     "read_json",
@@ -35,6 +37,8 @@ NOISE_RATIO = 0.5
 """The most the renderer's noise may be of the sensor's (median sunlit pixel) to release."""
 _THUMBNAIL = 16
 _ALIKE_LEVELS = 2.0  # mean difference of 8-bit levels between two thumbnails; chosen
+_TIFFS = ("image", "radiance", "surface_reflectance", "shadow")
+_PNGS = ("mask_class", "mask_surface", "mask_instance", "rgb")
 _GREEN = ("grass_lush", "grass_thin")
 _DRY = ("grass_dry", "thatch")
 
@@ -52,6 +56,32 @@ def _rle(segmentation: Mapping[str, Any]) -> NDArray[np.bool_]:
     values = np.concatenate([np.full(n, i % 2 == 1) for i, n in enumerate(segmentation["counts"])])
     rows, columns = segmentation["size"]
     return values.reshape(rows, columns, order="F")
+
+
+def changed_files(folder: Path) -> list[str]:
+    """The files of a chip whose values are not those hashed in its ``chip.json``: edited,
+    missing or unreadable."""
+    try:
+        hashes = read_json(folder / "chip.json")["sha256_of_values"]
+    except (OSError, ValueError, KeyError):
+        return ["chip.json"]
+    out = []
+    for name in (*_TIFFS, "abundance", *_PNGS):
+        try:
+            if name in _TIFFS:
+                path = folder / f"{name}.tif"
+                data = tifffile.imread(path)
+            elif name == "abundance":
+                path = folder / "abundance.npy"
+                data = np.load(path)
+            else:
+                path = folder / f"{name}.png"
+                data = read_png(path)
+            if value_digest(data) != hashes[name]:
+                out.append(path.name)
+        except (OSError, ValueError, KeyError, tifffile.TiffFileError):
+            out.append(name)
+    return out
 
 
 def chip_problems(folder: Path) -> list[str]:
@@ -87,6 +117,7 @@ def chip_problems(folder: Path) -> list[str]:
         ids = set(np.unique(masks[name]).tolist())
         if ids - set(range(len(names))) - {NO_LABEL}:
             problems.append(f"{name} has ids that name nothing")
+    problems += [f"{name} is not what was written (hash)" for name in changed_files(folder)]
     for annotation in coco["annotations"]:
         seen = masks["mask_instance"] == annotation["instance_id"]
         if not np.array_equal(_rle(annotation["segmentation"]), seen):

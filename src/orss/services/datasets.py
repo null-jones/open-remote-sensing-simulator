@@ -25,7 +25,7 @@ from pydantic import ValidationError
 
 from orss.errors import OrssError, SpecValidationError
 from orss.factory.assemble import assemble
-from orss.factory.checks import set_report
+from orss.factory.checks import changed_files, read_json, set_report
 from orss.factory.chip import export_chip
 from orss.factory.documents import SceneDocuments, check_held_out, scene_documents
 from orss.factory.draws import SceneDraw, draw_facts, draw_scene
@@ -124,11 +124,13 @@ def _existing(path: Path) -> Path:
     return path
 
 
-def _check_disk(spec: DatasetSpec, count: int, folders: tuple[Path, ...]) -> None:
-    """``count`` chips must fit in each folder (once, if they share a file system, where the
-    dataset holds links to the cache's files)."""
-    need = count * _chip_bytes(spec)
-    for folder in folders:
+def _check_disk(spec: DatasetSpec, cache: Path, out: Path, link: bool) -> None:
+    """The chips must fit in the cache and in the dataset; twice over if both are on one file
+    system and the dataset does not link (a clone takes less, which is not counted on)."""
+    count = spec.count
+    together = _existing(cache).stat().st_dev == _existing(out).stat().st_dev
+    need = count * _chip_bytes(spec) * (2 if together and not link else 1)
+    for folder in (cache, out):
         free = shutil.disk_usage(_existing(folder)).free
         if need > free:
             raise OrssError(
@@ -210,6 +212,24 @@ def default_cache() -> Path:
     return base / "orss" / "datasets"
 
 
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _remove_abandoned(folder: Path) -> None:
+    """The work folders of builds that were killed."""
+    for work in folder.glob(".work-*"):
+        pid = work.name.split("-")[1]
+        if pid.isdigit() and not _alive(int(pid)):
+            shutil.rmtree(work, ignore_errors=True)
+
+
 def _make_chip(
     spec: DatasetSpec,
     draw: SceneDraw,
@@ -221,7 +241,7 @@ def _make_chip(
     check_cancelled: Callable[[], None] | None,
 ) -> None:
     documents = scene_documents(spec, draw, library)
-    with tempfile.TemporaryDirectory(prefix=".work-", dir=out.parent) as folder:
+    with tempfile.TemporaryDirectory(prefix=f".work-{os.getpid()}-", dir=out.parent) as folder:
         work = Path(folder)
         made = render(documents, work, library=library, pack=pack, check_cancelled=check_cancelled)
         export_chip(
@@ -287,6 +307,7 @@ def build_dataset(
     library: AssetLibrary | None = None,
     pack: MaterialPack | None = None,
     cache: str | os.PathLike[str] | None = None,
+    link: bool = False,
     render: Renderer | None = None,
     progress: Progress | None = None,
     check_cancelled: Callable[[], None] | None = None,
@@ -304,6 +325,8 @@ def build_dataset(
         out: the dataset's folder; must not exist or be empty.
         library, pack: asset library and material pack for the recipes.
         cache: where finished chips are kept; default :func:`default_cache`.
+        link: the dataset's chip files are hard links to the cache's (no extra space; editing
+            one in place changes the cache) instead of copies.
         render: makes a run from a scene's documents; default :func:`render_scene`.
         progress: told the fraction done and a message; after two chips rendered in this
             build, the expected total time.
@@ -319,9 +342,10 @@ def build_dataset(
     if library is not None:
         check_held_out(spec, library)
     root = Path(cache) if cache is not None else default_cache()
-    _check_disk(spec, spec.count, (root, target))
+    _check_disk(spec, root, target, link)
     folder = root / _build_key(spec, library, pack)
     folder.mkdir(parents=True, exist_ok=True)
+    _remove_abandoned(folder)
 
     cancelled = False
 
@@ -344,10 +368,13 @@ def build_dataset(
     for index in range(spec.count):
         stop()
         chip = folder / _chip_id(index)
-        if (chip / "chip.json").is_file():
-            chips[chip.name] = chip
-            reused += 1
-            continue
+        if chip.exists():
+            if not changed_files(chip):
+                chips[chip.name] = chip
+                reused += 1
+                continue
+            tell(index, f"chip {index + 1} in the cache was changed; rendering it again")
+            shutil.rmtree(chip)
         draw = draw_scene(spec, index)
         tell(index, f"chip {index + 1} of {spec.count}: {draw.recipe}, {draw.split}")
         began = clock()
@@ -385,7 +412,7 @@ def build_dataset(
     target.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.", dir=target.parent))
     try:
-        report = assemble(spec, chips, staging, failures=failures, wanted=spec.count)
+        report = assemble(spec, chips, staging, failures=failures, wanted=spec.count, link=link)
         (staging / "dataset.yaml").write_text(
             dump_yaml(spec.model_dump(mode="json", exclude_defaults=False)), encoding="utf-8"
         )
@@ -423,5 +450,13 @@ def check_dataset(out: str | os.PathLike[str]) -> dict[str, Any]:
     spec = load_dataset((folder / "dataset.yaml").read_text(encoding="utf-8"))
     chips = {p.name: p for p in sorted((folder / "chips").iterdir()) if p.is_dir()}
     report = set_report(spec, chips)
+    # the manifest holds each chip's hashes, so that an edited chip.json is found too
+    for line in (folder / "manifest.jsonl").read_text(encoding="utf-8").splitlines():
+        entry = json.loads(line)
+        chip = chips.get(entry["id"])
+        if chip is None:
+            report["fails"].append(f"{entry['id']}: in the manifest but not in chips")
+        elif read_json(chip / "chip.json").get("sha256_of_values") != entry["sha256_of_values"]:
+            report["fails"].append(f"{entry['id']}: its hashes differ from the manifest's")
     report["complete"] = len(chips) == spec.count
     return report

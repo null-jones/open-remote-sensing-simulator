@@ -1,9 +1,11 @@
 """The dataset folder made from finished chips: annotations per split, manifest, contact
 sheet and card."""
 
+import ctypes
 import json
 import os
 import shutil
+import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -48,6 +50,16 @@ def _link(source: str, target: str) -> None:
         shutil.copy2(source, target)
 
 
+def _copy(source: str, target: str) -> None:
+    """A copy of its own, as a copy-on-write clone where the file system can (APFS; Btrfs
+    and XFS through ``copy_file_range``)."""
+    if sys.platform == "darwin":
+        clone = getattr(ctypes.CDLL(None, use_errno=True), "clonefile", None)
+        if clone is not None and clone(os.fsencode(source), os.fsencode(target), 0) == 0:
+            return
+    shutil.copy2(source, target)  # uses copy_file_range or sendfile on Linux
+
+
 def assemble(
     spec: DatasetSpec,
     chips: Mapping[str, Path],
@@ -55,10 +67,12 @@ def assemble(
     *,
     failures: Sequence[Mapping[str, Any]] = (),
     wanted: int,
+    link: bool = False,
 ) -> dict[str, Any]:
     """Write the dataset of the chips ``{id: folder}`` into the existing empty folder ``out``:
-    the chips (as hard links), ``annotations/<split>.json``, ``manifest.jsonl``,
-    ``failures.jsonl``, ``contact_sheet.png``, ``README.md`` and ``check.json``.
+    the chips (copies; with ``link``, hard links to the given files),
+    ``annotations/<split>.json``, ``manifest.jsonl``, ``failures.jsonl``, ``contact_sheet.png``,
+    ``README.md`` and ``check.json``.
 
     Returns:
         The content of ``check.json`` (:func:`~orss.factory.checks.set_report`), with
@@ -69,7 +83,7 @@ def assemble(
     linked = {}
     for key, folder in sorted(chips.items()):
         linked[key] = out / "chips" / key
-        shutil.copytree(folder, linked[key], copy_function=_link)
+        shutil.copytree(folder, linked[key], copy_function=_link if link else _copy)
     facts = {key: read_json(folder / "chip.json") for key, folder in linked.items()}
     for split in SPLITS:
         images: list[dict[str, Any]] = []

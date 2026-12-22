@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import sys
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -17,6 +18,7 @@ from tests.factory.test_draws import dataset
 from tests.scene.recipes.fake_library import make_library
 from typer.testing import CliRunner
 
+from orss.cli import main as cli_main
 from orss.cli.main import build_app
 from orss.errors import OrssError
 from orss.factory.assemble import CARD_NAME
@@ -278,7 +280,7 @@ def test_wp27_p4_a_disk_too_small_is_refused_with_the_number(
 ) -> None:
     usage = shutil.disk_usage(tmp_path)._replace(free=1_000_000)
     monkeypatch.setattr(shutil, "disk_usage", lambda _: usage)
-    with pytest.raises(OrssError, match=r"100 chips need about 0\.50 GB .* 0\.00 GB free"):
+    with pytest.raises(OrssError, match=r"100 chips need about 1\.00 GB .* 0\.00 GB free"):
         build_dataset(
             dataset(count=100), tmp_path / "out", cache=tmp_path / "cache", render=refuses
         )
@@ -404,6 +406,7 @@ def test_wp27_p4_the_command_plans_builds_checks_and_renders_one(
     tmp_path: Path, library: AssetLibrary, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(datasets, "render_scene", fake_render)
+    monkeypatch.setenv("ORSS_DATASET_BUILD_PROCESS", "1")  # build in this process
     for name in ("ORSS_ASSET_LIBRARY", "ORSS_MATERIAL_PACK", "ORSS_OPENSPECLIB_DIR"):
         monkeypatch.delenv(name, raising=False)
     document = tmp_path / "dataset.yaml"
@@ -436,6 +439,102 @@ def test_wp27_p4_the_command_exits_1_for_a_wrong_document(tmp_path: Path) -> Non
     assert found.exit_code == 1
     assert "count" in found.output
     assert cli("plan", str(tmp_path / "missing.yaml")).exit_code == 2
+
+
+@pytest.mark.parametrize("link", [False, True])
+def test_wp27_p4_the_chips_are_copies_unless_links_are_asked(tmp_path: Path, link: bool) -> None:
+    cache = tmp_path / "cache"
+    build_dataset(small(2), tmp_path / "out", cache=cache, link=link, render=fake_render)
+    (kept,) = cache.glob("*/00000/image.tif")
+    ours = tmp_path / "out" / "chips" / "00000" / "image.tif"
+    assert ours.samefile(kept) == link
+    assert ours.read_bytes() == kept.read_bytes()
+
+
+@pytest.mark.parametrize("name", ["image.tif", "mask_surface.png", "abundance.npy", "rgb.png"])
+def test_wp27_p4_an_edited_chip_is_found_and_the_cache_keeps_its_own(
+    tmp_path: Path, name: str
+) -> None:
+    cache = tmp_path / "cache"
+    build_dataset(small(2), tmp_path / "out", cache=cache, render=fake_render)
+    path = tmp_path / "out" / "chips" / "00000" / name
+    original = path.read_bytes()
+    if name.endswith(".tif"):
+        data = tifffile.imread(path)
+        data[0, 0, 0] += 0.01
+        tifffile.imwrite(path, data, photometric="minisblack", planarconfig="contig")
+    elif name.endswith(".npy"):
+        data = np.load(path)
+        data[0, 0, 0] = 0.5
+        np.save(path, data)
+    else:
+        data = read_png(path)
+        data[0, 0] += 1
+        Image.fromarray(data).save(path)
+    fails = check_dataset(tmp_path / "out")["fails"]
+    assert f"00000: {name} is not what was written (hash)" in fails
+    (kept,) = cache.glob(f"*/00000/{name}")
+    assert kept.read_bytes() == original
+
+
+def test_wp27_p4_an_edited_chip_json_is_found_by_the_manifest(tmp_path: Path) -> None:
+    build_dataset(small(2), tmp_path / "out", cache=tmp_path / "cache", render=fake_render)
+    chips = tmp_path / "out" / "chips"
+    _edit(chips / "00000", sha256_of_values={})
+    shutil.rmtree(chips / "00001")
+    fails = check_dataset(tmp_path / "out")["fails"]
+    assert "00000: its hashes differ from the manifest's" in fails
+    assert "00001: in the manifest but not in chips" in fails
+
+
+def test_wp27_p4_a_chip_changed_in_the_cache_is_rendered_again(tmp_path: Path) -> None:
+    cache = tmp_path / "cache"
+    build_dataset(small(2), tmp_path / "out", cache=cache, render=fake_render)
+    (kept,) = cache.glob("*/00000/mask_class.png")
+    original = kept.read_bytes()
+    Image.fromarray(np.full((32, 32), 3, np.uint8)).save(kept)
+    abandoned = kept.parent.parent / ".work-999999999-x"
+    abandoned.mkdir()
+    report = build_dataset(small(2), tmp_path / "again", cache=cache, render=fake_render)
+    assert (report.chips, report.reused, report.ok) == (2, 1, True)
+    assert kept.read_bytes() == original
+    assert not abandoned.exists()
+
+
+@pytest.mark.parametrize(
+    ("child", "code", "says"),
+    [
+        ("import os, signal; os.kill(os.getpid(), signal.SIGSEGV)", 2, "ended by SIGSEGV"),
+        ("import os, signal; os.kill(os.getpid(), signal.SIGKILL)", 2, "ended by SIGKILL"),
+        ("raise SystemExit(1)", 1, ""),
+        ("pass", 0, ""),
+    ],
+)
+def test_wp27_p4_a_crashed_build_says_how_to_go_on(
+    capfd: pytest.CaptureFixture[str], child: str, code: int, says: str
+) -> None:
+    again = ["dataset", "build", "my set.yaml", "--out", "mini"]
+    assert cli_main._supervise([sys.executable, "-c", child], again) == code
+    said = capfd.readouterr().err
+    assert says in said
+    assert ("orss dataset build 'my set.yaml' --out mini" in said) == bool(says)
+
+
+def test_wp27_p4_the_build_command_runs_in_a_process_of_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[list[str]] = []
+    monkeypatch.setattr(cli_main, "_supervise", lambda command, again: started.append(again) or 0)
+    monkeypatch.delenv("ORSS_DATASET_BUILD_PROCESS", raising=False)
+    found = cli(
+        "build", "d.yaml", "--out", "o", "--assets", "a", "--pack", "p", "--cache", "c",
+        "--link", "-q",
+    )  # fmt: skip
+    assert found.exit_code == 0, found.output
+    assert started == [
+        ["dataset", "build", "d.yaml", "--out", "o", "--assets", "a", "--pack", "p",
+         "--cache", "c", "--link", "--quiet"]
+    ]  # fmt: skip
 
 
 def test_wp27_p4_the_cache_is_where_the_variable_says(

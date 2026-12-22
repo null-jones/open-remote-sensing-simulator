@@ -49,7 +49,7 @@ from orss.io import read_zarr
 from orss.render.camera import Camera
 from orss.scene.spec.models import SceneSpec
 
-__all__ = ["RGB_WHITE", "draw_overlay", "export_chip"]
+__all__ = ["RGB_WHITE", "draw_overlay", "export_chip", "value_digest"]
 
 # the package's ``car_park`` is the function; the module has the vehicle models
 _CAR_PARK = importlib.import_module("orss.scene.recipes.car_park")
@@ -249,7 +249,7 @@ def draw_overlay(
     return picture
 
 
-def _digest(data: NDArray[Any]) -> str:
+def value_digest(data: NDArray[Any]) -> str:
     """SHA-256 of an array's type, shape and values: the same on every machine that decodes
     the same pixels, whatever the compressor wrote."""
     out = hashlib.sha256(f"{data.dtype.str}{data.shape}".encode())
@@ -364,9 +364,13 @@ def export_chip(
     }
     shadow = layers["shadow_fraction"].astype(np.float32)
     masks = {"mask_class": classes, "mask_surface": surfaces, "mask_instance": instance}
-    hashes = {name: _digest(data) for name, (data, _, _) in spectral.items()}
-    hashes |= {name: _digest(data) for name, data in masks.items()}
-    hashes |= {"shadow": _digest(shadow), "abundance": _digest(grouped), "rgb": _digest(rgb)}
+    hashes = {name: value_digest(data) for name, (data, _, _) in spectral.items()}
+    hashes |= {name: value_digest(data) for name, data in masks.items()}
+    hashes |= {
+        "shadow": value_digest(shadow),
+        "abundance": value_digest(grouped),
+        "rgb": value_digest(rgb),
+    }
     extras = ("versions", "material_pack_sha256", "samples_per_pixel", "assets")
     chip = {
         **(facts or {}),

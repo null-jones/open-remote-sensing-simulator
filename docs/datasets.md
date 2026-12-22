@@ -153,15 +153,19 @@ fails a check, 130 or 143 when stopped.
 cache directory) under a key of the dataset document, the ORSS sources, the asset library, the
 material pack, the sun and the gas table, so running the command again continues where it
 stopped, and `count` may grow. A change of any of those starts anew. Nothing removes old keys:
-delete the folder to free the space. The dataset's chip files are
-hard links to the cache's where the file system allows: do not edit them in place. The build says how long the rest will take after two chips,
+delete the folder to free the space.
+The dataset's chip files are copies of the cache's (copy-on-write clones on APFS), so editing or
+cropping them in place does not touch the cache; `--link` makes hard links instead, and then they
+must not be edited. `check` compares every image and mask with the hash written when it was made,
+and `chip.json` with the manifest; a cached chip whose files changed is rendered again. The build says how long the rest will take after two chips,
 and refuses to start when the disk cannot hold the chips (about 5 MB each at 256 x 256).
 
 **Failures.** A chip that fails is written to `failures.jsonl` with its draw, and the build goes
 on; no other seed is tried, which would bias the set. More than a tenth failed stops the build.
-Chips are rendered one at a time in the build's own process, so a crash of the renderer itself
-stops the build; run it again to continue (a chip that always crashes the process stops it
-every time).
+`orss dataset build` renders one chip at a time in a process of its own. If that process dies
+(a crash in the renderer, too little memory, a kill), the last line says so and gives the command
+that resumes. A chip that always crashes it stops every run. `build_dataset` called from Python
+runs in the caller's process.
 
 The folder:
 

@@ -4,7 +4,12 @@ Commands only parse arguments, call a service function and format its result.
 """
 
 import json
+import os
 import secrets
+import shlex
+import signal
+import subprocess
+import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
@@ -530,6 +535,40 @@ def _dataset_errors(work: Callable[[], bool]) -> None:
         raise typer.Exit(code=1)
 
 
+_BUILDING = "ORSS_DATASET_BUILD_PROCESS"
+_CHILD = "from orss.cli.main import app; app()"
+
+
+def _supervise(command: list[str], again: list[str]) -> int:
+    """Run the build in its own process, so that a crash of the renderer (or the system
+    killing it for memory) still ends in a line that says what happened and how to go on."""
+    child = subprocess.Popen(command, env={**os.environ, _BUILDING: "1"})  # noqa: S603
+
+    def forward(number: int, _: object) -> None:
+        child.send_signal(number)
+
+    before = signal.signal(signal.SIGTERM, forward)
+    try:
+        while True:
+            try:
+                code = child.wait()
+                break
+            except KeyboardInterrupt:  # the child has it too, and says so
+                continue
+    finally:
+        signal.signal(signal.SIGTERM, before)
+    if code >= 0:
+        return code
+    name = signal.Signals(-code).name
+    typer.echo(
+        f"error: the build process was ended by {name} (a crash in the renderer, too little "
+        "memory, or a kill); the finished chips are kept. Resume with:\n  orss "
+        + shlex.join(again),
+        err=True,
+    )
+    return 2
+
+
 _DOCUMENT = typer.Argument(help="The dataset document (dataset.yaml).")
 _ASSETS = typer.Option(
     "--assets", help="Asset library folder (repeatable); default $ORSS_ASSET_LIBRARY."
@@ -573,6 +612,14 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                 "$ORSS_DATASET_CACHE, or the user's cache directory.",
             ),
         ] = None,
+        link: Annotated[
+            bool,
+            typer.Option(
+                "--link",
+                help="Hard-link the chips to the cache instead of copying them; do not edit "
+                "them then.",
+            ),
+        ] = False,
         quiet: Annotated[bool, typer.Option("--quiet", "-q", help="No progress lines.")] = False,
     ) -> None:
         """Render the chips one at a time and write the dataset.
@@ -580,6 +627,16 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
         Exits 0 when the set is complete and passes its checks, 1 when it does not or something
         is wrong, 2 for other failures.
         """
+
+        if not os.environ.get(_BUILDING):
+            again = ["dataset", "build", str(document), "--out", str(out)]
+            for folder in assets or []:
+                again += ["--assets", str(folder)]
+            for flag, value in (("--pack", pack), ("--cache", cache)):
+                if value is not None:
+                    again += [flag, str(value)]
+            again += ["--link"] * link + ["--quiet"] * quiet
+            raise typer.Exit(code=_supervise([sys.executable, "-c", _CHILD, *again], again))
 
         def work() -> bool:
             from orss.services.datasets import build_dataset, load_dataset
@@ -597,6 +654,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                 library=asset_library(assets),
                 pack=open_materials(pack),
                 cache=cache,
+                link=link,
                 progress=progress,
             )
             typer.echo(
