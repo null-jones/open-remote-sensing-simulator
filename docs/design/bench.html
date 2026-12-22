@@ -28,7 +28,7 @@ svg.ic{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.5;dis
 .rail ol{display:grid;gap:20px}.rail li{position:relative}
 .rail li+li::before{content:"";position:absolute;left:50%;top:-18px;height:16px;width:2px;margin-left:-1px;background:linear-gradient(var(--accent),var(--accent)) no-repeat 0 0/100% var(--f,0%) var(--line);transition:background-size .24s var(--ease)}body[data-screen=looking] .rail li+li::before{--f:100%!important}
 .st{width:100%;display:grid;justify-items:center;gap:4px;padding:8px 0 7px;font-size:13px}.st svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.6}
-.st[aria-current]{color:var(--ink);background:var(--raised)}.st[aria-current] svg{color:var(--accent)}
+.st span{color:var(--caution);line-height:1;margin-top:-2px}.st[aria-current]{color:var(--ink);background:var(--raised)}.st[aria-current] svg{color:var(--accent)}
 .more{margin-top:auto;display:grid;gap:4px;justify-items:center}.more .st{padding:6px 0}.more .st svg{width:20px;height:20px}
 /* middle */
 .mid{display:grid;grid-template-rows:46px minmax(0,1fr) auto}
@@ -77,7 +77,7 @@ dl.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px}dl.kv dt{color:va
 /* the information element: one of these everywhere */
 .i{border:0;background:none;width:24px;height:24px;padding:3px;display:inline-grid;place-items:center;color:var(--muted);border-radius:50%;flex:none;vertical-align:middle;position:relative}.i svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.4}.i:hover,.i[aria-expanded=true]{color:var(--ink);background:var(--raised)}
 .warn{display:inline-flex;width:auto;border-radius:12px;gap:5px;padding:2px 9px 2px 6px;color:var(--ink);box-shadow:inset 0 0 0 1px var(--edge);font-weight:600}.warn svg{color:var(--caution);width:17px;height:17px;stroke-width:1.6}
-#pop{white-space:normal;text-align:left;font-weight:400;position:fixed;z-index:20;background:var(--raised);border:1px solid var(--edge);border-radius:7px;padding:11px 13px 12px;box-shadow:0 8px 26px var(--shade);display:none;overflow:auto;font-size:14px}#pop.on{display:block;animation:pop .12s var(--ease)}@keyframes pop{from{opacity:0;transform:translateY(-3px)}}
+#pop{white-space:normal;text-align:left;font-weight:400;position:fixed;z-index:20;background:var(--raised);border:1px solid var(--edge);border-radius:7px;padding:11px 13px 12px;box-shadow:0 8px 26px var(--shade);display:none;overflow:auto;font-size:14px}#pop.on{display:block;animation:pop .12s var(--ease)}@keyframes pop{from{opacity:0}}
 #pop h3{margin-bottom:3px}#pop p{color:var(--ink);line-height:1.42}#pop p+p{margin-top:7px}#pop .kv{margin-top:8px}
 #pop details{border-top:1px solid var(--line)}#pop details:first-of-type{border:0}#pop summary{padding:7px 0;cursor:pointer;display:grid;grid-template-columns:18px 1fr 12px;gap:8px;align-items:center;list-style:none;font-weight:600}#pop summary::-webkit-details-marker{display:none}#pop summary .ar{width:10px;height:10px;stroke:currentColor;fill:none;stroke-width:1.6;transition:transform .14s}#pop details[open] .ar{transform:rotate(180deg)}#pop details p{padding:0 0 10px 26px;color:var(--ink)}#pop summary svg:first-child{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5}#pop .cau{color:var(--caution)}
 #pop .lib{display:grid;gap:3px}
@@ -121,7 +121,7 @@ body[data-view3=scene] #flat,body[data-view3=sensor] .scene3{display:none}
  <nav class="rail" aria-label="Stages" data-panel>
   <button class="home" data-go="setup" aria-label="ORSS, home" id="home"></button>
   <ol>
-   <li><button class="st" data-go="setup"><svg viewBox="0 0 26 26"><path d="M4 8h18M4 18h18"/><rect x="7" y="4.500" width="5" height="7" fill="var(--panel)"/><rect x="15" y="14.500" width="5" height="7" fill="var(--panel)"/></svg>Set up</button></li>
+   <li><button class="st" data-go="setup"><svg viewBox="0 0 26 26"><path d="M4 8h18M4 18h18"/><rect x="7" y="4.500" width="5" height="7" fill="var(--panel)"/><rect x="15" y="14.500" width="5" height="7" fill="var(--panel)"/></svg>Set up<span id="chg" hidden>changed</span></button></li>
    <li id="r2"><button class="st" data-go="simulating"><svg viewBox="0 0 26 26"><path d="M4 4l9 15 8-15"/><path d="M3 22h20"/></svg>Simulate</button></li>
    <li id="r3"><button class="st" data-go="looking"><svg viewBox="0 0 26 26"><rect x="4" y="4" width="18" height="18"/><path d="M13 1v8M13 17v8M1 13h8M17 13h8"/></svg>Look</button></li>
   </ol>
@@ -164,7 +164,7 @@ body[data-view3=scene] #flat,body[data-view3=sensor] .scene3{display:none}
   <div data-on="looking"><div class="body">
    <section class="sec"><div class="pxh"><canvas id="lp"></canvas><div><b id="pw"></b><span class="mut" id="pl"></span></div></div><dl class="kv" id="pkv" style="margin:12px 0"></dl><button class="sub" id="follow" style="width:100%">Follow its light</button></section>
    <section class="sec"><div class="hd"><h2>Labels</h2><span data-i="labels"></span></div><div class="seg" role="radiogroup" aria-label="Labels" id="labs"></div></section>
-   <section class="sec"><div class="hd"><h2>Limits</h2><span class="sp"></span><span data-w></span></div></section></div>
+   <section class="sec"><div class="hd"><h2>Caveats</h2><span class="sp"></span><span data-w></span></div></section></div>
    <div class="ft"><button class="sub" id="copy" style="width:100%"><svg class="ic" viewBox="0 0 18 18"><path d="M6 6h9v9H6zM3 12V3h9"/></svg>Copy as Python</button></div>
    <div class="slide" id="lightp" role="region" aria-label="The light of this pixel" inert><div class="hd"><h2 id="lph"></h2><span class="sp"></span><button class="ib" data-x aria-label="Close"><svg class="ic" viewBox="0 0 18 18"><path d="M4 4l10 10M14 4L4 14"/></svg></button></div><div class="body"><section class="sec" style="border:0"><div class="seg" role="radiogroup" aria-label="Wavelength" id="wls" style="margin-bottom:16px"></div><ol class="steps" id="steps"></ol></section></div></div></div>
   <div class="slide" id="docp" role="region" aria-label="Documents" inert><div class="hd"><h2>Documents</h2><span data-i="docs"></span><span class="sp"></span><button class="ib" data-x aria-label="Close"><svg class="ic" viewBox="0 0 18 18"><path d="M4 4l10 10M14 4L4 14"/></svg></button></div><div class="body"><section class="sec" style="border:0"><div class="seg" role="radiogroup" aria-label="Document" id="dtab" style="margin-bottom:10px"></div><pre id="yml" tabindex="0"></pre></section></div></div>
@@ -437,7 +437,7 @@ const INFO = {
   cam: ['Camera', () => `<p>Radiance at the sensor. A flat plate of ${(pins[active].app[wl] * 100).toFixed(1)} % would look as bright under the same sun, without air.</p>`],
 };
 const cap = (s) => s[0].toUpperCase() + s.slice(1), SEV = { typed: 2, gas: 2, sun: 1, round: 1 };
-$$('[data-i]').forEach((e) => e.outerHTML = iBtn(e.dataset.i)); $$('[data-w]').forEach((e) => e.outerHTML = `<button class="i warn" data-info="limits" aria-expanded="false" aria-label="${NOTES.length} limits, the worst is a caution">${TRI}${NOTES.length}</button>`);
+$$('[data-i]').forEach((e) => e.outerHTML = iBtn(e.dataset.i)); $$('[data-w]').forEach((e) => e.outerHTML = `<button class="i warn" data-info="limits" aria-expanded="false" aria-label="${NOTES.length} caveats, the worst is a caution">${TRI}${NOTES.length}</button>`);
 function iBtn(k, x = '') { return `<button class="i" data-info="${k}" aria-expanded="false" aria-label="About ${x || (typeof INFO[k][0] === 'string' ? INFO[k][0].toLowerCase() : k)}">${INF}</button>`; }
 /* The mark works by hover, focus and click. A click keeps it open. It is placed inside the panel it
    belongs to, else at the top of the inspector: never over the picture. */
@@ -449,14 +449,13 @@ function openInfo(b, keep) {
   b.after(pop); pop.classList.add('on'); place();
 }
 function place() {
-  if (!from) return; if (innerWidth < 600) { const d = from.getBoundingClientRect().bottom - pop.getBoundingClientRect().top + 10; if (d > 0) scrollBy({ top: d, behavior: calm.matches ? 'auto' : 'smooth' }); return; } const t = from.getBoundingClientRect(), pn = from.closest('[data-panel]').getBoundingClientRect(), a = $('#insp').getBoundingClientRect();
-  pop.style.maxHeight = ''; let x, y;
-  const fit = (w, side) => { if (w > pn.width - 16) return false; pop.style.width = w + 'px'; const h = pop.offsetHeight, lo = pn.top + 6, hi = pn.bottom - 6 - h; if (hi < lo) return false;
-    if (side) { x = side > 0 ? t.right + 8 : t.left - 8 - w; y = Math.min(hi, Math.max(lo, t.top - 4)); return x >= pn.left + 6 && x + w <= pn.right - 6; }
-    x = Math.max(pn.left + 8, Math.min(pn.right - w - 8, t.left - 10)); y = t.bottom + 6 <= hi ? t.bottom + 6 : t.top - 6 - h; return y >= lo; };
-  const w0 = Math.min(290, pn.width - 16);
-  if (!(fit(w0) || [300, 380, 480].some((w) => fit(w, 1) || fit(w, -1)))) { pop.style.width = a.width - 16 + 'px'; pop.style.maxHeight = a.height - 64 + 'px'; x = a.left + 8; y = t.top > innerHeight / 2 ? a.bottom - 8 - pop.offsetHeight : a.top + 54; }
-  pop.style.left = x + 'px'; pop.style.top = y + 'px';
+  if (!from) return; if (innerWidth < 600) { const d = from.getBoundingClientRect().bottom - pop.getBoundingClientRect().top + 10; if (d > 0) scrollBy({ top: d, behavior: calm.matches ? 'auto' : 'smooth' }); return; }
+  const m = from.getBoundingClientRect(), about = (from.closest('.sec,.scope,.grp,.steps li') || from).getBoundingClientRect(), pic = $('.view').getBoundingClientRect(), side = $('#insp').getBoundingClientRect(), g = 6;
+  const hits = (x, y, w, h, q) => x < q.right - 1 && x + w > q.left + 1 && y < q.bottom - 1 && y + h > q.top + 1, keep = (v, lo, hi) => Math.max(lo, Math.min(hi, v)); let best;
+  for (const w of [290, 380, 240]) { pop.style.width = w + 'px'; const h = pop.offsetHeight, xs = keep(m.left - 10, g, innerWidth - w - g), ys = keep(m.top - 4, g, innerHeight - h - g);
+    for (const [x, y] of [[xs, about.bottom + g], [xs, about.top - g - h], [about.right + g, ys], [about.left - g - w, ys], [side.left + 8, keep(about.top < innerHeight / 2 ? about.bottom + g : ys, g, innerHeight - h - g)], [side.left + 8, 54]])
+      if (!best && x >= g && y >= g && x + w <= innerWidth - g && y + h <= innerHeight - g && !hits(x, y, w, h, pic) && !hits(x, y, w, h, about)) best = [x, y]; if (best) break; }
+  best ||= [side.left + 8, 54]; pop.style.left = best[0] + 'px'; pop.style.top = best[1] + 'px';
 }
 function closeInfo(back) { clearTimeout(timer); if (!from) return; from.setAttribute('aria-expanded', 'false'); if (back) { quiet = true; from.focus(); quiet = false; } from = null; kept = false; pop.classList.remove('on'); }
 let quiet = false; const trig = (e) => e.target.closest?.('[data-info]'), later = () => { clearTimeout(timer); if (!kept) timer = setTimeout(() => closeInfo(), 180); };
@@ -513,13 +512,14 @@ $('#more').onclick = () => { const on = $('#rest').classList.toggle('on'); $('#m
 const SHORT = { uav: 'UAV camera', spec: 'Spectrometer', s2: 'Sentinel-2A', l8: 'Landsat 8' }; let drawSens = () => {};
 let DTAB = 'run'; const DOC = { run: yaml, sensor: () => S.sensor === 'uav' ? UAVDOC : `# ${sen().name}\nkind: run\n# this sensor is a preset, named in the run:\n${yaml().split('\n').find((l) => l.startsWith('sensor'))}` };
 const drawDoc = () => $('#yml').textContent = DOC[DTAB](); seg('#dtab', [['run', 'Run'], ['sensor', 'Sensor']], () => DTAB, (k) => { DTAB = k; drawDoc(); });
-const sd = () => longDate(S.date).replace(/ \d{4}$/, '');
+const RAN = { ...S }, changed = () => ['sensor', 'sky', 'min', 'date', 'lat', 'lon'].some((k) => S[k] !== RAN[k]); /* the one real run this page holds */
 function drawSetup(ch) {
   const s = sen(), b = blocked(), sn = theSun(); drawScene(); drawTrack(); drawDoc(); if (!ch || 'sensor' in ch) { coarse($('#sb'), s.gsd, { src: 'R', white: .6 }); $('#sb').className = s.gsd > .5 ? 'crisp' : ''; drawGrid(); $('#sbar').innerHTML = bandbar(S.sensor, $('#sbar').clientWidth || 284, 18); $('#nb').textContent = s.nb; $('#carpx').textContent = `1 car = ${CAR[S.sensor]} px`; }
   drawSens(); drawSky(); if (document.activeElement.id !== 'time') $('#time').value = clock(S.min); $('#date').value = S.date; for (const q of ['lat', 'lon']) if (document.activeElement.id !== q) $('#' + q).value = S[q];
   $('#why').classList.toggle('on', !!b); $('#why').innerHTML = b ? `<svg class="ic" viewBox="0 0 16 16"><path d="M5 1.500h6L14.500 5v6L11 14.500H5L1.500 11V5zM8 4.500v4.500M8 10.500v1.200"/></svg><span>${b.fix ? 'Bands end past the materials, at 2500 nm.' : 'The sun is down.'}</span>${b.fix ? '<button class="sub" id="fix">End at 2490 nm</button>' : ''}` : ''; if (b?.fix) $('#fix').onclick = () => set({ fixed: true });
   $('#go').disabled = $('#quick').disabled = !!b; $('#est').textContent = s.time === 'not known' ? '' : s.time;
-  $('#rec').innerHTML = [['Car park', 'scard'], [SHORT[S.sensor], 'sens'], [`${sd()} ${clock(S.min)}`, 'time'], [SKIES[S.sky].chip, 'sky']].map(([t, k], i) => `<button data-to="${k}" class="${i === 3 ? 'opt' : ''}">${t}</button>`).join('');
+  $('#chg').hidden = !changed();
+  $('#rec').innerHTML = [['Car park', 'scard'], [SHORT[RAN.sensor], 'sens'], [`${longDate(RAN.date).replace(/ \d{4}$/, '')} ${clock(RAN.min)}`, 'time'], [SKIES[RAN.sky].chip, 'sky']].map(([t, k], i) => `<button data-to="${k}" class="${i === 3 ? 'opt' : ''}">${t}</button>`).join('');
 }
 $('#rec').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; const k = b.dataset.to; go('setup'); setTimeout(() => { const t = $('#' + k); (t.matches('input,button') ? t : $('[tabindex="0"]', t)).focus({ focusVisible: true }); }, 60); };
 $('#go').onclick = $('#quick').onclick = () => { if (blocked()) return; if (S.sensor !== 'uav') toast('This prototype holds one real run: the UAV camera’s.'); run.done = false; go('simulating'); if (!run.on && !hold) run.start(); };
