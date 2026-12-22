@@ -249,6 +249,16 @@ of an asset library choose from: one per object, seeded. Needle spectra are per 
 published; they are applied to the models' needle-shaped triangles without conversion."""
 
 
+WEATHERED_TILES = (
+    "slum:R010_sw",
+    "slum:R012_sw",
+    "slum:R013_sw",
+    "ecostress:manmade.roofingmaterial.tile.solid.all.0484uuupot.jhu.becknic",
+)
+"""Weathered red clay tiles of the starter pack (0.10 to 0.17 at 650 nm). The pack's concrete
+tiles are all new, one of them 0.30 there, which shows salmon-pink in the quicklook."""
+
+
 _USGS = "usgs_splib07:splib07a_"
 HOME_PAINTS: dict[str, tuple[tuple[str, float], ...]] = {
     # (spectrum of the starter pack, share): light and neutral, dark green now and then
@@ -328,6 +338,17 @@ class Materials:
             return self(role)
         name = f"plant_{role}"
         self.table[name] = {"reflectance": {"type": "library", "spectrum_ids": list(FOLIAGE[role])}}
+        return name
+
+    def tile_roof(self, role: str) -> str:
+        """The material of a tiled pitched roof: :data:`WEATHERED_TILES`, unless the parameters
+        ask for hand-drawn spectra or name a class for the role."""
+        if role in self._classes or self._drawn:
+            return self(role)
+        name = "house_tile"
+        self.table[name] = {
+            "reflectance": {"type": "library", "spectrum_ids": list(WEATHERED_TILES)}
+        }
         return name
 
     def home_paint(self, part: str, draw: float) -> str | None:

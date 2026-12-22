@@ -81,23 +81,27 @@ def house_slots(
             role = "concrete"
         else:
             continue
-        entry["slots"][slot.name] = use(role)
+        entry["slots"][slot.name] = use.tile_roof(role) if role in _TILED else use(role)
 
 
 _LIBRARY_SHARE = 0.45
 """How many houses are library models where the library has them: it has few dwellings."""
 _HOUSE_ROOFS = ("roof_shingle", "roof_tile", "roof_slab", "roof_metal", "roof_bitumen")
 _HOUSE_WALLS = ("wall_brick", "wall_render", "wall_timber")
+_TILED = ("roof_tile", "roof_slab")
+_COURSE_M = 0.34
+"""Exposed length of one course of tiles, down the slope (chosen)."""
 
 
 def _gable_house(
     centre_at: Point, heading_deg: float, along_m: float, across_m: float,
-    use: Materials, rng: np.random.Generator,
-) -> list[Document]:  # fmt: skip
+    use: Materials, rng: np.random.Generator, condition: float, name: str,
+) -> tuple[list[Document], dict[str, Document]]:  # fmt: skip
     """A house of simple shapes: walls, two roof planes and a chimney. ``along_m`` is along the
-    front, which faces ``heading_deg``."""
+    front, which faces ``heading_deg``. A tiled roof has a surface of its own, ``name``."""
     wall = use(_HOUSE_WALLS[int(rng.integers(len(_HOUSE_WALLS)))])
-    tiles = use(_HOUSE_ROOFS[int(rng.choice(len(_HOUSE_ROOFS), p=(0.3, 0.3, 0.2, 0.08, 0.12)))])
+    role = _HOUSE_ROOFS[int(rng.choice(len(_HOUSE_ROOFS), p=(0.3, 0.3, 0.2, 0.08, 0.12)))]
+    tiles = name if role in _TILED else use(role)
     eaves = round(float(rng.uniform(2.6, 5.4)), 2)
     pitch = float(rng.uniform(22.0, 45.0))
     ridge_along_front = rng.random() < 0.7
@@ -110,6 +114,7 @@ def _gable_house(
     parts = [walls]
     tan, cos = math.tan(math.radians(pitch)), math.cos(math.radians(pitch))
     reach = span / 2 + 0.35  # over the eaves
+    courses: list[Document] = []
     for side in (1.0, -1.0):
         middle = add(centre_at, n, side * reach / 2)
         height = eaves + (span / 2 - reach / 2) * tan
@@ -127,24 +132,51 @@ def _gable_house(
                 "semantic_class": "building",
             }
         )
+    if role in _TILED:
+        # courses run along the ridge, seen from above closer together on a steeper roof
+        for side in (1.0, -1.0):
+            for v in np.arange(_COURSE_M * cos / 2, reach, _COURSE_M * cos):
+                at = add(centre_at, n, side * float(v))
+                half = (long + 0.5) / 2
+                courses.append(paint_segment(add(at, u, -half), add(at, u, half), 0.05))
     if rng.random() < 0.7:
         at = add(centre_at, u, float(rng.uniform(-0.35, 0.35)) * long)
         chimney = Box(at[0], at[1], 0.5, 0.7, turn)
         parts.append(chimney.solid(span / 2 * tan + 0.5, use("wall_brick"), "building", eaves))
-    return parts
+    surfaces = {name: _tiled(use, role, courses, condition)} if role in _TILED else {}
+    return parts, surfaces
+
+
+def _tiled(use: Materials, role: str, courses: list[Document], condition: float) -> Document:
+    """A weathered tiled roof: soot, lichen and the shadow lines between the courses."""
+
+    def growth(name: str, material: str, coverage: float, scales: list[float]) -> Document:
+        layer = _grass.noise(name, material, coverage, scales, softness=1.0)
+        layer["strength"] = 0.45
+        return layer
+
+    base = {"material": use.tile_roof(role), "brightness": {"cv": 0.08, "scales_m": [1.5, 0.3]}}
+    layers = [
+        growth("soot", use("grime"), curve(condition, 0.3, 0.5), [2.0, 0.6, 0.2]),
+        growth("lichen", use("concrete"), curve(condition, 0.08, 0.2), [0.6, 0.25, 0.1]),
+        *markings_layers("courses", use("grime"), courses, 0.6),
+    ]
+    return {"type": "layered", "base": base, "layers": layers}
 
 
 def library_houses(
     params: CarParkParams, site: Site, use: Materials, library: AssetLibrary | None
-) -> list[tuple[str, Document]]:
-    """A house on each plot, facing the road: a library model, or one of simple shapes, each
-    near the side of the plot that its drive runs up."""
+) -> tuple[list[tuple[str, Document]], dict[str, Document]]:
+    """``(houses, the surfaces of their roofs)``: a house on each plot, facing the road, a
+    library model or one of simple shapes, each near the side of the plot that its drive runs
+    up."""
     models = matching(library, params.pixel_m, "buildings", *HOUSES)
     rng = stream(params.seed, "houses")
     paints = stream(params.seed, "home_paints")
     # mostly houses: a street of mobile homes is rare
     share = np.array([1.0 if "mobile" in m.id else 3.0 for m in models])
     out = []
+    surfaces: dict[str, Document] = {}
     for number, plot in enumerate(site.buildings, start=1):
         a, b, _, d = road_side_first(site, plot)
         deep, wide = math.dist(a, b), math.dist(a, d)
@@ -174,10 +206,14 @@ def library_houses(
         across = float(rng.uniform(8.0, min(wide, 12.0)))
         along = float(rng.uniform(7.0, min(deep - 0.5, 10.0)))
         middle = add(add(start, side, across / 2), front, -along / 2)
-        for part in _gable_house(middle, heading, across, along, use, rng):
+        parts, made = _gable_house(
+            middle, heading, across, along, use, rng, params.condition, f"house_roof_{number}"
+        )
+        surfaces.update(made)
+        for part in parts:
             part["group"] = f"building_h{number}"
             out.append((f"building_h{number}", part))
-    return out
+    return out, surfaces
 
 
 def roof(
