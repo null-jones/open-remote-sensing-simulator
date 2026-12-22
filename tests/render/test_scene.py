@@ -198,10 +198,7 @@ def test_smooth_sphere_shades_like_a_sphere():
 def test_draw_spectrum_gives_the_spectrum_the_compiled_scene_has():
     """The public draw is the compiler's: same seed, material and instance, same curve."""
     drawn = {"type": "class", "class": "soil.dry", "draw": "per_instance"}
-    objects = {
-        f"b{i}": box(2 * i, "m", i)
-        for i in range(1, 4)
-    }
+    objects = {f"b{i}": box(2 * i, "m", i) for i in range(1, 4)}
     described = scene(objects, {"m": {"reflectance": drawn}})
     built = compile_scene(described, seed=7, resolver=Resolver())
     source = described.materials["m"].reflectance
