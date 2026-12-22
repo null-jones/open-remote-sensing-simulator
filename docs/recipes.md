@@ -107,6 +107,11 @@ where cars stand) with faint thin lines and hardly any sharp cracks; the recipes
 
 ## Limits
 
+* Hand-drawn spectra reach 2600 nm, past every shipped sensor. Measured vegetation classes do
+  not, and are not extended: with `spectra` `natural` or `measured`, a run with
+  `generic_vnir_swir_10nm` cannot take the grass classes (end at 2420 to 2445 nm) or the leaves
+  (2400 nm) from the pack, and one with Sentinel-2 cannot take dry grassland (no data at 925 to
+  950 nm). Use `spectra="illustrative"` or bind other classes there.
 * Without an asset library cars are boxes and trees are spheres. The building is always a box.
 * The preview below only marks mesh objects.
 * Repairs are rectangles, grouped where the surface failed; nothing yet clusters spots or cracks

@@ -18,8 +18,9 @@ from orss.errors import InvalidRecipeParameterError
 Document = dict[str, Any]
 Point = tuple[float, float]
 
-WAVELENGTHS_NM = (350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0)
-"""Where the illustrative spectra are tabulated."""
+WAVELENGTHS_NM = (350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0, 2600.0)
+"""Where the illustrative spectra are tabulated: far enough for the widest shipped sensor, whose
+last band reads to 2510 nm (full support 2515 nm), with a margin."""
 
 
 def curve(condition: float, worn: float, neglected: float, new: float = 0.0) -> float:
@@ -107,7 +108,7 @@ def parse[P: RecipeParams](model: type[P], values: Mapping[str, object]) -> P:
 
 # --------------------------------------------------------------------------- spectra
 
-_ILLUSTRATIVE: dict[str, tuple[float, ...]] = {
+_DRAWN: dict[str, tuple[float, ...]] = {
     # Drawn by hand (350 ... 2500 nm, see WAVELENGTHS_NM), guided by the values at
     # 450-2200 nm in docs/research/surface-variation.md, section 1. Not measurements.
     "asphalt_dark": (0.055, 0.069, 0.083, 0.096, 0.110, 0.134, 0.128, 0.11),
@@ -150,6 +151,9 @@ _ILLUSTRATIVE: dict[str, tuple[float, ...]] = {
     "car_red": (0.04, 0.040, 0.035, 0.28, 0.40, 0.30, 0.15, 0.10),
     "car_green": (0.04, 0.06, 0.15, 0.055, 0.14, 0.11, 0.08, 0.07),
 }
+
+_ILLUSTRATIVE = {role: (*values, values[-1]) for role, values in _DRAWN.items()}
+"""At 2600 nm each spectrum keeps its value at 2500 nm (chosen)."""
 
 MEASURED: dict[str, str] = {
     # Ids and classes of the starter pack (catalog/starter_pack.yaml); the asphalt ids are the
