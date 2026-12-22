@@ -190,6 +190,15 @@ call, so a changed file is seen. Patching a document that the process has read v
 texts, the patched data and the edited text; `ORSS_SCENE_CACHE=off` switches the memory off
 ([running](running.md)).
 
+**One entry of a large scene.** A JSON Patch that only adds, replaces or removes values inside one
+material, object or scatter entry is applied to the lines of that entry alone, and the result is
+put back in their place; the text of 5,000 objects is not read again. The patched document is
+still validated as a whole, and the new text is stored only if it says the same. The usual way is
+taken for everything else: a patch that reaches further, or names an entry other parts of the
+scene refer to; an entry written in braces or with block scalars; a text with tabs, tags, explicit
+keys or document markers; and a text the process has not read. What is stored is the same either
+way.
+
 **Never a different meaning.** A text that was not validated exactly as it will be stored
 (normalised or patched) is parsed and validated again first; unless its canonical form is that of
 the validated document, the canonical form is stored instead and the result carries a

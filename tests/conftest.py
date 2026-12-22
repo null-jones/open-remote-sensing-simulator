@@ -73,3 +73,11 @@ def _no_remembered_scenes() -> None:
     module = sys.modules.get("orss.services.specs.scene_cache")
     if module:
         module.SCENES.clear()
+
+
+@pytest.fixture(autouse=True)
+def _whole_read_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An edit of one entry reads the whole new text back, whatever its size."""
+    module = sys.modules.get("orss.services.projects.fastedit")
+    if module:
+        monkeypatch.setattr(module, "GUARD_BYTES", 2**62)

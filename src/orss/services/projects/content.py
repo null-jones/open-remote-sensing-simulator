@@ -29,6 +29,7 @@ from orss.specs.issues import Issue
 
 __all__ = [
     "Content",
+    "as_it_stands",
     "canonical_form",
     "comments_emptied_warning",
     "comments_lost_warning",
@@ -135,6 +136,22 @@ def _has_comments(text: str) -> bool:
 def _remember(kind: DocumentKind, text: str | bytes, canonical: str) -> None:
     if kind == "scene":
         scene_cache.remember_canonical(text, canonical)
+
+
+def as_it_stands(
+    kind: DocumentKind, name: str, spec: AnySpec, read: AnySpec, text: str
+) -> Content | None:
+    """What to store for ``text``, whose reading ``read`` was validated, if it says ``spec``
+    and can be stored as it stands; else ``None``, and :func:`prepare` decides."""
+    if canonical_form(read) != canonical_form(spec):
+        return None
+    canonical = dump_text(spec)
+    if canonical_size_issue(kind, name, canonical) is not None or normalise_text(text) != text:
+        return None
+    if _hidden_character(kind, text, canonical) is not None:
+        return None
+    _remember(kind, text, canonical)
+    return Content(text, canonical)
 
 
 def prepare(
