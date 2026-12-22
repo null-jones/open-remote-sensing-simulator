@@ -2,10 +2,11 @@
 
 At each hit on such a surface one of its materials is picked with probability equal to its area
 fraction at the hit's horizontal position (at the camera hit, the direct light is then recorded
-for every diffuse material there: :mod:`orss.render.split`). The pick uses a random number of the path and nothing
-about wavelength, so the histories stay valid for every spectrum (ADR-0001, Amendment 2): the
-expectation of the picked spectrum is the fraction-weighted mixture, at every bounce. The truth
-abundances of a pixel are the mean of the *fractions* over its camera samples, not of the picks.
+for every diffuse material there: :mod:`orss.render.split`). The pick uses a random number of the
+path and nothing about wavelength, so the histories stay valid for every spectrum (ADR-0001,
+Amendment 2): the expectation of the picked spectrum is the fraction-weighted mixture, at every
+bounce. The truth abundances of a pixel are the mean of the *fractions* over its camera samples,
+not of the picks.
 
 A surface appears in the material table as a *marker* entry, which geometry and ground refer to;
 the marker is replaced by the picked material before anything looks at it.
