@@ -3,8 +3,8 @@ import { useMutation } from '@tanstack/react-query';
 
 import { api, unwrap } from '../api/client';
 import type { Report } from '../checks/report';
-import { SimpleShapes } from '../checks/RunChecks';
 import { MaterialsNotice } from '../components/MaterialsNotice';
+import { SimpleShapesNotice } from '../components/SimpleShapesNotice';
 import { Failure, projectHref } from '../components/ui';
 import { useCannotSimulate } from '../frame/useCannotSimulate';
 import { useOnce } from '../lib/once';
@@ -66,7 +66,7 @@ export function Simulate(props: {
   return (
     <div className="setup-next">
       {problem && <MaterialsNotice problem={problem} />}
-      {report?.simple_shapes && <SimpleShapes />}
+      {report?.simple_shapes && <SimpleShapesNotice />}
       {/* The picture says why, in full; this says that it is the reason here too. */}
       {(reason ?? state.why) && (
         <p className="setup-why" role="note">
