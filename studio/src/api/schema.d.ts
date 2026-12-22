@@ -641,6 +641,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/runs/{name}/bands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Bands
+         * @description Every band of the sensor a saved run uses.
+         */
+        get: operations["getRunBands"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/runs/{name}/check": {
         parameters: {
             query?: never;
@@ -653,6 +673,26 @@ export interface paths {
          * @description Summary and geometry checks of a saved run, at its current revisions.
          */
         get: operations["getRunCheck"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/runs/{name}/estimate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Times
+         * @description How long a saved run is expected to take, at preview and at full quality.
+         */
+        get: operations["getRunEstimate"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2442,6 +2482,20 @@ export interface components {
              */
             timestamp_utc: string;
         };
+        /** RunBand */
+        RunBand: {
+            /** Center Nm */
+            center_nm: number;
+            /** Fwhm Nm */
+            fwhm_nm: number;
+            /** Id */
+            id: string;
+        };
+        /** RunBands */
+        RunBands: {
+            /** Bands */
+            bands: components["schemas"]["RunBand"][];
+        };
         /**
          * RunReport
          * @description A run's summary and geometry checks at the revisions in ``inputs``.
@@ -2506,6 +2560,11 @@ export interface components {
             spectral_grid: components["schemas"]["Grid"];
             sun: components["schemas"]["SunSummary"] | null;
             transfer_grid: components["schemas"]["Grid"];
+        };
+        /** RunTimes */
+        RunTimes: {
+            full: components["schemas"]["TimeRange"];
+            preview: components["schemas"]["TimeRange"];
         };
         /**
          * SaveResult
@@ -2707,6 +2766,16 @@ export interface components {
             solar_azimuth_deg: number;
             /** Solar Zenith Deg */
             solar_zenith_deg: number;
+        };
+        /**
+         * TimeRange
+         * @description Seconds a simulation is expected to take: on a quiet fast machine, and on a busy one.
+         */
+        TimeRange: {
+            /** High S */
+            high_s: number;
+            /** Low S */
+            low_s: number;
         };
         /** ViewCamera */
         ViewCamera: {
@@ -4785,6 +4854,47 @@ export interface operations {
             };
         };
     };
+    getRunBands: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunBands"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
     getRunCheck: {
         parameters: {
             query?: never;
@@ -4804,6 +4914,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunReport"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getRunEstimate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunTimes"];
                 };
             };
             /** @description The request was refused. */

@@ -270,3 +270,39 @@ def test_a_discarded_comment_only_edit_is_in_the_history(
     assert path.read_text() == saved
     second = client.get(f"{DOCUMENTS}/scene/flat_site", params={"revision": 2}).json()
     assert second["text"] == "# a note\n" + saved
+
+
+def test_estimate_and_bands_of_a_saved_run(client: httpx.Client, run: None) -> None:
+    times = client.get(f"{RUN}/estimate").json()
+    for quality in ("preview", "full"):
+        assert 0 < times[quality]["low_s"] < times[quality]["high_s"]
+    # Full quality traces eight times the samples of a preview.
+    assert times["full"]["low_s"] > times["preview"]["low_s"]
+
+    bands = client.get(f"{RUN}/bands").json()["bands"]
+    # Sentinel-2 MSI has 13 bands; B4, red, is centred near 665 nm (ESA, S2 spectral responses).
+    assert len(bands) == 13
+    centres = [b["center_nm"] for b in bands]
+    assert centres == sorted(centres)
+    assert bands[3] == {"id": "b04", "center_nm": 664.6, "fwhm_nm": 31}
+
+
+def test_every_band_of_a_spectrometer_is_given(client: httpx.Client, project: str) -> None:
+    put(client, "scene", "flat_site", example("scenes/flat_site.yaml"))
+    put(client, "sensor", "airborne_spectrometer", example("sensors/airborne_spectrometer.yaml"))
+    put(
+        client,
+        "run",
+        "s2",
+        example("flat_site_sentinel2.run.yaml").replace(
+            "{preset: sentinel2a_msi}", "{path: sensors/airborne_spectrometer.yaml}"
+        ),
+    )
+    bands = client.get(f"{RUN}/bands").json()["bands"]
+    # 400 to 2500 nm every 5 nm: more than the 32 that a run's summary lists.
+    assert [b["center_nm"] for b in bands] == [400.0 + 5 * k for k in range(421)]
+
+
+def test_estimate_of_a_broken_or_absent_run_says_why(client: httpx.Client, project: str) -> None:
+    assert client.get(f"{RUN}/estimate").status_code == 404
+    assert client.get(f"{RUN}/bands").status_code == 404

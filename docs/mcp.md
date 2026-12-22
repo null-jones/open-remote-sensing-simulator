@@ -61,6 +61,7 @@ Add to `claude_desktop_config.json` (Settings, Developer, Edit Config), then res
 | `write_document` | Create or replace a document; saved only if valid; `dry_run` validates only; a rejected one gets a `draft_id` |
 | `patch_document` | JSON Patch (list) or merge patch (object), on a saved document or a draft; `dry_run` |
 | `check_documents` | A project's runs (or one): errors, warnings, layout mistakes, a summary of what each run will see, hand-edited files |
+| `estimate_run` | Expected seconds for a saved run, preview and full |
 | `view_plan` | A top-down picture of a run (PNG, under 200 kB) |
 | `resolve_file_edit` | Take a hand edit of a file in as a revision, or discard it (refused if no copy of the file could be kept) |
 | `get_history` | Revisions, or a diff from an earlier one (about 6,000 characters a call) |

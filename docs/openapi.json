@@ -3656,6 +3656,47 @@
         "title": "RevisionInfo",
         "type": "object"
       },
+      "RunBand": {
+        "additionalProperties": false,
+        "properties": {
+          "center_nm": {
+            "title": "Center Nm",
+            "type": "number"
+          },
+          "fwhm_nm": {
+            "title": "Fwhm Nm",
+            "type": "number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "center_nm",
+          "fwhm_nm"
+        ],
+        "title": "RunBand",
+        "type": "object"
+      },
+      "RunBands": {
+        "additionalProperties": false,
+        "properties": {
+          "bands": {
+            "items": {
+              "$ref": "#/components/schemas/RunBand"
+            },
+            "title": "Bands",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bands"
+        ],
+        "title": "RunBands",
+        "type": "object"
+      },
       "RunReport": {
         "additionalProperties": false,
         "description": "A run's summary and geometry checks at the revisions in ``inputs``.",
@@ -3822,6 +3863,23 @@
           "camera_rays"
         ],
         "title": "RunSummary",
+        "type": "object"
+      },
+      "RunTimes": {
+        "additionalProperties": false,
+        "properties": {
+          "full": {
+            "$ref": "#/components/schemas/TimeRange"
+          },
+          "preview": {
+            "$ref": "#/components/schemas/TimeRange"
+          }
+        },
+        "required": [
+          "preview",
+          "full"
+        ],
+        "title": "RunTimes",
         "type": "object"
       },
       "SaveResult": {
@@ -4289,6 +4347,26 @@
           "shadow_length_m_per_m_height"
         ],
         "title": "SunSummary",
+        "type": "object"
+      },
+      "TimeRange": {
+        "additionalProperties": false,
+        "description": "Seconds a simulation is expected to take: on a quiet fast machine, and on a busy one.",
+        "properties": {
+          "high_s": {
+            "title": "High S",
+            "type": "number"
+          },
+          "low_s": {
+            "title": "Low S",
+            "type": "number"
+          }
+        },
+        "required": [
+          "low_s",
+          "high_s"
+        ],
+        "title": "TimeRange",
         "type": "object"
       },
       "ViewCamera": {
@@ -8217,6 +8295,68 @@
         ]
       }
     },
+    "/api/v1/projects/{slug}/runs/{name}/bands": {
+      "get": {
+        "description": "Every band of the sensor a saved run uses.",
+        "operationId": "getRunBands",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunBands"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Bands",
+        "tags": [
+          "checks"
+        ]
+      }
+    },
     "/api/v1/projects/{slug}/runs/{name}/check": {
       "get": {
         "description": "Summary and geometry checks of a saved run, at its current revisions.",
@@ -8274,6 +8414,68 @@
           }
         },
         "summary": "Check",
+        "tags": [
+          "checks"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/runs/{name}/estimate": {
+      "get": {
+        "description": "How long a saved run is expected to take, at preview and at full quality.",
+        "operationId": "getRunEstimate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunTimes"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Times",
         "tags": [
           "checks"
         ]

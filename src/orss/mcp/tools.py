@@ -43,6 +43,7 @@ from orss.services.recipes import (
     recipe_document,
     save_recipe,
 )
+from orss.services.run.outlook import run_times
 from orss.services.run.picture import job_picture
 from orss.services.specs.documents import dump_text
 from orss.services.specs.preset_catalog import list_presets
@@ -189,6 +190,11 @@ class CheckDocuments(_Args):
 
 
 class ViewPlan(_Args):
+    project: str = Project
+    run: str = Name
+
+
+class EstimateRun(_Args):
     project: str = Project
     run: str = Name
 
@@ -616,6 +622,11 @@ def _view_plan(context: Context, args: ViewPlan) -> types.CallToolResult:
     )
 
 
+def _estimate_run(context: Context, args: EstimateRun) -> types.CallToolResult:
+    times = run_times(context.workspace.path(args.project), args.run)
+    return results.result({"run": args.run, **times.model_dump(mode="json")})
+
+
 def _get_schema(context: Context, args: GetSchema) -> types.CallToolResult:
     if args.detail == "json_schema":
         return results.result(get_schema(args.kind))
@@ -955,6 +966,13 @@ TOOLS: tuple[ToolSpec, ...] = (
         "layout matches what was asked for, or to understand a layout warning.",
         ViewPlan,
         _view_plan,
+    ),
+    ToolSpec(
+        "estimate_run",
+        "How long a saved run is expected to take, in seconds (low_s to high_s), as a preview "
+        "and at full quality. Rough. Nothing is started.",
+        EstimateRun,
+        _estimate_run,
     ),
     ToolSpec(
         "resolve_file_edit",

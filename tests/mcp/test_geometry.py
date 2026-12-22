@@ -163,3 +163,9 @@ def test_view_plan_of_a_broken_run_says_why(project: Call) -> None:
     assert reply.is_error
     assert reply.data["error"]["issues"][0]["code"] == "spectrum_outside_grid"
     assert project("view_plan", project="demo", run="nope").is_error
+
+
+def test_estimate_run_gives_preview_and_full_seconds(project: Call) -> None:
+    times = project("estimate_run", project="demo", run="main").data
+    assert 0 < times["preview"]["low_s"] <= times["full"]["low_s"] < times["full"]["high_s"]
+    assert project("estimate_run", project="demo", run="nope").is_error
