@@ -8,11 +8,11 @@ slots: {roof: clay_tiles}   # optional; names are exactly `roof` and `walls`; ea
 ```
 - `holes_m` defaults to none, `base_m` to 0; `top_m` is required and at least 1 cm above `base_m`. `slots` is reused (today mesh-only): no new field, and material references, labels and per-slot surfaces already follow it.
 - Transforms as for every shape: scale, rotate about the object origin, translate. No special case for tilts. Seating on terrain (2.9b-5) computes `base_m`/`top_m` or the translation; nothing here.
-- Either winding; a repeated closing point is dropped. Limits per object: 2,000 points (outline + holes), 100 holes, 10 km wide, neighbouring points ≥ 1 mm apart; per scene 100,000 points (keeps validation under about 10 s).
+- Either winding; a repeated closing point is dropped. Limits per object: 2,000 points (outline + holes), 100 holes, 10 km wide, neighbouring points ≥ 1 mm apart; per scene 100,000 points (section 8).
 - Errors name the path and the remedy: `/objects/h3/geometry/holes_m/0/2: edge 2 of hole 0 (from point 2 at east 4, north 4) crosses or touches edge 1 of hole 1; rings may not cross or touch`.
 - Objects only, not `scatter` choices (an outline is one place): `ScatterChoice` keeps today's union, so the schema says so.
 
-**2. Triangulation** (`orss.scene.polygon`, written): own ear clipping, holes joined to the outline by a double edge; no dependency (`mapbox-earcut`, ISC, would add a C extension and tolerates invalid input silently).
+**2. Triangulation** (`orss.scene.polygon`): own ear clipping, holes joined to the outline by a double edge; no dependency (`mapbox-earcut`, ISC, would add a C extension and tolerates invalid input silently).
 - Predicates are exact int64 on a 0.1 mm grid of the absolute coordinates: same answer on every platform and for two neighbours. Vertices keep the given floats.
 - Collinear points are kept (every point is a corner of a wall and of a cap triangle: no T-junctions). Duplicates, crossings, spikes and any contact between rings, a point included, are refused with ring, edge and position. 1 cm slivers work.
 - No added points, so output is `n + 2h - 2` triangles, deterministic. Measured CPU: 4 points 0.4 ms; 100 points 6 ms; 2,000 points 0.3 s (check 0.2, clip 0.1).
@@ -25,11 +25,14 @@ slots: {roof: clay_tiles}   # optional; names are exactly `roof` and `walls`; ea
 
 **5. Figures and coordinates.** Footprint area = shoelace(outline) − holes; volume = area × height; wall area = perimeter × height; scale applies. Roof surface coordinates are (x, y), as on a box top. Wall coordinates are metres: u along the ring from its first point, v above the base (both offset by the first outline point, so neighbours differ); later facade detail maps use the same.
 - Layers on the roof: evaluated at world (x, y), as today. Layers on walls: at (u, v), by a per-face flag (a three-line change at the tracer's `xy =`). Noise, patches, cracks and blend mean something there; markings, paths, located spots, `area` and masks are given in ground coordinates, so a surface using them on `walls` is refused.
-- Plan view: the true outline with its holes, shadow = the outline swept along the sun. 3D view: the same triangles the renderer traces; layered roof baked like a box top, layered walls in the mean colour for now. Geometry checks: bounding box as for a mesh ("approximate"); exact footprint overlap is a follow-up.
+- Plan view: the true outline with its holes, shadow = the outline swept along the sun. 3D view: the same triangles the renderer traces; layered roof baked like a box top, layered walls in the mean colour for now. Geometry checks judge any pair with a polygon by ground covered (`scene/footprints.py`): boxes first, then outlines. Overlap = shared height > 5 cm and shared area > 0.5 m² (or, if less, 10% of the smaller footprint; 25% for a mesh); a shared wall covers none. Scatter keeps copies out of the outline, not its box.
 
 **6. Files** (additive; one branch per concern where others are working):
 - New: `scene/polygon.py`, its tests. `scene/spec/models.py`: `ExtrudedPolygon`, the object union, the `slots` rule, the corner total. `surface_checks.py`: roof footprint as a surface's area; the wall refusals.
 - `render/scene.py`: one branch making a `TriangleMesh` per object. `render/geometry.py` + `tracer.py`: the wall flag (after 1.13h and 2.9b-4, which edit the same lines).
-- `services/geometry/{instances,plan}.py`; `services/scene3d/{view,meshes}.py` (after 2.3e); `scene/layered.py` `_footprint`; `docs/specs.md`, `docs/projects.md`, `docs/openapi.json`. Nothing knows about OpenStreetMap.
+- `services/geometry/{instances,pairs,checks,plan}.py`, `scene/scatter.py`; `services/scene3d/{view,meshes}.py` (after 2.3e); `scene/layered.py` `_footprint`; `docs/specs.md`, `docs/projects.md`, `docs/openapi.json`. Nothing knows about OpenStreetMap.
 
 **7. Checks.** (a) Box vs the same polygon: truth layers equal, radiance within 1e-6 relative (same seeds; triangles may split differently), same plan view, checks and 3D bounds. (b) Area and volume vs shoelace (done). (c) L-shaped building, sun at a chosen angle: ground pixels in shadow vs the swept outline computed in the test, edges within one pixel. (d) Furnace: all reflectances 1, no sun, uniform sky, roof, walls, courtyard and ground return the sky's radiance, |z| < 5 over `SeedSequence` seeds with enough bounces; and a grey case against the box.
+
+**8. Measured.** At the 100,000-point limit, CPU seconds (validate / check / compile; peak 0.2 GB; a machine at load 190): 5,000 × 20 points 3.4 / 3.5 / 6.3; 500 × 200 3.8 / 3.8 / 6.1; 50 × 2,000 8.6 / 8.7 / 12.2.
+- No leak or speck at 0.1 m or 1 m pixels, coincident walls and ground contact included, with scene and aim at 0 or 5 km. When the *ray origin* (the image's centre) is 5 km away, the renderer's offset (5 mm there) partly shadows about 10 of 160,000 pixels of 0.1 m where faces meet; plain boxes do so in the same pixels, and the count follows `RAY_OFFSET`.
