@@ -25,8 +25,16 @@ The hand-drawn spectra of green vegetation (`grass_lush`, `grass_thin`, `needles
 `leaves`) now have the red absorption and the red edge; before, red came out brighter than green
 and conifers and weeds looked brown. Images and documents of recipes with conifers or weeds, and
 of any recipe with `spectra="illustrative"`, differ from earlier versions. They are drawn after
-green samples of the USGS Spectral Library Version 7 and are still not measurements; a measured
-needle spectrum can follow when OpenSpecLib releases one.
+green samples of the USGS Spectral Library Version 7 and are still not measurements.
+
+The leaves and needles of modelled trees and shrubs are measured (`natural` and `measured`): each
+plant takes, by the run's seed, one of six broadleaf or six conifer spectra of the pack (CABO
+2018-2019; reflectance and transmittance of the same leaf; *Betula papyrifera*, *Acer rubrum*,
+*Populus tremuloides*; *Abies balsamea*, *Picea abies*). Needle values are per needle area as
+published and go unconverted on the models' needle-shaped triangles. There is no Scots pine.
+
+A mobile home's roof and walls are one of a few measured light or neutral paints and plastics;
+dark green has a 1 in 20 share.
 
 ## Real vehicles and plants
 
