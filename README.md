@@ -2,7 +2,7 @@
 
 A physically based simulator that turns a 3D scene, an atmosphere and a sensor definition into labelled spectral imagery: hyperspectral and multispectral radiance cubes with per-pixel truth, for sensor design studies and machine-learning training data.
 
-> **Status: pre-alpha.** The design is settled and development has started. Nothing here simulates an image yet. See [docs/STATUS.md](docs/STATUS.md) for what works today.
+> **Status: pre-alpha.** The design is settled and development has started. `orss run` simulates images from example scenes ([docs/running.md](docs/running.md)); they are not yet validated against measurements, the atmosphere has no gas absorption and surfaces are uniform and Lambertian. See [docs/STATUS.md](docs/STATUS.md) for what works today.
 
 ## What it will do
 
@@ -95,6 +95,7 @@ Then open <http://127.0.0.1:8000/>. More in [docs/studio.md](docs/studio.md).
 | [Development plan](docs/DEVELOPMENT_PLAN.md) | Goals, prior art, architecture, technology choices, data sources, verification and validation, roadmap, risks |
 | [Work packages](docs/WORK_PACKAGES.md) | The backlog, with testable acceptance criteria for each package |
 | [Asset library](docs/ASSET_LIBRARY.md) | Summary of the asset library, which lives in its own repository, [open-remote-sensing-assets](https://github.com/null-jones/open-remote-sensing-assets) |
+| [Running a simulation](docs/running.md) | `orss run`: options, outputs, the `render.run` job and limits |
 | [Status](docs/STATUS.md) | What is built, in review, queued or unverified |
 | [Orchestration](docs/ORCHESTRATION.md) | How work is assigned, built and reviewed |
 | [CLAUDE.md](CLAUDE.md) | Conventions for agents and contributors: units, determinism, tests, licences |
