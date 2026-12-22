@@ -29,6 +29,7 @@ from orss.render import specular
 from orss.render.camera import direction_vector
 from orss.render.fresnel import fresnel_reflectance, node_reflectance, node_slab
 from orss.render.fresnel import slab_reflectance_transmittance as slab
+from orss.render.glint import sun_angular_radius_deg
 from orss.render.materials import (
     Gloss,
     Lambertian,
@@ -194,7 +195,7 @@ def test_sampled_directions_give_the_albedo(material, angle):
         u, v = rng.random((count, 3)), rng.random((count, 3))
         r, phi = np.sqrt(u[:, 0]), 2 * math.pi * u[:, 1]
         cosine = np.stack([r * np.cos(phi), r * np.sin(phi), np.sqrt(1 - u[:, 0])], axis=1)
-        _, symbols, factor = specular.sample(
+        _, symbols, factor, _ = specular.sample(
             table,
             np.zeros(count, np.int64),
             np.broadcast_to([0.0, 0.0, 1.0], (count, 3)),
@@ -284,36 +285,54 @@ def _lobe(alpha: float, wo: np.ndarray, wi: np.ndarray) -> tuple[float, float]:
     return d * g / (4 * wo[2]), float(wo @ h)
 
 
+def _disc(sun: np.ndarray, radius_deg: float):
+    """Directions and weights (sum 1) that average a function over the disc, uniform in solid
+    angle: Gauss-Legendre in ``cos``, equal steps in azimuth."""
+    x, w = np.polynomial.legendre.leggauss(24)
+    top = math.cos(math.radians(radius_deg))
+    cos = (1 + top) / 2 + (1 - top) / 2 * x
+    phi = (np.arange(48) + 0.5) * 2 * math.pi / 48
+    across = np.array([1.0, 0.0, 0.0]) if abs(sun[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    a = np.cross(across, sun)
+    a /= np.linalg.norm(a)
+    b = np.cross(sun, a)
+    for c, weight in zip(cos, w / 2, strict=True):
+        s = math.sqrt(1 - c**2)
+        for angle in phi:
+            yield c * sun + s * (math.cos(angle) * a + math.sin(angle) * b), weight / len(phi)
+
+
 @pytest.mark.parametrize("alpha", [0.02, 0.1])
 @pytest.mark.parametrize("view_zenith_deg", [30.0, 31.0, 33.0])
 def test_the_sun_on_a_flat_facet(alpha, view_zenith_deg):
-    """A point sun at 30 degrees, the camera on and beside the mirror direction.
-
-    No randomness. 1.5 % is the node bound over a metal's reflectance and the energy lobe."""
+    """The disc of a sun at 30 degrees, the camera on and beside the mirror direction: the lobe
+    averaged over the disc. 1.5 % is the node bound over a metal's reflectance, the energy lobe
+    and 0.2 % for disc sampling."""
     wo, sun = direction_vector(view_zenith_deg, 0.0), direction_vector(30.0, 180.0)
-    value, cos_d = _lobe(alpha, wo, sun)
     n, k = (np.interp(WL, GRID, v) for v in METALS["steel-like"])
-    got = {}
-    for name, material in (
-        ("metal", metal("steel-like", alpha, WL)),
-        ("pane", pane(alpha, 0.2, WL)),
+    glass = np.full(WL.size, 1.52)
+    want_metal = np.zeros(WL.size)
+    want_pane = np.zeros(WL.size)
+    for wi, weight in _disc(sun, sun_angular_radius_deg()):
+        value, cos_d = _lobe(alpha, wo, wi)
+        want_metal += weight * value * fresnel_reflectance(cos_d, n, k)
+        inside = (
+            0.2
+            * slab(wo[2], WL, glass, 0.0, 4.0)[1]
+            * slab(wi[2], WL, glass, 0.0, 4.0)[1]
+            * wi[2]
+            / math.pi
+        )
+        want_pane += weight * (value * slab(cos_d, WL, glass, 0.0, 4.0)[0] + inside)
+    for material, want, rel in (
+        (metal("steel-like", alpha, WL), want_metal, 0.015),
+        (pane(alpha, 0.2, WL), want_pane, 0.04),
     ):
-        renderer = plate(material, view_zenith_deg=view_zenith_deg)
-        got[name] = next(iter(renderer.tiles())).transfer(WL).k_dir
-    want = value * fresnel_reflectance(cos_d, n, k)
-    assert got["metal"].mean((0, 1)) == pytest.approx(want, rel=0.015, abs=0.003)
-    n_glass = SODA_LIME_GLASS.evaluate(WL)[0] * 0 + 1.52
-    reflected = slab(cos_d, WL, n_glass, 0.0, 4.0)[0]
-    inside = (
-        0.2
-        * slab(wo[2], WL, n_glass, 0.0, 4.0)[1]
-        * slab(sun[2], WL, n_glass, 0.0, 4.0)[1]
-        * sun[2]
-        / math.pi
-    )
-    assert got["pane"].mean((0, 1)) == pytest.approx(
-        value * reflected + inside, rel=0.04, abs=0.003
-    )
+        k_dir, _ = renders(
+            lambda seed, m=material: plate(m, seed, view_zenith_deg=view_zenith_deg), 8, 160
+        )
+        mean, error = mean_and_error(k_dir.mean((1, 2)))
+        assert np.all(np.abs(mean - want) <= rel * want + 5 * error + 0.003), (mean, want, error)
 
 
 class Spot:

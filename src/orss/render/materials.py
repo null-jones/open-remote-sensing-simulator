@@ -25,7 +25,7 @@ refused.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -57,6 +57,8 @@ NO_SYMBOL = -1
 """The white term of the gloss lobe: a spectrum identically 1."""
 MAX_SYMBOLS = 65_535
 MIN_ALPHA = 0.01
+#: Fresnel surfaces sharper than this are traced with it after a diffuse bounce (ADR-0004)
+CAUSTIC_ALPHA = 0.1
 NOISE_FLOOR = 0.05
 """Negative values no larger than this are read as 0 (measurement noise)."""
 
@@ -193,7 +195,8 @@ class Specular:
         key: names the spectra; two materials with one key must be equal.
         wavelength_nm: the grid of the spectra, nm, strictly increasing.
         reflectance_nodes: ``(24, wavelengths)``, the reflectance at each angle node, fractions.
-        alpha: GGX roughness, [0.01, 1].
+        alpha: GGX roughness: 0 (perfectly smooth) or [0.01, 1]. Between the two the lobe
+            and the sun's disc are of like width, which neither way of sampling handles.
         transmittance_nodes: of a pane, as ``reflectance_nodes``; None for an opaque surface.
         interior: the reflectance behind a pane; None exactly when opaque.
     """
@@ -271,7 +274,22 @@ class MaterialTable:
     names: Sequence[str] | None = None
 
     def __post_init__(self) -> None:
-        n = len(self.materials)
+        given = len(self.materials)
+        # after a diffuse bounce a sharp Fresnel surface is traced with a rougher twin
+        # (ADR-0004, section 2); twins follow the materials in every array below
+        sharp = [
+            i
+            for i, x in enumerate(self.materials)
+            if isinstance(x, Specular) and x.alpha < CAUSTIC_ALPHA
+        ]
+        packed: list[Material] = list(self.materials)
+        for i in sharp:
+            twin = self.materials[i]
+            assert isinstance(twin, Specular)  # noqa: S101 - by the filter above
+            packed.append(replace(twin, alpha=CAUSTIC_ALPHA))
+        n = len(packed)
+        self.caustic_twin = np.arange(n)
+        self.caustic_twin[sharp] = np.arange(given, n)
         self.kind = np.zeros(n, np.int8)
         self.first = np.zeros(n, np.int64)
         self.second = np.full(n, NO_SYMBOL, np.int64)
@@ -287,7 +305,7 @@ class MaterialTable:
         norms: list[float] = []
         # Fresnel surfaces: the symbols of each one's node spectra
         self.spec_row = np.zeros(n, np.int64)
-        specular = sum(isinstance(m, Specular) for m in self.materials)
+        specular = sum(isinstance(m, Specular) for m in packed)
         self.has_specular = specular > 0
         self.node_reflect = np.full((specular, ANGLE_NODES), NO_SYMBOL, np.int64)
         self.node_through = np.full((specular, ANGLE_NODES), NO_SYMBOL, np.int64)
@@ -298,10 +316,12 @@ class MaterialTable:
         self.curves: list[Curve] = []
         self._symbols: dict[str, int] = {}
         self._uses: list[str] = []  # who first used each symbol
-        self._names = list(self.names or [f"material_{i}" for i in range(n)])
-        order = sorted(range(n), key=lambda i: isinstance(self.materials[i], Specular))
+        self._names = list(self.names or [f"material_{i}" for i in range(given)])
+        self._names += [self._names[i] for i in sharp]
+        # twins last, after the other Fresnel surfaces: no other symbol number moves
+        order = sorted(range(n), key=lambda i: (i >= given, isinstance(packed[i], Specular)))
         for i in order:
-            material = self.materials[i]
+            material = packed[i]
             if isinstance(material, Specular):
                 g, norm = lost_albedo_table(float(material.alpha))
                 self.gloss_row[i] = len(tables)
@@ -337,8 +357,12 @@ class MaterialTable:
         return symbol
 
     def _pack_specular(self, i: int, material: Specular, g: np.ndarray, norm: float) -> None:
-        if not MIN_ALPHA <= material.alpha <= 1:
-            raise RenderError(f"specular alpha must lie in [{MIN_ALPHA}, 1]: {material.alpha}")
+        if material.alpha != 0 and not MIN_ALPHA <= material.alpha <= 1:
+            raise RenderError(
+                f"specular alpha must be 0 (perfectly smooth) or lie in [{MIN_ALPHA}, 1]: "
+                f"{material.alpha}. Between 0 and {MIN_ALPHA} the lobe is about as narrow as the "
+                "sun's disc, which neither way of sampling handles without very bright noise"
+            )
         row = self.spec_row[i] = self._n_specular
         self._n_specular += 1
         self.kind[i] = SPECULAR

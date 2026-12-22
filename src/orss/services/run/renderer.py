@@ -17,6 +17,7 @@ from numpy.typing import NDArray
 
 from orss.atmosphere.model import SkyBasis
 from orss.render.camera import Camera as RenderCamera
+from orss.render.glint import sun_angular_radius_deg
 from orss.render.materials import Curve
 from orss.render.renderer import NoiseSamples, RenderSettings, estimate_render
 from orss.render.renderer import Renderer as PathRenderer
@@ -85,6 +86,8 @@ class RenderRequest:
     surface_reflectance: bool
     #: wavelengths to estimate the sampling noise at, nm; empty: none
     noise_wavelength_nm: tuple[float, ...]
+    #: for the size of the sun's disc, which glass and bare metal see
+    earth_sun_distance_au: float = 1.0
 
 
 class RunResolver(SpectrumResolver, Protocol):
@@ -240,6 +243,7 @@ class _PathHistories:
                 surface_reflectance=request.surface_reflectance,
             ),
             required_nm=(float(request.wavelength_nm[0]), float(request.wavelength_nm[-1])),
+            sun_angular_radius_deg=sun_angular_radius_deg(request.earth_sun_distance_au),
         )
         self.workers = self.renderer.tiles_in_flight(request.wavelength_nm.size)
 

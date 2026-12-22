@@ -379,6 +379,7 @@ def _simulate(
             seed=plan.bundle.run.seed,
             surface_reflectance="surface_reflectance" in outputs,
             noise_wavelength_nm=noise_nm,
+            earth_sun_distance_au=geometry.earth_sun_distance_au,
         ),
     )
     transfer, truth, accumulator, samples = _render(

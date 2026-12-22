@@ -27,9 +27,11 @@ from numpy.typing import ArrayLike, NDArray
 from orss.atmosphere.model import IsotropicSky, SkyBasis
 from orss.core import SpectralGrid
 from orss.errors import RenderError
+from orss.render import glint
 from orss.render.camera import Camera, direction_vector
 from orss.render.histories import Histories
 from orss.render.intersect import make_intersector
+from orss.render.materials import CAUSTIC_ALPHA, SPECULAR
 from orss.render.scene import RenderScene, SceneLabels
 from orss.render.tracer import SurfaceShares, TraceScene, TraceSettings, trace_block
 from orss.render.transfer import TransferBlock
@@ -84,6 +86,9 @@ class RenderSettings:
     noise_sub_nets: bool = False
     #: keep what :meth:`Tile.surface_reflectance` needs; the image is the same bytes without
     surface_reflectance: bool = False
+    #: trace glass and bare metal no smoother than ``alpha`` 0.1 after a diffuse bounce, which
+    #: blurs their caustics and takes away their fireflies; biased (docs/physics/rendering.md)
+    caustic_roughening: bool = True
     #: memory for tiles being worked on, bytes; 0: a quarter of the machine's, up to 2 GiB
     memory_budget_bytes: int = 0
 
@@ -370,6 +375,7 @@ class Renderer:
         settings: RenderSettings | None = None,
         *,
         required_nm: tuple[float, float] | None = None,
+        sun_angular_radius_deg: float | None = None,
     ) -> None:
         if not 0 <= sun_zenith_deg < 90:
             raise RenderError(f"sun_zenith_deg must be in [0, 90), got {sun_zenith_deg}")
@@ -379,6 +385,15 @@ class Renderer:
         self._truncated: dict[tuple[int, int], tuple[float, int]] = {}
         self.sun_zenith_deg, self.sun_azimuth_deg = sun_zenith_deg, sun_azimuth_deg
         self.sun = direction_vector(sun_zenith_deg, sun_azimuth_deg)
+        radius = sun_angular_radius_deg
+        self.sun_angular_radius_deg = glint.sun_angular_radius_deg() if radius is None else radius
+        if not 0 <= self.sun_angular_radius_deg < 10:
+            raise RenderError(f"sun_angular_radius_deg must be in [0, 10): {radius}")
+        if self.sun_angular_radius_deg == 0 and (
+            scene.materials.has_specular
+            and (scene.materials.alpha[scene.materials.kind == SPECULAR] == 0).any()
+        ):
+            raise RenderError("a perfectly smooth surface shows no point sun: give the sun a size")
         self.sky_bases = tuple(sky_bases) if sky_bases is not None else (IsotropicSky(),)
         if not self.sky_bases or self.sky_bases[0].name != "isotropic":
             raise RenderError("sky_bases must start with the isotropic basis")
@@ -455,6 +470,8 @@ class Renderer:
             buffer_limit=s.buffer_limit,
             noise_sub_nets=s.noise_sub_nets,
             surface_shares=s.surface_reflectance,
+            sun_radius_deg=self.sun_angular_radius_deg,
+            caustic_roughening=s.caustic_roughening,
         )
         wavelengths = np.array(s.noise_wavelength_nm, np.float64)
         noise_spectra = None
@@ -571,4 +588,20 @@ class Renderer:
             "spectra": list(self.labels.spectra),
             "files": dict(self.files),
             "issues": self.issues,
+            **self._glint_provenance(),
+        }
+
+    def _glint_provenance(self) -> dict[str, Any]:
+        table = self.scene.materials
+        if not table.has_specular:
+            return {}
+        sharp = bool((table.caustic_twin != np.arange(len(table.caustic_twin))).any())
+        return {
+            "glint": {
+                "sun_angular_radius_deg": self.sun_angular_radius_deg,
+                "limb_darkening": "none",
+                "caustic_alpha": CAUSTIC_ALPHA
+                if sharp and self.settings.caustic_roughening
+                else None,
+            }
         }
