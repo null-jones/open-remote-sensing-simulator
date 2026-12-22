@@ -552,3 +552,8 @@ def test_wp27_p3_an_instance_id_that_does_not_fit_16_bits_is_refused(tmp_path: P
     run = _run(tmp_path / "run", instance_value=70_000, labels={"instance_mask": {"70000": "car"}})
     with pytest.raises(OrssError, match="above 65535"):
         export_chip(run, _scene(instance_id=70_000), SENSOR, tmp_path, tmp_path / "out", "0")
+
+
+def test_wp27_p3_the_camera_is_the_run_s(chip: tuple[Path, dict[str, Any]]) -> None:
+    extra = chip_module._load(chip[0].parent / "run")[1]
+    assert chip_module._camera(extra) == CAMERA

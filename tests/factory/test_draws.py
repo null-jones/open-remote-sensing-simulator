@@ -261,3 +261,11 @@ def test_wp27_p2_the_facts_of_a_draw_are_plain_data() -> None:
 def test_wp27_p2_impossible_values_are_refused(change: dict[str, object], says: str) -> None:
     with pytest.raises(Exception, match=says):
         dataset(**change)
+
+
+def test_wp27_p2_the_recipe_numbers_have_their_own_stream(draws: list[SceneDraw]) -> None:
+    """The stated construction: purpose 1 of scene i is its recipe numbers, first the cover."""
+    spec = dataset()
+    for d in [d for d in draws if d.recipe == "car_park" and d.parameters["occupancy"]][:10]:
+        stream = np.random.default_rng(np.random.SeedSequence(spec.seed, spawn_key=(0, d.index, 1)))
+        assert d.parameters["occupancy"] == round(float(stream.uniform(0.1, 0.95)), 4)
