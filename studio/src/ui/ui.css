@@ -595,8 +595,9 @@
         calc(var(--reached) * 100%) var(--ui-line);
       transition: background-size var(--ui-move) var(--ui-ease);
     }
-    & li button {
+    & li :is(button, a) {
       display: grid;
+      text-decoration: none;
       justify-items: center;
       gap: var(--ui-1);
       width: 100%;
@@ -632,6 +633,9 @@
       margin-top: -2px;
       color: var(--ui-caution);
       line-height: 1;
+      &[data-calm] {
+        color: var(--ui-muted);
+      }
     }
   }
 
@@ -782,7 +786,7 @@
         grid-auto-columns: 1fr;
         gap: var(--ui-2);
       }
-      & li button {
+      & li :is(button, a) {
         grid-auto-flow: column;
         align-items: center;
         justify-content: center;
@@ -800,7 +804,7 @@
 @media (forced-colors: active) {
   :is(.ui, #ui) {
     & .ui-segmented input:checked + span,
-    & .ui-rail li button[aria-current],
+    & .ui-rail li [aria-current],
     & .ui-button[aria-pressed='true'] {
       outline: 2px solid Highlight;
       outline-offset: -2px;

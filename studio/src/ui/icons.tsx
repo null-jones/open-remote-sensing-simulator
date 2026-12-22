@@ -23,6 +23,12 @@ export const TickIcon = icon(<path d="M2.500 8.500l3.500 3.500 7.500-8" />);
 export const CloseIcon = icon(<path d="M3.500 3.500l9 9M12.500 3.500l-9 9" />);
 export const DownIcon = icon(<path d="M3.500 6l4.500 4.500L12.500 6" />);
 export const PlusIcon = icon(<path d="M8 2.500v11M2.500 8h11" />);
+export const ThemeIcon = icon(
+  <>
+    <circle cx="8" cy="8" r="5.500" />
+    <path fill="currentColor" d="M8 2.500a5.500 5.500 0 010 11z" />
+  </>,
+);
 export const PlayIcon = icon(<path fill="currentColor" stroke="none" d="M3.500 2l10 6-10 6z" />);
 export const SetUpIcon = icon(
   <>
