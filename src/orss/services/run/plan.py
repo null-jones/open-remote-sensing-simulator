@@ -30,6 +30,7 @@ from orss.instrument.spec.models import CORE_SUPPORT_LOG2, SensorSpec
 from orss.io import SpectrumSource
 from orss.materials.pack import MaterialPack
 from orss.render.scene import RenderScene
+from orss.render.view_geometry import slant_range_m
 from orss.scene.catalog import MaterialCatalog
 from orss.scene.spec import SceneSpec
 from orss.services.atmosphere import AtmosphereSetup, resolve_atmosphere
@@ -139,9 +140,10 @@ class RunPlan:
 
     @property
     def image_extent_m(self) -> tuple[float, float]:
-        """Height and width of the image on the ground, metres (flat ground, centre pixels)."""
+        """Height and width of the image on the ground, metres, from the size of its centre
+        pixels: the distance to them is that on the sphere."""
         camera = self.camera
-        stretch = 1.0 / math.cos(math.radians(camera.view_zenith_deg))
+        stretch = slant_range_m(camera.altitude_m, camera.view_zenith_deg) / camera.altitude_m
         return (
             camera.rows * camera.nadir_gsd_m * stretch,
             camera.columns * camera.nadir_gsd_m * stretch,

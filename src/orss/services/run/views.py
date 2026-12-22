@@ -12,17 +12,14 @@ from numpy.typing import NDArray
 from orss.atmosphere.analytic import MAX_ZENITH_DEG
 from orss.atmosphere.discrete_ordinates import MAX_VIEW_ASYMMETRY, DiscreteOrdinatesBackend
 from orss.atmosphere.views import ViewNode, view_stencil
+from orss.errors import OutsideAnalyticValidityError
 from orss.render.view_geometry import control_directions, frame_span_deg, one_view_suffices
 from orss.services.run.renderer import render_camera
 
 if TYPE_CHECKING:
     from orss.services.run.plan import RunPlan
 
-__all__ = ["SUN_SPAN_WARNING_DEG", "FrameViews", "frame_views"]
-
-#: The sun's zenith angle may differ this much over a frame before the run says so, degrees
-#: (ADR-0005): the run takes one sun.
-SUN_SPAN_WARNING_DEG = 0.25
+__all__ = ["FrameViews", "frame_views"]
 
 
 @dataclass(frozen=True)
@@ -52,7 +49,10 @@ def frame_views(plan: RunPlan) -> tuple[FrameViews | None, str | None]:
         return None, "this atmosphere backend computes one view at a time"
     if abs(setup.state.aerosol_asymmetry) > MAX_VIEW_ASYMMETRY:
         return None, f"views are not computed for aerosol asymmetry above {MAX_VIEW_ASYMMETRY}"
-    u, v, seen_zenith, seen_azimuth = control_directions(render_camera(plan.traced_camera))
+    try:
+        u, v, seen_zenith, seen_azimuth = control_directions(render_camera(plan.traced_camera))
+    except OutsideAnalyticValidityError:
+        return None, "part of the frame misses the Earth"
     if not np.all(seen_zenith <= MAX_ZENITH_DEG):
         return None, f"part of the frame is seen at more than {MAX_ZENITH_DEG:g} degrees"
     camera = render_camera(plan.camera)

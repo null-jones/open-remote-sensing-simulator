@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from orss.atmosphere import view_stencil
+from orss.errors import OutsideAnalyticValidityError
 from orss.render.camera import Camera
 from orss.render.view_geometry import (
     CONTROL_SPACING_DEG,
@@ -24,6 +25,7 @@ from orss.render.view_geometry import (
     one_view_suffices,
     pixel_geometry,
     slant_range_m,
+    sun_zenith_span_deg,
 )
 
 R = EARTH_RADIUS_M
@@ -78,7 +80,7 @@ def test_the_sun_stands_lower_or_higher_by_the_tilt_of_the_vertical() -> None:
 
 def test_a_satellite_pointed_30_degrees_off_nadir() -> None:
     """The target is seen 3.2 degrees further from the vertical than the camera points from its
-    nadir, and 1.3 % nearer than on a flat Earth."""
+    nadir, and 1.8 % nearer than on a flat Earth."""
     ground = math.degrees(math.asin((R + ORBIT_M) / R * math.sin(math.radians(30.0))))
     assert ground == pytest.approx(33.2, abs=0.05)
     assert off_nadir_deg(ORBIT_M, ground) == pytest.approx(30.0, rel=1e-12, abs=0)
@@ -198,3 +200,62 @@ def test_the_nodes_of_a_frame_are_those_its_control_points_need() -> None:
             assert len(missing) <= 4
     small = _nadir(1000.0, 0.1, rows=100, cols=100)
     assert len(frame_view_nodes(small, sun_azimuth)) < len(nodes)
+
+
+@pytest.mark.parametrize(
+    ("altitude_m", "zenith_deg", "pixels", "gsd_m"),
+    [(800_000.0, 66.0, 4000, 30.0), (35_786_000.0, 45.0, 1000, 1760.0)],
+)
+def test_control_points_are_a_degree_apart_as_seen_from_the_ground(
+    altitude_m: float, zenith_deg: float, pixels: int, gsd_m: float
+) -> None:
+    """From orbit the angle at the ground runs ahead of the angle at the camera, by
+    ``(R + h) cos(off nadir) / (R cos zenith)``: the spacing is that of the ground's."""
+    camera = Camera(
+        rows=pixels, cols=pixels, gsd_m=gsd_m, altitude_m=altitude_m, view_zenith_deg=zenith_deg
+    )
+    u, v = control_points(camera)
+    rows = [int(min(line, pixels - 1)) for line in v]
+    for row in rows[:: max(1, len(rows) // 7)]:
+        seen = pixel_geometry(camera, slice(row, row + 1), 0.0, 30.0, 0.0)
+        z = np.radians(seen.view_zenith_deg[0])
+        a = np.radians(seen.view_azimuth_deg[0])
+        towards = np.stack([np.sin(z) * np.sin(a), np.sin(z) * np.cos(a), np.cos(z)], -1)
+        at = np.clip(u.astype(int), 0, pixels - 1)
+        apart = np.degrees(
+            np.arccos(np.clip(np.sum(towards[at][1:] * towards[at][:-1], -1), -1, 1))
+        )
+        # half a pixel either way: the lines fall between pixel centres
+        pixel = np.degrees(
+            np.max(np.arccos(np.clip(np.sum(towards[1:] * towards[:-1], -1), -1, 1)))
+        )
+        assert apart.max() <= CONTROL_SPACING_DEG + 2.0 * pixel
+        assert apart.max() > 0.5 * CONTROL_SPACING_DEG  # not finer than it needs to be
+
+
+def test_a_frame_that_misses_the_earth_has_no_control_points() -> None:
+    camera = Camera(rows=64, cols=64, gsd_m=400_000.0, altitude_m=35_786_000.0)
+    with pytest.raises(OutsideAnalyticValidityError, match="misses the Earth"):
+        control_points(camera)
+
+
+def test_an_azimuth_that_rounds_up_to_north_is_still_below_360() -> None:
+    camera = _nadir(600_000.0, 10.0, rows=3, cols=3)
+    seen = pixel_geometry(camera, slice(0, 3), 0.0, 30.0, 0.0)
+    assert np.all(seen.sun_azimuth_deg < 360.0)
+
+
+def test_the_sun_of_a_scene_far_from_its_origin_stands_higher_towards_it() -> None:
+    """The one sun is the origin's: 20 km east of it, towards a sun in the east, its zenith
+    angle is less by 20 km over R."""
+    camera = Camera(rows=3, cols=3, gsd_m=1.0, altitude_m=1000.0, target_m=(20_000.0, 0.0, 0.0))
+    seen = pixel_geometry(camera, slice(1, 2), 0.0, 45.0, 90.0)
+    expected = 45.0 - math.degrees(20_000.0 / R)
+    assert seen.sun_zenith_deg[0, 1] == pytest.approx(expected, rel=0, abs=1e-9)
+    assert seen.view_zenith_deg[0, 1] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_the_sun_differs_over_an_image_by_its_extent_over_the_radius() -> None:
+    camera = _nadir(600_000.0, 1000.0, rows=96, cols=96)
+    span = sun_zenith_span_deg(camera, 45.0, 90.0)
+    assert span == pytest.approx(math.degrees(96_000.0 / R), rel=5e-3, abs=0)

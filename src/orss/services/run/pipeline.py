@@ -54,6 +54,7 @@ from orss.render.renderer import NoiseSamples, relative_standard_error
 from orss.render.transfer import TransferBlock
 from orss.render.view_assembly import ViewAssembler
 from orss.render.view_geometry import (
+    EARTH_RADIUS_M,
     frame_span_deg,
     off_nadir_deg,
     one_view_suffices,
@@ -119,7 +120,7 @@ from orss.services.run.plan import RunPlan
 from orss.services.run.product import free_disk_bytes
 from orss.services.run.renderer import Renderer, RenderRequest, Window, render_camera
 from orss.services.run.spatial import Frame, blur_bands, blur_noise, detect_blurred
-from orss.services.run.views import SUN_SPAN_WARNING_DEG, FrameViews, frame_views
+from orss.services.run.views import FrameViews, frame_views
 
 __all__ = [
     "PRODUCT_NAME",
@@ -564,7 +565,11 @@ def _write(
     )
     if credit:
         (staging / ATTRIBUTION_NAME).write_text(credit, encoding="utf-8")
-    warnings = _warning_texts(plan, environment) + _view_warnings(plan, made)
+    warnings = _warning_texts(plan, environment) + _flat_earth_warnings(plan)
+    if made.one_view_reason is not None:
+        warnings.append(
+            f"atmosphere: one view is used for the whole of this wide frame: {made.one_view_reason}"
+        )
     warnings += [f"renderer: {text}" for text in made.renderer.provenance().get("issues", [])]
     off_axis = made.view_angle
     if off_axis is not None and abs(off_axis.error) > VIEW_ERROR_WARNING:
@@ -1027,7 +1032,10 @@ def _view_layers(plan: RunPlan, made: _Simulated, scratch: Path) -> tuple[Layer,
             camera, strip, height, geometry.solar_zenith_deg, geometry.solar_azimuth_deg
         )
         for name, array in out.items():
-            array[strip] = getattr(seen, name)
+            values = getattr(seen, name).astype(np.float32)
+            if name.endswith("azimuth_deg"):
+                values[values >= 360.0] = 0.0  # 359.99999999 rounds up in float32
+            array[strip] = values
     layers = []
     for name in wanted:
         unit, description = VIEW_LAYERS[name]
@@ -1239,21 +1247,31 @@ def _blur_record(plan: RunPlan, blur: SensorBlur) -> dict[str, Any]:
     }
 
 
-def _view_warnings(plan: RunPlan, made: _Simulated) -> list[str]:
-    """What the run's one sun and, on a wide frame without the lattice, one view leave out."""
+#: The sun's zenith angle may differ this much over an image before the run says so, degrees.
+_SUN_SPAN_WARNING_DEG = 0.25
+#: Farther than this from the image centre a flat ground is far from the Earth's, metres.
+_FLAT_HALF_WIDTH_M = 50_000.0
+
+
+def _flat_earth_warnings(plan: RunPlan) -> list[str]:
+    """What one sun and a flat ground leave out of a large image (ADR-0005, decision 5)."""
     found = []
-    if made.one_view_reason is not None:
-        found.append(
-            f"atmosphere: one view is used for the whole of this wide frame: {made.one_view_reason}"
-        )
     geometry = plan.atmosphere.geometry
     span = sun_zenith_span_deg(
         render_camera(plan.camera), geometry.solar_zenith_deg, geometry.solar_azimuth_deg
     )
-    if span > SUN_SPAN_WARNING_DEG:
+    if span > _SUN_SPAN_WARNING_DEG:
         found.append(
-            f"sun: its zenith angle differs by {span:.2f} degrees over the frame; the run uses "
-            "the angle at the target for every pixel"
+            f"sun: its zenith angle differs by {span:.2f} degrees over the image; the light is "
+            "calculated with one angle for every pixel (the sun_zenith_deg layer has each)"
+        )
+    half = max(plan.image_extent_m) / 2.0
+    if half > _FLAT_HALF_WIDTH_M:
+        drop = half**2 / (2.0 * EARTH_RADIUS_M)
+        found.append(
+            f"scene: the ground is rendered as a flat plane; {half / 1000:.0f} km from the image "
+            f"centre it is {drop:.0f} m above the curved Earth, which shadows, long lines of "
+            "sight and the light leave out"
         )
     return found
 

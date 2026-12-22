@@ -1017,8 +1017,10 @@ a flat Earth. Aircraft keep their bytes except at steep views (10 km beyond abou
 3 km beyond about 65). Refraction and the scene's own curvature are not
 modelled (the ground is the target's tangent plane).
 
-Tables are to be formed at control points of the image at most 1 degree apart and blended
-bilinearly between them. Measured against interpolation at the cell's middle and edge middles
+Tables are to be formed at control points of the image at most 1 degree apart in view direction
+as seen from the ground, each point from its own vertical (from 35 786 km that angle changes
+nine times faster than the angle at the camera), and blended bilinearly between them.
+Measured against interpolation at the cell's middle and edge middles
 (two atmospheres, sun 30 and 70 degrees, 65 cell centres each, turned at random; 450, 670 and
 1650 nm; no gas), maximum / 95th percentile in percent:
 

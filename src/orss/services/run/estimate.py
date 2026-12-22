@@ -35,12 +35,21 @@ __all__ = [
     "traced_camera",
 ]
 
+_NORTH = (
+    "clockwise from the scene's grid north (+y), which differs from true north by about "
+    "x tan(latitude) / R"
+)
+
 #: The per-pixel geometry layers a run can write: unit and description.
 VIEW_LAYERS = {
-    "view_zenith_deg": ("deg", "Zenith angle of the camera at the ground the pixel centre sees"),
-    "view_azimuth_deg": ("deg", "Azimuth towards the camera there, clockwise from north"),
+    "view_zenith_deg": (
+        "deg",
+        "Zenith angle of the camera where the pixel centre's ray meets the mean height of what "
+        "the pixel sees; mixed pixels lie between surfaces and vary with sampling",
+    ),
+    "view_azimuth_deg": ("deg", f"Azimuth towards the camera there, {_NORTH}"),
     "sun_zenith_deg": ("deg", "Zenith angle of the sun there; the image is lit by one sun"),
-    "sun_azimuth_deg": ("deg", "Azimuth towards the sun there, clockwise from north"),
+    "sun_azimuth_deg": ("deg", f"Azimuth towards the sun there, {_NORTH}"),
     "slant_range_m": ("m", "Distance from the camera to that point, spherical Earth"),
     "gsd_across_m": ("m", "Ground length of the pixel between its left and right edges"),
     "gsd_along_m": ("m", "Ground length of the pixel between its top and bottom edges"),
@@ -259,6 +268,8 @@ def estimate_run(
     if "surface_reflectance" in outputs:
         scratch += nodes * 4
     scratch += sum(size for name, size in layers.items() if name in outputs - {"radiance"})
+    if outputs & set(VIEW_LAYERS) and "height" not in outputs:
+        scratch += layers["height"]  # measured to, though not written
     output = sum(size for name, size in layers.items() if name in outputs) + 3  # and the picture
     noisy = len(noise_wavelengths(grid, samples)) if run.noise_estimate else 0
     if noisy:
