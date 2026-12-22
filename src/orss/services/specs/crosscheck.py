@@ -37,7 +37,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from orss.atmosphere.spec.models import AtmosphereSpec
+from orss.atmosphere.spec.models import AtmosphereSpec, StandardProfileAtmosphere
 from orss.errors import SpecError, SpecLoadError, SpecValidationError
 from orss.instrument.spec.models import (
     CORE_SUPPORT_LOG2,
