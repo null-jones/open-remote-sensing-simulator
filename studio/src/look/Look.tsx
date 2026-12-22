@@ -1,0 +1,365 @@
+/** A finished picture: what it was made with, the picture itself, and a few pixels' spectra. */
+import { useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+import { api, unwrap, type Schema } from '../api/client';
+import { Failure, Loading, when } from '../components/ui';
+import { jobOf, jobTitle, useJobs } from '../lib/jobs';
+import { Button, Caveats, Info, Segmented } from '../ui';
+import { ImageCanvas, type Mark, type Tool } from '../viewer/ImageCanvas';
+import { format, unitLabel, zoomAt, type View } from '../viewer/math';
+import { shapeOf } from '../viewer/shapes';
+import { useDisplay, type Product } from '../viewer/useDisplay';
+import { useImages } from '../viewer/useImages';
+import { COLORS, useSelections, useValueAt } from '../viewer/useSelections';
+import { classText, valueText } from '../viewer/values';
+import { caveatsOf } from './caveats';
+import { Display, type Overlay } from './Display';
+import './look.css';
+import { PinPanel } from './PinPanel';
+import { useStartPins, usePinFacts } from './pins';
+import { extraOf, settingsOf } from './record';
+import { Spectra } from './Spectra';
+
+type Summary = Schema<'ProductSummary'>;
+
+const LABEL_NAMES: Record<string, string> = {
+  class_mask: 'Classes',
+  instance_mask: 'Objects',
+  material_id: 'Materials',
+};
+
+export function Look(props: { slug: string; products: Summary[]; id: string }) {
+  const details = useQuery({
+    queryKey: ['product', props.slug, props.id],
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/v1/projects/{slug}/products/{product_id}', {
+          params: { path: { slug: props.slug, product_id: props.id } },
+        }),
+      ),
+  });
+  if (details.isPending)
+    return (
+      <div className="page">
+        <Loading what="the image" />
+      </div>
+    );
+  if (!details.data)
+    return (
+      <div className="page">
+        <Failure error={details.error} retry={() => void details.refetch()} />
+      </div>
+    );
+  return <Loaded {...props} product={details.data} />;
+}
+
+function Loaded(props: { slug: string; products: Summary[]; id: string; product: Product }) {
+  const { slug, id, product } = props;
+  const size = useMemo(
+    () => ({ width: product.cols, height: product.rows }),
+    [product.cols, product.rows],
+  );
+  const state = useDisplay(slug, id, product);
+  const { layer, wavelengths } = state;
+  const [overlay, setOverlay] = useState<Overlay>({ name: '', band: 0, opacity: 0.55 });
+  const images = useImages(slug, id, product, state, overlay.name, overlay.band);
+
+  // Radiance is what the sensor sees; a person compares surfaces by their reflectance.
+  const reflectance = product.layers.find((l) => l.name === 'surface_reflectance');
+  const [curvesOf, setCurvesOf] = useState<string>();
+  const choices =
+    layer?.name === 'radiance' && reflectance ? [reflectance, layer] : layer ? [layer] : [];
+  const curveLayer = choices.find((l) => l.name === curvesOf) ?? choices[0];
+  const picked = useSelections(slug, id, curveLayer);
+
+  const jobs = useJobs(slug).data?.jobs ?? [];
+  const path = props.products.find((p) => p.product_id === id)?.path;
+  const made = path ? jobOf(jobs, path) : undefined;
+  const result = useQuery({
+    queryKey: ['job-result', made?.job_id],
+    enabled: made?.state === 'succeeded',
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/v1/jobs/{job_id}/result', { params: { path: { job_id: made!.job_id } } }),
+      ),
+  });
+  const notes = (result.data?.result?.['key_warnings'] ?? []) as string[];
+
+  const picks = useStartPins(slug, id, picked);
+  const facts = usePinFacts(
+    slug,
+    id,
+    product.layers,
+    picks?.label_layer,
+    picks?.names ?? {},
+    picked.selections,
+  );
+  const [chosen, setChosen] = useState<number>();
+  const newest = picked.selections.at(-1)?.slot;
+  const before = useRef(0);
+  useEffect(() => {
+    // What has just been picked is what is looked at; the start pins begin at the first.
+    if (picked.selections.length > before.current && before.current > 0) setChosen(newest);
+    before.current = picked.selections.length;
+  }, [picked.selections.length, newest]);
+  const at = Math.max(
+    0,
+    picked.selections.findIndex((s) => s.slot === chosen),
+  );
+  const current = picked.selections[at];
+
+  const [view, setView] = useState<View | null>(null);
+  const [tool, setTool] = useState<Tool>('inspect');
+  const [hover, setHover] = useState<{ row: number; col: number } | null>(null);
+  const [display, setDisplay] = useState(false);
+  const stageBox = useRef<HTMLDivElement>(null);
+  const plane = layer && layer.bands === null && !layer.is_label ? layer : undefined;
+  const planeValue = useValueAt(slug, id, plane, hover);
+  const maskValue = useValueAt(slug, id, images.mask, hover);
+
+  useEffect(() => {
+    const keys = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
+      if (event.key === 'h') setTool('pan');
+      if (event.key === 'i') setTool('inspect');
+    };
+    window.addEventListener('keydown', keys);
+    return () => window.removeEventListener('keydown', keys);
+  }, []);
+
+  if (!layer || !curveLayer)
+    return (
+      <div className="page">
+        <div className="notice">This product has no layer that can be shown as an image.</div>
+      </div>
+    );
+
+  const typed = new Set(extraOf(product).settings?.typed_materials ?? []);
+  const approx = new Set(
+    picked.selections.flatMap((s, i) => {
+      const material = facts[i]?.material;
+      return curveLayer.name === 'surface_reflectance' && material && typed.has(material)
+        ? [s.slot]
+        : [];
+    }),
+  );
+  const marks: Mark[] = picked.selections.map((s) => ({
+    ...s,
+    id: String(s.slot),
+    label: String(s.slot + 1),
+    color: COLORS[s.slot]!,
+    shape: s.area ? 'square' : shapeOf(s.slot),
+  }));
+  const bandText = (b: number) =>
+    wavelengths.length ? `${format(wavelengths[b], 5)} nm` : `band ${b}`;
+  const zoom = (factor: number) => {
+    const box = stageBox.current!.getBoundingClientRect();
+    if (view) setView(zoomAt(view, factor, box.width / 2, box.height / 2));
+  };
+  const { sharp } = images;
+  const settings = settingsOf(product, made?.inputs);
+  const pictures = props.products.map((p) => {
+    const job = jobOf(jobs, p.path);
+    const name = job
+      ? `${jobTitle(job)} · ${when(job.submitted_utc)}`
+      : p.path.replace('outputs/', '');
+    return {
+      value: p.product_id,
+      label: `${name}${p.partial ? ' (partial)' : ''}${p.problem ? ' (unreadable)' : ''}`,
+    };
+  });
+  const labelLayers = state.labels.filter((l) => l.name in LABEL_NAMES);
+  const preset = state.presets.find(
+    (p) => state.mode === 'rgb' && p.bands.join() === state.rgb.join(),
+  );
+
+  return (
+    <div className="look ui">
+      <header className="look-top">
+        <h1 className="ui-sr" data-stage-heading tabIndex={-1}>
+          Look
+        </h1>
+        <p className="look-settings" data-testid="settings">
+          {settings.map((text) => (
+            <span key={text}>{text}</span>
+          ))}
+        </p>
+        {!state.masksOnly && state.presets.length > 1 && (
+          <Segmented
+            label="Colours"
+            value={preset?.id ?? ''}
+            onChange={(v) => {
+              const p = state.presets.find((q) => q.id === v);
+              if (p) state.set({ mode: 'rgb', rgb: p.bands });
+            }}
+            options={state.presets.slice(0, 3).map((p) => ({ value: p.id, label: p.label }))}
+          />
+        )}
+      </header>
+
+      <div className="look-picture">
+        <div className="look-stage" ref={stageBox} data-ui-picture>
+          <ImageCanvas
+            image={size}
+            picture={images.picture}
+            overlay={images.overlay}
+            opacity={overlay.opacity}
+            marks={marks}
+            tool={tool}
+            onSelect={picked.select}
+            onHover={setHover}
+            view={view}
+            onView={setView}
+          />
+          {images.busy && (
+            <div className="rendering" role="status">
+              <span className="spinner" aria-hidden="true" />
+              {images.picture ? (images.sharpening ? 'Sharpening…' : 'Updating…') : 'Rendering…'}
+            </div>
+          )}
+          {images.error && (
+            <div className="stage-error">
+              <Failure
+                title="The image could not be rendered."
+                error={images.error}
+                retry={images.retry}
+              />
+            </div>
+          )}
+        </div>
+        <div className="look-under" aria-label="Image status">
+          <Button
+            kind="quiet"
+            pressed={tool === 'pan'}
+            onClick={() => setTool(tool === 'pan' ? 'inspect' : 'pan')}
+          >
+            Pan
+          </Button>
+          <Button kind="quiet" onClick={() => setView(null)}>
+            Fit
+          </Button>
+          <Button kind="quiet" onClick={() => view && zoom(1 / view.scale)}>
+            1:1
+          </Button>
+          <Button kind="quiet" aria-label="Zoom out" onClick={() => zoom(0.8)}>
+            −
+          </Button>
+          <span className="look-zoom" aria-label="Zoom">
+            {view ? `${Math.round(view.scale * 100)}%` : ''}
+          </span>
+          <Button kind="quiet" aria-label="Zoom in" onClick={() => zoom(1.25)}>
+            +
+          </Button>
+          <Info title="this picture">
+            <p>
+              Click a pixel for its spectrum; Shift-click adds one; dragging takes the mean of an
+              area. Scroll to zoom. Keys: arrows move, Enter picks, 0 fits, 1 is one to one, H pans.
+            </p>
+            {!state.masksOnly && (
+              <p data-testid="shown">
+                {state.shown.length === 3
+                  ? `R ${bandText(state.shown[0]!)} · G ${bandText(state.shown[1]!)} · B ${bandText(state.shown[2]!)}`
+                  : layer.bands === null
+                    ? layer.name
+                    : bandText(state.shown[0]!)}
+              </p>
+            )}
+            {sharp && sharp.stretch.length > 0 && (
+              <p data-testid="stretch">
+                {sharp.stretch.length === 1 ? 'black–white ' : 'ranges '}
+                {sharp.stretch.map(([a, b]) => `${format(a, 3)}–${format(b, 3)}`).join(', ')}{' '}
+                {unitLabel(layer.unit, layer.kind)}
+                {state.picture && ' · as quicklook.png'}
+                {sharp.widened && ' · widened past the noise'}
+              </p>
+            )}
+            {(layer.nodata !== null || layer.dtype.startsWith('float')) && (
+              <p>Stripes mark pixels without data.</p>
+            )}
+          </Info>
+          {images.picture && images.picture.downsample > 1 && (
+            <span className="look-caution">1/{images.picture.downsample} resolution</span>
+          )}
+          <span className="look-spacer" />
+          <span data-testid="cursor" className="look-cursor">
+            {hover ? `row ${hover.row}, col ${hover.col}` : ''}
+            {hover && plane && planeValue !== undefined
+              ? ` · ${valueText(planeValue[0] ?? null, plane.unit, plane.kind)}`
+              : ''}
+            {hover && images.mask && maskValue !== undefined
+              ? ` · ${classText(maskValue[images.maskBand ?? 0], images.legend.data)}`
+              : ''}
+          </span>
+        </div>
+      </div>
+
+      <Spectra
+        slug={slug}
+        id={id}
+        state={state}
+        layer={curveLayer}
+        choices={choices}
+        onLayer={setCurvesOf}
+        picked={picked}
+        current={current?.slot}
+        onCurrent={setChosen}
+        approx={approx}
+      />
+
+      <aside className="look-side" aria-label="Details">
+        {current && (
+          <PinPanel selection={current} facts={facts[at] ?? {}} picture={images.picture} />
+        )}
+        {approx.size > 0 && (
+          <p className="look-section look-typed">
+            <span className="look-caution">≈ Typed in</span>
+            <Info title="Typed-in spectra">
+              <p>The material’s spectrum was typed into the scene, not measured.</p>
+            </Info>
+          </p>
+        )}
+        {labelLayers.length > 0 && !state.masksOnly && (
+          <section className="look-section" aria-label="Labels">
+            <h2>Labels</h2>
+            <Segmented
+              label="Labels"
+              value={overlay.name}
+              onChange={(name) => setOverlay((o) => ({ ...o, name, band: 0 }))}
+              options={[
+                { value: '', label: 'None' },
+                ...labelLayers.map((l) => ({ value: l.name, label: LABEL_NAMES[l.name]! })),
+              ]}
+            />
+          </section>
+        )}
+        {(notes.length > 0 || product.partial) && (
+          <section className="look-section look-caveats">
+            <h2>Caveats</h2>
+            <Caveats items={caveatsOf(notes, product.partial)} />
+          </section>
+        )}
+        <section className="look-section">
+          <Button kind="quiet" wide aria-expanded={display} onClick={() => setDisplay((d) => !d)}>
+            Display
+          </Button>
+          {display && (
+            <Display
+              slug={slug}
+              id={id}
+              pictures={pictures}
+              product={product}
+              state={state}
+              images={images}
+              overlay={overlay}
+              onOverlay={(patch) => setOverlay((o) => ({ ...o, ...patch }))}
+              bandText={bandText}
+            />
+          )}
+        </section>
+      </aside>
+    </div>
+  );
+}

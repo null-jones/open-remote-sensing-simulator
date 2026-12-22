@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 import { format, nearestBand, ticks } from './math';
+import { shapeOf, type Shape } from './shapes';
 
 export interface Curve {
   id: string;
@@ -27,6 +28,13 @@ function runs(values: (number | null)[]): number[][] {
   });
   if (run.length) out.push(run);
   return out;
+}
+
+function Point(props: { shape: Shape; x: number; y: number; fill: string }) {
+  const { shape, x, y, fill } = props;
+  if (shape === 'circle') return <circle cx={x} cy={y} r={3} fill={fill} />;
+  if (shape === 'square') return <rect x={x - 3} y={y - 3} width={6} height={6} fill={fill} />;
+  return <path d={`M${x} ${y - 4.5}l4.5 4.5l-4.5 4.5l-4.5 -4.5z`} fill={fill} />;
 }
 
 export function SpectrumChart(props: {
@@ -171,7 +179,7 @@ export function SpectrumChart(props: {
             {x.length <= 40 &&
               c.values.map((v, i) =>
                 v === null ? null : (
-                  <circle key={i} cx={sx(x[i]!)} cy={sy(v)} r={2.5} fill={c.color} />
+                  <Point key={i} shape={shapeOf(c.slot)} x={sx(x[i]!)} y={sy(v)} fill={c.color} />
                 ),
               )}
           </g>

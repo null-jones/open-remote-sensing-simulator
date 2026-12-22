@@ -4,7 +4,7 @@ import { POLL } from '../lib/poll';
 import { api, unwrap } from '../api/client';
 import { Empty, Failure, Link, Loading, projectHref } from '../components/ui';
 import { useJobs } from '../lib/jobs';
-import { Viewer } from '../viewer/Viewer';
+import { Look } from '../look/Look';
 
 export function Images({ slug, product }: { slug: string; product?: string }) {
   const products = useQuery({
@@ -82,7 +82,7 @@ export function Images({ slug, product }: { slug: string; product?: string }) {
   return (
     <>
       {running}
-      <Viewer key={chosen.product_id} slug={slug} products={list} id={chosen.product_id} />
+      <Look key={chosen.product_id} slug={slug} products={list} id={chosen.product_id} />
     </>
   );
 }

@@ -11,9 +11,9 @@ import type { LayerInfo } from './useDisplay';
 export const COLORS = [
   '#e69f00',
   '#56b4e9',
-  '#009e73',
+  '#d98bb8',
   '#f0e442',
-  '#cc79a7',
+  '#009e73',
   '#d55e00',
   '#4d9fd6',
   '#999999',

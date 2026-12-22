@@ -12,12 +12,15 @@ import {
   type Size,
   type View,
 } from './math';
+import type { Shape } from './shapes';
 
 export interface Mark extends Rect {
   id: string;
   label: string;
   color: string;
   area: boolean;
+  /** The outline of a pixel's mark; an area is always a rectangle. */
+  shape?: Shape;
 }
 
 export type Tool = 'inspect' | 'pan';
@@ -168,7 +171,7 @@ export function ImageCanvas(props: Props) {
         g.restore();
       }
       // Every outline is dark under light, to be seen on any image.
-      const outline = (rect: Rect, color: string, dash: number[] = []) => {
+      const outline = (rect: Rect, color: string, dash: number[] = [], shape: Shape = 'square') => {
         const x = view.x + rect.col * view.scale;
         const y = view.y + rect.row * view.scale;
         const cw = Math.max(rect.cols * view.scale, 1);
@@ -177,18 +180,32 @@ export function ImageCanvas(props: Props) {
         const bx = x - Math.max(0, min - cw) / 2;
         const by = y - Math.max(0, min - ch) / 2;
         g.setLineDash(dash);
+        const w = Math.max(cw, min);
+        const h = Math.max(ch, min);
+        const path = new Path2D();
+        // Round and diamond marks stand a little outside the pixel, to be seen at any zoom.
+        const out = shape === 'square' ? 0 : 3;
+        const [mx, my, rx, ry] = [bx + w / 2, by + h / 2, w / 2 + out, h / 2 + out];
+        if (shape === 'circle') path.ellipse(mx, my, rx, ry, 0, 0, 2 * Math.PI);
+        else if (shape === 'diamond') {
+          path.moveTo(mx, my - ry - 2);
+          path.lineTo(mx + rx + 2, my);
+          path.lineTo(mx, my + ry + 2);
+          path.lineTo(mx - rx - 2, my);
+          path.closePath();
+        } else path.rect(bx, by, w, h);
         g.lineWidth = 4;
         g.strokeStyle = 'rgb(0 0 0 / 0.75)';
-        g.strokeRect(bx, by, Math.max(cw, min), Math.max(ch, min));
+        g.stroke(path);
         g.lineWidth = 2;
         g.strokeStyle = color;
-        g.strokeRect(bx, by, Math.max(cw, min), Math.max(ch, min));
+        g.stroke(path);
         g.setLineDash([]);
-        return { x: bx + Math.max(cw, min), y: by };
+        return { x: bx + w + out, y: by - out };
       };
-      g.font = '600 11px system-ui, sans-serif';
+      g.font = '600 13px system-ui, sans-serif';
       for (const mark of props.marks) {
-        const corner = outline(mark, mark.color);
+        const corner = outline(mark, mark.color, [], mark.area ? 'square' : mark.shape);
         const width = g.measureText(mark.label).width + 8;
         g.fillStyle = 'rgb(0 0 0 / 0.75)';
         g.fillRect(corner.x + 3, corner.y - 8, width, 16);
