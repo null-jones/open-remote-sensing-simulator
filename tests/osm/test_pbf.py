@@ -8,6 +8,7 @@ file from real software; that is still open.
 
 import contextlib
 import os
+import tracemalloc
 import zlib
 from collections.abc import Iterable
 from dataclasses import replace
@@ -310,7 +311,7 @@ def test_dense_nodes_without_tags_and_repeated_elements() -> None:
     extract = parse_osm(pbf(data_block([], group), data_block([], group)))
     assert sorted(extract.nodes) == [1, 2]
     assert extract.merged_duplicates == 2
-    with pytest.raises(OsmFormatError, match=r"block 3, node 1.*position"):
+    with pytest.raises(OsmFormatError, match=r"block 3 at byte \d+, node 1.*position"):
         parse_osm(pbf(data_block([], group), data_block([], node(1, 5, 0))))
 
 
@@ -336,6 +337,189 @@ def test_pbf_copies_of_different_versions_are_refused(kind: str) -> None:
     assert parse_osm(data(3, -1)).merged_duplicates == 1  # -1: no version
     with pytest.raises(OsmFormatError, match="version 3 and version 4"):
         parse_osm(data(3, 4))
+
+
+# ---------------------------------------------------------------- review of 8b138e6
+
+
+def test_a_packed_field_in_several_pieces_is_joined() -> None:
+    """S1: deltas run on across the pieces, and a number given unpacked joins them."""
+    refs = delta(8, [5, 6]) + packed(8, [zig(1)]) + num(8, zig(1))
+    keys = num(2, 1) + packed(2, [3]) + packed(3, [2]) + num(3, 4)
+    split = raw(3, num(1, 1) + refs + keys)
+    member = raw(4, num(1, 2) + num(8, 1) + packed(8, [1]) + num(9, zig(1)) + packed(9, [zig(1)])
+                 + num(10, 0) + packed(10, [1]))  # fmt: skip
+    # one group of dense nodes in two DenseNodes messages' worth of columns
+    columns = delta(1, [1, 2]) + num(1, zig(1)) + num(8, 0) + packed(8, [0, 0])
+    columns += packed(9, [0, 0]) + num(9, 0)
+    extract = parse_osm(pbf(data_block(["a", "b", "c", "d"], split, member, raw(2, columns))))
+    assert extract.ways[1].node_ids == (5, 6, 7, 8)
+    assert dict(extract.ways[1].tags) == {"a": "b", "c": "d"}
+    assert [(m.kind, m.ref, m.role) for m in extract.relations[2].members] == [
+        ("node", 1, "a"),
+        ("way", 2, "a"),
+    ]
+    assert sorted(extract.nodes) == [1, 2, 3]
+
+
+def test_empty_info_columns_are_absent_ones() -> None:
+    info = raw(5, raw(1, b"") + raw(6, b""))
+    assert sorted(parse_osm(pbf(data_block([], dense([1], [0], [0], [], info)))).nodes) == [1]
+
+
+def test_fields_of_every_wire_type_are_skipped() -> None:
+    unknown = (
+        num(90, 1)
+        + varint(91 << 3 | 1)
+        + b"\x07" * 8
+        + varint(92 << 3 | 5)
+        + b"\x07" * 4
+        + raw(93, b"text")
+        + varint(94 << 3 | 3)
+        + num(1, 2)
+        + varint(95 << 3 | 3)
+        + varint(95 << 3 | 4)
+        + varint(94 << 3 | 4)
+    )
+    extract = parse_osm(pbf(data_block([], node(1, 2, 3, unknown)) + unknown))
+    assert sorted(extract.nodes) == [1]
+
+
+def test_each_block_has_its_own_string_table() -> None:
+    def one(i: int) -> bytes:
+        return node(i, 0, 0, tags((1, 2)))
+
+    extract = parse_osm(pbf(data_block(["a", "b"], one(1)), data_block(["c", "d"], one(2))))
+    assert [dict(extract.nodes[i].tags) for i in (1, 2)] == [{"a": "b"}, {"c": "d"}]
+
+
+def test_offsets_may_be_negative_and_each_coordinate_has_its_own_range() -> None:
+    block = data_block([], node(1, 0, 0), lat_offset=-1_000_000_000, lon_offset=120_000_000_000)
+    found = parse_osm(pbf(block)).nodes[1]
+    assert (found.lat_deg, found.lon_deg) == (-1.0, 120.0)
+    for offsets in ({"lat_offset": 91_000_000_000}, {"lon_offset": 181_000_000_000}):
+        with pytest.raises(OsmFormatError, match="out of range"):
+            parse_osm(pbf(data_block([], node(1, 0, 0), **offsets)))
+
+
+def test_an_undefined_way_location_is_a_missing_node() -> None:
+    """libosmium writes 2147483647 for a location it does not have."""
+    header = header_block(raw(5, b"LocationsOnWays"))
+    located = delta(9, [10, 2**31 - 1]) + delta(10, [20, 2**31 - 1])
+    extract = parse_osm(pbf(data_block([], way(5, [1, 2], located)), header=header))
+    assert extract.missing_node_ids == (2,)
+    assert sorted(extract.nodes) == [1]
+
+
+def test_way_locations_count_as_references(monkeypatch: pytest.MonkeyPatch) -> None:
+    located = delta(9, [1, 2]) + delta(10, [1, 2])
+    data = pbf(data_block([], way(5, [1, 2], located)))
+    monkeypatch.setattr(limits, "MAX_REFERENCES", 4)
+    parse_osm(data)
+    monkeypatch.setattr(limits, "MAX_REFERENCES", 3)
+    with pytest.raises(OsmLimitError, match="MAX_REFERENCES"):
+        parse_osm(data)
+
+
+def test_a_block_is_never_inflated_beyond_its_stated_size() -> None:
+    bomb = zlib.compress(bytes(64 * 2**20), 9)
+    data = _raw_blob(num(2, 100) + raw(3, bomb))
+    tracemalloc.start()
+    try:
+        with pytest.raises(OsmFormatError, match="stated 100 bytes"):
+            parse_osm(data)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 8 * 2**20
+
+
+def test_an_error_between_dense_nodes_blames_no_node() -> None:
+    cut = raw(1, b"\x02\x80") + raw(8, b"\0\0") + raw(9, b"\0\0")
+    with pytest.raises(OsmFormatError, match="cut short") as caught:
+        parse_osm(_data(raw(2, cut)))
+    assert "node 1" not in str(caught.value)
+
+
+_LONG = "é" * 40
+_TWO_TAGS = node(1, 0, 0, tags((1, 1), (2, 2)))
+_WAY = way(1, [1, 2, 3])
+_MEMBERS = raw(4, num(1, 1) + packed(8, [0, 0]) + delta(9, [1, 2]) + packed(10, [0, 0]))
+_BLOCK = data_block(["a", "b"], node(1, 0, 0), node(2, 0, 0))
+_ONE = pbf(_BLOCK, compress=False)
+
+
+def test_a_deleted_relation_an_unpacked_long_number_and_no_header() -> None:
+    gone = raw(4, num(1, 9) + raw(4, num(6, 0)))
+    extract = parse_osm(pbf(data_block([], gone, way(1, [], num(8, zig(300))))))
+    assert extract.skipped_deleted == 1
+    assert extract.ways[1].node_ids == (300,)
+    with pytest.raises(OsmFormatError, match="no OSMHeader"):
+        parse_osm(blob(b"Other", b""))
+
+
+# limit: (a file, the value at which it is just accepted)
+BOUNDARIES: dict[str, tuple[bytes, int]] = {
+    "MAX_FILE_BYTES": (_ONE, len(_ONE)),
+    "MAX_ELEMENTS": (pbf(_BLOCK), 2),
+    "MAX_REFERENCES": (pbf(data_block([], _WAY)), 3),
+    "MAX_WAY_NODES": (pbf(data_block([], _WAY)), 3),
+    "MAX_RELATION_MEMBERS": (pbf(data_block([], _MEMBERS)), 2),
+    "MAX_TOTAL_TAGS": (pbf(data_block(["a", "b"], _TWO_TAGS)), 2),
+    "MAX_TAGS_PER_ELEMENT": (pbf(data_block(["a", "b"], _TWO_TAGS)), 2),
+    "MAX_TEXT_CHARS": (pbf(data_block([_LONG], node(1, 0, 0, tags((1, 1))))), 40),
+    "MAX_TOTAL_TEXT_CHARS": (
+        pbf(data_block(["ab", "cde"], _TWO_TAGS)),
+        len("OsmSchema-V0.6DenseNodesabcde"),  # the header's strings count too
+    ),
+    "MAX_PBF_STRINGS": (pbf(data_block(["a", "b"])), 3),  # with the empty string
+    "MAX_PBF_BLOB_BYTES": (
+        pbf(data_block(["x" * 200]), compress=False),
+        len(raw(1, data_block(["x" * 200]))),  # the blob as stored
+    ),
+    "MAX_PBF_DATA_BYTES": (pbf(_BLOCK), len(header_block()) + len(_BLOCK)),
+}
+
+
+@pytest.mark.parametrize("name", sorted(BOUNDARIES))
+def test_each_limit_is_accepted_at_its_boundary_and_refused_beyond(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data, needed = BOUNDARIES[name]
+    monkeypatch.setattr(limits, name, needed)
+    parse_osm(data)
+    monkeypatch.setattr(limits, name, needed - 1)
+    with pytest.raises(OsmLimitError, match=name):
+        parse_osm(data)
+
+
+@pytest.mark.parametrize("name", ["MAX_PBF_HEADER_BYTES", "MAX_PBF_FIELDS"])
+def test_header_and_work_limits_at_their_boundaries(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = pbf(data_block([], dense([1], [0], [0], [])))
+
+    def reads(value: int) -> bool:
+        monkeypatch.setattr(limits, name, value)
+        try:
+            parse_osm(data)
+        except OsmLimitError:
+            return False
+        return True
+
+    needed = next(n for n in range(1, 1000) if reads(n))
+    monkeypatch.setattr(limits, name, needed - 1)
+    with pytest.raises(OsmLimitError, match=name):
+        parse_osm(data)
+    if name == "MAX_PBF_FIELDS":
+        assert needed > 32 + 4  # a block and an entry at least
+
+
+def test_empty_entries_cost_work_and_are_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """B1: a group of empty dense node messages."""
+    monkeypatch.setattr(limits, "MAX_PBF_FIELDS", 10_000)
+    with pytest.raises(OsmLimitError, match="MAX_PBF_FIELDS"):
+        parse_osm(pbf(data_block([], b"\x12\x00" * 1000)))
 
 
 # ---------------------------------------------------------------- hostile and broken
@@ -365,11 +549,11 @@ REFUSED: dict[str, tuple[bytes, str]] = {
     "second_header": (_HEAD + _HEAD, "second header"),
     "feature": (
         _head_only(header_block(features=("OsmSchema-V0.6", "Sorted-Magic"))),
-        "requires the feature 'Sorted-Magic'",
+        "requires 'Sorted-Magic'",
     ),
     "history": (
         _head_only(header_block(features=("OsmSchema-V0.6", "HistoricalInformation"))),
-        "requires the feature 'HistoricalInformation'",
+        "requires 'HistoricalInformation'",
     ),
     "lzma": (_raw_blob(num(2, 4) + raw(4, b"xxxx")), "lzma"),
     "zstd": (_raw_blob(num(2, 4) + raw(7, b"xxxx")), "zstd"),
@@ -384,7 +568,7 @@ REFUSED: dict[str, tuple[bytes, str]] = {
     "varint_over_64": (_raw_blob(raw(1, b"\xff" * 9 + b"\x7f")), "longer than 64 bits"),
     "cut_varint": (_raw_blob(raw(1, b"\xff")), "cut short"),
     "overlong_field": (_raw_blob(raw(1, b"\x0a\x7f")), "longer than the message"),
-    "wire_type": (_raw_blob(raw(1, b"\x0b")), "wire type 3"),
+    "wire_type": (_raw_blob(raw(1, b"\x0e")), "wire type 6"),
     "table_shape": (_raw_blob(raw(1, num(1, 1))), "string table"),
     "group_shape": (_raw_blob(raw(1, num(2, 1))), "primitive group is not"),
     "entry_shape": (_data(num(1, 1)), "entry is not"),
@@ -400,9 +584,21 @@ REFUSED: dict[str, tuple[bytes, str]] = {
     "lat_range": (_data(node(1, 900_000_001, 0)), r"node 1: .*out of range"),
     "huge_coordinate": (_data(node(1, 2**62, 0)), "out of range"),
     "huge_id": (_data(dense([2**62, 2**63], [0, 0], [0, 0], [])), "64-bit"),
-    "no_id": (_data(raw(1, num(8, 0) + num(9, 0))), "field 1 is missing"),
-    "no_lat": (_data(raw(1, num(1, 2) + num(9, 0))), "field 8 is missing"),
-    "unpacked": (_data(raw(3, num(1, 1) + num(8, 2))), "not packed"),
+    "no_id": (_data(raw(1, num(8, 0) + num(9, 0))), r"field 1 \(id\) is missing"),
+    "no_lat": (_data(raw(1, num(1, 2) + num(9, 0))), r"field 8 \(lat\) is missing"),
+    "open_group": (_raw_blob(raw(1, varint(1 << 3 | 3))), "does not end"),
+    "stray_group_end": (_raw_blob(raw(1, varint(1 << 3 | 4))), "did not start"),
+    "deep_groups": (_raw_blob(raw(1, varint(1 << 3 | 3) * 9)), "too deeply"),
+    "no_type": (pbf() + (2).to_bytes(4, "big") + num(3, 0), "block's type"),
+    "raw_size": (_raw_blob(num(2, 7) + raw(1, b"")), "raw_size is not"),
+    "bzip2": (_raw_blob(num(2, 4) + raw(5, b"xxxx")), "bzip2"),
+    "lz4": (_raw_blob(num(2, 4) + raw(6, b"xxxx")), "lz4"),
+    "two_features": (
+        _head_only(header_block(features=("Magic-1", "Magic-2"))),
+        "'Magic-1', 'Magic-2'",
+    ),
+    "cut_first_block": (pbf()[:3], "truncated"),
+    "data_first": (blob(b"OSMData", data_block([])), "before the header"),
     "dense_short": (_data(dense([1, 2], [0], [0, 0], [])), "fewer coordinates"),
     "dense_long": (_data(dense([1], [0, 0], [0], [])), "different lengths"),
     "dense_tags_short": (_data(dense([1], [0], [0], [1])), "end early"),

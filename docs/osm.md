@@ -21,9 +21,11 @@ print(extract.report())  # what is missing; empty for a complete extract
 
 `LocationsOnWays` is used: its locations become node positions, as with `out geom`. A PBF file
 that requires any feature other than `OsmSchema-V0.6` and `DenseNodes` is refused by name,
-history files (`HistoricalInformation`) included, as are blocks compressed with lzma, bzip2,
-lz4 or zstd. A PBF file cut exactly between two blocks cannot be told from a whole one.
-The reader is built from the published format and is **not yet checked on a real file**.
+history files (`HistoricalInformation`) included, as are blocks compressed with lzma, bzip2, lz4
+or zstd. A way location written as undefined (2147483647, as libosmium does for a node it does
+not have) is a missing node. Packed columns given in several pieces are joined. A PBF file cut
+exactly between two blocks cannot be told from a whole one. The reader is built from the
+published format and is **not yet checked on a real file**.
 
 The formats are described on the OSM wiki pages
 [PBF Format](https://wiki.openstreetmap.org/wiki/PBF_Format),
@@ -73,8 +75,14 @@ A file is untrusted. Any document type declaration is refused, so no entity can 
 Text files must be UTF-8 and uncompressed. The limits are constants in `orss.osm.limits`, each
 with its reason: file size 256 MiB, 2 million elements, 8 million references, 4 million tags,
 1 000 tags per element, 1 024 characters per text, 10 000 nodes per way, 50 000 members per
-relation, bounds on the size and nesting of one XML tag or JSON element, and for PBF 64 KiB per
-block header, 32 MiB per block and 2 GiB inflated in all.
+relation, 33 million characters of distinct text, bounds on the size and nesting of one XML tag
+or JSON element, and for PBF 64 KiB per block header, 32 MiB per block, 512 MiB inflated in all
+and a budget of decoding work (`MAX_PBF_FIELDS`), which bounds the time a small crafted file
+can take to about a minute.
+
+A PBF file is compact: about 35 MB of real data already reaches the limit of 2 million elements.
+For a larger area, cut it down first, to a smaller box or to the kinds of thing you need, with
+a tool that reads PBF (for example `osmium extract` or `osmium tags-filter`).
 
 Reading OSM XML holds the elements only. Reading Overpass JSON also holds the file itself once.
 

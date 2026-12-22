@@ -8,7 +8,8 @@ Blobs may be stored raw or with zlib. The optional feature ``LocationsOnWays`` i
 locations give the positions of a way's nodes.
 
 Repeated numbers are read one at a time, never expanded into a list first, so every limit is
-checked before the memory it guards is used.
+checked before the memory it guards is used. Fields are counted against
+:data:`~orss.osm.limits.MAX_PBF_FIELDS`, which bounds the time a small file can ask for.
 """
 
 from __future__ import annotations
@@ -20,13 +21,17 @@ from typing import IO
 
 from orss.errors import OsmFormatError, OsmLimitError
 from orss.osm import limits
-from orss.osm._build import Builder, MemberData, short
+from orss.osm._build import MEMBER_KINDS, Builder, MemberData, short
 from orss.osm.model import LatLon, MemberKind
 
 __all__ = ["looks_like_pbf", "parse_pbf"]
 
 _FEATURES = frozenset(("OsmSchema-V0.6", "DenseNodes"))
-_KINDS: tuple[MemberKind, ...] = ("node", "way", "relation")
+_KINDS = tuple(MEMBER_KINDS.values())  # in the order of Relation.MemberType
+_UNDEFINED = 2**31 - 1
+"""The coordinate libosmium writes for a node whose position it does not have."""
+_MAX_GROUP_DEPTH = 8
+_ENTRY_WORK, _BLOCK_WORK = 4, 32
 _UNREAD_DATA = {4: "lzma", 5: "bzip2", 6: "lz4", 7: "zstd"}
 _NANO = 1_000_000_000
 
@@ -34,14 +39,17 @@ type _Value = int | memoryview
 
 
 def looks_like_pbf(head: bytes) -> bool:
-    """Whether a file starts as PBF does: a small length, then a header naming ``OSMHeader``."""
-    return head[:2] == b"\0\0" and b"OSMHeader" in head[:64]
+    """Whether a file starts as PBF does: a length under 64 KiB and then a field of the block
+    header. A file cut short or with a wrong first block is still recognised, to be named."""
+    return head[:2] == b"\0\0" and (len(head) < 5 or head[4] in (0x0A, 0x12, 0x18))
 
 
 class _Pbf:
     def __init__(self, builder: Builder) -> None:
         self.builder = builder
         self.block = 0
+        self.offset = 0
+        self.work = 0
         self.element = ""
         self.strings: list[memoryview] = []
         self.decoded: dict[int, str] = {}
@@ -52,7 +60,7 @@ class _Pbf:
 
     def where(self) -> str:
         inside = f", {self.element}" if self.element else ""
-        return f"block {self.block}{inside}"
+        return f"block {self.block} at byte {self.offset}{inside}"
 
     def fail(self, problem: str) -> OsmFormatError:
         return self.builder.fail(problem)
@@ -76,41 +84,89 @@ class _Pbf:
             raise self.fail("a number is longer than 64 bits")
         return result, at
 
+    def spend(self, work: int) -> None:
+        self.work += work
+        if self.work > limits.MAX_PBF_FIELDS:
+            bound = limits.MAX_PBF_FIELDS
+            raise self.builder.over("units of decoding work", "MAX_PBF_FIELDS", bound)
+
     def fields(self, data: memoryview) -> Iterator[tuple[int, _Value]]:
-        """``(field number, value)``: an ``int`` for a number, a view for bytes."""
+        """``(field number, value)``: an ``int`` for a number, a view for bytes.
+
+        OSM uses no fixed-width or group fields, so those are unknown fields and skipped."""
         at = 0
+        groups: list[int] = []  # open (deprecated) groups
         while at < len(data):
+            self.spend(1)
             key, at = self.varint(data, at)
             number, wire = key >> 3, key & 7
             if wire == 0:
+                start = at
                 value, at = self.varint(data, at)
-                yield number, value
+                if at - start > 5:
+                    self.spend(1)  # a long number takes longer to decode
+                if not groups:
+                    yield number, value
+                continue
+            if wire == 3:
+                if len(groups) >= _MAX_GROUP_DEPTH:
+                    raise self.fail("groups are nested too deeply")
+                groups.append(number)
+                continue
+            if wire == 4:
+                if not groups or groups.pop() != number:
+                    raise self.fail("a group ends that did not start")
                 continue
             if wire == 2:
                 size, at = self.varint(data, at)
-            elif wire in (1, 5):  # fixed 64 and 32 bit: no OSM field uses them
+            elif wire in (1, 5):
                 size = 8 if wire == 1 else 4
             else:
-                raise self.fail(f"wire type {wire} is not protobuf as OSM uses it")
+                raise self.fail(f"wire type {wire} is not protobuf")
             if size > len(data) - at:
                 raise self.fail("a field is longer than the message that holds it")
-            yield number, data[at : at + size]
+            if wire == 2 and not groups:
+                yield number, data[at : at + size]
             at += size
+        if groups:
+            raise self.fail("a group does not end")
 
-    def message(self, data: memoryview, *numbers: int) -> dict[int, _Value]:
-        """The wanted fields of a message with no repeated messages (the last one wins)."""
-        return {n: v for n, v in self.fields(data) if n in numbers}
+    def message(
+        self, data: memoryview, *numbers: int, joined: tuple[int, ...] = ()
+    ) -> dict[int, _Value]:
+        """The wanted fields of a message. Of a repeated scalar the last one wins. The fields
+        in ``joined``, packed columns and embedded messages, are concatenated as protobuf
+        requires; a number given unpacked joins its packed column."""
+        found: dict[int, _Value] = {}
+        longer: dict[int, bytearray] = {}
+        for number, value in self.fields(data):
+            if number in joined:
+                if isinstance(value, int):
+                    value = memoryview(_varint_bytes(value))
+                first = found.setdefault(number, value)
+                if first is not value:
+                    if number not in longer:
+                        assert isinstance(first, memoryview)  # noqa: S101
+                        longer[number] = bytearray(first)
+                    longer[number] += value
+            elif number in numbers:
+                found[number] = value
+        for number, whole in longer.items():
+            found[number] = memoryview(whole)
+        return found
 
-    def number(self, found: dict[int, _Value], field: int, default: int | None = None) -> int:
+    def number(
+        self, found: dict[int, _Value], field: int, name: str, default: int | None = None
+    ) -> int:
         value = found.get(field, default)
         if not isinstance(value, int):
-            raise self.fail(f"field {field} is missing or is not a number")
+            raise self.fail(f"field {field} ({name}) is missing or is not a number")
         return value
 
-    def view(self, found: dict[int, _Value], field: int) -> memoryview:
+    def view(self, found: dict[int, _Value], field: int, name: str) -> memoryview:
         value = found.get(field, memoryview(b""))
         if not isinstance(value, memoryview):
-            raise self.fail(f"field {field} is not packed or is not bytes")
+            raise self.fail(f"field {field} ({name}) is not packed or is not bytes")
         return value
 
     def packed(self, data: memoryview) -> Iterator[int]:
@@ -149,6 +205,7 @@ class _Pbf:
     # ---------------------------------------------------------------- blocks
 
     def header(self, data: memoryview) -> None:
+        unsupported: list[str] = []
         for number, value in self.fields(data):
             if number == 32 and isinstance(value, int):
                 self.timestamp(_signed(value))
@@ -156,20 +213,23 @@ class _Pbf:
                 continue
             elif number == 4:
                 feature = self.text(value)
-                if feature not in _FEATURES:
-                    raise self.fail(
-                        f"the file requires the feature {short(feature)}, which is not "
-                        f"read; read are {', '.join(sorted(_FEATURES))}"
-                    )
+                if feature not in _FEATURES and len(unsupported) < 8:
+                    unsupported.append(short(feature))
             elif number == 16:
                 self.builder.generator = self.text(value)
             elif number == 1:
                 box = self.message(value, 1, 2, 3, 4)
+                sides = ("left", "right", "top", "bottom")
                 # HeaderBBox is always in nanodegrees, whatever the blocks' granularity.
                 left, right, top, bottom = (
-                    _zigzag(self.number(box, n)) / _NANO for n in (1, 2, 3, 4)
+                    _zigzag(self.number(box, n, side)) / _NANO for n, side in enumerate(sides, 1)
                 )
                 self.builder.add_bounds(bottom, left, top, right)
+        if unsupported:
+            raise self.fail(
+                f"the file requires {', '.join(unsupported)}, which is not read; read are "
+                f"{', '.join(sorted(_FEATURES))}"
+            )
 
     def timestamp(self, seconds: int) -> None:
         if not 0 <= seconds < 2**35:  # to the year 3058
@@ -179,6 +239,7 @@ class _Pbf:
 
     def data(self, data: memoryview) -> None:
         """One ``PrimitiveBlock``. The string table and scales may follow the groups."""
+        self.spend(_BLOCK_WORK)
         self.strings, self.decoded = [], {}
         scale: dict[int, _Value] = {}
         for number, value in self.fields(data):
@@ -195,9 +256,9 @@ class _Pbf:
                         self.strings.append(raw)
             elif number in (17, 19, 20):
                 scale[number] = value
-        self.granularity = _signed(self.number(scale, 17, 100))
-        self.lat_offset = _signed(self.number(scale, 19, 0))
-        self.lon_offset = _signed(self.number(scale, 20, 0))
+        self.granularity = _signed(self.number(scale, 17, "granularity", 100))
+        self.lat_offset = _signed(self.number(scale, 19, "lat_offset", 0))
+        self.lon_offset = _signed(self.number(scale, 20, "lon_offset", 0))
         if self.granularity < 1:
             raise self.fail(f"granularity {self.granularity} is not positive")
         for number, group in self.fields(data):
@@ -208,6 +269,7 @@ class _Pbf:
             for kind, item in self.fields(group):
                 if not isinstance(item, memoryview):
                     raise self.fail("a primitive group entry is not a message")
+                self.spend(_ENTRY_WORK)
                 if kind == 1:
                     self.node(item)
                 elif kind == 2:
@@ -224,16 +286,12 @@ class _Pbf:
         # Integer nanodegrees, divided once: the float nearest the decimal, as from XML text.
         nano_lat = self.lat_offset + self.granularity * lat
         nano_lon = self.lon_offset + self.granularity * lon
-        if abs(nano_lat) > 90 * _NANO or abs(nano_lon) > 180 * _NANO:
-            raise self.fail(
-                f"coordinate ({nano_lat}, {nano_lon}) nanodegrees is out of range: latitude "
-                "-90 to 90, longitude -180 to 180 degrees"
-            )
-        return LatLon(nano_lat / _NANO, nano_lon / _NANO)
+        return self.builder.position(nano_lat / _NANO, nano_lon / _NANO)
 
     def tags(self, found: dict[int, _Value]) -> dict[str, str]:
         tags: dict[str, str] = {}
-        keys, values = self.packed(self.view(found, 2)), self.packed(self.view(found, 3))
+        keys = self.packed(self.view(found, 2, "keys"))
+        values = self.packed(self.view(found, 3, "vals"))
         for key in keys:
             value = next(values, None)
             if value is None:
@@ -245,44 +303,47 @@ class _Pbf:
 
     def info(self, found: dict[int, _Value]) -> tuple[bool, int | None]:
         """``(visible, version)`` from the element's ``Info``; no version is stored as -1."""
-        info = self.message(self.view(found, 4), 1, 6)
-        version = _signed(self.number(info, 1, (1 << 64) - 1))
-        return self.number(info, 6, 1) != 0, None if version < 0 else version
+        info = self.message(self.view(found, 4, "info"), 1, 6)
+        version = _signed(self.number(info, 1, "version", (1 << 64) - 1))
+        return self.number(info, 6, "visible", 1) != 0, None if version < 0 else version
 
     def identify(self, kind: MemberKind, element_id: int) -> int:
+        self.element = ""
         self.builder.count_element()
         element_id = self.builder.element_id(element_id)
         self.element = f"{kind} {element_id}"
         return element_id
 
     def node(self, data: memoryview) -> None:
-        found = self.message(data, 1, 2, 3, 4, 8, 9)
-        element_id = self.identify("node", _zigzag(self.number(found, 1)))
+        found = self.message(data, 1, 8, 9, joined=(2, 3, 4))
+        element_id = self.identify("node", _zigzag(self.number(found, 1, "id")))
         visible, version = self.info(found)
         if not visible:
             self.builder.deleted("node", element_id)
             return
-        lat, lon = (_zigzag(self.number(found, n)) for n in (8, 9))
+        lat = _zigzag(self.number(found, 8, "lat"))
+        lon = _zigzag(self.number(found, 9, "lon"))
         self.builder.node(element_id, self.position(lat, lon), self.tags(found), version)
 
     def dense(self, data: memoryview) -> None:
-        found = self.message(data, 1, 5, 8, 9, 10)
-        info = self.message(self.view(found, 5), 1, 6)
-        versions = self.packed(self.view(info, 1))  # DenseInfo: not delta coded
-        visible = self.packed(self.view(info, 6))
-        lats, lons = self.deltas(self.view(found, 8)), self.deltas(self.view(found, 9))
-        keys_values = self.view(found, 10)
+        found = self.message(data, joined=(1, 5, 8, 9, 10))
+        info = self.message(self.view(found, 5, "denseinfo"), joined=(1, 6))
+        versions = self.packed(self.view(info, 1, "version"))  # DenseInfo: not delta coded
+        visible = self.packed(self.view(info, 6, "visible"))
+        lats = self.deltas(self.view(found, 8, "lat"))
+        lons = self.deltas(self.view(found, 9, "lon"))
+        keys_values = self.view(found, 10, "keys_vals")
         stream = self.packed(keys_values)
-        for raw_id in self.deltas(self.view(found, 1)):
+        for raw_id in self.deltas(self.view(found, 1, "id")):
             element_id = self.identify("node", raw_id)
             lat, lon = next(lats, None), next(lons, None)
             if lat is None or lon is None:
                 raise self.fail("there are fewer coordinates than ids")
             shown = next(visible, None)
-            if shown is None and 6 in info:
+            if shown is None and info.get(6):  # an empty column is an absent one
                 raise self.fail("there are fewer 'visible' flags than ids")
             version = next(versions, None)
-            if version is None and 1 in info:
+            if version is None and info.get(1):
                 raise self.fail("there are fewer versions than ids")
             if version is not None and _signed(version) < 0:
                 version = None
@@ -299,46 +360,48 @@ class _Pbf:
                 self.builder.deleted("node", element_id)
             else:
                 self.builder.node(element_id, self.position(lat, lon), tags, version)
-        self.element = ""
+            self.element = ""  # an error in the next id is not this node's
         if any(next(rest, None) is not None for rest in (lats, lons, visible, versions, stream)):
             raise self.fail("the columns of the dense nodes have different lengths")
 
     def way(self, data: memoryview) -> None:
-        found = self.message(data, 1, 2, 3, 4, 8, 9, 10)
-        element_id = self.identify("way", _signed(self.number(found, 1)))
+        found = self.message(data, 1, joined=(2, 3, 4, 8, 9, 10))
+        element_id = self.identify("way", _signed(self.number(found, 1, "id")))
         visible, version = self.info(found)
         if not visible:
             self.builder.deleted("way", element_id)
             return
         node_ids: list[int] = []
-        for ref in self.deltas(self.view(found, 8)):
+        for ref in self.deltas(self.view(found, 8, "refs")):
             self.builder.reference()
             if len(node_ids) >= limits.MAX_WAY_NODES:
                 bound = limits.MAX_WAY_NODES
                 raise self.builder.over("nodes in one way", "MAX_WAY_NODES", bound)
             node_ids.append(self.builder.element_id(ref))
         geometry: list[LatLon | None] = []  # LocationsOnWays
-        lats, lons = self.deltas(self.view(found, 9)), self.deltas(self.view(found, 10))
+        lats = self.deltas(self.view(found, 9, "lat"))
+        lons = self.deltas(self.view(found, 10, "lon"))
         for lat, lon in zip(lats, lons, strict=False):
             self.builder.reference()
             if len(geometry) >= len(node_ids):
                 raise self.fail("there are more node locations than node references")
-            geometry.append(self.position(lat, lon))
+            missing = _UNDEFINED in (lat, lon)
+            geometry.append(None if missing else self.position(lat, lon))
         if (9 in found or 10 in found) and len(geometry) != len(node_ids):
             raise self.fail("there are fewer node locations than node references")
         self.builder.way(element_id, node_ids, geometry, self.tags(found), None, version)
 
     def relation(self, data: memoryview) -> None:
-        found = self.message(data, 1, 2, 3, 4, 8, 9, 10)
-        element_id = self.identify("relation", _signed(self.number(found, 1)))
+        found = self.message(data, 1, joined=(2, 3, 4, 8, 9, 10))
+        element_id = self.identify("relation", _signed(self.number(found, 1, "id")))
         visible, version = self.info(found)
         if not visible:
             self.builder.deleted("relation", element_id)
             return
-        roles = self.packed(self.view(found, 8))
-        kinds = self.packed(self.view(found, 10))
+        roles = self.packed(self.view(found, 8, "roles_sid"))
+        kinds = self.packed(self.view(found, 10, "types"))
         members: list[MemberData] = []
-        for ref in self.deltas(self.view(found, 9)):
+        for ref in self.deltas(self.view(found, 9, "memids")):
             self.builder.reference()
             if len(members) >= limits.MAX_RELATION_MEMBERS:
                 bound = limits.MAX_RELATION_MEMBERS
@@ -353,6 +416,15 @@ class _Pbf:
         if next(roles, None) is not None or next(kinds, None) is not None:
             raise self.fail("there are more member roles or types than member ids")
         self.builder.relation(element_id, members, self.tags(found), None, version)
+
+
+def _varint_bytes(value: int) -> bytes:
+    out = bytearray()
+    while value > 0x7F:
+        out.append(value & 0x7F | 0x80)
+        value >>= 7
+    out.append(value)
+    return bytes(out)
 
 
 def _zigzag(value: int) -> int:
@@ -389,9 +461,12 @@ class _Blobs:
         reader = self.reader
         while True:
             first = self.stream.read(4)
+            offset = self.read_bytes
+            self.read_bytes += len(first)
             if not first:
                 return
             reader.block += 1
+            reader.offset = offset
             if len(first) != 4:
                 raise reader.fail("the file ends inside a block (truncated)")
             size = int.from_bytes(first, "big")
@@ -401,8 +476,10 @@ class _Blobs:
                     f"is over {limits.MAX_PBF_HEADER_BYTES} (orss.osm.limits.MAX_PBF_HEADER_BYTES)"
                 )
             header = reader.message(self.read(size), 1, 3)
-            kind = bytes(reader.view(header, 1)[:40])
-            length = reader.number(header, 3)
+            if 1 not in header:
+                raise reader.fail("a block header does not give the block's type")
+            kind = bytes(reader.view(header, 1, "type")[:40])
+            length = reader.number(header, 3, "datasize")
             if length > limits.MAX_PBF_BLOB_BYTES:
                 bound = limits.MAX_PBF_BLOB_BYTES
                 raise reader.builder.over("bytes in one block", "MAX_PBF_BLOB_BYTES", bound)
@@ -420,17 +497,19 @@ class _Blobs:
         if (1 in found) == (3 in found):
             raise reader.fail("the block does not hold exactly one of raw and zlib data")
         if 1 in found:
-            data = reader.view(found, 1)
+            data = reader.view(found, 1, "raw")
+            if 2 in found and reader.number(found, 2, "raw_size") != len(data):
+                raise reader.fail("raw_size is not the size of the block")
             self.count(len(data))
             return data
-        size = reader.number(found, 2)
+        size = reader.number(found, 2, "raw_size")
         if size > limits.MAX_PBF_BLOB_BYTES:
             bound = limits.MAX_PBF_BLOB_BYTES
             raise reader.builder.over("bytes in one block", "MAX_PBF_BLOB_BYTES", bound)
         self.count(size)
         inflater = zlib.decompressobj()
         try:  # at most one byte beyond the stated size is ever produced
-            inflated = inflater.decompress(reader.view(found, 3), size + 1)
+            inflated = inflater.decompress(reader.view(found, 3, "zlib_data"), size + 1)
         except zlib.error as exc:
             raise reader.fail(f"bad zlib data: {exc}") from None
         if len(inflated) != size or not inflater.eof or inflater.unused_data:

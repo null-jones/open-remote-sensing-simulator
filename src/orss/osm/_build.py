@@ -68,6 +68,7 @@ class Builder:
         self._references = 0
         self._tags = 0
         self._strings: dict[str, str] = {}
+        self._characters = 0
 
     # ---------------------------------------------------------------- errors
 
@@ -104,7 +105,14 @@ class Builder:
             value.encode("utf-8")
         except UnicodeEncodeError:
             raise self.fail(f"text {short(value)} is not valid Unicode") from None
-        return self._strings.setdefault(value, value)
+        held = self._strings.get(value)
+        if held is None:
+            self._characters += len(value)
+            if self._characters > limits.MAX_TOTAL_TEXT_CHARS:
+                bound = limits.MAX_TOTAL_TEXT_CHARS
+                raise self.over("characters of distinct text", "MAX_TOTAL_TEXT_CHARS", bound)
+            held = self._strings[value] = value
+        return held
 
     def tag(self, tags: dict[str, str], key: str, value: str) -> None:
         """Add one tag to the element being read."""
