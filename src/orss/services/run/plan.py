@@ -47,6 +47,7 @@ from orss.services.run.renderer import RenderBackend, default_backend
 from orss.services.solar import open_solar
 from orss.services.specs.crosscheck import RunBundle, load_run_bundle
 from orss.specs.codes import IssueCode, Severity
+from orss.specs.hashing import INPUT_HASH, hashed_form
 from orss.specs.issues import Issue
 
 __all__ = [
@@ -123,14 +124,7 @@ def _input_hash(
 ) -> str:
     digest = hashlib.sha256()
     for spec in (bundle.run, bundle.scene, bundle.sensor, bundle.atmosphere):
-        data = spec.model_dump(mode="json", by_alias=True)
-        # An unset heading is left out, so that runs without one hash as before it existed.
-        acquisition = data.get("acquisition")
-        if acquisition and acquisition.get("image_top_azimuth_deg") is None:
-            acquisition.pop("image_top_azimuth_deg", None)
-        # Likewise strict_spectra at its default.
-        if data.get("strict_spectra") is False:
-            del data["strict_spectra"]
+        data = hashed_form(spec, INPUT_HASH)
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())

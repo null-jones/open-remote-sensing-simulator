@@ -38,6 +38,7 @@ from orss.specs.base import (
     raise_problems,
 )
 from orss.specs.codes import IssueCode
+from orss.specs.hashing import Added
 
 MAX_LAYERS = 64
 """Most layers in one surface (a ground with a layer per material and label class, ADR-0002)."""
@@ -610,29 +611,31 @@ class NoiseLayer(_LayerCommon, _Painted):
     )
     softness: Fraction = Field(default=0.2, description="0 hard edges, 1 a gradual haze.")
     warp: WarpSpec | None = Field(default=None, description="Make the shapes ragged.")
-    cluster: Cluster | None = Field(
+    cluster: Annotated[Cluster | None, Added(1, neutral=None)] = Field(
         default=None,
         description=f"{_CLUSTER_HELP} The contrast is limited to (1/coverage - 1)/3.",
     )
-    strength: Fraction = Field(
+    strength: Annotated[Fraction, Added(1, neutral=1.0)] = Field(
         default=1.0,
         description="Cover where the blotches are: below 1 the ground shows through, and the "
         "mean fraction covered is coverage times strength.",
     )
-    spread: Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=10)] = Field(
+    spread: Annotated[
+        Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=10)], Added(1, neutral=0.0)
+    ] = Field(
         default=0.0,
         description="Above 0: continuous cover instead of blotches. The local cover rises "
         "smoothly from none to full over this range of the underlying noise value (which runs "
         "from 0 to 1): 1 gives all degrees of cover, 3 mostly partial cover near the mean. "
         "softness is then not used.",
     )
-    modulation: Cluster | None = Field(
+    modulation: Annotated[Cluster | None, Added(1, neutral=None)] = Field(
         default=None,
         description="A broad even rise and fall of the cover about its mean (use a scale_m of "
         "5 to 20 m over fine scales_m), so that no two places look alike. contrast 1 goes from "
         "none to twice the mean (limited to 1/coverage - 1).",
     )
-    grain_m: Distance = Field(
+    grain_m: Annotated[Distance, Added(1, neutral=0.0)] = Field(
         default=0.0,
         description="Above 0: the soft edge (see softness) breaks into grains of this size, "
         "metres.",
@@ -685,13 +688,17 @@ class PatchesLayer(_LayerCommon, _Painted):
     )
     ragged_m: Distance = Field(default=0.03, description="How far edges wander, metres.")
     seam: Seam | None = Field(default=None, description="A sealed seam round each patch.")
-    cluster: Cluster | None = Field(default=None, description=_CLUSTER_HELP)
-    strength: FractionRange = Field(
+    cluster: Annotated[Cluster | None, Added(1, neutral=None)] = Field(
+        default=None, description=_CLUSTER_HELP
+    )
+    strength: Annotated[FractionRange, Added(1, neutral=(1.0, 1.0))] = Field(
         default=(1.0, 1.0),
         description="Range of each patch's own strength: below 1 it is a faint patch that the "
         "ground shows through.",
     )
-    edge_m: Distance = Field(default=0.0, description=f"{_EDGE_HELP} At most the smallest size.")
+    edge_m: Annotated[Distance, Added(1, neutral=0.0)] = Field(
+        default=0.0, description=f"{_EDGE_HELP} At most the smallest size."
+    )
 
     @model_validator(mode="after")
     def _check_patches(self) -> Self:
@@ -736,7 +743,9 @@ class CracksLayer(_LayerCommon, _Painted):
     )
     branching: Fraction = Field(default=0.5, description="Linear only: chance of a side branch.")
     jagged_m: Distance = Field(default=0.035, description="Linear only: small wandering.")
-    cluster: Cluster | None = Field(default=None, description=f"Linear only. {_CLUSTER_HELP}")
+    cluster: Annotated[Cluster | None, Added(1, neutral=None)] = Field(
+        default=None, description=f"Linear only. {_CLUSTER_HELP}"
+    )
 
     @model_validator(mode="after")
     def _check_cracks(self) -> Self:
@@ -818,13 +827,13 @@ class PathsLayer(_LayerCommon, _Painted):
     patchiness: Fraction = Field(
         default=0.3, description="0 even wear; 1 the track disappears in places."
     )
-    fade_m: Distance = Field(
+    fade_m: Annotated[Distance, Added(1, neutral=0.0)] = Field(
         default=0.0, description="The track fades away over this length at both ends."
     )
-    vary: Fraction = Field(
+    vary: Annotated[Fraction, Added(1, neutral=0.0)] = Field(
         default=0.0, description="How much width and strength vary along the track."
     )
-    wander_m: Distance = Field(
+    wander_m: Annotated[Distance, Added(1, neutral=0.0)] = Field(
         default=0.0, description="Sideways wander of a few metres' wavelength: a curved track."
     )
 
@@ -833,10 +842,10 @@ class SpotsLayer(_LayerCommon, _Painted):
     """Oil and rust stains, drips, litter, weeds."""
 
     type: Literal["spots"] = Field(description="Selects spots.")
-    cluster: Cluster | None = Field(
+    cluster: Annotated[Cluster | None, Added(1, neutral=None)] = Field(
         default=None, description=f"{_CLUSTER_HELP} Only with density_per_m2."
     )
-    edge_m: Distance = Field(default=0.0, description=_EDGE_HELP)
+    edge_m: Annotated[Distance, Added(1, neutral=0.0)] = Field(default=0.0, description=_EDGE_HELP)
     centers_m: Annotated[tuple[Point2, ...], Field(min_length=1, max_length=MAX_CENTERS)] | None = (
         Field(default=None, description="Where spots may be. Or density_per_m2.")
     )

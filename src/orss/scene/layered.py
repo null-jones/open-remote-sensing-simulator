@@ -100,6 +100,7 @@ from orss.scene.surface import (
     uniform_noise,
     wear_for_paint_left,
 )
+from orss.specs.hashing import LAYER_IDENTITY, hashed_form
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -310,33 +311,10 @@ def layer_seed(scene_seed: int, surface_id: str, key: str) -> int:
     return int.from_bytes(hashlib.sha256(text).digest()[:8], "little")
 
 
-# Fields added after the first format: left out of a layer's identity while at their default, so
-# that the pattern of an unnamed layer of an older document does not change.
-_LATER_FIELDS: dict[str, object] = {
-    "cluster": None,
-    "grain_m": 0.0,
-    "edge_m": 0.0,
-    "fade_m": 0.0,
-    "vary": 0.0,
-    "wander_m": 0.0,
-    "spread": 0.0,
-    "modulation": None,
-}
-
-
 def _identity(layer: Layer) -> dict[str, object]:
-    content = layer.model_dump(
-        mode="json", by_alias=True, exclude={"brightness", "seed", "semantic_class"}
-    )
-    for name, default in _LATER_FIELDS.items():
-        if name in content and content[name] == default:
-            del content[name]
-    # (spots have had their ``strength`` from the start)
-    if isinstance(layer, NoiseLayer) and layer.strength == 1.0:
-        del content["strength"]
-    if isinstance(layer, PatchesLayer) and layer.strength == (1.0, 1.0):
-        del content["strength"]
-    return content
+    # Fields added after the first format are left out while they say what a layer without them
+    # said (orss.specs.hashing), so the pattern of an unnamed layer of an older document stays.
+    return hashed_form(layer, LAYER_IDENTITY, exclude={"brightness", "seed", "semantic_class"})
 
 
 def _cluster(layer: Layer) -> Cluster | None:
