@@ -572,7 +572,8 @@ class Renderer:
         """Trace one block."""
         row, col, rows, cols = block
         s = self.settings
-        rng = np.random.default_rng(np.random.SeedSequence([s.seed, row, col]))
+        # one key for the whole image: every number is drawn for its pixel and sample
+        key = int(np.random.SeedSequence(s.seed).generate_state(1, np.uint64)[0])
         trace_settings = TraceSettings(
             samples_per_pixel=s.samples_per_pixel,
             max_depth=s.max_depth,
@@ -595,7 +596,7 @@ class Renderer:
             self.sun,
             self.sky_bases,
             trace_settings,
-            rng,
+            key,
             block,
             noise_spectra,
             self.check,

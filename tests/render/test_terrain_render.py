@@ -348,8 +348,10 @@ def _objects_on_level_ground(terrain: TerrainSurface | None, seed: int) -> Rende
 
 def test_acceptance_flat_terrain_matches_flat_ground():
     terrain = terrain_of(level, 500, 500, dx=10, dy=10)
-    mesh = independent(lambda s: _objects_on_level_ground(terrain, s), 8, entropy=2945)
-    flat = independent(lambda s: _objects_on_level_ground(None, s), 8, entropy=2946)
+    # 16 renders each: with 8 (14 degrees of freedom) a |z| above 5 turns up by chance among
+    # these 768 values
+    mesh = independent(lambda s: _objects_on_level_ground(terrain, s), 16, entropy=2945)
+    flat = independent(lambda s: _objects_on_level_ground(None, s), 16, entropy=2946)
     # per pixel: the scenes differ only in the ground's representation, and in light from
     # ground beyond 500 m, which is below 1e-4 here
     for on_mesh, on_plane in zip(mesh, flat, strict=True):

@@ -17,6 +17,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orss.atmosphere.model import SkyBasis
+from orss.render.streams import GOLDEN, mix, sample_streams
 
 __all__ = ["ScrambledNet", "SkyImportance", "owen_scramble"]
 
@@ -56,16 +57,37 @@ def owen_scramble(x: NDArray[np.uint32], seed: NDArray[np.uint32]) -> NDArray[np
     return _reverse_bits(y)
 
 
-class ScrambledNet:
-    """One independently scrambled and shuffled net for each of ``n_pixels``."""
+#: the sample numbers from which the nets take their streams: above any run's samples
+_NET_STREAM = 1 << 32
 
-    def __init__(self, rng: np.random.Generator, n_pixels: int, samples: int) -> None:
+
+def _shuffled(ranked: NDArray[np.uint64]) -> NDArray[np.int64]:
+    """Each row's column numbers in the order of its random keys ``(rows, n)``, ties by
+    column (``n`` at most 65 536)."""
+    low = np.uint64(0xFFFF)
+    keyed = (ranked & ~low) | np.arange(ranked.shape[1], dtype=np.uint64)
+    keyed.sort(axis=1)
+    return (keyed & low).astype(np.int64)
+
+
+class ScrambledNet:
+    """One independently scrambled and shuffled net for each pixel of ``pixels``.
+
+    A pixel's scrambles and order depend on the run's ``key``, its number in the image and
+    ``net`` alone, not on which pixels are traced with it.
+    """
+
+    def __init__(self, key: int, pixels: np.ndarray, samples: int, net: int) -> None:
         self.size = 1 << max(samples - 1, 0).bit_length()
-        self.scramble = rng.integers(0, 2**32, size=(n_pixels, 2), dtype=np.uint32)
+        base = sample_streams(key, pixels, np.full(len(pixels), _NET_STREAM + net))
+        seeds = mix(base + GOLDEN)
+        self.scramble = np.stack(
+            [seeds & np.uint64(0xFFFFFFFF), seeds >> np.uint64(32)], axis=1
+        ).astype(np.uint32)
         # an unrestricted random permutation for each pixel: nets whose indices are linked
         # (an XOR, or even a nested scramble) pair their points less like independent ones
-        order = np.arange(self.size, dtype=np.uint16 if self.size <= 2**16 else np.uint32)
-        self.order = rng.permuted(np.tile(order, (n_pixels, 1)), axis=1)
+        ranked = mix(base[:, None] + GOLDEN * np.arange(2, self.size + 2, dtype=np.uint64))
+        self.order = _shuffled(ranked)
 
     def points(self, pixel: np.ndarray, sample: np.ndarray) -> NDArray[np.float32]:
         """``(n, 2)`` points in [0, 1) for sample number ``sample`` of ``pixel``."""

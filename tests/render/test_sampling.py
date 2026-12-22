@@ -7,7 +7,7 @@ from orss.render.sampling import ScrambledNet, SkyImportance
 
 @pytest.mark.parametrize("samples", [16, 64])
 def test_scrambled_net_is_stratified_in_both_coordinates(samples):
-    net = ScrambledNet(np.random.default_rng(5), 3, samples)
+    net = ScrambledNet(5, np.arange(3), samples, 0)
     for pixel in range(3):
         points = net.points(np.full(samples, pixel), np.arange(samples))
         for k in range(2):

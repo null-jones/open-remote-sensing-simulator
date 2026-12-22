@@ -44,6 +44,18 @@ from orss.render.materials import (
 )
 from orss.render.sampling import ScrambledNet, SkyImportance
 from orss.render.split import FirstHitSplit, split_first_hits
+from orss.render.streams import (
+    BSDF,
+    JITTER,
+    MIXTURE,
+    PICK,
+    ROULETTE,
+    SKY,
+    sample_streams,
+    uniform,
+)
+from orss.render.streams import GLOSS as GLOSS_NUMBERS
+from orss.render.streams import SPECULAR as SPECULAR_NUMBERS
 from orss.render.terrain import TerrainGround
 
 __all__ = ["TraceResult", "TraceScene", "TraceSettings", "trace_block"]
@@ -136,6 +148,7 @@ class _Paths:
     symbols: np.ndarray  # (n, L) uint16
     length: NDArray[np.int32]
     pdf: Float32  # density of the direction, if it was sampled at a surface
+    stream: NDArray[np.uint64]  # what the path's random numbers are drawn from (streams)
     split: NDArray[np.int32] | None = None  # number of the split camera hit, -1 for none
 
     def take(self, index: np.ndarray) -> _Paths:
@@ -148,6 +161,7 @@ class _Paths:
             self.symbols[index],
             self.length[index],
             self.pdf[index],
+            self.stream[index],
             None if self.split is None else self.split[index],
         )
 
@@ -386,7 +400,7 @@ def trace_block(
     sun: FloatArray,
     sky: Sequence[SkyBasis],
     settings: TraceSettings,
-    rng: np.random.Generator,
+    key: int,
     block: tuple[int, int, int, int],
     noise_spectra: np.ndarray | None = None,
     check: Callable[[], None] | None = None,
@@ -412,25 +426,23 @@ def trace_block(
     recorder = _Recorder(histories, groups, noise_spectra, n_pix)
     nets = groups if settings.noise_sub_nets else 1
     vertices, truncated = 0, 0
-    pixel_net = ScrambledNet(rng, n_pix * nets, -(-spp // nets))
-    direction_net = ScrambledNet(rng, n_pix * nets, -(-spp // nets))
-    sky_net = ScrambledNet(rng, n_pix * nets, -(-spp // nets))
-    # only made when needed, so that other scenes use the same numbers as before
+    of_image = ((r0 + np.arange(rows))[:, None] * camera.cols + c0 + np.arange(cols)).ravel()
+    #: what each net's pixels are numbered: with sub-nets, one for each group of a pixel
+    numbered = (of_image[:, None] * nets + np.arange(nets)).ravel()
+    pixel_net, direction_net, sky_net = (
+        ScrambledNet(key, numbered, -(-spp // nets), net) for net in range(3)
+    )
     pick_net = (
-        ScrambledNet(rng, n_pix * nets, -(-spp // nets))
+        ScrambledNet(key, numbered, -(-spp // nets), 3)
         if scene.layered is not None and scene.layered.picks
         else None
     )
 
-    batches = range(0, spp, settings.samples_per_batch)
-    # a child generator per batch: its numbers do not depend on earlier batches
-    children = rng.spawn(len(batches))
-    # spawned after them and only when needed, so that no other number moves
-    spares = rng.spawn(len(batches)) if scene.materials.has_specular else [None] * len(batches)
-    for start, child, spare in zip(batches, children, spares, strict=True):
+    for start in range(0, spp, settings.samples_per_batch):
         n_s = min(settings.samples_per_batch, spp - start)
         pixel = np.repeat(np.arange(n_pix), n_s)
         sample = start + np.tile(np.arange(n_s), n_pix)
+        stream = sample_streams(key, of_image[pixel], sample)
         # sub-nets are dealt by sample number: the group decides which net is drawn from
         group = sample % groups if nets > 1 else noise_groups(pixel_net, pixel, sample, groups, spp)
         virtual = pixel * groups + group
@@ -440,8 +452,8 @@ def trace_block(
         if settings.stratify_pixels:
             jitter = pixel_net.points(net_pixel, point)
         else:
-            jitter = child.random((len(pixel), 2), dtype=np.float32)
-        paths = _camera_paths(scene, camera, jitter, (r0, c0, cols), pixel)
+            jitter = uniform(stream, 0, JITTER, 2)
+        paths = _camera_paths(scene, camera, jitter, (r0, c0, cols), pixel, stream)
         paths.pixel = virtual
         # the first scattering direction of each path still alive, in the same order
         first_direction: Float32 | None = direction_net.points(net_pixel, point)
@@ -490,7 +502,7 @@ def trace_block(
                 xy = surface.point[:, :2] + scene.geometry.origin_m[:2]
                 parts = scene.layered.fractions(surface.material, xy)
                 if scene.layered.picks:
-                    pick = child.random(len(index), dtype=np.float32)
+                    pick = uniform(paths.stream, bounce, PICK)[:, 0]
                     if bounce == 0 and first_pick is not None:
                         pick, first_pick = first_pick[index], None
                     scene.layered.pick(parts, surface.material, pick.astype(np.float64))
@@ -507,11 +519,9 @@ def trace_block(
                 recorder,
                 truth,
                 bounce,
-                child,
                 stratified,
                 stratified_sky,
                 parts,
-                spare,
             )
         histories.compact()
 
@@ -527,6 +537,7 @@ def _camera_paths(
     jitter: Float32,
     block: tuple[int, int, int],
     pixel: NDArray[np.int64],
+    stream: NDArray[np.uint64],
 ) -> _Paths:
     r0, c0, cols = block
     count = len(pixel)
@@ -550,6 +561,7 @@ def _camera_paths(
         np.zeros((count, 0), SYMBOL),
         np.zeros(count, np.int32),
         np.zeros(count, np.float32),
+        stream,
     )
 
 
@@ -560,11 +572,9 @@ def _scatter(
     histories: _Recorder,
     truth: _TruthSums,
     bounce: int,
-    rng: np.random.Generator,
     stratified: Float32 | None,
     stratified_sky: Float32 | None,
     parts: list[Part],
-    spare: np.random.Generator | None,
 ) -> _Paths:
     """Record the lights at this vertex and sample the next ray; returns the surviving paths."""
     table = tracer.scene.materials
@@ -614,7 +624,7 @@ def _scatter(
 
     # the sky, sampled towards its bright parts and weighted against surface sampling (MIS)
     if tracer.sky_importance is not None:
-        numbers = rng.random((len(material), 2), dtype=np.float32)
+        numbers = uniform(paths.stream, bounce, SKY, 2)
         if stratified_sky is not None:
             numbers = stratified_sky
         towards, density = tracer.sky_importance.sample(numbers)
@@ -632,16 +642,20 @@ def _scatter(
     # the next direction, and the spectrum of the sampled term
     mixed = np.flatnonzero(mix > 0)
     symbol = symbol_1.copy()
-    chosen = mixed[rng.random(len(mixed), dtype=np.float32) < mix[mixed]]
+    chosen = mixed[uniform(paths.stream[mixed], bounce, MIXTURE)[:, 0] < mix[mixed]]
     symbol[chosen] = symbol_2[chosen]
-    u = rng.random((len(material), 3), dtype=np.float32)
+    u = uniform(paths.stream, bounce, BSDF, 3)
     if stratified is not None:
         u[:, :2] = stratified
-    new_direction, symbol, factor = _sample(table, material, symbol, shading, wo, cos_o, u, rng)
+    gloss_pick = (
+        uniform(paths.stream, bounce, GLOSS_NUMBERS)[:, 0] if (kind == GLOSS).any() else None
+    )
+    new_direction, symbol, factor = _sample(
+        table, material, symbol, shading, wo, cos_o, u, gloss_pick
+    )
     extra = None
     fresnel = np.flatnonzero(kind == SPECULAR)
     if len(fresnel):
-        assert spare is not None  # noqa: S101 - the table has such a material
         sampled, chosen_symbols, gain = specular.sample(
             table,
             material[fresnel],
@@ -650,7 +664,7 @@ def _scatter(
             cos_o[fresnel],
             u[fresnel],
             new_direction[fresnel],
-            spare.random((len(fresnel), 3)),
+            uniform(paths.stream[fresnel], bounce, SPECULAR_NUMBERS, 3).astype(np.float64),
         )
         new_direction[fresnel] = sampled
         factor[fresnel] = gain.astype(np.float32)
@@ -663,7 +677,7 @@ def _scatter(
     leaf_through = (kind == LEAF) & (_dot(shading, new_direction) < 0)
     keep = (factor > 0) & np.where(leaf_through, above < 0, above > 0)
     if bounce >= settings.roulette_from:
-        keep &= rng.random(len(keep), dtype=np.float32) < settings.roulette_survival
+        keep &= uniform(paths.stream, bounce, ROULETTE)[:, 0] < settings.roulette_survival
         weight = weight / np.float32(settings.roulette_survival)
 
     index = np.flatnonzero(keep)
@@ -693,6 +707,7 @@ def _scatter(
         symbols,
         length,
         pdf,
+        paths.stream[index],
         None if paths.split is None else paths.split[index],
     )
 
@@ -961,7 +976,7 @@ def _sample(
     wo: np.ndarray,
     cos_o: np.ndarray,
     u: Float32,
-    rng: np.random.Generator,
+    gloss_pick: Float32 | None,
 ) -> tuple[Float32, np.ndarray, Float32]:
     """Next direction, the symbol of the sampled term and its wavelength-independent weight."""
     count = len(material)
@@ -978,7 +993,10 @@ def _sample(
         factor[leaf] = 2.0
     gloss = np.flatnonzero(kind == GLOSS)
     if len(gloss):
-        _sample_gloss(gloss, table, material, n, wo, cos_o, u, rng, direction, symbol, factor)
+        assert gloss_pick is not None  # noqa: S101 - drawn where there is gloss
+        _sample_gloss(
+            gloss, table, material, n, wo, cos_o, u, gloss_pick, direction, symbol, factor
+        )
     return direction.astype(np.float32), symbol, factor
 
 
@@ -990,7 +1008,7 @@ def _sample_gloss(
     wo: np.ndarray,
     cos_o: np.ndarray,
     u: np.ndarray,
-    rng: np.random.Generator,
+    gloss_pick: np.ndarray,
     direction: np.ndarray,
     symbol: np.ndarray,
     factor: np.ndarray,
@@ -1017,7 +1035,7 @@ def _sample_gloss(
     diffuse = np.where(ok, cos_i / math.pi * substrate, 0.0)
     value = np.where(ok, value, 0.0)
     total = diffuse + value
-    pick = rng.random(len(index), dtype=np.float32) * total
+    pick = gloss_pick[index] * total
     is_diffuse = pick < diffuse
     is_f0 = ~is_diffuse & (pick < diffuse + value * (1 - s))
     symbol[index] = np.where(

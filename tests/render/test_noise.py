@@ -23,10 +23,11 @@ pytest.importorskip("embreex", reason="the 'render' extra is not installed")
 class Independent:
     """What the nets should pair like: each stratified by itself, in an unrelated random order."""
 
-    def __init__(self, rng, n_pixels, samples):
-        self.net = ScrambledNet(rng, n_pixels, samples)
+    def __init__(self, key, pixels, samples, net):
+        self.net = ScrambledNet(key, pixels, samples, net)
         size = self.net.size
-        self.order = rng.permuted(np.tile(np.arange(size), (n_pixels, 1)), axis=1)
+        rng = np.random.default_rng([key, net])
+        self.order = rng.permuted(np.tile(np.arange(size), (len(pixels), 1)), axis=1)
 
     def points(self, pixel, sample):
         return self.net.points(pixel, self.order[pixel, sample])
@@ -34,8 +35,7 @@ class Independent:
 
 def occupied(make, nets: int, cells: int, pixels: int = 400, samples: int = 64) -> np.ndarray:
     """For each pixel: how many cells of the joint grid of ``nets`` nets hold a sample."""
-    rng = np.random.default_rng(11)
-    built = [make(rng, pixels, samples) for _ in range(nets)]
+    built = [make(11, np.arange(pixels), samples, net) for net in range(nets)]
     out = np.empty(pixels)
     for p in range(pixels):
         pixel, sample = np.full(samples, p), np.arange(samples)
@@ -61,7 +61,7 @@ def test_sky_samples_are_stratified_in_zenith_and_azimuth():
 
     sky = SkyImportance([Uniform()])
     for seed in range(5):
-        net = ScrambledNet(np.random.default_rng(seed), 1, 64)
+        net = ScrambledNet(seed, np.arange(1), 64, 2)
         direction, _ = sky.sample(net.points(np.zeros(64, int), np.arange(64)))
         azimuth = np.degrees(np.arctan2(direction[:, 0], direction[:, 1])) % 360
         # 64 strata of 5.6 degrees: none of 16 sectors can be empty
@@ -145,8 +145,8 @@ def test_noise_falls_with_the_samples_and_the_mean_stays(sky, monkeypatch):
     assert ratio > 7.0, ratio
 
     class Random:
-        def __init__(self, rng, n_pixels, samples):
-            self.rng = rng
+        def __init__(self, key, pixels, samples, net):
+            self.rng = np.random.default_rng([key, net])
 
         def points(self, pixel, sample):
             return self.rng.random((len(pixel), 2), dtype=np.float32)
@@ -231,7 +231,7 @@ def is_a_net(points: np.ndarray) -> bool:
 
 @pytest.mark.parametrize("spp", [4, 16, 64, 256])
 def test_each_noise_group_is_a_net_over_the_pixel(spp):
-    net = ScrambledNet(np.random.default_rng(2), 20, spp)
+    net = ScrambledNet(2, np.arange(20), spp, 0)
     for p in range(20):
         pixel, sample = np.full(spp, p), np.arange(spp)
         group = tracer.noise_groups(net, pixel, sample, 4, spp)
@@ -242,7 +242,7 @@ def test_each_noise_group_is_a_net_over_the_pixel(spp):
 
 
 def test_other_sample_counts_group_by_sample_number():
-    net = ScrambledNet(np.random.default_rng(2), 1, 7)
+    net = ScrambledNet(2, np.arange(1), 7, 0)
     sample = np.arange(7)
     group = tracer.noise_groups(net, np.zeros(7, int), sample, 4, 7)
     assert np.array_equal(group, sample % 4)
