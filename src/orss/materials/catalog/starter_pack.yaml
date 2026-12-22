@@ -467,6 +467,7 @@ gaps:
   roof.asphalt_shingle.light: "one white-granule ECOSTRESS shingle; the class is dark colours only"
   polymer.tarpaulin: "two USGS spectra"
   pavement.gravel: "only DLR image pixels, which do not cover the range"
+  pavement.asphalt_new: "no licensed spectrum of asphalt that its source calls new"
   wall.timber_cladding: "not attempted: cedar shake and plywood only, one source"
 # What each class test also accepts among the other starter classes (any spectrum of a class
 # passing counts), and why. An external test checks this list exactly.

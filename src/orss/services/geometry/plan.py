@@ -40,6 +40,7 @@ _PALETTE = (
     (110, 110, 110),
 )
 _MOST_SHADOWS = 5000
+MAX_PLAN_BYTES = 200_000
 _MOST_LABELS = 12
 
 
@@ -284,6 +285,20 @@ def draw_plan(
         draw.text((x, y), words[:40], fill=ink, font=font)
         y += 22 if words else 10
 
-    buffer = io.BytesIO()
-    canvas.save(buffer, format="PNG", optimize=False)
-    return buffer.getvalue()
+    return _png(canvas)
+
+
+def _png(canvas: Image.Image) -> bytes:
+    """The canvas as a PNG of at most :data:`MAX_PLAN_BYTES`: a busy plan loses colours,
+    then size."""
+    picture = canvas
+    while True:
+        buffer = io.BytesIO()
+        picture.save(buffer, format="PNG", optimize=False)
+        if buffer.tell() <= MAX_PLAN_BYTES or picture.width <= 300:
+            return buffer.getvalue()
+        if picture.mode == "RGB":
+            picture = picture.quantize(colors=64)
+        else:
+            size = (picture.width * 3 // 4, picture.height * 3 // 4)
+            picture = picture.convert("RGB").resize(size).quantize(colors=64)
