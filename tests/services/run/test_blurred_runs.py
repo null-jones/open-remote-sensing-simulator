@@ -202,6 +202,4 @@ def test_a_slanted_edge_through_a_run_has_the_stated_mtf(
     f = np.array([0.125, 0.25, 0.375, 0.5])
     a = np.radians(edge.angle_deg)
     pixel = np.sinc(f * np.cos(a)) * np.sinc(f * np.sin(a))
-    np.testing.assert_allclose(
-        edge.mtf(f), pixel * np.exp(-2 * (np.pi * 0.6 * f) ** 2), atol=0.02
-    )
+    np.testing.assert_allclose(edge.mtf(f), pixel * np.exp(-2 * (np.pi * 0.6 * f) ** 2), atol=0.02)
