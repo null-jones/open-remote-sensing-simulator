@@ -28,9 +28,10 @@ from orss.atmosphere.model import IsotropicSky, SkyBasis
 from orss.core import SpectralGrid
 from orss.errors import RenderError
 from orss.geo import TerrainSurface
+from orss.render import embree_c
 from orss.render.camera import Camera, direction_vector
 from orss.render.histories import Histories
-from orss.render.intersect import make_intersector
+from orss.render.intersect import make_intersector, plan_storage
 from orss.render.scene import RenderScene, SceneLabels
 from orss.render.split import spectra_per_hit
 from orss.render.terrain import TerrainMesh
@@ -136,13 +137,20 @@ _VALUE_BYTES = 20
 #: what the histories of one spectrum that a camera hit is split into take, per pixel: bytes,
 #: and bytes per channel (measured with 8 to 68 spectra, 2 and 10 channels)
 _SPLIT_BYTES, _SPLIT_CHANNEL_BYTES = 700, 130
-#: one triangle of an ordinary mesh flattened into the intersector and the scene arrays, bytes:
-#: 526 measured as the peak of building ``Geometry`` and Embree for a mesh of 1 002 528 triangles
-#: (macOS arm64, 2026-12-22), rounded up
-_TRIANGLE_BYTES = 550
+#: each written-out copy of a triangle in the scene arrays and the intersector, bytes; and each
+#: triangle of a written-out mesh once more, for the mesh as read. Together 550 for a mesh placed
+#: once: 526 measured as the peak of building ``Geometry`` and Embree for 1 002 528 triangles
+#: (macOS arm64, 2026-12-22)
+_TRIANGLE_BYTES, _MESH_TRIANGLE_BYTES = 200, 350
 #: a terrain triangle, held once however many workers: 145 while its intersector is built (of
-#: which Embree's copies and tree 86 to 140) and 13 for the surface (measured, 0.5 to 4 million)
+#: which Embree's copies and tree 86 to 140) and 13 for the surface (measured, 0.5 to 4 million).
+#: The terrain is one mesh of its own and is never instanced
 _TERRAIN_TRIANGLE_BYTES = 200
+#: one triangle of a mesh stored once (instanced route): the mesh as read, the scene arrays of it
+#: and Embree's copy and tree; and one placement (its arrays here and Embree's instance)
+#: Measured on 1.5 million triangles of library trees: 330 as read, 280 in the scene arrays,
+#: 80 in Embree.
+_SHARED_TRIANGLE_BYTES, _PLACEMENT_BYTES = 700, 2_000
 #: camera samples a second on eight cores of an Apple M-series machine, order of magnitude
 _SAMPLES_PER_SECOND = 1.0e6
 
@@ -286,10 +294,25 @@ def estimate_render(
     tiles = -(-camera.rows // settings.tile_size) * -(-camera.cols // settings.tile_size)
     workers = settings.workers or min(os.cpu_count() or 1, 8)
     in_flight = max(1, min(workers, tiles, memory_budget(settings) // each))
-    triangles = sum(len(scene.meshes[i.mesh].faces) for i in scene.instances)
+    plan = plan_storage(
+        [len(m.faces) for m in scene.meshes],
+        [i.mesh for i in scene.instances],
+        np.array([i.matrix[:, :3] for i in scene.instances]).reshape(-1, 3, 3),
+    )
+    flat, shared, placements = plan.flat_triangles, plan.shared_triangles, plan.placements
+    if placements and embree_c.problem() is not None:  # every copy will be written out
+        flat, shared, placements = plan.placed_triangles, 0, 0
+    written = {i.mesh for i in scene.instances}
+    if placements:  # an instanced mesh is in ``shared``, which includes it as read
+        written = {
+            i.mesh for i, one in zip(scene.instances, plan.instanced, strict=True) if not one
+        }
+    read = sum(len(scene.meshes[m].faces) for m in written)
     terrain = terrain or scene.terrain
     ground = 0 if terrain is None else terrain.triangle_count * _TERRAIN_TRIANGLE_BYTES
-    peak = _PROCESS_BYTES + triangles * _TRIANGLE_BYTES + ground + in_flight * each
+    peak = _PROCESS_BYTES + flat * _TRIANGLE_BYTES + ground + in_flight * each
+    peak += read * _MESH_TRIANGLE_BYTES
+    peak += shared * _SHARED_TRIANGLE_BYTES + placements * _PLACEMENT_BYTES
     samples = camera.rows * camera.cols * settings.samples_per_pixel
     speedup = min(in_flight, workers, 8) / 8
     seconds = samples / (_SAMPLES_PER_SECOND * max(speedup, 0.25))
@@ -516,6 +539,9 @@ class Renderer:
         origin = np.array([camera.target_m[0], camera.target_m[1], height])
         geometry = scene.geometry(origin)
         self.intersector = make_intersector(geometry, self.settings.backend)
+        note = getattr(self.intersector, "note", None)
+        if note:
+            self._notes.append(note)
         top = float(geometry.bounds()[1][2])
         ground = None
         if terrain is not None:

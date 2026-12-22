@@ -16,11 +16,13 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from tests.render.render_helpers import WL, curve, parts_scene, plane, settings, z_of_means
+from tests.scene.test_terrain_document import document
 from validation.l1.radiometry import lobe_sky
 
 from orss.atmosphere.model import IsotropicSky
 from orss.errors import OutsideTerrainError, RenderError
 from orss.geo import ElevationGrid, GridCrs, LocalFrame, TerrainSurface, build_terrain, to_utm
+from orss.render import intersect
 from orss.render.camera import Camera
 from orss.render.geometry import TriangleMesh
 from orss.render.intersect import available_backends
@@ -737,3 +739,48 @@ def test_parallel_rays_may_not_start_under_the_ground():
     camera = Camera(64, 64, 4.0, altitude_m=100.0, view_zenith_deg=80.0, projection="orthographic")
     with pytest.raises(RenderError, match="above the ground beneath it"):
         bare(terrain, camera)
+
+
+def test_seated_copies_over_the_instancing_threshold_look_as_when_written_out(monkeypatch):
+    """WP-2.9b and WP-1.18 together: objects are seated on the terrain before their copies are
+    grouped, the terrain itself stays one mesh, and both routes see the same scene."""
+    terrain = terrain_of(slope_towards(90.0, 15.0), 40, 40)
+    boxes = {
+        f"box{n}": {
+            "geometry": {"type": "box", "size_m": [3, 2, 2]},
+            "transform": {
+                "translation_m": [8 * (n % 5) - 16, 8 * (n // 5) - 16, 1.0],
+                "rotation_deg": [0, 0, 13 * n],
+            },
+            "material": "m",
+            "semantic_class": "building",
+            "instance_id": n + 1,
+        }
+        for n in range(25)
+    }
+    spec = SceneSpec.model_validate({**document(), "objects": boxes})
+    camera = nadir(64, 64, 0.75).on_terrain(terrain)
+
+    def render() -> tuple[object, object, float]:
+        scene = compile_scene(spec, seed=3, terrain=terrain)
+        renderer = Renderer(scene, camera, 35.0, 130.0, settings=settings(), terrain=terrain)
+        tile, block = transfer(renderer)
+        heights = [float(i.matrix[2, 3]) for i in scene.instances]
+        assert max(heights) - min(heights) > 6.0  # seated on the slope, not at their z = 1 m
+        route = renderer.provenance().get("intersector")
+        return (tile, block, route)
+
+    flat_tile, flat, flat_route = render()
+    monkeypatch.setattr(intersect, "FLAT_TRIANGLES", 0)
+    monkeypatch.setattr(intersect, "MIN_SAVED_TRIANGLES", 0)
+    tile, block, route = render()
+
+    assert flat_route != "embree-instanced"
+    assert route == "embree-instanced"
+    same = tile.truth.instance_id == flat_tile.truth.instance_id
+    assert same.mean() > 0.995  # rays along an edge may go either way
+    assert set(np.unique(tile.truth.instance_id)) == set(range(26))
+    np.testing.assert_allclose(tile.truth.height_m[same], flat_tile.truth.height_m[same], atol=2e-3)
+    for ours, theirs in ((block.k_dir, flat.k_dir), (block.k_sky, flat.k_sky)):
+        assert ours.mean() == pytest.approx(theirs.mean(), rel=2e-3, abs=0)
+        assert np.mean(np.isclose(ours, theirs, rtol=1e-3, atol=1e-6)) > 0.98
