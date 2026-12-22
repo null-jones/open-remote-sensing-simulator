@@ -728,26 +728,47 @@ With a uniform Lambertian surface the assembly of §4 then equals a solve with t
 
 **Wavelength.** Without gases everything else is smooth, so 32 geometrically spaced wavelengths
 are solved and interpolated (cubic spline of `ln Q` against `ln lambda`). Against solving 210
-wavelengths the error is below 0.01 %, except the sky radiance in one direction, which can be
-1 to 4 % off (the fitted coefficients are less smooth than their sum). 400 to
-2500 nm at 1 nm takes about 3.5 to 4 s on one core of an Apple laptop.
+wavelengths the error in the flux quantities and path radiance is below 0.01 %. 400 to 2500 nm
+at 1 nm takes about 3 s on an Apple laptop.
 
-**Sky radiance basis.** Six non-negative shapes (`radial * angular`, table in `sky.py`):
-isotropic; horizon-brightened aureole; horizon; sun dipole `1 + cos Psi`; grazing aureole;
-low-sky aureole. The aureole is Henyey-Greenstein with the aerosol's `g`. Coefficients are a
-non-negative least-squares fit over the hemisphere, scaled so that `E_diff` is exact. Worst
-values over 400 to 2200 nm and sun zenith 0 to 70 degrees, for irradiance on planes tilted 15 to
-90 degrees at five azimuths, and relative rms radiance:
+**Sky radiance basis** (`sky.py`, `_sky_fit.py`). The first basis is isotropic (the adjacency
+term needs it). The others, up to 8 (`sky_shapes`), are `TabulatedSky`: the solver's own sky at
+wavelengths chosen for the case.
 
-| sky | tilted-plane error / `E_diff` | / global horizontal | radiance rms | isotropic sky: tilt / `E_diff`, rms |
-|---|---|---|---|---|
-| AOD 0.1 | 30 % | 2.6 % | 21 % | 313 %, 97 % |
-| AOD 0.6, omega 0.9, g 0.7 | 8 % | 4.0 % | 28 % | 227 %, 93 % |
+*Table format.* A table `radiance[i][k]`, 13 by 36, dimensionless, `>= 0`, constant in a bin.
 
-At 550 nm, sun 30 degrees, the tilted-plane error is 1 to 2 % of `E_diff`. The large clear-sky
-figure is in the infrared, where the diffuse light is a small part of the total. The rms is
-dominated by the narrow aureole and horizon; a renderer that needs radiance in single
-directions to better than 30 % needs more shapes.
+* Zenith bin `i`, direction the light comes from, has edges
+  0, 10, 20, 30, 40, 50, 60, 68, 74, 79, 83, 86, 88, 90 degrees (lower edge included, 90 in the
+  last bin).
+* Azimuth bin `k` covers `[10k − 5, 10k + 5)` degrees of `azimuth − solar_azimuth`, clockwise:
+  bin 0 is centred on the sun, bin 18 faces away. Every shape is mirror symmetric,
+  `radiance[i][k] == radiance[i][36 − k]`.
+* Each shape is scaled to `horizontal_irradiance_factor = pi`, the sum of
+  `radiance * sky_bin_irradiance_factors()`.
+* Serialised as `{solar_azimuth_deg, zenith_edges_deg, radiance}` under `"tabulated-sky"`.
+* A renderer that bins, per pixel, the response `H[i][k]` to unit radiance from each bin
+  (cosine and visibility included) has `sum_ik radiance[i][k] H[i][k]` for any shape.
+
+*Choice and fit.* The solver's radiance is averaged over each bin (3 by 3 Gauss points). Shapes
+are added one at a time, each the solved wavelength that most reduces the worst plus mean misfit
+over all solved wavelengths. A misfit is the solid-angle-weighted radiance error together with
+the irradiance error of generic walls and canyon floors. Each output wavelength is then fitted
+with non-negative coefficients, scaled so that `E_diff` is exact.
+
+*Error.* Sky irradiance on the surface, against the solver's own unbinned radiance, as a
+fraction of all the light (sky and direct sun) the surface receives; clear is AOD 0.1, hazy AOD
+0.6 with `omega` 0.9; 450, 550, 865 and 1600 nm; sun 30, 60 and 70 degrees. Surfaces: walls
+facing away from and across the sun, roofs tilted 20 and 45 degrees away, street floors with
+`H/W` 0.5, 1 and 2 in both orientations (sun taken as hidden), a canyon wall.
+
+| sky, sun zenith | 30 | 60 | 70 |
+|---|---|---|---|
+| clear | 1.6 % | 3.0 % | 2.7 % |
+| hazy | 1.8 % | 2.7 % | 2.8 % |
+
+In haze from 600 to 700 nm the error of a shaded surface moves by less than 1 % (second
+difference at 5 nm below 0.25 %), so no false spectral features appear. Radiance in a single
+direction is only as good as a 10 degree bin average: the solar aureole is flattened within it.
 
 **Evidence** (tests in `tests/atmosphere/test_discrete_ordinates.py`).
 

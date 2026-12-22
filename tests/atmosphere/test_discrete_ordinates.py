@@ -24,16 +24,16 @@ import numpy as np
 import pytest
 from numpy.polynomial.legendre import leggauss
 from PythonicDISORT.pydisort import pydisort
-from scipy.integrate import dblquad
 
 from orss.atmosphere import (
     AnalyticBackend,
     AtmosphereState,
     DiscreteOrdinatesBackend,
     IsotropicSky,
-    SunSkyShape,
     SunViewGeometry,
     TableCache,
+    TabulatedSky,
+    _sky_fit,
     default_backend,
     sky_basis_from_spec,
     synthetic_solar_irradiance,
@@ -43,6 +43,11 @@ from orss.atmosphere.analytic import (
     diffuse_radiance_downward,
     layer_optics,
     rayleigh_phase_function,
+)
+from orss.atmosphere.sky import (
+    SKY_ZENITH_EDGES_DEG,
+    sky_bin_indices,
+    sky_bin_irradiance_factors,
 )
 from orss.core import SpectralGrid
 from orss.errors import (
@@ -100,8 +105,7 @@ def solver(
     backend: DiscreteOrdinatesBackend = BACKEND,
 ) -> do._Solver:
     profile = do.LayeredAtmosphere(backend.aerosol_scale_height_m)
-    bases = backend._sky_bases(atmosphere, view)
-    return do._Solver(backend, atmosphere, view, profile, altitude, bases)
+    return do._Solver(backend, atmosphere, view, profile, altitude)
 
 
 # ----------------------------------------------------------------------- published values
@@ -223,7 +227,10 @@ def test_gas_absorption_seam_matches_adding_doubling() -> None:
     assert node.diffuse_irradiance == pytest.approx(0.03705576, rel=1e-4, abs=0)
     assert node.upward_diffuse == pytest.approx(0.03795086, rel=1e-4, abs=0)
     assert node.spherical_albedo == pytest.approx(0.06268315, rel=1e-4, abs=0)
-    assert core.factors @ node.sky_coeff == pytest.approx(node.diffuse_irradiance, rel=1e-12, abs=0)
+    factors = sky_bin_irradiance_factors()
+    whole = np.sum(factors * _sky_fit.mirrored(node.sky_bins))
+    # The binned sky carries the flux to the error of treating each bin as flat (0.3 %).
+    assert whole == pytest.approx(node.diffuse_irradiance, rel=5e-3, abs=0)
 
 
 def test_very_strong_absorption_is_dark_and_finite() -> None:
@@ -231,7 +238,7 @@ def test_very_strong_absorption_is_dark_and_finite() -> None:
     node = core.solve(940.0, 60.0 * core.share_r)
     assert 0.0 <= node.path < 1e-3
     assert 0.0 <= node.diffuse_irradiance < 1e-3
-    assert np.isfinite(node.sky_coeff).all()
+    assert np.isfinite(node.sky_bins).all()
 
 
 # ------------------------------------------------------------------------------ limits
@@ -468,101 +475,183 @@ def test_aerosol_scale_height_moves_path_radiance_below_an_aircraft() -> None:
 # ------------------------------------------------------------------------------- sky
 
 
-@pytest.mark.parametrize(
-    ("atmosphere", "sza", "bound"),
-    [
-        (state(), 30.0, 0.07),
-        (state(), 70.0, 0.07),
-        (state(aod_550nm=0.6, aerosol_single_scattering_albedo=0.9), 45.0, 0.05),
-    ],
-    ids=["clear", "clear-low-sun", "hazy"],
-)
-def test_sky_basis_total_is_exact_and_tilted_planes_are_represented(
-    atmosphere: AtmosphereState, sza: float, bound: float
-) -> None:
-    """Irradiance of planes tilted 30, 60 and 90 degrees from the basis and from the solver's
-    own radiance field, as a fraction of the horizontal diffuse irradiance, at 550 nm."""
-    view = geometry(sza=sza, solar_azimuth=130.0)
-    tables = BACKEND.compute(atmosphere, view, around(550.0))
-    core = solver(atmosphere, view)
-    node = core.solve(550.0)
-    toa = tables.solar_irradiance_toa_w_m2_nm[1]
-    e_diff = tables.diffuse_horizontal_irradiance_w_m2_nm()[1]
-    assert e_diff / toa == pytest.approx(node.diffuse_irradiance, rel=1e-12, abs=0)
+def _sky_quadrature() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Gauss points inside every table bin (6 by 6), so that a piecewise-constant table is
+    integrated without error: ``mu``, azimuth from the sun (radians) and solid-angle weights."""
+    x, w = leggauss(6)
+    cosines = np.cos(np.radians(SKY_ZENITH_EDGES_DEG))
+    mu = [0.5 * (a + b) + 0.5 * (a - b) * x for a, b in itertools.pairwise(cosines)]
+    w_mu = [0.5 * (a - b) * w for a, b in itertools.pairwise(cosines)]
+    width = 2.0 * math.pi / 36
+    phi = [width * k + 0.5 * width * x for k in range(36)]
+    w_phi = [0.5 * width * w] * 36
+    return tuple(np.concatenate(v) for v in (mu, w_mu, phi, w_phi))  # type: ignore[return-value]
 
-    boundaries, omega, moments, forward, *_ = core.layers(550.0)
-    out = pydisort(
-        boundaries, omega, moments, core.mu0, 1.0, 0.0, 32,
-        f_arr=forward, NT_cor=True, interpolate_mu=True,
-    )  # fmt: skip
-    x, w = leggauss(40)
-    mu, w_mu = 0.5 * (x + 1.0), 0.5 * w
-    x, w = leggauss(72)
-    from_sun, w_phi = math.pi * (x + 1.0), math.pi * w
-    truth = np.asarray(out[4](-mu, boundaries[-1], from_sun)).reshape(mu.size, from_sun.size)
+
+def _surfaces(mu: np.ndarray, from_sun: np.ndarray) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Name to (cosine weight times visibility over the sky quadrature, outward normal).
+    ``x`` points towards the sun's azimuth; canyons are infinitely long."""
+    sine = np.sqrt(1.0 - mu**2)[:, None]
+    x, y = sine * np.cos(from_sun)[None, :], sine * np.sin(from_sun)[None, :]
+    z = np.broadcast_to(mu[:, None], x.shape)
+    away = np.array([-1.0, 0.0, 0.0])
+    side = np.array([0.0, 1.0, 0.0])
+    up = np.array([0.0, 0.0, 1.0])
+
+    def facing(normal: np.ndarray) -> np.ndarray:
+        cosine = normal[0] * x + normal[1] * y + normal[2] * z
+        return np.asarray(np.clip(cosine, 0.0, None))
+
+    surfaces = {"wall away": (facing(away), away), "wall side": (facing(side), side)}
+    for slope in (20.0, 45.0):
+        t = math.radians(slope)
+        normal = np.array([-math.sin(t), 0.0, math.cos(t)])
+        surfaces[f"roof {slope:.0f} away"] = (facing(normal), normal)
+    for ratio in (0.5, 1.0, 2.0):
+        half = 0.5 / ratio
+        surfaces[f"street across sun H/W {ratio}"] = (z * (np.abs(x) < half * z), up)
+        surfaces[f"street along sun H/W {ratio}"] = (z * (np.abs(y) < half * z), up)
+    # Mid-height on a wall of a canyon of H/W 1: the opposite wall hides z < 0.5 d.n.
+    surfaces["canyon wall away"] = (facing(away) * (z > -0.5 * x), away)
+    return surfaces
+
+
+def _surface_errors(
+    atmosphere: AtmosphereState, sza: float, wavelengths_nm: tuple[float, ...]
+) -> dict[str, np.ndarray]:
+    """Per surface, the error of the tables' sky irradiance relative to all the light (sky and
+    direct sun) that the surface receives, against the solver's own radiance field."""
+    view = geometry(sza=sza, solar_azimuth=130.0)
+    every = np.union1d(np.arange(400.0, 2501.0, 5.0), wavelengths_nm)
+    tables = BACKEND.compute(atmosphere, view, SpectralGrid(every))
+    at = np.searchsorted(every, wavelengths_nm)
+    core = solver(atmosphere, view)
+    mu, w_mu, from_sun, w_phi = _sky_quadrature()
     zenith = np.degrees(np.arccos(mu))[:, None]
     fitted = tables.sky_radiance_w_m2_sr_nm(zenith, 130.0 + np.degrees(from_sun)[None, :])
-    fitted = fitted[..., 1] / toa
     assert np.all(fitted >= 0.0)
     solid = np.outer(w_mu, w_phi)
-    sine = np.sqrt(1.0 - mu**2)[:, None]
-    for slope in np.radians([30.0, 60.0, 90.0]):
-        for facing in np.radians([0.0, 90.0, 180.0]):
-            cosine = sine * np.sin(slope) * np.cos(from_sun - facing) + mu[:, None] * np.cos(slope)
-            difference = np.sum(solid * np.clip(cosine, 0.0, None) * (fitted - truth))
-            assert abs(difference) / node.diffuse_irradiance < bound
+    surfaces = _surfaces(mu, from_sun)
+    sun = np.array([math.sin(math.radians(sza)), 0.0, math.cos(math.radians(sza))])
+    errors = {name: np.zeros(len(wavelengths_nm)) for name in surfaces}
+    sun_z = math.cos(math.radians(sza))
+    for n, (wavelength, index) in enumerate(zip(wavelengths_nm, at, strict=True)):
+        boundaries, omega, moments, forward, *_ = core.layers(wavelength)
+        out = pydisort(
+            boundaries, omega, moments, core.mu0, 1.0, 0.0, 32,
+            f_arr=forward, NT_cor=True, interpolate_mu=True,
+        )  # fmt: skip
+        truth = np.asarray(out[4](-mu, boundaries[-1], from_sun % (2.0 * math.pi)))
+        truth = truth.reshape(mu.size, from_sun.size)
+        toa = tables.solar_irradiance_toa_w_m2_nm[index]
+        direct = tables.direct_horizontal_irradiance_w_m2_nm()[index] / toa / sun_z
+        for name, (weight, normal) in surfaces.items():
+            sky = np.sum(solid * weight * truth)
+            # The sun is taken as hidden in the street canyons, which only raises the error.
+            lit = 0.0 if "street" in name else max(float(normal @ sun), 0.0) * direct
+            difference = np.sum(solid * weight * (fitted[..., index] / toa - truth))
+            errors[name][n] = difference / (sky + lit)
+    return errors
+
+
+CLEAR = state()
+HAZY = state(aod_550nm=0.6, aerosol_single_scattering_albedo=0.9)
+
+
+@pytest.mark.parametrize("atmosphere", [CLEAR, HAZY], ids=["clear", "hazy"])
+@pytest.mark.parametrize("sza", [30.0, 60.0, 70.0])
+def test_shaded_surfaces_receive_the_right_sky_irradiance(
+    atmosphere: AtmosphereState, sza: float
+) -> None:
+    """Street canyons, walls and roofs facing away from the sun at four wavelengths. The
+    reviewer's target is about 3.4 % of the light received with 8 tabulated shapes; the worst
+    case measured here is 3.0 % (clear, 60 degrees, 1600 nm, street of H/W 0.5)."""
+    errors = _surface_errors(atmosphere, sza, (450.0, 550.0, 865.0, 1600.0))
+    worst = {name: float(np.abs(e).max()) for name, e in errors.items()}
+    assert max(worst.values()) < 0.04, worst
+
+
+def test_shaded_surface_spectra_are_smooth_in_wavelength() -> None:
+    """In haze the sky's shape changes slowly with wavelength, so the error on a shaded surface
+    must too: no jump as the fit moves from one tabulated shape to another."""
+    wavelengths = tuple(float(w) for w in range(600, 701, 5))
+    errors = _surface_errors(HAZY, 60.0, wavelengths)
+    for name in ("wall away", "roof 45 away", "street across sun H/W 1.0", "canyon wall away"):
+        assert np.ptp(errors[name]) < 0.01, name
+        assert np.abs(np.diff(errors[name], n=2)).max() < 0.003, name
 
 
 def test_sky_bases_are_isotropic_first_with_exact_irradiance_factors() -> None:
     view = geometry(sza=55.0, solar_azimuth=200.0)
-    bases = BACKEND._sky_bases(state(aerosol_asymmetry=0.6), view)
+    tables = BACKEND.compute(state(), view, SpectralGrid.regular(400.0, 2500.0, 25.0))
+    bases = tables.sky_bases
     assert bases[0] == IsotropicSky()
-    assert len(bases) == 6
+    assert len(bases) == 9
     for basis in bases[1:]:
-
-        def integrand(azimuth: float, mu: float, shape: SunSkyShape = basis) -> float:
-            zenith = math.degrees(math.acos(mu))
-            return float(shape.evaluate(zenith, math.degrees(azimuth))) * mu
-
-        expected, _ = dblquad(integrand, 0.0, 1.0, 0.0, 2 * math.pi, epsrel=1e-9, epsabs=0)
-        assert basis.horizontal_irradiance_factor == pytest.approx(expected, rel=1e-7, abs=0)
+        assert isinstance(basis, TabulatedSky)
+        assert basis.horizontal_irradiance_factor == pytest.approx(math.pi, rel=1e-12, abs=0)
         assert sky_basis_from_spec(basis.name, basis.to_spec()) == basis
-        assert np.all(basis.evaluate([0.0, 45.0, 90.0], [[0.0], [200.0], [20.0]]) >= 0.0)
+        table = basis.table
+        np.testing.assert_allclose(table[:, 1:], table[:, :0:-1], rtol=0, atol=1e-12)
+        assert basis.evaluate(45.0, 200.0) == table[4, 0]
+    assert np.all(tables.sky_radiance_coeff_w_m2_sr_nm >= 0.0)
+    few = DiscreteOrdinatesBackend(SUN, sky_shapes=2).compute(
+        state(), view, SpectralGrid.regular(400.0, 2500.0, 25.0)
+    )
+    assert len(few.sky_bases) == 3
+
+
+def test_tabulated_sky_bins() -> None:
+    """Azimuth bin 0 is centred on the sun, clockwise; zenith edges belong to the upper bin."""
+    i, k = sky_bin_indices(
+        [0.0, 10.0, 89.0, 90.0], [100.0 + 4.9, 100.0 + 5.1, 100.0 - 5.1, 280.0], 100.0
+    )
+    assert i.tolist() == [0, 1, 12, 12]
+    assert k.tolist() == [0, 1, 35, 18]
+    factors = sky_bin_irradiance_factors()
+    assert factors.sum() == pytest.approx(math.pi, rel=1e-12, abs=0)
+    flat = TabulatedSky(0.0, np.ones((13, 36)).tolist())
+    assert flat.evaluate([[0.0], [90.0]], [1.0, 2.0, 3.0]).shape == (2, 3)
 
 
 def test_sky_basis_is_known_to_a_process_that_has_not_imported_it() -> None:
     code = (
         "from orss.atmosphere.model import sky_basis_from_spec;"
-        "sky_basis_from_spec('sun-sky', dict(radial='flat', angular='dipole',"
-        " solar_zenith_deg=1.0, solar_azimuth_deg=2.0))"
+        "from_spec = dict(solar_azimuth_deg=2.0, radiance=[[1.0] * 36] * 13,"
+        f" zenith_edges_deg={list(SKY_ZENITH_EDGES_DEG)});"
+        "sky_basis_from_spec('tabulated-sky', from_spec)"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
 @pytest.mark.parametrize(
-    "changes",
+    ("azimuth", "table"),
     [
-        {"radial": "steep"},
-        {"angular": "cube"},
-        {"solar_zenith_deg": 90.0},
-        {"asymmetry": 1.0},
+        (360.0, [[1.0] * 36] * 13),
+        (-1.0, [[1.0] * 36] * 13),
+        (0.0, [[1.0] * 36] * 12),
+        (0.0, [[1.0] * 35] * 13),
+        (0.0, [[-1.0] * 36] * 13),
+        (0.0, [[math.inf] * 36] * 13),
+        (0.0, [["a"] * 36] * 13),
     ],
 )
-def test_sky_shape_refuses_invalid_values(changes: dict[str, object]) -> None:
-    values: dict[str, object] = {
-        "radial": "flat",
-        "angular": "dipole",
-        "solar_zenith_deg": 30.0,
-        "solar_azimuth_deg": 0.0,
-    }
+def test_tabulated_sky_refuses_invalid_values(azimuth: float, table: object) -> None:
     with pytest.raises(InvalidSkyBasisSpecError):
-        SunSkyShape(**(values | changes))  # type: ignore[arg-type]
+        TabulatedSky(azimuth, table)  # type: ignore[arg-type]
+
+
+def test_tabulated_sky_spec_refuses_other_bins() -> None:
+    spec = TabulatedSky(0.0, [[1.0] * 36] * 13).to_spec()
+    for bad in (spec | {"zenith_edges_deg": [0.0, 90.0]}, spec | {"extra": 1}, {}):
+        with pytest.raises(InvalidSkyBasisSpecError):
+            sky_basis_from_spec("tabulated-sky", bad)
 
 
 @pytest.mark.parametrize(("zenith", "azimuth"), [(91.0, 0.0), (-1.0, 0.0), (10.0, math.nan)])
-def test_sky_shape_refuses_invalid_directions(zenith: float, azimuth: float) -> None:
+def test_tabulated_sky_refuses_invalid_directions(zenith: float, azimuth: float) -> None:
     with pytest.raises(InvalidGeometryError):
-        SunSkyShape("low", "none", 30.0, 0.0).evaluate(zenith, azimuth)
+        TabulatedSky(0.0, [[1.0] * 36] * 13).evaluate(zenith, azimuth)
 
 
 # ------------------------------------------------------- interpolation, cache, interface
@@ -624,6 +713,8 @@ def test_tables_state_their_method_and_survive_cache_and_pickle(tmp_path: "objec
         {"streams": 66},
         {"wavelength_nodes": 3},
         {"wavelength_nodes": 8.0},
+        {"sky_shapes": 0},
+        {"sky_shapes": 13},
     ],
 )
 def test_backend_refuses_invalid_settings(settings: dict[str, float]) -> None:
@@ -634,9 +725,9 @@ def test_backend_refuses_invalid_settings(settings: dict[str, float]) -> None:
 def test_every_setting_changes_the_version() -> None:
     versions = {
         DiscreteOrdinatesBackend(SUN, **settings).version  # type: ignore[arg-type]
-        for settings in ({}, {"streams": 16}, {"wavelength_nodes": 16})
+        for settings in ({}, {"streams": 16}, {"wavelength_nodes": 16}, {"sky_shapes": 6})
     }
-    assert len(versions) == 3
+    assert len(versions) == 4
 
 
 @pytest.mark.parametrize(

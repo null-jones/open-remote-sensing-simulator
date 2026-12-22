@@ -27,9 +27,9 @@ from numpy.polynomial.legendre import leggauss
 from numpy.typing import NDArray
 from PythonicDISORT.pydisort import pydisort
 from scipy.interpolate import CubicSpline, PchipInterpolator
-from scipy.optimize import nnls
 
 from orss.atmosphere._common import real_scalar
+from orss.atmosphere._sky_fit import SkyFit, bin_sky, sample_points
 from orss.atmosphere.analytic import (
     MAX_ZENITH_DEG,
     RAYLEIGH_SECOND_MOMENT,
@@ -43,7 +43,7 @@ from orss.atmosphere.model import (
     SkyBasis,
     SunViewGeometry,
 )
-from orss.atmosphere.sky import SunSkyShape
+from orss.atmosphere.sky import TabulatedSky
 from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.core import SpectralGrid
 from orss.errors import (
@@ -76,8 +76,8 @@ _AEROSOL_QUANTILES = (0.75, 0.5, 0.25, 0.1, 0.02)
 _LEVEL_MERGE_M = 1.0
 
 _SKY_ERROR_TEXT = (
-    "sky radiance fitted by six shapes (rms about 20 to 30 percent in radiance; a shaded "
-    "surface can be a third wrong)"
+    "sky radiance tabulated in 13 by 36 bins from the solver's own at chosen wavelengths "
+    "(irradiance on shaded surfaces within about 3 percent of the light they receive)"
 )
 
 # US Standard Atmosphere 1976: base geopotential height (m) and lapse rate (K/m) of each layer.
@@ -223,7 +223,7 @@ class _Node:
     diffuse_irradiance: float
     upward_diffuse: float
     spherical_albedo: float
-    sky_coeff: FloatArray
+    sky_bins: FloatArray
 
 
 def _interpolate(nodes_nm: FloatArray, values: FloatArray, wavelength_nm: FloatArray) -> FloatArray:
@@ -250,9 +250,10 @@ class DiscreteOrdinatesBackend:
     spherical albedo), both over a black surface. Nodes are spaced geometrically in wavelength
     and the results interpolated; direct transmittances are computed at every wavelength.
 
-    Sky radiance is fitted (non-negative least squares over the hemisphere) by the isotropic
-    basis and five :class:`~orss.atmosphere.sky.SunSkyShape`, then scaled so that the diffuse
-    horizontal irradiance equals the solver's.
+    The sky basis is the isotropic shape and up to ``sky_shapes``
+    :class:`~orss.atmosphere.sky.TabulatedSky`, the solver's own sky at wavelengths chosen for
+    the case. Every wavelength is fitted to them with non-negative coefficients whose diffuse
+    horizontal irradiance is the solver's.
 
     Attributes:
         solar_1au: solar irradiance at 1 AU (see
@@ -261,6 +262,7 @@ class DiscreteOrdinatesBackend:
         streams: number of discrete ordinates, even, in [8, 64].
         wavelength_nodes: number of wavelengths solved, in [4, 4000]; a grid with no more
             wavelengths is solved at every one.
+        sky_shapes: largest number of tabulated sky shapes, in [1, 12].
 
     Raises:
         InvalidAnalyticArgumentError: a setting outside its range.
@@ -270,6 +272,7 @@ class DiscreteOrdinatesBackend:
     aerosol_scale_height_m: float = 2000.0
     streams: int = 32
     wavelength_nodes: int = 32
+    sky_shapes: int = 8
 
     def __post_init__(self) -> None:
         height = real_scalar(
@@ -282,7 +285,11 @@ class DiscreteOrdinatesBackend:
             error=InvalidAnalyticArgumentError,
         )
         object.__setattr__(self, "aerosol_scale_height_m", height)
-        for name, lo, hi in (("streams", 8, 64), ("wavelength_nodes", 4, 4000)):
+        for name, lo, hi in (
+            ("streams", 8, 64),
+            ("wavelength_nodes", 4, 4000),
+            ("sky_shapes", 1, 12),
+        ):
             value = getattr(self, name)
             if not isinstance(value, int) or not lo <= value <= hi:
                 raise InvalidAnalyticArgumentError(
@@ -301,8 +308,8 @@ class DiscreteOrdinatesBackend:
         """Algorithm version, the solver's version, every setting that changes the output, and
         the solar digest."""
         return (
-            f"2+PythonicDISORT{package_version('PythonicDISORT')}"
-            f"+H{self.aerosol_scale_height_m!r}+s{self.streams}+n{self.wavelength_nodes}"
+            f"3+PythonicDISORT{package_version('PythonicDISORT')}"
+            f"+H{self.aerosol_scale_height_m!r}+s{self.streams}+n{self.wavelength_nodes}+k{self.sky_shapes}"
             f"+{self.solar_1au.digest()[:12]}"
         )
 
@@ -320,25 +327,6 @@ class DiscreteOrdinatesBackend:
                 f"{self.aerosol_scale_height_m:g} m"
             )
         return "; ".join(parts)
-
-    def _sky_bases(self, state: AtmosphereState, geometry: SunViewGeometry) -> tuple[SkyBasis, ...]:
-        def shape(radial: str, angular: str) -> SunSkyShape:
-            return SunSkyShape(
-                radial,
-                angular,
-                geometry.solar_zenith_deg,
-                geometry.solar_azimuth_deg,
-                state.aerosol_asymmetry if angular == "aureole" else 0.0,
-            )
-
-        return (
-            IsotropicSky(),
-            shape("horizon", "aureole"),
-            shape("horizon", "none"),
-            shape("flat", "dipole"),
-            shape("grazing", "aureole"),
-            shape("low", "aureole"),
-        )
 
     def compute(
         self, state: AtmosphereState, geometry: SunViewGeometry, grid: SpectralGrid
@@ -397,20 +385,28 @@ class DiscreteOrdinatesBackend:
         else:
             nodes_nm = np.geomspace(wavelength[0], wavelength[-1], self.wavelength_nodes)
             nodes_nm[0], nodes_nm[-1] = wavelength[0], wavelength[-1]
-        bases = self._sky_bases(state, geometry)
-        solver = _Solver(self, state, geometry, profile, altitude, bases)
+        solver = _Solver(self, state, geometry, profile, altitude)
         solved = [solver.solve(float(node)) for node in nodes_nm]
 
         def spectral(values: list[float]) -> FloatArray:
             return _interpolate(nodes_nm, np.array(values), wavelength)
 
         e_diff = spectral([n.diffuse_irradiance for n in solved])
-        coeff = np.stack(
-            [spectral([float(n.sky_coeff[j]) for n in solved]) for j in range(len(bases))]
+        fit = SkyFit(
+            np.stack([n.sky_bins for n in solved]),
+            np.array([n.diffuse_irradiance for n in solved]),
+            self.sky_shapes,
         )
-        factors = np.array([basis.horizontal_irradiance_factor for basis in bases])
-        total = factors @ coeff
-        coeff *= np.where(total > 0.0, e_diff / np.where(total > 0.0, total, 1.0), 0.0)
+        targets = fit.targets
+        if nodes_nm.size != wavelength.size:
+            targets = CubicSpline(np.log(nodes_nm), targets, axis=0)(np.log(wavelength))
+        coeff = fit.coefficients(targets, e_diff)
+        azimuth = geometry.solar_azimuth_deg
+        bases: tuple[SkyBasis, ...] = (
+            IsotropicSky(),
+            *(TabulatedSky(azimuth, shape.tolist()) for shape in fit.shapes),
+        )
+
         # The diffuse part alone is interpolated: the direct part is exact at every wavelength.
         t_diffuse = np.minimum(spectral([n.upward_diffuse for n in solved]), 1.0 - t_up)
 
@@ -444,7 +440,6 @@ class _Solver:
         geometry: SunViewGeometry,
         profile: LayeredAtmosphere,
         altitude_m: float | None,
-        bases: tuple[SkyBasis, ...],
     ) -> None:
         self.state = state
         self.streams = backend.streams
@@ -478,20 +473,6 @@ class _Solver:
         self.chi_a = g ** np.arange(count, dtype=np.float64)
         self.chi_r = np.zeros(count)
         self.chi_r[0], self.chi_r[2] = 1.0, RAYLEIGH_SECOND_MOMENT
-
-        # Quadrature of the sky over (mu, azimuth from the sun in (0, pi); the sky is even).
-        x_mu, w_mu = leggauss(32)
-        x_phi, w_phi = leggauss(36)
-        self.sky_mu = 0.5 * (x_mu + 1.0)
-        self.sky_phi = 0.5 * math.pi * (x_phi + 1.0)
-        solid = np.outer(0.5 * w_mu, math.pi * w_phi)
-        self.sqrt_solid = np.sqrt(solid).ravel()
-        zenith = np.degrees(np.arccos(self.sky_mu))[:, np.newaxis]
-        azimuth = geometry.solar_azimuth_deg + np.degrees(self.sky_phi)[np.newaxis, :]
-        self.design = np.stack(
-            [basis.evaluate(zenith, azimuth).ravel() * self.sqrt_solid for basis in bases], axis=1
-        )
-        self.factors = np.array([basis.horizontal_irradiance_factor for basis in bases])
 
     def layers(
         self, wavelength_nm: float, absorption: FloatArray | None = None
@@ -570,24 +551,10 @@ class _Solver:
         diffuse = max(float(np.ravel(sun[2](bottom)[0])[0]), 0.0)
         albedo = min(max(float(np.ravel(lit[2](bottom)[0])[0]) / math.pi, 0.0), 1.0)
 
-        sky = np.asarray(sun[4](-self.sky_mu, bottom, self.sky_phi), dtype=np.float64)
-        target = np.maximum(sky.reshape(self.sky_mu.size, self.sky_phi.size), 0.0).ravel()
-        target = target * self.sqrt_solid
-        return _Node(path, diffuse, upward_diffuse, albedo, self._fit(target, diffuse))
-
-    def _fit(self, target: FloatArray, diffuse: float) -> FloatArray:
-        """Non-negative coefficients with the diffuse irradiance imposed by a heavily weighted
-        extra equation (and made exact by the final scaling)."""
-        if diffuse <= 0.0:
-            return np.zeros(self.factors.size)
-        # In units of the diffuse irradiance, so that the solver's tolerances are scale free.
-        weight = 1e3 * float(np.linalg.norm(target)) / diffuse
-        matrix = np.vstack([self.design, weight * self.factors])
-        right = np.append(target / diffuse, weight)
-        coeff, _ = nnls(matrix, right, maxiter=200)
-        total = float(self.factors @ coeff)
-        result: FloatArray = coeff * (diffuse / total)
-        return result
+        mu, from_sun, _, _ = sample_points()
+        sky = np.asarray(sun[4](-mu, bottom, from_sun), dtype=np.float64)
+        sky_bins = bin_sky(np.maximum(sky.reshape(mu.size, from_sun.size), 0.0))
+        return _Node(path, diffuse, upward_diffuse, albedo, sky_bins)
 
 
 def _value(array: object) -> float:

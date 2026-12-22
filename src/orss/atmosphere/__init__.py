@@ -10,8 +10,8 @@
 * :class:`Backend`: the protocol every atmosphere code implements;
   :class:`NoAtmosphereBackend` is the no-atmosphere limit and
   :class:`~orss.atmosphere.discrete_ordinates.DiscreteOrdinatesBackend`, the multiple-scattering
-  backend and the default (:func:`default_backend`), with the sun-relative sky shapes
-  :class:`~orss.atmosphere.sky.SunSkyShape`; and
+  backend and the default (:func:`default_backend`), with its tabulated sky shapes
+  :class:`~orss.atmosphere.sky.TabulatedSky`; and
   :class:`~orss.atmosphere.analytic.AnalyticBackend`, the single-scattering **preview**.
 * :class:`SkyBasis`, :class:`IsotropicSky` and the registry :func:`register_sky_basis` /
   :func:`sky_basis_from_spec`: the angular sky shapes, identified by name and spec.
@@ -60,7 +60,7 @@ if TYPE_CHECKING:
         register_sky_basis,
         sky_basis_from_spec,
     )
-    from orss.atmosphere.sky import SunSkyShape
+    from orss.atmosphere.sky import TabulatedSky
     from orss.atmosphere.solar_irradiance import (
         SolarSpectrum,
         load_solar_irradiance_text,
@@ -88,9 +88,9 @@ __all__ = [
     "SkyBasis",
     "SolarPosition",
     "SolarSpectrum",
-    "SunSkyShape",
     "SunViewGeometry",
     "TableCache",
+    "TabulatedSky",
     "angles_from_vector",
     "cache_key",
     "default_backend",
@@ -107,7 +107,7 @@ __all__ = [
 _EXPORTS: dict[str, str] = {
     "AnalyticBackend": "orss.atmosphere.analytic",
     "DiscreteOrdinatesBackend": "orss.atmosphere.discrete_ordinates",
-    "SunSkyShape": "orss.atmosphere.sky",
+    "TabulatedSky": "orss.atmosphere.sky",
     "default_backend": "orss.atmosphere.discrete_ordinates",
     "CACHE_FORMAT_VERSION": "orss.atmosphere.cache",
     "TableCache": "orss.atmosphere.cache",
