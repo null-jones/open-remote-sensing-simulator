@@ -669,9 +669,11 @@ function AboutScene({ info }: { info: Info }) {
           : 'There is no sun here, so nothing casts a shadow.'}
       </p>
       <p>
-        Colours are those of each reflectance in daylight. Exposure 0 is as bright as the simulated
-        picture: a level surface of reflectance 0.4 in full sun is white. One stop up doubles the
-        light and clips what is brightest.
+        Colours are those of each reflectance in daylight. Exposure 0 is about as bright as the
+        simulated picture: a level surface of reflectance 0.4 in full sun is white. One stop up
+        doubles the light and clips what is brightest. The two differ where the picture is mostly
+        much brighter than that, whose own exposure is then lower, and under haze, which the preview
+        does not draw.
       </p>
       <p>
         The ground is drawn {formatLength(ground.extent_m[2] - ground.extent_m[0])} by{' '}

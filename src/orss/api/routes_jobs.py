@@ -26,6 +26,7 @@ from orss.services.jobs import (
     JobStatus,
     OperationInfo,
 )
+from orss.services.projects import get_document
 from orss.services.run.picture import picture_version
 from orss.services.run.preview import JobPreview, PreviewStatus, job_preview
 
@@ -53,8 +54,10 @@ def estimate_of_run(
     slug: str, name: str, body: EstimateRequest, context: ContextDep
 ) -> CostEstimate | None:
     """The estimate of a job on the saved run ``name``: what submitting it would be told."""
+    root = context.project(slug)
+    get_document(root, "run", name)  # a run that is not there is not found, as for its check
     return context.runner.estimate(
-        body.operation, body.parameters, project_root=context.project(slug), run_name=name
+        body.operation, body.parameters, project_root=root, run_name=name
     )
 
 

@@ -298,11 +298,21 @@ interface Parameter {
   max?: number;
 }
 
-/** A time estimate in words. */
-const about = (seconds: number) =>
-  seconds < 45
-    ? `About ${seconds.toFixed(0)} s`
-    : `About ${Math.max(1, Math.round(seconds / 60))} min`;
+/** A time estimate in words: the range, where the server gives one. */
+function about(seconds: number, most: number | null | undefined) {
+  // the units of the server's own line (orss.services.run.estimate)
+  const unit = (s: number) => (s < 90 ? 's' : s < 5400 ? 'min' : 'h');
+  const value = (s: number, u: string) =>
+    u === 's'
+      ? String(Math.max(1, Math.round(s)))
+      : u === 'min'
+        ? String(Math.max(1, Math.round(s / 60)))
+        : (s / 3600).toFixed(1);
+  const text = (s: number) => `${value(s, unit(s))} ${unit(s)}`;
+  if (most == null || text(most) === text(seconds)) return `About ${text(seconds)}`;
+  const from = unit(seconds) === unit(most) ? value(seconds, unit(most)) : text(seconds);
+  return `${from} to ${text(most)}`;
+}
 
 function parameters(operation: Operation): Parameter[] {
   const schema = operation.parameters_schema as {
@@ -514,7 +524,7 @@ function StartJob({ slug }: { slug: string }) {
       </label>
       {estimate.data?.time_s != null && (
         <p className="muted" role="status">
-          {about(estimate.data.time_s)}
+          {about(estimate.data.time_s, estimate.data.time_max_s)}
         </p>
       )}
       {submit.error && <Failure title="Not started." error={submit.error} />}

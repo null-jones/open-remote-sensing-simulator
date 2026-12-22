@@ -6,12 +6,17 @@ are copied beside the scene; without one it parks fewer simple cars and plants n
 """
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
 
+from orss.atmosphere.sun import solar_position
 from orss.errors import AssetLibraryError
+from orss.scene.recipes.assets import AssetLibrary
 from orss.services.catalog import get_example
 from orss.services.projects import save_document
-from orss.services.recipes import asset_library, save_recipe
+from orss.services.recipes import asset_library, recipe_document, save_recipe
 
 __all__ = ["CarParkExample", "save_car_park_example"]
 
@@ -22,6 +27,10 @@ _SIMPLE_OCCUPANCY = 0.35
 """Share of bays with a car when the cars are simple shapes: enough to show what a car park
 is, few enough that the shapes do not fill the picture. It plants no ball-shaped trees either."""
 
+_TIME_UTC = "2024-06-21T10:30:00Z"
+_LATITUDE_DEG = 51.5
+_LONGITUDE_DEG = -0.1
+
 _RUN = f"""\
 kind: run
 schema_version: 0
@@ -31,8 +40,8 @@ scene: {{path: scenes/{NAME}.yaml}}
 sensor: {{path: sensors/{SENSOR}.yaml}}
 atmosphere: {{preset: midlatitude_summer_clear}}
 acquisition:
-  time_utc: "2024-06-21T10:30:00Z"
-  place: {{latitude_deg: 51.5, longitude_deg: -0.1}}
+  time_utc: "{_TIME_UTC}"
+  place: {{latitude_deg: {_LATITUDE_DEG}, longitude_deg: {_LONGITUDE_DEG}}}
   view_zenith_deg: 10
   view_azimuth_deg: 90
   sensor_altitude_m: 90
@@ -54,24 +63,53 @@ class CarParkExample:
 def save_car_park_example(root: str | os.PathLike[str], *, author: str) -> CarParkExample:
     """Write the sensor, scene and run of the car park example into the project ``root``.
 
-    The asset library is that of ``$ORSS_ASSET_LIBRARY``, if any. One that cannot be read is
-    treated as none: the example must still open, and the library's own commands say what is
-    wrong with it.
+    The asset library is that of ``$ORSS_ASSET_LIBRARY``, if any. One that cannot be read,
+    whole or in one of the files the scene needs, is treated as none: the example must still
+    open, and the library's own commands say what is wrong with it. A library without vehicle
+    models gives the simple cars, and as few of them.
 
     Raises:
         RevisionConflictError: the project already holds one of the documents.
     """
-    try:
-        library = asset_library()
-    except AssetLibraryError:
-        library = None
     message = "From the car park example"
     sensor = get_example("sensor", SENSOR).text
+    # everything that could refuse is asked first, so that nothing is left half written
+    save_document(root, "sensor", SENSOR, sensor, author=author, dry_run=True)
+    save_document(root, "run", NAME, _RUN, author=author, dry_run=True)
+
+    def scene(library: AssetLibrary | None) -> bool:
+        """Save the scene; whether its cars are the library's models."""
+        models = _has_vehicle_models(recipe_document("car_park", {}, library).document)
+        parameters: dict[str, object] = {}
+        if not models:
+            parameters = {"occupancy": _SIMPLE_OCCUPANCY, "ball_trees": False}
+        save_recipe(root, NAME, "car_park", parameters, author=author, library=library,
+                    message=message, sun=_sun())  # fmt: skip
+        return models
+
+    try:
+        library = asset_library()
+        models = scene(library)
+    except AssetLibraryError:
+        models = scene(None)
     save_document(root, "sensor", SENSOR, sensor, author=author, message=message)
-    parameters: dict[str, object] = {}
-    if library is None:
-        parameters = {"occupancy": _SIMPLE_OCCUPANCY, "ball_trees": False}
-    save_recipe(root, NAME, "car_park", parameters, author=author, library=library,
-                message=message)  # fmt: skip
     save_document(root, "run", NAME, _RUN, author=author, message=message)
-    return CarParkExample(NAME, library is not None)
+    return CarParkExample(NAME, models)
+
+
+def _has_vehicle_models(scene: Mapping[str, Any]) -> bool:
+    return any(
+        o.get("semantic_class") == "vehicle" and o["geometry"]["type"] == "mesh"
+        for o in scene["objects"].values()
+        if "geometry" in o
+    )
+
+
+def _sun() -> dict[str, object]:
+    """The sun of the run's time and place, so that the scene and its run say the same."""
+    position = solar_position(datetime.fromisoformat(_TIME_UTC), _LATITUDE_DEG, _LONGITUDE_DEG, 0.0)
+    return {
+        "type": "angles",
+        "solar_zenith_deg": round(float(position.solar_zenith_deg), 2),
+        "solar_azimuth_deg": round(float(position.solar_azimuth_deg), 2),
+    }

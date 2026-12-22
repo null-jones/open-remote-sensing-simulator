@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 
 import { api, unwrap } from '../api/client';
 import { Link, projectHref, when } from '../components/ui';
+import { imageUrl } from '../viewer/layers';
+import { quicklookOf } from '../viewer/useDisplay';
 
 export function Simulated({ slug, run }: { slug: string; run: string }) {
   const found = useQuery({
@@ -31,7 +33,15 @@ export function Simulated({ slug, run }: { slug: string; run: string }) {
           product.layers.find((l) => l === 'radiance') ??
           product.layers.find((l) => l === 'reflectance') ??
           product.layers[0];
-        if (layer) return { product, layer, finished: job.finished_utc };
+        if (!layer) continue;
+        // The radiance is drawn with the stretch of the run's quicklook.png, as Images does.
+        const detail = await unwrap(
+          api.GET('/api/v1/projects/{slug}/products/{product_id}', {
+            params: { path: { slug, product_id: product.product_id } },
+          }),
+        );
+        const quicklook = layer === 'radiance' ? quicklookOf(detail) : undefined;
+        return { product, layer, quicklook, finished: job.finished_utc };
       }
       return null;
     },
@@ -49,7 +59,13 @@ export function Simulated({ slug, run }: { slug: string; run: string }) {
           <img
             className="view3d-simulated"
             alt={`Simulated ${last.layer} of run ${run}`}
-            src={`/api/v1/projects/${encodeURIComponent(slug)}/products/${encodeURIComponent(last.product.product_id)}/layers/${encodeURIComponent(last.layer)}/image.png?max_dim=512`}
+            src={imageUrl(slug, last.product.product_id, last.layer, 'image.png', {
+              band: last.quicklook?.bands,
+              lo: last.quicklook?.radiance_white_w_m2_sr_nm.map(() => 0),
+              hi: last.quicklook?.radiance_white_w_m2_sr_nm,
+              gamma: last.quicklook?.gamma,
+              max_dim: 512,
+            })}
           />
           <p className="small muted">
             {last.finished && <>Made {when(last.finished)}. </>}The document may have changed since.{' '}

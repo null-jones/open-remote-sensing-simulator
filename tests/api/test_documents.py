@@ -7,6 +7,9 @@ import httpx
 import pytest
 from apihelpers import EXAMPLES, Server
 
+from orss.services.jobs import OperationRegistry
+from orss.services.run.job import register_run_operation
+
 SCENE = (EXAMPLES / "scenes" / "flat_site.yaml").read_text()
 RUN = (EXAMPLES / "flat_site_sentinel2.run.yaml").read_text()
 
@@ -219,3 +222,37 @@ def test_the_car_park_example_and_its_estimate(
         assert of_run.json()["time_s"] > 0
         nowhere = client.post("/projects/nope/runs/car_park/estimate", json=body)
         assert nowhere.status_code == 404, nowhere.text
+
+
+def test_the_estimate_route_passes_the_run_and_the_parameters(
+    start_server: Callable[..., Server], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ORSS_ASSET_LIBRARY", raising=False)
+    builtins = OperationRegistry.with_builtins
+
+    def with_render_run() -> OperationRegistry:
+        registry = builtins()
+        register_run_operation(registry)  # the real render.run, as `orss serve` has it
+        return registry
+
+    monkeypatch.setattr(OperationRegistry, "with_builtins", with_render_run)
+    server = start_server(test_operations=True)
+    with server.client(base_url=server.url + "/api/v1") as client:
+        assert client.post("/projects", json={"slug": "first", "name": "First"}).status_code == 201
+        assert client.post("/projects/first/examples/car-park").status_code == 201
+        url = "/projects/first/runs/car_park/estimate"
+
+        def estimate(preview: bool) -> dict:
+            body = {"operation": "render.run", "parameters": {"preview": preview}}
+            answer = client.post(url, json=body)
+            assert answer.status_code == 200, answer.text
+            return answer.json()
+
+        preview, full = estimate(True), estimate(False)
+        assert "320 x 240 pixels" in preview["basis"]  # this run's, not an order of magnitude
+        assert full["basis"] != preview["basis"]
+        assert preview["time_max_s"] > preview["time_s"] > 0
+        missing = client.post(
+            "/projects/first/runs/none/estimate", json={"operation": "render.run"}
+        )
+        assert missing.status_code == 404, missing.text

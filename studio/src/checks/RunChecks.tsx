@@ -66,9 +66,9 @@ function SimpleShapes() {
       <span className="ui">
         <Info title="Vehicle models">
           <p>
-            Real cars and trees come from the ORSS asset library. Start the server with{' '}
-            <code>ORSS_ASSET_LIBRARY</code> (its <code>assets</code> folder) and make the example
-            again.
+            Real cars and trees come from the ORSS asset library, which is not set, or cannot be
+            read. Start the server with <code>ORSS_ASSET_LIBRARY</code> (its <code>assets</code>{' '}
+            folder) and make the example again.
           </p>
         </Info>
       </span>
