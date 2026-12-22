@@ -49,16 +49,13 @@ the repository.
 
 | Quantity | Photographs | Recipe at condition 0.3 to 0.7 (preview) |
 |---|---|---|
-| Car park asphalt, at 8 cm | 0.085 (small clear patches 0.04 to 0.06) | 0.08 to 0.12 |
-| The same averaged to 0.3 / 1 / 3 m | 0.078 / 0.070 / 0.056 | 0.06 to 0.10 / 0.05 to 0.07 / 0.04 to 0.05 |
+| Car park asphalt, at 8 cm | 0.085 (small clear patches 0.04 to 0.06) | 0.07 to 0.10 |
+| The same averaged to 0.3 / 1 / 3 m | 0.078 / 0.070 / 0.056 | 0.06 to 0.08 / 0.05 to 0.07 / 0.045 to 0.055 |
 | Faint old bay line against asphalt | +0.07 to +0.10 (a fresh one about +1.2) | fainter and thinner with condition |
-| Turf, at 8 cm | 0.10 to 0.16 | about 0.15 |
-| Turf averaged to 1 / 3 m | about 0.07 / 0.05 | 0.07 / 0.04 |
+| Turf, at 8 cm | 0.10 to 0.16 | about 0.10 |
+| Turf averaged to 1 / 3 m | about 0.07 / 0.05 | 0.06 / 0.044 |
 | Sharp edge of mown turf to soil (10 to 90 %) | 0.7 to 1.1 m | soft edges of 0.4 to 1 m |
 | Wear fading out on a sports field | 14 to 19 m | not reproduced |
-
-(The turf and asphalt columns for the recipe were measured on the preview before the final
-changes of spectra; treat them as indicative.)
 
 The photographs show car parks mostly as broad, soft changes of tone (paler aisles, darker
 where cars stand) with faint thin lines and hardly any sharp cracks; the recipes follow that.

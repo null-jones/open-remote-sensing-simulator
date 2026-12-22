@@ -8,7 +8,7 @@ metres, more at decimetres.
 
 from orss.scene.recipes._common import Document, Materials
 
-_MOTTLE = {"cv": 0.07, "scales_m": [0.7, 0.25, 0.08]}
+_MOTTLE = {"cv": 0.11, "scales_m": [0.7, 0.25, 0.08]}
 
 
 def noise(

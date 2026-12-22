@@ -95,22 +95,22 @@ materials:
       - material: grass_lush
         share: 0.3174
         brightness:
-          cv: 0.07
+          cv: 0.11
           scales_m: [0.7, 0.25, 0.08]
       - material: grass_thin
         share: 0.3726
         brightness:
-          cv: 0.07
+          cv: 0.11
           scales_m: [0.7, 0.25, 0.08]
       - material: grass_dry
         share: 0.25
         brightness:
-          cv: 0.07
+          cv: 0.11
           scales_m: [0.7, 0.25, 0.08]
       - material: thatch
         share: 0.06
         brightness:
-          cv: 0.07
+          cv: 0.11
           scales_m: [0.7, 0.25, 0.08]
     layers:
     - type: paths
