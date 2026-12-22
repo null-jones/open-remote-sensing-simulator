@@ -108,10 +108,13 @@ def transfer_grid(start_nm: float, stop_nm: float, step_nm: float = 5.0) -> NDAr
 
 #: share of paths cut at ``max_depth`` above which :attr:`Renderer.issues` says so
 TRUNCATED_SHARE_REPORTED = 0.01
-#: interpreter and libraries, bytes
-_PROCESS_BYTES = 300 * 2**20
-#: tracing state of one tile per pixel of it, bytes (measured; see docs/physics/rendering.md)
-_TRACE_BYTES_PER_PIXEL = 14_000
+#: interpreter, libraries and the assembly's working memory, bytes (measured, as the two below)
+_PROCESS_BYTES = 800 * 2**20
+#: tracing state of one tile per pixel of it, bytes
+_TRACE_BYTES_PER_PIXEL = 3_000
+#: per value of a tile's transfer (pixel, channel, wavelength), bytes: 4 as shaded, 8 in the
+#: block, and what the allocator keeps of the temporaries
+_VALUE_BYTES = 20
 #: one flattened triangle in the intersector and the scene arrays, bytes
 _TRIANGLE_BYTES = 200
 #: camera samples a second on eight cores of an Apple M-series machine, order of magnitude
@@ -134,11 +137,11 @@ def tile_bytes(
 ) -> int:
     """Peak memory of one tile being traced and turned into its block, bytes.
 
-    The block is ``pixels * (1 + bases) * wavelengths`` values, 4 bytes as shaded plus 8 in
-    the block; tracing takes a measured number of bytes per pixel.
+    The block is ``pixels * (1 + bases) * wavelengths`` values; the bytes per value and per
+    pixel were measured on macOS with 9 channels and 405 wavelengths.
     """
     pixels = min(settings.tile_size, rows) * min(settings.tile_size, cols)
-    return pixels * (_TRACE_BYTES_PER_PIXEL + 12 * (1 + n_sky_bases) * n_wavelengths)
+    return pixels * (_TRACE_BYTES_PER_PIXEL + _VALUE_BYTES * (1 + n_sky_bases) * n_wavelengths)
 
 
 @dataclass(frozen=True)
