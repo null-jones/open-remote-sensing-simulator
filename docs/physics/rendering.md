@@ -152,7 +152,7 @@ f = D G F(o·h) / (4 cos_o cos_i) + g(cos_o) g(cos_i) F_ms / (π n) + T(cos_o) T
 F_ms = F̄² (1 − n) / (1 − F̄ n),   F̄ = 2 ∫₀¹ F μ dμ
 ```
 
-`D`, `G`, `g` and `n` as for gloss, with `alpha` in [0.01, 1]. `F` is the Fresnel reflectance of
+`D`, `G`, `g` and `n` as for gloss, with `alpha` in [0.01, 1], or 0 for a mirror (below). `F` is the Fresnel reflectance of
 the metal, or of the pane, from [optics](optics.md). The second term returns what single
 scattering loses (Kulla and Conty, SIGGRAPH 2017 course); it is exact for `F = 1` and an
 approximation otherwise. The third is the interior of a pane, `ρ`, seen through it twice; internal
@@ -187,8 +187,54 @@ in the mirror direction (16 seeds):
 | 5° | 64 | 2.8 % | 2.8 % | 8.8 % |
 | 5° | 256 | 1.0 % | 1.2 % | 3.1 % |
 
-The sun is still a point, and a diffuse surface lit by the sun through a smooth one (a caustic) is
-very noisy at small `alpha`. No scene document can make these materials yet.
+No scene document can make these materials yet.
+
+#### Sun glint
+
+Glass and bare metal see the sun as a disc of angular radius `R = asin(R_sun / d)`, 0.266° at
+1 AU, with `d` the run's Earth-Sun distance, and of uniform radiance `E / (π sin² R)`. **Limb
+darkening is left out:** a mirrored sun is too dim at its centre and too bright at its edge, and
+a glint's flux is unaffected. Other surfaces keep the point sun (the difference is of order
+`R²`), so scenes without glass or metal give the same bytes as before.
+
+* A rough surface takes one direction of the disc per sample, weighted as the point sun would be.
+* A **smooth** one (`alpha` = 0) sees the disc if the mirror direction of the view falls inside
+  it: the radiance is `F` times the sun's, about 15 000 `F` times the incoming irradiance per
+  steradian. Values of `alpha` between 0 and 0.01 are refused: the lobe would be about as narrow
+  as the disc, and neither way of sampling handles that without very bright noise.
+
+The flux of a glint does not depend on the roughness: over a curved mirror it is
+`F r² / 4` (times the integral of `D G`, 1 to within 0.1 % here) for `alpha` 0, 0.01 and 0.02
+alike (`tests/render/test_glint.py`).
+
+**Smooth surfaces are all or nothing.** Each sample either sees the disc or does not. A flat
+mirror-smooth facade, roof or window glints only where the view direction, which turns by 0.53°
+across the glint, matches the sun's: at 500 m altitude that is a patch a few metres across, or
+nothing at all if the facade is a few tenths of a degree off. At coarse pixels such a scene has
+rare, very bright pixels that depend on an exact angle. Real float glass is wavy by a few
+milliradians, against the sun's 4.7; documents will therefore default to a small roughness, not
+0 (WP-1.15d, with a source for the waviness).
+
+**Caustic roughening.** A matt surface lit by the sun by way of a sharp mirror is found only by
+chance, as rare samples of very large weight. After a path has bounced off anything that is not
+a sharp mirror (matt, paint, leaf, a pane's interior or the energy lobe), glass and metal are
+therefore traced no smoother than `alpha` = 0.1 (`RenderSettings.caustic_roughening`, on by
+default). **This is biased:** patches of reflected sunlight on the ground or on walls are
+blurred and their edges softened, by about twice the angle 0.1 rad, 20 cm per metre of
+distance from the mirror, with faint tails further out; reflections of sharp surfaces seen in
+matt ones are blurred alike. Mirrors seen directly or in other mirrors stay sharp. The energy is
+nearly kept: CAUSTIC_NUMBERS. Turned off, the renderer is unbiased and such patches are very
+noisy (at `alpha` = 0 practically never found).
+
+**Glint and the surroundings' light.** A glint is not diffuse light, but the image mean that
+stands for the surroundings treats every pixel as if it were: one windscreen could light
+everything around it. In scenes with glass or metal, `K_dir` above `1/π` sr⁻¹ (a white matt
+surface facing the sun) therefore enters that mean as `1/π`. The pixels themselves are
+unchanged, and the run records the number of pixels above the limit and the share of the mean
+that was left out (`summary.json`, `glint`). This is applied only to scenes with glass or metal,
+so that others keep the same bytes; see ADR-0004 for the inconsistency this leaves.
+
+**Noise of a glinting pixel.** NOISE_TEXT
 
 **Cost.** The worn car park (192 × 256 pixels, 16 samples, one glazing material, 2 % of the
 image) with its windscreens as Fresnel glass at `alpha` 0.02 takes the same CPU time as with matt
