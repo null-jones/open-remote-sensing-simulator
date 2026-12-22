@@ -333,9 +333,9 @@ test('by keyboard alone: order, stages, menu, theme', async ({ page, request }) 
   await still(page, '54-keyboard-rail');
   await page.keyboard.press('Enter');
   await expect(heading(page, 'Set up')).toBeFocused();
-  // The next step of Set up follows the heading.
-  await expect(page.getByRole('button', { name: 'Simulate' })).toBeEnabled();
-  await tabTo(page, /^Simulate$/, 3);
+  // The next step of Set up comes after the picture's tools, the light, the air and the quality.
+  await expect(page.getByRole('button', { name: 'Simulate', exact: true })).toBeEnabled();
+  await tabTo(page, /^Simulate$/, 30);
 });
 
 test('focus reaches a stage whose code is still loading', async ({ page, request }) => {
