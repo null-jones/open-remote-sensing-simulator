@@ -1571,7 +1571,8 @@ against 0.83 to 0.94 for broadleaf and grass); thin needles are hard to mount in
 **Coverage.** Material spectra are measured from 400 to 2500 nm outside 1340-1460 and
 1790-1960 nm. `sand.*`, `snow.*` and `polymer.black_plastic` are only required to 2400 nm (melting
 snow and three black plastics end at 2420 to 2455 nm, the DEL2 sands at 2495 nm), so a run that
-needs their last wavelengths leaves those spectra out; leaves to 2400 nm; `surface.*` field
+needs their last wavelengths has them estimated (`gap-filling.md`), or leaves them out with
+`strict_spectra`; leaves to 2400 nm; `surface.*` field
 spectra to 2400 nm outside 755-770, 925-950, 1340-1460 and 1785-1975 nm. In mSnw03 and mSnw04
 the values from 2450 nm up are set missing (`missing_above_nm`): they rise from 0.0035 to 0.0096
 and from 0.0032 to 0.0132, and the source blanks that range in mSnw05 to 14. Grey panels are
