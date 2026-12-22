@@ -167,6 +167,20 @@ def test_the_ground_has_its_colour_and_tall_and_stacked_things_their_heights() -
     assert set(layout.heights) == {"tower", "top"}  # not the low one, nor the covered base
 
 
+def test_alike_neighbours_share_one_height_label() -> None:
+    built = scene(
+        {
+            f"can_{i}_{j}": (box(6, 2.5, 4), at(-10 + 7 * i, 4 * j, 2), "container")
+            for i in range(4)
+            for j in range(3)
+        }
+    )
+    _, layout, _ = layout_of(built)
+    assert len(layout.heights) == 1
+    (label,) = layout.heights.values()
+    assert not [b for b in layout.things.values() if overlap(label, b)]
+
+
 def test_a_group_is_drawn_as_one_shape() -> None:
     data = grouped({"bow": BOW, "hull": HULL}, {"bow": "g", "hull": "g"})
     canvas, layout, _ = layout_of(SceneSpec.model_validate(data))

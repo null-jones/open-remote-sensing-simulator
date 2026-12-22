@@ -47,6 +47,7 @@ _MOST_SHADOWS = 5000
 MAX_PLAN_BYTES = 200_000
 _MOST_NUMBERS = 80
 _MOST_HEIGHTS = 25
+_NEAR_PX = 40.0
 SMALL_PX = 24.0
 """An object smaller than this on the map (longer side) is never covered by a label."""
 TALL_M = 3.0
@@ -186,6 +187,27 @@ def _leader(draw: ImageDraw.ImageDraw, box: Box, target: Box, colour: tuple[int,
     start = (min(max(cx, box[0]), box[2]), min(max(cy, box[1]), box[3]))
     if math.hypot(start[0] - cx, start[1] - cy) > 4 and not _overlaps(box, target):
         draw.line([start, (cx, cy)], fill=colour, width=1)
+
+
+def _alike(
+    things: Sequence[str], boxes: dict[str, Box], same: dict[str, tuple[str, str]]
+) -> list[list[str]]:
+    """``things`` in bunches of neighbours of one class and height, which need one label."""
+    bunches: list[list[str]] = []
+    for thing in things:
+        box = boxes[thing]
+        near = (box[0] - _NEAR_PX, box[1] - _NEAR_PX, box[2] + _NEAR_PX, box[3] + _NEAR_PX)
+        joined = [
+            bunch
+            for bunch in bunches
+            if same[bunch[0]] == same[thing] and any(_overlaps(near, boxes[o]) for o in bunch)
+        ]
+        merged = [thing]
+        for bunch in joined:
+            bunches.remove(bunch)
+            merged = bunch + merged
+        bunches.append(merged)
+    return bunches
 
 
 def _height_text(metres: float) -> str:
@@ -396,23 +418,31 @@ def _compose(
     heights: dict[str, Box] = {}
     words_of: dict[str, str] = {}
     tall = [t for t in boxes if tops[t] >= TALL_M or (bottoms[t] >= STACKED_M and tops[t] >= 1)]
+    visible = []
     for thing in sorted(tall, key=lambda t: (-tops[t], t)):
-        if len(heights) >= _MOST_HEIGHTS:
-            break
         box = boxes[thing]
         cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
-        if any(
+        if not any(
             tops[o] > tops[thing] and b[0] <= cx <= b[2] and b[1] <= cy <= b[3]
             for o, b in boxes.items()
             if o != thing
         ):
-            continue
-        words = _height_text(tops[thing])
+            visible.append(thing)
+    same = {t: (class_of[t], _height_text(tops[t])) for t in visible}
+    for bunch in _alike(visible, boxes, same):
+        if len(heights) >= _MOST_HEIGHTS:
+            break
+        # One label for the bunch, on its largest member.
+        thing = max(bunch, key=lambda t: (boxes[t][2] - boxes[t][0]) * (boxes[t][3] - boxes[t][1]))
+        box = boxes[thing]
+        cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+        words = same[thing][1] + (f" x{len(bunch)}" if len(bunch) > 1 else "")
         w, h = draw.textlength(words, font=small) + 6, 15.0
         others = [b for t, b in tiny.items() if t != thing]
         hard = [*furniture, *markers.values(), *heights.values(), *others]
         at = (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
-        fits = w <= box[2] - box[0] and h <= box[3] - box[1]
+        # Inside only if at least as much of the object stays in sight each way.
+        fits = 2 * w <= box[2] - box[0] and 2 * h <= box[3] - box[1]
         if not (fits and _free(at, hard)):
             # Beside it, with a leader: clear of everything, else at least of what matters.
             beside = list(_beside(box, (w, h), (3.0, 12.0, 28.0, 48.0)))
@@ -456,7 +486,7 @@ def _compose(
     if sun is not None:
         lines.append((f"sun zenith {sun[0]:.0f}, azimuth {sun[1]:.0f}", None, _INK))
     if heights:
-        lines.append(("boxed labels: top above ground", None, _INK))
+        lines.append(("boxed: top above ground (xN alike)", None, _INK))
     lines.append(("", None, _INK))
     lines.append((f"ground: {ground_class}", ground, _INK))
     lines.append((f"Objects: {len(set(items.things))}", None, _INK))
