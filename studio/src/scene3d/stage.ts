@@ -607,9 +607,15 @@ export class Stage {
       const away = radius / Math.sin((20 * Math.PI) / 180) / Math.min(1, this.aspect());
       // From the south and a little west, looking north.
       const from = new Vector3(-0.25, 0.7, 0.67).normalize();
-      this.persp.position.copy(centre).addScaledVector(from, away);
-      this.persp.lookAt(centre);
-      target.copy(centre);
+      const corners = info.camera?.footprint_m?.map(
+        (c) => new Vector3(...toWorld([c[0], c[1], 0], info.origin_m)),
+      );
+      if (corners) target.copy(this.fit(corners, from, away));
+      else {
+        this.persp.position.copy(centre).addScaledVector(from, away);
+        this.persp.lookAt(centre);
+        target.copy(centre);
+      }
     }
     const controls = new OrbitControls(this.camera, this.canvas);
     controls.target.copy(target);
@@ -622,6 +628,37 @@ export class Stage {
     this.controls = controls;
     this.depthRange();
     this.render();
+  }
+
+  /** Looking from direction `from`, so near that the points (the frame of what is pictured) take
+   * 80 % of the picture's width, or of its height if that comes first. Returns what is looked at. */
+  private fit(points: Vector3[], from: Vector3, away: number) {
+    const centre = new Box3().setFromPoints(points).getCenter(new Vector3());
+    const target = centre.clone();
+    let distance = away;
+    for (let step = 0; step < 8; step += 1) {
+      this.persp.position.copy(target).addScaledVector(from, distance);
+      this.persp.lookAt(target);
+      this.persp.updateMatrixWorld();
+      this.persp.updateProjectionMatrix();
+      const seen = new Box3().setFromPoints(points.map((p) => p.clone().project(this.persp)));
+      const size = seen.getSize(new Vector3());
+      const middle = seen.getCenter(new Vector3());
+      // What is in the middle of the picture moves to the middle of the frame.
+      const half = distance * Math.tan((this.persp.fov * Math.PI) / 360);
+      const right = new Vector3().setFromMatrixColumn(this.persp.matrixWorld, 0);
+      const up = new Vector3().setFromMatrixColumn(this.persp.matrixWorld, 1);
+      target
+        .addScaledVector(right, middle.x * half * this.persp.aspect)
+        .addScaledVector(up, middle.y * half);
+      // The picture is 2 wide and 2 high in these units.
+      const fill = Math.max(size.x / 1.6, size.y / 1.6);
+      if (!Number.isFinite(fill) || fill <= 0) break;
+      distance *= fill;
+    }
+    this.persp.position.copy(target).addScaledVector(from, distance);
+    this.persp.lookAt(target);
+    return target;
   }
 
   private fitOrtho(halfHeight: number) {

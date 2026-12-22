@@ -59,7 +59,7 @@ holds no comments. A comments-only `PUT` is a new revision with the same `conten
 | Route (after `/projects/{slug}`) | Gives |
 |---|---|
 | `GET /runs/{name}/check` | summary, geometry problems (each object with its line in the scene), warnings, the same as text |
-| `GET /runs/{name}/estimate` | seconds it is expected to take (`low_s`, `high_s`), at preview and full quality |
+| `GET /runs/{name}/estimate` | seconds it is expected to take (`low_s`, `typical_s`, `high_s`), at preview and full quality |
 | `GET /runs/{name}/bands` | every band of its sensor: id, centre and width in nm |
 | `GET /runs/{name}/plan.png` | the plan from above; `ETag` changes with any revision it is drawn from |
 | `GET /file-edits` | files under `documents/` that do not hold their document's current revision |

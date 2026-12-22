@@ -1,18 +1,45 @@
-/** The next step: simulate the run shown, at full quality or as a quick look. */
+/** The next step: simulate the run shown, quickly or at full quality. */
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 
 import { api, unwrap } from '../api/client';
 import { useRunReport } from '../checks/report';
 import { MaterialsNotice } from '../components/MaterialsNotice';
 import { Failure, projectHref } from '../components/ui';
+import { useWork } from '../frame/useWork';
 import { useOnce } from '../lib/once';
 import { navigate } from '../lib/router';
-import { Button, icons } from '../ui';
+import { Button, icons, Info, Segmented } from '../ui';
 
-const span = (seconds: number) =>
-  seconds < 90 ? `${Math.max(1, Math.round(seconds))} s` : `${Math.round(seconds / 60)} min`;
+type Quality = 'quick' | 'full';
 
-export function Simulate(props: { slug: string; run: string; stamp: string; blocked: boolean }) {
+/** One rounded figure: "15 s", "4 min". */
+export const span = (seconds: number) => {
+  if (seconds >= 90) return `${Math.round(seconds / 60)} min`;
+  return `${seconds < 10 ? Math.max(1, Math.round(seconds)) : Math.round(seconds / 5) * 5} s`;
+};
+
+/** Quick until the project has its first picture; then whatever was chosen last there. */
+function useQuality(slug: string, project: string) {
+  const key = `orss.quality.${project}`;
+  const hasPicture = useWork(slug).products.length > 0;
+  const [chosen, setChosen] = useState<Quality>();
+  const kept = localStorage.getItem(key);
+  const quality: Quality = chosen ?? (hasPicture && kept === 'full' ? 'full' : 'quick');
+  const choose = (value: Quality) => {
+    setChosen(value);
+    localStorage.setItem(key, value);
+  };
+  return [quality, choose] as const;
+}
+
+export function Simulate(props: {
+  slug: string;
+  project: string;
+  run: string;
+  stamp: string;
+  blocked: boolean;
+}) {
   const { slug, run, stamp } = props;
   const report = useRunReport(slug, run, stamp);
   const times = useQuery({
@@ -25,6 +52,7 @@ export function Simulate(props: { slug: string; run: string; stamp: string; bloc
         }),
       ),
   });
+  const [quality, choose] = useQuality(slug, props.project);
   const once = useOnce();
   const start = useMutation({
     mutationFn: (preview: boolean) =>
@@ -44,7 +72,10 @@ export function Simulate(props: { slug: string; run: string; stamp: string; bloc
   });
   const problem = report.data?.materials_problem;
   const off = !report.data || !!report.error || !!problem || props.blocked || start.isPending;
-  const range = (t: { low_s: number; high_s: number }) => `${span(t.low_s)} to ${span(t.high_s)}`;
+  const each = { quick: times.data?.preview, full: times.data?.full };
+  const label = (name: string, q: Quality) =>
+    each[q] ? `${name} · ${span(each[q].typical_s)}` : name;
+  const chosen = each[quality];
   return (
     <div className="setup-next">
       {problem && <MaterialsNotice problem={problem} />}
@@ -55,29 +86,35 @@ export function Simulate(props: { slug: string; run: string; stamp: string; bloc
         </p>
       )}
       {start.error && <Failure title="Not started." error={start.error} />}
+      <div className="setup-quality">
+        <Segmented
+          label="Quality"
+          value={quality}
+          onChange={choose}
+          options={[
+            { value: 'quick', label: label('Quick', 'quick') },
+            { value: 'full', label: label('Full', 'full') },
+          ]}
+        />
+        <Info title="Quality">
+          <p>Quick is smaller and noisier. Full is the sensor’s own pixels and samples.</p>
+          {chosen && (
+            <p>
+              About {span(chosen.typical_s)}: from {span(chosen.low_s)} on a quiet, fast machine to{' '}
+              {span(chosen.high_s)} on a busy one.
+            </p>
+          )}
+        </Info>
+      </div>
       <Button
         kind="main"
         wide
         icon={<icons.PlayIcon />}
         disabled={off}
-        aria-describedby="setup-time"
-        onClick={() => once.start(() => start.mutate(false))}
+        onClick={() => once.start(() => start.mutate(quality === 'quick'))}
       >
         Simulate
       </Button>
-      <span className="setup-times">
-        <span id="setup-time" className="ui-unit">
-          {times.data ? range(times.data.full) : '–'}
-        </span>
-        <Button
-          kind="quiet"
-          disabled={off}
-          title={times.data ? range(times.data.preview) : undefined}
-          onClick={() => once.start(() => start.mutate(true))}
-        >
-          Quick look
-        </Button>
-      </span>
     </div>
   );
 }

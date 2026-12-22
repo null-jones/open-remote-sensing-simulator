@@ -82,10 +82,51 @@
     border-top: 1px solid var(--ui-line);
     background: var(--ui-panel);
   }
-  & .setup-times {
+  & .setup-quality {
     display: flex;
-    justify-content: space-between;
     align-items: center;
+    gap: var(--ui-2);
+    & .ui-segmented {
+      flex: 1;
+    }
+  }
+  & .setup-fold {
+    border-bottom: 1px solid var(--ui-line);
+    & > button {
+      display: flex;
+      align-items: center;
+      gap: var(--ui-3);
+      width: 100%;
+      min-height: 44px;
+      padding: 0 var(--ui-4);
+      border: 0;
+      background: none;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+      & > span {
+        display: inline-flex;
+        flex: 1;
+        justify-content: flex-end;
+        gap: var(--ui-3);
+        color: var(--ui-muted);
+        white-space: nowrap;
+      }
+    }
+    & > button[aria-expanded='true'] > svg {
+      transform: rotate(180deg);
+    }
+    /* The row above says the name. */
+    & .ui-panel {
+      border: 0;
+      & h2 {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+    }
   }
 }
 .setup-strip:is(.ui, #ui) {
@@ -119,22 +160,35 @@
     font-weight: 600;
   }
 }
+/* A narrow window: one column, the picture taking what the rows and the button leave. */
 @media (max-width: 800px) {
   .setup {
     display: flex;
     flex-direction: column;
-    height: auto;
   }
-  .setup-side:is(.ui, #ui) {
-    border-left: 0;
-    border-top: 1px solid var(--ui-line);
-    overflow: visible;
-    order: 2;
-    & .setup-next {
-      bottom: 0;
-    }
+  .setup-view {
+    flex: 1 0 220px;
+    overflow: auto;
+  }
+  .setup .view3d {
+    height: 100%;
+  }
+  .setup .view3d-stage {
+    flex: 1 0 160px;
+    height: auto;
   }
   .setup-strip:is(.ui, #ui) {
     order: 1;
+    & dl {
+      flex-direction: column;
+    }
+  }
+  .setup-side:is(.ui, #ui) {
+    order: 2;
+    flex: 0 1 auto;
+    /* Never so small that the button and its switch are lost. */
+    min-height: 130px;
+    border-left: 0;
+    border-top: 1px solid var(--ui-line);
   }
 }

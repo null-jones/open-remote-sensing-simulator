@@ -9,18 +9,18 @@ import { Failure, Link, projectHref } from '../components/ui';
 import { useDraftList } from '../editor/drafts';
 import { defaultSource } from '../lib/sources';
 import { formatNumber, Info, Toasts } from '../ui';
-import { Air, type AirRef } from './Air';
+import { Air, airName, type AirRef } from './Air';
 import { Bands } from './Bands';
 import { useSave, useStored } from './documents';
-import { Light } from './Light';
+import { Fold } from './Fold';
+import { Light, lightInShort, SunHeight } from './Light';
+import { fileStem, sceneTitle, useSensorTitle } from './names';
 import { Simulate } from './Simulate';
 import { sunOf } from './sun';
 import './setup.css';
 
 // three.js comes with this chunk, so it is loaded only when Set up is opened.
 const View3D = lazy(() => import('../scene3d/View3D').then((m) => ({ default: m.View3D })));
-
-const stem = (path: string) => path.replace(/^.*\/|\.yaml$/g, '');
 
 type RunData = {
   scene: { path: string };
@@ -79,7 +79,7 @@ function Controls(props: { slug: string; project: string; run: string; stamp: st
   const { slug, run, stamp } = props;
   const stored = useStored(slug, 'run', run);
   const data = stored.data?.data as RunData | undefined;
-  const sceneName = data && stem(data.scene.path);
+  const sceneName = data && fileStem(data.scene.path);
   const scene = useStored(slug, 'scene', sceneName);
   const report = useRunReport(slug, run, stamp);
   const save = useSave(slug);
@@ -95,7 +95,9 @@ function Controls(props: { slug: string; project: string; run: string; stamp: st
     .map((d) => d.split('/') as [string, string]);
   const disabled = unsaved.length > 0;
 
-  const sensor = data && (data.sensor.preset ?? stem(data.sensor.path ?? ''));
+  const sensor = useSensorTitle(slug, data?.sensor);
+  const sceneData = scene.data?.data as { metadata?: { name?: string | null } } | undefined;
+  const sceneFull = sceneData?.metadata?.name;
   const gsd = report.data?.summary.pixel.nadir_gsd_m;
 
   return (
@@ -110,35 +112,49 @@ function Controls(props: { slug: string; project: string; run: string; stamp: st
           </p>
         ))}
         {sun && (
-          <Light
-            sun={sun}
-            zenithDeg={report.data?.summary.sun?.solar_zenith_deg}
-            disabled={disabled}
-            onChange={(change) =>
-              save(change.in, change.in === 'run' ? run : sceneName!, change.patch)
+          <Fold
+            title="Light"
+            summary={
+              <>
+                {lightInShort(sun)}
+                <SunHeight zenithDeg={report.data?.summary.sun?.solar_zenith_deg} />
+              </>
             }
-          />
+          >
+            <Light
+              sun={sun}
+              zenithDeg={report.data?.summary.sun?.solar_zenith_deg}
+              disabled={disabled}
+              onChange={(change) =>
+                save(change.in, change.in === 'run' ? run : sceneName!, change.patch)
+              }
+            />
+          </Fold>
         )}
         {data && (
-          <Air
-            air={data.atmosphere}
-            disabled={disabled}
-            onChange={(preset) => save('run', run, { atmosphere: { preset, path: null } })}
-          />
+          <Fold title="Air" summary={airName(data.atmosphere)}>
+            <Air
+              air={data.atmosphere}
+              disabled={disabled}
+              onChange={(preset) => save('run', run, { atmosphere: { preset, path: null } })}
+            />
+          </Fold>
         )}
-        <Bands slug={slug} run={run} stamp={stamp} />
-        <Simulate slug={slug} run={run} stamp={stamp} blocked={disabled} />
+        <Fold title="Bands" summary={report.data?.summary.bands.count}>
+          <Bands slug={slug} run={run} stamp={stamp} />
+        </Fold>
+        <Simulate slug={slug} project={props.project} run={run} stamp={stamp} blocked={disabled} />
       </aside>
       <div className="ui setup-strip">
         <dl>
           <div>
             <dt>Scene</dt>
-            <dd>{sceneName}</dd>
+            <dd title={sceneName}>{sceneFull ? sceneTitle(sceneFull) : sceneName}</dd>
           </div>
           <div>
             <dt>Sensor</dt>
-            <dd>
-              {sensor}
+            <dd title={sensor?.file}>
+              {sensor?.title}
               {gsd !== undefined && (
                 <span className="ui-unit">
                   {gsd < 1
@@ -150,7 +166,10 @@ function Controls(props: { slug: string; project: string; run: string; stamp: st
           </div>
         </dl>
         <Info title="Scene and sensor">
-          <p>What the run names. The figure is the ground size of one pixel.</p>
+          <p>
+            What the run names: {sceneName} and {sensor?.file}.
+          </p>
+          <p>The figure is the ground size of one pixel.</p>
           <p>
             <Link to={projectHref(slug, 'documents', 'run', run)}>Change them in the run</Link>
           </p>

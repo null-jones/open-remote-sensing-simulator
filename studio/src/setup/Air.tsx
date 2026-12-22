@@ -10,6 +10,12 @@ const PRESETS = [
 
 export type AirRef = { preset?: string | null; path?: string | null };
 
+/** The air chosen, by the name it has here. */
+export function airName({ preset, path }: AirRef): string {
+  const known = PRESETS.find(([id]) => id === preset);
+  return known ? known[1] : (preset ?? path?.replace(/^.*\/|\.yaml$/g, '') ?? '');
+}
+
 export function Air(props: { air: AirRef; disabled: boolean; onChange: (preset: string) => void }) {
   const { preset, path } = props.air;
   const known = PRESETS.some(([id]) => id === preset);

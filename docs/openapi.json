@@ -4360,10 +4360,15 @@
           "low_s": {
             "title": "Low S",
             "type": "number"
+          },
+          "typical_s": {
+            "title": "Typical S",
+            "type": "number"
           }
         },
         "required": [
           "low_s",
+          "typical_s",
           "high_s"
         ],
         "title": "TimeRange",

@@ -2,7 +2,7 @@
 kind: sensor
 schema_version: 0
 metadata:
-  name: UAV five-band camera
+  name: Drone camera, 5 bands
   description: Generic five-band frame camera flown at 120 m, about 8 cm GSD.
 bands:
   type: list

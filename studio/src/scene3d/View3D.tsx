@@ -297,6 +297,7 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
       ? `Loading the model (${(data.glb_bytes / 1e6).toFixed(1)} MB)`
       : 'Drawing';
 
+  const runs = choices.filter((c) => c.startsWith('run/')).length;
   const flagged = data?.objects.filter((o) => o.problems.length).length ?? 0;
   // Something selected has its card, and without a picture the list is all there is.
   const open = wanted || selected !== undefined || !!framed || !!noWebGL;
@@ -371,26 +372,28 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
       </div>
       {open && (
         <div className="toolbar">
-          <label className="view3d-source">
-            <span className="sr">Scene or run shown</span>
-            <select
-              value={`${kindLabel}/${label}`}
-              onChange={(e) => navigate(projectHref(slug, 'view3d', ...e.target.value.split('/')))}
-            >
-              {!choices.includes(`${kindLabel}/${label}`) && (
-                <option value={`${kindLabel}/${label}`}>
-                  {kindLabel} {label}
-                </option>
-              )}
-              {choices.map((c) => (
-                <option key={c} value={c}>
-                  {c.replace('/', ': ')}
-                </option>
-              ))}
-            </select>
-          </label>
-          <Link to={projectHref(slug, 'documents', source.kind, source.name)}>Open document</Link>
-          <span className="spacer" />
+          {(source.kind === 'scene' ? choices.length > 1 : runs > 1) && (
+            <label className="view3d-source">
+              <span className="sr">Scene or run shown</span>
+              <select
+                value={`${kindLabel}/${label}`}
+                onChange={(e) =>
+                  navigate(projectHref(slug, 'view3d', ...e.target.value.split('/')))
+                }
+              >
+                {!choices.includes(`${kindLabel}/${label}`) && (
+                  <option value={`${kindLabel}/${label}`}>
+                    {kindLabel} {label}
+                  </option>
+                )}
+                {choices.map((c) => (
+                  <option key={c} value={c}>
+                    {c.replace('/', ': ')}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <div role="group" aria-label="Colour by" className="segmented">
             {(
               [
@@ -435,9 +438,11 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
             />
             <output>{exposure > 0 ? `+${exposure}` : exposure} EV</output>
           </label>
-          <button type="button" disabled={exposure === 0} onClick={() => setExposure(0)}>
-            Reset exposure
-          </button>
+          {exposure !== 0 && (
+            <button type="button" onClick={() => setExposure(0)}>
+              Reset exposure
+            </button>
+          )}
         </div>
       )}
 
@@ -781,6 +786,9 @@ function Side(props: {
   const flagged = objects.filter((o) => o.problems.length).length;
   return (
     <aside className="view3d-side" aria-label="What is in the scene">
+      <Link to={projectHref(props.slug, 'documents', props.source.kind, props.source.name)}>
+        Open document
+      </Link>
       {colours && (
         <section aria-label="Legend">
           <h2>{mode === 'class' ? 'Classes' : 'Materials'}</h2>

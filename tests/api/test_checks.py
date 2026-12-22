@@ -275,7 +275,8 @@ def test_a_discarded_comment_only_edit_is_in_the_history(
 def test_estimate_and_bands_of_a_saved_run(client: httpx.Client, run: None) -> None:
     times = client.get(f"{RUN}/estimate").json()
     for quality in ("preview", "full"):
-        assert 0 < times[quality]["low_s"] < times[quality]["high_s"]
+        t = times[quality]
+        assert 0 < t["low_s"] < t["typical_s"] < t["high_s"]
     # Full quality traces eight times the samples of a preview.
     assert times["full"]["low_s"] > times["preview"]["low_s"]
 

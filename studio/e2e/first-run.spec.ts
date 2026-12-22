@@ -146,8 +146,9 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
     await carPark.click(); // 1
     await expect(simulate(page)).toBeEnabled();
     await shot(page, '29-after-first-click');
-    // The quick look, so that the first picture comes within a minute or so.
-    await page.getByRole('button', { name: 'Quick look' }).click(); // 2
+    // Quick is chosen until the project has its first picture.
+    await expect(page.getByRole('radio', { name: /^Quick · / })).toBeChecked();
+    await simulate(page).click(); // 2
     const job = page.getByTestId('job').filter({ hasText: 'car_park_demo' });
     await expect(job.getByRole('progressbar')).toBeVisible();
     await shot(page, '31-simulating');

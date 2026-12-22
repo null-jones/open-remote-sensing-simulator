@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { Info, NumberField, Panel, Value } from '../ui';
+import { icons, Info, NumberField, Panel, Value } from '../ui';
 import type { Change, Sun } from './sun';
 
 /** A time or a date: saved when the field is left or Enter is pressed, not at every digit. */
@@ -35,6 +35,60 @@ function Typed(props: {
   );
 }
 
+/** A latitude or longitude, shown without a sign and with its hemisphere's letter. A minus sign
+ * typed (or a step past zero) goes to the other hemisphere. */
+function Angle(props: {
+  label: string;
+  hemispheres: [string, string];
+  limit: number;
+  value: number;
+  disabled: boolean;
+  onChange: (value: number) => void;
+}) {
+  const sign = props.value < 0 ? -1 : 1;
+  return (
+    <NumberField
+      label={props.label}
+      hideLabel
+      unit={`° ${props.hemispheres[sign < 0 ? 1 : 0]}`}
+      min={-props.limit}
+      max={props.limit}
+      step={0.5}
+      digits={1}
+      disabled={props.disabled}
+      value={Math.abs(props.value)}
+      onChange={(typed) => props.onChange(sign * typed)}
+    />
+  );
+}
+
+/** The height of the sun above the horizon, with its icon. */
+export function SunHeight({ zenithDeg }: { zenithDeg: number | undefined }) {
+  const height = zenithDeg === undefined ? undefined : Math.round(90 - zenithDeg);
+  return (
+    <span
+      className="ui-row"
+      role="img"
+      aria-label={height === undefined ? 'Sun' : `Sun ${height}° above the horizon`}
+    >
+      <icons.SunIcon />
+      <Value value={height} digits={0} unit="°" />
+    </span>
+  );
+}
+
+/** The light in one line, for a narrow screen. */
+export function lightInShort(sun: Sun): string {
+  if (sun.mode === 'angles') return '';
+  const date = new Date(`${sun.time.slice(0, 10)}T00:00:00Z`);
+  const day = date.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+  });
+  return `${sun.time.slice(11, 16)} · ${day}`;
+}
+
 export function Light(props: {
   sun: Sun;
   /** The sun the run will use, computed by the server. */
@@ -53,9 +107,8 @@ export function Light(props: {
       <p>Saved in the {sun.in} document. The figure is the sun’s height above the horizon.</p>
     </Info>
   );
-  const elevation = props.zenithDeg === undefined ? undefined : 90 - props.zenithDeg;
   return (
-    <Panel title="Light" note={note} end={<Value value={elevation} digits={0} unit="°" />}>
+    <Panel title="Light" note={note} end={<SunHeight zenithDeg={props.zenithDeg} />}>
       {sun.mode === 'time' ? (
         <div className="setup-fields">
           <Typed
@@ -74,34 +127,27 @@ export function Light(props: {
             onChange={(date) => onChange(sun.setTime(`${date}T${sun.time.slice(11)}`))}
           />
           {sun.place && (
-            <>
-              <NumberField
+            <span className="ui-row">
+              <icons.PinIcon />
+              <Angle
                 label="Latitude"
-                hideLabel
-                unit="°N"
-                min={-90}
-                max={90}
-                step={0.5}
-                digits={1}
+                hemispheres={['N', 'S']}
+                limit={90}
                 disabled={disabled}
                 value={sun.place.latitude_deg}
                 onChange={(latitude_deg) => onChange(sun.setPlace({ ...sun.place!, latitude_deg }))}
               />
-              <NumberField
+              <Angle
                 label="Longitude"
-                hideLabel
-                unit="°E"
-                min={-180}
-                max={180}
-                step={0.5}
-                digits={1}
+                hemispheres={['E', 'W']}
+                limit={180}
                 disabled={disabled}
                 value={sun.place.longitude_deg}
                 onChange={(longitude_deg) =>
                   onChange(sun.setPlace({ ...sun.place!, longitude_deg }))
                 }
               />
-            </>
+            </span>
           )}
         </div>
       ) : (

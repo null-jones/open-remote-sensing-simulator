@@ -2776,6 +2776,8 @@ export interface components {
             high_s: number;
             /** Low S */
             low_s: number;
+            /** Typical S */
+            typical_s: number;
         };
         /** ViewCamera */
         ViewCamera: {

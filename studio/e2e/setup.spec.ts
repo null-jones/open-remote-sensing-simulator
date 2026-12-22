@@ -103,6 +103,11 @@ test('time and place are saved with the run', async ({ page, request }) => {
     .poll(async () => (await document(request, 'timed', 'run', RUN)).data.acquisition.time_utc)
     .toBe('2024-06-21T18:00:00Z');
   await expect(sunUp).not.toHaveText(noonish!);
+  await expect(page.getByRole('img', { name: /^Sun \d+° above the horizon$/ })).toBeVisible();
+  const light = page.getByRole('region', { name: 'Light', exact: true });
+  await expect(light).toContainText('° W');
+  await expect(page.getByRole('textbox', { name: 'Longitude' })).toHaveValue('0.1');
+  await expect(light).not.toContainText('−');
   const latitude = page.getByRole('textbox', { name: 'Latitude' });
   await latitude.fill('10');
   await latitude.press('Enter');
@@ -154,7 +159,7 @@ test('an unsaved edit in the editor turns the controls off and leads there', asy
   await expect(page).toHaveURL(new RegExp(`/documents/run/${RUN}`));
 });
 
-test('Simulate says how long and runs at full quality; Quick look is a preview', async ({
+test('Simulate is quick until there is a picture, then keeps the last choice', async ({
   page,
   playwright,
 }) => {
@@ -165,21 +170,30 @@ test('Simulate says how long and runs at full quality; Quick look is a preview',
   const request = await playwright.request.newContext({ baseURL: server.url });
   await flat(request, 'runs');
   await page.goto(`${server.url}/p/runs`);
-  const next = page.locator('.setup-next');
-  await expect(next).toContainText(/\d+ (s|min) to \d+ (s|min)/);
-  // The submitted job says what it will do: the run's 64 samples, or a preview's 8.
-  const submitted = async (press: () => Promise<void>) => {
+  const quick = page.getByRole('radio', { name: /^Quick · \d+ (s|min)$/ });
+  const full = page.getByRole('radio', { name: /^Full · \d+ (s|min)$/ });
+  await expect(quick).toBeChecked();
+  await expect(full).toBeVisible();
+  await page.getByRole('button', { name: 'About Quality' }).click();
+  await expect(page.locator('.ui-popup')).toContainText(/About \d+ (s|min): from .* to /);
+  await page.keyboard.press('Escape');
+  // The submitted job says what it will do: the run's 64 samples, or a quick run's 8.
+  const submitted = async () => {
     const answered = page.waitForResponse(
       (r) => r.request().method() === 'POST' && r.url().endsWith('/jobs'),
     );
-    await press();
+    await simulate(page).click();
     return (await (await answered).json()).cost_estimate.basis as string;
   };
-  expect(await submitted(() => simulate(page).click())).toContain('at 64 samples');
+  expect(await submitted()).toContain('at 8 samples');
   await expect(page).toHaveURL(/\/runs\/.+/);
+  await expect(page.getByRole('link', { name: 'Open image' })).toBeVisible({ timeout: 120_000 });
   await page.goto(`${server.url}/p/runs`);
-  const quick = page.getByRole('button', { name: 'Quick look' });
-  expect(await submitted(() => quick.click())).toContain('at 8 samples');
+  await choose(page, 'Full');
+  await expect(full).toBeChecked();
+  await page.reload();
+  await expect(full).toBeChecked();
+  expect(await submitted()).toContain('at 64 samples');
   await server.stop();
   server.dispose();
 });
@@ -189,7 +203,10 @@ test('every band of the sensor stands on the strip', async ({ page, request }) =
   await page.goto('/p/bands');
   await expect(page.getByRole('img', { name: '13 bands from 442.7 to 2202.4 nm' })).toBeVisible();
   await expect(page.locator('.setup-bands rect')).toHaveCount(13);
-  await expect(page.locator('.setup-strip')).toContainText('sentinel2a_msi10 m');
+  const strip = page.locator('.setup-strip');
+  await expect(strip).toContainText('Flat calibration site');
+  await expect(strip).toContainText('Sentinel-2A MSI10 m');
+  await expect(strip.getByTitle('sentinel2a_msi')).toBeVisible();
 });
 
 test('the air, the sun and Simulate by keyboard alone', async ({ page, request }) => {
@@ -224,7 +241,7 @@ for (const [width, height] of [
   [1024, 768],
   [390, 844],
 ] as const) {
-  test(`Set up at ${width} px: nothing scrolls sideways, Simulate can be reached`, async ({
+  test(`Set up at ${width} px: nothing scrolls sideways, Simulate is in reach`, async ({
     page,
     request,
   }) => {
@@ -233,13 +250,29 @@ for (const [width, height] of [
     await page.goto(`/p/wide-${width}`);
     await expect(simulate(page)).toBeEnabled();
     await still(page, `70-setup-${width}`);
+    await expect(simulate(page)).toBeInViewport({ ratio: 1 });
+    // Nothing hangs below the window: the page scrolls inside the frame.
+    const overflow = () =>
+      page.evaluate(() => [
+        window.document.documentElement.scrollWidth - window.innerWidth,
+        window.document.documentElement.scrollHeight - window.innerHeight,
+      ]);
+    expect(await overflow()).toEqual([0, 0]);
+    if (width < 800) {
+      // One row each, opening in place.
+      for (const name of ['Light', 'Air']) {
+        const row = page.locator('.setup-fold > button', { hasText: name });
+        await expect(row).toBeInViewport({ ratio: 1 });
+        await expect(row).toHaveAttribute('aria-expanded', 'false');
+      }
+      await page.locator('.setup-fold > button', { hasText: 'Air' }).click();
+      await expect(page.locator('.ui-segmented label', { hasText: 'Hazy' })).toBeVisible();
+      await still(page, `72-air-open-${width}`);
+    }
     await page.getByRole('button', { name: 'Details' }).click();
     await still(page, `71-details-${width}`);
-    await simulate(page).scrollIntoViewIfNeeded();
-    await expect(simulate(page)).toBeInViewport();
-    expect(
-      await page.evaluate(() => window.document.documentElement.scrollWidth - window.innerWidth),
-    ).toBeLessThanOrEqual(0);
+    await expect(simulate(page)).toBeInViewport({ ratio: 1 });
+    expect((await overflow())[0]).toBe(0);
   });
 }
 
@@ -247,7 +280,7 @@ test('Set up shows at most 45 words', async ({ page, request }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await flat(request, 'words');
   await page.goto('/p/words');
-  await expect(page.locator('.setup-next')).toContainText(' to ');
+  await expect(page.getByRole('radio', { name: /^Full · / })).toBeAttached();
   const words = await page.evaluate(() => {
     const seen: string[] = [];
     const walk = window.document.createTreeWalker(window.document.body, NodeFilter.SHOW_TEXT);
