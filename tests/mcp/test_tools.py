@@ -227,7 +227,8 @@ def test_schemas_and_presets(call: Call) -> None:
     assert "kind: sensor" in call("describe_preset", preset="landsat8_oli", full=True).blocks[0]
     unknown = call("describe_preset", preset="bad")
     assert unknown.is_error
-    assert "sentinel2a_msi" in unknown.data["error"]["issues"][0]["message"]
+    assert unknown.data["error"]["code"] == "unknown_preset"
+    assert "sentinel2a_msi" in unknown.data["error"]["message"]
 
 
 def test_service_errors_keep_their_shared_form(project: Call) -> None:
