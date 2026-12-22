@@ -338,22 +338,29 @@ def test_c4_extra_samples_and_picture_size_are_bounded(
     assert all(max(s.width, s.height) <= picture.MAX_SIDE_PX for _, s in sink.pictures)
 
 
-def _slow_tiles(plan: RunPlan, monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
-    """Make each full-resolution tile of ``plan`` take at least ``seconds``."""
+def _around_tiles(
+    plan: RunPlan, monkeypatch: pytest.MonkeyPatch, before: Callable[[], None]
+) -> None:
+    """Call ``before`` ahead of each full-resolution tile of ``plan``, and of no coarse one."""
     prepare = plan.backend.prepare
 
-    def slowly(scene: Any, request: Any) -> Any:
+    def prepared(scene: Any, request: Any) -> Any:
         renderer = prepare(scene, request)
-        plain = renderer.render
+        plain, variant = renderer.render, renderer.variant
 
-        def waiting(window: Any) -> Any:
-            time.sleep(seconds)
+        def render(window: Any) -> Any:
+            before()
             return plain(window)
 
-        renderer.render = waiting  # type: ignore[method-assign]
+        def untouched(*args: Any) -> Any:
+            other = variant(*args)  # a copy, with the two functions set below
+            del other.render, other.variant
+            return other
+
+        renderer.render, renderer.variant = render, untouched
         return renderer
 
-    monkeypatch.setattr(plan.backend, "prepare", slowly, raising=False)
+    monkeypatch.setattr(plan.backend, "prepare", prepared, raising=False)
 
 
 def test_c4_refinement_changes_the_coarse_picture(
@@ -365,7 +372,7 @@ def test_c4_refinement_changes_the_coarse_picture(
     monkeypatch.setattr(live, "_REFINE_OVER_S", 1e-3)
     monkeypatch.setattr(live, "MIN_INTERVAL_S", 0.0)
     plan = _plan(run_path)
-    _slow_tiles(plan, monkeypatch, 1.0)
+    _around_tiles(plan, monkeypatch, lambda: time.sleep(1.0))
     sink = Sink()
     execute_run(plan, tmp_path / "out", live=sink)
     spent = [s.preview_samples for _, s in sink.pictures if s.tiles_done == 0]
@@ -489,6 +496,24 @@ def test_c2_a_run_too_small_for_it_gets_no_pictures(
     assert sink.pictures[0][1].preview_samples == 140 * 140 * 4
 
 
+def _hold_tiles(plan: RunPlan, monkeypatch: pytest.MonkeyPatch, sink: Sink) -> None:
+    """Let one full-resolution tile of ``plan`` finish, and hold the others until a later
+    picture has more coarse samples: an event, so that no load on the machine matters."""
+    first = threading.Lock()
+
+    def refined() -> bool:
+        samples = [s.preview_samples for _, s in list(sink.pictures) if s.tiles_done]
+        return bool(samples) and samples[-1] > samples[0]
+
+    def hold() -> None:
+        if not first.acquire(blocking=False):
+            stop = time.monotonic() + 120.0
+            while not refined() and time.monotonic() < stop:
+                time.sleep(0.01)
+
+    _around_tiles(plan, monkeypatch, hold)
+
+
 def test_c1_refinement_beside_the_tiles_leaves_the_product_alone(
     run_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -496,8 +521,8 @@ def test_c1_refinement_beside_the_tiles_leaves_the_product_alone(
     monkeypatch.setattr(live, "EXTRA_SHARE", 10.0)
     monkeypatch.setattr(live, "_REFINE_OVER_S", 1e-3)
     plan = _plan(run_path)
-    _slow_tiles(plan, monkeypatch, 0.5)
     sink = Sink()
+    _hold_tiles(plan, monkeypatch, sink)
     execute_run(plan, tmp_path / "on", live=sink, check_cancelled=lambda: None)
     during = [s.preview_samples for _, s in sink.pictures if 0 < s.tiles_done < s.tiles_total]
     assert during[-1] > during[0], "coarse windows were traced while tiles were"

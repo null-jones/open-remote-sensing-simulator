@@ -40,6 +40,7 @@ from orss.services.run.estimate import (
     run_camera,
     with_gas_atmosphere,
 )
+from orss.services.run.fills import fill_note
 from orss.services.run.materials import RunSpectra, needs_pack
 from orss.services.run.notes import sun_override_warning
 from orss.services.run.renderer import RenderBackend, default_backend
@@ -97,6 +98,8 @@ class RunPlan:
     solar_1au: SolarSpectrum
     #: the run's sun replaced the scene's (the warning's text), or None
     sun_override: str | None = None
+    #: the estimated stretches of the spectra drawn (``RunSpectra.gap_fills``)
+    gap_fills: tuple[dict[str, object], ...] = ()
 
     @property
     def image_extent_m(self) -> tuple[float, float]:
@@ -127,6 +130,9 @@ def _input_hash(
         acquisition = data.get("acquisition")
         if acquisition and acquisition.get("image_top_azimuth_deg") is None:
             acquisition.pop("image_top_azimuth_deg", None)
+        # Likewise strict_spectra at its default.
+        if data.get("strict_spectra") is False:
+            del data["strict_spectra"]
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
@@ -429,11 +435,18 @@ def plan_run(
     warnings.extend(_beyond_gas_table(atmosphere, grid, band_set, sensor))
 
     needed = [b.support_nm(CORE_SUPPORT_LOG2) for b in sensor.band_table()]
-    resolver = RunSpectra(transfer_nm, pack, needed, lambda: open_leaves(leaves))
+    resolver = RunSpectra(
+        transfer_nm, pack, needed, lambda: open_leaves(leaves), strict=run.strict_spectra
+    )
     surroundings, compiled = _compile(
         bundle, scene, resolver, backend, base / scene_dir, camera.nadir_gsd_m
     )
     warnings.extend(resolver.warnings)
+    note = fill_note(resolver.gap_fills, sensor.band_table(), camera.altitude_m)
+    if note is not None:
+        warnings.append(
+            Issue("run", "/strict_spectra", IssueCode.APPROXIMATED, note, severity=Severity.WARNING)
+        )
 
     geometry = check_run(bundle, base, scene_dir).geometry
     packs = [pack if resolver.used else None, resolver.leaf_pack]
@@ -474,4 +487,5 @@ def plan_run(
         estimate,
         solar_1au,
         None if sun_warning is None else sun_warning.message,
+        resolver.gap_fills,
     )
