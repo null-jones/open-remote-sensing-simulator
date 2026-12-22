@@ -38,7 +38,7 @@ def test_remaining_paint_matches_the_request(left: float) -> None:
 
 @pytest.mark.parametrize("wanted", [0.25, 1.0, 1.8])
 def test_crack_length_per_area_matches_the_request(wanted: float) -> None:
-    # The quantity is cracked area over crack width; see car_park._CRACK_AREA.
+    # The quantity is cracked area over crack width; see aisle._CRACK_AREA.
     found = []
     for seed in seeds(2, 8):
         document = car_park(bays=40, crack_m_per_m2=wanted, seed=seed, patch_share=0)
