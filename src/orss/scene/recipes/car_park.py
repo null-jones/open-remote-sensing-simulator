@@ -72,6 +72,7 @@ class _Standard:
 STANDARDS = {
     "uk": _Standard(2.4, 4.8, 6.0, 1.2, True),
     "us": _Standard(2.74, 5.49, 7.3, 1.52, False),
+    "nl": _Standard(2.5, 5.13, 6.0, 1.0, False),
 }
 
 
@@ -86,7 +87,14 @@ class CarParkParams(RecipeParams):
         description="Rows of bays. Default: whatever makes the lot about 1.4 times as wide "
         "as deep.",
     )
-    standard: Literal["uk", "us"] = Field(default="uk", description="Bay and aisle sizes.")
+    standard: Literal["uk", "us", "nl"] = Field(default="uk", description="Bay and aisle sizes.")
+    layout: Literal["rows", "any", "blocks", "angled", "l_shape", "ring", "strip", "roadside"] = (
+        Field(
+            default="rows",
+            description="'rows': straight rows of bays by one aisle pattern. The others are "
+            "drawn from the seed (orss.scene.recipes.parking); 'any' draws the type too.",
+        )
+    )
     occupancy: float = Field(default=0.7, ge=0, le=1, description="Share of bays with a car.")
     glazing: bool = Field(default=True, description="Draw windscreens and rear windows.")
     paint_left: float | None = Field(
@@ -814,6 +822,7 @@ _MIX = {
            "mpv": 0.04, "van": 0.03, "coupe": 0.027, "truck": 0.003},
 }  # fmt: skip
 """Shares of kinds of vehicle in a European and a North American car park, chosen."""
+_PAINTS["nl"], _MIX["nl"] = _PAINTS["uk"], _MIX["uk"]
 VEHICLE_KINDS: Mapping[str, tuple[str, ...]] = MappingProxyType(_MODELS)
 """The library's vehicle models the recipe parks, by kind."""
 _OVERHANG_M = 0.7
@@ -911,6 +920,69 @@ def _mix_note(models: Mapping[str, list[Asset]], mix: Mapping[str, float]) -> li
     ]
 
 
+def _car(
+    pixel_m: float,
+    glazing: bool,
+    use: Materials,
+    name: str,
+    place: tuple[float, float, float],
+    kind: str,
+    size: tuple[float, float, float],
+    asset: Asset | None,
+    role: str,
+    amount: float,
+) -> tuple[Document, dict[str, Document]]:
+    """One car at ``(x, y, heading)``: the asset if there is one, else a box of ``size`` in the
+    paint ``role``; with ``amount`` of dirt. Returns the object and its layered surface."""
+    x, y, heading = place
+    length, width, height = size
+    turn = math.radians(heading)
+    if asset is not None:
+        entry = mesh_object(asset, pixel_m, use, (x, y, 0.0), heading, "vehicle", paint=role)
+        if amount > 0:
+            entry["dirt"] = {"material": use("car_dirt"), "amount": amount}
+        return entry, {}
+    surfaces: dict[str, Document] = {}
+    material = use(role)
+    if glazing:
+        surface = f"surface_{name}"
+        ahead = (math.cos(turn), math.sin(turn))
+        aside = (-ahead[1], ahead[0])
+
+        def pane(along: float, depth: float) -> Document:
+            cx, cy = x + ahead[0] * along * length, y + ahead[1] * along * length
+            half = width / 2 - 0.15
+            return _segment(
+                (cx - aside[0] * half, cy - aside[1] * half),
+                (cx + aside[0] * half, cy + aside[1] * half),
+                depth,
+            )
+
+        glass = [pane(0.16, 0.17 * length)]
+        glass.append(pane(-0.3 if kind != "saloon" else -0.22, 0.1 * length))
+        surfaces[surface] = {
+            "type": "layered",
+            "base": {"material": material},
+            "layers": [
+                {"type": "markings", "name": "glazing", "material": use("glass"),
+                 "strokes": glass}
+            ],
+        }  # fmt: skip
+        material = surface
+    entry = {
+        "geometry": {"type": "box", "size_m": [length, width, height]},
+        "transform": {
+            "translation_m": [mm(x), mm(y), mm(height / 2)],
+            "rotation_deg": [0.0, 0.0, heading],
+        },
+        "material": material,
+        "semantic_class": "vehicle",
+    }
+    if amount > 0:
+        entry["dirt"] = {"material": use("car_dirt"), "amount": amount}
+    return entry, surfaces
+
+
 def _cars(
     params: CarParkParams, plan: Layout, use: Materials, library: AssetLibrary | None
 ) -> tuple[list[tuple[str, Document]], dict[str, Document]]:
@@ -963,62 +1035,19 @@ def _cars(
         if 2 * reach_y > abs(bay.y_back - bay.y_open):  # it sticks out into the aisle
             y = bay.y_back - math.copysign(reach_y, bay.y_back - bay.y_open)
         name = f"car_{number:03d}"
-        role = paints[paint[index]][0]
-        amount = round(float(most * soil[index]), 3)
-        if asset is not None:
-            entry = mesh_object(
-                asset, params.pixel_m, use, (x, y, 0.0), heading, "vehicle", paint=role
-            )
-            if amount > 0:
-                entry["dirt"] = {"material": use("car_dirt"), "amount": amount}
-            objects.append((name, entry))
-            continue
-        material = use(role)
-        if params.glazing:
-            surface = f"surface_{name}"
-            ahead = (math.cos(turn), math.sin(turn))
-            aside = (-ahead[1], ahead[0])
-
-            def pane(
-                along: float,
-                depth: float,
-                x: float = x,
-                y: float = y,
-                ahead: Point = ahead,
-                aside: Point = aside,
-                width: float = width,
-                length: float = length,
-            ) -> Document:
-                cx, cy = x + ahead[0] * along * length, y + ahead[1] * along * length
-                half = width / 2 - 0.15
-                return _segment(
-                    (cx - aside[0] * half, cy - aside[1] * half),
-                    (cx + aside[0] * half, cy + aside[1] * half),
-                    depth,
-                )
-
-            glass = [pane(0.16, 0.17 * length)]
-            glass.append(pane(-0.3 if car.name != "saloon" else -0.22, 0.1 * length))
-            surfaces[surface] = {
-                "type": "layered",
-                "base": {"material": material},
-                "layers": [
-                    {"type": "markings", "name": "glazing", "material": use("glass"),
-                     "strokes": glass}
-                ],
-            }  # fmt: skip
-            material = surface
-        entry = {
-            "geometry": {"type": "box", "size_m": [length, width, height]},
-            "transform": {
-                "translation_m": [mm(x), mm(y), mm(height / 2)],
-                "rotation_deg": [0.0, 0.0, heading],
-            },
-            "material": material,
-            "semantic_class": "vehicle",
-        }
-        if amount > 0:
-            entry["dirt"] = {"material": use("car_dirt"), "amount": amount}
+        entry, glazed = _car(
+            params.pixel_m,
+            params.glazing,
+            use,
+            name,
+            (x, y, heading),
+            car.name,
+            (length, width, height),
+            asset,
+            paints[paint[index]][0],
+            round(float(most * soil[index]), 3),
+        )
+        surfaces |= glazed
         objects.append((name, entry))
     return objects, surfaces
 
@@ -1219,6 +1248,12 @@ def _tree(centre: list[float], radius: float, height: float, use: Materials) -> 
 
 def build_car_park(params: CarParkParams, library: AssetLibrary | None = None) -> Document:
     """The scene document of validated parameters, with the library's assets if one is given."""
+    if params.layout != "rows":
+        if params.rows is not None:
+            raise InvalidRecipeParameterError("rows", "is only for the 'rows' layout")
+        from orss.scene.recipes.parking.document import build_layout  # it imports this module
+
+        return build_layout(params, library)
     plan = layout(params)
     use = Materials(params)
     base_role = _asphalt(use, _ageing(params))
