@@ -70,7 +70,7 @@ def test_summary_off_nadir_with_a_timed_sun_and_many_bands() -> None:
     assert summary.sun.solar_zenith_deg == pytest.approx(15.21, abs=0.05)
     text = render_check(result)
     assert "421" in text
-    assert "Document warnings (1)" in text
+    assert "Document warnings (2)" in text  # the second: its sensor states no blur
 
 
 def test_text_says_when_the_horizon_is_in_view_and_the_sun_unknown() -> None:
