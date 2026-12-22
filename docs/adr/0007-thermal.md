@@ -20,7 +20,7 @@
 5. Emissivity is one minus directional-hemispherical reflectance, mostly from ECOSTRESS.
 6. A second gas table, in today's format, covers 3 to 14 µm. The water-vapour continuum is never shipped.
 7. The first atmosphere solver has absorption and emission only; scattering is added afterwards.
-8. **One thing is wrong today and cheap to fix:** a thermal sensor with `atmosphere: none` gives a plausible
+8. **One thing was wrong and is fixed (WP-6.0b):** a thermal sensor with `atmosphere: none` gave a plausible
    file of reflected sunlight without emission, about 2000 times too dark (section 8).
 
 ## 1. Radiance
@@ -299,6 +299,9 @@ at the sensor is a product, not truth. The existing `TRUTH` layer kind and unit 
 
 ### 8.1 Change now
 
+First row done as WP-6.0b: a band whose response (down to 2⁻⁹) or a grid that ends beyond 2600 nm is refused when
+documents are checked and again at the start. The other two are in `docs/WORK_PACKAGES.md`.
+
 | Where | Change | Why | Cost |
 |---|---|---|---|
 | `services/atmosphere.py:519` (the `NoAtmosphere` branch) | Refuse grids beyond 2600 nm with `none` as well, saying that emission is not simulated. The other branch refuses already (`:308`) | **A wrong image without a word.** Verified: a 10.9 µm band, `atmosphere: none`, synthetic sun runs to the end; radiance at most 5.7e-6, where a 300 K surface emits 9.6e-3. No warning mentions emission. With the TSIS file present the run is refused, but only because the sun's spectrum ends at 2730 nm | An hour, one test |
@@ -330,7 +333,7 @@ cube and table.
 
 | Package (one developer each) | Testable outcome | Needs | Tier (`docs/ORCHESTRATION.md`) |
 |---|---|---|---|
-| WP-6.0b Refuse, now | Section 8.1, first row: that run is refused at planning, with the reason | – | A |
+| WP-6.0b Refuse, done | Section 8.1, first row: that run is refused when checked and at the start, with the reason | – | A |
 | WP-6.1 Temperature arithmetic | Inverse Planck and band brightness temperature; round trip below 1 mK for 180–1500 K, 3–14 µm | – | A |
 | WP-6.2 Emission histories | Node ladder, second store, one temperature per object, in Python. Isothermal cavity black with zero variance for every material type; solar results unchanged to the byte | 6.1 | A |
 | WP-6.3 Emission without air | Assembly with a uniform sky temperature; grey body, two plates, sphere with a hole | 6.2 | A |
@@ -349,7 +352,7 @@ cube and table.
 | WP-6.16 Real scenes | A lake at night, a desert site, one HyTES line; error budget written down | 6.10, 6.11, data | A |
 | WP-6.17 Rust loop | Emission records as in Python, to the bit | 6.6, 1.16d3 | A |
 
-Order: 6.0b now. Then 6.1 to 6.6, which need no download and give a useful picture for close range and clear,
+Order: 6.1 to 6.6 first, which need no download and give a useful picture for close range and clear,
 dry air. 6.7 and 6.8 can run beside them. Heat balance comes after the radiation chain is validated, because its
 errors (2–4 K) would hide all others.
 
@@ -362,8 +365,10 @@ to validate, and MWIR by day needs both parts).
 
 ## Questions for the owner
 
+They wait until thermal work starts.
+
 1. May the HITRAN lines 689–3930 cm⁻¹ and the N₂ data be downloaded?
-2. MT_CKD is for research use only: accept it as a user-supplied file? Is commercial use of images planned?
+2. **Shapes the atmosphere work (WP-6.8 to 6.10):** MT_CKD is for research use only: accept it as a user-supplied file? Is commercial use of images planned?
 3. May the extended TSIS-1 solar spectrum be downloaded?
 4. Which validation data first? The proposal is SURFRAD and one night Landsat scene of a lake.
 5. Paints, metals and plastics: buy or measure spectra, or accept optical constants and generic values?

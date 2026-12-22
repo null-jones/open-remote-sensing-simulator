@@ -561,7 +561,7 @@ Durations assume one to two engineers and are estimates.
 
 ### Phase 6: Thermal (MWIR/LWIR)
 
-Design: [ADR-0007](adr/0007-thermal.md), 3 to 14 µm, packages WP-6.1 to 6.17. Built after optical v1.0; WP-6.0b (refuse thermal bands where emission is not simulated) comes now.
+Design: [ADR-0007](adr/0007-thermal.md), 3 to 14 µm, packages WP-6.1 to 6.17. Built after optical v1.0; until then bands beyond 2600 nm are refused (WP-6.0b).
 
 - **Radiation first:** emission joins the path histories of the one trace; temperatures given by the user, sunlit and shaded; night runs. Needs no new data.
 - **Then the air:** a second gas table (HITRAN 689–3930 cm⁻¹, continuum from the user's own copy), path emission and downwelling; reflected sun in the MWIR; scattering last.
