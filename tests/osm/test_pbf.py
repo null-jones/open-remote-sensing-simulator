@@ -586,6 +586,20 @@ REFUSED: dict[str, tuple[bytes, str]] = {
     "huge_id": (_data(dense([2**62, 2**63], [0, 0], [0, 0], [])), "64-bit"),
     "no_id": (_data(raw(1, num(8, 0) + num(9, 0))), r"field 1 \(id\) is missing"),
     "no_lat": (_data(raw(1, num(1, 2) + num(9, 0))), r"field 8 \(lat\) is missing"),
+    "fixed64_refs": (
+        _data(raw(3, num(1, 1) + varint(8 << 3 | 1) + b"\x02" * 8)),
+        "field 8 has a fixed width",
+    ),
+    "fixed32_refs": (
+        _data(raw(3, num(1, 1) + varint(8 << 3 | 5) + b"\x02" * 4)),
+        "field 8 has a fixed width",
+    ),
+    "fixed_id": (_data(raw(1, varint(1 << 3 | 5) + b"\x02" * 4)), "field 1 has a fixed width"),
+    "fixed_string": (
+        _raw_blob(raw(1, raw(1, varint(1 << 3 | 5) + b"abcd"))),
+        "field 1 has a fixed width",
+    ),
+    "type_as_number": (pbf() + (4).to_bytes(4, "big") + num(1, 2) + num(3, 0), "not bytes"),
     "open_group": (_raw_blob(raw(1, varint(1 << 3 | 3))), "does not end"),
     "stray_group_end": (_raw_blob(raw(1, varint(1 << 3 | 4))), "did not start"),
     "deep_groups": (_raw_blob(raw(1, varint(1 << 3 | 3) * 9)), "too deeply"),

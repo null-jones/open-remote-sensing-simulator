@@ -90,10 +90,11 @@ class _Pbf:
             bound = limits.MAX_PBF_FIELDS
             raise self.builder.over("units of decoding work", "MAX_PBF_FIELDS", bound)
 
-    def fields(self, data: memoryview) -> Iterator[tuple[int, _Value]]:
+    def fields(self, data: memoryview, known: tuple[int, ...]) -> Iterator[tuple[int, _Value]]:
         """``(field number, value)``: an ``int`` for a number, a view for bytes.
 
-        OSM uses no fixed-width or group fields, so those are unknown fields and skipped."""
+        OSM uses no fixed-width or group fields. Unknown ones are skipped; a field in ``known``
+        that arrives with a fixed width is refused, or it would be read as something else."""
         at = 0
         groups: list[int] = []  # open (deprecated) groups
         while at < len(data):
@@ -125,6 +126,8 @@ class _Pbf:
                 raise self.fail(f"wire type {wire} is not protobuf")
             if size > len(data) - at:
                 raise self.fail("a field is longer than the message that holds it")
+            if wire != 2 and number in known and not groups:
+                raise self.fail(f"field {number} has a fixed width, which OSM PBF does not use")
             if wire == 2 and not groups:
                 yield number, data[at : at + size]
             at += size
@@ -139,7 +142,7 @@ class _Pbf:
         requires; a number given unpacked joins its packed column."""
         found: dict[int, _Value] = {}
         longer: dict[int, bytearray] = {}
-        for number, value in self.fields(data):
+        for number, value in self.fields(data, (*numbers, *joined)):
             if number in joined:
                 if isinstance(value, int):
                     value = memoryview(_varint_bytes(value))
@@ -206,7 +209,7 @@ class _Pbf:
 
     def header(self, data: memoryview) -> None:
         unsupported: list[str] = []
-        for number, value in self.fields(data):
+        for number, value in self.fields(data, (1, 4, 16, 32)):
             if number == 32 and isinstance(value, int):
                 self.timestamp(_signed(value))
             elif not isinstance(value, memoryview):
@@ -242,11 +245,11 @@ class _Pbf:
         self.spend(_BLOCK_WORK)
         self.strings, self.decoded = [], {}
         scale: dict[int, _Value] = {}
-        for number, value in self.fields(data):
+        for number, value in self.fields(data, (1, 2, 17, 19, 20)):
             if number == 1:
                 if not isinstance(value, memoryview):
                     raise self.fail("the string table is not a message")
-                for entry, raw in self.fields(value):
+                for entry, raw in self.fields(value, (1,)):
                     if entry == 1 and isinstance(raw, memoryview):
                         if len(self.strings) >= limits.MAX_PBF_STRINGS:
                             bound = limits.MAX_PBF_STRINGS
@@ -261,12 +264,12 @@ class _Pbf:
         self.lon_offset = _signed(self.number(scale, 20, "lon_offset", 0))
         if self.granularity < 1:
             raise self.fail(f"granularity {self.granularity} is not positive")
-        for number, group in self.fields(data):
+        for number, group in self.fields(data, (2,)):
             if number != 2:
                 continue
             if not isinstance(group, memoryview):
                 raise self.fail("a primitive group is not a message")
-            for kind, item in self.fields(group):
+            for kind, item in self.fields(group, (1, 2, 3, 4)):
                 if not isinstance(item, memoryview):
                     raise self.fail("a primitive group entry is not a message")
                 self.spend(_ENTRY_WORK)
