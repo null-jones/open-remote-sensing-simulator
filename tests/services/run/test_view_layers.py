@@ -10,9 +10,11 @@ import numpy as np
 import pytest
 from tests.services.run.conftest import RunWriter, sensor_document
 
+from orss.errors import SpecValidationError
 from orss.io import read_zarr
 from orss.render.view_geometry import slant_range_m
 from orss.services.run import run_file
+from orss.services.run.plan import refuse_view_layers_on_terrain
 
 PIXELS = 32
 LAYERS = {
@@ -86,3 +88,50 @@ def test_asking_for_the_layers_changes_no_other_byte(write_run: RunWriter, tmp_p
             cubes.append(np.asarray(product["radiance"][...]).tobytes())
         assert ("height" in report.layers) == ("height" in outputs)
     assert cubes[0] == cubes[1]
+
+
+def _satellite(blur: dict[str, Any] | None) -> dict[str, Any]:
+    """Pointed 30 degrees off the ground's vertical from 600 km, 10 m pixels."""
+    sensor = sensor_document(pixels=PIXELS, gsd_m=10.0, altitude_m=600_000.0, view_zenith_deg=30.0)
+    if blur is not None:
+        sensor["optics"]["blur"] = blur
+    return sensor
+
+
+def test_a_blurred_run_writes_the_geometry_of_its_own_pixels(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    """The blur traces a margin round the frame; the layers are the frame's, unblurred."""
+    flat = {"kind": "scene", "schema_version": 0, "ground": {"material": "soil"}}
+    scene = _scene() | flat | {"objects": {}}
+    found = {}
+    for name, blur in (
+        ("sharp", None),
+        ("soft", {"type": "mtf_at_nyquist", "across_track": 0.1, "along_track": 0.1}),
+    ):
+        run = write_run(scene, _satellite(blur), name=name, outputs=["radiance", *LAYERS])
+        report = run_file(run, tmp_path / f"out-{name}", preview=False)
+        with read_zarr(report.output_dir / report.product) as product:
+            found[name] = {layer: np.asarray(product[layer][...]) for layer in LAYERS}
+            record = product.provenance
+            assert record is not None
+            assert ("blur" in record.extra) == (blur is not None)
+            seen = record.extra["view_geometry"]
+    for layer in LAYERS:
+        assert found["soft"][layer].shape == (PIXELS, PIXELS)
+        np.testing.assert_array_equal(found["soft"][layer], found["sharp"][layer], err_msg=layer)
+    # asin(R sin 30 / (R + h)), R 6371008.8 m
+    off = math.degrees(math.asin(6_371_008.8 * 0.5 / 6_971_008.8))
+    assert seen["view_zenith_deg"] == 30.0
+    assert seen["off_nadir_deg"] == pytest.approx(off, abs=1e-9)
+    assert seen["slant_range_m"] == pytest.approx(slant_range_m(600_000.0, 30.0), rel=1e-12)
+    assert seen["atmosphere_path"] == "one view for the whole frame"
+    assert seen["one_view_suffices"] is True
+
+
+def test_view_layers_on_other_than_flat_ground_are_refused_by_name() -> None:
+    refuse_view_layers_on_terrain("flat", ["radiance", *LAYERS])
+    refuse_view_layers_on_terrain("terrain", ["radiance", "height"])
+    with pytest.raises(SpecValidationError, match=r"view_zenith_deg.*terrain ground") as caught:
+        refuse_view_layers_on_terrain("terrain", ["radiance", "view_zenith_deg"])
+    assert caught.value.issues[0].path == "/outputs"

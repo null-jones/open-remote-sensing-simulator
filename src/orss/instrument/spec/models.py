@@ -49,17 +49,24 @@ __all__ = [
     "FULL_SUPPORT_LOG2",
     "HIGH_ZENITH_DEG",
     "MAX_BANDS",
+    "MAX_BLUR_PX",
+    "MAX_MTF_AT_NYQUIST",
     "MAX_PIXELS_PER_SIDE",
+    "BandBlurParts",
     "BandList",
+    "BandMtf",
     "BandShape",
     "Bands",
+    "Blur",
     "Camera",
     "Detector",
     "FramingCamera",
     "GaussianShape",
     "GsdCamera",
     "ListedBand",
+    "MtfBlur",
     "Optics",
+    "PartsBlur",
     "Platform",
     "RegularBands",
     "ResolvedBand",
@@ -118,6 +125,7 @@ class ResolvedBand:
     order: float = 2.0
     name: str | None = None
     path: tuple[str | int, ...] = ()
+    native_gsd_m: float | None = None
 
     def support_nm(self, log2_level: float = FULL_SUPPORT_LOG2) -> tuple[float, float]:
         """The interval where the response is at least 2^-log2_level, in nm."""
@@ -188,6 +196,14 @@ class ListedBand(SpecModel):
     fwhm_nm: FwhmNm = Field(description="Full width at half maximum in nm, at least 0.003.")
     shape: BandShape | None = Field(
         default=None, description="Response shape of this band; defaults to the list's shape."
+    )
+    native_gsd_m: FiniteFloat | None = Field(
+        default=None,
+        ge=0.001,
+        le=100_000,
+        description="Ground sampling distance at which the sensor records this band, if coarser "
+        "than the camera's: a whole multiple of it. The band is blurred, averaged over blocks of "
+        "that size aligned to the image's top left corner, and repeated on the image grid.",
     )
 
 
@@ -527,8 +543,87 @@ class Detector(SpecModel):
         return problems
 
 
+MAX_MTF_AT_NYQUIST = 2.0 / math.pi
+"""The system MTF at Nyquist of a square pixel alone: nothing with that pixel is sharper."""
+MAX_BLUR_PX = 16.0
+"""Widest blur term accepted, in native pixels."""
+
+MtfAtNyquist = Annotated[float, Strict(), AllowInfNan(False), Field(gt=0, le=MAX_MTF_AT_NYQUIST)]
+BlurWidthPx = Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=MAX_BLUR_PX)]
+
+
+class BandMtf(SpecModel):
+    """The system MTF at Nyquist of one band."""
+
+    across_track: MtfAtNyquist = Field(description="Across track (along a row), 0 to 0.6366.")
+    along_track: MtfAtNyquist = Field(description="Along track (down a column), 0 to 0.6366.")
+
+
+class BandBlurParts(SpecModel):
+    """The parts of one band's blur; widths in the band's native pixels."""
+
+    diffraction: bool = Field(
+        default=False,
+        description="Include the diffraction of the circular aperture at the band's centre "
+        "wavelength (needs aperture_diameter_mm).",
+    )
+    gaussian_px: BlurWidthPx = Field(
+        default=0.0, description="Standard deviation of a Gaussian blur (aberrations), pixels."
+    )
+    jitter_px: BlurWidthPx = Field(
+        default=0.0, description="Standard deviation of line-of-sight jitter, pixels."
+    )
+    smear_px: BlurWidthPx = Field(
+        default=0.0, description="Motion along track during the exposure, pixels."
+    )
+
+
+class MtfBlur(SpecModel):
+    """Blur stated as an agency publishes it: the system MTF at the band's native Nyquist
+    frequency, pixel footprint included. What the square pixel does not explain is taken to be
+    Gaussian."""
+
+    type: Literal["mtf_at_nyquist"] = Field(description="Selects a stated system MTF.")
+    mtf_tolerance: FiniteFloat | None = Field(
+        default=None,
+        ge=0,
+        le=0.2,
+        description="Warn when the image's MTF differs from the stated blur by more than this; "
+        "null: 0.06. Kernels have no negative weights, so a narrow blur is only approached.",
+    )
+    across_track: MtfAtNyquist = Field(
+        description="System MTF at Nyquist across track, at most 0.6366 (the pixel alone)."
+    )
+    along_track: MtfAtNyquist = Field(description="System MTF at Nyquist along track.")
+    bands: dict[Id, BandMtf | None] = Field(
+        default_factory=dict,
+        description="Values of single bands, by band id; null: no optical blur is known.",
+    )
+
+
+class PartsBlur(BandBlurParts):
+    """Blur given by its physical parts, the pixel footprint excluded (the image has it)."""
+
+    type: Literal["parts"] = Field(description="Selects blur by its parts.")
+    mtf_tolerance: FiniteFloat | None = Field(
+        default=None,
+        ge=0,
+        le=0.2,
+        description="Warn when the image's MTF differs from the stated blur by more than this; "
+        "null: 0.06. Kernels have no negative weights, so a narrow blur is only approached.",
+    )
+    bands: dict[Id, BandBlurParts | None] = Field(
+        default_factory=dict,
+        description="Parts of single bands, by band id, replacing the others; null: no blur.",
+    )
+
+
+Blur = Annotated[MtfBlur | PartsBlur, Field(discriminator="type")]
+"""How the sensor's spatial blur is stated: ``mtf_at_nyquist`` or ``parts``."""
+
+
 class Optics(SpecModel):
-    """Fore-optics radiometry."""
+    """Fore-optics radiometry and spatial response."""
 
     aperture_diameter_mm: FiniteFloat | None = Field(
         default=None,
@@ -540,9 +635,64 @@ class Optics(SpecModel):
     transmission: FiniteFloat = Field(
         default=0.9, gt=0, le=1, description="Optical transmission, 0 to 1 (flat in v0)."
     )
+    blur: Blur | None = Field(
+        default=None,
+        description="Spatial blur of optics and motion. Without it the image has the pixel's "
+        "footprint only, so it is sharper than any real camera's.",
+    )
 
 
 # --------------------------------------------------------------------------- the document
+
+
+def _blur_problems(sensor: "SensorSpec") -> list[Problem]:
+    """Blur entries for bands that do not exist, diffraction without an aperture, and native
+    pixels that are not whole multiples of a GSD camera's."""
+    problems: list[Problem] = []
+    blur = sensor.optics.blur
+    if blur is not None:
+        known = {band.id for band in sensor.band_table()}
+        for band_id in blur.bands:
+            if band_id not in known:
+                problems.append(
+                    Problem(
+                        ("optics", "blur", "bands", band_id),
+                        IssueCode.UNKNOWN_REFERENCE,
+                        f"is not a band of this sensor; the bands are {', '.join(sorted(known))}",
+                        band_id,
+                    )
+                )
+    if isinstance(blur, PartsBlur) and sensor.optics.aperture_diameter_mm is None:
+        entries: list[tuple[tuple[str | int, ...], BandBlurParts | None]] = [((), blur)]
+        entries += [(("bands", key), value) for key, value in blur.bands.items()]
+        for path, value in entries:
+            if value is not None and value.diffraction:
+                problems.append(
+                    Problem(
+                        ("optics", "blur", *path, "diffraction"),
+                        IssueCode.MISSING_DEPENDENCY,
+                        "needs optics.aperture_diameter_mm; give it, or set diffraction to false",
+                        True,
+                    )
+                )
+    camera, bands = sensor.camera, sensor.bands
+    if isinstance(camera, GsdCamera) and isinstance(bands, BandList):
+        for index, band in enumerate(bands.items):
+            if band.native_gsd_m is None:
+                continue
+            ratio = band.native_gsd_m / camera.gsd_m
+            if ratio < 1 - 1e-6 or abs(ratio - round(ratio)) > 1e-6:
+                problems.append(
+                    Problem(
+                        ("bands", "items", index, "native_gsd_m"),
+                        IssueCode.INVALID_RANGE,
+                        f"must be a whole multiple of camera.gsd_m ({camera.gsd_m!r} m): "
+                        f"{camera.gsd_m!r}, {2 * camera.gsd_m!r}, {3 * camera.gsd_m!r}, ...; "
+                        f"got {band.native_gsd_m!r}",
+                        band.native_gsd_m,
+                    )
+                )
+    return problems
 
 
 def sensor_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
@@ -593,6 +743,7 @@ class SensorSpec(SpecModel):
                         aperture,
                     )
                 )
+        problems += _blur_problems(self)
         raise_problems(problems)
         return self
 
@@ -643,6 +794,7 @@ class SensorSpec(SpecModel):
                     _order(b.shape or bands.shape),
                     b.name,
                     ("bands", "items", i),
+                    b.native_gsd_m,
                 )
                 for i, b in enumerate(bands.items)
             ]

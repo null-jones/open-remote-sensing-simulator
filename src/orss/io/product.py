@@ -161,7 +161,7 @@ def _float_tuple(values: ArrayLike, field_name: str) -> tuple[float, ...]:
             f"{field_name} must be a non-empty 1-D sequence, got shape {array.shape}"
         )
     if not (np.isfinite(array).all() and (array > 0.0).all()):
-        raise InvalidProductError(f"{field_name} values must be finite and > 0 nm")
+        raise InvalidProductError(f"{field_name} values must be finite and > 0")
     return tuple(float(v) for v in array)
 
 
@@ -176,6 +176,9 @@ class BandTable:
             when not defined (for example the nodes of a renderer's transfer grid).
         names: band names, or ``None``: 1-64 printable ASCII characters each, without
             ``{ } , ;`` or surrounding spaces (they go into ENVI headers).
+        native_gsd_m: side on the ground of each band's own pixel, m, finite and positive;
+            a band coarser than the image grid holds whole blocks of one value. ``None`` when
+            every band is on the grid's own pixels, or not stated.
 
     Raises:
         InvalidProductError: invalid values or lengths that differ.
@@ -184,6 +187,7 @@ class BandTable:
     centre_nm: tuple[float, ...]
     fwhm_nm: tuple[float, ...] | None = None
     names: tuple[str, ...] | None = None
+    native_gsd_m: tuple[float, ...] | None = None
 
     def __post_init__(self) -> None:
         centres = _float_tuple(self.centre_nm, "band centre_nm")
@@ -195,6 +199,13 @@ class BandTable:
                     f"band fwhm_nm has {len(fwhm)} values for {len(centres)} bands"
                 )
             object.__setattr__(self, "fwhm_nm", fwhm)
+        if self.native_gsd_m is not None:
+            native = _float_tuple(self.native_gsd_m, "band native_gsd_m")
+            if len(native) != len(centres):
+                raise InvalidProductError(
+                    f"band native_gsd_m has {len(native)} values for {len(centres)} bands"
+                )
+            object.__setattr__(self, "native_gsd_m", native)
         if self.names is not None:
             raw: object = self.names
             if isinstance(raw, str) or not isinstance(raw, Sequence):
@@ -242,8 +253,10 @@ class BandTable:
         return int(np.argmin(distances))
 
     def to_dict(self) -> dict[str, Any]:
-        """JSON form: ``{"centre_nm": [...], "fwhm_nm": [...] | null, "names": [...] | null}``."""
-        return {
+        """JSON form: ``{"centre_nm": [...], "fwhm_nm": [...] | null, "names": [...] | null}``,
+        with ``"native_gsd_m": [...]`` only when stated."""
+        native = {} if self.native_gsd_m is None else {"native_gsd_m": list(self.native_gsd_m)}
+        return native | {
             "centre_nm": list(self.centre_nm),
             "fwhm_nm": None if self.fwhm_nm is None else list(self.fwhm_nm),
             "names": None if self.names is None else list(self.names),
@@ -256,7 +269,8 @@ class BandTable:
         Raises:
             InvalidProductError: on any deviation.
         """
-        if not isinstance(data, Mapping) or set(data) != {"centre_nm", "fwhm_nm", "names"}:
+        keys = {"centre_nm", "fwhm_nm", "names"}
+        if not isinstance(data, Mapping) or set(data) - {"native_gsd_m"} != keys:
             raise InvalidProductError(
                 "band table must be an object with exactly 'centre_nm', 'fwhm_nm', 'names'"
             )
@@ -270,7 +284,18 @@ class BandTable:
                         raise InvalidProductError(f"band table {key} must hold numbers")
         if centre is None:
             raise InvalidProductError("band table centre_nm must not be null")
-        return cls(tuple(centre), None if fwhm is None else tuple(fwhm), names)
+        native = data.get("native_gsd_m")
+        if native is not None and not (
+            isinstance(native, list)
+            and all(isinstance(v, int | float) and not isinstance(v, bool) for v in native)
+        ):
+            raise InvalidProductError("band table native_gsd_m must be a list of numbers")
+        return cls(
+            tuple(centre),
+            None if fwhm is None else tuple(fwhm),
+            names,
+            None if native is None else tuple(native),
+        )
 
 
 def _opt_names(names: Sequence[str] | None) -> tuple[str, ...] | None:
