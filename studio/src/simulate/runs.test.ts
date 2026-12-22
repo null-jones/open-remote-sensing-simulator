@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { Schema } from '../api/client';
 import { apart, clockText, settingsLine, settingsOf, stateWord, sunText } from './runs';
@@ -48,6 +48,19 @@ describe('settingsOf', () => {
     expect(sunText(undefined)).toBeUndefined();
     expect(sunText({ time_utc: 'no' })).toBeUndefined();
     expect(sunText({ solar_zenith_deg: 30 })).toBe('Sun 60° high');
+  });
+});
+
+describe('sunText', () => {
+  it('is in UTC whatever the reader’s clock is', () => {
+    // A zone half an hour off the hour, so that local time cannot pass for UTC anywhere.
+    vi.stubEnv('TZ', 'Asia/Kolkata');
+    try {
+      expect(new Date('2026-05-01T23:50:00Z').getHours()).toBe(5);
+      expect(sunText({ time_utc: '2026-05-01T23:50:00Z' })).toBe('1 May 23:50 UTC');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

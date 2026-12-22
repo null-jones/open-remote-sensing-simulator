@@ -13,6 +13,12 @@ export interface Picture<T> {
   image?: T;
   /** `final`, or the number of the live picture. */
   key?: string;
+  /** Whether the run is a quick one, as the live picture said. */
+  quick?: boolean;
+  /** The server took the live picture of a running job away: it showed nothing current. */
+  lost?: boolean;
+  /** The last question was not answered. */
+  broken?: boolean;
 }
 
 export interface Source<T> {
@@ -65,11 +71,15 @@ export class Follower<T> {
             : status.picture === 'live' && status.live
               ? String(status.live.version)
               : undefined;
-        let next: Picture<T> = { ...this.shown, status };
+        const quick = status.live?.quick ?? this.shown.quick;
+        let next: Picture<T> = { ...this.shown, status, quick, broken: false };
         if (key !== undefined && key !== this.shown.key) {
           const image = await this.source.image();
           if (this.stopped) return;
-          next = { status, image, key };
+          next = { status, image, key, quick };
+        } else if (key === undefined && status.job_state === 'running' && this.shown.key) {
+          // A picture that will not move again would pass for the run's own.
+          next = { status, quick, lost: true };
         }
         this.shown = next;
         this.tell(next);
@@ -77,6 +87,7 @@ export class Follower<T> {
     } catch {
       // Unreachable, or the picture went between the two questions: asked again at the next beat.
       this.failed = true;
+      if (!this.stopped) this.tell({ ...this.shown, broken: true });
     } finally {
       this.busy = false;
     }

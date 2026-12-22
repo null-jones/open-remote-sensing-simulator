@@ -5,12 +5,13 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { api, ApiFailure, unwrap, type Schema } from '../api/client';
 import { Failure, Link, Loading, projectHref } from '../components/ui';
 import { stageHref } from '../frame/stages';
-import { jobsQuery } from '../lib/jobs';
+import { jobOf, jobsQuery } from '../lib/jobs';
 import { POLL } from '../lib/poll';
 import { ACTIVE } from '../lib/states';
 import { JobLog } from '../pages/JobLog';
 import { Button, formatNumber, Info, Progress, Value } from '../ui';
 import { Canvas } from './Canvas';
+import { FullQuality } from './FullQuality';
 import type { Picture } from './follow';
 import {
   chooseJob,
@@ -23,6 +24,7 @@ import {
   type Phase,
 } from './state';
 import { History, madeBy } from './History';
+import { wasOpened } from './opened';
 import { settingsLine, settingsOf } from './runs';
 import { productQuery } from './queries';
 import { usePicture } from './usePicture';
@@ -61,7 +63,13 @@ export function Simulate({ slug, job: asked }: { slug: string; job?: string }) {
   });
   const job = listed ?? single.data ?? undefined;
   const history = list && list.length > 0 && (
-    <History slug={slug} jobs={list} chosen={id} products={products.data?.products} />
+    <History
+      slug={slug}
+      jobs={list}
+      chosen={id}
+      products={products.data?.products}
+      more={!!jobs.data?.next_cursor}
+    />
   );
 
   if (!list)
@@ -77,7 +85,23 @@ export function Simulate({ slug, job: asked }: { slug: string; job?: string }) {
       </Page>
     );
   if (!job) {
-    const gone = !!id && !listed && (single.data === null || single.error instanceof ApiFailure);
+    // Only the server saying so makes a run gone; any other error says nothing about it.
+    const gone =
+      !!id &&
+      !listed &&
+      (single.data === null || (single.error instanceof ApiFailure && single.error.status === 404));
+    if (id && !gone && single.error)
+      return (
+        <Page>
+          <div className="simulate-stage">
+            <div className="simulate-none">
+              <p role="alert">The server had a problem.</p>
+              <Button onClick={() => void single.refetch()}>Try again</Button>
+            </div>
+          </div>
+          {history}
+        </Page>
+      );
     if (id && !gone)
       return (
         <Page>
@@ -107,6 +131,8 @@ export function Simulate({ slug, job: asked }: { slug: string; job?: string }) {
         slug={slug}
         job={job}
         products={products.data?.products}
+        productsFailed={products.isError ? () => void products.refetch() : undefined}
+        troubled={jobs.error instanceof ApiFailure ? () => void jobs.refetch() : undefined}
         beat={jobs.dataUpdatedAt + jobs.errorUpdatedAt}
         history={history}
       />
@@ -122,6 +148,9 @@ function Run(props: {
   slug: string;
   job: Job;
   products?: readonly Schema<'ProductSummary'>[];
+  /** Set if the list of pictures, or of runs, could not be read: asks again. */
+  productsFailed?: () => void;
+  troubled?: () => void;
   beat: number;
   history: ReactNode;
 }) {
@@ -138,14 +167,29 @@ function Run(props: {
   const phase = phaseOf(job, mine && (stop.isPending || (stop.isSuccess && !stop.error)));
   const active = ACTIVE.has(job.state);
   const made = madeBy(job, products);
-  const details = useQuery({ ...productQuery(slug, made?.product_id ?? ''), enabled: !!made });
-  const line = made ? settingsLine(settingsOf(job, details.data)) : [];
+  // The picture names its product as soon as it is finished, before the list does.
+  const unusable = products?.some((p) => p.problem && jobOf([job], p.path));
+  const product =
+    made?.product_id ?? (unusable ? undefined : (picture.status?.product_id ?? undefined));
+  const details = useQuery({ ...productQuery(slug, product ?? ''), enabled: !!product });
+  const settings = settingsOf(job, details.data);
+  const line = product ? settingsLine(settings) : [];
+  const quick = settings.quick ?? picture.quick;
+  // A run that has just ended is not in the list of pictures yet.
+  useEffect(() => {
+    if (job.state === 'succeeded') void client.invalidateQueries({ queryKey: ['products', slug] });
+  }, [client, slug, job.job_id, job.state]);
   const failed = phase === 'failed' ? failureText(job.error, job.inputs) : undefined;
 
   // The button that was used goes away: focus moves to what took its place.
   const action = useRef<HTMLDivElement>(null);
   const hadFocus = useRef(false);
-  const next = phase === 'done' && made ? 'look' : active ? 'stop' : 'setup';
+  const none = !!products && picture.status?.job_state === 'succeeded';
+  let next: 'look' | 'stop' | 'setup' | 'wait' = active ? 'stop' : 'setup';
+  if (phase === 'done') next = product ? 'look' : none ? 'setup' : 'wait';
+  const run = job.inputs.find((i) => i.kind === 'run')?.name;
+  const full = next === 'look' && quick ? run : undefined;
+  const fullFirst = !!full && wasOpened(slug, product!);
   useEffect(() => {
     if (hadFocus.current && !action.current?.contains(document.activeElement))
       action.current?.querySelector<HTMLElement>('.ui-button')?.focus();
@@ -153,11 +197,22 @@ function Run(props: {
 
   return (
     <>
-      <Stage job={job} phase={phase} picture={picture} failed={failed} />
+      <Stage job={job} phase={phase} picture={picture} failed={failed} quick={quick} />
       {props.history}
       <div className="simulate-bar" data-phase={phase}>
         <Facts job={job} phase={phase} picture={picture} line={line} />
         {mine && stop.error && <Failure title="Not stopped." error={stop.error} />}
+        {props.troubled && (
+          <p className="simulate-trouble" role="alert">
+            The server had a problem. <Button onClick={props.troubled}>Try again</Button>
+          </p>
+        )}
+        {phase === 'done' && props.productsFailed && (
+          <p className="simulate-trouble" role="alert">
+            The list of pictures could not be read.{' '}
+            <Button onClick={props.productsFailed}>Try again</Button>
+          </p>
+        )}
         <div
           ref={action}
           className="simulate-action"
@@ -178,11 +233,12 @@ function Run(props: {
               Stop
             </Button>
           )}
+          {full && <FullQuality slug={slug} run={full} stamp={job.job_id} main={fullFirst} />}
           {next === 'look' && (
             <Link
-              to={projectHref(slug, 'images', made!.product_id)}
+              to={projectHref(slug, 'images', product!)}
               className="ui-button"
-              button="main"
+              button={fullFirst ? 'plain' : 'main'}
             >
               Look
             </Link>
@@ -212,8 +268,14 @@ function Run(props: {
   );
 }
 
-function Stage(props: { job: Job; phase: Phase; picture: Picture<ImageBitmap>; failed?: Failed }) {
-  const { job, phase, picture, failed } = props;
+function Stage(props: {
+  job: Job;
+  phase: Phase;
+  picture: Picture<ImageBitmap>;
+  failed?: Failed;
+  quick?: boolean;
+}) {
+  const { job, phase, picture, failed, quick } = props;
   const { image } = picture;
   const final = picture.key === 'final';
   let message: ReactNode;
@@ -230,8 +292,12 @@ function Stage(props: { job: Job; phase: Phase; picture: Picture<ImageBitmap>; f
         <p>Queued{job.queue_position ? `, ${queueText(job.queue_position)}` : ''}.</p>
       ) : phase === 'stopped' ? (
         <p>Stopped. Nothing was saved.</p>
+      ) : picture.broken ? (
+        <p>The picture could not be loaded.</p>
       ) : phase === 'done' ? (
         <p>{picture.status ? (picture.status.message ?? 'No picture to show.') : 'Loading…'}</p>
+      ) : picture.lost ? (
+        <p>The live picture stopped. The simulation goes on.</p>
       ) : (
         // The server's own word for what it is doing, until there is a picture to see.
         <p>{sentence(job.progress.stage) || PHASE_WORDS[phase]}</p>
@@ -249,7 +315,13 @@ function Stage(props: { job: Job; phase: Phase; picture: Picture<ImageBitmap>; f
             version={picture.key!}
             label={final ? 'Simulated picture' : 'Picture so far'}
           />
-          {phase === 'stopped' && !final && <span className="simulate-tag">Not saved</span>}
+          <span className="simulate-tags">
+            {quick && <span>Quick</span>}
+            {phase === 'stopped' && !final && <span>Not saved</span>}
+            {!final && picture.status?.live?.stage === 'coarse' && phase === 'running' && (
+              <span>First coarse picture</span>
+            )}
+          </span>
         </div>
       )}
       {message && <div className={image ? 'simulate-over' : 'simulate-none'}>{message}</div>}

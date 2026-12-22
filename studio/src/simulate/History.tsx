@@ -26,6 +26,8 @@ export function History(props: {
   jobs: readonly Job[];
   chosen?: string;
   products?: readonly Product[];
+  /** The server has older runs than these. */
+  more?: boolean;
 }) {
   const { slug, jobs, chosen, products } = props;
   const client = useQueryClient();
@@ -39,9 +41,16 @@ export function History(props: {
     }),
   });
   const notes = apart(list.map((job, i) => settingsOf(job, details[i]?.data)));
+  const strip = useRef<HTMLElement>(null);
+
+  const length = list.length;
+  useEffect(() => {
+    strip.current
+      ?.querySelector('[aria-current]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [chosen, length]);
 
   // What was removed had the focus: it goes to the run shown instead.
-  const strip = useRef<HTMLElement>(null);
   const removed = useRef<string>(undefined);
   useEffect(() => {
     // Not before it has left the list, or the focus would go to what is about to go.
@@ -108,6 +117,9 @@ export function History(props: {
           <li>
             <Button onClick={() => setShown(list.length + STEP)}>Older</Button>
           </li>
+        )}
+        {props.more && jobs.length === list.length && (
+          <li className="simulate-more">Newest {jobs.length} only</li>
         )}
       </ul>
       {remove.error && <Failure title="Not removed." error={remove.error} />}

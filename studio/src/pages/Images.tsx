@@ -1,10 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
+import { useEffect } from 'react';
 
 import { POLL } from '../lib/poll';
 import { api, unwrap } from '../api/client';
 import { Empty, Failure, Link, Loading, projectHref } from '../components/ui';
 import { useJobs } from '../lib/jobs';
 import { ACTIVE } from '../lib/states';
+import { markOpened } from '../simulate/opened';
 import { Viewer } from '../viewer/Viewer';
 
 export function Images({ slug, product }: { slug: string; product?: string }) {
@@ -27,6 +29,11 @@ export function Images({ slug, product }: { slug: string; product?: string }) {
   );
   const list = products.data?.products ?? [];
   const chosen = list.find((p) => p.product_id === product) ?? list.find((p) => !p.problem);
+  // Simulate offers full quality first once the quick picture has been looked at.
+  const seen = chosen?.product_id;
+  useEffect(() => {
+    if (seen) markOpened(slug, seen);
+  }, [slug, seen]);
 
   if (products.isPending)
     return (

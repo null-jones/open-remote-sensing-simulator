@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Schema } from '../api/client';
-import { chooseJob, factsOf, failureText, phaseOf, queueText, shorten, timeLeft } from './state';
+import {
+  chooseJob,
+  factsOf,
+  failureText,
+  phaseOf,
+  queueText,
+  shorten,
+  timeLeft,
+  timeRange,
+} from './state';
 
 type Job = Schema<'JobStatus'>;
 
@@ -67,6 +76,11 @@ describe('chooseJob', () => {
 
   it('moves on to a run submitted after the shown one ended, as in a second tab', () => {
     const jobs = [job('b', 'running', 20), job('a', 'succeeded', 1, 10)];
+    expect(chooseJob(jobs, undefined, 'a')).toBe('b');
+  });
+
+  it('moves on to the run at work, not merely the newest of those submitted since', () => {
+    const jobs = [job('c', 'queued', 22), job('b', 'running', 20), job('a', 'succeeded', 1, 10)];
     expect(chooseJob(jobs, undefined, 'a')).toBe('b');
   });
 
@@ -150,6 +164,25 @@ describe('what a failure says', () => {
       'The simulation process stopped unexpectedly.',
     );
     expect(failureText(null).todo).toBe('Try again from Set up.');
+  });
+});
+
+describe('timeRange', () => {
+  it('gives the range in the unit of its upper end', () => {
+    expect(timeRange(15.2, 75)).toBe('15 to 75 s');
+    expect(timeRange(110, 560)).toBe('2 to 9 min');
+    expect(timeRange(4000, 17000)).toBe('1.1 to 4.7 h');
+    expect(timeRange(0.2, 0.4)).toBe('about 1 s');
+  });
+});
+
+describe('a full disk', () => {
+  it('says so, and does not send a person to change the documents', () => {
+    const error = { code: 'disk_full', message: 'OSError: [Errno 28] No space', field_errors: [] };
+    expect(failureText(error as never)).toEqual({
+      what: 'The disk is full.',
+      todo: 'Free some space, then try again from Set up.',
+    });
   });
 });
 

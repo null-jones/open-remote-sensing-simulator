@@ -40,12 +40,17 @@ export function chooseJob(jobs: readonly Job[], asked?: string, shown?: string) 
     // A run that has not ended has no end for anything to come after.
     const ended = held.finished_utc ? Date.parse(held.finished_utc) : Infinity;
     const later = jobs.find((j) => Date.parse(j.submitted_utc) > ended);
-    return later?.job_id ?? held.job_id;
+    if (!later) return held.job_id;
+    // Several may have been submitted since: the one at work is the one to watch.
+    return (atWork(jobs) ?? later).job_id;
   }
-  const working = jobs.find((j) => j.state === 'running' || j.state === 'starting');
-  const waiting = jobs.findLast((j) => j.state === 'queued');
-  return (working ?? waiting ?? jobs[0])?.job_id;
+  return (atWork(jobs) ?? jobs[0])?.job_id;
 }
+
+/** The run being simulated, else the next in the queue. */
+const atWork = (jobs: readonly Job[]) =>
+  jobs.find((j) => j.state === 'running' || j.state === 'starting') ??
+  jobs.findLast((j) => j.state === 'queued');
 
 export interface Figure {
   value: string;
@@ -59,6 +64,15 @@ export function timeLeft(seconds: number | null | undefined): Figure | undefined
   const minutes = Math.round(seconds / 60);
   if (minutes < 60) return { value: `${minutes}`, unit: 'min' };
   return { value: `${Math.floor(minutes / 60)} h ${minutes % 60}`, unit: 'min' };
+}
+
+/** The range the estimate gives, in the unit its upper end calls for: "15 to 75 s". */
+export function timeRange(low: number, high: number): string {
+  const [size, unit] = high < 90 ? [1, 's'] : high < 5400 ? [60, 'min'] : [3600, 'h'];
+  const say = (s: number) =>
+    unit === 'h' ? `${Math.round(s / 360) / 10}` : `${Math.max(1, Math.round(s / size))}`;
+  const [a, b] = [say(low), say(high)];
+  return a === b ? `about ${b} ${unit}` : `${a} to ${b} ${unit}`;
 }
 
 export interface Facts {
@@ -112,6 +126,8 @@ const sentenceOf = (message: string) => {
  * them. */
 export function failureText(error: Job['error'], inputs: Job['inputs'] = []): Failed {
   if (!error) return { what: 'The run failed.', todo: 'Try again from Set up.' };
+  if (error.code === 'disk_full')
+    return { what: 'The disk is full.', todo: 'Free some space, then try again from Set up.' };
   if (error.code === 'worker_crashed' || error.code === 'worker_start_failed')
     return { what: 'The simulation process stopped unexpectedly.', todo: 'Try again from Set up.' };
   // A document that could not be used: its first problem, and where it is (`scene:/materials`).
