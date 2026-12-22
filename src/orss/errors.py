@@ -147,6 +147,9 @@ __all__ = [
     "RunRequestError",
     "RunResourceError",
     "SamplingError",
+    "SceneBuildError",
+    "SceneEmptyError",
+    "SceneTooLargeError",
     "SchemaExportError",
     "SkyBasisRegistryError",
     "SolarPositionError",
@@ -250,6 +253,25 @@ class ViewTooLargeError(OrssError, ValueError):
     """A scene is too large to draw in the 3D view; the message says what to change."""
 
     code = "view_too_large"
+
+
+class SceneTooLargeError(OrssError, ValueError):
+    """A scene built from a map is beyond the limits of a scene; use a smaller area."""
+
+    code = "osm_scene_too_large"
+
+
+class SceneEmptyError(OrssError, ValueError):
+    """Nothing is mapped where a scene was asked for."""
+
+    code = "osm_scene_empty"
+
+
+class SceneBuildError(OrssError, ValueError):
+    """A scene built from a map fails a check that is not about its size: a map element gives
+    something a scene cannot hold, or the builder is wrong."""
+
+    code = "osm_scene_invalid"
 
 
 class SpectralError(OrssError, ValueError):

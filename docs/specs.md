@@ -40,6 +40,11 @@ metadata:                # optional, has no effect on the simulation
     - "Author, Title, https://..."
 ```
 
+A scene may also carry `provenance`, for content made from a data set: `source`, `attribution`,
+`licence`, `licence_url`, `extract_time`, `origin`, and per object and per ground layer
+(`objects`, `layers`) the source's element ids and the assumed properties. It changes neither
+the image nor the input hash, and products credit it.
+
 **Units are in field names.** `altitude_m` is metres, `center_nm` nanometres,
 `solar_zenith_deg` degrees, `pixel_pitch_um` micrometres, `integration_time_s` seconds,
 `ozone_du` Dobson units, `surface_pressure_hpa` hectopascals, `earth_sun_distance_au`
@@ -280,6 +285,11 @@ mask share a side (the same two corners, to the last digit), each point of it is
 One mask holds at most 20 000 corners and line points.
 Give a layer `coverage: 1` and a `semantic_class` to label what it covers; `orss check --plan`
 draws the ground's labelled layers in class colours. A surface has at most 64 layers.
+
+`of_layer` (`layer: <name>`) stands for the region of an earlier layer's masks, with their
+inversion: not its noise, strength or cover. Write a large region once and let several layers
+use it. The named layer must have masks and use no `of_layer` itself; the result is the same,
+value for value, as writing its masks again.
 
 **Randomness.** A layer's pattern comes from the scene `seed`, the surface's id and the layer's
 `name` (or, unnamed, its content other than brightness), never its position, so inserting a
@@ -1029,7 +1039,7 @@ with north at the top of the image as nearly as the line of sight allows.
 | `coplanar_with_ground` | A plane or flat mesh within 0.5 mm of the ground |
 | `floating` | A gap over 10 cm (and 2% of the height) with nothing touching that reaches the ground. `aircraft`, `drone`, `bird`, `cloud` and similar classes are exempt; `tree`, `canopy` and similar are exempt while the gap is at most their height, and `solar`/`pv` panels up to 3 m |
 | `objects_overlap` | Solid objects reach into each other by more than 5 cm and 10% of the smaller one's smallest side (25% for a mesh). Touching, stacking, sitting up to 20% into the object below, parts of one group and interlocking vegetation are not reported. The message says which of the two to move (the smaller), which way and how far. A pair with an extruded polygon is judged by shared footprint area (see Extruded polygons) |
-| `nothing_in_view`, `out_of_view` | Objects entirely outside the image; scattered copies only when most of their entry is outside |
+| `nothing_in_view`, `out_of_view` | Objects entirely outside the image; scattered copies only when most of their entry is outside. In a scene much larger than the image they are counted, not marked |
 | `smaller_than_a_pixel` | An object whose outline is under one pixel |
 | `scene_much_larger_than_image`, `scene_much_smaller_than_image` | Objects span over 5 times the footprint's longer side, or under 1/50 of its shorter side |
 | `shadow_across_image` | A shadow crosses at least 90% of the image and reaches past it |

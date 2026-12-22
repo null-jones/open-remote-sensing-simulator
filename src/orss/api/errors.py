@@ -74,6 +74,9 @@ _INVALID = (
     "osm_incomplete",
     "osm_file",
     "view_too_large",
+    "osm_scene_too_large",
+    "osm_scene_empty",
+    "osm_scene_invalid",
 )
 _STORED_DATA = (
     # What is on disk is damaged or from a newer ORSS: the message says what, and it is not a
