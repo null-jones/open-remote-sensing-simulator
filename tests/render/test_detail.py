@@ -4,14 +4,24 @@ import hashlib
 import io
 import tracemalloc
 import zlib
+from dataclasses import replace
 
 import numpy as np
 import pytest
 from PIL import Image
+from pydantic import ValidationError
 
 from orss.errors import RenderError
 from orss.render.camera import Camera
 from orss.render.detail import _grey_png
+from orss.render.layered import LayeredSurfaces
+from orss.render.materials import (
+    Lambertian,
+    MaterialTable,
+    Mixture,
+    Texture,
+    constant_curve,
+)
 from orss.render.renderer import Renderer, RenderSettings
 from orss.render.scene import compile_scene
 from orss.scene.spec import SceneSpec
@@ -326,3 +336,58 @@ def test_a_slot_the_mesh_lacks_is_refused(tmp_path):
 def test_the_document_refuses(tmp_path, entry):
     with pytest.raises(ValueError, match=r"mix|brightness|material"):
         scene(tmp_path, GOOD, entry)
+
+
+@pytest.mark.parametrize("what", ["scale", "weight"])
+def test_a_map_on_the_material_of_a_layer_is_refused(tmp_path, what):
+    """compile_scene never makes one; a scene built from parts must not either, or the label
+    would leave the map out."""
+    spec = scene(tmp_path, png(HALF), {"mix": "second"}, dirt={"material": "grime", "amount": 0.25})
+    built = compile_scene(spec, assets_dir=tmp_path)
+    assert built.layered is not None
+    (entry,) = built.layered.entries
+    if what == "scale":
+        texture = Texture(np.full((2, 2), 0.5))
+        rows = [Lambertian(constant_curve(0.2), texture)]
+    else:
+        rows = [Mixture(constant_curve(0.2), constant_curve(0.3), Texture(np.full((2, 2), 0.5)))]
+    table = MaterialTable([*built.materials.materials, *rows])
+    layered = LayeredSurfaces(
+        np.append(built.layered.entry_of, -1),
+        (replace(entry, materials=np.array([len(table.materials) - 1]), under_map=False),),
+    )
+    with pytest.raises(RenderError, match=rf"materials\[0\]: a {what} map"):
+        replace(built, materials=table, layered=layered)
+
+
+def test_a_brightness_map_beside_a_mix_changes_the_first_material_only(tmp_path):
+    """The mix map puts the second material on the right half; the brightness map darkens the
+    whole quad, and must reach the left half alone: labels and radiance against closed forms."""
+    b = 0.2
+    levels = np.full((64, 64), 1, np.uint8)  # factor 1 - b everywhere
+    shade = tmp_path / "shade.png"
+    shade.write_bytes(png(levels))
+    second = {"path": "shade.png", "sha256": hashlib.sha256(shade.read_bytes()).hexdigest()}
+    both = {"mix": "second", "brightness": b, "brightness_map": second}
+    _, plain = render(tmp_path, scene(tmp_path, png(HALF), {"mix": "second"}))
+    _, mapped = render(tmp_path, scene(tmp_path, png(HALF), both))
+    ratio = np.asarray(mapped.transfer(WL).k_dir) / np.asarray(plain.transfer(WL).k_dir)
+    assert ratio[:, 1:3] == pytest.approx(1 - b, rel=1e-4, abs=0)  # away from the edge ramps
+    assert ratio[:, 5:7] == pytest.approx(1.0, rel=1e-4, abs=0)
+    label = mapped.surface_reflectance(WL)
+    np.testing.assert_allclose(
+        label[:, 1:3], np.broadcast_to(np.multiply(SLOT, 1 - b), (8, 2, 2)), rtol=1e-4
+    )
+    np.testing.assert_allclose(label[:, 5:7], np.broadcast_to(SECOND, (8, 2, 2)), rtol=1e-4)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"mix": "second", "brightness": 0.2},
+        {"mix": "second", "brightness_map": {"path": "m.png", "sha256": "0" * 64}},
+    ],
+)
+def test_the_two_maps_go_together(tmp_path, extra):
+    with pytest.raises(ValidationError, match="brightness_map"):
+        scene(tmp_path, png(HALF), extra)

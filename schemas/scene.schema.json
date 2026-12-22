@@ -4119,8 +4119,7 @@
     },
     "SlotDetail": {
       "additionalProperties": false,
-      "description": "What a map says about the surface of one material slot. The map is sampled with the\nmesh's texture coordinates, repeating outside 0 to 1; give exactly one of ``mix`` and\n``brightness``.",
-      "oneOf": [
+      "anyOf": [
         {
           "required": [
             "mix"
@@ -4132,6 +4131,7 @@
           ]
         }
       ],
+      "description": "What a map says about the surface of one material slot. The map is sampled with the\nmesh's texture coordinates, repeating outside 0 to 1. Give ``mix`` or ``brightness``; to\nhave both, ``map`` is the mix map and ``brightness_map`` the brightness map.",
       "properties": {
         "map": {
           "$ref": "#/$defs/DetailMap",
@@ -4168,6 +4168,19 @@
           "default": null,
           "description": "Largest relative change b: the slot's reflectance is multiplied at every wavelength by 1 + b (v - 128) / 127, and by no more than keeps it at or below 1.",
           "title": "Brightness"
+        },
+        "brightness_map": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DetailMap"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "With both 'mix' and 'brightness': the greyscale image of the brightness, which applies to the slot's own material and not to the 'mix' one.",
+          "title": "Brightness map"
         }
       },
       "required": [

@@ -348,7 +348,7 @@ warning when `material` covers it and an error otherwise.
 
 ### Maps over mesh slots (`detail`)
 
-A mesh slot (or a scatter choice's) may carry one greyscale map over its texture coordinates:
+A mesh slot (or a scatter choice's) may carry greyscale maps over its texture coordinates:
 
 ```yaml
 objects:
@@ -367,7 +367,7 @@ SHA-256 must be the one named. It is looked up with the mesh's first texture coo
 `TEXCOORD_0`; image row 0 is v = 1 of an OBJ and v = 0 of a glTF file), bilinear, repeating. The
 renderer reads only what the document names, not a glTF file's `extras`.
 
-Each entry has exactly one of:
+Each entry has `mix`, `brightness` or both:
 
 | Key | At a point of level `v` |
 |---|---|
@@ -375,9 +375,21 @@ Each entry has exactly one of:
 | `brightness: b` (at most 0.3) | the slot's reflectance times `1 + b (v - 128)/127`, at every wavelength alike, and at most `1/max R` |
 
 - Both materials need a `reflectance`; layered materials and leaf spectra cannot be mapped.
-- A slot has one map, so **a mixed slot loses the brightness pattern** of its source model.
+- With both, `map` is the mix map and `brightness_map: {path, sha256}` the brightness map, and the
+  brightness changes the slot's own material only: bricks beside their windows.
+  `brick: {map: {...}, mix: window_glass, brightness: 0.3, brightness_map: {...}}`
 - **A brightness map changes the slot's mean reflectance by the map's mean factor.** The maps of
   the asset library average close to 1 over the surfaces that use them.
+
+**Deriving a brightness map from a base-colour texture** (the author's step, not the renderer's):
+decode sRGB to linear and take the luminance (0.2126, 0.7152, 0.0722); divide it by its mean over
+a window 1/8 of the image, counting only texels this material uses (leave out those of the `mix`
+material); compress smoothly into `1 +- b` with `1 + b tanh((ratio - 1)/b)`; rescale until the
+mean factor over those texels is 1, so the spectrum stays the average; encode
+`v = round(128 + 127 (f - 1)/b)` in 1 to 255. The window removes large-scale shading and colour
+blocks. **Shading baked into the texture at a smaller scale (mortar relief, the shadow of a sill
+or a reveal) stays, and darkens a second time under the rendered sun**; nothing detects it. Only
+the pattern of the texture is used, never its colour.
 - A window is a matt material of the spectrum you give it (name it `illustrative_...` if you
   drew it): there is no glint and no change with view angle. A glass model is a later package.
 - Labels: `material_abundance` and `surface_reflectance` follow the map; the class and instance

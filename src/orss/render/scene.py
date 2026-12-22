@@ -140,6 +140,27 @@ class RenderScene:
     #: ``{path relative to the scene's directory: SHA-256}`` of the bytes compiled
     files: Mapping[str, str] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        # a layer's material goes into surface_reflectance with its share alone, so a map on
+        # it would change the radiance and not the label
+        table = self.materials
+        for number, entry in enumerate(self.layered.entries if self.layered else ()):
+            if entry.under_map:
+                continue  # the others of its materials are dirt
+            for place, row in enumerate(entry.materials):
+                maps = (
+                    ("scale", table.scale_texture),
+                    ("scale", table.tint_texture),
+                    ("weight", table.mix_texture),
+                )
+                for what, ids in maps:
+                    if ids[row] >= 0:
+                        raise RenderError(
+                            f"layered.entries[{number}].materials[{place}]: a {what} map is not "
+                            "supported on the material of a layer; put the map on a slot with a "
+                            "plain material"
+                        )
+
     def geometry(self, origin_m: np.ndarray) -> Geometry:
         """The packed geometry relative to ``origin_m``."""
         return Geometry(self.meshes, self.instances, origin_m)
@@ -486,6 +507,12 @@ def compile_scene(
             levels = maps.levels(detail.map.path, detail.map.sha256)
         except RenderError as exc:
             raise refuse(str(exc), "map") from exc
+        shade = levels  # the levels of the brightness map
+        if detail.brightness_map is not None:
+            try:
+                shade = maps.levels(detail.brightness_map.path, detail.brightness_map.sha256)
+            except RenderError as exc:
+                raise refuse(str(exc), "brightness_map") from exc
 
         names_used = (name, detail.mix) if detail.mix is not None else (name,)
         if any(isinstance(scene.materials[n], LayeredMaterial) for n in names_used):
@@ -508,31 +535,33 @@ def compile_scene(
             names_used,
             tuple(c.key for c in curves_used),
             detail.map.sha256,
+            None if detail.brightness_map is None else detail.brightness_map.sha256,
             detail.brightness,
             None if dirt_entry is None else (id(dirt_entry[0]), dirt_entry[1]),
         )
         if key not in mapped_index:
             made: Material
-            if detail.mix is not None:
-                made = Mixture(curves_used[0], curves_used[1], mix_texture(levels))
-                notes.append(MATT_MAPS_NOTE)
-            else:
-                assert detail.brightness is not None  # noqa: S101
+            factor = None
+            if detail.brightness is not None:  # of the slot's own material only
                 values = curves_used[0].values
                 peak = float(np.nanmax(values, initial=0.0))
                 factors = brightness_factors(detail.brightness)
-                made = Lambertian(
-                    curves_used[0], brightness_texture(levels, detail.brightness, peak)
-                )
+                factor = brightness_texture(shade, detail.brightness, peak)
                 if peak > 0 and factors.max() * peak > 1:
-                    on = covered(uvs, levels.shape)
-                    share = float((factors[levels[on]] * peak > 1).mean()) if on.any() else 0.0
+                    on = covered(uvs, shade.shape)
+                    share = float((factors[shade[on]] * peak > 1).mean()) if on.any() else 0.0
                     if share > CAP_SHARE_REPORTED:
                         notes.append(
                             f"{json_pointer(where)}: on {share:.0%} of the slot the brightness "
                             f"map is held back so that {name!r} does not reflect more than it "
                             "receives; the slot is a little darker on average than its spectrum"
                         )
+            if detail.mix is not None:
+                made = Mixture(curves_used[0], curves_used[1], mix_texture(levels), factor)
+                notes.append(MATT_MAPS_NOTE)
+            else:
+                assert factor is not None  # noqa: S101
+                made = Lambertian(curves_used[0], factor)
             mapped_index[key] = len(materials)
             materials.append(made)
             names.append((name, detail.mix) if detail.mix is not None else name)

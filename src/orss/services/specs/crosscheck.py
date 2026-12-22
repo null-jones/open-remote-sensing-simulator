@@ -459,11 +459,17 @@ def _map_file_issues(
     issues: list[Issue] = []
     budget = MAX_TOTAL_MESH_BYTES
     for where, _, detail in details:
-        for slot, entry in (detail or {}).items():
+        named = [
+            (slot, field, chosen)
+            for slot, entry in (detail or {}).items()
+            for field, chosen in (("map", entry.map), ("brightness_map", entry.brightness_map))
+            if chosen is not None
+        ]
+        for slot, field, chosen in named:
             if len(issues) > MAX_ISSUES:
                 return issues
-            path = entry.map.path
-            pointer = json_pointer((*where, "detail", slot, "map"))
+            path = chosen.path
+            pointer = json_pointer((*where, "detail", slot, field))
             if path not in found:
                 found[path] = None
                 limit = min(MAX_MESH_BYTES, budget)
@@ -480,9 +486,9 @@ def _map_file_issues(
                 budget -= len(data)
                 found[path] = hashlib.sha256(data).hexdigest()
             sha256 = found[path]
-            if sha256 is not None and sha256 != entry.map.sha256:
+            if sha256 is not None and sha256 != chosen.sha256:
                 message = (
-                    f"the file has SHA-256 {sha256}, not the {entry.map.sha256} named here; "
+                    f"the file has SHA-256 {sha256}, not the {chosen.sha256} named here; "
                     "use that file, or put this file's hash in the document"
                 )
                 issues.append(Issue("scene", pointer, IssueCode.INVALID_VALUE, message, path))

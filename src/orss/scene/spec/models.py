@@ -506,11 +506,11 @@ class DetailMap(SpecModel):
 
 class SlotDetail(SpecModel):
     """What a map says about the surface of one material slot. The map is sampled with the
-    mesh's texture coordinates, repeating outside 0 to 1; give exactly one of ``mix`` and
-    ``brightness``."""
+    mesh's texture coordinates, repeating outside 0 to 1. Give ``mix`` or ``brightness``; to
+    have both, ``map`` is the mix map and ``brightness_map`` the brightness map."""
 
     model_config = ConfigDict(
-        json_schema_extra={"oneOf": [{"required": ["mix"]}, {"required": ["brightness"]}]}
+        json_schema_extra={"anyOf": [{"required": ["mix"]}, {"required": ["brightness"]}]}
     )
 
     map: DetailMap = Field(description="The greyscale image.")
@@ -527,20 +527,34 @@ class SlotDetail(SpecModel):
         description="Largest relative change b: the slot's reflectance is multiplied at every "
         "wavelength by 1 + b (v - 128) / 127, and by no more than keeps it at or below 1.",
     )
+    brightness_map: DetailMap | None = Field(
+        default=None,
+        description="With both 'mix' and 'brightness': the greyscale image of the brightness, "
+        "which applies to the slot's own material and not to the 'mix' one.",
+    )
 
     @model_validator(mode="after")
     def _check_kind(self) -> Self:
-        if (self.mix is None) == (self.brightness is None):
-            raise_problems(
-                [
-                    Problem(
-                        ("mix",),
-                        IssueCode.CONFLICTING_FIELDS,
-                        "give exactly one of 'mix: <material id>' (a second material by area) "
-                        "and 'brightness: <largest relative change, at most 0.3>'",
-                    )
-                ]
+        problems = []
+        if self.mix is None and self.brightness is None:
+            problems.append(
+                Problem(
+                    ("mix",),
+                    IssueCode.REQUIRED,
+                    "give 'mix: <material id>' (a second material by area), 'brightness: <largest "
+                    "relative change, at most 0.3>', or both",
+                )
             )
+        both = self.mix is not None and self.brightness is not None
+        if both != (self.brightness_map is not None):
+            message = (
+                "give 'brightness_map' too: 'map' is then the mix map"
+                if both
+                else "only for a slot with both 'mix' and 'brightness'"
+            )
+            problems.append(Problem(("brightness_map",), IssueCode.CONFLICTING_FIELDS, message))
+        if problems:
+            raise_problems(problems)
         return self
 
 

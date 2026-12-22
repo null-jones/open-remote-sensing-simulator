@@ -498,6 +498,11 @@ def _scatter(
     # textures: the fraction of the second spectrum and a factor on the weight
     weight = paths.weight
     mix = table.mix[material].copy()
+    tint = np.ones(len(material), np.float32)  # the factor on a mixture's first spectrum
+    which = table.tint_texture[material]
+    for t in np.unique(which[which >= 0]):
+        at = which == t
+        tint[at] = sample_texture(table.textures[t], surface.uv[at])
     textured = (table.mix_texture[material] >= 0) | (table.scale_texture[material] >= 0)
     if textured.any():
         weight = weight.copy()
@@ -513,7 +518,7 @@ def _scatter(
     symbol_1 = table.first[material]
     symbol_2 = np.where(mix > 0, table.second[material], symbol_1)
     vertex = _Vertex(
-        paths, material, kind, geometric, shading, wo, cos_o, weight, mix, symbol_1, symbol_2
+        paths, material, kind, geometric, shading, wo, cos_o, weight, mix, symbol_1, symbol_2, tint
     )
 
     # the sun
@@ -523,7 +528,9 @@ def _scatter(
         reflected = np.zeros(len(material), bool)
         reflected[index] = True
         # a camera path's weight is 1, so here ``weight`` is the factor of the scale map
-        truth.first_hit(paths.pixel // truth.groups, surface, reflected & lit, mix, parts, weight)
+        truth.first_hit(
+            paths.pixel // truth.groups, surface, reflected & lit, mix, parts, weight, tint
+        )
     share = np.full((len(index), 1), 1.0 / settings.samples_per_pixel, np.float32)
     _light_records(tracer, histories, vertex, index, sun[index], 0, share)
 
@@ -547,6 +554,10 @@ def _scatter(
     symbol = symbol_1.copy()
     chosen = mixed[rng.random(len(mixed), dtype=np.float32) < mix[mixed]]
     symbol[chosen] = symbol_2[chosen]
+    if (tint != 1).any():  # a path that goes on from the first spectrum carries its factor
+        first_taken = np.ones(len(material), np.float32)
+        first_taken[chosen] = 0
+        weight = weight * np.where(first_taken > 0, tint, 1.0).astype(np.float32)
     u = rng.random((len(material), 3), dtype=np.float32)
     if stratified is not None:
         u[:, :2] = stratified
@@ -595,6 +606,7 @@ class _Vertex:
     mix: Float32
     symbol_1: NDArray[np.int64]
     symbol_2: NDArray[np.int64]
+    tint: Float32
 
 
 def _visible(
@@ -655,7 +667,14 @@ def _light_records(
         )
     mix = vertex.mix[index]
     paths = vertex.paths.take(index)
-    _record(tracer, histories, paths, first, channel, share * (base * (1 - mix))[:, None])
+    _record(
+        tracer,
+        histories,
+        paths,
+        first,
+        channel,
+        share * (base * (1 - mix) * vertex.tint[index])[:, None],
+    )
     _record(
         tracer, histories, paths, vertex.symbol_2[index], channel, share * (base * mix)[:, None]
     )
@@ -882,6 +901,7 @@ class _TruthSums:
         mix: np.ndarray,
         parts: list[Part],
         scale: np.ndarray,
+        tint: np.ndarray,
     ) -> None:
         scene, n = self.scene, self.n_pix
         slot = np.where(surface.instance < 0, len(self.ids) - 1, surface.instance)
@@ -921,7 +941,9 @@ class _TruthSums:
         if self.shares is not None:
             layered = [part for part in parts if not part[4]]
             share = own * scale
-            self._add_shares(pixel, surface.material, (1 - mix) * share, mix * share, layered)
+            self._add_shares(
+                pixel, surface.material, (1 - mix) * share * tint, mix * share, layered
+            )
         self.classes += np.bincount(
             pixel * scene.n_classes + self.classes_of[slot], minlength=self.classes.size
         )

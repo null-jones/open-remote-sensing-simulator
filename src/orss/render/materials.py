@@ -184,11 +184,13 @@ class BiLambertian:
 
 @dataclass(frozen=True, eq=False)
 class Mixture:
-    """Two diffuse materials mixed below the pixel, ``weight`` of the second (0 to 1)."""
+    """Two diffuse materials mixed below the pixel, ``weight`` of the second (0 to 1). ``scale``
+    multiplies the reflectance of the first only (a brick pattern beside its windows)."""
 
     first: Curve
     second: Curve
     weight: float | Texture
+    scale: Texture | None = None
 
 
 @dataclass(frozen=True, eq=False)
@@ -222,6 +224,7 @@ class MaterialTable:
         self.mix = np.zeros(n, np.float32)
         self.mix_texture = np.full(n, -1, np.int64)
         self.scale_texture = np.full(n, -1, np.int64)
+        self.tint_texture = np.full(n, -1, np.int64)  # a mixture's scale: the first spectrum's
         self.textures: list[Texture] = []
         self._texture_index: dict[tuple[int, bytes | None], int] = {}
         # gloss: the largest f0 each material was built for, and its substrate weighting
@@ -281,6 +284,8 @@ class MaterialTable:
         elif isinstance(material, Mixture):
             self.first[i] = self._symbol(i, "first spectrum", material.first)
             self.second[i] = self._symbol(i, "second spectrum", material.second)
+            if material.scale is not None:
+                self.tint_texture[i] = self._texture(material.scale)
             if isinstance(material.weight, Texture):
                 if material.weight.peak > 1:
                     raise RenderError("a mixture's weight map must lie in [0, 1]")
@@ -340,8 +345,9 @@ class MaterialTable:
                         f"a gloss f0 spectrum reaches {peak:.6g} but the material was built "
                         f"for at most {self.f0_max[i]:.6g}; build the scene again with it"
                     )
-            if self.scale_texture[i] >= 0:
-                scale = self.textures[self.scale_texture[i]].peak
+            scaled = max(self.scale_texture[i], self.tint_texture[i])
+            if scaled >= 0:
+                scale = self.textures[scaled].peak
                 peak = scale * finite[self.first[i]].max(initial=0)
                 if peak > 1 + 1e-6:
                     raise RenderError(

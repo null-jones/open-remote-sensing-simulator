@@ -149,7 +149,13 @@ def memory_budget_bytes() -> int:
 
 def _map_hashes(scene: SceneSpec) -> set[str]:
     """The distinct maps (``detail``) the scene's objects name."""
-    return {d.map.sha256 for item in scene.objects.values() for d in (item.detail or {}).values()}
+    return {
+        m.sha256
+        for item in scene.objects.values()
+        for d in (item.detail or {}).values()
+        for m in (d.map, d.brightness_map)
+        if m is not None
+    }
 
 
 def _surface_seconds(bundle: RunBundle, hits: float) -> float:
