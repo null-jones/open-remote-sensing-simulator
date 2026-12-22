@@ -38,6 +38,8 @@ DIMENSIONLESS = {
     "weight",  # relative frequency
     "aisle_every_rows",  # a count of rows
     "empty_fraction",  # fraction 0-1
+    "contrast",  # fraction 0-1
+    "vary",  # fraction 0-1
     # layered surfaces (WP-1.13c): fractions of area or of length, and ratios
     "amount",
     "area_fraction",
