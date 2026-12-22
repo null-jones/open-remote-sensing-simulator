@@ -9,6 +9,7 @@ the elevation data.
 from __future__ import annotations
 
 import math
+from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -17,15 +18,22 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from orss.errors import ElevationLimitError, OutsideTerrainError, TerrainError
+from orss.errors import (
+    ElevationLimitError,
+    FrameOutsideTerrainError,
+    OutsideTerrainError,
+    TerrainError,
+)
 from orss.geo import TerrainSurface
 from orss.render.camera import Camera as RenderCamera
+from orss.render.renderer import frame_overhang
 from orss.render.terrain import TerrainMesh
 from orss.scene.scatter import MeshBounds
 from orss.scene.spec.models import SceneSpec, TerrainGround
 from orss.scene.spec.terrain import CREDIT_NOTICES
 from orss.scene.terrain import load_terrain, post_spacing_m
 from orss.services.geometry.camera import Camera
+from orss.services.geometry.checks import PAST_TERRAIN_REMEDY, past_terrain_message
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue
 
@@ -45,19 +53,36 @@ FloatArray = NDArray[np.float64]
 SHADOW_LIMIT_M = 5_000.0
 #: the run says so above this share of difference between the ends of the height or pixel range
 _RANGE_SHARE = 0.02
-#: Share of a band's radiance that 100 m between the ground and the atmosphere's height costs,
-#: ``(from_nm, to_nm, with gas absorption, without)``, the last row for every other wavelength.
-#: Measured on the Colorado site (ground 123 m below to 221 m above the mean, sun zenith 55,
-#: nadir, 2 km above ground, midlatitude summer; docs/physics/rendering.md), reflectance 0.05
-#: to 0.2. 1800 to 1960 nm was not measured and is taken as the water band at 1400.
-_HEIGHT_COST = (
-    (0.0, 600.0, 0.0075, 0.0075),
-    (750.0, 775.0, 0.0035, 0.002),
-    (890.0, 990.0, 0.0075, 0.002),
-    (1340.0, 1460.0, 0.04, 0.002),
-    (1800.0, 1960.0, 0.04, 0.002),
-    (0.0, 1e9, 0.002, 0.002),
-)
+#: Percent of a band's radiance that 100 m between the ground and the atmosphere's height
+#: costs, at measured 10 nm bands ``(nm, percent)``. With gas absorption: the largest of camera
+#: heights 800 m, 2 km and 800 km and reflectance 0.05 and 0.2, on ground 123 m below and 221 m
+#: above the mean (midlatitude summer, sun zenith 55, nadir; docs/physics/rendering.md).
+_HEIGHT_COST_GAS = (
+    (400, 3.1), (420, 2.64), (450, 2.1), (500, 1.47), (550, 1.07), (600, 0.79), (650, 0.59),
+    (690, 0.36), (720, 0.24), (760, 0.38), (790, 0.32), (820, 0.3), (865, 0.29), (900, 0.37),
+    (940, 1.6), (970, 0.49), (1000, 0.18), (1040, 0.18), (1130, 2.2), (1200, 0.3), (1270, 0.38),
+    (1340, 1.5), (1400, 9.0), (1460, 2.1), (1500, 0.68), (1600, 0.1), (1700, 0.11), (1780, 1.1),
+    (1850, 16.5), (1880, 12.5), (1940, 5.5), (2010, 3.2), (2060, 0.99), (2130, 0.06),
+    (2200, 0.24), (2250, 0.15), (2300, 0.31), (2350, 0.72), (2400, 0.75), (2450, 1.81),
+)  # fmt: skip
+#: the same without gas absorption: scattering only, read from the bands above that gases
+#: hardly touch
+_HEIGHT_COST_CLEAR = (
+    (400, 3.1), (420, 2.64), (450, 2.1), (500, 1.47), (550, 1.07), (600, 0.79), (650, 0.59),
+    (690, 0.36), (865, 0.29), (1040, 0.18), (1600, 0.1), (2130, 0.06),
+)  # fmt: skip
+
+
+def _height_cost(centre_nm: float, gas: bool) -> float:
+    """Share of the radiance at ``centre_nm`` that 100 m of height costs: the measured value,
+    between two measured bands the larger of them, and beyond the ends the end's."""
+    table = _HEIGHT_COST_GAS if gas else _HEIGHT_COST_CLEAR
+    at = bisect_left(table, centre_nm, key=lambda row: row[0])
+    if at < len(table) and table[at][0] == centre_nm:
+        return table[at][1] / 100.0
+    return max(percent for _, percent in table[max(at - 1, 0) : at + 1]) / 100.0
+
+
 #: the run names the bands that one atmosphere height puts off by more than this
 _HEIGHT_ERROR_SHARE = 0.01
 #: elevation cells per pixel above which the run says what the ground cannot show
@@ -75,13 +100,19 @@ class Shading:
 
     Attributes:
         margin_m: how far towards the sun ground has to be read, metres.
-        searched_m: how far towards the sun ground was looked at.
+        searched_m: how far towards the sun there is ground that was read, on every line from
+            what is in view, up to 5 km; less where the file or its posts end.
         relief_m: highest ground looked at above the lowest ground in view.
     """
 
     margin_m: float
     searched_m: float
     relief_m: float
+
+    @property
+    def searched_all(self) -> bool:
+        """Whether ground was read as far as a run looks, 5 km."""
+        return self.searched_m >= SHADOW_LIMIT_M - 0.5
 
     @property
     def missing_below_deg(self) -> float:
@@ -124,8 +155,7 @@ class RunGround:
         than 1 % of its radiance."""
         costs = []
         for centre in bands_nm:
-            row = next(r for r in _HEIGHT_COST if r[0] <= centre <= r[1])
-            share = (row[2] if gas else row[3]) * self.off_mean_m / 100.0
+            share = _height_cost(centre, gas) * self.off_mean_m / 100.0
             if share > _HEIGHT_ERROR_SHARE:
                 costs.append((share, centre))
         if not costs:
@@ -136,7 +166,8 @@ class RunGround:
         note = (
             f"One atmosphere height, the mean ground: at the lowest and highest ground in view "
             f"({self.off_mean_m:.0f} m from it) radiance is off by about {100 * worst:.1f} % at "
-            f"worst, and by more than 1 % at {named}{more} nm."
+            f"worst, and by more than 1 % at {named}{more} nm. Measured with a midlatitude "
+            f"summer atmosphere, the sun 55 degrees from the zenith, looking straight down."
         )
         warning = Issue(
             "scene",
@@ -148,13 +179,23 @@ class RunGround:
         return replace(self, height_note=note, warnings=(*self.warnings, warning))
 
     @property
+    def shadows_covered(self) -> bool:
+        """Whether no ground beyond what was read can stand in the sun's way, as far as a run
+        looks."""
+        return self.shading.searched_all and self.shadow_note is None
+
+    @property
     def shadow_note(self) -> str | None:
-        """What to say where the sun is too low for the ground that was read."""
+        """What to say where ground that was not read could shade the image: always where less
+        than 5 km could be read towards the sun, else where the sun is low."""
         shading = self.shading
-        if shading.searched_m <= 0:
+        if not shading.searched_all:
+            rise = shading.searched_m * math.tan(math.radians(self.sun_elevation_deg))
             return (
-                "Shadows from outside the image may be missing: the ground towards the sun "
-                "could not be read (too large, or with missing posts)."
+                f"Shadows from outside the image may be missing: elevation was read only "
+                f"{shading.searched_m:.0f} m towards the sun (the file or its posts end there, "
+                f"or no more can be read at once). Ground farther off standing more than "
+                f"{max(rise, 0.0):.0f} m above the lowest ground in view would shade it."
             )
         if not self.sun_elevation_deg < shading.missing_below_deg:
             return None
@@ -243,7 +284,8 @@ def shading_reach(
     unit vector towards the sun, ``s > 0``) and ``z_p - z_q >= s tan(sun elevation)``. With
     ``z_q >= low_z_m`` and ``s`` the distance at which the line from ``p`` away from the sun
     first meets the box, the margin is the largest ``s`` of the posts that pass. It can only
-    ask for too much. Posts farther than ``searched_m`` are not looked at.
+    ask for too much. Every post of ``surface`` within 5 km is looked at; ``searched_m``, how
+    far ground was read on every line, is only recorded.
     """
     azimuth = math.radians(sun_azimuth_deg)
     unit = (math.sin(azimuth), math.cos(azimuth))
@@ -264,13 +306,13 @@ def shading_reach(
             a, b = (p - high) / u, (p - low) / u
             near = np.maximum(near, np.minimum(a, b))
             far = np.minimum(far, np.maximum(a, b))
-        swept = (near <= far) & (near <= searched_m)
+        swept = (near <= far) & (near <= SHADOW_LIMIT_M)
         rise = posts[:, 2] - low_z_m
         relief = max(relief, float(rise[swept].max(initial=0.0)))
         shades = swept & (rise >= near * slope)
         needed = max(needed, float(near[shades].max(initial=0.0)))
     # thinned posts are means, and the next post may stand a little higher
-    margin = min(1.1 * needed + 2.0 * spacing, searched_m) if needed > 0 else 0.0
+    margin = min(1.1 * needed + 2.0 * spacing, SHADOW_LIMIT_M) if needed > 0 else 0.0
     return Shading(margin, searched_m, relief)
 
 
@@ -322,12 +364,21 @@ def _toward_sun(
 def _reached(
     surface: TerrainSurface, box: tuple[float, float, float, float], azimuth: float
 ) -> float:
-    """How far beyond ``box`` towards the sun the mesh that was read goes, up to the limit."""
-    unit = np.array([math.sin(math.radians(azimuth)), math.cos(math.radians(azimuth))])
-    v = surface.vertices_m
-    corners = np.array([v[0, 0], v[0, -1], v[-1, 0], v[-1, -1]])[:, :2]
-    edge = max(box[0] * unit[0], box[2] * unit[0]) + max(box[1] * unit[1], box[3] * unit[1])
-    return float(min(max((corners @ unit).max() - edge, 0.0), SHADOW_LIMIT_M))
+    """How far every line from ``box`` towards the sun stays on the mesh that was read, metres,
+    up to the limit: the distance to the side it crosses first, from the corner nearest it."""
+    unit = (math.sin(math.radians(azimuth)), math.cos(math.radians(azimuth)))
+    x, y = surface.vertices_m[..., 0], surface.vertices_m[..., 1]
+    # the sides of the mesh bend a little: take the innermost post of each
+    low = (float(x[:, 0].max()), float(y[-1, :].max()))
+    high = (float(x[:, -1].min()), float(y[0, :].min()))
+    reach = SHADOW_LIMIT_M
+    for axis in (0, 1):
+        if abs(unit[axis]) < 1e-9:
+            continue  # the lines never cross these sides
+        ahead = unit[axis] > 0
+        room = (high[axis] - box[axis + 2]) if ahead else (low[axis] - box[axis])
+        reach = min(reach, room / unit[axis])
+    return max(reach, 0.0)
 
 
 def _camera_box(camera: Camera) -> tuple[float, float, float, float]:
@@ -357,6 +408,7 @@ def load_run_ground(
     camera: Camera,
     sun: tuple[float, float],
     mesh_bounds: MeshBounds | None = None,
+    margin_px: int = 0,
 ) -> RunGround:
     """The terrain of a run: ground for the frame, the objects and, towards the sun, the
     shadows, and what the image sees of it.
@@ -367,6 +419,8 @@ def load_run_ground(
         camera: the run's camera (without terrain).
         sun: ``(zenith_deg, azimuth_deg)``.
         mesh_bounds: extents of the meshes.
+        margin_px: pixels traced beyond every side of the frame (a blurred run). The file has
+            to reach what they see too; what the run says about the image is of the frame.
 
     Raises:
         TerrainError, ElevationFileError: as :func:`~orss.scene.terrain.load_terrain`.
@@ -377,7 +431,10 @@ def load_run_ground(
     assert isinstance(ground, TerrainGround)  # noqa: S101 - the caller looked
     zenith, azimuth = sun
     elevation = 90.0 - zenith
-    frame_box = _camera_box(camera)
+    traced = replace(
+        camera, rows=camera.rows + 2 * margin_px, columns=camera.columns + 2 * margin_px
+    )
+    frame_box = _camera_box(traced)
 
     def read(
         box: tuple[float, float, float, float], pixel_m: float | None = None
@@ -403,6 +460,31 @@ def load_run_ground(
         target_m=(x, y, target_z),
         projection="perspective",
     )
+
+    def margined() -> RenderCamera:
+        # ``render`` with the traced margin: what has to be on the file
+        rows, cols = camera.rows + 2 * margin_px, camera.columns + 2 * margin_px
+        return replace(render, rows=rows, cols=cols)
+
+    def past_edge() -> tuple[float, str] | None:
+        x_at, y_at, z_at = render.position_m
+        if z_at <= surface.height(x_at, y_at, outside_nan=True):
+            return None  # under the ground: the renderer says so
+        return frame_overhang(margined(), TerrainMesh(surface, np.asarray(render.target_m)))
+
+    past = past_edge()
+    if past is not None:  # hills may take a slanted ray past what was read for level ground
+        x0, y0, x1, y1 = frame_box
+        grow = 2.0 * past[0] + 200.0
+        frame_box = (x0 - grow, y0 - grow, x1 + grow, y1 + grow)
+        surface = read(frame_box)
+        past = past_edge()
+    if past is not None:
+        raise FrameOutsideTerrainError(
+            "ground.elevation",
+            f"does not reach what the camera sees: {past_terrain_message(*past)}. "
+            f"{PAST_TERRAIN_REMEDY}",
+        )
     seen = ground_of(render, surface)
     if not len(seen):
         raise OutsideTerrainError("ground.elevation", "the camera sees none of the terrain")
@@ -418,7 +500,7 @@ def load_run_ground(
             wide = read(_union(frame_box, _toward_sun(in_view, azimuth, limit)))
         except (ElevationLimitError, TerrainError):
             continue  # too much to read at once, or holes out there: look less far
-        searched = min(limit, _reached(wide, in_view, azimuth))
+        searched = min(limit, _reached(wide, in_view, azimuth))  # less than 5 km: said
         shading = shading_reach(wide, in_view, low_z, zenith, azimuth, searched)
         break
     # the mesh the run uses: with the shadow margin, and as fine as the pixel asks

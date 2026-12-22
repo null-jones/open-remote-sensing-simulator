@@ -32,6 +32,7 @@ from orss.render.camera import Camera, direction_vector
 from orss.render.histories import Histories
 from orss.render.intersect import make_intersector
 from orss.render.scene import RenderScene, SceneLabels
+from orss.render.split import spectra_per_hit
 from orss.render.terrain import TerrainMesh
 from orss.render.tracer import SurfaceShares, TraceScene, TraceSettings, trace_block
 from orss.render.transfer import TransferBlock
@@ -132,6 +133,9 @@ _TRACE_BYTES_PER_PIXEL = 3_000
 #: per value of a tile's transfer (pixel, channel, wavelength), bytes: 4 as shaded, 8 in the
 #: block, and what the allocator keeps of the temporaries
 _VALUE_BYTES = 20
+#: what the histories of one spectrum that a camera hit is split into take, per pixel: bytes,
+#: and bytes per channel (measured with 8 to 68 spectra, 2 and 10 channels)
+_SPLIT_BYTES, _SPLIT_CHANNEL_BYTES = 700, 130
 #: one triangle of an ordinary mesh flattened into the intersector and the scene arrays, bytes:
 #: 526 measured as the peak of building ``Geometry`` and Embree for a mesh of 1 002 528 triangles
 #: (macOS arm64, 2026-12-22), rounded up
@@ -168,11 +172,14 @@ def _check_camera(camera: Camera, terrain: TerrainSurface) -> None:
         )
 
 
-def _check_frame(camera: Camera, ground: TerrainMesh) -> None:
-    """Refuse a frame whose rim sees past the edge of the terrain, saying how far past.
+def frame_overhang(camera: Camera, ground: TerrainMesh) -> tuple[float, str] | None:
+    """How far past the edge of the terrain the rim of the frame sees, metres, and past which
+    side (``'north'``...); ``None`` if it does not. A quick look: what slips between its rays is
+    found while tracing and reported in :attr:`Renderer.issues`.
 
-    A quick look: what slips between its rays is found while tracing and reported in
-    :attr:`Renderer.issues`."""
+    Raises:
+        RenderError: part of the frame looks at or above the horizon.
+    """
     u = np.linspace(0.0, camera.cols, _FRAME_POINTS)
     v = np.linspace(0.0, camera.rows, _FRAME_POINTS)
     ends = np.full(_FRAME_POINTS, 0.0)
@@ -188,17 +195,26 @@ def _check_frame(camera: Camera, ground: TerrainMesh) -> None:
     # a ray that passes under the edge and then meets the ground from below has also seen past it
     missed = ~np.isfinite(distance) | ground.from_below(direction, face)
     if not missed.any():
-        return
+        return None
     o, d = origin[missed], direction[missed]
     if (d[:, 2] >= 0).any():
         raise RenderError("part of the frame looks at or above the horizon; tilt the camera less")
-    # how far out those rays still are between the highest ground and the lowest
-    beyond = max(
-        float(ground.overhang_m(o + ((level - o[:, 2]) / d[:, 2])[:, None] * d).max())
-        for level in (ground.top_m, ground.low_m)
+    # where those rays still are between the highest ground and the lowest
+    found = np.concatenate(
+        [o + ((level - o[:, 2]) / d[:, 2])[:, None] * d for level in (ground.top_m, ground.low_m)]
     )
+    beyond = float(ground.overhang_m(found).max())
+    return max(float(math.ceil(beyond)), 1.0), ground.side_of(found)
+
+
+def _check_frame(camera: Camera, ground: TerrainMesh) -> None:
+    """Refuse a frame that sees past the edge of the terrain, saying how far past."""
+    past = frame_overhang(camera, ground)
+    if past is None:
+        return
+    beyond, side = past
     raise RenderError(
-        f"the frame reaches up to {max(math.ceil(beyond), 1)} m beyond the terrain; use "
+        f"the frame reaches up to {beyond:.0f} m beyond the terrain, on its {side} side; use "
         "terrain at least that much wider (build_terrain's extent_m), a smaller image "
         "or a steeper view"
     )
@@ -216,17 +232,25 @@ def memory_budget(settings: RenderSettings) -> int:
 
 
 def tile_bytes(
-    settings: RenderSettings, rows: int, cols: int, n_sky_bases: int, n_wavelengths: int
+    settings: RenderSettings,
+    rows: int,
+    cols: int,
+    n_sky_bases: int,
+    n_wavelengths: int,
+    spectra_per_hit: int = 0,
 ) -> int:
     """Peak memory of one tile being traced and turned into its block, bytes.
 
     The block is ``pixels * (1 + bases) * wavelengths`` values; the bytes per value and per
-    pixel were measured on macOS with 9 channels and 405 wavelengths.
+    pixel were measured on macOS with 9 channels and 405 wavelengths. ``spectra_per_hit`` is
+    what a camera hit of a layered surface is split into
+    (:func:`~orss.render.split.spectra_per_hit`).
     """
     pixels = min(settings.tile_size, rows) * min(settings.tile_size, cols)
     sampler = 6 * settings.samples_per_pixel  # the random permutations of the three nets
     values = _VALUE_BYTES * (1 + n_sky_bases) * n_wavelengths
-    return pixels * (_TRACE_BYTES_PER_PIXEL + sampler + values)
+    split = spectra_per_hit * (_SPLIT_BYTES + _SPLIT_CHANNEL_BYTES * (1 + n_sky_bases))
+    return pixels * (_TRACE_BYTES_PER_PIXEL + sampler + split + values)
 
 
 @dataclass(frozen=True)
@@ -236,6 +260,11 @@ class RenderEstimate:
     peak_bytes: int
     seconds: float
     tiles_in_flight: int
+
+
+def _split_spectra(scene: RenderScene) -> int:
+    layered = scene.layered
+    return 0 if layered is None else spectra_per_hit(scene.materials, layered)
 
 
 def estimate_render(
@@ -251,7 +280,9 @@ def estimate_render(
     ``peak_bytes`` covers the process, the scene, the tiles in flight and the truth layers. It
     does not cover what the caller keeps of the finished blocks.
     """
-    each = tile_bytes(settings, camera.rows, camera.cols, n_sky_bases, n_wavelengths)
+    each = tile_bytes(
+        settings, camera.rows, camera.cols, n_sky_bases, n_wavelengths, _split_spectra(scene)
+    )
     tiles = -(-camera.rows // settings.tile_size) * -(-camera.cols // settings.tile_size)
     workers = settings.workers or min(os.cpu_count() or 1, 8)
     in_flight = max(1, min(workers, tiles, memory_budget(settings) // each))
@@ -471,10 +502,7 @@ class Renderer:
         self.check: Callable[[], None] | None = None
         self.required_nm = required_nm
         self.shadows_covered = shadows_covered
-        self._notes: list[str] = list(scene.issues)
-        self._truncated: dict[tuple[int, int], tuple[float, int]] = {}
-        self._edge: dict[tuple[int, int], np.ndarray] = {}
-        self._missed: dict[tuple[int, int], int] = {}
+        self.start_counts(scene.issues)
         self.terrain = terrain
         self.sun_zenith_deg, self.sun_azimuth_deg = sun_zenith_deg, sun_azimuth_deg
         self.sun = direction_vector(sun_zenith_deg, sun_azimuth_deg)
@@ -509,6 +537,16 @@ class Renderer:
             terrain=ground,
             layered=scene.layered,
         )
+
+    def start_counts(self, notes: Sequence[str] = ()) -> None:
+        """Begin what traced tiles add up to afresh. Everything a tile writes on the renderer is
+        made here, so that a copy that calls this shares none of it."""
+        self._notes: list[str] = list(notes)
+        #: per tile: the share of paths cut, and its pixels
+        self._truncated: dict[tuple[int, int], tuple[float, int]] = {}
+        #: per tile: rays that left the terrain at its sides, and pixels that see past it
+        self._edge: dict[tuple[int, int], np.ndarray] = {}
+        self._missed: dict[tuple[int, int], int] = {}
 
     @property
     def issues(self) -> list[str]:
@@ -662,7 +700,12 @@ class Renderer:
         if not (self.intersector.thread_safe and safe):
             return 1
         each = tile_bytes(
-            self.settings, self.camera.rows, self.camera.cols, len(self.sky_bases), n_wavelengths
+            self.settings,
+            self.camera.rows,
+            self.camera.cols,
+            len(self.sky_bases),
+            n_wavelengths,
+            _split_spectra(self.scene),
         )
         return max(1, min(workers, memory_budget(self.settings) // each))
 

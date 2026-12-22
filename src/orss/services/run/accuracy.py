@@ -98,6 +98,7 @@ def _edge_views(camera: RenderCamera) -> list[tuple[str, float, float]]:
             east, north, up = (float(x) for x in direction)
             zenith = math.degrees(math.acos(min(1.0, max(-1.0, -up))))
             azimuth = math.degrees(math.atan2(-east, -north)) % 360.0
+            azimuth = azimuth if azimuth < 360.0 else 0.0  # the remainder of -1e-15 is 360.0
             found.append((f"{row_name} {column_name}", zenith, azimuth))
     return found
 

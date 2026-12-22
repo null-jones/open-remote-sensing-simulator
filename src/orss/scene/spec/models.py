@@ -180,6 +180,42 @@ class GeodeticOrigin(SpecModel):
     )
 
 
+_Text = Annotated[str, Field(max_length=500)]
+
+
+class ProvenanceEntry(SpecModel):
+    """Which source elements one object or ground layer was made from, and what was assumed."""
+
+    elements: tuple[Annotated[str, Field(max_length=30)], ...] = Field(
+        default=(), max_length=10_000, description="Element ids of the source, such as 'w123'."
+    )
+    assumed: tuple[Annotated[str, Field(max_length=40)], ...] = Field(
+        default=(), max_length=16, description="Properties the source does not give."
+    )
+
+
+class SceneProvenance(SpecModel):
+    """Where the scene's content comes from. It changes nothing in the image or in the hash
+    that caches use; it is credited in the products made from the scene."""
+
+    source: Annotated[str, Field(min_length=1, max_length=200)] = Field(
+        description="The data set, such as 'OpenStreetMap'."
+    )
+    attribution: _Text = Field(description="The credit the source asks for.")
+    licence: Annotated[str, Field(max_length=100)] = Field(description="Name of its licence.")
+    licence_url: _Text = Field(default="", description="Where the licence is.")
+    extract_time: Annotated[str, Field(max_length=40)] | None = Field(
+        default=None, description="Time of the data, ISO 8601."
+    )
+    origin: GeodeticOrigin | None = Field(
+        default=None, description="Origin the source's coordinates were projected about."
+    )
+    objects: dict[Id, ProvenanceEntry] = Field(default_factory=dict, description="By object id.")
+    layers: dict[Id, ProvenanceEntry] = Field(
+        default_factory=dict, description="By the name of a ground layer."
+    )
+
+
 class SunAngles(SpecModel):
     """The sun given directly by its angles as seen from the scene origin."""
 
@@ -1372,6 +1408,9 @@ class SceneSpec(SpecModel):
     kind: Literal["scene"] = Field(description="Document kind; always 'scene'.")
     schema_version: SchemaVersion = Field(description="Version of the scene spec; 0.")
     metadata: Metadata = Field(default=Metadata(), description="Name, description and references.")
+    provenance: SceneProvenance | None = Field(
+        default=None, description="Where the content comes from, for credit."
+    )
     origin: GeodeticOrigin | None = Field(
         default=None,
         description="Geodetic position of the local frame's origin. Required when the sun is "

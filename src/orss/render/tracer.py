@@ -43,6 +43,7 @@ from orss.render.materials import (
     sample_texture,
 )
 from orss.render.sampling import ScrambledNet, SkyImportance
+from orss.render.split import FirstHitSplit, split_first_hits
 from orss.render.terrain import TerrainMesh
 
 __all__ = ["TraceResult", "TraceScene", "TraceSettings", "trace_block"]
@@ -135,6 +136,7 @@ class _Paths:
     symbols: np.ndarray  # (n, L) uint16
     length: NDArray[np.int32]
     pdf: Float32  # density of the direction, if it was sampled at a surface
+    split: NDArray[np.int32] | None = None  # number of the split camera hit, -1 for none
 
     def take(self, index: np.ndarray) -> _Paths:
         return _Paths(
@@ -146,6 +148,7 @@ class _Paths:
             self.symbols[index],
             self.length[index],
             self.pdf[index],
+            None if self.split is None else self.split[index],
         )
 
 
@@ -211,6 +214,8 @@ class _Recorder:
         n_pixels: int,
     ) -> None:
         self.histories, self.groups = histories, groups
+        #: the camera hits of the batch being traced whose picked spectrum is averaged out
+        self.split: FirstHitSplit | None = None
         self.spectra = None
         if noise_spectra is not None and groups > 1:
             self.spectra = np.ascontiguousarray(noise_spectra, np.float64)
@@ -225,8 +230,15 @@ class _Recorder:
         length: np.ndarray,
         channel: int,
         weight: np.ndarray,
+        split: np.ndarray | None = None,
     ) -> None:
-        """As :meth:`Histories.add`, with virtual pixels."""
+        """As :meth:`Histories.add`, with virtual pixels. A record of one spectrum with
+        ``split`` >= 0 is written for each material of that camera hit (:mod:`orss.render.split`).
+        """
+        if split is not None and self.split is not None:
+            pixel, key, symbols, length, weight = self.split.spread(
+                pixel, key, symbols, length, weight, split
+            )
         self.histories.add(pixel // self.groups, key, symbols, length, channel, weight)
         if self.spectra is None or not len(pixel):
             return
@@ -460,7 +472,9 @@ def trace_block(
                         # the share of this direction that next-event estimation did not take
                         other = tracer.sky_importance.density(gone.direction)
                         weight *= (gone.pdf / np.maximum(gone.pdf + other, 1e-30))[:, None]
-                    recorder.add(gone.pixel, gone.key, gone.symbols, gone.length, 1, weight)
+                    recorder.add(
+                        gone.pixel, gone.key, gone.symbols, gone.length, 1, weight, gone.split
+                    )
             if bounce == settings.max_depth:
                 truncated += len(index)
                 break
@@ -480,6 +494,12 @@ def trace_block(
                     if bounce == 0 and first_pick is not None:
                         pick, first_pick = first_pick[index], None
                     scene.layered.pick(parts, surface.material, pick.astype(np.float64))
+                    if bounce == 0:
+                        recorder.split = split_first_hits(
+                            scene.materials, scene.layered, parts, surface.material, tracer.keys
+                        )
+                        if recorder.split is not None:
+                            paths.split = recorder.split.of_hit
             paths = _scatter(
                 tracer,
                 paths,
@@ -673,6 +693,7 @@ def _scatter(
         symbols,
         length,
         pdf,
+        None if paths.split is None else paths.split[index],
     )
 
 
@@ -829,7 +850,15 @@ def _record(
     symbols, length, key = _append(
         paths.symbols[index], paths.length[index], paths.key[index], symbol[index], tracer.keys
     )
-    histories.add(paths.pixel[index], key, symbols, length, channel, weight[index])
+    histories.add(
+        paths.pixel[index],
+        key,
+        symbols,
+        length,
+        channel,
+        weight[index],
+        None if paths.split is None else paths.split[index],
+    )
 
 
 def _bsdf_density(

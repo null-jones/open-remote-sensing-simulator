@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import NDArray
 
-from orss.errors import TerrainError, TerrainUnsupportedError
+from orss.errors import ElevationFileError, TerrainError, TerrainUnsupportedError
 from orss.geo import (
     LocalFrame,
     TerrainSurface,
@@ -96,20 +96,29 @@ def load_terrain(
     high_x, high_y = max(b[2] for b in boxes), max(b[3] for b in boxes)
     frame = LocalFrame(origin.latitude_deg, origin.longitude_deg)
     wide = COVER_MARGIN_M
-    grid = read_elevation(
-        path,
-        crop=geographic_box(frame, low_x - wide, low_y - wide, high_x + wide, high_y + wide),
-        require_cover=False,
-        expected_sha256=elevation.sha256,
-        elevation_unit=elevation.unit,
-        vertical_datum=elevation.vertical_datum,
-        nodata=elevation.nodata,
-    )
+    try:
+        grid = read_elevation(
+            path,
+            crop=geographic_box(frame, low_x - wide, low_y - wide, high_x + wide, high_y + wide),
+            require_cover=False,
+            expected_sha256=elevation.sha256,
+            elevation_unit=elevation.unit,
+            vertical_datum=elevation.vertical_datum,
+            nodata=elevation.nodata,
+        )
+    except ElevationFileError as exc:
+        if exc.field != "crop":
+            raise
+        raise ElevationFileError(
+            "origin",
+            f"({origin.latitude_deg:g}, {origin.longitude_deg:g}) and what the scene needs round "
+            f"it are not in the elevation file, which {str(exc).split('file, which ')[-1]}",
+        ) from exc
     if grid.vertical_datum is None:
         raise TerrainError(
             "ground.elevation.vertical_datum",
             "is required: the file does not say what its heights are measured from; give "
-            " ('NAVD88' for USGS 3DEP, 'EGM2008' for "
+            "it ('NAVD88' for USGS 3DEP, 'EGM2008' for "
             "Copernicus GLO-30)",
         )
     limit = elevation.max_triangles or MAX_TRIANGLES

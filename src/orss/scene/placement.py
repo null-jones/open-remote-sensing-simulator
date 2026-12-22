@@ -12,6 +12,7 @@ the mesh.
 
 import itertools
 from dataclasses import dataclass
+from typing import cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -35,6 +36,7 @@ from orss.scene.spec.models import (
 
 __all__ = [
     "GROUND_CONTACT_M",
+    "SEATING_BYTES",
     "Placement",
     "default_seat",
     "footprint",
@@ -49,7 +51,11 @@ GROUND_CONTACT_M = 0.01
 """An object whose base is no higher than this above the ground counts as standing on it."""
 _CIRCLE_SIDES = 32
 _TILT_SAMPLES = 9  # a side of the grid the slope under a tilted object is fitted to
-_CHUNK = 4096  # mesh edges tested against a footprint at once
+SEATING_BYTES = 50_000_000
+"""The most that seating holds at once: footprints are worked in bands of posts and blocks of
+sides, however large (measured 38 MB for a 1000-cornered outline over 0.8 million posts)."""
+_PAIRS = 200_000  # mesh edge against footprint side, tested at once
+_BAND_POSTS = 100_000  # posts of the mesh looked at together
 
 
 @dataclass(frozen=True, eq=False)
@@ -170,15 +176,27 @@ def ground_range(surface: TerrainSurface, rings: Rings) -> tuple[float, float]:
     mesh = surface.vertices_m
     low, high = corners.min(axis=0), corners.max(axis=0)
     # the columns and rows that come near the footprint, and one more on each side
-    cols = np.flatnonzero(
-        (mesh[:, :, 0].max(axis=0) >= low[0]) & (mesh[:, :, 0].min(axis=0) <= high[0])
-    )
-    rows = np.flatnonzero(
-        (mesh[:, :, 1].max(axis=1) >= low[1]) & (mesh[:, :, 1].min(axis=1) <= high[1])
-    )
-    r0, r1 = _around(rows, low[1], mesh[:, :, 1].mean(axis=1), mesh.shape[0])
-    c0, c1 = _around(cols, low[0], mesh[:, :, 0].mean(axis=0), mesh.shape[1])
-    window = mesh[r0:r1, c0:c1]
+    west, east, middle_x = surface.column_span_m
+    south, north, middle_y = surface.row_span_m
+    cols = np.flatnonzero((east >= low[0]) & (west <= high[0]))
+    rows = np.flatnonzero((north >= low[1]) & (south <= high[1]))
+    r0, r1 = _around(rows, low[1], middle_y, mesh.shape[0])
+    c0, c1 = _around(cols, low[0], middle_x, mesh.shape[1])
+    # in bands of rows, each sharing its last row with the next: a large footprint is not held
+    # in memory at once
+    band = max(1, _BAND_POSTS // (c1 - c0))
+    for top in range(r0, r1 - 1, band):
+        found += _band_heights(mesh[top : min(top + band + 1, r1), c0:c1], rings, low, high)
+    heights = np.concatenate(found)
+    return float(heights.min()), float(heights.max())
+
+
+def _band_heights(
+    window: FloatArray, rings: Rings, low: FloatArray, high: FloatArray
+) -> list[FloatArray]:
+    """The heights of the posts of ``window`` inside the rings, and where its mesh edges cross
+    theirs."""
+    found: list[FloatArray] = []
     posts = window.reshape(-1, 3)
     near = posts[((posts[:, :2] >= low) & (posts[:, :2] <= high)).all(axis=1)]
     if near.size:
@@ -199,21 +217,29 @@ def ground_range(surface: TerrainSurface, rings: Rings) -> tuple[float, float]:
         & (np.maximum(start[:, :2], end[:, :2]) >= low)
     ).all(axis=1)
     start, end = start[keep], end[keep]
-    a, along = corners, rings.ends - corners
-    for first in range(0, len(start), _CHUNK):
-        p = start[first : first + _CHUNK]
-        edge = end[first : first + _CHUNK] - p
+    lowest, highest = (
+        np.minimum(rings.points[:, 1], rings.ends[:, 1]),
+        np.maximum(rings.points[:, 1], rings.ends[:, 1]),
+    )
+    size = max(1, _PAIRS // len(rings.points))
+    for first in range(0, len(start), size):
+        p = start[first : first + size]
+        edge = end[first : first + size] - p
+        # only the sides of the footprint at these edges' northings can cross them
+        level = (highest >= min(p[:, 1].min(), (p + edge)[:, 1].min())) & (
+            lowest <= max(p[:, 1].max(), (p + edge)[:, 1].max())
+        )
+        a, along = rings.points[level], rings.ends[level] - rings.points[level]
         d = a[None, :, :] - p[:, None, :2]
         denominator = edge[:, None, 0] * along[None, :, 1] - edge[:, None, 1] * along[None, :, 0]
         safe = np.where(denominator != 0, denominator, 1.0)
         s = (d[..., 0] * along[None, :, 1] - d[..., 1] * along[None, :, 0]) / safe
         u = (d[..., 0] * edge[:, None, 1] - d[..., 1] * edge[:, None, 0]) / safe
-        which, _ = np.nonzero((denominator != 0) & (s >= 0) & (s <= 1) & (u >= 0) & (u <= 1))
+        crossing = (denominator != 0) & (s >= 0) & (s <= 1) & (u >= 0) & (u <= 1)
+        which, _ = np.nonzero(crossing)
         if which.size:
-            share = s[(denominator != 0) & (s >= 0) & (s <= 1) & (u >= 0) & (u <= 1)]
-            found.append(p[which, 2] + share * edge[which, 2])
-    heights = np.concatenate(found)
-    return float(heights.min()), float(heights.max())
+            found.append(p[which, 2] + s[crossing] * edge[which, 2])
+    return found
 
 
 def _around(near: NDArray[np.intp], at: float, middles: FloatArray, size: int) -> tuple[int, int]:
@@ -272,6 +298,21 @@ def seat_scene(
         OutsideTerrainError: a footprint reaches past the terrain (the object is named).
     """
     meshes: MeshBounds = mesh_bounds or {}
+    # a plan asks twice, to compile and to check: the answer is kept with the surface
+    asked = (
+        "seats",
+        tuple(
+            (name, o.geometry, o.transform, o.seat, o.group, o.level_with)
+            for name, o in scene.objects.items()
+        ),
+        tuple(
+            (o.geometry.path, meshes.get(o.geometry.path))
+            for o in scene.objects.values()
+            if isinstance(o.geometry, Mesh)
+        ),
+    )
+    if (kept := surface.memo.get(asked)) is not None:
+        return dict(cast(dict[str, Placement], kept))
     together: dict[tuple[str, str], list[str]] = {}
     for name, obj in scene.objects.items():
         if obj.level_with is not None:
@@ -320,4 +361,5 @@ def seat_scene(
         pivot = np.array([at[0], at[1], level])
         for name, part, (low, high) in zip(names, parts, ranges, strict=True):
             found[name] = Placement(seat, rotation, pivot, low, high, part.top_m)
-    return found
+    surface.memo[asked] = found
+    return dict(found)

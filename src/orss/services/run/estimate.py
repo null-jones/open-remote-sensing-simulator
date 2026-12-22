@@ -12,7 +12,10 @@ import math
 import os
 from dataclasses import dataclass, replace
 
+from orss.errors import InvalidInstrumentParameterError, SpecValidationError
 from orss.geo.terrain import MAX_TRIANGLES
+from orss.instrument import SensorBlur, blur_from_sensor
+from orss.scene.placement import SEATING_BYTES
 from orss.scene.spec.models import TerrainGround
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
 from orss.scene.surface import CACHE_BYTES
@@ -20,6 +23,8 @@ from orss.services.geometry.camera import Camera
 from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.materials import used_materials
 from orss.services.specs.crosscheck import RunBundle
+from orss.specs.codes import IssueCode
+from orss.specs.issues import Issue
 
 __all__ = [
     "MEMORY_BUDGET_VARIABLE",
@@ -27,7 +32,9 @@ __all__ = [
     "RunEstimate",
     "estimate_run",
     "memory_budget_bytes",
+    "run_blur",
     "run_camera",
+    "traced_camera",
 ]
 
 #: Environment variable that limits the memory a run may plan to use, in GB (10^9 bytes).
@@ -42,6 +49,8 @@ _BUILD_S = 2.5
 # Atmosphere with a gas table: about 6 s up to 600 nm of spectrum, 22 s for 400 to 2500 nm.
 _GAS_ATMOSPHERE_S = 6.0
 _GAS_ATMOSPHERE_PER_NM_S = 22.0 / 2100.0
+# pixel x band x kernel tap of the sensor's blur (measured: 39 s for 1024^2, 211 bands, 11 x 11)
+_BLUR_TAPS_PER_S = 6e8
 _SAMPLES_PER_S = 5.0e5
 _ASSEMBLY_POINTS_PER_S = 1.2e7
 #: Layered surfaces: surface hits per camera sample, and how much faster than one core the
@@ -139,6 +148,39 @@ def run_camera(bundle: RunBundle, preview: bool, settings: PreviewSettings | Non
     )
 
 
+def run_blur(bundle: RunBundle, camera: Camera) -> SensorBlur:
+    """The sensor's blur on the image of ``camera`` (the run's, or its preview's).
+
+    Raises:
+        SpecValidationError: a blur too wide for a kernel, or a native pixel size that is not a
+            multiple of the camera's at this altitude.
+    """
+    full = Camera.of(bundle.sensor, bundle.acquisition)
+    try:
+        return blur_from_sensor(
+            bundle.sensor,
+            image_gsd_m=camera.nadir_gsd_m,
+            full_gsd_m=full.nadir_gsd_m,
+            altitude_m=camera.altitude_m,
+        )
+    except InvalidInstrumentParameterError as exc:
+        raise SpecValidationError(
+            [
+                Issue(
+                    "sensor",
+                    getattr(exc, "pointer", "/optics/blur"),
+                    IssueCode.INVALID_VALUE,
+                    str(exc),
+                )
+            ]
+        ) from exc
+
+
+def traced_camera(camera: Camera, margin_px: int) -> Camera:
+    """``camera`` with ``margin_px`` more pixels on every side: the same pixels in the middle."""
+    return replace(camera, rows=camera.rows + 2 * margin_px, columns=camera.columns + 2 * margin_px)
+
+
 def memory_budget_bytes() -> int:
     """``ORSS_MEMORY_BUDGET_GB``, else 80 % of the machine's memory."""
     given = os.environ.get(MEMORY_BUDGET_VARIABLE)
@@ -182,7 +224,10 @@ def estimate_run(
     settings = settings or PreviewSettings()
     run = bundle.run
     camera = run_camera(bundle, preview, settings)
-    pixels = camera.rows * camera.columns
+    frame_pixels = camera.rows * camera.columns
+    blur = run_blur(bundle, camera)
+    traced = traced_camera(camera, blur.margin(camera.rows, camera.columns))
+    pixels = traced.rows * traced.columns
     samples, step = run.samples_per_pixel, run.transfer_step_nm
     if preview:
         samples = min(samples, settings.samples_per_pixel)
@@ -221,12 +266,19 @@ def estimate_run(
         # four estimates of every channel, the shadow map and the layer itself
         scratch += noisy * 4 * (4 * (1 + bases) + 1) + 4
         output += noisy * 4
+    if not blur.is_identity:
+        # the sharp band images (and light, sharp and blurred) and the blurred noise estimates
+        scratch += (12 if "dn" in outputs else 4) * bands + noisy * 4 * 4 * (1 + bases)
 
     render = pixels * samples / _SAMPLES_PER_S
     assembly = pixels * len(grid) / _ASSEMBLY_POINTS_PER_S
     hits = samples * _HITS_PER_SAMPLE
     surfaces = _surface_seconds(bundle, pixels * hits)
     seconds = (0.2 if clear else _ATMOSPHERE_S) + _BUILD_S + render + surfaces + assembly
+    if not blur.is_identity:
+        # one image per band (twice with DN) and per noise estimate, one term per kernel tap
+        images = bands * (2 if "dn" in outputs else 1) + noisy * 4 * (1 + bases)
+        seconds += pixels * images * (2 * blur.half_width + 1) ** 2 / _BLUR_TAPS_PER_S
     workers = min(os.cpu_count() or 1, 8)
     memory = _PROCESS_BYTES + workers * _TILE_BYTES + memory_beside_renderer(pixels)
     if surfaces:  # the shapes kept, and those being built
@@ -235,6 +287,8 @@ def estimate_run(
     if isinstance(ground, TerrainGround):
         # nothing is read here, so the mesh is taken at its limit, which a smooth one reaches
         terrain_bytes = (ground.elevation.max_triangles or MAX_TRIANGLES) * _TERRAIN_BYTES
+        if bundle.expanded_scene.objects:
+            terrain_bytes += SEATING_BYTES  # finding the ground under them
         memory += terrain_bytes
     return RunEstimate(
         camera.rows,
@@ -244,7 +298,7 @@ def estimate_run(
         _SLOW_FACTOR * seconds + 10.0,
         memory,
         pixels * scratch,
-        pixels * output + _METADATA_BYTES,
+        frame_pixels * output + _METADATA_BYTES,
         surfaces,
         terrain_bytes=terrain_bytes,
     )

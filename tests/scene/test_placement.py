@@ -7,17 +7,25 @@ footprint's edges and area far more finely than the mesh, with ``TerrainSurface.
 
 import math
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
+from tests.services.run.conftest import sensor_document
 
 from orss.errors import OutsideTerrainError
 from orss.geo import ElevationGrid, GridCrs, LocalFrame, TerrainSurface, build_terrain, to_utm
+from orss.instrument.spec.models import SensorSpec
 from orss.render.geometry import transform_matrix
+from orss.render.scene import compile_scene
+from orss.scene import footprints, placement
 from orss.scene.footprints import Rings, contains
 from orss.scene.placement import ground_range, seat_scene
 from orss.scene.spec.models import SceneSpec
+from orss.services.geometry import checks
+from orss.services.geometry.checks import check_geometry
+from orss.services.specs.acquisition import effective_acquisition
 
 FRAME = LocalFrame(45.0, -3.0)  # on the central meridian of UTM zone 30
 _K0 = 0.9996
@@ -241,3 +249,142 @@ def test_a_group_moves_as_one_thing() -> None:
 def test_past_the_terrain_is_refused_with_the_name() -> None:
     with pytest.raises(OutsideTerrainError, match=r"objects\.shed"):
         seat_scene(scene({"shed": box(59.0, 0.0, (4.0, 4.0, 2.0))}), terrain_of(plane))
+
+
+def test_s4_s5_blocks_and_bands_change_nothing_and_the_seats_are_kept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ring = [
+        [30 * math.cos(k / 200 * 2 * math.pi), 20 * math.sin(k / 200 * 2 * math.pi)]
+        for k in range(200)
+    ]
+    doc = scene(
+        {
+            "yard": {"geometry": {"type": "extruded_polygon", "outer_m": ring, "top_m": 3}},
+            "hut": {
+                "geometry": {"type": "box", "size_m": [6, 3, 2]},
+                "transform": {"translation_m": [-40, 30, 1]},
+            },
+        }
+    )
+    whole = seat_scene(doc, terrain_of(rough, step=2.0))
+    for module, name in ((placement, "_PAIRS"), (placement, "_BAND_POSTS"), (footprints, "_BLOCK")):
+        monkeypatch.setattr(module, name, 7)
+    ground = terrain_of(rough, step=2.0)
+    pieces = seat_scene(doc, ground)
+    for key, seat in whole.items():
+        assert pieces[key].ground_low_m == seat.ground_low_m
+        assert pieces[key].ground_high_m == seat.ground_high_m
+    # a plan asks to compile and again to check: the ground is read once
+    monkeypatch.setattr(placement, "ground_range", None)
+    assert seat_scene(doc, ground).keys() == whole.keys()
+
+
+def _level(objects: dict[str, Any], name: str) -> float:
+    return float(seat_scene(scene(objects), terrain_of(plane))[name].pivot[2])
+
+
+def test_s6_footprints_follow_the_shape_its_turn_and_its_scale() -> None:
+    steep = math.hypot(0.3, 0.1)
+    pole = {"geometry": {"type": "cylinder", "radius_m": 5, "height_m": 2}}
+    # the ring holds the circle: no higher than its lowest, and by no more than the ring adds
+    lowest = _level({"a": pole}, "a")
+    assert -steep * 5 / math.cos(math.pi / 32) - 1e-6 <= lowest <= -steep * 5 + 1e-6
+    beam = {
+        "geometry": {"type": "box", "size_m": [20, 2, 1]},
+        "transform": {"translation_m": [0, 0, 0.5], "rotation_deg": [0, 0, 90]},
+    }
+    assert _level({"a": beam}, "a") == pytest.approx(-0.3 * 1 - 0.1 * 10, abs=1e-6)
+    yard = {
+        "geometry": {
+            "type": "extruded_polygon",
+            "outer_m": [[-2, -2], [2, -2], [2, 2], [-2, 2]],
+            "top_m": 1,
+        },
+        "transform": {"scale": [5, 5, 1]},
+    }
+    assert _level({"a": yard}, "a") == pytest.approx(-(0.3 + 0.1) * 10, abs=1e-6)
+
+
+def test_s6_a_flat_plane_tilts_unless_told_otherwise() -> None:
+    sheet = {"geometry": {"type": "plane", "size_m": [4, 4]}}
+    assert seat_scene(scene({"a": sheet}), terrain_of(plane))["a"].seat == "tilt"
+
+
+def test_s6_a_mesh_is_seated_by_its_extent_when_compiled(tmp_path: Path) -> None:
+    (tmp_path / "bar.obj").write_text(
+        "v -10 -1 0\nv 10 -1 0\nv 10 1 0\nv -10 1 0\nf 1 2 3\nf 1 3 4\n"
+    )
+    bar = {"geometry": {"type": "mesh", "path": "bar.obj"}, "seat": "lowest"}
+    data = scene({"bar": bar}).model_dump(mode="json")
+    data["origin"] = {"latitude_deg": 45.0, "longitude_deg": -3.0}
+    data["ground"] = {
+        "type": "terrain",
+        "material": "m",
+        "elevation": {"path": "dem.tif", "sha256": "0" * 64, "credit": "x"},
+    }
+    compiled = compile_scene(
+        SceneSpec.model_validate(data), assets_dir=tmp_path, terrain=terrain_of(plane)
+    )
+    assert compiled.instances[0].matrix[2, 3] == pytest.approx(-0.3 * 10 - 0.1, abs=1e-6)
+
+
+def test_s6_the_checks_judge_objects_where_they_stand(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[np.ndarray] = []
+    monkeypatch.setattr(checks, "_camera_checks", lambda items, camera, found: seen.append(items))
+    car = {
+        "geometry": {"type": "box", "size_m": [4.5, 1.8, 1.5]},
+        "transform": {"translation_m": [30, 0, 0.75], "rotation_deg": [0, 0, 40]},
+        "seat": "tilt",
+    }
+    doc = scene({"car": car})
+    ground = terrain_of(plane)
+    sensor = SensorSpec.model_validate(sensor_document())
+    acquisition = effective_acquisition(None, doc, sensor)
+    check_geometry(doc, sensor=sensor, acquisition=acquisition, terrain=ground)
+    (items,) = seen
+    # the box round the car as the renderer places it, corner by corner
+    seat = seat_scene(doc, ground)["car"]
+    matrix = seat.apply(transform_matrix((30, 0, 0.75), (0, 0, 40), (1, 1, 1)))
+    corners = np.array(
+        [
+            matrix[:, :3] @ (x, y, z) + matrix[:, 3]
+            for x in (-2.25, 2.25)
+            for y in (-0.9, 0.9)
+            for z in (-0.75, 0.75)
+        ]
+    )
+    np.testing.assert_allclose(items.low[0], corners.min(axis=0), atol=1e-6)
+    np.testing.assert_allclose(items.high[0], corners.max(axis=0), atol=1e-6)
+
+
+def test_s6_a_building_high_on_the_slope_is_not_called_buried() -> None:
+    hut = {
+        "geometry": {"type": "box", "size_m": [4, 4, 3]},
+        "transform": {"translation_m": [40, 0, 1.5]},
+    }  # the ground under it is 12 m up and rises 1.6 m across it
+    report = check_geometry(scene({"hut": hut}), terrain=terrain_of(plane))
+    assert [p.code for p in report.problems] == []
+
+
+def test_s6_ground_past_thirty_degrees_round_the_objects_is_named() -> None:
+    hut = {"geometry": {"type": "box", "size_m": [4, 4, 30]}}
+    ground = terrain_of(lambda x, y: np.asarray(math.tan(math.radians(40)) * x))
+    report = check_geometry(scene({"hut": hut}), terrain=ground)
+    assert "steep_terrain" in [p.code for p in report.problems]
+
+
+def test_s6_the_flat_shadow_check_is_left_out_on_terrain() -> None:
+    mast = {
+        "geometry": {"type": "box", "size_m": [30, 30, 200]},
+        "transform": {"translation_m": [30, 0, 100]},
+    }
+    doc = scene({"mast": mast})
+    sensor = SensorSpec.model_validate(sensor_document(pixels=40))
+    acquisition = effective_acquisition(None, doc, sensor)
+    flat = check_geometry(doc, sensor=sensor, acquisition=acquisition)
+    assert "shadow_across_image" in [p.code for p in flat.problems]
+    hilly = check_geometry(
+        doc, sensor=sensor, acquisition=acquisition, terrain=terrain_of(plane, half=200.0)
+    )
+    assert "shadow_across_image" not in [p.code for p in hilly.problems]

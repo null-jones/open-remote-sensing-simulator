@@ -106,20 +106,27 @@ sky are the same at every height (one atmosphere, ADR-0003, decision 5).
   Copernicus GLO-30 tile of Skye (whole tiles, subdivided by 8): the surface goes past the four
   corner heights of its cell by more than 0.1 m on 0.4 % of it and by more than 1 m on 0.01 %
   and 0.02 %, by 6.4 m and 8.9 m at most (cliffs: beside a step between posts the cubic
-  overshoots by 2/27 of it per axis); part of this is real shape, a crest between posts. It
+  overshoots by 2/27 of it per axis inside, 12.5 % in the outermost cells, 15.4 % at an inside
+  corner of a cliff); part of this is real shape, a crest between posts. It
   differs from flat or bilinear cells by up to 10 and 12 m. It adds no measured detail.
 - **One atmosphere height.** Measured with the gas table on the Colorado site (1 km, ground
-  1854 to 2198 m, atmosphere at the mean 1977 m; sun zenith 55, nadir, camera about 2 km above
-  ground, midlatitude summer; 10 nm bands; error of the radiance, at the lowest / highest
-  ground):
+  1854 to 2198 m, atmosphere at the mean 1977 m; midlatitude summer, continental aerosol of
+  optical depth 0.08, sun zenith 55, nadir, 10 nm bands). Percent of the radiance per 100 m of
+  height, the larger of the lowest and highest ground, of reflectance 0.05 and 0.2, and of
+  cameras 800 m, 2 km and 800 km up:
 
-  | Reflectance | 550 nm | 760 nm | 865 nm | 940 nm | 1400 nm |
-  |---|---|---|---|---|---|
-  | 0.05 | -0.9 / +1.7 % | +0.1 / -0.2 % | -0.2 / +0.4 % | +0.6 / -1.0 % | +2.2 / -4.4 % |
-  | 0.2 | -0.2 / +0.3 % | +0.4 / -0.7 % | -0.0 / +0.1 % | +0.9 / -1.6 % | +4.8 / -8.4 % |
+  | nm | 400 | 450 | 550 | 650 | 760 | 865 | 940 | 1130 | 1340 |
+  |---|---|---|---|---|---|---|---|---|---|
+  | % | 3.1 | 2.1 | 1.07 | 0.59 | 0.38 | 0.29 | 1.6 | 2.2 | 1.5 |
 
-  The radiance at 1400 nm is about a thousandth of that at 865 nm. A run names the bands this
-  puts above 1 %, scaling these with the height difference.
+  | nm | 1400 | 1600 | 1850 | 1880 | 1940 | 2010 | 2060 | 2200 | 2450 |
+  |---|---|---|---|---|---|---|---|---|---|
+  | % | 9.0 | 0.1 | 16.5 | 12.5 | 5.5 | 3.2 | 0.99 | 0.24 | 1.8 |
+
+  A low camera is the worst case: at 1400 nm it is 9.0 % at 800 m, 5.4 % at 2 km and about 1 %
+  from orbit. Deep water bands carry very little radiance. A run names the bands this puts above
+  1 %, scaling with the height difference; between measured bands it takes the larger. Another
+  atmosphere, sun or view changes the figures, which are an indication and not a bound.
 
 Tests (`tests/render/test_terrain_render.py`), for a ground of albedo ρ under a sun of unit
 irradiance and a sky of unit radiance:
@@ -188,7 +195,7 @@ pixel-position net (the two leading bits of each sample's index in it), so itsel
 pixel; otherwise it is the sample number modulo four, random parts of the net.
 `relative_standard_error(tile.noise, sun=, sky=, offset=)` turns the scatter of the groups into
 the standard error of radiance relative to radiance. Below 4 samples per pixel `tile.noise` is
-None. It is an **upper estimate**: parts of a stratified set do not show all that stratification
+None. It is **meant as an upper estimate** (exceptions below): parts of a stratified set do not show all that stratification
 across them gains. One pixel's figure is uncertain by about 40 %; summarise over many.
 
 How much it overstates, against 40 independent renders (car park demo scene, grey spectra,
@@ -205,6 +212,27 @@ So it is good to about 1.5 times, except in sunlit pixels at short wavelengths, 
 is smallest and comes from the sky and bounce directions, whose nets the groups do not follow.
 Other sample counts were not calibrated; those that are not powers of two keep the older
 grouping, which read about 4 times too high in pixels cut by a shadow edge.
+
+On layered (worn) ground the estimate is higher still at short wavelengths. The camera hit
+records every diffuse material there (`orss.render.split`), so little of the choosing is left,
+and what is left comes from the pick and the directions of later bounces and from the sky, which
+the groups do not follow. Median estimate over median true error, sunlit, 128 x 128 pixels, at
+560 and 840 nm (5 to 8 independent renders):
+
+| samples | lawn | worn car park |
+|---|---|---|
+| 8 | 2.3 and 1.2 | 1.9 and 1.1 |
+| 16 | 2.6 and 1.2 | 2.1 and 1.3 |
+| 32 | 3.0 and 1.2 | 2.4 and 1.5 |
+| 64 | 3.5 and 1.3 | 2.5 and 1.6 |
+
+In shadow it is 1.0 to 1.8 at 64 samples; at 8 samples the car park's shadow reads 0.90, below
+the truth, and a checkerboard aligned with the pixels reads 0.57 (with or without the averaging).
+
+The estimate is high because the groups follow the pixel-position net only. A better one has been
+tried and is not yet used: making each group an aligned block of *every* net (blocks paired at
+random in each pixel) gave a ratio of 1.59 and 1.23 on the lawn at 64 samples instead of 3.41
+and 1.65, for the same image error and almost no cost. It changes the bytes of every scene.
 
 `settings.noise_sub_nets` draws each group as its own net. The estimate is then unbiased, for a
 render that is noisier (2.0 % becomes 3.2 % in the town above at 64 samples); it is for

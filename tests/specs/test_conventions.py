@@ -34,6 +34,9 @@ DIMENSIONLESS = {
     "rows",
     "instance_id",
     "samples_per_pixel",
+    "across_track",  # modulation transfer, 0-1 (WP-1.7d)
+    "along_track",  # modulation transfer, 0-1 (WP-1.7d)
+    "mtf_tolerance",  # difference of two modulation transfers (WP-1.7d)
     "seed",
     "schema_version",
     "count",  # copies of a scatter
@@ -81,6 +84,7 @@ UNIT_SUFFIXES = (
     "_electrons_per_s",
     "_electrons_per_dn",
     "_dn",  # digital numbers (WP-1.6a: bias_dn)
+    "_px",  # detector pixels: the natural unit of a blur on the detector (WP-1.7d)
 )
 
 

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import math
+import re
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -15,13 +16,22 @@ from scipy import ndimage
 from tests.geo.tiff_writer import GeoTiff
 from tests.scene.test_terrain_document import LAT, LON, STEP_DEG, document
 from tests.services.run.conftest import RunWriter, sensor_document
+from tests.services.run.test_live import Sink, _execute
 
-from orss.errors import RenderError, RunOutputError, SpecValidationError
+from orss.errors import (
+    FrameOutsideTerrainError,
+    RenderError,
+    RunOutputError,
+    SpecValidationError,
+)
 from orss.io import read_zarr
-from orss.services.run import pipeline, terrain
+from orss.scene.placement import SEATING_BYTES
+from orss.services.geometry import check_run_file
+from orss.services.run import live, pipeline, terrain
 from orss.services.run.estimate import RunEstimate, estimate_run
 from orss.services.run.pipeline import PRODUCT_NAME, check_resources, execute_run
 from orss.services.run.plan import RunPlan, load_run, plan_run
+from orss.services.run.renderer import PathHistoryBackend
 
 #: metres between posts eastwards: the arc of a parallel on WGS 84 (N cos(lat) d_lon)
 _E2 = 0.0066943799901413165
@@ -302,14 +312,20 @@ def test_wp29b6_bands_one_atmosphere_height_puts_off_are_named(
     assert plan.ground is not None
     assert plan.ground.with_height_note([550.0, 940.0, 1400.0], gas=True).height_note is None
     hilly = replace(plan.ground, off_mean_m=200.0)
-    # 200 m: 1.5 % at 550 and 940 nm, 8 % at 1400 nm with gases; 0.4 % at 865 and 760 nm
+    # 200 m: 2.1 % at 550, 3.2 % at 940 and 18 % at 1400 nm with gases; under 1 % at 760 and 865
     note = hilly.with_height_note([550.0, 760.0, 865.0, 940.0, 1400.0], gas=True).height_note
     assert note is not None
-    assert "about 8.0 %" in note
+    assert "about 18.0 %" in note
     assert "at 550, 940, 1400 nm" in note
     dry = hilly.with_height_note([550.0, 940.0, 1400.0], gas=False).height_note
     assert dry is not None
     assert "at 550 nm" in dry
+    # between two measured bands the larger: 1100 nm lies between 1040 and 1130 nm
+    between = hilly.with_height_note([1100.0], gas=True).height_note
+    assert between is not None
+    assert "about 4.4 %" in between
+    # and past the last measured band, its value
+    assert "about 3.6 %" in (hilly.with_height_note([2500.0], gas=True).height_note or "")
 
 
 def test_wp29b6_the_estimate_made_first_counts_the_terrain(
@@ -323,22 +339,268 @@ def test_wp29b6_the_estimate_made_first_counts_the_terrain(
     flat["ground"] = {"material": "m"}
     plain = write_run(flat, name="flat", outputs=_OUTPUTS, noise_estimate=False)
     with_terrain = estimate_run(load_run(run)[0])
-    assert with_terrain.terrain_bytes == 200_000_000
+    seated = 200_000_000 + SEATING_BYTES
+    assert with_terrain.terrain_bytes == seated
     difference = with_terrain.memory_bytes - estimate_run(load_run(plain)[0]).memory_bytes
-    assert difference == 200_000_000
+    assert difference == seated
 
 
 def test_wp29b6_a_smoothed_run_says_so_and_has_no_sun_note_when_nothing_can_shade(
-    write_run: RunWriter, tmp_path: Path
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # a hill inside the frame and a low sky: rays leave the mesh low, but none of its ground
     # outside can stand in the sun's way
+    # the file reaches 790 m: as far as this run looks
+    monkeypatch.setattr(terrain, "SHADOW_LIMIT_M", 500.0)
     x = (np.arange(101) - 50.0) * _EAST_M
     sha = _dem(tmp_path / "case", 100.0 + 3.0 * np.exp(-((x / 40.0) ** 2)))
     plan = _plan(write_run, _scene(sha, zenith=60.0, hut=False))
+    assert plan.ground is not None
+    assert plan.ground.shadows_covered
     report = execute_run(plan, tmp_path / "out")
     summary = json.loads((tmp_path / "out" / "summary.json").read_text())
     assert summary["terrain"]["surface"] == "smooth"
     terrain_record = summary["terrain"]
     assert terrain_record["mesh_spacing_m"] < 0.2 * terrain_record["post_spacing_m"]
     assert not [w for w in report.warnings if "rays to the sun" in w]
+
+
+def test_s1_a_preview_adds_nothing_to_what_a_terrain_run_counts(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sha = _dem(tmp_path / "case", _plane(3.0))
+    run = write_run(_scene(sha), outputs=_OUTPUTS, noise_estimate=False)
+    made: list[Any] = []
+    prepare = live.LivePreview._prepare
+
+    def keeping(self: live.LivePreview, renderer: Any, tables: Any) -> bool:
+        made.append((renderer, self.plan))
+        return prepare(self, renderer, tables)
+
+    monkeypatch.setattr(live.LivePreview, "_prepare", keeping)
+    _execute(run, tmp_path / "out", Sink())
+    renderer, plan = made[0]
+    paths = renderer.renderer
+    edges = paths.edge_shares()
+    missed = dict(paths._missed)
+    assert paths._edge
+    other = renderer.variant(plan.camera, 1, 5, plan.transfer_nm)
+    for window in other.windows():
+        other.render(window)
+    assert other.renderer._edge
+    assert paths.edge_shares() == edges
+    assert paths._missed == missed
+
+
+def _cut_dem(folder: Path, east_posts: int, hole_from: int | None = None) -> str:
+    """Level ground round the origin that ends ``east_posts`` posts east of it, with no data
+    from ``hole_from`` posts east."""
+    values = np.full((101, 51 + east_posts), 100.0, np.float32)
+    if hole_from is not None:
+        values[:, 50 + hole_from :] = np.nan
+    origin = (LON - 50 * STEP_DEG, LAT + 50 * STEP_DEG)
+    data = GeoTiff(values, scale=(STEP_DEG, STEP_DEG), origin=origin, raster_type=2).bytes()
+    folder.mkdir(exist_ok=True)
+    (folder / "dem.tif").write_bytes(data)
+    return hashlib.sha256(data).hexdigest()
+
+
+@pytest.mark.parametrize("azimuth", [90.0, 45.0, 135.0])
+def test_b1_a_file_that_ends_towards_the_sun_is_said_with_the_rise_that_matters(
+    write_run: RunWriter, tmp_path: Path, azimuth: float
+) -> None:
+    # The reviewer's case: level ground, the file ending 15 posts east of the origin, the sun
+    # low in the east. No relief is seen, but a hill past the end would shade the frame.
+    sha = _cut_dem(tmp_path / "case", 15)
+    plan = _plan(write_run, _scene(sha, zenith=75.0, azimuth=azimuth, hut=False))
+    ground = plan.ground
+    assert ground is not None
+    half = plan.camera.nadir_gsd_m * plan.camera.columns / 2
+    # to the east side along the sun's direction, from the frame's eastern edge
+    expected = (15 * _EAST_M - half) / math.sin(math.radians(azimuth))
+    assert ground.shading.searched_m == pytest.approx(expected, rel=0.02, abs=1.0)
+    assert not ground.shadows_covered
+    note = ground.shadow_note
+    assert note is not None
+    assert f"only {ground.shading.searched_m:.0f} m towards the sun" in note
+    rise = ground.shading.searched_m * math.tan(math.radians(15.0))
+    assert f"more than {rise:.0f} m above" in note
+    assert any("may be missing" in w.message for w in plan.warnings)
+
+
+def test_b1_missing_posts_towards_the_sun_are_said(write_run: RunWriter, tmp_path: Path) -> None:
+    sha = _cut_dem(tmp_path / "case", 50, hole_from=44)
+    plan = _plan(write_run, _scene(sha, zenith=30.0, azimuth=90.0, hut=False))
+    ground = plan.ground
+    assert ground is not None
+    assert 0 < ground.shading.searched_m < 44 * _EAST_M
+    assert not ground.shadows_covered
+    assert "may be missing" in (ground.shadow_note or "")
+
+
+def test_s3_a_frame_past_the_file_is_refused_when_planning(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    # the file's north edge is 50 posts of 0.0002 degrees from the origin: 1111 m
+    north_m = 50 * STEP_DEG * 111_132.0
+    sha = _dem(tmp_path / "case", _plane(0.0))
+    scene = _scene(sha, hut=False)
+    half = _plan(write_run, scene).camera
+    frame = half.nadir_gsd_m * half.rows
+    at = [0.0, north_m - frame / 4]  # a quarter of the frame hangs over
+    with pytest.raises(FrameOutsideTerrainError) as refused:
+        _plan(write_run, scene, acquisition={"scene_centre_offset_m": at})
+    message = str(refused.value)
+    assert "north side" in message
+    assert "view_zenith_deg" in message
+    assert "extent_m" not in message
+    beyond = int(re.search(r"up to (\d+) m", message).group(1))  # type: ignore[union-attr]
+    assert beyond == pytest.approx(frame / 4, abs=2.0)
+
+    path = write_run(
+        scene, outputs=_OUTPUTS, name="case", acquisition={"scene_centre_offset_m": at}
+    )
+    report = check_run_file(path).geometry
+    (problem,) = [p for p in report.problems if p.code == "frame_past_terrain"]
+    assert "north side" in problem.message
+
+
+def _hill_dem(folder: Path, azimuth: float) -> str:
+    """Level ground with a 200 m hill 500 m from the origin towards ``azimuth``."""
+    index = np.arange(101) - 50.0
+    x, y = np.meshgrid(index * _EAST_M, -index * STEP_DEG * 111_132.0)
+    east = 500.0 * math.sin(math.radians(azimuth))
+    north = 500.0 * math.cos(math.radians(azimuth))
+    hill = 200.0 * np.exp(-(((x - east) ** 2 + (y - north) ** 2) / 60.0**2))
+    origin = (LON - 50 * STEP_DEG, LAT + 50 * STEP_DEG)
+    values = np.asarray(100.0 + hill, np.float32)
+    data = GeoTiff(values, scale=(STEP_DEG, STEP_DEG), origin=origin, raster_type=2).bytes()
+    folder.mkdir(exist_ok=True)
+    (folder / "dem.tif").write_bytes(data)
+    return hashlib.sha256(data).hexdigest()
+
+
+@pytest.mark.parametrize("azimuth", [0.0, 45.0, 135.0, 180.0, 225.0, 315.0])
+def test_s6_a_hill_towards_the_sun_shades_the_frame_from_every_side(
+    write_run: RunWriter, tmp_path: Path, azimuth: float
+) -> None:
+    # the sun 15 degrees up; the hill's top, 500 m off, stands 22 degrees up
+    sha = _hill_dem(tmp_path / "case", azimuth)
+    plan = _plan(write_run, _scene(sha, zenith=75.0, azimuth=azimuth, hut=False, surface="facets"))
+    assert plan.ground is not None
+    assert plan.ground.shading.margin_m > 400.0
+    shadow = _layers(plan, tmp_path / "out")["shadow_fraction"]
+    assert shadow.min() == 1.0
+
+
+def test_s6_pixel_sizes_follow_the_distance_to_the_ground(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    # a plane rising east under a camera 40 m up: the pixel is gsd (H - z) / H, and the ray
+    # through u on the ground plane meets it at x = u / (1 + s u / H)
+    sha = _dem(tmp_path / "case", _plane(3.0))
+    sensor = sensor_document(pixels=32, gsd_m=1.0, altitude_m=40.0)
+    plan = _plan(write_run, _scene(sha, hut=False, surface="facets"), sensor=sensor)
+    assert plan.ground is not None
+    slope, half, height = 3.0 / _EAST_M, 16.0, 40.0
+    east, west = half / (1 + slope * half / height), -half / (1 - slope * half / height)
+    expected = [(height - slope * east) / height, (height - slope * west) / height]
+    assert plan.ground.gsd_m == pytest.approx(expected, rel=3e-3, abs=0)
+
+
+def _step_up(sha_folder: Path) -> str:
+    """Level west of x = 15 m, rising 1 m a metre east of it."""
+    x = (np.arange(101) - 50.0) * _EAST_M
+    return _dem(sha_folder, 100.0 + np.clip(x - 15.0, 0.0, 30.0))
+
+
+def test_s6_the_farther_end_of_the_relief_and_the_height_over_the_mean(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sha = _step_up(tmp_path / "case")
+    seen: list[Any] = []
+
+    def recording(bundle: Any, *args: Any) -> None:
+        seen.append(bundle)
+
+    monkeypatch.setattr(pipeline, "view_angle_error", recording)
+    scene = _scene(sha, hut=False, surface="facets")
+    sensor = sensor_document(pixels=64, gsd_m=1.0, altitude_m=300.0)
+    plan = _plan(write_run, scene, sensor=sensor, atmosphere="us_standard_clear")
+    ground = plan.ground
+    assert ground is not None
+    heights = _layers(plan, tmp_path / "out")["ground_elevation"]
+    low, high = np.percentile(heights, [1.0, 99.0])
+    mean = heights.mean()
+    assert high - mean > 2 * (mean - low)  # the case tells the two ends apart
+    assert ground.off_mean_m == pytest.approx(high - mean, rel=0.1, abs=0)
+    # the accuracy figures are worked out for the camera's height over that mean, too
+    (used,) = seen
+    assert used.acquisition.sensor_altitude_m == pytest.approx(ground.sensor_height_m)
+    assert ground.sensor_height_m < 299.0
+
+
+def test_s6_a_stated_surface_pressure_is_kept(write_run: RunWriter, tmp_path: Path) -> None:
+    sha = _dem(tmp_path / "case", _plane(0.0, base=2000.0))
+    atmosphere = {
+        "kind": "atmosphere",
+        "schema_version": 0,
+        "model": {
+            "type": "standard_profile",
+            "profile": "us_standard_1976",
+            "surface_pressure_hpa": 900.0,
+        },
+    }
+    run = write_run(_scene(sha), atmosphere="us_standard_clear")
+    (run.parent / "atmosphere.yaml").write_text(json.dumps(atmosphere))
+    text = run.read_text().replace("preset: us_standard_clear", "path: atmosphere.yaml")
+    run.write_text(text)
+    bundle, pack = load_run(run)
+    plan = plan_run(bundle, run.parent, pack=pack)
+    assert plan.atmosphere.state.surface_pressure_hpa == pytest.approx(900.0)
+    # and no elevation is written beside it: the two together are not a valid atmosphere
+    assert plan.atmosphere_bundle is not None
+    model = plan.atmosphere_bundle.atmosphere.model
+    assert getattr(model, "surface_elevation_m", None) is None
+
+
+@pytest.mark.parametrize("east_posts", [15, 50])
+def test_s6_the_tracer_is_told_of_cover_only_when_all_was_read(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, east_posts: int
+) -> None:
+    monkeypatch.setattr(terrain, "SHADOW_LIMIT_M", 500.0)
+    sha = _cut_dem(tmp_path / "case", east_posts)
+    plan = _plan(write_run, _scene(sha, azimuth=90.0, hut=False))
+    told: list[bool] = []
+    prepare = PathHistoryBackend.prepare
+
+    def keeping(self: PathHistoryBackend, scene: Any, request: Any) -> Any:
+        told.append(request.shadows_covered)
+        return prepare(self, scene, request)
+
+    monkeypatch.setattr(PathHistoryBackend, "prepare", keeping)
+    execute_run(plan, tmp_path / "out")
+    assert told == [east_posts == 50]
+
+
+def test_a_blurred_run_needs_ground_for_its_margin_too(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    north_m = 50 * STEP_DEG * 111_132.0  # the file's north edge, from the origin
+    sha = _dem(tmp_path / "case", _plane(0.0))
+    scene = _scene(sha, hut=False)
+    camera = _plan(write_run, scene).camera
+    frame = camera.nadir_gsd_m * camera.rows
+    # the frame ends one pixel inside the edge; the blur's margin reaches past it
+    at = [0.0, north_m - frame / 2 - camera.nadir_gsd_m]
+    where = {"scene_centre_offset_m": at}
+    _plan(write_run, scene, acquisition=where)
+    sensor = sensor_document()
+    blur = {"type": "mtf_at_nyquist", "across_track": 0.1, "along_track": 0.1}
+    sensor["optics"]["blur"] = blur
+    path = write_run(scene, sensor=sensor, outputs=_OUTPUTS, name="case", acquisition=where)
+    bundle, pack = load_run(path)
+    with pytest.raises(FrameOutsideTerrainError, match="north side"):
+        plan_run(bundle, path.parent, pack=pack)
+    codes = [p.code for p in check_run_file(path).geometry.problems]
+    assert "frame_past_terrain" in codes

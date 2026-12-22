@@ -1881,6 +1881,12 @@ export interface components {
              * @description of the picture, at most 1024 pixels a side
              */
             width: number;
+            /**
+             * Without Blur
+             * @description true: the sensor has a blur that the live picture does not show; the finished picture does, and is less sharp
+             * @default false
+             */
+            without_blur: boolean;
         };
         /** LocatedProblem */
         LocatedProblem: {
@@ -1903,6 +1909,8 @@ export interface components {
         MaterialLibraryState: {
             /** Building */
             building: boolean;
+            /** Share */
+            share?: number | null;
         };
         /** NoiseEstimate */
         NoiseEstimate: {
@@ -2351,6 +2359,24 @@ export interface components {
              */
             slug?: string | null;
         };
+        /**
+         * Qualities
+         * @description A run at each quality it can be asked for.
+         */
+        Qualities: {
+            full: components["schemas"]["QualityCheck"];
+            preview: components["schemas"]["QualityCheck"];
+        };
+        /**
+         * QualityCheck
+         * @description Whether a run can be simulated at one quality.
+         */
+        QualityCheck: {
+            /** Can Run */
+            can_run: boolean;
+            /** Reason */
+            reason?: string | null;
+        };
         /** RegionSpectrum */
         RegionSpectrum: {
             /** Col */
@@ -2472,6 +2498,7 @@ export interface components {
              * @default []
              */
             problems: components["schemas"]["LocatedProblem"][];
+            qualities: components["schemas"]["Qualities"];
             /** Revision */
             revision: number;
             /** Run */

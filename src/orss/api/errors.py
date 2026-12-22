@@ -42,6 +42,7 @@ _CONFLICT = (
     "document_edited",
     "hand_edit_not_discardable",
     "run_output",
+    "run_resources",
 )
 _INVALID = (
     "render_error",
@@ -79,9 +80,13 @@ _INVALID = (
     "elevation_hash",
     "terrain",
     "outside_terrain",
+    "frame_past_terrain",
     "terrain_unsupported",
     "invalid_geo_value",
     "outside_projection",
+    "osm_scene_too_large",
+    "osm_scene_empty",
+    "osm_scene_invalid",
 )
 _STORED_DATA = (
     # What is on disk is damaged or from a newer ORSS: the message says what, and it is not a

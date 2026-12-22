@@ -29,7 +29,7 @@ def test_a_second_request_waits_instead_of_building_again(
     opened: list[int] = []
     said: list[bool] = []
 
-    def slow(_: object) -> object:
+    def slow(_: object, **__: object) -> object:
         opened.append(1)
         said.append(library.material_library_building())
         started.set()
