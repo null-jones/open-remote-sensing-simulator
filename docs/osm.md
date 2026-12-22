@@ -59,6 +59,35 @@ characters. Escape them before showing them, and never use them raw in file name
 - An Overpass reply with a `remark` or `error` (for example a timeout) is refused, because data
   may be missing.
 
+## Features of a scene
+
+`features_from_extract(extract, LocalFrame(lat, lon))` gives buildings (and `building:part`),
+roads and paths, areas (parking, paved, grass, wood, leisure, other land use), water areas and
+water lines, trees and tree rows, in metres east and north of the frame's origin. Each keeps
+its element's kind, id and tags, and `layer`, `level`, `tunnel`, `bridge`, `covered` and
+`underground`. Only what a tag states is set; anything else is `None`.
+
+- **Positions** more than 50 km from the origin are refused. Extracts that cross the
+  antimeridian work.
+- **Selection.** `select_m=(min_x, min_y, max_x, max_y)` keeps the features that touch the
+  rectangle and leaves their shapes alone. Cutting areas to the scene is the scene builder's job.
+- **Outlines** are closed ways and `type=multipolygon` relations. Member ways are joined by
+  shared node ids (by position where the file gives no ids). Rings that touch at a node are
+  split there; which ring is a hole follows from nesting, and roles that contradict it are
+  reported.
+- **Left out and named** in `Features.skipped` and `report()`: outlines that are not closed,
+  cross themselves, run along an edge twice, touch without a shared node, enclose under
+  0.01 m², or have missing members or nodes. A road or water line with missing nodes keeps its
+  unbroken stretches. For complete multipolygons, query with `out geom;` or recurse down the
+  relation (`(._;>;); out body;`).
+- An outer way of a multipolygon is not drawn again as the same kind of thing; other tags on it
+  make their own features.
+- A closed `highway` is a line (a roundabout), and an area only with `area=yes` or
+  `place=square`.
+- **Lengths** are read from `3.5`, `3.5 m`, `3,5`, `10 ft`, `12'6"` and `2 mi`. Other values
+  are counted, with examples, and left `None`. `building:levels` is not turned into a height.
+- `type=building` relations are not read; the outline way carries the building.
+
 ## Checked against real files
 
 OSM XML has been read from one real Overpass extract (`tests/osm/test_external.py`, run with

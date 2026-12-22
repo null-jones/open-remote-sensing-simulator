@@ -1,10 +1,26 @@
 """Reading saved OpenStreetMap extracts (PBF, OSM XML and Overpass JSON) into one typed,
-immutable form, with the attribution and licence notice carried along.
+immutable form, with the attribution and licence notice carried along, and turning an extract
+into the features of a scene in local metres (:func:`features_from_extract`).
 
 Files are untrusted: DTDs are refused and every size is limited (:mod:`orss.osm.limits`).
-Nothing is downloaded and nothing is projected here. See ``docs/osm.md``.
+Nothing is downloaded. See ``docs/osm.md``.
 """
 
+from orss.osm.features import (
+    Area,
+    Building,
+    Features,
+    Polygon,
+    Road,
+    Skipped,
+    Source,
+    Tree,
+    TreeRow,
+    Unreadable,
+    WaterArea,
+    WaterLine,
+    features_from_extract,
+)
 from orss.osm.model import (
     ATTRIBUTION,
     LICENCE,
@@ -23,6 +39,9 @@ __all__ = [
     "ATTRIBUTION",
     "LICENCE",
     "LICENCE_URL",
+    "Area",
+    "Building",
+    "Features",
     "GeoBounds",
     "LatLon",
     "OsmExtract",
@@ -30,6 +49,16 @@ __all__ = [
     "OsmNode",
     "OsmRelation",
     "OsmWay",
+    "Polygon",
+    "Road",
+    "Skipped",
+    "Source",
+    "Tree",
+    "TreeRow",
+    "Unreadable",
+    "WaterArea",
+    "WaterLine",
+    "features_from_extract",
     "parse_osm",
     "read_osm",
 ]

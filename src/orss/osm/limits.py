@@ -74,3 +74,15 @@ Real files inflate by less than 8, so one at :data:`MAX_FILE_BYTES` fits."""
 
 MAX_PBF_STRINGS = 1_000_000
 """Most entries of one block's string table. Writers put 8 000 elements in a block."""
+
+MAX_RING_EDGES = 100_000
+"""Most edges of one area (a way, or all the ways of a multipolygon)."""
+
+MAX_SEGMENT_TESTS = 100_000_000
+"""Most pairs of segments tested for crossing (and ring corners for nesting) over one extract,
+some seconds of work: real outlines need far fewer, and crafted ones could otherwise take
+hours."""
+
+MAX_FEATURE_POSITIONS = 8_000_000
+"""Most positions of all features together. A relation can list one long way many times, so
+this is not bounded by the size of the file."""
