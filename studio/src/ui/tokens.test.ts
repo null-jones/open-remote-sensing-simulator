@@ -58,10 +58,31 @@ describe.each(["[data-theme='dark']", "[data-theme='light']"])('%s', (selector) 
     'shape: %s on %s has 3 to 1',
     (a, b) => expect(contrast(c[a]!, c[b]!)).toBeGreaterThanOrEqual(3),
   );
+  it('tells what is chosen from what is raised', () => {
+    // A menu lies on `raised` and marks with `chosen`: they must be seen apart.
+    expect(contrast(c['chosen']!, c['raised']!)).toBeGreaterThanOrEqual(1.2);
+  });
   it('surrounds pictures with greys that have no tint', () => {
     for (const name of ['stage', 'well', 'bg', 'panel', 'raised', 'chosen', 'line', 'edge'])
       expect(new Set(channels(c[name]!)).size, name).toBe(1);
   });
+});
+
+describe.each(['dark', 'light'])('the older pages, %s', (name) => {
+  const c = theme(`[data-theme='${name}']`);
+  const css = read('../styles.css');
+  const start = css.indexOf(`[data-theme='${name}'] {`);
+  const block = css.slice(start, css.indexOf('\n}', start));
+  const own = Object.fromEntries(
+    [...block.matchAll(/--([\w-]+): (#[0-9a-f]{6});/g)].map((m) => [m[1]!, m[2]!]),
+  );
+  it('take their accent from the tokens', () => {
+    expect(block).toContain('--accent: var(--ui-accent);');
+    expect(block).toContain('--accent-text: var(--ui-on-accent);');
+  });
+  it.each(['bg', 'panel', 'raised', 'field'])('can read the accent on %s', (on) =>
+    expect(contrast(c['accent']!, own[on]!)).toBeGreaterThanOrEqual(4.5),
+  );
 });
 
 it('gives both themes the same colours to name', () => {

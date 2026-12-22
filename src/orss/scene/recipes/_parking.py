@@ -67,6 +67,10 @@ class CarParkParams(RecipeParams):
     )
     occupancy: float = Field(default=0.7, ge=0, le=1, description="Share of bays with a car.")
     glazing: bool = Field(default=True, description="Draw windscreens and rear windows.")
+    ball_trees: bool = Field(
+        default=True,
+        description="Where no asset library has a tree, stand a ball in its place.",
+    )
     paint_left: float | None = Field(
         default=None, ge=0.17, le=1, description="Share of the line paint still there."
     )

@@ -124,5 +124,14 @@ class Info(BaseModel):
     )
 
 
+class CarParkExample(BaseModel):
+    """What the car park example wrote into a project."""
+
+    run: str = Field(description="The name of its run document.")
+    vehicle_models: bool = Field(
+        description="Real vehicle models from the server's asset library, not simple shapes."
+    )
+
+
 class SchemaList(BaseModel):
     kinds: tuple[str, ...]
