@@ -202,6 +202,39 @@
     }
   }
 }
+.ui .setup-dial {
+  display: block;
+  width: 100%;
+  margin-bottom: var(--ui-3);
+  overflow: visible;
+  cursor: grab;
+  touch-action: none;
+  & line.setup-dial-ground {
+    stroke: var(--ui-line);
+  }
+  & .setup-dial-path {
+    fill: none;
+    stroke: var(--ui-muted);
+    stroke-dasharray: 2 4;
+  }
+  & .setup-dial-ray {
+    stroke: var(--ui-muted);
+  }
+  & .setup-dial-sun {
+    fill: currentColor;
+    stroke: var(--ui-panel);
+    stroke-width: 3;
+  }
+  & text {
+    fill: currentColor;
+    font-size: var(--ui-small);
+  }
+  &[aria-disabled] {
+    cursor: default;
+    opacity: 0.5;
+  }
+}
+
 /* One row of a narrow window, wherever it stands. */
 .ui .setup-fold {
   border-bottom: 1px solid var(--ui-line);

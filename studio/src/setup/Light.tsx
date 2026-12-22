@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 import { icons, Info, NumberField, Panel, Value } from '../ui';
 import type { Change, Sun } from './sun';
+import { SunDial } from './SunDial';
 
 /** A time or a date: saved when the field is left or Enter is pressed, not at every digit. */
 function Typed(props: {
@@ -109,6 +110,16 @@ export function Light(props: {
   );
   return (
     <Panel title="Light" note={note} end={<SunHeight zenithDeg={props.zenithDeg} />}>
+      {sun.mode === 'time' && sun.place && (
+        <SunDial
+          date={sun.time.slice(0, 10)}
+          latitude_deg={sun.place.latitude_deg}
+          longitude_deg={sun.place.longitude_deg}
+          time={sun.time.slice(11, 16)}
+          disabled={disabled}
+          onChange={(time) => onChange(sun.setTime(`${sun.time.slice(0, 10)}T${time}:00Z`))}
+        />
+      )}
       {sun.mode === 'time' ? (
         <div className="setup-fields">
           <Typed

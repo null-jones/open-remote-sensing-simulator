@@ -40,6 +40,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
   direction,
   legend,
+  pixelLines,
   sunDirection,
   toWorld,
   verticalFovDeg,
@@ -426,6 +427,21 @@ export class Stage {
     if (!corners) return;
     const points = [...corners, corners[0]!].map((c) => toWorld([c[0], c[1], 0], info.origin_m));
     this.footprint.add(this.line(points, 0xffd000));
+    const { columns, rows } = info.camera!;
+    const ends = pixelLines(corners, columns, rows).map(
+      (p) => new Vector3(...toWorld([p[0], p[1], 0], info.origin_m)),
+    );
+    const grid = new LineSegments(
+      new BufferGeometry().setFromPoints(ends),
+      new LineBasicMaterial({
+        color: 0xffd000,
+        transparent: true,
+        opacity: 0.35,
+        depthTest: false,
+      }),
+    );
+    grid.renderOrder = 2;
+    this.footprint.add(grid);
   }
 
   /** The oriented box of one copy, as edges. */
