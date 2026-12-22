@@ -46,3 +46,9 @@ def _restore_default_registry() -> Iterator[None]:
     if module:
         module.DEFAULT_REGISTRY._operations.clear()
         module.DEFAULT_REGISTRY._operations.update(saved)
+
+
+@pytest.fixture(autouse=True)
+def _no_user_pack_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests neither read nor fill the user's cache of material packs."""
+    monkeypatch.setenv("ORSS_PACK_CACHE", "off")
