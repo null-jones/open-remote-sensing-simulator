@@ -20,6 +20,7 @@ import json
 import os
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import PurePosixPath
 from typing import Any, Literal, cast
 
@@ -69,8 +70,9 @@ from orss.services.projects._store import (
 )
 from orss.services.projects.content import (
     Content,
-    meaning_hash,
+    comments_emptied_warning,
     prepare,
+    says,
 )
 from orss.services.projects.models import (
     KIND_DIRECTORIES,
@@ -101,6 +103,7 @@ from orss.services.specs.documents import (
     TextFormat,
     check_data,
     check_text,
+    dump_text,
     parse_text,
 )
 from orss.services.specs.presets import load_preset
@@ -1001,10 +1004,13 @@ def _patch_once(
     spec, issues = _validated(layout, doc_kind, name, patched, "yaml")
     edited: Content | None = None
     if spec is not None:
-        if meaning_hash(spec) == head.content_hash:
+        if says(head_text, doc_kind, dump_text(spec)):
             edited = Content(head_text, head_text)
         else:
-            new_text = patch_text(head_text, patch, current, patch_format=patch_format)
+            emptied: list[bool] = []
+            new_text = patch_text(
+                head_text, patch, current, patch_format=patch_format, emptied=emptied
+            )
             edited = prepare(
                 layout,
                 doc_kind,
@@ -1016,6 +1022,8 @@ def _patch_once(
                 patching=True,
                 edited=new_text,
             )
+            if edited is not None and emptied and not edited.warnings:
+                edited = replace(edited, warnings=(comments_emptied_warning(doc_kind),))
     shown, stringified = strict_json(patched)
     base: dict[str, Any] = {
         "kind": doc_kind,

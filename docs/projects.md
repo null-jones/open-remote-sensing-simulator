@@ -191,10 +191,33 @@ the validated document, the canonical form is stored instead and the result carr
 **Which comment belongs to an entry** (it moves with the entry, and is removed with it): the
 comment lines directly above it with no blank line between and indented no further than it; the
 comment at the end of its line or lines; comment lines inside its value and, after it, those
-indented further than it. Every other comment, such as the header of the file or a section
-heading followed by a blank line, belongs to no entry and stays. In a flow collection a comment
-after a comma on the same line belongs to the item before the comma; one on its own line to the
-item after it.
+indented further than it. Every other comment, such as a section heading followed by a blank
+line, belongs to no entry and stays where it is. In a flow collection a comment after a comma
+on the same line belongs to the item before the comma, one on its own line to the item after
+it, and one on the bracket's line to the bracket.
+
+The first key of a document follows the same rule: a comment block that touches it is its own,
+and one followed by a blank line is the header. Removing `sun:` here removes `why 35`, and the
+licence stays:
+
+```yaml
+# Licence: CC0.
+
+# why 35: noon
+sun: {type: angles, solar_zenith_deg: 35, solar_azimuth_deg: 180}
+```
+
+One exception, since losing a licence or title is worse than keeping a stale line: a block that
+starts on the first line of the file stays even if it touches the first key. Removing `sun:`
+here keeps the title:
+
+```yaml
+# Noon over the test site
+sun: {type: angles, solar_zenith_deg: 35, solar_azimuth_deg: 180}
+```
+
+Emptying a list or mapping loses the comments inside it, with a `comments_not_kept` warning.
+Comments may hold a zero-width joiner (it is part of many emoji); values may not.
 
 **Patches.** Only what the patch changes is written anew, in the canonical style (in braces
 where the neighbouring entries are). Replacing a mapping or list keeps the text of every part
@@ -504,7 +527,7 @@ changed once released) and may carry structured data in `details`.
 | code | class | when |
 |---|---|---|
 | `corrupt_revision` | `CorruptRevisionError` | A revision record or content file does not match its hash, or a revision is missing from the sequence. |
-| `document_edited` | `DocumentEditedError` | A file under `documents/` was edited by hand, so a save would overwrite it; see [Hand edits](#hand-edits). `details`: `kind`, `name`. |
+| `document_edited` | `DocumentEditedError` | A file under `documents/` was edited by hand, so a save would overwrite it, or the file cannot be read; see [Hand edits](#hand-edits). `details`: `kind`, `name`. |
 | `hand_edit_not_discardable` | `HandEditNotDiscardableError` | Discarding a hand edit (MCP, HTTP, Studio or `discard_document_edit`) would destroy work no copy can be kept of (too large, unreadable), or there is no saved revision to put back. Move the file away yourself. |
 | `draft_not_found` | `DraftNotFoundError` | A `draft_id` is unknown, expired or of another document. |
 | `document_not_found` | `DocumentNotFoundError` | The project has no document of that kind and name; the message lists the ones it has. |
@@ -593,6 +616,9 @@ changed once released) and may carry structured data in `details`.
 | code | class | when |
 |---|---|---|
 | `atmosphere_error` | `AtmosphereError` | Base class for invalid values given to the atmosphere data model (`orss.atmosphere`). |
+| `elevation_file` | `ElevationFileError` | An elevation file is broken, or holds something the reader does not take. |
+| `elevation_hash` | `ElevationHashError` | An elevation file is not the one whose SHA-256 was given. |
+| `elevation_limit` | `ElevationLimitError` | Reading an elevation file, or the part asked for, would exceed a size limit. |
 | `gas_error` | `GasError` | Base class for errors of the gas-absorption modules (`orss.atmosphere.gas`). |
 | `geo_error` | `GeoError` | A georeferencing request cannot be carried out. |
 | `invalid_gas_argument` | `InvalidGasArgumentError` | An argument of a gas-absorption function has the wrong type, shape or value. |

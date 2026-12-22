@@ -3,6 +3,7 @@
 import difflib
 import hashlib
 import json
+import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -10,7 +11,8 @@ from typing import Any
 import pytest
 import yaml
 
-from orss.errors import HandEditNotDiscardableError
+from orss.errors import DocumentEditedError, HandEditNotDiscardableError
+from orss.services import drafts, projects
 from orss.services.projects import (
     diff_documents,
     discard_document_edit,
@@ -27,6 +29,7 @@ from orss.services.projects import (
 )
 from orss.services.projects.textpatch import patch_text
 from orss.services.specs.documents import check_text, dump_text
+from orss.services.specs.run import RunSpec
 
 from .conftest import EXAMPLES, FakeClock
 
@@ -474,3 +477,168 @@ def test_a_file_never_saved_is_not_discarded(root: Path) -> None:
     with pytest.raises(HandEditNotDiscardableError, match="never saved"):
         discard_document_edit(root, "scene", "handmade")
     assert path.read_text("utf-8") == "# mine\n"
+
+
+def _site(tmp_path: Path, text: str = SCENE) -> Path:
+    root = tmp_path / "p"
+    projects.create_project(root, "p")
+    assert save_document(root, "scene", "s", text, author="t").valid
+    return root
+
+
+def _again(root: Path, kind: str, name: str, content: object) -> Any:
+    """Save over the current revision."""
+    base = get_document(root, kind, name).revision.revision_id
+    return save_document(root, kind, name, content, author="t", base_revision=base)
+
+
+def test_a_draft_whose_text_cannot_be_edited_warns_that_comments_are_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S1."""
+    root = _site(tmp_path)
+    store = drafts.DraftStore()
+    draft = store.keep(
+        str(root), "scene", "t", SCENE.replace("material: grass", "material: no"), None
+    )
+    assert draft is not None
+    monkeypatch.setattr(drafts, "patch_text", lambda *a, **k: None)
+    saved = drafts.patch_draft(
+        store,
+        str(root),
+        "scene",
+        "t",
+        draft,
+        [{"op": "replace", "path": "/objects/car/material", "value": "grass"}],
+    )
+    assert saved.created
+    assert [i.code for i in saved.issues] == ["comments_not_kept"]
+
+
+def test_a_draft_stores_what_the_patch_says_even_if_the_edit_says_otherwise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review survivor: the edited text is compared with the patched data."""
+    root = _site(tmp_path)
+    store = drafts.DraftStore()
+    draft = store.keep(
+        str(root), "scene", "t", SCENE.replace("material: grass", "material: no"), None
+    )
+    assert draft is not None
+    monkeypatch.setattr(drafts, "patch_text", lambda *a, **k: SCENE.replace("car:", "van:"))
+    drafts.patch_draft(
+        store,
+        str(root),
+        "scene",
+        "t",
+        draft,
+        [{"op": "replace", "path": "/objects/car/material", "value": "grass"}],
+    )
+    assert "  car:" in get_document(root, "scene", "t").text
+
+
+def test_emptying_a_collection_with_comments_says_so(tmp_path: Path) -> None:
+    """M4."""
+    root = _site(tmp_path)
+    done = patch_document(root, "scene", "s", [{"op": "remove", "path": "/objects/car"}])
+    assert done.saved
+    assert not done.issues
+    text = SCENE.replace("  soil: {reflectance: 0.20}", "  soil: {reflectance: 0.20}\n  # last")
+    assert _again(root, "scene", "s", text).valid
+    done = patch_document(
+        root,
+        "scene",
+        "s",
+        [
+            {
+                "op": "replace",
+                "path": "/materials/grass/reflectance/values",
+                "value": [0.1, 0.2, 0.3],
+            }
+        ],
+    )
+    assert not done.issues
+    patch = [{"op": "replace", "path": "/materials/grass/reflectance/values", "value": [0.1]}]
+    assert not patch_document(root, "scene", "s", patch, dry_run=True).saved
+    commented = text.replace("  car:\n", "  car:\n    # measured on site\n")
+    assert _again(root, "scene", "s", commented).valid
+    done = patch_document(root, "scene", "s", [{"op": "replace", "path": "/objects", "value": {}}])
+    assert done.saved
+    assert [i.code for i in done.issues] == ["comments_not_kept"]
+
+
+def test_a_zero_width_joiner_is_allowed_in_comments_only(tmp_path: Path) -> None:
+    """M6."""
+    root = _site(tmp_path)
+    family = "👨\u200d👩"
+    ok = _again(root, "scene", "s", f"# {family}\n{SCENE}")
+    assert ok.valid, ok.issues
+    value = SCENE.replace("name: Site", f"name: Site {family}")
+    assert not _again(root, "scene", "s", value).valid
+    elsewhere = SCENE.replace("sun:", "sun:\u200d")
+    assert not _again(root, "scene", "s", elsewhere).valid
+
+
+@pytest.mark.parametrize("char", ["\u202e", "\u200b"], ids=["bidi", "zero width"])
+def test_hidden_characters_are_refused_when_patching(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, char: str
+) -> None:
+    """Review survivor: the edited text of a patch is checked too."""
+    root = _site(tmp_path)
+    monkeypatch.setattr(documents, "patch_text", lambda text, *a, **k: f"# {char}\n" + text)
+    done = patch_document(
+        root, "scene", "s", [{"op": "replace", "path": "/metadata/name", "value": "Site"}]
+    )
+    assert not done.changed or not done.saved
+
+
+def test_no_change_compares_with_what_the_text_means_now(tmp_path: Path) -> None:
+    """S4: after a default changed between releases, "no change" is about today's meaning."""
+    root = tmp_path / "p"
+    projects.create_project(root, "p")
+    saved = _save_all_examples(root)
+    run = next(text for (kind, name), text in saved.items() if kind == "run" and "flat" in name)
+    name = next(name for (kind, name) in saved if kind == "run" and "flat" in name)
+    run = "".join(line for line in run.splitlines(True) if not line.startswith("samples_per_pixel"))
+    assert _again(root, "run", name, run).valid
+    field = RunSpec.model_fields["samples_per_pixel"]
+    old = field.default
+    try:
+        field.default = old * 2
+        RunSpec.model_rebuild(force=True)
+        done = patch_document(
+            root, "run", name, [{"op": "replace", "path": "/samples_per_pixel", "value": old}]
+        )
+        assert done.saved, done.message
+        assert done.document["samples_per_pixel"] == old
+        again = _again(root, "run", name, done.document)
+        assert not again.created
+    finally:
+        field.default = old
+        RunSpec.model_rebuild(force=True)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_a_save_does_not_write_over_a_file_that_cannot_be_read(tmp_path: Path) -> None:
+    root = _site(tmp_path)
+    view = root / "documents" / "scenes" / "s.yaml"
+    view.write_text("# my unsaved work\n")
+    base = get_document(root, "scene", "s").revision.revision_id
+    view.chmod(0)
+    try:
+        for dry_run in (True, False):
+            with pytest.raises(
+                DocumentEditedError, match=r"documents/scenes/s\.yaml cannot be read"
+            ):
+                save_document(
+                    root,
+                    "scene",
+                    "s",
+                    SCENE + "# more\n",
+                    author="t",
+                    base_revision=base,
+                    dry_run=dry_run,
+                )
+    finally:
+        view.chmod(0o644)
+    assert view.read_text() == "# my unsaved work\n"

@@ -21,9 +21,11 @@ from typing import Any, Literal
 
 from orss.services.projects.patching import iterate_json_patch, parse_pointer
 from orss.services.specs.layout import (
+    Budget,
     Slot,
     UnsupportedLayout,
     Work,
+    emptied_comments,
     fresh,
     plain,
     read_tree,
@@ -40,6 +42,7 @@ def patch_text(
     filled: object,
     *,
     patch_format: Literal["json_patch", "merge_patch"] = "json_patch",
+    emptied: list[bool] | None = None,
 ) -> str | None:
     """``text`` with ``patch`` applied, or ``None`` if its layout cannot be edited.
 
@@ -48,6 +51,8 @@ def patch_text(
         patch: a patch that has already applied to ``filled`` without an error.
         filled: the document the patch addresses (the data of ``text``, with defaults).
         patch_format: ``"json_patch"`` or ``"merge_patch"``.
+        emptied: if given, gets ``True`` appended when a collection with comments inside it was
+            emptied, so that they are lost.
     """
     try:
         tree = read_tree(text)
@@ -56,6 +61,8 @@ def patch_text(
         else:
             assert isinstance(patch, list)  # noqa: S101 - it has applied to ``filled``
             _Patcher(tree.root, patch, filled).run()
+        if emptied is not None and emptied_comments(tree):
+            emptied.append(True)
         return render(tree)
     except UnsupportedLayout:
         return None
@@ -100,6 +107,7 @@ class _Patcher:
     def __init__(self, root: Slot, operations: list[Any], filled: object) -> None:
         self.root = root
         self.operations = operations
+        self.budget = Budget()
         self._states = iterate_json_patch(filled, operations)
         self._state = next(self._states)
         self._count = 0
@@ -136,7 +144,7 @@ class _Patcher:
         value = _without_nulls(value)
         target = _find(self.root, path)
         if target is not None:
-            reconcile(target, value)
+            reconcile(target, value, budget=self.budget)
         elif parent is not None and parent.node.kind == "map":
             parent.node.keys[path[-1]] = Slot(fresh(value))
         else:
@@ -167,7 +175,7 @@ class _Patcher:
 
     def put(self, tokens: list[str], value: object, count: int, *, insert: bool) -> None:
         if not tokens:
-            reconcile(self.root, value)
+            reconcile(self.root, value, self.after(count - 1), self.budget)
             return
         node = self.parent(tokens, count)
         if node is None:
@@ -175,7 +183,8 @@ class _Patcher:
         last = tokens[-1]
         if node.kind == "map":
             if last in node.keys:
-                reconcile(node.keys[last], value)
+                means = _lookup(self.after(count - 1), tokens)[1]
+                reconcile(node.keys[last], value, means, self.budget)
             else:
                 node.keys[last] = Slot(fresh(value))
             return
@@ -183,7 +192,8 @@ class _Patcher:
         if insert:
             node.items.insert(at, Slot(fresh(value)))
         else:
-            reconcile(node.items[at], value)
+            means = _lookup(self.after(count - 1), tokens)[1]
+            reconcile(node.items[at], value, means, self.budget)
 
     def relocate(self, name: str, source: list[str], tokens: list[str], index: int) -> None:
         """``move`` or ``copy``."""
@@ -211,7 +221,7 @@ class _Patcher:
         target = self.parent(tokens, index + 1) if tokens else None
         if target is None:
             if not tokens:
-                reconcile(self.root, value)
+                reconcile(self.root, value, budget=self.budget)
             return
         if target.kind == "map":
             target.keys[tokens[-1]] = moved
@@ -220,22 +230,23 @@ class _Patcher:
             target.items.insert(at, moved)
 
 
-def _merge(slot: Slot, patch: object, filled: object) -> None:
+def _merge(slot: Slot, patch: object, filled: object, budget: Budget | None = None) -> None:
     """RFC 7386 on the text. ``filled`` is the part of the filled-in document at ``slot``."""
     node = slot.node
+    budget = Budget() if budget is None else budget
     if not isinstance(patch, dict) or node.kind != "map":
         if isinstance(patch, dict):
             old = filled if isinstance(filled, dict) else {}
-            reconcile(slot, _without_nulls({**old, **patch}))
+            reconcile(slot, _without_nulls({**old, **patch}), filled, budget)
         else:
-            reconcile(slot, patch)
+            reconcile(slot, patch, filled, budget)
         return
     old = filled if isinstance(filled, dict) else {}
     for key, value in patch.items():
         if value is None:
             node.keys.pop(key, None)
         elif key in node.keys:
-            _merge(node.keys[key], value, old.get(key))
+            _merge(node.keys[key], value, old.get(key), budget)
         elif isinstance(value, dict):
             base = old.get(key)
             filled_in = {**base, **value} if isinstance(base, dict) else value

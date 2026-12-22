@@ -754,8 +754,31 @@ def edited_error(kind: str, name: str) -> DocumentEditedError:
     )
 
 
+def require_readable(layout: Layout, kind: str, name: str) -> None:
+    """Raise :class:`~orss.errors.DocumentEditedError` if the file under ``documents/`` cannot be
+    read: whether it holds a hand edit cannot be told, so it is not written over."""
+    path = layout.documents_dir(kind) / f"{name}.yaml"
+    try:
+        if path.is_symlink() or not path.is_file():
+            return
+        with path.open("rb") as handle:
+            handle.read(1)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise DocumentEditedError(
+            f"documents/{KIND_DIRECTORIES[kind]}/{name}.yaml cannot be read "
+            f"({exc.strerror or type(exc).__name__}), so nothing was saved: saving would write "
+            "over a file that may hold changes no revision has. Make it readable, or move it "
+            "out of the project, then save again",
+            kind=kind,
+            name=name,
+        ) from None
+
+
 def require_unedited(layout: Layout, kind: str, name: str, head: RevisionInfo | None) -> None:
     """Raise :class:`~orss.errors.DocumentEditedError` if saving would overwrite a hand edit."""
+    require_readable(layout, kind, name)
     state = view_state(layout, kind, name, head)
     if state is not None and state.edited:
         raise edited_error(kind, name)
@@ -774,6 +797,7 @@ def materialise(layout: Layout, kind: str, name: str) -> None:
             return
         text = read_text(layout, head)
         ensure_directory(directory, layout.root)
+        require_readable(layout, kind, name)
         keep_view(layout, kind, name)
         with atomic_file(directory, f"{name}.yaml", overwrite=True) as handle:
             handle.write(text.encode("utf-8"))
@@ -885,6 +909,7 @@ def commit_revision(
     if head is not None and head.text_hash == digest:
         return Committed(False, head, head, head.number)
     number = 1 if head is None else head.number + 1
+    require_readable(layout, kind, name)
     state = None if taking_in else view_state(layout, kind, name, head)
     if state is not None and state.edited:
         raise edited_error(kind, name)

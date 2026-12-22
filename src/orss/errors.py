@@ -1551,3 +1551,21 @@ class OutsideProjectionError(GeoError):
     """A point is too far from a projection's central meridian for its series to hold."""
 
     code = "outside_projection"
+
+
+class ElevationFileError(GeoError):
+    """An elevation file is broken, or holds something the reader does not take."""
+
+    code = "elevation_file"
+
+
+class ElevationLimitError(GeoError):
+    """Reading an elevation file, or the part of it asked for, would exceed a size limit."""
+
+    code = "elevation_limit"
+
+
+class ElevationHashError(GeoError):
+    """An elevation file is not the one whose SHA-256 was given."""
+
+    code = "elevation_hash"

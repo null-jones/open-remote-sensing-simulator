@@ -558,3 +558,187 @@ def test_a_patch_of_the_whole_document_by_move() -> None:
     text = "a:\n  b: 1  # c\n"
     new = _patched(text, [{"op": "move", "from": "/a", "path": ""}])
     assert _data(new) == {"b": 1}
+
+
+FLOWS = [
+    "w: [  # nm, ascending\n  400, 500,\n  600]\n",
+    "w: [ 400, # blue\n  500, # green\n  600 # red\n  ]\n",
+    "w: [\n  400, # blue\n  500, # green\n  600, # red\n  ]\n",
+    "w: [\n  # blue\n  400,\n  # green\n  500]\n",
+    "w: [  # nm\n  # blue\n  400,\n  500]\n",
+    "w: {\n  # blue\n  a: 1,\n  b: 2}\n",
+]
+
+
+@pytest.mark.parametrize("text", FLOWS)
+def test_no_edit_of_a_flow_collection_multiplies_its_comments(text: str) -> None:
+    """B1."""
+    data = _data(text)["w"]
+    keys = list(data) if isinstance(data, dict) else list(range(len(data)))
+    patches: list[list[dict[str, Any]]] = []
+    if isinstance(data, list):
+        patches += [[{"op": "add", "path": f"/w/{at}", "value": 7}] for at in (0, 1, "-")]
+        patches += [[{"op": "move", "from": "/w/0", "path": "/w/-"}]]
+        patches += [[{"op": "replace", "path": "/w", "value": [7, *data]}]]
+    else:
+        patches += [[{"op": "add", "path": "/w/z", "value": 7}]]
+    patches += [[{"op": "remove", "path": f"/w/{key}"}] for key in keys]
+    for patch in patches:
+        new = _patched(text, patch)
+        before, after = list(comment_lines(text)), list(comment_lines(new))
+        assert all(after.count(c) <= before.count(c) for c in after), (patch, new)
+
+
+@pytest.mark.parametrize("text", FLOWS[3:])
+def test_the_first_item_of_a_flow_collection_takes_its_comment(text: str) -> None:
+    """B1: removed with it, moved with it; the comment on the bracket's line stays."""
+    first = "a" if "{" in text else "0"
+    removed = _patched(text, [{"op": "remove", "path": f"/w/{first}"}])
+    assert "# blue" not in removed
+    assert ("# nm" in removed) == ("# nm" in text)
+    if "{" not in text:
+        moved = _patched(text, [{"op": "move", "from": "/w/0", "path": "/w/-"}])
+        assert "# blue\n  400" in moved, moved
+
+
+@pytest.mark.parametrize(
+    ("text", "patch", "expected"),
+    [
+        (
+            "w: [400, 410,\n    420]\n",
+            [{"op": "add", "path": "/w/-", "value": 430}],
+            "w: [400, 410,\n    420, 430]\n",
+        ),
+        (
+            "w: [  # nm\n  400, 500,\n  600]\n",
+            [{"op": "add", "path": "/w/0", "value": 350}],
+            "w: [  # nm\n  350, 400, 500,\n  600]\n",
+        ),
+        (
+            "w: [\n  400,\n  500\n]\n",
+            [{"op": "add", "path": "/w/-", "value": 600}],
+            "w: [\n  400,\n  500,\n  600\n]\n",
+        ),
+        (
+            "w: [400,  # a\n    500  # b\n    ]\n",
+            [{"op": "add", "path": "/w/-", "value": 600}],
+            "w: [400,  # a\n    500,  # b\n    600\n    ]\n",
+        ),
+    ],
+)
+def test_new_items_of_a_wrapped_list_are_laid_out_like_the_rest(
+    text: str, patch: object, expected: str
+) -> None:
+    """S3."""
+    assert _patched(text, patch) == expected
+
+
+def test_a_simply_wrapped_list_wraps_before_it_grows_too_wide() -> None:
+    """S3."""
+    text = "w: [" + ", ".join(map(str, range(400, 412))) + ",\n    500]\n"
+    new = _patched(text, [{"op": "add", "path": "/w/-", "value": 900 + i} for i in range(30)])
+    assert max(map(len, new.splitlines())) <= 80
+    assert all(line.startswith(("w: [", "    ")) for line in new.splitlines())
+
+
+def test_replacing_a_long_list_many_times_compares_a_bounded_number_of_pairs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S2: one budget for the whole patch."""
+    compared: list[int] = []
+    real = difflib.SequenceMatcher
+
+    def counting(junk: Any, a: list[str], b: list[str], **kwargs: Any) -> Any:
+        compared.append(len(a) * len(b))
+        return real(junk, a, b, **kwargs)
+
+    monkeypatch.setattr(difflib, "SequenceMatcher", counting)
+    text = f"a: {list(range(498))}  # keep\n"
+    patch = [
+        {"op": "replace", "path": "/a", "value": [i * 1000 + j for j in range(498)]}
+        for i in range(1, 41)
+    ]
+    new = _patched(text, patch)
+    assert new.endswith("  # keep\n")
+    assert compared
+    assert sum(compared) <= 250_000
+
+
+@pytest.mark.parametrize(
+    ("text", "patch", "expected"),
+    [
+        # S5: a heading with a blank line after it stays where it is.
+        (
+            "l:\n  # --- vehicles ---\n\n  # red\n  - a\n  - b\n",
+            [{"op": "move", "from": "/l/0", "path": "/l/-"}],
+            "l:\n  # --- vehicles ---\n\n  - b\n  # red\n  - a\n",
+        ),
+        # M3: a comment that touches the first key is that key's ...
+        (
+            "# Licence.\n\n# why 35: noon\nsun: 35\nb: 1\n",
+            [{"op": "remove", "path": "/sun"}],
+            "# Licence.\n\nb: 1\n",
+        ),
+        # ... unless it starts the file.
+        (
+            "# A title.\nsun: 35\nb: 1\n",
+            [{"op": "remove", "path": "/sun"}],
+            "# A title.\nb: 1\n",
+        ),
+        # M1
+        ("z: 0  # c\n", [{"op": "replace", "path": "/z", "value": -0.0}], "z: -0.0  # c\n"),
+        (
+            "b: |\n  text\n     \n# c\nd: 1\n",
+            [{"op": "replace", "path": "/b", "value": "new\n"}],
+            "b: |\n  new\n# c\nd: 1\n",
+        ),
+        # M5
+        (
+            "a: >\n  one\n  two\nb: 1\n",
+            [{"op": "replace", "path": "/a", "value": "x\ny\n"}],
+            "a: |\n  x\n  y\nb: 1\n",
+        ),
+        (
+            "a: hi  # c\n",
+            [{"op": "replace", "path": "/a", "value": "go 🚗"}],
+            'a: "go 🚗"  # c\n',
+        ),
+        # survivors: a comment on the line of a block's "|", and of a value that changes shape
+        (
+            "a: |  # keep\n  x\n",
+            [{"op": "replace", "path": "/a", "value": "y\n"}],
+            "a: |  # keep\n  y\n",
+        ),
+        (
+            "a: 1  # keep\nb: 2\n",
+            [{"op": "replace", "path": "/a", "value": {"c": 1}}],
+            "a:  # keep\n  c: 1\nb: 2\n",
+        ),
+        # survivors: a move to a mapping key, and a rename in its place
+        (
+            "a: 1  # one\nm:\n  k: 2\nz: 3\n",
+            [{"op": "move", "from": "/a", "path": "/m/a"}],
+            "m:\n  k: 2\n  a: 1  # one\nz: 3\n",
+        ),
+        (
+            "a: 1\nb: 2  # two\nc: 3\n",
+            [{"op": "move", "from": "/b", "path": "/bee"}],
+            "a: 1\nbee: 2  # two\nc: 3\n",
+        ),
+        # survivor: indentation decides which comments lead an entry
+        (
+            "a:\n  x: 1\n    # deeper, of x\n  # of y\n  y: 2\n",
+            [{"op": "remove", "path": "/a/y"}],
+            "a:\n  x: 1\n    # deeper, of x\n",
+        ),
+    ],
+)
+def test_layout_after_review(text: str, patch: object, expected: str) -> None:
+    assert _patched(text, patch) == expected
+
+
+def test_a_replaced_mapping_does_not_write_out_defaults() -> None:
+    """M2: values the text leaves to their defaults stay left out."""
+    filled = {"m": {"x": 2, "d": 0, "n": None}}
+    patch = [{"op": "replace", "path": "/m", "value": {"x": 3, "d": 0, "n": None}}]
+    assert patch_text("m:\n  x: 2  # why\n", patch, filled) == "m:\n  x: 3  # why\n"

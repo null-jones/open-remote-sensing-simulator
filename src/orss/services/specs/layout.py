@@ -34,6 +34,8 @@ import bisect
 import difflib
 import itertools
 import json
+import math
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -49,9 +51,11 @@ from orss.services.specs.serialization import (
 )
 
 __all__ = [
+    "Budget",
     "Slot",
     "UnsupportedLayout",
     "Work",
+    "emptied_comments",
     "plain",
     "read_tree",
     "reconcile",
@@ -61,6 +65,13 @@ __all__ = [
 
 _MAX_MATCHED_PAIRS = 250_000
 """Most (old item, new item) pairs compared to find which list items stayed."""
+
+
+@dataclass(slots=True)
+class Budget:
+    """How many pairs of list items may still be compared, over a whole patch."""
+
+    pairs: int = _MAX_MATCHED_PAIRS
 
 
 class UnsupportedLayout(Exception):  # noqa: N818 - an internal signal, never raised to a caller
@@ -185,7 +196,7 @@ class _Reader:
             if node.style in ("|", ">"):
                 body = self.text[start:end]
                 if "+" not in body.split("\n", 1)[0].split("#")[0]:
-                    end = start + len(body.rstrip()) + 1
+                    end = start + len(_block_content(body)) + 1
             elif node.style is None and node.value == "":
                 end = start
             value = _scalar(node, [], "")
@@ -265,10 +276,12 @@ class _Reader:
             value = self.value(value_node, after_marker)
             content = self.line_end(max(value.end, after_marker))
             own_end = self.tail_end(content, column)
-            if compact or (root and index == 0):
-                begin = lead_end = marker_at if compact else line
+            if compact:
+                begin = lead_end = marker_at
             else:
                 begin, lead_end = self.lead_start(line, end, column), line
+                if root and index == 0 and begin == 0:
+                    begin = line  # on the first line of the file: a licence or a title
             entries.append(
                 _Block(
                     key,
@@ -294,6 +307,17 @@ class _Reader:
         first = node.start_mark.index
         line_break = self.text.find("\n", after_marker, first)
         return self.block(node, first if line_break < 0 else line_break + 1)
+
+
+def _block_content(body: str) -> str:
+    """A ``|`` or ``>`` block without the blank lines that are not part of its value: a line of
+    spaces indented further than the block's text is content."""
+    lines = body.split("\n")
+    text = next((line for line in lines[1:] if line.strip()), "")
+    indent = len(text) - len(text.lstrip(" "))
+    while len(lines) > 1 and not lines[-1].strip() and len(lines[-1]) <= indent:
+        lines.pop()
+    return "\n".join(lines)
 
 
 def _split_gap(segment: str) -> tuple[str, bool, str, str]:
@@ -377,6 +401,8 @@ def _same_scalar(a: object, b: object) -> bool:
     """Whether writing ``b`` in place of ``a`` would change nothing (``150`` is ``150.0``)."""
     if isinstance(a, bool) or isinstance(b, bool) or isinstance(a, str) or isinstance(b, str):
         return type(a) is type(b) and a == b
+    if a == 0 and b == 0:
+        return math.copysign(1.0, a) == math.copysign(1.0, b)
     return a == b
 
 
@@ -384,21 +410,34 @@ def _key(value: object) -> str:
     return json.dumps(value, sort_keys=True)
 
 
-def reconcile(slot: Slot, value: object) -> None:
+def reconcile(
+    slot: Slot, value: object, filled: object = None, budget: Budget | None = None
+) -> None:
     """Make ``slot`` hold ``value``, keeping the text of every part that stays the same: common
-    keys are reconciled in turn, and list items are matched by their content."""
+    keys are reconciled in turn, and list items are matched by their content.
+
+    Args:
+        filled: what the slot means now, with defaults filled in. A key the text leaves out
+            stays left out if ``value`` only repeats what it already means.
+        budget: what matching list items may still cost (shared by the operations of a patch).
+    """
     node = slot.node
+    budget = Budget() if budget is None else budget
     if node.kind == "map" and isinstance(value, dict):
         for key in [k for k in node.keys if k not in value]:
             del node.keys[key]
+        means = filled if isinstance(filled, dict) else {}
+        if "type" in value and value["type"] != means.get("type"):
+            means = {}  # another variant has other defaults
         for key, item in value.items():
             if key in node.keys:
-                reconcile(node.keys[key], item)
-            else:
+                reconcile(node.keys[key], item, means.get(key), budget)
+            elif not (key in means and _key(means[key]) == _key(item)):
                 node.keys[key] = Slot(fresh(item))
     elif node.kind == "seq" and isinstance(value, list):
         old = node.items
-        opcodes = _align([_key(plain(s.node)) for s in old], [_key(v) for v in value])
+        opcodes = _align([_key(plain(s.node)) for s in old], [_key(v) for v in value], budget)
+        was = filled if isinstance(filled, list) else []
         items: list[Slot] = []
         for tag, i1, i2, j1, j2 in opcodes:
             if tag == "equal":
@@ -406,8 +445,9 @@ def reconcile(slot: Slot, value: object) -> None:
                 continue
             for offset, item in enumerate(value[j1:j2]):
                 if i1 + offset < i2:
-                    reconcile(old[i1 + offset], item)
-                    items.append(old[i1 + offset])
+                    at = i1 + offset
+                    reconcile(old[at], item, was[at] if at < len(was) else None, budget)
+                    items.append(old[at])
                 else:
                     items.append(Slot(fresh(item)))
         node.items = items
@@ -419,7 +459,7 @@ def reconcile(slot: Slot, value: object) -> None:
         slot.node = fresh(value)
 
 
-def _align(old: list[str], new: list[str]) -> list[tuple[str, int, int, int, int]]:
+def _align(old: list[str], new: list[str], budget: Budget) -> list[tuple[str, int, int, int, int]]:
     """Opcodes (as :class:`difflib.SequenceMatcher` gives them) that turn ``old`` into ``new``.
     Lists come from untrusted patches and matching is quadratic at worst, so long differing
     middles are paired by position."""
@@ -431,7 +471,8 @@ def _align(old: list[str], new: list[str]) -> list[tuple[str, int, int, int, int
         end += 1
     i2, j2 = len(old) - end, len(new) - end
     middle = [("replace", start, i2, start, j2)]
-    if (i2 - start) * (j2 - start) <= _MAX_MATCHED_PAIRS:
+    if (i2 - start) * (j2 - start) <= budget.pairs:
+        budget.pairs -= (i2 - start) * (j2 - start)
         matcher = difflib.SequenceMatcher(None, old[start:i2], new[start:j2], autojunk=False)
         middle = [
             (tag, a + start, b + start, c + start, d + start)
@@ -481,8 +522,21 @@ def _inline(value: object, style: str | None = None) -> str:
         sort_keys=False,
         width=1 << 30,
     )
-    dumped = dumped.removesuffix("\n").removesuffix("\n...")
+    dumped = _readable(dumped.removesuffix("\n").removesuffix("\n..."))
     return dumped if style else dumped[1:-1]
+
+
+_WIDE_ESCAPE = re.compile(r"(?<!\\)((?:\\\\)*)\\U([0-9A-F]{8})")
+
+
+def _readable(dumped: str) -> str:
+    """Characters beyond the basic plane (emoji) as themselves, not as ``\\U...`` escapes."""
+
+    def shown(found: re.Match[str]) -> str:
+        char = chr(int(found[2], 16))
+        return found[1] + char if char.isprintable() else found[0]
+
+    return _WIDE_ESCAPE.sub(shown, dumped)
 
 
 def _literal(value: str, column: int, old: str) -> str | None:
@@ -529,7 +583,7 @@ def _wants_block(node: Work, flow_siblings: bool) -> bool:
 
 
 def _block_text(node: Work, column: int) -> str:
-    return _shift(dump_yaml(plain(node)), column)
+    return _shift(_readable(dump_yaml(plain(node))), column)
 
 
 def _flow_siblings(src: _Source | None) -> bool:
@@ -543,13 +597,17 @@ def _render_block(node: Work, src: _Source) -> str:
     used = {id(slot.entry) for _, slot in node.slots}
     gaps: dict[int, str] = {}
     pending = ""
-    for entry in src.entries:
+    top = ""  # before the first entry (a heading): it stays at the top, whatever comes first
+    for index, entry in enumerate(src.entries):
         assert isinstance(entry, _Block)  # noqa: S101
-        pending += entry.gap
+        if index:
+            pending += entry.gap
+        else:
+            top = entry.gap
         if id(entry) in used:
             gaps[id(entry)], pending = pending, ""
     flow_siblings = _flow_siblings(src)
-    out = []
+    out = [top]
     for key, slot in node.slots:
         out.append(gaps.get(id(slot.entry), ""))
         out.append(_render_entry(key, slot, src.column, flow_siblings))
@@ -597,7 +655,8 @@ def _render_rest(node: Work, entry: _Block, flow_siblings: bool) -> str:
             return before + _render_flow(node, src) + after
     if node.kind == "scalar" and src.kind == "scalar":
         literal: str | None = None
-        if src.style == "|" and isinstance(node.value, str):
+        folded = src.style == ">" and "\n" in str(node.value).rstrip("\n")
+        if (src.style == "|" or folded) and isinstance(node.value, str):
             literal = _literal(node.value, entry.column + 2, old)
         written = literal or ""
         if literal is None:
@@ -626,46 +685,102 @@ def _render_rest(node: Work, entry: _Block, flow_siblings: bool) -> str:
     return f" {_inline(plain(node))}{note}\n{tail}"
 
 
+def _split_opening(lead: str) -> tuple[str, str]:
+    """The text between a bracket and the first item: the comment on the bracket's own line
+    (it stays with the bracket), and what belongs to the item."""
+    head, newline, rest = lead.partition("\n")
+    if newline and head.lstrip().startswith("#"):
+        return head + newline, rest
+    return "", lead
+
+
+def _without_comments(lead: str, *, broken: bool) -> str:
+    """The whitespace of ``lead``, for a new first item. ``broken``: the bracket's line has
+    ended already."""
+    if "#" not in lead:
+        return lead
+    indent = lead[lead.rfind("\n") + 1 :]
+    return indent if broken else "\n" + indent
+
+
+class _FlowStyle:
+    """How the items of a flow collection are laid out, and where a new one goes."""
+
+    def __init__(self, src: _Source) -> None:
+        items = [e for e in src.entries if isinstance(e, _Flow)]
+        broken = ["\n" in e.lead or bool(i and items[i - 1].eol) for i, e in enumerate(items)]
+        starters = [e for e, starts in zip(items, broken, strict=True) if starts]
+        self.indent: str | None = None
+        if starters:
+            self.indent = starters[-1].lead.rsplit("\n", 1)[-1]
+        #: every item after the first is on a line of its own
+        self.own_lines = bool(starters) and (all(broken[1:]) if len(items) > 1 else True)
+        self.width = max(80, *(len(line) for line in src.text.split("\n")))
+
+    def separator(self, written: str, item: str, after_comment: bool) -> str:
+        """What goes between a comma and a new ``item``, after ``written``."""
+        if self.indent is None:
+            return " "
+        if after_comment:
+            return self.indent
+        line = written[written.rfind("\n") + 1 :]
+        if self.own_lines or len(line) + len(item) + 3 > self.width:
+            return "\n" + self.indent
+        return " "
+
+
 def _render_flow(node: Work, src: _Source) -> str:
     slots = node.slots
     old = [e for e in src.entries if isinstance(e, _Flow)]
-    out = ["{" if node.kind == "map" else "["]
-    indent = None  # of a new item, when the items are on lines of their own
-    if any(e.eol for e in old) or any("\n" in e.lead for e in old[1:]):
-        indent = old[-1].lead.rsplit("\n", 1)[-1]
+    known = {id(e) for e in old}
+    style = _FlowStyle(src)
+    bracket, opening = _split_opening(old[0].lead) if old else ("", "")
+    written = ("{" if node.kind == "map" else "[") + bracket
     # Items that began a line because the one before them ends in a comment: they must go on
     # beginning one, whatever now comes before them.
     after_comment = {id(b) for a, b in itertools.pairwise(old) if a.eol}
+    eol = ""
     for index, (key, slot) in enumerate(slots):
         entry = slot.entry
-        last = index == len(slots) - 1
-        if isinstance(entry, _Flow) and entry in old:
-            lead, after, eol = entry.lead, entry.after, entry.eol
+        if isinstance(entry, _Flow) and id(entry) in known:
+            first = entry is old[0]
+            lead = opening if first else entry.lead
             core = _flow_core(key, slot, entry)
-            if index == 0 and entry is not old[0] and not lead.strip():
-                lead = old[0].lead
-            elif index and entry is old[0] and not lead.strip():
-                lead = _separator(indent, out[-1])
-            elif id(entry) in after_comment and not out[-1] and "\n" not in lead:
-                lead = "\n" + lead
+            if not index:
+                if not first and "#" not in lead:
+                    lead = _without_comments(opening, broken=bool(bracket))
+                elif written.endswith("\n"):
+                    lead = lead.removeprefix("\n")
+                elif not first and not lead.startswith("\n"):
+                    lead = "\n" + lead
+            elif "#" in lead:
+                if eol:
+                    lead = lead.removeprefix("\n")
+                elif not lead.startswith("\n"):
+                    lead = "\n" + lead
+            elif eol:
+                if "\n" not in lead:
+                    lead = style.indent or lead
+            elif first and not lead.strip():
+                lead = style.separator(written, core, False)
+            elif id(entry) in after_comment and "\n" not in lead:
+                lead = "\n" + (style.indent or "")
+            after, eol_next = entry.after, entry.eol
         else:
-            lead = (old[0].lead if old else "") if index == 0 else _separator(indent, out[-1])
-            after = eol = ""
             core = _inline(plain(slot.node))
             if key is not None:
                 core = f"{_inline(key)}: {core}"
-        comma = "," if not last or src.comma else ""
-        out += [lead, core, after, comma, eol]
-    out.append(src.close)
-    out.append("}" if node.kind == "map" else "]")
-    return "".join(out)
-
-
-def _separator(indent: str | None, eol: str) -> str:
-    """What goes between a comma and a new item; ``eol`` is the comment after that comma."""
-    if indent is None:
-        return " "
-    return indent if eol else "\n" + indent
+            if index:
+                lead = style.separator(written, core, bool(eol))
+            else:
+                lead = _without_comments(opening, broken=bool(bracket))
+            after = eol_next = ""
+        eol = eol_next
+        comma = "," if index < len(slots) - 1 or src.comma else ""
+        written += lead + core + after + comma + eol
+    if old and old[-1].eol and not eol and "\n" not in src.close:
+        written += "\n"  # the closing bracket was on a line of its own
+    return written + src.close + ("}" if node.kind == "map" else "]")
 
 
 def _flow_core(key: str | None, slot: Slot, entry: _Flow) -> str:
@@ -728,6 +843,28 @@ def render(tree: Tree) -> str:
     else:
         body = _render_block(node, src)
     return tree.before + body + tree.after
+
+
+_COMMENT = re.compile(r"(?m)(^|\s)#")
+
+
+def emptied_comments(tree: Tree) -> bool:
+    """Whether a list or mapping of ``tree`` is now empty and had comments inside it."""
+    stack = [tree.root.node]
+    while stack:
+        node = stack.pop()
+        stack.extend(slot.node for _, slot in node.slots)
+        src = node.src
+        if src is None or node.kind == "scalar" or node.slots or not src.entries:
+            continue
+        inside = (
+            src.text
+            if src.flow
+            else "".join(e.gap + e.lead + e.rest for e in src.entries if isinstance(e, _Block))
+        )
+        if _COMMENT.search(inside):
+            return True
+    return False
 
 
 def comment_lines(text: str) -> Iterator[str]:
