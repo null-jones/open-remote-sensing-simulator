@@ -17,7 +17,7 @@ from typing import Any
 
 import yaml
 
-from orss.io import SpectrumSource
+from orss.io import SpectrumSource, group_sources
 from orss.scene.recipes.assets import load_manifest
 from orss.scene.spec.models import Mesh, SceneSpec
 from orss.services.specs.files import FileProblem, read_relative_file
@@ -140,14 +140,10 @@ def attribution_text(
                 # quoted, so that its headings stay below this one
                 lines += ["", *(f"> {line}".rstrip() for line in asset.attribution.splitlines())]
     if spectra:
-        cited: dict[tuple[str, str], int] = {}
-        for spectrum in spectra:
-            key = (spectrum.citation, spectrum.license)
-            cited[key] = cited.get(key, 0) + 1
         lines += ["", "## Material spectra", ""]
         lines += [
-            f"- {citation} Licence: {licence}. Spectra used: {count}."
-            for (citation, licence), count in sorted(cited.items())
+            f"- {citation} Licence: {licence}. Spectra: {', '.join(ids)}."
+            for citation, licence, ids in group_sources(spectra)
         ]
     if notices:
         lines += ["", "## Notices of the spectral libraries"]

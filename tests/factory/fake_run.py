@@ -166,7 +166,10 @@ def fake_render(
             renderer_name="fake",
             renderer_version="1",
             input_documents_hash=input_hash,
-            spectra=(SpectrumSource("used:1", "CC0-1.0", "A made-up spectrum."),),
+            spectra=(
+                SpectrumSource("used:1", "CC0-1.0", "A made-up spectrum."),
+                SpectrumSource("used:2", "CC0-1.0", "A made-up spectrum."),
+            ),
             seed=documents.run["seed"],
             extra=extra,
         ),

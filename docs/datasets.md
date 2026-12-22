@@ -177,7 +177,7 @@ The folder:
 | `failures.jsonl` | the chips that failed |
 | `check.json` | checks and statistics |
 | `contact_sheet.png` | up to 40 chips with their vehicle boxes |
-| `README.md` | the dataset card: splits, labels, limits, credits |
+| `README.md` | the dataset card: splits, how good the numbers are (samples, noise per band, spectra completed by estimate), labels, limits, credits by publication |
 | `dataset.yaml`, `dataset.json` | the document, and the cache key |
 
 **Checks.** A chip fails if a file cannot be read, a value is not finite, a band is constant,

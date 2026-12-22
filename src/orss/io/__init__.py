@@ -25,7 +25,12 @@ from orss.io.product import (
     LayerKind,
     Product,
 )
-from orss.io.provenance import PROVENANCE_SCHEMA_VERSION, Provenance, SpectrumSource
+from orss.io.provenance import (
+    PROVENANCE_SCHEMA_VERSION,
+    Provenance,
+    SpectrumSource,
+    group_sources,
+)
 from orss.io.quicklook import (
     DEFAULT_MAX_DIM,
     DEFAULT_NODATA_RGB,
@@ -57,6 +62,7 @@ __all__ = [
     "SpectrumSource",
     "ZarrLayer",
     "ZarrProduct",
+    "group_sources",
     "read_envi",
     "read_zarr",
     "render_quicklook",

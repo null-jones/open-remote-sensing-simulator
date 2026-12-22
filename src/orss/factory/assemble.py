@@ -6,16 +6,18 @@ import json
 import os
 import shutil
 import sys
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageDraw
 
-from orss.factory.checks import chips_of, read_json, read_png, set_report
+from orss.factory.checks import NOISE_RATIO, chips_of, read_json, read_png, set_report
 from orss.factory.chip import draw_overlay
 from orss.factory.labels import CLASSES, SURFACES
 from orss.factory.spec import SPLITS, DatasetSpec
+from orss.io import SpectrumSource, group_sources
 
 __all__ = ["CARD_NAME", "LIMITS", "assemble", "card", "contact_sheet"]
 
@@ -151,10 +153,12 @@ def contact_sheet(chips: Mapping[str, Path]) -> Image.Image:
     return sheet
 
 
-def _credits(chips: Mapping[str, Path]) -> tuple[list[str], list[str], list[str]]:
+def _credits(
+    chips: Mapping[str, Path],
+) -> tuple[list[str], list[SpectrumSource], list[str]]:
     assets: set[str] = set()
     used: set[str] = set()
-    spectra: set[str] = set()
+    spectra: set[SpectrumSource] = set()
     notices: set[str] = set()
     for folder in chips.values():
         found = read_json(folder / "attributions.json")
@@ -163,14 +167,14 @@ def _credits(chips: Mapping[str, Path]) -> tuple[list[str], list[str], list[str]
                 f"{a.get('title')} by {a.get('author')}, {a.get('licence')}, {a.get('source_url')}"
             )
         for s in found["spectra"]:
-            used.add(str(s.get("id")).partition(":")[0])
-            spectra.add(f"{s.get('id')}, {s.get('license')}: {s.get('citation')}")
+            used.add(str(s["id"]).partition(":")[0])
+            spectra.add(SpectrumSource(s["id"], s["license"], s["citation"]))
     for folder in chips.values():
         for c in read_json(folder / "attributions.json")["collections"]:
             # a run lists every library of its pack; only those a spectrum came from are due
             if (notice := c.get("notice")) and used.intersection(c.get("collections", [])):
                 notices.add(str(notice))
-    return sorted(assets), sorted(spectra), sorted(notices)
+    return sorted(assets), list(spectra), sorted(notices)
 
 
 def _hand_drawn(chips: Mapping[str, Path]) -> list[str]:
@@ -183,6 +187,79 @@ def _hand_drawn(chips: Mapping[str, Path]) -> list[str]:
 
 def _plural(count: int, noun: str) -> str:
     return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+def _span(values: Sequence[float]) -> str:
+    if not values:
+        return "not estimated"
+    low, high = f"{min(values):.2f}", f"{max(values):.2f}"
+    return low if low == high else f"{low} to {high}"
+
+
+def _quality(records: Sequence[Mapping[str, Any]]) -> list[str]:
+    """How good the numbers are: samples, renderer noise and estimated spectra."""
+    samples: dict[str, set[int]] = {}
+    ratios: dict[str, dict[str, list[float]]] = {}
+    over: Counter[str] = Counter()
+    for chip in records:
+        samples.setdefault(chip["recipe"], set()).add(chip["samples_per_pixel"])
+        for light in ("sunlit", "shadowed"):
+            for band, noise in chip["noise"][light]["bands"].items():
+                found = ratios.setdefault(band, {"sunlit": [], "shadowed": []})
+                if (
+                    chip["noise"][light]["pixels"]
+                    and noise["render"] is not None
+                    and noise["sensor"]
+                ):
+                    ratio = noise["render"] / noise["sensor"]
+                    found[light].append(ratio)
+                    over[band] += light == "sunlit" and ratio > NOISE_RATIO
+    lines = [
+        "## How good the numbers are",
+        "",
+        "Samples per pixel: "
+        + "; ".join(
+            f"{recipe} {', '.join(map(str, sorted(found)))}"
+            for recipe, found in sorted(samples.items())
+        )
+        + ".",
+        "",
+        "Renderer noise divided by the sensor's noise, median pixel of each chip, lowest to "
+        f"highest chip. The aim is at most {NOISE_RATIO:g} in sunlight. The renderer's figure "
+        "is the run's upper estimate.",
+        "",
+        "| band (nm) | sunlit | chips over the aim | shadow |",
+        "|---|---|---|---|",
+        *[
+            f"| {band} | {_span(found['sunlit'])} | "
+            f"{f'{over[band]} of {len(found["sunlit"])}' if found['sunlit'] else '-'} | "
+            f"{_span(found['shadowed'])} |"
+            for band, found in sorted(ratios.items(), key=lambda item: float(item[0]))
+        ],
+        "",
+    ]
+    fills: dict[tuple[str, str, float, float], float | None] = {}
+    for chip in records:
+        for fill in chip["run"].get("gap_fills") or ():
+            low, high = fill["range_nm"]
+            key = (str(fill["spectrum_id"]), str(fill["quantity"]), float(low), float(high))
+            fills[key] = fill["typical_error_p95"]
+    if fills:
+        lines += [
+            "Spectra completed by estimate where they were not measured (typical error: 95th "
+            "percentile, in reflectance):",
+            "",
+            *[
+                f"* {name}, {quantity}, {low:g} to {high:g} nm: "
+                + ("error not measured" if error is None else f"error {error:.3f}")
+                for (name, quantity, low, high), error in sorted(fills.items())
+            ],
+            "",
+        ]
+    else:
+        lines += ["No spectrum was completed by estimate.", ""]
+    lines += ["A detector trained on these chips is untested on real images.", ""]
+    return lines
 
 
 def card(
@@ -221,6 +298,7 @@ def card(
         "",
         "Held-out vehicle models (test_assets only): " + ", ".join(spec.held_out_assets) + ".",
         "",
+        *_quality([read_json(f / "chip.json") for f in chips.values()]),
         "## Labels",
         "",
         "* classes: " + ", ".join(f"{i} {n}" for i, n in enumerate(CLASSES)),
@@ -241,7 +319,13 @@ def card(
         *[f"* {a}" for a in assets or ["none"]],
         "",
         "Measured spectra:",
-        *[f"* {s}" for s in spectra or ["none"]],
+        *(
+            [
+                f"* {citation} Licence: {licence}. Spectra: {', '.join(ids)}."
+                for citation, licence, ids in group_sources(spectra)
+            ]
+            or ["* none"]
+        ),
         "",
         *notices,
         "",

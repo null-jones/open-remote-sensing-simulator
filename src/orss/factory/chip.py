@@ -402,6 +402,8 @@ def export_chip(
             "renderer": f"{made['renderer_name']} {made['renderer_version']}",
             "seed": str(made["seed"]),
             **{key: extra.get(key) for key in extras},
+            # spectra completed by estimate, as the run records them
+            "gap_fills": extra.get("gap_fills") or [],
         },
         "sha256_of_values": hashes,
     }

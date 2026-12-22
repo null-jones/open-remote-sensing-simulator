@@ -233,6 +233,7 @@ def _run(
         "material_pack_sha256": ["ab" * 32],
         "samples_per_pixel": 64,
         "assets": [],
+        "gap_fills": [],
     }
     product = Product(
         tuple(

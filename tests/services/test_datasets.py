@@ -21,7 +21,7 @@ from typer.testing import CliRunner
 from orss.cli import main as cli_main
 from orss.cli.main import build_app
 from orss.errors import OrssError
-from orss.factory.assemble import CARD_NAME
+from orss.factory.assemble import CARD_NAME, _quality
 from orss.factory.checks import noise_problems, read_png, set_report
 from orss.factory.spec import DatasetSpec
 from orss.scene.recipes.assets import AssetLibrary
@@ -140,7 +140,12 @@ def test_wp27_p4_the_card_credits_and_states_limits(
         assert words in text
     assert "Not for release" not in text
     assert "A notice nobody owes." not in text
-    assert "used:1, CC0-1.0: A made-up spectrum." in text
+    assert "* A made-up spectrum. Licence: CC0-1.0. Spectra: used:1, used:2." in text
+    assert text.count("A made-up spectrum.") == 1
+    assert "Samples per pixel: car_park " in text
+    assert "| 560 |" in text
+    assert "No spectrum was completed by estimate." in text
+    assert "A detector trained on these chips is untested on real images." in text
     assert "Sun spectrum: " in text
     assert "Renderer: " in text
     assert "Material pack: none." in text
@@ -629,3 +634,30 @@ def test_wp27_p4_only_bands_with_an_estimate_are_judged(
     }
     assert noise_problems({"noise": {"sunlit": {"pixels": 5, "bands": bands}}}) == says
     assert noise_problems({"noise": {"sunlit": {"pixels": 0, "bands": bands}}}) == []
+
+
+def test_wp27_p4_the_card_names_completed_spectra_and_their_error() -> None:
+    fill = {"spectrum_id": "a:1", "quantity": "reflectance", "range_nm": [860.0, 880.0]}
+    leaf = {"spectrum_id": "b:2", "quantity": "transmittance", "range_nm": [360.0, 400.0]}
+    bands = {"560": {"render": 0.02, "sensor": 0.02}, "475": {"render": None, "sensor": 0.01}}
+    chip = {
+        "recipe": "lawn",
+        "samples_per_pixel": 16,
+        "noise": {
+            "sunlit": {"pixels": 4, "bands": bands},
+            "shadowed": {"pixels": 0, "bands": bands},
+        },
+        "run": {
+            "gap_fills": [
+                {**fill, "typical_error_p95": 0.0123},
+                {**leaf, "typical_error_p95": None},
+            ]
+        },
+    }
+    text = "\n".join(_quality([chip, chip]))
+    assert text.count("a:1") == 1
+    assert "* a:1, reflectance, 860 to 880 nm: error 0.012" in text
+    assert "* b:2, transmittance, 360 to 400 nm: error not measured" in text
+    assert "| 475 | not estimated | - | not estimated |" in text
+    assert "| 560 | 1.00 | 2 of 2 | not estimated |" in text
+    assert "Samples per pixel: lawn 16." in text
