@@ -501,3 +501,30 @@ def test_files_well_beyond_the_limit_are_not_read(monkeypatch: pytest.MonkeyPatc
     view = drawn_of(scene, {**how, "loader": loader})
     assert read == ["m.obj"]
     assert all(o.simplified for o in view.info.objects)
+
+
+@pytest.mark.parametrize("columns", [3, 6, 8])
+def test_the_quick_vertex_join_gives_what_np_unique_gives(columns: int) -> None:
+    """WP-2.3e: the joined mesh is identical."""
+    rng = np.random.default_rng(np.random.SeedSequence([2, 3, 5, columns]))
+    # few distinct values, so that rows repeat and share leading columns; both zeros
+    values = np.array([-1.5, -0.0, 0.0, 0.25, 3.0, 1e-30], dtype=np.float32)
+    rows = values[rng.integers(len(values), size=(5000, columns))]
+    rows[2500:] = rows[:2500]
+    wanted, inverse = np.unique(rows, axis=0, return_inverse=True)
+    found, place = view_module._join(rows)
+    assert np.array_equal(found, wanted)
+    assert np.array_equal(place, inverse.reshape(-1))
+
+
+def test_the_vertex_join_is_right_even_if_hashes_collide(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = np.unique
+
+    def colliding(array, *args, **kwargs):
+        return real(array % np.uint64(3) if array.dtype == np.uint64 else array, *args, **kwargs)
+
+    rows = np.arange(30, dtype=np.float32).reshape(10, 3)[::-1].copy()
+    monkeypatch.setattr(view_module.np, "unique", colliding)
+    found, place = view_module._join(rows)
+    assert np.array_equal(found, rows[::-1])
+    assert np.array_equal(found[place], rows)

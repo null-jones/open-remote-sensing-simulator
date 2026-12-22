@@ -513,6 +513,45 @@ def _parts(mesh: ViewMesh) -> list[tuple[str | None, int, NDArray[np.int64]]]:
     return out
 
 
+def _order(rows: NDArray[np.float32]) -> NDArray[np.intp]:
+    """``np.lexsort(rows.T[::-1])``: the order of rows without NaN by their first column, then
+    the next. Two columns are compared at once, as one integer that sorts as they do."""
+    bits = rows.view(np.uint32)
+    # flip the sign bit of positive numbers and every bit of negative ones: order of values
+    keys = (bits ^ np.where(bits >> 31, np.uint32(0xFFFFFFFF), np.uint32(0x80000000))).astype(
+        np.uint64
+    )
+    if keys.shape[1] % 2:
+        keys = np.column_stack([keys, np.zeros(len(keys), np.uint64)])
+    pairs = (keys[:, 0::2] << np.uint64(32)) | keys[:, 1::2]
+    return np.lexsort(pairs.T[::-1])
+
+
+def _join(rows: NDArray[np.float32]) -> tuple[NDArray[np.float32], NDArray[np.int64]]:
+    """``np.unique(rows, axis=0, return_inverse=True)``, several times quicker: the distinct rows
+    in lexicographic order and the place of each row among them. (A negative zero comes out
+    as zero, which equals it.)
+
+    Rows are grouped by a 64-bit hash of their bits, and only the distinct ones are sorted by
+    value. Should two different rows ever share a hash, the slow way is taken.
+    """
+    rows = rows + np.float32(0.0)  # -0.0 and 0.0 are one value with two patterns of bits
+    digest = np.zeros(len(rows), np.uint64)
+    for column in rows.view(np.uint32).T:
+        digest ^= column
+        digest *= np.uint64(0x9E3779B97F4A7C15)
+        digest ^= digest >> np.uint64(29)
+    _, first, group = np.unique(digest, return_index=True, return_inverse=True)
+    found = rows[first]
+    if not np.array_equal(found[group], rows):
+        slow, inverse = np.unique(rows, axis=0, return_inverse=True)
+        return slow, inverse.reshape(-1)
+    order = _order(found)
+    place = np.empty(len(order), np.int64)
+    place[order] = np.arange(len(order))
+    return found[order], place[group]
+
+
 def _primitive_of(
     mesh: ViewMesh,
     faces: NDArray[np.int64],
@@ -536,7 +575,7 @@ def _primitive_of(
             columns.append(uvs[chosen].reshape(-1, 2))
         # joined at the GLB's precision
         singles = np.concatenate(columns, axis=1).astype(np.float32)
-        found, joined = np.unique(singles, axis=0, return_inverse=True)
+        found, joined = _join(singles)
         corners = found.astype(np.float64)
         rest = corners[:, 3:]
         return Primitive(
