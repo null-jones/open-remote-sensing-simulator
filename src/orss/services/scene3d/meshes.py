@@ -1,25 +1,37 @@
-"""Triangle meshes for the view: the primitives, and the interface to mesh files.
+"""Triangle meshes for the view: the renderer's primitives and its reader of mesh files.
 
 Meshes are in the scene's frame convention (x east, y north, z up), counter-clockwise seen from
-the front. The primitives are unit shapes, sized by the node's scale exactly as the renderer
-sizes them: a box of side 1, a unit square, a sphere of radius 1, a cylinder of radius 1 and
-height 1 along z.
-
-Mesh files are read by whatever :data:`MeshLoader` is given; :class:`ViewMesh` has the fields of
-``orss.render.geometry.TriangleMesh``, so that reader plugs in unchanged.
+the front. Both come from :mod:`orss.render`, so the view draws the geometry the simulator
+traces: unit shapes sized by the node's scale, and files read under the renderer's path rules and
+size limits.
 """
 
-import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
 from typing import Protocol
 
 import numpy as np
 from numpy.typing import NDArray
 
-__all__ = ["CutOut", "MeshLoader", "SimpleMesh", "ViewMesh", "primitive"]
+from orss.errors import RenderError
+from orss.render.assets import AssetFiles
+from orss.render.geometry import TriangleMesh, box_mesh, cylinder_mesh, plane_mesh, sphere_mesh
+from orss.render.meshio import load_mesh
+
+__all__ = [
+    "CutOut",
+    "MeshLoader",
+    "SimpleMesh",
+    "ViewMesh",
+    "file_mesh_loader",
+    "primitive",
+]
 
 FloatArray = NDArray[np.float64]
+
+MAX_MASK_PX = 1024
+"""Longest side of an alpha mask sent to the view; larger ones are thinned."""
 
 
 @dataclass(frozen=True)
@@ -86,94 +98,55 @@ class SimpleMesh:
     masks: tuple[CutOut, ...] = ()
     face_mask: NDArray[np.int64] | None = None
     normals: FloatArray | None = None
-    """``(nv, 3)`` smooth vertex normals; ``None`` shades flat."""
+    """``(nf, 3, 3)`` smooth normal of each corner; ``None`` shades flat."""
 
 
-def _soup(triangles: list[list[list[float]]], uvs: list[list[list[float]]]) -> SimpleMesh:
-    vertices = np.array(triangles, dtype=np.float64).reshape(-1, 3)
-    faces = np.arange(len(vertices), dtype=np.int64).reshape(-1, 3)
-    return SimpleMesh(vertices, faces, np.array(uvs, dtype=np.float64))
-
-
-def _quads(quads: list[list[tuple[float, float, float]]]) -> SimpleMesh:
-    triangles: list[list[list[float]]] = []
-    uvs: list[list[list[float]]] = []
-    corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
-    for quad in quads:
-        for order in ((0, 1, 2), (0, 2, 3)):
-            triangles.append([list(quad[i]) for i in order])
-            uvs.append([corners[i] for i in order])
-    return _soup(triangles, uvs)
-
-
-def _box() -> SimpleMesh:
-    h = 0.5
-    quads = [
-        [(-h, -h, h), (h, -h, h), (h, h, h), (-h, h, h)],  # top
-        [(-h, h, -h), (h, h, -h), (h, -h, -h), (-h, -h, -h)],  # bottom
-        [(-h, -h, -h), (h, -h, -h), (h, -h, h), (-h, -h, h)],  # south
-        [(h, h, -h), (-h, h, -h), (-h, h, h), (h, h, h)],  # north
-        [(h, -h, -h), (h, h, -h), (h, h, h), (h, -h, h)],  # east
-        [(-h, h, -h), (-h, -h, -h), (-h, -h, h), (-h, h, h)],  # west
-    ]
-    return _quads(quads)
-
-
-def _plane() -> SimpleMesh:
-    return _quads([[(-0.5, -0.5, 0.0), (0.5, -0.5, 0.0), (0.5, 0.5, 0.0), (-0.5, 0.5, 0.0)]])
-
-
-def _sphere(segments: int) -> SimpleMesh:
-    rings = segments // 2
-    theta = np.linspace(0.0, math.pi, rings + 1)
-    phi = np.linspace(0.0, 2 * math.pi, segments + 1)
-    t, p = np.meshgrid(theta, phi, indexing="ij")
-    vertices = np.stack([np.sin(t) * np.cos(p), np.sin(t) * np.sin(p), np.cos(t)], -1)
-    index = np.arange((rings + 1) * (segments + 1)).reshape(rings + 1, segments + 1)
-    a, b = index[:-1, :-1], index[1:, :-1]
-    c, d = index[1:, 1:], index[:-1, 1:]
-    faces = np.concatenate(
-        [np.stack([a, b, c], -1).reshape(-1, 3), np.stack([a, c, d], -1).reshape(-1, 3)]
-    )
-    flat = vertices.reshape(-1, 3)
-    uv = np.stack([p / (2 * math.pi), 1 - t / math.pi], -1).reshape(-1, 2)
+def _from_render(mesh: TriangleMesh) -> SimpleMesh:
+    masks = []
+    for mask in mesh.masks:
+        step = max(1, -(-max(mask.alpha.values.shape) // MAX_MASK_PX))
+        alpha = np.round(np.clip(mask.alpha.values[::step, ::step], 0, 1) * 255)
+        masks.append(CutOut(alpha.astype(np.uint8), float(mask.cutoff)))
     return SimpleMesh(
-        np.asarray(flat, dtype=np.float64), faces.astype(np.int64), uv[faces], normals=flat
+        mesh.vertices,
+        mesh.faces,
+        mesh.uvs,
+        mesh.face_slot,
+        mesh.slots,
+        tuple(masks),
+        mesh.face_mask,
+        mesh.normals,
     )
 
 
-def _cylinder(segments: int) -> SimpleMesh:
-    angle = np.linspace(0.0, 2 * math.pi, segments + 1)
-    ring = [(math.cos(a), math.sin(a)) for a in angle]
-    triangles: list[list[list[float]]] = []
-    uvs: list[list[list[float]]] = []
-    for i in range(segments):
-        (x0, y0), (x1, y1) = ring[i], ring[i + 1]
-        u0, u1 = i / segments, (i + 1) / segments
-        triangles += [
-            [[x0, y0, -0.5], [x1, y1, -0.5], [x1, y1, 0.5]],
-            [[x0, y0, -0.5], [x1, y1, 0.5], [x0, y0, 0.5]],
-            [[0, 0, 0.5], [x0, y0, 0.5], [x1, y1, 0.5]],
-            [[0, 0, -0.5], [x1, y1, -0.5], [x0, y0, -0.5]],
-        ]
-        uvs += [
-            [[u0, 0], [u1, 0], [u1, 1]],
-            [[u0, 0], [u1, 1], [u0, 1]],
-            [[0.5, 0.5], [u0, 0], [u1, 0]],
-            [[0.5, 0.5], [u1, 1], [u0, 1]],
-        ]
-    return _soup(triangles, uvs)
-
-
-def primitive(kind: str, segments: int = 24) -> SimpleMesh:
-    """The unit mesh of ``box``, ``plane``, ``sphere`` or ``cylinder``; ``segments`` round the
-    round ones."""
+def primitive(kind: str, level: int = 3) -> SimpleMesh:
+    """The renderer's unit mesh of ``box``, ``plane``, ``sphere`` or ``cylinder``; ``level``
+    is how finely a sphere is divided."""
     if kind == "box":
-        return _box()
+        return _from_render(box_mesh())
     if kind == "plane":
-        return _plane()
+        return _from_render(plane_mesh())
     if kind == "sphere":
-        return _sphere(segments)
+        return _from_render(sphere_mesh(level))
     if kind == "cylinder":
-        return _cylinder(segments)
+        return _from_render(cylinder_mesh())
     raise ValueError(f"no primitive {kind!r}")
+
+
+def file_mesh_loader(directory: Path) -> MeshLoader:
+    """Reads the mesh files of a scene document that lies in ``directory``.
+
+    The returned loader raises :class:`~orss.errors.RenderError`, whose message names what is
+    wrong, for a file the renderer would refuse.
+    """
+    assets = AssetFiles(directory)
+
+    def load(path: str) -> ViewMesh:
+        parent = PurePosixPath(path).parent
+        try:
+            data = assets.read(path)
+        except RenderError as error:
+            raise RenderError(f"{path}: {error}") from error
+        return _from_render(load_mesh(data, path, lambda name: assets.read(str(parent / name))))
+
+    return load

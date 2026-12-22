@@ -1,6 +1,5 @@
 // The three.js side of the 3D view: no React. It draws on demand, not continuously.
 import {
-  AmbientLight,
   Box3,
   BoxGeometry,
   BufferGeometry,
@@ -9,6 +8,8 @@ import {
   DoubleSide,
   EdgesGeometry,
   Group,
+  HemisphereLight,
+  Float32BufferAttribute,
   InstancedMesh,
   Line,
   LineBasicMaterial,
@@ -16,6 +17,7 @@ import {
   Material,
   Matrix4,
   Mesh,
+  MeshBasicMaterial,
   MeshLambertMaterial,
   MeshStandardMaterial,
   Object3D,
@@ -70,6 +72,11 @@ export interface Overlay {
 
 const SELECT = 0x35c8ff;
 const PROBLEM = 0xff5040;
+/** Objects that stand in for something that could not be drawn. */
+const STAND_IN = 0xff9a1f;
+const MAX_STAND_IN_OUTLINES = 500;
+/** How far the ground fades out past what is drawn, in its own longer sides. */
+const SKIRT = 2;
 
 export class Stage {
   private renderer: WebGLRenderer;
@@ -78,8 +85,11 @@ export class Stage {
   private marks = new Group();
   private selection = new Group();
   private footprint = new Group();
+  private surround = new Group();
+  private pins = new Group();
   private sun = new DirectionalLight(0xffffff, 0);
-  private ambient = new AmbientLight(0xffffff, Math.PI);
+  /** Light from the sky: neutral, full on level surfaces, less on walls, so shapes show. */
+  private sky = new HemisphereLight(0xffffff, new Color().setRGB(0.5, 0.5, 0.5), Math.PI);
   private persp = new PerspectiveCamera(40, 1, 0.1, 1000);
   private ortho = new OrthographicCamera(-1, 1, 1, -1, 0.1, 1000);
   private controls: OrbitControls | undefined;
@@ -99,12 +109,19 @@ export class Stage {
     private canvas: HTMLCanvasElement,
     private events: { pick: (id: string | undefined) => void; overlay: (o: Overlay) => void },
   ) {
-    this.renderer = new WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+    // Transparent where nothing is drawn: the page's neutral sky shows there.
+    this.renderer = new WebGLRenderer({
+      canvas,
+      antialias: true,
+      alpha: true,
+      preserveDrawingBuffer: true,
+    });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
-    this.renderer.setClearColor(0x0b0b0b);
-    this.scene.add(this.content, this.marks, this.selection, this.footprint);
-    this.scene.add(this.sun, this.sun.target, this.ambient);
+    this.renderer.setClearColor(0x000000, 0);
+    this.scene.add(this.content, this.surround, this.pins);
+    this.scene.add(this.marks, this.selection, this.footprint);
+    this.scene.add(this.sun, this.sun.target, this.sky);
     let down: [number, number] | undefined;
     canvas.addEventListener('pointerdown', (e) => (down = [e.clientX, e.clientY]));
     canvas.addEventListener('pointerup', (e) => {
@@ -124,7 +141,14 @@ export class Stage {
   }
 
   private clear() {
-    for (const group of [this.content, this.marks, this.selection, this.footprint]) {
+    for (const group of [
+      this.content,
+      this.surround,
+      this.pins,
+      this.marks,
+      this.selection,
+      this.footprint,
+    ]) {
       group.traverse((o) => {
         if (o instanceof Mesh || o instanceof Line) {
           o.geometry.dispose();
@@ -188,6 +212,8 @@ export class Stage {
         copy.mesh.castShadow = false;
       }
     this.light();
+    this.drawSurround();
+    this.drawPins();
     this.drawFootprint();
     this.drawMarks();
     this.setMode(this.mode);
@@ -217,7 +243,7 @@ export class Stage {
     const height = Math.max(towards.y, 0.35);
     // A level surface in full sun comes out in exactly its own colour.
     this.sun.intensity = sun ? (Math.PI * 0.7) / height : Math.PI * 0.3;
-    this.ambient.intensity = sun ? Math.PI * 0.3 : Math.PI * (1 - 0.3 * towards.y);
+    this.sky.intensity = sun ? Math.PI * 0.3 : Math.PI * (1 - 0.3 * towards.y);
     // Shadows of the tallest thing must fall inside the shadow camera.
     const reach = radius * 1.2 + Math.min(size.y / Math.max(towards.y, 0.1), radius * 3);
     this.sun.position.copy(centre).addScaledVector(towards, reach * 2);
@@ -234,6 +260,105 @@ export class Stage {
     shadow.camera.updateProjectionMatrix();
     shadow.normalBias = (2 * reach) / texels;
     shadow.bias = -0.0002;
+  }
+
+  /** The ground has no end in the simulation: carry it past what is drawn, fading out. */
+  private drawSurround() {
+    const info = this.info!;
+    const [w, s, e, n] = info.ground.extent_m;
+    const reach = SKIRT * Math.max(e - w, n - s);
+    const ring = (by: number) =>
+      [
+        [w - by, s - by],
+        [e + by, s - by],
+        [e + by, n + by],
+        [w - by, n + by],
+      ].map(([east, north]) => toWorld([east!, north!, 0], info.origin_m));
+    const points = [...ring(0), ...ring(reach)];
+    const index: number[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      const j = (i + 1) % 4;
+      index.push(i, i + 4, j + 4, i, j + 4, j);
+    }
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', new Float32BufferAttribute(points.flat(), 3));
+    geometry.setAttribute(
+      'normal',
+      new Float32BufferAttribute(
+        points.flatMap(() => [0, 1, 0]),
+        3,
+      ),
+    );
+    geometry.setAttribute(
+      'color',
+      new Float32BufferAttribute(
+        points.flatMap((_, i) => [1, 1, 1, i < 4 ? 1 : 0]),
+        4,
+      ),
+    );
+    geometry.setIndex(index);
+    const material = new MeshLambertMaterial({
+      vertexColors: true,
+      transparent: true,
+      depthWrite: false,
+      side: DoubleSide,
+    });
+    this.surround.add(new Mesh(geometry, material));
+    this.colourSurround();
+  }
+
+  private colourSurround() {
+    const info = this.info!;
+    const ground = info.ground;
+    let colour = ground.colour ?? '#c000c0';
+    if (this.mode === 'class')
+      colour = legend([...info.objects.map((o) => o.semantic_class), ground.semantic_class]).get(
+        ground.semantic_class,
+      )!;
+    if (this.mode === 'material')
+      colour = legend([...info.objects.map((o) => o.material), ground.material]).get(
+        ground.material,
+      )!;
+    for (const child of this.surround.children)
+      ((child as Mesh).material as MeshLambertMaterial).color.set(colour);
+  }
+
+  /** A diamond on a stalk at the place of an object whose size is not known. */
+  private pin(east: number, north: number, colour: number) {
+    const info = this.info!;
+    const height = Math.max(this.bounds().radius * 0.12, 2);
+    const half = height / 6;
+    const at = (x: number, y: number, z: number): Vec3 =>
+      toWorld([east + x, north + y, z], info.origin_m);
+    const top = at(0, 0, height + half);
+    const bottom = at(0, 0, height - half);
+    const sides = [at(half, 0, height), at(0, half, height), at(-half, 0, height)];
+    sides.push(at(0, -half, height));
+    const segments: Vec3[] = [at(0, 0, 0), bottom];
+    sides.forEach((p, i) => segments.push(p, top, p, bottom, p, sides[(i + 1) % 4]!));
+    const geometry = new BufferGeometry().setFromPoints(segments.map((p) => new Vector3(...p)));
+    const lines = new LineSegments(
+      geometry,
+      new LineBasicMaterial({ color: colour, depthTest: false }),
+    );
+    lines.renderOrder = 3;
+    return { lines, centre: at(0, 0, height), half };
+  }
+
+  private drawPins() {
+    for (const o of this.info!.objects) {
+      if (o.drawn) continue;
+      const made = this.pin(o.center_m[0], o.center_m[1], STAND_IN);
+      // An invisible target, so that the pin can be clicked.
+      const target = new Mesh(
+        new BoxGeometry(made.half * 2, made.half * 2, made.half * 2),
+        new MeshBasicMaterial({ visible: false }),
+      );
+      target.position.set(...made.centre);
+      target.userData['pin'] = o.id;
+      this.pins.add(made.lines, target);
+    }
+    this.pins.updateMatrixWorld(true);
   }
 
   private line(points: Vec3[], colour: number, onTop = true) {
@@ -274,6 +399,9 @@ export class Stage {
   }
 
   private drawMarks() {
+    const standIns = this.copies.filter((c) => c.extras.placeholder);
+    for (const copy of standIns.slice(0, MAX_STAND_IN_OUTLINES))
+      this.marks.add(this.outline(copy, STAND_IN));
     const bad = new Set(this.info!.objects.filter((o) => o.problems.length).map((o) => o.id));
     const seen = new Set<string>();
     for (const copy of this.copies) {
@@ -290,12 +418,15 @@ export class Stage {
     for (const copy of this.copies)
       if (copy.extras.id === id && !copy.extras.ground)
         this.selection.add(this.outline(copy, SELECT));
+    const pinned = this.info?.objects.find((o) => o.id === id && !o.drawn);
+    if (pinned) this.selection.add(this.pin(pinned.center_m[0], pinned.center_m[1], SELECT).lines);
     this.render();
   }
 
   setMode(mode: Mode) {
     this.mode = mode;
     if (!this.info) return;
+    this.colourSurround();
     const info = this.info;
     const names =
       mode === 'class'
@@ -409,7 +540,10 @@ export class Stage {
   private depthRange() {
     const info = this.info!;
     const camera = this.camera;
-    const [west, south, east, north] = info.ground.extent_m;
+    // What is drawn, with the fading ground around it.
+    const [w, s, e, n] = info.ground.extent_m;
+    const reach = SKIRT * Math.max(e - w, n - s);
+    const [west, south, east, north] = [w - reach, s - reach, e + reach, n + reach];
     const top = info.bounds_max_m[2];
     const forward = camera.getWorldDirection(new Vector3());
     let near = Infinity;
@@ -513,6 +647,9 @@ export class Stage {
     );
     const ray = new Raycaster();
     ray.setFromCamera(at, this.camera);
+    const targets = this.pins.children.filter((c) => c.userData['pin']);
+    const pinned = ray.intersectObjects(targets, false)[0];
+    if (pinned) return pinned.object.userData['pin'] as string;
     const hit = ray.intersectObject(this.content, true)[0];
     if (!hit) return undefined;
     return this.copies.find((c) => c.mesh === hit.object && (hit.instanceId ?? 0) === c.index)

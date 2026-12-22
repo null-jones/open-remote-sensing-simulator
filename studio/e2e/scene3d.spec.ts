@@ -1,4 +1,7 @@
 // WP-2.3b: the 3D view, driven in a real browser against the real server.
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+
 import type { APIRequestContext, Page } from '@playwright/test';
 
 import { createProject, expect, saveExample, shot, test } from './server';
@@ -282,7 +285,7 @@ test('the picture follows a saved document', async ({ page, request }) => {
   );
   await expect(canvas(page)).not.toHaveAttribute('data-revision', before!);
   await expect.poll(async () => dominant(await colourAt(page, [12, 12, 2]))).toBe('red');
-  await expect(page.getByRole('button', { name: /east_box/ })).toContainText('12.00 N');
+  await expect(page.getByRole('button', { name: /east_box/ })).toContainText('12.00 m north');
 });
 
 test('the last simulated picture of the run stands beside it', async ({
@@ -393,14 +396,18 @@ test('without WebGL it says so and still lists the scene', async ({ page, reques
   await project(request, 'nogl');
   await page.addInitScript(() => {
     const original = HTMLCanvasElement.prototype.getContext;
-    HTMLCanvasElement.prototype.getContext = function (type: string, ...rest: unknown[]) {
+    HTMLCanvasElement.prototype.getContext = function (
+      this: HTMLCanvasElement,
+      type: string,
+      ...rest: unknown[]
+    ) {
       if (type.includes('webgl')) return null;
       return original.call(this, type as '2d', ...(rest as []));
     } as typeof original;
   });
   await page.goto('/p/nogl/view3d/scene/compass');
   await expect(page.getByRole('alert')).toContainText('WebGL is not available');
-  await expect(page.getByRole('button', { name: /north_box/ })).toContainText('12.00 N');
+  await expect(page.getByRole('button', { name: /north_box/ })).toContainText('12.00 m north');
   await shot(page, '3d-no-webgl-dark');
 });
 
@@ -472,4 +479,75 @@ scatter:
     `5000 objects: first picture ${first} ms, frame ${frame.toFixed(0)} ms, GLB ${info.glb_bytes} bytes, ${info.triangles} triangles, ${renderer}`,
   );
   await shot(page, '3d-5000-dark');
+});
+
+// A square roof 6 m across, 3 m up, its two halves in different material slots.
+const ROOF = `v -3 -3 3
+v 0 -3 3
+v 0 3 3
+v -3 3 3
+v 3 -3 3
+v 3 3 3
+usemtl west
+f 1 2 3 4
+usemtl east
+f 2 5 6 3
+`;
+
+test('a mesh file is drawn with its slots, and one that is missing is marked by a pin', async ({
+  page,
+  request,
+  server,
+}) => {
+  await project(request, 'mesh');
+  const folder = path.join(server.workspace, 'mesh/documents/scenes/meshes');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(path.join(folder, 'roof.obj'), ROOF);
+  const mesh = (name: string, file: string, east: number, id: number, more = '') =>
+    `  ${name}:
+    geometry: {type: mesh, path: meshes/${file}}
+    transform: {translation_m: [${east}, -12, 0]}
+    material: red
+    semantic_class: building
+    instance_id: ${id}
+${more}`;
+  await put(
+    request,
+    'mesh',
+    'scene',
+    'models',
+    COMPASS.replace(
+      'materials:\n',
+      `${mesh('roof', 'roof.obj', 0, 4, '    slots: {west: green, east: blue}\n')}${mesh(
+        'shed',
+        'shed.obj',
+        12,
+        5,
+      )}materials:\n`,
+    ),
+  );
+  await page.goto('/p/mesh/view3d/scene/models');
+  await drawn(page);
+  await page.getByRole('button', { name: 'Top' }).click();
+  expect(dominant(await colourAt(page, [-1.5, -12, 3]))).toBe('green');
+  expect(dominant(await colourAt(page, [1.5, -12, 3]))).toBe('blue');
+  const listed = page.getByRole('button', { name: /^shed/ });
+  await expect(listed).toContainText('height unknown, 12.00 m east, 12.00 m south');
+  await expect(listed).toContainText('not drawn');
+  await expect(page.getByRole('region', { name: 'About this preview' })).toContainText(
+    'not drawn, size unknown (a pin marks the place): 1 object (shed)',
+  );
+  // The pin is at its place and can be clicked; it says why and what to do.
+  const info = await (await request.get('/api/v1/projects/mesh/view3d?scene=models')).json();
+  expect(info.objects.find((o: { id: string }) => o.id === 'shed').drawn).toBe(false);
+  await shot(page, '3d-pin-top-dark');
+  await page.getByRole('button', { name: 'Reset' }).click();
+  await listed.click();
+  const selected = page.getByRole('region', { name: 'Selected' });
+  await expect(selected).toContainText('meshes/shed.obj');
+  await expect(selected).toContainText('Put a readable file');
+  await expect(selected).toContainText('Heightunknown');
+  await shot(page, '3d-pin-dark');
+  await page.getByLabel('Theme').selectOption('light');
+  await shot(page, '3d-pin-light');
 });

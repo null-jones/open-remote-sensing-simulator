@@ -54,3 +54,10 @@ export function legend(names: readonly string[]): Map<string, string> {
   const sorted = [...new Set(names)].sort();
   return new Map(sorted.map((name, i) => [name, PALETTE[i % PALETTE.length]!]));
 }
+
+export const metres = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(1) : v.toFixed(2));
+
+/** "15.00 m west, 10.00 m south" of the scene's origin. */
+export function place(east: number, north: number): string {
+  return `${metres(Math.abs(east))} m ${east < 0 ? 'west' : 'east'}, ${metres(Math.abs(north))} m ${north < 0 ? 'south' : 'north'}`;
+}

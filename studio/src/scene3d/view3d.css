@@ -33,7 +33,11 @@
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  background: var(--stage);
+  /* A neutral sky: a tint would bias how colour is judged. */
+  background: #3a3a3a;
+}
+[data-theme='light'] .view3d-stage {
+  background: #e2e2e2;
 }
 .view3d-stage canvas {
   display: block;
@@ -55,6 +59,11 @@
   max-width: 560px;
   background: var(--panel);
   padding: 8px 14px;
+}
+.view3d-why {
+  max-height: 40vh;
+  overflow: auto;
+  white-space: pre-wrap;
 }
 .view3d-north {
   position: absolute;

@@ -29,8 +29,10 @@ class ViewObject(_Model):
     semantic_class: str
     material: str = Field(description="Material id, or 'slot: id, ...' for a mesh with slots.")
     shape: str
-    size_m: Vec3 = Field(description="Its own size after scaling, along its own x, y, z.")
-    height_m: float = Field(description="Vertical extent as placed.")
+    size_m: Vec3 | None = Field(
+        description="Its own size after scaling, along its own x, y, z; null if unknown."
+    )
+    height_m: float | None = Field(description="Vertical extent as placed; null if unknown.")
     base_m: float = Field(description="Height of its lowest point above the ground plane.")
     center_m: Vec3 = Field(description="Centre of its bounding box.")
     heading_deg: float = Field(description="Rotation about the vertical, counter-clockwise.")
@@ -38,7 +40,8 @@ class ViewObject(_Model):
     no_colour: str | None = Field(description="Why there is no colour.")
     textured: bool = Field(description="Its surface is layered and baked to a texture.")
     note: str | None = Field(description="Why it is drawn differently, or not at all.")
-    drawn: bool
+    drawn: bool = Field(description="False: its size is unknown, only its place.")
+    placeholder: bool = Field(description="Drawn as a box in place of its mesh.")
     problems: tuple[str, ...] = Field(description="Geometry checks that name it.")
 
 

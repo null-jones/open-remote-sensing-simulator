@@ -2085,7 +2085,10 @@ export interface components {
              * @description Natural colour as #rrggbb (sRGB), if it has one.
              */
             colour: string | null;
-            /** Drawn */
+            /**
+             * Drawn
+             * @description False: its size is unknown, only its place.
+             */
             drawn: boolean;
             /** Group */
             group: string | null;
@@ -2096,9 +2099,9 @@ export interface components {
             heading_deg: number;
             /**
              * Height M
-             * @description Vertical extent as placed.
+             * @description Vertical extent as placed; null if unknown.
              */
-            height_m: number;
+            height_m: number | null;
             /** Id */
             id: string;
             /** Instance Id */
@@ -2119,6 +2122,11 @@ export interface components {
              */
             note: string | null;
             /**
+             * Placeholder
+             * @description Drawn as a box in place of its mesh.
+             */
+            placeholder: boolean;
+            /**
              * Problems
              * @description Geometry checks that name it.
              */
@@ -2134,13 +2142,13 @@ export interface components {
             shape: string;
             /**
              * Size M
-             * @description Its own size after scaling, along its own x, y, z.
+             * @description Its own size after scaling, along its own x, y, z; null if unknown.
              */
             size_m: [
                 number,
                 number,
                 number
-            ];
+            ] | null;
             /**
              * Textured
              * @description Its surface is layered and baked to a texture.

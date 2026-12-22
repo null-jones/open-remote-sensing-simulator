@@ -3283,6 +3283,7 @@
             "title": "Colour"
           },
           "drawn": {
+            "description": "False: its size is unknown, only its place.",
             "title": "Drawn",
             "type": "boolean"
           },
@@ -3303,9 +3304,16 @@
             "type": "number"
           },
           "height_m": {
-            "description": "Vertical extent as placed.",
-            "title": "Height M",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Vertical extent as placed; null if unknown.",
+            "title": "Height M"
           },
           "id": {
             "title": "Id",
@@ -3344,6 +3352,11 @@
             "description": "Why it is drawn differently, or not at all.",
             "title": "Note"
           },
+          "placeholder": {
+            "description": "Drawn as a box in place of its mesh.",
+            "title": "Placeholder",
+            "type": "boolean"
+          },
           "problems": {
             "description": "Geometry checks that name it.",
             "items": {
@@ -3373,22 +3386,29 @@
             "type": "string"
           },
           "size_m": {
-            "description": "Its own size after scaling, along its own x, y, z.",
-            "maxItems": 3,
-            "minItems": 3,
-            "prefixItems": [
+            "anyOf": [
               {
-                "type": "number"
+                "maxItems": 3,
+                "minItems": 3,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
               },
               {
-                "type": "number"
-              },
-              {
-                "type": "number"
+                "type": "null"
               }
             ],
-            "title": "Size M",
-            "type": "array"
+            "description": "Its own size after scaling, along its own x, y, z; null if unknown.",
+            "title": "Size M"
           },
           "textured": {
             "description": "Its surface is layered and baked to a texture.",
@@ -3414,6 +3434,7 @@
           "textured",
           "note",
           "drawn",
+          "placeholder",
           "problems"
         ],
         "title": "ViewObject",

@@ -7,12 +7,12 @@ import pytest
 from PIL import Image
 from view_helpers import Glb, box, scene_of
 
-from orss.errors import OrssError, ViewTooLargeError
+from orss.errors import OrssError, RenderError, ViewTooLargeError
 from orss.scene.layered import compile_scene
 from orss.scene.scatter import expand_scatter
 from orss.services.scene3d import view as view_module
 from orss.services.scene3d.colour import linear_to_srgb, reflectance_to_linear_rgb
-from orss.services.scene3d.meshes import CutOut, SimpleMesh, primitive
+from orss.services.scene3d.meshes import CutOut, SimpleMesh, file_mesh_loader, primitive
 from orss.services.scene3d.view import view_of
 
 RED = {"reflectance": {"type": "tabulated", "wavelength_nm": [350, 590, 610, 1100],
@@ -207,7 +207,7 @@ def test_without_a_mesh_reader_a_mesh_is_a_marked_bounding_box() -> None:
     view = view_of(scene, name="s", run=None, revision="r", mesh_bounds=BOUNDS)
     (obj,) = view.info.objects
     assert obj.drawn
-    assert "bounding box" in (obj.note or "")
+    assert "not read" in (obj.note or "")
     glb = Glb(view.glb)
     points = glb.placed("tree")
     np.testing.assert_allclose(points.min(0), [1, 2, 0], atol=1e-3)
@@ -219,7 +219,10 @@ def test_a_mesh_without_known_extent_is_listed_and_not_drawn() -> None:
     view = view_of(scene_of({"tree": MESH}), name="s", run=None, revision="r", mesh_bounds={})
     (obj,) = view.info.objects
     assert not obj.drawn
-    assert any("not drawn: tree" in n for n in view.info.notes)
+    assert obj.size_m is None
+    assert obj.height_m is None
+    assert "not drawn, size unknown (a pin marks the place): 1 object (tree)" in view.info.notes
+    assert "Put a readable file at meshes/tree.glb" in (obj.note or "")
 
 
 def leaf_tree() -> SimpleMesh:
@@ -233,7 +236,7 @@ def leaf_tree() -> SimpleMesh:
     return SimpleMesh(
         vertices,
         faces,
-        np.concatenate([trunk.uvs, card.uvs]),
+        np.concatenate([np.zeros((len(trunk.faces), 3, 2)), card.uvs]),
         np.array([0] * len(trunk.faces) + [1] * len(card.faces)),
         ("bark", "leaf"),
         (CutOut(alpha, 0.4),),
@@ -334,3 +337,31 @@ def test_scatter_must_be_expanded_first() -> None:
     with pytest.raises(ValueError, match="expand"):
         draw(scene_of({}, scatter=scatter))
     assert expand_scatter(scene_of({}, scatter=scatter)).objects
+
+
+TRIANGLE_OBJ = "usemtl leaf\nv 0 0 0\nv 1 0 0\nv 0 0 2\nvn 0 -1 0\nf 1//1 2//1 3//1\n"
+
+
+def test_a_mesh_file_is_read_by_the_renderers_reader(tmp_path) -> None:
+    """The geometry drawn is the renderer's: OBJ is z up, as it takes it."""
+    (tmp_path / "meshes").mkdir()
+    (tmp_path / "meshes" / "tree.obj").write_text(TRIANGLE_OBJ)
+    tree = MESH | {"geometry": {"type": "mesh", "path": "meshes/tree.obj"}}
+    bounds = {"meshes/tree.obj": ((0.0, 0.0, 0.0), (1.0, 0.0, 2.0))}
+    view = view_of(
+        scene_of({"tree": tree}), name="s", run=None, revision="r", mesh_bounds=bounds,
+        loader=file_mesh_loader(tmp_path),
+    )  # fmt: skip
+    (obj,) = view.info.objects
+    assert obj.note is None
+    assert not obj.placeholder
+    np.testing.assert_allclose(Glb(view.glb).placed("tree").max(0), [5, 4, 4], atol=1e-3)
+
+
+@pytest.mark.parametrize("path", ["../outside.obj", "meshes/none.obj", "meshes/bad.glb"])
+def test_a_mesh_file_that_the_renderer_would_refuse_is_refused_here(tmp_path, path: str) -> None:
+    (tmp_path / "scenes" / "meshes").mkdir(parents=True)
+    (tmp_path / "outside.obj").write_text(TRIANGLE_OBJ)
+    (tmp_path / "scenes" / "meshes" / "bad.glb").write_bytes(b"glTF" + bytes(20))
+    with pytest.raises(RenderError):
+        file_mesh_loader(tmp_path / "scenes")(path)

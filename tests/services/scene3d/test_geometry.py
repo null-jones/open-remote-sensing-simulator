@@ -106,14 +106,16 @@ def test_every_primitive_has_the_size_the_document_gives() -> None:
     }  # fmt: skip
     view = view_of(scene_of(objects), name="p", run=None, revision="r", mesh_bounds={})
     glb = Glb(view.glb)
-    for name, centre, extent in (
-        ("ball", (1, 2, 3), (4, 4, 4)),
-        ("tank", (20, 0, 1.5), (3, 7, 3)),  # lying on its side: its axis runs north
-        ("mat", (0, 30, 0.01), (3, 8, 0)),
+    # The renderer's round shapes are polyhedra of the same area as the circle or sphere, so
+    # their corners stand outside it: by up to 1 % of the radius for the icosphere.
+    for name, centre, extent, tolerance in (
+        ("ball", (1, 2, 3), (4, 4, 4), 0.04),
+        ("tank", (20, 0, 1.5), (3, 7, 3), 2 * MM),  # lying on its side: its axis runs north
+        ("mat", (0, 30, 0.01), (3, 8, 0), MM),
     ):
         points = glb.placed(name)
         np.testing.assert_allclose((points.min(0) + points.max(0)) / 2, centre, atol=MM)
-        np.testing.assert_allclose(points.max(0) - points.min(0), extent, atol=MM)
+        np.testing.assert_allclose(points.max(0) - points.min(0), extent, atol=tolerance)
     info = {o.id: o for o in view.info.objects}
     assert info["tank"].height_m == pytest.approx(3)
     assert info["tank"].base_m == pytest.approx(0)

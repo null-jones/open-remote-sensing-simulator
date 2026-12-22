@@ -21,6 +21,7 @@ from numpy.typing import NDArray
 from PIL import Image
 
 from orss.errors import OrssError, ViewTooLargeError
+from orss.render.scene import sphere_level
 from orss.scene.layered import CompiledMaterial, CompiledScene, CompiledSurface, compile_scene
 from orss.scene.scatter import Bounds
 from orss.scene.spec.models import (
@@ -362,7 +363,7 @@ class _Writer:
                 image = np.empty((*mask.alpha.shape, 4), dtype=np.uint8)
                 image[..., :3] = 255 if base is None else _srgb8(base)
                 image[..., 3] = mask.alpha
-                texture = self.glb.texture(_png(image))
+                texture = self.glb.texture(_png(image), repeat=True)
                 mode, cutoff = "MASK", mask.cutoff
             elif rgb is None:
                 if self._pattern is None:
@@ -463,20 +464,22 @@ def _primitive_of(
     """The chosen faces with their own vertices; ``uvs`` are per vertex of the whole mesh."""
     chosen = mesh.faces[faces]
     smooth = getattr(mesh, "normals", None)
-    if mesh.uvs is not None and uvs is None:  # per corner: split the vertices
+    corner_uvs = mesh.uvs if uvs is None else None
+    if corner_uvs is not None or smooth is not None:  # per corner: split the vertices
         positions = mesh.vertices[chosen].reshape(-1, 3)
-        normals = None if smooth is None or smooth.ndim != 2 else smooth[chosen].reshape(-1, 3)
-        corner = mesh.uvs[faces].reshape(-1, 2)
+        normals = None if smooth is None else smooth[faces].reshape(-1, 3)
+        if corner_uvs is not None:
+            corner: FloatArray | None = corner_uvs[faces].reshape(-1, 2)
+        else:
+            corner = None if uvs is None else uvs[chosen].reshape(-1, 2)
         indices = np.arange(len(positions)).reshape(-1, 3)
         return Primitive(positions, indices, material, corner, normals)
     used, indices = np.unique(chosen, return_inverse=True)
-    normals = None if smooth is None or smooth.ndim != 2 else smooth[used]
     return Primitive(
         mesh.vertices[used],
         indices.reshape(-1, 3),
         material,
         None if uvs is None else uvs[used],
-        normals,
     )
 
 
@@ -487,8 +490,12 @@ class _Kind:
     thin: bool = False
 
 
-def _round_segments(count: int) -> int:
-    return 32 if count <= 200 else 12
+def _sphere_key(obj: SceneObject, copies: int, gsd_m: float | None) -> tuple[str, int]:
+    """The renderer's division of a sphere, coarser when there are very many."""
+    assert isinstance(obj.geometry, Sphere)  # noqa: S101
+    level = sphere_level(obj.geometry.radius_m * max(obj.transform.scale), gsd_m)
+    level = min(level, 4 if copies <= 200 else 2)
+    return f"sphere{level}", level
 
 
 def view_of(
@@ -527,14 +534,20 @@ def view_of(
 
     # Mesh files and primitives, and the triangle count before anything large is made.
     counts = Counter(_shape(o)[0] for o in scene.objects.values())
-    shared: dict[str, SimpleMesh] = {
-        k: primitive(k, _round_segments(counts[k])) for k in ("box", "plane", "sphere", "cylinder")
-    }
+    shared: dict[str, SimpleMesh] = {k: primitive(k) for k in ("box", "plane", "cylinder")}
+    gsd_m = None if camera is None else camera.nadir_gsd_m
     loaded: dict[str, ViewMesh | str] = {}
+    unique = 0
     kinds: dict[str, tuple[str, _Kind]] = {}
     failed: dict[str, str] = {}
     for object_id, obj in scene.objects.items():
         shape = _shape(obj)[0]
+        if shape == "sphere":
+            key, level = _sphere_key(obj, counts["sphere"], gsd_m)
+            if key not in shared:
+                shared[key] = primitive("sphere", level)
+            kinds[object_id] = (key, _Kind(shared[key]))
+            continue
         if shape != "mesh":
             kinds[object_id] = (shape, _Kind(shared[shape], thin=shape == "plane"))
             continue
@@ -542,20 +555,29 @@ def view_of(
         path = obj.geometry.path
         if path not in loaded:
             if loader is None:
-                loaded[path] = "mesh files are not drawn yet: its bounding box stands for it"
+                loaded[path] = "mesh files are not read here"
             else:
                 try:
-                    loaded[path] = loader(path)
+                    mesh = loader(path)
                 except OrssError as error:
                     loaded[path] = escape_text(f"the mesh cannot be drawn: {error}", 300)
+                else:
+                    loaded[path] = mesh
+                    unique += len(mesh.faces)
+                    if unique > MAX_TRIANGLES:  # stop reading; the count below refuses
+                        kinds[object_id] = (f"mesh:{path}", _Kind(mesh, thin=True))
+                        break
         found = loaded[path]
         if not isinstance(found, str):
             kinds[object_id] = (f"mesh:{path}", _Kind(found, thin=True))
-        elif object_id in index_of:
-            failed[object_id] = found
-            kinds[object_id] = ("placeholder", _Kind(shared["box"], placeholder=True))
         else:
-            failed[object_id] = f"{found}; its extent is unknown, so nothing is drawn"
+            remedy = (
+                f"Put a readable file at {path} beside the scene (in the project's "
+                "documents/scenes folder), or correct the path"
+            )
+            failed[object_id] = f"{found}. {remedy}."
+            if object_id in index_of:
+                kinds[object_id] = ("placeholder", _Kind(shared["box"], placeholder=True))
     triangles = sum(len(k.mesh.faces) for _, k in kinds.values()) + 10
     if triangles > MAX_TRIANGLES:
         raise ViewTooLargeError(
@@ -610,8 +632,8 @@ def view_of(
                 ViewObject.model_validate(
                     {
                         **common,
-                        "size_m": (0, 0, 0),
-                        "height_m": 0,
+                        "size_m": None,
+                        "height_m": None,
                         "base_m": t.translation_m[2],
                         "center_m": t.translation_m,
                         "colour": None,
@@ -619,6 +641,7 @@ def view_of(
                         "textured": False,
                         "note": failed.get(object_id),
                         "drawn": False,
+                        "placeholder": False,
                     }
                 )
             )
@@ -647,6 +670,7 @@ def view_of(
                     "textured": textured,
                     "note": failed.get(object_id),
                     "drawn": True,
+                    "placeholder": kind.placeholder,
                 }
             )
         )
@@ -659,11 +683,12 @@ def view_of(
         )
     if any(o.no_colour for o in infos) or ground_info.no_colour:
         said.append("surfaces in a magenta and black pattern have no colour to show")
-    if failed:
-        said.append(f"{len(failed)} mesh object(s) are not drawn as their mesh")
+    boxed = [o.id for o in infos if o.placeholder]
     missing = [o.id for o in infos if not o.drawn]
+    if boxed:
+        said.append(f"shown as an outlined box in place of the mesh: {_counted(boxed)}")
     if missing:
-        said.append(f"not drawn: {', '.join(missing[:5])}{' ...' if len(missing) > 5 else ''}")
+        said.append(f"not drawn, size unknown (a pin marks the place): {_counted(missing)}")
 
     content_low = low if len(items) else np.array([-5.0, -5.0, 0.0])
     content_high = high if len(items) else np.array([5.0, 5.0, 0.0])
@@ -707,6 +732,11 @@ def view_of(
         notes=tuple(said),
     )
     return SceneView(info, glb)
+
+
+def _counted(names: list[str]) -> str:
+    listed = f"{', '.join(names[:5])}{' ...' if len(names) > 5 else ''}"
+    return f"{len(names)} object{'s' if len(names) > 1 else ''} ({listed})"
 
 
 def _vec3(v: FloatArray) -> tuple[float, float, float]:

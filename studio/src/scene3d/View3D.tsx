@@ -5,7 +5,15 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { api, ApiFailure, failure, send, unwrap } from '../api/client';
 import { describe, Empty, Failure, Link, Loading, projectHref } from '../components/ui';
 import { navigate } from '../lib/router';
-import { formatLength, legend, niceLength, type Info, type ViewObject } from './geometry';
+import {
+  formatLength,
+  legend,
+  metres,
+  niceLength,
+  place,
+  type Info,
+  type ViewObject,
+} from './geometry';
 import { Simulated } from './Simulated';
 import { Stage, type Mode, type Overlay, type View } from './stage';
 import './view3d.css';
@@ -289,8 +297,8 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
       </div>
 
       <p className="view3d-warning">
-        <strong>Quick preview, not a simulated image:</strong> simple lighting, no atmosphere and no
-        sensor.
+        <strong>Quick preview, not a simulated image:</strong> simple lighting (sun and soft sky
+        light), no atmosphere and no sensor.
         {data?.sun ? (
           <span>
             {' '}
@@ -365,7 +373,7 @@ function Problem(props: { error: unknown; slug: string; source: Source; retry: (
   return (
     <div className="notice error" role="alert">
       <strong>{title}</strong>
-      <p>{describe(props.error).slice(0, 600)}</p>
+      <p className="view3d-why">{describe(props.error)}</p>
       <p className="row">
         <Link to={projectHref(props.slug, 'documents', props.source.kind, props.source.name)}>
           Open the document
@@ -396,8 +404,6 @@ function Compass({ overlay, view }: { overlay: Overlay; view: View }) {
     </>
   );
 }
-
-const metres = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(1) : v.toFixed(2));
 
 function Details(props: { slug: string; source: Source; info: Info; selected: string }) {
   const { slug, info, selected } = props;
@@ -447,23 +453,32 @@ function Details(props: { slug: string; source: Source; info: Info; selected: st
         <dt>Shape</dt>
         <dd>{o.shape}</dd>
         <dt>Size (own x, y, z)</dt>
-        <dd>{o.size_m.map(metres).join(' × ')} m</dd>
+        <dd>{o.size_m ? `${o.size_m.map(metres).join(' × ')} m` : 'unknown'}</dd>
         <dt>Height</dt>
         <dd>
-          {metres(o.height_m)} m, base at {metres(o.base_m)} m
+          {o.height_m === null
+            ? 'unknown'
+            : `${metres(o.height_m)} m, base at ${metres(o.base_m)} m`}
         </dd>
-        <dt>Centre (east, north, up)</dt>
-        <dd>{o.center_m.map(metres).join(', ')} m</dd>
+        <dt>{o.drawn ? 'Centre' : 'Place'}</dt>
+        <dd>
+          {place(o.center_m[0], o.center_m[1])}
+          {o.drawn && `, ${metres(o.center_m[2])} m up`}
+        </dd>
         <dt>Heading</dt>
         <dd>{o.heading_deg.toFixed(1)}° counter-clockwise</dd>
-        <dt>Colour</dt>
-        <dd>
-          {o.textured ? (
-            'layered surface (see the picture)'
-          ) : (
-            <Swatch colour={o.colour} reason={o.no_colour} />
-          )}
-        </dd>
+        {o.drawn && (
+          <>
+            <dt>Colour</dt>
+            <dd>
+              {o.textured ? (
+                'layered surface (see the picture)'
+              ) : (
+                <Swatch colour={o.colour} reason={o.no_colour} />
+              )}
+            </dd>
+          </>
+        )}
       </dl>
       {o.note && <p className="caution">{o.note}</p>}
       {o.problems.map((p) => (
@@ -567,7 +582,13 @@ function Side(props: {
                   name={o.id}
                   detail={describeObject(o)}
                   flag={
-                    o.problems.length > 0 ? 'fails a geometry check' : o.drawn ? '' : 'not drawn'
+                    o.problems.length > 0
+                      ? 'fails a geometry check'
+                      : !o.drawn
+                        ? 'not drawn'
+                        : o.placeholder
+                          ? 'box stands in'
+                          : ''
                   }
                 />
               </li>
@@ -615,7 +636,9 @@ function Side(props: {
 }
 
 const describeObject = (o: ViewObject) =>
-  `${o.semantic_class}, ${o.material}, ${metres(o.height_m)} m high at ${metres(o.center_m[0])} E ${metres(o.center_m[1])} N`;
+  `${o.semantic_class}, ${o.material}, ${
+    o.height_m === null ? 'height unknown' : `${metres(o.height_m)} m high`
+  }, ${place(o.center_m[0], o.center_m[1])}`;
 
 function ObjectButton(props: {
   name: string;

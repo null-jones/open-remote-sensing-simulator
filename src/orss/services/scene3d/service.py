@@ -7,6 +7,7 @@ cache what :func:`build_view` makes.
 """
 
 import hashlib
+import itertools
 import json
 import os
 from functools import lru_cache
@@ -26,7 +27,7 @@ from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_project_run
 from orss.services.geometry.sun import sun_angles
 from orss.services.projects import document_history, get_document
-from orss.services.scene3d.meshes import MeshLoader
+from orss.services.scene3d.meshes import MeshLoader, file_mesh_loader
 from orss.services.scene3d.models import ViewSun
 from orss.services.scene3d.view import (
     DEFAULT_TEXTURE_PX,
@@ -74,9 +75,20 @@ def _mesh_stamps(root: str | os.PathLike[str], name: str) -> list[tuple[str, int
         try:
             found = (base / path).lstat()
             out.append((path, found.st_size, found.st_mtime_ns))
+            if path.endswith(".gltf"):  # its buffers and images lie beside it
+                out += _beside(base, path)
         except OSError:
             out.append((path, -1, -1))
     return out
+
+
+def _beside(base: Path, path: str) -> list[tuple[str, int, int]]:
+    out = []
+    with os.scandir((base / path).parent) as entries:
+        for entry in itertools.islice(entries, 200):
+            found = entry.stat(follow_symlinks=False)
+            out.append((entry.name, found.st_size, found.st_mtime_ns))
+    return sorted(out)
 
 
 def view_revision(
@@ -186,6 +198,7 @@ def build_view(
         ViewTooLargeError: the scene is more than the view draws.
     """
     revision = view_revision(root, scene=scene, run=run, texture_px=texture_px)
+    loader = loader or file_mesh_loader(Path(root) / "documents" / _SCENE_DIR)
     if run is not None:
         check = check_project_run(root, run)
         bundle = check.bundle
