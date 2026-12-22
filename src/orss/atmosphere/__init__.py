@@ -60,6 +60,7 @@ if TYPE_CHECKING:
         register_sky_basis,
         sky_basis_from_spec,
     )
+    from orss.atmosphere.points import PointSolution
     from orss.atmosphere.sky import TabulatedSky
     from orss.atmosphere.solar_irradiance import (
         SolarSpectrum,
@@ -85,6 +86,7 @@ __all__ = [
     "DiscreteOrdinatesBackend",
     "IsotropicSky",
     "NoAtmosphereBackend",
+    "PointSolution",
     "SkyBasis",
     "SolarPosition",
     "SolarSpectrum",
@@ -108,6 +110,7 @@ _EXPORTS: dict[str, str] = {
     "AnalyticBackend": "orss.atmosphere.analytic",
     "DiscreteOrdinatesBackend": "orss.atmosphere.discrete_ordinates",
     "TabulatedSky": "orss.atmosphere.sky",
+    "PointSolution": "orss.atmosphere.points",
     "default_backend": "orss.atmosphere.discrete_ordinates",
     "CACHE_FORMAT_VERSION": "orss.atmosphere.cache",
     "TableCache": "orss.atmosphere.cache",

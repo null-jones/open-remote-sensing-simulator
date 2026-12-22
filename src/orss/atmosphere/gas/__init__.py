@@ -15,6 +15,7 @@ from orss.atmosphere.gas.bands import (
     cell_solar_irradiance,
     cells_to_grid,
     direct_beam,
+    points_in_intervals,
 )
 from orss.atmosphere.gas.fit import CellFit, fit_cell
 from orss.atmosphere.gas.lookup import GasOpticalDepth, cross_sections, layer_optical_depth
@@ -46,6 +47,7 @@ __all__ = [
     "layer_columns",
     "layer_optical_depth",
     "load_gas_table",
+    "points_in_intervals",
     "save_gas_table",
     "standard_profile",
 ]

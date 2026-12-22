@@ -701,7 +701,7 @@ treats an entry that uses it as a miss and **keeps the file** (another process n
 
 `DiscreteOrdinatesBackend` solves the scalar plane-parallel transfer equation with the discrete
 ordinates method (PythonicDISORT 2.0.3, MIT; depends on NumPy and SciPy only). It has **no gas
-absorption** and **ignores polarisation**.
+absorption** in `compute` (see `solve_points` below) and **ignores polarisation**.
 
 **Optics and layers.** Column Rayleigh and aerosol optical depths, `omega_a`, `g` and the phase
 functions are those of §5.1 to §5.4. The column is divided at 0, 2, 5, 9, 15, 25 and 100 km, at
@@ -793,9 +793,40 @@ at-sensor radiance is smaller.
 **Limits.** Zenith angles up to 70 degrees (plane parallel), `|g|` up to 0.95, 250 to 2600 nm.
 The adjacency kernel, terrain, sphericity, refraction and gases are not modelled.
 
-**For a gas model.** `_Solver.solve(wavelength_nm, absorption)` takes the gas optical depth of
-each layer. It is private and not batched: one point is about 80 ms with 32 streams, 16 ms with
-16 (path radiance within 0.01 % of 48 streams) and 5 ms with 8 (within 1.3 %).
+**Gas absorption** (`solve_points`, `points.py`). `solve_points(state, geometry, wavelength_nm,
+absorption)` takes `absorption[n, layers]`, the gas optical depth of each layer between
+`layer_boundaries_m`, top first (the transpose of `GasOpticalDepth.optical_depth`), and returns
+per unit solar irradiance, per point: direct transmittances, diffuse irradiance, diffuse upward
+transmittance, path radiance, spherical albedo and sky coefficients. Form products per point,
+then `cell_mean`. `compute` itself still has no gas absorption.
+
+pydisort takes one wavelength at a time, so each point is solved with 8 streams and multiplied
+by the 32/8-stream ratio at anchors (wavelengths at most a factor 1.2 apart; column gas depths
+0, 0.03, 0.2, 0.8, 2.5, 8 and 30), interpolated linearly in `ln lambda` and `log10` depth. An
+anchor takes the vertical distribution of the nearest requested point. Point skies are
+interpolated between the anchors' 32-stream skies, so their error on a shaded surface was
+bounded only on synthetic points (5 % of the diffuse irradiance, depths below 3).
+`points_in_intervals(table, band_supports)` selects the cells a sensor uses.
+
+Measured on the table of WP-1.9b (10,281 points in 2101 cells; standard profile, AOD 0.2, sun 30
+degrees, nadir):
+
+| 32 streams at every point, 300 random points | median | 99th percentile | largest |
+|---|---|---|---|
+| path radiance | 0.01 % | 0.13 % | 0.23 % |
+| diffuse irradiance | 0.01 % | 0.09 % | 0.12 % |
+| diffuse upward transmittance | 0.01 % | 0.11 % | 0.23 % |
+| spherical albedo (small) | 0.09 % | 1.9 % | 2.5 % (absolute 0.0004) |
+
+The table's points were fitted to transmittance only, so whole 1 nm cells were also compared
+with line-by-line (same line data, 0.02 cm-1, 16 streams) at 550, 720, 760, 765, 820, 940,
+1130, 1400, 1600, 1650, 2000 and 2300 nm: cell means of path radiance, diffuse irradiance and
+diffuse transmittance agree to 0.25 % (0.11 % of the value without gas). The exception is
+relative only: in the 1400 nm cell, which is opaque, the diffuse light is 90 % off a value that
+is zero to six decimals of the clear-sky one.
+
+Time with 4 worker processes, on a loaded Mac (load average 60 to 80, lowest priority): 38 s for
+all 10,281 points, 7 s for five visible and near-infrared bands (663 points).
 
 ## References
 
