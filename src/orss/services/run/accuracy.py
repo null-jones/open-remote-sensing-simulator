@@ -116,8 +116,14 @@ def view_angle_errors(
     def radiance(acquisition: EffectiveAcquisition) -> float:
         if check:
             check()
+        # In the blue the gases hardly matter to a ratio of two views, and a gas table would
+        # add 2 s to each of the nine solutions.
         resolved = resolve_atmosphere(
-            bundle.atmosphere, acquisition=acquisition, solar_1au=solar_1au, grid=grid
+            bundle.atmosphere,
+            acquisition=acquisition,
+            solar_1au=solar_1au,
+            grid=grid,
+            use_gas_table=not 400.0 <= wavelength_nm <= 500.0,
         )
         return float(dark_radiance(resolved.compute_tables(), DARK_REFLECTANCE)[0])
 

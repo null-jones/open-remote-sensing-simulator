@@ -53,6 +53,18 @@ important first, says where the rest is, and ends with the cube, how to read a p
 picture's path. Every warning, with the document and field it comes from, is in `summary.json`
 (`warnings`, and the notes in full in `key_warnings`); `--verbose` prints them.
 
+### The atmosphere
+
+Runs use the multiple-scattering backend ([physics/atmosphere.md](physics/atmosphere.md), §7).
+These environment variables apply to it:
+
+| Variable | Meaning |
+|---|---|
+| `ORSS_GAS_TABLE` | Gas absorption table. Without one the run works, has no gas absorption, and warns which of its bands suffer. Its checksum is in the provenance and the input hash. The table is not distributed with ORSS (HITRAN terms) |
+| `ORSS_ATMOSPHERE_WORKERS` | Processes used to solve the gas table's points, 1 to 8; default the processors, at most 4. It does not change the result |
+| `ORSS_TABLE_CACHE` | Atmosphere tables are kept and reused, so only the first run of a sun, view, atmosphere and band set computes them. A directory, or `off`; default the user's cache folder (`~/Library/Caches/orss` on macOS, else `$XDG_CACHE_HOME` or `~/.cache/orss`) |
+| `ORSS_TABLE_CACHE_MB` | Size limit of that cache, default 500; the tables unused longest are removed first |
+
 Exit status: 0 done; 1 the documents ask for something that cannot be done (every problem is
 listed with its document and field, and nothing has been rendered); 2 other failures; 130
 interrupted (Ctrl-C); 143 terminated (SIGTERM).
@@ -171,7 +183,8 @@ print("\n".join(report.lines()))
 ## Limits
 
 - Results are not yet validated against field measurements.
-- No gas absorption in the atmosphere; the solar spectrum is synthetic.
+- Gas absorption only with a gas table (`ORSS_GAS_TABLE`), and then without the water-vapour
+  continuum, NO2 and line mixing; the solar spectrum is synthetic.
 - Lambertian surfaces and leaves only; layered surfaces (wear, patches, damage) can be written in
   a scene but are refused. One surroundings reflectance for the whole image.
 - No camera heading in the documents: the top of the image points north.
