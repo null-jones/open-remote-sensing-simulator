@@ -117,6 +117,7 @@ __all__ = [
     "PatchPathError",
     "PatchTestFailedError",
     "PickleRefusedError",
+    "PreviewNotAvailableError",
     "ProductAccessError",
     "ProductClosedError",
     "ProductError",
@@ -1340,6 +1341,13 @@ class UnknownJobError(JobError):
     """No job with this id exists in the jobs directory."""
 
     code = "unknown_job"
+
+
+class PreviewNotAvailableError(JobError):
+    """The job has no picture to show: it has not published one yet, it ended without
+    succeeding, or it makes none."""
+
+    code = "preview_not_available"
 
 
 class JobNotFinishedError(JobError):

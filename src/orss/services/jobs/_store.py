@@ -554,6 +554,8 @@ class JobStore:
                     f"(refused to write {state.state!r})"
                 )
         write_text(paths.state, state.model_copy(update={"revision": revision}).model_dump_json())
+        if state.state in TERMINAL_STATES:
+            _remove_preview(paths)
         self.place_entry(record or self.read_record(job_id), state.state)
 
     def read_outcome(self, job_id: str) -> OutcomeFile | None:
@@ -1037,6 +1039,14 @@ class JobStore:
         """The file recording which job an idempotency key maps to."""
         digest = hashlib.sha256(f"{project_root or ''}\x00{key}".encode()).hexdigest()
         return self.root / "idem" / digest
+
+
+def _remove_preview(paths: JobPaths) -> None:
+    """The live picture of an ended job, and what a writer killed half way left of it."""
+    leftovers = paths.directory.glob(".preview.*.tmp")
+    for path in (paths.preview_image, paths.preview_state, *leftovers):
+        with contextlib.suppress(OSError):
+            path.unlink()
 
 
 def format_internal_error(exc: BaseException) -> str:

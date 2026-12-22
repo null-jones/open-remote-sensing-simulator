@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, cast
 
 from pydantic import BaseModel, JsonValue, ValidationError
 
+from orss._fsutil import read_untrusted
 from orss.errors import (
     CorruptJobStateError,
     IdempotencyConflictError,
@@ -1125,6 +1126,24 @@ class JobRunner:
         _check_int(log_lines, "log_lines", minimum=0, maximum=1000)
         self._maintain()
         return self._status(job_id, log_lines=log_lines)
+
+    @_guarded
+    def preview_files(self, job_id: str) -> tuple[str, bytes] | None:
+        """The state (JSON) and picture (PNG) a running job last published with
+        :meth:`~orss.services.jobs.context.ProgressReporter.publish_preview`; None if there is
+        none (nothing published, or the job has ended).
+
+        Raises:
+            UnknownJobError: no such job.
+        """
+        _check_text(job_id, "job_id")
+        paths = self._store.require_job(job_id)
+        try:
+            state = read_untrusted(paths.preview_state, "preview state", 1 << 20)
+            image = read_untrusted(paths.preview_image, "preview picture", 32 << 20)
+        except ProductError:  # missing, or not a file this could have written
+            return None
+        return state.decode("utf-8", errors="replace"), image
 
     @_guarded
     def read_log(self, job_id: str, offset: int = 0) -> JobLog:
