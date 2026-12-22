@@ -3,6 +3,18 @@
 Pure functions from world position to coverage: a surface is a base material and an ordered
 list of layers, each with a coverage field. :func:`layer_weights` turns coverages into the
 mixing weights of the materials.
+
+Speed
+-----
+A renderer evaluates a surface at every ray hit. Measured after WP-1.13f (128 x 128 pixels, 32
+samples, one thread, CPU time, second render of a process, on an 8-core Mac at a load average of
+about 90, so rough): the example worn car park renders at 2.6 times the time of the same scene
+with a plain material (2.56 s against 0.98 s; 7.5 times before), the worn lawn at 3.0 times
+(1.69 s against 0.56 s). A process also pays about 3 s once on the car park, for building the
+shapes near each tile and calibrating the noise. What is left is mostly gradient noise itself
+(single precision did not help). Two ways to go further, neither taken: a cached raster of the
+slowly varying noise fields, which is approximate and needs its error stated, and compiled code
+such as numba, which is a new dependency.
 """
 
 from orss.scene.surface._common import CoverageField
