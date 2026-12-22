@@ -85,7 +85,7 @@ function Contents({ slug, onNew }: { slug: string; onNew: () => void }) {
         </section>
       )}
       <section aria-label="Projects">
-        <h2>Switch project</h2>
+        <h2>Projects</h2>
         {others.length > 8 && (
           <input
             type="search"

@@ -1,5 +1,6 @@
 /* The frame around the pages: rail, top bar, project menu, and the page without a project.
-   Colours, sizes and times come from ui/tokens.css. */
+   Colours, sizes and times come from ui/tokens.css. `#ui` matches nothing: as in ui/ui.css, it
+   ranks these rules above the parts' own. */
 .app {
   display: flex;
 }
@@ -14,10 +15,10 @@
   min-width: 0;
   min-height: 0;
 }
-.frame-rail:is(.ui) .ui-rail {
+.frame-rail:is(.ui, #ui) .ui-rail {
   overflow: auto;
 }
-.frame-rail:is(.ui) .frame-home {
+.frame-rail:is(.ui, #ui) .frame-home {
   display: grid;
   justify-items: center;
   gap: 6px;
@@ -25,7 +26,7 @@
   border-radius: var(--ui-radius);
   color: var(--ui-ink);
 }
-.frame-rail:is(.ui) .frame-documents {
+.frame-rail:is(.ui, #ui) .frame-documents {
   display: grid;
   justify-items: center;
   gap: var(--ui-1);
@@ -53,7 +54,7 @@
   }
 }
 
-.frame-top:is(.ui) {
+.frame-top:is(.ui, #ui) {
   display: flex;
   flex: none;
   align-items: center;
@@ -202,7 +203,7 @@
 }
 
 /* Without a project: what there is to open, and the two ways to start. */
-.start:is(.ui) {
+.start:is(.ui, #ui) {
   display: grid;
   align-content: start;
   justify-items: center;
@@ -211,11 +212,12 @@
   padding: 56px var(--ui-4) var(--ui-5);
   background: var(--ui-bg);
   & > * {
-    width: min(620px, 100%);
+    width: min(460px, 100%);
     animation: ui-rise var(--ui-move) var(--ui-ease);
   }
   & .start-head {
     display: flex;
+    justify-content: center;
     align-items: center;
     gap: var(--ui-2);
   }
@@ -224,6 +226,7 @@
   }
   & .start-actions {
     display: flex;
+    justify-content: center;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--ui-2);
@@ -266,7 +269,7 @@
     display: block;
     order: 1;
   }
-  .frame-rail:is(.ui) .ui-rail {
+  .frame-rail:is(.ui, #ui) .ui-rail {
     position: static;
     display: flex;
     flex-direction: row;
@@ -300,7 +303,7 @@
       right: 2px;
     }
   }
-  .frame-top:is(.ui) {
+  .frame-top:is(.ui, #ui) {
     gap: var(--ui-2);
     padding: 0 var(--ui-2);
     & .frame-project span {
