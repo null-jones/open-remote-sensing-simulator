@@ -24,7 +24,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 import numpy as np
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
 from orss.atmosphere.model import SkyBasis
 from orss.render.camera import Camera
@@ -936,16 +936,30 @@ class _TruthSums:
         that of a leaf or a gloss is not a reflectance).
         """
         table = self.scene.materials
-        found = [(pixel, table.first[material], first), (pixel, table.second[material], second)]
+        keys: list[np.ndarray] = []
+        values: list[np.ndarray] = []
+
+        def add(where: np.ndarray, symbol: ArrayLike, share: np.ndarray) -> None:
+            # Most layers are absent from most hits (92 rows in the worn car park): only what
+            # is there is kept, or this would take hundreds of MB in each thread.
+            there = np.flatnonzero(share > 0)
+            if there.size:
+                symbols = np.broadcast_to(symbol, share.shape)[there]
+                keys.append(where[there] * self.n_symbols + symbols)
+                values.append(share[there].astype(np.float64))
+
+        add(pixel, table.first[material], first)
+        add(pixel, table.second[material], second)
         for at, rows, fractions, _ in parts:
+            where = pixel[at]
             for row, fraction in zip(rows, fractions, strict=True):
                 mix = table.mix[row]
-                found.append((pixel[at], np.full(len(at), table.first[row]), fraction * (1 - mix)))
-                found.append((pixel[at], np.full(len(at), table.second[row]), fraction * mix))
-        keys = np.concatenate([p * self.n_symbols + symbol for p, symbol, _ in found])
-        values = np.concatenate([share for _, _, share in found]).astype(np.float64)
+                add(where, table.first[row], fraction * (1 - mix))
+                if mix > 0:
+                    add(where, table.second[row], fraction * mix)
         assert self.shares is not None  # noqa: S101
-        self.shares.append(_summed(keys[values > 0], values[values > 0]))
+        if keys:
+            self.shares.append(_summed(np.concatenate(keys), np.concatenate(values)))
 
     def _surface_shares(self) -> SurfaceShares | None:
         if self.shares is None:
