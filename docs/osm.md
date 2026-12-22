@@ -144,7 +144,7 @@ Reading OSM XML holds the elements only. Reading Overpass JSON also holds the fi
 
 `orss.services.osm_scene.scene_from_extract(extract, bbox, seed, options)` returns an editable
 scene document and a report; command line and Studio come later. The same input and seed give
-the same scene. Ground, roads and buildings are built; vegetation and car parks come next.
+the same scene. Ground, roads, buildings and car parks are built; vegetation comes next.
 
 - The origin is the centre of the bbox. Every feature that touches it is kept, buildings whole.
   Tunnels and underground parts are not drawn, and are reported.
@@ -159,6 +159,11 @@ the same scene. Ground, roads and buildings are built; vegetation and car parks 
 - Asphalt is `slum:A002`. Every aged-asphalt spectrum in the pack is brownish (red over blue
   1.21 to 1.58, mean 1.43); this one is both greyer (1.33) and lighter (mean level 0.17 against
   0.13) than the mean.
+- Parking areas on the ground get bays along the mapped service roads inside them (else
+  assumed rows along the longest side), Dutch bay sizes, limited by `capacity` and turned by
+  `orientation`, and cars (`BuilderOptions.occupancy`). The bays, lines and cars are invented,
+  not mapped, and the report, the provenance and the scene's description say so. Vehicle
+  models come from the asset library given to the builder, else boxes.
 - `provenance` in the scene names the source, licence and extract time, and for each object and
   ground layer its element ids and assumed properties. It changes neither the image nor the
   input hash, and is credited in the products. 5 000 objects take about 0.7 MB of it.

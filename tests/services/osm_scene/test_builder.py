@@ -322,7 +322,9 @@ def test_unmapped_ground_by_a_car_park_is_paved_and_large_shops_have_light_roofs
     assert names[0] == "aprons"
     found = shares(built)
     assert found["paved"] > 0.2
-    roofs = {v["slots"]["roof"] for v in built.document["objects"].values()}
+    roofs = {
+        v["slots"]["roof"] for k, v in built.document["objects"].items() if k.startswith("building")
+    }
     assert "roof_metal_light" in roofs
     assert roofs & {"roof_clay_tile", "roof_concrete_tile"}
     assert any("assumed paved" in line for line in built.report)

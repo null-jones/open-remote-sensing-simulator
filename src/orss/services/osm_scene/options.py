@@ -33,6 +33,11 @@ class BuilderOptions(BaseModel):
     wear: float = Field(
         default=0.5, ge=0, le=1, description="0 new, 0.5 worn, 1 neglected: the roads' wear."
     )
+    car_parks: bool = Field(default=True, description="Lay out bays and cars in parking areas.")
+    occupancy: float = Field(default=0.7, ge=0, le=1, description="Share of bays with a car.")
+    pixel_m: float = Field(
+        default=0.2, ge=0.01, le=10, description="The ground pixel: level of detail of cars."
+    )
 
     @field_validator("road_width_m")
     @classmethod

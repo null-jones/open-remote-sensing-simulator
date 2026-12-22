@@ -19,10 +19,12 @@ from orss.errors import SceneTooLargeError
 from orss.geo.frames import LocalFrame
 from orss.osm.features import Features, Source, features_from_extract
 from orss.osm.model import OsmExtract
+from orss.scene.recipes.assets import AssetLibrary
 from orss.services.osm_scene.buildings import build_objects
 from orss.services.osm_scene.ground import build_ground
 from orss.services.osm_scene.materials import Materials
 from orss.services.osm_scene.options import BuilderOptions
+from orss.services.osm_scene.parking import car_parks, furnish
 from orss.services.osm_scene.report import BuildReport
 from orss.services.specs.documents import check_data
 
@@ -107,16 +109,29 @@ def _build(
     options: BuilderOptions,
     tolerance_m: float,
     ids: bool,
+    library: AssetLibrary | None,
 ) -> BuiltScene:
     report = BuildReport()
     use = Materials()
     ground, layer_sources = build_ground(features, rect_m, options, use, report, tolerance_m)
     objects, object_sources = build_objects(features, seed, options, use, report)
+    parks = car_parks(features, report) if options.car_parks else []
+    added = furnish(
+        parks, seed, options.occupancy, options.wear, options.pixel_m, library, use, report
+    )
+    for number, (name, entry) in enumerate(added.objects.items(), start=len(objects) + 1):
+        objects[name] = {**entry, "instance_id": number}
+        object_sources[name] = added.sources[name]
+    ground["layers"] += added.layers
+    for layer in added.layers:
+        layer_sources[layer["name"]] = [park.source for park in parks]
     report.extend(features.report())
     lines = [
         "A scene built from OpenStreetMap data.",
         f"{features.attribution}, {features.licence} ({features.licence_url}).",
     ]
+    if parks:
+        lines.append("Parking bays, their lines and the cars are invented, not mapped.")
     if use.illustrative:
         lines.append(
             "Spectra of materials whose id starts with 'illustrative_' were drawn by hand: they "
@@ -145,6 +160,7 @@ def build_scene(
     rect_m: tuple[float, float, float, float],
     seed: int,
     options: BuilderOptions | None = None,
+    library: AssetLibrary | None = None,
 ) -> BuiltScene:
     """The scene of ``features`` over ``rect_m`` ``(min_x, min_y, max_x, max_y)``, metres.
 
@@ -156,7 +172,7 @@ def build_scene(
     given_up: list[str] = []
     while True:
         chosen = options if detail.wear else options.model_copy(update={"wear": 0.0})
-        built = _build(features, rect_m, seed, chosen, detail.tolerance_m, detail.ids)
+        built = _build(features, rect_m, seed, chosen, detail.tolerance_m, detail.ids, library)
         issues = check_data(built.document, "scene").issues
         problems = [f"{i.path}: {i.message}" for i in issues if i.severity == "error"]
         if not problems:
@@ -176,6 +192,7 @@ def scene_from_extract(
     bbox: tuple[float, float, float, float],
     seed: int,
     options: BuilderOptions | None = None,
+    library: AssetLibrary | None = None,
 ) -> BuiltScene:
     """The scene of the part of ``extract`` in ``bbox`` ``(south, west, north, east)``, degrees.
 
@@ -188,4 +205,5 @@ def scene_from_extract(
     frame = LocalFrame((south + north) / 2, (west + east) / 2)
     x, y = frame.to_local([south, south, north, north], [west, east, west, east])
     rect = (float(x.min()), float(y.min()), float(x.max()), float(y.max()))
-    return build_scene(features_from_extract(extract, frame, select_m=rect), rect, seed, options)
+    features = features_from_extract(extract, frame, select_m=rect)
+    return build_scene(features, rect, seed, options, library)
