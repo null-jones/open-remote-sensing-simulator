@@ -30,7 +30,7 @@ Largest absolute error against exact unpolarised Fresnel, 400–2500 nm (zinc to
 
 - **Exact angle** breaks the multiset: no two records merge, and expansion costs records × wavelengths instead of histories × wavelengths. Rejected.
 - **Flat specular plus coloured diffuse** cannot colour a metal's reflection. Rejected.
-- **Schlick** is wrong by up to 0.1 even below 75° for stainless and zinc (0.16). It stays for paint.
+- **Schlick** is wrong by 0.10 to 0.16 for the three metals even below 75°. It stays for paint.
 
 The metal indices were a few points each, read from web pages, interpolated linearly; the figures are for comparing methods, not a data release.
 
@@ -87,7 +87,7 @@ These work wherever a material id does, including as layers (dirt on glass): ADR
 **Recommend the thin pane over a dark interior, opaque to rays.**
 
 - Reflectance: the incoherent slab `R = r + r(1−r)²τ²/(1−r²τ²)`, `τ = exp(−4πkd/(λ cos θt))`. It is one `F(θ, λ)`, so it uses the nodes. For clear 4 mm glass it is 0.081 at 550 nm and 0.066 at 1000 nm at normal incidence, about twice as much at 60°.
-- Interior: a diffuse term `T(θi) T(θo) ρ_int/π`, `T` also on the nodes. Internal bounces between pane and interior are dropped (under 0.5% of the term at `ρ_int` = 0.05).
+- Interior: a diffuse term `T(θi) T(θo) ρ_int/π`, `T` also on the nodes. Internal bounces between pane and interior are dropped (under 1% of the term at `ρ_int` = 0.05, up to 60°).
 - Both are reciprocal, and `R + T²ρ_int ≤ 1`.
 
 Real transmission needs shadow rays that pass through surfaces and modelled interiors. From above it changes little for cars and buildings. Greenhouses and skylights would gain; leave for later.
@@ -118,7 +118,7 @@ These are clean, smooth metals. Weathered zinc or rusted steel are not metals op
 | Energy: `F = 1`, `alpha` 0.05, 0.2, 0.5, 1, uniform sky | radiance = 1 | 0.003 (albedo table margin 0.001 twice, plus interpolation), \|z\| < 5 |
 | Energy: real materials, same roughnesses | radiance ≤ 1 | 0.001 |
 | Reciprocity: the BSDF on random direction pairs; the renderer on two facing plates | `f(o,i) = f(i,o)` | 1e-6 relative (float32); \|z\| < 5 |
-| Sun glint on a flat facet, `alpha` 0.02 and 0.1, on the mirror direction and 1°, 3° off | `K_dir = F D G / (4 cos θo)`, averaged over the disc by quadrature | node bound in `F` (at most 1% relative) + 0.2% for disc sampling, \|z\| < 5 |
+| Sun glint on a flat metal facet, `alpha` 0.02 and 0.1, on the mirror direction and 1°, 3° off | `K_dir = F D G / (4 cos θo)`, averaged over the disc by quadrature | node bound in `F` (under 1% relative for a metal) + 0.2% for disc sampling, \|z\| < 5 |
 | Flux: glint pixels summed over a curved mirror (sphere) | `F × E × projected area` term by quadrature | 2%, \|z\| < 5: checks that nothing is missed on average |
 | Diffuse-only scene before and after | same bytes | exact |
 
