@@ -578,6 +578,16 @@ changed once released) and may carry structured data in `details`.
 |---|---|---|
 | `render_error` | `RenderError` | The renderer does not do what was asked (material, camera, geometry, backend); the message names what would be valid. |
 
+**OpenStreetMap extracts**
+
+| Code | Error | Meaning |
+|---|---|---|
+| `osm_error` | `OsmError` | Base class for errors of the OpenStreetMap readers (`orss.osm`). |
+| `osm_file` | `OsmFileError` | An extract cannot be opened or read, or is not a regular file. |
+| `osm_format` | `OsmFormatError` | Not a well-formed OSM XML or Overpass JSON extract (broken, truncated, not UTF-8, a DTD, duplicate ids, coordinates out of range); the message gives the place. |
+| `osm_incomplete` | `OsmIncompleteError` | An Overpass reply reports a runtime error or remark, so data may be missing; run the query again. |
+| `osm_limit` | `OsmLimitError` | The extract is beyond a limit of `orss.osm.limits`, which the message names; cut the area into smaller files. |
+
 **Radiance assembly**
 
 | code | class | when |

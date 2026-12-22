@@ -576,6 +576,7 @@ Durations assume one to two engineers and are estimates.
 orss/
   core/         spectral grids, units, resampling
   geo/          places on Earth: map projections and local frames
+  osm/          reading saved OpenStreetMap extracts
   specs/        shared base for config documents: model base, id and path rules, issue types (no numerical dependencies)
   materials/    openspeclib packs, BRDF models, USD schema
   atmosphere/   backend interface, libRadtran / 6S / Eradiate adapters, LUT cache, sky

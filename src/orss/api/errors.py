@@ -65,6 +65,11 @@ _INVALID = (
     "run_request",
     "invalid_surface_parameter",
     "invalid_recipe_parameter",
+    "osm_error",
+    "osm_format",
+    "osm_limit",
+    "osm_incomplete",
+    "osm_file",
 )
 _STORED_DATA = (
     # What is on disk is damaged or from a newer ORSS: the message says what, and it is not a
