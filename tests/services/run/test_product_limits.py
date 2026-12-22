@@ -16,7 +16,7 @@ from orss.cli.main import app
 from orss.errors import InvalidProductError, LimitExceededError, SpecValidationError
 from orss.io import DEFAULT_READ_LIMITS, ReadLimits, read_zarr, store_problems, write_zarr, zarr_io
 from orss.render.assembly import MAX_IMAGE_PIXELS
-from orss.services.geometry import check_run_file
+from orss.services.geometry import RunCheck, check_run, check_run_file, run_qualities
 from orss.services.run import plan as plan_module
 from orss.services.run.api import run_file
 from orss.services.run.plan import plan_run
@@ -262,6 +262,12 @@ def test_every_way_of_planning_refuses_before_anything_slow(
         assert "for one layer" in result.output
 
 
+def unrefused_check(path: Path) -> RunCheck:
+    """The check of a run file, without the refusal of :func:`check_run_file`."""
+    bundle = load_run_bundle(path)
+    return check_run(bundle, path.parent)
+
+
 Usage = namedtuple("Usage", "total used free")
 
 
@@ -294,3 +300,41 @@ def test_the_run_still_starts_with_a_refusal_when_the_disk_is_too_small(
     with pytest.raises(RunOutputError, match="of disk while it works"):
         run_file(path, tmp_path / "out")
     assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("short", ["memory", "disk"])
+def test_a_reason_is_neutral_and_only_the_command_line_advises(
+    short: str, write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = write_run(plate_scene())
+    if short == "memory":
+        monkeypatch.setenv("ORSS_MEMORY_BUDGET_GB", "0.001")
+    else:
+        _free(monkeypatch, 1000)
+    qualities = run_qualities(unrefused_check(path), tmp_path)
+    for quality in (qualities.preview, qualities.full):
+        assert not quality.can_run
+        assert quality.reason is not None
+        assert f"of {short}" in quality.reason
+        for advice in ("preview", "try ", "--"):
+            assert advice not in quality.reason
+
+    out = str(tmp_path / "out")
+    full = CliRunner().invoke(app, ["run", str(path), "-o", out])
+    assert full.exit_code == 2, full.output
+    assert "; try --preview, a smaller camera" in full.output
+    preview = CliRunner().invoke(app, ["run", str(path), "-o", out, "--preview"])
+    assert preview.exit_code == 2, preview.output
+    assert "; try a smaller camera" in preview.output
+    assert "--preview" not in preview.output
+
+
+def test_no_preview_is_promised_when_it_cannot_start_either(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _huge(write_run, bands=33, noise_estimate=False)
+    assert "A preview" in str(run_qualities(unrefused_check(path), tmp_path).full.reason)
+    monkeypatch.setenv("ORSS_MEMORY_BUDGET_GB", "0.001")
+    reason = run_qualities(unrefused_check(path), tmp_path).full.reason
+    assert reason is not None
+    assert "preview" not in reason

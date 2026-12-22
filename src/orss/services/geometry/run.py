@@ -178,10 +178,10 @@ def materials_needed_problem(check: RunCheck) -> str | None:
 def run_qualities(check: RunCheck, output: str | os.PathLike[str]) -> Qualities:
     """For a preview and a full run separately: would it start, and if not, why. The same
     tests the start of a run makes: its product's size, the material pack, memory and disk."""
-    from orss.errors import RunOutputError
+    from orss.errors import RunResourceError
     from orss.services.run.estimate import estimate_run
     from orss.services.run.pipeline import check_resources
-    from orss.services.run.product import product_issues
+    from orss.services.run.product import PREVIEW_POSSIBLE, product_issues
 
     materials = materials_needed_problem(check)
 
@@ -193,11 +193,14 @@ def run_qualities(check: RunCheck, output: str | os.PathLike[str]) -> Qualities:
             return QualityCheck(can_run=False, reason=materials)
         try:
             check_resources(estimate_run(check.bundle, preview=preview), Path(output))
-        except RunOutputError as exc:
+        except RunResourceError as exc:
             return QualityCheck(can_run=False, reason=str(exc))
         return QualityCheck(can_run=True)
 
-    return Qualities(preview=quality(True), full=quality(False))
+    preview, full = quality(True), quality(False)
+    if not preview.can_run and full.reason is not None:
+        full = QualityCheck(can_run=False, reason=full.reason.replace(PREVIEW_POSSIBLE, ""))
+    return Qualities(preview=preview, full=full)
 
 
 def check_project_run(

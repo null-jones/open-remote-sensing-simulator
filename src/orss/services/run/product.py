@@ -23,6 +23,7 @@ from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue
 
 __all__ = [
+    "PREVIEW_POSSIBLE",
     "disk_issue",
     "free_disk_bytes",
     "product_issues",
@@ -82,6 +83,9 @@ def _size(value: int, field: str) -> str:
         return f"{value / 1e9:.1f} GB"
     return f"{value:,}"
 
+
+PREVIEW_POSSIBLE = " A preview of this run is possible."
+"""Ends a full run's refusal when its preview would not be refused."""
 
 #: What each limit of the readers is a limit of.
 _LIMIT_OF = {
@@ -145,7 +149,7 @@ def product_issues(
     that is refused says so if its preview would not be."""
     found = _refusals(bundle, preview, settings, materials, limits)
     if found and not preview and not _refusals(bundle, True, settings, materials, limits):
-        found = [f"{message} A preview of this run is possible." for message in found]
+        found = [message + PREVIEW_POSSIBLE for message in found]
     return tuple(Issue("run", "/outputs", IssueCode.TOO_MANY, message) for message in found)
 
 

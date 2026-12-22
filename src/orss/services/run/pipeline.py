@@ -32,7 +32,7 @@ from PIL import Image
 from orss import __version__
 from orss.atmosphere.model import AtmosphereTables
 from orss.core import SpectralGrid
-from orss.errors import RenderError, RunOutputError
+from orss.errors import RenderError, RunResourceError
 from orss.instrument import NO_DATA_DN, band_radiance, simulate_dn_block
 from orss.io import BandTable, Layer, LayerKind, Product, Provenance, write_zarr
 from orss.render.assembly import (
@@ -186,20 +186,19 @@ def check_resources(estimate: RunEstimate, output: Path) -> None:
     """Refuse a run that would run out of memory or disk, before anything slow starts.
 
     Raises:
-        RunOutputError: saying what is needed, what there is and how to need less.
+        RunResourceError: saying what is needed and what there is.
     """
     budget = memory_budget_bytes()
-    less = "try --preview, a smaller camera, fewer outputs or a coarser transfer_step_nm"
     if estimate.memory_bytes > budget:
-        raise RunOutputError(
+        raise RunResourceError(
             f"the run needs about {estimate.memory_bytes / 1e9:.1f} GB of memory and the limit "
-            f"is {budget / 1e9:.1f} GB (80 % of this machine, or ORSS_MEMORY_BUDGET_GB); {less}"
+            f"is {budget / 1e9:.1f} GB (80 % of this machine, or ORSS_MEMORY_BUDGET_GB)"
         )
     free = free_disk_bytes(output)
     if estimate.disk_bytes > free:
-        raise RunOutputError(
+        raise RunResourceError(
             f"the run needs about {estimate.disk_bytes / 1e9:.1f} GB of disk while it works and "
-            f"there are {free / 1e9:.1f} GB free for {output}; {less}"
+            f"{free / 1e9:.1f} GB is free where its output goes"
         )
 
 
