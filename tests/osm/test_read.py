@@ -2,6 +2,9 @@
 
 import json
 import math
+import os
+import pickle
+import tracemalloc
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -303,12 +306,12 @@ def test_criterion_2_missing_nodes_and_members_are_kept_counted_and_reported() -
     assert extract.ways[10].node_ids == (1, 2, 3, 2)
     assert extract.way_positions(10) == (LatLon(1, 2), None, None, None)
     assert [m.ref for m in extract.relations[20].members] == [99, 98, 97, 10]
-    assert extract.missing_node_ids == {2, 3}
+    assert extract.missing_node_ids == (2, 3)
     assert extract.incomplete_way_ids == (10, 11)
     assert extract.missing_member_count == 3
     assert extract.incomplete_relation_ids == (20, 21)
     assert extract.report() == (
-        "2 way(s) are incomplete: 2 referenced node(s) are not in the extract",
+        "2 way(s) are incomplete (2 referenced node(s) are not in the extract)",
         "2 relation(s) are incomplete: 3 member(s) are not in the extract",
     )
 
@@ -403,8 +406,21 @@ def test_repeated_elements_fill_in_what_a_copy_leaves_out() -> None:
             {"type": "node", "id": 9, "visible": False},
             {"type": "way", "id": 11, "nodes": [12], "geometry": [_Q]},
             {"type": "node", "id": 12, "tags": {"c": "d"}},
+            {"type": "way", "id": 13, "tags": {"a": "b"}},  # "out tags", then the rest
+            {"type": "way", "id": 13, "nodes": [12]},
+            {"type": "way", "id": 14, "geometry": [_P, None]},  # "out ids geom", then "skel"
+            {"type": "way", "id": 14, "nodes": [30, 31]},
+            {"type": "way", "id": 15, "geometry": [_P, None]},
+            {"type": "way", "id": 15, "geometry": [None, _Q]},
+            {"type": "relation", "id": 16, "tags": {"a": "b"}},
+            {"type": "relation", "id": 16, "members": [{"type": "way", "ref": 8}]},
         )
     )
+    assert extract.ways[13].node_ids == (12,)
+    assert extract.way_positions(14) == (LatLon(1, 2), None)
+    assert extract.ways[14].geometry == ()
+    assert extract.ways[15].geometry == (LatLon(1, 2), LatLon(3, 4))
+    assert extract.relations[16].members == (OsmMember("way", 8, ""),)
     assert extract.nodes[3].tags == {"a": "b"}
     assert extract.nodes[12].tags == {"c": "d"}  # tags from the stub, position from geometry
     assert extract.ways[5].center == LatLon(1, 2)
@@ -412,7 +428,7 @@ def test_repeated_elements_fill_in_what_a_copy_leaves_out() -> None:
     assert extract.relations[7].members[0].geometry == (LatLon(1, 2), LatLon(3, 4))
     assert extract.skipped_stubs == 1  # way 6
     assert extract.skipped_deleted == 1
-    assert extract.merged_duplicates == 13
+    assert extract.merged_duplicates == 17
 
 
 def _n(**fields: object) -> dict:  # type: ignore[type-arg]
@@ -440,7 +456,6 @@ CONTRADICTIONS = {
     "node_deleted_before": (_n(visible=False), _n(), "node id 1 .*deleted"),
     "stub_deleted": ({"type": "node", "id": 1}, _n(visible=False), "deleted"),
     "way_refs": (_w(), _w(nodes=[2, 1]), "way id 1 .*node references differ"),
-    "way_refs_left_out": (_w(tags={"a": "1"}), _w(nodes=[], tags={"a": "1"}), "references"),
     "way_tags": (_w(tags={"a": "1"}), _w(tags={"a": "2"}), "way id 1 .*tag 'a'"),
     "way_center": (_w(center=_P), _w(center=_Q), "way id 1 .*centre"),
     "way_deleted": (_w(), _w(visible=False), "way id 1 .*deleted"),
@@ -570,7 +585,7 @@ REFUSED: dict[str, tuple[bytes, str]] = {
     "half_position": (_xml('<node id="1" lat="1"/>'), "only one of lat and lon"),
     "bounds_order": (
         _xml('<bounds minlat="2" minlon="0" maxlat="1" maxlon="1"/>'),
-        "minimum above",
+        "minimum latitude above",
     ),
     "bound_box": (_xml('<bound box="1,2"/>'), "four numbers"),
     "member_type": (_xml('<relation id="1"><member type="x" ref="1"/></relation>'), "type 'x'"),
@@ -595,7 +610,7 @@ REFUSED: dict[str, tuple[bytes, str]] = {
     "member_points_count": (
         _xml(
             '<way id="1"><nd ref="1"/></way><relation id="2">'
-            '<member type="way" ref="1"><nd/><nd/></member></relation>'
+            '<member type="way" ref="1"><nd lat="1" lon="2"/><nd/></member></relation>'
         ),
         "2 points for way 1",
     ),
@@ -817,3 +832,228 @@ def test_criterion_5_coordinates_equal_the_decimal_in_the_file(text: str) -> Non
     json_text = "0.5" if text == "+.5" else text  # JSON has no "+" and no bare "."
     other = parse_osm(_raw(f'{{"type": "node", "id": 1, "lat": 0, "lon": {json_text}}}'))
     assert other.nodes[1].lon_deg == xml.nodes[1].lon_deg
+
+
+# ---------------------------------------------------------------- review of 5a41b97
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        b'{"a":"' + b"\\n" * 2**20 + b'","elements":[]}',
+        b'{"' + b"\\n" * 2**20 + b'":1,"elements":[]}',
+        b'{"elements":[{"type":"node","x":"' + b"\\n" * 2**20 + b'"}]}',
+        b'{"elements":[{"x":"' + b"\\n" * 2**20,  # never closed
+    ],
+    ids=["header", "key", "element", "unterminated"],
+)
+def test_review_a_string_of_escapes_is_limited_before_it_costs_memory(
+    document: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(limits, "MAX_JSON_ELEMENT_BYTES", 64 * 1024)
+    tracemalloc.start()
+    try:
+        with pytest.raises(OsmLimitError, match="MAX_JSON_"):
+            parse_osm(document)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    # The reader holds no copy of the data; a backtracking pattern took 60 times the file.
+    assert peak < len(document) // 4
+
+
+@pytest.mark.parametrize("verb", ["ids", "tags"])
+def test_review_ways_with_points_but_no_node_ids_are_read(verb: str) -> None:
+    tags = '<tag k="a" v="b"/>' if verb == "tags" else ""
+    xml = parse_osm(
+        _xml(f'<way id="1"><nd lat="1.0" lon="2.0"/><nd/><nd lat="3.0" lon="4.0"/>{tags}</way>')
+    )
+    way = {"type": "way", "id": 1, "geometry": [_P, None, _Q]}
+    if verb == "tags":
+        way["tags"] = {"a": "b"}
+    assert xml == parse_osm(_elements(way))
+    assert xml.ways[1].node_ids == ()
+    assert xml.way_positions(1) == (LatLon(1, 2), None, LatLon(3, 4))
+    assert xml.incomplete_way_ids == (1,)
+    assert xml.bounds() == GeoBounds(1, 2, 3, 4)
+    with pytest.raises(OsmFormatError, match="some <nd>"):
+        parse_osm(_xml('<way id="1"><nd ref="1"/><nd lat="1" lon="2"/></way>'))
+
+
+def test_review_member_geometry_stays_when_the_way_has_no_node_ids() -> None:
+    extract = parse_osm(
+        _elements(
+            {"type": "way", "id": 1, "tags": {"a": "b"}},
+            {
+                "type": "relation",
+                "id": 2,
+                "members": [{"type": "way", "ref": 1, "geometry": [_P, _Q]}],
+            },
+        )
+    )
+    member = extract.relations[2].members[0]
+    assert member.geometry == (LatLon(1, 2), LatLon(3, 4))
+    assert extract.member_positions(member) == member.geometry
+    assert extract.missing_member_count == 0
+
+
+def test_review_member_positions_reads_either_place() -> None:
+    extract = parse_osm(
+        _elements(
+            {"type": "node", "id": 1, "lat": 1, "lon": 2},
+            {"type": "way", "id": 1, "nodes": [1, 9]},
+            {
+                "type": "relation",
+                "id": 3,
+                "members": [
+                    {"type": "way", "ref": 1},
+                    {"type": "node", "ref": 1},
+                    {"type": "way", "ref": 7},
+                    {"type": "relation", "ref": 3},
+                ],
+            },
+        )
+    )
+    found = [extract.member_positions(m) for m in extract.relations[3].members]
+    assert found == [(LatLon(1, 2), None), (LatLon(1, 2),), (), ()]
+
+
+@pytest.mark.parametrize("seed", [0, 1])
+def test_review_ids_are_not_hashed_as_integers(seed: int) -> None:
+    """Ids that are all equal modulo a large power of two, or modulo Python's integer hash
+    modulus, share a slot in an int-keyed dict. The held keys are bytes."""
+    modulus = 2**61 - 1
+    ids = [seed + 1 + k * modulus for k in range(4)]  # all hash equal as ints
+    assert len({hash(i) for i in ids}) == 1
+    extract = parse_osm(_elements(*[{"type": "node", "id": i, "lat": 1, "lon": 2} for i in ids]))
+    assert sorted(extract.nodes) == ids
+    held = extract.nodes._held  # type: ignore[attr-defined]
+    assert len({hash(key) for key in held}) == len(ids)
+
+
+def test_review_lookups_of_absent_or_unusable_ids_raise_key_error() -> None:
+    nodes = parse_osm(_xml(NODE)).nodes
+    for bad in (2, 2**70, "1", None):
+        with pytest.raises(KeyError):
+            nodes[bad]  # type: ignore[index]
+    assert 1 in nodes
+    assert nodes == {1: nodes[1]}
+    assert nodes.get(2) is None
+
+
+def test_review_an_extract_can_be_pickled() -> None:
+    extract = parse_osm(XML.encode())
+    again = pickle.loads(pickle.dumps(extract))  # noqa: S301 - our own bytes
+    assert again == extract
+    assert again.nodes[-3].tags == extract.nodes[-3].tags
+    assert repr(extract.nodes[1].tags) == "Tags({})"
+
+
+def test_review_an_extreme_extract_time_is_a_format_error() -> None:
+    with pytest.raises(OsmFormatError, match="extract time"):
+        parse_osm(_xml('<meta osm_base="9999-12-31T23:59:59-01:00"/>'))
+
+
+def test_review_a_directory_leaks_no_descriptor(tmp_path: Path) -> None:
+    before = os.open(tmp_path, os.O_RDONLY)
+    os.close(before)
+    for _ in range(3):
+        with pytest.raises(OsmFileError, match="not a regular file"):
+            read_osm(tmp_path)
+    after = os.open(tmp_path, os.O_RDONLY)
+    os.close(after)
+    assert after == before  # the lowest free descriptor is the same one
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
+def test_review_fifos_special_files_and_unusable_names_are_refused(tmp_path: Path) -> None:
+    fifo = tmp_path / "fifo"
+    os.mkfifo(fifo)
+    for path in (fifo, Path(os.devnull)):
+        with pytest.raises(OsmFileError, match="not a regular file"):
+            read_osm(path)
+    with pytest.raises(OsmFileError, match="file name"):
+        read_osm("a\0b.osm")
+
+
+def test_review_points_wholly_outside_the_box_are_no_geometry() -> None:
+    xml = parse_osm(
+        _xml('<relation id="1"><member type="way" ref="2"><nd/><nd/></member></relation>')
+    )
+    member = {"type": "way", "ref": 2, "role": "", "geometry": [None, None]}
+    assert xml == parse_osm(_elements({"type": "relation", "id": 1, "members": [member]}))
+    assert xml.relations[1].members[0].geometry == ()
+    assert xml.missing_member_count == 1
+
+
+def test_review_the_notice_of_an_osm_org_export_is_kept() -> None:
+    words = {"copyright": "C", "attribution": "A", "license": "L"}
+    xml = parse_osm(b'<osm copyright="C" attribution="A" license="L"/>')
+    assert xml.notice == "C; A; L"
+    assert parse_osm(_json({**words, "elements": []})).notice == "C; A; L"
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (b'{"type": "FeatureCollection", "features": []}', "GeoJSON"),
+        (b'{"features": [], "type": "FeatureCollection"}', "GeoJSON"),
+        (b'{"elements": [{"type": "count", "id": 0}]}', "out count"),
+        (b'<osm><count id="0"/></osm>', "out count"),
+        (b"\0\0\0\x0d\x0a\x09OSMHeader\x18\x00", "PBF"),
+    ],
+)
+def test_review_files_of_other_kinds_are_named(data: bytes, message: str) -> None:
+    with pytest.raises(OsmFormatError, match=message):
+        parse_osm(data)
+
+
+def test_review_one_fixture_with_everything_at_the_edges() -> None:
+    low, high = -(2**63), 2**63 - 1
+    xml = (
+        '<?xml version="1.0" encoding="utf8"?>'
+        '<osm timestamp="2020-01-01T00:00:00Z">'
+        '<meta osm_base="2024-01-31T14:00:00+02:00"/>'
+        '<bounds minlat="-90" minlon="179" maxlat="90" maxlon="-179"/>'
+        '<bounds minlat="0" minlon="0" maxlat="1" maxlon="1"/>'
+        f'<node id="{low}" lat="-90" lon="-180"/><node id="{high}" lat="90" lon="180"/>'
+        '<node id="5" lat="0" lon="180"/><node id="5" lat="0" lon="-180"/>'
+        '<node id="6"><tag k="a" v="b"/></node>'
+        '<node id="7" visible="false"/>'
+        f'<way id="30"><nd ref="{low}"/><nd ref="6" lat="1" lon="2"/><nd ref="88"/></way>'
+        '<way id="31"><nd ref="7" lat="1" lon="2"/><nd ref="77"/></way>'
+        '<way id="3"><nd ref="99"/></way>'
+        '<way id="4"><center lat="1" lon="2"/></way>'
+        '<relation id="40"><center lat="5" lon="6"/>'
+        '<member type="way" ref="30" role="r"><nd lat="-90" lon="-180"/>'
+        '<nd lat="1" lon="2"/><nd/></member><tag k="type" v="x"/></relation>'
+        "</osm>"
+    )
+    extract = parse_osm(xml.encode())
+    assert extract.timestamp == datetime(2024, 1, 31, 12, tzinfo=UTC)
+    assert extract.declared_bounds == (GeoBounds(-90, 179, 90, -179), GeoBounds(0, 0, 1, 1))
+    assert extract.nodes[low].lat_deg == -90
+    assert extract.nodes[high].lon_deg == 180
+    assert extract.merged_duplicates == 1
+    assert extract.nodes[6].tags == {"a": "b"}  # position from the way, tags from the node
+    assert 7 not in extract.nodes  # deleted stays deleted
+    assert extract.skipped_deleted == 1
+    assert extract.ways[4].center == LatLon(1, 2)  # an element with only a centre is kept
+    assert extract.incomplete_way_ids == (3, 4, 30, 31)
+    relation = extract.relations[40]
+    assert relation.tags == {"type": "x"}
+    assert relation.center == LatLon(5, 6)
+    assert relation.members[0].geometry == ()
+
+
+@pytest.mark.parametrize("kind", ["node", "way", "relation"])
+def test_review_an_id_cannot_return_after_a_deleted_element(kind: str) -> None:
+    live = {"node": _n(), "way": _w(), "relation": _r()}[kind]
+    gone = {"type": kind, "id": 1, "visible": False}
+    with pytest.raises(OsmFormatError, match="deleted"):
+        parse_osm(_elements(gone, live))
+
+
+def test_review_positions_a_resolution_step_apart_are_two_positions() -> None:
+    with pytest.raises(OsmFormatError, match="position"):
+        parse_osm(_elements(_n(), _n(lat=1.0000001)))

@@ -68,7 +68,7 @@ def test_a_real_extract_equals_an_independent_count_of_its_text() -> None:
     assert (extract.skipped_deleted, extract.skipped_stubs) == (0, 0)
 
     used = {r for way in refs.values() for r in way}
-    assert extract.missing_node_ids == used - set(positions)
+    assert extract.missing_node_ids == tuple(sorted(used - set(positions)))
     known = {"node": set(positions), "way": set(refs), "relation": set(members)}
     assert extract.missing_member_count == sum(
         ref not in known[kind] for found in members.values() for kind, ref, _ in found

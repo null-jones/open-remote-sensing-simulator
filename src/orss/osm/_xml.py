@@ -88,7 +88,7 @@ class _Handler:
     # ---------------------------------------------------------------- events
 
     def declaration(self, version: str, encoding: str | None, standalone: int) -> None:
-        if encoding is not None and encoding.lower() not in ("utf-8", "us-ascii"):
+        if encoding is not None and encoding.lower() not in ("utf-8", "utf8", "us-ascii"):
             raise self.builder.fail(f"encoding {short(encoding)} is not supported; use UTF-8")
 
     def doctype(self, *args: object) -> None:
@@ -124,6 +124,9 @@ class _Handler:
             raise self.builder.fail(f"the root element is <{short(tag)[1:-1]}>, not <osm>")
         if "generator" in attributes:
             self.builder.generator = self.builder.text(attributes["generator"])
+        for key in ("copyright", "attribution", "license"):
+            self.builder.add_notice(attributes.get(key, ""))
+        self.builder.set_timestamp(attributes.get("timestamp", ""))  # planet files
 
     def _top(self, tag: str, attributes: dict[str, str]) -> None:
         if tag in _ELEMENTS:
@@ -149,6 +152,10 @@ class _Handler:
             self.builder.set_timestamp(attributes.get("osm_base", ""))
         elif tag in ("note", "remark", "error"):
             self.text, self.text_length = [], 0
+        elif tag == "count":
+            raise self.builder.fail(
+                "an 'out count' reply holds no map data; query with 'out body' or 'out geom'"
+            )
         else:
             raise self.builder.fail(f"<{short(tag)[1:-1]}> is not an OSM element ORSS reads")
 
@@ -165,9 +172,10 @@ class _Handler:
             builder.tag(element.tags, key, self._attribute(attributes, "v", tag))
         elif tag == "nd" and kind == "way":
             builder.reference()
-            if len(element.node_ids) >= limits.MAX_WAY_NODES:
+            if len(element.geometry) >= limits.MAX_WAY_NODES:
                 raise builder.over("nodes in one way", "MAX_WAY_NODES", limits.MAX_WAY_NODES)
-            element.node_ids.append(self._id(attributes, "ref", tag))
+            if "ref" in attributes:  # "out ids geom" and "out tags geom" give points only
+                element.node_ids.append(self._id(attributes, "ref", tag))
             element.geometry.append(self._position(attributes, tag))
         elif tag == "member" and kind == "relation":
             self._member(element, attributes)
@@ -212,7 +220,7 @@ class _Handler:
             text = " ".join("".join(self.text).split())
             self.text = None
             if tag == "note":
-                self.builder.notice = self.builder.text(text)
+                self.builder.add_notice(text)
             else:
                 raise OsmIncompleteError(
                     f"{self.builder.name}: {self.where()}: the server reports {short(text)}; "
@@ -227,6 +235,8 @@ class _Handler:
         elif kind == "node":
             self.builder.node(element.id, element.position, element.tags)
         elif kind == "way":
+            if element.node_ids and len(element.node_ids) != len(element.geometry):
+                raise self.builder.fail("some <nd> of the way have a 'ref' and some do not")
             self.builder.way(
                 element.id, element.node_ids, element.geometry, element.tags, element.center
             )

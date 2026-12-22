@@ -43,7 +43,8 @@ class LatLon(NamedTuple):
 
 
 class GeoBounds(NamedTuple):
-    """A latitude and longitude box in degrees (it does not cross the antimeridian)."""
+    """A latitude and longitude box in degrees. A declared box with ``min_lon_deg`` above
+    ``max_lon_deg`` crosses the antimeridian."""
 
     min_lat_deg: float
     min_lon_deg: float
@@ -64,21 +65,26 @@ class OsmNode:
 @dataclass(frozen=True, slots=True)
 class OsmWay:
     """An ordered list of node ids, which may repeat (a closed way) and may name nodes the
-    extract does not hold. ``center`` is set only if the file gives one (``out center``)."""
+    extract does not hold. ``center`` is set only if the file gives one (``out center``).
+
+    ``geometry`` is non-empty only when the file gives points but no node ids (``out ids
+    geom``, ``out tags geom``); ``node_ids`` is then empty. ``None`` marks a point left out.
+    """
 
     id: int
     node_ids: tuple[int, ...]
     tags: Mapping[str, str]
     center: LatLon | None = None
+    geometry: tuple[LatLon | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class OsmMember:
     """One member of a relation.
 
-    ``geometry`` is non-empty only for a way member that the extract does not hold as an
-    element but whose points the file gives (``out geom``); ``None`` marks a point the file
-    leaves out.
+    ``geometry`` is non-empty only for a way member whose points the file gives
+    (``out geom``) and which the extract does not hold as a way with node ids; ``None`` marks
+    a point left out. Use :meth:`OsmExtract.member_positions` to read either place.
     """
 
     kind: MemberKind
@@ -100,7 +106,8 @@ class OsmRelation:
 
 @dataclass(frozen=True, slots=True)
 class OsmExtract:
-    """A saved extract. The mappings are read-only and keyed by element id.
+    """A saved extract. The mappings are read-only, keyed by element id and safe against ids
+    chosen to collide; a ``dict`` or ``set`` built from the ids of an untrusted file is not.
 
     Attributes:
         declared_bounds: the boxes the file itself declares (often none for Overpass).
@@ -112,8 +119,9 @@ class OsmExtract:
             relation with no references and no tags.
         merged_duplicates: copies of an element already read (same id, agreeing content) that
             were merged into it.
-        missing_node_ids: ids that ways refer to but the extract does not hold.
-        incomplete_way_ids: ways with a missing node or with no nodes at all, ascending.
+        missing_node_ids: ids that ways refer to but the extract does not hold, ascending.
+        incomplete_way_ids: ways with a missing node, or with neither node ids nor complete
+            geometry, ascending.
         missing_member_count: relation members that are neither held nor given as complete
             geometry.
         incomplete_relation_ids: relations with such a member (direct members only) or with
@@ -130,7 +138,7 @@ class OsmExtract:
     skipped_deleted: int = 0
     skipped_stubs: int = 0
     merged_duplicates: int = 0
-    missing_node_ids: frozenset[int] = frozenset()
+    missing_node_ids: tuple[int, ...] = ()
     incomplete_way_ids: tuple[int, ...] = ()
     missing_member_count: int = 0
     incomplete_relation_ids: tuple[int, ...] = ()
@@ -139,14 +147,30 @@ class OsmExtract:
     licence_url: str = field(default=LICENCE_URL)
 
     def way_positions(self, way_id: int) -> tuple[LatLon | None, ...]:
-        """The positions of a held way's nodes in order, ``None`` where a node is missing."""
-        found = (self.nodes.get(i) for i in self.ways[way_id].node_ids)
+        """The positions along a held way, ``None`` where one is missing."""
+        way = self.ways[way_id]
+        if not way.node_ids:
+            return way.geometry
+        found = (self.nodes.get(i) for i in way.node_ids)
         return tuple(None if n is None else LatLon(n.lat_deg, n.lon_deg) for n in found)
 
+    def member_positions(self, member: OsmMember) -> tuple[LatLon | None, ...]:
+        """The positions of a way or node member, wherever the file put them: on the member,
+        or on the held element. Empty for a relation member or one that is not there."""
+        if member.geometry:
+            return member.geometry
+        if member.kind == "way" and member.ref in self.ways:
+            return self.way_positions(member.ref)
+        if member.kind == "node" and (node := self.nodes.get(member.ref)) is not None:
+            return (LatLon(node.lat_deg, node.lon_deg),)
+        return ()
+
     def bounds(self) -> GeoBounds | None:
-        """The box around every position held (nodes and member geometry); ``None`` if there
-        is none. Longitudes are not wrapped at the antimeridian."""
+        """The box around every position held (nodes, way and member geometry); ``None`` if
+        there is none. Longitudes are not wrapped at the antimeridian."""
         points = [LatLon(n.lat_deg, n.lon_deg) for n in self.nodes.values()]
+        for way in self.ways.values():
+            points.extend(p for p in way.geometry if p is not None)
         for relation in self.relations.values():
             for member in relation.members:
                 points.extend(p for p in member.geometry if p is not None)
@@ -161,8 +185,8 @@ class OsmExtract:
         lines = []
         if self.incomplete_way_ids:
             lines.append(
-                f"{len(self.incomplete_way_ids)} way(s) are incomplete: "
-                f"{len(self.missing_node_ids)} referenced node(s) are not in the extract"
+                f"{len(self.incomplete_way_ids)} way(s) are incomplete "
+                f"({len(self.missing_node_ids)} referenced node(s) are not in the extract)"
             )
         if self.incomplete_relation_ids:
             lines.append(
