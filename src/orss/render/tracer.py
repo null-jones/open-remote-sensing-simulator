@@ -20,14 +20,14 @@ sides; or the terrain mesh of :mod:`orss.render.terrain`, if the scene has one.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, fields, replace
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orss.atmosphere.model import SkyBasis
-from orss.render import specular
+from orss.render import glint, specular
 from orss.render.camera import Camera
 from orss.render.geometry import Geometry
 from orss.render.gloss import TABLE_SIZE
@@ -53,6 +53,8 @@ SurfaceShares = tuple[NDArray[np.int64], NDArray[np.int64], FloatArray]
 
 #: offset of a spawned ray from its surface, relative to 1 m + the largest coordinate
 RAY_OFFSET = 2.0**-20
+#: stands for the infinite density of a mirror's direction in the sky's MIS weight
+MIRROR_DENSITY = 1e30
 
 
 def _dot(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -94,6 +96,10 @@ class TraceSettings:
     buffer_limit: int = 2_000_000
     noise_sub_nets: bool = False  # draw each group as its own net, for calibrating the estimate
     surface_shares: bool = False  # keep which spectra each pixel sees, for surface reflectance
+    #: angular radius of the sun's disc for glass and bare metal, degrees; 0: a point
+    sun_radius_deg: float = glint.sun_angular_radius_deg()
+    #: after a diffuse bounce, trace Fresnel surfaces no smoother than CAUSTIC_ALPHA (biased)
+    caustic_roughening: bool = True
 
 
 #: groups that each pixel's samples are split into for the noise estimate
@@ -135,6 +141,7 @@ class _Paths:
     symbols: np.ndarray  # (n, L) uint16
     length: NDArray[np.int32]
     pdf: Float32  # density of the direction, if it was sampled at a surface
+    diffused: NDArray[np.bool_]  # has bounced off something that is not a sharp mirror
 
     def take(self, index: np.ndarray) -> _Paths:
         return _Paths(
@@ -146,6 +153,7 @@ class _Paths:
             self.symbols[index],
             self.length[index],
             self.pdf[index],
+            self.diffused[index],
         )
 
 
@@ -377,10 +385,12 @@ def trace_block(
     rng: np.random.Generator,
     block: tuple[int, int, int, int],
     noise_spectra: np.ndarray | None = None,
+    check: Callable[[], None] | None = None,
 ) -> TraceResult:
     """Trace the pixels of ``block`` = (row, col, rows, cols).
 
-    ``sun`` is the unit vector towards the sun; ``sky`` the bases, isotropic first.
+    ``sun`` is the unit vector towards the sun; ``sky`` the bases, isotropic first. ``check``
+    is called before every bounce and stops the block by raising; it changes no result.
 
     ``noise_spectra`` ``(symbols, wavelengths)`` asks for a noise estimate: with at least
     :data:`NOISE_GROUPS` samples per pixel the records are also summed in that many groups of
@@ -407,6 +417,9 @@ def trace_block(
         if scene.layered is not None and scene.layered.picks
         else None
     )
+    sun_net = None
+    if scene.materials.has_specular:
+        sun_net = ScrambledNet(rng, n_pix * nets, -(-spp // nets))
 
     batches = range(0, spp, settings.samples_per_batch)
     # a child generator per batch: its numbers do not depend on earlier batches
@@ -433,9 +446,12 @@ def trace_block(
         first_direction: Float32 | None = direction_net.points(net_pixel, point)
         first_sky: Float32 | None = sky_net.points(net_pixel, point)
         first_pick = None if pick_net is None else pick_net.points(net_pixel, point)[:, 0]
+        first_sun: Float32 | None = None if sun_net is None else sun_net.points(net_pixel, point)
         for bounce in range(settings.max_depth + 1):
             if not len(paths.pixel):
                 break
+            if check is not None:
+                check()
             index, surface = tracer.hits(paths.origin, paths.direction)
             if bounce == 0 and scene.terrain is not None:
                 # a camera ray that meets the ground from below has come past its edge
@@ -467,6 +483,9 @@ def trace_block(
             if bounce == 0 and first_direction is not None and first_sky is not None:
                 stratified, first_direction = first_direction[index], None
                 stratified_sky, first_sky = first_sky[index], None
+            stratified_sun = None
+            if bounce == 0 and first_sun is not None:
+                stratified_sun, first_sun = first_sun[index], None
             parts: list[Part] = []
             if scene.layered is not None:
                 xy = surface.point[:, :2] + scene.geometry.origin_m[:2]
@@ -488,6 +507,7 @@ def trace_block(
                 stratified_sky,
                 parts,
                 spare,
+                stratified_sun,
             )
         histories.compact()
 
@@ -526,6 +546,7 @@ def _camera_paths(
         np.zeros((count, 0), SYMBOL),
         np.zeros(count, np.int32),
         np.zeros(count, np.float32),
+        np.zeros(count, bool),
     )
 
 
@@ -541,11 +562,14 @@ def _scatter(
     stratified_sky: Float32 | None,
     parts: list[Part],
     spare: np.random.Generator | None,
+    stratified_sun: Float32 | None,
 ) -> _Paths:
     """Record the lights at this vertex and sample the next ray; returns the surviving paths."""
     table = tracer.scene.materials
     settings = tracer.settings
     material = surface.material
+    if table.has_specular and settings.caustic_roughening:
+        material = np.where(paths.diffused, table.caustic_twin[material], material)
     kind = table.kind[material]
     # both normals towards the side the ray came from
     back = _dot(surface.geometric, paths.direction) > 0
@@ -585,8 +609,18 @@ def _scatter(
         reflected[index] = True
         # a camera path's weight is 1, so here ``weight`` is the factor of the scale map
         truth.first_hit(paths.pixel // truth.groups, surface, reflected & lit, mix, parts, weight)
+    fresnel = np.flatnonzero(kind == SPECULAR)
+    if len(fresnel):
+        assert spare is not None  # noqa: S101 - the table has such a material
+        index = index[kind[index] != SPECULAR]  # they see the disc instead
     share = np.full((len(index), 1), 1.0 / settings.samples_per_pixel, np.float32)
     _light_records(tracer, histories, vertex, index, sun[index], 0, share)
+    if len(fresnel):
+        numbers = stratified_sun
+        if numbers is None:
+            assert spare is not None  # noqa: S101
+            numbers = spare.random((len(material), 2), dtype=np.float32)
+        _glint(tracer, histories, vertex, surface.point, fresnel, numbers)
 
     # the sky, sampled towards its bright parts and weighted against surface sampling (MIS)
     if tracer.sky_importance is not None:
@@ -615,10 +649,10 @@ def _scatter(
         u[:, :2] = stratified
     new_direction, symbol, factor = _sample(table, material, symbol, shading, wo, cos_o, u, rng)
     extra = None
-    fresnel = np.flatnonzero(kind == SPECULAR)
+    sharp = np.zeros(len(material), bool)
     if len(fresnel):
         assert spare is not None  # noqa: S101 - the table has such a material
-        sampled, chosen_symbols, gain = specular.sample(
+        sampled, chosen_symbols, gain, sharp[fresnel] = specular.sample(
             table,
             material[fresnel],
             shading[fresnel],
@@ -660,6 +694,8 @@ def _scatter(
             new_direction[index],
             cos_o[index],
         )
+        # a mirror's direction has no density: next-event estimation can never draw it
+        pdf[sharp[index] & (table.alpha[material[index]] == 0)] = MIRROR_DENSITY
     return _Paths(
         paths.pixel[index],
         origin,
@@ -669,7 +705,74 @@ def _scatter(
         symbols,
         length,
         pdf,
+        paths.diffused[index] | ~sharp[index],
     )
+
+
+def _glint(
+    tracer: _Tracer,
+    histories: _Recorder,
+    vertex: _Vertex,
+    point: FloatArray,
+    fresnel: np.ndarray,
+    numbers: Float32,
+) -> None:
+    """The sun at Fresnel vertices, as a disc.
+
+    A rough surface takes one direction of the disc per sample, weighted as the point sun
+    would be with the BSDF there. A smooth one mirrors the view: it sees the disc's radiance
+    or nothing, and its interior (a pane's) takes the disc direction like a rough one.
+    """
+    settings, table = tracer.settings, tracer.scene.materials
+    n = len(vertex.material)
+    towards = np.broadcast_to(tracer.sun32, vertex.shading.shape).copy()
+    if settings.sun_radius_deg > 0:
+        towards[fresnel] = glint.disc_directions(
+            tracer.sun, settings.sun_radius_deg, numbers[fresnel]
+        )
+    selected = np.zeros(n, bool)
+    selected[fresnel] = True
+    index, _ = _visible(
+        tracer,
+        vertex,
+        point,
+        towards,
+        ground_above=tracer.sun32[2] > 0,
+        edge_kind=0,
+        only=selected,
+    )
+    index = index[towards[index, 2] > 0]  # the part of the disc above the horizon
+    share = np.full((len(index), 1), 1.0 / settings.samples_per_pixel, np.float32)
+    _light_records(tracer, histories, vertex, index, towards[index], 0, share)
+
+    smooth = fresnel[table.alpha[vertex.material[fresnel]] == 0]
+    if not len(smooth) or settings.sun_radius_deg <= 0:
+        return
+    towards[smooth] = specular.reflected_about(vertex.shading[smooth], vertex.wo[smooth])
+    # the angle to the sun, from the chord: a cosine would lose it at this size
+    chord = np.linalg.norm(towards[smooth].astype(np.float64) - tracer.sun, axis=1)
+    inside = smooth[chord <= 2.0 * math.sin(math.radians(settings.sun_radius_deg) / 2)]
+    selected[:] = False
+    selected[inside] = True
+    index, _ = _visible(
+        tracer,
+        vertex,
+        point,
+        towards,
+        ground_above=tracer.sun32[2] > 0,
+        edge_kind=0,
+        only=selected,
+    )
+    if not len(index):
+        return
+    paths = vertex.paths.take(index)
+    seen = vertex.weight[index] * np.float32(
+        glint.disc_radiance_factor(settings.sun_radius_deg) / settings.samples_per_pixel
+    )
+    for symbols, factor in specular.mirror(table, vertex.material[index], vertex.cos_o[index]):
+        _record(
+            tracer, histories, paths, symbols[:, 0], 0, (seen * factor.astype(np.float32))[:, None]
+        )
 
 
 @dataclass
@@ -696,6 +799,7 @@ def _visible(
     towards: np.ndarray,
     ground_above: bool,
     edge_kind: int,
+    only: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """``(index, lit)``: the vertices a light from ``towards`` reaches, and the same as a mask.
 
@@ -705,7 +809,8 @@ def _visible(
     side = _dot(vertex.geometric, towards)
     reflects = (side > 0) & (cosine > 0)
     passes = (vertex.kind == LEAF) & (side < 0) & (cosine < 0)
-    need = np.flatnonzero(reflects | passes)
+    wanted = reflects | passes
+    need = np.flatnonzero(wanted if only is None else wanted & only)
     lit = np.zeros(len(vertex.material), bool)
     if len(need):
         direction = np.ascontiguousarray(towards[need], np.float32)

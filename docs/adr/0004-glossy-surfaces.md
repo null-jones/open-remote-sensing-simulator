@@ -151,3 +151,9 @@ These are clean, smooth metals. Weathered zinc or rusted steel are not metals op
 - Section 4's `R + T²ρ ≤ 1` also holds for rough panes: by quadrature the albedo stays below 1.001 with `ρ` = 1 and the bounces below (`n` 1.3–2.4). No change to the interior weighting is needed.
 - Sampling needs a third density, for the energy lobe: it peaks near grazing, and visible normals and cosine alone give sample weights of several hundred on a nearly smooth surface.
 - Section 4 dropped the bounces between pane and interior. They are now included as `ρ/(1 − ρ F̄)`, `F̄` the pane's cosine-weighted mean reflectance (about 3 % at `ρ` = 0.2, which greenhouses have).
+
+## Note, 2026-12-22 (WP-1.15c)
+
+- **`alpha` = 0 is allowed** besides [0.01, 1] (changes section 1; approved). Float glass is flatter than 0.01: slope errors of a few milliradians against the sun's 4.7 mrad. The mirror direction is followed exactly and tested against the disc; there is no energy lobe. Values between 0 and 0.01 stay refused.
+- The adjacency clip applies **only to scenes with glass or metal**, so that other scenes keep the same bytes. **Known inconsistency:** light above 1/π also comes from interreflection between matt surfaces and from highlights on glossy paint, and it enters the adjacency mean unclipped or clipped depending on whether there is glass or metal somewhere in the scene. Measured in the worn car park (192 × 256 pixels, 64 samples, two sun directions): without glass or metal no pixel exceeds 1/π, the largest `K_dir` being 0.63/π with the sun mirrored into the view. With its windscreens as glass (`alpha` 0.02) and the sun mirrored, 1476 of 49 152 pixels glint and the clip removes up to 68 % of the image's mean `K_dir`, which would otherwise have entered the surroundings' light.
+- The switch for caustic roughening is a renderer setting; a field in the run document can follow when documents can make these materials.

@@ -1,0 +1,299 @@
+"""The fixed labels of a dataset, and the vehicle annotations of one chip.
+
+A run numbers its classes and materials per scene. A dataset needs the same numbers in every
+chip: :data:`CLASSES` and :data:`SURFACES`, with :data:`NO_LABEL` where nothing is known.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from numpy.typing import NDArray
+from PIL import Image, ImageDraw
+
+from orss.errors import OrssError
+from orss.render.assets import AssetFiles
+from orss.render.camera import Camera
+from orss.render.geometry import (
+    TriangleMesh,
+    box_mesh,
+    cylinder_mesh,
+    plane_mesh,
+    sphere_mesh,
+    transform_matrix,
+)
+from orss.render.meshio import load_mesh
+from orss.scene.spec.models import Box, Cylinder, Mesh, Plane, SceneSpec, Sphere
+
+__all__ = [
+    "CLASSES",
+    "MIN_VISIBLE_PX",
+    "NO_LABEL",
+    "SURFACES",
+    "Silhouette",
+    "VehicleLabel",
+    "class_map",
+    "ground_classes",
+    "silhouettes",
+    "surface_abundance",
+    "surface_map",
+    "uncompressed_rle",
+    "vehicle_labels",
+]
+
+CLASSES = (
+    "ground",
+    "vegetation",
+    "vehicle",
+    "building",
+    "tree",
+    "shrub",
+    "kerb",
+    "island",
+    "pole",
+    "bench",
+)
+"""Class ids of ``mask_class``: the position in this tuple."""
+
+SURFACES = ("asphalt", "concrete", "paint", "grass", "soil", "foliage", "roof", "other")
+"""Surface ids of ``mask_surface`` and the order of the abundance layers."""
+
+NO_LABEL = 255
+MIN_VISIBLE_PX = 20
+"""Vehicles with fewer visible pixels are marked ``iscrowd``."""
+
+_SUPERSAMPLE = 4
+# Material names without the ``illustrative_`` prefix of hand-drawn spectra. Cracks, their
+# sealant and oil lie on the pavement and count as it; grime does on the ground only.
+_SURFACE_OF = {
+    "asphalt": ("asphalt", "asphalt_polished", "asphalt_patch", "crack", "crack_shade",
+                "sealant", "oil"),
+    "concrete": ("concrete", "concrete_new"),
+    "paint": ("line_paint", "white_paint", "yellow_paint"),
+    "grass": ("grass_lush", "grass_thin", "grass_dry", "thatch"),
+    "soil": ("soil", "dirt"),
+    "foliage": ("leaves", "needles", "weeds"),
+    "roof": ("roof",),
+    "other": ("aluminium", "bark", "car_black", "car_blue", "car_brown", "car_dirt",
+              "car_green", "car_grey", "car_red", "car_silver", "car_white", "car_yellow",
+              "fabric", "galvanised", "glass", "litter", "metal", "plastic", "rubber"),
+}  # fmt: skip
+_SURFACE_INDEX = {m: SURFACES.index(s) for s, names in _SURFACE_OF.items() for m in names}
+_SURFACE_INDEX["grime"] = SURFACES.index("asphalt")  # on the ground; see surface_abundance
+
+
+def surface_index(material: str) -> int:
+    """The place in :data:`SURFACES` of a recipe material.
+
+    Raises:
+        OrssError: a material the dataset has no surface group for.
+    """
+    name = material.removeprefix("illustrative_")
+    if name not in _SURFACE_INDEX:
+        raise OrssError(
+            f"material {material!r} has no surface group; add it to orss.factory.labels"
+        )
+    return _SURFACE_INDEX[name]
+
+
+def class_map(mask: NDArray[Any], names: Mapping[str, str]) -> NDArray[np.uint8]:
+    """A run's ``class_mask`` with the ids of :data:`CLASSES`; ``names`` is the run's table of
+    id to name. Pixels below 0 (nothing seen) become :data:`NO_LABEL`.
+
+    Raises:
+        OrssError: a class that is not in :data:`CLASSES`.
+    """
+    out = np.full(mask.shape, NO_LABEL, np.uint8)
+    for key, name in names.items():
+        if name not in CLASSES:
+            raise OrssError(f"class {name!r} is not one of the dataset's: {', '.join(CLASSES)}")
+        out[mask == int(key)] = CLASSES.index(name)
+    return out
+
+
+def surface_abundance(
+    abundance: NDArray[Any], materials: list[str], ground: NDArray[np.bool_]
+) -> NDArray[np.float32]:
+    """``(rows, columns, len(SURFACES))``: the run's abundances ``(rows, columns, materials)``
+    summed by surface group (fractions of the pixel). Grime counts as asphalt in ``ground``
+    pixels and as ``other`` on objects."""
+    out = np.zeros((*abundance.shape[:2], len(SURFACES)), np.float32)
+    for i, material in enumerate(materials):
+        if material.removeprefix("illustrative_") == "grime":
+            out[:, :, SURFACES.index("asphalt")] += np.where(ground, abundance[:, :, i], 0)
+            out[:, :, SURFACES.index("other")] += np.where(ground, 0, abundance[:, :, i])
+        else:
+            out[:, :, surface_index(material)] += abundance[:, :, i]
+    return out
+
+
+def surface_map(grouped: NDArray[np.float32]) -> NDArray[np.uint8]:
+    """The surface group with the largest share of each pixel (the first of equals), or
+    :data:`NO_LABEL` where nothing is seen."""
+    out = np.argmax(grouped, axis=2).astype(np.uint8)
+    out[grouped.sum(axis=2) <= 0] = NO_LABEL
+    return out
+
+
+@dataclass(frozen=True)
+class Silhouette:
+    """An object as the camera would see it with nothing in front of it, in pixels (not whole
+    numbers: covered area). ``inside_px`` is the part within the image."""
+
+    full_px: float
+    inside_px: float
+
+
+def _mesh(scene: SceneSpec, name: str, files: AssetFiles, loaded: dict[str, TriangleMesh]) -> Any:
+    geometry = scene.objects[name].geometry
+    size = np.ones(3)
+    if isinstance(geometry, Box):
+        return box_mesh(), np.array(geometry.size_m)
+    if isinstance(geometry, Plane):
+        return plane_mesh(), np.array([*geometry.size_m, 1.0])
+    if isinstance(geometry, Sphere):
+        return sphere_mesh(3), np.full(3, geometry.radius_m)
+    if isinstance(geometry, Cylinder):
+        r = geometry.radius_m
+        return cylinder_mesh(), np.array([r, r, geometry.height_m])
+    assert isinstance(geometry, Mesh)  # noqa: S101 - the last kind
+    path = geometry.path
+    if path not in loaded:
+        folder = path.rpartition("/")[0]
+        loaded[path] = load_mesh(
+            files.read(path),
+            path,
+            lambda other: files.read(f"{folder}/{other}" if folder else other),
+        )
+    return loaded[path], size
+
+
+def _area(filled: NDArray[np.bool_]) -> NDArray[np.float32]:
+    """The area each filled cell stands for. Filling a polygon takes the cells its edges pass
+    through whole, about half a cell too much along the outline, so edge cells count half."""
+    padded = np.pad(filled, 1)
+    inner = padded[:-2, 1:-1] & padded[2:, 1:-1] & padded[1:-1, :-2] & padded[1:-1, 2:]
+    return np.where(filled, np.where(inner, 1.0, 0.5), 0.0).astype(np.float32)
+
+
+def silhouettes(
+    scene: SceneSpec, assets_dir: Path, camera: Camera, instance_ids: list[int]
+) -> dict[int, Silhouette]:
+    """The unobstructed silhouette of each instance: its triangles, placed as the scene places
+    them, projected and filled (at 4 times the resolution, over an area that holds all of
+    them, also where it lies outside the image)."""
+    files = AssetFiles(assets_dir)
+    loaded: dict[str, TriangleMesh] = {}
+    out = {}
+    for wanted in instance_ids:
+        polygons = []
+        for name, obj in scene.objects.items():
+            if obj.instance_id != wanted:
+                continue
+            mesh, size = _mesh(scene, name, files, loaded)
+            t = obj.transform
+            matrix = transform_matrix(t.translation_m, t.rotation_deg, t.scale)
+            matrix[:, :3] *= size
+            placed = mesh.vertices @ matrix[:, :3].T + matrix[:, 3]
+            polygons.append(camera.project(placed)[0][mesh.faces])
+        if not polygons:
+            raise OrssError(f"the scene has no object with instance id {wanted}")
+        triangles = np.concatenate(polygons) * _SUPERSAMPLE
+        low = np.floor(triangles.min(axis=(0, 1))).astype(int)
+        high = np.ceil(triangles.max(axis=(0, 1))).astype(int)
+        canvas = Image.new("1", (int(high[0] - low[0]) + 1, int(high[1] - low[1]) + 1))
+        draw = ImageDraw.Draw(canvas)
+        for triangle in triangles - low:
+            draw.polygon([(float(x), float(y)) for x, y in triangle], fill=1)
+        covered = _area(np.asarray(canvas))
+        x0, y0 = -low
+        width, height = camera.cols * _SUPERSAMPLE, camera.rows * _SUPERSAMPLE
+        inside = covered[max(y0, 0) : max(y0 + height, 0), max(x0, 0) : max(x0 + width, 0)]
+        out[wanted] = Silhouette(
+            float(covered.sum()) / _SUPERSAMPLE**2, float(inside.sum()) / _SUPERSAMPLE**2
+        )
+    return out
+
+
+def ground_classes(
+    classes: NDArray[np.uint8], surfaces: NDArray[np.uint8], ground: NDArray[np.bool_]
+) -> NDArray[np.uint8]:
+    """``classes`` with the ground object's pixels classed by what they show, not by what the
+    recipe calls its ground: ``vegetation`` where the surface group (:func:`surface_map`) is
+    grass or foliage, else ``ground``. Pixels of other objects and :data:`NO_LABEL` stay."""
+    plants = np.isin(surfaces, [SURFACES.index("grass"), SURFACES.index("foliage")])
+    chosen = ground & (classes != NO_LABEL)
+    out = classes.copy()
+    out[chosen & plants] = CLASSES.index("vegetation")
+    out[chosen & ~plants] = CLASSES.index("ground")
+    return out
+
+
+def uncompressed_rle(mask: NDArray[np.bool_]) -> dict[str, list[int]]:
+    """COCO's uncompressed run lengths: column by column, starting with a run of zeros."""
+    flat = np.concatenate([[False], mask.ravel(order="F")])
+    changes = np.flatnonzero(np.diff(flat)) if flat.size > 1 else np.array([], int)
+    edges = np.concatenate([[0], changes, [mask.size]])
+    return {"size": [int(mask.shape[0]), int(mask.shape[1])], "counts": np.diff(edges).tolist()}
+
+
+@dataclass(frozen=True)
+class VehicleLabel:
+    """One vehicle that the chip shows. ``visible_fraction`` is the visible pixels over the
+    whole unobstructed silhouette, so it falls with cover by other objects and with the image
+    edge; ``inside_fraction`` is the part of that silhouette within the image."""
+
+    instance_id: int
+    name: str
+    bbox: tuple[int, int, int, int]
+    segmentation: Mapping[str, list[int]]
+    visible_px: int
+    visible_fraction: float
+    inside_fraction: float
+    truncated: bool
+    iscrowd: bool
+
+
+def vehicle_labels(
+    instance_mask: NDArray[Any], scene: SceneSpec, assets_dir: Path, camera: Camera
+) -> list[VehicleLabel]:
+    """The vehicles with at least one visible pixel, by instance id. Vehicles outside the
+    image, or wholly hidden, are not listed."""
+    named = {
+        obj.instance_id: name
+        for name, obj in scene.objects.items()
+        if obj.semantic_class == "vehicle"
+    }
+    present = sorted(set(np.unique(instance_mask).tolist()) & set(named))
+    found = silhouettes(scene, assets_dir, camera, present)
+    out = []
+    for instance in present:
+        mask = instance_mask == instance
+        rows, columns = np.flatnonzero(mask.any(axis=1)), np.flatnonzero(mask.any(axis=0))
+        count = int(mask.sum())
+        whole = found[instance]
+        inside = min(whole.inside_px / whole.full_px, 1.0)
+        out.append(
+            VehicleLabel(
+                instance,
+                named[instance],
+                (
+                    int(columns[0]),
+                    int(rows[0]),
+                    int(columns[-1] - columns[0] + 1),
+                    int(rows[-1] - rows[0] + 1),
+                ),
+                uncompressed_rle(mask),
+                count,
+                round(min(count / whole.full_px, 1.0), 4),
+                round(inside, 4),
+                inside < _WHOLE,
+                count < MIN_VISIBLE_PX,
+            )
+        )
+    return out
+
+
+_WHOLE = 0.995

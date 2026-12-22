@@ -25,6 +25,10 @@ lobe (Heitz, JCGT 7(4), 2018, as spherical caps: Dupuy and Benyoub, CGF 42(8), 2
 between two nodes one node, in proportion to its weight. Each term has its own density in the
 mixture, so ``factor`` stays bounded: without the second one, a nearly smooth surface seen near
 grazing would meet the term, which peaks near grazing, with weights of several hundred.
+**Smooth surfaces** (``alpha`` 0) have a mirror instead of the lobe: it is followed by
+sampling and, for the sun's disc, by testing whether the mirror direction falls inside
+(:mod:`orss.render.glint`).
+
 All functions take and return unit vectors in world axes; angles are only cosines.
 """
 
@@ -48,7 +52,9 @@ __all__ = [
     "lookup_g",
     "lost_albedo_table",
     "mean_reflectance",
+    "mirror",
     "multiple_cdf",
+    "reflected_about",
     "sample",
     "terms",
 ]
@@ -113,7 +119,10 @@ def _lobe_albedo_table(alpha: float) -> FloatArray:
 
 def lost_albedo_table(alpha: float) -> tuple[FloatArray, float]:
     """``(g, n)``: ``g = 1 - E`` (less a margin of 0.001, above the error of interpolation) at
-    ``mu = t^2``, and ``n = 2 int g mu dmu`` of its interpolant."""
+    ``mu = t^2``, and ``n = 2 int g mu dmu`` of its interpolant. A smooth surface loses
+    nothing."""
+    if alpha == 0:
+        return np.zeros(TABLE_SIZE), 0.0
     g = 1.0 - np.clip(_lobe_albedo_table(alpha) + MARGIN, 0.0, 1.0)
     t = (np.arange(20_000) + 0.5) / 20_000
     values = np.interp(t, np.linspace(0.0, 1.0, TABLE_SIZE), g)
@@ -232,10 +241,14 @@ class _Hit:
         self.cos_i = _dot(n, i)
         self.cos_d = np.clip(_dot(o, h), 0.0, 1.0)
         a2 = table.alpha[material].astype(np.float64) ** 2
+        #: perfectly smooth: the lobe is a mirror, which no chosen pair of directions meets
+        self.smooth = a2 == 0
+        a2 = np.where(self.smooth, 1.0, a2)
         cos_h = np.clip(_dot(n, h), 0.0, 1.0)
         d = a2 / (math.pi * (cos_h**2 * (a2 - 1) + 1) ** 2)
         up = self.cos_i > 0
-        visible = d * _g1(self.cos_o, a2) / (4.0 * self.cos_o)  # the density of the lobe
+        # the density of the lobe
+        visible = np.where(self.smooth, 0.0, d * _g1(self.cos_o, a2) / (4.0 * self.cos_o))
         self.lobe = np.where(up, visible * _g1(self.cos_i, a2), 0.0)
         g_o = lookup_g(table, self.row, self.cos_o)
         norm = table.gloss_norm[self.row]
@@ -343,8 +356,11 @@ def sample(
     u: np.ndarray,
     cosine_direction: np.ndarray,
     v: np.ndarray,
-) -> tuple[NDArray[np.float32], IntArray, FloatArray]:
-    """The next direction of a path: ``(direction, symbols (m, 3), factor)``.
+) -> tuple[NDArray[np.float32], IntArray, FloatArray, NDArray[np.bool_]]:
+    """The next direction of a path: ``(direction, symbols (m, 3), factor, sharp)``.
+
+    ``sharp`` marks the samples of the lobe itself: those that do not count as a diffuse
+    bounce. On a smooth surface that is the mirror direction (:func:`mirror`).
 
     ``u`` ``(m, 3)`` picks the direction (two numbers) and between the three densities (one);
     ``cosine_direction`` is the direction if the interior's is drawn. ``v`` ``(m, 3)`` picks
@@ -364,6 +380,9 @@ def sample(
     lost = ~from_interior & (u[:, 2] < share_interior + share_multiple)
     if lost.any():
         wi[lost] = _multiple_direction(table, rows_spec[lost], normal[lost], u[lost, :2])
+    smooth = alpha == 0
+    mirrored = smooth & ~from_interior
+    wi[mirrored] = reflected_about(normal, o)[mirrored]
     towards = wi.astype(np.float32)
 
     hit = _Hit(table, material, normal, o, towards, cos_o)
@@ -382,4 +401,33 @@ def sample(
             symbols[inside, column] = table.node_through[rows, lower + (random[inside] < part)]
         symbols[inside, 2] = table.interior_symbol[rows]
     factor = np.where(hit.cos_i > 0, total / np.maximum(hit.pdf, 1e-12), 0.0)
-    return towards, symbols, factor
+    sharp = ~from_interior & ~lost & (pick < hit.lobe)
+    if mirrored.any():
+        # F at the angle of incidence; drawn with the probability left over by the interior
+        low, t = node_weights(np.clip(hit.cos_o[mirrored], 0.0, 1.0))
+        node = low + (v[mirrored, 1] < t)
+        symbols[mirrored] = _symbols(table.node_reflect[spec[mirrored], node])
+        left = 1.0 - share_interior[mirrored]
+        factor[mirrored] = np.where(hit.cos_i[mirrored] > 0, 1.0 / left, 0.0)
+        sharp |= mirrored
+    return towards, symbols, factor, sharp
+
+
+def reflected_about(normal: np.ndarray, wo: np.ndarray) -> FloatArray:
+    """The mirror direction of ``wo`` about ``normal``."""
+    n, o = _unit(normal), _unit(wo)
+    out: FloatArray = 2.0 * _dot(n, o)[:, None] * n - o
+    return out
+
+
+def mirror(
+    table: MaterialTable, material: np.ndarray, cos_o: np.ndarray
+) -> list[tuple[IntArray, FloatArray]]:
+    """A smooth surface's mirror term, ``F`` at the angle of incidence, as :func:`terms`:
+    the radiance seen is this times the radiance from the mirror direction."""
+    spec = table.spec_row[material]
+    low, t = node_weights(np.clip(cos_o, 0.0, 1.0))
+    return [
+        (_symbols(table.node_reflect[spec, low + step]), np.asarray(part, np.float64))
+        for step, part in ((0, 1 - t), (1, t))
+    ]

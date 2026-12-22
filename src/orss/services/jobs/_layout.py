@@ -14,6 +14,8 @@
         state.json              lifecycle state (StateFile), replaced atomically
         progress.json           latest progress report (ProgressFile), written by the operation
         log.txt                 log lines appended by the operation
+        preview.png, .json      live picture of a running job (operations that make one);
+                                removed when the job reaches a final state
         cancel_requested        marker: its existence is the cancellation request
         output_prepared         marker: the worker created (or verified empty) the output directory
         outcome.json            result or error written by the operation process (OutcomeFile)
@@ -89,6 +91,14 @@ class JobPaths:
     @property
     def log(self) -> Path:
         return self.directory / "log.txt"
+
+    @property
+    def preview_image(self) -> Path:
+        return self.directory / "preview.png"
+
+    @property
+    def preview_state(self) -> Path:
+        return self.directory / "preview.json"
 
     @property
     def cancel_marker(self) -> Path:
