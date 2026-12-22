@@ -126,7 +126,7 @@ _PRIMITIVE, _GEOMETRY, _INSTANCE_ID = (
 #: ``rtcOccluded16`` have the room of a ray *and* a hit too: where Embree has no 16-wide kernel
 #: (arm64), its ray-by-ray fallback reads the hit fields behind the ray and writes them back.
 #: In a packet of rays only, that rewrote 512 bytes of whatever followed the last packet, which
-#: undoes another thread's write to those bytes made in between.
+#: undoes another thread's write to those bytes made in between (Embree issue 648, fixed 4.5.0).
 _SPARE = 16
 _HIT_STRIDE = ctypes.sizeof(_RayHit16) // 4 + _SPARE
 _GUARD = 0x5AFEC0DE
