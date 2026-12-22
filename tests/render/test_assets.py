@@ -122,7 +122,8 @@ def test_a_vertex_very_far_away_is_reported(tmp_path):
     (tmp_path / "far.obj").write_text("v 0 0 0\nv 1e30 0 0\nv 0 1 0\nf 1 2 3\n")
     compiled = compile_scene(scene({"a": mesh_object("far.obj")}, {}), assets_dir=tmp_path)
     (note,) = compiled.issues
-    assert note.startswith("/objects/a/geometry/path") and "units" in note
+    assert note.startswith("/objects/a/geometry/path")
+    assert "units" in note
 
 
 def test_layered_surfaces_are_refused_by_name():

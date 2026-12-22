@@ -226,7 +226,7 @@ class Tile:
             self.renderer.scene.materials.check_spectra(table)
         rows, cols = self.missed.shape
         # float32 as shaded: the block makes the one float64 copy
-        cube = self.histories.expand(table)
+        cube: NDArray[Any] = self.histories.expand(table)
         cube = cube.reshape(self.histories.n_channels, rows, cols, wavelength.size)
         cube[:, self.missed] = np.nan
         return TransferBlock(
