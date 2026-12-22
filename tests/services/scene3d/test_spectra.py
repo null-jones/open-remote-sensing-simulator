@@ -161,3 +161,43 @@ def test_a_pack_that_cannot_be_read_says_why_and_the_revision_follows_the_settin
     notice = build_view(project, scene="s").info.material_notice
     assert notice is not None
     assert "cannot be read" in notice
+
+
+LAYERED = """kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 30, solar_azimuth_deg: 180}
+ground: {material: lawn}
+materials:
+  lawn:
+    type: layered
+    base: {class: vegetation.leaf_grass}
+    layers:
+      - {type: patches, class: soil.dry.loam, coverage: 0.3, size_m: [0.5, 1]}
+"""
+
+
+def test_a_layered_surface_of_measured_classes_needs_no_magenta(
+    project: Path, configured: Path
+) -> None:
+    save(project, "scene", "lawn", LAYERED)
+    info = build_view(project, scene="lawn").info
+    # The pack has no grass: that is a real error, said; with only soil it would be silent.
+    assert info.ground.no_colour is not None
+    assert "vegetation.leaf_grass" in info.ground.no_colour
+    save(project, "scene", "lawn", LAYERED.replace("vegetation.leaf_grass", "paint.automotive.red"))
+    fixed = build_view(project, scene="lawn").info
+    assert fixed.ground.no_colour is None
+    assert fixed.material_notice is None
+    assert not any("magenta" in n for n in fixed.notes)
+
+
+def test_a_layered_surface_without_a_pack_is_placeholder_greys_and_names_its_classes(
+    project: Path, unconfigured: None
+) -> None:
+    save(project, "scene", "lawn", LAYERED)
+    info = build_view(project, scene="lawn").info
+    assert info.material_notice is not None
+    assert "soil.dry.loam" in info.material_notice
+    assert "vegetation.leaf_grass" in info.material_notice
+    assert info.ground.colour is not None
+    assert not any("magenta" in n for n in info.notes)

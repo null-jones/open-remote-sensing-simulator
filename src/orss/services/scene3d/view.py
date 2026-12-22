@@ -472,7 +472,8 @@ class _Writer:
         )
         index = self.glb.material(f"surface:{placed.name}", texture=texture, double_sided=True)
         self.patterned.add(index)
-        return index, rect, _Colour(None)
+        unknown = next((c.reason for c in colours if c.rgb is None), None)
+        return index, rect, _Colour(None, unknown)
 
 
 def _world(mesh: ViewMesh, placed: _Placed) -> FloatArray:
@@ -734,7 +735,8 @@ def view_of(
             f"only the first {MAX_TEXTURED_OBJECTS} layered objects have their surface drawn; "
             "the rest show its mean colour"
         )
-    if any(o.drawn and o.colour is None for o in infos) or ground_info.colour is None:
+    shown: list[ViewObject | ViewGround] = [*infos, ground_info]
+    if any(o.colour is None and o.no_colour for o in shown):
         said.append("surfaces in a magenta and black pattern have no colour to show")
     if run is None and spectra is not None and colours.measured:
         said.append("measured spectra are drawn with seed 0; open a run to see its own draws")

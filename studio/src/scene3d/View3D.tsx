@@ -78,7 +78,7 @@ export function View3D(props: { slug: string; kind?: string; name?: string }) {
     );
   return (
     <Scene3D
-      key={`${source.kind}/${source.name}`}
+      key={slug}
       slug={slug}
       source={source}
       choices={found.map((d) => `${d.kind}/${d.name}`)}
@@ -129,7 +129,18 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
   const canvas = useRef<HTMLCanvasElement>(null);
   const holder = useRef<HTMLDivElement>(null);
   const stage = useRef<Stage>(null);
-  const shownFor = useRef(false);
+  // The source the picture on screen is of; another one starts with a fresh view.
+  const shownFor = useRef<string>(undefined);
+  const [shownLabel, setShownLabel] = useState<string>();
+  const id = `${source.kind}/${source.name}`;
+  const [asked, setAsked] = useState(id);
+  if (asked !== id) {
+    setAsked(id);
+    setSelected(new URLSearchParams(window.location.search).get('select') ?? undefined);
+    setView('orbit');
+    setBroken(undefined);
+    setDrawn(undefined);
+  }
   const [room, setRoom] = useState<{ width: number; height: number }>();
 
   useEffect(() => {
@@ -172,9 +183,10 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
     const described = info.data;
     if (!stage.current || !data || !described || data.revision !== described.revision) return;
     stage.current
-      .load(data.data.slice(0), described, shownFor.current)
+      .load(data.data.slice(0), described, shownFor.current === id)
       .then(() => {
-        shownFor.current = true;
+        shownFor.current = id;
+        setShownLabel(`${source.kind} ${source.name}`);
         setBroken(undefined);
         setDrawn(data.revision);
       })
@@ -227,6 +239,12 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
   const error = broken ?? info.error ?? model.error;
   const loading = !noWebGL && !error && (!data || drawn !== data.revision);
   const [kindLabel, label] = [source.kind, source.name];
+  const old = shownLabel && shownLabel !== `${kindLabel} ${label}` ? shownLabel : undefined;
+  const step = !data
+    ? `preparing ${kindLabel} ${label} (placing objects, painting surfaces)`
+    : !model.data || model.data.revision !== data.revision
+      ? `loading the model (${(data.glb_bytes / 1e6).toFixed(1)} MB, ${data.triangles.toLocaleString('en')} triangles)`
+      : 'drawing';
 
   return (
     <div className="view3d">
@@ -328,6 +346,12 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
         )}
       </p>
 
+      {data?.material_notice && (
+        <p className="view3d-warning">
+          <strong>No real colour for some materials.</strong> {data.material_notice}
+        </p>
+      )}
+
       <div className="view3d-body">
         <div className="view3d-stage" ref={holder}>
           <canvas
@@ -340,9 +364,9 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
           />
           {overlay && data && !error && !noWebGL && <Compass overlay={overlay} view={view} />}
           {loading && (
-            <div className="view3d-over">
-              <Loading what="the 3D view" />
-            </div>
+            <p className="view3d-progress" role="status">
+              3D view: {step}…{old && ` The picture is still of ${old}.`}
+            </p>
           )}
           {noWebGL && (
             <div className="view3d-over">
@@ -405,13 +429,17 @@ function Problem(props: { error: unknown; slug: string; source: Source; retry: (
 }
 
 function Compass({ overlay, view }: { overlay: Overlay; view: View }) {
+  const turn = (overlay.north * Math.PI) / 180;
   const length = niceLength(overlay.metresPerPixel * SCALE_PX);
   return (
     <>
       <div className="view3d-north" aria-hidden="true">
-        <svg viewBox="-20 -20 40 40" style={{ transform: `rotate(${overlay.north}deg)` }}>
-          <path d="M0 -16 L7 4 L0 0 L-7 4 Z" />
-          <text y="16">N</text>
+        {/* The arrow points north and the N, always upright, stands at its tip. */}
+        <svg viewBox="-20 -20 40 40">
+          <path d="M0 -7 L6 12 L0 8 L-6 12 Z" transform={`rotate(${overlay.north})`} />
+          <text x={13 * Math.sin(turn)} y={-13 * Math.cos(turn)}>
+            N
+          </text>
         </svg>
       </div>
       <div className="view3d-scale" aria-label="Scale">
@@ -494,7 +522,10 @@ function Details(props: { slug: string; source: Source; info: Info; selected: st
             <dt>Colour</dt>
             <dd>
               {o.textured ? (
-                'layered surface (see the picture)'
+                `layered surface, baked at ${info.textures
+                  .filter((t) => t.target === o.id)
+                  .map(texel)
+                  .join()}`
               ) : (
                 <Swatch colour={o.colour} reason={o.no_colour} />
               )}
@@ -515,12 +546,41 @@ function Details(props: { slug: string; source: Source; info: Info; selected: st
   );
 }
 
+function texel(t: Info['textures'][number]) {
+  return `${t.texel_cm.toPrecision(2)} cm per texel (${t.width} × ${t.height})`;
+}
+
+/** The ground's textures one by one; those of objects, however many, in one line. */
+function Textures({ textures }: { textures: Info['textures'] }) {
+  const own = textures.filter((t) => !t.target.startsWith('ground'));
+  const sizes = own.map((t) => t.texel_cm);
+  const range = [...new Set([Math.min(...sizes), Math.max(...sizes)].map((v) => v.toPrecision(2)))];
+  return (
+    <>
+      {textures
+        .filter((t) => t.target.startsWith('ground'))
+        .map((t) => (
+          <p key={t.target} className="small muted">
+            {t.target}: layered surface baked at {texel(t)}.
+          </p>
+        ))}
+      {own.length > 0 && (
+        <p className="small muted">
+          {own.length === 1 ? '1 object' : `${own.length} objects`}: layered surfaces baked at{' '}
+          {range.join(' to ')} cm per texel.
+        </p>
+      )}
+    </>
+  );
+}
+
 function Swatch({ colour, reason }: { colour: string | null; reason: string | null }) {
   if (colour)
     return (
       <>
         <span className="view3d-swatch" style={{ background: colour }} aria-hidden="true" />{' '}
         <code>{colour}</code>
+        {reason && <span className="muted"> ({reason})</span>}
       </>
     );
   return (
@@ -606,12 +666,7 @@ function Side(props: {
           )}
           <section aria-label="About this preview">
             <h2>About this preview</h2>
-            {info.textures.map((t) => (
-              <p key={t.target} className="small muted">
-                {t.target}: layered surface baked at {t.texel_cm.toPrecision(2)} cm per texel (
-                {t.width} × {t.height}).
-              </p>
-            ))}
+            <Textures textures={info.textures} />
             {info.notes.map((n) => (
               <p key={n} className="small muted">
                 {n}

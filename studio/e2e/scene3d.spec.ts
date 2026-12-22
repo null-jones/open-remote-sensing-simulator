@@ -75,7 +75,7 @@ const canvas = (page: Page) => page.getByRole('application');
 /** Wait until the picture of the current documents is drawn. */
 async function drawn(page: Page) {
   await expect(canvas(page)).toHaveAttribute('data-frames', /\d+/);
-  await expect(page.getByText('Loading the 3D view')).toHaveCount(0);
+  await expect(page.locator('.view3d-progress')).toHaveCount(0);
 }
 
 /** Where a point of the scene (east, north, up) is on the page, by the camera in use. */
@@ -137,7 +137,10 @@ test('from above, east is right, north is up and nothing is mirrored', async ({
   expect(dominant(await pixel(page, west.x, west.y))).toBe('green');
   expect(dominant(await colourAt(page, [0, -12, 0]))).toBe('');
   // The north arrow points up.
-  await expect(page.locator('.view3d-north svg')).toHaveAttribute('style', /rotate\(-?0(\.0+)?/);
+  await expect(page.locator('.view3d-north path')).toHaveAttribute(
+    'transform',
+    /rotate\(-?0(\.0+)?/,
+  );
   await shot(page, '3d-top-dark');
 });
 
@@ -599,4 +602,89 @@ test('exposure brightens and resets, keeping the relation between materials', as
   await expect(page.getByRole('region', { name: 'About this preview' })).toContainText(
     'reflectance 1 in full sun is white',
   );
+});
+
+test('the N of the compass is upright at the tip of its arrow, however the view is turned', async ({
+  page,
+  request,
+}) => {
+  await project(request, 'north');
+  await page.goto('/p/north/view3d/scene/compass');
+  await drawn(page);
+  // Where the N is from the middle of the compass, and where the arrow's tip is.
+  const bearings = () =>
+    page.locator('.view3d-north').evaluate((element) => {
+      const middle = element.getBoundingClientRect();
+      const [cx, cy] = [middle.x + middle.width / 2, middle.y + middle.height / 2];
+      const n = element.querySelector('text')!.getBoundingClientRect();
+      const arrow = element.querySelector('path')!;
+      const tip = new DOMPoint(0, -7).matrixTransform(arrow.getScreenCTM()!);
+      const angle = (x: number, y: number) => (Math.atan2(x - cx, cy - y) * 180) / Math.PI;
+      return {
+        n: angle(n.x + n.width / 2, n.y + n.height / 2),
+        tip: angle(tip.x, tip.y),
+        upright: element.querySelector('text')!.getAttribute('transform') === null,
+      };
+    });
+  await page.getByRole('button', { name: 'Top' }).click();
+  await expect.poll(async () => Math.abs((await bearings()).n)).toBeLessThan(3);
+  await page.getByRole('button', { name: 'Reset', exact: true }).click();
+  await canvas(page).focus();
+  for (let i = 0; i < 8; i += 1) await page.keyboard.press('ArrowLeft');
+  await expect.poll(async () => Math.abs((await bearings()).n)).toBeGreaterThan(20);
+  const turned = await bearings();
+  expect(Math.abs(turned.n - turned.tip)).toBeLessThan(8);
+  expect(turned.upright).toBe(true);
+});
+
+test('measured materials without a pack are grey, with one banner saying how to get them', async ({
+  page,
+  request,
+}) => {
+  await project(request, 'grey');
+  await put(
+    request,
+    'grey',
+    'scene',
+    'lawn',
+    COMPASS.replace(
+      'grey: {reflectance: 0.5}',
+      'grey: {reflectance: {type: class, class: vegetation.leaf_grass}}',
+    ),
+  );
+  await page.goto('/p/grey/view3d/scene/lawn');
+  await drawn(page);
+  const banner = page.getByText('No real colour for some materials.');
+  await expect(banner).toHaveCount(1);
+  await expect(page.locator('.view3d-warning').nth(1)).toContainText('vegetation.leaf_grass');
+  await expect(page.locator('.view3d-warning').nth(1)).toContainText('ORSS_MATERIAL_PACK');
+  await page.getByRole('button', { name: /^ground/ }).click();
+  await expect(page.getByRole('region', { name: 'Selected' })).toContainText('placeholder grey');
+  await shot(page, '3d-no-pack-dark');
+});
+
+test('another scene is drawn on the same canvas, the old picture staying until it is ready', async ({
+  page,
+  request,
+}) => {
+  await project(request, 'switch');
+  await put(request, 'switch', 'scene', 'other', COMPASS.replace('east_box', 'other_box'));
+  await page.goto('/p/switch/view3d/scene/compass');
+  await drawn(page);
+  await canvas(page).evaluate((element) => element.setAttribute('data-same', 'yes'));
+  // Hold the next model back, to see what is shown meanwhile.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/view3d/model.glb?scene=other', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.getByLabel('Scene or run shown').selectOption('scene/other');
+  const progress = page.locator('.view3d-progress');
+  await expect(progress).toContainText('loading the model');
+  await expect(progress).toContainText('The picture is still of scene compass.');
+  await expect(canvas(page)).toHaveAttribute('data-same', 'yes');
+  release();
+  await drawn(page);
+  await expect(page.getByRole('button', { name: /^other_box/ })).toBeVisible();
 });
