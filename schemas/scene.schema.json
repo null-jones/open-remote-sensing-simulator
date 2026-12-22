@@ -360,7 +360,7 @@
             }
           ],
           "default": null,
-          "description": "A name, unique in the surface. It fixes the layer's random pattern, so a named layer keeps its pattern when others are added or its own numbers change.",
+          "description": "A name, unique in the surface. It fixes the layer's random seed, so a named layer keeps its pattern when others are added. Random patches, spots and cracks are placed anew when their density or size changes.",
           "title": "Name"
         },
         "seed": {
@@ -413,6 +413,22 @@
           "maxItems": 8,
           "title": "Masks",
           "type": "array"
+        },
+        "semantic_class": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Label class where this layer is what shows, for example 'road_marking', instead of the class of the ground or object. By default the layer changes no class.",
+          "title": "Semantic class"
         },
         "type": {
           "const": "blend",
@@ -656,6 +672,32 @@
       "title": "ClassSpectrum",
       "type": "object"
     },
+    "Cluster": {
+      "additionalProperties": false,
+      "description": "Gathers a layer into some places: the local density varies slowly; its mean is unchanged.",
+      "properties": {
+        "scale_m": {
+          "description": "Size of the gathered and the empty places, metres; make it several times the size of what is gathered.",
+          "maximum": 10000,
+          "minimum": 0.005,
+          "title": "Scale (m)",
+          "type": "number"
+        },
+        "contrast": {
+          "default": 0.7,
+          "description": "0 even; 1 almost nothing in places and 4 times the mean in others.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Contrast",
+          "type": "number"
+        }
+      },
+      "required": [
+        "scale_m"
+      ],
+      "title": "Cluster",
+      "type": "object"
+    },
     "ConstantSpectrum": {
       "additionalProperties": false,
       "description": "The same value at every wavelength (for reflectance, a grey surface).",
@@ -754,7 +796,7 @@
             }
           ],
           "default": null,
-          "description": "A name, unique in the surface. It fixes the layer's random pattern, so a named layer keeps its pattern when others are added or its own numbers change.",
+          "description": "A name, unique in the surface. It fixes the layer's random seed, so a named layer keeps its pattern when others are added. Random patches, spots and cracks are placed anew when their density or size changes.",
           "title": "Name"
         },
         "seed": {
@@ -807,6 +849,22 @@
           "maxItems": 8,
           "title": "Masks",
           "type": "array"
+        },
+        "semantic_class": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Label class where this layer is what shows, for example 'road_marking', instead of the class of the ground or object. By default the layer changes no class.",
+          "title": "Semantic class"
         },
         "type": {
           "const": "cracks",
@@ -901,6 +959,19 @@
           "minimum": 0,
           "title": "Jagged (m)",
           "type": "number"
+        },
+        "cluster": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cluster"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Linear only. Gather into some places instead of spreading evenly.",
+          "title": "Cluster"
         }
       },
       "required": [
@@ -1568,7 +1639,7 @@
             }
           ],
           "default": null,
-          "description": "A name, unique in the surface. It fixes the layer's random pattern, so a named layer keeps its pattern when others are added or its own numbers change.",
+          "description": "A name, unique in the surface. It fixes the layer's random seed, so a named layer keeps its pattern when others are added. Random patches, spots and cracks are placed anew when their density or size changes.",
           "title": "Name"
         },
         "seed": {
@@ -1621,6 +1692,22 @@
           "maxItems": 8,
           "title": "Masks",
           "type": "array"
+        },
+        "semantic_class": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Label class where this layer is what shows, for example 'road_marking', instead of the class of the ground or object. By default the layer changes no class.",
+          "title": "Semantic class"
         },
         "type": {
           "const": "markings",
@@ -2183,7 +2270,7 @@
             }
           ],
           "default": null,
-          "description": "A name, unique in the surface. It fixes the layer's random pattern, so a named layer keeps its pattern when others are added or its own numbers change.",
+          "description": "A name, unique in the surface. It fixes the layer's random seed, so a named layer keeps its pattern when others are added. Random patches, spots and cracks are placed anew when their density or size changes.",
           "title": "Name"
         },
         "seed": {
@@ -2237,6 +2324,22 @@
           "title": "Masks",
           "type": "array"
         },
+        "semantic_class": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Label class where this layer is what shows, for example 'road_marking', instead of the class of the ground or object. By default the layer changes no class.",
+          "title": "Semantic class"
+        },
         "type": {
           "const": "noise",
           "description": "Selects noise blotches.",
@@ -2288,6 +2391,56 @@
           "default": null,
           "description": "Make the shapes ragged.",
           "title": "Warp"
+        },
+        "cluster": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cluster"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Gather into some places instead of spreading evenly. The contrast is limited to (1/coverage - 1)/3.",
+          "title": "Cluster"
+        },
+        "strength": {
+          "default": 1.0,
+          "description": "Cover where the blotches are: below 1 the ground shows through, and the mean fraction covered is coverage times strength.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Strength",
+          "type": "number"
+        },
+        "spread": {
+          "default": 0.0,
+          "description": "Above 0: continuous cover instead of blotches. The local cover rises smoothly from none to full over this range of the underlying noise value (which runs from 0 to 1): 1 gives all degrees of cover, 3 mostly partial cover near the mean. softness is then not used.",
+          "maximum": 10,
+          "minimum": 0,
+          "title": "Spread",
+          "type": "number"
+        },
+        "modulation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cluster"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A broad even rise and fall of the cover about its mean (use a scale_m of 5 to 20 m over fine scales_m), so that no two places look alike. contrast 1 goes from none to twice the mean (limited to 1/coverage - 1).",
+          "title": "Modulation"
+        },
+        "grain_m": {
+          "default": 0.0,
+          "description": "Above 0: the soft edge (see softness) breaks into grains of this size, metres.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Grain (m)",
+          "type": "number"
         }
       },
       "required": [
@@ -2370,7 +2523,7 @@
             }
           ],
           "default": null,
-          "description": "A name, unique in the surface. It fixes the layer's random pattern, so a named layer keeps its pattern when others are added or its own numbers change.",
+          "description": "A name, unique in the surface. It fixes the layer's random seed, so a named layer keeps its pattern when others are added. Random patches, spots and cracks are placed anew when their density or size changes.",
           "title": "Name"
         },
         "seed": {
@@ -2423,6 +2576,22 @@
           "maxItems": 8,
           "title": "Masks",
           "type": "array"
+        },
+        "semantic_class": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Label class where this layer is what shows, for example 'road_marking', instead of the class of the ground or object. By default the layer changes no class.",
+          "title": "Semantic class"
         },
         "type": {
           "const": "patches",
@@ -2537,6 +2706,50 @@
           "default": null,
           "description": "A sealed seam round each patch.",
           "title": "Seam"
+        },
+        "cluster": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cluster"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Gather into some places instead of spreading evenly.",
+          "title": "Cluster"
+        },
+        "strength": {
+          "default": [
+            1.0,
+            1.0
+          ],
+          "description": "Range of each patch's own strength: below 1 it is a faint patch that the ground shows through.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            }
+          ],
+          "title": "Strength",
+          "type": "array"
+        },
+        "edge_m": {
+          "default": 0.0,
+          "description": "Above 0: the edge thins out through finer and finer grain over this width in metres. At most the smallest size.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Edge (m)",
+          "type": "number"
         }
       },
       "required": [
@@ -2618,7 +2831,7 @@
             }
           ],
           "default": null,
-          "description": "A name, unique in the surface. It fixes the layer's random pattern, so a named layer keeps its pattern when others are added or its own numbers change.",
+          "description": "A name, unique in the surface. It fixes the layer's random seed, so a named layer keeps its pattern when others are added. Random patches, spots and cracks are placed anew when their density or size changes.",
           "title": "Name"
         },
         "seed": {
@@ -2671,6 +2884,22 @@
           "maxItems": 8,
           "title": "Masks",
           "type": "array"
+        },
+        "semantic_class": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Label class where this layer is what shows, for example 'road_marking', instead of the class of the ground or object. By default the layer changes no class.",
+          "title": "Semantic class"
         },
         "type": {
           "const": "paths",
@@ -2753,6 +2982,30 @@
           "maximum": 1,
           "minimum": 0,
           "title": "Patchiness",
+          "type": "number"
+        },
+        "fade_m": {
+          "default": 0.0,
+          "description": "The track fades away over this length at both ends.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Fade (m)",
+          "type": "number"
+        },
+        "vary": {
+          "default": 0.0,
+          "description": "How much width and strength vary along the track.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Vary",
+          "type": "number"
+        },
+        "wander_m": {
+          "default": 0.0,
+          "description": "Sideways wander of a few metres' wavelength: a curved track.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Wander (m)",
           "type": "number"
         }
       },
@@ -3893,7 +4146,7 @@
             }
           ],
           "default": null,
-          "description": "A name, unique in the surface. It fixes the layer's random pattern, so a named layer keeps its pattern when others are added or its own numbers change.",
+          "description": "A name, unique in the surface. It fixes the layer's random seed, so a named layer keeps its pattern when others are added. Random patches, spots and cracks are placed anew when their density or size changes.",
           "title": "Name"
         },
         "seed": {
@@ -3947,11 +4200,48 @@
           "title": "Masks",
           "type": "array"
         },
+        "semantic_class": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Label class where this layer is what shows, for example 'road_marking', instead of the class of the ground or object. By default the layer changes no class.",
+          "title": "Semantic class"
+        },
         "type": {
           "const": "spots",
           "description": "Selects spots.",
           "title": "Type",
           "type": "string"
+        },
+        "cluster": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cluster"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Gather into some places instead of spreading evenly. Only with density_per_m2.",
+          "title": "Cluster"
+        },
+        "edge_m": {
+          "default": 0.0,
+          "description": "Above 0: the edge thins out through finer and finer grain over this width in metres.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Edge (m)",
+          "type": "number"
         },
         "centers_m": {
           "anyOf": [
