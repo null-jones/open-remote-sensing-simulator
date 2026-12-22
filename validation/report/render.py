@@ -90,7 +90,7 @@ def _run_facts(report: Report) -> list[str]:
 
 
 def _note(note: Note) -> str:
-    where = " Tested by: " + ", ".join(f"`{t}`" for t in note.tests) if note.tests else ""
+    where = " Covered elsewhere (not run here): " + ", ".join(f"`{t}`" for t in note.tests) if note.tests else ""
     return f"**{note.topic}.** {note.text}{where}"
 
 
