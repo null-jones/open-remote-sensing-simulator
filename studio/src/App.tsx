@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useState } from 'react';
 
 import { api, ApiFailure, connection, unwrap } from './api/client';
+import { HandEdits } from './checks/HandEdits';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Empty, Failure, Link, Loading, projectHref } from './components/ui';
 import { parseRoute, useLocation } from './lib/router';
@@ -138,6 +139,7 @@ export function App() {
           }
         >
           <ErrorBoundary resetKey={location}>
+            {slug && !gone && projectId && <HandEdits key={slug} slug={slug} />}
             {route.page === 'projects' && <Projects />}
             {slug && gone && (
               <Empty title="This project is not there">
@@ -155,6 +157,7 @@ export function App() {
                 project={projectId}
                 kind={route.kind}
                 name={route.name}
+                line={route.line}
               />
             )}
             {route.page === 'documents' && !gone && !projectId && (

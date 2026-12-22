@@ -1106,3 +1106,66 @@ ul.values li {
     white-space: nowrap;
   }
 }
+
+/* The check of a run, beside its text. */
+.checks {
+  width: 26rem;
+  flex: none;
+  overflow: auto;
+  border-left: 1px solid var(--line);
+  padding: 10px 12px;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+.plan-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.plan-scroll {
+  overflow: auto;
+  max-height: 24rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--stage);
+}
+.plan-scroll img {
+  display: block;
+  max-width: none;
+  height: auto;
+}
+.found {
+  list-style: none;
+  padding: 0;
+}
+.found p {
+  margin: 4px 0;
+}
+.checks dt {
+  color: var(--muted);
+  margin-top: 6px;
+}
+.checks dd {
+  margin: 0;
+}
+.hand-edits {
+  max-height: 30vh;
+  overflow: auto;
+}
+
+@media (max-width: 1100px) {
+  .editor-body.with-checks {
+    flex-direction: column;
+    overflow: auto;
+  }
+  .with-checks .editor-main {
+    flex: none;
+    height: 60vh;
+  }
+  .with-checks .checks {
+    width: auto;
+    overflow: visible;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}

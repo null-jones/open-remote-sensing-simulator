@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 import orss
 from orss.api import (
     routes_catalog,
+    routes_checks,
     routes_documents,
     routes_jobs,
     routes_products,
@@ -23,14 +24,22 @@ from orss.services.jobs import JobRunner, OperationRegistry
 from orss.services.preload import load_all
 from orss.services.projects import Workspace
 
-__all__ = ["API_PREFIX", "ServerSettings", "create_app", "default_studio_dir"]
+__all__ = [
+    "API_PREFIX",
+    "STUDIO_BUILD_COMMANDS",
+    "ServerSettings",
+    "create_app",
+    "default_studio_dir",
+]
 
 API_PREFIX = "/api/v1"
 
+STUDIO_BUILD_COMMANDS = "mise run studio-setup && mise run studio-build"
 _NOT_BUILT = """<!doctype html><title>ORSS</title>
 <h1>The Web Studio has not been built</h1>
-<p>Build it (<code>cd studio &amp;&amp; npm install &amp;&amp; npm run build</code>), or start
-the server with <code>--studio DIR</code> pointing at a built Studio.</p>
+<p>In the ORSS checkout run <code>mise run studio-setup &amp;&amp; mise run studio-build</code>,
+then reload this page (the server need not be restarted). Or start the server with
+<code>--studio DIR</code> pointing at a built Studio.</p>
 <p>The API is running: <a href="/api/openapi.json">/api/openapi.json</a>.</p>
 """
 _NOT_INCLUDED = """<!doctype html><title>ORSS</title>
@@ -113,6 +122,7 @@ def create_app(settings: ServerSettings) -> FastAPI:
         (routes_documents, "projects"),
         (routes_jobs, "jobs"),
         (routes_products, "products"),
+        (routes_checks, "checks"),
         (routes_scene3d, "view3d"),
     ):
         app.include_router(module.router, prefix=API_PREFIX, tags=[tag])

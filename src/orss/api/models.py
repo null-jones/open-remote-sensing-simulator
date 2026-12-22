@@ -11,6 +11,8 @@ __all__ = [
     "DocumentRestore",
     "DocumentWrite",
     "EstimateRequest",
+    "HandEditDiscard",
+    "HandEditTakeIn",
     "Info",
     "JobSubmit",
     "ProjectCreate",
@@ -81,6 +83,16 @@ class DocumentRestore(_Body):
     )
     author: str = "anonymous"
     message: str = ""
+
+
+class HandEditTakeIn(_Body):
+    author: str = "anonymous"
+    message: str = ""
+
+
+class HandEditDiscard(_Body):
+    digest: str = Field(description="The `digest` of the text being discarded.")
+    author: str = "anonymous"
 
 
 class EstimateRequest(_Body):

@@ -232,7 +232,12 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         """Serve the HTTP API and the Web Studio for one workspace."""
         # Imported here so that other commands do not load the web framework.
         from orss.api import server
-        from orss.api.app import ServerSettings, create_app
+        from orss.api.app import (
+            STUDIO_BUILD_COMMANDS,
+            ServerSettings,
+            create_app,
+            default_studio_dir,
+        )
         from orss.api.security import LOOPBACK_HOSTS
         from orss.errors import OrssError
 
@@ -259,6 +264,16 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         except OrssError as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=2) from None
+        directory = studio or default_studio_dir()
+        if directory is None or not (directory / "index.html").is_file():
+            typer.echo(
+                "The Web Studio has not been built, so only the API is served. To build it, in "
+                f"the ORSS checkout run:\n  {STUDIO_BUILD_COMMANDS}\n"
+                "or pass --studio DIR.",
+                err=True,
+            )
+        else:
+            typer.echo(f"Web Studio: http://{host}:{port}/", err=True)
         server.serve(application, host=host, port=port)
 
     @app.command()
