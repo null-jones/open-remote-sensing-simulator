@@ -165,7 +165,9 @@ def _import_hapi() -> Any:
         try:
             import hapi
         except ImportError:
-            raise GasBuildError("install the build tools: uv sync --inexact --extra gas-table") from None
+            raise GasBuildError(
+                "install the build tools: uv sync --inexact --extra gas-table"
+            ) from None
     return hapi
 
 
@@ -203,7 +205,9 @@ class SasktranEngine:
                 from sasktran2._core_rust import LineDatabaseType
                 from sasktran2.optical.hitran import LineAbsorber
             except ImportError:
-                raise GasBuildError("install the build tools: uv sync --inexact --extra gas-table") from None
+                raise GasBuildError(
+                    "install the build tools: uv sync --inexact --extra gas-table"
+                ) from None
             del hapi
             self._absorbers[gas] = LineAbsorber(
                 LineDatabaseType.HITRAN,
