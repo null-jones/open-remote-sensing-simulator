@@ -2,6 +2,7 @@
 import { ApiFailure } from '../api/client';
 import { MaterialsNotice } from '../components/MaterialsNotice';
 import { Failure, Link, Loading, projectHref } from '../components/ui';
+import { Info } from '../ui';
 import { PlanView } from './PlanView';
 import { useRunReport, type Report } from './report';
 
@@ -29,6 +30,7 @@ export function RunChecks(props: {
         </button>
       </div>
       {problem && <MaterialsNotice problem={problem} />}
+      {report.data?.simple_shapes && <SimpleShapes />}
       <p className="muted" role="status">
         {report.isFetching ? 'Checking…' : ''}
         {props.dirty && ' Unsaved edits are not checked: save to check them.'}
@@ -53,6 +55,23 @@ export function RunChecks(props: {
       )}
       {report.data && !report.error && <Found slug={slug} report={report.data} />}
     </aside>
+  );
+}
+
+function SimpleShapes() {
+  return (
+    <div className="notice row" role="note" aria-label="Vehicle models">
+      <span>Cars here are simple shapes.</span>
+      <span className="ui">
+        <Info title="Vehicle models">
+          <p>
+            Real cars and trees come from the ORSS asset library. Start the server with{' '}
+            <code>ORSS_ASSET_LIBRARY</code> (its <code>assets</code> folder) and make the example
+            again.
+          </p>
+        </Info>
+      </span>
+    </div>
   );
 }
 

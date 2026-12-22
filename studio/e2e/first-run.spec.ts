@@ -43,8 +43,14 @@ base('without material spectra the flat site comes first', async ({ page }) => {
     );
     await shot(page, '29-empty-without-materials');
     await page.getByRole('button', { name: 'Car park example' }).click();
-    await expect(page).toHaveURL(/\/documents\/run\/car_park_demo/);
+    await expect(page).toHaveURL(/\/documents\/run\/car_park/);
     await expect(notice(page)).toContainText('This scene needs material spectra.');
+    // No asset library here: said in one line, with the way to get one behind the mark.
+    const models = page.getByRole('note', { name: 'Vehicle models' });
+    await expect(models).toContainText('Cars here are simple shapes.');
+    await expect(models).not.toContainText('ORSS_ASSET_LIBRARY');
+    await models.getByRole('button', { name: 'About Vehicle models' }).click();
+    await expect(models).toContainText('ORSS_ASSET_LIBRARY');
     await expect(simulate(page)).toBeDisabled();
     await notice(page).getByRole('button', { name: 'About Material spectra' }).click();
     await expect(notice(page)).toContainText('no material spectra are set up');
@@ -52,7 +58,7 @@ base('without material spectra the flat site comes first', async ({ page }) => {
     await shot(page, '30-no-material-spectra');
 
     await page.goto(`${server.url}/p/example/runs`);
-    await expect(page.getByLabel(/^Run/)).toHaveValue('car_park_demo');
+    await expect(page.getByLabel(/^Run/)).toHaveValue('car_park');
     await expect(page.getByRole('radio', { name: 'Preview' })).toBeChecked();
     await expect(page.getByLabel('Operation')).toHaveCount(0);
     await expect(notice(page)).toBeVisible();
@@ -144,13 +150,17 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
     await carPark.click(); // 1
     await expect(simulate(page)).toBeEnabled();
     await shot(page, '29-after-first-click');
+    const clicked = Date.now();
     await simulate(page).click(); // 2
-    const job = page.getByTestId('job').filter({ hasText: 'car_park_demo' });
+    const job = page.getByTestId('job').filter({ hasText: 'car_park' });
     await expect(job.getByRole('progressbar')).toBeVisible();
     await shot(page, '31-simulating');
-    await job.getByRole('link', { name: 'Open image' }).click({ timeout: 240_000 }); // 3
+    const open = job.getByRole('link', { name: 'Open image' });
+    await expect(open).toBeVisible({ timeout: 240_000 });
+    console.log(`first picture ${((Date.now() - clicked) / 1000).toFixed(1)} s after Simulate`);
+    await open.click(); // 3
     await expect(page.getByTestId('stretch')).toContainText('as quicklook.png');
-    await expect(page.getByLabel(/^Image/).first()).toContainText('car_park_demo · ');
+    await expect(page.getByLabel(/^Image/).first()).toContainText('car_park · ');
     await shot(page, '32-after-third-click');
     await page.locator('.stage').click(); // 4
     await expect(page.locator('.chart g[data-curve]')).toHaveCount(1);

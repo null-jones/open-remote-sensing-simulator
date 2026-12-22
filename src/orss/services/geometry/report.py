@@ -79,6 +79,8 @@ class RunReport(_Model):
     notes: tuple[str, ...] = ()
     warnings: tuple[IssueInfo, ...] = ()
     """Warnings of the documents themselves."""
+    simple_shapes: bool = False
+    """A recipe wrote the scene without an asset library: its vehicles are simple shapes."""
     materials_problem: str | None = None
     """The run takes spectra from a material pack and no usable one is configured, so it
     cannot be simulated: why, in a phrase."""
@@ -148,6 +150,13 @@ def _materials_problem(check: RunCheck) -> str | None:
     return materials_problem() if needed else None
 
 
+def _simple_shapes(check: RunCheck) -> bool:
+    from orss.scene.recipes import NO_LIBRARY
+
+    description = check.bundle.scene.metadata.description
+    return description is not None and NO_LIBRARY in description
+
+
 def _revisions(snapshot: RunSnapshot) -> list[str]:
     pins = (snapshot.scene, snapshot.sensor, snapshot.atmosphere)
     return [snapshot.run.revision_id] + [
@@ -206,6 +215,7 @@ def report_run(root: str | os.PathLike[str], run_name: str) -> tuple[RunReport, 
         warnings=tuple(IssueInfo.from_issue(i) for i in check.warnings),
         text=render_check(check),
         materials_problem=_materials_problem(check),
+        simple_shapes=_simple_shapes(check),
         key=hashlib.sha256(key.encode()).hexdigest()[:32],
     )
     return report, check

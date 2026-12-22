@@ -1,5 +1,6 @@
 """Projects and documents over HTTP."""
 
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -195,3 +196,26 @@ def test_patch_and_restore_need_a_base_revision(client: httpx.Client, scene: str
         assert (stale.status_code, stale.json()["code"]) == (409, "revision_conflict")
     restored = client.post(f"{url}/restore", json=restore | {"base_revision": None})
     assert restored.json()["revision"]["number"] == 3, restored.text
+
+
+def test_the_car_park_example_and_its_estimate(
+    start_server: Callable[..., Server], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ORSS_ASSET_LIBRARY", raising=False)
+    server = start_server(test_operations=True)
+    with server.client(base_url=server.url + "/api/v1") as client:
+        assert client.post("/projects", json={"slug": "first", "name": "First"}).status_code == 201
+        made = client.post("/projects/first/examples/car-park")
+        assert made.status_code == 201, made.text
+        assert made.json() == {"run": "car_park", "vehicle_models": False}
+        assert client.get("/projects/first/runs/car_park/check").json()["simple_shapes"]
+        again = client.post("/projects/first/examples/car-park")
+        assert again.status_code == 409, again.text
+
+        # The route's wiring; what a named run changes is the runner's, tested below it.
+        body = {"operation": "test.sleep_count"}
+        of_run = client.post("/projects/first/runs/car_park/estimate", json=body)
+        assert of_run.status_code == 200, of_run.text
+        assert of_run.json()["time_s"] > 0
+        nowhere = client.post("/projects/nope/runs/car_park/estimate", json=body)
+        assert nowhere.status_code == 404, nowhere.text
