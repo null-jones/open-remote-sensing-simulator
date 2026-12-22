@@ -136,5 +136,5 @@ def paint_layers(params: CarParkParams, site: Site, use: Materials) -> list[Docu
         *markings_layers("accessible_marks", use("yellow_paint"), yellow, left),
         *markings_layers("aisle_marks", white, arrows, traffic),
         # cast iron grates: dark
-        {"type": "markings", "name": "drains", "material": use("sealant"), "strokes": drains},
+        *markings_layers("drains", use("sealant"), drains, 1.0),
     ]

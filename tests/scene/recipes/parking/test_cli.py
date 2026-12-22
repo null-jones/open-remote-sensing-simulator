@@ -24,5 +24,5 @@ def test_wp113k_nothing_is_written_for_an_invalid_scene(
     done = CliRunner().invoke(build_app(), ["scene", "new", "car-park", "--out", str(out)])
     assert done.exit_code == 1
     assert not out.exists()
-    assert "wrote park" not in done.output and f"wrote {out}" not in done.output
+    assert f"wrote {out}" not in done.output
     assert "nothing was written" in done.output

@@ -154,9 +154,12 @@ def _turning_places(
             or any(contains_point(box, q) for j, box in enumerate(boxes) if j != number)
         ]
         ends = []
-        if not joined or min(joined) > _DEAD_END_M:
+        # measured to the near edge of the joining aisle, up to half its width short of the
+        # junction itself
+        reach = _DEAD_END_M - 4.0
+        if not joined or min(joined) > reach:
             ends.append(0.0)
-        if not joined or length - max(joined) > _DEAD_END_M:
+        if not joined or length - max(joined) > reach:
             ends.append(length - _TURN_M)
         n = left_of(t)
         for s, side in itertools.product(ends, (1.0, -1.0)):

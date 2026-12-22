@@ -147,6 +147,7 @@ def on_paving(outline: Polygon, shape: Polygon, within_m: float = 0.02) -> bool:
 
 def _lot_end(site: Site, road: Aisle) -> tuple[Point, Point]:
     """``(end of the road on the lot, direction from it back into the lot)``."""
+
     def apart(p: Point, a: Aisle) -> float:
         off, at = _off_line(p, a)
         beyond = max(-at, at - math.dist(a.a, a.b), 0.0)
@@ -168,6 +169,49 @@ def unpaved(site: Site) -> list[str]:
         inner = (end[0] + back[0], end[1] + back[1])
         if not on_paving(site.outline, tuple(box(end, inner, road.width_m - 0.1)), 0.05):
             problems.append(f"road {n} starts off the paving")
+    return problems
+
+
+def blocked_bends(site: Site) -> list[str]:
+    """Bays that stand in the corner where one aisle turns into the next."""
+    problems = []
+    for first, second in itertools.combinations(site.aisles, 2):
+        joint = next(
+            (p for p in (first.a, first.b) for q in (second.a, second.b) if math.dist(p, q) < 0.01),
+            None,
+        )
+        t, u = along(first.a, first.b), along(second.a, second.b)
+        if joint is None or abs(t[0] * u[1] - t[1] * u[0]) < 0.05:
+            continue
+        reach = min(first.width_m, second.width_m) / 2 - 0.3
+        around = [
+            (joint[0] + reach * math.cos(a), joint[1] + reach * math.sin(a))
+            for a in (k * math.pi / 8 for k in range(16))
+        ]
+        for n, bay in enumerate(site.bays):
+            if any(inside(bay.polygon, p) for p in around):
+                problems.append(f"bay {n} closes a bend")
+    return problems
+
+
+def dead_ends(site: Site) -> list[str]:
+    """Our rule: a two-way aisle does not run more than 30 m past its last junction without a
+    place to turn at its end."""
+    ways = [*site.aisles, *site.roads]
+    problems = []
+    for n, aisle in enumerate(site.aisles):
+        if aisle.one_way:
+            continue
+        length = math.dist(aisle.a, aisle.b)
+        joined = [sa for j, other in enumerate(ways) if j != n for sa, _ in _meets(aisle, other)]
+        for end, at, p in (("start", 0.0, aisle.a), ("end", length, aisle.b)):
+            if joined and min(abs(at - s) for s in joined) <= 31.0:
+                continue
+            if not any(
+                min(math.dist(p, corner) for corner in h) < aisle.width_m / 2 + 1.0
+                for h in site.hatches
+            ):
+                problems.append(f"aisle {n} has a long dead end at its {end}")
     return problems
 
 
@@ -226,7 +270,10 @@ def check(site: Site, bays: int) -> list[str]:
         )
         if bay.kind != "parallel" and aisle.one_way and lean < -0.01:
             problems.append(f"bay {n} leans against the one-way traffic")
-    lanes_ = [box(a.a, a.b, a.width_m) for a in (*site.aisles, *site.roads)]
+    lanes_ = [
+        box(a.a, a.b, a.width_m)
+        for a in (*site.aisles, *site.roads, *([site.street] if site.street else []))
+    ]
     for n, island in enumerate(site.islands):
         if any(shared_area(island.polygon, lane) > _TOUCH_M2 for lane in lanes_):
             problems.append(f"island {n} lies in an aisle or road")
@@ -236,6 +283,7 @@ def check(site: Site, bays: int) -> list[str]:
         if any(shared_area(building, lane) > _TOUCH_M2 for lane in lanes_):
             problems.append(f"building {n} stands in an aisle or road")
     problems += unpaved(site)
+    problems += blocked_bends(site) + dead_ends(site)
     marked = sum(b.kind == "accessible" for b in site.bays)
     if any(b.kind != "parallel" for b in site.bays) and marked != accessible_bays(bays):
         problems.append(f"{marked} accessible bays, not {accessible_bays(bays)}")
