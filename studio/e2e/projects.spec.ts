@@ -36,7 +36,7 @@ test('an empty workspace offers an example, and projects can be created and open
   await expect(page.getByRole('link', { name: 'Harbour survey' })).toBeVisible();
   await shot(page, '03-projects');
   await page.getByRole('link', { name: 'Harbour survey' }).click();
-  await expect(page).toHaveURL(/\/p\/harbour-survey\/view3d$/);
+  await expect(page).toHaveURL(/\/p\/harbour-survey$/);
 });
 
 test('a project is created and a scene written by keyboard alone', async ({ page }) => {

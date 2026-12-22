@@ -30,7 +30,7 @@ interface Example {
 
 export const EXAMPLES = {
   carPark: {
-    name: 'Example: car park',
+    name: 'Car park',
     description: 'A car park seen by a multispectral camera on a drone.',
     run: 'car_park_demo',
     documents: [
@@ -40,7 +40,7 @@ export const EXAMPLES = {
     ],
   },
   flatSite: {
-    name: 'Example: flat calibration site',
+    name: 'Flat site',
     description: 'The shipped flat-site scene and Sentinel-2A run.',
     run: 'flat_site_sentinel2',
     documents: [

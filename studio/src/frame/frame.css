@@ -63,13 +63,19 @@
   padding: 0 var(--ui-3);
   border-bottom: 1px solid var(--ui-line);
   background: var(--ui-panel);
-  & h1 {
-    color: var(--ui-muted);
-    font-weight: 400;
+  /* The rail shows the stage. The heading is for focus and screen readers, and is seen only
+     while the keyboard's focus is on it. */
+  & h1:not(:focus-visible) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
     white-space: nowrap;
   }
   & h1:focus-visible {
     border-radius: 2px;
+    white-space: nowrap;
   }
   & .frame-project {
     min-width: 0;
@@ -81,11 +87,6 @@
       max-width: 220px;
       text-overflow: ellipsis;
     }
-  }
-  & .frame-divider {
-    width: 1px;
-    height: 20px;
-    background: var(--ui-line);
   }
   & .frame-end {
     display: flex;
@@ -162,11 +163,22 @@
         font-size: var(--ui-text-s);
       }
     }
-    & .frame-new {
-      display: flex;
-      flex-wrap: wrap;
-      gap: var(--ui-2);
-      padding: var(--ui-1) var(--ui-2);
+    /* One line each, like the links above. */
+    & .frame-new .ui-button {
+      justify-content: flex-start;
+      width: 100%;
+      min-height: var(--ui-control);
+      padding: 0 var(--ui-2);
+      border: 0;
+      border-radius: 4px;
+      font-size: var(--ui-text);
+      &:hover {
+        background: var(--ui-chosen);
+      }
+    }
+    & a[aria-current] {
+      background: var(--ui-chosen);
+      box-shadow: inset 2px 0 var(--ui-accent);
     }
   }
 }
@@ -230,6 +242,22 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--ui-2);
+  }
+  /* The newest project: the likeliest thing to open. */
+  & .start-list a[data-newest] {
+    min-height: 56px;
+    margin-bottom: var(--ui-3);
+    border: 0;
+    border-radius: var(--ui-radius);
+    background: var(--ui-accent);
+    color: var(--ui-on-accent);
+    font-size: 17px;
+    &:hover {
+      filter: brightness(1.08);
+    }
+    & .ui-label {
+      color: inherit;
+    }
   }
   & .start-list a {
     display: flex;
@@ -307,10 +335,7 @@
     gap: var(--ui-2);
     padding: 0 var(--ui-2);
     & .frame-project span {
-      max-width: 90px;
-    }
-    & .frame-divider {
-      display: none;
+      max-width: 150px;
     }
     & .frame-menu {
       inset: 46px 8px auto;

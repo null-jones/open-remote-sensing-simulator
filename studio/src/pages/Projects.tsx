@@ -1,10 +1,9 @@
 /** What one sees without a project: what there is to open, and the two ways to start. */
 import { useState } from 'react';
 
-import { Failure, Link, Loading, when } from '../components/ui';
+import { Failure, Link, Loading, projectHref, when } from '../components/ui';
 import { Examples } from '../frame/Examples';
 import { NewProject } from '../frame/NewProject';
-import { stageHref } from '../frame/stages';
 import { useProjects } from '../frame/useProjects';
 import { EXAMPLES } from '../lib/example';
 import { Button, Info, Logo } from '../ui';
@@ -13,7 +12,11 @@ export function Projects() {
   const [creating, setCreating] = useState(false);
   const [filter, setFilter] = useState('');
   const projects = useProjects();
-  const all = projects.data?.projects ?? [];
+  // Newest first.
+  const all = [...(projects.data?.projects ?? [])].sort((a, b) =>
+    b.created_utc.localeCompare(a.created_utc),
+  );
+  const newest = all[0]?.slug;
   const needle = filter.trim().toLowerCase();
   const shown = all.filter((p) => `${p.name} ${p.slug}`.toLowerCase().includes(needle));
   const taken = all.map((p) => p.slug ?? '');
@@ -36,9 +39,7 @@ export function Projects() {
       </div>
       <div className="start-actions">
         {projects.data && <Examples taken={taken} main={empty} />}
-        <Button kind={empty ? 'plain' : 'main'} onClick={() => setCreating(true)}>
-          New project
-        </Button>
+        <Button onClick={() => setCreating(true)}>New project</Button>
       </div>
       {projects.isPending && <Loading what="projects" />}
       {projects.error && !projects.data && (
@@ -57,7 +58,7 @@ export function Projects() {
         <ul className="start-list">
           {shown.map((p) => (
             <li key={p.slug}>
-              <Link to={stageHref(p.slug ?? '', 'setup')} label={p.name}>
+              <Link to={projectHref(p.slug ?? '')} label={p.name} newest={p.slug === newest}>
                 <span>{p.name}</span>
                 <span className="ui-label">{when(p.created_utc)}</span>
               </Link>

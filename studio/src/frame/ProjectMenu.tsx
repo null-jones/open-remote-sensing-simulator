@@ -52,7 +52,6 @@ export function ProjectMenu({ slug, name }: { slug: string; name: string }) {
 function Contents({ slug, onNew }: { slug: string; onNew: () => void }) {
   const [filter, setFilter] = useState('');
   const all = useProjects().data?.projects ?? [];
-  const others = all.filter((p) => p.slug !== slug);
   const needle = filter.trim().toLowerCase();
   const { jobs, products } = useWork(slug);
   return (
@@ -86,7 +85,7 @@ function Contents({ slug, onNew }: { slug: string; onNew: () => void }) {
       )}
       <section aria-label="Projects">
         <h2>Projects</h2>
-        {others.length > 8 && (
+        {all.length > 8 && (
           <input
             type="search"
             aria-label="Filter projects"
@@ -96,11 +95,11 @@ function Contents({ slug, onNew }: { slug: string; onNew: () => void }) {
           />
         )}
         <ul>
-          {others
+          {all
             .filter((p) => `${p.name} ${p.slug}`.toLowerCase().includes(needle))
             .map((p) => (
               <li key={p.slug}>
-                <Link to={stageHref(p.slug ?? '', 'setup')}>
+                <Link to={projectHref(p.slug ?? '')} current={p.slug === slug}>
                   <span>{p.name}</span>
                   <span className="ui-label">{p.slug}</span>
                 </Link>

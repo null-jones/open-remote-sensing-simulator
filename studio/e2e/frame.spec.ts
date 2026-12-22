@@ -52,10 +52,12 @@ async function picture(request: APIRequestContext, server: Server, slug: string)
 
 async function edit(request: APIRequestContext, slug: string, change: (text: string) => string) {
   const at = `/api/v1/projects/${slug}/documents/run/flat_site_sentinel2`;
-  const { text } = await (await request.get(at)).json();
+  const { text, revision } = await (await request.get(at)).json();
   const next = change(text);
   expect(next).not.toBe(text);
-  const saved = await request.put(at, { data: { content: next, author: 'test' } });
+  const saved = await request.put(at, {
+    data: { content: next, author: 'test', base_revision: revision.revision_id },
+  });
   expect(saved.ok()).toBe(true);
 }
 
@@ -65,7 +67,7 @@ test('old addresses open their stage, and back, forward and reload keep the plac
 }) => {
   await flatProject(request, 'places', 'Harbour');
   const places: [string, string][] = [
-    ['/p/places', 'Documents'],
+    ['/p/places', 'Set up'],
     ['/p/places/documents/scene/flat_site', 'Documents'],
     ['/p/places/runs', 'Simulate'],
     ['/p/places/images', 'Look'],
@@ -114,7 +116,7 @@ test('the rail tells what is done, what runs, what failed and what changed', asy
     operation: 'test.sleep_count',
     parameters: { steps: 600, step_interval_s: 0.1 },
   });
-  await expect(mark(page, 'Simulate')).toHaveText(/^\d+ %$/);
+  await expect(mark(page, 'Simulate')).toHaveText(/^[1-9]\d* %$/);
   await told(page, 'Simulate').toMatch(/^running, \d+ %$/);
   await expect.poll(async () => Number(await reached('Look'))).toBeGreaterThan(0);
   await shot(page, '50-rail-running');
@@ -144,6 +146,70 @@ test('the rail tells what is done, what runs, what failed and what changed', asy
   await shot(page, '51-rail-changed');
 });
 
+test('a run without a figure yet is named in words', async ({ page, request }) => {
+  await createProject(request, 'early');
+  const slow = await job(request, 'early', {
+    operation: 'test.sleep_count',
+    parameters: { steps: 1, step_interval_s: 20 },
+  });
+  await page.goto('/p/early/runs');
+  await expect(mark(page, 'Simulate')).toHaveText('starting');
+  await told(page, 'Simulate').toBe('starting');
+  await request.post(`/api/v1/jobs/${slow.job_id}/cancel`);
+});
+
+test('a project address opens Set up when there is a run, Documents otherwise', async ({
+  page,
+  request,
+}) => {
+  await createProject(request, 'bare-empty');
+  await flatProject(request, 'bare-run');
+  await page.goto('/');
+  await page.goto('/p/bare-run');
+  await expect(page).toHaveURL(/\/p\/bare-run\/view3d$/);
+  await expect(heading(page, 'Set up')).toBeVisible();
+  // It took the bare address's place in the history, so Back leaves the project.
+  await page.goBack();
+  await expect(heading(page, 'Projects')).toBeVisible();
+  await page.goto('/p/bare-empty');
+  await expect(page.getByRole('heading', { name: 'This project is empty' })).toBeVisible();
+  // A run written while Documents is shown does not take the page away.
+  await saveExample(request, 'bare-empty', 'scene', 'flat_site');
+  await saveExample(request, 'bare-empty', 'run', 'flat_site_sentinel2');
+  await expect(page.getByRole('link', { name: 'flat_site_sentinel2' })).toBeVisible();
+  await expect(page).toHaveURL(/\/p\/bare-empty$/);
+});
+
+test('one main button on each stage, and one accent in both themes', async ({ page, request }) => {
+  await flatProject(request, 'one');
+  const mains = page.locator('button.primary:visible, [data-kind="main"]:visible');
+  const accents = () =>
+    page.evaluate(() => {
+      const style = getComputedStyle(document.documentElement);
+      return [style.getPropertyValue('--accent'), style.getPropertyValue('--ui-accent')];
+    });
+  for (const [address, count] of [
+    ['/p/one/view3d', 1],
+    ['/p/one/runs', 1],
+    ['/p/one/images', 0],
+    ['/p/one/documents/run/flat_site_sentinel2', 1],
+  ] as const) {
+    await page.goto(address);
+    await page.waitForLoadState('networkidle');
+    await expect(mains).toHaveCount(count);
+  }
+  for (const next of ['Light theme', 'Dark theme']) {
+    const [old, ours] = await accents();
+    expect(old).toBe(ours);
+    await page.getByRole('button', { name: next }).click();
+  }
+  // With projects there, the newest is the one marked.
+  await createProject(request, 'one-newer', 'Newer');
+  await page.goto('/');
+  await expect(page.locator('a[data-newest]')).toHaveAttribute('aria-label', 'Newer');
+  await expect(mains).toHaveCount(0);
+});
+
 test('the menu switches, makes projects and leads to earlier runs', async ({ page, request }) => {
   await flatProject(request, 'menu-a', 'Menu A');
   await createProject(request, 'menu-b', 'Menu B');
@@ -155,7 +221,10 @@ test('the menu switches, makes projects and leads to earlier runs', async ({ pag
   await page.goto('/p/menu-a/documents');
   await openMenu(page);
   await expect(menu(page)).toBeVisible();
-  await expect(menu(page).getByRole('link', { name: /Menu A/ })).toHaveCount(0);
+  await expect(menu(page).getByRole('link', { name: /Menu A/ })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
   await shot(page, '52-menu');
   await menu(page)
     .getByRole('link', { name: /First count/ })
@@ -167,9 +236,9 @@ test('the menu switches, makes projects and leads to earlier runs', async ({ pag
   await menu(page)
     .getByRole('link', { name: /Menu B/ })
     .click();
-  await expect(page).toHaveURL(/\/p\/menu-b\/view3d$/);
+  await expect(page).toHaveURL(/\/p\/menu-b$/);
   await expect(page.getByRole('button', { name: 'Project Menu B' })).toBeVisible();
-  await expect(heading(page, 'Set up')).toBeFocused();
+  await expect(heading(page, 'Documents')).toBeFocused();
 
   await openMenu(page);
   await menu(page).getByRole('button', { name: 'New project' }).click();
@@ -232,7 +301,7 @@ test('by keyboard alone: order, stages, menu, theme', async ({ page, request }) 
   await tabTo(page, /^Keys Bkeys-b$/);
   await shot(page, '53-keyboard-menu');
   await page.keyboard.press('Enter');
-  await expect(heading(page, 'Set up')).toBeFocused();
+  await expect(heading(page, 'Documents')).toBeFocused();
 
   await page.goto('/p/keys-a/images');
   await tabTo(page, /^Documents$/);
@@ -371,5 +440,5 @@ test('the frame shows few words', async ({ page, request }) => {
     return found;
   });
   console.log(`words in the frame: ${words.length}: ${words.join(' ')}`);
-  expect(words.length).toBeLessThanOrEqual(12);
+  expect(words.length).toBeLessThanOrEqual(8);
 });

@@ -1,5 +1,5 @@
-/* A light table for imagery: neutral greys (a tint would bias how colour is judged), one amber
-   accent for what you can act on, and a stage that stays dark in both themes. */
+/* A light table for imagery: neutral greys (a tint would bias how colour is judged), one accent
+   (that of ui/tokens.css) for what you can act on, and a stage that stays dark in both themes. */
 :root,
 [data-theme='dark'] {
   color-scheme: dark;
@@ -11,8 +11,8 @@
   --control-line: #6b6b6b;
   --text: #e4e4e4;
   --muted: #a2a2a2;
-  --accent: #e8a33d;
-  --accent-text: #161616;
+  --accent: var(--ui-accent);
+  --accent-text: var(--ui-on-accent);
   --focus: #7cc4ff;
   --bad: #ff8f85;
   --caution: #f0c24e;
@@ -43,8 +43,8 @@
   --control-line: #7d7d7d;
   --text: #1b1b1b;
   --muted: #585858;
-  --accent: #8a5200;
-  --accent-text: #ffffff;
+  --accent: var(--ui-accent);
+  --accent-text: var(--ui-on-accent);
   --focus: #0b63c5;
   --bad: #b3261e;
   --caution: #7a5300;

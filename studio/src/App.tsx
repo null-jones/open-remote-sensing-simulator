@@ -8,9 +8,9 @@ import { Empty, Failure, Link, Loading } from './components/ui';
 import { ProjectMenu } from './frame/ProjectMenu';
 import { Rail } from './frame/Rail';
 import { Refusal, SimulateButton, useSetUpRun, useShownRun } from './frame/SetUpRun';
-import { STAGE_NAMES, stageOf, type StageId } from './frame/stages';
+import { STAGE_NAMES, stageHref, stageOf, type StageId } from './frame/stages';
 import { ThemeButton, useTheme } from './frame/theme';
-import { parseRoute, useLocation, type Route } from './lib/router';
+import { navigate, parseRoute, useLocation, type Route } from './lib/router';
 import { Projects } from './pages/Projects';
 import './ui';
 import './frame/frame.css';
@@ -53,6 +53,33 @@ function useProject(slug: string | undefined) {
   });
 }
 
+/** A project's own address opens Set up once it has a run, else Documents. True while unknown. */
+function useBareAddress(slug: string | null) {
+  const documents = useQuery({
+    queryKey: ['documents', slug],
+    enabled: !!slug,
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/v1/projects/{slug}/documents', {
+          params: { path: { slug: slug! }, query: { limit: 1000 } },
+        }),
+      ),
+    // Decided from what is there now, not from what was there when last looked.
+    refetchOnMount: 'always',
+  });
+  // Decided once an arrival: a run written while Documents is shown must not take the page away.
+  const [stayed, setStayed] = useState<string | null>(null);
+  if (stayed !== null && stayed !== slug) setStayed(null);
+  const known = !!slug && documents.isFetchedAfterMount && !documents.isError;
+  const run = !!documents.data?.documents.some((d) => d.kind === 'run');
+  useEffect(() => {
+    if (!slug || stayed === slug || !known) return;
+    if (run) navigate(stageHref(slug, 'setup'), { replace: true });
+    else setStayed(slug);
+  }, [slug, stayed, known, run]);
+  return !!slug && stayed !== slug && !documents.isError;
+}
+
 /** On a new stage or project, focus goes to its heading; within one, when the clicked thing went. */
 function useArrival(stage: string, within: string) {
   const last = useRef({ stage, within });
@@ -88,6 +115,8 @@ export function App() {
   useEffect(() => {
     document.title = [stage && STAGE_NAMES[stage], name, 'ORSS Studio'].filter(Boolean).join(' · ');
   }, [stage, name]);
+
+  const deciding = useBareAddress(route.page === 'documents' && route.bare ? route.slug : null);
 
   useArrival([route.page, slug].join('/'), 'name' in route ? String(route.name) : '');
 
@@ -140,7 +169,7 @@ export function App() {
                   <Link to="/">Go to the projects</Link>
                 </Empty>
               )}
-              {route.page === 'documents' && !gone && projectId && (
+              {route.page === 'documents' && !gone && projectId && !deciding && (
                 <Documents
                   key={route.slug}
                   slug={route.slug}
@@ -150,7 +179,7 @@ export function App() {
                   line={route.line}
                 />
               )}
-              {route.page === 'documents' && !gone && !projectId && (
+              {route.page === 'documents' && !gone && (!projectId || deciding) && (
                 <div className="page">
                   {project.error ? (
                     <Failure error={project.error} retry={() => void project.refetch()} />
@@ -198,7 +227,6 @@ function Stage(props: {
     <>
       <header className="ui frame-top">
         <ProjectMenu slug={slug} name={props.name} />
-        <span className="frame-divider" aria-hidden="true" />
         <h1 data-stage-heading tabIndex={-1}>
           {STAGE_NAMES[stage]}
         </h1>

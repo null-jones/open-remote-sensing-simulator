@@ -64,6 +64,23 @@ describe.each(["[data-theme='dark']", "[data-theme='light']"])('%s', (selector) 
   });
 });
 
+describe.each(['dark', 'light'])('the older pages, %s', (name) => {
+  const c = theme(`[data-theme='${name}']`);
+  const css = read('../styles.css');
+  const start = css.indexOf(`[data-theme='${name}'] {`);
+  const block = css.slice(start, css.indexOf('\n}', start));
+  const own = Object.fromEntries(
+    [...block.matchAll(/--([\w-]+): (#[0-9a-f]{6});/g)].map((m) => [m[1]!, m[2]!]),
+  );
+  it('take their accent from the tokens', () => {
+    expect(block).toContain('--accent: var(--ui-accent);');
+    expect(block).toContain('--accent-text: var(--ui-on-accent);');
+  });
+  it.each(['bg', 'panel', 'raised', 'field'])('can read the accent on %s', (on) =>
+    expect(contrast(c['accent']!, own[on]!)).toBeGreaterThanOrEqual(4.5),
+  );
+});
+
 it('gives both themes the same colours to name', () => {
   expect(Object.keys(theme("[data-theme='light']"))).toEqual(
     Object.keys(theme("[data-theme='dark']")),

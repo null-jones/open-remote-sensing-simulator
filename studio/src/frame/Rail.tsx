@@ -8,8 +8,9 @@ export function Rail({ slug, current }: { slug: string; current?: StageId }) {
   const work = useWork(slug);
   const running = work.running;
   const percent = running && Math.round(running.progress.fraction * 100);
-  const waiting = !!running?.queue_position;
-  const simulating = running ? (waiting ? 'queued' : `${percent} %`) : undefined;
+  // Until there is a figure, a word: "0 %" for long looks stuck.
+  const early = !running ? undefined : running.queue_position ? 'queued' : !percent && 'starting';
+  const simulating = running ? early || `${percent} %` : undefined;
   const stage = (id: StageId, more: Omit<Stage<StageId>, 'id' | 'label' | 'href'>) => ({
     id,
     label: STAGE_NAMES[id],
@@ -28,9 +29,9 @@ export function Rail({ slug, current }: { slug: string; current?: StageId }) {
       mark: simulating ?? (work.failed ? 'failed' : undefined),
       calm: !!running,
       says: running
-        ? waiting
+        ? early === 'queued'
           ? 'waiting in the queue'
-          : `running, ${percent} %`
+          : early || `running, ${percent} %`
         : work.failed
           ? 'the last run failed'
           : work.hasImage
