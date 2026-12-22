@@ -110,6 +110,10 @@ def run_job(jobs_dir: str, job_id: str, lock_fd: int | None = None) -> int:
         with contextlib.suppress(OSError):
             os.set_inheritable(lock_fd, False)
     store = JobStore(jobs_dir)
+    if lock_fd is not None:
+        # The supervisor records this pid too, but only after it started this process: if it dies
+        # in between, a cancelled job could not be stopped. So the worker does it before any work.
+        store.note_worker_pid(job_id, os.getpid())
     paths = store.paths(job_id)
     record = store.read_record(job_id)
     reporter = ProgressReporter(paths.progress, paths.log)
