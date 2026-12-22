@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from orss._fsutil import atomic_write
-from orss.atmosphere.gas_build.hitran import HitranClient
+from orss.atmosphere.gas_build.hitran import HitranClient, NoLinesError
 from orss.errors import GasBuildError
 
 __all__ = [
@@ -34,8 +34,8 @@ REDISTRIBUTION_NOTICE = (
     "the collision files or the table built from them."
 )
 
-#: Requested range, cm-1: 400 to 2500 nm (399.5 to 2500.5 nm cells) plus the 25 cm-1 wings.
-NUMIN_CM1 = 3965.0
+#: Requested range, cm-1: the default cells, 399.5 to 2529.5 nm, plus the 25 cm-1 wings.
+NUMIN_CM1 = 3928.0
 NUMAX_CM1 = 25060.0
 
 #: HITRAN's collision files (no key needed): O2 with dry air (1300 to 13839 cm-1) and O2 with
@@ -106,7 +106,9 @@ def _have(directory: Path, manifest: dict[str, Any], name: str) -> bool:
     return True
 
 
-def _check_lines(path: Path, molecule: Molecule) -> tuple[int, float, float]:
+def _check_lines(
+    path: Path, molecule: Molecule, numin_cm1: float, numax_cm1: float
+) -> tuple[int, float, float]:
     """Rows and first and last wavenumber of a ``.par`` file.
 
     Raises:
@@ -126,7 +128,7 @@ def _check_lines(path: Path, molecule: Molecule) -> tuple[int, float, float]:
             if (
                 len(record) != 160
                 or number != molecule.number
-                or not NUMIN_CM1 - 1 <= wavenumber <= NUMAX_CM1 + 1
+                or not numin_cm1 - 1 <= wavenumber <= numax_cm1 + 1
             ):
                 raise GasBuildError(f"{path}: row {rows + 1} is not a {molecule.name} line record")
             rows += 1
@@ -150,12 +152,67 @@ def _write_header(path: Path, name: str, rows: int) -> None:
     atomic_write(path.parent, f"{name}.header", json.dumps(header).encode(), overwrite=True)
 
 
+def _extend(
+    directory: Path,
+    manifest: dict[str, Any],
+    molecule: Molecule,
+    low: float,
+    high: float,
+    client: HitranClient,
+    results_dir: str,
+    report: Callable[[str], None],
+) -> None:
+    """Fetch ``low`` to ``high`` cm-1 and merge it into the molecule's file, keeping each record
+    once; a range without lines only widens what the manifest says was asked for."""
+    name = f"{molecule.name}.data"
+    entry = manifest["files"][name]
+    target = directory / name
+    piece = directory / f"{name}.extension"
+    piece.unlink(missing_ok=True)
+    report(f"{molecule.name}: requesting {low:g} to {high:g} cm-1 to extend the file")
+    added = 0
+    try:
+        client.transitions(molecule.iso_ids, low, high, results_dir, piece)
+    except NoLinesError:
+        report(f"{molecule.name}: HITRAN has no lines in {low:g} to {high:g} cm-1")
+    else:
+        _check_lines(piece, molecule, low, high)
+        old = target.read_text(encoding="ascii").splitlines()
+        have = set(old)
+        new = [r for r in piece.read_text(encoding="ascii").splitlines() if r and r not in have]
+        added = len(new)
+        records = sorted(old + new, key=lambda record: float(record[3:15]))
+        atomic_write(directory, name, ("\n".join(records) + "\n").encode(), overwrite=True)
+    piece.unlink(missing_ok=True)
+    asked = entry["requested_cm1"]
+    entry["requested_cm1"] = [min(asked[0], low), max(asked[1], high)]
+    rows, first, last = _check_lines(target, molecule, *entry["requested_cm1"])
+    _write_header(target, molecule.name, rows)
+    entry.update(
+        sha256=_sha256(target),
+        bytes=target.stat().st_size,
+        rows=rows,
+        found_cm1=[first, last],
+        extended=datetime.datetime.now(tz=datetime.UTC).date().isoformat(),
+    )
+    _write_manifest(directory, manifest)
+    report(f"{molecule.name}: {added} lines added, {rows} in all")
+
+
 def download_all(
-    directory: Path, client: HitranClient | None = None, report: Callable[[str], None] = print
+    directory: Path,
+    client: HitranClient | None = None,
+    report: Callable[[str], None] = print,
+    *,
+    numin_cm1: float = NUMIN_CM1,
+    numax_cm1: float = NUMAX_CM1,
 ) -> dict[str, Any]:
     """Fetch every line list and collision file not already in ``directory``.
 
-    Each molecule is requested once. The first failure stops the run; nothing is retried.
+    A new file holds ``numin_cm1`` to ``numax_cm1``; a file that was asked for less is
+    extended by the missing part only. Each range is requested once. The first failure stops
+    the run; nothing is retried (a range without lines, HTTP 404, is not a failure when a
+    file is being extended).
 
     Raises:
         GasBuildError: no key, a failed request, or an unusable file.
@@ -169,22 +226,34 @@ def download_all(
     for molecule in MOLECULES:
         name = f"{molecule.name}.data"
         if _have(directory, manifest, name):
-            report(f"{molecule.name}: already downloaded")
+            low, high = manifest["files"][name]["requested_cm1"]
+            pieces = [(numin_cm1, low)] if numin_cm1 < low else []
+            pieces += [(high, numax_cm1)] if numax_cm1 > high else []
+            if not pieces:
+                report(f"{molecule.name}: already downloaded")
+                continue
+            if results_dir is None:
+                results_dir = client.results_dir()
+            for piece_low, piece_high in pieces:
+                _extend(
+                    directory, manifest, molecule, piece_low, piece_high, client, results_dir,
+                    report,
+                )  # fmt: skip
             continue
         target = directory / name
         if not target.exists():
             if results_dir is None:
                 results_dir = client.results_dir()
-            report(f"{molecule.name}: requesting {NUMIN_CM1:g} to {NUMAX_CM1:g} cm-1")
-            client.transitions(molecule.iso_ids, NUMIN_CM1, NUMAX_CM1, results_dir, target)
-        rows, low, high = _check_lines(target, molecule)
+            report(f"{molecule.name}: requesting {numin_cm1:g} to {numax_cm1:g} cm-1")
+            client.transitions(molecule.iso_ids, numin_cm1, numax_cm1, results_dir, target)
+        rows, low, high = _check_lines(target, molecule, numin_cm1, numax_cm1)
         _write_header(target, molecule.name, rows)
         manifest["files"][name] = {
             "date": today,
             "sha256": _sha256(target),
             "bytes": target.stat().st_size,
             "rows": rows,
-            "requested_cm1": [NUMIN_CM1, NUMAX_CM1],
+            "requested_cm1": [numin_cm1, numax_cm1],
             "found_cm1": [low, high],
             "isotopologue_ids": list(molecule.iso_ids),
         }
