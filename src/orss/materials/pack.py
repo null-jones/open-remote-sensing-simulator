@@ -77,6 +77,7 @@ from orss.materials.licence import LicencePolicy
 from orss.materials.report import Exclusion, ExclusionReport, ReasonCode
 
 if TYPE_CHECKING:
+    from orss.materials.bridging import GapBridge
     from orss.materials.runview import FillPolicy, RunView
 
 __all__ = [
@@ -457,6 +458,7 @@ class MaterialPack:
         leave_out_nm: Sequence[tuple[float, float]] = (),
         fill: FillPolicy | str | None = None,
         include_geometry_assumed: bool = True,
+        bridge: GapBridge | None = None,
         progress: ProgressCallback | None = None,
     ) -> RunView:
         """The spectra of this pack usable for one run, on the run's grid.
@@ -496,6 +498,9 @@ class MaterialPack:
                 (laboratory spectra of unknown geometry admitted as reflectance factors,
                 ``SpectrumRecord.geometry_assumed``); False leaves them out and counts them in
                 :attr:`RunView.skipped` with reason ``geometry_assumed_excluded``.
+            bridge: None (default: a spectrum not measured over every needed wavelength is left
+                out), or a :class:`~orss.materials.GapBridge` that completes one lacking only a
+                short gap or end and records each stretch (:attr:`ViewSpectrum.bridged`).
             progress: optional ``progress(stage, done, total)`` called while the pack grid is
                 checked and while spectra are resampled (counts of spectra); for long jobs.
 
@@ -515,6 +520,7 @@ class MaterialPack:
             leave_out_nm=leave_out_nm,
             fill=fill,
             include_geometry_assumed=include_geometry_assumed,
+            bridge=bridge,
             progress=progress,
         )
 
