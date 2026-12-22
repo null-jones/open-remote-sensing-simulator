@@ -30,6 +30,9 @@ classes:
   metal.weathered_steel: {description: "Weathered steel", transmittance_required: false, glossy: true}
   metal.copper_roofing: {description: "Copper roofing", transmittance_required: false, glossy: true, model: metal}
   metal.painted: {description: "Paint on metal; the level is an approximate body colour", transmittance_required: false, glossy: true}
+  metal.black_iron: {description: "Black weathered iron (street ironwork); the source does not say cast, and whether it is painted is not stated", transmittance_required: false, glossy: true}
+  timber.new: {description: "New, unfinished softwood: sawn lumber, shake and plywood", transmittance_required: false}
+  timber.weathered: {description: "Weathered, unfinished softwood (cedar shake), from slightly to heavily weathered", transmittance_required: false}
   roof.asphalt_shingle: {description: "Asphalt shingle, dark colours only", transmittance_required: false}
   roof.clay_tile: {description: "Clay tile", transmittance_required: false}
   roof.concrete_tile: {description: "Concrete tile", transmittance_required: false}
@@ -60,6 +63,8 @@ classes:
   polymer.tarpaulin: {description: "Tarpaulin", transmittance_required: false, glossy: true}
   polymer.hdpe: {description: "HDPE plate or sheet; the level is an approximate body colour", transmittance_required: false, glossy: true}
   polymer.pvc: {description: "PVC, mostly roofing sheet; the level is an approximate body colour", transmittance_required: false, glossy: true}
+  polymer.black_plastic: {description: "Black moulded or extruded plastic (pipe, sheet, container), for black trim", transmittance_required: false, glossy: true}
+  polymer.grp_white: {description: "White glass-fibre reinforced plastic (fibreglass roofing sheet); not a gelcoat", transmittance_required: false, glossy: true}
   polymer.rubber_tyre: {description: "Rubber (tyre)", transmittance_required: false, glossy: true}
   polymer.artificial_turf: {description: "Artificial turf", transmittance_required: false, glossy: true}
   polymer.greenhouse_film: {description: "Greenhouse film", transmittance_required: true, glossy: true}
@@ -93,7 +98,7 @@ classes:
   water.turbid: {description: "Turbid water", transmittance_required: true, model: water}
   water.shallow: {description: "Shallow water", transmittance_required: true, model: water}
   snow.fresh: {description: "Fresh snow", transmittance_required: false}
-  snow.aged: {description: "Aged snow", transmittance_required: false}
+  snow.aged: {description: "Aged or melting snow", transmittance_required: false}
   reference.grey_panel_5: {description: "Calibration panel, nominal 5 % grey", transmittance_required: false}
   reference.grey_panel_20: {description: "Calibration panel, nominal 20 % grey", transmittance_required: false}
   reference.grey_panel_50: {description: "Calibration panel, nominal 50 % grey", transmittance_required: false}
