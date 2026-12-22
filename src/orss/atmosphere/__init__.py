@@ -19,6 +19,12 @@
 * :class:`SkyBasis`, :class:`IsotropicSky` and the registry :func:`register_sky_basis` /
   :func:`sky_basis_from_spec`: the angular sky shapes, identified by name and spec.
 
+**Views** (:mod:`orss.atmosphere.views`)
+
+* :class:`ViewNode`, a point of the fixed lattice of view directions, and the constant
+  :data:`ALL_VIEW_NODES`; :meth:`DiscreteOrdinatesBackend.compute_views` returns the tables
+  of several nodes from one set of solves.
+
 **Sun** (:mod:`orss.atmosphere.sun`, :mod:`orss.atmosphere.solar_irradiance`)
 
 * :func:`solar_position` (returns a :class:`SolarPosition`), :func:`direction_vector`,
