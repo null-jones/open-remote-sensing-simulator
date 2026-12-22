@@ -76,7 +76,7 @@
       "description": "An outline with holes.",
       "properties": {
         "outer_m": {
-          "description": "Corners [east, north] in order; the last joins the first.",
+          "description": "Corners [east, north] in order, either way round; the last joins the first (repeating the first at the end is allowed).",
           "items": {
             "maxItems": 2,
             "minItems": 2,
@@ -101,7 +101,7 @@
         },
         "holes_m": {
           "default": [],
-          "description": "Outlines of the parts left out.",
+          "description": "Outlines of the parts left out: a point is in the area when it is inside outer_m and inside none of these. A hole reaching outside adds nothing.",
           "items": {
             "items": {
               "maxItems": 2,
@@ -1452,6 +1452,18 @@
     },
     "InsideAreasMask": {
       "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "areas"
+          ]
+        },
+        {
+          "required": [
+            "lines"
+          ]
+        }
+      ],
       "description": "Inside any of many areas, or within half its width of any of many lines (hard edges).\n\nAn area is decided by the even-odd rule over its outline and holes, with points on edges\ngoing to one side, so that each point on an edge shared by two areas lies in exactly one.",
       "properties": {
         "invert": {
