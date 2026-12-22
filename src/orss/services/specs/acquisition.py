@@ -91,6 +91,14 @@ class Acquisition(SpecModel):
         lt=360,
         description="Direction from the scene to the sensor, clockwise from north.",
     )
+    image_top_azimuth_deg: FiniteFloat | None = Field(
+        default=None,
+        ge=0,
+        lt=360,
+        description="Compass direction that the top of the image points to, degrees clockwise "
+        "from north, as the sun and view azimuths (not as rotation_deg of an object, which "
+        "counts counter-clockwise from east): 0 north up (the default), 90 east up.",
+    )
     sensor_altitude_m: FiniteFloat | None = Field(
         default=None,
         ge=0.1,
@@ -172,11 +180,17 @@ class EffectiveAcquisition:
     sensor_altitude_m: float
     scene_centre_offset_m: tuple[float, float]
     sources: Mapping[str, str] = field(default_factory=dict)
+    #: compass direction of the image's top, clockwise from north
+    image_top_azimuth_deg: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-serialisable record for provenance."""
         time = self.time_utc
+        # only where the run sets it, so that other runs' records are unchanged
+        heading = "image_top_azimuth_deg"
+        turned = {heading: self.image_top_azimuth_deg} if heading in self.sources else {}
         return {
+            **turned,
             "time_utc": None if time is None else time.isoformat().replace("+00:00", "Z"),
             "solar_zenith_deg": self.solar_zenith_deg,
             "solar_azimuth_deg": self.solar_azimuth_deg,
@@ -241,6 +255,10 @@ def effective_acquisition(
     if place is not None:
         sources["place"] = "run:/acquisition/place" if a.place is not None else "scene:/origin"
     platform = sensor.platform
+    top = 0.0
+    if a.image_top_azimuth_deg is not None:
+        top = a.image_top_azimuth_deg
+        sources["image_top_azimuth_deg"] = "run:/acquisition/image_top_azimuth_deg"
     return EffectiveAcquisition(
         time,
         zenith,
@@ -267,6 +285,7 @@ def effective_acquisition(
         ),
         pick("scene_centre_offset_m", a.scene_centre_offset_m, (0.0, 0.0), "default"),
         sources,
+        top,
     )
 
 
