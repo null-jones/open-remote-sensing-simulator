@@ -28,6 +28,7 @@ dependencies = [
     "pillow>=11",
     "pyarrow>=18",
     "pydantic>=2.9",
+    "pythonicdisort>=2.0.3",
     "pyyaml>=6.0",
     "rich>=15.0.0",
     "scipy>=1.14",
@@ -44,11 +45,13 @@ Repository = "https://github.com/null-jones/open-remote-sensing-simulator"
 
 [project.optional-dependencies]
 render = [
+    "embreex>=4.4.0.post1",
     "mitsuba==3.9.1",
 ]
 
 [dependency-groups]
 dev = [
+    "embreex>=4.4",
     "hatchling>=1.27",
     "httpx>=0.29.0",
     "hypothesis>=6.177.1",
@@ -120,7 +123,18 @@ warn_unreachable = true
 # Libraries that ship no type information. Missing stubs only: errors in our
 # own code are never ignored.
 [[tool.mypy.overrides]]
-module = ["pyarrow", "pyarrow.*"]
+module = [
+  "pyarrow",
+  "pyarrow.*",
+  "PythonicDISORT",
+  "PythonicDISORT.*",
+  "embreex",
+  "embreex.*",
+  "mitsuba",
+  "drjit",
+  "scipy",
+  "scipy.*",
+]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------- pytest

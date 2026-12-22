@@ -83,7 +83,9 @@ _AEROSOL_TERMS = ((0.448, 0.270), (0.552, 2.83))
 _ENOUGH_SHARE = 0.9
 
 # Backends known to hold no gas absorption. For any other the provenance says it is not stated.
-_GAS_FREE_BACKENDS = frozenset({"analytic-single-scattering", "no-atmosphere"})
+_GAS_FREE_BACKENDS = frozenset(
+    {"analytic-single-scattering", "discrete-ordinates", "no-atmosphere"}
+)
 
 
 @dataclass(frozen=True, kw_only=True)

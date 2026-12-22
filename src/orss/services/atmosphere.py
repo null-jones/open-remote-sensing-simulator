@@ -12,6 +12,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
+from typing import Literal
 
 from orss.atmosphere.analytic import (
     MAX_SLANT_OPTICAL_DEPTH,
@@ -22,6 +23,7 @@ from orss.atmosphere.analytic import (
     aerosol_optical_depth,
     rayleigh_optical_depth,
 )
+from orss.atmosphere.discrete_ordinates import default_backend
 from orss.atmosphere.model import (
     AtmosphereState,
     AtmosphereTables,
@@ -34,8 +36,7 @@ from orss.atmosphere.spec.models import AtmosphereSpec, NoAtmosphere, StandardPr
 from orss.atmosphere.sun import solar_position
 from orss.core import SpectralGrid
 from orss.errors import SpecValidationError
-from orss.instrument.spec.models import Platform
-from orss.scene.spec.models import GeodeticOrigin, SunAngles, SunFromTime
+from orss.services.specs.acquisition import EffectiveAcquisition
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue
 
@@ -140,21 +141,36 @@ def _refuse(document: str, path: str, message: str, value: float) -> SpecValidat
     )
 
 
-def _geometry(
-    sun: SunAngles | SunFromTime,
-    origin: GeodeticOrigin | None,
-    platform: Platform,
-) -> SunViewGeometry:
-    """The geometry for a sensor above the atmosphere (``sensor_altitude_m=None``)."""
-    if isinstance(sun, SunAngles):
+def _source(acquisition: EffectiveAcquisition, name: str) -> tuple[str, str]:
+    """The document and pointer a value of the acquisition came from."""
+    document, _, path = acquisition.sources.get(name, "run:/acquisition/" + name).partition(":")
+    return (document, path) if path else ("run", "/acquisition/" + name)
+
+
+def _geometry(acquisition: EffectiveAcquisition) -> SunViewGeometry:
+    """The sun and view of an acquisition; a sensor at :data:`SPACE_ALTITUDE_M` or above is
+    above the atmosphere (``sensor_altitude_m=None``)."""
+    altitude = acquisition.sensor_altitude_m
+    sensor_altitude = None if altitude >= SPACE_ALTITUDE_M else altitude
+    view_zenith = acquisition.view_zenith_deg
+    view_azimuth = acquisition.view_azimuth_deg
+    time = acquisition.time_utc
+    if time is None:
+        zenith, azimuth = acquisition.solar_zenith_deg, acquisition.solar_azimuth_deg
+        distance = acquisition.earth_sun_distance_au
+        assert zenith is not None  # noqa: S101 - angles come together
+        assert azimuth is not None  # noqa: S101
+        assert distance is not None  # noqa: S101
         return SunViewGeometry(
-            solar_zenith_deg=sun.solar_zenith_deg,
-            solar_azimuth_deg=sun.solar_azimuth_deg,
-            view_zenith_deg=platform.view_zenith_deg,
-            view_azimuth_deg=platform.view_azimuth_deg,
-            earth_sun_distance_au=sun.earth_sun_distance_au,
+            solar_zenith_deg=zenith,
+            solar_azimuth_deg=azimuth,
+            view_zenith_deg=view_zenith,
+            view_azimuth_deg=view_azimuth,
+            earth_sun_distance_au=distance,
+            sensor_altitude_m=sensor_altitude,
         )
-    if origin is None:
+    place = acquisition.place
+    if place is None:
         raise SpecValidationError(
             [
                 Issue(
@@ -167,22 +183,22 @@ def _geometry(
         )
     # The height only shifts the parallax; the algorithm accepts no less than -500 m.
     position = solar_position(
-        sun.time_utc, origin.latitude_deg, origin.longitude_deg, max(origin.height_m, -500.0)
+        time, place.latitude_deg, place.longitude_deg, max(place.height_m, -500.0)
     )
     zenith = float(position.solar_zenith_deg)
     if zenith >= 90.0:
-        raise _refuse(
-            "scene", "/sun/time_utc", f"the sun is below the horizon (zenith {zenith:.2f})", zenith
-        )
+        document, path = _source(acquisition, "time_utc")
+        raise _refuse(document, path, f"the sun is below the horizon (zenith {zenith:.2f})", zenith)
     return SunViewGeometry.from_solar_position(
         position,
-        view_zenith_deg=platform.view_zenith_deg,
-        view_azimuth_deg=platform.view_azimuth_deg,
+        view_zenith_deg=view_zenith,
+        view_azimuth_deg=view_azimuth,
+        sensor_altitude_m=sensor_altitude,
     )
 
 
 def _pressure(
-    model: StandardProfileAtmosphere, origin: GeodeticOrigin | None, warnings: list[Issue]
+    model: StandardProfileAtmosphere, acquisition: EffectiveAcquisition, warnings: list[Issue]
 ) -> float:
     if model.surface_pressure_hpa is not None:
         return model.surface_pressure_hpa
@@ -192,15 +208,17 @@ def _pressure(
             "/model/surface_elevation_m",
             model.surface_elevation_m,
         )
-    elif origin is not None:
-        document, path, elevation = "scene", "/origin/height_m", origin.height_m
+    elif (origin := acquisition.place) is not None:
+        document, path = _source(acquisition, "place")
+        path, elevation = f"{path}/height_m", origin.height_m
     else:
         return _SEA_LEVEL_PRESSURE_HPA
     # The state accepts 300 to 1100 hPa: about -500 to 9000 m.
     if not -500.0 <= elevation <= 9000.0:
         raise _refuse(document, path, "must be between -500 and 9000 m", elevation)
     pressure = pressure_from_elevation_hpa(elevation)
-    if model.profile != "us_standard_1976" or document == "scene":
+    from_place = document != "atmosphere"
+    if model.profile != "us_standard_1976" or from_place:
         source = " (height above the ellipsoid taken as above sea level)"
         warnings.append(
             _warning(
@@ -208,42 +226,49 @@ def _pressure(
                 path,
                 IssueCode.APPROXIMATED,
                 f"surface pressure {pressure:.1f} hPa follows the US Standard 1976 atmosphere, "
-                f"not profile {model.profile}{source if document == 'scene' else ''}",
+                f"not profile {model.profile}{source if from_place else ''}",
                 elevation,
             )
         )
     return pressure
 
 
-def _check_analytic_validity(
-    state: AtmosphereState,
-    geometry: SunViewGeometry,
-    sun: SunAngles | SunFromTime,
-    grid: SpectralGrid,
-) -> None:
-    """Refuse now what the analytic backend would refuse when computing the tables."""
-    sun_path = "/sun/solar_zenith_deg" if isinstance(sun, SunAngles) else "/sun/time_utc"
+def _check_angles_and_grid(
+    geometry: SunViewGeometry, acquisition: EffectiveAcquisition, grid: SpectralGrid
+) -> tuple[tuple[str, str, float], ...]:
+    """Refuse what either backend would refuse when computing the tables; returns where the
+    two zenith angles came from."""
+    sun_name = "time_utc" if acquisition.time_utc is not None else "solar_zenith_deg"
     angles = (
-        ("scene", sun_path, geometry.solar_zenith_deg),
-        ("sensor", "/platform/view_zenith_deg", geometry.view_zenith_deg),
+        (*_source(acquisition, sun_name), geometry.solar_zenith_deg),
+        (*_source(acquisition, "view_zenith_deg"), geometry.view_zenith_deg),
     )
     for document, path, zenith in angles:
         if zenith > MAX_ZENITH_DEG:
             raise _refuse(
                 document,
                 path,
-                f"the analytic atmosphere accepts zenith angles up to {MAX_ZENITH_DEG:g} "
-                f"degrees, got {zenith:.2f}",
+                f"the atmosphere accepts zenith angles up to {MAX_ZENITH_DEG:g} degrees, "
+                f"got {zenith:.2f}",
                 zenith,
             )
     if grid.start_nm < MIN_WAVELENGTH_NM or grid.stop_nm > MAX_WAVELENGTH_NM:
         raise _refuse(
             "run",
             "/spectral_grid",
-            f"the analytic atmosphere covers {MIN_WAVELENGTH_NM:g} to {MAX_WAVELENGTH_NM:g} nm, "
+            f"the atmosphere covers {MIN_WAVELENGTH_NM:g} to {MAX_WAVELENGTH_NM:g} nm, "
             f"the grid runs from {grid.start_nm:g} to {grid.stop_nm:g} nm",
             grid.start_nm,
         )
+    return angles
+
+
+def _check_analytic_validity(
+    state: AtmosphereState,
+    angles: tuple[tuple[str, str, float], ...],
+    grid: SpectralGrid,
+) -> None:
+    """Refuse now what the single-scattering backend would refuse when computing the tables."""
     wavelength = grid.wavelength_nm
     molecules = rayleigh_optical_depth(wavelength, state.surface_pressure_hpa)
     shape = aerosol_optical_depth(wavelength, 1.0, state.angstrom_exponent)
@@ -292,36 +317,35 @@ def _check_analytic_validity(
 def resolve_atmosphere(
     atmosphere: AtmosphereSpec,
     *,
-    sun: SunAngles | SunFromTime,
-    platform: Platform,
+    acquisition: EffectiveAcquisition,
     solar_1au: SolarSpectrum,
     grid: SpectralGrid,
-    origin: GeodeticOrigin | None = None,
+    method: Literal["multiple_scattering", "single_scattering"] = "multiple_scattering",
 ) -> AtmosphereSetup:
     """Resolve an atmosphere document for one acquisition.
 
-    ``model.type: none`` uses the no-atmosphere backend; ``standard_profile`` uses the analytic
-    single-scattering backend (no gas absorption), the only one so far.
+    ``model.type: none`` uses the no-atmosphere backend; ``standard_profile`` uses the
+    discrete-ordinates backend (multiple scattering, sensors at any height), or on request the
+    analytic single-scattering preview (sensors above the atmosphere only). Neither has gas
+    absorption.
 
     Args:
         atmosphere: the validated atmosphere document.
-        sun: ``scene.sun``.
-        platform: ``sensor.platform``; angles in degrees, ``altitude_m`` in metres above the
-            scene.
+        acquisition: the sun, site and view of the run; issues name the document and field
+            in its ``sources``.
         solar_1au: solar irradiance at 1 AU, W m^-2 nm^-1.
-        origin: ``scene.origin``: needed for a time-given sun; its height (m) is the default
-            surface elevation.
         grid: the run's spectral grid, nm; validity is checked for it now, before rendering.
+        method: which scattering solution.
 
     Returns:
         State, geometry, backend, grid and warnings.
 
     Raises:
-        SpecValidationError: with ``standard_profile``, a sensor below
-            :data:`SPACE_ALTITUDE_M`, a zenith angle above the backend's limit, a grid outside
-            its wavelength range or too thick an atmosphere (the message says what would be
-            accepted); with either type, the sun below the horizon, a time-given sun without
-            an origin, or a surface height outside -500 to 9000 m.
+        SpecValidationError: with ``standard_profile``, a zenith angle above 70 degrees or a
+            grid outside 250 to 2600 nm; with ``single_scattering`` also a sensor below
+            :data:`SPACE_ALTITUDE_M` or too thick an atmosphere (the message says what would be
+            accepted); with either type, the sun below the horizon, a time-given sun without a
+            place, or a surface height outside -500 to 9000 m.
     """
     warnings: list[Issue] = []
     model = atmosphere.model
@@ -335,26 +359,29 @@ def resolve_atmosphere(
             aerosol_single_scattering_albedo=1.0,
             aerosol_asymmetry=0.0,
         )
-        geometry = _geometry(sun, origin, platform)
+        geometry = _geometry(acquisition)
     else:
-        if platform.altitude_m < SPACE_ALTITUDE_M:
+        single = method == "single_scattering"
+        if single and acquisition.sensor_altitude_m < SPACE_ALTITUDE_M:
+            document, path = _source(acquisition, "sensor_altitude_m")
             raise _refuse(
-                "sensor",
-                "/platform/altitude_m",
-                f"the analytic atmosphere works only for sensors above the atmosphere (at least "
-                f"{SPACE_ALTITUDE_M:g} m). Choose a satellite sensor, or atmosphere type 'none', "
-                "which costs all atmospheric effects: no sky light (black shadows), no haze or "
-                "path radiance, unattenuated sun",
-                platform.altitude_m,
+                document,
+                path,
+                f"the single-scattering atmosphere works only for sensors above the atmosphere "
+                f"(at least {SPACE_ALTITUDE_M:g} m); use the multiple-scattering atmosphere",
+                acquisition.sensor_altitude_m,
             )
-        backend = AnalyticBackend(solar_1au)
+        backend = (
+            AnalyticBackend(solar_1au)
+            if single
+            else default_backend(solar_1au, model.aerosol_scale_height_m)
+        )
         warnings.append(
             _warning(
                 "atmosphere",
                 "/model/profile",
                 IssueCode.NOT_HONOURED,
-                "no gas absorption: the analytic backend ignores the profile's gases and "
-                "temperatures",
+                "no gas absorption: the atmosphere ignores the profile's gases and temperatures",
                 model.profile,
             )
         )
@@ -368,7 +395,7 @@ def resolve_atmosphere(
                         "atmosphere",
                         f"/model/{name}",
                         IssueCode.NOT_HONOURED,
-                        "no gas absorption: the analytic backend ignores this column",
+                        "no gas absorption: the atmosphere ignores this column",
                         value,
                     )
                 )
@@ -385,14 +412,16 @@ def resolve_atmosphere(
             )
         )
         state = AtmosphereState(
-            surface_pressure_hpa=_pressure(model, origin, warnings),
+            surface_pressure_hpa=_pressure(model, acquisition, warnings),
             aod_550nm=model.aod_550nm,
             angstrom_exponent=optics.angstrom_exponent,
             aerosol_single_scattering_albedo=optics.single_scattering_albedo,
             aerosol_asymmetry=optics.asymmetry,
         )
-        geometry = _geometry(sun, origin, platform)
-        _check_analytic_validity(state, geometry, sun, grid)
+        geometry = _geometry(acquisition)
+        angles = _check_angles_and_grid(geometry, acquisition, grid)
+        if single:
+            _check_analytic_validity(state, angles, grid)
     if solar_1au.is_synthetic:
         warnings.append(
             _warning(

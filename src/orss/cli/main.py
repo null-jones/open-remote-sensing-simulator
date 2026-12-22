@@ -160,6 +160,73 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
                 raise typer.Exit(code=2) from None
             typer.echo(f"wrote {plan}", err=True)
 
+    @app.command()
+    def run(
+        run_file_path: Annotated[
+            Path, typer.Argument(metavar="RUN", help="The run document (run.yaml).")
+        ],
+        output: Annotated[
+            Path | None,
+            typer.Option(
+                "--output", "-o", help="Directory for the results; default outputs/<run name>."
+            ),
+        ] = None,
+        preview: Annotated[
+            bool,
+            typer.Option(
+                "--preview",
+                help="Quick low-quality version: at most 320 pixels a side over the same ground.",
+            ),
+        ] = False,
+        overwrite: Annotated[
+            bool, typer.Option("--overwrite", help="Replace an earlier run in --output.")
+        ] = False,
+        pack: Annotated[
+            Path | None,
+            typer.Option(
+                "--pack",
+                help="Material pack; default $ORSS_MATERIAL_PACK, or the starter pack built from "
+                "$ORSS_OPENSPECLIB_DIR.",
+            ),
+        ] = None,
+        quiet: Annotated[bool, typer.Option("--quiet", "-q", help="No progress lines.")] = False,
+    ) -> None:
+        """Simulate a run: a spectral image (Zarr), a true-colour picture and labels.
+
+        Exits 0 on success, 1 when the documents ask for something that cannot be done (every
+        problem is listed, and nothing has been rendered), 2 for other failures.
+        """
+        from orss.errors import OrssError, SpecError
+        from orss.services.run import run_file
+
+        console = Console(stderr=True)
+
+        def progress(fraction: float, stage: str) -> None:
+            if not quiet:
+                _print_plain(console, f"[{100 * fraction:3.0f}%] {stage}")
+
+        try:
+            report = run_file(
+                run_file_path,
+                output,
+                materials=pack,
+                preview=preview,
+                overwrite=overwrite,
+                progress=progress,
+            )
+        except SpecError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=1) from None
+        except (OrssError, OSError, MemoryError) as exc:
+            typer.echo(f"error: {exc or type(exc).__name__}", err=True)
+            raise typer.Exit(code=2) from None
+        except KeyboardInterrupt:
+            typer.echo("interrupted; no output was written", err=True)
+            raise typer.Exit(code=130) from None
+        out = Console()
+        for line in report.lines():
+            _print_plain(out, line)
+
     schema_app = typer.Typer(
         name="schema",
         help="JSON Schemas of the spec documents.",
@@ -235,6 +302,7 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         from orss.api.app import ServerSettings, create_app
         from orss.api.security import LOOPBACK_HOSTS
         from orss.errors import OrssError
+        from orss.services.run.job import register_run_operation
 
         token = None
         if host not in LOOPBACK_HOSTS:
@@ -254,6 +322,7 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
             test_operations=test_operations,
             token=token,
         )
+        register_run_operation()
         try:
             application = create_app(settings)
         except OrssError as exc:

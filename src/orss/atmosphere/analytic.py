@@ -1,4 +1,7 @@
-"""Analytic clear-sky atmosphere backend: a single-scattering layer with no gas absorption.
+"""Analytic clear-sky atmosphere backend (a preview): single scattering, no gas absorption.
+
+The default backend is :func:`orss.atmosphere.discrete_ordinates.default_backend`; ask for
+this one explicitly, for previews and tests.
 
 The atmosphere is one homogeneous, plane-parallel layer that contains molecules (Rayleigh
 scattering) and aerosol (Angstrom extinction law, Henyey-Greenstein phase function) and
@@ -58,6 +61,7 @@ __all__ = [
     "MAX_WAVELENGTH_NM",
     "MAX_ZENITH_DEG",
     "MIN_WAVELENGTH_NM",
+    "RAYLEIGH_SECOND_MOMENT",
     "AnalyticBackend",
     "LayerOptics",
     "aerosol_optical_depth",
@@ -104,6 +108,13 @@ _BWDS_D = 0.0027059889  # coefficient of lambda^-2 in the denominator
 _BWDS_E = -85.968563  # coefficient of lambda^2 in the denominator
 
 _ANGSTROM_REFERENCE_NM = 550.0
+
+#: Second Legendre moment of the molecular phase function with depolarisation (dry air,
+#: depolarisation factor about 0.028): ``0.1 (1 - d) / (1 + d / 2)``. Without it, 0.1.
+RAYLEIGH_SECOND_MOMENT = 0.096
+# P_R = A + B cos^2(Theta) = 1 + 5 chi_2 P_2(cos Theta).
+_RAYLEIGH_A = 1.0 - 2.5 * RAYLEIGH_SECOND_MOMENT
+_RAYLEIGH_B = 7.5 * RAYLEIGH_SECOND_MOMENT
 
 # Estimated shortfall of the single-scattering path radiance against a scalar multiple-scattering
 # solver, (slant optical depth, percent low), for the accuracy note of the tables. An envelope of
@@ -313,24 +324,25 @@ def aerosol_optical_depth(
 def rayleigh_phase_function(scattering_angle_deg: ArrayLike) -> FloatArray:
     """Rayleigh phase function for unpolarised light.
 
-    Equation: ``P_R(Theta) = (3 / 4) (1 + cos^2 Theta)``, normalised so that
+    Equation: ``P_R(Theta) = 1 + 5 chi_2 P_2(cos Theta) = 0.76 + 0.72 cos^2 Theta`` with
+    ``chi_2 =`` :data:`RAYLEIGH_SECOND_MOMENT`, normalised so that
     ``(1 / 4 pi) * integral over the sphere = 1``. Dimensionless.
 
     Args:
         scattering_angle_deg: scattering angle, degrees.
 
-    Validity: isotropic molecules; the depolarisation of real air (King factor, 1.05) changes
-    the shape by about 1 %, which is ignored (it is included in the cross section).
+    Validity: the depolarisation of air is one constant, its variation with wavelength (below
+    1 percent in the phase function) is ignored.
 
     Raises:
         InvalidAnalyticArgumentError: an angle that is not finite.
 
-    Reference: none consulted for the equation; its normalisation is verified by quadrature in
-    the tests. The depolarisation (King) factor is discussed in Bodhaine et al. (1999).
+    Reference: B. A. Bodhaine et al. (1999) discuss the depolarisation (King) factor; the value
+    0.096 was not read from a source. The normalisation is verified by quadrature.
     """
     angle = _array("scattering_angle_deg", scattering_angle_deg, lo=None)
     cos_theta = np.cos(np.radians(angle))
-    result: FloatArray = 0.75 * (1.0 + cos_theta * cos_theta)
+    result: FloatArray = _RAYLEIGH_A + _RAYLEIGH_B * cos_theta * cos_theta
     return result
 
 
@@ -651,13 +663,13 @@ def _azimuth_mean_phases(
     ``A = cos_a``, ``B = sin_b``), returns ``(1 / 2 pi) integral_0^{2 pi} P dphi`` for both
     phase functions.
 
-    Rayleigh: ``(3 / 4) (1 + A^2 + B^2 / 2)``.
+    Rayleigh: ``0.76 + 0.72 (A^2 + B^2 / 2)``.
     Henyey-Greenstein: with ``a = 1 + g^2 - 2 g A`` and ``b = 2 g B``, the mean of
     ``(a - b cos phi)^(-3/2)`` is ``(2 / pi) E(m) / ((a - b) sqrt(a + b))`` with
     ``m = 2 b / (a + b)`` and ``E`` the complete elliptic integral of the second kind
     (parameter ``m``), times ``1 - g^2``. Exact, so no azimuth quadrature is needed.
     """
-    p_r = 0.75 * (1.0 + cos_a * cos_a + 0.5 * sin_b * sin_b)
+    p_r = _RAYLEIGH_A + _RAYLEIGH_B * (cos_a * cos_a + 0.5 * sin_b * sin_b)
     g = asymmetry
     a = 1.0 + g * g - 2.0 * g * cos_a
     b = 2.0 * g * sin_b
@@ -1079,12 +1091,13 @@ class AnalyticBackend:
         """``"3"`` plus a digest of the solar spectrum, so a different spectrum gives a
         different cache key.
 
-        The algorithm version is bumped whenever an output value changes. ``"3"`` (WP-1.4i): the
+        The algorithm version is bumped whenever an output value changes. ``"4"`` (WP-1.4j): the
+        molecular phase function includes depolarisation. ``"3"`` (WP-1.4i): the
         ``approximation`` text carries an estimated accuracy. ``"2"`` (WP-1.4f):
         the spherical albedo of backscattering aerosol (``g < 0``) is corrected, the diffuse
         upward transmittance is no longer zero, and the albedo is evaluated by interpolation
         (changes below 1e-8 relative)."""
-        return f"3+{self.solar_1au.digest()[:12]}"
+        return f"4+{self.solar_1au.digest()[:12]}"
 
     def compute(
         self, state: AtmosphereState, geometry: SunViewGeometry, grid: SpectralGrid

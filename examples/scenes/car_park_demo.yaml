@@ -1,0 +1,120 @@
+# The 200-car park with measured ground, wall and roof spectra from the starter pack.
+# Vehicle paint has no measured spectra yet: the four paints are illustrative curves
+# (the red one of vehicles.yaml; flat white, grey and black), NOT measurements.
+# The vehicles are boxes until vehicle assets exist. Needs a material pack to run.
+kind: scene
+schema_version: 0
+metadata:
+  name: Car park, measured surroundings and illustrative paints
+sun: {type: angles, solar_zenith_deg: 40, solar_azimuth_deg: 150}
+ground: {material: asphalt, semantic_class: road}
+materials:
+  asphalt: {reflectance: {type: class, class: pavement.asphalt_aged, draw: per_scene}}
+  concrete: {reflectance: {type: class, class: pavement.concrete, draw: per_scene}}
+  lawn: {reflectance: {type: class, class: surface.lawn, draw: per_scene}}
+  brick: {reflectance: {type: class, class: wall.brick, draw: per_scene}}
+  tiles: {reflectance: {type: class, class: roof.clay_tile, draw: per_scene}}
+  membrane: {reflectance: {type: class, class: roof.bitumen_membrane, draw: per_scene}}
+  paint_white: {reflectance: 0.75}
+  paint_grey: {reflectance: 0.30}
+  paint_black: {reflectance: 0.04}
+  paint_red:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350, 550, 600, 650, 1100]
+      values: [0.05, 0.06, 0.25, 0.55, 0.60]
+objects:
+  lawn_north:
+    geometry: {type: plane, size_m: [300, 34]}
+    transform: {translation_m: [0, 56, 0.02]}
+    material: lawn
+    semantic_class: grass
+    instance_id: 1
+  lawn_south:
+    geometry: {type: plane, size_m: [300, 34]}
+    transform: {translation_m: [0, -57, 0.02]}
+    material: lawn
+    semantic_class: grass
+    instance_id: 2
+  walk_north:
+    geometry: {type: plane, size_m: [300, 3]}
+    transform: {translation_m: [0, 37.5, 0.03]}
+    material: concrete
+    semantic_class: pavement
+    instance_id: 3
+  walk_south:
+    geometry: {type: plane, size_m: [300, 3]}
+    transform: {translation_m: [0, -38.5, 0.03]}
+    material: concrete
+    semantic_class: pavement
+    instance_id: 4
+  lawn_west:
+    geometry: {type: plane, size_m: [80, 74]}
+    transform: {translation_m: [-90, -0.5, 0.02]}
+    material: lawn
+    semantic_class: grass
+    instance_id: 5
+  store:
+    geometry: {type: box, size_m: [16, 30, 6]}
+    transform: {translation_m: [62, -6, 3], rotation_deg: [0, 0, 0]}
+    material: brick
+    semantic_class: building
+    instance_id: 6
+  store_roof:
+    geometry: {type: plane, size_m: [15.4, 29.4]}
+    transform: {translation_m: [62, -6, 6.02]}
+    material: membrane
+    semantic_class: building
+    instance_id: 7
+  kiosk:
+    geometry: {type: box, size_m: [6, 8, 3]}
+    transform: {translation_m: [-58, 14, 1.5], rotation_deg: [0, 0, 0]}
+    material: brick
+    semantic_class: building
+    instance_id: 8
+  kiosk_roof:
+    geometry: {type: plane, size_m: [5.6, 7.6]}
+    transform: {translation_m: [-58, 14, 3.02]}
+    material: tiles
+    semantic_class: building
+    instance_id: 9
+scatter:
+  cars:
+    count: 200
+    region: {type: rectangle, size_m: [86, 66]}
+    layout:
+      type: rows
+      spacing_along_m: 2.7        # bay width
+      spacing_between_m: 5.6      # bay length
+      aisle_every_rows: 2
+      aisle_width_m: 6.5
+      headings_deg: [90, -90]     # across the row: nose in or nose out
+      jitter_m: 0.1
+      jitter_deg: 2
+      empty_fraction: 0.12
+    seed: 7
+    choices:
+      - geometry: {type: box, size_m: [4.5, 1.8, 1.5]}
+        material: paint_white
+        semantic_class: vehicle
+        weight: 8
+      - geometry: {type: box, size_m: [4.5, 1.8, 1.5]}
+        material: paint_grey
+        semantic_class: vehicle
+        weight: 6
+      - geometry: {type: box, size_m: [4.5, 1.8, 1.5]}
+        material: paint_black
+        semantic_class: vehicle
+        weight: 4
+      - geometry: {type: box, size_m: [4.5, 1.8, 1.5]}
+        material: paint_red
+        semantic_class: vehicle
+        weight: 2
+      - geometry: {type: box, size_m: [5.2, 2.0, 2.1]}
+        material: paint_white
+        semantic_class: van
+        weight: 3
+      - geometry: {type: box, size_m: [5.2, 2.0, 2.1]}
+        material: paint_grey
+        semantic_class: van
+        weight: 1

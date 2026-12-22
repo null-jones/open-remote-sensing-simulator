@@ -127,11 +127,14 @@ __all__ = [
     "ProjectNotEmptyError",
     "ProjectNotFoundError",
     "QuantityMismatchError",
+    "RenderError",
     "ResponseOutsideGridError",
     "ResponseTruncatedError",
     "ResponseUndersampledError",
     "RevisionConflictError",
     "RevisionNotFoundError",
+    "RunOutputError",
+    "RunRequestError",
     "SamplingError",
     "SchemaExportError",
     "SkyBasisRegistryError",
@@ -1452,3 +1455,23 @@ class InvalidSurfaceParameterError(SurfaceError):
     @property
     def details(self) -> dict[str, object]:
         return {"parameter": self.parameter}
+
+
+class RenderError(OrssError, ValueError):
+    """The renderer was asked for something it does not do (an unsupported material, camera or
+    geometry, an unknown backend) or could not do it; the message names what would be valid."""
+
+    code = "render_error"
+
+
+class RunOutputError(OrssError):
+    """A run's output cannot be written where asked: it exists, or there is not enough room."""
+
+    code = "run_output"
+
+
+class RunRequestError(OrssError):
+    """A simulation was asked for in a way that cannot work (for example neither a run name
+    nor a run file)."""
+
+    code = "run_request"
