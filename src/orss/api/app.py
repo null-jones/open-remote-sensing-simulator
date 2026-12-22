@@ -14,6 +14,7 @@ from orss.api.errors import ApiError, install_error_handlers
 from orss.api.security import MAX_BODY_BYTES, SecurityMiddleware
 from orss.services.errors_info import ServiceErrorInfo
 from orss.services.jobs import JobRunner, OperationRegistry
+from orss.services.preload import load_all
 from orss.services.projects import Workspace
 
 __all__ = ["API_PREFIX", "ServerSettings", "create_app", "default_studio_dir"]
@@ -80,6 +81,7 @@ def _serve_studio(app: FastAPI, directory: Path | None) -> None:
 
 def create_app(settings: ServerSettings) -> FastAPI:
     """The application for one workspace (created if it does not exist)."""
+    load_all()
     workspace = Workspace(settings.workspace, create=True)
     options: dict[str, Any] = {}
     if settings.test_operations:
