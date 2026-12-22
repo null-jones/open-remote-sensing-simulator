@@ -27,6 +27,8 @@ from orss.specs.base import suffix_extension
 __all__ = ["load_mesh"]
 
 MAX_TRIANGLES = 20_000_000
+#: largest byteStride glTF 2.0 allows
+MAX_STRIDE = 252
 HARMLESS_EXTENSIONS = frozenset(
     {"KHR_materials_unlit", "KHR_materials_emissive_strength", "KHR_materials_specular",
      "KHR_materials_ior", "KHR_materials_clearcoat", "KHR_materials_transmission"}
@@ -51,8 +53,11 @@ def load_mesh(data: bytes, path: str, read: ReadFile | None = None) -> TriangleM
         mesh: TriangleMesh = loader(data, read)
     except RenderError as exc:
         raise RenderError(f"{path}: {exc}") from exc
-    except (ValueError, KeyError, IndexError, TypeError, OverflowError, OSError) as exc:
-        raise RenderError(f"{path}: is not a readable {extension[1:]} mesh ({exc})") from exc
+    except MemoryError:
+        raise
+    except Exception as exc:  # parsers of untrusted files fail in many ways
+        what = f"{type(exc).__name__}: {str(exc)[:200]}"
+        raise RenderError(f"{path}: is not a readable {extension[1:]} mesh ({what})") from exc
     return mesh
 
 
@@ -151,7 +156,7 @@ def _ply(data: bytes, read: ReadFile | None) -> TriangleMesh:
     columns: dict[str, np.ndarray] = {}
     polygons: list[list[int]] = []
     for name, count, properties in elements:
-        if count > 4 * MAX_TRIANGLES:
+        if not 0 <= count <= 4 * MAX_TRIANGLES:
             raise RenderError("has too many elements")
         is_list = any(p[0] == "list" for p in properties)
         if not is_list:
@@ -183,6 +188,8 @@ def _ply(data: bytes, read: ReadFile | None) -> TriangleMesh:
                     n_type = np.dtype(order + _PLY_TYPES[p[1]])
                     n = int(np.frombuffer(body, n_type, 1, offset)[0])
                     offset += n_type.itemsize
+                    if n < 0:
+                        raise RenderError("has a list of negative length")
                     item = np.dtype(order + _PLY_TYPES[p[2]])
                     items = np.frombuffer(body, item, n, offset).tolist()
                     offset += item.itemsize * n
@@ -194,6 +201,8 @@ def _ply(data: bytes, read: ReadFile | None) -> TriangleMesh:
     faces = np.array(
         [[p[0], p[i], p[i + 1]] for p in polygons for i in range(1, len(p) - 1)], np.int64
     )
+    if faces.size and (faces.min() < 0 or faces.max() >= len(points)):
+        raise RenderError("has a vertex index out of range")
     normals = None
     if all(a in columns for a in ("nx", "ny", "nz")):
         normals = _normalised(np.stack([columns[a] for a in ("nx", "ny", "nz")], 1))[faces]
@@ -263,26 +272,40 @@ class _Gltf:
     def view(self, index: int) -> tuple[bytes, int | None]:
         view = self.doc["bufferViews"][index]
         data = self.buffer(view["buffer"])
-        start = view.get("byteOffset", 0)
-        return data[start : start + view["byteLength"]], view.get("byteStride")
+        start = _natural(view.get("byteOffset", 0), "a bufferView's byteOffset")
+        length = _natural(view["byteLength"], "a bufferView's byteLength")
+        if start + length > len(data):
+            raise RenderError("has a bufferView that reaches past its buffer")
+        stride = view.get("byteStride")
+        if stride is not None:
+            stride = _natural(stride, "a bufferView's byteStride")
+            if not 4 <= stride <= MAX_STRIDE:
+                raise RenderError(f"has a byteStride outside 4 to {MAX_STRIDE}: {stride}")
+        return data[start : start + length], stride
 
     def accessor(self, index: int) -> np.ndarray:
-        a = self.doc["accessors"][index]
+        a = self.doc["accessors"][_natural(index, "an accessor index")]
         if "sparse" in a or "bufferView" not in a:
             raise RenderError("uses sparse accessors, which are not supported")
         data, stride = self.view(a["bufferView"])
         kind = np.dtype(self.TYPES[a["componentType"]])
-        width, count = self.WIDTH[a["type"]], a["count"]
+        width = self.WIDTH[a["type"]]
+        count = _natural(a["count"], "an accessor's count")
         if not 0 < count <= 4 * MAX_TRIANGLES:
             raise RenderError("has an accessor of an impossible size")
         item = kind.itemsize * width
-        stride = stride or item
-        start = a.get("byteOffset", 0)
-        raw = np.frombuffer(data, np.uint8)
-        if start + stride * (count - 1) + item > len(raw):
+        stride = item if stride is None else stride
+        start = _natural(a.get("byteOffset", 0), "an accessor's byteOffset")
+        if stride < item:
+            raise RenderError("has a byteStride smaller than its elements")
+        if start + stride * (count - 1) + item > len(data):
             raise RenderError("has an accessor that reaches past its buffer")
-        rows = np.lib.stride_tricks.as_strided(raw[start:], (count, item), (stride, 1))
-        values = np.ascontiguousarray(rows).view(kind).reshape(count, width)
+        raw = np.frombuffer(data, np.uint8)
+        # one byte column at a time: slicing cannot reach outside the buffer
+        rows = np.empty((count, item), np.uint8)
+        for k in range(item):
+            rows[:, k] = raw[start + k : start + k + stride * (count - 1) + 1 : stride]
+        values = rows.view(kind).reshape(count, width)
         if a.get("normalized"):
             return np.asarray(values / np.iinfo(kind).max, np.float64)
         return np.asarray(values)
@@ -401,6 +424,13 @@ class _Gltf:
             tuple(masks),
             np.concatenate([np.full(len(p[1]), p[5]) for p in parts]),
         )
+
+
+def _natural(value: object, what: str) -> int:
+    """A JSON integer >= 0 (a negative offset or stride would reach outside the buffer)."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise RenderError(f"has {what} that is not a whole number >= 0: {str(value)[:40]}")
+    return value
 
 
 def _node_matrix(node: dict[str, Any]) -> np.ndarray:
