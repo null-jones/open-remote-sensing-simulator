@@ -23,6 +23,7 @@ from orss.scene.spec.surfaces import (
     MarkingsLayer,
     NearObjectsMask,
     NoiseLayer,
+    OfLayerMask,
     PatchesLayer,
     PathsLayer,
     PolylineStroke,
@@ -223,7 +224,16 @@ def _random_shapes(layer: object) -> tuple[float, float]:
     return 0.0, 0.0
 
 
-def _layer_seconds(layer: object) -> float:
+def _own_masks(surface: LayeredMaterial, masks: Sequence[object]) -> Iterator[object]:
+    """The masks a layer is evaluated with: an ``of_layer`` mask costs what it stands for."""
+    for mask in masks:
+        if isinstance(mask, OfLayerMask):
+            yield from surface.layer_masks(mask.layer)
+        else:
+            yield mask
+
+
+def _layer_seconds(layer: object, surface: LayeredMaterial) -> float:
     if isinstance(layer, NoiseLayer):
         seconds = 0.15 * len(layer.scales_m) + (0.3 if layer.warp else 0.0)
     elif isinstance(layer, BlendLayer):
@@ -239,7 +249,7 @@ def _layer_seconds(layer: object) -> float:
     else:
         seconds = 0.6
     seconds += 0.02 * _random_shapes(layer)[1]
-    for mask in getattr(layer, "masks", ()):
+    for mask in _own_masks(surface, getattr(layer, "masks", ())):
         seconds += 0.1
         if isinstance(mask, InsideAreasMask):
             seconds += 0.01 * _edge_tests(mask)
@@ -259,7 +269,9 @@ def estimate_seconds_per_million(surface: LayeredMaterial) -> float:
     seconds = 0.3 * len(surface.base.blend or ())
     seconds += 0.2 * (surface.base.brightness is not None)
     for layer in surface.layers:
-        seconds += _layer_seconds(layer) + 0.2 * (getattr(layer, "brightness", None) is not None)
+        seconds += _layer_seconds(layer, surface) + 0.2 * (
+            getattr(layer, "brightness", None) is not None
+        )
     return seconds
 
 

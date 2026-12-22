@@ -18,7 +18,13 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 from orss.scene.footprints import Rings
 from orss.scene.spec.models import SceneSpec
-from orss.scene.spec.surfaces import AreaShape, InsideAreasMask, LayeredMaterial, WidthLine
+from orss.scene.spec.surfaces import (
+    AreaShape,
+    InsideAreasMask,
+    LayeredMaterial,
+    OfLayerMask,
+    WidthLine,
+)
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.instances import CYLINDER, SPHERE, Instances
 from orss.services.geometry.models import GeometryReport
@@ -162,13 +168,21 @@ def ground_shapes(scene: SceneSpec) -> tuple[GroundShapes, ...]:
     material = scene.materials[scene.ground.material]
     if not isinstance(material, LayeredMaterial):
         return ()
-    return tuple(
-        GroundShapes(layer.semantic_class, mask.areas, mask.lines)
-        for layer in material.layers
-        if layer.semantic_class is not None
-        for mask in layer.masks
-        if isinstance(mask, InsideAreasMask) and not mask.invert
-    )
+    found: list[GroundShapes] = []
+    for layer in material.layers:
+        if layer.semantic_class is None:
+            continue
+        for mask in layer.masks:
+            if isinstance(mask, OfLayerMask) and not mask.invert:
+                named = material.layer_masks(mask.layer)
+            else:
+                named = (mask,)
+            found += [
+                GroundShapes(layer.semantic_class, m.areas, m.lines)
+                for m in named
+                if isinstance(m, InsideAreasMask) and not m.invert
+            ]
+    return tuple(found)
 
 
 def _class_colours(classes: Sequence[str]) -> dict[str, tuple[int, int, int]]:

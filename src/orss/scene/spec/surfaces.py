@@ -390,9 +390,22 @@ class InsideAreasMask(_Mask):
         return self
 
 
+class OfLayerMask(_Mask):
+    """Where an earlier layer of the same surface may be: the region of its masks.
+
+    Only the masks of that layer count, with their inversion: not its noise, strength or
+    cover. Write a large region once and use it in several layers. The named layer must come
+    earlier, have masks and use no ``of_layer`` itself.
+    """
+
+    type: Literal["of_layer"] = Field(description="Selects this mask.")
+    layer: Id = Field(description="Name of an earlier layer of this surface.")
+
+
 Mask = Annotated[
     InsidePolygonMask
     | InsideAreasMask
+    | OfLayerMask
     | NearEdgeMask
     | NearPolylineMask
     | NearFootprintsMask
@@ -907,7 +920,39 @@ class LayeredMaterial(SpecModel):
                 code=IssueCode.DUPLICATE_ID,
             )
         )
+        raise_problems(_of_layer_problems(self.layers))
         return self
+
+    def layer_masks(self, layer: str) -> tuple["Mask", ...]:
+        """The masks of the layer named ``layer``, for an ``of_layer`` mask."""
+        return next(found.masks for found in self.layers if found.name == layer)
+
+
+def _of_layer_problems(layers: tuple["Layer", ...]) -> list[Problem]:
+    problems: list[Problem] = []
+    earlier: dict[str, tuple[Mask, ...]] = {}
+    for i, layer in enumerate(layers):
+        for j, mask in enumerate(layer.masks):
+            if not isinstance(mask, OfLayerMask):
+                continue
+            usable = [
+                name
+                for name, masks in earlier.items()
+                if masks and not any(isinstance(m, OfLayerMask) for m in masks)
+            ]
+            if mask.layer in usable:
+                continue
+            hint = f"name one of {sorted(usable)}" if usable else "there is none to name here"
+            problems.append(
+                Problem(
+                    ("layers", i, "masks", j, "layer"),
+                    IssueCode.UNKNOWN_REFERENCE,
+                    f"'{mask.layer}' is not an earlier layer with masks of its own: {hint}",
+                )
+            )
+        if layer.name is not None:
+            earlier[layer.name] = layer.masks
+    return problems
 
 
 # --------------------------------------------------------------------------- per object

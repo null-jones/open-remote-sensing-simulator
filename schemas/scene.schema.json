@@ -453,7 +453,8 @@
                 "near_edge": "#/$defs/NearEdgeMask",
                 "near_footprints": "#/$defs/NearFootprintsMask",
                 "near_objects": "#/$defs/NearObjectsMask",
-                "near_polyline": "#/$defs/NearPolylineMask"
+                "near_polyline": "#/$defs/NearPolylineMask",
+                "of_layer": "#/$defs/OfLayerMask"
               },
               "propertyName": "type"
             },
@@ -463,6 +464,9 @@
               },
               {
                 "$ref": "#/$defs/InsideAreasMask"
+              },
+              {
+                "$ref": "#/$defs/OfLayerMask"
               },
               {
                 "$ref": "#/$defs/NearEdgeMask"
@@ -893,7 +897,8 @@
                 "near_edge": "#/$defs/NearEdgeMask",
                 "near_footprints": "#/$defs/NearFootprintsMask",
                 "near_objects": "#/$defs/NearObjectsMask",
-                "near_polyline": "#/$defs/NearPolylineMask"
+                "near_polyline": "#/$defs/NearPolylineMask",
+                "of_layer": "#/$defs/OfLayerMask"
               },
               "propertyName": "type"
             },
@@ -903,6 +908,9 @@
               },
               {
                 "$ref": "#/$defs/InsideAreasMask"
+              },
+              {
+                "$ref": "#/$defs/OfLayerMask"
               },
               {
                 "$ref": "#/$defs/NearEdgeMask"
@@ -1870,7 +1878,8 @@
                 "near_edge": "#/$defs/NearEdgeMask",
                 "near_footprints": "#/$defs/NearFootprintsMask",
                 "near_objects": "#/$defs/NearObjectsMask",
-                "near_polyline": "#/$defs/NearPolylineMask"
+                "near_polyline": "#/$defs/NearPolylineMask",
+                "of_layer": "#/$defs/OfLayerMask"
               },
               "propertyName": "type"
             },
@@ -1880,6 +1889,9 @@
               },
               {
                 "$ref": "#/$defs/InsideAreasMask"
+              },
+              {
+                "$ref": "#/$defs/OfLayerMask"
               },
               {
                 "$ref": "#/$defs/NearEdgeMask"
@@ -2505,7 +2517,8 @@
                 "near_edge": "#/$defs/NearEdgeMask",
                 "near_footprints": "#/$defs/NearFootprintsMask",
                 "near_objects": "#/$defs/NearObjectsMask",
-                "near_polyline": "#/$defs/NearPolylineMask"
+                "near_polyline": "#/$defs/NearPolylineMask",
+                "of_layer": "#/$defs/OfLayerMask"
               },
               "propertyName": "type"
             },
@@ -2515,6 +2528,9 @@
               },
               {
                 "$ref": "#/$defs/InsideAreasMask"
+              },
+              {
+                "$ref": "#/$defs/OfLayerMask"
               },
               {
                 "$ref": "#/$defs/NearEdgeMask"
@@ -2660,6 +2676,38 @@
       "title": "NoiseLayer",
       "type": "object"
     },
+    "OfLayerMask": {
+      "additionalProperties": false,
+      "description": "Where an earlier layer of the same surface may be: the region of its masks.\n\nOnly the masks of that layer count, with their inversion: not its noise, strength or\ncover. Write a large region once and use it in several layers. The named layer must come\nearlier, have masks and use no ``of_layer`` itself.",
+      "properties": {
+        "invert": {
+          "default": false,
+          "description": "Use everywhere except where the mask is.",
+          "title": "Invert",
+          "type": "boolean"
+        },
+        "type": {
+          "const": "of_layer",
+          "description": "Selects this mask.",
+          "title": "Type",
+          "type": "string"
+        },
+        "layer": {
+          "description": "Name of an earlier layer of this surface.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Layer",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "layer"
+      ],
+      "title": "OfLayerMask",
+      "type": "object"
+    },
     "PatchesLayer": {
       "additionalProperties": false,
       "description": "Repairs, resurfaced areas, replaced slabs, placed at random.",
@@ -2762,7 +2810,8 @@
                 "near_edge": "#/$defs/NearEdgeMask",
                 "near_footprints": "#/$defs/NearFootprintsMask",
                 "near_objects": "#/$defs/NearObjectsMask",
-                "near_polyline": "#/$defs/NearPolylineMask"
+                "near_polyline": "#/$defs/NearPolylineMask",
+                "of_layer": "#/$defs/OfLayerMask"
               },
               "propertyName": "type"
             },
@@ -2772,6 +2821,9 @@
               },
               {
                 "$ref": "#/$defs/InsideAreasMask"
+              },
+              {
+                "$ref": "#/$defs/OfLayerMask"
               },
               {
                 "$ref": "#/$defs/NearEdgeMask"
@@ -3074,7 +3126,8 @@
                 "near_edge": "#/$defs/NearEdgeMask",
                 "near_footprints": "#/$defs/NearFootprintsMask",
                 "near_objects": "#/$defs/NearObjectsMask",
-                "near_polyline": "#/$defs/NearPolylineMask"
+                "near_polyline": "#/$defs/NearPolylineMask",
+                "of_layer": "#/$defs/OfLayerMask"
               },
               "propertyName": "type"
             },
@@ -3084,6 +3137,9 @@
               },
               {
                 "$ref": "#/$defs/InsideAreasMask"
+              },
+              {
+                "$ref": "#/$defs/OfLayerMask"
               },
               {
                 "$ref": "#/$defs/NearEdgeMask"
@@ -4397,7 +4453,8 @@
                 "near_edge": "#/$defs/NearEdgeMask",
                 "near_footprints": "#/$defs/NearFootprintsMask",
                 "near_objects": "#/$defs/NearObjectsMask",
-                "near_polyline": "#/$defs/NearPolylineMask"
+                "near_polyline": "#/$defs/NearPolylineMask",
+                "of_layer": "#/$defs/OfLayerMask"
               },
               "propertyName": "type"
             },
@@ -4407,6 +4464,9 @@
               },
               {
                 "$ref": "#/$defs/InsideAreasMask"
+              },
+              {
+                "$ref": "#/$defs/OfLayerMask"
               },
               {
                 "$ref": "#/$defs/NearEdgeMask"

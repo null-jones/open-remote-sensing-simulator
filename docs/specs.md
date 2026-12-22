@@ -278,6 +278,11 @@ a side two areas share in exactly one. One mask holds at most 20 000 corners and
 Give a layer `coverage: 1` and a `semantic_class` to label what it covers; `orss check --plan`
 draws the ground's labelled layers in class colours. A surface has at most 64 layers.
 
+`of_layer` (`layer: <name>`) stands for the region of an earlier layer's masks, with their
+inversion: not its noise, strength or cover. Write a large region once and let several layers
+use it. The named layer must have masks and use no `of_layer` itself; the result is the same,
+value for value, as writing its masks again.
+
 **Randomness.** A layer's pattern comes from the scene `seed`, the surface's id and the layer's
 `name` (or, unnamed, its content other than brightness), never its position, so inserting a
 layer changes no other. Naming a layer (or setting `seed`) keeps its seed while you tune it:
