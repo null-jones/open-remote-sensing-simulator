@@ -1,0 +1,334 @@
+"""WP-1.4k: simulations use the multiple-scattering atmosphere, through the service."""
+
+import math
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from orss.atmosphere.gas import GasTable, save_gas_table
+from orss.atmosphere.solar_irradiance import solar_irradiance_from_arrays
+from orss.atmosphere.spec.models import AtmosphereSpec
+from orss.core import SpectralGrid
+from orss.errors import SpecValidationError
+from orss.instrument.spec.models import Platform
+from orss.render.assembly import ReflectanceBackground, assemble_radiance
+from orss.render.transfer import TransferBlock
+from orss.scene.spec.models import SunAngles
+from orss.services.atmosphere import AtmosphereSetup, resolve_atmosphere
+from orss.services.specs.acquisition import EffectiveAcquisition
+from orss.services.specs.presets import load_preset
+
+FLAT = solar_irradiance_from_arrays([300.0, 2600.0], [1.5, 1.5], label="flat (test)")
+SZA, VZA = 35.0, 10.0
+MU0, MUV = math.cos(math.radians(SZA)), math.cos(math.radians(VZA))
+# O2 above 1013.25 hPa: 0.2095 p / (g M), molecules per cm2 (independent of the reader).
+O2_COLUMN_CM2 = 0.2095 * 101325.0 / (9.80665 * 28.9644e-3) * 6.02214076e23 / 1e4
+STRONG, WEAK = 1.0, 0.1  # vertical optical depths of the two points in an absorbing cell
+
+
+@pytest.fixture(autouse=True)
+def _no_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("ORSS_GAS_TABLE", "ORSS_TABLE_CACHE", "ORSS_ATMOSPHERE_WORKERS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ORSS_ATMOSPHERE_WORKERS", "1")
+
+
+def acquisition(altitude_m: float = 786_000.0) -> EffectiveAcquisition:
+    sun = SunAngles(type="angles", solar_zenith_deg=SZA, solar_azimuth_deg=150)
+    platform = Platform(type="fixed", altitude_m=altitude_m, view_zenith_deg=VZA)
+    return EffectiveAcquisition(
+        None,
+        sun.solar_zenith_deg,
+        sun.solar_azimuth_deg,
+        1.0,
+        None,
+        platform.view_zenith_deg,
+        platform.view_azimuth_deg,
+        platform.altitude_m,
+        (0.0, 0.0),
+        {"solar_zenith_deg": "scene:/sun/solar_zenith_deg"},
+    )
+
+
+def spec(**model: Any) -> AtmosphereSpec:
+    model = {"type": "standard_profile", "profile": "us_standard_1976", **model}
+    return AtmosphereSpec.model_validate(
+        {"kind": "atmosphere", "schema_version": 0, "model": model}
+    )
+
+
+def resolve(
+    atmosphere: AtmosphereSpec,
+    grid: SpectralGrid,
+    *,
+    altitude_m: float = 786_000.0,
+    gas_table: GasTable | str | Path | None = None,
+) -> AtmosphereSetup:
+    return resolve_atmosphere(
+        atmosphere,
+        acquisition=acquisition(altitude_m),
+        solar_1au=FLAT,
+        grid=grid,
+        gas_table=gas_table,
+    )
+
+
+def table(start_nm: float, cells: int, absorbing: range) -> GasTable:
+    """2 nm cells, two equal-weight points each; O2 absorbs in the ``absorbing`` cells."""
+    edges = start_nm + 2.0 * np.arange(cells + 1)
+    cell = np.repeat(np.arange(cells), 2)
+    sigma = np.zeros(2 * cells)
+    for c in absorbing:
+        sigma[2 * c : 2 * c + 2] = np.array([STRONG, WEAK]) / O2_COLUMN_CM2
+    return GasTable(
+        cell_edges_nm=edges,
+        point_cell=cell,
+        wavelength_nm=edges[cell] + np.tile([0.5, 1.5], cells),
+        weight=np.full(2 * cells, 0.5),
+        pressure_hpa=np.array([1e-6, 1.0, 100.0, 1100.0]),
+        temperature_k=np.array([150.0, 200.0, 300.0, 400.0]),
+        water_mole_fraction=np.array([0.0]),
+        cross_section_cm2={"O2": np.broadcast_to(sigma, (4, 4, sigma.size)).copy()},
+        wavelength_medium="vacuum",
+        provenance="constant cross-sections (test)",
+        source_terms="none; invented",
+    )
+
+
+def lambertian(tables: Any, rho: float) -> np.ndarray:
+    """At-sensor radiance of a uniform Lambertian scene through assembly."""
+    n = tables.grid.size
+    k_sky = np.stack(
+        [
+            np.full((2, 2, n), rho * basis.horizontal_irradiance_factor / math.pi)
+            for basis in tables.sky_bases
+        ]
+    )
+    block = TransferBlock(
+        wavelength_nm=tables.grid.wavelength_nm,
+        k_dir=np.full((2, 2, n), rho * MU0 / math.pi),
+        k_sky=k_sky,
+    )
+    background = ReflectanceBackground(
+        name="uniform", wavelength_nm=tables.grid.wavelength_nm, reflectance=np.full(n, rho)
+    )
+    radiance = assemble_radiance(block, tables, environment=background).radiance_w_m2_sr_nm
+    result: np.ndarray = radiance[0, 0]
+    return result
+
+
+def closed_form(setup: AtmosphereSetup, rho: float, wavelength_nm: Any, tau: Any) -> np.ndarray:
+    """``L_path + (T + t_d) rho E_g / (pi (1 - s rho))`` from the solver, per wavelength."""
+    backend: Any = setup.backend
+    depth = np.zeros((len(wavelength_nm), len(backend.layer_boundaries_m(*_case(setup))) - 1))
+    depth[:, -1] = tau  # all in the lowest layer; callers check this is immaterial
+    point = backend.solve_points(*_case(setup), wavelength_nm, depth)
+    e0 = 1.5 / setup.geometry.earth_sun_distance_au**2
+    ground = e0 * (point.transmittance_down * MU0 + point.diffuse_irradiance)
+    surface = rho * ground / (math.pi * (1.0 - point.spherical_albedo * rho))
+    up = point.transmittance_up + point.transmittance_up_diffuse
+    result: np.ndarray = e0 * point.path_radiance + up * surface
+    return result
+
+
+def _case(setup: AtmosphereSetup) -> tuple[Any, Any]:
+    return setup.state, setup.geometry
+
+
+@pytest.mark.parametrize("altitude_m", [786_000.0, 3000.0])
+def test_uniform_lambertian_scene_equals_the_closed_form(altitude_m: float) -> None:
+    grid = SpectralGrid([450.0, 550.0, 670.0, 865.0, 1600.0])
+    setup = resolve(spec(aod_550nm=0.3), grid, altitude_m=altitude_m)
+    got = lambertian(setup.compute_tables(), 0.4)
+    want = closed_form(setup, 0.4, grid.wavelength_nm, 0.0)
+    assert got == pytest.approx(want, rel=1e-3, abs=0)
+
+
+def test_drone_sees_far_less_path_radiance_than_a_satellite() -> None:
+    grid = SpectralGrid([450.0, 550.0, 865.0])
+    at = {
+        h: resolve(spec(aod_550nm=0.2), grid, altitude_m=h).compute_tables()
+        for h in (1.0, 120.0, 100_000.0, 786_000.0)
+    }
+    path = {h: t.path_radiance_w_m2_sr_nm for h, t in at.items()}
+    # 120 m holds 1.4 % of the molecules and 6 % of the aerosol (2 km scale height).
+    assert (path[120.0] < 0.15 * path[786_000.0]).all()
+    assert (path[1.0] < 0.002 * path[786_000.0]).all()
+    assert path[100_000.0] == pytest.approx(path[786_000.0], rel=1e-9, abs=0)
+    up = at[1.0].transmittance_up + at[1.0].transmittance_up_diffuse
+    assert up == pytest.approx(1.0, abs=1e-3)
+
+
+def test_visible_sky_of_the_clear_summer_preset_is_between_published_values() -> None:
+    """Diffuse fraction of the horizontal irradiance, 400-700 nm, sun at 35 degrees.
+
+    Bounds. Below: broadband clear sky 108.8 / 1096.7 = 0.10 (sun overhead, AOD 0.076;
+    https://coolcolors.lbl.gov/assets/docs/AM1GH/AM1GH.out.txt, as quoted by a web search,
+    the file itself was not read); the visible is more diffuse than the whole spectrum.
+    Above: 0.28 for PAR at 30 degrees in hazier air (20 km visibility), SPCTRAL2,
+    Atmosphere 15, 1166 (2024), section 3.1.
+    """
+    preset = load_preset("atmosphere", "midlatitude_summer_clear")
+    assert isinstance(preset, AtmosphereSpec)
+    tables = resolve(preset, SpectralGrid(np.arange(400.0, 701.0, 25.0))).compute_tables()
+    diffuse = sum(
+        coeff * basis.horizontal_irradiance_factor
+        for coeff, basis in zip(tables.sky_radiance_coeff_w_m2_sr_nm, tables.sky_bases, strict=True)
+    )
+    fraction = np.mean(diffuse) / np.mean(diffuse + MU0 * tables.direct_irradiance_normal_w_m2_nm)
+    assert 0.10 < fraction < 0.28
+
+
+def test_absorption_band_has_the_two_way_depth_in_narrow_and_broad_bins() -> None:
+    # At 2000 nm without aerosol there is hardly any scattering (Rayleigh depth 0.0005).
+    gas = table(1990.0, 20, range(5, 10))  # absorbs 2000 to 2010 nm
+    clear = spec(aod_550nm=0.0)
+    mass = 1 / MU0 + 1 / MUV
+    band = 0.5 * (math.exp(-STRONG * mass) + math.exp(-WEAK * mass))
+    narrow = resolve(clear, SpectralGrid(np.arange(1991.0, 2030.0, 2.0)), gas_table=gas)
+    tables = narrow.compute_tables()
+    ratio = tables.two_way_direct_w_m2_nm / 1.5
+    assert ratio[5:10] == pytest.approx(band, rel=3e-3, abs=0)
+    assert ratio[[0, 4, 10, 19]] == pytest.approx(1.0, rel=3e-3, abs=0)
+    # Not the product of the two mean transmittances, which is 0.37 and not 0.45.
+    means = [0.5 * (math.exp(-STRONG / mu) + math.exp(-WEAK / mu)) for mu in (MU0, MUV)]
+    assert band > 1.15 * means[0] * means[1]
+    # Broad bins, 1996-2006 and 2006-2016 nm, of which 60 % and 40 % absorb.
+    broad = resolve(clear, SpectralGrid([1996.0, 2016.0]), gas_table=gas).compute_tables()
+    assert broad.two_way_direct_w_m2_nm / 1.5 == pytest.approx(
+        [0.6 * band + 0.4, 0.4 * band + 0.6], rel=3e-3, abs=0
+    )
+
+
+def test_coupling_and_adjacency_are_formed_at_the_points(tmp_path: Path) -> None:
+    """A uniform scene equals the mean over the points of the closed form, with scattering
+    and line structure together; products of band means are several percent off."""
+    gas = table(740.0, 20, range(10, 15))  # absorbs 760 to 770 nm
+    path = tmp_path / "o2.npz"
+    save_gas_table(gas, path)
+    grid = SpectralGrid(np.arange(741.0, 780.0, 2.0))
+    setup = resolve(spec(aod_550nm=0.4), grid, gas_table=path)
+    tables = setup.compute_tables()
+    assert tables.line_products is not None
+    assert gas.content_sha256 in tables.line_products.gas_absorption
+    rho = 0.6
+    got = lambertian(tables, rho)
+    backend: Any = setup.backend
+    from orss.atmosphere.gas import layer_optical_depth, standard_profile
+
+    depth = layer_optical_depth(
+        gas, standard_profile(), backend.layer_boundaries_m(*_case(setup))
+    ).optical_depth.T
+    point = backend.solve_points(*_case(setup), gas.wavelength_nm, depth)
+    ground = 1.5 * (point.transmittance_down * MU0 + point.diffuse_irradiance)
+    up = point.transmittance_up + point.transmittance_up_diffuse
+    want = 1.5 * point.path_radiance + up * rho * ground / (
+        math.pi * (1.0 - point.spherical_albedo * rho)
+    )
+    assert got == pytest.approx(want.reshape(20, 2).mean(axis=1), rel=1e-3, abs=0)
+    out = tables.line_products
+    naive = tables.transmittance_up_diffuse * tables.direct_irradiance_normal_w_m2_nm
+    assert np.abs(out.adjacent_direct_w_m2_nm / naive - 1)[10:15].max() > 0.03
+    # Same input, same bytes; also through the cache.
+    again = resolve(spec(aod_550nm=0.4), grid, gas_table=path).compute_tables()
+    assert again.content_hash() == tables.content_hash()
+
+
+def test_cache_returns_the_same_tables(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    gas = table(740.0, 4, range(1, 3))
+    grid = SpectralGrid([743.0, 745.0])
+    first = resolve(spec(aod_550nm=0.1), grid, gas_table=gas).compute_tables()
+    monkeypatch.setenv("ORSS_TABLE_CACHE", str(tmp_path))
+    stored = resolve(spec(aod_550nm=0.1), grid, gas_table=gas).compute_tables()
+    entries = list(tmp_path.rglob("*.npz"))
+    assert len(entries) == 1
+    read = resolve(spec(aod_550nm=0.1), grid, gas_table=gas).compute_tables()
+    assert first == stored == read
+    assert read.content_hash() == first.content_hash()
+
+
+def test_without_a_table_the_warning_says_which_bands_suffer() -> None:
+    setup = resolve(spec(aod_550nm=0.1), SpectralGrid([700.0, 800.0, 900.0, 1000.0]))
+    (warning,) = [w for w in setup.warnings if w.path == "/model/profile"]
+    assert "758 to 770 nm (oxygen)" in warning.message
+    assert "ORSS_GAS_TABLE" in warning.message
+    assert "carbon dioxide" not in warning.message
+
+
+def test_the_table_is_named_by_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "t.npz"
+    save_gas_table(table(740.0, 4, range(1, 3)), path)
+    monkeypatch.setenv("ORSS_GAS_TABLE", str(path))
+    setup = resolve(spec(aod_550nm=0.1), SpectralGrid([743.0, 745.0]))
+    assert getattr(setup.backend, "gas_table", None) is not None
+    assert not any("no gas absorption" in w.message for w in setup.warnings)
+
+
+@pytest.mark.parametrize(
+    ("variable", "value", "named"),
+    [
+        ("ORSS_GAS_TABLE", "/nonexistent/table.npz", "ORSS_GAS_TABLE"),
+        ("ORSS_ATMOSPHERE_WORKERS", "many", "ORSS_ATMOSPHERE_WORKERS"),
+    ],
+)
+def test_errors_name_what_is_wrong(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str, value: str, named: str
+) -> None:
+    path = tmp_path / "t.npz"
+    save_gas_table(table(740.0, 4, range(1, 3)), path)
+    monkeypatch.setenv("ORSS_GAS_TABLE", str(path))
+    monkeypatch.setenv(variable, value)
+    with pytest.raises(SpecValidationError, match=named):
+        resolve(spec(aod_550nm=0.1), SpectralGrid([743.0, 745.0]))
+
+
+def test_a_grid_outside_the_table_is_refused_before_computing() -> None:
+    with pytest.raises(SpecValidationError, match="covers 740 to 748 nm"):
+        resolve(
+            spec(aod_550nm=0.1),
+            SpectralGrid([550.0, 560.0]),
+            gas_table=table(740.0, 4, range(1, 3)),
+        )
+
+
+@pytest.mark.parametrize("distance_au", [0.983, 1.017])
+@pytest.mark.parametrize("with_gas", [False, True])
+def test_every_irradiance_and_radiance_follows_the_inverse_square_law(
+    distance_au: float, with_gas: bool
+) -> None:
+    """Exact: twice over (no factor, or a factor applied twice) is off by 3.4 % or more."""
+    gas = table(740.0, 4, range(1, 3)) if with_gas else None
+    setup = resolve(spec(aod_550nm=0.2), SpectralGrid([743.0, 745.0]), gas_table=gas)
+    near, far = (
+        setup.backend.compute(
+            setup.state, replace(setup.geometry, earth_sun_distance_au=d), setup.grid
+        )
+        for d in (1.0, distance_au)
+    )
+    unchanged = {"transmittance_up", "transmittance_up_diffuse", "spherical_albedo"}
+    arrays = near.to_arrays()
+    assert len(arrays) == (13 if with_gas else 9)
+    for name, at_one in arrays.items():
+        factor = 1.0 if name in unchanged else distance_au**-2
+        assert far.to_arrays()[name] == pytest.approx(factor * at_one, rel=1e-12, abs=0), name
+    # The absolute level too: the flat spectrum is 1.5 at 1 AU.
+    assert far.solar_irradiance_toa_w_m2_nm == pytest.approx(1.5 * distance_au**-2, rel=1e-9)
+    # solve_points is per unit irradiance: the factor is the caller's, applied once.
+    backend: Any = setup.backend
+    depth = np.zeros((1, len(backend.layer_boundaries_m(*_case(setup))) - 1))
+    points = [
+        backend.solve_points(
+            setup.state,
+            replace(setup.geometry, earth_sun_distance_au=d),
+            np.array([744.0]),
+            depth,
+        )
+        for d in (1.0, distance_au)
+    ]
+    assert np.array_equal(points[0].path_radiance, points[1].path_radiance)
+    assert np.array_equal(points[0].diffuse_irradiance, points[1].diffuse_irradiance)

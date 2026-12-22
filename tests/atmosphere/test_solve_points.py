@@ -230,3 +230,28 @@ def test_points_in_intervals_keeps_overlapping_cells_only() -> None:
 def test_points_in_intervals_refuses_bad_intervals(bad: object) -> None:
     with pytest.raises(InvalidGasArgumentError):
         points_in_intervals(_Table(), bad)  # type: ignore[arg-type]
+
+
+def test_path_radiance_with_gas_obeys_reciprocity() -> None:
+    """Exchanging sun and sensor leaves ``path_radiance / cos(sun zenith)`` unchanged (the
+    azimuth difference is the same either way), whatever the vertical profile of absorption.
+    Independent of the solver; the tolerance covers the 8-stream correction."""
+    zeniths = (45.0, 20.0)
+    views = [
+        SunViewGeometry(
+            solar_zenith_deg=sun,
+            solar_azimuth_deg=130.0,
+            view_zenith_deg=view,
+            view_azimuth_deg=20.0,
+            earth_sun_distance_au=1.0,
+        )
+        for sun, view in (zeniths, zeniths[::-1])
+    ]
+    wavelength, absorption = gas_like_points(views[0], seed=23, count=40)
+    one, other = (
+        BACKEND.solve_points(STATE, v, wavelength, absorption).path_radiance
+        / np.cos(np.radians(v.solar_zenith_deg))
+        for v in views
+    )
+    bright = one > 1e-4 * one.max()
+    assert other[bright] == pytest.approx(one[bright], rel=1e-2, abs=0)
