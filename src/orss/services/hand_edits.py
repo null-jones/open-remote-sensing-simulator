@@ -109,11 +109,12 @@ def describe_hand_edit(root: str | os.PathLike[str], kind: str, name: str) -> Ha
         )
     else:
         can_discard, recovery = True, "file"
-        why = (
-            "cannot be saved as a revision"
-            if not found.valid
-            else "differs only in layout or comments, which revisions do not hold"
-        )
+        if not found.valid:
+            why = "cannot be saved as a revision"
+        elif not found.new_revision:
+            why = "differs only in line ends or a byte-order mark, which revisions do not keep"
+        else:
+            why = "cannot be followed by the saved revision, which no longer validates"
         note = (
             f"The edit {why}, so it will NOT be in the history. A copy is kept as "
             f"revisions/objects/{hashlib.sha256(data).hexdigest()}.yaml in the project."

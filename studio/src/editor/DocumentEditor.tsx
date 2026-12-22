@@ -12,7 +12,6 @@ import { describe, Dialog, Failure, Loading, projectHref, when } from '../compon
 import { CodeEditor, type EditorHandle, type Problem } from './CodeEditor';
 import { RunChecks } from '../checks/RunChecks';
 import { navigate } from '../lib/router';
-import { hasComments } from './comments';
 import { Conflict } from './Conflict';
 import { useObjectInAddress, View3DButton } from '../scene3d/EditorLink';
 import { drafts, useDraft, useOtherDrafts, type Draft, type OtherDraft } from './drafts';
@@ -86,7 +85,6 @@ export function DocumentEditor(props: {
   const [showHistory, setShowHistory] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [discarding, setDiscarding] = useState(false);
-  const [warning, setWarning] = useState(false);
   const [showChecks, setShowChecks] = useState(true);
   const editor = useRef<EditorHandle>(null);
 
@@ -234,19 +232,16 @@ export function DocumentEditor(props: {
         drafts.write(where, { text: typed.text, base: baseOf(now) });
       else drafts.remove(where);
       void client.invalidateQueries({ queryKey: ['documents', slug] });
-      return { result, rewritten: now.text !== submitted.text };
+      return result;
     },
-    onSuccess: ({ result, rewritten }, submitted) => {
-      const number = result.revision!.number;
-      const lost = hasComments(submitted.text);
+    onSuccess: (result) => {
+      // The text is stored as written. Should the service ever have to store another form,
+      // it says so, and that is passed on.
+      const lost = result.warnings?.find((w) => w.code === 'comments_not_kept');
       setNotice(
         result.created
-          ? `Saved as revision ${number}.${
-              lost ? ' Comments were removed.' : rewritten ? ' Stored in standard form.' : ''
-            }`
-          : lost
-            ? 'No new revision: apart from comments, which are not kept, nothing had changed.'
-            : 'Nothing changed, so no new revision was made.',
+          ? `Saved as revision ${result.revision!.number}.${lost ? ` ${lost.message}` : ''}`
+          : 'Nothing changed, so no new revision was made.',
       );
     },
     onError: (error) => {
@@ -261,7 +256,6 @@ export function DocumentEditor(props: {
     const now = drafts.own(where);
     if (!now || saving) return;
     if (behind) setReviewing(true);
-    else if (hasComments(now.text)) setWarning(true);
     else save.mutate(now);
   };
 
@@ -541,30 +535,6 @@ export function DocumentEditor(props: {
             );
           }}
         />
-      )}
-      {warning && draft && (
-        <Dialog title="Saving removes the comments" onClose={() => setWarning(false)}>
-          <p>
-            This text has comments (lines or endings that start with <code>#</code>). Documents are
-            stored in a standard form, so the comments will be removed and cannot be brought back.
-          </p>
-          <footer>
-            <button type="button" onClick={() => setWarning(false)} data-autofocus>
-              Keep editing
-            </button>
-            <button
-              type="button"
-              className="primary"
-              onClick={() => {
-                setWarning(false);
-                const now = drafts.own(where);
-                if (now) save.mutate(now);
-              }}
-            >
-              Save without comments
-            </button>
-          </footer>
-        </Dialog>
       )}
       {discarding && draft && (
         <Dialog title="Discard unsaved changes?" onClose={() => setDiscarding(false)}>
