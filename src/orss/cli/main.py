@@ -366,6 +366,11 @@ _SET = typer.Option(
     "--set", metavar="NAME=VALUE", help="Any other parameter, for example oil_bay_share=0.5."
 )
 _OUT = typer.Option("--out", help="Write to this file instead of standard output.")
+_ASSETS = typer.Option(
+    "--assets",
+    help="Asset library directory (repeatable); default $ORSS_ASSET_LIBRARY. Real vehicles and "
+    "plants replace the simple shapes, and their files are copied beside the scene.",
+)
 _PROJECT = typer.Option("--project", help="Save into this project directory instead.")
 _NAME = typer.Option("--name", help="With --project: the scene's name.")
 _BASE = typer.Option("--base-revision", help="With --project: the revision being replaced.")
@@ -388,11 +393,12 @@ def _add_recipe_commands(new_app: typer.Typer) -> None:
         project: Annotated[Path | None, _PROJECT] = None,
         name: Annotated[str, _NAME] = "main",
         base_revision: Annotated[int | None, _BASE] = None,
+        assets: Annotated[list[Path] | None, _ASSETS] = None,
     ) -> None:
         """A car park: bays, aisles, markings, cars, a kerb, islands and wear."""
         values = {"bays": bays, "rows": rows, "occupancy": occupancy, "standard": standard,
                   "condition": condition, "seed": seed, "spectra": spectra}  # fmt: skip
-        _new_scene("car_park", values, settings, out, project, name, base_revision)
+        _new_scene("car_park", values, settings, out, project, name, base_revision, assets)
 
     @new_app.command("lawn")
     def lawn_command(
@@ -406,11 +412,12 @@ def _add_recipe_commands(new_app: typer.Typer) -> None:
         project: Annotated[Path | None, _PROJECT] = None,
         name: Annotated[str, _NAME] = "main",
         base_revision: Annotated[int | None, _BASE] = None,
+        assets: Annotated[list[Path] | None, _ASSETS] = None,
     ) -> None:
         """A lawn: turf, walks, desire lines and damage."""
         values = {"width_m": width_m, "depth_m": depth_m, "condition": condition, "seed": seed,
                   "spectra": spectra}  # fmt: skip
-        _new_scene("lawn", values, settings, out, project, name, base_revision)
+        _new_scene("lawn", values, settings, out, project, name, base_revision, assets)
 
 
 def _new_scene(
@@ -421,12 +428,14 @@ def _new_scene(
     project: Path | None,
     name: str,
     base_revision: int | None,
+    assets: list[Path] | None,
 ) -> None:
     """Exit 0 on success, 1 for a parameter or document that is wrong, 2 for other failures."""
     import yaml
 
     from orss.errors import InvalidRecipeParameterError, OrssError
-    from orss.services.recipes import recipe_document, save_recipe
+    from orss.scene.recipes.assets import install_assets
+    from orss.services.recipes import asset_library, recipe_document, save_recipe
 
     parameters = {key: value for key, value in values.items() if value is not None}
     try:
@@ -438,11 +447,18 @@ def _new_scene(
                 parameters[key] = yaml.safe_load(text)
             except yaml.YAMLError:
                 raise InvalidRecipeParameterError(key[:40], "is not a YAML value") from None
+        library = asset_library(assets)
         if project is not None:
             if out is not None:
                 raise InvalidRecipeParameterError("out", "cannot be used with --project")
             saved = save_recipe(
-                project, name, recipe, parameters, base_revision=base_revision, author="cli"
+                project,
+                name,
+                recipe,
+                parameters,
+                base_revision=base_revision,
+                author="cli",
+                library=library,
             )
             for issue in saved.issues or saved.warnings:
                 typer.echo(f"{issue.path}: {issue.message}", err=True)
@@ -451,12 +467,18 @@ def _new_scene(
             number = "" if saved.revision is None else f" revision {saved.revision.number}"
             typer.echo(f"saved scene {name}{number}")
             return
-        built = recipe_document(recipe, parameters)
+        built = recipe_document(recipe, parameters, library)
         for issue in built.issues:
             typer.echo(f"{issue.path}: {issue.message}", err=True)
         if out is None:
             typer.echo(built.text, nl=False)
+            if library is not None:
+                typer.echo("note: mesh files are copied only with --out or --project", err=True)
             return
+        if out.exists():
+            raise FileExistsError(out)
+        if library is not None:
+            install_assets(built.document, library, out.parent)
         with out.open("x", encoding="utf-8") as stream:
             stream.write(built.text)
         typer.echo(f"wrote {out}", err=True)

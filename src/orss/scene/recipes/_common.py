@@ -62,6 +62,13 @@ class RecipeParams(BaseModel):
         default=0.5, ge=0, le=1, description="0 new, 0.5 worn, 1 neglected; drives every effect."
     )
     seed: int = Field(default=0, ge=0, le=2**53, description="Same seed, same document.")
+    pixel_m: float = Field(
+        default=0.1,
+        ge=0.01,
+        le=10,
+        description="The ground pixel the scene is meant for: it chooses the level of detail of "
+        "library assets and leaves out those whose shape does not pass at it.",
+    )
     spectra: Literal["natural", "illustrative", "measured"] = Field(
         default="natural",
         description="'natural': measured classes for soil and vegetation, hand-drawn for "
@@ -120,6 +127,15 @@ _ILLUSTRATIVE: dict[str, tuple[float, ...]] = {
     "grass_thin": (0.04, 0.060, 0.110, 0.095, 0.42, 0.33, 0.20, 0.12),
     "grass_dry": (0.06, 0.075, 0.135, 0.160, 0.38, 0.35, 0.21, 0.16),
     "thatch": (0.07, 0.09, 0.16, 0.23, 0.33, 0.38, 0.26, 0.21),
+    "rubber": (0.03, 0.035, 0.038, 0.040, 0.042, 0.040, 0.040, 0.040),
+    "plastic": (0.10, 0.20, 0.22, 0.24, 0.26, 0.22, 0.15, 0.12),
+    "aluminium": (0.45, 0.55, 0.58, 0.58, 0.55, 0.65, 0.68, 0.68),
+    "galvanised": (0.25, 0.30, 0.33, 0.34, 0.36, 0.45, 0.50, 0.50),
+    "fabric": (0.04, 0.05, 0.05, 0.05, 0.20, 0.18, 0.10, 0.08),
+    "bark": (0.04, 0.06, 0.09, 0.12, 0.25, 0.30, 0.20, 0.15),
+    "needles": (0.02, 0.030, 0.060, 0.035, 0.38, 0.22, 0.12, 0.07),
+    "car_brown": (0.04, 0.05, 0.065, 0.11, 0.18, 0.15, 0.10, 0.08),
+    "car_yellow": (0.05, 0.08, 0.45, 0.55, 0.60, 0.40, 0.20, 0.15),
     "weeds": (0.03, 0.045, 0.095, 0.055, 0.45, 0.30, 0.17, 0.09),
     "leaves": (0.03, 0.045, 0.100, 0.055, 0.46, 0.30, 0.16, 0.08),
     "roof": (0.10, 0.13, 0.16, 0.19, 0.24, 0.28, 0.25, 0.22),

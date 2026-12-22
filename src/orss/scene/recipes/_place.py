@@ -1,0 +1,108 @@
+"""Placing a library's assets in a recipe's scene."""
+
+from collections.abc import Mapping
+from typing import Any
+
+from orss.scene.recipes._common import Document, Materials, mm
+from orss.scene.recipes.assets import Asset, AssetLibrary
+
+_CLASS_ROLES = {
+    "glass.windscreen": "glass",
+    "glass.window": "glass",
+    "polymer.rubber_tyre": "rubber",
+    "polymer.pvc": "plastic",
+    "metal.bare_aluminium": "aluminium",
+    "metal.galvanised_steel": "galvanised",
+    "metal.weathered_steel": "metal",
+    "fabric.polyester": "fabric",
+    "vegetation.leaf_broadleaf": "leaves",
+    "vegetation.leaf_needle": "needles",
+    "vegetation.leaf_grass": "grass_thin",
+    "vegetation.bark": "bark",
+    "concrete": "concrete",
+}
+PAINT_VARIANTS = "paint.automotive.*"
+
+
+def role_of(material_class: str) -> str:
+    """The recipe's material for a material class of a manifest; bare metal if unknown."""
+    if material_class.startswith("paint.automotive."):
+        colour = material_class.rsplit(".", 1)[1]
+        return f"car_{colour}"
+    for prefix, role in _CLASS_ROLES.items():
+        if material_class == prefix or material_class.startswith(prefix + "."):
+            return role
+    return "metal"
+
+
+def mesh_object(
+    asset: Asset,
+    pixel_m: float,
+    use: Materials,
+    position: tuple[float, float, float],
+    heading_deg: float,
+    label: str,
+    *,
+    paint: str | None = None,
+    scale: float = 1.0,
+) -> Document:
+    """A scene object for one asset. ``paint`` is the material role of the slots whose manifest
+    allows any car paint; every other slot takes the material of its class."""
+    slots = {}
+    for slot in asset.slots:
+        painted = paint is not None and PAINT_VARIANTS in slot.variants
+        slots[slot.name] = use(paint if painted and paint else role_of(slot.material_class))
+    transform: Document = {
+        "translation_m": [mm(position[0]), mm(position[1]), mm(position[2])],
+        "rotation_deg": [0.0, 0.0, round(heading_deg % 360.0, 2)],
+    }
+    if scale != 1.0:
+        transform["scale"] = [round(scale, 3)] * 3
+    return {
+        "geometry": {"type": "mesh", "path": asset.mesh_path(asset.level_for(pixel_m))},
+        "transform": transform,
+        "slots": slots,
+        "semantic_class": label,
+    }
+
+
+def matching(library: AssetLibrary | None, pixel_m: float, *words: str) -> list[Asset]:
+    """The assets whose id contains one of ``words`` and whose shape suits the pixel."""
+    if library is None:
+        return []
+    return [
+        asset
+        for asset_id, asset in sorted(library.assets.items())
+        if any(w in asset_id for w in words) and asset.suits(pixel_m)
+    ]
+
+
+def shapes_note(library: AssetLibrary | None) -> str:
+    """What the document says about its objects."""
+    if library is None:
+        return "No asset library was configured: vehicles and trees are simple shapes."
+    return (
+        "Mesh files lie beside this document in assets/; their surface detail maps are not "
+        "used. Sources are in the references."
+    )
+
+
+def metadata(
+    name: str, text: str, objects: Mapping[str, Mapping[str, Any]], library: AssetLibrary | None
+) -> Document:
+    """The document's metadata, with the attribution of the assets as references."""
+    out: Document = {"name": name, "description": text}
+    lines = [] if library is None else references(objects, library)
+    if lines:
+        out["references"] = lines
+    return out
+
+
+def references(objects: Mapping[str, Mapping[str, Any]], library: AssetLibrary) -> list[str]:
+    """The attribution of every asset the objects use, one line each."""
+    paths = {str(o["geometry"].get("path", "")) for o in objects.values()}
+    ids = sorted({p.split("/")[2] for p in paths if p.startswith("assets/")})
+    lines = [library.assets[i].reference() for i in ids]
+    if len(lines) > 50:  # the document holds 50 references
+        lines = [*lines[:49], f"and {len(lines) - 49} more: see assets/*/*/ATTRIBUTION.md"]
+    return lines

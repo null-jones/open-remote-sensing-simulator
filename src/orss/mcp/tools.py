@@ -37,7 +37,7 @@ from orss.services.projects import (
     snapshot_run,
     take_in_edits,
 )
-from orss.services.recipes import recipe_document, save_recipe
+from orss.services.recipes import asset_library, recipe_document, save_recipe
 from orss.services.specs.documents import dump_text
 from orss.services.specs.preset_catalog import list_presets
 from orss.services.specs.presets import load_preset
@@ -753,7 +753,9 @@ def _restore(context: Context, args: Restore) -> types.CallToolResult:
 
 
 def _new_scene(context: Context, args: NewScene) -> types.CallToolResult:
+    library = asset_library()  # from the server's environment, never from the client
     if args.project is None:
+        library = None  # no file can be copied beside a document that is only returned
         built = recipe_document(args.recipe, args.parameters)
         page = built.text[args.offset : args.offset + args.max_chars]
         end = args.offset + len(page)
@@ -775,9 +777,10 @@ def _new_scene(context: Context, args: NewScene) -> types.CallToolResult:
         author=context.author,
         message=args.message,
         dry_run=args.dry_run,
+        library=library,
     )
     is_new = args.dry_run and not _exists(root, "scene", args.name)
-    text = recipe_document(args.recipe, args.parameters).text if args.dry_run else None
+    text = recipe_document(args.recipe, args.parameters, library).text if args.dry_run else None
     return results.result(_saved(root, saved, text, is_new))
 
 
