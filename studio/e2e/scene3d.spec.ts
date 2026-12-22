@@ -324,7 +324,7 @@ test('the last simulated picture of the run stands beside it', async ({
   await shot(page, '3d-compare-dark');
 });
 
-test('layered ground, scattered cars, light theme and a narrow window', async ({
+test('layered ground, parked cars, light theme and a narrow window', async ({
   page,
   request,
 }) => {
@@ -357,10 +357,10 @@ test('layered ground, scattered cars, light theme and a narrow window', async ({
   await shot(page, '3d-narrow-dark');
   await page.getByLabel('Theme').selectOption('light');
   // Equal things are folded together; the group opens to its members.
-  const group = page.getByRole('button', { name: /vehicle, 12/ });
+  const group = page.getByRole('button', { name: /^vehicle, \d+$/ });
   await expect(group).toHaveAttribute('aria-expanded', 'false');
   await group.press('Enter');
-  await page.getByRole('button', { name: /cars-0001/ }).click();
+  await page.getByRole('button', { name: /^car_001 / }).click();
   await shot(page, '3d-narrow-light');
 });
 

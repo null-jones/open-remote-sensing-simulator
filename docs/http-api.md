@@ -134,15 +134,20 @@ simulated image.
 - Colour is the reflectance spectrum under a 6504 K Planckian illuminant through the CIE 1931
   observer (the multi-lobe fit of Wyman, Sloan and Shirley, *JCGT* 2(2), 2013, within about 1 %
   of the peak of the tabulated functions), white-balanced so that reflectance 1 is white, in
-  linear sRGB (IEC 61966-2-1). A spectrum must cover 400 to 700 nm. `class` and `library`
-  spectra need a material pack, which the view cannot read yet: they get a magenta and black
-  pattern and a reason.
-- Layered surfaces are baked from the weights the renderer samples; `textures` says the
+  linear sRGB (IEC 61966-2-1). A spectrum must cover 400 to 700 nm, or the
+  surface gets a magenta and black pattern and a reason.
+- `class` and `library` spectra come from the server's material pack (`ORSS_MATERIAL_PACK`, or
+  `ORSS_OPENSPECLIB_DIR` as in [running.md](running.md)), drawn with the renderer's seeding from
+  the run's seed (0 for a scene without a run), so an object has the colour of the spectrum the
+  run gives it. A class or id the pack lacks is magenta, with the reason. With no readable pack
+  they are placeholder greys and `material_notice` says how to configure one. (The renderer
+  does not draw layered surfaces yet; theirs are drawn by the same rule.)
+- Layered surfaces are baked from the weights of their layers; `textures` says the
   centimetres a texel covers.
 - A mesh that cannot be read is an outlined box of its extent (`placeholder`), or, if the extent
   is unknown, not drawn (`drawn: false`, `size_m` null); `note` says why and what to do.
 - The description and the GLB share an `ETag`, the view's `revision`; it changes when a document
-  or a mesh file does. Both answer `If-None-Match` with 304.
+  or a mesh file or the configured material pack does. Both answer `If-None-Match` with 304.
 - Limits: 4 million triangles, 96 MB of GLB, 2048 px of texture; beyond them 422
   `view_too_large`, which says what to change. Views are built in the same queue as images and
   kept in a cache of at most 128 MB.

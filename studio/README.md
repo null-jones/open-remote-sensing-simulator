@@ -28,6 +28,8 @@ quick preview (sun and soft sky light, no atmosphere or sensor), not a simulated
 object, or choose it in the list, for its details and a link into the document; **3D view** in
 the editor selects the object the cursor is in. Exposure 0 shows a level surface of reflectance 1
 in full sun as white. It updates when a document is saved.
+Measured materials need the server's material pack ([running.md](../docs/running.md));
+without one they are placeholder greys and a banner says so.
 
 It uses [three.js](https://threejs.org) 0.187 (MIT), chosen for its glTF loader with
 instancing, orbit controls and picking; it is loaded only when the tab is opened, about 170 kB
