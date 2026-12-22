@@ -24,7 +24,7 @@ refused.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -199,6 +199,8 @@ class Specular:
             and the sun's disc are of like width, which neither way of sampling handles.
         transmittance_nodes: of a pane, as ``reflectance_nodes``; None for an opaque surface.
         interior: the reflectance behind a pane; None exactly when opaque.
+
+    Node values must lie in [0, 1] (to 1e-9); NaN marks a missing value.
     """
 
     key: str
@@ -220,6 +222,7 @@ class Specular:
             table = np.array(value, np.float64)
             if table.shape != shape:
                 raise RenderError(f"{self.key}: {name} must have shape {shape}, got {table.shape}")
+            _check_fractions(table, f"{self.key}: {name}")
             object.__setattr__(self, name, table)
         if self.transmittance_nodes is not None:
             total = self.reflectance_nodes + self.transmittance_nodes
@@ -253,13 +256,48 @@ class Specular:
         reflected, through = node_slab(wavelength, n, k, thickness_mm)
         return cls(key, wavelength, reflected, alpha, through, interior)
 
-    def normal_incidence(self) -> FloatArray:
-        """The reflectance seen head-on, the interior included, on :attr:`wavelength_nm`."""
-        out: FloatArray = self.reflectance_nodes[-1]
-        if self.transmittance_nodes is not None and self.interior is not None:
-            seen = self.interior.evaluate(self.wavelength_nm)
-            out = out + self.transmittance_nodes[-1] ** 2 * seen
-        return out
+    def mean_reflectance(self) -> FloatArray:
+        """``2 int F mu dmu``, the reflectance for diffuse light, on :attr:`wavelength_nm`."""
+        return mean_reflectance(self.reflectance_nodes)
+
+    def normal_incidence(self) -> Curve:
+        """The reflectance for view and light both head-on, the interior included.
+
+        For a pane ``R0 + T0^2 rho / (1 - rho Rm)``, on the grid of the material and that of
+        the interior together, within the material's range.
+        """
+        wavelength = self.wavelength_nm
+        if self.interior is None or self.transmittance_nodes is None:
+            return Curve(f"{self.key}:normal_incidence", wavelength, self.reflectance_nodes[-1])
+        both = _union_grid(wavelength, self.interior)
+        rho = self.interior.evaluate(both)
+        reflected, through, inner = (
+            np.interp(both, wavelength, values)
+            for values in (
+                self.reflectance_nodes[-1],
+                self.transmittance_nodes[-1],
+                self.mean_reflectance(),
+            )
+        )
+        value = reflected + through**2 * rho / (1.0 - rho * inner)
+        return Curve(f"{self.key}:normal_incidence", both, np.clip(value, 0.0, 1.0))
+
+
+def _union_grid(wavelength: FloatArray, curve: Curve) -> FloatArray:
+    """``wavelength`` with the curve's own wavelengths inside its range."""
+    own = curve.wavelength_nm
+    if own is None:
+        return wavelength
+    inside = own[(own >= wavelength[0]) & (own <= wavelength[-1])]
+    return np.union1d(wavelength, inside)
+
+
+def _check_fractions(values: np.ndarray, what: str) -> None:
+    """Refuse values outside [0, 1] (to 1e-9) and infinities; NaN (missing) passes."""
+    bad = np.isinf(values) | (values < -1e-9) | (values > 1 + 1e-9)
+    if bad.any():
+        worst = values[bad][0]
+        raise RenderError(f"{what} must lie in [0, 1] (NaN where missing), got {worst:g}")
 
 
 Material = Lambertian | BiLambertian | Mixture | Gloss | Specular
@@ -312,6 +350,7 @@ class MaterialTable:
         self.interior_symbol = np.full(specular, NO_SYMBOL, np.int64)
         self.multiple_symbol = np.full(specular, NO_SYMBOL, np.int64)
         self.multiple_cdf = np.zeros((specular, TABLE_SIZE))
+        self.interior_scale = np.ones(specular)
         self._n_specular = 0
         self.curves: list[Curve] = []
         self._symbols: dict[str, int] = {}
@@ -377,16 +416,42 @@ class MaterialTable:
 
         for node in range(ANGLE_NODES):
             self.node_reflect[row, node] = symbol(f"R{node}", material.reflectance_nodes[node])
+        mean = material.mean_reflectance()
         if material.transmittance_nodes is not None and material.interior is not None:
-            for node in range(ANGLE_NODES):
-                through = material.transmittance_nodes[node]
-                self.node_through[row, node] = symbol(f"T{node}", through)
-            self.interior_symbol[row] = self._symbol(i, "interior", material.interior)
-        mean = mean_reflectance(material.reflectance_nodes)
+            self._pack_interior(i, row, material, mean, symbol)
         lost = mean**2 * (1 - norm) / np.maximum(1 - mean * norm, 1e-12)
         self.multiple_symbol[row] = symbol(f"multiple:{material.alpha!r}", lost)
         # what the surface-reflectance truth reads
-        self.first[i] = symbol("normal_incidence", material.normal_incidence())
+        self.first[i] = self._symbol(i, "normal_incidence", material.normal_incidence())
+
+    def _pack_interior(
+        self,
+        i: int,
+        row: int,
+        material: Specular,
+        mean: np.ndarray,
+        symbol: Callable[[str, np.ndarray], int],
+    ) -> None:
+        """The pane's interior, ``T(o) T(i) rho / (1 - rho Rm)``, as ``c`` times three spectra
+        in [0, 1]: ``T / sqrt(c (1 - Rm))`` twice and ``rho (1 - Rm) / (1 - rho Rm)``. ``c``,
+        at least 1, does not depend on wavelength (it is above 1 only for indices below
+        about 1.5)."""
+        interior, through = material.interior, material.transmittance_nodes
+        assert interior is not None  # noqa: S101
+        assert through is not None  # noqa: S101
+        passed = np.maximum(1.0 - mean, 1e-12)
+        ratio = through**2 / passed
+        scale = max(1.0, float(np.max(ratio[np.isfinite(ratio)], initial=0.0)))
+        self.interior_scale[row] = scale
+        for node in range(ANGLE_NODES):
+            values = through[node] / np.sqrt(scale * passed)
+            self.node_through[row, node] = symbol(f"T{node}", values)
+        wavelength = _union_grid(material.wavelength_nm, interior)
+        rho = interior.evaluate(wavelength)
+        inner = np.interp(wavelength, material.wavelength_nm, mean)
+        value = rho * (1.0 - inner) / np.maximum(1.0 - rho * inner, 1e-12)
+        curve = Curve(f"{material.key}:interior", wavelength, np.clip(value, 0.0, 1.0))
+        self.interior_symbol[row] = self._symbol(i, "interior", curve)
 
     def _texture(self, texture: Texture) -> int:
         self.textures.append(texture)
@@ -422,7 +487,7 @@ class MaterialTable:
         else:
             raise RenderError(
                 f"material {type(material).__name__!r} is not supported; use Lambertian, "
-                "BiLambertian, Mixture or Gloss"
+                "BiLambertian, Mixture, Gloss or Specular"
             )
 
     @property

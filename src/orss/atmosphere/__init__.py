@@ -19,6 +19,12 @@
 * :class:`SkyBasis`, :class:`IsotropicSky` and the registry :func:`register_sky_basis` /
   :func:`sky_basis_from_spec`: the angular sky shapes, identified by name and spec.
 
+**Views** (:mod:`orss.atmosphere.views`)
+
+* :class:`ViewNode`, a point of the fixed lattice of view directions, and the constant
+  :data:`ALL_VIEW_NODES`; :meth:`DiscreteOrdinatesBackend.compute_views` returns the tables
+  of several nodes from one set of solves.
+
 **Sun** (:mod:`orss.atmosphere.sun`, :mod:`orss.atmosphere.solar_irradiance`)
 
 * :func:`solar_position` (returns a :class:`SolarPosition`), :func:`direction_vector`,
@@ -79,8 +85,10 @@ if TYPE_CHECKING:
         direction_vector,
         solar_position,
     )
+    from orss.atmosphere.views import ALL_VIEW_NODES, ViewNode
 
 __all__ = [
+    "ALL_VIEW_NODES",
     "CACHE_FORMAT_VERSION",
     "DEFAULT_DELTA_T_S",
     "AnalyticBackend",
@@ -98,6 +106,7 @@ __all__ = [
     "SunViewGeometry",
     "TableCache",
     "TabulatedSky",
+    "ViewNode",
     "angles_from_vector",
     "cache_key",
     "default_backend",
@@ -112,6 +121,8 @@ __all__ = [
 
 # Where each exported name lives; resolved on first access (PEP 562).
 _EXPORTS: dict[str, str] = {
+    "ALL_VIEW_NODES": "orss.atmosphere.views",
+    "ViewNode": "orss.atmosphere.views",
     "AnalyticBackend": "orss.atmosphere.analytic",
     "DiscreteOrdinatesBackend": "orss.atmosphere.discrete_ordinates",
     "TabulatedSky": "orss.atmosphere.sky",

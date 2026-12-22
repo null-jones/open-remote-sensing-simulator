@@ -12,13 +12,14 @@ size (pixel pitch / focal length): the pixel at nadir on the ground.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 import numpy as np
 from numpy.typing import NDArray
 
 from orss.errors import RenderError
+from orss.geo import TerrainSurface
 
 __all__ = ["Camera", "direction_vector"]
 
@@ -70,6 +71,16 @@ class Camera:
                 f"projection must be 'perspective' or 'orthographic', got {self.projection!r}; "
                 "pushbroom cameras are not supported yet"
             )
+
+    def on_terrain(self, terrain: TerrainSurface) -> Camera:
+        """This camera with its target's height moved onto the terrain (ADR-0003, decision 2):
+        ``altitude_m`` is then the height above the ground at the target.
+
+        Raises:
+            OutsideTerrainError: the target is not over the terrain.
+        """
+        x, y, _ = self.target_m
+        return replace(self, target_m=(x, y, float(terrain.height(x, y))))
 
     @property
     def axes(self) -> tuple[FloatArray, FloatArray, FloatArray]:
