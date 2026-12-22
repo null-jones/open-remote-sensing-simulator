@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from orss.errors import UnknownJobError
 from orss.services.jobs import JobRunner, JobState, JobStatus
 from orss.services.projects import open_project
-from orss.services.run.picture import job_picture
+from orss.services.run.picture import final_picture
 
 __all__ = [
     "JobPreview",
@@ -121,7 +121,7 @@ def job_preview(
         # it may have ended between the two reads
         job = _of_project(runner, slug, project_id, job_id)
     if job.state == "succeeded" and job.output_path is not None:
-        final = job_picture(project_root, job.output_path)
+        final = final_picture(project_root, job.output_path)
         if final is not None:
             status = PreviewStatus(job_id=job_id, job_state=job.state, picture="final")
             return JobPreview(status, final)

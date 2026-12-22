@@ -56,6 +56,7 @@ from orss.services.run.colour import (
     to_pixels,
     white_level,
 )
+from orss.services.run.picture import MAX_SIDE_PX, cells, reduced_size
 from orss.services.run.plan import RunPlan
 from orss.services.run.preview import LiveState, NoiseEstimate, TileState
 from orss.services.run.renderer import Renderer, RenderTile, Window
@@ -64,8 +65,6 @@ __all__ = ["LivePreview", "PreviewSink", "band_weights", "live_preview"]
 
 FloatArray = NDArray[np.float64]
 
-#: Longest side of the picture, pixels.
-MAX_SIDE_PX = 1024
 #: Longest side of the first coarse pass and of its refinement, pixels.
 COARSE_SIDE_PX = 256
 FINE_SIDE_PX = 512
@@ -166,14 +165,9 @@ def _needed_nodes(plan: RunPlan, bands: list[int], extra_nm: tuple[float, ...]) 
     return np.unique(np.concatenate([above, above - 1, [0, transfer.size - 1]]))
 
 
-def _size(rows: int, columns: int, side: int) -> tuple[int, int]:
-    factor = max(1.0, max(rows, columns) / side)
-    return max(1, round(rows / factor)), max(1, round(columns / factor))
-
-
 def _scaled(camera: Camera, side: int) -> Camera:
     """The same ground with at most ``side`` pixels a side."""
-    rows, columns = _size(camera.rows, camera.columns, side)
+    rows, columns = reduced_size(camera.rows, camera.columns, side)
     return replace(
         camera,
         rows=rows,
@@ -191,11 +185,6 @@ def _colours(reflectance: NDArray[np.float32], white: float) -> NDArray[np.uint8
     pixels: NDArray[np.uint8] = _LUT[at]
     pixels[~np.isfinite(reflectance).all(axis=-1)] = MISSING
     return pixels
-
-
-def _nearest(size: int, source: int) -> NDArray[np.intp]:
-    """For each of ``size`` cells the cell of ``source`` cells over the same length."""
-    return ((np.arange(size) + 0.5) * source / size).astype(np.intp)
 
 
 @dataclass
@@ -217,11 +206,11 @@ class _Canvas:
     """The picture: finished full-resolution pixels averaged down over a coarse background."""
 
     def __init__(self, image: tuple[int, int]) -> None:
-        self.rows, self.columns = _size(*image, MAX_SIDE_PX)
+        self.rows, self.columns = reduced_size(*image, MAX_SIDE_PX)
         shape = (self.rows, self.columns)
         # the picture's cell of each image row and column
-        self.of_row = _nearest(image[0], self.rows)
-        self.of_column = _nearest(image[1], self.columns)
+        self.of_row = cells(image[0], self.rows)
+        self.of_column = cells(image[1], self.columns)
         self.total = np.zeros((*shape, 3), dtype=np.float32)
         self.done = np.zeros(shape, dtype=np.float32)
         self.full = np.outer(
@@ -238,8 +227,8 @@ class _Canvas:
 
     def coarse(self, level: _Level, window: Window) -> None:
         """Show what ``level`` now holds in ``window``."""
-        of_row = _nearest(self.rows, level.rows)
-        of_column = _nearest(self.columns, level.columns)
+        of_row = cells(self.rows, level.rows)
+        of_column = cells(self.columns, level.columns)
         ys = np.flatnonzero((of_row >= window.row) & (of_row < window.row + window.rows))
         xs = np.flatnonzero(
             (of_column >= window.column) & (of_column < window.column + window.columns)

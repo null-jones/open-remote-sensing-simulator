@@ -98,7 +98,7 @@ def test_job_error_codes_are_unchanged() -> None:
         "JobStorageError": "job_storage_error",
         "IdempotencyConflictError": "idempotency_conflict",
         "UnsafeJobOutputError": "unsafe_job_output",
-            "PreviewNotAvailableError": "preview_not_available",
+        "PreviewNotAvailableError": "preview_not_available",
     }
     assert JobError.code == "job_error"
 

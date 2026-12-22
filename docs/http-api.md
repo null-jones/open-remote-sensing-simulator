@@ -86,8 +86,8 @@ While a `render.run` job works, the server has a picture of the whole frame.
 | `GET /projects/{slug}/jobs/{job_id}/preview.png` | the picture, with an `ETag`; `If-None-Match` answers 304 |
 
 `picture` is `live` while the job runs (once something has been published), `final` once it has
-succeeded (the same route then serves the product's `quicklook.png`, so a page switches without a
-gap), and `none` otherwise: queued, not yet published, cancelled, failed, a quick `preview` run, or
+succeeded (the same route then serves the product's `quicklook.png`, reduced as the live picture
+is, so a page switches without a gap or a jump), and `none` otherwise: queued, not yet published, cancelled, failed, a quick `preview` run, or
 `live_preview: false`. `preview.png` answers 404 `preview_not_available` for `none`. A job of
 another project, or an unknown id, is 404 `unknown_job`.
 

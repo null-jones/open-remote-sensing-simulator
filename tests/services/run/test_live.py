@@ -26,7 +26,7 @@ from orss.render.assembly import MeanTransfer, assemble_block, environment_from
 from orss.render.transfer import TransferBlock
 from orss.services.jobs import JobRunner, OperationRegistry
 from orss.services.jobs.context import ProgressReporter
-from orss.services.run import live
+from orss.services.run import live, picture
 from orss.services.run.job import register_run_operation
 from orss.services.run.pipeline import RunReport, execute_run
 from orss.services.run.plan import RunPlan, load_run, plan_run
@@ -155,29 +155,34 @@ def test_c2_the_coarse_picture_comes_before_any_tile_and_says_so(
     assert 0 < last.noise.relative_standard_error < 1
 
 
+def _served_difference(out: Path, png: bytes) -> np.ndarray[Any, Any]:
+    """Last live picture against the final one as the preview endpoint serves it, levels."""
+    final = picture.final_picture(out.parent, out.name)
+    assert final is not None
+    return np.abs(_array(png) - _array(final))
+
+
 @pytest.mark.parametrize("max_side", [1024, 128])
 def test_c3_the_last_preview_is_close_to_the_quicklook(
     run_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, max_side: int
 ) -> None:
-    """In 8-bit levels. At the image's own size only the surroundings (the coarse pass's mean)
-    and the white level are estimates: mean difference below 1 level, none above 4. Reduced to
-    128 pixels the quicklook is box-averaged for the comparison, which differs from averaging
-    before the gamma at edges: mean below 1.5 levels."""
+    """In 8-bit levels of 255. At the image's own size only the surroundings (the coarse pass's
+    mean) and the white level are estimates; reduced to 128 pixels, also the mean is taken
+    before the gamma in one and after it in the other, which shows at edges. Mean difference
+    below 1 level and 99 % of values within 4; at full size none above 4."""
     monkeypatch.setattr(live, "MAX_SIDE_PX", max_side)
+    monkeypatch.setattr(picture, "MAX_SIDE_PX", max_side)
     sink = Sink()
     _execute(run_path, tmp_path / "out", sink)
     png, state = sink.pictures[-1]
-    with Image.open(tmp_path / "out" / "quicklook.png") as image:
-        final = image.convert("RGB").resize((state.width, state.height), Image.Resampling.BOX)
-    difference = np.abs(_array(png) - np.asarray(final, dtype=np.int16))
+    difference = _served_difference(tmp_path / "out", png)
+    assert max(state.width, state.height) == min(max_side, 300)
     summary = json.loads((tmp_path / "out" / "summary.json").read_text())
     assert state.white == pytest.approx(summary["quicklook_stretch"]["white"], rel=0.02, abs=0)
+    assert difference.mean() < 1.0
+    assert np.percentile(difference, 99) <= 4
     if max_side >= 300:
-        assert difference.mean() < 1.0
         assert difference.max() <= 4
-    else:
-        assert difference.mean() < 1.5
-        assert np.percentile(difference, 99) <= 8
 
 
 @pytest.mark.external
@@ -190,12 +195,9 @@ def test_c3_on_the_demo_scenes(tmp_path: Path) -> None:
     bundle = replace(bundle, run=bundle.run.model_copy(update={"samples_per_pixel": 16}))
     sink = Sink()
     execute_run(plan_run(bundle, path.parent, pack=pack), tmp_path / "out", live=sink)
-    png, state = sink.pictures[-1]
-    with Image.open(tmp_path / "out" / "quicklook.png") as image:
-        final = image.convert("RGB").resize((state.width, state.height), Image.Resampling.BOX)
-    difference = np.abs(_array(png) - np.asarray(final, dtype=np.int16))
-    assert difference.mean() < 1.5
-    assert np.percentile(difference, 99) <= 8
+    difference = _served_difference(tmp_path / "out", sink.pictures[-1][0])
+    assert difference.mean() < 1.0
+    assert np.percentile(difference, 99) <= 4
 
 
 def test_c3_band_radiance_from_the_weights_is_that_of_the_assembly(run_path: Path) -> None:
