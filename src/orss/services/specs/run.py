@@ -16,9 +16,18 @@ import difflib
 from collections.abc import Mapping
 from typing import Annotated, Any, Literal, Self, get_args
 
-from pydantic import AllowInfNan, ConfigDict, Field, Strict, field_validator, model_validator
+from pydantic import (
+    AllowInfNan,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    Strict,
+    field_validator,
+    model_validator,
+)
 from pydantic_core import PydanticCustomError
 
+from orss.scene.spec.models import SpectrumSource
 from orss.services.specs.acquisition import Acquisition
 from orss.services.specs.preset_catalog import PresetKind, list_presets
 from orss.specs.base import (
@@ -49,6 +58,7 @@ __all__ = [
     "RunSpec",
     "SceneRef",
     "SensorRef",
+    "Surroundings",
 ]
 
 MAX_GRID_POINTS = 100_000
@@ -165,6 +175,24 @@ class AtmosphereRef(_DocumentRef):
         return None if value is None else _check_preset("atmosphere", value)
 
 
+def _number_means_constant(value: object) -> object:
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return {"type": "constant", "value": value}
+    return value
+
+
+class Surroundings(SpecModel):
+    """The ground around the imaged area, which lights the image and scatters light into it."""
+
+    reflectance: Annotated[SpectrumSource, BeforeValidator(_number_means_constant)] = Field(
+        description="Albedo spectrum of the surroundings, taken as flat, open and Lambertian; "
+        "the forms of a scene material. A plain number means a constant."
+    )
+    name: Annotated[str, Strict(), Field(min_length=1, max_length=100)] | None = Field(
+        default=None, description="What they are, for provenance (for example 'dry grass')."
+    )
+
+
 class RegularGrid(SpecModel):
     """Evenly spaced wavelengths from ``start_nm`` to ``stop_nm`` inclusive."""
 
@@ -257,6 +285,19 @@ class RunSpec(SpecModel):
         ge=0,
         le=MAX_SEED,
         description="Seed for every random choice in the run; the same seed reproduces the run.",
+    )
+    noise_estimate: Annotated[bool, Strict()] = Field(
+        default=True,
+        description="Write the sampling noise of each pixel as truth layers "
+        "('radiance_noise_560nm' and '..._840nm', or the sensor's nearest wavelengths). Needs at "
+        "least 4 samples per pixel. The renderer then splits its samples into four groups, which "
+        "gives the same mean but a noisier image (up to 1.6 times in a town at 64 samples); "
+        "false for the quieter image without the estimate.",
+    )
+    surroundings: Surroundings | None = Field(
+        default=None,
+        description="Surroundings for the adjacency and coupling terms; if omitted, the image's "
+        "own mean is used (with a warning when the image is small).",
     )
     outputs: tuple[OutputName, ...] = Field(
         default=("radiance",),

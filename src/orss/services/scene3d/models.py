@@ -37,7 +37,9 @@ class ViewObject(_Model):
     center_m: Vec3 = Field(description="Centre of its bounding box.")
     heading_deg: float = Field(description="Rotation about the vertical, counter-clockwise.")
     colour: str | None = Field(description="Natural colour as #rrggbb (sRGB), if it has one.")
-    no_colour: str | None = Field(description="Why there is no colour.")
+    no_colour: str | None = Field(
+        description="Why there is no colour, or why the colour is a placeholder grey."
+    )
     textured: bool = Field(description="Its surface is layered and baked to a texture.")
     note: str | None = Field(description="Why it is drawn differently, or not at all.")
     drawn: bool = Field(description="False: its size is unknown, only its place.")
@@ -102,3 +104,7 @@ class SceneViewInfo(_Model):
     glb_bytes: int
     problems: tuple[str, ...] = Field(description="Geometry checks' messages.")
     notes: tuple[str, ...] = Field(description="What is approximated or missing.")
+    material_notice: str | None = Field(
+        description="Set when measured materials are shown in placeholder greys: why, and how "
+        "to configure the material pack."
+    )

@@ -12,6 +12,7 @@ import json
 import os
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import orss
 from orss.atmosphere.sun import solar_position
@@ -29,6 +30,7 @@ from orss.services.geometry.sun import sun_angles
 from orss.services.projects import get_document
 from orss.services.scene3d.meshes import MeshLoader, file_mesh_loader
 from orss.services.scene3d.models import ViewSun
+from orss.services.scene3d.spectra import PackSpectra, configured_pack, pack_identity, run_draws
 from orss.services.scene3d.view import (
     DEFAULT_TEXTURE_PX,
     SceneView,
@@ -105,7 +107,7 @@ def view_revision(
         DocumentNotFoundError: no such scene or run.
     """
     _one(scene, run)
-    parts: list[object] = [orss.__version__, texture_px]
+    parts: list[object] = [orss.__version__, texture_px, list(pack_identity())]
     if run is not None:
         parts.append(["run", _head(root, "run", run)])
         spec = check_text(get_document(root, "run", run).text, kind="run").spec
@@ -198,6 +200,11 @@ def build_view(
     """
     revision = view_revision(root, scene=scene, run=run, texture_px=texture_px)
     loader = loader or file_mesh_loader(Path(root) / "documents" / _SCENE_DIR)
+    pack, pack_problem = (None, None) if spectra else configured_pack()
+
+    def measured(scene: SceneSpec, *draws: Any) -> SpectrumLookup | None:
+        return spectra or (None if pack is None else PackSpectra(scene, pack, *draws))
+
     if run is not None:
         check = check_project_run(root, run)
         bundle = check.bundle
@@ -214,7 +221,8 @@ def build_view(
             sun=sun,
             geometry=check.geometry,
             loader=loader,
-            spectra=spectra,
+            spectra=measured(bundle.expanded_scene, *run_draws(bundle)),
+            pack_problem=pack_problem,
             texture_px=texture_px,
             notes=notes,
         )
@@ -228,8 +236,9 @@ def build_view(
     if unreadable and spec.scatter:
         raise SpecValidationError(unreadable)
     sun, notes = _scene_sun(spec)
+    expanded = expand_scatter(spec, bounds)
     return view_of(
-        expand_scatter(spec, bounds),
+        expanded,
         name=scene,
         run=None,
         revision=revision,
@@ -237,7 +246,8 @@ def build_view(
         scatter_ids=tuple(spec.scatter),
         sun=sun,
         loader=loader,
-        spectra=spectra,
+        spectra=measured(expanded),
+        pack_problem=pack_problem,
         texture_px=texture_px,
         notes=notes,
     )

@@ -10,6 +10,7 @@ Positions in the GLB are relative to a local origin (whole metres, at the middle
 objects), because it holds 32-bit floats: 1 mm at 10 km from the scene origin would be lost.
 """
 
+import hashlib
 import io
 import math
 from collections import Counter
@@ -26,8 +27,10 @@ from orss.scene.layered import CompiledMaterial, CompiledScene, CompiledSurface,
 from orss.scene.scatter import Bounds
 from orss.scene.spec.models import (
     Box,
+    ClassSpectrum,
     ConstantSpectrum,
     Cylinder,
+    LibrarySpectrum,
     Mesh,
     Plane,
     PolygonRegion,
@@ -105,6 +108,8 @@ class SceneView:
 class _Colour:
     rgb: tuple[float, float, float] | None
     reason: str | None = None
+    #: the grey stands for a measured spectrum that cannot be read; not the material's colour
+    stand_in: bool = False
 
 
 def _hex(rgb: tuple[float, float, float] | None) -> str | None:
@@ -114,9 +119,29 @@ def _hex(rgb: tuple[float, float, float] | None) -> str | None:
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
+def _measured_name(material: CompiledMaterial) -> str:
+    """The class of a measured material, or for spectral-library ids its material id."""
+    source = material.spectrum
+    return source.class_id if isinstance(source, ClassSpectrum) else material.material_id
+
+
+def _placeholder(material: CompiledMaterial) -> _Colour:
+    """A mid grey (linear 0.15 to 0.35, by the material's name, so that the parts of a layered
+    surface can be told apart) for a measured spectrum with no pack to read it from."""
+    source = material.spectrum
+    name = _measured_name(material)
+    value = 0.15 + 0.2 * hashlib.sha256(name.encode()).digest()[0] / 255
+    what = f"class {name!r}" if isinstance(source, ClassSpectrum) else "spectral-library ids"
+    reason = f"placeholder grey, not its colour: {what} needs a material pack"
+    return _Colour((value, value, value), reason, stand_in=True)
+
+
 class _Colours:
     def __init__(self, scene: SceneSpec, lookup: SpectrumLookup | None) -> None:
         self.scene, self.lookup = scene, lookup
+        #: names of the measured materials met, and of those shown in a placeholder grey
+        self.measured: set[str] = set()
+        self.stand_ins: set[str] = set()
         self._found: dict[tuple[str, float, int], _Colour] = {}
 
     def of(self, material: CompiledMaterial, instance_id: int) -> _Colour:
@@ -132,19 +157,16 @@ class _Colours:
         if isinstance(source, ConstantSpectrum):
             value = min(source.value * factor, 1.0)
             return _Colour((value, value, value))
+        if isinstance(source, ClassSpectrum | LibrarySpectrum):
+            self.measured.add(_measured_name(material))
         table: tuple[object, object] | str
         if isinstance(source, TabulatedSpectrum):
             table = (source.wavelength_nm, source.values)
         elif self.lookup is not None:
             table = self.lookup(material, instance_id)
         else:
-            what = (
-                f"class {source.class_id!r}" if source.type == "class" else "spectral-library ids"
-            )
-            table = (
-                f"its spectrum is drawn from {what} of a material pack, which the 3D view "
-                "cannot read yet"
-            )
+            self.stand_ins.add(_measured_name(material))
+            return _placeholder(material)
         if isinstance(table, str):
             return _Colour(None, table)
         wavelength, values = np.asarray(table[0], float), np.asarray(table[1], float) * factor
@@ -205,6 +227,12 @@ def _bake(
     return total.reshape(height, width, 3)
 
 
+def _mixed(rgb: tuple[float, float, float], colours: list[_Colour]) -> _Colour:
+    """A colour mixed from several; a placeholder if any part of it is."""
+    held = next((c.reason for c in colours if c.stand_in), None)
+    return _Colour(rgb, held, stand_in=held is not None)
+
+
 def _mean_colour(
     surface: CompiledSurface, colours: list[_Colour], rect: tuple[float, float, float, float]
 ) -> _Colour:
@@ -212,7 +240,8 @@ def _mean_colour(
     if reason:
         return _Colour(None, reason)
     pixels = _bake(surface, colours, rect, 1, 1, _MEAN_SAMPLES * 4)
-    return _Colour((float(pixels[0, 0, 0]), float(pixels[0, 0, 1]), float(pixels[0, 0, 2])))
+    r, g, b = (float(v) for v in pixels[0, 0])
+    return _mixed((r, g, b), colours)
 
 
 class _Budget:
@@ -407,7 +436,7 @@ class _Writer:
             return _Colour(None, missing)
         rgb = sum((w * np.array(c.rgb) for c, w in zip(colours, weights, strict=True) if c.rgb),
                   np.zeros(3))  # fmt: skip
-        return _Colour((float(rgb[0]), float(rgb[1]), float(rgb[2])))
+        return _mixed((float(rgb[0]), float(rgb[1]), float(rgb[2])), colours)
 
     def textured_material(
         self, placed: _Placed, surface: CompiledSurface, material: str,
@@ -533,13 +562,15 @@ def view_of(
     geometry: GeometryReport | None = None,
     loader: MeshLoader | None = None,
     spectra: SpectrumLookup | None = None,
+    pack_problem: str | None = None,
     texture_px: int = DEFAULT_TEXTURE_PX,
     notes: tuple[str, ...] = (),
 ) -> SceneView:
     """The view of an expanded scene (no ``scatter``).
 
     ``loader`` reads mesh files; without one a mesh is drawn as its bounding box, marked as a
-    placeholder. ``spectra`` supplies ``library`` and ``class`` spectra; without it they have no
+    placeholder. ``spectra`` supplies ``library`` and ``class`` spectra; without it they are
+    shown in a placeholder grey (``pack_problem`` says why a configured pack was not read) and no
     colour. ``texture_px`` is the longest side of the ground texture, at most
     :data:`MAX_TEXTURE_PX`.
 
@@ -703,8 +734,10 @@ def view_of(
             f"only the first {MAX_TEXTURED_OBJECTS} layered objects have their surface drawn; "
             "the rest show its mean colour"
         )
-    if any(o.no_colour for o in infos) or ground_info.no_colour:
+    if any(o.drawn and o.colour is None for o in infos) or ground_info.colour is None:
         said.append("surfaces in a magenta and black pattern have no colour to show")
+    if run is None and spectra is not None and colours.measured:
+        said.append("measured spectra are drawn with seed 0; open a run to see its own draws")
     boxed = [o.id for o in infos if o.placeholder]
     missing = [o.id for o in infos if not o.drawn]
     if boxed:
@@ -752,8 +785,28 @@ def view_of(
         glb_bytes=len(glb),
         problems=tuple(p.message for p in report.problems),
         notes=tuple(said),
+        material_notice=_material_notice(colours.stand_ins, pack_problem),
     )
     return SceneView(info, glb)
+
+
+def _material_notice(stand_ins: set[str], problem: str | None) -> str | None:
+    """How to get real colours, when measured materials had to be shown in placeholder greys."""
+    if not stand_ins:
+        return None
+    names = sorted(stand_ins)
+    listed = ", ".join(escape_text(n, 80) for n in names[:6]) + (", ..." if len(names) > 6 else "")
+    why = (
+        "no material pack is configured"
+        if problem is None
+        else f"the configured material pack cannot be read ({escape_text(problem, 300)})"
+    )
+    return (
+        f"Measured materials ({listed}) are shown in placeholder greys, not their real "
+        f"colours: {why}. To see them, set ORSS_MATERIAL_PACK to a saved pack, or "
+        "ORSS_OPENSPECLIB_DIR to an OpenSpecLib release, where `orss serve` runs, and start "
+        "it again (docs/running.md)."
+    )
 
 
 def _counted(names: list[str]) -> str:

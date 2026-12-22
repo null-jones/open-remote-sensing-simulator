@@ -59,11 +59,11 @@ def test_base_colour_is_the_materials_colour_in_linear_srgb() -> None:
 
 @pytest.mark.parametrize(
     ("material", "why"),
-    [(CLASS, "material pack"), (INFRARED, "visible"),
-     ({"reflectance": {"type": "library", "spectrum_ids": ["a:b"]}}, "material pack")],
-)  # fmt: skip
+    [(CLASS, "not in the pack"), (INFRARED, "visible")],
+)
 def test_a_material_without_a_colour_shows_the_pattern_and_why(material: dict, why: str) -> None:
-    view = draw(scene_of({"a": box(0, 0, 1, [1, 1, 2], 1, material="x")}, {"x": material}))
+    scene = scene_of({"a": box(0, 0, 1, [1, 1, 2], 1, material="x")}, {"x": material})
+    view = draw(scene, spectra=lambda material, instance_id: "not in the pack")
     (obj,) = view.info.objects
     assert obj.colour is None
     assert why in (obj.no_colour or "")
@@ -77,6 +77,20 @@ def test_a_material_without_a_colour_shows_the_pattern_and_why(material: dict, w
     assert magenta[2] > 200
     assert magenta[1] < 20
     assert any("magenta" in n for n in view.info.notes)
+
+
+@pytest.mark.parametrize(
+    "material", [CLASS, {"reflectance": {"type": "library", "spectrum_ids": ["a:b"]}}]
+)
+def test_a_measured_material_with_no_pack_is_a_placeholder_grey(material: dict) -> None:
+    view = draw(scene_of({"a": box(0, 0, 1, [1, 1, 2], 1, material="x")}, {"x": material}))
+    (obj,) = view.info.objects
+    assert obj.colour is not None
+    assert obj.colour[1:3] == obj.colour[3:5] == obj.colour[5:7]
+    assert "material pack" in (obj.no_colour or "")
+    assert view.info.material_notice is not None
+    assert "textures" not in Glb(view.glb).json
+    assert not any("magenta" in n for n in view.info.notes)
 
 
 def test_a_spectrum_lookup_supplies_class_spectra() -> None:

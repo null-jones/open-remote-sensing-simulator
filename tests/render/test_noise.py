@@ -1,0 +1,204 @@
+"""The sampler's noise: nets independent of each other, falling with samples, and estimated."""
+
+import math
+
+import numpy as np
+import pytest
+from tests.render.render_helpers import WL, curve, parts_scene, settings, small_camera
+
+from orss.atmosphere.discrete_ordinates import default_backend
+from orss.atmosphere.model import AtmosphereState, SunViewGeometry
+from orss.atmosphere.solar_irradiance import synthetic_solar_irradiance
+from orss.core import SpectralGrid
+from orss.render import tracer
+from orss.render.geometry import box_mesh, transform_matrix
+from orss.render.materials import Lambertian
+from orss.render.renderer import Renderer, relative_standard_error
+from orss.render.sampling import ScrambledNet, SkyImportance
+
+pytest.importorskip("embreex", reason="the 'render' extra is not installed")
+
+
+class Independent:
+    """What the nets should pair like: each stratified by itself, in an unrelated random order."""
+
+    def __init__(self, rng, n_pixels, samples):
+        self.net = ScrambledNet(rng, n_pixels, samples)
+        size = self.net.size
+        self.order = rng.permuted(np.tile(np.arange(size), (n_pixels, 1)), axis=1)
+
+    def points(self, pixel, sample):
+        return self.net.points(pixel, self.order[pixel, sample])
+
+
+def occupied(make, nets: int, cells: int, pixels: int = 400, samples: int = 64) -> np.ndarray:
+    """For each pixel: how many cells of the joint grid of ``nets`` nets hold a sample."""
+    rng = np.random.default_rng(11)
+    built = [make(rng, pixels, samples) for _ in range(nets)]
+    out = np.empty(pixels)
+    for p in range(pixels):
+        pixel, sample = np.full(samples, p), np.arange(samples)
+        joint = np.concatenate([net.points(pixel, sample) for net in built], axis=1)
+        out[p] = len(np.unique((joint * cells).astype(int), axis=0))
+    return out
+
+
+@pytest.mark.parametrize(("nets", "cells"), [(2, 4), (3, 2)])
+def test_the_nets_of_a_pixel_pair_their_points_as_independent_ones_would(nets, cells):
+    mine = occupied(ScrambledNet, nets, cells)
+    reference = occupied(Independent, nets, cells)
+    error = math.sqrt(mine.var(ddof=1) / len(mine) + reference.var(ddof=1) / len(reference))
+    assert abs(mine.mean() - reference.mean()) < 5 * error
+    # nets that are functions of each other fill at most one cell of one per cell of another
+    assert mine.mean() > 1.5 * cells**2
+
+
+def test_sky_samples_are_stratified_in_zenith_and_azimuth():
+    class Uniform:
+        def evaluate(self, zenith_deg, azimuth_deg):
+            return np.ones_like(zenith_deg)
+
+    sky = SkyImportance([Uniform()])
+    for seed in range(5):
+        net = ScrambledNet(np.random.default_rng(seed), 1, 64)
+        direction, _ = sky.sample(net.points(np.zeros(64, int), np.arange(64)))
+        azimuth = np.degrees(np.arctan2(direction[:, 0], direction[:, 1])) % 360
+        # 64 strata of 5.6 degrees: none of 16 sectors can be empty
+        assert len(np.unique((azimuth // 22.5).astype(int))) == 16
+        rows = np.bincount((direction[:, 2] * 8).astype(int), minlength=8)
+        assert np.array_equal(rows, np.full(8, 8))
+
+
+@pytest.fixture(scope="module")
+def sky():
+    """(sun per wavelength, sky coefficients, bases) of a real clear sky at 550 nm."""
+    state = AtmosphereState(
+        surface_pressure_hpa=1013.25,
+        aod_550nm=0.1,
+        angstrom_exponent=1.4,
+        aerosol_single_scattering_albedo=0.925,
+        aerosol_asymmetry=0.7,
+    )
+    view = SunViewGeometry(
+        solar_zenith_deg=40.0,
+        solar_azimuth_deg=150.0,
+        view_zenith_deg=0.0,
+        view_azimuth_deg=0.0,
+        earth_sun_distance_au=1.0,
+    )
+    grid = SpectralGrid(np.array([500.0, 550.0, 600.0]))
+    tables = default_backend(synthetic_solar_irradiance()).compute(state, view, grid)
+    return (
+        tables.direct_irradiance_normal_w_m2_nm[1:2],
+        tables.sky_radiance_coeff_w_m2_sr_nm[:, 1:2],
+        tables.sky_bases,
+    )
+
+
+def canyon(sky, seed: int, **kw) -> Renderer:
+    """Two walls 4 m apart and 6 m high, seen into from above."""
+    wall = box_mesh()
+    placed = []
+    for y in (-2.25, 2.25):
+        matrix = transform_matrix((0.0, y, 3.0))
+        matrix[:, :3] *= (40.0, 0.5, 6.0)
+        placed.append((wall, matrix, [0]))
+    grey = Lambertian(curve("wall", 0.3, 0.3, 0.3))
+    built = parts_scene(placed, [grey], ground=Lambertian(curve("road", 0.2, 0.2, 0.2)))
+    return Renderer(
+        built,
+        small_camera(2, 2, 1.5, projection="orthographic"),
+        40.0,
+        150.0,
+        sky_bases=sky[2],
+        settings=settings(seed=seed, max_depth=12, samples_per_batch=1024, **kw),
+    )
+
+
+def radiance(sky, block, offset: float = 0.0) -> np.ndarray:
+    """Radiance at 550 nm (the second wavelength of the block) under the sky."""
+    sun, coefficients, _ = sky
+    sky_light = np.einsum("brc,b->rc", block.k_sky[..., 1], coefficients[:, 0])
+    return block.k_dir[..., 1] * sun + sky_light + offset
+
+
+def radiances(sky, spp: int, renders: int) -> np.ndarray:
+    """``(renders, pixels)`` radiance at 550 nm from independent seeds."""
+    out = []
+    for seed in np.random.SeedSequence([5, spp]).generate_state(renders):
+        renderer = canyon(sky, int(seed), samples_per_pixel=spp)
+        (tile,) = renderer.tiles()
+        out.append(radiance(sky, tile.transfer(WL[:2])).ravel())
+    return np.stack(out)
+
+
+def relative_noise(values: np.ndarray) -> float:
+    return float(np.sqrt(np.mean(values.var(0, ddof=1) / values.mean(0) ** 2)))
+
+
+@pytest.mark.slow
+def test_noise_falls_with_the_samples_and_the_mean_stays(sky, monkeypatch):
+    few, many = radiances(sky, 64, 40), radiances(sky, 4096, 24)
+    # independent samples would fall as sqrt(64); a floor from linked nets does not
+    ratio = relative_noise(few) / relative_noise(many)
+    assert ratio > 7.0, ratio
+
+    class Random:
+        def __init__(self, rng, n_pixels, samples):
+            self.rng = rng
+
+        def points(self, pixel, sample):
+            return self.rng.random((len(pixel), 2), dtype=np.float32)
+
+    monkeypatch.setattr(tracer, "ScrambledNet", Random)
+    plain = radiances(sky, 4096, 24)
+    for mine in (few, many):
+        error = np.sqrt(mine.var(0, ddof=1) / len(mine) + plain.var(0, ddof=1) / len(plain))
+        assert np.all(np.abs(mine.mean(0) - plain.mean(0)) < 5 * error)
+
+
+def test_the_noise_estimate_matches_the_scatter_of_independent_renders(sky):
+    sun, coefficients, _ = sky
+    images, estimates = [], []
+    for seed in np.random.SeedSequence(8).generate_state(200):
+        renderer = canyon(sky, int(seed), samples_per_pixel=64, noise_wavelength_nm=(550.0,))
+        (tile,) = renderer.tiles()
+        offset = 0.01  # path radiance: it lowers the relative noise
+        images.append(radiance(sky, tile.transfer(WL[:2]), offset))
+        error = relative_standard_error(tile.noise, sun=sun, sky=coefficients, offset=offset)
+        estimates.append(error[..., 0])
+    images, estimates = np.stack(images), np.stack(estimates)
+    observed = images.std(0, ddof=1) / images.mean(0)
+    estimated = np.sqrt((estimates**2).mean(0))
+    # 200 renders: the observed scatter is good to 5 %, the root mean square estimate better
+    assert np.all(np.abs(estimated / observed - 1) < 0.2), estimated / observed
+
+
+def test_the_groups_add_up_to_the_image_and_need_four_samples(sky):
+    def one(spp, **kw):
+        (tile,) = canyon(sky, 3, samples_per_pixel=spp, **kw).tiles()
+        return tile, tile.transfer(WL)
+
+    with_noise, a = one(16, noise_wavelength_nm=(450.0, 850.0))
+    without, b = one(16)
+    assert without.noise is None
+    assert not np.array_equal(a.k_sky, b.k_sky)  # the sub-nets are other samples
+    noise = with_noise.noise
+    np.testing.assert_allclose(noise.k_dir.mean(0), a.k_dir[..., [0, 2]], rtol=1e-5, atol=1e-7)
+    np.testing.assert_allclose(noise.k_sky.mean(0), a.k_sky[..., [0, 2]], rtol=1e-5, atol=1e-7)
+    # below four samples there is no estimate, and the image is the same as without asking
+    for spp in (1, 3):
+        tile, image = one(spp, noise_wavelength_nm=(550.0,))
+        assert tile.noise is None
+        assert np.array_equal(image.k_sky, one(spp)[1].k_sky)
+    odd, c = one(7, noise_wavelength_nm=(550.0,))  # groups of unequal size
+    pooled = np.average(odd.noise.k_sky, axis=0, weights=[2, 2, 2, 1])
+    np.testing.assert_allclose(pooled, c.k_sky[..., [1]], rtol=1e-5, atol=1e-7)
+
+
+def test_missed_pixels_have_no_noise_value(sky):
+    renderer = canyon(sky, 1, samples_per_pixel=4, noise_wavelength_nm=(550.0,))
+    (tile,) = renderer.tiles()
+    assert not tile.missed.any()
+    error = relative_standard_error(tile.noise, sun=[0.0], sky=np.zeros((len(sky[2]), 1)))
+    assert np.isnan(error).all()  # no light at all: no relative figure

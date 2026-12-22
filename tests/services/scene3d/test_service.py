@@ -4,6 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from view_helpers import run_text, save
 
 from orss.errors import (
     DocumentNotFoundError,
@@ -11,7 +12,6 @@ from orss.errors import (
     SpecValidationError,
     ViewTooLargeError,
 )
-from orss.services import save_document
 from orss.services.projects import Workspace
 from orss.services.scene3d import build_view, view_revision
 
@@ -31,33 +31,6 @@ def project(tmp_path: Path) -> Path:
     ):
         save(root, kind, Path(path).stem, (EXAMPLES / path).read_text())
     return root
-
-
-def save(root: Path, kind: str, name: str, text: str) -> None:
-    result = save_document(
-        root, kind, name, text, author="test", base_revision=head(root, kind, name)
-    )
-    assert result.valid, result.issues
-
-
-def head(root: Path, kind: str, name: str) -> str | None:
-    from orss.services import get_document
-
-    try:
-        return get_document(root, kind, name).revision.revision_id
-    except DocumentNotFoundError:
-        return None
-
-
-def run_text(scene: str, **acquisition: object) -> str:
-    extra = "".join(f"\n  {k}: {v}" for k, v in acquisition.items())
-    return (
-        "kind: run\nschema_version: 0\n"
-        f"scene: {{path: scenes/{scene}.yaml}}\n"
-        "sensor: {path: sensors/uav_multispectral.yaml}\n"
-        "atmosphere: {path: atmospheres/clear_continental.yaml}\n"
-        "seed: 1\noutputs: [radiance]\n" + (f"acquisition:{extra}\n" if extra else "")
-    )
 
 
 def test_a_scene_view_has_the_scenes_sun_and_no_camera(project: Path) -> None:

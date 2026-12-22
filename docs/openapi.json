@@ -3662,6 +3662,18 @@
           "ground": {
             "$ref": "#/components/schemas/ViewGround"
           },
+          "material_notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when measured materials are shown in placeholder greys: why, and how to configure the material pack.",
+            "title": "Material Notice"
+          },
           "notes": {
             "description": "What is approximated or missing.",
             "items": {
@@ -3760,7 +3772,8 @@
           "triangles",
           "glb_bytes",
           "problems",
-          "notes"
+          "notes",
+          "material_notice"
         ],
         "title": "SceneViewInfo",
         "type": "object"
@@ -4261,7 +4274,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why there is no colour.",
+            "description": "Why there is no colour, or why the colour is a placeholder grey.",
             "title": "No Colour"
           },
           "note": {

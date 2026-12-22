@@ -2,11 +2,14 @@
 
 import json
 import struct
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from orss.errors import DocumentNotFoundError
 from orss.scene.spec.models import SceneSpec
+from orss.services import save_document
 
 SUN = {"type": "angles", "solar_zenith_deg": 40, "solar_azimuth_deg": 150}
 
@@ -115,3 +118,30 @@ def matrix(t: Any, q: Any, s: Any) -> np.ndarray:
     m[:3, :3] = r * np.asarray(s, dtype=np.float32)
     m[:3, 3] = np.asarray(t, dtype=np.float32)
     return m
+
+
+def save(root: Path, kind: str, name: str, text: str) -> None:
+    result = save_document(
+        root, kind, name, text, author="test", base_revision=head(root, kind, name)
+    )
+    assert result.valid, result.issues
+
+
+def head(root: Path, kind: str, name: str) -> str | None:
+    from orss.services import get_document
+
+    try:
+        return get_document(root, kind, name).revision.revision_id
+    except DocumentNotFoundError:
+        return None
+
+
+def run_text(scene: str, **acquisition: object) -> str:
+    extra = "".join(f"\n  {k}: {v}" for k, v in acquisition.items())
+    return (
+        "kind: run\nschema_version: 0\n"
+        f"scene: {{path: scenes/{scene}.yaml}}\n"
+        "sensor: {path: sensors/uav_multispectral.yaml}\n"
+        "atmosphere: {path: atmospheres/clear_continental.yaml}\n"
+        "seed: 1\noutputs: [radiance]\n" + (f"acquisition:{extra}\n" if extra else "")
+    )

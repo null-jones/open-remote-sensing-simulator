@@ -1,0 +1,251 @@
+"""WP-1.10a: the ``render.run`` job: start, progress, cancel, failure, result."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from tests.services.run.conftest import RunWriter, plate_scene, sensor_document
+
+from orss.errors import (
+    InvalidJobParametersError,
+    JobCancelledError,
+    RunRequestError,
+    SpecValidationError,
+)
+from orss.services.jobs import JobRunner, OperationRegistry
+from orss.services.jobs.context import JobContext
+from orss.services.jobs.models import JobInput
+from orss.services.projects import Workspace, get_document, save_document, snapshot_run
+from orss.services.run.job import (
+    RENDER_RUN_SPEC,
+    RenderRunFileParameters,
+    RenderRunParameters,
+    estimate_render_run,
+    register_run_operation,
+    render_run,
+)
+
+
+class _Progress:
+    def __init__(self, stop_at: str | None = None) -> None:
+        self.stages: list[tuple[float, str]] = []
+        self.lines: list[str] = []
+        self.stop_at = stop_at
+        self.cancelled = False
+
+    def report(self, fraction: float, stage: str) -> None:
+        self.stages.append((fraction, stage))
+        if self.stop_at and stage.startswith(self.stop_at):
+            self.cancelled = True
+
+    def log(self, line: str) -> None:
+        self.lines.append(line)
+
+    def raise_if_cancelled(self) -> None:
+        if self.cancelled:
+            raise JobCancelledError("cancelled")
+
+
+def _context(output: Path, events: _Progress, inputs: tuple[JobInput, ...] = ()) -> JobContext:
+    output.mkdir(parents=True, exist_ok=True)
+    return JobContext("job-1", output, events, events, inputs)  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def run_path(write_run: RunWriter) -> Path:
+    return write_run(plate_scene(), sensor_document(pixels=16))
+
+
+@pytest.fixture
+def workspace(tmp_path: Path, run_path: Path) -> Workspace:
+    """A project ``yard`` holding the small run as saved documents."""
+    workspace = Workspace(tmp_path / "ws", create=True)
+    workspace.create("yard", "Yard")
+    root = workspace.path("yard")
+
+    def load(name: str) -> dict[str, Any]:
+        return dict(yaml.safe_load((run_path.parent / name).read_text()))
+
+    save_document(root, "scene", "main", load("scene.yaml"))
+    save_document(root, "sensor", "main", load("sensor.yaml"))
+    save_document(root, "atmosphere", "none", load("atmosphere.yaml"))
+    run = load("case.run.yaml")
+    run["scene"] = {"path": "scenes/main.yaml"}
+    run["sensor"] = {"path": "sensors/main.yaml"}
+    run["atmosphere"] = {"path": "atmospheres/none.yaml"}
+    save_document(root, "run", "main", run)
+    return workspace
+
+
+def _pinned(workspace: Workspace) -> tuple[JobInput, ...]:
+    pinned = snapshot_run(workspace.path("yard"), "main")
+    found = []
+    for kind, ref in (
+        ("run", pinned.run),
+        ("scene", pinned.scene.revision),
+        ("sensor", pinned.sensor.revision),
+        ("atmosphere", pinned.atmosphere.revision),
+    ):
+        assert ref is not None
+        name = {"atmosphere": "none"}.get(kind, "main")
+        found.append(JobInput(kind=kind, name=name, revision_id=ref.revision_id))
+    return tuple(found)
+
+
+@pytest.fixture
+def runner(workspace: Workspace) -> Iterator[JobRunner]:
+    registry = OperationRegistry()
+    register_run_operation(registry)
+    register_run_operation(registry)  # safe twice
+    runner = JobRunner.for_workspace(workspace, registry=registry)
+    yield runner
+    for job in runner.list_jobs(states=["queued", "starting", "running"]).jobs:
+        runner.cancel(job.job_id)
+        runner.wait(job.job_id, 60.0)
+
+
+def _finish(runner: JobRunner, job_id: str) -> str:
+    for _ in range(5):
+        waited = runner.wait(job_id, 60.0)
+        if not waited.timed_out:
+            break
+    return str(waited.status.state)
+
+
+# ----------------------------------------------------------------------------- real processes
+
+
+def test_a_submitted_job_runs_and_returns_its_files(
+    runner: JobRunner, workspace: Workspace
+) -> None:
+    job = runner.submit("render.run", {}, project="yard", run_name="main")
+    assert _finish(runner, job.job_id) == "succeeded"
+    outcome = runner.result(job.job_id)
+    result = outcome.result
+    assert result is not None
+    output = workspace.path("yard") / str(outcome.output_path)
+    for name in (result["product"], result["quicklook"], result["summary"]):
+        assert (output / name).exists()
+    assert result["rows"] == result["columns"] == 16
+    assert result["warning_count"] >= len(result["warnings"])
+    assert any("Illustrative" in note for note in result["key_warnings"])
+    assert not list(output.glob(".partial-*"))
+    assert runner.status(job.job_id).progress.fraction == 1.0
+
+
+def test_a_cancelled_job_leaves_no_product(runner: JobRunner, workspace: Workspace) -> None:
+    job = runner.submit("render.run", {}, project="yard", run_name="main")
+    runner.cancel(job.job_id)
+    assert _finish(runner, job.job_id) == "cancelled"
+    output = runner.inspect(job.job_id).output_dir
+    assert output is None or not (Path(output) / "summary.json").exists()
+
+
+def test_a_job_that_cannot_run_fails_with_the_reason(
+    workspace: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A scene that needs a material pack, in a worker that has none."""
+    monkeypatch.delenv("ORSS_MATERIAL_PACK", raising=False)
+    monkeypatch.delenv("ORSS_OPENSPECLIB_DIR", raising=False)
+    scene = plate_scene()
+    scene["materials"]["grey"]["reflectance"] = {"type": "class", "class": "soil.dry.loam"}
+    save_document(
+        workspace.path("yard"),
+        "scene",
+        "main",
+        scene,
+        base_revision=get_document(workspace.path("yard"), "scene", "main").revision.revision_id,
+    )
+    registry = OperationRegistry()
+    register_run_operation(registry)
+    runner = JobRunner.for_workspace(workspace, registry=registry)
+    job = runner.submit("render.run", {}, project="yard", run_name="main")
+    assert _finish(runner, job.job_id) == "failed"
+    error = runner.result(job.job_id).error
+    assert error is not None
+    assert "material pack" in error.message
+
+
+def test_clients_cannot_name_a_file_unless_it_was_allowed(
+    runner: JobRunner, run_path: Path
+) -> None:
+    with pytest.raises(InvalidJobParametersError):
+        runner.estimate("render.run", {"run_path": str(run_path)})
+    registry = OperationRegistry()
+    register_run_operation(registry, run_files=True)
+    allowed = JobRunner(run_path.parent / "jobs", registry=registry)
+    estimate = allowed.estimate("render.run", {"run_path": str(run_path)})
+    assert estimate is not None
+    assert estimate.disk_bytes is not None
+
+
+# ----------------------------------------------------------------------------- the operation
+
+
+def test_progress_rises_tile_by_tile_to_one(workspace: Workspace, tmp_path: Path) -> None:
+    events = _Progress()
+    output = workspace.path("yard") / "outputs" / "job-1"
+    result = render_run(RenderRunParameters(), _context(output, events, _pinned(workspace)))
+    fractions = [f for f, _ in events.stages]
+    assert fractions == sorted(fractions)
+    assert fractions[-1] == 1.0
+    assert any(stage.startswith("rendering tile 1 of") for _, stage in events.stages)
+    assert events.lines == list(result.warnings)
+
+
+@pytest.mark.parametrize("stage", ["rendering", "assembling"])
+def test_cancel_between_steps_leaves_the_directory_empty(
+    run_path: Path, tmp_path: Path, stage: str
+) -> None:
+    output = tmp_path / "job-out"
+    with pytest.raises(JobCancelledError):
+        render_run(
+            RenderRunFileParameters(run_path=str(run_path)), _context(output, _Progress(stage))
+        )
+    assert list(output.iterdir()) == []
+
+
+def test_requests_that_name_no_run_or_two_are_refused(
+    workspace: Workspace, run_path: Path, tmp_path: Path
+) -> None:
+    project = workspace.path("yard") / "outputs" / "job-1"
+    with pytest.raises(RunRequestError, match="not both"):
+        render_run(
+            RenderRunFileParameters(run_path=str(run_path)),
+            _context(project, _Progress(), _pinned(workspace)),
+        )
+    with pytest.raises(RunRequestError, match="run_name"):
+        render_run(RenderRunFileParameters(run_path=str(run_path)), _context(project, _Progress()))
+    with pytest.raises(RunRequestError, match="submit with run_name"):
+        render_run(RenderRunParameters(), _context(tmp_path / "o", _Progress()))
+    without = JobContext("job-1", None, _Progress(), _Progress())  # type: ignore[arg-type]
+    with pytest.raises(RunRequestError, match="output directory"):
+        render_run(RenderRunParameters(), without)
+
+
+def test_inputs_without_a_run_are_refused(workspace: Workspace) -> None:
+    output = workspace.path("yard") / "outputs" / "job-1"
+    inputs = _pinned(workspace)[1:]
+    with pytest.raises(SpecValidationError, match="run_name"):
+        render_run(RenderRunParameters(), _context(output, _Progress(), inputs))
+
+
+def test_estimate(run_path: Path) -> None:
+    unknown = estimate_render_run(RenderRunParameters())
+    assert unknown.confidence == "low"
+    assert unknown.time_s is not None
+    quick = estimate_render_run(RenderRunParameters(preview=True))
+    assert quick.time_s is not None
+    assert quick.time_s < unknown.time_s
+    known = estimate_render_run(RenderRunFileParameters(run_path=str(run_path)))
+    assert known.disk_bytes is not None
+    assert known.disk_bytes > 0
+    assert known.time_s is not None
+    assert 0 < known.time_s < 60
+    assert RENDER_RUN_SPEC.name == "render.run"
+    broken = estimate_render_run(RenderRunFileParameters(run_path=str(run_path.parent / "no.yaml")))
+    assert "cannot be resolved" in broken.basis

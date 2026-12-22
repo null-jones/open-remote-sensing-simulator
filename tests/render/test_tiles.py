@@ -24,6 +24,13 @@ def whole(renderer):
     k_dir = np.full((rows, cols, len(WL)), np.nan)
     k_sky = np.full((len(renderer.sky_bases), rows, cols, len(WL)), np.nan)
     ids = {n: np.full((rows, cols), -9) for n in ("material_id", "class_id", "instance_id")}
+    ids |= {n: np.full((rows, cols), np.nan) for n in ("shadow_fraction", "height_m")}
+    ids |= {
+        "material_abundance": np.full((rows, cols, len(renderer.labels.materials)), np.nan),
+        "class_abundance": np.full((rows, cols, len(renderer.labels.classes)), np.nan),
+    }
+    if renderer.settings.noise_wavelength_nm:
+        ids["noise_k_dir"] = np.full((rows, cols, len(WL)), np.nan)
     for tile in renderer.tiles():
         block = tile.transfer(WL)
         r, c = block.row_offset, block.col_offset
@@ -31,7 +38,10 @@ def whole(renderer):
         k_dir[r : r + h, c : c + w] = block.k_dir
         k_sky[:, r : r + h, c : c + w] = block.k_sky
         for name, layer in ids.items():
-            layer[r : r + h, c : c + w] = getattr(tile.truth, name)
+            if name == "noise_k_dir":
+                layer[r : r + h, c : c + w] = tile.noise.k_dir.mean(axis=0)
+            else:
+                layer[r : r + h, c : c + w] = getattr(tile.truth, name)
     return k_dir, k_sky, ids
 
 
@@ -53,9 +63,11 @@ def test_an_asymmetric_scene_is_in_its_place_across_tiles_with_the_right_names()
     renderer = Renderer(
         compiled,
         Camera(16, 16, 0.5, projection="orthographic"),
-        0.0,
-        0.0,
-        settings=RenderSettings(samples_per_pixel=4, tile_size=4, workers=4),
+        45.0,  # the sun in the east: shadows of the 1 m boxes fall 1 m to the west
+        90.0,
+        settings=RenderSettings(
+            samples_per_pixel=4, tile_size=4, workers=4, noise_wavelength_nm=tuple(WL)
+        ),
     )
     k_dir, k_sky, ids = whole(renderer)
 
@@ -66,13 +78,27 @@ def test_an_asymmetric_scene_is_in_its_place_across_tiles_with_the_right_names()
     material_name = np.full((16, 16), "black", dtype=object)
     class_name = np.full((16, 16), "soil", dtype=object)
     instance = np.zeros((16, 16), int)
+    height, shadow = np.zeros((16, 16)), np.zeros((16, 16))
     for x, y, material, kind, number in placed.values():
         here = (abs(east - x) < 0.5) & (abs(north - y) < 0.5)
         assert here.sum() == 4
         rho[here] = materials[material]["reflectance"]
+        height[here] = 1.0
+        shadow[(east > x - 1.5) & (east < x - 0.5) & (abs(north - y) < 0.5)] = 1.0
         material_name[here], class_name[here], instance[here] = material, kind, number
     np.testing.assert_allclose(k_sky[0], rho[..., None] * np.ones(3), rtol=1e-6, atol=1e-12)
-    np.testing.assert_allclose(k_dir, rho[..., None] / math.pi * np.ones(3), rtol=1e-6, atol=1e-12)
+    direct = rho[..., None] * math.cos(math.radians(45)) / math.pi * np.ones(3)
+    np.testing.assert_allclose(k_dir, direct, rtol=1e-6, atol=1e-12)
+    np.testing.assert_allclose(ids["noise_k_dir"], direct, rtol=1e-6, atol=1e-12)
+    assert shadow.sum() == 10  # one box's shadow leaves the image by half
+    np.testing.assert_allclose(ids["shadow_fraction"], shadow, atol=1e-6)
+    np.testing.assert_allclose(ids["height_m"], height, atol=1e-5)
+    for names, expected, layer in (
+        (labels.materials, material_name, ids["material_abundance"]),
+        (labels.classes, class_name, ids["class_abundance"]),
+    ):
+        one_hot = np.stack([expected == name for name in names], axis=-1)
+        np.testing.assert_allclose(layer, one_hot, atol=1e-6)
     assert np.array_equal(ids["instance_id"], instance)
     assert np.array_equal(np.array(labels.materials, object)[ids["material_id"]], material_name)
     assert np.array_equal(np.array(labels.classes, object)[ids["class_id"]], class_name)
@@ -155,3 +181,27 @@ def test_paths_cut_at_max_depth_are_reported():
     open_sky = noisy_plate()
     list(open_sky.tiles())
     assert not open_sky.issues
+
+
+@pytest.mark.parametrize("radius_m", [0.5])
+def test_the_coarsest_spheres_lose_less_than_0_3_per_cent_in_a_white_furnace(radius_m):
+    """A white sphere over white ground under a uniform sky is as bright as the sky."""
+    white = {"white": {"reflectance": 1.0}}
+    obj = {**box(0, "white"), "geometry": {"type": "sphere", "radius_m": radius_m}}
+    obj["transform"] = {"translation_m": [0, 0, 2.0]}
+    compiled = compile_scene(scene({"ball": obj}, white, ground="white"), gsd_m=100.0)
+    ball = compiled.meshes[compiled.instances[0].mesh]
+    assert len(ball.faces) == 320  # the coarsest the renderer makes
+    renderer = Renderer(
+        compiled,
+        Camera(8, 8, radius_m / 4, projection="orthographic"),
+        0.0,
+        0.0,
+        settings=RenderSettings(samples_per_pixel=64, max_depth=60, seed=4),
+    )
+    (tile,) = renderer.tiles()
+    on_ball = tile.truth.instance_id == 1
+    seen = tile.transfer(WL).k_sky[0][on_ball][:, 0]
+    assert on_ball.sum() >= 40
+    loss = 1 - seen.mean()
+    assert -0.001 < loss < 0.003, loss

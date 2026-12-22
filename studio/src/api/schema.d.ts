@@ -2348,6 +2348,11 @@ export interface components {
             glb_bytes: number;
             ground: components["schemas"]["ViewGround"];
             /**
+             * Material Notice
+             * @description Set when measured materials are shown in placeholder greys: why, and how to configure the material pack.
+             */
+            material_notice: string | null;
+            /**
              * Notes
              * @description What is approximated or missing.
              */
@@ -2583,7 +2588,7 @@ export interface components {
             material: string;
             /**
              * No Colour
-             * @description Why there is no colour.
+             * @description Why there is no colour, or why the colour is a placeholder grey.
              */
             no_colour: string | null;
             /**
