@@ -217,6 +217,9 @@ class OperationSpec(_Model):
     result: str
     estimator: str | None = None
     description: str = ""
+    #: the job is about one run of a project: a submit without ``run_name`` (or a pinned run
+    #: among ``inputs``) is refused at once
+    needs_run: bool = False
 
     @field_validator("name")
     @classmethod

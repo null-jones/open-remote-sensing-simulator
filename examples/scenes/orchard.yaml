@@ -14,8 +14,8 @@ objects:
     semantic_class: building
     instance_id: 1
 materials:
-  soil: {reflectance: {type: class, class: soil.dry, draw: per_scene}}
-  roof: {reflectance: {type: class, class: roof.metal_sheet, draw: per_scene}}
+  soil: {reflectance: {type: class, class: soil.dry.loam, draw: per_scene}}
+  roof: {reflectance: {type: class, class: metal.painted, draw: per_scene}}
   leaves: {reflectance: {type: class, class: vegetation.leaf_broadleaf}}
 scatter:
   trees:

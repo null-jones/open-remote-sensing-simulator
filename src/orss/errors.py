@@ -137,6 +137,8 @@ __all__ = [
     "ResponseUndersampledError",
     "RevisionConflictError",
     "RevisionNotFoundError",
+    "RunOutputError",
+    "RunRequestError",
     "SamplingError",
     "SchemaExportError",
     "SkyBasisRegistryError",
@@ -1464,6 +1466,19 @@ class RenderError(OrssError, ValueError):
     @property
     def details(self) -> dict[str, object]:
         return {} if self.pointer is None else {"pointer": self.pointer}
+
+
+class RunOutputError(OrssError):
+    """A run's output cannot be written where asked: it exists, or there is not enough room."""
+
+    code = "run_output"
+
+
+class RunRequestError(OrssError):
+    """A simulation was asked for in a way that cannot work (for example neither a run name
+    nor a run file)."""
+
+    code = "run_request"
 
 
 class SurfaceError(OrssError, ValueError):
