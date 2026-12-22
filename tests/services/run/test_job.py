@@ -142,6 +142,11 @@ def test_a_submitted_job_runs_and_returns_its_files(
         assert product.provenance is not None
         made_with = product.provenance.extra["settings"]
     assert made_with["typed_materials"]
+    # each name under its own key: the documents' names
+    for key, kind, name in (("sensor", "sensor", "main"), ("air", "atmosphere", "none")):
+        document = yaml.safe_load(get_document(workspace.path("yard"), kind, name).text)
+        assert made_with[key] == (document.get("metadata") or {}).get("name", name)
+    assert made_with["sensor"] != made_with["air"]
     # every class that wears a typed-in spectrum says which
     assert made_with["typed_classes"]
     typed = set(made_with["typed_materials"])

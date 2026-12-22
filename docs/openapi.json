@@ -4489,6 +4489,37 @@
         "title": "SunSummary",
         "type": "object"
       },
+      "TypedShare": {
+        "additionalProperties": false,
+        "properties": {
+          "materials": {
+            "description": "The typed-in ones there, the largest first.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Materials",
+            "type": "array"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Of the pixels asked about, 0 to 1; null where the product cannot tell.",
+            "title": "Share"
+          }
+        },
+        "required": [
+          "share",
+          "materials"
+        ],
+        "title": "TypedShare",
+        "type": "object"
+      },
       "ViewCamera": {
         "additionalProperties": false,
         "properties": {
@@ -8524,6 +8555,106 @@
           }
         },
         "summary": "Picks",
+        "tags": [
+          "products"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/products/{product_id}/typed": {
+      "get": {
+        "description": "How much of a pixel or area wears a spectrum that was typed in, not measured.",
+        "operationId": "getTypedShare",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "title": "Product Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "row",
+            "required": true,
+            "schema": {
+              "title": "Row",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "col",
+            "required": true,
+            "schema": {
+              "title": "Col",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "rows",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Rows",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cols",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Cols",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypedShare"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Typed",
         "tags": [
           "products"
         ]

@@ -678,6 +678,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/products/{product_id}/typed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Typed
+         * @description How much of a pixel or area wears a spectrum that was typed in, not measured.
+         */
+        get: operations["getTypedShare"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/runs/{name}/check": {
         parameters: {
             query?: never;
@@ -2851,6 +2871,19 @@ export interface components {
             /** Solar Zenith Deg */
             solar_zenith_deg: number;
         };
+        /** TypedShare */
+        TypedShare: {
+            /**
+             * Materials
+             * @description The typed-in ones there, the largest first.
+             */
+            materials: string[];
+            /**
+             * Share
+             * @description Of the pixels asked about, 0 to 1; null where the product cannot tell.
+             */
+            share: number | null;
+        };
         /** ViewCamera */
         ViewCamera: {
             /** Altitude M */
@@ -4987,6 +5020,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PixelPicks"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getTypedShare: {
+        parameters: {
+            query: {
+                row: number;
+                col: number;
+                rows?: number;
+                cols?: number;
+            };
+            header?: never;
+            path: {
+                slug: string;
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TypedShare"];
                 };
             };
             /** @description The request was refused. */

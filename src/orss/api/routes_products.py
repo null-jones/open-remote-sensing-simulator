@@ -32,6 +32,7 @@ from orss.services.products import (
     region_spectrum,
     render_layer,
 )
+from orss.services.typed import TypedShare, typed_share
 
 __all__ = ["router"]
 
@@ -75,6 +76,25 @@ async def picks(slug: str, product_id: str, request: Request, context: ContextDe
 
     def work() -> PixelPicks:
         return pick_pixels(context.project(slug), product_id)
+
+    return await context.heavy.run(request, work)
+
+
+@router.get(_PRODUCT + "/typed", operation_id="getTypedShare")
+async def typed(
+    slug: str,
+    product_id: str,
+    row: int,
+    col: int,
+    request: Request,
+    context: ContextDep,
+    rows: int = 1,
+    cols: int = 1,
+) -> TypedShare:
+    """How much of a pixel or area wears a spectrum that was typed in, not measured."""
+
+    def work() -> TypedShare:
+        return typed_share(context.project(slug), product_id, row, col, rows, cols)
 
     return await context.heavy.run(request, work)
 

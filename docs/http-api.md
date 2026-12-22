@@ -138,6 +138,7 @@ for `/`. Pixel `(row, col)` has row 0 at the top and columns run to the right.
 | `/layers/{layer}/pixel?row&col` | spectrum, or the one value of a 2-D layer; missing values are null |
 | `/layers/{layer}/region?row&col&rows&cols` | mean, population standard deviation and count per band |
 | `/layers/{layer}/labels.png`, `/legend` | a label layer coloured by value; colours, counts and names |
+| `/typed?row&col&rows&cols` | the share of a pixel or area that wears typed-in spectra, and which; null where the product does not say |
 | `/picks` | up to three pixels on clearly different materials, to look at first; none without data |
 
 **Images.** `band` (once or three times) or `wavelength_nm`, else true colour or grey. Stretch:

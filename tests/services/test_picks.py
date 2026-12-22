@@ -209,8 +209,24 @@ def test_picks_are_remembered_until_the_product_changes(
     first = pick_pixels(tmp_path, "job-1~product.zarr")
     assert pick_pixels(tmp_path, "job-1~product.zarr") == first
     assert len(searches) == 1
-    _write(
-        tmp_path, [_radiance(cube[:4])]
-    )
+    _write(tmp_path, [_radiance(cube[:4])])
     pick_pixels(tmp_path, "job-1~product.zarr")
     assert len(searches) == 2
+
+
+def test_the_no_data_value_of_a_mask_is_not_a_surface(tmp_path: Path) -> None:
+    create_project(tmp_path, "p")
+    ids = np.full((40, 40), 99, np.int16)  # mostly no data
+    ids[:, :8] = 0
+    ids[:, 8:14] = 1
+    ids[:, 14:18] = 2
+    cube = np.where(ids == 99, 0.9, ids * 0.1).astype(np.float32)[:, :, None].repeat(2, axis=2)
+    _write(
+        tmp_path,
+        [
+            Layer("material_id", ids, LayerKind.MASK, "1", None, 99),
+            Layer("surface_reflectance", cube, LayerKind.TRUTH, "1", None, None),
+        ],
+    )
+    picks = pick_pixels(tmp_path, "job-1~product.zarr").picks
+    assert sorted(p.value for p in picks if p.value is not None) == [0, 1, 2]
