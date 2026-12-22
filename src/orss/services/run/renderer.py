@@ -18,8 +18,8 @@ from numpy.typing import NDArray
 from orss.atmosphere.model import SkyBasis
 from orss.render.camera import Camera as RenderCamera
 from orss.render.materials import Curve
+from orss.render.renderer import NoiseSamples, RenderSettings, estimate_render
 from orss.render.renderer import Renderer as PathRenderer
-from orss.render.renderer import RenderSettings, estimate_render
 from orss.render.scene import RenderScene, SpectrumResolver, compile_scene
 from orss.render.transfer import TransferBlock
 from orss.scene.spec import SceneSpec
@@ -69,6 +69,8 @@ class RenderTile:
 
     transfer: TransferBlock
     truth: Mapping[str, NDArray[np.generic]]
+    #: independent estimates at the request's noise wavelengths, None where none were asked for
+    noise: NoiseSamples | None
 
 
 @dataclass(frozen=True)
@@ -83,6 +85,8 @@ class RenderRequest:
     samples_per_pixel: int
     seed: int
     surface_reflectance: bool
+    #: wavelengths to estimate the sampling noise at, nm; empty: none
+    noise_wavelength_nm: tuple[float, ...]
 
 
 class RunResolver(SpectrumResolver, Protocol):
@@ -142,6 +146,7 @@ class RenderBackend(Protocol):
         samples_per_pixel: int,
         n_sky_bases: int,
         n_wavelengths: int,
+        noise_wavelength_nm: tuple[float, ...],
     ) -> int:
         """Peak bytes of tracing, without what the caller keeps of finished tiles."""
         ...
@@ -177,11 +182,12 @@ class PathHistoryBackend:
         samples_per_pixel: int,
         n_sky_bases: int,
         n_wavelengths: int,
+        noise_wavelength_nm: tuple[float, ...],
     ) -> int:
         return estimate_render(
             scene,
             render_camera(camera),
-            _settings(samples_per_pixel, 0),
+            _settings(samples_per_pixel, 0, noise_wavelength_nm),
             n_sky_bases,
             n_wavelengths,
         ).peak_bytes
@@ -204,8 +210,11 @@ def render_camera(camera: Camera) -> RenderCamera:
     )
 
 
-def _settings(samples_per_pixel: int, seed: int) -> RenderSettings:
+def _settings(
+    samples_per_pixel: int, seed: int, noise_wavelength_nm: tuple[float, ...]
+) -> RenderSettings:
     return RenderSettings(
+        noise_wavelength_nm=noise_wavelength_nm,
         samples_per_pixel=samples_per_pixel,
         seed=seed,
         tile_size=_tile_px(samples_per_pixel),
@@ -223,7 +232,7 @@ class _PathHistories:
             request.solar_zenith_deg,
             request.solar_azimuth_deg,
             request.sky_bases,
-            _settings(request.samples_per_pixel, request.seed),
+            _settings(request.samples_per_pixel, request.seed, request.noise_wavelength_nm),
             required_nm=(float(request.wavelength_nm[0]), float(request.wavelength_nm[-1])),
         )
         self.workers = self.renderer.tiles_in_flight(request.wavelength_nm.size)
@@ -254,7 +263,7 @@ class _PathHistories:
         }
         if self._spectra is not None:
             truth["surface_reflectance"] = self._surface_reflectance(window)
-        return RenderTile(tile.transfer(self.request.wavelength_nm), truth)
+        return RenderTile(tile.transfer(self.request.wavelength_nm), truth, tile.noise)
 
     def _surface_reflectance(self, window: Window) -> NDArray[np.float32]:
         """Mean albedo of what a regular sub-pixel grid of camera rays sees first."""

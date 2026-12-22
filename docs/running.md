@@ -64,7 +64,7 @@ loaded or rendered.
 
 | File | Contents |
 |---|---|
-| `product.zarr` | Layers with wavelengths and units ([products.md](products.md)): `radiance` and, as asked for in `outputs`, `dn` and `saturated`, `toa_reflectance`, `surface_reflectance`, `instance_mask`, `class_mask`, `material_id`, `abundance`, `shadow_fraction`, `height`. Provenance holds the seed, versions, renderer settings, the acquisition used, the atmosphere's approximations, the spectra used with licences and attributions, and the surroundings |
+| `product.zarr` | Layers with wavelengths and units ([products.md](products.md)): `radiance` and, as asked for in `outputs`, `dn` and `saturated`, `toa_reflectance`, `surface_reflectance`, `instance_mask`, `class_mask`, `material_id`, `abundance`, `shadow_fraction`, `height`; and, unless `noise_estimate: false`, the sampling noise (below). Provenance holds the seed, versions, renderer settings, the acquisition used, the atmosphere's approximations, the spectra used with licences and attributions, and the surroundings |
 | `quicklook.png` | The bands nearest 640, 550 and 460 nm as apparent reflectance, one stretch for all three from 0 to the 99th percentile (at least 0.4), gamma 2.2. No atmospheric correction. It is called "false colour" in `summary.json` when the sensor has no band near one of the three |
 | `summary.json` | Written last. `key_warnings` (the few limits that matter most), `materials` (where each spectrum comes from), `labels` (id to name for each mask; material names in abundance order), `warnings`, seed and sizes |
 
@@ -96,6 +96,27 @@ plane or a mesh, and there is a leaf pack. A number or a table typed into a docu
 transmittance, so such a surface is opaque, and foliage made that way is far too dark in the near
 infrared; the run names materials worth checking. Solid shapes (box, sphere, cylinder) are
 opaque by intent.
+
+## Sampling noise
+
+The image is computed from random light paths, so every pixel carries noise, which falls as one
+over the square root of `samples_per_pixel`. It is shared between bands, so in a spectrum it looks
+like real variation. In sunlight it is small (about 0.5 % at 64 samples); in full shadow, lit only
+by sky and surroundings, it is large (around 7 % at 560 nm and 10 % at 840 nm at 64 samples in the
+car park example).
+
+By default a run estimates it for every pixel and writes `radiance_noise_560nm` and
+`radiance_noise_840nm` (the sensor's nearest wavelengths): the standard error of the radiance as a
+fraction of that radiance. The estimate compares four groups of samples, so **one pixel's figure is
+itself uncertain by about 40 %**; use medians or root mean squares over many pixels.
+`summary.json` (`sampling_noise`) gives both for sunlit and for shadowed pixels (the median of
+these four-group estimates reads about 10 % below the true typical noise), and when the typical
+noise in shadow is above 3 % the run says how many samples would bring it down.
+
+Estimating it costs some quality: the four groups are smaller sets of samples than one, so the
+image has the same mean but more noise (measured in a town at 64 samples: 3.2 % against 2.0 %; at
+4096: 0.17 % against 0.14 %; [rendering.md](physics/rendering.md)). Set `noise_estimate: false` in
+the run document for the quieter image. Below 4 samples per pixel there is no estimate.
 
 ## As a job
 

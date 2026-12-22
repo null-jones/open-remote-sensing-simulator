@@ -13,6 +13,7 @@ import os
 from dataclasses import dataclass, replace
 
 from orss.services.geometry.camera import Camera
+from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.materials import used_materials
 from orss.services.specs.crosscheck import RunBundle
 
@@ -171,6 +172,11 @@ def estimate_run(
         scratch += nodes * 4
     scratch += sum(size for name, size in layers.items() if name in outputs - {"radiance"})
     output = sum(size for name, size in layers.items() if name in outputs) + 3  # and the picture
+    noisy = len(noise_wavelengths(grid, samples)) if run.noise_estimate else 0
+    if noisy:
+        # four estimates of every channel, the shadow map and the layer itself
+        scratch += noisy * 4 * (4 * (1 + bases) + 1) + 4
+        output += noisy * 4
 
     render = pixels * samples / _SAMPLES_PER_S
     assembly = pixels * len(grid) / _ASSEMBLY_POINTS_PER_S

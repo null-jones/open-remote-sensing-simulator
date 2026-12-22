@@ -42,10 +42,18 @@ from orss.render.assembly import (
     assemble_block,
     environment_from,
 )
+from orss.render.renderer import NoiseSamples, relative_standard_error
 from orss.render.transfer import TransferBlock
 from orss.services.run.accuracy import (
+    NOISE_MIN_SAMPLES,
     VIEW_ERROR_WARNING,
     ViewAngleError,
+    assembly_factors,
+    noise_layer_description,
+    noise_layer_name,
+    noise_summary,
+    noise_text,
+    noise_wavelengths,
     view_angle_error,
     view_angle_text,
 )
@@ -271,6 +279,10 @@ class _Simulated:
     truth: dict[str, NDArray[Any]]
     renderer: Renderer
     view_angle: ViewAngleError | None
+    #: relative sampling noise ``(rows, cols, K)`` at ``noise_nm``; None without an estimate
+    noise: NDArray[np.float32] | None
+    noise_nm: tuple[float, ...]
+    shadow_fraction: NDArray[np.float32] | None
 
 
 def _execute(
@@ -323,6 +335,7 @@ def _simulate(
 
     tell(0.1, "building the scene")
     geometry = plan.atmosphere.geometry
+    noise_nm = _noise_wavelengths(plan)
     renderer = plan.backend.prepare(
         plan.scene,
         RenderRequest(
@@ -334,17 +347,68 @@ def _simulate(
             samples_per_pixel=plan.samples_per_pixel,
             seed=plan.bundle.run.seed,
             surface_reflectance="surface_reflectance" in outputs,
+            noise_wavelength_nm=noise_nm,
         ),
     )
-    transfer, truth, accumulator = _render(
+    transfer, truth, accumulator, samples = _render(
         plan, renderer, scratch, len(tables.sky_bases), outputs, tell, check_cancelled, tile_order
     )
     clock.lap("render")
 
     environment = _environment(plan, tables, accumulator)
     spectral = _assemble(plan, tables, environment, transfer, truth, scratch, outputs, tell)
+    noise = None
+    if samples is not None:
+        noise = _noise(plan, tables, environment, samples, noise_nm, scratch)
     clock.lap("assembly")
-    return _Simulated(tables, environment, spectral, truth, renderer, view_angle)
+    return _Simulated(
+        tables,
+        environment,
+        spectral,
+        truth,
+        renderer,
+        view_angle,
+        noise,
+        noise_nm,
+        None if samples is None else samples.shadow_fraction,
+    )
+
+
+def _noise_wavelengths(plan: RunPlan) -> tuple[float, ...]:
+    if not plan.bundle.run.noise_estimate:
+        return ()
+    return noise_wavelengths(plan.grid.wavelength_nm, plan.samples_per_pixel)
+
+
+@dataclass(frozen=True)
+class _NoiseScratch:
+    """The renderer's independent estimates for the whole image, and where the shadows are."""
+
+    transfer: NDArray[np.float32]  # (rows, cols, groups, 1 + bases, K)
+    shadow_fraction: NDArray[np.float32]  # (rows, cols)
+
+
+def _noise(
+    plan: RunPlan,
+    tables: AtmosphereTables,
+    environment: Environment,
+    samples: _NoiseScratch,
+    wavelength_nm: tuple[float, ...],
+    scratch: Path,
+) -> NDArray[np.float32]:
+    """Standard error of the radiance relative to it, strip by strip."""
+    sun, sky, offset = assembly_factors(tables, environment, plan.transfer_nm, wavelength_nm)
+    rows, columns = plan.camera.rows, plan.camera.columns
+    out = _memmap(scratch / "noise.npy", np.float32, (rows, columns, len(wavelength_nm)))
+    step = max(1, STRIP_BYTES // (samples.transfer[0].size * 8))
+    for start in range(0, rows, step):
+        # (rows, cols, groups, channels, K) -> (groups, channels, rows, cols, K)
+        part = np.moveaxis(np.asarray(samples.transfer[start : start + step]), (2, 3), (0, 1))
+        estimates = NoiseSamples(np.asarray(wavelength_nm), part[:, 0], part[:, 1:])
+        out[start : start + step] = relative_standard_error(
+            estimates, sun=sun, sky=sky, offset=offset
+        )
+    return out
 
 
 def _outputs(plan: RunPlan) -> set[str]:
@@ -361,6 +425,7 @@ def _write(
     labels = _labels(plan)
     provenance = _provenance(plan, environment, labels, stretch, made.renderer)
     layers = _layers(plan, made.spectral, made.truth, _outputs(plan))
+    layers += _noise_layers(made)
     write_zarr(Product(layers, provenance), staging, PRODUCT_NAME)
     warnings = _warning_texts(plan, environment)
     warnings += [f"renderer: {text}" for text in made.renderer.provenance().get("issues", [])]
@@ -384,6 +449,9 @@ def _write(
         warnings.append(opaque_vegetation_text(opaque))
     if off_axis is not None and abs(off_axis.error) > VIEW_ERROR_WARNING:
         notes = (*notes, view_angle_text(off_axis).capitalize() + ".")
+    sampling_noise, noisy = _sampling_noise(plan, made)
+    if noisy:
+        notes = (*notes, noisy)
     layer_notes = {n: t for n, t in LAYER_NOTES.items() if n in {x.name for x in layers}}
     notes = (*notes, *layer_notes.values())
     written = [f for f in written_files(staging) if not f.startswith("scratch/")]
@@ -406,6 +474,7 @@ def _write(
         "materials": materials,
         "layer_notes": layer_notes,
         "view_angle_error": None if off_axis is None else dataclasses.asdict(off_axis),
+        "sampling_noise": sampling_noise,
         # exactly what --overwrite may remove
         "files": sorted([*written, SUMMARY_NAME]),
     }
@@ -440,7 +509,7 @@ def _render(
     tell: Progress,
     check_cancelled: Callable[[], None] | None,
     tile_order: TileOrder | None,
-) -> tuple[NDArray[Any], dict[str, NDArray[Any]], EnvironmentAccumulator]:
+) -> tuple[NDArray[Any], dict[str, NDArray[Any]], EnvironmentAccumulator, _NoiseScratch | None]:
     rows, columns = plan.camera.rows, plan.camera.columns
     nodes = plan.transfer_nm.size
     transfer = _memmap(scratch / "transfer.npy", np.float32, (rows, columns, 1 + bases, nodes))
@@ -455,6 +524,7 @@ def _render(
             scratch / "surface.npy", np.float32, (rows, columns, nodes)
         )
     accumulator = EnvironmentAccumulator((rows, columns))
+    noise: _NoiseScratch | None = None
     tiles = renderer.windows()
     order = tiles if tile_order is None else list(tile_order(tiles))
     workers = renderer.workers
@@ -480,12 +550,25 @@ def _render(
                 transfer[(*where, 0)] = block.k_dir
                 for j, k_sky in enumerate(block.k_sky):
                     transfer[(*where, 1 + j)] = k_sky
+                if tile.noise is not None:
+                    direct, sky = tile.noise.k_dir, tile.noise.k_sky
+                    if noise is None:
+                        split = (rows, columns, len(direct), 1 + bases, direct.shape[-1])
+                        noise = _NoiseScratch(
+                            _memmap(scratch / "noise_transfer.npy", np.float32, split),
+                            _memmap(scratch / "shadow.npy", np.float32, (rows, columns)),
+                        )
+                    noise.transfer[(*where, slice(None), 0)] = np.moveaxis(direct, 0, 2)
+                    noise.transfer[(*where, slice(None), slice(1, None))] = np.moveaxis(
+                        sky, (0, 1), (2, 3)
+                    )
+                    noise.shadow_fraction[where] = tile.truth["shadow_fraction"]
                 for name, array in truth.items():
                     key = name if name == "surface_reflectance" else _TRUTH_LAYERS[name][0]
                     array[where] = tile.truth[key]
     finally:
         pool.shutdown(cancel_futures=True)
-    return transfer, truth, accumulator
+    return transfer, truth, accumulator, noise
 
 
 def _environment(
@@ -606,6 +689,47 @@ def _band_table(plan: RunPlan) -> BandTable:
         tuple(b.fwhm_nm for b in table),
         tuple(b.id for b in table),
     )
+
+
+def _noise_layers(made: _Simulated) -> tuple[Layer, ...]:
+    if made.noise is None:
+        return ()
+    return tuple(
+        Layer(
+            noise_layer_name(wavelength),
+            made.noise[:, :, i],
+            LayerKind.TRUTH,
+            "1",
+            None,
+            math.nan,
+            noise_layer_description(wavelength),
+            copy=False,
+        )
+        for i, wavelength in enumerate(made.noise_nm)
+    )
+
+
+def _sampling_noise(plan: RunPlan, made: _Simulated) -> tuple[dict[str, Any] | None, str | None]:
+    """The summary's record of the sampling noise, and the key note if it is worth one."""
+    if made.noise is None:
+        if not plan.bundle.run.noise_estimate:
+            return None, None
+        return None, (
+            f"The sampling noise was not estimated: it takes at least {NOISE_MIN_SAMPLES} "
+            f"samples per pixel and the run has {plan.samples_per_pixel}."
+        )
+    assert made.shadow_fraction is not None  # noqa: S101 - kept with the noise
+    split = noise_summary(
+        [made.noise[:, :, i] for i in range(len(made.noise_nm))], made.shadow_fraction
+    )
+    record = {
+        "layers": [noise_layer_name(w) for w in made.noise_nm],
+        "wavelength_nm": list(made.noise_nm),
+        "samples_per_pixel": plan.samples_per_pixel,
+        "unit": "standard error as a fraction of the pixel's radiance",
+        **split,
+    }
+    return record, noise_text(split, made.noise_nm, plan.samples_per_pixel)
 
 
 def _layers(
