@@ -122,7 +122,7 @@ def site_planting(
                 return
             put("tree", mesh_object(model, params.pixel_m, use, (at[0], at[1], foot),
                                     float(rng.uniform(0, 360)), "tree", scale=grown))  # fmt: skip
-        else:
+        elif params.ball_trees:
             size = mm(min(radius, 3.0))
             if not clear(at, size):
                 return

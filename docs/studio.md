@@ -57,6 +57,12 @@ The car park takes spectra from a material pack: start the server with `ORSS_MAT
 saved pack) or `ORSS_OPENSPECLIB_DIR` (an OpenSpecLib release). Without a usable one the flat
 site comes first, and a run that needs spectra cannot be started and offers the flat site.
 
+The car park is written by the [car park recipe](recipes.md) as the example is made. With
+`ORSS_ASSET_LIBRARY` set where the server runs (the `assets` folder of the asset library) its
+cars and plants are real models, whose meshes are copied into the project (about 83 MB each
+time the example is made). Without it, or where it has no vehicles or cannot be read, there are
+fewer, simple box cars and no trees, and the scene document says so.
+
 On **Simulate**, choose the run and the quality, **Preview** or **Full**.
 
 ## The image

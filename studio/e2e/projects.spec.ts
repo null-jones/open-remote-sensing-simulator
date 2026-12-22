@@ -12,8 +12,8 @@ test('an empty workspace offers an example, and projects can be created and open
   await shot(page, '01-projects-empty');
 
   await page.getByRole('button', { name: 'Car park example' }).click();
-  await expect(page).toHaveURL(/\/p\/example\/view3d\/run\/car_park_demo/);
-  await page.goto('/p/example/documents/run/car_park_demo');
+  await expect(page).toHaveURL(/\/p\/example\/view3d\/run\/car_park/);
+  await page.goto('/p/example/documents/run/car_park');
   await expect(page.getByText(/Saved · revision 1/)).toBeVisible();
   await expect(page.getByRole('heading', { name: /^No problems/ })).toBeVisible();
 
