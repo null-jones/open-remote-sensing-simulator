@@ -149,6 +149,7 @@ the same scene. Ground, roads and buildings are built; vegetation and car parks 
 ```python
 from orss.osm import read_osm
 from orss.services.osm_scene import scene_from_extract
+
 extract = read_osm("extract.xml")  # a saved extract of the place
 built = scene_from_extract(extract, (52.1158, 5.1303, 52.1199, 5.1370), seed=7)
 pathlib.Path("scene.json").write_text(json.dumps(built.document))  # then: orss check scene.json
