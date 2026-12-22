@@ -139,6 +139,9 @@ def test_pixel_limits(library: AssetLibrary) -> None:
     assert not compact.suits(0.074)
     assert compact.level_for(0.15) == "L1"
     assert compact.level_for(0.16) == "L0"
+    plants = [a for a in library.assets.values() if a.category == "vegetation"]
+    assert plants
+    assert all(a.level_for(px) == "L1" for a in plants for px in (0.05, 0.3, 10))
     fine = car_park(library, pixel_m=0.03)
     assert all(o["geometry"]["type"] != "mesh" for o in of(fine, "tree"))  # plants: 0.05 m
 

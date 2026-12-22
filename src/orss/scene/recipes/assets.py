@@ -85,8 +85,14 @@ class Asset:
     source_url: str
 
     def level_for(self, pixel_m: float) -> str:
-        """``L1`` for airborne pixels, ``L0`` for coarse ones, whichever of them exists."""
-        order = ("L1", "L0") if pixel_m <= AIRBORNE_PIXEL_M else ("L0", "L1")
+        """``L1`` for airborne pixels, ``L0`` for coarse ones, whichever of them exists;
+        vegetation is ``L1`` at every pixel."""
+        # A plant's L0 keeps its leaf area but in fewer, larger leaves that overlap less, so
+        # it covers more: on a grove, 6 % more pixels of tree, 2 to 4 % more shadow and red
+        # 2 to 4 % darker than L1. It is in the means, so no pixel size averages it away
+        # (docs/recipes.md). L1 costs about a sixth more CPU time there.
+        fine = self.category == "vegetation" or pixel_m <= AIRBORNE_PIXEL_M
+        order = ("L1", "L0") if fine else ("L0", "L1")
         return next(name for name in order if name in self.levels)
 
     def suits(self, pixel_m: float) -> bool:
