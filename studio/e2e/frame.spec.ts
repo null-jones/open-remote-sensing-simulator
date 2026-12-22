@@ -730,8 +730,7 @@ test('a project removed elsewhere is said, headed and titled', async ({
   await page.goto('/p/doomed/runs');
   await expect(heading(page, 'Simulate')).toBeAttached();
   server.remove('doomed');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('This project is not there');
-  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+  await expect(heading(page, 'This project is not there')).toBeFocused();
   await expect(page).toHaveTitle('No such project · doomed · ORSS Studio');
 });
 
@@ -786,7 +785,9 @@ test('Simulate is off, with the reason, without a renderer or a server', async (
     await expect(simulate).toBeEnabled();
     await expect(why).toHaveCount(0);
     await real.stop();
-    await expect(page.getByRole('alert')).toContainText('Server not reachable.');
+    await expect(
+      page.getByRole('alert').filter({ hasText: 'Server not reachable.' }),
+    ).toBeVisible();
     await expect(simulate).toBeDisabled();
   } finally {
     await server.stop();
