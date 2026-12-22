@@ -1,10 +1,12 @@
 """Line-by-line cross-sections: SASKTRAN2's Voigt lines, HITRAN conventions on top.
 
-**Line wings.** Every line is a Voigt profile cut 25 cm-1 from its centre. For H2O the value of
-the (Lorentz) wing at 25 cm-1 is also subtracted inside that window: this is the "local line"
-definition the MT_CKD water-vapour continuum is made to be added to (Mlawer et al. 2012, Phil.
-Trans. R. Soc. A 370, 2520, doi:10.1098/rsta.2011.0295), so that a continuum can be added later
-without counting the wings twice. Other gases keep the plain cut. No line mixing.
+**Line wings.** Every line is a Voigt profile cut 25 cm-1 from its centre, with no line mixing.
+No water-vapour continuum is loaded, and the table keeps the whole profile inside the cut
+(``water_line_wings="cut_25cm"``): taking away the wing value at 25 cm-1 without the continuum
+that replaces it would leave water bands too clear. A continuum of the MT_CKD kind is defined to
+be added to lines that have had that value subtracted (Mlawer et al. 2012, Phil. Trans. R. Soc. A
+370, 2520, doi:10.1098/rsta.2011.0295); the engine makes that form when asked
+(``water_line_wings="cut_25cm_minus_pedestal"``), and the table records which it holds.
 
 SASKTRAN2 returns m2 per molecule; everything here is cm2 per molecule.
 """
@@ -46,6 +48,11 @@ _P_REF_PA = 101325.0
 
 class Engine(Protocol):
     """Anything that gives cross-sections for the table build."""
+
+    @property
+    def water_line_wings(self) -> str:
+        """The form of the H2O cross-sections, one of ``gas.table.WATER_LINE_WINGS``."""
+        ...
 
     def cross_sections(
         self,
@@ -172,9 +179,14 @@ class _Folder:
 class SasktranEngine:
     """Cross-sections from the downloaded line lists and collision files in ``directory``."""
 
-    def __init__(self, directory: Path, *, cia: bool = True) -> None:
+    def __init__(
+        self, directory: Path, *, cia: bool = True, water_line_wings: str = "cut_25cm"
+    ) -> None:
+        if water_line_wings not in ("cut_25cm", "cut_25cm_minus_pedestal"):
+            raise GasBuildError("water_line_wings must be cut_25cm or cut_25cm_minus_pedestal")
         self.directory = directory
         self.cia = cia
+        self.water_line_wings = water_line_wings
         self._absorbers: dict[str, Any] = {}
         self._numbers = {m.name: m.number for m in MOLECULES}
 
@@ -222,7 +234,7 @@ class SasktranEngine:
             dtype=np.float64,
         )
         result *= 1e4  # m2 to cm2
-        if gas == "H2O":
+        if gas == "H2O" and self.water_line_wings == "cut_25cm_minus_pedestal":
             hapi = _import_hapi()
             lines = self._water_lines
             isotopologues = np.unique(lines.isotopologue)
@@ -258,9 +270,12 @@ def hapi_cross_section(
     pressure_hpa: float,
     temperature_k: float,
     scratch: Path,
+    *,
+    mole_fraction: float = 0.0,
 ) -> tuple[FloatArray, FloatArray]:
-    """The same lines through HAPI's Voigt routine (no pedestal, no CIA, gas dilute in air),
-    as an independent check of the numerics: ``(wavenumber_cm1, cm2 per molecule)``.
+    """The same lines through HAPI's Voigt routine (no pedestal, no CIA), as an independent
+    check of the numerics: ``(wavenumber_cm1, cm2 per molecule)``. ``mole_fraction`` is that of
+    the absorbing gas, for self-broadening.
 
     ``scratch`` receives a copy of the lines near the range, which is all HAPI then loads.
     """
@@ -277,7 +292,7 @@ def hapi_cross_section(
         nu, value = hapi.absorptionCoefficient_Voigt(
             SourceTables="check",
             Environment={"T": temperature_k, "p": pressure_hpa / 1013.25},
-            Diluent={"air": 1.0},
+            Diluent={"air": 1.0 - mole_fraction, "self": mole_fraction},
             WavenumberRange=[numin_cm1, numax_cm1],
             WavenumberStep=step_cm1,
             WavenumberWing=WING_CM1,

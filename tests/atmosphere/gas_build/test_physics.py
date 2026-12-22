@@ -105,33 +105,75 @@ def test_bad_cia_files_are_refused(tmp_path: Path, content: str) -> None:
 
 
 class FakeAbsorber:
-    """Returns a constant in m2, as SASKTRAN2 does."""
+    """Returns a constant in m2, as SASKTRAN2 does, and keeps what it was given."""
 
     def __init__(self, value_m2: float) -> None:
         self.value = value_m2
         self._internal = self
+        self.given: list[tuple[np.ndarray, ...]] = []
 
     def cross_section(self, nu, temperature, pressure, p_self):
         assert nu.flags.c_contiguous
+        self.given.append((nu.copy(), temperature.copy(), pressure.copy(), p_self.copy()))
         return np.full((temperature.size, nu.size), self.value)
 
 
-@pytest.mark.usefixtures("fake_hapi")
-def test_the_engine_converts_units_and_applies_the_conventions(tmp_path: Path, records) -> None:
+def fake_engine(tmp_path: Path, records, **options) -> engine.SasktranEngine:
     write_cia(tmp_path, records)
-    (tmp_path / "H2O.data").write_text(records.par_line(1, "1", 7500.0, 1e-22) + "\n")
-    built = engine.SasktranEngine(tmp_path)
+    lines = [
+        records.par_line(1, "1", 7500.0, 1e-22, gamma_air=0.07, energy=100.0),
+        records.par_line(1, "4", 7500.0, 3e-22, gamma_air=0.07, energy=100.0),
+    ]
+    (tmp_path / "H2O.data").write_text("\n".join(lines) + "\n")
+    built = engine.SasktranEngine(tmp_path, **options)
     built._absorbers = {g: FakeAbsorber(1e-28) for g in ("H2O", "O2", "CO2")}
+    return built
+
+
+@pytest.mark.usefixtures("fake_hapi")
+def test_the_line_code_is_given_pascals_and_the_water_self_pressure(
+    tmp_path: Path, records
+) -> None:
+    built = fake_engine(tmp_path, records)
     nu = np.linspace(7490.0, 7510.0, 6)[::2]  # a strided view
-    state = (np.array([1013.25]), np.array([296.0]), np.array([0.0]))
-    co2 = built.cross_sections("CO2", nu, *state)
-    assert co2 == pytest.approx(np.full((1, 3), 1e-24), rel=1e-12, abs=0)
-    gamma = 0.07
-    below = 1e-22 * gamma / (np.pi * (625 + gamma**2))
-    water = built.cross_sections("H2O", nu, *state)
-    assert water == pytest.approx(co2 - below, rel=1e-12, abs=0)
-    oxygen = built.cross_sections("O2", nu, *state)
-    assert (oxygen > co2).all()
+    pressure_hpa = np.array([1013.25, 200.0])
+    temperature = np.array([296.0, 220.0])
+    water = np.array([0.03, 0.0])
+    for gas in ("H2O", "CO2"):
+        got = built.cross_sections(gas, nu, pressure_hpa, temperature, water)
+        # 1e-28 m2 is 1e-24 cm2; no continuum, so nothing is taken from the water lines.
+        assert got == pytest.approx(np.full((2, 3), 1e-24), rel=1e-12, abs=0)
+        given_nu, given_t, pascal, self_pascal = built._absorbers[gas].given[-1]
+        np.testing.assert_array_equal(given_nu, nu)
+        np.testing.assert_array_equal(given_t, temperature)
+        assert pascal == pytest.approx([101325.0, 20000.0], rel=1e-12, abs=0)
+        assert self_pascal == pytest.approx([3039.75, 0.0], rel=1e-12, abs=0)
+    assert built.water_line_wings == "cut_25cm"
+    oxygen = built.cross_sections("O2", nu, pressure_hpa, temperature, water)
+    assert (oxygen > 1e-24).all()
+
+
+@pytest.mark.usefixtures("fake_hapi")
+def test_the_local_line_form_takes_each_isotopologues_own_pedestal(tmp_path: Path, records) -> None:
+    built = fake_engine(tmp_path, records, water_line_wings="cut_25cm_minus_pedestal")
+    t = 250.0
+    got = built.cross_sections(
+        "H2O", np.array([7500.0]), np.array([1013.25]), np.array([t]), np.array([0.0])
+    )
+    gamma = 0.07 * (296 / t) ** 0.7
+    stimulated = (1 - np.exp(-C2 * 7500 / t)) / (1 - np.exp(-C2 * 7500 / 296))
+    boltzmann = np.exp(-C2 * 100 * (1 / t - 1 / 296))
+    below = 0.0
+    for iso, intensity in ((1, 1e-22), (4, 3e-22)):
+        ratio = (296 / t) ** (1 + iso / 10)  # the fake partition sum of this isotopologue
+        strength = intensity * ratio * boltzmann * stimulated
+        below += strength * gamma / (np.pi * (625 + gamma**2))
+    assert got[0, 0] == pytest.approx(1e-24 - below, rel=1e-9, abs=0)
+
+
+def test_an_unknown_line_wing_form_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(GasBuildError, match="cut_25cm"):
+        engine.SasktranEngine(tmp_path, water_line_wings="none")
 
 
 def test_a_missing_line_list_says_to_download(tmp_path: Path) -> None:

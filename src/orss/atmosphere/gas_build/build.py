@@ -31,7 +31,7 @@ __all__ = ["ABSENT", "MAX_JOBS", "TABLE_NAME", "build_table"]
 MAX_JOBS = 3
 TABLE_NAME = "gas_table.npz"
 #: Changed whenever the method changes, so that old chunk files are not reused.
-_METHOD = 2
+_METHOD = 3
 
 ABSENT = (
     "H2O continuum (MT_CKD terms forbid bundling)",
@@ -66,8 +66,8 @@ def _run_chunk(grid: Grid, cells: range, target: Path, gases: tuple[str, ...]) -
     atomic_write(target.parent, target.name, buffer.getvalue(), overwrite=True)
 
 
-def _signature(grid: Grid, manifest: dict[str, Any], gases: tuple[str, ...]) -> str:
-    digest = hashlib.sha256(f"{_METHOD}|{grid.step_cm1}|{gases}".encode())
+def _signature(grid: Grid, manifest: dict[str, Any], gases: tuple[str, ...], wings: str) -> str:
+    digest = hashlib.sha256(f"{_METHOD}|{grid.step_cm1}|{gases}|{wings}".encode())
     for array in (
         grid.cell_edges_nm,
         grid.pressure_hpa,
@@ -105,7 +105,8 @@ def build_table(
         raise GasBuildError(f"jobs must be 1 to {MAX_JOBS}, got {jobs}")
     grid = Grid.default() if grid is None else grid
     manifest = read_manifest(directory)
-    work = directory / "build" / _signature(grid, manifest, gases)
+    wings = make_engine(directory).water_line_wings
+    work = directory / "build" / _signature(grid, manifest, gases, wings)
     work.mkdir(parents=True, exist_ok=True)
     chunks = chunk_cells(grid)
     targets = [work / f"chunk_{c.start:05d}.npz" for c in chunks]
@@ -165,13 +166,14 @@ def build_table(
         wavelength_medium="vacuum",
         provenance=(
             f"HITRAN lines and CIA downloaded {', '.join(dates) or 'unknown'}; SASKTRAN2 Voigt "
-            f"lines cut at {WING_CM1:g} cm-1, H2O with the 25 cm-1 value subtracted (MT_CKD "
-            f"local line), other gases without; O2 CIA as a pressure-proportional O2 "
+            f"lines cut at {WING_CM1:g} cm-1 (H2O: {wings}), no continuum; O2 CIA as a "
+            f"pressure-proportional O2 "
             f"cross-section; {grid.step_cm1:g} cm-1 sampling; points by orss fit_cell; "
             f"build {work.name}, {datetime.datetime.now(tz=datetime.UTC).date().isoformat()}"
         ),
         source_terms=SOURCE_TERMS,
         absent=ABSENT,
+        water_line_wings=wings,
     )
     path = directory / TABLE_NAME
     save_gas_table(table, path)

@@ -23,6 +23,8 @@ class Lines:
     """Water: Lorentz lines whose width follows pressure. CO2: grey (the closed form).
     Everything else: nothing."""
 
+    water_line_wings = "cut_25cm"
+
     def __init__(self, directory: Path) -> None:
         self.centres = np.linspace(9990.0, 10110.0, 31)
 
@@ -111,6 +113,52 @@ def test_the_table_matches_line_by_line_on_an_atmosphere_it_never_saw(built) -> 
     assert any("O3" in item for item in table.absent)
     assert "do not commit" in table.source_terms
     assert "25 cm-1" in table.provenance
+    assert table.water_line_wings == "cut_25cm"
+
+
+class _Step:
+    """Grey CO2 that changes at 1500 nm; nothing else absorbs."""
+
+    water_line_wings = "cut_25cm"
+
+    def __init__(self, directory: Path) -> None:
+        del directory
+
+    def cross_sections(self, gas, wavenumber_cm1, pressure_hpa, temperature_k, water):
+        out = np.zeros((pressure_hpa.size, wavenumber_cm1.size))
+        if gas == "CO2":
+            out[:] = np.where(wavenumber_cm1 > 1e7 / 1500.0, 2e-22, 0.0)
+        return out
+
+
+def test_a_cell_mean_is_a_mean_over_wavelength_not_wavenumber(tmp_path: Path) -> None:
+    """One cell from 1000 to 2000 nm, absorbing below 1500 nm: half the wavelengths, but two
+    thirds of the wavenumbers. Sampling in wavenumber must be weighted by nu^-2."""
+    default = reduce.Grid.default()
+    grid = reduce.Grid(
+        cell_edges_nm=np.array([1000.0, 2000.0]),
+        step_cm1=1.0,
+        pressure_hpa=default.pressure_hpa,
+        temperature_k=default.temperature_k,
+        water_mole_fraction=default.water_mole_fraction,
+    )
+    result = reduce.reduce_chunk(
+        _Step(tmp_path),
+        grid,
+        range(1),
+        scenarios.training_atmospheres(),
+        scenarios.held_out_atmospheres(),
+        ("H2O", "CO2"),
+    )
+    held = scenarios.held_out_atmospheres()
+    column = scenarios.make_profile(held[0]).column_per_cm2("CO2")
+    first = scenarios.PATHS[1][0]
+    absorbed = np.exp(-first.total * column * 2e-22)
+    assert absorbed < 0.5  # otherwise the two weightings would hardly differ
+    # Half and half (nu^-2); uniform in wavenumber would give two thirds absorbed, a
+    # difference of (1 - absorbed) / 6 > 0.08. The 1 cm-1 sampling is good to 2e-4.
+    assert result["reference"][0, 0] == pytest.approx(0.5 + 0.5 * absorbed, abs=1e-3)
+    assert result["approximate"][0, 0] == pytest.approx(0.5 + 0.5 * absorbed, abs=0.01)
 
 
 def test_a_second_run_reuses_the_chunks(built) -> None:
@@ -126,21 +174,23 @@ def test_a_second_run_reuses_the_chunks(built) -> None:
     assert "1 already done" in said[0]
 
 
-def test_a_stalled_fit_is_retried_with_other_candidates(monkeypatch: pytest.MonkeyPatch) -> None:
-    tried: list[int] = []
+def test_a_cell_the_points_cannot_meet_gets_the_next_tolerance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[float] = []
     real = reduce.fit_cell
 
-    def stalls_at_first(values, weight, *, tolerance, max_candidates):
-        tried.append(max_candidates)
-        if len(tried) == 1:
-            raise GasFitError("stalled")
-        return real(values, weight, tolerance=tolerance, max_candidates=max_candidates)
+    def too_few_at_first(values, weight, *, tolerance):
+        asked.append(tolerance)
+        if len(asked) == 1:
+            raise GasFitError("too few points")
+        return real(values, weight, tolerance=tolerance)
 
-    monkeypatch.setattr(reduce, "fit_cell", stalls_at_first)
+    monkeypatch.setattr(reduce, "fit_cell", too_few_at_first)
     values = np.exp(-np.outer([0.5, 1.0, 2.0], np.linspace(0.1, 3.0, 40)))
     _, weight, error = reduce._fit(values, np.full(40, 1 / 40))
-    assert tried == [150, 100]
-    assert error <= 0.004
+    assert asked == [0.004, 0.008]
+    assert error <= 0.008
     assert weight.sum() == pytest.approx(1)
 
 

@@ -36,9 +36,10 @@ def records():
 
 @pytest.fixture
 def fake_hapi(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
-    """Stands in for HAPI (a build-only extra): a partition sum proportional to T."""
+    """Stands in for HAPI (a build-only extra): partition sums that differ per isotopologue,
+    ``Q_i(T) = i * T ** (1 + i / 10)``, so that the ratio Q(296)/Q(T) names its isotopologue."""
     module = types.ModuleType("hapi")
-    module.partitionSum = lambda molecule, iso, temperature: temperature
+    module.partitionSum = lambda molecule, iso, temperature: iso * temperature ** (1 + iso / 10)
     module.prepareParlist = lambda dotpar: ["par_line"]
     module.prepareHeader = lambda names: {"order": names}
     monkeypatch.setitem(sys.modules, "hapi", module)
