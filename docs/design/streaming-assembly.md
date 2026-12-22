@@ -25,7 +25,8 @@ each of three band cubes 1684). Scaled:
 **Streaming removes the scratch, not the product.** The 421-band radiance layer at 44 M pixels
 is 75 GB raw, above `ReadLimits.max_layer_bytes` = 32 GiB (`io/limits.py:60`). The limit is
 checked only in `write_zarr` (`io/zarr_io.py:467`), so today such a run renders for hours and
-is then refused. With all layers that product is about 140 GB compressed.
+is then refused. With all layers that product is about 140 GB compressed (**extrapolated**: nothing near this
+size was run). Step 1 (branch wp/1.17a-refuse-early) refuses such a run when it is planned.
 
 ## 2. What assembly needs from the whole image
 
@@ -61,8 +62,8 @@ reference: today's assembly at 64 samples; four independent first passes each; l
 | 128 px x 16 (197 k) | 1.5e-4 | 2.8e-4 |
 
 `A/L` reached 0.41 (in water-vapour bands), `g` 1.02 (dark) and 1.11 (bright). The bound holds
-with a margin of 2 to 10. At the 4 M budget, 1/sqrt(N) scaling gives about 6e-5 (not
-measured). The pixel noise of a run is around 1e-2.
+with a margin of 2 to 10. At the 4 M budget, 1/sqrt(N) scaling gives about 6e-5
+(**extrapolated**; the largest first pass measured had 197 k samples). The pixel noise of a run is around 1e-2.
 
 **The common offset is reported, exactly.** The full-size tiles still feed an
 `EnvironmentAccumulator`, so at the end the true `<K>` is known. Assemble two probe pixels
@@ -126,10 +127,17 @@ fine); `products._relative_noise` (`services/products.py:568`) and `_label_plane
 
 | Step | Acceptance a test can check |
 |---|---|
-| 1. Refuse an unreadable product at planning (and decide about the 32 GiB limit) | The 44 M x 421 run is refused before the atmosphere is computed, naming the limit |
+| 1. Refuse an unreadable product at planning (built; the 32 GiB limit stays, it protects readers) | The 44 M x 421 run is refused before the atmosphere is computed, naming the limit |
 | 2. Incremental Zarr writer in `orss.io` | Same file bytes as `write_zarr` for any block order; reader accepts; memory bounded by open chunks; nothing at the target if aborted |
 | 3. Quicklook and noise summary by rows | Same PNG and summary; added peak memory does not grow with rows |
 | 4. Tile-wise assembly for runs with `surroundings` | Radiance within 1e-6 relative of the old path, DN equal where radiance is; same bytes for 1 and 2 workers and reversed order; no scratch file grows with pixels |
 | 5. Frozen first pass and its report | `abs(dL/L) < 1e-3` against the old path on the dark and bright scenes; reported bound >= observed; runs under the threshold give identical bytes and are within 3 % in time |
 | 6. Blur halo, view layers, glint, live picture | Each layer equal to the old path within 1e-6 relative (noise from the same seeds) |
 | 7. 4000 x 4000 acceptance (by hand, `slow`) | Peak disk <= final product + 1 GB; peak memory <= the estimate and <= 6 GB (5 bands); 1 sample per pixel is enough |
+| 8. Later, only if wanted: raise the 32 GiB layer limit | A product with a layer above 32 GiB is written, read, pictured and summarised with peak memory that does not grow with its rows |
+
+**Raising the 32 GiB limit** first needs every reader of a product to read in windows: the
+quicklook's three bands, the noise summary, `products._relative_noise` and `_label_plane`,
+`factory.chip` (all in section 5), the `job_picture` cap, and `read_zarr` with `mmap=False`,
+which fills a whole layer in memory. Only then may `ReadLimits.max_layer_bytes` grow; the
+planning refusal of step 1 reads the same value. Untrusted input keeps a tight limit.
