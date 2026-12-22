@@ -32,6 +32,7 @@ compare it with the data it meant to write.
 
 import bisect
 import difflib
+import itertools
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -55,6 +56,10 @@ __all__ = [
     "reconcile",
     "render",
 ]
+
+
+_MAX_MATCHED_PAIRS = 250_000
+"""Most (old item, new item) pairs compared to find which list items stayed."""
 
 
 class UnsupportedLayout(Exception):  # noqa: N818 - an internal signal, never raised to a caller
@@ -386,11 +391,9 @@ def reconcile(slot: Slot, value: object) -> None:
                 node.keys[key] = Slot(fresh(item))
     elif node.kind == "seq" and isinstance(value, list):
         old = node.items
-        matcher = difflib.SequenceMatcher(
-            None, [_key(plain(s.node)) for s in old], [_key(v) for v in value], autojunk=False
-        )
+        opcodes = _align([_key(plain(s.node)) for s in old], [_key(v) for v in value])
         items: list[Slot] = []
-        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        for tag, i1, i2, j1, j2 in opcodes:
             if tag == "equal":
                 items += old[i1:i2]
                 continue
@@ -407,6 +410,27 @@ def reconcile(slot: Slot, value: object) -> None:
         and _same_scalar(node.value, value)
     ):
         slot.node = fresh(value)
+
+
+def _align(old: list[str], new: list[str]) -> list[tuple[str, int, int, int, int]]:
+    """Opcodes (as :class:`difflib.SequenceMatcher` gives them) that turn ``old`` into ``new``.
+    Lists come from untrusted patches and matching is quadratic at worst, so long differing
+    middles are paired by position."""
+    start = 0
+    while start < min(len(old), len(new)) and old[start] == new[start]:
+        start += 1
+    end = 0
+    while end < min(len(old), len(new)) - start and old[-1 - end] == new[-1 - end]:
+        end += 1
+    i2, j2 = len(old) - end, len(new) - end
+    middle = [("replace", start, i2, start, j2)]
+    if (i2 - start) * (j2 - start) <= _MAX_MATCHED_PAIRS:
+        matcher = difflib.SequenceMatcher(None, old[start:i2], new[start:j2], autojunk=False)
+        middle = [
+            (tag, a + start, b + start, c + start, d + start)
+            for tag, a, b, c, d in matcher.get_opcodes()
+        ]
+    return [("equal", 0, start, 0, start), *middle, ("equal", i2, len(old), j2, len(new))]
 
 
 # ---------------------------------------------------------------------- rendering
@@ -599,7 +623,7 @@ def _render_flow(node: Work, src: _Source) -> str:
         indent = old[-1].lead.rsplit("\n", 1)[-1]
     # Items that began a line because the one before them ends in a comment: they must go on
     # beginning one, whatever now comes before them.
-    after_comment = {id(b) for a, b in zip(old, old[1:], strict=False) if a.eol}
+    after_comment = {id(b) for a, b in itertools.pairwise(old) if a.eol}
     for index, (key, slot) in enumerate(slots):
         entry = slot.entry
         last = index == len(slots) - 1

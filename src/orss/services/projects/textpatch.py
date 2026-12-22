@@ -19,7 +19,7 @@ See :mod:`orss.services.specs.layout` for which comments belong to an entry.
 from collections.abc import Sequence
 from typing import Any, Literal
 
-from orss.services.projects.patching import apply_json_patch, parse_pointer
+from orss.services.projects.patching import iterate_json_patch, parse_pointer
 from orss.services.specs.layout import (
     Slot,
     UnsupportedLayout,
@@ -100,11 +100,17 @@ class _Patcher:
     def __init__(self, root: Slot, operations: list[Any], filled: object) -> None:
         self.root = root
         self.operations = operations
-        self.filled = filled
+        self._states = iterate_json_patch(filled, operations)
+        self._state = next(self._states)
+        self._count = 0
 
     def after(self, count: int) -> object:
-        """The filled-in document after the first ``count`` operations."""
-        return apply_json_patch(self.filled, self.operations[:count])
+        """The filled-in document after the first ``count`` operations (``count`` may only
+        grow from one call to the next; the result changes with the next call)."""
+        while self._count < count:
+            self._state = next(self._states)
+            self._count += 1
+        return self._state
 
     def parent(self, tokens: Sequence[str], count: int) -> Work | None:
         """The collection that holds ``tokens[-1]``. If the text does not write it out, the

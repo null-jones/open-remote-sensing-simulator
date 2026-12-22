@@ -59,9 +59,11 @@ def _hidden_character(kind: str, text: str, canonical: str) -> Issue | None:
     """An error for an invisible character that the canonical form does not have, so that
     comments and layout cannot carry what no value may (text that reads differently from what
     it says, or that only a program sees)."""
-    for char in sorted(set(text) - set(canonical), key=text.index):
-        if has_invisible_characters(char, keep_newlines=True) is None:
-            continue
+    found = [
+        c for c in set(text) - set(canonical) if has_invisible_characters(c, keep_newlines=True)
+    ]
+    if found:
+        char = min(found, key=text.index)
         line = text.count("\n", 0, text.index(char)) + 1
         return Issue(
             kind,

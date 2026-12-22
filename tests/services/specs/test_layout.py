@@ -493,3 +493,11 @@ def test_lines_of_untouched_entries_are_identical(
     rest = old[end:]
     if rest:
         assert new[-len(rest) :] == rest, (text, operation, new)
+
+
+def test_a_long_list_replaced_is_aligned_in_bounded_time() -> None:
+    """A hostile pair of lists must not make the matching quadratic."""
+    old = [i % 2 for i in range(9000)]
+    text = f"a: {old}  # keep\n"
+    new = _patched(text, [{"op": "replace", "path": "/a", "value": [2, *old[1:-1], 3]}])
+    assert new.endswith("  # keep\n")

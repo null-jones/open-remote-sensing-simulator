@@ -19,7 +19,7 @@ import difflib
 import json
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, NoReturn
 
@@ -31,6 +31,7 @@ __all__ = [
     "MAX_PATCH_OPERATIONS",
     "apply_json_patch",
     "apply_merge_patch",
+    "iterate_json_patch",
     "load_patch_text",
     "parse_pointer",
     "same_json",
@@ -445,6 +446,16 @@ def apply_json_patch(document: object, operations: object, *, label: str = "the 
         PatchPathError: a path does not exist (the message lists what exists at its parent).
         PatchTestFailedError: a ``test`` operation did not match.
     """
+    *_, patched = iterate_json_patch(document, operations, label=label)
+    return patched
+
+
+def iterate_json_patch(
+    document: object, operations: object, *, label: str = "the document"
+) -> Iterator[Any]:
+    """:func:`apply_json_patch` one step at a time: yields a copy of ``document``, then the
+    same copy after each operation in turn (changed in place), so that a caller can see the
+    states in between without copying each one."""
     if not isinstance(operations, list):
         raise InvalidPatchError(
             "a JSON Patch must be a list of operation objects, for example "
@@ -459,6 +470,7 @@ def apply_json_patch(document: object, operations: object, *, label: str = "the 
     nodes, size = _weigh_document(document, label)
     budget = _Budget(nodes, size, label)
     doc = copy.deepcopy(document)
+    yield doc
     for index, raw in enumerate(operations):
         spec = _operation(raw, index)
         op = _Op(index, spec["op"])
@@ -502,7 +514,7 @@ def apply_json_patch(document: object, operations: object, *, label: str = "the 
                 _check_place(tokens, _depth_of(found), op)
                 value = copy.deepcopy(found)
             doc = _add(doc, tokens, value, op, budget)
-    return doc
+        yield doc
 
 
 def _weigh_document(document: object, label: str) -> tuple[int, int]:

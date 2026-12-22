@@ -444,3 +444,22 @@ def test_a_project_made_before_opens_lists_diffs_and_restores(tmp_path: Path) ->
     assert save_document(root, "scene", "flat_site", noted, base_revision=4).created
     assert get_document(root, "scene", "flat_site").text == noted
     assert verify_project(root).ok
+
+
+# ---------------------------------------------------------------------- cost
+
+
+def test_many_operations_that_write_defaults_are_not_quadratic(root: Path) -> None:
+    """Every operation here adds a part the text leaves out."""
+    lines = ["# many", "kind: scene", "schema_version: 0"]
+    lines += ["sun: {type: angles, solar_zenith_deg: 30, solar_azimuth_deg: 180}"]
+    lines += ["ground: {material: m0, semantic_class: soil}", "materials:"]
+    lines += [f"  m{i}: {{reflectance: 0.2}}" for i in range(300)]
+    assert save_document(root, "scene", "many", "\n".join(lines) + "\n").created
+    ops = [
+        {"op": "replace", "path": f"/materials/m{i}/brdf", "value": {"type": "lambertian"}}
+        for i in range(300)
+    ]
+    ops += [{"op": "replace", "path": "/materials/m0/reflectance/value", "value": 0.4}]
+    done = patch_document(root, "scene", "many", ops)
+    assert done.valid, done.issues
