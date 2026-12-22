@@ -220,6 +220,24 @@ def _folder(openspeclib_dir: str | os.PathLike[str] | None) -> Path:
     return Path(given)
 
 
+def starter_sources(
+    openspeclib_dir: str | os.PathLike[str] | None = None, *, transmittance: bool = False
+) -> list[Path]:
+    """The release files :func:`starter_pack` (or, with ``transmittance``,
+    :func:`starter_transmittance_pack`) reads: what its result depends on besides the code and
+    the pack's committed definition.
+
+    Raises:
+        StarterPackDataError: no folder was given or files are missing.
+    """
+    definition = load_starter_definition()
+    names = definition.collections
+    if transmittance:
+        pairs = (t for c in definition.classes.values() for _, t in c.pairs)
+        names = sorted({i.split(":")[0] for i in pairs})
+    return _collection_paths(_folder(openspeclib_dir), names)
+
+
 def _listed(full: MaterialPack, wanted: dict[str, str], folder: Path) -> MaterialPack:
     """``full`` cut to the ids of ``wanted`` (id to class), each checked to be in its class."""
     present = set(full.ids)
@@ -290,7 +308,7 @@ def starter_transmittance_pack(
     definition = load_starter_definition()
     folder = _folder(openspeclib_dir)
     wanted = {t: name for name, c in definition.classes.items() for _, t in c.pairs}
-    paths = _collection_paths(folder, sorted({i.split(":")[0] for i in wanted}))
+    paths = starter_sources(folder, transmittance=True)
     base = definition.request.selection
     request = definition.request.model_copy(
         update={
