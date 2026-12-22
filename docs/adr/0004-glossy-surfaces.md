@@ -105,7 +105,9 @@ The [refractiveindex.info database](https://refractiveindex.info/about) is **CC0
 | Chromium | `main/Cr/nk/Johnson.yml`, `Rakic-BB.yml` | ranges not checked |
 | Iron (stand-in for bare steel) | `main/Fe/nk/Johnson.yml`, `Ordal.yml`, `Querry.yml` | 0.19–1.94 µm, 0.67–286 µm, 0.21–55.6 µm |
 
-These are clean, smooth metals. Weathered zinc or rusted steel are not metals optically; measured library spectra serve them better. Committing the tables needs the owner's approval to download them.
+These are clean, smooth metals. Weathered zinc or rusted steel are not metals optically; measured library spectra serve them better.
+
+**Chosen** (the owner approved the download and the files in the repository, 2026-12-22; commit and checksums in `src/orss/render/optical_data/README.md`): the four Rubin glasses; aluminium Rakić; chromium Rakić-BB; iron Querry; **zinc Querry** instead of Werner, because it covers 2500 nm; stainless steel Karlsson-austenitic.
 
 ## 6. Acceptance tests
 
@@ -142,7 +144,7 @@ These are clean, smooth metals. Weathered zinc or rusted steel are not metals op
 
 - **Accepted:** caustic roughening to `alpha` 0.1 after a diffuse bounce, with the test, provenance and notes of section 2.
 - **Accepted for now:** thin pane over a dark interior, no real transmission.
-- **Open:** downloading the CC0 tables (asked of the owner). Until then only the published glass formula is built in.
+- **Accepted:** the CC0 tables of section 5 are in the package (2026-12-22).
 - 1.15b starts when layered surfaces are on main, since both change the renderer's materials.
 
 ## Note, 2026-12-22 (WP-1.15b)

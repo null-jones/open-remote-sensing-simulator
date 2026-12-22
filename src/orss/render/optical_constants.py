@@ -1,16 +1,19 @@
-"""Refractive indices: the clear soda-lime glass built in, and a reader for more.
+"""Refractive indices: the tables of the package, and a reader for more.
 
 The reader takes the YAML form of the refractiveindex.info database (M. N. Polyanskiy, Sci.
 Data 11, 94, 2024; CC0 1.0): blocks of ``tabulated nk``, ``tabulated n``, ``tabulated k`` and
 ``formula 5``, wavelengths in micrometres. The file is untrusted: it is size-limited, only
-strings, lists and mappings are built from it, and nothing in it is evaluated. No tables of
-the database are part of this repository (``docs/physics/optics.md``).
+strings, lists and mappings are built from it, and nothing in it is evaluated. The package
+holds unchanged copies of nine entries, which :func:`named_constants` reads
+(``optical_data/README.md``, ``docs/physics/optics.md``).
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import lru_cache
+from importlib.resources import files
 from pathlib import Path
 
 import numpy as np
@@ -21,9 +24,12 @@ from orss._fsutil import read_untrusted
 from orss.errors import RenderError
 
 __all__ = [
+    "NAMED_CONSTANTS",
     "SODA_LIME_GLASS",
+    "NamedConstants",
     "OpticalConstants",
     "load_optical_constants",
+    "named_constants",
     "parse_optical_constants",
 ]
 
@@ -254,3 +260,72 @@ def load_optical_constants(
     except UnicodeDecodeError as exc:
         raise _bad(path.name, "not UTF-8") from exc
     return parse_optical_constants(text, name=path.stem, licence=licence, transparent=transparent)
+
+
+@dataclass(frozen=True)
+class NamedConstants:
+    """One of the package's tables: what it is, its file under ``optical_data`` and whom to cite."""
+
+    label: str
+    file: str
+    citation: str
+
+
+_RUBIN = (
+    "M. Rubin, Optical properties of soda lime silica glasses, "
+    "Sol. Energy Mater. 12, 275-288 (1985)"
+)
+
+#: the tables of the package by the name scene documents use for them
+NAMED_CONSTANTS: dict[str, NamedConstants] = {
+    "glass_clear": NamedConstants(
+        "clear soda-lime glass", "glass/soda-lime-Rubin-clear.yml", _RUBIN
+    ),
+    "glass_low_iron": NamedConstants(
+        "low-iron soda-lime glass", "glass/soda-lime-Rubin-lowiron.yml", _RUBIN
+    ),
+    "glass_green": NamedConstants(
+        "green soda-lime glass", "glass/soda-lime-Rubin-green.yml", _RUBIN
+    ),
+    "glass_grey": NamedConstants("grey soda-lime glass", "glass/soda-lime-Rubin-grey.yml", _RUBIN),
+    "aluminium": NamedConstants(
+        "aluminium",
+        "metal/Al-Rakic.yml",
+        "A. D. Rakic, Appl. Opt. 34, 4755-4767 (1995)",
+    ),
+    "chromium": NamedConstants(
+        "chromium",
+        "metal/Cr-Rakic-BB.yml",
+        "A. D. Rakic et al., Appl. Opt. 37, 5271-5283 (1998)",
+    ),
+    "iron": NamedConstants(
+        "iron",
+        "metal/Fe-Querry.yml",
+        "M. R. Querry, Contractor Report CRDC-CR-85034 (1985)",
+    ),
+    "zinc": NamedConstants(
+        "zinc",
+        "metal/Zn-Querry.yml",
+        "M. R. Querry, Contractor Report CRDEC-CR-88009 (1987)",
+    ),
+    "stainless_steel": NamedConstants(
+        "austenitic stainless steel",
+        "metal/stainless-steel-Karlsson-austenitic.yml",
+        "B. Karlsson and C. G. Ribbing, J. Appl. Phys. 53, 6340-6346 (1982)",
+    ),
+}
+
+
+@lru_cache(maxsize=len(NAMED_CONSTANTS))
+def named_constants(name: str) -> OpticalConstants:
+    """The table of :data:`NAMED_CONSTANTS` called ``name``; NaN outside its range.
+
+    Raises:
+        RenderError: there is no table of that name.
+    """
+    entry = NAMED_CONSTANTS.get(name)
+    if entry is None:
+        raise _bad(name, f"not one of {', '.join(sorted(NAMED_CONSTANTS))}")
+    text = files("orss.render").joinpath("optical_data", entry.file).read_text("utf-8")
+    parsed = parse_optical_constants(text, name=name, licence="CC0-1.0")
+    return replace(parsed, name=entry.label, source=entry.citation)

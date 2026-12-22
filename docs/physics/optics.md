@@ -26,6 +26,20 @@ Not modelled: polarisation of the incoming light, coatings, thin-film colours.
 |---|---|---|---|
 | Real index of clear soda-lime glass, 0.31–4.6 µm: `n = 1.5130 − 0.003169λ² + 0.003962λ⁻²`, λ in µm | `SODA_LIME_GLASS` | M. Rubin, Solar Energy Materials 12, 275–288 (1985) | A published formula, cited |
 
-**No tables are in the repository.** The built-in glass has `k = 0`, so it overstates transmittance, most near 1000 nm, where 4 mm of real clear glass absorbs roughly a fifth. Its reflectance from the front face is unaffected.
+**Tables of the package** (approved by the owner, 2026-12-22): unchanged copies of nine entries of the [refractiveindex.info database](https://refractiveindex.info/about) (M. N. Polyanskiy, Sci. Data 11, 94, 2024; CC0 1.0), in `src/orss/render/optical_data/` with their commit and checksums. `named_constants(name)` reads them.
 
-The reader takes files of the [refractiveindex.info database](https://refractiveindex.info/about) (M. N. Polyanskiy, Sci. Data 11, 94, 2024), released under CC0 1.0: `tabulated nk`, `tabulated n`, `tabulated k` and `formula 5` blocks. Committing any of its tables waits for the owner's approval; each then gets a row here.
+| Name | Material | Source | Range, nm |
+|---|---|---|---|
+| `glass_clear`, `glass_low_iron` | Soda-lime glass | Rubin 1985 (dispersion formula and `k` table) | 310–4600 |
+| `glass_green`, `glass_grey` | Tinted soda-lime glass | Rubin 1985 | 320–4600 |
+| `aluminium` | Aluminium | Rakić 1995 | 0.12–200 000 |
+| `chromium` | Chromium | Rakić et al. 1998 | 248–61 992 |
+| `iron` | Iron | Querry 1985 | 210–55 556 |
+| `zinc` | Zinc | Querry 1987 | 360–55 556 |
+| `stainless_steel` | Austenitic stainless steel | Karlsson and Ribbing 1982 | 200–2500 |
+
+Limits. The metals are **clean and smooth**: their reflectance is that of a fresh surface. Stainless steel was read from a figure and ends at 2500 nm. Iron stands in for bare steel. Weathered zinc and rusted steel are not metals optically and are not covered; measured library spectra serve them. Outside a table's range `n` and `k` are NaN, never extrapolated: a run that needs such a wavelength is refused (zinc below 360 nm, stainless steel above 2500 nm).
+
+The built-in `SODA_LIME_GLASS` (real index only, `k = 0`) remains for tests of the reflecting surface; it overstates transmittance, most near 1000 nm.
+
+The reader takes `tabulated nk`, `tabulated n`, `tabulated k` and `formula 5` blocks, so other entries of the database can be read from a file.
