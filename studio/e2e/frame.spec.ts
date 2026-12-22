@@ -362,8 +362,8 @@ async function byKeyboard(page: Page, request: APIRequestContext, url: string) {
 }
 
 test('focus reaches a stage whose code is still loading', async ({ page, request }) => {
-  await createProject(request, 'slow');
-  await page.goto('/p/slow/images');
+  await createProject(request, 'slow-stage');
+  await page.goto('/p/slow-stage/images');
   await page.route(/\/assets\/Runs-.*\.js$/, async (route) => {
     await new Promise((r) => setTimeout(r, 1500));
     await route.continue();

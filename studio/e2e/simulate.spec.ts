@@ -101,10 +101,10 @@ test('a run is followed: progress, one Stop that answers at once, and what was k
 });
 
 test('a queued run says so, with its place', async ({ page, request }) => {
-  await createProject(request, 'queue');
+  await createProject(request, 'in-line');
   const jobs = [];
-  for (let i = 0; i < 4; i += 1) jobs.push((await count(request, 'queue')).job_id);
-  await page.goto(`/p/queue/runs/${jobs[3]}`);
+  for (let i = 0; i < 4; i += 1) jobs.push((await count(request, 'in-line')).job_id);
+  await page.goto(`/p/in-line/runs/${jobs[3]}`);
   await expect(stageArea(page)).toContainText('Queued, number 2 in line.');
   await expect(bar(page)).toContainText('Queued, number 2 in line');
   await expect(told(page)).toHaveText('Queued');
