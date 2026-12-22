@@ -757,12 +757,14 @@ def _houses(
     for plot in site.buildings:
         a, b, _, d = _road_first(site, plot)
         deep, wide = math.dist(a, b), math.dist(a, d)
-        model = models[int(rng.integers(len(models)))]
+        # mostly houses: a street of mobile homes is rare
+        share = np.array([1.0 if "mobile" in m.id else 3.0 for m in models])
+        model = models[int(rng.choice(len(models), p=share / share.sum()))]
         roof = ("roof_shingle", "roof_tile", "roof_slab")[int(rng.integers(3))]
         front = unit(b, a)  # towards the road
         heading = math.degrees(math.atan2(front[1], front[0]))
-        if model.id == "mobile_home_gable":  # its long side to the road
-            heading += 90.0
+        if model.id == "mobile_home_gable":  # its long side with the door to the road
+            heading -= 90.0
             across, along = model.length_m, model.width_m
         else:
             across, along = model.width_m, model.length_m
