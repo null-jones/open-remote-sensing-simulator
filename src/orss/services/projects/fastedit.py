@@ -12,7 +12,13 @@ YAML reads the lines of the entry by themselves, and the text outside them as be
 the entry holds. That is checked for the lines before and after the edit; the small document
 must read back (before the edit) as the entry read from the whole text; the whole document with
 the new entry in it is validated, and must have the canonical form of the patched data. For
-texts up to :data:`GUARD_BYTES` the whole new text is read back too.
+texts under :data:`GUARD_BYTES` the whole new text is read back too.
+
+**Longer texts** are not read back: their guard is what is checked for every text. The bytes
+outside the entry's lines are copied, not written; the span starts a line and what follows it is
+indented no further than the entry; the entry's first line stays; the lines by themselves read as
+the entry did before the edit; and the document with the edited entry is validated whole and
+compared with the patched data.
 
 Anything else, and any doubt, is left to the usual path: ``None`` is returned.
 """

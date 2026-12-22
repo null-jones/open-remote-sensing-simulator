@@ -199,6 +199,11 @@ scene refer to; an entry written in braces or with block scalars; a text with ta
 keys or document markers; and a text the process has not read. What is stored is the same either
 way.
 
+A new text under 200 kB is also read back whole, and on any difference the usual way is taken.
+A longer one is not. It rests on the text outside the entry's lines being copied byte for byte,
+on checks that those lines are the whole entry and nothing else, and on validating the whole
+document with the edited entry in it.
+
 **Never a different meaning.** A text that was not validated exactly as it will be stored
 (normalised or patched) is parsed and validated again first; unless its canonical form is that of
 the validated document, the canonical form is stored instead and the result carries a
