@@ -2,23 +2,42 @@
 
 Boxes and planes are exact. Spheres, upright cylinders and their pairs are treated exactly
 where it matters; meshes are represented by their oriented bounding box, which is larger than
-the shape.
+the shape. An upright extruded polygon also keeps its footprint (``outlines``).
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from numpy.typing import NDArray
 
+from orss.scene.footprints import Rings, to_world
+from orss.scene.polygon import make_polygon
 from orss.scene.scatter import Bounds
-from orss.scene.spec.models import Box, Cylinder, Mesh, Plane, SceneSpec, Sphere
+from orss.scene.spec.models import (
+    Box,
+    Cylinder,
+    ExtrudedPolygon,
+    Mesh,
+    Plane,
+    SceneSpec,
+    Sphere,
+)
 
-__all__ = ["BOX", "CYLINDER", "MESH", "PLANE", "SPHERE", "Instances", "instances_of"]
+__all__ = [
+    "BOX",
+    "CYLINDER",
+    "MESH",
+    "PLANE",
+    "POLYGON",
+    "SPHERE",
+    "Instances",
+    "instances_of",
+]
 
 FloatArray = NDArray[np.float64]
 
-BOX, PLANE, SPHERE, CYLINDER, MESH = range(5)
+BOX, PLANE, SPHERE, CYLINDER, MESH, POLYGON = range(6)
 
 _SIGNS = np.array(
     [[x, y, z] for x in (-1.0, 1.0) for y in (-1.0, 1.0) for z in (-1.0, 1.0)], dtype=np.float64
@@ -41,6 +60,10 @@ class Instances:
     round_radius: FloatArray  # spheres and upright cylinders; NaN otherwise
     things: tuple[str, ...]
     """What each object is part of: its group, or its own name."""
+    translation: FloatArray = field(default_factory=lambda: np.empty((0, 3)))
+    """``(n, 3)``: each object's own ``translation_m``, which need not be its box's centre."""
+    outlines: Mapping[int, Rings] = field(default_factory=dict)
+    """The ground covered by each upright extruded polygon, by index."""
 
     def __len__(self) -> int:
         return len(self.names)
@@ -90,6 +113,7 @@ def instances_of(scene: SceneSpec, mesh_bounds: Mapping[str, Bounds]) -> Instanc
     classes: list[str] = []
     kinds: list[int] = []
     rows: list[tuple[float, ...]] = []
+    local_outlines: dict[int, Rings] = {}
     for name, obj in scene.objects.items():
         g, t = obj.geometry, obj.transform
         offset = (0.0, 0.0, 0.0)
@@ -106,6 +130,14 @@ def instances_of(scene: SceneSpec, mesh_bounds: Mapping[str, Bounds]) -> Instanc
             kind = MESH
             half = ((high[0] - low[0]) / 2, (high[1] - low[1]) / 2, (high[2] - low[2]) / 2)
             offset = ((high[0] + low[0]) / 2, (high[1] + low[1]) / 2, (high[2] + low[2]) / 2)
+        elif isinstance(g, ExtrudedPolygon):
+            shape = make_polygon(g.outer_m, g.holes_m)
+            west, south = shape.ring(0).min(axis=0).tolist()
+            east, north = shape.ring(0).max(axis=0).tolist()
+            kind = POLYGON
+            half = ((east - west) / 2, (north - south) / 2, (g.top_m - g.base_m) / 2)
+            offset = ((east + west) / 2, (north + south) / 2, (g.top_m + g.base_m) / 2)
+            local_outlines[len(names)] = Rings.of(*(shape.ring(k) for k in range(shape.rings)))
         else:
             continue
         names.append(name)
@@ -136,6 +168,14 @@ def instances_of(scene: SceneSpec, mesh_bounds: Mapping[str, Bounds]) -> Instanc
         sphere & even & np.isclose(half_array[:, 0], half_array[:, 2])
     )
     radius[is_round] = half_array[is_round, 0]
+    outlines = {
+        k: Rings(
+            to_world(rings.points, rotation[k], scale[k].tolist(), translation[k].tolist()),
+            rings.following,
+        )
+        for k, rings in local_outlines.items()
+        if upright[k]
+    }
     return Instances(
         tuple(names),
         tuple(classes),
@@ -146,4 +186,6 @@ def instances_of(scene: SceneSpec, mesh_bounds: Mapping[str, Bounds]) -> Instanc
         extent,
         radius,
         tuple(things),
+        translation,
+        outlines,
     )

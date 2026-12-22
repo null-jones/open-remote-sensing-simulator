@@ -672,6 +672,7 @@ changed once released) and may carry structured data in `details`.
 
 | Code | Error | Meaning |
 |---|---|---|
+| `polygon_invalid` | `PolygonError` | An outline or hole that does not make a solid (crossing or touching edges, too many points, a hole outside); `ring` and `point` say where. |
 | `render_error` | `RenderError` | The renderer does not do what was asked (material, camera, geometry, backend); the message names what would be valid. |
 
 **OpenStreetMap extracts**

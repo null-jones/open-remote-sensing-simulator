@@ -28,6 +28,9 @@ class GeometryProblem(_Model):
     """Objects (for ``objects_overlap``, pairs) with this problem."""
     objects: tuple[str, ...] = ()
     """The first few of them."""
+    lines: tuple[tuple[str, tuple[str, ...]], ...] = Field(default=(), exclude=True)
+    """A short line for each of the first few instances, with the objects it is about (a group
+    by its name), for the 3D view; not serialised."""
 
 
 class ObjectCounts(_Model):

@@ -4,17 +4,40 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial import cKDTree
 
+from orss.scene.footprints import (
+    Rings,
+    Work,
+    boundary_distance,
+    quad_boundary_distance,
+    quad_shared_area,
+    shared_area,
+)
 from orss.services.geometry.instances import MESH, PLANE, SPHERE, Instances
 
-__all__ = ["MAX_CANDIDATES", "depths", "flat", "near_pairs"]
+__all__ = [
+    "MAX_CANDIDATES",
+    "MAX_FOOTPRINT_WORK",
+    "depths",
+    "flat",
+    "footprint_of",
+    "meeting_footprints",
+    "near_pairs",
+]
 
 FloatArray = NDArray[np.float64]
 IndexArray = NDArray[np.intp]
 
+_CIRCLE = np.stack([np.cos(np.arange(32) * np.pi / 16), np.sin(np.arange(32) * np.pi / 16)], axis=1)
 MAX_CANDIDATES = 4_000_000
 """Most pairs compared. Beyond it the objects are piled so thickly that only a part is looked
 at, which the report says."""
 _CHUNK = 200_000
+MAX_FOOTPRINT_WORK = 100_000_000
+"""Most work on pairs of outlines (:class:`~orss.scene.footprints.Work`, a few seconds): beyond
+it the remaining pairs are not judged, which the report says."""
+_PAIR_WORK = 3_000
+"""What any pair costs besides its edges."""
+_SIGNS = np.array([[x, y, z] for x in (-1.0, 1.0) for y in (-1.0, 1.0) for z in (-1.0, 1.0)])
 
 
 def _classes(radius: FloatArray) -> list[IndexArray]:
@@ -111,6 +134,116 @@ def depths(items: Instances, i: IndexArray, j: IndexArray, tolerance_m: float) -
         push = np.minimum(high[a] - low[b], high[b] - low[a])
         result[inside] = push.min(axis=1)
     return result
+
+
+def footprint_of(items: Instances, k: int) -> Rings:
+    """The ground under object ``k``: its outline if it has one, a circle for a sphere or an
+    upright cylinder, else the convex hull of its box seen from above."""
+    found = items.outlines.get(k)
+    if found is not None:
+        return found
+    radius = items.round_radius[k]
+    if not np.isnan(radius):
+        return Rings.of(items.center[k, :2] + radius * _CIRCLE)
+    local = _SIGNS * items.half[k]
+    return Rings.of(_hull(items.center[k, :2] + local @ items.rotation[k, :2].T))
+
+
+def _hull(points: FloatArray) -> FloatArray:
+    """Convex hull, counter-clockwise (monotone chain)."""
+    ordered = sorted(set(map(tuple, np.round(points, 9).tolist())))
+    if len(ordered) < 3:
+        return np.array(ordered * 3)[:3]
+
+    def half(sequence: list[tuple[float, ...]]) -> list[tuple[float, ...]]:
+        out: list[tuple[float, ...]] = []
+        for p in sequence:
+            while len(out) > 1:
+                (ax, ay), (bx, by) = out[-2], out[-1]
+                if (bx - ax) * (p[1] - ay) - (by - ay) * (p[0] - ax) > 0:
+                    break
+                out.pop()
+            out.append(p)
+        return out[:-1]
+
+    return np.array(half(ordered) + half(ordered[::-1]))
+
+
+def _quad(rings: Rings) -> FloatArray | None:
+    """The corners of a convex four-corner footprint, counter-clockwise."""
+    p = rings.points
+    if len(p) != 4 or not np.array_equal(rings.following, (1, 2, 3, 0)):
+        return None
+    e = rings.ends - p
+    if not (np.sum(e * e, axis=1) > 0).all():
+        return None
+    turn = e[:, 0] * np.roll(e[:, 1], -1) - e[:, 1] * np.roll(e[:, 0], -1)
+    if (turn > 0).all():
+        return p
+    return p[::-1] if (turn < 0).all() else None
+
+
+def meeting_footprints(
+    items: Instances, i: IndexArray, j: IndexArray, reach: FloatArray, tolerance_m: float
+) -> tuple[IndexArray, IndexArray, FloatArray, FloatArray, int]:
+    """Judge the pairs with an outline by the ground they cover, not by their boxes.
+
+    Returns ``(i, j, reach, shared_m2, unjudged)``. Pairs with an outline whose footprints are
+    farther apart than ``tolerance_m`` are dropped (a car in the yard of an L); for the others
+    ``reach`` becomes the shared height and ``shared_m2`` the shared ground area. Pairs
+    without an outline are unchanged, with ``shared_m2`` NaN. Once
+    :data:`MAX_FOOTPRINT_WORK` is used up the remaining ``unjudged`` pairs keep their
+    ``reach`` with ``shared_m2`` 0: they can carry each other but are not called overlapping.
+    """
+    reach = reach.copy()
+    shared = np.full(len(i), np.nan)
+    keep = np.ones(len(i), bool)
+    unjudged = 0
+    if items.outlines:
+        outlined = np.zeros(len(items), bool)
+        outlined[list(items.outlines)] = True
+        low, high = items.low[:, 2], items.high[:, 2]
+        height = np.minimum(high[i], high[j]) - np.maximum(low[i], low[j])
+        chosen = np.flatnonzero((outlined[i] | outlined[j]) & (reach >= -tolerance_m))
+        cache = {int(k): footprint_of(items, int(k)) for k in np.union1d(i[chosen], j[chosen])}
+        corners = np.zeros((len(items), 4, 2))
+        quad = np.zeros(len(items), bool)
+        for k, rings in cache.items():
+            found = _quad(rings)
+            if found is not None:
+                corners[k], quad[k] = found, True
+
+        # pairs of simple shapes (most buildings of a town) all at once
+        simple = chosen[quad[i[chosen]] & quad[j[chosen]]]
+        for start in range(0, len(simple), _CHUNK // 8):
+            part = simple[start : start + _CHUNK // 8]
+            a, b = corners[i[part]], corners[j[part]]
+            area = quad_shared_area(a, b)
+            area[area < 1e-9] = 0.0
+            meets = (area > 0) | (quad_boundary_distance(a, b) <= tolerance_m)
+            keep[part] = meets
+            shared[part[meets]], reach[part[meets]] = area[meets], height[part[meets]]
+
+        work = Work(MAX_FOOTPRINT_WORK)
+        for n in chosen[~(quad[i[chosen]] & quad[j[chosen]])].tolist():
+            one, two = cache[int(i[n])], cache[int(j[n])]
+            apart = np.maximum(
+                two.points.min(axis=0) - one.points.max(axis=0),
+                one.points.min(axis=0) - two.points.max(axis=0),
+            )
+            if apart.max() > tolerance_m:
+                keep[n] = False
+                continue
+            both = shared_area(one, two, work) if work.spend(_PAIR_WORK) else float("nan")
+            if both == 0 and not work.spend(len(one.points) * len(two.points)):
+                both = float("nan")
+            if np.isnan(both):
+                shared[n], unjudged = 0.0, unjudged + 1
+            elif both > 0 or boundary_distance(one, two) <= tolerance_m:
+                shared[n], reach[n] = both, height[n]
+            else:
+                keep[n] = False
+    return i[keep], j[keep], reach[keep], shared[keep], unjudged
 
 
 def flat(items: Instances) -> NDArray[np.bool_]:

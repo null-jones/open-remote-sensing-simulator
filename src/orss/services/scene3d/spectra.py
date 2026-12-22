@@ -8,9 +8,11 @@ visible, whatever wavelengths the sensor has.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import math
 import os
+import threading
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -21,7 +23,8 @@ from orss.errors import OrssError
 from orss.instrument.spec.models import CORE_SUPPORT_LOG2
 from orss.render.scene import draw_spectrum
 from orss.scene.layered import CompiledMaterial
-from orss.services.material_library import building
+from orss.services.material_library import MaterialLibraryBuilding, building
+from orss.services.pack_cache import starter_pack_cached
 from orss.services.run.materials import RunSpectra
 from orss.services.run.plan import MATERIAL_PACK_VARIABLE, open_materials
 from orss.services.specs.crosscheck import RunBundle
@@ -46,21 +49,42 @@ def pack_identity() -> tuple[str, ...]:
     return path, stamp, os.environ.get(_OPENSPECLIB, "")
 
 
+_opening = threading.Lock()
+
+
+def _will_build(identity: tuple[str, ...]) -> bool:
+    """Whether opening the pack takes the minute of a build, not the moment of a read."""
+    if identity[0] or not identity[2]:
+        return False
+    try:
+        return not starter_pack_cached()
+    except (OrssError, OSError):
+        return False  # opening it says what is wrong
+
+
 @functools.lru_cache(maxsize=2)
 def _open(identity: tuple[str, ...]) -> object:
-    if identity[0] or not identity[2]:
-        return open_materials(None)
-    with building():
+    with building() if _will_build(identity) else contextlib.nullcontext():
         return open_materials(None)
 
 
 def configured_pack() -> tuple[object | None, str | None]:
     """The server's material pack and ``None``, or ``None`` and, if one is configured but
-    cannot be read, why. Neither is set: ``(None, None)``."""
+    cannot be read, why. Neither is set: ``(None, None)``.
+
+    One thread opens at a time, so that a pack is built once however many views ask for it.
+
+    Raises:
+        MaterialLibraryBuilding: another thread is opening the pack; ask again shortly.
+    """
+    if not _opening.acquire(blocking=False):
+        raise MaterialLibraryBuilding
     try:
         return _open(pack_identity()), None
     except (OrssError, OSError) as exc:
         return None, str(exc)
+    finally:
+        _opening.release()
 
 
 def run_draws(
