@@ -35,6 +35,8 @@ A critical review of the whole project ([docs/reviews/2026-12-21-critical-review
 | WP-1.10a Walking skeleton | `orss run examples/...` writes a cube, a picture and labels; an asymmetric scene proves orientation from the sun direction to the written file | 1.12, 1.5b | A |
 | WP-1.10b L1 suite and report | One command produces the validation report. **M1: the owner looks at images** | 1.10a | A |
 | WP-1.4k Gas and scattering in runs | `orss run` uses the scattering atmosphere with the gas table; absorption bands agree with a hand calculation for a satellite and a drone; results cached safely | 1.4j, 1.9b, 1.10a | A |
+| WP-1.9c Measured sun | Runs can use the measured solar spectrum (TSIS-1 HSRS, fetched by each user, never bundled); wavelengths converted from vacuum to air where the rest of the simulator uses air; Fraunhofer lines appear at the right place and depth for a 1 nm and a 5 nm sensor | 1.4k | A |
+| WP-1.15 Glass and bare metal | Windows, windscreens and bare metal reflect the sky and the sun by Fresnel's equations with a roughness, checked against closed forms | 1.5b | A |
 | WP-1.14 View angle over the frame | Atmosphere and sensor geometry vary over a wide image instead of one angle per frame; pushbroom lines have their own position | 1.10a, 1.4k | A |
 
 **Realism of surfaces** ([ADR-0002](adr/0002-surface-variation.md); owner's request of 2026-12-21, runs beside M2)
@@ -63,6 +65,17 @@ A critical review of the whole project ([docs/reviews/2026-12-21-critical-review
 | WP-2.3b Interactive 3D view | The Studio shows a scene in 3D in natural colour, for checking (owner's request of 2026-12-21): the same geometry the simulator renders, colours from the spectra, worn ground as a texture, the scene's real sun, a "view from the sensor", click an object to identify it. Marked as a preview, beside the last simulated picture | 2.3a; mesh files need 1.5b | B |
 | WP-2.7 Mini dataset | 100 labelled chips from one command, throughput measured, then a small train-on-synthetic pilot | 2.0 | A |
 | WP-2.8 First real comparison, 10 assets | A uniform Sentinel-2 site compared with the real product; ten assets seen through the renderer | 1.9, 2.0 | A |
+
+**Real places: terrain and OpenStreetMap** (owner's request of 2026-12-21; design starts now, building starts after M1, beside M2)
+
+| Package | Testable outcome | Needs | Tier |
+|---|---|---|---|
+| WP-2.9a Georeferencing and terrain design | A decision record: how a scene is tied to a place on Earth (origin, coordinate system, local east-north-up frame, size at which curvature matters), heights above geoid or ellipsoid, what "altitude" of a sensor means over uneven ground, how layered surfaces, markings, object placement, labels, surroundings and the atmosphere behave on terrain, and which libraries read the files within the licence rules (Shapely and the usual GDAL wheels carry GEOS, which is LGPL) | nothing | A |
+| WP-2.9b Load a DEM | A scene names an elevation file (GeoTIFF, including cloud-optimised), checked against a hash; missing cells, units, vertical datum and cell registration handled explicitly. Rendered as the ground: a tilted plane equals the closed-form plate, a ridge casts the computed shadow, a valley sees the computed share of sky, slopes agree with an independent method. Objects, roads and markings follow the ground | 2.9a, 1.13c | A |
+| WP-2.9c Terrain for users | Import, checks and preview on the command line, over HTTP and MCP, in the plan view and the 3D view; the run says which elevation was used and its resolution against the pixel size | 2.9b, 2.3b | B |
+| WP-2.10a Read OpenStreetMap | A saved extract (OSM XML, Overpass JSON or PBF) becomes buildings, roads, paths, parking, land use, water and trees in local metres; hostile or broken files refused; attribution and the ODbL notice carried along | 2.9a | B |
+| WP-2.10b Scenes from OpenStreetMap | An area becomes an ordinary, editable scene document: buildings with their height, levels and roof shape, roads with width, surface and markings, car parks and lawns through the existing recipes inside their real outlines, trees and cars from the asset library, on flat ground or a DEM. Everything the map does not say (heights, materials, wear) is drawn from stated defaults and marked as assumed. Judged against aerial photographs of the same place | 2.10a, 1.13g, 1.13h; terrain needs 2.9b | A |
+| WP-2.10c OpenStreetMap for users | "Make a scene of this place" from a bounding box or a name, on the command line, through MCP and on a map in the Studio; data are fetched only when the user asks, within the service's usage policy, and kept for reuse | 2.10b | B |
 
 **Deferred until after M2:** editing by dragging in the 3D view, sensor designer and comparison views; OpenUSD (the YAML scene spec and glTF are enough until M3); asset breadth beyond ten. **Cut:** the engine comparison and Godot work, Pyxel integration, and the custom GPU renderer unless WP-1.5a fails.
 
