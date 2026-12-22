@@ -5,7 +5,10 @@ Each cell is split into two triangles along the diagonal from its north-west to 
 south-east post, anticlockwise seen from above. Heights, normals, slopes and the filled mask
 are all taken from those triangles, so that what is placed on the ground meets the ground that
 is rendered. ``z`` is the height in the grid's vertical datum minus the *reference level*, the
-height of the ground at the origin.
+height of the ground at the origin in the unthinned mesh: after thinning, ``height(0, 0)``
+is near zero but not zero.
+
+Beyond the mesh there is no ground.
 """
 
 from __future__ import annotations
@@ -29,8 +32,17 @@ MAX_TRIANGLES = 4_000_000
 (``orss.render.renderer``), or 1415 posts square."""
 
 MAX_POSTS = 25_000_000
-"""Most posts a surface is built from, before thinning (5000 square, 150 km at 30 m): each
-takes about 100 bytes while the mesh is built and checked."""
+"""Most posts a surface is built from, before thinning: each takes about 100 bytes while the
+mesh is built and checked. 5000 posts square, more than :data:`MAX_HALF_WIDTH_M` allows at
+30 m spacing."""
+
+MAX_HALF_WIDTH_M = 50_000.0
+"""Farthest a post, or ``extent_m``, may be from the origin in x or y (ADR-0003, decision 1:
+beyond it the flat frame's drop and tilt are too large)."""
+
+MAX_FILLED_POSTS = 250_000
+"""Most posts that are filled in: their equations are solved directly, which grows faster than
+their number."""
 
 MAX_THINNING_STEP = 64
 MAX_SHADOW_MARGIN_M = 5000.0
@@ -38,6 +50,9 @@ MAX_SHADOW_MARGIN_M = 5000.0
 #: how far outside a triangle, in barycentric units, a point may be and still be on it:
 #: rounding only (0.3 micrometres on a 30 m cell)
 _EDGE = 1e-8
+#: how far beyond the grid's first and last posts, in cells, an area or a query may reach:
+#: rounding only (30 micrometres on a 30 m cell)
+_SLACK = 1e-6
 _NEIGHBOURS = ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1))
 _CHUNK = 2**18
 
@@ -95,6 +110,12 @@ class TerrainSurface:
         """Triangles of the mesh."""
         rows, cols = self.filled.shape
         return int(2 * (rows - 1) * (cols - 1))
+
+    @property
+    def half_width_m(self) -> float:
+        """Farthest post from the origin in x or y, metres; above 10 km a run should warn of
+        the frame's drop and tilt (ADR-0003, decision 1)."""
+        return float(np.abs(self.vertices_m[..., :2]).max())
 
     def vertices(self) -> FloatArray:
         """``(rows * cols, 3)`` vertex positions, metres, row by row."""
@@ -171,8 +192,14 @@ class TerrainSurface:
         normal = np.empty((x.size, 3))
         filled = np.empty(x.size, dtype=bool)
         rows, cols = self.filled.shape
+        low = self.vertices_m[..., :2].min(axis=(0, 1))
+        high = self.vertices_m[..., :2].max(axis=(0, 1))
         for part in _chunks(x.size):
             px, py = x[part], y[part]
+            # far points never reach the projections, which have limits of their own
+            far = (px < low[0] - 1) | (px > high[0] + 1) | (py < low[1] - 1) | (py > high[1] + 1)
+            px = np.where(far, self.vertices_m[0, 0, 0], px)
+            py = np.where(far, self.vertices_m[0, 0, 1], py)
             # the grid's own coordinates give the cell, to within the bend of its edges
             column_x, row_y = self._grid_coordinates(px, py)
             row = np.floor(np.interp(-row_y, -self.row_y, np.arange(rows))).astype(np.int64)
@@ -190,8 +217,13 @@ class TerrainSurface:
                 score[bad[better]] = other[better]
                 corners[bad[better]] = their[better]
                 bad = bad[score[bad] < -_EDGE]
+            # between an outer chord of the mesh and the grid's curved side: the nearest
+            # triangle's plane
+            bad = bad[~self._in_grid(column_x[bad], row_y[bad])]
+            bad = np.union1d(bad, np.flatnonzero(far))
             if bad.size and not outside_nan:
                 first = bad[0]
+                px, py = x[part], y[part]
                 raise OutsideTerrainError(
                     "x_m", f"({px[first]:.3f}, {py[first]:.3f}) is not on the terrain"
                 )
@@ -204,6 +236,15 @@ class TerrainSurface:
             filled[part] = self.filled.ravel()[corners].any(axis=1)
         return height, normal, filled
 
+    def _in_grid(self, column_x: FloatArray, row_y: FloatArray) -> NDArray[np.bool_]:
+        x, y = self.column_x, self.row_y
+        west, east = x[0] - _SLACK * (x[1] - x[0]), x[-1] + _SLACK * (x[-1] - x[-2])
+        north, south = y[0] + _SLACK * (y[0] - y[1]), y[-1] - _SLACK * (y[-2] - y[-1])
+        out: NDArray[np.bool_] = (
+            (column_x >= west) & (column_x <= east) & (row_y <= north) & (row_y >= south)
+        )
+        return out
+
     def _grid_coordinates(self, x: FloatArray, y: FloatArray) -> tuple[FloatArray, FloatArray]:
         latitude, longitude = self.frame.from_local(x, y)
         if self.crs.zone is None:
@@ -212,19 +253,43 @@ class TerrainSurface:
         return utm_projection(self.crs.zone, south=self.crs.south).forward(latitude, longitude)
 
 
-def shadow_margin_m(relief_m: float, sun_elevation_deg: float) -> float:
-    """How far beyond the image terrain must reach for its shadows:
-    ``min(relief / tan(sun elevation), 5000 m)``.
+@dataclass(frozen=True)
+class ShadowMargin:
+    """How far beyond the image terrain should reach for its shadows.
+
+    Attributes:
+        margin_m: what to ask for: ``needed_m``, but at most 5000 m.
+        needed_m: ``relief / tan(sun elevation)``, infinite with the sun at or below the
+            horizon.
+    """
+
+    margin_m: float
+    needed_m: float
+
+    @property
+    def capped(self) -> bool:
+        """Whether ground farther than ``margin_m`` could still shade the image."""
+        return self.needed_m > self.margin_m
+
+
+def shadow_margin_m(relief_m: float, sun_elevation_deg: float) -> ShadowMargin:
+    """The margin for shadows: ``min(relief / tan(sun elevation), 5000 m)``, and the uncapped
+    distance.
 
     Args:
-        relief_m: highest minus lowest ground, metres, >= 0.
-        sun_elevation_deg: in [-90, 90]; at or below the horizon the margin is the limit.
+        relief_m: the highest ground within the margin minus the lowest ground in the image,
+            metres, >= 0.
+        sun_elevation_deg: in [-90, 90].
     """
     relief = scalar("relief_m", relief_m, 0.0, 1e5)
     elevation = scalar("sun_elevation_deg", sun_elevation_deg, -90.0, 90.0)
-    if elevation <= 0.0:
-        return MAX_SHADOW_MARGIN_M if relief > 0.0 else 0.0
-    return min(relief / math.tan(math.radians(elevation)), MAX_SHADOW_MARGIN_M)
+    if relief == 0.0:
+        needed = 0.0
+    elif elevation <= 0.0:
+        needed = math.inf
+    else:
+        needed = relief / math.tan(math.radians(elevation))
+    return ShadowMargin(min(needed, MAX_SHADOW_MARGIN_M), needed)
 
 
 def geographic_box(
@@ -255,15 +320,19 @@ def build_terrain(
         grid: from :func:`orss.geo.read_elevation`.
         frame: the scene's origin, which the mesh must cover.
         extent_m: ``(x_min, y_min, x_max, y_max)`` that the mesh must cover, metres, margin
-            included (see :func:`shadow_margin_m`); ``None`` keeps the whole grid.
+            included (see :func:`shadow_margin_m`); ``None`` keeps the whole grid. Neither it
+            nor any post kept may be more than :data:`MAX_HALF_WIDTH_M` from the origin.
         fill_holes_m: fill holes of missing posts up to this width, metres; ``None`` refuses
             any missing post in the area. The width of a hole is twice the greatest distance
-            from one of its posts to the nearest known post, less one post spacing. Filled
+            from one of its posts to the nearest known post, less one post spacing, which is
+            its width to within about one spacing. At most :data:`MAX_FILLED_POSTS`. Filled
             heights solve Laplace's equation from the surrounding posts, which reproduces a
             plane exactly. A hole at the edge of the grid is never filled.
         max_triangles: the mesh is thinned until it has no more (see :class:`Thinning`).
-        max_error_m: also thin as far as this vertical error allows; the bound is checked at
-            every original post. Thinned heights are means over a window centred on each kept
+        max_error_m: also thin as far as this vertical error allows: the largest vertical
+            distance between the thinned and the unthinned mesh. Steps are tried one by one
+            up to 64 and the search stops at the first that is too coarse, although a longer
+            one might happen to fit. Thinned heights are means over a window centred on each kept
             post, shrunk symmetrically at the edges, so a plane stays itself.
 
     Raises:
@@ -271,10 +340,15 @@ def build_terrain(
             many posts, or ``max_triangles`` cannot be met within ``max_error_m``.
         InvalidGeoValueError: a bad argument.
     """
-    if isinstance(max_triangles, bool) or max_triangles < 2:
+    whole = isinstance(max_triangles, int | np.integer) and not isinstance(max_triangles, bool)
+    if not whole or max_triangles < 2:
         raise InvalidGeoValueError("max_triangles", "must be an integer of at least 2")
     if max_error_m is not None:
         max_error_m = scalar("max_error_m", max_error_m, 0.0, 1e4)
+    if extent_m is not None:
+        if len(extent_m) != 4:
+            raise TerrainError("extent_m", "must be (x_min, y_min, x_max, y_max)")
+        _within_limit("reaches", np.array(_rectangle(extent_m)))
     rows, cols = _window(grid, frame, extent_m)
     count = (rows.stop - rows.start) * (cols.stop - cols.start)
     if count > MAX_POSTS:
@@ -285,6 +359,8 @@ def build_terrain(
     column_x = grid.x[cols]
     row_y = grid.y[rows]
     vertices = _project(grid.crs, frame, column_x, row_y, elevation)
+
+    _within_limit("has posts", vertices[..., :2])
 
     full = TerrainSurface(
         frame=frame,
@@ -324,6 +400,16 @@ def build_terrain(
         filled_posts=full.filled_posts,
         source_sha256=grid.sha256,
     )
+
+
+def _within_limit(what: str, xy_m: FloatArray) -> None:
+    far = float(np.abs(xy_m).max())
+    if far > MAX_HALF_WIDTH_M:
+        raise TerrainError(
+            "extent_m",
+            f"{what} {far / 1000:.3f} km from the origin in x or y; the limit is "
+            f"{MAX_HALF_WIDTH_M / 1000:g} km: ask for a smaller extent_m",
+        )
 
 
 def _points(x_m: ArrayLike, y_m: ArrayLike) -> list[FloatArray]:
@@ -418,8 +504,7 @@ def _window(
         ((grid.y_first - y) / grid.y_step, height),
         ((x - grid.x_first) / grid.x_step, width),
     ):
-        # a thousandth of a cell of slack: far above the bend of an edge
-        if values.min() < -1e-3 or values.max() > size - 1 + 1e-3:
+        if values.min() < -_SLACK or values.max() > size - 1 + _SLACK:
             raise TerrainError(
                 "extent_m",
                 "is not covered by the elevation grid; read a larger crop or ask for less",
@@ -454,6 +539,7 @@ def _without_holes(
 ) -> tuple[FloatArray, NDArray[np.bool_]]:
     """The window's elevations with no NaN, and which of them were filled."""
     window = grid.elevation_m[rows, cols]
+    _no_infinities(window)
     missing = np.isnan(window)
     if not missing.any():
         return window.astype(np.float64), np.zeros(window.shape, dtype=bool)
@@ -466,16 +552,31 @@ def _without_holes(
         )
     limit = scalar("fill_holes_m", fill_holes_m, 0.0, 1e5)
     row_m, col_m = _spacing_m(grid, frame, rows, cols)
-    # look far enough around the window to see the whole of any hole narrow enough to fill
-    pad = math.ceil(min(limit / min(row_m, col_m), float(max(grid.elevation_m.shape)))) + 2
-    top, left = max(rows.start - pad, 0), max(cols.start - pad, 0)
-    around = np.array(
-        grid.elevation_m[top : rows.stop + pad, left : cols.stop + pad], dtype=np.float64
-    )
-    holes = np.isnan(around)
-    labels, _ = ndimage.label(holes, structure=np.ones((3, 3)))
-    inside = (slice(rows.start - top, rows.stop - top), slice(cols.start - left, cols.stop - left))
-    wanted = np.unique(labels[inside][holes[inside]])
+    # look around the window, farther until every hole that touches it is seen whole
+    height, width = grid.elevation_m.shape
+    pad = math.ceil(min(limit / min(row_m, col_m), float(max(height, width)))) + 2
+    while True:
+        top, left = max(rows.start - pad, 0), max(cols.start - pad, 0)
+        bottom, right = min(rows.stop + pad, height), min(cols.stop + pad, width)
+        around = np.array(grid.elevation_m[top:bottom, left:right], dtype=np.float64)
+        holes = np.isnan(around)
+        labels, _ = ndimage.label(holes, structure=np.ones((3, 3)))
+        inside = (
+            slice(rows.start - top, rows.stop - top),
+            slice(cols.start - left, cols.stop - left),
+        )
+        touching = np.unique(labels[inside][holes[inside]])
+        cuts = (
+            (top > 0, labels[0]),
+            (bottom < height, labels[-1]),
+            (left > 0, labels[:, 0]),
+            (right < width, labels[:, -1]),
+        )
+        if not any(cut and np.isin(touching, side).any() for cut, side in cuts):
+            break
+        pad *= 2
+    _no_infinities(around)
+    wanted = touching
     edge = np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]])
     distance = ndimage.distance_transform_edt(holes, sampling=(row_m, col_m))
     widths = 2.0 * np.asarray(ndimage.maximum(distance, labels, wanted)) - min(row_m, col_m)
@@ -489,6 +590,12 @@ def _without_holes(
             f"reach the edge of the grid ({told})",
         )
     unknown = np.isin(labels, wanted)
+    if (count := int(unknown.sum())) > MAX_FILLED_POSTS:
+        raise TerrainError(
+            "fill_holes_m",
+            f"would fill {count} posts; the limit is {MAX_FILLED_POSTS}: ask for a smaller area "
+            "or use a more complete elevation file",
+        )
     _fill(around, unknown, row_m, col_m)
     return around[inside], unknown[inside].copy()
 
@@ -515,7 +622,12 @@ def _fill(values: FloatArray, unknown: NDArray[np.bool_], row_m: float, col_m: f
         (np.concatenate(weight), (np.concatenate(at), np.concatenate(to))),
         shape=(row.size, row.size),
     )
-    values[row, col] = np.atleast_1d(spsolve(matrix, right_hand))
+    values[row, col] = np.atleast_1d(spsolve(matrix, right_hand, permc_spec="MMD_AT_PLUS_A"))
+
+
+def _no_infinities(elevation_m: NDArray[np.floating]) -> None:
+    if (count := int(np.isinf(elevation_m).sum())) > 0:
+        raise TerrainError("elevation_m", f"has {count} infinite heights; a missing post is NaN")
 
 
 def _project(
@@ -580,7 +692,10 @@ def _error(
     cols: NDArray[np.int64],
     stop_above: float,
 ) -> float:
-    """Largest vertical distance from a post of ``vertices`` to the thinned mesh."""
+    """Largest vertical distance between the mesh of ``vertices`` and the thinned one.
+
+    Both are linear between the places where their edges cross, so it is enough to look at the
+    posts and where a thinned diagonal crosses an edge of the full mesh."""
     height, width = vertices.shape[:2]
     cell_row = np.clip(np.searchsorted(rows, np.arange(height), "right") - 1, 0, len(rows) - 2)
     cell_col = np.clip(np.searchsorted(cols, np.arange(width), "right") - 1, 0, len(cols) - 2)
@@ -597,8 +712,40 @@ def _error(
         _, corners = _in_cell(thinned, row, col, x, y)
         at = _plane_z(flat[corners[:, 0]], flat[corners[:, 1]], flat[corners[:, 2]], x, y)
         worst = max(worst, float(np.abs(at - z).max()))
-        if worst > stop_above:
-            break
+        if not worst <= stop_above:
+            return worst
+    return float(max(worst, _diagonal_error(vertices[..., 2], thinned[..., 2], rows, cols)))
+
+
+def _diagonal_error(
+    full_z: FloatArray, thin_z: FloatArray, rows: NDArray[np.int64], cols: NDArray[np.int64]
+) -> float:
+    """The largest difference along the thinned diagonals that do not run through posts: those
+    of cells that are not square (in the last row or column)."""
+    worst = 0.0
+    tall, wide = np.diff(rows), np.diff(cols)
+    for p in np.unique(tall).tolist():
+        for q in np.unique(wide).tolist():
+            if p == q:
+                continue
+            # where r = t p, c = t q or r - c are whole numbers
+            t = np.unique(
+                np.concatenate([np.arange(1, n) / n for n in (p, q, abs(p - q)) if n > 1] or [[]])
+            )
+            a, b = np.flatnonzero(tall == p), np.flatnonzero(wide == q)
+            r, c = t * p, t * q
+            i = np.minimum(r.astype(np.int64), p - 1)
+            j = np.minimum(c.astype(np.int64), q - 1)
+            fr, fc = r - i, c - j
+            top, left = rows[a][:, None, None] + i, cols[b][None, :, None] + j
+            nw, ne = full_z[top, left], full_z[top, left + 1]
+            sw, se = full_z[top + 1, left], full_z[top + 1, left + 1]
+            below = nw * (1 - fr) + sw * (fr - fc) + se * fc
+            above = nw * (1 - fc) + se * fr + ne * (fc - fr)
+            full = np.where(fr >= fc, below, above)
+            start, end = thin_z[np.ix_(a, b)], thin_z[np.ix_(a + 1, b + 1)]
+            thin = start[..., None] + t * (end - start)[..., None]
+            worst = max(worst, float(np.abs(full - thin).max(initial=0.0)))
     return worst
 
 
@@ -625,7 +772,7 @@ def _choose_step(
     error = 0.0
     if step > 1:
         error = measure(step, math.inf)
-        if max_error_m is not None and error > max_error_m:
+        if max_error_m is not None and not error <= max_error_m:
             raise TerrainError(
                 "max_triangles",
                 f"needs every {step}th post, which is {error:.3g} m off; max_error_m is "
@@ -634,7 +781,7 @@ def _choose_step(
     if max_error_m is not None:
         for longer in range(step + 1, min(MAX_THINNING_STEP, max(height, width) - 1) + 1):
             found = measure(longer, max_error_m)
-            if found > max_error_m:
+            if not found <= max_error_m:
                 break
             step, error = longer, found
     rows, cols = kept(step)

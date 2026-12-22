@@ -2,8 +2,9 @@
 
 The mesh of an :class:`~orss.geo.TerrainSurface` has its own intersector and takes the place
 of the endless plane z = 0: same material, class and instance id, and an object lying on it
-wins. Facets are flat. Beyond the mesh there is nothing: the surface's skirt is not traced,
-because the sky is already dark below the horizon and invented ground would shade and reflect.
+wins. Facets are flat. Beyond the mesh there is nothing: the edge heights are not carried
+outwards, because the sky is already dark below the horizon and invented ground would shade and
+reflect.
 Rays that leave the mesh sideways lower than its highest point are counted, since ground
 beyond it could have stopped them.
 """

@@ -36,6 +36,7 @@ from orss.geo.projection import (
     TransverseMercator,
 )
 from orss.geo.terrain import (
+    ShadowMargin,
     TerrainSurface,
     Thinning,
     build_terrain,
@@ -56,6 +57,7 @@ __all__ = [
     "GeographicBox",
     "GridCrs",
     "LocalFrame",
+    "ShadowMargin",
     "TerrainSurface",
     "Thinning",
     "TransverseMercator",
