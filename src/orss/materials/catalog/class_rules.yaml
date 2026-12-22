@@ -185,9 +185,20 @@ rules:
   - class_name: wall.concrete_block
     collections: [usgs_splib07]
     name_patterns: ["Cinder Block"]
-  - class_name: wall.timber_cladding
+  # ---- timber: unfinished softwood, new or weathered (the cedar shakes and pine plywood that
+  # could also clad a wall). A mossy shake is partial cover: no rule binds it.
+  - class_name: timber.new
+    collections: [usgs_splib07]
+    name_patterns: ["Wood Beam"]
+  - class_name: timber.new
     collections: [usgs_splib07]
     name_patterns: ["Cedar Shake", "Plywood"]
+    full_name_patterns: ["*Fresh*"]
+  - class_name: timber.weathered
+    collections: [usgs_splib07]
+    name_patterns: ["Cedar Shake"]
+    full_name_patterns: ["*Weath*"]
+    unless: [{full_name_patterns: ["*moss*"]}]
 
   # ---- roof
   - class_name: roof.asphalt_shingle
@@ -216,7 +227,44 @@ rules:
     collections: [ecostress]
     name_patterns: ["Slate stone Shingle"]
 
-  # ---- painted metal: glossy, biconical only. Bare metals are physical models (see taxonomy.yaml):
+  # ---- sand: the DEL2 pair DEL2ar1 ("no oil") and DEL2ar2 ("wet"), and the Ottawa quartz sand.
+  # Other DEL2 samples exist (DEL2a, DEL2b_wet, DEL2c, DEL2d_wet) but each lacks 409 bands, from
+  # 759 nm up, so none covers the range. That DEL2ar1 is dry is read from its partner's name;
+  # that DEL2 is beach sand would be an inference and is not claimed.
+  - class_name: sand.dry
+    collections: [usgs_splib07]
+    name_patterns: ["Sand"]
+    full_name_patterns: ["*DEL2ar1_no_oil*"]
+  - class_name: sand.dry
+    collections: [usgs_splib07]
+    name_patterns: ["Quartz"]
+    full_name_patterns: ["*Sand_Ottawa*"]
+  - class_name: sand.wet
+    collections: [usgs_splib07]
+    name_patterns: ["Sand"]
+    full_name_patterns: ["*DEL2ar2_wet*"]
+
+  # ---- snow: measured melting snow. The "+veg" spectra are computed mixtures; mSnw15 and
+  # mSnw16 read below 0.3 in the visible (slush too thin to be a snow surface). mSnw09, 12 and
+  # 14 are slush.
+  - class_name: snow.slush
+    collections: [usgs_splib07]
+    name_patterns: ["Melting snow"]
+    full_name_patterns: ["*mSnw09*", "*mSnw12*", "*mSnw14*"]
+    unless: [{full_name_patterns: ["*veg*"]}]
+  - class_name: snow.aged
+    collections: [usgs_splib07]
+    name_patterns: ["Melting snow"]
+    unless:
+      - {full_name_patterns: ["*veg*", "*mSnw09*", "*mSnw12*", "*mSnw14*", "*mSnw15*", "*mSnw16*"]}
+
+  # ---- black weathered iron (not stated to be cast, or bare)
+  - class_name: metal.black_iron
+    collections: [slum]
+    name_patterns: ["Iron"]
+    description_patterns: ["*Colour: Black*"]
+
+  # ---- painted metal: glossy, reflectance factors only (SLUM biconical; USGS geometry unknown). Bare metals are physical models (see taxonomy.yaml):
   # no rule binds them.
   - class_name: metal.painted
     collections: [slum]
@@ -225,7 +273,16 @@ rules:
     collections: [usgs_splib07]
     name_patterns: ["Painted Aluminum"]
 
-  # ---- polymer: dry, full cover, opaque; glossy, biconical only
+  # ---- polymer: dry, full cover, opaque; glossy, reflectance factors only (USGS: geometry
+  # unknown, taken as laboratory).
+  - class_name: polymer.black_plastic
+    collections: [usgs_splib07]
+    name_patterns: ["Plastic Pipe", "Plastic ABS", "Plastic PETE", "Plastic LDPE"]
+    full_name_patterns: ["*Black*"]
+  - class_name: polymer.grp_white
+    collections: [usgs_splib07]
+    name_patterns: ["Fiberglass"]
+    full_name_patterns: ["*_Wh_*"]
   - class_name: polymer.hdpe
     collections: [madlib]
     extra: &hdpe {polymer_type: ["HDPE"], aqueous_state: ["Dry"], object_type: ["ManufacturedPlate"]}
