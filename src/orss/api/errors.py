@@ -65,6 +65,11 @@ _INVALID = (
     "run_request",
     "invalid_surface_parameter",
     "invalid_recipe_parameter",
+    "osm_error",
+    "osm_format",
+    "osm_limit",
+    "osm_incomplete",
+    "osm_file",
     "view_too_large",
 )
 _STORED_DATA = (

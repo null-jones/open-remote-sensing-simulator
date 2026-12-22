@@ -14,6 +14,7 @@ from orss.errors import OrssError
 PLANNED_SUBPACKAGES = (
     "core",
     "geo",
+    "osm",
     "materials",
     "atmosphere",
     "scene",
