@@ -15,7 +15,7 @@ a centre must be at least 1.5 FWHM (a Gaussian) from either end; each band's FWH
 
 Angles follow the scene conventions: zenith from the local vertical (geometric),
 azimuth clockwise from north, both in degrees. ``altitude_m`` with
-``view_zenith_deg`` is flat-Earth geometry in v0.
+``view_zenith_deg`` places the camera (spherical Earth for its distance, flat ground).
 """
 
 import math
@@ -355,7 +355,7 @@ Camera = Annotated[FramingCamera | GsdCamera, Field(discriminator="type")]
 
 
 class Platform(SpecModel):
-    """Where the sensor is and where it looks (flat-Earth geometry in v0)."""
+    """Where the sensor is and where it looks (flat ground in v0)."""
 
     type: Literal["fixed"] = Field(
         default="fixed",
@@ -366,7 +366,7 @@ class Platform(SpecModel):
         ge=0.1,
         le=4.0e7,
         description="Height of the sensor above the scene's ground plane (z = 0) in metres. With "
-        "view_zenith_deg this is flat-Earth geometry in v0.",
+        "view_zenith_deg the distance to the target is that on a spherical Earth.",
     )
     view_zenith_deg: FiniteFloat = Field(
         default=0.0,

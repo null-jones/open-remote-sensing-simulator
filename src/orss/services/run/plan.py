@@ -29,6 +29,7 @@ from orss.instrument.spec.models import CORE_SUPPORT_LOG2, SensorSpec
 from orss.io import SpectrumSource
 from orss.materials.pack import MaterialPack
 from orss.render.scene import RenderScene
+from orss.render.view_geometry import slant_range_m
 from orss.scene.catalog import MaterialCatalog
 from orss.scene.spec import SceneSpec
 from orss.services.atmosphere import AtmosphereSetup, resolve_atmosphere
@@ -38,6 +39,7 @@ from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.credits import AssetCredit, asset_credits
 from orss.services.run.estimate import (
     SKY_BASES,
+    VIEW_LAYERS,
     PreviewSettings,
     RunEstimate,
     estimate_run,
@@ -138,9 +140,10 @@ class RunPlan:
 
     @property
     def image_extent_m(self) -> tuple[float, float]:
-        """Height and width of the image on the ground, metres (flat ground, centre pixels)."""
+        """Height and width of the image on the ground, metres, from the size of its centre
+        pixels: the distance to them is that on the sphere."""
         camera = self.camera
-        stretch = 1.0 / math.cos(math.radians(camera.view_zenith_deg))
+        stretch = slant_range_m(camera.altitude_m, camera.view_zenith_deg) / camera.altitude_m
         return (
             camera.rows * camera.nadir_gsd_m * stretch,
             camera.columns * camera.nadir_gsd_m * stretch,
@@ -420,6 +423,31 @@ def _beyond_gas_table(
     ]
 
 
+def refuse_view_layers_on_terrain(ground_type: str, outputs: Sequence[str]) -> None:
+    """The view layers are measured on a flat ground: until they are given the terrain's height
+    (``Camera.on_terrain``), a run on other ground that asks for them is refused, so that no
+    product carries flat-ground angles and ranges for hills.
+
+    Raises:
+        SpecValidationError: naming ``/outputs`` of the run.
+    """
+    asked = [name for name in outputs if name in VIEW_LAYERS]
+    if ground_type == "flat" or not asked:
+        return
+    raise SpecValidationError(
+        [
+            Issue(
+                "run",
+                "/outputs",
+                IssueCode.UNSUPPORTED_BY_BACKEND,
+                f"{', '.join(asked)} cannot be written for a run on {ground_type} ground yet; "
+                "leave the view geometry layers out of outputs",
+                ", ".join(asked),
+            )
+        ]
+    )
+
+
 def plan_run(
     bundle: RunBundle,
     base_dir: str | os.PathLike[str],
@@ -458,6 +486,7 @@ def plan_run(
     if sun_warning is not None:
         warnings.insert(0, sun_warning)
 
+    refuse_view_layers_on_terrain(scene.ground.type, run.outputs)
     camera, samples, transfer_step = _view(bundle, preview, settings, warnings)
     require_product(bundle, preview=preview)
     blur = run_blur(bundle, camera)

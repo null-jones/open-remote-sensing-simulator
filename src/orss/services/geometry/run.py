@@ -50,6 +50,8 @@ class RunCheck:
     checked for simulating (:func:`with_disk_warning`), of the machine."""
     bundle: RunBundle
     mesh_bounds: Mapping[str, Bounds]
+    scene_dir: Path
+    """Where the scene's mesh paths start."""
 
     def plan_png(self) -> bytes:
         """The top-down plan as PNG bytes."""
@@ -132,7 +134,7 @@ def check_run(bundle: RunBundle, base_dir: Path, scene_dir: str = "") -> RunChec
         scatter_ids=tuple(bundle.scene.scatter),
     )
     warnings = (*bundle.warnings, *_sharpness(bundle))
-    return RunCheck(summarise_run(bundle), geometry, warnings, bundle, bounds)
+    return RunCheck(summarise_run(bundle), geometry, warnings, bundle, bounds, base_dir / scene_dir)
 
 
 def _sharpness(bundle: RunBundle) -> list[Issue]:
@@ -182,7 +184,7 @@ def with_disk_warning(check: RunCheck, output: str | os.PathLike[str]) -> RunChe
     if product_issues(check.bundle):
         return check  # refused anyway
     try:
-        estimate = estimate_run(check.bundle)
+        estimate = estimate_run(check.bundle, scene_dir=check.scene_dir)
     except SpecValidationError:
         return check  # planning refuses it, with the field; see run_qualities
     warning = disk_issue(estimate, output)
@@ -221,7 +223,8 @@ def run_qualities(check: RunCheck, output: str | os.PathLike[str]) -> Qualities:
         if materials is not None:
             return QualityCheck(can_run=False, reason=materials)
         try:
-            check_resources(estimate_run(check.bundle, preview=preview), Path(output))
+            estimate = estimate_run(check.bundle, preview=preview, scene_dir=check.scene_dir)
+            check_resources(estimate, Path(output))
         except RunResourceError as exc:
             return QualityCheck(can_run=False, reason=str(exc))
         except SpecValidationError as exc:  # for one, a blur too wide at this quality

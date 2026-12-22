@@ -51,6 +51,15 @@ from orss.render.assembly import (
 )
 from orss.render.renderer import NoiseSamples, relative_standard_error
 from orss.render.transfer import TransferBlock
+from orss.render.view_geometry import (
+    EARTH_RADIUS_M,
+    frame_span_deg,
+    off_nadir_deg,
+    one_view_suffices,
+    pixel_geometry,
+    slant_range_m,
+    sun_zenith_span_deg,
+)
 from orss.scene.spec.models import SceneSpec
 from orss.services.run.accuracy import (
     NOISE_MIN_SAMPLES,
@@ -77,7 +86,12 @@ from orss.services.run.colour import (
     white_level,
 )
 from orss.services.run.credits import ATTRIBUTION_NAME, attribution_text
-from orss.services.run.estimate import STRIP_BYTES, RunEstimate, memory_budget_bytes
+from orss.services.run.estimate import (
+    STRIP_BYTES,
+    VIEW_LAYERS,
+    RunEstimate,
+    memory_budget_bytes,
+)
 from orss.services.run.fills import fill_brief, fill_note
 from orss.services.run.live import LivePreview, PreviewSink, live_preview
 from orss.services.run.notes import (
@@ -509,13 +523,14 @@ def _write(
     provenance = _provenance(plan, environment, labels, stretch, made.renderer)
     layers = _layers(plan, made.spectral, made.truth, _outputs(plan))
     layers += _noise_layers(made)
+    layers += _view_layers(plan, made, staging / "scratch")
     write_zarr(Product(layers, provenance), staging, PRODUCT_NAME)
     credit = attribution_text(
         plan.credits, plan.spectra, plan.attributions, plan.bundle.scene.provenance
     )
     if credit:
         (staging / ATTRIBUTION_NAME).write_text(credit, encoding="utf-8")
-    warnings = _warning_texts(plan, environment)
+    warnings = _warning_texts(plan, environment) + _flat_earth_warnings(plan)
     warnings += [f"renderer: {text}" for text in made.renderer.provenance().get("issues", [])]
     off_axis = made.view_angle
     if off_axis is not None and abs(off_axis.error) > VIEW_ERROR_WARNING:
@@ -599,6 +614,10 @@ def _write(
         # exactly what --overwrite may remove
         "files": sorted([*written, SUMMARY_NAME]),
     }
+    # said only when it is not the flattened one, so that other summaries stay as they were
+    intersector = made.renderer.provenance().get("intersector")
+    if intersector == "embree-instanced":
+        summary["intersector"] = intersector
     (staging / SUMMARY_NAME).write_text(
         json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
@@ -640,7 +659,9 @@ def _render(
     transfer = _memmap(scratch / "transfer.npy", np.float32, (*traced, 1 + bases, nodes))
     materials = len(plan.scene.labels.materials)
     truth: dict[str, NDArray[Any]] = {}
-    for name in sorted(outputs & set(_TRUTH_LAYERS)):
+    # the view layers are measured to the surface each pixel sees
+    needed = outputs | ({"height"} if outputs & set(VIEW_LAYERS) else set())
+    for name in sorted(needed & set(_TRUTH_LAYERS)):
         _, dtype, *_ = _TRUTH_LAYERS[name]
         shape = (rows, columns, materials) if name == "abundance" else (rows, columns)
         truth[name] = _memmap(scratch / f"{name}.npy", dtype, shape)
@@ -944,6 +965,37 @@ def _band_table(plan: RunPlan) -> BandTable:
     )
 
 
+def _view_layers(plan: RunPlan, made: _Simulated, scratch: Path) -> tuple[Layer, ...]:
+    """The per-pixel geometry layers the run asks for, strip by strip (ADR-0005)."""
+    wanted = [name for name in VIEW_LAYERS if name in _outputs(plan)]
+    if not wanted:
+        return ()
+    camera = render_camera(plan.camera)
+    geometry = plan.atmosphere.geometry
+    shape = (camera.rows, camera.cols)
+    out = {name: _memmap(scratch / f"{name}.npy", np.float32, shape) for name in wanted}
+    step = max(1, STRIP_BYTES // (camera.cols * 512))
+    for start in range(0, camera.rows, step):
+        strip = slice(start, start + step)
+        # a pixel that sees nothing is measured at the height of the target
+        height = np.nan_to_num(made.truth["height"][strip], nan=camera.target_m[2])
+        seen = pixel_geometry(
+            camera, strip, height, geometry.solar_zenith_deg, geometry.solar_azimuth_deg
+        )
+        for name, array in out.items():
+            values = getattr(seen, name).astype(np.float32)
+            if name.endswith("azimuth_deg"):
+                values[values >= 360.0] = 0.0  # 359.99999999 rounds up in float32
+            array[strip] = values
+    layers = []
+    for name in wanted:
+        unit, description = VIEW_LAYERS[name]
+        layers.append(
+            Layer(name, out[name], LayerKind.TRUTH, unit, None, np.nan, description, copy=False)
+        )
+    return tuple(layers)
+
+
 def _noise_layers(made: _Simulated) -> tuple[Layer, ...]:
     if made.noise is None:
         return ()
@@ -1056,7 +1108,7 @@ def _layers(
                 )
             )
     for name, (_, _, kind, unit, nodata) in _TRUTH_LAYERS.items():
-        if name in truth:
+        if name in truth and name in outputs:
             layers.append(Layer(name, truth[name], kind, unit, None, nodata, copy=False))
     return tuple(layers)
 
@@ -1146,6 +1198,51 @@ def _blur_record(plan: RunPlan, blur: SensorBlur) -> dict[str, Any]:
     }
 
 
+#: The sun's zenith angle may differ this much over an image before the run says so, degrees.
+_SUN_SPAN_WARNING_DEG = 0.25
+#: Farther than this from the image centre a flat ground is far from the Earth's, metres.
+_FLAT_HALF_WIDTH_M = 50_000.0
+
+
+def _flat_earth_warnings(plan: RunPlan) -> list[str]:
+    """What one sun and a flat ground leave out of a large image (ADR-0005, decision 5)."""
+    found = []
+    geometry = plan.atmosphere.geometry
+    span = sun_zenith_span_deg(
+        render_camera(plan.camera), geometry.solar_zenith_deg, geometry.solar_azimuth_deg
+    )
+    if span > _SUN_SPAN_WARNING_DEG:
+        found.append(
+            f"sun: its zenith angle differs by {span:.2f} degrees over the image; the light is "
+            "calculated with one angle for every pixel (the sun_zenith_deg layer has each)"
+        )
+    half = max(plan.image_extent_m) / 2.0
+    if half > _FLAT_HALF_WIDTH_M:
+        drop = half**2 / (2.0 * EARTH_RADIUS_M)
+        found.append(
+            f"scene: the ground is rendered as a flat plane; {half / 1000:.0f} km from the image "
+            f"centre it is {drop:.0f} m above the curved Earth, which shadows, long lines of "
+            "sight and the light leave out"
+        )
+    return found
+
+
+def _view_record(plan: RunPlan) -> dict[str, Any]:
+    """Which views the atmosphere used and how the frame is seen (ADR-0005): the zenith angle at
+    the ground, the camera's own angle off its nadir, and the distance, at the image centre."""
+    camera = render_camera(plan.camera)
+    span, zenith = frame_span_deg(camera)
+    known = math.isfinite(span) and math.isfinite(zenith)
+    return {
+        "atmosphere_path": "one view for the whole frame",
+        "one_view_suffices": one_view_suffices(span, zenith) if known else False,
+        "frame_span_deg": span if known else None,
+        "view_zenith_deg": camera.view_zenith_deg,
+        "off_nadir_deg": off_nadir_deg(camera.altitude_m, camera.view_zenith_deg),
+        "slant_range_m": slant_range_m(camera.altitude_m, camera.view_zenith_deg),
+    }
+
+
 def _provenance(
     plan: RunPlan,
     environment: Environment,
@@ -1156,6 +1253,7 @@ def _provenance(
     blurred = {} if plan.blur is None else {"blur": _blur_record(plan, plan.blur)}
     extra = blurred | {
         "acquisition": plan.bundle.acquisition.to_dict(),
+        "view_geometry": _view_record(plan),
         "assembly": environment.provenance.to_dict(),
         "surroundings": environment.provenance.environment,
         "labels": labels,
