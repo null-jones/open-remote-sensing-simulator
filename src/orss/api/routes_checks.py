@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, Request, Response
 
+from orss.api.conditional import unchanged
 from orss.api.context import ContextDep
 from orss.api.errors import error_response
 from orss.api.models import HandEditDiscard, HandEditTakeIn
@@ -39,13 +40,11 @@ async def check(slug: str, name: str, request: Request, context: ContextDep) -> 
 )
 async def plan(slug: str, name: str, request: Request, context: ContextDep) -> Response:
     """The top-down plan of a saved run."""
-    wanted = request.headers.get("if-none-match", "")
-    known = {tag.strip().removeprefix("W/") for tag in wanted.split(",")}
 
     def work() -> Response:
         report, run = report_run(context.project(slug), name)
         headers = {"ETag": f'"{report.key}"', "Cache-Control": "private, no-cache"}
-        if headers["ETag"] in known:
+        if unchanged(request, headers["ETag"]):
             return Response(status_code=304, headers=headers)
         return Response(run.plan_png(), media_type="image/png", headers=headers)
 

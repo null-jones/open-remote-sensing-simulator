@@ -3,13 +3,12 @@
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any, Protocol
 
 from fastapi import Depends, Request
 
 from orss.api.gate import Gate
 from orss.services.jobs import JobRunner
-from orss.services.products import LayerImage
 from orss.services.projects import Workspace
 from orss.services.scene3d import SceneView
 
@@ -40,22 +39,27 @@ class ViewCache:
             self._size -= len(old.glb)
 
 
+class _Picture(Protocol):
+    @property
+    def png(self) -> bytes: ...
+
+
 class ImageCache:
     """The most recently rendered images by ETag, bounded by their size. Used from the event
     loop only."""
 
     def __init__(self, max_bytes: int = 64 << 20) -> None:
         self.max_bytes = max_bytes
-        self._entries: OrderedDict[str, LayerImage] = OrderedDict()
+        self._entries: OrderedDict[str, _Picture] = OrderedDict()
         self._size = 0
 
-    def get(self, key: str) -> LayerImage | None:
+    def get(self, key: str) -> Any:
         image = self._entries.get(key)
         if image is not None:
             self._entries.move_to_end(key)
         return image
 
-    def put(self, key: str, image: LayerImage) -> None:
+    def put(self, key: str, image: _Picture) -> None:
         if key not in self._entries:
             self._entries[key] = image
             self._size += len(image.png)

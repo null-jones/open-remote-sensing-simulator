@@ -323,7 +323,7 @@ def test_all_errors_are_job_errors_with_codes() -> None:
         obj = getattr(errors, name)
         if isinstance(obj, type) and issubclass(obj, JobError) and obj is not JobError:
             codes.add(obj.code)
-    assert len(codes) == 12  # every subclass has its own stable code
+    assert len(codes) == 13  # every subclass has its own stable code
 
 
 def test_services_package_exports_the_runner_without_importing_pydantic_eagerly(
