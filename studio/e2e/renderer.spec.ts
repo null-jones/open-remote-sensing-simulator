@@ -1,0 +1,82 @@
+/** A server that cannot render: Simulate is off wherever it can be pressed, and says why. */
+import type { Page } from '@playwright/test';
+
+import { expect, freePort, saveExample, createProject, Server, shot, test } from './server';
+
+const COMMAND = 'mise exec -- uv sync --locked --inexact --extra render';
+
+/** The real server, except for what it says about its renderer. */
+async function answering(page: Page, state: () => boolean | null) {
+  await page.route('**/api/v1/info', async (route) => {
+    const response = await route.fetch();
+    const can = state();
+    const renderer =
+      can === false
+        ? { can_simulate: false, code: 'renderer_missing', message: 'none', command: COMMAND }
+        : { can_simulate: can };
+    await route.fulfill({ response, json: { ...(await response.json()), renderer } });
+  });
+}
+
+const note = (page: Page) => page.getByRole('note', { name: 'Renderer' });
+const simulate = (page: Page) => page.getByRole('button', { name: 'Simulate' });
+const startRun = (page: Page) => page.getByRole('button', { name: 'Start run' });
+
+let server: Server;
+test.beforeAll(async ({ playwright }) => {
+  server = new Server(await freePort(), {}, false);
+  await server.start();
+  const request = await playwright.request.newContext({ baseURL: server.url });
+  await createProject(request, 'flat');
+  await saveExample(request, 'flat', 'scene', 'flat_site');
+  await saveExample(request, 'flat', 'run', 'flat_site_sentinel2');
+  await request.dispose();
+});
+test.afterAll(async () => {
+  await server.stop();
+  server.dispose();
+});
+
+test('without a renderer Simulate is off in all three places, with the way out', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  // Still being tried at first: nothing is claimed, and the Studio asks again by itself.
+  let asked = 0;
+  await answering(page, () => (asked++ === 0 ? null : false));
+  await page.goto(`${server.url}/p/flat/view3d`);
+  await expect(note(page)).toContainText('No renderer is installed.');
+  await expect(simulate(page)).toBeDisabled();
+  await expect(note(page)).not.toContainText(COMMAND);
+  await note(page).getByRole('button', { name: 'About Renderer' }).click();
+  await expect(note(page)).toContainText(COMMAND);
+  await note(page).getByRole('button', { name: 'Copy command' }).click();
+  await expect(note(page).getByRole('button', { name: 'Copied' })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(COMMAND);
+  await shot(page, '60-no-renderer-set-up');
+
+  await page.goto(`${server.url}/p/flat/documents/run/flat_site_sentinel2`);
+  await expect(note(page)).toBeVisible();
+  await expect(page.getByText('Checked, no problems')).toBeVisible();
+  await expect(simulate(page)).toBeDisabled();
+  await shot(page, '61-no-renderer-document');
+
+  await page.goto(`${server.url}/p/flat/runs`);
+  await expect(page.getByLabel(/^Run/)).toHaveValue('flat_site_sentinel2');
+  await expect(note(page)).toBeVisible();
+  await expect(startRun(page)).toBeDisabled();
+  await shot(page, '62-no-renderer-simulate');
+});
+
+test('a renderer installed meanwhile is noticed when the window gets focus', async ({ page }) => {
+  let installed = false;
+  await answering(page, () => installed);
+  await page.goto(`${server.url}/p/flat/view3d`);
+  await expect(note(page)).toBeVisible();
+  await expect(simulate(page)).toBeDisabled();
+  installed = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(note(page)).toHaveCount(0);
+  await expect(simulate(page)).toBeEnabled();
+});

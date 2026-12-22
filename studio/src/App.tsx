@@ -26,6 +26,18 @@ const Runs = lazy(() => import('./pages/Runs').then((m) => ({ default: m.Runs })
 // three.js comes with this chunk, so it is loaded only when the 3D page is opened.
 const View3D = lazy(() => import('./scene3d/View3D').then((m) => ({ default: m.View3D })));
 
+/** A renderer is installed from a terminal: coming back to the window asks the server again.
+ * (The query library only hears a tab being hidden and shown.) */
+function useAskOnFocus() {
+  const client = useQueryClient();
+  useEffect(() => {
+    const ask = () =>
+      void client.refetchQueries({ queryKey: ['info'], type: 'active' }, { cancelRefetch: false });
+    window.addEventListener('focus', ask);
+    return () => window.removeEventListener('focus', ask);
+  }, [client]);
+}
+
 /** True while the server cannot be reached; asks again until it can, then refreshes. */
 function useOffline() {
   const [offline, setOffline] = useState(!connection.reachable);
@@ -98,6 +110,7 @@ export function App() {
   const route = parseRoute(location);
   const theme = useTheme();
   const offline = useOffline();
+  useAskOnFocus();
   const client = useQueryClient();
   useEffect(() => startPolling(client), [client]);
   const slug = 'slug' in route ? route.slug : undefined;

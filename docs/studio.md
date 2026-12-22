@@ -43,7 +43,9 @@ the other projects, newest first. Without a project the Studio shows the list of
 half-filled circle, top right, goes round three themes: from the system's (the start) to the one
 the system does not show, then the other, then the system's again; its tooltip says which is on.
 
-**Simulate** on Set up is off, with the reason, when the server offers no renderer or cannot be
+Where the server has no renderer, or cannot load it, **Simulate** and **Start run** are off and a
+line says so; its mark holds the command that installs it. The Studio notices an installation
+when you come back to the window. **Simulate** on Set up is also off while the server cannot be
 reached.
 
 ## First run

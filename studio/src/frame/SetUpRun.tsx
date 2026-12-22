@@ -1,15 +1,19 @@
 /** The next step on Set up, until that stage has its own panel: simulate the run it shows. */
 import { useQuery } from '@tanstack/react-query';
+import { useSyncExternalStore } from 'react';
+
+import { connection } from '../api/client';
 
 import { useRunReport } from '../checks/report';
 import { useSimulate } from '../checks/useSimulate';
 import { MaterialsNotice } from '../components/MaterialsNotice';
+import { RendererNotice } from '../components/RendererNotice';
 import { SimpleShapesNotice } from '../components/SimpleShapesNotice';
 import { Failure } from '../components/ui';
 import { documentsQuery } from '../lib/documents';
+import { useMissingRenderer } from '../lib/info';
 import { defaultSource } from '../lib/sources';
 import { Button, icons } from '../ui';
-import { useCannotSimulate } from './useCannotSimulate';
 
 /** The run Set up shows: the one in the address, or the one it opens with. */
 export function useShownRun(slug: string, kind?: string, name?: string) {
@@ -26,11 +30,13 @@ export function useSetUpRun(slug: string, run?: { name: string; stamp: string })
   const name = run?.name ?? '';
   const report = useRunReport(slug, name, run?.stamp ?? '', !!run);
   const simulate = useSimulate(slug, name, run?.stamp ?? '', false, !!run);
-  const { offline, reason } = useCannotSimulate(!!run);
+  // The server's absence is already said by the line under the top bar.
+  const offline = useSyncExternalStore(connection.subscribe, () => !connection.reachable);
+  const renderer = useMissingRenderer(!!run);
   return {
     ...simulate,
-    disabled: simulate.disabled || offline || !!reason,
-    reason,
+    disabled: simulate.disabled || offline || !!renderer,
+    renderer,
     problem: report.data?.materials_problem,
     simpleShapes: !!report.data?.simple_shapes,
   };
@@ -48,12 +54,8 @@ export function SimulateButton({ run }: { run: ReturnType<typeof useSetUpRun> })
 export function Refusal({ run }: { run: ReturnType<typeof useSetUpRun> }) {
   return (
     <>
-      {run.reason && (
-        <div className="notice" role="note">
-          {run.reason}
-        </div>
-      )}
-      {run.problem && !run.reason && <MaterialsNotice problem={run.problem} />}
+      {run.renderer && <RendererNotice renderer={run.renderer} />}
+      {run.problem && <MaterialsNotice problem={run.problem} />}
       {run.simpleShapes && <SimpleShapesNotice />}
       {run.error && <Failure title="Not started." error={run.error} />}
     </>

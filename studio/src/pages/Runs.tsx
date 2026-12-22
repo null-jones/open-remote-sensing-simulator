@@ -3,7 +3,9 @@ import { useEffect, useId, useState, type FormEvent } from 'react';
 
 import { api, connection, unwrap, type Schema } from '../api/client';
 import { MaterialsNotice } from '../components/MaterialsNotice';
+import { RendererNotice } from '../components/RendererNotice';
 import { Dialog, Empty, Failure, Link, Loading, projectHref, when } from '../components/ui';
+import { useMissingRenderer } from '../lib/info';
 import { useOnce } from '../lib/once';
 import { Info, Segmented } from '../ui';
 import { jobOf, jobsQuery, jobTitle } from '../lib/jobs';
@@ -411,6 +413,8 @@ function StartJob({ slug }: { slug: string }) {
     operations.data?.[0];
   // A simulation is of one run, and a preview unless the person asks for the full picture.
   const needsRun = !!operation?.needs_run;
+  const missingRenderer = useMissingRenderer();
+  const renderer = operation?.name === 'render.run' ? missingRenderer : undefined;
   const runName = run || (needsRun ? (runs[0]?.name ?? '') : '');
   const fields = operation
     ? parameters(operation).map((f) => (f.name === 'preview' ? { ...f, initial: 'true' } : f))
@@ -542,6 +546,7 @@ function StartJob({ slug }: { slug: string }) {
           {!needsRun && <small>Records exactly which revisions this job used.</small>}
         </label>
       )}
+      {renderer && <RendererNotice renderer={renderer} />}
       {check.data?.materials_problem && <MaterialsNotice problem={check.data.materials_problem} />}
       <label className="field">
         <span>
@@ -558,7 +563,7 @@ function StartJob({ slug }: { slug: string }) {
       <button
         type="submit"
         className="primary wide"
-        disabled={submit.isPending || !!(needsRun && check.data?.materials_problem)}
+        disabled={submit.isPending || !!renderer || !!(needsRun && check.data?.materials_problem)}
       >
         {submit.isPending ? 'Starting…' : 'Start run'}
       </button>
