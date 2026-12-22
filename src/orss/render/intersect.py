@@ -33,6 +33,7 @@ __all__ = [
     "MaskedIntersector",
     "available_backends",
     "make_intersector",
+    "triangle_intersector",
 ]
 
 Float32 = NDArray[np.float32]
@@ -130,6 +131,10 @@ class EmbreeIntersector:
         self._scene = rtcore_scene.EmbreeScene(robust=True)
         self._mesh = mesh_construction.TriangleMesh(self._scene, vertices, faces)
 
+    def _whose(self, primitive: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """``(instance, face)`` of Embree's triangles."""
+        return self._owner[primitive], self._face[primitive]
+
     def intersect(self, origin: Float32, direction: Float32) -> Hits:
         if not len(origin):
             return _no_hits()
@@ -140,11 +145,12 @@ class EmbreeIntersector:
         )
         index = np.flatnonzero(found["primID"] >= 0)
         primitive = found["primID"][index]
+        instance, face = self._whose(primitive)
         return Hits(
             index,
             found["tfar"][index],
-            self._owner[primitive],
-            self._face[primitive],
+            instance,
+            face,
             found["u"][index],
             found["v"][index],
         )
@@ -161,6 +167,21 @@ class EmbreeIntersector:
         return out
 
 
+class _EmbreeMesh(EmbreeIntersector):
+    """One mesh and no tables beside it: Embree keeps its own copy of the arrays."""
+
+    def __init__(self, vertices: Float32, faces: NDArray[np.uint32]) -> None:
+        try:
+            from embreex import mesh_construction, rtcore_scene
+        except ImportError as exc:  # pragma: no cover - depends on the installation
+            raise RenderError("the embree backend needs embreex: install orss[render]") from exc
+        self._scene = rtcore_scene.EmbreeScene(robust=True)
+        mesh_construction.TriangleMesh(self._scene, vertices, faces)
+
+    def _whose(self, primitive: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        return np.zeros(len(primitive), np.int64), primitive.astype(np.int64)
+
+
 def mitsuba_variant() -> str:
     """The Mitsuba variant ORSS uses on this platform."""
     return "metal_ad_mono" if sys.platform == "darwin" else "llvm_ad_mono"
@@ -172,7 +193,7 @@ class MitsubaIntersector:
     name = "mitsuba"
     thread_safe = False
 
-    def __init__(self, geometry: Geometry) -> None:
+    def _load(self) -> None:
         try:
             import drjit as dr
             import mitsuba as mi
@@ -182,6 +203,10 @@ class MitsubaIntersector:
         except (ImportError, AttributeError) as exc:  # pragma: no cover - installation
             raise RenderError(f"the mitsuba backend is not available: {exc}") from exc
         self._dr, self._mi = dr, mi
+
+    def __init__(self, geometry: Geometry) -> None:
+        self._load()
+        mi = self._mi
         uses = np.bincount(geometry.mesh_of, minlength=len(geometry.meshes))
         single = [k for k in range(len(geometry.instances)) if uses[geometry.mesh_of[k]] == 1]
         shared = [k for k in range(len(geometry.instances)) if uses[geometry.mesh_of[k]] > 1]
@@ -257,12 +282,7 @@ class MitsubaIntersector:
         primitive = np.array(prim)[index].astype(np.int64)
         registry = np.array(instance)[index].astype(np.int64)
         barycentric = np.array(uv)[:, index]
-        owner = np.zeros(len(index), np.int64)
-        face = primitive.copy()
-        flat = registry == 0
-        owner[flat] = self._owner[primitive[flat]]
-        face[flat] = self._face[primitive[flat]]
-        owner[~flat] = self._instances[registry[~flat]]
+        owner, face = self._whose(primitive, registry)
         return Hits(
             index,
             np.array(t)[index],
@@ -272,11 +292,31 @@ class MitsubaIntersector:
             barycentric[1],
         )
 
+    def _whose(self, primitive: np.ndarray, registry: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        owner = np.zeros(len(primitive), np.int64)
+        face = primitive.copy()
+        flat = registry == 0
+        owner[flat] = self._owner[primitive[flat]]
+        face[flat] = self._face[primitive[flat]]
+        owner[~flat] = self._instances[registry[~flat]]
+        return owner, face
+
     def occluded(self, origin: Float32, direction: Float32) -> NDArray[np.bool_]:
         if not len(origin):
             return np.zeros(0, bool)
         out: NDArray[np.bool_] = np.array(self._scene.ray_test(self._rays(origin, direction)))
         return out
+
+
+class _MitsubaMesh(MitsubaIntersector):
+    def __init__(self, vertices: Float32, faces: NDArray[np.uint32]) -> None:
+        self._load()
+        self._scene = self._mi.load_dict(
+            {"type": "scene", "mesh": self._mesh("mesh", vertices, faces)}
+        )
+
+    def _whose(self, primitive: np.ndarray, registry: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        return np.zeros(len(primitive), np.int64), primitive
 
 
 MAX_CUTOUT_LAYERS = 64
@@ -353,15 +393,29 @@ def available_backends() -> tuple[str, ...]:
     return tuple(found)
 
 
-def make_intersector(geometry: Geometry, backend: str = "auto") -> Intersector:
-    """An intersector for ``geometry``; ``"auto"`` prefers Embree."""
+def _choose(backend: str) -> str:
     if backend not in ("auto", *BACKENDS):
         raise RenderError(f"backend must be 'auto' or one of {BACKENDS}, got {backend!r}")
-    if not geometry.instances:
-        return _Empty()
     if backend == "auto":
         # Embree first, without initialising Mitsuba
-        backend = "embree" if importlib.util.find_spec("embreex") else "mitsuba"
+        return "embree" if importlib.util.find_spec("embreex") else "mitsuba"
+    return backend
+
+
+def triangle_intersector(
+    vertices: Float32, faces: NDArray[np.uint32], backend: str = "auto"
+) -> Intersector:
+    """An intersector for one mesh, ``(nv, 3)`` positions and ``(nf, 3)`` indices, without
+    the tables of a :class:`~orss.render.geometry.Geometry`: hits give the face, instance 0.
+    Neither array is kept."""
+    return (_EmbreeMesh if _choose(backend) == "embree" else _MitsubaMesh)(vertices, faces)
+
+
+def make_intersector(geometry: Geometry, backend: str = "auto") -> Intersector:
+    """An intersector for ``geometry``; ``"auto"`` prefers Embree."""
+    backend = _choose(backend)
+    if not geometry.instances:
+        return _Empty()
     found: Intersector
     found = EmbreeIntersector(geometry) if backend == "embree" else MitsubaIntersector(geometry)
     return MaskedIntersector(found, geometry) if geometry.masks else found
