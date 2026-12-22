@@ -18,23 +18,46 @@ spectrum, a mesh object may map its named material slots to materials, and a
 """
 
 import difflib
-import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
-    AfterValidator,
-    AllowInfNan,
     BeforeValidator,
     ConfigDict,
+    Discriminator,
     Field,
-    Strict,
-    WithJsonSchema,
+    Tag,
     field_validator,
     model_validator,
 )
 
+from orss.scene.spec.common import (
+    CLASS_PATTERN,
+    MAX_EXTENT_M,
+    MAX_SEED,
+    Angle,
+    ClassId,
+    Coordinate,
+    Fraction,
+    Length,
+    PolygonRegion,
+    RectangleRegion,
+    Region,
+    ScaleFactor,
+    Size2,
+    Size3,
+    WavelengthNm,
+)
+from orss.scene.spec.surface_checks import surface_errors, surface_warnings
+from orss.scene.spec.surfaces import (
+    MAX_BLEND,
+    MAX_LAYERS,
+    Dirt,
+    DirtRange,
+    LayeredMaterial,
+    WeightedMaterial,
+)
 from orss.specs.base import (
     FiniteFloat,
     Id,
@@ -60,6 +83,7 @@ from orss.specs.codes import IssueCode, Severity
 __all__ = [
     "CLASS_PATTERN",
     "HIGH_ZENITH_DEG",
+    "MAX_EXTENT_M",
     "MAX_MATERIALS",
     "MAX_OBJECTS",
     "MAX_SCATTERS",
@@ -101,39 +125,20 @@ MAX_OBJECTS = 5_000
 MAX_MATERIALS = 1_000
 MAX_SPECTRUM_POINTS = 10_000
 MAX_LIBRARY_IDS = 1_000
-MAX_EXTENT_M = 1.0e6
-"""Largest size or coordinate magnitude in metres (1000 km) in a local scene frame."""
 MAX_INSTANCE_ID = 2**31 - 1
 MESH_EXTENSIONS = (".obj", ".ply", ".gltf", ".glb")
 """Mesh file types a scene may reference."""
 MAX_SCATTERS = 100
 """Most scatter entries in one scene."""
 MAX_SCATTER_CHOICES = 50
-MAX_POLYGON_VERTICES = 100
 MAX_HEADINGS = 16
 MAX_SLOTS = 256
 """Most material slots one object may map."""
 MAX_SCATTER_ID_CHARS = 58
 """Longest scatter id: its copies are named ``<id>-NNNN``, which must still be an id."""
-MAX_SEED = 2**63 - 1
-CLASS_PATTERN = r"^[a-z][a-z0-9_]*((\.[a-z0-9_]+)+|(\.[a-z0-9_]+)*\.\*)$"
-"""A material class (``roof.clay_tile``) or a pool of every class below a branch
-(``paint.automotive.*``). The same syntax as the asset repository's manifests."""
-_CLASS_RE = re.compile(CLASS_PATTERN)
-MAX_CLASS_CHARS = 128
 HIGH_ZENITH_DEG = 80.0
 """Above this zenith angle plane-parallel geometry degrades: sec(theta) differs from a
 spherical shell by about 2% at 80 degrees and 7.6% at 85 degrees, so a warning is given."""
-
-Length = Annotated[float, Strict(), AllowInfNan(False), Field(gt=0, le=MAX_EXTENT_M)]
-Coordinate = Annotated[
-    float, Strict(), AllowInfNan(False), Field(ge=-MAX_EXTENT_M, le=MAX_EXTENT_M)
-]
-Angle = Annotated[float, Strict(), AllowInfNan(False), Field(ge=-360, le=360)]
-ScaleFactor = Annotated[float, Strict(), AllowInfNan(False), Field(gt=0, le=1e6)]
-Fraction = Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=1)]
-WavelengthNm = Annotated[float, Strict(), AllowInfNan(False), Field(gt=0, le=100_000)]
-
 
 # --------------------------------------------------------------------------- location and sun
 
@@ -287,25 +292,6 @@ class TabulatedSpectrum(SpecModel):
         return self
 
 
-def _check_class(value: str) -> str:
-    if len(value) > MAX_CLASS_CHARS or _CLASS_RE.fullmatch(value) is None:
-        raise custom_error(
-            IssueCode.INVALID_ID,
-            "must be a dotted material class such as 'roof.clay_tile' or 'paint.automotive.red' "
-            "(lowercase letters, digits and '_', at least two parts), or a pool such as "
-            f"'paint.automotive.*'; got {value[:80]!r}",
-        )
-    return value
-
-
-ClassId = Annotated[
-    str,
-    Strict(),
-    AfterValidator(_check_class),
-    WithJsonSchema({"type": "string", "pattern": CLASS_PATTERN, "maxLength": MAX_CLASS_CHARS}),
-]
-
-
 class ClassSpectrum(SpecModel):
     """Spectra drawn from a material class of a material pack, instead of one spectrum."""
 
@@ -386,10 +372,27 @@ class Material(SpecModel):
     )
 
 
+def _material_tag(value: object) -> str:
+    """Which kind of material a document entry is: a mapping with 'base' or 'layers', or of
+    type 'layered', is a layered surface."""
+    if isinstance(value, LayeredMaterial):
+        return "layered"
+    if isinstance(value, Mapping) and (
+        "base" in value or "layers" in value or value.get("type") == "layered"
+    ):
+        return "layered"
+    return "spectrum"
+
+
+AnyMaterial = Annotated[
+    Annotated[Material, Tag("spectrum")] | Annotated[LayeredMaterial, Tag("layered")],
+    Discriminator(_material_tag),
+]
+"""A material of the table: one spectrum (:class:`Material`) or a layered surface."""
+
+
 # --------------------------------------------------------------------------- geometry
 
-Size3 = Annotated[tuple[Length, Length, Length], BeforeValidator(fixed_length(3, "[x, y, z]"))]
-Size2 = Annotated[tuple[Length, Length], BeforeValidator(fixed_length(2, "[x, y]"))]
 Translation = Annotated[
     tuple[Coordinate, Coordinate, Coordinate], BeforeValidator(fixed_length(3, "[x, y, z]"))
 ]
@@ -476,7 +479,10 @@ SlotName = Name
 
 
 def _surface_problems(
-    geometry: object, material: str | None, slots: Mapping[str, str] | None
+    geometry: object,
+    material: str | None,
+    slots: Mapping[str, str] | None,
+    drawn: bool = False,
 ) -> list[Problem]:
     if slots is not None and not isinstance(geometry, Mesh):
         return [
@@ -487,7 +493,7 @@ def _surface_problems(
                 "'material: <id>' instead",
             )
         ]
-    if material is None and slots is None:
+    if material is None and slots is None and not drawn:
         return [
             Problem(
                 ("material",),
@@ -506,6 +512,9 @@ _SLOTS_HELP = (
     "For a mesh only: material id for each named material slot of the file, for example "
     "{paint: car_paint, glazing: glass}. Slots not listed use 'material'."
 )
+_MATERIAL_OR_DRAWN: dict[str, Any] = {
+    "anyOf": [{"required": ["material"]}, {"required": ["slots"]}, {"required": ["materials"]}]
+}
 _MATERIAL_HELP = "Id of an entry in the scene's materials table. Optional only with 'slots'."
 
 
@@ -539,6 +548,10 @@ class SceneObject(SpecModel):
         "labelled once, and are named by the group. Default: the object is a thing on its own.",
     )
 
+    dirt: Dirt | None = Field(
+        default=None, description="Dirt over this fraction of the object, evenly mixed in."
+    )
+
     @model_validator(mode="after")
     def _check_surface(self) -> Self:
         raise_problems(_surface_problems(self.geometry, self.material, self.slots))
@@ -547,86 +560,26 @@ class SceneObject(SpecModel):
 
 # --------------------------------------------------------------------------- scatter
 
-Point2 = Annotated[tuple[Coordinate, Coordinate], BeforeValidator(fixed_length(2, "[east, north]"))]
-
-
-class RectangleRegion(SpecModel):
-    """A rectangle on the ground."""
-
-    type: Literal["rectangle"] = Field(description="Selects a rectangle.")
-    center_m: Point2 = Field(default=(0.0, 0.0), description="Centre [east, north] in metres.")
-    size_m: Size2 = Field(description="Side lengths [east-west, north-south] in metres.")
-    rotation_deg: Angle = Field(
-        default=0.0, description="Rotation in degrees, counter-clockwise seen from above."
-    )
-
-
-def _segments_cross(
-    a: tuple[float, float],
-    b: tuple[float, float],
-    c: tuple[float, float],
-    d: tuple[float, float],
-) -> bool:
-    def side(p: tuple[float, float], q: tuple[float, float], r: tuple[float, float]) -> float:
-        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
-
-    return side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0
-
-
-def polygon_area_m2(vertices: tuple[tuple[float, float], ...]) -> float:
-    """Area of a simple polygon (shoelace), in m^2."""
-    x0, y0 = vertices[0]
-    total = 0.0
-    for (ax, ay), (bx, by) in zip(vertices, (*vertices[1:], vertices[0]), strict=True):
-        total += (ax - x0) * (by - y0) - (bx - x0) * (ay - y0)
-    return abs(total) / 2
-
-
-class PolygonRegion(SpecModel):
-    """A simple polygon on the ground."""
-
-    type: Literal["polygon"] = Field(description="Selects a polygon.")
-    vertices_m: tuple[Point2, ...] = Field(
-        min_length=3,
-        max_length=MAX_POLYGON_VERTICES,
-        description="Corners [east, north] in metres, in order; edges may not cross.",
-    )
-
-    @model_validator(mode="after")
-    def _simple(self) -> Self:
-        v = self.vertices_m
-        n = len(v)
-        edges = [(v[i], v[(i + 1) % n]) for i in range(n)]
-        crossed = any(
-            _segments_cross(*edges[i], *edges[j]) for i in range(n) for j in range(i + 2, n)
-        )
-        if crossed or not polygon_area_m2(v) > 0:
-            raise_problems(
-                [
-                    Problem(
-                        ("vertices_m",),
-                        IssueCode.INVALID_VALUE,
-                        "must outline a polygon with non-zero area whose edges do not cross; "
-                        "list the corners in order around the boundary",
-                    )
-                ]
-            )
-        return self
-
-
-Region = Annotated[RectangleRegion | PolygonRegion, Field(discriminator="type")]
-"""Where copies are placed: ``rectangle`` or ``polygon``."""
-
 
 class ScatterChoice(SpecModel):
     """One kind of object a scatter can place."""
 
-    model_config = ConfigDict(json_schema_extra=_MATERIAL_OR_SLOTS)
+    model_config = ConfigDict(json_schema_extra=_MATERIAL_OR_DRAWN)
 
     geometry: Geometry = Field(description="The object's shape.")
     material: Id | None = Field(default=None, description=_MATERIAL_HELP)
     slots: dict[SlotName, Id] | None = Field(
         default=None, min_length=1, max_length=MAX_SLOTS, description=_SLOTS_HELP
+    )
+    materials: tuple[WeightedMaterial, ...] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_SCATTER_CHOICES,
+        description="Instead of 'material': each copy draws one of these by weight (from the "
+        "scene seed, the scatter seed and the copy's id).",
+    )
+    dirt: DirtRange | None = Field(
+        default=None, description="Dirt on each copy, an amount drawn from the range."
     )
     semantic_class: Id = Field(description="Label class of each copy, for example 'vehicle'.")
     weight: FiniteFloat = Field(
@@ -641,7 +594,19 @@ class ScatterChoice(SpecModel):
 
     @model_validator(mode="after")
     def _check_surface(self) -> Self:
-        raise_problems(_surface_problems(self.geometry, self.material, self.slots))
+        problems = _surface_problems(
+            self.geometry, self.material, self.slots, self.materials is not None
+        )
+        if self.material is not None and self.materials is not None:
+            problems.append(
+                Problem(
+                    ("materials",),
+                    IssueCode.CONFLICTING_FIELDS,
+                    "give 'material' (the same for every copy) or 'materials' (drawn per "
+                    "copy), not both",
+                )
+            )
+        raise_problems(problems)
         return self
 
 
@@ -918,6 +883,28 @@ def _raw_scatter_problems(
     return problems
 
 
+def surface_parts(
+    entry: Mapping[str, Any],
+) -> Iterator[tuple[tuple[str | int, ...], Mapping[str, Any]]]:
+    """The parts of a raw layered surface that name a material or class, with their paths."""
+    parts: list[tuple[tuple[str | int, ...], object]] = [(("base",), entry.get("base"))]
+    layers = entry.get("layers")
+    if isinstance(layers, list | tuple):
+        for index, layer in enumerate(layers[:MAX_LAYERS]):
+            parts.append((("layers", index), layer))
+            if isinstance(layer, Mapping):
+                parts.append((("layers", index, "seam"), layer.get("seam")))
+    for path, part in parts:
+        if not isinstance(part, Mapping):
+            continue
+        yield path, part
+        blend = part.get("blend")
+        if isinstance(blend, list | tuple):
+            for number, component in enumerate(blend[:MAX_BLEND]):
+                if isinstance(component, Mapping):
+                    yield (*path, "blend", number), component
+
+
 def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
     """Reference, uniqueness and dependency problems in raw scene data, found tolerantly.
 
@@ -956,8 +943,35 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
             )
         )
 
+    def check_plain(path: tuple[str | int, ...], name: object) -> None:
+        """A material used inside a layered surface or as dirt: known, and one spectrum."""
+        check_material(path, name)
+        entry = materials.get(name) if isinstance(materials, Mapping) else None
+        if (
+            isinstance(name, str)
+            and isinstance(entry, Mapping)
+            and _material_tag(entry) != ("spectrum")
+        ):
+            problems.append(
+                Problem(
+                    path,
+                    IssueCode.INVALID_VALUE,
+                    f"material {name[:80]!r} is a layered surface; name a material with a "
+                    "'reflectance' here (surfaces cannot be nested)",
+                    name,
+                )
+            )
+
     def check_surface(path: tuple[str | int, ...], obj: Mapping[str, Any]) -> None:
         check_material((*path, "material"), obj.get("material"))
+        drawn = obj.get("materials")
+        if isinstance(drawn, list | tuple):
+            for index, entry in enumerate(drawn[:MAX_SCATTER_CHOICES]):
+                if isinstance(entry, Mapping):
+                    check_material((*path, "materials", index, "material"), entry.get("material"))
+        dirt = obj.get("dirt")
+        if isinstance(dirt, Mapping):
+            check_plain((*path, "dirt", "material"), dirt.get("material"))
         slots = obj.get("slots")
         if isinstance(slots, Mapping):
             for slot, name in slots.items():
@@ -966,6 +980,11 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
                 if isinstance(slot, str):
                     check_material((*path, "slots", slot), name)
 
+    for key, entry in _items(materials):
+        if len(problems) > limit:
+            return problems
+        for path, part in surface_parts(entry):
+            check_plain(("materials", key, *path, "material"), part.get("material"))
     ground = data.get("ground")
     if isinstance(ground, Mapping):
         check_material(("ground", "material"), ground.get("material"))
@@ -1057,6 +1076,12 @@ class SceneSpec(SpecModel):
         "given by time.",
     )
     sun: Sun = Field(description="Sun position: explicit angles, or a UTC time with the origin.")
+    seed: StrictInt = Field(
+        default=0,
+        ge=0,
+        le=MAX_SEED,
+        description="Seed of the scene's random surfaces and per-object draws.",
+    )
     ground: FlatGround = Field(description="The ground under the scene.")
     objects: dict[Id, SceneObject] = Field(
         default_factory=dict,
@@ -1071,7 +1096,7 @@ class SceneSpec(SpecModel):
         "'<id>-0001', ... and get instance ids above the largest one in objects.",
         json_schema_extra=_table_schema,
     )
-    materials: dict[Id, Material] = Field(
+    materials: dict[Id, AnyMaterial] = Field(
         min_length=1,
         max_length=MAX_MATERIALS,
         description="Materials keyed by material id (id rule). Kept sorted by id.",
@@ -1085,7 +1110,9 @@ class SceneSpec(SpecModel):
 
     @model_validator(mode="after")
     def _check_references(self) -> Self:
-        raise_problems(scene_problems(self.model_dump()))
+        problems = scene_problems(self.model_dump(by_alias=True))
+        raise_problems(problems)
+        raise_problems(surface_errors(self))
         return self
 
     @classmethod
@@ -1094,7 +1121,7 @@ class SceneSpec(SpecModel):
         return scene_problems(data, limit)
 
     def spec_warnings(self) -> list[Problem]:
-        """A sun more than 80 degrees from the zenith."""
+        """A sun more than 80 degrees from the zenith, and doubtful layered surfaces."""
         if isinstance(self.sun, SunAngles) and self.sun.solar_zenith_deg > HIGH_ZENITH_DEG:
             return [
                 Problem(
@@ -1105,6 +1132,7 @@ class SceneSpec(SpecModel):
                     f"7.6% at 85); got {self.sun.solar_zenith_deg!r}",
                     self.sun.solar_zenith_deg,
                     severity=Severity.WARNING,
-                )
+                ),
+                *surface_warnings(self),
             ]
-        return []
+        return surface_warnings(self)
