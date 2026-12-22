@@ -172,12 +172,12 @@ def test_later_bounces_see_the_layers() -> None:
     on_wall = wall_pixels.max(axis=-1) > 0
     assert on_wall.any()
     assert b_sky.mean() > 1.2 * dark_sky.mean()
-    # Every path picks for itself: each render is near the mixture. Were one number shared by
-    # the paths of a bounce, a whole render would see the ground all dark or all bright.
+    # Every path picks for itself, so each render is near the mixture: about 0.01 of the
+    # effect from it (root mean square), against 0.07 when the paths of a batch share one number.
     each = a_sky[:, :, on_wall].mean(axis=(1, 2, 3))
     mixed_wall = b_sky[:, :, on_wall].mean()
     effect = mixed_wall - dark_sky[:, :, on_wall].mean()
-    assert np.abs(each - mixed_wall).max() < 0.5 * effect
+    assert np.sqrt(np.mean((each - mixed_wall) ** 2)) < 0.03 * effect
 
 
 def test_one_material_layered_equals_the_plain_material() -> None:
