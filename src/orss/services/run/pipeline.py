@@ -74,6 +74,7 @@ from orss.services.run.estimate import STRIP_BYTES, RunEstimate, memory_budget_b
 from orss.services.run.fills import fill_brief, fill_note
 from orss.services.run.live import LivePreview, PreviewSink, live_preview
 from orss.services.run.notes import (
+    assumed_heights_note,
     brief_notes,
     key_notes,
     material_sources,
@@ -517,6 +518,8 @@ def _write(
         image_surroundings=plan.surroundings is None and not clear,
         preview=plan.preview,
     )
+    if heights := assumed_heights_note(plan.bundle.scene):
+        notes = (*notes, heights)
     if opaque := opaque_vegetation(plan.bundle.expanded_scene):
         notes = (*notes, opaque_vegetation_text(opaque))
         warnings.append(opaque_vegetation_text(opaque))

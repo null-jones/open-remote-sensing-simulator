@@ -1,6 +1,5 @@
 """WP-2.10b: features of a hand-made map to a scene."""
 
-import json
 from collections.abc import Sequence
 from typing import Any
 
@@ -244,12 +243,20 @@ def test_provenance_lists_elements_and_what_was_assumed() -> None:
     assert road.assumed == ("surface", "width")
 
 
-def test_the_record_of_5000_objects_costs_what_is_said() -> None:
-    entry = {"elements": ["w1059391053"], "assumed": ["height", "roof material", "wall material"]}
-    record = {f"building_w{i + 1059391053}": entry for i in range(5000)}
-    size = len(json.dumps(record))
-    # about 130 bytes an object: 0.66 MB of the 4 MiB a document may hold
-    assert 500_000 < size < 800_000
+def houses(count: int) -> Map:
+    made = Map()
+    for i in range(count):
+        x, y = 10 * (i % 70) - 350, 10 * (i // 70) - 350
+        made.box(x, y, x + 7, y + 7, building="house")
+    return made
+
+
+@pytest.mark.exhaustive
+def test_about_3500_houses_fit_a_scene_and_4900_do_not() -> None:
+    built = houses(3500).build(half_m=400)
+    assert len(built.document["objects"]) == 3500
+    with pytest.raises(SceneTooLargeError, match="smaller bbox"):
+        houses(4900).build(half_m=400)
 
 
 @pytest.mark.parametrize(

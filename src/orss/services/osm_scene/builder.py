@@ -119,7 +119,8 @@ def _provenance(
             for name, s in objects.items()
         },
         "layers": {
-            name: entry(sources, layer_assumed.get(name, set())) for name, sources in layers.items()
+            name: entry(layers.get(name, []), layer_assumed.get(name, set()))
+            for name in dict.fromkeys([*layers, *layer_assumed])
         },
     }
 

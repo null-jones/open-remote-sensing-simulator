@@ -519,4 +519,24 @@ def surface_warnings(scene: "SceneSpec") -> list[Problem]:
                     severity=Severity.WARNING,
                 )
             )
-    return found
+    return found + list(_provenance_problems(scene))
+
+
+def _provenance_problems(scene: "SceneSpec") -> Iterator[Problem]:
+    """Entries of the provenance for objects or layers the scene no longer has."""
+    if scene.provenance is None:
+        return
+    layers = {layer.name for _, surface in surfaces_of(scene) for layer in surface.layers}
+    for field, names, known in (
+        ("objects", scene.provenance.objects, scene.objects),
+        ("layers", scene.provenance.layers, layers),
+    ):
+        missing = [n for n in names if n not in known]
+        if missing:
+            yield Problem(
+                ("provenance", field, missing[0]),
+                IssueCode.UNKNOWN_REFERENCE,
+                f"{len(missing)} entry(ies) name {field} that the scene does not have, such as "
+                f"{missing[0][:60]!r}: remove them, or they are credited for nothing",
+                severity=Severity.WARNING,
+            )

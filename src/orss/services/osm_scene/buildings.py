@@ -504,7 +504,7 @@ def build_objects(
         open_sided = building.value in _OPEN and not building.part
         if open_sided:
             report.group("carports and open roofs built as slabs", _name(source))
-            wall_material = f"roof_{role}"
+            wall_material = use(role)
         else:
             wall = _role(tags.get("building:material", ""), WALL_ROLES, "building:material", report)
             report.tally("buildings: wall material", wall is None, element)

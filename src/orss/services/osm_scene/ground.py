@@ -588,7 +588,7 @@ def _aprons(features: Features, out: Layers, report: BuildReport) -> None:
     lines = []
     for source, polygons in shapes:
         for polygon in polygons:
-            ring = geometry.clean_ring(polygon.outer)
+            ring = out.ring(polygon.outer)
             if len(ring) >= 3:
                 lines.append((source, [*ring, ring[0]], width))
     if lines:
