@@ -46,10 +46,11 @@ Also `slum:A003`–`A005`, `A008`, `A010` (`_sw`; .10–.21 at 650) and `E-road:
 (420–14000, soiled and weathered; .08–.09 at 650). ECOSIS "Urban Materials Spectral Library" has
 32 asphalt spectra at 450–950 nm, licence `NOASSERTION`: do not use.
 
-**Starter pack:** this work adds `E-road:0674` to `pavement.asphalt_aged`, with a class rule.
-`madlib:11_1` and `11_3` stop at 2399 nm and `0095`/`0096` start at 420 nm, so they fail the pack's
-400–2500 nm coverage rule; a recipe can still name them. No other class gained a spectrum:
-`pavement.asphalt_new` is now listed as a gap, and `pavement.gravel` remains one.
+**Starter pack: no spectrum added.** None of the unused candidates meets its rules (400–2500 nm
+without holes). `E-road:0674` is sampled every 20 nm beyond 800 nm and leaves gaps after resampling
+(checked by building it); `madlib:11_1` and `11_3` stop at 2399 nm; `0095` and `0096` start at
+420 nm. A recipe can still name them by id if it tolerates that. `pavement.asphalt_new` is now
+listed in the pack's gaps; `pavement.gravel` already was.
 
 **Spread.** Nine SLUM samples from one instrument, all "Weathered", run from .08 to .22 at 650 nm:
 a factor of 2.8 from sample alone (aggregate, binder, wear; the source does not say which).
