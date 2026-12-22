@@ -151,5 +151,5 @@ def test_wp113k_flat_roofs_drain_and_their_stains_lie_at_the_drains_and_units() 
         assert all(layer["masks"] for name, layer in layers.items() if name.startswith("stain"))
         for name in ("ponding", "edge_dirt", "drain_streaks"):
             assert layers[name]["masks"]
-            assert layers[name]["strength"] < 0.5
+            assert layers[name]["strength"] < 0.6
         assert roof["base"]["brightness"]["cv"] <= 0.03

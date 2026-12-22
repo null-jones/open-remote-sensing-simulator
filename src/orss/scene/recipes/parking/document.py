@@ -847,16 +847,16 @@ def _roof(
 
     worn = curve(c, 0.6, 1.0)
     layers = [
-        stain("ponding", worn, curve(c, 0.15, 0.35),
+        stain("ponding", worn, curve(c, 0.3, 0.6),
               _near([o.footprint() for o in outlets], distance_m=1.1, fade_m=0.9)),
-        stain("edge_dirt", 0.5, curve(c, 0.1, 0.25),
+        stain("edge_dirt", 0.5, curve(c, 0.15, 0.35),
               {"type": "near_polyline", "polylines_m": edges, "distance_m": 0.5}),
-        stain("drain_streaks", worn, curve(c, 0.12, 0.3),
+        stain("drain_streaks", worn, curve(c, 0.25, 0.55),
               {"type": "near_polyline", "polylines_m": runs, "distance_m": 0.3}),
     ]  # fmt: skip
     if units:
         layers.append(
-            stain("unit_stains", worn, curve(c, 0.12, 0.3),
+            stain("unit_stains", worn, curve(c, 0.2, 0.5),
                   _near([o.footprint() for o in units], distance_m=0.45, fade_m=0.35))
         )  # fmt: skip
     seam = {
