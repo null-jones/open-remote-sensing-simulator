@@ -97,3 +97,6 @@ numbers are turned back into radiance with one linear calibration per band
 own factor. There is **no optical blur or motion blur** (WP-1.7d): images are sharper than a
 real camera's. The renderer's sampling noise comes on top of the sensor's; `chip.json` gives
 both for the median sunlit and shadowed pixel. The renderer's figure is its own upper estimate.
+
+**Thin lines** (bay lines, cracks, about 0.1 m wide) rarely have the largest share of a pixel, so
+they mostly do not show in `mask_surface.png`; `abundance.npy` keeps their share.
