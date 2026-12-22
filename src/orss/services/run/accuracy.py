@@ -34,6 +34,7 @@ __all__ = [
     "ViewAngleError",
     "dark_radiance",
     "view_angle_error",
+    "view_angle_errors",
     "view_angle_text",
 ]
 
@@ -85,6 +86,35 @@ def _edge_views(camera: RenderCamera) -> list[tuple[str, float, float]]:
     return found
 
 
+def view_angle_errors(
+    bundle: RunBundle,
+    solar_1au: SolarSpectrum,
+    camera: RenderCamera,
+    wavelength_nm: float,
+    check: Callable[[], None] | None = None,
+) -> list[tuple[str, float, float]]:
+    """(place, view zenith, relative error) at each corner and edge midpoint of the frame, for
+    the dark target at ``wavelength_nm``. Needs an atmosphere."""
+    grid = SpectralGrid(np.array([wavelength_nm, wavelength_nm + 1.0]))
+
+    def radiance(acquisition: EffectiveAcquisition) -> float:
+        if check:
+            check()
+        resolved = resolve_atmosphere(
+            bundle.atmosphere, acquisition=acquisition, solar_1au=solar_1au, grid=grid
+        )
+        return float(dark_radiance(resolved.compute_tables(), DARK_REFLECTANCE)[0])
+
+    used = radiance(bundle.acquisition)
+    found = []
+    for place, zenith, azimuth in _edge_views(camera):
+        there = dataclasses.replace(
+            bundle.acquisition, view_zenith_deg=zenith, view_azimuth_deg=azimuth
+        )
+        found.append((place, zenith, used / radiance(there) - 1.0))
+    return found
+
+
 def view_angle_error(
     bundle: RunBundle,
     solar_1au: SolarSpectrum,
@@ -97,38 +127,17 @@ def view_angle_error(
     if bundle.atmosphere.model.type == "none":
         return None
     wavelength = min(band_centres_nm, key=lambda c: abs(c - _BLUE_NM))
-    grid = SpectralGrid(np.array([wavelength, wavelength + 1.0]))
-
-    def radiance(acquisition: EffectiveAcquisition) -> float:
-        if check:
-            check()
-        resolved = resolve_atmosphere(
-            bundle.atmosphere,
-            acquisition=acquisition,
-            solar_1au=solar_1au,
-            grid=grid,
-        )
-        return float(dark_radiance(resolved.compute_tables(), DARK_REFLECTANCE)[0])
-
-    used = radiance(bundle.acquisition)
-    worst: ViewAngleError | None = None
-    for place, zenith, azimuth in _edge_views(camera):
-        there = dataclasses.replace(
-            bundle.acquisition, view_zenith_deg=zenith, view_azimuth_deg=azimuth
-        )
-        error = used / radiance(there) - 1.0
-        if worst is None or abs(error) > abs(worst.error):
-            worst = ViewAngleError(
-                error, place, wavelength, zenith, bundle.acquisition.view_zenith_deg
-            )
-    return worst
+    errors = view_angle_errors(bundle, solar_1au, camera, wavelength, check)
+    place, zenith, error = max(errors, key=lambda item: abs(item[2]))
+    return ViewAngleError(error, place, wavelength, zenith, bundle.acquisition.view_zenith_deg)
 
 
 def view_angle_text(found: ViewAngleError) -> str:
+    direction = "high" if found.error > 0 else "low"
     return (
         f"one view angle ({found.centre_view_zenith_deg:.1f} degrees from vertical) is used for "
         f"the whole frame; a dark target (reflectance {DARK_REFLECTANCE:g}) at the {found.place} "
-        f"of the image, seen at {found.view_zenith_deg:.1f} degrees, is off by about "
-        f"{100 * found.error:+.1f} % at {found.wavelength_nm:.0f} nm (less for bright targets and "
-        "longer wavelengths)"
+        f"of the image, seen at {found.view_zenith_deg:.1f} degrees, comes out about "
+        f"{100 * abs(found.error):.1f} % too {direction} at {found.wavelength_nm:.0f} nm (less "
+        "for bright targets and longer wavelengths)"
     )

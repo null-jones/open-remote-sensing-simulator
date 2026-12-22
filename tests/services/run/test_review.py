@@ -32,6 +32,7 @@ from orss.errors import (
     SpecValidationError,
 )
 from orss.io import read_zarr
+from orss.render.camera import Camera as RenderCamera
 from orss.render.renderer import Renderer as PathRenderer
 from orss.services.atmosphere import resolve_atmosphere
 from orss.services.jobs import JobRunner, OperationRegistry
@@ -39,7 +40,7 @@ from orss.services.jobs.models import JobInput
 from orss.services.projects import Workspace, save_document, snapshot_run
 from orss.services.run import load_run, pipeline, plan, run_file
 from orss.services.run import renderer as renderer_module
-from orss.services.run.accuracy import dark_radiance, view_angle_error
+from orss.services.run.accuracy import dark_radiance, view_angle_error, view_angle_errors
 from orss.services.run.estimate import estimate_run
 from orss.services.run.job import register_run_operation
 from orss.services.run.materials import RunSpectra
@@ -699,3 +700,60 @@ def test_surface_reflectance_says_what_it_is(write_run: RunWriter, tmp_path: Pat
     provenance = read_zarr(tmp_path / "out" / "product.zarr").provenance
     assert provenance is not None
     assert provenance.to_dict()["extra"]["layer_notes"]["surface_reflectance"] == text
+
+
+#: The scientific review's independent coupled solution (2026-12): the change of the true
+#: radiance of a 0.05 target at 450 nm from the frame centre to its edges, per cent, largest
+#: over two sun azimuths. us_standard_1976, continental aerosol, sun 40 degrees from the zenith,
+#: camera 10 degrees off nadir from the east.
+REVIEW = [
+    ("airborne", 0.1, -2.2, 3.9),
+    ("drone", 0.1, None, 1.7),
+    ("drone", 0.4, None, 2.7),
+]
+_CAMERAS = {
+    "airborne": RenderCamera(640, 640, 1.0, 2000.0, 10.0, 90.0),
+    "drone": RenderCamera(960, 1280, 180 * 3.75 / 5500, 180.0, 10.0, 90.0),
+}
+
+
+@pytest.mark.parametrize(("case", "aod", "lowest", "highest"), REVIEW)
+def test_the_view_angle_bound_agrees_with_an_independent_solution(
+    write_run: RunWriter, case: str, aod: float, lowest: float | None, highest: float
+) -> None:
+    """Tolerance 0.3 percentage points: the review's figures are quoted to 0.1, from another
+    solver with another approximation of the aerosol's scattering."""
+    camera = _CAMERAS[case]
+    run = write_run(plate_scene(), atmosphere="midlatitude_summer_clear")
+    bundle, _ = load_run(run)
+    model = bundle.atmosphere.model.model_copy(
+        update={
+            "profile": "us_standard_1976",
+            "aerosol_type": "continental",
+            "aod_550nm": aod,
+            "water_vapour_cm": None,
+        }
+    )
+    found: list[float] = []
+    for sun_azimuth_deg in (90.0, 150.0):
+        acquisition = dataclasses.replace(
+            bundle.acquisition,
+            time_utc=None,
+            solar_zenith_deg=40.0,
+            solar_azimuth_deg=sun_azimuth_deg,
+            earth_sun_distance_au=1.0,
+            view_zenith_deg=10.0,
+            view_azimuth_deg=90.0,
+            sensor_altitude_m=camera.altitude_m,
+        )
+        changed = dataclasses.replace(
+            bundle,
+            atmosphere=bundle.atmosphere.model_copy(update={"model": model}),
+            acquisition=acquisition,
+        )
+        errors = view_angle_errors(changed, synthetic_solar_irradiance(), camera, 450.0)
+        # the run's error is one-angle over true; the review gives true over one-angle
+        found += [100 * (1 / (1 + error) - 1) for _, _, error in errors]
+    assert max(found) == pytest.approx(highest, abs=0.3)
+    if lowest is not None:
+        assert min(found) == pytest.approx(lowest, abs=0.3)
