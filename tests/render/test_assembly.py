@@ -26,6 +26,7 @@ from orss.errors import AssemblyMismatchError, InvalidTransferError, UnphysicalE
 from orss.instrument import band_radiance
 from orss.io import Provenance
 from orss.render.assembly import (
+    DIFFUSE_LIMIT_SR,
     MAX_TRANSFER_VALUE,
     EnvironmentAccumulator,
     MeanTransfer,
@@ -672,3 +673,30 @@ def test_a_prepared_environment_can_be_passed_on() -> None:
         assemble_radiance(block, tables, environment=prepared).radiance_w_m2_sr_nm,
         assemble_radiance(block, tables, environment=background).radiance_w_m2_sr_nm,
     )
+
+
+def test_the_diffuse_limit_keeps_a_glint_out_of_the_image_mean_only() -> None:
+    """ADR-0004: what is above ``1/pi`` enters the mean as ``1/pi``, and is reported; the sky
+    part and the pixels themselves are untouched."""
+    tables = hand_tables()
+    block = flat_block(uniform(0.5, (1, 4), 2), 0.0, tables.grid)
+    k_dir = block.k_dir.copy()
+    k_dir[0, 1] = [100.0, 200.0]  # a glint
+    k_dir[0, 2] = 1.0 / math.pi  # a white surface facing the sun is not one
+    block = dataclasses.replace(block, k_dir=k_dir)
+    plain = EnvironmentAccumulator((1, 4))
+    plain.add(block)
+    assert plain.clipped() is None
+    limited = EnvironmentAccumulator((1, 4), diffuse_limit=DIFFUSE_LIMIT_SR)
+    limited.add(block)
+    clipped = limited.clipped()
+    assert clipped is not None
+    assert clipped.pixels == 1
+    want = (np.array([100.0, 200.0]) - 1 / math.pi) / 4
+    np.testing.assert_allclose(clipped.removed_k_dir, want, rtol=1e-5)
+    mean = (0.5 / math.pi * 2 + 1 / math.pi + 1 / math.pi) / 4
+    np.testing.assert_allclose(limited.mean_transfer().k_dir, mean, rtol=1e-5)
+    np.testing.assert_allclose(clipped.removed_share, want / (want + mean), rtol=1e-5)
+    np.testing.assert_allclose(plain.mean_transfer().k_dir - want, mean, rtol=1e-9)
+    np.testing.assert_array_equal(limited.mean_transfer().k_sky, plain.mean_transfer().k_sky)
+    np.testing.assert_array_equal(block.k_dir, k_dir)

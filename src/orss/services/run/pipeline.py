@@ -36,6 +36,8 @@ from orss.errors import RenderError, RunOutputError
 from orss.instrument import NO_DATA_DN, band_radiance, simulate_dn_block
 from orss.io import BandTable, Layer, LayerKind, Product, Provenance, write_zarr
 from orss.render.assembly import (
+    DIFFUSE_LIMIT_SR,
+    ClippedTransfer,
     Environment,
     EnvironmentAccumulator,
     ReflectanceBackground,
@@ -63,6 +65,7 @@ from orss.services.run.credits import ATTRIBUTION_NAME, attribution_text
 from orss.services.run.estimate import STRIP_BYTES, RunEstimate, memory_budget_bytes
 from orss.services.run.notes import (
     brief_notes,
+    glint_notes,
     key_notes,
     material_sources,
     opaque_vegetation,
@@ -314,6 +317,8 @@ class _Simulated:
     noise: NDArray[np.float32] | None
     noise_nm: tuple[float, ...]
     shadow_fraction: NDArray[np.float32] | None
+    #: what the adjacency mean left out of glints; None for a scene without glass or metal
+    clipped: ClippedTransfer | None = None
 
 
 def _execute(
@@ -403,6 +408,7 @@ def _simulate(
         noise,
         noise_nm,
         None if samples is None else samples.shadow_fraction,
+        accumulator.clipped(),
     )
 
 
@@ -468,6 +474,9 @@ def _write(
     Image.fromarray(quicklook, "RGB").save(staging / QUICKLOOK_NAME)
     labels = _labels(plan)
     provenance = _provenance(plan, environment, labels, stretch, made.renderer)
+    glint = _glint_record(plan, made)
+    if glint is not None:
+        provenance = replace(provenance, extra={**provenance.extra, "glint": _clean(glint)})
     layers = _layers(plan, made.spectral, made.truth, _outputs(plan))
     layers += _noise_layers(made)
     write_zarr(Product(layers, provenance), staging, PRODUCT_NAME)
@@ -520,6 +529,9 @@ def _write(
         else None,
         surface_reflectance="surface_reflectance" in {x.name for x in layers},
     )
+    if glint is not None:
+        full, short = glint_notes(glint)
+        notes, brief = (*notes, full), (*brief, short)
     layer_notes = {n: t for n, t in LAYER_NOTES.items() if n in {x.name for x in layers}}
     notes = (*notes, *layer_notes.values())
     written = [f for f in written_files(staging) if not f.startswith("scratch/")]
@@ -543,6 +555,7 @@ def _write(
         "layer_notes": layer_notes,
         "view_angle_error": None if off_axis is None else dataclasses.asdict(off_axis),
         "sampling_noise": sampling_noise,
+        **({} if glint is None else {"glint": glint}),
         # exactly what --overwrite may remove
         "files": sorted([*written, SUMMARY_NAME]),
     }
@@ -592,7 +605,7 @@ def _render(
         truth["surface_reflectance"] = _memmap(
             scratch / "surface.npy", np.float32, (rows, columns, nodes)
         )
-    accumulator = EnvironmentAccumulator((rows, columns))
+    accumulator = EnvironmentAccumulator((rows, columns), diffuse_limit=_diffuse_limit(plan))
     noise: _NoiseScratch | None = None
     tiles = renderer.windows()
     order = tiles if tile_order is None else list(tile_order(tiles))
@@ -638,6 +651,38 @@ def _render(
     finally:
         pool.shutdown(cancel_futures=True)
     return transfer, truth, accumulator, noise
+
+
+def _diffuse_limit(plan: RunPlan) -> float | None:
+    """Glints are kept out of the surroundings' light, only where there is glass or metal, so
+    that other scenes keep the same bytes (ADR-0004)."""
+    return DIFFUSE_LIMIT_SR if plan.scene.materials.has_specular else None
+
+
+def _glint_record(plan: RunPlan, made: _Simulated) -> dict[str, Any] | None:
+    """What the run says about glint; None for a scene without glass or metal."""
+    clipped = made.clipped
+    if clipped is None:
+        return None
+    saturated = None
+    if (mask := made.spectral.get("saturated")) is not None:
+        saturated = sum(int(mask[row].any(axis=-1).sum()) for row in range(len(mask)))
+    adjacency = None
+    if plan.surroundings is None:  # otherwise the image's mean is not used
+        worst = int(np.argmax(clipped.removed_share))
+        adjacency = {
+            "limit_sr": DIFFUSE_LIMIT_SR,
+            "largest_removed_share": float(clipped.removed_share[worst]),
+            "removed_k_dir_sr": float(clipped.removed_k_dir[worst]),
+            "wavelength_nm": float(clipped.wavelength_nm[worst]),
+        }
+    return {
+        "pixels": clipped.pixels,
+        "of_pixels": plan.camera.rows * plan.camera.columns,
+        "saturated_pixels": saturated,
+        "adjacency": adjacency,
+        **made.renderer.provenance().get("glint", {}),
+    }
 
 
 def _environment(

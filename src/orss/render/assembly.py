@@ -49,9 +49,11 @@ from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue
 
 __all__ = [
+    "DIFFUSE_LIMIT_SR",
     "MAX_IMAGE_PIXELS",
     "MAX_TRANSFER_VALUE",
     "AssemblyProvenance",
+    "ClippedTransfer",
     "Environment",
     "EnvironmentAccumulator",
     "MeanTransfer",
@@ -71,6 +73,9 @@ FloatArray = NDArray[np.float64]
 MAX_IMAGE_PIXELS = 2**28
 #: Transfer values must be below this for the exact mean (sun glint can reach thousands).
 MAX_TRANSFER_VALUE = 16384.0
+#: ``K_dir`` of a white matt surface facing the sun, ``1/pi`` sr^-1, with room for float32.
+#: Above it a pixel glints.
+DIFFUSE_LIMIT_SR = (1.0 + 1e-6) / math.pi
 # The mean is summed in fixed point, high part in units of 2^-20 and remainder in units of
 # 2^-52: with values below 2^14 and at most 2^28 pixels neither int64 sum can overflow.
 _HIGH_SCALE = 2.0**20
@@ -521,6 +526,23 @@ class _ExactSum:
             return np.where(count > 0, total / _HIGH_SCALE / count, np.nan)
 
 
+@dataclass(frozen=True, eq=False)
+class ClippedTransfer:
+    """What a ``diffuse_limit`` took out of the image mean of ``K_dir``.
+
+    Attributes:
+        wavelength_nm: the transfer grid, nm, ``(n,)``.
+        pixels: valid pixels above the limit at any wavelength.
+        removed_k_dir: mean over the image of what was above the limit, sr^-1, ``(n,)``.
+        removed_share: the same as a share of the unclipped mean, fraction, ``(n,)``.
+    """
+
+    wavelength_nm: FloatArray
+    pixels: int
+    removed_k_dir: FloatArray
+    removed_share: FloatArray
+
+
 class EnvironmentAccumulator:
     """First pass: the image mean of the scene transfer, block by block. No atmosphere.
 
@@ -528,14 +550,21 @@ class EnvironmentAccumulator:
 
     Args:
         image_shape: ``(rows, cols)`` of the whole image.
+        diffuse_limit: if given, ``K_dir`` above it, sr^-1, enters the mean as the limit. For
+            scenes with glass or metal (ADR-0004): a glint is not diffuse light, and one
+            windscreen would otherwise light its whole surroundings. The pixels themselves
+            are not changed. :meth:`clipped` says what was left out.
 
     Raises:
         AssemblyMismatchError: a shape that is not two positive integers, or more than
             :data:`MAX_IMAGE_PIXELS` pixels.
     """
 
-    def __init__(self, image_shape: tuple[int, int]) -> None:
+    def __init__(self, image_shape: tuple[int, int], *, diffuse_limit: float | None = None) -> None:
         rows, cols = image_shape
+        self._limit = diffuse_limit
+        self._removed = _ExactSum()
+        self._glinting = 0
         if rows < 1 or cols < 1 or rows * cols > MAX_IMAGE_PIXELS:
             raise AssemblyMismatchError(
                 f"image_shape must be positive with at most {MAX_IMAGE_PIXELS} pixels, "
@@ -591,6 +620,12 @@ class EnvironmentAccumulator:
                     f"a transfer value of {float(values.max())!r} is beyond the "
                     f"{MAX_TRANSFER_VALUE:g} that the image mean can sum, even for sun glint"
                 )
+            if self._limit is not None:
+                direct = values[:, 0, :]
+                over = direct > self._limit
+                self._glinting += int(over.any(axis=1).sum())
+                self._removed.add(np.where(over, direct - self._limit, 0.0))
+                values[:, 0, :] = np.minimum(direct, self._limit)
             total.add(values.reshape(len(values), -1))
             count = count + valid.sum(axis=0)
         self._sum.merge(total)
@@ -613,6 +648,23 @@ class EnvironmentAccumulator:
         count = np.broadcast_to(self._count, (1 + self._bases, self._grid.size))
         mean = self._sum.mean(count.reshape(-1)).reshape(count.shape)
         return MeanTransfer(wavelength_nm=self._grid, k_dir=mean[0], k_sky=mean[1:], label=label)
+
+    def clipped(self) -> ClippedTransfer | None:
+        """What ``diffuse_limit`` left out of the mean; None without one.
+
+        Raises:
+            AssemblyMismatchError: pixels are missing.
+        """
+        if self._limit is None:
+            return None
+        mean = self.mean_transfer().k_dir
+        assert self._grid is not None  # noqa: S101 - mean_transfer refuses an empty image
+        count = np.broadcast_to(self._count, (1 + self._bases, self._grid.size))[0]
+        removed = self._removed.mean(count)
+        removed = np.where(np.isfinite(removed), removed, 0.0)
+        whole = removed + np.nan_to_num(mean)
+        share = removed / np.where(whole > 0, whole, 1.0)
+        return ClippedTransfer(self._grid, self._glinting, removed, share)
 
     def finalize(
         self,

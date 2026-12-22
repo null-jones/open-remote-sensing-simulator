@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from typing import Any
 
 from orss.atmosphere.sun import solar_position
 from orss.render.setup import sun_angles_deg
@@ -240,3 +241,27 @@ def brief_notes(
     if surface_reflectance:
         notes.append("surface_reflectance is material albedo: no shadow, shading or slope.")
     return tuple(notes)
+
+
+def glint_notes(record: dict[str, Any]) -> tuple[str, str]:
+    """``(full, brief)`` text about a scene's glass and metal; ``record`` is the run's."""
+    pixels, total = record["pixels"], record["of_pixels"]
+    brief = f"{pixels} of {total} pixels glint."
+    full = [f"{pixels} of {total} pixels glint: brighter than a white matt surface facing the sun."]
+    if pixels and record["saturated_pixels"] is not None:
+        text = f"The detector saturated in {record['saturated_pixels']} pixels."
+        full.append(text)
+        brief += f" {text}"
+    if record["caustic_alpha"] is not None:
+        full.append(
+            "A glint that every sample missed does not show in the noise estimate. Sunlight "
+            "that glass or metal throws onto other surfaces is blurred (roughness "
+            f"{record['caustic_alpha']:g})."
+        )
+    adjacency = record["adjacency"]
+    if adjacency is not None and adjacency["largest_removed_share"] > 0:
+        full.append(
+            "The light from the surroundings leaves out what glints above that: up to "
+            f"{adjacency['largest_removed_share']:.1%} of the image's mean reflected sunlight."
+        )
+    return " ".join(full), brief
