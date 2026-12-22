@@ -27,7 +27,12 @@ starter_transmittance_pack("data/openspeclib/v0.3.0").save("leaves.parquet")
 export ORSS_MATERIAL_PACK=$PWD/starter.parquet ORSS_LEAF_PACK=$PWD/leaves.parquet
 ```
 
-Setting `ORSS_OPENSPECLIB_DIR` to the folder instead builds them on every run that needs them.
+Setting `ORSS_OPENSPECLIB_DIR` to the folder instead builds them when a run needs them (some 45
+CPU seconds) and keeps them in the user's cache directory, so that later runs read them in well
+under a second. An entry is named by the release files' contents, the code and pack rules and the
+library versions, so a changed one of these builds anew; a damaged entry is built again.
+`ORSS_PACK_CACHE` names another directory or `off` (`ORSS_TABLE_CACHE=off` turns it off too), and
+`ORSS_PACK_CACHE_MB` bounds its size (default 200).
 
 | Option | Meaning |
 |---|---|

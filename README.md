@@ -68,6 +68,14 @@ or [activate mise](https://mise.jdx.dev/getting-started.html#activate-mise) in y
 Day-to-day tasks are `mise run fmt`, `lint`, `typecheck`, `test`, `check`, `doctor` and `clean`; `mise tasks` lists them. Tests run in parallel. Those marked `slow`, `gpu`, `network`, `external` or `exhaustive` are skipped by default; run them with, for example, `mise exec -- uv run pytest -m slow`. Run `mise run test-release` before merging a change to `orss.materials`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow.
 <!-- getting-started:end -->
 
+### Check the renderer
+
+```bash
+mise run validate   # a few minutes; writes out/validation/report.html
+```
+
+It renders scenes whose answers are known and reports how far the renderer is from each, what it could not have seen, and what it does not test. A committed copy is in [docs/validation/l1-report.md](docs/validation/l1-report.md); see [validation/README.md](validation/README.md).
+
 ### Open the Web Studio
 
 In the checkout, after `mise run setup`:
