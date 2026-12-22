@@ -38,6 +38,14 @@ Owner's decision, 2026-12-22: the rendering core may move to Rust, because very 
 
 Design and reasons: [ADR-0006](adr/0006-rust-rendering-core.md) (accepted); measurements: [spikes/rust-core/RESULT.md](../spikes/rust-core/RESULT.md).
 
+### Large images and repeated models (WP-1.17, WP-1.18)
+
+| Package | Acceptance | State |
+|---|---|---|
+| WP-1.17a Refuse early | A run whose product exceeds a reader's limit is refused at planning, by the same rule the writer uses | merged 2026-12-22 |
+| WP-1.17 Assembly by tiles | Steps 2 to 8 of [the design](design/streaming-assembly.md): large runs are traced, assembled and written tile by tile, with a frozen first pass for the surroundings; error of the radiance below 1e-3; all other runs unchanged to the byte | after glint and terrain |
+| WP-1.18 Instancing | Repeated models are stored once through Embree's own instances; flat route byte-identical up to 5 million triangles; 300 detailed trees under 4 GB | in progress |
+
 ### Large scenes: documents and services (WP-2.11)
 
 Rules and tables beside a short document, for scenes of up to 250,000 objects ([design](design/large-scenes.md), accepted 2026-12-22, with what not to build).

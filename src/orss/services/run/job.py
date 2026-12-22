@@ -102,6 +102,7 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
     from orss.services.run.output import SUMMARY_NAME
     from orss.services.run.pipeline import check_resources
     from orss.services.run.plan import load_run, open_materials
+    from orss.services.run.product import require_product
     from orss.services.run.project import load_project_bundle
 
     run_path = getattr(parameters, "run_path", None)
@@ -124,6 +125,7 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
             raise RunRequestError("give run_name or run_path, not both")
         bundle, base = load_project_bundle(output.parent.parent, context.inputs)
         # before the pack, which can take a minute to load
+        require_product(bundle, preview=parameters.preview)
         check_resources(estimate_run(bundle, preview=parameters.preview), output)
         surroundings = bundle.run.surroundings
         source = None if surroundings is None else surroundings.reflectance

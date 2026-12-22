@@ -31,6 +31,7 @@ export function RunChecks(props: {
       </div>
       {problem && <MaterialsNotice problem={problem} />}
       {report.data?.simple_shapes && <SimpleShapes />}
+      {!problem && report.data && <CannotRun qualities={report.data.qualities} />}
       <p className="muted" role="status">
         {report.isFetching ? 'Checking…' : ''}
         {props.dirty && ' Unsaved edits are not checked: save to check them.'}
@@ -73,6 +74,19 @@ function SimpleShapes() {
       </span>
     </div>
   );
+}
+
+/** Which quality would not start, and why. */
+function CannotRun({ qualities }: { qualities: Report['qualities'] }) {
+  const refused = (['preview', 'full'] as const).filter((q) => !qualities[q].can_run);
+  return refused.map((q) => (
+    <p key={q}>
+      <span className="caution" aria-hidden="true">
+        !
+      </span>{' '}
+      {q === 'preview' ? 'A preview' : 'A full run'} cannot start: {qualities[q].reason}
+    </p>
+  ));
 }
 
 function Found({ slug, report }: { slug: string; report: Report }) {
