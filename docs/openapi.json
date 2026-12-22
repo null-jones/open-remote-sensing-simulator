@@ -3748,6 +3748,11 @@
             "title": "Scene",
             "type": "string"
           },
+          "stored_triangles": {
+            "description": "Triangles held, a repeated model counted once.",
+            "title": "Stored Triangles",
+            "type": "integer"
+          },
           "sun": {
             "anyOf": [
               {
@@ -3784,6 +3789,7 @@
           "sun",
           "textures",
           "triangles",
+          "stored_triangles",
           "glb_bytes",
           "problems",
           "notes",
@@ -4336,6 +4342,11 @@
             "title": "Shape",
             "type": "string"
           },
+          "simplified": {
+            "description": "A box in place of its shape, to keep the view quick.",
+            "title": "Simplified",
+            "type": "boolean"
+          },
           "size_m": {
             "anyOf": [
               {
@@ -4386,6 +4397,7 @@
           "note",
           "drawn",
           "placeholder",
+          "simplified",
           "problems"
         ],
         "title": "ViewObject",

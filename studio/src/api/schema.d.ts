@@ -2407,6 +2407,11 @@ export interface components {
             run: string | null;
             /** Scene */
             scene: string;
+            /**
+             * Stored Triangles
+             * @description Triangles held, a repeated model counted once.
+             */
+            stored_triangles: number;
             sun: components["schemas"]["ViewSun"] | null;
             /** Textures */
             textures: components["schemas"]["ViewTexture"][];
@@ -2643,6 +2648,11 @@ export interface components {
             semantic_class: string;
             /** Shape */
             shape: string;
+            /**
+             * Simplified
+             * @description A box in place of its shape, to keep the view quick.
+             */
+            simplified: boolean;
             /**
              * Size M
              * @description Its own size after scaling, along its own x, y, z; null if unknown.

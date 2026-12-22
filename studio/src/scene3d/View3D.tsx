@@ -245,6 +245,7 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
   });
 
   const data = info.data;
+  const boxes = data?.objects.filter((o) => o.simplified).length ?? 0;
   const error = broken ?? info.error ?? model.error;
   const loading = !noWebGL && !error && (!data || drawn !== data.revision);
   const [kindLabel, label] = [source.kind, source.name];
@@ -292,6 +293,17 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
             {data && <AboutScene info={data} />}
           </About>
         </span>
+        {boxes > 0 && (
+          <span className="view3d-mark warning">
+            {boxes} as boxes
+            <About label="About the boxes">
+              <p>
+                This scene has more triangles than the view draws quickly, so the smallest and
+                farthest objects are boxes of their size. The simulation uses their full shapes.
+              </p>
+            </About>
+          </span>
+        )}
         {data?.material_notice && (
           <span className="view3d-mark warning">
             Colours missing
@@ -745,7 +757,9 @@ function ObjectList(props: {
               ? 'not drawn'
               : o.placeholder
                 ? 'box stands in'
-                : ''
+                : o.simplified
+                  ? 'shown as a box'
+                  : ''
         }
       />
     </li>

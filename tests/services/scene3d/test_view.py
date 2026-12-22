@@ -394,3 +394,110 @@ def test_meshes_that_differ_only_in_material_share_their_geometry() -> None:
     ]
     assert len(positions) == 2
     assert positions[0] == positions[1]
+
+
+def grid(side: int) -> SimpleMesh:
+    """A flat mesh of ``2 side**2`` triangles, 1 m square."""
+    at = np.linspace(-0.5, 0.5, side + 1)
+    x, y = np.meshgrid(at, at)
+    points = np.column_stack([x.ravel(), y.ravel(), np.zeros(x.size)])
+    number = np.arange(x.size).reshape(x.shape)
+    a, b, c, d = number[:-1, :-1], number[:-1, 1:], number[1:, 1:], number[1:, :-1]
+    faces = np.concatenate([np.stack(t, -1).reshape(-1, 3) for t in ((a, b, c), (a, c, d))]).astype(
+        np.int64
+    )
+    return SimpleMesh(points, faces)
+
+
+def models(*sizes_m: float, materials: tuple[str, ...] = ()) -> tuple:
+    """Objects o1, o2, ... using the mesh file ``m.obj``, ``sizes_m`` across, side by side."""
+    objects = {
+        f"o{n}": {
+            **box(20 * n, 0, 0, [1, 1, 1], n),
+            "geometry": {"type": "mesh", "path": "m.obj"},
+            "transform": {"translation_m": [20 * n, 0, 0], "scale": [size, size, size]},
+            **({"material": materials[n - 1]} if materials else {}),
+        }
+        for n, size in enumerate(sizes_m, 1)
+    }
+    bounds = {"m.obj": (np.array([-0.5, -0.5, 0.0]), np.array([0.5, 0.5, 0.0]))}
+    scene = scene_of(objects, {"red": RED})
+    return scene, {"mesh_bounds": bounds, "loader": lambda path: grid(10)}
+
+
+def drawn_of(scene, how: dict):
+    return view_of(scene, name="s", run=None, revision="r", **how)
+
+
+def test_a_model_in_two_colours_is_held_once() -> None:
+    """WP-2.3d: the limits count what the browser holds."""
+    scene, how = models(1, 2, 3, materials=("paint", "red", "paint"))
+    view = drawn_of(scene, how)
+    glb = Glb(view.glb)
+    positions = {
+        p["attributes"]["POSITION"]
+        for _, mesh, _ in glb.copies()
+        for p in glb.json["meshes"][mesh]["primitives"]
+        if glb.json["accessors"][p["indices"]]["count"] == 600
+    }
+    assert len(positions) == 1
+    assert len(glb.json["meshes"]) >= 2  # two colours
+    assert view.info.triangles >= 600
+    assert view.info.stored_triangles < 250  # the model once (200) and the ground
+
+
+@pytest.mark.parametrize(("limit", "value"), [("MAX_TRIANGLES", 500), ("MAX_GLB_BYTES", 60_000)])
+def test_beyond_a_limit_the_smallest_are_boxes_and_the_rest_are_whole(
+    monkeypatch: pytest.MonkeyPatch, limit: str, value: int
+) -> None:
+    """WP-2.3d: a scene is never refused for what boxes can stand in for."""
+    scene, how = models(1, 3, 2)
+    if limit == "MAX_GLB_BYTES":  # a model per object, so that bytes add up
+        monkeypatch.setattr(view_module, "_TEXTURE_BYTES", 45_000)
+        scene, how = models(1, 3)
+        second = scene.objects["o2"]
+        scene.objects["o2"] = second.model_copy(
+            update={"geometry": second.geometry.model_copy(update={"path": "n.obj"})}
+        )
+        how["mesh_bounds"]["n.obj"] = how["mesh_bounds"]["m.obj"]
+        how["loader"] = lambda path: grid(30)
+        value = 120_000
+    monkeypatch.setattr(view_module, limit, value)
+    view = drawn_of(scene, how)
+    simplified = {o.id for o in view.info.objects if o.simplified}
+    assert simplified, view.info.triangles
+    assert "o2" not in simplified  # the largest
+    assert "o1" in simplified  # the smallest
+    assert all(o.drawn and not o.placeholder for o in view.info.objects)
+    assert any("shown as boxes" in n for n in view.info.notes)
+    glb = Glb(view.glb)
+    box_size = {o.id: o.size_m for o in view.info.objects}["o1"]
+    assert np.ptp(glb.placed("o1"), axis=0)[:2] == pytest.approx(box_size[:2], abs=1e-3)
+
+
+def test_a_limit_on_what_is_held_counts_a_repeated_model_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(view_module, "MAX_STORED_TRIANGLES", 250)
+    view = drawn_of(*models(1, 2, 3, 4))
+    assert not any(o.simplified for o in view.info.objects)
+
+
+def test_files_beyond_twice_the_limit_are_not_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(view_module, "MAX_STORED_TRIANGLES", 50)
+    scene, how = models(2, 1)
+    scene = scene.model_copy(deep=True)
+    second = scene.objects["o2"]
+    scene.objects["o2"] = second.model_copy(
+        update={"geometry": second.geometry.model_copy(update={"path": "n.obj"})}
+    )
+    how["mesh_bounds"]["n.obj"] = how["mesh_bounds"]["m.obj"]
+    read: list[str] = []
+
+    def loader(path: str) -> SimpleMesh:
+        read.append(path)
+        return grid(10)
+
+    view = drawn_of(scene, {**how, "loader": loader})
+    assert read == ["m.obj"]
+    assert all(o.simplified for o in view.info.objects)
