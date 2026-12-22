@@ -61,7 +61,8 @@ The car park is written by the [car park recipe](recipes.md) as the example is m
 `ORSS_ASSET_LIBRARY` set where the server runs (the `assets` folder of the asset library) its
 cars and plants are real models, whose meshes are copied into the project (about 83 MB each
 time the example is made). Without it, or where it has no vehicles or cannot be read, there are
-fewer, simple box cars and no trees, and the scene document says so.
+fewer, simple box cars and no trees, and Set up, the run check and the scene
+document say so.
 
 On **Simulate**, choose the run and the quality, **Preview** or **Full**.
 

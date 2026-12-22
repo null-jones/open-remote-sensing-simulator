@@ -94,6 +94,9 @@ base('without material spectra the flat site comes first', async ({ page }) => {
     await expect(notice(page)).toContainText('no material spectra are set up');
     await expect(notice(page)).toContainText('ORSS_OPENSPECLIB_DIR');
     await shot(page, '30-no-material-spectra');
+    // Said on Set up, where the example opens, and beside the run's check too.
+    await page.goto(`${server.url}/p/example/documents/run/car_park`);
+    await expect(models).toContainText('Cars here are simple shapes.');
 
     await page.goto(`${server.url}/p/example/runs`);
     await expect(page.getByLabel(/^Run/)).toHaveValue('car_park');
@@ -134,10 +137,14 @@ base('with an asset library the cars are its models', async ({ page }) => {
   try {
     await page.goto(server.url);
     await page.getByRole('button', { name: 'Car park example' }).click();
+    // Both notes come of one check, so with the first one there the other would be too.
     await expect(notice(page)).toContainText('This scene needs material spectra.');
-    await expect(page.getByText('Checked, no problems')).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByRole('note', { name: 'Vehicle models' })).toHaveCount(0);
+    const models = page.getByRole('note', { name: 'Vehicle models' });
+    await expect(models).toHaveCount(0);
     await shot(page, '31-car-park-with-models');
+    await page.goto(`${server.url}/p/example/documents/run/car_park`);
+    await expect(page.getByText('Checked, no problems')).toBeVisible({ timeout: 30_000 });
+    await expect(models).toHaveCount(0);
   } finally {
     await server.stop();
     server.dispose();
