@@ -347,7 +347,7 @@ test('focus reaches a stage whose code is still loading', async ({ page, request
   });
   await stage(page, 'Simulate').click();
   await expect(heading(page, 'Simulate')).toBeFocused();
-  await expect(page.getByRole('heading', { name: 'Nothing has run yet' })).toBeVisible();
+  await expect(page.getByText('Nothing simulated yet.')).toBeVisible();
   await expect(heading(page, 'Simulate')).toBeFocused();
 });
 
