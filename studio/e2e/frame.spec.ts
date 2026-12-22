@@ -141,7 +141,9 @@ test('the rail tells what is done, what runs, what failed and what changed', asy
   await asked;
   await expect(mark(page, 'Set up')).toHaveCount(0);
 
-  await edit(request, 'state', (text) => text.replace('samples_per_pixel: 64', 'samples_per_pixel: 32'));
+  await edit(request, 'state', (text) =>
+    text.replace('samples_per_pixel: 64', 'samples_per_pixel: 32'),
+  );
   await expect(mark(page, 'Set up')).toHaveText('changed');
   await told(page, 'Set up').toBe('changed since the last picture');
   await shot(page, '51-rail-changed');
