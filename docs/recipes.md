@@ -88,34 +88,57 @@ for pixel_m, name in ((0.05, "fine.png"), (0.3, "coarse.png")):
     save_png(render(spec, (-30.0, -25.0, 30.0, 25.0), pixel_m=pixel_m, supersample=2), name)
 ```
 
+## The ground round a car park, mowing and spectra
+
+* Outside the lot the grass is broad, soft patches of 5 to 25 m with little contrast at a metre,
+  a greener band along kerbs and the building, thinner soil beside the paving and one walked
+  strip (`_surroundings.surroundings` draws all but the strip, for any paved site).
+* The lawn's `mowing_direction_deg` (0 to 180, anticlockwise from east) sets which way the
+  mower ran; by default it ran along the longer side. The passes vary in width and bow a little.
+* There is no clover: the material pack has no measured clover spectrum.
+* Illustrative asphalt is .072/.063 at 550/450 nm when dark and .173/.152 when aged, among the
+  pack's weathered asphalts (.07 to .20 at 550 nm). It stops weathering paler at condition 0.6;
+  beyond that cracks, patches and stains carry the age. Footways darken with age.
+* The asphalt and concrete spectra and the turf changed, so documents differ from those of
+  earlier versions for the same parameters.
+
 ## What was measured on aerial photographs
 
 Source: "Luchtfoto: Beeldmateriaal Nederland / PDOK, CC BY 4.0", 8 cm pixels, a few sites of one
 region in spring light. These are JPEG display images, not reflectance: the figures are
-relative contrasts within one image (standard deviation over mean of linearised brightness,
-rough), and set the defaults for conditions 0.3 to 0.7 only loosely. The photographs are not in
-the repository.
+contrasts within one image (standard deviation over mean of linearised brightness). The recipe
+figures come from the documents' weights on flat ground, through the same blur and JPEG. The
+photographs are not in the repository. Run `validation/surface_contrast.py` (asphalt) and
+`validation/turf_contrast.py` (turf) with the photograph directory to repeat them.
 
-| Quantity | Photographs | Recipe at condition 0.3 to 0.7 (preview) |
-|---|---|---|
-| Car park asphalt, at 8 cm | 0.085 (small clear patches 0.04 to 0.06) | 0.11 to 0.16 |
-| The same averaged to 0.3 / 1 / 3 m | 0.078 / 0.070 / 0.056 | 0.085 to 0.12 / 0.067 to 0.084 / 0.045 to 0.052 |
-| Faint old bay line against asphalt | +0.07 to +0.10 (a fresh one about +1.2) | fainter and thinner with condition |
-| Turf, at 8 cm | 0.10 to 0.16 | 0.09 to 0.10 |
-| Turf averaged to 1 / 3 m | about 0.07 / 0.05 | 0.058 to 0.066 / 0.042 to 0.049 |
-| Sharp edge of mown turf to soil (10 to 90 %) | 0.7 to 1.1 m | soft edges of 0.4 to 1 m |
-| Wear fading out on a sports field | 14 to 19 m | not reproduced |
+| Open asphalt | 8 cm | 32 cm | 96 cm |
+|---|---|---|---|
+| Photographs, the two sites used to set the recipe | 0.047 | 0.044 | 0.039 |
+| Photographs, two sites held out | 0.057 | 0.054 | 0.049 |
+| Photographs, lowest to highest site | 0.044 to 0.070 | 0.041 to 0.068 | 0.034 to 0.064 |
+| Recipe, condition 0.1 | 0.048 | 0.044 | 0.036 |
+| Recipe, condition 0.3 | 0.046 | 0.043 | 0.035 |
+| Recipe, condition 0.5 | 0.050 | 0.045 | 0.037 |
+| Recipe, condition 0.9 (unverified) | 0.060 | 0.056 | 0.043 |
 
-The recipe column is the preview at conditions 0.3, 0.5 and 0.7, mean of three seeds: a whole
-west aisle without cars (arrows, cracks and patches included, so it is more than a clear patch of
-asphalt) and a 20 m square of a lawn without trees. The asphalt is above the photographs' figure,
-most at condition 0.3, where the paint is brightest.
+| Turf, luminance | 8 cm | 32 cm | 96 cm | 2.9 m |
+|---|---|---|---|---|
+| Photographs, three sites | 0.084 to 0.178 | 0.073 to 0.139 | 0.061 to 0.095 | 0.044 to 0.064 |
+| Recipe, condition 0.1 | 0.081 | 0.067 | 0.051 | 0.029 |
+| Recipe, condition 0.5 | 0.105 | 0.096 | 0.077 | 0.042 |
+| Recipe, condition 0.9 (unverified) | 0.110 | 0.102 | 0.084 | 0.046 |
 
-The asphalt, the patches and the paint colours changed when asset libraries were added, with or
-without a library: documents differ from those of the first version of the recipes.
+| Turf, red over green | 8 cm | 32 cm | 96 cm | 2.9 m |
+|---|---|---|---|---|
+| Photographs, three sites | 0.041 to 0.068 | 0.040 to 0.067 | 0.035 to 0.062 | 0.027 to 0.056 |
+| Recipe, condition 0.1 | 0.046 | 0.045 | 0.037 | 0.021 |
+| Recipe, condition 0.3 | 0.085 | 0.083 | 0.069 | 0.039 |
+| Recipe, condition 0.5 | 0.113 | 0.110 | 0.092 | 0.053 |
+| Recipe, condition 0.9 (unverified) | 0.101 | 0.099 | 0.085 | 0.046 |
 
-The photographs show car parks mostly as broad, soft changes of tone (paler aisles, darker
-where cars stand) with faint thin lines and hardly any sharp cracks; the recipes follow that.
+From condition 0.3 up, turf varies more in colour than the photographed grass. No photograph
+shows ground as neglected as condition 0.9, so nothing checks it. The photographs show car parks
+mostly as broad, soft changes of tone with faint thin lines and hardly any sharp cracks.
 
 ## Limits
 
@@ -126,8 +149,6 @@ where cars stand) with faint thin lines and hardly any sharp cracks; the recipes
   the grass or leaf classes with `generic_vnir_swir_10nm`, or dry grassland with Sentinel-2.
 * Without an asset library cars are boxes and trees are spheres. The building is always a box.
 * The preview below only marks mesh objects.
-* The photograph figures are compared with renders that have no haze or camera blur, both of
-  which lower the contrast of a real image, most at the finest scale.
 * Repairs are rectangles, grouped where the surface failed; nothing yet clusters spots or cracks
   or fades a path at its ends.
 * `crack_m_per_m2` is the cracked area over the crack width. The crack field's cracks taper, so
