@@ -127,8 +127,11 @@ def check_run(bundle: RunBundle, base_dir: Path, scene_dir: str = "") -> RunChec
 
 
 def _sharpness(bundle: RunBundle) -> list[Issue]:
-    """What the run would warn about the sensor's blur (:meth:`SensorBlur.notes`)."""
+    """What the run would warn about a stated blur (:meth:`SensorBlur.notes`). A sensor that
+    states none is a correct document: only the run says that its image is sharper."""
     sensor = bundle.sensor
+    if sensor.optics.blur is None:
+        return []
     camera = Camera.of(sensor, bundle.acquisition)
     try:
         blur = blur_from_sensor(

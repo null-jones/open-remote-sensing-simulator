@@ -510,7 +510,7 @@ detector:                     # optional; defaults (a silicon VNIR class) except
 optics:                       # optional
   aperture_diameter_mm: 25    # needed for DN; f-number must be >= 0.5
   transmission: 0.9           # (0, 1]
-  blur: null                  # optical blur (below); null or left out: none, and the plan warns
+  blur: {type: parts, diffraction: true, gaussian_px: 0.3}  # below; left out: none, and the run says so
 ```
 
 **Bands** are given one of two ways:

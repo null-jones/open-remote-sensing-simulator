@@ -51,7 +51,9 @@ Trace `h` (the kernel's half width, usually 1 or 2) more pixels on every side wi
 
 The scientific review's own figures for Sentinel-2 10 m at a stated 0.25, image error rms / largest, % of contrast (edge; line; shapes): whole-pixel kernel 2.4/3.7; 3.0/5.7; 1.4/5.3. Kernel forced to 0.25 at Nyquist: 3.0/4.9; 2.9/4.5; 1.8/7.0, worse overall, so stated values are not lowered. 2 x finer: 0.5/1.0; 0.4/0.8; 0.3/1.2.
 
-Not built. Conditions for building it: bin transfer and labels back to the image grid; add each sample group across the 2 × 2 subpixels before taking the variance; repeat these measurements with WP-1.10g (its record merging is per pixel, so it changes both cost and memory).
+**Decided: not now.** It would halve the speed for a gain only the 10 m bands need; it becomes an option of the document when the tracer's loop is in Rust.
+
+Conditions for building it: bin transfer and labels back to the image grid; add each sample group across the 2 × 2 subpixels before taking the variance; repeat these measurements with WP-1.10g (its record merging is per pixel, so it changes both cost and memory).
 
 ## 4. The sensor document
 Existing: aperture, focal length, pixel pitch or GSD, altitude, integration time. There is no velocity, so smear is stated in pixels. New, optional `optics.blur`, one of:
