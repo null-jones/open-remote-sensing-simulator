@@ -39,8 +39,8 @@ _CONFLICT = (
     "patch_test_failed",
     "store_changed",
     "document_edited",
-    "run_output",
     "hand_edit_not_discardable",
+    "run_output",
 )
 _INVALID = (
     "render_error",
@@ -66,6 +66,7 @@ _INVALID = (
     "invalid_surface_parameter",
     "invalid_recipe_parameter",
     "asset_library_error",
+    "view_too_large",
 )
 _STORED_DATA = (
     # What is on disk is damaged or from a newer ORSS: the message says what, and it is not a

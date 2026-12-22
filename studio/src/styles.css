@@ -1090,6 +1090,23 @@ ul.values li {
   padding: 0.15rem 0;
 }
 
+@media (max-width: 560px) {
+  .topbar {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 40px;
+    gap: 6px;
+  }
+  .topbar nav {
+    height: 34px;
+    margin-left: 0;
+  }
+  .topbar nav a {
+    padding: 0 8px;
+    white-space: nowrap;
+  }
+}
+
 /* The check of a run, beside its text. */
 .checks {
   width: 26rem;

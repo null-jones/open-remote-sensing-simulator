@@ -178,6 +178,7 @@ __all__ = [
     "UnsupportedProjectVersionError",
     "UnsupportedSkyBasisError",
     "UnusableAxisError",
+    "ViewTooLargeError",
     "WorkingDirectoryTargetError",
     "YearOutOfRangeError",
 ]
@@ -236,6 +237,12 @@ class MeshFormatError(OrssError, ValueError):
     """A mesh file cannot be read for its material names or its extent."""
 
     code = "mesh_format"
+
+
+class ViewTooLargeError(OrssError, ValueError):
+    """A scene is too large to draw in the 3D view; the message says what to change."""
+
+    code = "view_too_large"
 
 
 class SpectralError(OrssError, ValueError):

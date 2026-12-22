@@ -35,6 +35,9 @@ SKY_BASES = 9
 
 _ATMOSPHERE_S = 4.0
 _BUILD_S = 2.5
+# Atmosphere with a gas table: about 6 s up to 600 nm of spectrum, 22 s for 400 to 2500 nm.
+_GAS_ATMOSPHERE_S = 6.0
+_GAS_ATMOSPHERE_PER_NM_S = 22.0 / 2100.0
 _SAMPLES_PER_S = 5.0e5
 _ASSEMBLY_POINTS_PER_S = 1.2e7
 #: The range quoted around the modelled time: a little faster on a quiet machine (the car park
@@ -124,6 +127,13 @@ def memory_budget_bytes() -> int:
         return int(0.8 * os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"))
     except (AttributeError, ValueError, OSError):  # pragma: no cover - not POSIX
         return 8_000_000_000
+
+
+def with_gas_atmosphere(estimate: RunEstimate, span_nm: float) -> RunEstimate:
+    """``estimate`` with the atmosphere's share raised for a gas table over ``span_nm``."""
+    extra = max(_GAS_ATMOSPHERE_S, _GAS_ATMOSPHERE_PER_NM_S * span_nm) - _ATMOSPHERE_S
+    seconds = estimate.time_s + extra
+    return replace(estimate, time_s=seconds, time_max_s=_SLOW_FACTOR * seconds + 10.0)
 
 
 def estimate_run(
