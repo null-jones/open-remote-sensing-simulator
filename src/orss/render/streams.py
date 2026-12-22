@@ -12,7 +12,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 __all__ = ["BSDF", "GLOSS", "JITTER", "MIXTURE", "PICK", "ROULETTE", "SKY", "SPECULAR"]
-__all__ += ["mix", "sample_streams", "uniform"]
+__all__ += ["mix", "replicate_streams", "sample_streams", "uniform"]
 
 #: the purposes: the first of the dimensions each one draws from
 JITTER, PICK, SKY, MIXTURE, BSDF, GLOSS, SPECULAR, ROULETTE = 0, 2, 3, 5, 6, 9, 10, 13
@@ -36,27 +36,26 @@ def sample_streams(key: int, pixel: np.ndarray, sample: np.ndarray) -> NDArray[n
     return mix(of_pixel + GOLDEN * (sample.astype(np.uint64) + np.uint64(1)))
 
 
+def replicate_streams(stream: NDArray[np.uint64], replicate: np.ndarray) -> NDArray[np.uint64]:
+    """The streams of replicate ``replicate`` of a split camera sample (0: the sample's own):
+    ``stream + GOLDEN * 64 * 1024 * replicate``, beyond every number of every bounce."""
+    step = np.uint64(_DIMENSIONS * _BOUNCES)
+    return np.asarray(stream + GOLDEN * (replicate.astype(np.uint64) * step), np.uint64)
+
+
 def uniform(
-    stream: NDArray[np.uint64],
-    bounce: int,
-    purpose: int,
-    count: int = 1,
-    replicate: NDArray[np.int64] | None = None,
+    stream: NDArray[np.uint64], bounce: int, purpose: int, count: int = 1
 ) -> NDArray[np.float32]:
     """``(n, count)`` numbers in [0, 1) for each of the ``n`` streams: 24 bits, exact in float32.
 
-    The number of dimension ``d`` is ``mix(stream + GOLDEN * (1 + d + 64 (bounce + 1024 r)))``
-    shifted right by 40 bits, times 2^-24, with ``r`` the replicate and ``d`` from ``purpose``.
+    The number of dimension ``d`` is ``mix(stream + GOLDEN * (1 + d + 64 bounce))`` shifted
+    right by 40 bits, times 2^-24, with ``d`` counting from ``purpose``.
     """
-    base = stream
-    if replicate is not None:
-        step = np.uint64(_DIMENSIONS * _BOUNCES)
-        base = base + GOLDEN * (replicate.astype(np.uint64) * step)
     first = 1 + purpose + _DIMENSIONS * bounce
     out = np.empty((len(stream), count), np.float32)
     for d in range(count):
         # in Python integers: NumPy warns when a product of two scalars wraps
         offset = np.uint64((int(GOLDEN) * (first + d)) % 2**64)
-        bits = mix(base + offset)
+        bits = mix(stream + offset)
         out[:, d] = (bits >> np.uint64(40)).astype(np.float32) * np.float32(2.0**-24)
     return out

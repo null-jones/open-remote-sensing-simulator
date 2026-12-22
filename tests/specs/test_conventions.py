@@ -26,6 +26,7 @@ DIMENSIONLESS = {
     "scale",  # ratio
     "order",  # super-Gaussian exponent
     "bit_depth",
+    "shadow_splits",  # a count of ways
     "prnu_relative_std",  # relative standard deviation of a gain (WP-1.6a)
     "drnu_relative_std",  # relative standard deviation of a rate factor (WP-1.6a)
     "columns",

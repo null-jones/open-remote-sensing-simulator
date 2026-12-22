@@ -91,6 +91,8 @@ class RenderRequest:
     noise_wavelength_nm: tuple[float, ...]
     #: called while tiles are traced, from the tracing threads; raising stops them
     check_cancelled: Callable[[], None] | None = None
+    #: how many ways a camera hit without direct sun is followed (render settings)
+    shadow_splits: int = 4
 
 
 class RunResolver(SpectrumResolver, Protocol):
@@ -158,6 +160,7 @@ class RenderBackend(Protocol):
         n_sky_bases: int,
         n_wavelengths: int,
         noise_wavelength_nm: tuple[float, ...],
+        shadow_splits: int = 4,
     ) -> int:
         """Peak bytes of tracing, without what the caller keeps of finished tiles."""
         ...
@@ -172,7 +175,7 @@ class PathHistoryBackend:
     """:mod:`orss.render.renderer`, the path-history renderer."""
 
     name = "orss-path-histories"
-    version = "1"
+    version = "2"
 
     def compile(
         self,
@@ -194,11 +197,12 @@ class PathHistoryBackend:
         n_sky_bases: int,
         n_wavelengths: int,
         noise_wavelength_nm: tuple[float, ...],
+        shadow_splits: int = 4,
     ) -> int:
         return estimate_render(
             scene,
             render_camera(camera),
-            _settings(samples_per_pixel, 0, noise_wavelength_nm),
+            _settings(samples_per_pixel, 0, noise_wavelength_nm, shadow_splits=shadow_splits),
             n_sky_bases,
             n_wavelengths,
         ).peak_bytes
@@ -226,8 +230,10 @@ def _settings(
     seed: int,
     noise_wavelength_nm: tuple[float, ...],
     surface_reflectance: bool = False,
+    shadow_splits: int = 4,
 ) -> RenderSettings:
     return RenderSettings(
+        shadow_splits=shadow_splits,
         surface_reflectance=surface_reflectance,
         noise_wavelength_nm=noise_wavelength_nm,
         samples_per_pixel=samples_per_pixel,
@@ -251,6 +257,7 @@ class _PathHistories:
                 request.seed,
                 request.noise_wavelength_nm,
                 surface_reflectance=request.surface_reflectance,
+                shadow_splits=request.shadow_splits,
             ),
             required_nm=(float(request.wavelength_nm[0]), float(request.wavelength_nm[-1])),
         )
@@ -275,7 +282,8 @@ class _PathHistories:
         other.renderer = copy.copy(self.renderer)
         other.renderer.camera = other.camera
         other.renderer.settings = replace(
-            _settings(samples_per_pixel, seed, ()), tile_size=_VARIANT_TILE_PX
+            _settings(samples_per_pixel, seed, (), shadow_splits=self.request.shadow_splits),
+            tile_size=_VARIANT_TILE_PX,
         )
         other.renderer._truncated = {}
         other.renderer._notes = []

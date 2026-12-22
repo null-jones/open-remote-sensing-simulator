@@ -11,7 +11,7 @@ from tests.render.render_helpers import WL, curve, parts_scene, plane, settings,
 from orss.atmosphere.model import IsotropicSky
 from orss.render.materials import Gloss, Lambertian, Mixture
 from orss.render.renderer import Renderer
-from orss.render.streams import BSDF, mix, sample_streams, uniform
+from orss.render.streams import BSDF, mix, replicate_streams, sample_streams, uniform
 
 
 def test_the_numbers_are_those_of_the_specification() -> None:
@@ -26,7 +26,7 @@ def test_the_numbers_are_those_of_the_specification() -> None:
     offset = (golden * (1 + BSDF + 64 * 2 + 1)) % 2**64  # the second number of the draw
     expected = mix(stream + np.uint64(offset)) >> np.uint64(40)
     assert np.array_equal(drawn[:, 1], expected.astype(np.float32) * np.float32(2.0**-24))
-    replicate = uniform(stream, 2, BSDF, 3, replicate=np.array([0, 1, 0]))
+    replicate = uniform(replicate_streams(stream, np.array([0, 1, 0])), 2, BSDF, 3)
     assert np.array_equal(replicate[[0, 2]], drawn[[0, 2]])
     assert not np.any(replicate[1] == drawn[1])
 

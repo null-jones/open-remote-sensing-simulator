@@ -398,6 +398,7 @@ def _simulate(
             sky_bases=tables.sky_bases,
             wavelength_nm=plan.transfer_nm,
             samples_per_pixel=plan.samples_per_pixel,
+            shadow_splits=plan.bundle.run.shadow_splits,
             seed=plan.bundle.run.seed,
             surface_reflectance="surface_reflectance" in outputs,
             noise_wavelength_nm=noise_nm,

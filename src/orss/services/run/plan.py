@@ -170,6 +170,9 @@ def _input_hash(
         # Likewise strict_spectra at its default.
         if data.get("strict_spectra") is False:
             del data["strict_spectra"]
+        # Without splitting a run is what it was before the setting existed.
+        if data.get("shadow_splits") == 1:
+            del data["shadow_splits"]
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
@@ -537,7 +540,13 @@ def plan_run(
     estimate = estimate_run(bundle, preview=preview, settings=settings)
     noise_nm = noise_wavelengths(grid.wavelength_nm, samples) if run.noise_estimate else ()
     traced = backend.memory_bytes(
-        compiled, traced_image, samples, SKY_BASES, transfer_nm.size, noise_nm
+        compiled,
+        traced_image,
+        samples,
+        SKY_BASES,
+        transfer_nm.size,
+        noise_nm,
+        shadow_splits=run.shadow_splits,
     )
     estimate = replace(
         estimate,

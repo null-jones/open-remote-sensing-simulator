@@ -281,6 +281,12 @@ class RunSpec(SpecModel):
     samples_per_pixel: StrictInt = Field(
         default=64, ge=1, le=65_536, description="Monte Carlo samples per pixel."
     )
+    shadow_splits: Literal[1, 2, 4, 8, 16] = Field(
+        default=4,
+        description="How many times a camera hit that gets no direct sun is followed, each with "
+        "its share of the weight: less noise in shadow for more rays there; sunlit pixels are "
+        "unchanged. 1 turns it off.",
+    )
     strict_spectra: Annotated[bool, Strict()] = Field(
         default=False,
         description="Refuse a library spectrum that is not measured over every wavelength the "

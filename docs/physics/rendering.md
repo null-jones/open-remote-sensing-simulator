@@ -134,10 +134,11 @@ time before tracing. The image does not depend on the budget.
 
 ## Noise
 
-Results depend on the seed, the tile size and the samples per batch, not on the number of
-threads or the memory budget. Three scrambled Sobol nets per pixel (position in the pixel, first
-scattering direction, sky direction) each have their own random permutation of the sample index,
-so that they pair as independent nets would, and their own Owen scramble of the values. The sky
+Every random number belongs to its pixel, sample and bounce ([below](#random-numbers-and-nets-specification)),
+so results depend on the seed, not on the tiles, the batches, the threads or the memory budget
+(records may be added up in another order, which can move the last bit). Three scrambled Sobol
+nets per pixel (position in the pixel, first scattering direction, sky direction) each have their
+own random permutation of the sample index and their own Owen scramble of the values. The sky
 direction takes one number for the zenith and one for the azimuth, so both are stratified. Use a
 power of two of samples. The permutations take 6 bytes per pixel and sample.
 
@@ -204,6 +205,50 @@ and 1.65, for the same image error and almost no cost. It changes the bytes of e
 `settings.noise_sub_nets` draws each group as its own net. The estimate is then unbiased, for a
 render that is noisier (2.0 % becomes 3.2 % in the town above at 64 samples); it is for
 calibration and the run does not use it.
+
+### Shadow split
+
+A camera hit that gets no direct sun (it faces away from it, or something is in the way; a leaf lit
+from behind counts as lit) is where the noise of an image is. With `shadow_splits` = M (default 4)
+that first vertex is followed M times, each with 1/M of the weight: M draws of the sky, of the next
+direction and, on layered ground, of the material. Sunlit samples are untouched, byte for byte.
+The decision looks at geometry and the sun alone, never at a random number of the sample, which
+would bias it. Truth layers are counted once for each camera sample.
+
+Measured before building it (three scenes, 128 x 128 pixels, 64 samples, 6 renders), median noise
+in shadow at 560 and 840 nm: lawn 2.9 and 7.6 % without, 1.2 and 3.2 % with M = 4, 0.6 and 1.7 %
+with 16. Most of it at 840 nm is the sun after one bounce, which only the split reaches.
+
+### Random numbers and nets (specification)
+
+For another implementation: the same numbers give the same expectation and the same
+stratification. Integers are unsigned and wrap.
+
+**Numbers.** `mix` is SplitMix64's output function: `x ^= x >> 30; x *= 0xBF58476D1CE4E5B9;
+x ^= x >> 27; x *= 0x94D049BB133111EB; x ^= x >> 31`. `G = 0x9E3779B97F4A7C15`. The run's key is
+the first 64-bit word of `numpy.random.SeedSequence(seed)`. The stream of sample `s` of pixel `p`
+(row times image width plus column) is `mix(mix(key ^ mix(p + G)) + G (s + 1))`; replicate `r` of a
+split sample adds `G * 65536 r` to it. The number for dimension `d` of bounce `b` is
+`(mix(stream + G (1 + d + 64 b)) >> 40) * 2^-24`. Dimensions: 0, 1 position in the pixel (when not
+stratified); 2 layer pick; 3, 4 sky; 5 mixture; 6, 7, 8 surface sample; 9 gloss term; 10, 11, 12
+glass and metal; 13 roulette.
+
+**Nets.** Each pixel has a net for the position in the pixel (number 0; column then row), the
+next direction from the first hit (1; the first two surface numbers), the sky (2; zenith row, then
+azimuth) and, on layered ground, the pick (3; first coordinate). A net holds `N` points, the sample
+count rounded up to a power of two: the first two Sobol dimensions (bit-reversed index; direction
+numbers `v1 = 2^31`, `v_{k+1} = v_k ^ (v_k >> 1)`), 32 bits, each with its own Owen scramble:
+reverse the bits, add the seed, `y ^= y * c` for `c` in 0x6C50B47C, 0xB82F1E52, 0xC7AFE638,
+0x8D22F6E6, reverse the bits; the value is `(bits >> 8) 2^-24`. With `base` the stream of sample
+`2^32 + net` of the pixel, the seeds are the low and high halves of `mix(base + G)`, and sample `i`
+takes point `order[i]`, where `order` lists `0..N-1` sorted by `(mix(base + G (i + 2)) with its low
+16 bits replaced by i)`. Replicate `r` of a split sample takes point `r N + order[i]` of the same
+scrambled sequence, so that all `M N` points are one net.
+
+**Sky density.** Bins of 32 (cos zenith) by 72 (azimuth). Each basis, averaged over 3 x 3 points of
+a bin, is scaled to a mean of 1; their sum is multiplied by the bin-centre cos zenith; the
+probability is 0.9 of that, normalised, plus 0.1 spread evenly. Next-event estimation keeps
+multiple-importance sampling with the surface sample.
 
 ### Glass and bare metal
 

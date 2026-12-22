@@ -170,6 +170,11 @@ pixels. `summary.json` (`sampling_noise`) gives both for sunlit and for shadowed
 the typical figure in shadow is above 3 % the run says how many samples would bring it down. That
 number is conservative, since it is worked out from an estimate that is high.
 
+**Shadow is noisier than sunlight**, and `shadow_splits` in the run document (default 4) buys it
+down: a camera hit that gets no direct sun is followed that many times, for more rays in shadow
+and no change in wholly sunlit pixels ([rendering.md](physics/rendering.md#shadow-split)). 16
+halves the noise in shadow again against 4 and costs more; 1 turns it off.
+
 The image is the same with or without the estimate; `noise_estimate: false` in the run document
 only saves its layers and a little disk. Below 4 samples per pixel there is no estimate.
 

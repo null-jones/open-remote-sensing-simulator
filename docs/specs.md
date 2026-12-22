@@ -683,6 +683,7 @@ spectral_grid: {type: regular, start_nm: 400, stop_nm: 1000, step_nm: 1}   # opt
 transfer_step_nm: 5           # default 5; at least the grid step
 samples_per_pixel: 128        # 1 to 65 536; default 64
 strict_spectra: false         # true: refuse spectra that need estimated values (physics/gap-filling.md)
+shadow_splits: 4              # 1, 2, 4, 8 or 16; default 4 (below)
 seed: 7                       # required; 0 to 2**63 - 1
 outputs: [radiance, dn, material_id, class_mask, instance_mask]   # default [radiance]
 ```
@@ -756,6 +757,13 @@ step and the number of points; give the run an explicit `spectral_grid` with a l
 `/atmosphere/preset`, listing the available presets); the grid has `start_nm < stop_nm`, whole
 steps (to within 1e-6 of a step) and at most 100 000 wavelengths; `transfer_step_nm` is at least
 the grid step; outputs are not repeated.
+
+`shadow_splits` (default 4) follows a camera hit that gets no direct sun (it faces away, or
+something is in the way) that many times, each with its share of the weight
+([physics/rendering.md](physics/rendering.md#shadow-split)). It buys less noise in shadow for more
+rays there and changes nothing in pixels that are wholly sunlit; 1 turns it off. Like
+`strict_spectra`, it is left out of the input hash at the value that means "as before it existed",
+which here is 1, not the default.
 
 `noise_estimate` (default `true`) writes an estimate, usually high, of each pixel's sampling noise as truth
 layers; the image does not depend on it ([running.md](running.md#sampling-noise)).

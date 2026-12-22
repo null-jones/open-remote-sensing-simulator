@@ -19,7 +19,7 @@ from numpy.typing import NDArray
 from orss.atmosphere.model import SkyBasis
 from orss.render.streams import GOLDEN, mix, sample_streams
 
-__all__ = ["ScrambledNet", "SkyImportance", "owen_scramble"]
+__all__ = ["ScrambledNet", "SkyImportance", "nested_points", "owen_scramble"]
 
 
 @lru_cache(maxsize=8)
@@ -91,14 +91,33 @@ class ScrambledNet:
 
     def points(self, pixel: np.ndarray, sample: np.ndarray) -> NDArray[np.float32]:
         """``(n, 2)`` points in [0, 1) for sample number ``sample`` of ``pixel``."""
-        first, second = _sobol(self.size)
-        index = self.order[pixel, sample]
-        out = np.empty((len(pixel), 2), np.float32)
-        for k, values in enumerate((first, second)):
-            bits = owen_scramble(values[index], self.scramble[pixel, k])
-            # 24 bits: exact in float32 and below 1
-            out[:, k] = (bits >> np.uint32(8)).astype(np.float32) * np.float32(2.0**-24)
-        return out
+        return _scrambled(self, pixel, self.order[pixel, sample], self.size)
+
+
+def nested_points(
+    net: ScrambledNet,
+    pixel: np.ndarray,
+    sample: np.ndarray,
+    replicate: np.ndarray,
+    replicates: int,
+) -> NDArray[np.float32]:
+    """The points of a split sample's replicates: number ``replicate * size + order`` of the
+    same scrambled sequence, so that replicate 0 is :meth:`ScrambledNet.points` and all
+    ``replicates`` (a power of two) of all samples together are a net of ``replicates * size``
+    points."""
+    index = replicate * net.size + net.order[pixel, sample]
+    return _scrambled(net, pixel, index, net.size * replicates)
+
+
+def _scrambled(
+    net: ScrambledNet, pixel: np.ndarray, index: np.ndarray, count: int
+) -> NDArray[np.float32]:
+    out = np.empty((len(pixel), 2), np.float32)
+    for k, values in enumerate(_sobol(count)):
+        bits = owen_scramble(values[index], net.scramble[pixel, k])
+        # 24 bits: exact in float32 and below 1
+        out[:, k] = (bits >> np.uint32(8)).astype(np.float32) * np.float32(2.0**-24)
+    return out
 
 
 class SkyImportance:
@@ -107,8 +126,8 @@ class SkyImportance:
     A histogram over bins of equal solid angle (uniform in cos(zenith) and azimuth) of the sum of
     the basis shapes, each normalised to a mean of 1, times the cosine of the zenith angle at the
     bin's centre (most of what is lit looks up, and a horizontal surface weighs the sky so), plus
-    a uniform floor so that no direction is out of reach. It steers next-event estimation only; the estimate is unbiased whatever it
-    holds.
+    a uniform floor so that no direction is out of reach. It steers next-event estimation only;
+    the estimate is unbiased whatever it holds.
     """
 
     def __init__(

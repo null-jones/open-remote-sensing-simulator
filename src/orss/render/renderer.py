@@ -42,6 +42,10 @@ __all__ = ["RenderSettings", "Renderer", "Tile", "TruthBlock", "transfer_grid"]
 FloatArray = NDArray[np.float64]
 
 
+#: the numbers of ways a shadowed camera hit can be followed
+SHADOW_SPLITS = (1, 2, 4, 8, 16)
+
+
 @dataclass(frozen=True, kw_only=True)
 class RenderSettings:
     """How to render.
@@ -57,6 +61,9 @@ class RenderSettings:
         stratify_pixels: place each pixel's samples on a scrambled net (less noise at edges).
             Off: independent uniform positions, so that the error of a sliver of a pixel is
             binomial, which some statistical tests assume.
+        shadow_splits: a camera hit that gets no direct sun (it faces away or something is in
+            the way) is followed this many times, each with its share of the weight: less noise
+            in shadow for more rays there, none elsewhere. 1, 2, 4, 8 or 16; 1: not at all.
         sky_sampling: next-event estimation towards the bright parts of the sky, weighted
             against surface sampling; one more ray per vertex. ``None``: on when the sky has
             more than the isotropic basis.
@@ -87,6 +94,8 @@ class RenderSettings:
     noise_sub_nets: bool = False
     #: keep what :meth:`Tile.surface_reflectance` needs; the image is the same bytes without
     surface_reflectance: bool = False
+    #: a camera hit that gets no direct sun is followed this many times
+    shadow_splits: int = 4
     #: memory for tiles being worked on, bytes; 0: a quarter of the machine's, up to 2 GiB
     memory_budget_bytes: int = 0
 
@@ -100,6 +109,8 @@ class RenderSettings:
         ):
             if getattr(self, name) < 1:
                 raise RenderError(f"{name} must be at least 1, got {getattr(self, name)}")
+        if self.shadow_splits not in SHADOW_SPLITS:
+            raise RenderError(f"shadow_splits must be one of {SHADOW_SPLITS}: {self.shadow_splits}")
         if min(self.seed, self.roulette_from, self.workers) < 0:
             raise RenderError("seed, roulette_from and workers must not be negative")
         if not 0 < self.roulette_survival <= 1:
@@ -227,7 +238,9 @@ def tile_bytes(
     sampler = 6 * settings.samples_per_pixel  # the random permutations of the three nets
     values = _VALUE_BYTES * (1 + n_sky_bases) * n_wavelengths
     split = spectra_per_hit * (_SPLIT_BYTES + _SPLIT_CHANNEL_BYTES * (1 + n_sky_bases))
-    return pixels * (_TRACE_BYTES_PER_PIXEL + sampler + split + values)
+    # up to 4 ways a split batch holds no more paths than a whole one (tracer)
+    trace = _TRACE_BYTES_PER_PIXEL * max(1, settings.shadow_splits // 4)
+    return pixels * (trace + sampler + split + values)
 
 
 @dataclass(frozen=True)
@@ -585,6 +598,7 @@ class Renderer:
             buffer_limit=s.buffer_limit,
             noise_sub_nets=s.noise_sub_nets,
             surface_shares=s.surface_reflectance,
+            shadow_splits=s.shadow_splits,
         )
         wavelengths = np.array(s.noise_wavelength_nm, np.float64)
         noise_spectra = None
