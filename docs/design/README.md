@@ -26,7 +26,7 @@ Say it plainly and in sentence case: "Stop", "Follow its light", "changed". No t
 | Documents | a panel behind "Documents" | The editor stays. Set up writes the same files. "Nothing is written until you save" goes; the state of the file (saved, changed) says it |
 | Runs | Simulate | No operation to choose: the button in Set up starts the run. The page shows the live picture, time left, paths and noise. Log and technical detail behind a mark; earlier runs in the project menu |
 | Images | Look | The line with the picture's settings on top; the mouse help behind a mark; warnings become `Caveats`; opens with a visible stretch and three pixels already picked |
-| 3D view | the main picture of Set up | The warning bar becomes "Preview" and a mark. Reset, exposure and the object list go into a panel; the sensor's pixels are drawn on the ground |
+| 3D view | the main picture of Set up | Its "Preview" marks and grey sky stay. Reset, exposure and the object list go into a panel; the sensor's pixels are drawn on the ground |
 
 Until a page is changed it keeps `styles.css`; the new parts work beside it inside an element with the class `ui`. New pages use only `studio/src/ui`.
 
