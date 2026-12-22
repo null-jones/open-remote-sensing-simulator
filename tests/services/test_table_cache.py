@@ -10,12 +10,19 @@ from orss.atmosphere import (
     AnalyticBackend,
     AtmosphereState,
     AtmosphereTables,
+    DiscreteOrdinatesBackend,
     SunViewGeometry,
+    ViewNode,
     synthetic_solar_irradiance,
 )
 from orss.core import SpectralGrid
 from orss.services import table_cache
-from orss.services.table_cache import cache_problem, cached_compute, table_cache_root
+from orss.services.table_cache import (
+    cache_problem,
+    cached_compute,
+    cached_views,
+    table_cache_root,
+)
 
 BACKEND = AnalyticBackend(synthetic_solar_irradiance())
 STATE = AtmosphereState(
@@ -127,3 +134,43 @@ def test_a_cache_folder_that_cannot_be_made_is_reported(
     assert "every run computes them again" in problem
     monkeypatch.setenv("ORSS_TABLE_CACHE", "off")
     assert cache_problem() is None
+
+
+VIEWS = DiscreteOrdinatesBackend(synthetic_solar_irradiance())
+NODES = (ViewNode(0, 0), ViewNode(4, 3), ViewNode(9, 6))
+
+
+def test_view_nodes_are_stored_singly_and_only_missing_ones_computed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ORSS_TABLE_CACHE", str(tmp_path))
+    fresh = VIEWS.compute_views(STATE, GEOMETRY, GRID, NODES)
+    first = cached_views(VIEWS, STATE, GEOMETRY, GRID, NODES[:2])
+    assert len(entries(tmp_path)) == 2
+
+    asked: list[tuple[ViewNode, ...]] = []
+    original = DiscreteOrdinatesBackend.compute_views
+
+    def counting(self, state, geometry, grid, nodes):  # type: ignore[no-untyped-def]
+        asked.append(tuple(nodes))
+        return original(self, state, geometry, grid, nodes)
+
+    monkeypatch.setattr(DiscreteOrdinatesBackend, "compute_views", counting)
+    both = cached_views(VIEWS, STATE, GEOMETRY, GRID, NODES)
+    assert asked == [(NODES[2],)]
+    assert len(entries(tmp_path)) == 3
+    assert list(both) == list(NODES)
+    for node in NODES:
+        assert both[node].content_hash() == fresh[node].content_hash()
+    assert first[NODES[0]].content_hash() == fresh[NODES[0]].content_hash()
+    # a single view with a node's own geometry is computed, not read from the node's entry
+    cached_compute(VIEWS, STATE, NODES[1].geometry(GEOMETRY), GRID)
+    assert len(entries(tmp_path)) == 4
+
+
+def test_view_nodes_without_a_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fresh = VIEWS.compute_views(STATE, GEOMETRY, GRID, NODES[:1])
+    (tmp_path / "file").write_text("not a directory")
+    for value in ("off", str(tmp_path / "file")):
+        monkeypatch.setenv("ORSS_TABLE_CACHE", value)
+        assert cached_views(VIEWS, STATE, GEOMETRY, GRID, NODES[:1]) == fresh

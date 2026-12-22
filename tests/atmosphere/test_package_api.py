@@ -45,6 +45,9 @@ EXPECTED = {
     "TableCache",
     "cache_key",
     "CACHE_FORMAT_VERSION",
+    # the view lattice (WP-1.14a)
+    "ViewNode",
+    "ALL_VIEW_NODES",
 }
 
 

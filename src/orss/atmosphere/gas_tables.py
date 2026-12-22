@@ -41,6 +41,7 @@ from orss.errors import OutsideGasTableError
 
 if TYPE_CHECKING:
     from orss.atmosphere.discrete_ordinates import DiscreteOrdinatesBackend
+    from orss.atmosphere.views import ViewNode
 
 FloatArray = NDArray[np.float64]
 
@@ -202,32 +203,52 @@ def compute_with_gas(
         OutsideGasTableError: as :func:`gas_optical_depth`.
         InvalidSolarSpectrumError: the solar spectrum does not cover the cells.
     """
+    return _gas_tables(backend, state, geometry, grid, approximation, None)[0]
+
+
+def compute_views_with_gas(
+    backend: DiscreteOrdinatesBackend,
+    state: AtmosphereState,
+    geometry: SunViewGeometry,
+    grid: SpectralGrid,
+    approximation: str,
+    nodes: tuple[ViewNode, ...],
+) -> list[AtmosphereTables]:
+    """:func:`compute_with_gas` for each of ``nodes`` of the view lattice, from one set of
+    solves; ``geometry``'s view angles are not used."""
+    return _gas_tables(backend, state, geometry, grid, approximation, nodes)
+
+
+def _gas_tables(
+    backend: DiscreteOrdinatesBackend,
+    state: AtmosphereState,
+    geometry: SunViewGeometry,
+    grid: SpectralGrid,
+    approximation: str,
+    nodes: tuple[ViewNode, ...] | None,
+) -> list[AtmosphereTables]:
     given = backend.gas_table
     assert given is not None  # noqa: S101
     optical = gas_optical_depth(backend, state, geometry, grid)
     table = covering(given, grid)
     used = np.unique(optical.point_cell)
     centres = 0.5 * (table.cell_edges_nm[:-1] + table.cell_edges_nm[1:])
-    result = backend.solve_points(
+    result = backend._solve_points(
         state,
         geometry,
         centres[optical.point_cell],
         optical.optical_depth.T,
-        workers=backend.workers,
+        backend.workers,
+        nodes,
     )
     solar_cell = cell_solar_irradiance(table, backend.solar_1au) / geometry.earth_sun_distance_au**2
     solar = solar_cell[optical.point_cell]
     sky = solar * result.sky_coeff
     sources = np.vstack([solar * result.transmittance_down, sky])
-    products = assembly_products(
-        optical,
-        transmittance_up=result.transmittance_up,
-        transmittance_up_diffuse=result.transmittance_up_diffuse,
-        irradiance=sources,
-        spherical_albedo=result.spherical_albedo,
-        order=COUPLING_ORDER,
-        reference_reflectance=_REFERENCE_REFLECTANCE,
-    )
+    views = [geometry] if nodes is None else [node.geometry(geometry) for node in nodes]
+    ups = np.atleast_2d(result.transmittance_up)
+    up_diffuses = np.atleast_2d(result.transmittance_up_diffuse)
+    paths = np.atleast_2d(result.path_radiance)
 
     def binned(cells: FloatArray) -> FloatArray:
         full = np.zeros((*cells.shape[:-1], table.n_cells))
@@ -237,34 +258,49 @@ def compute_with_gas(
     def mean(points: FloatArray) -> FloatArray:
         return binned(cell_mean(optical, points))
 
-    two_way, adjacent = binned(products.direct), binned(products.diffuse)
-    t_up = mean(result.transmittance_up)
-    return AtmosphereTables(
-        grid=grid,
-        solar_irradiance_toa_w_m2_nm=binned(solar_cell[used]),
-        direct_irradiance_normal_w_m2_nm=mean(sources[0]),
-        sky_bases=result.sky_bases,
-        sky_radiance_coeff_w_m2_sr_nm=mean(sky),
-        transmittance_up=t_up,
-        transmittance_up_diffuse=np.minimum(mean(result.transmittance_up_diffuse), 1.0 - t_up),
-        path_radiance_w_m2_sr_nm=mean(solar * result.path_radiance),
-        spherical_albedo=mean(result.spherical_albedo),
-        two_way_direct_w_m2_nm=two_way[0],
-        two_way_sky_w_m2_sr_nm=two_way[1:],
-        two_way_resolved=True,
-        state=state,
-        geometry=geometry,
-        backend_name=backend.name,
-        backend_version=backend.version,
-        solar_label=backend.solar_1au.label,
-        solar_is_synthetic=backend.solar_1au.is_synthetic,
-        approximation=approximation,
-        line_products=LineProducts(
-            gas_absorption=describe(given, backend, grid),
+    out = []
+    for view, up, up_diffuse, path in zip(views, ups, up_diffuses, paths, strict=True):
+        products = assembly_products(
+            optical,
+            transmittance_up=up,
+            transmittance_up_diffuse=up_diffuse,
+            irradiance=sources,
+            spherical_albedo=result.spherical_albedo,
+            order=COUPLING_ORDER,
             reference_reflectance=_REFERENCE_REFLECTANCE,
-            adjacent_direct_w_m2_nm=adjacent[0],
-            adjacent_sky_w_m2_sr_nm=adjacent[1:],
-            coupling_direct=binned(products.coupling_direct),
-            coupling_diffuse=binned(products.coupling_diffuse),
-        ),
-    )
+        )
+
+        two_way, adjacent = binned(products.direct), binned(products.diffuse)
+        # a mean of ones can round to just above 1 (a sensor on the ground)
+        t_up = np.minimum(mean(up), 1.0)
+        tables = AtmosphereTables(
+            grid=grid,
+            solar_irradiance_toa_w_m2_nm=binned(solar_cell[used]),
+            direct_irradiance_normal_w_m2_nm=mean(sources[0]),
+            sky_bases=result.sky_bases,
+            sky_radiance_coeff_w_m2_sr_nm=mean(sky),
+            transmittance_up=t_up,
+            transmittance_up_diffuse=np.minimum(mean(up_diffuse), 1.0 - t_up),
+            path_radiance_w_m2_sr_nm=mean(solar * path),
+            spherical_albedo=mean(result.spherical_albedo),
+            two_way_direct_w_m2_nm=two_way[0],
+            two_way_sky_w_m2_sr_nm=two_way[1:],
+            two_way_resolved=True,
+            state=state,
+            geometry=view,
+            backend_name=backend.name,
+            backend_version=backend.version,
+            solar_label=backend.solar_1au.label,
+            solar_is_synthetic=backend.solar_1au.is_synthetic,
+            approximation=approximation,
+            line_products=LineProducts(
+                gas_absorption=describe(given, backend, grid),
+                reference_reflectance=_REFERENCE_REFLECTANCE,
+                adjacent_direct_w_m2_nm=adjacent[0],
+                adjacent_sky_w_m2_sr_nm=adjacent[1:],
+                coupling_direct=binned(products.coupling_direct),
+                coupling_diffuse=binned(products.coupling_diffuse),
+            ),
+        )
+        out.append(tables)
+    return out
