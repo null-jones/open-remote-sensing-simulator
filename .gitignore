@@ -41,3 +41,6 @@ data/
 outputs/
 studio/test-results/
 studio/playwright-report/
+
+# Reports written by `mise run validate`
+out/
