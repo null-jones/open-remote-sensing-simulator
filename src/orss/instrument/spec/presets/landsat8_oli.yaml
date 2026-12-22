@@ -19,11 +19,14 @@ metadata:
     Landsat 9 OLI-2 has the same band designations (USGS) but its own measured responses,
     so this preset only approximates OLI-2.
     All bands are simulated at the camera's 30 m GSD; the panchromatic band b08 is natively
-    15 m. The camera covers a 7680 m (256 pixel) chip for training-data generation; the
+    15 m. The blur is derived from a published edge slope, not
+    from a measured MTF (see optics). The camera covers a 7680 m (256 pixel) chip for training-data generation; the
     real swath is 185 km. Orbit altitude 705 km, 12-bit quantisation. There is no aperture,
     so this preset gives radiance but not DN; the other detector values are ORSS generic
     silicon defaults, not OLI values.
   references:
+    - "USGS, Spatial performance of the Landsat 8 instruments: the OLI multispectral detectors integrate for about 85 % of the sample time, https://www.usgs.gov/landsat-missions/spatial-performance-landsat-8-instruments (accessed 2026-12-22)"
+    - "USGS, Choate, M., Landsat 9 Geometric Performance (presentation), OLI edge slopes on orbit, https://d9-wret.s3.us-west-2.amazonaws.com/assets/palladium/production/s3fs-public/media/files/TS_2-3_L9%20Geometry_MChoate.pdf (accessed 2026-12-22)"
     - "Barsi, J.A.; Lee, K.; Kvaran, G.; Markham, B.L.; Pedelty, J.A. The Spectral Response of the Landsat-8 Operational Land Imager. Remote Sensing 2014, 6(10), 10232-10251, Table 4. https://doi.org/10.3390/rs61010232"
     - "USGS, What are the band designations for the Landsat satellites? https://www.usgs.gov/faqs/what-are-band-designations-landsat-satellites (accessed 2026-12-20)"
     - "USGS, Landsat 8 (705 km altitude, 185 km swath, OLI 12-bit), https://www.usgs.gov/landsat-missions/landsat-8 (accessed 2026-12-20)"
@@ -48,3 +51,20 @@ platform:
   altitude_m: 705000
 detector:
   bit_depth: 12
+optics:
+  # System MTF at Nyquist, DERIVED, not published: no MTF per band is given for OLI. A 30 m
+  # pixel, a Gaussian and (along track) a smear of 0.85 of a pixel were fitted to an edge slope
+  # of 0.030 per metre (rise from 40 to 60 % of the edge): across Gaussian 0.30 px, MTF 0.41;
+  # along 0.17 px, MTF 0.40. The smear is the integration time, 85 % of the sample (USGS).
+  # 0.030 is USGS's on-orbit along-track slope of OLI-2 (Landsat 9) bands 4, 5 and 8 (Choate,
+  # "Landsat 9 Geometric Performance", table of XT ES and AT ES), taken as representative of
+  # Landsat 8 and of both directions; the same table has 0.032 to 0.035 across track, more
+  # than a 30 m box pixel can give (0.033), so across track this is on the blurred side.
+  # b08 (pan): assumes the multispectral optics, on this image's 30 m pixel, and half the
+  # smear (its samples are 15 m).
+  blur:
+    type: mtf_at_nyquist
+    across_track: 0.41
+    along_track: 0.40
+    bands:
+      b08: {across_track: 0.41, along_track: 0.51}

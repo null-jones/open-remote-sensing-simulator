@@ -56,6 +56,7 @@ from orss.services.run.picture import VERSION_KEY, reduced_size
 from orss.services.run.plan import RunPlan
 from orss.services.run.preview import LiveState, NoiseEstimate, TileState
 from orss.services.run.renderer import Renderer, RenderTile, Window
+from orss.services.run.spatial import Frame
 
 __all__ = ["LivePreview", "PreviewSink", "band_weights", "live_preview"]
 
@@ -206,6 +207,9 @@ class LivePreview:
     ) -> None:
         self.plan, self.sink, self._check = plan, sink, check_cancelled
         self.failed = False
+        # the renderer traces a margin beyond the frame for the sensor's blur; pictures are of
+        # the frame alone, and are not blurred
+        self._frame = Frame(plan.camera.rows, plan.camera.columns, plan.margin_px)
         self._raised: BaseException | None = None
         self._queue: queue.Queue[_Tile | str | None] = queue.Queue()
         self._thread: threading.Thread | None = None
@@ -235,7 +239,9 @@ class LivePreview:
             tile = render(window)
             if not self.failed:
                 try:
-                    self._queue.put(self._tile(window, tile))
+                    inside = self._frame.crop(window, tile)
+                    if inside is not None:  # not a tile of the margin alone
+                        self._queue.put(self._tile(*inside))
                 except Exception as exc:
                     self._fail(exc)
             return tile
@@ -326,7 +332,8 @@ class LivePreview:
         for window, tile in zip(windows, tiles, strict=True):
             self._add_coarse(self._levels[COARSE_SIDE_PX], window, tile)
 
-        main = renderer.windows()
+        parts = (self._frame.part(window) for window in renderer.windows())
+        main = [part[0] for part in parts if part is not None]
         self._tile_px = max(max(w.rows, w.columns) for w in main)
         self._tile_columns = sum(1 for w in main if w.row == 0)
         self._tile_rows = len(main) // self._tile_columns
@@ -530,6 +537,7 @@ class LivePreview:
             noise=noise,
             seconds_left=None if left is None else round(left, 1),
             white=round(white, 6),
+            without_blur=plan.blur is not None,
             updated_utc=datetime.now(UTC),
         )
         self.sink.publish_preview(buffer.getvalue(), state.model_dump_json())
