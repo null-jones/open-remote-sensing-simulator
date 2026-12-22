@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import io
 import zlib
+from collections.abc import Iterable
 
 import numpy as np
 from numpy.typing import NDArray
@@ -123,6 +124,43 @@ class MapFiles:
                 )
             self._levels[sha256] = levels
         return self._levels[sha256]
+
+
+def texel_problem(assets: AssetFiles, uses: Iterable[tuple[str, str, str]]) -> str | None:
+    """What to say if the scene's maps hold more pixels than are taken, from their headers.
+
+    ``uses`` is ``(model, path, sha256)`` for every map of every object. Each map counts once;
+    the models that hold the most are named. A file that cannot be read or is no PNG counts
+    nothing here: decoding reports it.
+    """
+    sizes: dict[str, int] = {}
+    models: dict[str, set[str]] = {}
+    objects: dict[str, int] = {}
+    for model, path, sha256 in uses:
+        if sha256 not in sizes:
+            try:
+                header = assets.read(path)[:24]
+            except RenderError:
+                header = b""
+            if len(header) == 24 and header.startswith(b"\x89PNG\r\n\x1a\n"):
+                width, height = int.from_bytes(header[16:20]), int.from_bytes(header[20:24])
+                sizes[sha256] = min(width, MAX_MAP_SIDE) * min(height, MAX_MAP_SIDE)
+            else:
+                sizes[sha256] = 0
+        models.setdefault(model, set()).add(sha256)
+        objects[model] = objects.get(model, 0) + 1
+    total = sum(sizes.values())
+    if total <= MAX_SCENE_TEXELS:
+        return None
+    held = {model: sum(sizes[s] for s in found) for model, found in models.items()}
+    most = sorted(held, key=lambda m: (-held[m], m))[:5]
+    listed = "; ".join(f"{m} {held[m] / 1e6:.1f} million ({objects[m]} uses)" for m in most)
+    return (
+        f"the scene's maps hold {total / 1e6:.0f} million pixels together, more than the "
+        f"{MAX_SCENE_TEXELS / 1e6:.0f} million taken. Most: {listed}. Give some objects "
+        "'detail: none', the scene 'details: none', or write it again with smaller maps (the "
+        "recipes' map_max_side)"
+    )
 
 
 _MIX_TABLE = (np.arange(256) / 255.0).astype(np.float32)

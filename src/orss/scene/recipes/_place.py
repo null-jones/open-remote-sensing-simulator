@@ -1,5 +1,6 @@
 """Placing a library's assets in a recipe's scene."""
 
+import hashlib
 from collections.abc import Mapping
 from typing import Any
 
@@ -20,6 +21,18 @@ _CLASS_ROLES = {
     "vegetation.leaf_grass": "grass_thin",
     "vegetation.bark": "bark",
     "concrete": "concrete",
+    "wall.brick": "brick",
+    "wall.concrete": "concrete",
+    "wall.render": "concrete",
+    "wall.timber_cladding": "bark",
+    "wall.glass_curtain": "glass",
+    "roof.bitumen_membrane": "membrane",
+    "roof.metal_sheet": "galvanised",
+    "roof.asphalt_shingle": "roof",
+    "roof.clay_tile": "brick",
+    "pavement.concrete_aged": "concrete",
+    "rock.generic": "concrete",
+    "fabric.cotton": "fabric",
 }
 PAINT_VARIANTS = "paint.automotive.*"
 
@@ -58,12 +71,41 @@ def mesh_object(
     }
     if scale != 1.0:
         transform["scale"] = [round(scale, 3)] * 3
-    return {
+    entry: Document = {
         "geometry": {"type": "mesh", "path": asset.mesh_path(asset.level_for(pixel_m))},
         "transform": transform,
         "slots": slots,
         "semantic_class": label,
     }
+    if use.maps and _maps_of(asset, use):
+        entry["detail"] = asset.id
+    return entry
+
+
+def _maps_of(asset: Asset, use: Materials) -> Document:
+    """The asset's set in the document's ``details``, made once for each model. This is the
+    one place where a library's maps enter a scene."""
+    if asset.id in use.details:
+        return use.details[asset.id]
+    found: Document = {}
+    for slot in asset.slots:
+        if slot.maps is None:
+            continue
+        maps = slot.maps
+        item: Document = {}
+        if maps.mix is not None:
+            data, path = asset.map_bytes(maps.mix, use.map_max_side)
+            item["map"] = {"path": path, "sha256": hashlib.sha256(data).hexdigest()}
+            item["mix"] = use(role_of(maps.mix_class))
+        if maps.brightness is not None:
+            data, path = asset.map_bytes(maps.brightness, use.map_max_side)
+            key = "map" if maps.mix is None else "brightness_map"
+            item[key] = {"path": path, "sha256": hashlib.sha256(data).hexdigest()}
+            item["brightness"] = maps.limit
+        found[slot.name] = item
+    if found:
+        use.details[asset.id] = found
+    return found
 
 
 def _named(asset_id: str, name: str) -> bool:
@@ -92,8 +134,8 @@ def shapes_note(library: AssetLibrary | None) -> str:
     if library is None:
         return "No asset library was used: vehicles and trees are simple shapes."
     return (
-        "Mesh files lie beside this document in assets/; their surface detail maps are not "
-        "used. Sources are in the references."
+        "Mesh files and their surface maps lie beside this document in assets/; 'details: none' "
+        "draws the scene without the maps. Sources are in the references."
     )
 
 

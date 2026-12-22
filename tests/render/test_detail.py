@@ -411,3 +411,26 @@ def test_the_label_follows_the_brightness_factor_point_by_point(tmp_path):
     assert label.max() <= 1 + b
     # 8 x 8 pixels of 0.5 m see the whole 4 m quad once: texel mean 1, sampled 64 times a pixel
     assert label.mean() == pytest.approx(1.0, abs=0.01)
+
+
+def test_too_many_map_pixels_names_the_models_that_hold_the_most(tmp_path, monkeypatch):
+    monkeypatch.setattr("orss.render.detail.MAX_SCENE_TEXELS", 15)
+    spec = scene(tmp_path, png(HALF), {"mix": "second"})  # one 4 x 4 map
+    with pytest.raises(RenderError, match=r"quad\S* 0.0 million \(1 uses\).*details: none"):
+        compile_scene(spec, assets_dir=tmp_path)
+
+
+@pytest.mark.parametrize("off", ["object", "scene"])
+def test_none_draws_without_maps(tmp_path, off):
+    spec = scene(tmp_path, png(HALF), {"mix": "second"})
+    raw = spec.model_dump(mode="json", by_alias=True, exclude_none=True)
+    raw["details"] = {"set": raw["objects"]["face"]["detail"]}
+    raw["objects"]["face"]["detail"] = "set"
+    named_built, named = render(tmp_path, SceneSpec.model_validate(raw))
+    assert abundance(named_built, named)["second"].max() > 0.9
+    if off == "object":
+        raw["objects"]["face"]["detail"] = "none"
+    else:
+        raw["details"] = "none"
+    built, tile = render(tmp_path, SceneSpec.model_validate(raw))
+    assert "second" not in built.labels.materials

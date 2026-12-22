@@ -10,7 +10,7 @@ materials directly, for what the document format cannot say yet (leaves, texture
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Protocol
@@ -26,6 +26,7 @@ from orss.render.detail import (
     brightness_texture,
     covered,
     mix_texture,
+    texel_problem,
 )
 from orss.render.geometry import (
     Geometry,
@@ -387,6 +388,17 @@ def sphere_level(radius_m: float, gsd_m: float | None = None) -> int:
     return 5
 
 
+def _map_uses(scene: SceneSpec) -> Iterator[tuple[str, str, str]]:
+    """``(model, path, sha256)`` for every map of every object; the model is its mesh."""
+    for obj in scene.objects.values():
+        if not isinstance(obj.geometry, Mesh):
+            continue
+        for entry in slot_maps(scene, obj.detail).values():
+            for chosen in (entry.map, entry.brightness_map):
+                if chosen is not None:
+                    yield obj.geometry.path, chosen.path, chosen.sha256
+
+
 def compile_scene(
     scene: SceneSpec,
     *,
@@ -415,6 +427,9 @@ def compile_scene(
     spectra = _Spectra(scene, seed, resolver)
     assets = AssetFiles(assets_dir)
     maps = MapFiles(assets)
+    problem = texel_problem(assets, _map_uses(scene))
+    if problem is not None:
+        raise RenderError(problem, pointer="/objects")
     loaded: dict[str, TriangleMesh] = {}
     notes: list[str] = []
     layering = compile_surfaces(scene) if _has_layers(scene) else None

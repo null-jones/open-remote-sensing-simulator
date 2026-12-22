@@ -77,6 +77,17 @@ class RecipeParams(BaseModel):
         "measured. 'measured': material classes and ids of the material pack where one "
         "exists; the rest stays illustrative.",
     )
+    maps: bool = Field(
+        default=True,
+        description="Write the surface maps of library assets into the scene's 'details'.",
+    )
+    map_max_side: int | None = Field(
+        default=None,
+        ge=16,
+        le=4096,
+        description="Scale library maps down to this many pixels on their longer side "
+        "(a large scene can otherwise hold more map pixels than the renderer takes).",
+    )
     classes: dict[str, str] | None = Field(
         default=None,
         description="With spectra='measured': bind a role to another material class "
@@ -140,6 +151,8 @@ _DRAWN: dict[str, tuple[float, ...]] = {
     "weeds": (0.03, 0.045, 0.095, 0.055, 0.45, 0.30, 0.17, 0.09),
     "leaves": (0.03, 0.045, 0.100, 0.055, 0.46, 0.30, 0.16, 0.08),
     "roof": (0.10, 0.13, 0.16, 0.19, 0.24, 0.28, 0.25, 0.22),
+    "brick": (0.07, 0.08, 0.12, 0.24, 0.32, 0.42, 0.40, 0.34),
+    "membrane": (0.06, 0.065, 0.07, 0.075, 0.08, 0.09, 0.09, 0.09),
     "metal": (0.20, 0.24, 0.26, 0.28, 0.30, 0.33, 0.32, 0.30),
     "glass": (0.07, 0.085, 0.080, 0.070, 0.060, 0.045, 0.040, 0.035),
     "car_dirt": (0.08, 0.11, 0.15, 0.20, 0.27, 0.36, 0.31, 0.27),
@@ -161,6 +174,8 @@ MEASURED: dict[str, str] = {
     "asphalt_dark": "slum:A009_sw",
     "asphalt_aged": "slum:A002_sw",
     "concrete": "pavement.concrete",
+    "brick": "wall.brick",
+    "membrane": "roof.bitumen_membrane",
     "soil": "soil.dry.loam",
     "dirt": "soil.dry.sandy_loam",
     "grass_lush": "surface.lawn",
@@ -181,6 +196,9 @@ class Materials:
     def __init__(self, params: RecipeParams) -> None:
         self.table: Document = {}
         self.illustrative: list[str] = []
+        self.details: dict[str, Document] = {}  # one set of slot maps for each library model used
+        self.maps = params.maps
+        self.map_max_side = params.map_max_side
         self._ids: dict[str, str] = {}
         self._classes = params.classes or {}
         if params.classes and params.spectra == "illustrative":

@@ -444,11 +444,12 @@ def _union_variants(tp: Any) -> dict[str, Any] | None:
     variants: dict[str, Any] = {}
     for member in get_args(tp):
         metadata: list[Any] = []
-        member = _unwrap(member, metadata)
+        core = _unwrap(member, metadata)
         tags = [item.tag for item in metadata if isinstance(item, Tag)]
-        if tags:
-            variants.update(dict.fromkeys(tags, member))
+        if tags:  # other than a model: with its annotations, which hold its limits
+            variants.update(dict.fromkeys(tags, core if _is_model(core) else member))
             continue
+        member = core
         if not _is_model(member) or "type" not in member.model_fields:
             return None
         for tag in get_args(member.model_fields["type"].annotation):

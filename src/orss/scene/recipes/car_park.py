@@ -56,6 +56,7 @@ and their widths vary. Measured on the field (0.66 to 0.72 for spacings of 0.8 t
 """Share of a crack's length that is missing (the field's default)."""
 MAX_BAYS = 400
 _SURROUND_M = 8.0
+_TALLEST_M = 30.0
 _BUILDING_DEPTH_M = 6.0
 
 
@@ -87,6 +88,12 @@ class CarParkParams(RecipeParams):
     )
     standard: Literal["uk", "us"] = Field(default="uk", description="Bay and aisle sizes.")
     occupancy: float = Field(default=0.7, ge=0, le=1, description="Share of bays with a car.")
+    building: str | None = Field(
+        default=None,
+        max_length=64,
+        description="The building beside the car park: a library asset's id, or 'box'. "
+        "Default: a library building that fits (by the seed), the box without a library.",
+    )
     glazing: bool = Field(default=True, description="Draw windscreens and rear windows.")
     paint_left: float | None = Field(
         default=None, ge=0.17, le=1, description="Share of the line paint still there."
@@ -1157,17 +1164,23 @@ def _islands(
             else:
                 objects.append((f"tree_{number}", _tree(centre, radius, radius + 1.8, use)))
         x += float(rng.uniform(6.0, 10.0))
-    building = _box(
-        door - plan.width_m * 0.3,
-        y_top + 1.0 + 0.001,
-        door + plan.width_m * 0.3,
-        y_top + 1.0 + _BUILDING_DEPTH_M,
-        3.5,
-        "roof_surface",
-        "building",
-    )
-    objects.append(("building", building))
-    for unit in range(4):  # plant on the roof
+    chosen = _building(params, plan, library)
+    if chosen is not None:
+        y = y_top + 1.0 + chosen.width_m / 2
+        objects.append(("building", mesh_object(
+            chosen, params.pixel_m, use, (mm(door), mm(y), 0.0), 0.0, "building")))  # fmt: skip
+    else:
+        building = _box(
+            door - plan.width_m * 0.3,
+            y_top + 1.0 + 0.001,
+            door + plan.width_m * 0.3,
+            y_top + 1.0 + _BUILDING_DEPTH_M,
+            3.5,
+            "roof_surface",
+            "building",
+        )
+        objects.append(("building", building))
+    for unit in range(4 if chosen is None else 0):  # plant on the roof
         x = (
             door
             - plan.width_m * 0.3
@@ -1203,6 +1216,31 @@ def _islands(
         ],
     }
     return objects, {"island_surface": surface, "roof_surface": roof}
+
+
+def _building(params: CarParkParams, plan: Layout, library: AssetLibrary | None) -> Asset | None:
+    """The library building beside the car park; ``None`` for the plain box."""
+    if library is None or params.building == "box":
+        return None
+    if params.building is not None:
+        asset = library.assets.get(params.building)
+        if asset is None or asset.category != "buildings" or not asset.suits(params.pixel_m):
+            raise InvalidRecipeParameterError(
+                "building",
+                f"is not 'box' or a building of the library that suits {params.pixel_m:g} m pixels",
+            )
+        return asset
+    fitting = [
+        asset
+        for _, asset in sorted(library.assets.items())
+        if asset.category == "buildings"
+        and asset.suits(params.pixel_m)
+        and asset.length_m <= plan.width_m * 0.9
+        and asset.height_m <= _TALLEST_M
+    ]
+    if not fitting:
+        return None
+    return fitting[int(stream(params.seed, "building").integers(len(fitting)))]
 
 
 def _tree(centre: list[float], radius: float, height: float, use: Materials) -> Document:
@@ -1280,6 +1318,7 @@ def build_car_park(params: CarParkParams, library: AssetLibrary | None = None) -
         "seed": params.seed,
         "sun": {"type": "angles", "solar_zenith_deg": 40.0, "solar_azimuth_deg": 150.0},
         "ground": {"material": "pavement", "semantic_class": "ground"},
+        **({"details": use.details} if use.details else {}),
         "materials": materials,
         "objects": objects,
     }

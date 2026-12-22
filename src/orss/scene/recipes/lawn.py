@@ -324,6 +324,7 @@ def build_lawn(params: LawnParams, library: AssetLibrary | None = None) -> Docum
         "seed": params.seed,
         "sun": {"type": "angles", "solar_zenith_deg": 40.0, "solar_azimuth_deg": 150.0},
         "ground": {"material": "lawn", "semantic_class": "vegetation"},
+        **({"details": use.details} if use.details else {}),
         "materials": {**use.table, "lawn": lawn},
         "objects": objects,
     }
