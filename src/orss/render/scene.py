@@ -408,9 +408,10 @@ def compile_scene(
         key = (found.material_id, curve.key, False)
         if key not in material_index:
             material_index[key] = len(materials)
-            curves[material_index[key]] = curve
             materials.append(Lambertian(curve))
             names.append(found.material_id)
+        # the entry may be one a plain use of the material made, which noted no curve
+        curves[material_index[key]] = curve
         return material_index[key]
 
     def surface(

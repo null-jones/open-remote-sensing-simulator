@@ -1,5 +1,6 @@
 """WP-1.13c part 2: the renderer draws layered surfaces."""
 
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -447,3 +448,48 @@ def test_a_layer_with_its_own_class_takes_that_share_of_the_class_truth() -> Non
     # one material, so the material truth does not split
     low = found.labels.materials.index("low")
     assert tile.truth.material_abundance[..., low] == pytest.approx(np.ones((8, 8)), abs=1e-6)
+
+
+class _NoLeaves:
+    """A resolver that knows no leaf transmittance."""
+
+    def transmittance(self, reflectance: Curve) -> None:
+        return None
+
+
+@pytest.mark.parametrize("order", [("clean", "dirty"), ("dirty", "clean")])
+def test_one_paint_used_clean_and_dirty_compiles_in_either_order(order: tuple[str, str]) -> None:
+    doc = document({"reflectance": R1}, grit={"reflectance": 0.3})
+    doc["objects"] = {}
+    for number, name in enumerate(order, 1):
+        doc["objects"][name] = _box(number, "high")
+    doc["objects"]["dirty"]["dirt"] = {"material": "grit", "amount": 0.2}
+    assert compiled(doc).layered is not None
+
+
+@pytest.mark.parametrize("shape", ["ground_and_dirty_box", "layered_plane", "layered_mesh"])
+def test_a_material_used_plain_and_in_a_surface_compiles(shape: str, tmp_path: Path) -> None:
+    doc = document({"reflectance": R1}, grit={"reflectance": 0.3}, deck=layered(NOISE))
+    doc["ground"]["material"] = "low"
+    if shape == "ground_and_dirty_box":
+        doc["ground"]["material"] = "high"
+        doc["objects"] = {"b": _box(1, "high", dirt={"material": "grit", "amount": 0.2})}
+    else:
+        geometry: dict[str, Any] = {"type": "plane", "size_m": [2, 2]}
+        if shape == "layered_mesh":
+            (tmp_path / "t.obj").write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+            geometry = {"type": "mesh", "path": "t.obj"}
+        doc["objects"] = {"b": _box(1, "deck") | {"geometry": geometry}}
+    scene = compile_scene(SceneSpec.model_validate(doc), assets_dir=tmp_path, resolver=_NoLeaves())
+    assert scene.layered is not None
+
+
+def _box(instance_id: int, material: str, **more: Any) -> dict[str, Any]:
+    return {
+        "geometry": {"type": "box", "size_m": [1, 1, 1]},
+        "transform": {"translation_m": [2.5 * instance_id, 0, 0.5]},
+        "material": material,
+        "semantic_class": "vehicle",
+        "instance_id": instance_id,
+        **more,
+    }
