@@ -182,6 +182,13 @@ class GasTable:
             for gas, v in self.cross_section_cm2.items()
         }
 
+    @cached_property
+    def content_sha256(self) -> str:
+        """SHA-256 of what :func:`save_gas_table` writes: its return value, and the ``sha256``
+        in the file's metadata. (A file made before ``water_line_wings`` existed holds a
+        checksum without it, which differs.)"""
+        return _checksum(self._header(), self._stored())
+
     def _stored(self) -> dict[str, NDArray[np.generic]]:
         arrays: dict[str, NDArray[np.generic]] = {n: getattr(self, n) for n in _AXES}
         for gas in sorted(self.cross_section_cm2):
