@@ -164,6 +164,22 @@ def test_a_bad_mesh_is_refused_before_rendering_and_names_the_object(
     assert not (tmp_path / "out").exists()
 
 
+@pytest.mark.parametrize("fault", ["link", "letter case"])
+def test_a_mesh_that_cannot_be_hashed_is_refused_before_rendering(
+    write_run: RunWriter, tmp_path: Path, fault: str
+) -> None:
+    run = _small(write_run, _mesh_scene(), samples_per_pixel=2)
+    if fault == "link":
+        _mesh(run.parent / "real.obj", 2.0)
+        (run.parent / "tri.obj").symlink_to(run.parent / "real.obj")
+    else:
+        _mesh(run.parent / "Tri.obj", 2.0)
+    stages: list[str] = []
+    with pytest.raises(SpecValidationError):
+        run_file(run, tmp_path / "out", progress=lambda _, stage: stages.append(stage))
+    assert not any(stage.startswith("rendering") for stage in stages)
+
+
 def test_pack_contents_are_in_the_hash(write_run: RunWriter, tmp_path: Path) -> None:
     scene = plate_scene()
     scene["materials"]["grey"]["reflectance"] = {"type": "class", "class": "soil.dry.loam"}
