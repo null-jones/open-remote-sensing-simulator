@@ -8,6 +8,7 @@ from pathlib import Path
 
 from orss.materials.pack import MaterialPack
 from orss.services.run.estimate import RunEstimate, estimate_run
+from orss.services.run.live import PreviewSink
 from orss.services.run.output import check_output
 from orss.services.run.pipeline import (
     Progress,
@@ -45,6 +46,7 @@ def run_simulation(
     progress: Progress | None = None,
     check_cancelled: Callable[[], None] | None = None,
     tile_order: TileOrder | None = None,
+    live: PreviewSink | None = None,
 ) -> RunReport:
     """Simulate a loaded run and write its products into ``output_dir``.
 
@@ -65,6 +67,7 @@ def run_simulation(
         progress=progress,
         check_cancelled=check_cancelled,
         tile_order=tile_order,
+        live=live,
     )
 
 

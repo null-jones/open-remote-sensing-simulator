@@ -20,7 +20,7 @@ sides; or the terrain mesh of :mod:`orss.render.terrain`, if the scene has one.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, fields, replace
 
 import numpy as np
@@ -377,10 +377,12 @@ def trace_block(
     rng: np.random.Generator,
     block: tuple[int, int, int, int],
     noise_spectra: np.ndarray | None = None,
+    check: Callable[[], None] | None = None,
 ) -> TraceResult:
     """Trace the pixels of ``block`` = (row, col, rows, cols).
 
-    ``sun`` is the unit vector towards the sun; ``sky`` the bases, isotropic first.
+    ``sun`` is the unit vector towards the sun; ``sky`` the bases, isotropic first. ``check``
+    is called before every bounce and stops the block by raising; it changes no result.
 
     ``noise_spectra`` ``(symbols, wavelengths)`` asks for a noise estimate: with at least
     :data:`NOISE_GROUPS` samples per pixel the records are also summed in that many groups of
@@ -436,6 +438,8 @@ def trace_block(
         for bounce in range(settings.max_depth + 1):
             if not len(paths.pixel):
                 break
+            if check is not None:
+                check()
             index, surface = tracer.hits(paths.origin, paths.direction)
             if bounce == 0 and scene.terrain is not None:
                 # a camera ray that meets the ground from below has come past its edge
