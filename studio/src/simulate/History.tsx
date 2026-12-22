@@ -42,12 +42,13 @@ export function History(props: {
 
   // What was removed had the focus: it goes to the run shown instead.
   const strip = useRef<HTMLElement>(null);
-  const removed = useRef(false);
+  const removed = useRef<string>(undefined);
   useEffect(() => {
-    if (!removed.current || !strip.current) return;
-    const next = strip.current.querySelector<HTMLElement>('[aria-current]');
+    // Not before it has left the list, or the focus would go to what is about to go.
+    if (!removed.current || jobs.some((j) => j.job_id === removed.current)) return;
+    const next = strip.current?.querySelector<HTMLElement>('[aria-current]');
     if (!next) return;
-    removed.current = false;
+    removed.current = undefined;
     next.focus();
   });
 
@@ -55,7 +56,7 @@ export function History(props: {
     mutationFn: (job: Job) =>
       unwrap(api.DELETE('/api/v1/jobs/{job_id}', { params: { path: { job_id: job.job_id } } })),
     onSuccess: async (_, job) => {
-      removed.current = true;
+      removed.current = job.job_id;
       if (job.job_id === chosen) navigate(stageHref(slug, 'simulate'), { replace: true });
       await client.invalidateQueries({ queryKey: ['jobs', slug] });
     },

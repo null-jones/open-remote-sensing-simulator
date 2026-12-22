@@ -34,6 +34,15 @@ describe('settingsOf', () => {
     expect(settingsLine(got)).toEqual(['yard', 'rgb', '1 May 09:05 UTC', 'clear']);
   });
 
+  it('takes the names the product says over the documents, so a preset has one too', () => {
+    const named = product({ settings: { scene: 'Car park', air: 'Summer, clear' } });
+    expect(settingsLine(settingsOf(job('yard', 'rgb'), named))).toEqual([
+      'Car park',
+      'rgb',
+      'Summer, clear',
+    ]);
+  });
+
   it('leaves out what is not known', () => {
     expect(settingsLine(settingsOf(job('yard', 'rgb')))).toEqual(['yard', 'rgb', 'clear']);
     expect(sunText(undefined)).toBeUndefined();

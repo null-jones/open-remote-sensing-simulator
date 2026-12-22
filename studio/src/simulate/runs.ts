@@ -14,6 +14,8 @@ export interface Settings {
 }
 
 interface Extra {
+  /** What the run was made with, as products name it from WP-2.4e on. */
+  settings?: { scene?: string; sensor?: string; air?: string };
   preview?: boolean;
   acquisition?: { time_utc?: string | null; solar_zenith_deg?: number | null };
 }
@@ -37,9 +39,10 @@ export function settingsOf(job: Job, details?: Details): Settings {
   const named = (kind: string) => job.inputs.find((i) => i.kind === kind)?.name;
   return {
     quick: extra.preview,
-    scene: named('scene'),
-    sensor: named('sensor'),
-    air: named('atmosphere'),
+    // A preset is no document of the job: only the product can name it.
+    scene: extra.settings?.scene ?? named('scene'),
+    sensor: extra.settings?.sensor ?? named('sensor'),
+    air: extra.settings?.air ?? named('atmosphere'),
     sun: sunText(extra.acquisition),
   };
 }

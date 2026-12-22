@@ -291,6 +291,11 @@ test('earlier runs: choose one, and remove one only after asking', async ({ page
   await expect(page).toHaveURL(new RegExp(`/p/history/runs/${old}$`));
   await expect(bar(page)).toContainText('Finished');
   await expect(items.nth(1)).toHaveAttribute('aria-current', 'page');
+  await items.first().focus();
+  await page.keyboard.press('Enter');
+  await expect(items.first()).toHaveAttribute('aria-current', 'page');
+  await expect(items.first()).toBeFocused();
+  await items.nth(1).click();
   await shot(page, '79-simulate-history');
 
   const remove = runs(page).getByRole('button', { name: 'Remove this run' });
@@ -332,17 +337,17 @@ test('keyboard order, contrast and a phone without scrolling', async ({ page, re
   await expect(bar(page)).toContainText('Simulating');
   const items = runs(page).getByRole('link');
   await expect(items).toHaveCount(2);
-  // The runs, then the facts' marks, then what is behind the mark and the one step.
+  // The runs, then the mark, then the one step. The mark opens its note on focus: closed again
+  // before going on, or the next stop is inside it.
   await items.first().focus();
-  const order = [
-    items.nth(1),
-    bar(page).getByRole('button', { name: 'About This run' }),
-    stop(page),
-  ];
-  for (const next of order) {
+  const about = bar(page).getByRole('button', { name: 'About This run' });
+  for (const next of [items.nth(1), about]) {
     await page.keyboard.press('Tab');
     await expect(next).toBeFocused();
   }
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Tab');
+  await expect(stop(page)).toBeFocused();
   const ring = await stop(page).evaluate((b) => getComputedStyle(b).outlineStyle);
   expect(ring).not.toBe('none');
   for (let theme = 0; theme < 3; theme += 1) {
@@ -354,10 +359,16 @@ test('keyboard order, contrast and a phone without scrolling', async ({ page, re
   await expect(stageArea(page)).toBeInViewport({ ratio: 1 });
   await expect(stop(page)).toBeInViewport({ ratio: 1 });
   await expect(items.first()).toBeInViewport({ ratio: 1 });
-  const scrolls = await page.evaluate(
-    () => document.documentElement.scrollHeight - window.innerHeight,
-  );
-  expect(scrolls).toBeLessThanOrEqual(0);
+  // Nothing of this page is below the window. (The document itself can be 1 px taller: the
+  // frame's own live region, under the rail.)
+  const below = await page.locator('.simulate').evaluate((root) => ({
+    bottom: root.getBoundingClientRect().bottom - window.innerHeight,
+    inside: root.scrollHeight - root.clientHeight,
+    document: document.documentElement.scrollHeight - window.innerHeight,
+  }));
+  expect(below.bottom).toBeLessThanOrEqual(0);
+  expect(below.inside).toBeLessThanOrEqual(0);
+  expect(below.document).toBeLessThanOrEqual(1);
   await shot(page, '80-simulate-phone-history');
   await cancel(request, job_id);
 });
@@ -513,7 +524,7 @@ test('a quick run shows its picture while it works, and is marked in the strip',
     await expect(picture(page)).toHaveAttribute('data-version', 'final', { timeout: 400_000 });
     const item = runs(page).getByRole('link');
     await expect(item).toContainText('Quick');
-    await expect(item.getByRole('img', { includeHidden: true })).toHaveJSProperty('complete', true);
+    await expect(item.locator('img')).toHaveJSProperty('complete', true);
     // The line under a finished picture: what it was made with, from the run's own record.
     await expect(bar(page)).toContainText(/car_park_demo · uav_multispectral/);
     expect((await words(page)).length).toBeLessThanOrEqual(30);
@@ -536,7 +547,10 @@ test('a failure for something that is not there opens the file that names it', a
       text: string;
       revision: { revision_id: string };
     };
-    const content = scene.text.replace(/class: [\w.]+/, 'class: soil.not_there');
+    const content = scene.text.replace(
+      'type: class, class: pavement.asphalt_aged, draw: per_scene',
+      "type: library, spectrum_ids: ['usgs_splib07:no_such_spectrum']",
+    );
     expect(content).not.toBe(scene.text);
     const saved = await page.request.put(url, {
       data: { content, author: 'test', base_revision: scene.revision.revision_id },
@@ -548,7 +562,7 @@ test('a failure for something that is not there opens the file that names it', a
     expect(made.status()).toBe(202);
     await page.goto(`${server.url}/p/${slug}/runs`);
     const alert = stageArea(page).getByRole('alert');
-    await expect(alert).toContainText('No spectrum of class', { timeout: 300_000 });
+    await expect(alert).toContainText('Spectrum ', { timeout: 300_000 });
     await expect(alert).toContainText('Mend it in the scene file.');
     await shot(page, '83-simulate-mend');
     await bar(page).getByRole('link', { name: 'Open scene' }).click();

@@ -3,9 +3,15 @@
 .simulate:is(.ui, #ui) {
   display: flex;
   flex-direction: column;
+  position: relative;
   height: 100%;
   min-height: 0;
   background: var(--ui-bg);
+
+  /* Read out, not seen: out of the flow, where it would make a phone scroll by its one pixel. */
+  & > .ui-sr {
+    top: 0;
+  }
 
   & .simulate-stage {
     position: relative;

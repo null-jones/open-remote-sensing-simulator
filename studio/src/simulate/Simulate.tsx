@@ -102,8 +102,8 @@ export function Simulate({ slug, job: asked }: { slug: string; job?: string }) {
   }
   return (
     <Page>
+      {/* Not keyed by the run: the strip inside keeps its place, and the focus, when another is chosen. */}
       <Run
-        key={job.job_id}
         slug={slug}
         job={job}
         products={products.data?.products}
@@ -129,13 +129,13 @@ function Run(props: {
   const client = useQueryClient();
   const picture = usePicture(slug, job.job_id, `${job.change_counter}/${job.state}`, props.beat);
   const stop = useMutation({
-    mutationFn: () =>
-      unwrap(
-        api.POST('/api/v1/jobs/{job_id}/cancel', { params: { path: { job_id: job.job_id } } }),
-      ),
+    mutationFn: (id: string) =>
+      unwrap(api.POST('/api/v1/jobs/{job_id}/cancel', { params: { path: { job_id: id } } })),
     onSuccess: () => void client.invalidateQueries({ queryKey: ['jobs', slug] }),
   });
-  const phase = phaseOf(job, stop.isPending || (stop.isSuccess && !stop.error));
+  // What was asked of another run says nothing about this one.
+  const mine = stop.variables === job.job_id;
+  const phase = phaseOf(job, mine && (stop.isPending || (stop.isSuccess && !stop.error)));
   const active = ACTIVE.has(job.state);
   const made = madeBy(job, products);
   const details = useQuery({ ...productQuery(slug, made?.product_id ?? ''), enabled: !!made });
@@ -157,7 +157,7 @@ function Run(props: {
       {props.history}
       <div className="simulate-bar" data-phase={phase}>
         <Facts job={job} phase={phase} picture={picture} line={line} />
-        {stop.error && <Failure title="Not stopped." error={stop.error} />}
+        {mine && stop.error && <Failure title="Not stopped." error={stop.error} />}
         <div
           ref={action}
           className="simulate-action"
@@ -172,7 +172,7 @@ function Run(props: {
             <Button
               aria-disabled={phase === 'stopping' || undefined}
               onClick={() => {
-                if (phase !== 'stopping') stop.mutate();
+                if (phase !== 'stopping') stop.mutate(job.job_id);
               }}
             >
               Stop
