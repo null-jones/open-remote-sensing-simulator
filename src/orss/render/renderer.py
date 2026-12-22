@@ -243,7 +243,7 @@ class Renderer:
 
     Args:
         scene: from :func:`~orss.render.scene.compile_scene`.
-        camera: see :func:`~orss.render.camera.camera_from_sensor`.
+        camera: where it looks from and at what pixel size.
         sun_zenith_deg, sun_azimuth_deg: towards the sun; azimuth clockwise from north.
         sky_bases: the atmosphere tables' ``sky_bases``, isotropic first; default isotropic
             only. Their ``evaluate(zenith_deg, azimuth_deg)`` is all that is used.

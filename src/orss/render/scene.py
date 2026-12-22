@@ -17,11 +17,7 @@ from typing import Protocol
 
 import numpy as np
 
-from orss.errors import OrssError, RenderError
-from orss.materials.pack import MaterialPack
-from orss.materials.runview import RunView
-from orss.materials.sampling import SamplingOptions, draw_rows
-from orss.materials.starter import load_starter_definition
+from orss.errors import RenderError
 from orss.render.assets import AssetFiles
 from orss.render.geometry import (
     Geometry,
@@ -61,7 +57,6 @@ from orss.scene.spec.surfaces import LayeredMaterial
 from orss.specs.issues import json_pointer
 
 __all__ = [
-    "PackResolver",
     "RenderScene",
     "SceneLabels",
     "SpectrumResolver",
@@ -93,134 +88,6 @@ class SpectrumResolver(Protocol):
     def draw(self, class_id: str, rng: np.random.Generator) -> Curve:
         """One reflectance drawn from a class or a pool ``branch.*``."""
         ...
-
-
-class PackResolver:
-    """Spectra from a material pack, drawn as its sampler does (datasets balanced).
-
-    Args:
-        pack: a :class:`~orss.materials.pack.MaterialPack` or a
-            :class:`~orss.materials.runview.RunView` of one (the way to choose the run's grid,
-            needed wavelengths and gap filling).
-        transmittance: the pack (or view) of leaf transmittances, for two-sided leaves.
-        pairs: ``{reflectance id: transmittance id}``; default the starter pack's.
-        needed_nm: for a pack, the range a spectrum must be measured over, normally the
-            run's. Left out, :func:`~orss.render.setup.renderer_for_run` sets it to what the
-            sensor's bands need; used any other way the resolver then refuses to draw.
-        fill: the explicit gap fill of :meth:`~orss.materials.pack.MaterialPack.for_run`.
-        options: :class:`~orss.materials.sampling.SamplingOptions` of the class draws.
-
-    A pool ``branch.*`` picks one of its classes with equal chance, then a spectrum.
-    """
-
-    def __init__(
-        self,
-        pack: object,
-        *,
-        transmittance: object | None = None,
-        pairs: Mapping[str, str] | None = None,
-        needed_nm: tuple[float, float] | None = None,
-        fill: str | None = None,
-        options: SamplingOptions | None = None,
-    ) -> None:
-        for source in (pack, transmittance):
-            if source is not None and not isinstance(source, MaterialPack | RunView):
-                raise RenderError("PackResolver needs a MaterialPack or a RunView")
-        self._sources = (pack, transmittance)
-        self._fill = fill
-        self._views: tuple[RunView, RunView | None] | None = None
-        if pairs is None:
-            pairs = load_starter_definition().leaf_pairs() if transmittance is not None else {}
-        self.pairs = dict(pairs)
-        self.options = options or SamplingOptions()
-        #: what was done to a spectrum that the user should know, by spectrum id
-        self.issues: dict[str, str] = {}
-        if needed_nm is not None or not any(isinstance(s, MaterialPack) for s in self._sources):
-            self.bind(needed_nm)
-
-    @property
-    def bound(self) -> bool:
-        """Whether the run's wavelength range is known."""
-        return self._views is not None
-
-    def bind(self, needed_nm: tuple[float, float] | None) -> None:
-        """Make the views of the packs for spectra measured over ``needed_nm``."""
-
-        def view(source: object) -> RunView:
-            if isinstance(source, RunView):
-                return source
-            if not isinstance(source, MaterialPack) or needed_nm is None:
-                raise RenderError("PackResolver needs needed_nm=(first, last) for a MaterialPack")
-            return source.for_run(source.grid, [needed_nm], fill=self._fill)
-
-        reflectance, through = self._sources
-        self._views = (view(reflectance), None if through is None else view(through))
-
-    def _view(self) -> tuple[RunView, RunView | None]:
-        if self._views is None:
-            raise RenderError(
-                "PackResolver does not know the run's wavelengths: pass needed_nm=(first, "
-                "last) in nm, or a RunView, or use renderer_for_run"
-            )
-        return self._views
-
-    @property
-    def view(self) -> RunView:
-        """The reflectance spectra usable in this run."""
-        return self._view()[0]
-
-    @property
-    def leaves(self) -> RunView | None:
-        """The leaf transmittances usable in this run."""
-        return self._view()[1]
-
-    def _curve(self, view: RunView, spectrum_id: str, limit: np.ndarray | None = None) -> Curve:
-        try:
-            found = view.get(spectrum_id)
-        except (KeyError, OrssError) as error:
-            raise RenderError(
-                f"spectrum {spectrum_id!r} is not in the pack, or is not measured over the "
-                f"run's wavelengths: {error}"
-            ) from error
-        # measurement noise leaves some values slightly negative
-        values = np.clip(np.array(found.values, np.float64), 0.0, 1.0)
-        if limit is not None:
-            excess = np.nan_to_num(values + limit) - 1.0
-            if excess.max(initial=0.0) > 1e-6:
-                worst = int(np.argmax(excess))
-                self.issues[spectrum_id] = (
-                    f"leaf transmittance {spectrum_id!r} and its reflectance sum to "
-                    f"{1 + excess[worst]:.4f} at {view.grid.wavelength_nm[worst]:g} nm; the "
-                    f"transmittance was lowered to 1 - reflectance where they exceed 1"
-                )
-                values = np.where(excess > 0, 1.0 - limit, values)
-        return Curve(spectrum_id, view.grid.wavelength_nm, values)
-
-    def spectrum(self, spectrum_id: str) -> Curve:
-        """The reflectance of a library id."""
-        return self._curve(self.view, spectrum_id)
-
-    def draw(self, class_id: str, rng: np.random.Generator) -> Curve:
-        """One reflectance of a class or pool."""
-        if class_id.endswith(".*"):
-            names = sorted(c for c in self.view.classes if c.startswith(class_id[:-1]))
-            if not names:
-                raise RenderError(f"the material pack has no class under {class_id!r}")
-            class_id = names[int(rng.integers(len(names)))]
-        row = int(draw_rows(self.view, class_id, rng, 1, self.options)[0])
-        return self.spectrum(self.view.spectrum(row).record.spectrum_id)
-
-    def transmittance(self, reflectance: Curve) -> Curve | None:
-        """The transmittance measured on the same leaf, or ``None``."""
-        paired = self.pairs.get(reflectance.key)
-        if self.leaves is None or paired is None:
-            return None
-        limit = np.interp(
-            self.leaves.grid.wavelength_nm,
-            reflectance.wavelength_nm if reflectance.wavelength_nm is not None else [0.0],
-            np.nan_to_num(reflectance.values),
-        )
-        return self._curve(self.leaves, paired, limit)
 
 
 @dataclass(frozen=True)
@@ -346,7 +213,7 @@ class _Spectra:
         if self.resolver is None:
             raise RenderError(
                 f"material {material!r} needs spectra from a material pack: pass a resolver "
-                "(for example PackResolver(pack)), or give a constant or tabulated reflectance"
+                "(the run service does), or give a constant or tabulated reflectance"
             )
         entropy = [self.seed, _DRAW_STREAM, *_words(material), instance_id + 1]
         rng = np.random.default_rng(np.random.SeedSequence(entropy))

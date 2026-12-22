@@ -5,15 +5,17 @@
 is traced once, and the spectra are multiplied in afterwards.
 
 ```python
-renderer = renderer_for_run(
-    bundle,
-    assets_dir=scene_dir,
-    sky_bases=tables.sky_bases,
-    resolver=PackResolver(pack, transmittance=transmittance_pack),
+scene = compile_scene(
+    expanded_scene, seed=seed, resolver=resolver, assets_dir=scene_dir, gsd_m=gsd_m
 )
+camera = Camera(rows, cols, gsd_m, altitude_m, view_zenith_deg, view_azimuth_deg)
+renderer = Renderer(scene, camera, sun_zenith_deg, sun_azimuth_deg, tables.sky_bases, settings)
 for tile in renderer.tiles():
     block, truth = tile.transfer(wavelength_nm), tile.truth
 ```
+
+`orss.services.run` does this from a run's documents. A `resolver` supplies `class` and `library`
+spectra; one with `transmittance(reflectance)` makes planes and meshes two-sided leaves.
 
 ## Path histories
 
@@ -63,9 +65,23 @@ with 0.001 added so that the tabulation error cannot create energy.
 
 A spectrum without a value where the sensor's bands need it is an error. Outside that range the
 transfer is NaN and `renderer.issues` (also in `provenance()`) says which spectrum and where.
-`PackResolver` uses only spectra measured over the run's range. A measured leaf pair with
-`ρ + τ > 1` has `τ` lowered to `1 − ρ` there, and this too is listed. Pixels whose camera rays
+Pixels whose camera rays
 leave the scene are NaN.
+
+## Scene files
+
+`compile_scene` reads every mesh, buffer and texture once through `orss.render.assets`, with the
+path rule and size limits of the planning checks, and records path and SHA-256 of the bytes used
+(`RenderScene.files`, `provenance()["files"]`). Spheres are divided so that their facets lie
+within 5 mm (or a tenth of `gsd_m`) of the sphere, from 320 to 20480 triangles.
+
+## Memory
+
+`settings.memory_budget_bytes` (default: a quarter of the machine's memory, at most 2 GiB) limits
+the tiles in flight: `renderer.tiles_in_flight(n_wavelengths)`. A tile costs about
+`pixels * (14 kB + 12 B * (1 + sky bases) * wavelengths)` and is never split, so one tile can
+exceed a small budget. `estimate_render(...)` gives peak bytes and an order of magnitude for the
+time before tracing. The image does not depend on the budget.
 
 ## Noise
 
