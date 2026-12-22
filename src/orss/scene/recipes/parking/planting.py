@@ -89,7 +89,10 @@ def site_planting(
     """Islands, hedges, strips with trees and street lamps."""
     rng = stream(params.seed, "planting")
     trees = matching(library, params.pixel_m, "vegetation", "tree")
+    broad = len(trees)
     trees += matching(library, params.pixel_m, "vegetation", "conifer")
+    # by a car park a broadleaf is four times as likely as a conifer, and its crown is denser
+    share = np.array([4.0 if i < broad else 1.0 for i in range(len(trees))])
     # the lightest shrub model (some have fifteen times the triangles of others)
     shrubs = sorted(
         matching(library, params.pixel_m, "vegetation", "shrub"),
@@ -115,7 +118,7 @@ def site_planting(
 
     def plant_tree(at: Point, radius: float, foot: float) -> None:
         if trees:
-            model = trees[int(rng.integers(len(trees)))]
+            model = trees[int(rng.choice(len(trees), p=share / share.sum()))]
             crown = max(model.length_m, model.width_m)
             grown = min(2.0, 2 * radius / crown)
             if not clear(at, crown / 2 * grown):
