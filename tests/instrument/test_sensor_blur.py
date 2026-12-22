@@ -291,3 +291,9 @@ def test_the_error_of_a_coarse_band_is_judged_up_to_its_own_nyquist() -> None:
     window = np.abs(np.sinc(2 * f))
     worst = (np.abs(had - wanted) * window[:, None] * window[None, :]).max()
     assert blur.mtf_errors()[1] == pytest.approx(worst, rel=0.02, abs=1e-4)
+
+
+def test_bands_whose_optical_blur_is_not_stated_are_named() -> None:
+    parts = {"type": "parts", "gaussian_px": 1.0, "bands": {"b": None}}
+    (note,) = resolve(document(parts)).notes(["a", "b"])
+    assert note.startswith("the optical blur of band b is not stated")
