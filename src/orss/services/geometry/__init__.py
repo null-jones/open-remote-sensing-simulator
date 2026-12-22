@@ -6,9 +6,11 @@ The MCP server, HTTP API, command line and Studio adapt these:
   geometry report, document warnings, ``plan_png()``).
 * :func:`check_geometry` checks a scene, with or without a sensor.
 * :func:`summarise_run` describes a loaded run.
+* :func:`run_effects` says what an edit of a document does to the runs that use it.
 """
 
 from orss.services.geometry.checks import check_geometry
+from orss.services.geometry.effects import RunEffect, RunEffects, run_effects
 from orss.services.geometry.models import GeometryProblem, GeometryReport, RunSummary
 from orss.services.geometry.run import RunCheck, check_project_run, check_run, check_run_file
 from orss.services.geometry.summary import summarise_run
@@ -18,11 +20,14 @@ __all__ = [
     "GeometryProblem",
     "GeometryReport",
     "RunCheck",
+    "RunEffect",
+    "RunEffects",
     "RunSummary",
     "check_geometry",
     "check_project_run",
     "check_run",
     "check_run_file",
     "render_check",
+    "run_effects",
     "summarise_run",
 ]
