@@ -195,3 +195,11 @@ Frame cameras only (no pushbroom motion); triangle meshes are flattened for Embr
 20 million triangles; Mitsuba instances them); path tracing runs on the CPU in NumPy. The
 cut-out texture of a mesh is a PNG or JPEG of at most 4096 pixels on a side, four such textures'
 worth per file; the size is read from the header before anything is decoded.
+
+**Large triangles in ordinary meshes can shade themselves.** A ray leaving a surface starts
+2⁻²⁰ (1 m + its largest coordinate) off it, which does not grow with the triangle's size as
+Embree's error does (terrain adds its facet edge; see above). Measured on a mesh of two triangles
+L wide with the middle 5 m up at the frame's origin, 5 cm pixels and the sun at 40° from the
+zenith: with L = 300 m, a 35° slope loses 7.1% of `K_dir` (worst pixel 23%) and a 60° slope 0.9%
+(worst 7.8%); at 10° there is no loss, and none at any of these slopes for L up to 100 m. The same
+applies to a large object standing in a scene with terrain.
