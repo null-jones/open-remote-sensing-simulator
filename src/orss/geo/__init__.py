@@ -5,7 +5,7 @@ origin with scale factor 1, x east and y north, in metres (ADR-0003, decision 1)
 data and OpenStreetMap extracts are brought into that frame from geographic or UTM
 coordinates. Geographic coordinates are taken as WGS 84; NAD83 and ETRS89 differ from it by
 amounts this package ignores. :func:`read_elevation` reads the part of a GeoTIFF elevation
-file that a scene needs.
+file that a scene needs, and :func:`build_terrain` makes the ground mesh of it.
 
 All functions broadcast their array arguments and work in float64. Angles are degrees,
 lengths metres. The equations and references are in ``docs/physics/geodesy.md``.
@@ -35,6 +35,13 @@ from orss.geo.projection import (
     Ellipsoid,
     TransverseMercator,
 )
+from orss.geo.terrain import (
+    TerrainSurface,
+    Thinning,
+    build_terrain,
+    geographic_box,
+    shadow_margin_m,
+)
 
 __all__ = [
     "GRS80",
@@ -49,9 +56,14 @@ __all__ = [
     "GeographicBox",
     "GridCrs",
     "LocalFrame",
+    "TerrainSurface",
+    "Thinning",
     "TransverseMercator",
+    "build_terrain",
     "from_utm",
+    "geographic_box",
     "read_elevation",
+    "shadow_margin_m",
     "to_utm",
     "utm_projection",
     "utm_zone",

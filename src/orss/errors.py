@@ -1547,3 +1547,15 @@ class ElevationHashError(GeoError):
     """An elevation file is not the one whose SHA-256 was given."""
 
     code = "elevation_hash"
+
+
+class TerrainError(GeoError):
+    """A terrain surface cannot be built from an elevation grid as asked."""
+
+    code = "terrain"
+
+
+class OutsideTerrainError(GeoError):
+    """A point is not on the terrain mesh; heights are never extrapolated."""
+
+    code = "outside_terrain"

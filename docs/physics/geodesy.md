@@ -1,4 +1,4 @@
-# Geodesy: map projection, local frame and elevation files
+# Geodesy: map projection, local frame, elevation files and terrain
 
 Code: `orss.geo`. Design: [ADR-0003](../adr/0003-georeferencing-and-terrain.md).
 
@@ -71,9 +71,11 @@ A single-band GeoTIFF or BigTIFF, cloud-optimised included, on the local disk.
 | Vertical datum | as the file names it (GeoKeys 4096, 4097), else as the caller states, else unknown |
 
 USGS 3DEP is metres above NAVD88 and Copernicus GLO-30 metres above EGM2008; neither file
-says so. A sample of exactly -9999 that is not declared as nodata is refused, unless
-`allow_minus_9999` says it is a real height or depth. A Predictor tag on uncompressed data is
-ignored, as libtiff does.
+says so, and the reader does not guess which a file is. A sample of exactly -9999 that is not
+declared as nodata is refused, unless `allow_minus_9999` says it is a real height or depth. A
+Predictor tag on uncompressed data is ignored, as libtiff does. In GLO-30 the sea is stored as
+0 (with a few values just below): that is data, not missing, and tiles that are all ocean do not
+exist. GLO-30 is a surface model (buildings and trees are in it).
 
 Sample positions follow OGC 19-008r4: the tie point is the sample itself for PixelIsPoint and
 the cell's corner for PixelIsArea (the default), so area samples sit half a cell in. Missing
@@ -100,6 +102,33 @@ whole file peaked at 388 MB, little more than the 381 MiB grid itself.
 is given the bytes as an 8-bit image: given the real sample type, Pillow 13.0.0 cannot read
 float64, and returns wrong values without an error for big-endian compressed int16 and
 float32. Byte order and predictors are undone with NumPy.
+
+## Terrain surface (`build_terrain`)
+
+The mesh has the grid's posts as vertices, transformed to the local frame without resampling,
+two triangles a cell (diagonal from north-west to south-east). `height`, `normal`,
+`slope_aspect` and `is_filled` are those of the triangles; outside the mesh they refuse.
+`z` is the elevation less the *reference level*, the mesh's height at the origin. Aspect is
+measured from grid north (+y).
+
+- **Area.** `extent_m` keeps the cells that cover a rectangle of the local frame. The caller adds
+  the margin for shadows, `shadow_margin_m` = min(relief / tan(sun elevation), 5 km), and reads
+  the file with `geographic_box`.
+- **Missing posts** are refused with their number and share. With `fill_holes_m`, holes no wider
+  than that are filled by solving Laplace's equation from the posts around them (exact for a
+  plane), and marked. A hole's width is twice the greatest distance from one of its posts to a
+  known one, less a post spacing; holes reaching the edge of the grid are not filled.
+- **Thinning** keeps every k-th post, and the last row and column, at their true positions. The
+  height of a kept post is the mean of a window around it, shrunk symmetrically at the edges,
+  so planes and the outline stay. k is the smallest that meets `max_triangles` (default
+  4 million), or larger while `max_error_m` still holds. The error is measured at every
+  original post and reported; if the two limits conflict the call refuses. On rough mountains
+  even k = 2 is metres off.
+- **Skirt.** `skirt()` carries the edge heights out to ten times the mesh's size, for the
+  renderer. It is not ground.
+- **Limits.** 25 million posts before thinning. For 2000 x 2000 posts: 2 s and a traced peak of
+  241 MB (macOS arm64, 2026-12-21), thinned to every second post by the default limit, 0.03 m
+  off on a smooth surface.
 
 ## Libraries for elevation files
 
