@@ -87,6 +87,7 @@ more disk than is free is refused before anything is loaded or rendered.
 |---|---|
 | `product.zarr` | Layers with wavelengths and units ([products.md](products.md)): `radiance` and, as asked for in `outputs`, `dn` and `saturated`, `toa_reflectance`, `surface_reflectance`, `instance_mask`, `class_mask`, `material_id`, `abundance`, `shadow_fraction`, `height`; and, unless `noise_estimate: false`, the sampling noise (below). Provenance holds the seed, versions, renderer settings, the acquisition used, the atmosphere's approximations, the spectra used with licences and attributions, and the surroundings |
 | `quicklook.png` | The bands nearest 640, 550 and 460 nm as apparent reflectance, one stretch for all three from 0 to the 99th percentile (at least 0.4), gamma 2.2. No atmospheric correction. It is called "false colour" in `summary.json` when the sensor has no band near one of the three |
+| `ATTRIBUTION.md` | Who made the 3D models and the library spectra, with licences, sources and the changes made. Keep it with the picture: CC BY asks for that. Absent if there is nobody to credit. A model is credited from the `asset.yaml` and `ATTRIBUTION.md` beside its mesh; the product's provenance lists the same under `extra.assets`, and each spectrum's licence and citation under `spectra` |
 | `summary.json` | Written last. `key_warnings` (the few limits that matter most), `materials` (where each spectrum comes from), `labels` (id to name for each mask; material names in abundance order), `warnings`, seed and sizes |
 
 A material whose reflectance is a number or a table typed into a document is marked
@@ -103,7 +104,9 @@ seed and pack give identical files.
 
 **`surface_reflectance` is the albedo of the materials** each pixel sees. It is not the apparent
 reflectance of the image: shadow, shading, slopes and light from neighbours are not in it. Use it
-as the truth about materials, and `toa_reflectance` or `radiance` for what the sensor sees.
+as the truth about materials, and `toa_reflectance` or `radiance` for what the sensor sees. It is
+the mean over the same camera samples as `radiance` and `abundance`, with layers, mixtures and
+scale maps as those samples saw them (for gloss, the diffuse part; for a leaf, its reflectance).
 
 **One view angle.** The atmosphere is computed for the view angle at the image centre and used for
 every pixel. The run computes the atmosphere again for the view directions of the frame's corners
@@ -192,6 +195,7 @@ print("\n".join(report.lines()))
   37 % (O2 A). At 5 nm these are 1 % or less.
 - Lambertian surfaces and leaves only; layered surfaces (wear, patches, damage) can be written in
   a scene but are refused. One surroundings reflectance for the whole image.
-- No camera heading in the documents: the top of the image points north.
+- The top of the image points north unless the run sets `acquisition.image_top_azimuth_deg`
+  ([specs.md](specs.md)).
 - Uniform plates, orientation and label alignment are tested; general scenes are not compared
   with an independent renderer through the whole chain.

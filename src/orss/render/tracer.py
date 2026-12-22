@@ -24,7 +24,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 import numpy as np
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
 from orss.atmosphere.model import SkyBasis
 from orss.render import specular
@@ -48,6 +48,7 @@ __all__ = ["TraceResult", "TraceScene", "TraceSettings", "trace_block"]
 
 Float32 = NDArray[np.float32]
 FloatArray = NDArray[np.float64]
+SurfaceShares = tuple[NDArray[np.int64], NDArray[np.int64], FloatArray]
 
 #: offset of a spawned ray from its surface, relative to 1 m + the largest coordinate
 RAY_OFFSET = 2.0**-20
@@ -90,6 +91,7 @@ class TraceSettings:
     samples_per_batch: int = 16
     buffer_limit: int = 2_000_000
     noise_sub_nets: bool = False  # draw each group as its own net, for calibrating the estimate
+    surface_shares: bool = False  # keep which spectra each pixel sees, for surface reflectance
 
 
 #: groups that each pixel's samples are split into for the noise estimate
@@ -111,6 +113,9 @@ class TraceResult:
     vertices_per_path: float
     #: (groups, channels, pixels, noise wavelengths), or None
     noise: FloatArray | None = None
+    #: with ``settings.surface_shares``: (pixel, symbol, share of the pixel's visible surface
+    #: whose reflectance is that spectrum), sorted by pixel and symbol
+    surface_shares: SurfaceShares | None = None
 
 
 @dataclass
@@ -351,7 +356,7 @@ def trace_block(
     spp = settings.samples_per_pixel
     histories = Histories(n_pix, 1 + len(sky), settings.buffer_limit)
     groups = NOISE_GROUPS if noise_spectra is not None and spp >= NOISE_GROUPS else 1
-    truth = _TruthSums(scene, n_pix, spp, groups)
+    truth = _TruthSums(scene, n_pix, spp, groups, settings.surface_shares)
     recorder = _Recorder(histories, groups, noise_spectra, n_pix)
     nets = groups if settings.noise_sub_nets else 1
     vertices, truncated = 0, 0
@@ -530,7 +535,8 @@ def _scatter(
     if bounce == 0:
         reflected = np.zeros(len(material), bool)
         reflected[index] = True
-        truth.first_hit(paths.pixel // truth.groups, surface, reflected & lit, mix, parts)
+        # a camera path's weight is 1, so here ``weight`` is the factor of the scale map
+        truth.first_hit(paths.pixel // truth.groups, surface, reflected & lit, mix, parts, weight)
     share = np.full((len(index), 1), 1.0 / settings.samples_per_pixel, np.float32)
     _light_records(tracer, histories, vertex, index, sun[index], 0, share)
 
@@ -936,8 +942,13 @@ def _sample_gloss(
 
 
 class _TruthSums:
-    def __init__(self, scene: TraceScene, n_pix: int, spp: int, groups: int) -> None:
+    def __init__(
+        self, scene: TraceScene, n_pix: int, spp: int, groups: int, surface_shares: bool
+    ) -> None:
         self.scene, self.n_pix, self.spp = scene, n_pix, spp
+        self.n_symbols = max(scene.materials.n_symbols, 1)
+        #: (pixel * n_symbols + symbol, sum of shares) of each batch, if asked for
+        self.shares: list[tuple[np.ndarray, np.ndarray]] | None = [] if surface_shares else None
         self.groups = groups
         self.material = np.zeros(n_pix * scene.n_material_names)
         self.classes = np.zeros(n_pix * scene.n_classes)
@@ -961,6 +972,7 @@ class _TruthSums:
         lit: np.ndarray,
         mix: np.ndarray,
         parts: list[Part],
+        scale: np.ndarray,
     ) -> None:
         scene, n = self.scene, self.n_pix
         slot = np.where(surface.instance < 0, len(self.ids) - 1, surface.instance)
@@ -990,6 +1002,8 @@ class _TruthSums:
                 weights=share,
                 minlength=self.material.size,
             )
+        if self.shares is not None:
+            self._add_shares(pixel, surface.material, first * scale, second * scale, parts)
         self.classes += np.bincount(
             pixel * scene.n_classes + self.classes_of[slot], minlength=self.classes.size
         )
@@ -997,6 +1011,56 @@ class _TruthSums:
         self.shadow += np.bincount(pixel, weights=~lit, minlength=n)
         self.height += np.bincount(pixel, weights=surface.point[:, 2], minlength=n)
         self.seen.append(pixel * len(self.ids) + slot)
+
+    def _add_shares(
+        self,
+        pixel: np.ndarray,
+        material: np.ndarray,
+        first: np.ndarray,
+        second: np.ndarray,
+        parts: list[Part],
+    ) -> None:
+        """Which spectra make up the reflectance of these first hits.
+
+        ``first`` and ``second`` are the shares of each hit's own two spectra (0 on a layered
+        surface, whose ``parts`` carry it instead, and 0 for the second unless it is a mixture:
+        that of a leaf or a gloss is not a reflectance).
+        """
+        table = self.scene.materials
+        keys: list[np.ndarray] = []
+        values: list[np.ndarray] = []
+
+        def add(where: np.ndarray, symbol: ArrayLike, share: np.ndarray) -> None:
+            # Most layers are absent from most hits (92 rows in the worn car park): only what
+            # is there is kept, or this would take hundreds of MB in each thread.
+            there = np.flatnonzero(share > 0)
+            if there.size:
+                symbols = np.broadcast_to(symbol, share.shape)[there]
+                keys.append(where[there] * self.n_symbols + symbols)
+                values.append(share[there].astype(np.float64))
+
+        add(pixel, table.first[material], first)
+        add(pixel, table.second[material], second)
+        for at, rows, fractions, _ in parts:
+            where = pixel[at]
+            for row, fraction in zip(rows, fractions, strict=True):
+                mix = table.mix[row]
+                add(where, table.first[row], fraction * (1 - mix))
+                if mix > 0:
+                    add(where, table.second[row], fraction * mix)
+        assert self.shares is not None  # noqa: S101
+        if keys:
+            self.shares.append(_summed(np.concatenate(keys), np.concatenate(values)))
+
+    def _surface_shares(self) -> SurfaceShares | None:
+        if self.shares is None:
+            return None
+        keys, values = _summed(
+            np.concatenate([np.zeros(0, np.int64), *(k for k, _ in self.shares)]),
+            np.concatenate([np.zeros(0), *(v for _, v in self.shares)]),
+        )
+        pixel, symbol = np.divmod(keys, self.n_symbols)
+        return pixel, symbol, values / self.count[pixel]
 
     def result(self, histories: Histories, truncated: float, vertices: float) -> TraceResult:
         instance = np.full(self.n_pix, -1, np.int64)
@@ -1018,4 +1082,11 @@ class _TruthSums:
             np.where(self.count > 0, self.height / seen, np.nan),
             truncated,
             vertices,
+            surface_shares=self._surface_shares(),
         )
+
+
+def _summed(keys: np.ndarray, values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """``values`` summed by key, in the order of the keys."""
+    unique, inverse = np.unique(keys, return_inverse=True)
+    return unique, np.bincount(inverse, weights=values, minlength=len(unique))

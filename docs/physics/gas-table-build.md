@@ -10,12 +10,14 @@ collision files or the table.** `data/` is ignored by git.
 
 ## Steps
 
-1. **Download**, once: H2O, CO2, N2O, CO, CH4, O2 lines, 3965 to 25060 cm-1, one request per
-   molecule, and the CIA files `O2-air_2024.cia` and `O2-O2_2024.cia`. `manifest.json` records
+1. **Download**, once: H2O, CO2, N2O, CO, CH4, O2 lines, 3928 to 25060 cm-1, one request per
+   molecule (a folder downloaded for a narrower range is extended by the missing part only, and
+   a molecule with no lines in it, HTTP 404, does not stop the run), and the CIA files `O2-air_2024.cia` and `O2-O2_2024.cia`. `manifest.json` records
    date, ranges, row counts and SHA-256. A failed request stops the run and is not retried.
 2. **Line by line** (SASKTRAN2 Voigt; ozone from its own file, below), 0.01 cm-1, on 13 pressures (0.3 to 1100 hPa), 6
    temperatures (170 to 340 K) and, for H2O, 3 vapour mole fractions (0, 0.03, 0.08).
-3. **Reduce** each 1 nm cell (399.5 to 2500.5 nm) to representative points with `fit_cell`,
+3. **Reduce** each 1 nm cell (399.5 to 2529.5 nm; `--max-wavelength-nm` changes the end and with it
+   the requested range, which reaches one 25 cm-1 wing beyond it) to representative points with `fit_cell`,
    trained on 12 atmospheres (surface pressure, water, temperature, CO2, CH4, N2O, CO and, when
    built, O3 varied separately) and paths through the whole column, below 1.5 km, below and above 8 km and
    two-way combinations.
@@ -68,7 +70,7 @@ In order of effect:
 | Missing | Effect | Source and terms needed |
 |---|---|---|
 | 1. H2O continuum | Windows and water-band wings too clear, more in moist air | AER MT_CKD (github.com/AER-RC/MT_CKD_H2O): "scientific and research purposes only"; user-fetched only |
-| 2. NO2 | Small, 400-500 nm, polluted air | Cross-sections (Vandaele et al. 1998); terms to be confirmed |
+| 2. NO2 | 380-500 nm: about 1 % two-way at 400 nm for a clean column, 10 % polluted ([atmosphere.md](atmosphere.md), "Near ultraviolet") | Cross-sections (Vandaele et al. 1998); terms to be confirmed |
 | N2 CIA, O2-N2 CIA below 723 nm, line mixing | Small | HITRAN CIA files; HAPI2 line-mixing data |
 
 ## Limits of the method
@@ -78,6 +80,19 @@ In order of effect:
   mass 1 the same case is 1.1 % off.
 * Every training atmosphere uses **one water-vapour profile shape** (2 km scale height), scaled.
   Accuracy for other shapes (dry layers, elevated moisture) is not measured.
+
+## Range
+
+The table runs from 399.5 to 2529.5 nm. The long end is what the lines allow: they start at
+3928 cm-1 and are cut 25 cm-1 from their centres, so no absorption is missing at or above
+3953 cm-1 (2529.5 nm). `generic_vnir_swir_10nm` reaches 2515 nm. The previous table, which ended at
+2500.5 nm, held its end cell beyond that: two-way transmittance in the 10 nm band at 2500 nm was
+0.18 against 0.108 line by line, and 0.24 against 0.084 at 2505 nm. The new table is within
+0.3 % of line by line from 2440 to 2505 nm, and equals the old one in the cells both have.
+
+The lines requested end at 25060 cm-1 (399 nm). Runs take 384.5 to 399.5 nm as clear apart
+from ozone, so the preset's 400 nm band draws no warning ([atmosphere.md](atmosphere.md),
+"Near ultraviolet").
 
 ## Open
 
@@ -101,7 +116,7 @@ the build stores, with HAPI for H2O (vapour mole fraction 0.03) and O2 at 1013 a
 (median difference below 0.1 %; a 1.3 % pressure error makes it 1.2 %), and the built table with
 band values from ASTM G173-03 and 6S.
 
-## Accuracy reached (rebuild with ozone, 2026-12-21)
+## Accuracy reached (rebuild to 2529.5 nm, 2026-12-22)
 
 Band-mean transmittance against line-by-line, 3 held-out atmospheres, 6 paths each. Relative
 errors; where T < 0.05 the absolute error is used. "Window" is T >= 0.9.
@@ -109,13 +124,13 @@ errors; where T < 0.05 the absolute error is used. "Window" is T >= 0.9.
 | Band width | Window: max, share within 0.5 % | Absorption: max, share within 2 % | Max absolute |
 |---|---|---|---|
 | 1 nm | 1.49 %, 99.4 % | 12.1 %, 96.3 % | 0.029 |
-| 3 nm | 0.65 %, 99.9 % | 5.9 %, 98.9 % | 0.017 |
+| 3 nm | 0.65 %, 99.9 % | 5.9 %, 99.0 % | 0.017 |
 | 10 nm | 0.28 %, 100 % | 2.8 %, 99.9 % | 0.008 |
 | 30 nm | 0.13 %, 100 % | 1.2 %, 100 % | 0.003 |
 
 The large relative errors are in deep water bands: the 3 nm worst is at 1345 nm, where T is 0.058
-and the absolute error 0.0035. The table has 2101 cells and 9462 points (at most 11 in a cell),
-18.5 MB; the build takes 20 to 30 minutes with 2 processes. Every cell meets the fit's 0.004
+and the absolute error 0.0035. The table has 2130 cells and 9635 points (at most 11 in a cell),
+18.8 MB; the build takes 20 to 30 minutes with 2 processes. Every cell meets the fit's 0.004
 target.
 
 **Not checked:** path radiance and the diffuse and coupling products against line-by-line solver
