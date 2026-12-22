@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 
+import { POLL } from '../lib/poll';
 import { api, unwrap } from '../api/client';
 import { Dialog, Empty, Failure, Link, Loading, projectHref, when } from '../components/ui';
 import { useExample, useServerMaterials, type ExampleName } from '../components/useExample';
@@ -14,7 +15,7 @@ export function Projects() {
   const projects = useQuery({
     queryKey: ['projects'],
     queryFn: () => unwrap(api.GET('/api/v1/projects', { params: { query: { limit: 1000 } } })),
-    refetchInterval: 5_000,
+    meta: POLL,
   });
   const all = projects.data?.projects ?? [];
   const needle = filter.trim().toLowerCase();

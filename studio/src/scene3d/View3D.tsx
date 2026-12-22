@@ -2,6 +2,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
+import { POLL } from '../lib/poll';
 import { api, ApiFailure, failure, send, unwrap } from '../api/client';
 import { describe, Empty, Failure, Link, Loading, projectHref } from '../components/ui';
 import { navigate } from '../lib/router';
@@ -33,7 +34,6 @@ function useSources(slug: string) {
           params: { path: { slug }, query: { limit: 1000 } },
         }),
       ),
-    refetchInterval: 4_000,
   });
 }
 
@@ -100,7 +100,7 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
     queryKey: ['view3d', slug, source.kind, source.name],
     queryFn: () => ask('first'),
     // Saving the document (here or elsewhere) changes the revision, and the picture follows.
-    refetchInterval: (q) => (q.state.error ? 5_000 : 2_500),
+    meta: POLL,
     retry: false,
   });
   const [shownCoarse, setShownCoarse] = useState<string>();

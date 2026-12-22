@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 
 import { api, ApiFailure, connection, unwrap } from './api/client';
 import { HandEdits } from './checks/HandEdits';
+import { POLL, startPolling } from './lib/poll';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Empty, Failure, Link, Loading, projectHref } from './components/ui';
 import { parseRoute, useLocation } from './lib/router';
@@ -60,7 +61,7 @@ function useProject(slug: string | undefined) {
   return useQuery({
     queryKey: ['project', slug],
     enabled: !!slug,
-    refetchInterval: 4_000,
+    meta: POLL,
     queryFn: () =>
       unwrap(api.GET('/api/v1/projects/{slug}', { params: { path: { slug: slug! } } })),
   });
@@ -104,6 +105,8 @@ export function App() {
   const route = parseRoute(location);
   const [theme, setTheme] = useTheme();
   const offline = useOffline();
+  const client = useQueryClient();
+  useEffect(() => startPolling(client), [client]);
   const slug = 'slug' in route ? route.slug : undefined;
   const project = useProject(slug);
   const gone = project.error instanceof ApiFailure && project.error.status === 404;

@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 
+import { POLL } from '../lib/poll';
 import { api, unwrap } from '../api/client';
 import { Empty, Failure, Link, Loading, projectHref } from '../components/ui';
 import { useJobs } from '../lib/jobs';
@@ -14,7 +15,7 @@ export function Images({ slug, product }: { slug: string; product?: string }) {
           params: { path: { slug }, query: { limit: 1000 } },
         }),
       ),
-    refetchInterval: 5_000,
+    meta: POLL,
   });
   const jobs = useJobs(slug).data?.jobs ?? [];
   const running = jobs.some((j) => ['queued', 'starting', 'running'].includes(j.state)) && (
