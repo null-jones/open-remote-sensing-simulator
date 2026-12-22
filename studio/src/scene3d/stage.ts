@@ -143,7 +143,11 @@ export class Stage {
     this.controls?.dispose();
     this.clear();
     this.renderer.dispose();
-    this.renderer.forceContextLoss();
+    // Give the context back once the canvas has left the page. React's strict mode disposes
+    // and remakes on the same canvas, whose context must then still work.
+    queueMicrotask(() => {
+      if (!this.canvas.isConnected) this.renderer.forceContextLoss();
+    });
   }
 
   private clear() {
@@ -233,6 +237,12 @@ export class Stage {
     const low = toWorld(info.bounds_min_m, info.origin_m);
     const high = toWorld(info.bounds_max_m, info.origin_m);
     const box = new Box3().setFromPoints([new Vector3(...low), new Vector3(...high)]);
+    // What could not be drawn must still be in the picture, by its pin.
+    for (const o of info.objects) {
+      if (o.drawn) continue;
+      const place = toWorld([o.center_m[0], o.center_m[1], 0], info.origin_m);
+      box.expandByPoint(new Vector3(...place));
+    }
     const size = box.getSize(new Vector3());
     const centre = box.getCenter(new Vector3());
     const radius = Math.max(Math.hypot(size.x, size.y, size.z) / 2, 3);

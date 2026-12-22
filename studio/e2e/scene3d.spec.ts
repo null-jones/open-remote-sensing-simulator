@@ -533,6 +533,23 @@ ${more}`;
   );
   await page.goto('/p/mesh/view3d/scene/models');
   await drawn(page);
+  // The missing shed, far from everything drawn, is still inside the top view.
+  await put(
+    request,
+    'mesh',
+    'scene',
+    'far',
+    COMPASS.replace('materials:\n', `${mesh('shed', 'shed.obj', -60, 5)}materials:\n`),
+  );
+  await page.goto('/p/mesh/view3d/scene/far');
+  await drawn(page);
+  await page.getByRole('button', { name: 'Top' }).click();
+  const size = (await canvas(page).boundingBox())!;
+  const pin = await at(page, [-60, -12, 0]);
+  expect(pin.x).toBeGreaterThan(0);
+  expect(pin.x).toBeLessThan(size.width);
+  await page.goto('/p/mesh/view3d/scene/models');
+  await drawn(page);
   await page.getByRole('button', { name: 'Top' }).click();
   expect(dominant(await colourAt(page, [-1.5, -12, 3]))).toBe('green');
   expect(dominant(await colourAt(page, [1.5, -12, 3]))).toBe('blue');
