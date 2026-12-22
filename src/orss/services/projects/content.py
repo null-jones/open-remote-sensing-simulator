@@ -8,6 +8,7 @@ exactly what was validated, the canonical form is stored in its place.
 """
 
 import hashlib
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -21,12 +22,13 @@ from orss.services.projects._store import (
 from orss.services.projects.models import DocumentKind, IssueInfo
 from orss.services.specs.documents import AnySpec, TextFormat, check_text, dump_text
 from orss.services.specs.layout import comment_lines
-from orss.services.specs.serialization import MAX_DOCUMENT_BYTES
+from orss.services.specs.serialization import MAX_DOCUMENT_BYTES, to_plain
 from orss.specs.codes import IssueCode
 from orss.specs.issues import Issue
 
 __all__ = [
     "Content",
+    "canonical_form",
     "comments_emptied_warning",
     "comments_lost_warning",
     "meaning_hash",
@@ -106,12 +108,23 @@ def comments_emptied_warning(kind: str) -> IssueInfo:
     )
 
 
-def says(text: str, kind: DocumentKind, canonical: str) -> bool:
-    """Whether reading ``text`` back gives the document whose canonical form is ``canonical``."""
+def canonical_form(spec: AnySpec) -> str:
+    """What the canonical YAML of ``spec`` is written from, as one comparable string: equal
+    forms give equal YAML, and comparing forms is many times faster than writing it.
+
+    :func:`dump_text` is a function of :func:`to_plain`'s data alone: of the order of the keys,
+    the types of the values and how each float is written. JSON keeps all of these apart
+    (``1`` and ``1.0``, ``0.0`` and ``-0.0``, ``true`` and ``1``).
+    """
+    return json.dumps(to_plain(spec))
+
+
+def says(text: str, kind: DocumentKind, spec: AnySpec) -> bool:
+    """Whether reading ``text`` back gives a document with the canonical form of ``spec``."""
     if len(text.encode("utf-8")) > MAX_DOCUMENT_BYTES:
         return False
-    spec = check_text(text, kind=kind).spec
-    return spec is not None and dump_text(spec) == canonical
+    read = check_text(text, kind=kind).spec
+    return read is not None and canonical_form(read) == canonical_form(spec)
 
 
 def _has_comments(text: str) -> bool:
@@ -157,7 +170,7 @@ def prepare(
             issues.append(hidden)
             return None
         # Text that was validated as it stands needs no second reading.
-        if text == content or says(text, kind, canonical):
+        if text == content or says(text, kind, spec):
             return Content(text, canonical)
         why = "the text would not read back as the document that was validated"
         lost = _has_comments(text)
@@ -165,7 +178,7 @@ def prepare(
         previous = None if head is None else read_text(layout, head)
         # What the current text means as it is read now: a default may have changed since it
         # was saved, and then the recorded hash is of another document.
-        if previous is not None and says(previous, kind, canonical):
+        if previous is not None and says(previous, kind, spec):
             return Content(previous, canonical)
         why = (
             "the layout of the current text cannot be edited"

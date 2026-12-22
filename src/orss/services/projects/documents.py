@@ -103,7 +103,6 @@ from orss.services.specs.documents import (
     TextFormat,
     check_data,
     check_text,
-    dump_text,
     parse_text,
 )
 from orss.services.specs.presets import load_preset
@@ -1004,7 +1003,7 @@ def _patch_once(
     spec, issues = _validated(layout, doc_kind, name, patched, "yaml")
     edited: Content | None = None
     if spec is not None:
-        if says(head_text, doc_kind, dump_text(spec)):
+        if says(head_text, doc_kind, spec):
             edited = Content(head_text, head_text)
         else:
             emptied: list[bool] = []
