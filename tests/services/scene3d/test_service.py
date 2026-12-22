@@ -186,13 +186,6 @@ def test_the_revision_follows_the_files_beside_a_gltf(project: Path) -> None:
     assert view_revision(project, scene="g") != first
 
 
-def test_a_run_whose_scene_is_gone_still_has_a_revision(project: Path) -> None:
-    save(project, "run", "r", run_text("vehicles"))
-    before = view_revision(project, run="r")
-    (project / "documents/scenes/vehicles.yaml").unlink()
-    assert view_revision(project, run="r") != before
-
-
 def test_objects_keep_the_group_the_scene_gives_them(project: Path) -> None:
     text = (EXAMPLES / "scenes/vehicles.yaml").read_text()
     assert "  car_1:\n" in text

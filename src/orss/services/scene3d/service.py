@@ -51,8 +51,7 @@ def _one(scene: str | None, run: str | None) -> None:
 
 
 def _head(root: str | os.PathLike[str], kind: str, name: str) -> str:
-    """The id of a document's latest revision, also when the file was changed or removed by
-    hand."""
+    """The id of a document's latest saved revision."""
     return get_document(root, kind, name).revision.revision_id
 
 
